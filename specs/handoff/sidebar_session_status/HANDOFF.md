@@ -6,11 +6,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 C：修复圆点对齐（C1）+ 桌面端验收**（阶段 B 逻辑已批准） |
-| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（**必读**，C1 必须先修）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
-| 你要做的 | 1. 修复 C1：会话圆点与项目图标对齐，放在分支竖线左侧，单独提交并重跑测试。<br>2. 在真实 Tauri 桌面端实测 S1–S11，按审查意见截图并列出 MD5，同时观察 IM 会话的绿点情况。<br>3. 报告写入 `specs/handoff/sidebar_session_status/stage-c.md`。 |
-| 停止点 | 推送后停下；不要合并、不要开 PR |
-| 用户已定 | 见第 1 节的两项需求；结果圆点重启后仍保留，直到点开；生成中全局改为橙色；失败只用图标列红点表达 |
+| 当前阶段 | **已完成**：阶段 A–C 全部通过（见 [`reviews/stage-c.md`](./reviews/stage-c.md)） |
+| 你要做的 | **无**。不要再往本分支推送；合并由用户和 Claude 处理 |
 
 阶段报告放在本目录（`stage-<x>.md`），Claude 的审查意见放在 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main（Claude 收尾时只挑功能提交）。
 
