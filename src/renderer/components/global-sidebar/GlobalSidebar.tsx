@@ -2323,10 +2323,10 @@ function SessionRow({
             waiting
               ? 'pr-16'
               : menuOpen
-                ? 'opacity-0'
+                ? 'pr-8 opacity-0'
                 : session.favorite
-                  ? 'pr-7 group-hover/session:opacity-0 group-focus-within/session:opacity-0'
-                  : 'group-hover/session:opacity-0 group-focus-within/session:opacity-0'
+                  ? 'pr-8 group-hover/session:opacity-0 group-focus-within/session:opacity-0'
+                  : 'group-hover/session:pr-8 group-hover/session:opacity-0 group-focus-within/session:pr-8 group-focus-within/session:opacity-0'
           }`}
           data-global-sidebar-session-date
           title={statusLabel}
@@ -2342,6 +2342,21 @@ function SessionRow({
         className="pointer-events-none absolute inset-y-0 right-1 flex items-center justify-end gap-0.5"
         data-global-sidebar-session-action-overlay
       >
+        <Tip label={tLauncher('rightRail.more')} align="end" disabled={menuOpen}>
+          <button
+            ref={menuRef}
+            type="button"
+            onClick={() => setMenu(!menuOpen)}
+            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-opacity hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${
+              menuOpen
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
+            }`}
+            aria-label={tLauncher('rightRail.more')}
+          >
+            <MoreIcon className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
         <Tip
           label={session.favorite ? tLauncher('rightRail.unfavorite') : tLauncher('rightRail.favorite')}
           align="end"
@@ -2362,21 +2377,6 @@ function SessionRow({
             data-global-sidebar-session-favorite
           >
             <StarIcon className="h-3.5 w-3.5" fill={session.favorite ? 'currentColor' : 'none'} />
-          </button>
-        </Tip>
-        <Tip label={tLauncher('rightRail.more')} align="end" disabled={menuOpen}>
-          <button
-            ref={menuRef}
-            type="button"
-            onClick={() => setMenu(!menuOpen)}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-opacity hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${
-              menuOpen
-                ? 'pointer-events-auto opacity-100'
-                : 'pointer-events-none opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/session:pointer-events-auto group-hover/session:opacity-100 group-focus-within/session:pointer-events-auto group-focus-within/session:opacity-100'
-            }`}
-            aria-label={tLauncher('rightRail.more')}
-          >
-            <MoreIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
       </div>
