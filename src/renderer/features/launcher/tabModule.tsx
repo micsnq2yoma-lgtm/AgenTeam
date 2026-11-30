@@ -1,8 +1,8 @@
-import { lazy, memo, Suspense } from 'react';
+import { lazy, memo, Suspense, useCallback } from 'react';
 
 import type { Project } from '@/config/types';
 import type { InitialMessage, LaunchSessionBirthHint } from '@/features/chat/tabContract';
-import type { LauncherTab } from '@/features/launcher/tabContract';
+import type { LauncherNavigationIntent, LauncherTab } from '@/features/launcher/tabContract';
 import type { TabModuleDefinition } from '@/tab-workspace/contracts';
 import { PAGE_FALLBACK } from '@/tab-workspace/PageFallback';
 import { createPendingSessionId } from '@/../shared/constants';
@@ -12,12 +12,15 @@ const Launcher = lazy(() => import('@/pages/Launcher'));
 
 export interface LauncherOpenIntent {
   reuseExisting?: boolean;
+  workspacePath?: string | null;
+  navigationIntent?: LauncherNavigationIntent;
 }
 
 export interface LauncherRenderBinding {
   isStarting: (tabId: string) => boolean;
   startError: (tabId: string) => string | null;
   onWorkspaceSelectionChange: (tabId: string, workspacePath: string | null) => void;
+  onNavigationConsumed?: (tabId: string, generation: number) => void;
   onLaunchProject: (
     project: Project,
     initialMessage?: InitialMessage,
@@ -46,9 +49,18 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
   isDeferred: boolean;
   binding: LauncherRenderBinding;
 }) {
+  const handleChatModeIntentConsumed = useCallback(
+    (generation: number) => {
+      binding.onNavigationConsumed?.(tab.id, generation);
+    },
+    [binding, tab.id],
+  );
+
   if (isDeferred) {
     return <div className="h-full w-full bg-[var(--paper)]" />;
   }
+  const chatModeNonce =
+    tab.navigationIntent?.mode === 'chat' ? tab.navigationIntent.generation : undefined;
   return (
     <Suspense fallback={PAGE_FALLBACK}>
       <Launcher
@@ -59,6 +71,8 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
         attachmentSessionId={createPendingSessionId(tab.id)}
         selectedWorkspacePath={tab.launcherWorkspacePath}
         onWorkspaceSelectionChange={(workspacePath) => binding.onWorkspaceSelectionChange(tab.id, workspacePath)}
+        chatModeNonce={chatModeNonce}
+        onChatModeIntentConsumed={handleChatModeIntentConsumed}
         onOpenNewAgentPanel={binding.onOpenNewAgentPanel}
         recordingBusy={binding.isStarting(tab.id)}
       />
@@ -76,12 +90,27 @@ export const launcherTabModule = {
   identity: (tab) => tab.id,
   open: {
     findExisting: (tabs, intent) => (intent.reuseExisting ? tabs[0] : undefined),
-    create: (_intent, { id }) => ({
+    create: (intent, { id }) => ({
       id,
       view: 'launcher',
       title: 'New Tab',
+      ...(intent.workspacePath !== undefined ? { launcherWorkspacePath: intent.workspacePath } : {}),
+      ...(intent.navigationIntent !== undefined ? { navigationIntent: intent.navigationIntent } : {}),
     }),
-    reopen: (tab) => tab,
+    reopen: (tab, intent) => {
+      const hasWorkspaceUpdate =
+        intent.workspacePath !== undefined && tab.launcherWorkspacePath !== intent.workspacePath;
+      const hasNavigationUpdate =
+        intent.navigationIntent !== undefined && tab.navigationIntent !== intent.navigationIntent;
+      if (!hasWorkspaceUpdate && !hasNavigationUpdate) {
+        return tab;
+      }
+      return {
+        ...tab,
+        ...(intent.workspacePath !== undefined ? { launcherWorkspacePath: intent.workspacePath } : {}),
+        ...(intent.navigationIntent !== undefined ? { navigationIntent: intent.navigationIntent } : {}),
+      };
+    },
   },
   initialMount: () => 'deferred-content',
 } satisfies TabModuleDefinition<LauncherTab, LauncherOpenIntent, LauncherRenderBinding>;

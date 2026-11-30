@@ -446,17 +446,21 @@ describe('GlobalSidebar rail flyout', () => {
     expect(region).toBeInTheDocument();
   });
 
-  it('closes after a workspace navigation succeeds', async () => {
+  it('closes after a project new-task navigation succeeds and touches the project', async () => {
+    const onNewTaskInWorkspace = vi.fn(async () => true);
     const onOpenWorkspace = vi.fn(async () => true);
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
-    renderSidebar({ onOpenWorkspace });
+    renderSidebar({ onNewTaskInWorkspace, onOpenWorkspace });
     fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) }));
     });
 
-    await vi.waitFor(() => expect(onOpenWorkspace).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onNewTaskInWorkspace).toHaveBeenCalledTimes(1));
+    expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'project-1', path: '/work/project-one' }));
+    expect(onOpenWorkspace).not.toHaveBeenCalled();
+    expect(mocks.touchProject).toHaveBeenCalledWith('project-1');
     expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
   });
 
@@ -1175,26 +1179,24 @@ describe('GlobalSidebar rail flyout', () => {
   it('does not let an old workspace completion close a newly reopened flyout', async () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     let resolveOpen!: (opened: boolean) => void;
-    const onOpenWorkspace = vi.fn(() => new Promise<boolean>((resolve) => {
+    const onNewTaskInWorkspace = vi.fn(() => new Promise<boolean>((resolve) => {
       resolveOpen = resolve;
     }));
-    const view = renderSidebar({ onOpenWorkspace });
+    const view = renderSidebar({ onNewTaskInWorkspace });
     fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) }));
 
-    const pendingWorkspaceTab: Tab = {
-      id: 'pending-workspace-tab',
-      agentDir: '/work/project-one',
-      sessionId: null,
-      view: 'chat',
-      title: 'Project one',
-      sidecarConfigDisposition: 'pending',
+    const nextLauncherTab: Tab = {
+      id: 'next-launcher-tab',
+      view: 'launcher',
+      title: 'Launcher',
+      launcherWorkspacePath: '/work/project-one',
     };
     view.rerender(sidebar({
-      tabs: [launcherTab, pendingWorkspaceTab],
-      activeTab: pendingWorkspaceTab,
+      tabs: [launcherTab, nextLauncherTab],
+      activeTab: nextLauncherTab,
       activeWorkspacePath: '/work/project-one',
-      onOpenWorkspace,
+      onNewTaskInWorkspace,
     }));
     expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
 
@@ -1206,6 +1208,7 @@ describe('GlobalSidebar rail flyout', () => {
       await Promise.resolve();
     });
 
+    expect(mocks.touchProject).toHaveBeenCalledWith('project-1');
     expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
   });
 

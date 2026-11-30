@@ -187,6 +187,7 @@ interface GlobalSidebarProps {
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
   onOpenBots?: () => void;
+  onNewTaskInWorkspace?: (project: Project) => Promise<boolean> | boolean;
   onOpenWorkspace: (
     project: Project,
     initialMessage?: InitialMessage,
@@ -423,6 +424,7 @@ export default memo(function GlobalSidebar({
   onOpenAppRoute,
   onOpenCapabilities,
   onOpenSettings,
+  onNewTaskInWorkspace,
   onOpenWorkspace,
   onOpenSession,
   onRenameSession,
@@ -891,6 +893,23 @@ export default memo(function GlobalSidebar({
     restoreChildLayerFocus();
   }, [projectToRemove, removeProject, restoreChildLayerFocus]);
 
+  const handleNewTaskInWorkspace = useCallback(async (project: Project) => {
+    const sourceActiveTabId = activeTabIdRef.current;
+    const interactionGeneration = resourceSurfaceInteractionGenerationRef.current;
+    const opened = onNewTaskInWorkspace
+      ? await onNewTaskInWorkspace(project)
+      : await onOpenWorkspace(project, undefined, 'open_workspace');
+    if (opened) {
+      void touchProject(project.id).catch(() => {});
+      if (
+        activeTabIdRef.current === sourceActiveTabId
+        && resourceSurfaceInteractionGenerationRef.current === interactionGeneration
+      ) {
+        closeFlyout();
+      }
+    }
+  }, [closeFlyout, onNewTaskInWorkspace, onOpenWorkspace, touchProject]);
+
   const handleOpenWorkspace = useCallback(async (
     project: Project,
     initialMessage?: InitialMessage,
@@ -1037,7 +1056,7 @@ export default memo(function GlobalSidebar({
       }))}
       onCreateAgent={handleOpenNewAgentPanel}
       recentlyCreatedWorkspaceKey={recentlyCreatedWorkspaceKey}
-      onOpenWorkspace={handleOpenWorkspace}
+      onOpenWorkspace={handleNewTaskInWorkspace}
       onOpenSession={handleOpenSession}
       onTogglePin={handleTogglePin}
       onAgentSettings={(project, origin) => {
