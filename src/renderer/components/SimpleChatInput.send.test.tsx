@@ -594,7 +594,7 @@ describe('SimpleChatInput send paths', () => {
     const onOpenNewProject = vi.fn();
     window.addEventListener('open-new-project', onOpenNewProject);
     try {
-      renderInput();
+      renderInput({ mode: 'launcher' });
       await user.click(screen.getByTitle('添加上下文'));
       expect(screen.getByRole('button', { name: '选文件夹' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: '创建项目' }));
