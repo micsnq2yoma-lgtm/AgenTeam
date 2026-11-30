@@ -1691,7 +1691,8 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceRow?.querySelector('[data-global-sidebar-workspace-actions]')).toHaveClass('global-sidebar-workspace-actions');
     const firstSession = screen.getByRole('button', { name: /Session 1/ });
     expect(firstSession.className).toContain('focus-visible:ring-2');
-    expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
+    expect(firstSession.firstElementChild).toHaveAttribute('data-global-sidebar-session-status-slot');
+    expect(firstSession.querySelector('[data-global-sidebar-session-title]')?.textContent).toBe('Session 1');
     expect(firstSession).toHaveTextContent('Telegram');
     expect(firstSession).toHaveTextContent(String(i18n.t('app:sessionTags.cron')));
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
@@ -1705,9 +1706,9 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('pointer-events-none');
     const sessionDate = firstSessionRow?.querySelector('[data-global-sidebar-session-date]');
     expect(sessionDate).toHaveClass('text-xs');
-    const sessionMore = firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay] button');
+    const sessionMore = within(firstSessionRow as HTMLElement).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) });
     expect(sessionDate).not.toHaveClass('opacity-0');
-    fireEvent.click(sessionMore!);
+    fireEvent.click(sessionMore);
     expect(sessionDate).toHaveClass('opacity-0');
     fireEvent.click(sessionMore!);
     expect(screen.queryByText('Session 6')).not.toBeInTheDocument();
@@ -1806,7 +1807,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(activeRow).toHaveAttribute('aria-current', 'page');
     expect(activeRow).toHaveAttribute('data-session-activity', 'waiting_for_user');
     expect(within(activeRow).getByText('待确认')).toBeInTheDocument();
-    expect(activeRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-10');
+    expect(activeRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-16');
     expect(within(activeRow).getByRole('button', { name: /Active session/ })).toHaveAccessibleDescription('需要你处理');
     expect(rowFor('Open session').querySelector('[data-tab-activity-indicator]')).toBeNull();
 
@@ -1815,7 +1816,8 @@ describe('GlobalSidebar rail flyout', () => {
     expect(rowFor('Open session')).toHaveAttribute('data-session-activity', 'idle');
     expect(rowFor('Generating session')).toHaveAttribute('data-session-activity', 'running');
     expect(rowFor('Failed session')).toHaveAttribute('data-session-activity', 'error');
-    expect(within(rowFor('Failed session')).getByRole('img', { name: '上次运行出错' })).toBeInTheDocument();
+    expect(rowFor('Failed session').querySelector('[data-session-status-dot="error"]')).not.toBeNull();
+    expect(within(rowFor('Failed session')).getByRole('button', { name: /Failed session/ })).toHaveAccessibleDescription('上次运行出错');
     expect(workspaceRow.querySelector('[data-global-sidebar-workspace-activity]')).toBeEmptyDOMElement();
 
     // Replacing the active Tab leaves the SessionEngine's waiting state and the rest
@@ -1942,6 +1944,104 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByText('config unavailable')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.retry')) }));
     expect(mocks.refreshConfig).toHaveBeenCalled();
+  });
+
+  it('renders dedicated status dots for running/waiting/completed/error/idle, keeps a stable slot, and excludes completed from workspace running summary', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    mocks.taskData.sessions.push(
+      { id: 's-run', agentDir: '/work/project-one', title: 'Running', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:05:00.000Z' },
+      { id: 's-wait', agentDir: '/work/project-one', title: 'Waiting', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:04:00.000Z' },
+      { id: 's-done', agentDir: '/work/project-one', title: 'Completed', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:03:00.000Z' },
+      { id: 's-err', agentDir: '/work/project-one', title: 'Errored', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:02:00.000Z' },
+      { id: 's-idle', agentDir: '/work/project-one', title: 'Idle', createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:01:00.000Z' },
+    );
+    mocks.activity = new Map([
+      ['s-run', 'running'],
+      ['s-wait', 'waiting_for_user'],
+      ['s-done', 'completed'],
+      ['s-err', 'error'],
+    ]);
+
+    const view = renderSidebar();
+    const rows = view.container.querySelectorAll('[data-global-sidebar-session-row]');
+    expect(rows).toHaveLength(5);
+    // Every row reserves the fixed status-dot slot so titles never shift horizontally.
+    for (const row of rows) {
+      expect(row.querySelector('[data-global-sidebar-session-status-slot]')).not.toBeNull();
+    }
+
+    const rowByActivity = (name: string) =>
+      view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
+
+    // Running: orange pulsing dot (--warning)
+    const runRow = rowByActivity('running');
+    expect(runRow.querySelector('[data-tab-activity-indicator="generating"] .bg-\\[var\\(--warning\\)\\]')).not.toBeNull();
+
+    // Waiting: solid non-pulsing dot (--accent-warm) + waiting pill in date column
+    const waitRow = rowByActivity('waiting_for_user');
+    const waitDot = waitRow.querySelector('[data-session-status-dot="waiting_for_user"]');
+    expect(waitDot).not.toBeNull();
+    expect(waitDot?.className).toContain('bg-[var(--accent-warm)]');
+    expect(waitDot?.className).not.toContain('animate-');
+    expect(within(waitRow as HTMLElement).getByText(String(i18n.t('app:globalSidebar.activity.waitingLabel')))).toBeInTheDocument();
+
+    // Completed: green solid dot (--success)
+    const doneRow = rowByActivity('completed');
+    const doneDot = doneRow.querySelector('[data-session-status-dot="completed"]');
+    expect(doneDot).not.toBeNull();
+    expect(doneDot?.className).toContain('bg-[var(--success)]');
+
+    // Error: red solid dot (--error), and no AlertIcon in the date column
+    const errRow = rowByActivity('error');
+    const errDot = errRow.querySelector('[data-session-status-dot="error"]');
+    expect(errDot).not.toBeNull();
+    expect(errDot?.className).toContain('bg-[var(--error)]');
+    expect(errRow.querySelector('[data-global-sidebar-session-date] svg')).toBeNull();
+
+    // Workspace summary: completed-only activity must NOT count as running when collapsed.
+    mocks.activity = new Map([['s-done', 'completed']]);
+    view.rerender(sidebar());
+    const workspaceRow = view.container.querySelector('[data-global-sidebar-workspace-row]') as HTMLElement;
+    fireEvent.click(within(workspaceRow).getByRole('button', { name: /Project one/ }));
+    expect(workspaceRow.querySelector('[data-tab-activity-indicator="generating"]')).toBeNull();
+  });
+
+  it('toggles session favorite from the dedicated star button without opening the session', async () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    mocks.taskData.sessions.push(
+      { id: 's-unfav', agentDir: '/work/project-one', title: 'Unfav', favorite: false, createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:02:00.000Z' },
+      { id: 's-fav', agentDir: '/work/project-one', title: 'Fav', favorite: true, createdAt: '2026-07-20T00:00:00.000Z', lastActiveAt: '2026-07-20T00:01:00.000Z' },
+    );
+    const onOpenSession = vi.fn(async () => true);
+
+    renderSidebar({ onOpenSession });
+
+    const favLabel = String(i18n.t('launcher:rightRail.favorite'));
+    const unfavLabel = String(i18n.t('launcher:rightRail.unfavorite'));
+    const addFavBtn = screen.getByRole('button', { name: favLabel });
+    const removeFavBtn = screen.getByRole('button', { name: unfavLabel });
+
+    expect(addFavBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(removeFavBtn).toHaveAttribute('aria-pressed', 'true');
+    // Favorited star is always visible (opacity-100); unfavorited star reveals on hover/focus.
+    expect(removeFavBtn.className).toContain('opacity-100');
+
+    await act(async () => {
+      fireEvent.click(addFavBtn);
+    });
+    expect(mocks.taskData.actions.setSessionFavorite).toHaveBeenCalledWith('s-unfav', true);
+    expect(onOpenSession).not.toHaveBeenCalled();
+
+    // Keyboard focus + click on favorited star toggles unfavorite without opening session.
+    removeFavBtn.focus();
+    expect(removeFavBtn).toHaveFocus();
+    await act(async () => {
+      fireEvent.click(removeFavBtn);
+    });
+    expect(mocks.taskData.actions.setSessionFavorite).toHaveBeenCalledWith('s-fav', false);
+    expect(onOpenSession).not.toHaveBeenCalled();
   });
 });
 

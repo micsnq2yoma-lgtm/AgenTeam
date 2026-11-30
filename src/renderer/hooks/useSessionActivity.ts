@@ -1,9 +1,10 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
+import { isPendingSessionId } from '../../shared/constants';
 
-export type SessionActivity = 'running' | 'waiting_for_user' | 'error';
+export type SessionActivity = 'running' | 'waiting_for_user' | 'completed' | 'error';
 
 type ActivityChange = {
   sessionId: string;
@@ -97,4 +98,56 @@ export function useSessionActivity(): Snapshot {
     isTauriEnvironment() ? projection.subscribe : noopSubscribe,
     projection.getSnapshot,
   );
+}
+
+/**
+ * Subscribe to a single Session's activity value. `useSyncExternalStore`
+ * compares the returned primitive with `Object.is`, so changes on unrelated
+ * Sessions do not re-render callers such as `App`.
+ */
+export function useSessionActivityOf(
+  sessionId: string | null | undefined,
+): SessionActivity | undefined {
+  return useSyncExternalStore(
+    isTauriEnvironment() && sessionId ? projection.subscribe : noopSubscribe,
+    () => (sessionId ? projection.getSnapshot().get(sessionId) : undefined),
+  );
+}
+
+/**
+ * Keeps the active session's result status (`completed` / `error`) cleared
+ * both when entering the session and when it finishes while being viewed.
+ * Subscribes only to the active session's primitive activity value so changes
+ * on unrelated sessions never trigger re-renders or redundant IPC calls.
+ */
+export function useAcknowledgeActiveSessionResult(
+  sessionId: string | null | undefined,
+): void {
+  const realSessionId =
+    sessionId && !isPendingSessionId(sessionId) ? sessionId : null;
+  const activity = useSessionActivityOf(realSessionId);
+
+  useEffect(() => {
+    if (!realSessionId || !isTauriEnvironment()) return;
+    void invoke('cmd_acknowledge_session_result', { sessionId: realSessionId }).catch(
+      (error: unknown) => {
+        console.warn('[session-activity] Could not acknowledge Session result', error);
+      },
+    );
+  }, [realSessionId]);
+
+  useEffect(() => {
+    if (
+      !realSessionId
+      || (activity !== 'completed' && activity !== 'error')
+      || !isTauriEnvironment()
+    ) {
+      return;
+    }
+    void invoke('cmd_acknowledge_session_result', { sessionId: realSessionId }).catch(
+      (error: unknown) => {
+        console.warn('[session-activity] Could not acknowledge active Session result', error);
+      },
+    );
+  }, [activity, realSessionId]);
 }

@@ -25,6 +25,7 @@
       "waitingLabel": "待确认",
       "waitingWorkspace": "{{count}} 个会话待确认",
       "running": "运行中",
+      "completed": "已完成",
       "error": "上次运行出错",
       "idle": "空闲"
     },
