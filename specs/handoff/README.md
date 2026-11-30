@@ -1,32 +1,17 @@
-# 后续开发计划
+# 交接与进行中的工作
 
-> 更新：2026-11-24。**知识库（K9 及以后）的开发与验收交给新的协作者，交接说明见 [`knowledge_base/HANDOFF.md`](./knowledge_base/HANDOFF.md)。** 以下分工说明适用于其余方向。
->
-> 原分工（2026-11-22）：**Claude 负责开发与自检，不再使用 Codex 协作者。** 开发与验收是同一会话，验收记录里标注"自检"；需要独立复核时由用户另开会话。合并到 `main`、推 tag、发布仍需要用户明确授权。
+> 更新：2026-11-30。已结束的交接、验收记录与旧 QA 产物已于本次清理中删除（侧栏状态、后台超时、Launcher 运行时验收、助理画像 A1–A5 的计划与验收、Antigravity 验收报告、0.6.x 一次性 QA 工作流与脚本）；需要时从 git 历史查看（清理前的最后提交为 `3ff5943`）。合并到 `main`、推 tag、发布须用户明确授权。
 
-## 当前状态
+## 当前目录
 
-| 方向 | 已完成（在 `main`） | 进行中 |
-|---|---|---|
-| 知识库 | K0–K8：契约、Store、摄取、切块、BM25 索引、会话 CLI、Agent/Session 绑定、Skill 与库规则模板、整理 Task 与 wiki；**M1 能检索**已通过 | K9 知识库 UI（`feat/kb-k9-entry`），交给新协作者，见 `knowledge_base/HANDOFF.md` |
-| 助理记忆 | atmer 模板的记忆使用规则 | `MEMORY_REFRESH`（方案 B1，分支 `feat/memory-refresh-reminder`，CI 分支 `dev/memory-refresh`，待 CI 通过并经用户授权后合并） |
-| 侧栏状态、后台超时、Launcher | 均已合并 | — |
+| 目录 / 文件 | 状态 |
+|---|---|
+| [`knowledge_base/`](./knowledge_base/) | 知识库：K0–K21 已合并；开发与验收由知识库协作者负责，见 [`HANDOFF.md`](./knowledge_base/HANDOFF.md)。M3–M5 阶段验收待执行 |
+| [`im_project_switch/DISCUSSION.md`](./im_project_switch/DISCUSSION.md) | IM 切换项目与多项目通知：评估已存档，待用户决策，未开发 |
+| [`launcher-runtime-selection-design.md`](./launcher-runtime-selection-design.md) | 启动页运行时选择的设计说明；`Launcher.tsx` 与其测试引用 |
+| [`assistant_profile/`](./assistant_profile/) | 仅保留被规范引用的三份：`proposal.md`、`desktop-task-result-design.md`（`specs/tech_docs/assistant_profile.md`、`task_center.md` 引用）、`acceptance/A5.md`（未验证项记录） |
 
-> 记忆功能的独立验收见 `assistant_profile/acceptance-plan.md`（真实 App 加模型的未验证项，由用户另行指派验收人）。
-
-## 任务队列（按顺序做，一次一个任务）
-
-| 顺序 | 任务 | 规格 | 说明 |
-|---|---|---|---|
-| 1 | **K8** 整理 Task（元数据 + wiki）、wiki CLI、`kb curation context` 只读命令 | `knowledge_base/tasks.md` K8 | 完成后补验 **M2 能整理**。K8 要同步修改 `agenteam-knowledge-curator` Skill（K7 遗留，见 `acceptance/K7.md` "偏离"一节）并 bump 系统 Skill 版本 |
-| 2 | **A1** 画像模板与 `agenteam-user-profile` Skill | `assistant_profile/tasks.md` A1 | |
-| 3 | **A2** BOOTSTRAP 收集资料 | `assistant_profile/tasks.md` A2 | 依赖 A1 |
-| 4 | **A3** 记忆 Skill 的章节归属 | `assistant_profile/tasks.md` A3 | 依赖 A1；USER 预算沿用 20 KB，待用户确认 |
-| 5 | **K9** 知识库 UI | `knowledge_base/tasks.md` K9 | |
-| 6 | **K10** 引用 chip | `knowledge_base/tasks.md` K10 | |
-| 7 | **K11** 端到端与检索评测 | `knowledge_base/tasks.md` K11 | 完成后补验 **M3 P0 完成** |
-
-P1（K12 及以后）、跨 Agent 共享画像、主动提醒都不在本轮队列，开始前需要用户另行确认方案。
+邮件助手计划见分支 `docs/mail-assistant-plan` 的 `mail_assistant/PLAN.md`（Issue #5），合并后放在本目录。
 
 ## 开发流程
 
