@@ -26,6 +26,7 @@
       "waitingWorkspace_one": "{{count}} session needs input",
       "waitingWorkspace_other": "{{count}} sessions need input",
       "running": "Running",
+      "completed": "Completed",
       "error": "Last run failed",
       "idle": "Idle"
     },

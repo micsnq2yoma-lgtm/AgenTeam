@@ -98,6 +98,7 @@ import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/
 import { COLD_RENDERER_ATTACHMENT, type RendererAttachment } from '@/utils/mainRenderer';
 import { useRecordTabLifecycle } from '@/features/record/useRecordTabLifecycle';
 import { useTabCloseController } from '@/tab-workspace/useTabCloseController';
+import { useAcknowledgeActiveSessionResult } from '@/hooks/useSessionActivity';
 import {
   buildRestoredTabs,
   serializeTabs,
@@ -358,6 +359,11 @@ export interface LaunchProjectAnalyticsContext {
   surface?: Surface;
   entryIntent?: EntryIntent;
   assistantEntry?: AssistantEntry;
+}
+
+function ActiveSessionResultAcknowledger({ sessionId }: { sessionId: string | null }) {
+  useAcknowledgeActiveSessionResult(sessionId);
+  return null;
 }
 
 export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: { rendererAttachment?: RendererAttachment } = {}) {
@@ -3125,11 +3131,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       type: 'session',
       sessionId: activeChatSessionId,
     });
-    if (isTauriEnvironment()) {
-      void tauriInvoke('cmd_acknowledge_session_error', { sessionId: activeChatSessionId }).catch((error: unknown) => {
-        console.warn('[App] Could not acknowledge Session error', error);
-      });
-    }
   }, [acknowledgeNotificationTarget, activeChatSessionId]);
 
   useEffect(() => {
@@ -4707,6 +4708,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
 
   return (
     <SessionDeletionContext.Provider value={handleDeleteSession}>
+      <ActiveSessionResultAcknowledger sessionId={activeChatSessionId} />
       <LinkContextMenuProvider>
         <div className="flex h-screen bg-[var(--paper)]" data-app-shell>
           <GlobalSidebar

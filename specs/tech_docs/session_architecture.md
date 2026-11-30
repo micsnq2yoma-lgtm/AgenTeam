@@ -297,7 +297,7 @@ SidecarManager 为当前进程的逻辑会话绑定分配专用凭据，Runtime 
 
 同一进程开始另一条逻辑会话时，Rust 通过现有新建对话请求携带当前凭据和替换凭据。Sidecar 暂停切换期间的采样，已排队的报告继续携带采样时的凭据。Rust 在会话换绑提交前暂存替换凭据的活动。提交后撤销旧凭据，清除来源会话的运行状态，并将暂存活动应用到目标会话。拒绝换绑且来源未变时继续使用原凭据，结果不明时既有生命周期负责退役进程。
 
-完成或主动停止会清除运行类状态。Error 保留在内存中，直到打开该会话或开始新一轮。App 重启清空所有活动。完成未读继续由 `notification.rs` 的计数裁决。
+完成（`Completed`）与失败（`Error`）属于结果类状态：由 `SessionActivityRegistry` 独占落盘到 App 数据目录的 `session_activity_results.json`（上限 200 条，按时间淘汰最旧条目；使用 `crate::task::write_atomic_text` 在独立串行写线程中按最新版本异步原子写入，不在任何锁内执行磁盘 IO）。主动停止（`Stopped`）不产生结果态。重启清空所有运行类状态（`Running` / `WaitingForUser`），启动时在首次快照前加载结果类状态（`generation = 0`，不覆盖早到的实时上报），直到用户点开会话、停留在当前会话收到结果、开始新一轮 `Running` 或删除会话时清除。完成未读计数继续由 `notification.rs` 裁决。
 
 Renderer 先监听 `session:activity-changed`，再读取 `cmd_session_activity_snapshot` 并合并期间收到的事件。事件只包含 Session ID 与活动状态。侧栏从该只读投影与既有会话元数据计算分组和显示，Tab 只提供页面选中和待落盘会话的工作区关联。
 
