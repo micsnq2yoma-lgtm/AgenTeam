@@ -554,6 +554,25 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.queryByRole('button', { name: '定时任务' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['launcher', true],
+    ['chat', false],
+  ] as const)('offers 创建项目 in the plus menu only on the Launcher (%s mode)', async (mode, expected) => {
+    await i18n.changeLanguage('zh-CN');
+    const user = userEvent.setup();
+    renderInput({ mode });
+
+    await user.click(screen.getByTitle('添加上下文'));
+
+    // The menu is open in both modes; only the project-creation entry differs.
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeInTheDocument();
+    if (expected) {
+      expect(screen.getByRole('button', { name: '创建项目' })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole('button', { name: '创建项目' })).not.toBeInTheDocument();
+    }
+  });
+
   it('uses the same upward entry motion for all three left-side toolbar menus', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();

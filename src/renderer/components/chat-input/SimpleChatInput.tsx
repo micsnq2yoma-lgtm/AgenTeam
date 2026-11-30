@@ -1624,20 +1624,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 placement="top-start"
                 className="composer-toolbar-menu-enter w-48 py-1"
               >
-                {/* Order: 创建项目 · 上传文件 · 选文件夹 · 使用技能 · 定时任务. */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowPlusMenu(false);
-                    window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_NEW_PROJECT));
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-                  data-composer-create-project
-                >
-                  <FolderPlusIcon className="h-4 w-4" />
-                  {t('input.createProject')}
-                </button>
+                {/* Order: 创建项目 · 上传文件 · 选文件夹 · 使用技能 · 定时任务.
+                  * 创建项目 only belongs to the Launcher, where no project is bound yet; a Chat
+                  * composer already sits inside its project, so offering a new one there is noise. */}
+                {isLauncherMode && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowPlusMenu(false);
+                      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_NEW_PROJECT));
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                    data-composer-create-project
+                  >
+                    <FolderPlusIcon className="h-4 w-4" />
+                    {t('input.createProject')}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
