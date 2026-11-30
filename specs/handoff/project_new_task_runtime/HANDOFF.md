@@ -6,10 +6,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 A：核实 + 方案**（还不能写功能代码） |
-| 你要做的 | 1. 从分支 `claude/compassionate-planck-48pty4`（= main `b8f789e` + 本文档）新建工作分支 `fix/project-new-task-runtime`。<br>2. 核实第 3 节的代码事实，并在本机复现问题。<br>3. 按第 4 节的方向写方案，覆盖第 4.3 节列出的所有问题，写入 `specs/handoff/project_new_task_runtime/stage-a.md`。 |
-| 停止点 | 推送 stage-a.md 后停下，等待 Claude 审查 |
-| 用户已定 | **点项目旁的"创建新任务"改为打开首页（Launcher），并自动选中该项目**，复用首页已有的运行环境切换。**不在**对话页里加运行环境切换器。 |
+| 当前阶段 | **阶段 B：实现 + 自动化验证**（阶段 A 方案已批准） |
+| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**，B1–B5 必须落实） |
+| 你要做的 | 1. 按 stage-a.md 方案 + 审查意见实现并补测试。<br>2. 跑测试 / lint / typecheck，贴原文。<br>3. 报告写入 `specs/handoff/project_new_task_runtime/stage-b.md`，逐条对应 B1–B5。 |
+| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查 |
+| 用户已定 | 点项目旁的"创建新任务"改为打开首页并自动选中该项目；不在对话页加运行环境切换器。团队办公室"雇佣员工"本次不改 |
 
 阶段报告都放在本目录，文件名为 `stage-<x>.md`；Claude 的审查意见放在 `reviews/stage-<x>.md`。本目录只用于协作，合并时不进入 main（Claude 收尾时只挑功能提交）。
 
@@ -40,7 +41,7 @@
 6. **`handleOpenWorkspaceFromSidebar` 的其他调用方**（这些**不在本次范围内**，行为保持不变）：
    - `GlobalSidebar.tsx` 约 1507 行：新建项目后 `handleOpenWorkspace(project, { text: '/init' }, 'workspace_init')`，带初始消息，必须仍然直接进入对话页。
    - `App.tsx` 约 4657 行：团队办公室 `onHireEmployee`。
-   - 归档项目行 `ArchivedWorkspaceRow` 的 `onOpenWorkspace`（约 2014 行起）：先查清楚它的语义，在方案里说明是否也要改，交给 Claude 裁决。
+   - ~~归档项目行 `ArchivedWorkspaceRow` 的 `onOpenWorkspace`~~：阶段 A 已核实，归档行没有这个入口（约 2014 行是 `WorkspaceRowProps`），不用改。
 
 ## 4. 方案方向（阶段 A 的方案必须符合以下约束）
 
