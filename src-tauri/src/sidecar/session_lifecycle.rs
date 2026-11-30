@@ -2348,6 +2348,7 @@ pub async fn cmd_delete_session_if_unowned(
         // terminal state; every refusal above leaves them untouched.
         let releases = {
             let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
+            manager.session_activity.remove(&sessionId);
             releasable_tab_ids
                 .iter()
                 .map(|tab_id| manager.release_tab_session(&sessionId, tab_id, false))
