@@ -6,10 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B：实现 + 自动化验证**（阶段 A 方案已批准） |
-| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**，B1–B5 必须落实） |
-| 你要做的 | 1. 按 stage-a.md 方案 + 审查意见实现并补测试。<br>2. 跑测试 / lint / typecheck，贴原文。<br>3. 报告写入 `specs/handoff/project_new_task_runtime/stage-b.md`，逐条对应 B1–B5。 |
-| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查 |
+| 当前阶段 | **阶段 C：桌面端验收**（阶段 B 代码已批准） |
+| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（**必读**）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
+| 你要做的 | 在真实 Tauri 桌面端实测 T1–T7（T2 按审查意见截三张图），截图放 `stage-c/` 并列出 MD5，报告写入 `specs/handoff/project_new_task_runtime/stage-c.md` |
+| 停止点 | 推送后停下；不要合并、不要开 PR |
 | 用户已定 | 点项目旁的"创建新任务"改为打开首页并自动选中该项目；不在对话页加运行环境切换器。团队办公室"雇佣员工"本次不改 |
 
 阶段报告都放在本目录，文件名为 `stage-<x>.md`；Claude 的审查意见放在 `reviews/stage-<x>.md`。本目录只用于协作，合并时不进入 main（Claude 收尾时只挑功能提交）。
