@@ -588,7 +588,7 @@ pub fn run() {
             cron_task::commands::cmd_get_workspace_cron_tasks,
             session_metadata::cmd_list_session_metadata,
             session_activity::cmd_session_activity_snapshot,
-            session_activity::cmd_acknowledge_session_error,
+            session_activity::cmd_acknowledge_session_result,
             cron_task::commands::cmd_get_session_cron_task,
             session_goal::commands::cmd_create_session_goal,
             session_goal::commands::cmd_get_session_goal,
@@ -1521,6 +1521,9 @@ pub fn run() {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .session_activity
                 .clone();
+            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+                activity_registry.load_from_disk(data_dir.join("session_activity_results.json"));
+            }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
             management_api::set_sidecar_state(sidecar_state_for_management);

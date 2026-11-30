@@ -424,8 +424,13 @@ impl SidecarManager {
             if let Some(next) = binding.replacement.as_mut().filter(|next| matches(&next.token)) {
                 // Node can observe target activity after its mutation succeeds
                 // while Rust is still committing the product/channel binding.
-                if next.report != Some(crate::session_activity::ActivityReport::Error)
-                    || report != crate::session_activity::ActivityReport::Idle
+                if !matches!(
+                    next.report,
+                    Some(
+                        crate::session_activity::ActivityReport::Error
+                            | crate::session_activity::ActivityReport::Complete
+                    )
+                ) || report != crate::session_activity::ActivityReport::Idle
                 {
                     next.report = Some(report);
                 }
