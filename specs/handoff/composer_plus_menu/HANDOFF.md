@@ -6,10 +6,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 A：自动化验证 + 桌面端验收**（代码已由 Claude 写好，**还没有运行过任何测试**） |
-| 你要做的 | 1. 从分支 `claude/compassionate-planck-48pty4` 新建工作分支 `fix/composer-plus-menu-project`。<br>2. 审读第 3 节的改动，跑第 5.1 节的命令。<br>3. 在真实 Tauri 桌面端实测第 5.2 节的 P1–P5，截图放到 `stage-a/` 并列出 MD5。<br>4. 报告写入 `specs/handoff/composer_plus_menu/stage-a.md`。 |
-| 停止点 | 推送后停下，等待 Claude 审查；不要合并、不要开 PR |
-| 用户已定 | 首页的"+"菜单保留"创建项目"；只在项目对话页里移除 |
+| 当前阶段 | **已完成**：验证和桌面端验收全部通过（见 [`reviews/stage-a.md`](./reviews/stage-a.md)） |
+| 你要做的 | **无**。不要再往本分支推送；合并由用户和 Claude 处理 |
 
 阶段报告都放在本目录（`stage-<x>.md`），Claude 的审查意见放在 `reviews/stage-<x>.md`。本目录只用于协作，合并时不进入 main（Claude 收尾时只挑功能提交）。
 
