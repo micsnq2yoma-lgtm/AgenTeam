@@ -404,8 +404,11 @@ jobs:
 
   # CLIProxy native lifecycle fixtures require a supported Unix platform.
   # Keep Linux's broad Rust gate; apple-metal requires the Xcode 26 SDK.
+  # Temporarily disabled at the owner's request: CI validates on Linux and
+  # Windows only for now. Delete the `if:` line to re-enable.
   macos-cliproxy:
     name: macOS CLIProxy lifecycle
+    if: ${{ false }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
