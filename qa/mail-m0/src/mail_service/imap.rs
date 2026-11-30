@@ -50,6 +50,7 @@ fn loopback_command_contract() {
             "EXAMINE",
             "UID SEARCH",
             "UID FETCH",
+            "attachment",
             "APPEND",
             "LOGOUT",
         ] {
@@ -71,6 +72,14 @@ fn loopback_command_contract() {
                         "BODY.PEEK[]" | "(BODY.PEEK[])" | "(UID BODY.PEEK[])" | "(BODY.PEEK[] UID)"
                     ));
                     sock.write_all(b"* 1 FETCH (UID 1 BODY[] {3}\r\nabc)\r\n")
+                        .unwrap();
+                }
+                "attachment" => {
+                    assert!(matches!(
+                        cmd,
+                        "UID FETCH 1 BODY.PEEK[2]" | "UID FETCH 1 (BODY.PEEK[2])"
+                    ));
+                    sock.write_all(b"* 1 FETCH (UID 1 BODY[2] {4}\r\nfile)\r\n")
                         .unwrap();
                 }
                 "APPEND" => {
@@ -108,6 +117,32 @@ fn loopback_command_contract() {
     let mut body = Vec::new();
     client.fetch_body_stream(ids[0], true, &mut body).unwrap();
     assert_eq!(body, b"abc");
+    use io_imap::types::fetch::{
+        MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName, Part, Section,
+    };
+    let part = MessageDataItemName::BodyExt {
+        section: Some(Section::Part(Part(Vec1::from(
+            std::num::NonZeroU32::new(2).unwrap(),
+        )))),
+        partial: None,
+        peek: true,
+    };
+    let fetched = client
+        .fetch(
+            io_imap::types::sequence::SequenceSet::try_from(ids.as_slice()).unwrap(),
+            MacroOrMessageDataItemNames::MessageDataItemNames(vec![part]),
+            io_imap::rfc3501::fetch::ImapMessageFetchOptions {
+                uid: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let items = fetched.data[&ids[0]].as_ref();
+    let [MessageDataItem::Uid(_), MessageDataItem::BodyExt { data, .. }] = items else {
+        panic!("missing attachment part")
+    };
+    let bytes: &[u8] = data.0.as_ref().unwrap().as_ref();
+    assert_eq!(bytes, b"file");
     client
         .append(
             Mailbox::try_from("Drafts").unwrap(),

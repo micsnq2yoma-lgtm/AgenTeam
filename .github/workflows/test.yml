@@ -82,6 +82,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.92.0
         with:
           components: rustfmt, clippy
+      - name: Verify private IMAP boundary and loopback transcript
+        run: cargo test --locked --manifest-path qa/mail-m0/Cargo.toml
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
