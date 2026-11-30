@@ -474,6 +474,17 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [tabWorkspaceController],
   );
 
+  const handleLauncherNavigationConsumed = useCallback(
+    (tabId: string, generation: number) => {
+      tabWorkspaceController.update(tabId, 'launcher', (tab) =>
+        tab.navigationIntent?.generation === generation
+          ? { ...tab, navigationIntent: undefined }
+          : tab,
+      );
+    },
+    [tabWorkspaceController],
+  );
+
   const syncRendererCorrelationForTab = useCallback(
     (
       tabId: string | null | undefined,
@@ -3151,6 +3162,27 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     handleNewTab();
   }, [handleNewTab, setActiveTabId, tabWorkspaceController]);
 
+  const handleNewTaskInWorkspace = useCallback(
+    async (project: Project): Promise<boolean> => {
+      const result = tabWorkspaceController.open('launcher', {
+        reuseExisting: true,
+        workspacePath: project.path,
+        navigationIntent: {
+          generation: tabWorkspaceController.nextIntentGeneration(),
+          mode: 'chat',
+        },
+      });
+      if (result.kind === 'rejected') {
+        return false;
+      }
+      if (result.kind === 'created') {
+        perfMark(RENDERER_PERF_PHASE.newTabReveal, { tabId: result.tab.id });
+      }
+      return true;
+    },
+    [tabWorkspaceController],
+  );
+
   const handleOpenWorkspaceFromSidebar = useCallback(
     async (
       project: Project,
@@ -4504,11 +4536,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       isStarting: (tabId) => loadingTabs[tabId] ?? false,
       startError: (tabId) => tabErrors[tabId] ?? null,
       onWorkspaceSelectionChange: handleLauncherWorkspaceSelectionChange,
+      onNavigationConsumed: handleLauncherNavigationConsumed,
       onLaunchProject: handleLaunchProject,
       onOpenNewAgentPanel: () => setNewAgentPanelOpen(true),
     }),
     [
       handleLaunchProject,
+      handleLauncherNavigationConsumed,
       handleLauncherWorkspaceSelectionChange,
       loadingTabs,
       tabErrors,
@@ -4693,6 +4727,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onOpenAppRoute={handleOpenAppRoute}
             onOpenCapabilities={handleOpenCapabilities}
             onOpenSettings={handleOpenSettings}
+            onNewTaskInWorkspace={handleNewTaskInWorkspace}
             onOpenWorkspace={handleOpenWorkspaceFromSidebar}
             onOpenSession={handleOpenSidebarSession}
             onRenameSession={renamePersistedSession}

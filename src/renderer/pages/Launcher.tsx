@@ -110,6 +110,9 @@ interface LauncherProps {
   attachmentSessionId?: string | null;
   selectedWorkspacePath?: string | null;
   onWorkspaceSelectionChange?: (workspacePath: string | null) => void;
+  /** One-shot generation nonce requesting Launcher to return to chat mode. */
+  chatModeNonce?: number;
+  onChatModeIntentConsumed?: (generation: number) => void;
   /** Opens the app-wide New Agent panel; the launcher never registers folders itself. */
   onOpenNewAgentPanel: () => void;
   recordingBusy?: boolean;
@@ -123,6 +126,8 @@ export default function Launcher({
   attachmentSessionId,
   selectedWorkspacePath,
   onWorkspaceSelectionChange,
+  chatModeNonce,
+  onChatModeIntentConsumed,
   onOpenNewAgentPanel,
   recordingBusy = false,
 }: LauncherProps) {
@@ -156,6 +161,15 @@ export default function Launcher({
   );
 
   const [launcherMode, setLauncherMode] = useState<LauncherMode>('chat');
+  const onChatModeIntentConsumedRef = useRef(onChatModeIntentConsumed);
+  useEffect(() => {
+    onChatModeIntentConsumedRef.current = onChatModeIntentConsumed;
+  }, [onChatModeIntentConsumed]);
+  useEffect(() => {
+    if (chatModeNonce === undefined) return;
+    setLauncherMode('chat');
+    onChatModeIntentConsumedRef.current?.(chatModeNonce);
+  }, [chatModeNonce]);
   const [launchingProjectId, setLaunchingProjectId] = useState<string | null>(
     null,
   );
