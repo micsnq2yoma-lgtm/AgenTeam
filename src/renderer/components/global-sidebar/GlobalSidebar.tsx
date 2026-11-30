@@ -2251,7 +2251,7 @@ function SessionRow({
     <div
       role="treeitem"
       aria-current={active ? 'page' : undefined}
-      className={`global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-4 pr-1 transition-colors ${
+      className={`global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
         active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
       }`}
       data-menu-open={menuOpen || undefined}
@@ -2268,6 +2268,29 @@ function SessionRow({
         setMenu(true);
       }}
     >
+      {/* C1: Branch container has ml-6 (24px) + border-l (1px) + pl-1.5 (6px) = 31px.
+          Positioning this 16px slot at -left-[15px] aligns it to 16-32px (center 24px),
+          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles. */}
+      <span
+        className="pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+        data-global-sidebar-session-status-slot
+        aria-hidden="true"
+      >
+        {waiting && <WaitingActivityDot />}
+        {activity === 'running' && <TabActivityIndicator isGenerating />}
+        {activity === 'completed' && (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+            data-session-status-dot="completed"
+          />
+        )}
+        {activity === 'error' && (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--error)]"
+            data-session-status-dot="error"
+          />
+        )}
+      </span>
       <button
         type="button"
         onClick={onOpen}
@@ -2275,26 +2298,6 @@ function SessionRow({
         title={statusLabel}
         className="flex h-full w-full min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
-        <span
-          className="flex h-4 w-4 shrink-0 items-center justify-center"
-          data-global-sidebar-session-status-slot
-          aria-hidden="true"
-        >
-          {waiting && <WaitingActivityDot />}
-          {activity === 'running' && <TabActivityIndicator isGenerating />}
-          {activity === 'completed' && (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-              data-session-status-dot="completed"
-            />
-          )}
-          {activity === 'error' && (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-[var(--error)]"
-              data-session-status-dot="error"
-            />
-          )}
-        </span>
         <OverflowNameTooltip
           label={displayTitle}
           tooltipLabel={fullTitle}

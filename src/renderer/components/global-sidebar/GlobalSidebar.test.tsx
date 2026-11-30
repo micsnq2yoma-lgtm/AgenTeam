@@ -1691,12 +1691,12 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceRow?.querySelector('[data-global-sidebar-workspace-actions]')).toHaveClass('global-sidebar-workspace-actions');
     const firstSession = screen.getByRole('button', { name: /Session 1/ });
     expect(firstSession.className).toContain('focus-visible:ring-2');
-    expect(firstSession.firstElementChild).toHaveAttribute('data-global-sidebar-session-status-slot');
-    expect(firstSession.querySelector('[data-global-sidebar-session-title]')?.textContent).toBe('Session 1');
+    expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
     expect(firstSession).toHaveTextContent('Telegram');
     expect(firstSession).toHaveTextContent(String(i18n.t('app:sessionTags.cron')));
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
-    expect(firstSessionRow).toHaveClass('h-8');
+    expect(firstSessionRow).toHaveClass('h-8', 'pl-3');
+    expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).toHaveClass('text-sm');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
     expect(screen.getByText('Telegram')).toHaveClass('text-xs', 'font-medium');
