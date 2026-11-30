@@ -64,3 +64,13 @@
   - **截图隐私说明**：T1、T2、T3、T5 截图均折叠了侧边栏项目列表，未出现任何真实历史会话标题；T4、T6、T7 因 T7 需打开真实历史会话（且 T4/T6 截于同一展开状态），侧边栏中包含本机既有项目名和部分历史会话标题。全部截图均不含 API Key 或令牌，且本目录仅用于协作审查，合并时不进入 `main`。
 - **需要 Claude 裁决的问题**：
   - 无。全部阶段（A / B / C）均已完成并推送至 `fix/project-new-task-runtime`，现停下等待 Claude 最终审查（未合并，未开 PR）。
+
+### 清理确认（按 `reviews/stage-c.md` 核查结果）
+
+1. **“默认项目”权限模式已核查并恢复为“请求批准”（`auto`）**：
+   - **核查结果**：检查本机 `~/.agenteam/config.json` 中 `默认项目`（`atmer`，`agentId: d843986c-c3b4-4f89-a000-fa5ae74fd439`）时，其 `runtime` 已为 `builtin`（Claude Agent SDK），但 `permissionMode` 确实被改为了 `fullAgency`（“完全自主”）。
+   - **T1 到 T2 之间变化原因**：第一次运行 T2 脚本（`verify-stage-c-p2.mjs`）时，先在 `默认项目` 上把运行环境从 `Claude Agent SDK`（`builtin`，原权限 `auto` / “请求批准”）切换为 `DeepSeek Harness`（`dsh`），再切回 `Claude Agent SDK`。由于切换运行环境时 `buildRuntimeChangePatch` 会清理跨运行环境不可移植的权限字段，并落盘新运行环境的默认权限（DSH 默认为完全自主，对应 `fullAgency`），导致之后重跑 T2 截取 `t2-before-runtime-switch.png` 时界面已显示“完全自主”。
+   - **恢复操作**：已将 `~/.agenteam/config.json` 中 `默认项目` Agent（`d843986c-c3b4-4f89-a000-fa5ae74fd439`）的 `permissionMode` 恢复为 `auto`（“请求批准”），并回读确认 `runtime: "builtin"`、`permissionMode: "auto"`。
+2. **T2 测试会话确认已不存在**：
+   - 核查 `~/.agenteam/sessions.json`：包含 `stage-c-t2` 的会话数为 **0**；`默认项目`（`atmer`）下仅保留用户原有的 7 条既有历史会话（2026-11-21 至 2026-11-27）。原因是 T2 在开发模式下使用 `DeepSeek Harness` 发送首条消息，开发态二进制在落盘持久化会话前即因 Host identity 校验未通过而终止，未产生持久化测试会话残留。
+
