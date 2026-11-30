@@ -9,7 +9,7 @@
 | 当前阶段 | **阶段 A：核实 + 方案**（还不能写功能代码） |
 | 你要做的 | 1. 从分支 `claude/compassionate-planck-48pty4`（= main `3ff5943` + 本文档）新建工作分支 `feat/sidebar-session-status`。<br>2. 核实第 3 节的代码事实。<br>3. 按第 4 节的方向写方案，逐条回答第 4.4 节的问题，写入 `specs/handoff/sidebar_session_status/stage-a.md`。 |
 | 停止点 | 推送 stage-a.md 后停下，等待 Claude 审查 |
-| 用户已定 | 见第 1 节的两项需求 |
+| 用户已定 | 见第 1 节的两项需求；**结果圆点（红 / 绿）重启 App 后仍要保留，直到用户点开该会话** |
 
 阶段报告放在本目录（`stage-<x>.md`），Claude 的审查意见放在 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main（Claude 收尾时只挑功能提交）。
 
@@ -30,6 +30,7 @@
    - **生成中**：圆点为**橙色并闪烁**（现在是绿色闪烁）。
    - **结果输出后**：**红点 = 失败**，**绿点 = 完成**。
    - **用户点开这个会话后，圆点消失**。
+   - **重启 App 后，没点开过的红 / 绿圆点仍然保留**（用户补充决定）。生成中的橙色圆点不需要跨重启保留，因为重启后不会再有运行中的回合。
 
 ## 2. 基线与必读
 - 基线：main `3ff5943`
@@ -73,9 +74,15 @@
 ### 4.2 状态圆点：数据（跨 Rust / Node / Renderer）
 - **"完成未查看"必须由现有 owner `SessionActivityRegistry` 持有**：新增一个状态（例如 `Completed`），`ActivityReport::Complete` 投影为它，保留规则和 `Error` 一致（`Idle` 不能覆盖、`retire` 不清除、新一轮 `Running` 覆盖、`acknowledge` 清除）。**不要**在 Renderer 里根据"running → 没状态"的变化去推断完成，那样会产生第二个 owner，Sidecar 退役、迁移这些场景也会判断错。
 - `Stopped`（用户主动停止）：**不显示圆点**，维持"没有状态"。如果你认为应该显示，在方案里提出来。
+- **持久化（用户要求重启后保留）**：推荐由 `SessionActivityRegistry` 自己负责：只把"结果类"条目（`Completed`、`Error`）落盘到 App 数据目录下的一个小 JSON 文件；`Running` / `WaitingForUser` 不落盘。启动时加载这些结果条目，作为 registry 的初始状态（重启后旧的 generation 已经没有意义，加载进来的条目要能被任何 generation 的新 `Running` 覆盖）。`acknowledge`、新一轮 `Running`、会话删除时都要同步删除对应条目并写盘。
+  - 理由：这个"未查看结果"属于 App 级的提示状态，owner 本来就是这个 registry；放进会话元数据（sessions.json）需要在没有 Sidecar 时跨进程写元数据，路径更长，竞态也更多。如果你核实后认为放在会话元数据里更合适，在方案里给出理由，由 Claude 裁决。
+  - 写盘必须用仓库已有的原子写入 helper（见 `pit_of_success.md` 的原子写入 / 文件锁章节，Rust 侧已有 `crate::task::write_atomic_text` 等实现，选择符合规范的那个），不要自己写 `fs::write`。写盘失败要记日志，但不能影响内存里的状态和事件推送。
+  - 文件损坏或格式不对时：记日志，按空状态启动，不能导致 App 启动失败。
+  - **不能无限增长**：会话删除时要清理对应条目（在 Rust 删除会话的生命周期里挂钩，先查清楚删除路径在哪，例如 `sidecar/session_lifecycle.rs` 或删除协调代码），另外加一个合理的条目数上限或其他兜底。
+  - 启动时要先加载文件，再让 `cmd_session_activity_snapshot` 返回结果，Renderer 现有的"先监听再读快照"流程不用改。
 - `acknowledge` 扩展为同时清除 `Error` 和 `Completed`。命令可以改名（例如 `cmd_acknowledge_session_result`），但要同步修改所有调用方和测试，不能留下两个命令。
 - **正在看的会话**：用户正停留在某个会话时，它完成或出错不应该留下圆点。在方案里说明怎么做：例如当前会话的 activity 变成 `completed` / `error` 时也调用 acknowledge，或者其他更好的办法。顺带修掉 3.3 里提到的 error 一直挂着的问题。
-- 同步更新 `session_architecture.md` §6.5 的描述。
+- 同步更新 `session_architecture.md` §6.5 的描述：原文"App 重启清空所有活动"要改为"重启清空运行类状态，结果类状态（completed / error）持久化，直到被查看"，并写明落盘文件的位置和 owner。
 
 ### 4.3 状态圆点：展示
 - 会话行最左侧固定预留一个圆点槽位，**与项目行图标的左边缘对齐**。圆点出现或消失时，标题不能左右跳动。
@@ -92,11 +99,12 @@
 5. 3.3 中列出的所有 activity 读取方（包括 Rust 侧）加上 `completed` 之后是否会被误判为"忙碌 / 活跃"？逐个列出，并说明怎么改。
 6. `Complete` 上报在 Node 侧是否只在**真正成功**的 terminal 时发出？请对照 `session-activity-policy.ts` 和各 runtime adapter 核实；如果有"失败却报 Complete"的路径，列出来。
 7. 收藏按钮放在哪里、hover 和常驻时各是什么样子、和时间 / "…"按钮怎么排布？请描述清楚，可以附 ASCII 草图。
-8. 改动文件清单、准备新增的测试（见第 5 节）。
+8. **持久化**：文件放在哪里（路径、命名）、用哪个原子写入 helper、启动时在哪里加载（确保在第一次快照之前）、删除会话时在哪里清理、条目数上限是多少；如果你主张放进会话元数据，说明理由。
+9. 改动文件清单、准备新增的测试（见第 5 节）。
 
 ## 5. 验收标准
 ### 自动化（阶段 B）
-- **Rust**（`session_activity.rs` 已有单元测试，在同一文件扩展）：`Complete` → completed；`Idle` 不覆盖 completed；`retire` 不清除 completed；新一轮 `Running` 覆盖 completed；`acknowledge` 清除 completed 和 error；`Stopped` → 没有状态。跑 `cargo test`（相关 crate）和 `cargo clippy`，工具链以 `rust-toolchain.toml` 为准。
+- **Rust**（`session_activity.rs` 已有单元测试，在同一文件扩展）：`Complete` → completed；`Idle` 不覆盖 completed；`retire` 不清除 completed；新一轮 `Running` 覆盖 completed；`acknowledge` 清除 completed 和 error；`Stopped` → 没有状态。持久化：结果条目写盘后能在新的 registry 实例中加载回来；running / waiting 不会被加载；加载的条目会被新 generation 的 `Running` 覆盖；acknowledge / 删除会话后文件里也没有了；文件损坏时按空状态启动；超过上限时按规则淘汰。测试用临时目录，不能碰真实用户目录。跑 `cargo test`（相关 crate）和 `cargo clippy`，工具链以 `rust-toolchain.toml` 为准。
 - **Renderer**：
   - 会话行在 running / completed / error / waiting / 无状态五种情况下的圆点（`data-*` 属性、颜色 token 的 class、无障碍文字）。
   - 圆点槽位常驻，标题位置不变。
@@ -118,7 +126,8 @@
 | S7 | 停留在会话 B 中等它完成 | 不留下圆点 |
 | S8 | 生成中点"停止" | 不显示结果圆点 |
 | S9 | 深色主题下重复 S3–S6 | 颜色清晰可辨 |
-| S10 | 重启 App | 结果圆点清空（按设计，只存在内存里） |
+| S10 | 让会话 C 完成、会话 D 失败，都不点开，然后完全退出并重启 App | C 仍是绿点、D 仍是红点；点开后各自消失，再重启也不会回来 |
+| S11 | 一个有结果圆点的会话，删除它后重启 App | 不报错，被删除的会话不会残留 |
 
 ## 6. 回报模板
 ```
@@ -129,17 +138,17 @@
 - 改动文件列表（阶段 B 起）：
 - diff 或已推送的分支名：
 - 测试 / lint / typecheck / cargo 命令与结果（贴原文，失败也照实贴）：
-- 手动验收结果（阶段 C：S1–S10 逐条写 通过 / 失败 / 未测，附截图路径和 MD5）：
+- 手动验收结果（阶段 C：S1–S11 逐条写 通过 / 失败 / 未测，附截图路径和 MD5）：
 - 偏离方案之处或不确定点：
 - 需要 Claude 裁决的问题：
 ```
 
 ## 7. 必须停下来回报的情况
 - 第 3 节的事实和代码不符，尤其是 activity 读取方比 3.3 列出的多，并且有 Rust 侧的读取方
-- 需要新增状态 owner、新的事件或通信方式、持久化（例如把"完成未查看"写进磁盘），或者修改 Sidecar / Session 生命周期
+- 需要新增状态 owner、新的事件或通信方式，或者修改 Sidecar / Session 生命周期（4.2 中由 registry 自己落盘结果条目是用户已经批准的，不在此列；但如果你要改成其他持久化位置，先回报）
 - Node 侧需要修改 `Complete` 的上报语义
 - 需要修改收藏的存储或写入路径
-- 改动超出侧栏会话行 / 项目行、`TabActivityIndicator` / `UnreadNotificationIndicator`、`useSessionActivity`、`session_activity.rs` 和 acknowledge 调用方、相关文档与 i18n
+- 改动超出侧栏会话行 / 项目行、`TabActivityIndicator` / `UnreadNotificationIndicator`、`useSessionActivity`、`session_activity.rs`（含其持久化与启动加载）和 acknowledge 调用方、删除会话时的清理挂钩、相关文档与 i18n
 
 ## 8. Git 约定
 - 在 `feat/sidebar-session-status` 上工作，不在 main 上提交，不开 PR，不合并。
