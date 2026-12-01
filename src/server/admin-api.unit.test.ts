@@ -2788,7 +2788,8 @@ describe('admin-api agent set configuration intent', () => {
     const { handleAgentSet, handleAgentShow } = await import('./admin-api');
     expect(await handleAgentSet({ id: 'inherit', key: 'providerId', value: 'deepseek' })).toMatchObject({ success: true });
     expect(await handleAgentShow({ id: 'inherit' })).toMatchObject({
-      success: true, data: { effectiveDefaults: { runtime: 'dsh', providerId: 'deepseek' } },
+      // Integrated DSH is retired, so the inherited DSH default resolves to the SDK.
+      success: true, data: { effectiveDefaults: { runtime: 'builtin', providerId: 'deepseek' } },
     });
   });
 
@@ -4431,7 +4432,7 @@ describe('admin-api Agent / Session discovery', () => {
     ]);
   });
 
-  it('reports DSH Agent defaults and Session history as Integrated Product identity', async () => {
+  it('reports a retired DSH Agent default as the SDK while keeping DSH Session history', async () => {
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-dsh',
@@ -4469,11 +4470,10 @@ describe('admin-api Agent / Session discovery', () => {
         effectiveDefaults: {
           scope: 'agent-default-for-future-sessions',
           permissionModeSource: 'agent-config',
-          runtime: 'dsh',
-          runtimeSource: 'integrated',
+          // Future Sessions of an unmigrated DSH Agent start on the SDK.
+          runtime: 'builtin',
           providerId: 'deepseek',
           model: 'deepseek-v4-flash',
-          permissionMode: 'full-autonomous',
         },
       },
     });

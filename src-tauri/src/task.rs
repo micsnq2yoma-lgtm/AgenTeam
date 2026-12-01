@@ -2379,6 +2379,7 @@ impl TaskStore {
                 task.last_scheduled_at = task.last_executed_at;
                 changed = true;
             }
+            changed |= retire_dsh_runtime_override(task);
             if !matches!(task.status, TaskStatus::Running | TaskStatus::Verifying) {
                 continue;
             }
@@ -4749,6 +4750,9 @@ fn validate_task_execution_routing(
     runtime: &Option<String>,
     runtime_config: &Option<serde_json::Value>,
 ) -> Result<(), String> {
+    if runtime.as_deref() == Some("dsh") {
+        return Err("runtime dsh has been retired; use builtin or an external runtime".to_string());
+    }
     validate_task_provider_routing(provider_id, model, runtime)?;
     let Some(config) = runtime_config.as_ref() else {
         return Ok(());
@@ -4768,24 +4772,34 @@ fn validate_task_execution_routing(
     let source = source_value
         .as_str()
         .ok_or_else(|| "runtimeConfig.source must be a string".to_string())?;
-    if !matches!(source, "integrated" | "system-cli" | "managed-provider") {
+    if !matches!(source, "system-cli" | "managed-provider") {
         return Err(format!(
-            "invalid runtimeConfig.source '{source}'; valid values: integrated, system-cli, managed-provider"
+            "invalid runtimeConfig.source '{source}'; valid values: system-cli, managed-provider"
         ));
-    }
-    if source == "integrated" && runtime.as_deref() != Some("dsh") {
-        return Err("runtimeConfig.source=integrated requires runtime=dsh".to_string());
     }
     if source == "managed-provider" && runtime.as_deref() != Some("codex") {
         return Err("runtimeConfig.source=managed-provider requires runtime=codex".to_string());
     }
-    if runtime.as_deref() == Some("dsh") && source != "integrated" {
-        return Err(
-            "runtime=dsh requires runtimeConfig.source=integrated when source is explicit"
-                .to_string(),
-        );
-    }
     Ok(())
+}
+
+/// Integrated DSH was retired. A Task that pinned it now inherits its Agent's
+/// Runtime (the builtin SDK unless the Agent chose an external CLI): the
+/// override and its DSH-only runtimeConfig are dropped once at load.
+fn retire_dsh_runtime_override(task: &mut Task) -> bool {
+    let pinned_dsh = task.runtime.as_deref() == Some("dsh")
+        || task
+            .runtime_config
+            .as_ref()
+            .and_then(|config| config.get("source"))
+            .and_then(serde_json::Value::as_str)
+            == Some("integrated");
+    if !pinned_dsh {
+        return false;
+    }
+    task.runtime = None;
+    task.runtime_config = None;
+    true
 }
 
 /// Validate the execution-routing slice of a Task update against the current
@@ -8168,13 +8182,14 @@ mod tests {
             "model": "glm-4.7",
         }));
         assert!(
-            validate_task_execution_routing(&None, &None, &Some("dsh".into()), &integrated,)
-                .is_ok()
+            validate_task_execution_routing(&None, &None, &Some("dsh".into()), &None)
+                .unwrap_err()
+                .contains("retired")
         );
         assert!(
             validate_task_execution_routing(&None, &None, &Some("codex".into()), &integrated,)
                 .unwrap_err()
-                .contains("requires runtime=dsh")
+                .contains("invalid runtimeConfig.source")
         );
         let managed = Some(serde_json::json!({
             "source": "managed-provider",
@@ -8196,14 +8211,25 @@ mod tests {
         )
         .unwrap_err()
         .contains("invalid runtimeConfig.source"));
-        assert!(validate_task_execution_routing(
-            &None,
-            &None,
-            &Some("dsh".into()),
-            &Some(serde_json::json!({ "source": "system-cli" })),
-        )
-        .unwrap_err()
-        .contains("requires runtimeConfig.source=integrated"));
+    }
+
+    #[tokio::test]
+    async fn retired_dsh_override_falls_back_to_the_agent_runtime() {
+        ensure_test_docs_root();
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("workspace");
+        std::fs::create_dir_all(&ws).unwrap();
+        let store = TaskStore::new(dir.path().join("data"));
+        let mut task = store.create_direct(sample_direct_input(&ws)).await.unwrap();
+        assert!(!retire_dsh_runtime_override(&mut task));
+        task.runtime = Some("dsh".into());
+        task.runtime_config = Some(serde_json::json!({ "source": "integrated", "model": "x" }));
+        assert!(retire_dsh_runtime_override(&mut task));
+        assert!(task.runtime.is_none() && task.runtime_config.is_none());
+        assert!(!retire_dsh_runtime_override(&mut task));
+        task.runtime = Some("codex".into());
+        task.runtime_config = Some(serde_json::json!({ "source": "managed-provider" }));
+        assert!(!retire_dsh_runtime_override(&mut task));
     }
 
     #[tokio::test]

@@ -109,14 +109,6 @@ if [ "$MODE" != "prepare" ]; then npm run typecheck; fi
 # target's staging. The native preparation owner retains its verified cache.
 npm run build:tsx-runtime -- linux x64
 "${PROJECT_DIR}/scripts/download_nodejs.sh"
-if [ "$MODE" != "prepare" ]; then
-    if [ "$DSH_SOURCE" = "local" ]; then
-        node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" \
-            --source local --handoff "$DSH_HANDOFF" --target linux-x64
-    else
-        node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" --source release --target linux-x64
-    fi
-fi
 node "${PROJECT_DIR}/scripts/stage-claude-sdk-linux.mjs"
 
 npm run build:sharp-runtime -- linux x64

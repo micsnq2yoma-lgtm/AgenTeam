@@ -306,27 +306,6 @@ validate_macho_binary() {
     return 0
 }
 
-# DSH handoff is verified before staging. Sign only this target's mutable copy;
-# nested resource binaries are not signed by Tauri's outer App signature.
-sign_dsh_runtime() {
-    local DSH_DIR="${PROJECT_DIR}/src-tauri/resources/integrated-runtimes/dsh"
-    local BINARY
-    local BINARY_TYPE
-    local SIGNED_COUNT=0
-
-    while IFS= read -r -d '' BINARY; do
-        BINARY_TYPE=$(file -b "$BINARY") || return 1
-        case "$BINARY_TYPE" in
-            *Mach-O*) ;;
-            *) continue ;;
-        esac
-        echo -e "    ${CYAN}签名 DSH: ${BINARY#${DSH_DIR}/}${NC}"
-        codesign --force --options runtime --timestamp \
-            --sign "$APPLE_SIGNING_IDENTITY" "$BINARY" || return 1
-        SIGNED_COUNT=$((SIGNED_COUNT + 1))
-    done < <(find "$DSH_DIR" -type f -print0)
-    echo -e "    ${GREEN}✓ DSH 原生文件签名完成 (${SIGNED_COUNT} 个)${NC}"
-}
 
 prepare_sharp_runtime() {
     local ARCH="$1"
@@ -413,9 +392,6 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
 
     echo -e "  ${CYAN}确保 Node.js 匹配目标架构 (${NODE_TARGET_ARCH})...${NC}"
     "${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$NODE_TARGET_ARCH"
-    node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" \
-        --source release --target "darwin-${NODE_TARGET_ARCH}"
-    sign_dsh_runtime
     npm run build:assets
     node "${PROJECT_DIR}/scripts/prepare-cliproxy.mjs" "darwin-${NODE_TARGET_ARCH}"
 
@@ -526,8 +502,8 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
 done
 
 # 产物已在各自 target 构建时复制完毕。收尾时一起恢复主机架构的
-# Node、DSH 和绑定其身份的业务 bundle，避免本地启动把主机 Node
-# 与最后一个 target 的原生 DSH 混用。这里不修改已打包的产物。
+# Node 和业务 bundle，避免本地启动混用最后一个 target 的资源。
+# 这里不修改已打包的产物。
 if [[ "$(uname -m)" == "arm64" ]]; then
     HOST_NODE_TARGET_ARCH="arm64"
 else
@@ -536,8 +512,6 @@ fi
 echo ""
 echo -e "${CYAN}恢复本地运行资源到当前主机架构 (${HOST_NODE_TARGET_ARCH})...${NC}"
 "${PROJECT_DIR}/scripts/download_nodejs.sh" --target "$HOST_NODE_TARGET_ARCH"
-node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" \
-    --source release --target "darwin-${HOST_NODE_TARGET_ARCH}"
 npm run build:assets
 node "${PROJECT_DIR}/scripts/prepare-cliproxy.mjs" "darwin-${HOST_NODE_TARGET_ARCH}"
 

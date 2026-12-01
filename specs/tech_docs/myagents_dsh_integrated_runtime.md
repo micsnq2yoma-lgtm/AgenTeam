@@ -1,5 +1,11 @@
 # Integrated DSH 接入架构
 
+> **已下线（2026-12-01，用户决定）。** 产品不再下载、打包或启动 DSH：
+> - 发行版策略 `src/shared/integrated-runtimes/distribution-policy.json` 只允许 `claude-agent-sdk`；构建脚本、`tauri.conf.json` 资源与 `tauri:dev` / `tauri:build` 不再准备 DSH。
+> - 期望配置：启动迁移 `src/server/migrations/retire-dsh-runtime.ts` 把全局默认、Agent 与 IM 渠道覆盖改为内置 SDK；Rust TaskStore 载入时清除 Task 的 DSH 覆盖。迁移前残留的 DSH 偏好由 TS resolver 与 Rust `runtime_identity` / IM 投影一致回落到内置 SDK。
+> - 冻结的 Session 绑定不改写：Rust SidecarManager 以 `RUNTIME_BINDING_INCOMPATIBLE` 拒绝启动旧 DSH 会话，历史记录保留；删除旧 DSH 会话只删除产品记录，DSH 原生存储留在磁盘。
+> - 下文描述的接入代码仍在仓库中但不可达，属于待删除的死代码（第二步清理）。
+
 > 本文描述当前客户端如何接入 MyAgents-dsh：进程与数据 owner、协议准入、配置、交互、历史恢复和联合 mutation。安装版本、方法、字段及能力以 Release 选择、effective lock、生成契约和实现为准；发布记录与验收流水账不属于本文。
 
 ## 1. 职责与进程

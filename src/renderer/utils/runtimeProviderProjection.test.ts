@@ -90,8 +90,9 @@ describe('describeExecutionRuntime', () => {
     const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');
     expect(describeExecutionRuntime('dsh', provider('codex-sub'))).toEqual({ runtime: 'codex', source: 'managed-provider' });
     expect(describeExecutionRuntime('builtin', provider('codex-sub'))).toEqual({ runtime: 'codex', source: 'managed-provider' });
-    expect(describeExecutionRuntime('dsh', provider('deepseek'))).toEqual({ runtime: 'dsh' });
-    expect(describeExecutionRuntime('dsh', undefined)).toEqual({ runtime: 'dsh' });
+    // Integrated DSH is retired: a stored DSH base executes on the builtin SDK.
+    expect(describeExecutionRuntime('dsh', provider('deepseek'))).toEqual({ runtime: 'builtin' });
+    expect(describeExecutionRuntime('dsh', undefined)).toEqual({ runtime: 'builtin' });
   });
   it('shows a fixed-owner provider as the Claude Agent SDK under DSH, and ignores provider models under an External CLI', async () => {
     const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');

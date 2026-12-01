@@ -169,7 +169,8 @@ mod tests {
     #[test]
     fn developer_default_override_must_be_allowed_by_the_distribution() {
         let policy = policy();
-        assert_eq!(policy.default_runtime_for_override(Some("dsh")), "dsh");
+        // DSH was retired from the shipped distribution, so it cannot be the default.
+        assert_eq!(policy.default_runtime_for_override(Some("dsh")), "builtin");
         assert_eq!(
             policy.default_runtime_for_override(Some("future-runtime")),
             "builtin"

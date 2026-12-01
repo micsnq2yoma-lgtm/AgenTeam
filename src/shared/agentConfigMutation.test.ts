@@ -7,6 +7,7 @@ import type { AgentConfig } from './types/agent';
 const agent: AgentConfig = { id: 'a', name: 'test', enabled: false, permissionMode: 'auto', runtime: 'codex', channels: [], runtimeConfig: { model: 'model-b', permissionMode: 'full-auto', envPolicy: { proxy: 'terminal' } } };
 
 describe('Agent execution edits at the config writer', () => {
+  // Integrated DSH is retired: a stored DSH base now resolves to the builtin SDK.
   it.each([['runtime', 'model'], ['model', 'runtime']] as const)(
     'preserves the DSH preference and managed model when choosing %s then %s', (first, second) => {
       const model = createRuntimeBackedProviderIdentity({ providerId: 'codex-sub', model: 'gpt-example' });
@@ -15,18 +16,18 @@ describe('Agent execution edits at the config writer', () => {
       for (const action of [first, second]) {
         current = { ...current, ...resolveAgentConfigMutation(current, changes[action]) };
       }
-      expect(resolveAgentRuntimeSelection(current)).toBe('dsh');
+      expect(resolveAgentRuntimeSelection(current)).toBe('builtin');
       expect(agentUsesManagedCodexProvider(current)).toBe(true);
       expect(current.model).toBe(model.model);
       current = { ...current, ...resolveAgentConfigMutation(current, { providerId: 'deepseek', model: 'deepseek-example' }) };
-      expect(resolveAgentRuntimeSelection(current)).toBe('dsh');
+      expect(resolveAgentRuntimeSelection(current)).toBe('builtin');
       expect(agentUsesManagedCodexProvider(current)).toBe(false);
     },
   );
   it('preserves Claude plan permissions when changing the base under a fixed Claude model', () => {
     const current: AgentConfig = { ...agent, runtime: 'builtin', providerId: 'anthropic-sub', permissionMode: 'plan' };
     const next = { ...current, ...resolveAgentConfigMutation(current, { runtime: 'dsh' }) };
-    expect(resolveAgentRuntimeSelection(next)).toBe('dsh');
+    expect(resolveAgentRuntimeSelection(next)).toBe('builtin');
     expect(next.permissionMode).toBe('plan');
   });
   it('keeps following the global default across a managed model round trip', () => {
@@ -36,7 +37,7 @@ describe('Agent execution edits at the config writer', () => {
       { providerId: 'deepseek', model: 'deepseek-example' },
     ]) {
       current = { ...current, ...resolveAgentConfigMutation(current, intent) };
-      expect(resolveAgentRuntimeSelection(current, 'dsh')).toBe('dsh');
+      expect(resolveAgentRuntimeSelection(current, 'dsh')).toBe('builtin');
       expect(resolveAgentRuntimeSelection(current, 'claude-agent-sdk')).toBe('builtin');
     }
   });
@@ -45,7 +46,7 @@ describe('Agent execution edits at the config writer', () => {
       ...agent, providerId: 'codex-sub', runtime: 'dsh', runtimePreference: { family: 'integrated', id: 'dsh' },
       permissionMode: 'plan', runtimeConfig: { reasoningEffort: 'high', envPolicy: { proxy: 'terminal' } },
     };
-    expect(resolveAgentRuntimeSelection(current)).toBe('dsh');
+    expect(resolveAgentRuntimeSelection(current)).toBe('builtin');
     expect(agentUsesManagedCodexProvider(current)).toBe(true);
     const next = { ...current, ...resolveAgentConfigMutation(current, { runtime: 'builtin' }) };
     expect(resolveAgentRuntimeSelection(next)).toBe('builtin');

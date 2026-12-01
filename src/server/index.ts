@@ -11594,6 +11594,15 @@ description: >
             // policy or a failed identity migration must keep readiness closed;
             // neither is a best-effort cleanup task.
             await import('../shared/integrated-runtimes/distribution-policy');
+            // DSH was retired: move desired-state config to the builtin SDK
+            // before the binding migration projects Agent preferences.
+            const { retireDshRuntimeConfig } = await import('./migrations/retire-dsh-runtime');
+            const dshResult = await retireDshRuntimeConfig();
+            if (dshResult.defaultMigrated || dshResult.collaborationDropped || dshResult.migratedAgentIds.length > 0) {
+              console.log(
+                `[migration] Retired DSH: default=${dshResult.defaultMigrated} collaboration=${dshResult.collaborationDropped} agents=${dshResult.migratedAgentIds.join(',') || 'none'}`,
+              );
+            }
             const { migrateAgentRuntimePreferences } = await import(
               './migrations/migrate-runtime-bindings'
             );

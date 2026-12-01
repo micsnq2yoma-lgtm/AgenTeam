@@ -1373,7 +1373,9 @@ fn runtime_from_preference(
 ) -> Result<(String, Option<String>), String> {
     match (preference.family.as_str(), preference.id.as_str()) {
         ("integrated", "claude-agent-sdk") => Ok(("builtin".to_string(), None)),
-        ("integrated", "dsh") => Ok(("dsh".to_string(), Some("integrated".to_string()))),
+        // Integrated DSH was retired: a not-yet-migrated desired preference
+        // falls back to the builtin SDK instead of disabling the bot.
+        ("integrated", "dsh") => Ok(("builtin".to_string(), None)),
         ("external", runtime @ ("claude-code" | "codex" | "antigravity")) => {
             Ok((runtime.to_string(), Some("system-cli".to_string())))
         }
@@ -1582,11 +1584,15 @@ impl ChannelConfigRust {
                 Self::runtime_config_for_preference(runtime_config, source.as_deref()),
             ));
         }
-        let runtime = agent.runtime.clone().unwrap_or_else(|| {
-            policy
-                .default_runtime_for_override(agent.default_integrated_runtime.as_deref())
-                .to_string()
-        });
+        let runtime = agent
+            .runtime
+            .clone()
+            .filter(|runtime| runtime != "dsh")
+            .unwrap_or_else(|| {
+                policy
+                    .default_runtime_for_override(agent.default_integrated_runtime.as_deref())
+                    .to_string()
+            });
         Ok((Some(runtime), runtime_config))
     }
 
@@ -1918,6 +1924,8 @@ mod tests {
 
     #[test]
     fn integrated_dsh_preference_projects_complete_im_runtime_identity() {
+        // Integrated DSH is retired: an unmigrated DSH preference keeps the bot
+        // enabled on the builtin SDK instead of failing closed.
         let mut agent = base_agent();
         agent.runtime = Some("dsh".to_string());
         agent.runtime_preference = Some(RuntimePreferenceRust {
@@ -1927,26 +1935,15 @@ mod tests {
 
         let config = base_channel().to_im_config(&agent);
 
-        assert_eq!(config.runtime.as_deref(), Some("dsh"));
+        assert_eq!(config.runtime.as_deref(), Some("builtin"));
         assert_eq!(
             config.runtime_identity(),
             ImRuntimeIdentity {
-                runtime: "dsh".to_string(),
-                runtime_source: Some("integrated".to_string()),
+                runtime: "builtin".to_string(),
+                runtime_source: None,
             }
         );
         assert!(config.enabled);
-        assert_eq!(config.permission_mode, "full-autonomous");
-
-        let mut channel = base_channel();
-        channel.overrides = Some(ChannelOverrides {
-            permission_mode: Some("workspace-autonomous".to_string()),
-            ..Default::default()
-        });
-        assert_eq!(
-            channel.to_im_config(&agent).permission_mode,
-            "full-autonomous"
-        );
     }
 
     #[test]
@@ -1980,10 +1977,10 @@ mod tests {
 
         let config = base_channel().to_im_config(&agent);
 
-        assert_eq!(config.runtime.as_deref(), Some("dsh"));
+        assert_eq!(config.runtime.as_deref(), Some("builtin"));
         assert_eq!(
             config.runtime_identity().runtime_source.as_deref(),
-            Some("integrated")
+            None,
         );
 
         agent.runtime = Some("builtin".to_string());
@@ -2058,7 +2055,7 @@ mod tests {
 
         agent.provider_id = Some("xai-sub".to_string());
         let grok = base_channel().to_im_config(&agent);
-        assert_eq!(grok.runtime.as_deref(), Some("dsh"));
+        assert_eq!(grok.runtime.as_deref(), Some("builtin"));
     }
 
     #[test]
@@ -2090,10 +2087,10 @@ mod tests {
 
         let config = channel.to_im_config(&agent);
 
-        assert_eq!(config.runtime.as_deref(), Some("dsh"));
+        assert_eq!(config.runtime.as_deref(), Some("builtin"));
         assert_eq!(
             config.runtime_identity().runtime_source.as_deref(),
-            Some("integrated"),
+            None,
         );
     }
 

@@ -117,6 +117,10 @@ fn admit_runtime_identity_for(
     }
     if policy.allows_runtime(&identity.runtime, identity.runtime_source.as_deref()) {
         identity
+    } else if identity.runtime == "dsh" {
+        RuntimeIdentity::incompatible(
+            "Integrated DSH has been retired. This Session's history is kept, but it cannot continue; start a new Session.",
+        )
     } else {
         RuntimeIdentity::incompatible(format!(
             "Runtime {}/{} is not included in this distribution",
@@ -182,7 +186,10 @@ fn runtime_identity_from_preference(
     let id = non_empty_string(preference.get("id")).ok_or("runtimePreference.id is missing")?;
     match (family, id) {
         ("integrated", "claude-agent-sdk") => Ok(RuntimeIdentity::new(Some("builtin"), None)),
-        ("integrated", "dsh") => Ok(RuntimeIdentity::new(Some("dsh"), Some("integrated"))),
+        // Integrated DSH was retired: desired-state preferences fall back to
+        // the builtin SDK for new Sessions. Frozen Session bindings are not
+        // affected and are refused by the distribution admission instead.
+        ("integrated", "dsh") => Ok(RuntimeIdentity::new(Some("builtin"), None)),
         ("external", runtime @ ("claude-code" | "codex" | "antigravity")) => {
             Ok(RuntimeIdentity::new(Some(runtime), Some("system-cli")))
         }
@@ -218,7 +225,8 @@ fn runtime_identity_from_legacy_agent(
             Ok(RuntimeIdentity::new(Some(runtime), Some("system-cli")))
         }
         "dsh" if runtime_source.is_none() || runtime_source == Some("integrated") => {
-            Ok(RuntimeIdentity::new(Some("dsh"), Some("integrated")))
+            // Retired runtime: new Sessions for an unmigrated Agent use the SDK.
+            Ok(RuntimeIdentity::new(Some("builtin"), None))
         }
         _ => Err(format!("unsupported legacy Agent Runtime shape: {runtime}")),
     }
@@ -946,6 +954,19 @@ mod tests {
         assert_eq!(identity.runtime_source.as_deref(), Some("system-cli"));
     }
 
+    /// Precedence rules are policy-agnostic; exercise them with a distribution
+    /// that still admits DSH (the shipped policy retired it).
+    fn dsh_enabled_policy() -> crate::runtime_distribution_policy::RuntimeDistributionPolicy {
+        crate::runtime_distribution_policy::RuntimeDistributionPolicy::parse(
+            r#"{"schemaVersion":1,"allowedIntegratedRuntimes":["claude-agent-sdk","dsh"],"allowedExternalRuntimes":["claude-code","codex","antigravity"],"defaultIntegratedRuntime":"claude-agent-sdk","selectorAvailability":"always"}"#,
+        )
+        .expect("test policy")
+    }
+
+    fn resolve_with_dsh_policy(cfg: &serde_json::Value, agent_id: &str) -> Option<RuntimeIdentity> {
+        resolve_agent_runtime_identity_by_id_with_policy(cfg, agent_id, &dsh_enabled_policy())
+    }
+
     #[test]
     fn unset_agent_uses_configured_integrated_default() {
         let config = serde_json::json!({
@@ -960,8 +981,8 @@ mod tests {
 
         let identity = resolve_agent_runtime_identity_by_id_from_value(&config, "ordinary")
             .expect("configured default identity");
-        assert_eq!(identity.runtime, "dsh");
-        assert_eq!(identity.runtime_source.as_deref(), Some("integrated"));
+        assert_eq!(identity.runtime, "builtin");
+        assert_eq!(identity.runtime_source, None);
     }
 
     #[test]
@@ -976,7 +997,7 @@ mod tests {
         });
         for id in ["sdk", "sdk-preference", "fixed-provider"] {
             assert_eq!(
-                resolve_agent_runtime_identity_by_id_from_value(&config, id).unwrap().runtime,
+                resolve_with_dsh_policy(&config, id).unwrap().runtime,
                 "builtin"
             );
         }
@@ -985,8 +1006,8 @@ mod tests {
             "agents": [{ "id": "dsh", "runtimePreference": { "family": "integrated", "id": "dsh" } }]
         });
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "dsh").unwrap().runtime,
-            "dsh"
+            resolve_with_dsh_policy(&config, "dsh").unwrap().runtime,
+            "builtin"
         );
     }
 
@@ -1058,35 +1079,35 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "dsh")
+            resolve_with_dsh_policy(&config, "dsh")
                 .expect("DSH identity")
                 .runtime,
-            "dsh"
+            "builtin"
         );
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "anthropic-sub")
+            resolve_with_dsh_policy(&config, "anthropic-sub")
                 .expect("Claude constraint")
                 .runtime,
             "builtin"
         );
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "antigravity")
+            resolve_with_dsh_policy(&config, "antigravity")
                 .expect("Antigravity API route")
                 .runtime,
-            "dsh"
+            "builtin"
         );
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "anthropic-api")
+            resolve_with_dsh_policy(&config, "anthropic-api")
                 .expect("Claude API constraint")
                 .runtime,
             "builtin"
         );
-        let managed = resolve_agent_runtime_identity_by_id_from_value(&config, "managed")
+        let managed = resolve_with_dsh_policy(&config, "managed")
             .expect("managed Codex constraint");
         assert_eq!(managed.runtime, "codex");
         assert_eq!(managed.runtime_source.as_deref(), Some("managed-provider"));
         assert_eq!(
-            resolve_agent_runtime_identity_by_id_from_value(&config, "external-wins")
+            resolve_with_dsh_policy(&config, "external-wins")
                 .expect("explicit External preference")
                 .runtime,
             "claude-code"
@@ -1198,12 +1219,14 @@ mod tests {
         }])
         .to_string();
 
+        // Integrated DSH is retired: its frozen binding is still recognized as
+        // DSH (never silently treated as the builtin SDK) but is refused.
         let identity = resolve_session_runtime_identity_full_from_json("dsh-session", &content)
             .expect("DSH binding identity");
-        assert_eq!(identity.runtime, "dsh");
-        assert_eq!(identity.runtime_source.as_deref(), Some("integrated"));
-        assert!(identity.runtime_binding_json.is_some());
-        assert_eq!(identity.compatibility_error, None);
+        assert!(identity
+            .compatibility_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Integrated DSH has been retired")));
     }
 
     #[test]

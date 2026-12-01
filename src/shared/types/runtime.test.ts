@@ -51,20 +51,22 @@ describe('resolveEffectiveRuntime', () => {
   // Mirrors the Rust spawn-time policy in
   // src-tauri/src/sidecar/runtime_identity.rs — keep in sync.
 
+  // Integrated DSH is retired from the shipped policy: desired DSH choices
+  // and a configured DSH default now resolve to the builtin SDK.
   test('an Agent without a choice follows the configured Integrated default', () => {
     expect(resolveEffectiveRuntime(undefined)).toBe('builtin');
-    expect(resolveEffectiveRuntime(undefined, undefined, undefined, undefined, undefined, 'dsh')).toBe('dsh');
+    expect(resolveEffectiveRuntime(undefined, undefined, undefined, undefined, undefined, 'dsh')).toBe('builtin');
     expect(resolveEffectiveRuntime(undefined, undefined, undefined, undefined, undefined, 'future-runtime')).toBe('builtin');
   });
 
   test('an explicit Integrated choice wins over the global default', () => {
     expect(resolveEffectiveRuntime('builtin', undefined, undefined, undefined, undefined, 'dsh')).toBe('builtin');
-    expect(resolveEffectiveRuntime('dsh', undefined, undefined, undefined, undefined, 'claude-agent-sdk')).toBe('dsh');
+    expect(resolveEffectiveRuntime('dsh', undefined, undefined, undefined, undefined, 'claude-agent-sdk')).toBe('builtin');
   });
 
   test('honors the configured (normalized) runtime', () => {
     expect(resolveEffectiveRuntime('codex')).toBe('codex');
-    expect(resolveEffectiveRuntime('dsh')).toBe('dsh');
+    expect(resolveEffectiveRuntime('dsh')).toBe('builtin');
     expect(resolveEffectiveRuntime('claude-code')).toBe('claude-code');
     expect(resolveEffectiveRuntime('builtin')).toBe('builtin');
   });
@@ -74,7 +76,7 @@ describe('resolveEffectiveRuntime', () => {
       'codex',
       { family: 'integrated', id: 'dsh' },
       'system-cli',
-    )).toBe('dsh');
+    )).toBe('builtin');
     expect(resolveEffectiveRuntime(
       'dsh',
       { family: 'external', id: 'claude-code' },
@@ -111,11 +113,11 @@ describe('resolveEffectiveRuntime', () => {
   test('selects the Agent base independently of the provider that owns a new Session', () => {
     const dsh = { runtime: 'dsh', runtimePreference: { family: 'integrated', id: 'dsh' } };
     for (const providerId of ['codex-sub', 'anthropic-sub', 'anthropic-api']) {
-      expect(resolveAgentRuntimeSelection({ ...dsh, providerId })).toBe('dsh');
+      expect(resolveAgentRuntimeSelection({ ...dsh, providerId })).toBe('builtin');
       expect(resolveEffectiveRuntime(dsh.runtime, dsh.runtimePreference, undefined, providerId)).toBe('builtin');
     }
-    expect(resolveEffectiveRuntime(dsh.runtime, dsh.runtimePreference, undefined, 'xai-sub')).toBe('dsh');
-    expect(resolveAgentRuntimeSelection({ providerId: 'codex-sub' }, 'dsh')).toBe('dsh');
+    expect(resolveEffectiveRuntime(dsh.runtime, dsh.runtimePreference, undefined, 'xai-sub')).toBe('builtin');
+    expect(resolveAgentRuntimeSelection({ providerId: 'codex-sub' }, 'dsh')).toBe('builtin');
     expect(resolveAgentRuntimeSelection({ runtime: 'codex', providerId: 'codex-sub', runtimeConfig: { source: 'managed-provider' } })).toBe('builtin');
     expect(resolveAgentRuntimeSelection({ runtime: 'codex', providerId: 'codex-sub' })).toBe('codex');
   });

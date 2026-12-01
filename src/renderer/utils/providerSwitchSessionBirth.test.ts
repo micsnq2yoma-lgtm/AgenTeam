@@ -177,7 +177,7 @@ describe('buildProviderSwitchSessionBirth', () => {
     const targetProvider = PRESET_PROVIDERS.find(provider => provider.id === 'zhipu')!;
     expect(resolveProviderSwitchIntegratedRuntime({
       targetProvider, currentSessionRuntime: 'codex', configuredDefaultIntegratedRuntime: 'dsh',
-    })).toBe('dsh');
+    })).toBe('builtin'); // Integrated DSH is retired; a DSH default is no longer admitted.
     expect(resolveProviderSwitchIntegratedRuntime({
       targetProvider, currentSessionRuntime: 'codex', configuredDefaultIntegratedRuntime: 'dsh',
       legacyAgentRuntime: 'builtin',

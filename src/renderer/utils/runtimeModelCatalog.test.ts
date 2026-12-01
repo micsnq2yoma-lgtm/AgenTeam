@@ -73,24 +73,14 @@ describe('resolveRuntimeModelCatalogIdentity', () => {
     })).toEqual({ runtime: 'codex', source: 'managed-provider' });
   });
 
-  it('keeps explicit DSH preference when the configured default changes', () => {
+  it('resolves a retired DSH preference or default to the builtin catalog', () => {
     const agent = {
       runtime: 'builtin' as const,
       runtimePreference: { family: 'integrated' as const, id: 'dsh' as const },
     };
-    expect(resolveAgentRuntimeModelCatalogIdentity(agent)).toEqual({
-      runtime: 'dsh',
-      source: 'integrated',
-    });
-    expect(resolveAgentRuntimeModelCatalogIdentity(agent, 'claude-agent-sdk')).toEqual({
-      runtime: 'dsh', source: 'integrated',
-    });
-    expect(resolveAgentRuntimeModelCatalogIdentity({}, 'dsh')).toEqual({
-      runtime: 'dsh', source: 'integrated',
-    });
-    expect(resolveAgentRuntimeModelCatalogIdentity(agent, 'dsh')).toEqual({
-      runtime: 'dsh',
-      source: 'integrated',
-    });
+    expect(resolveAgentRuntimeModelCatalogIdentity(agent)).toEqual({ runtime: 'builtin' });
+    expect(resolveAgentRuntimeModelCatalogIdentity(agent, 'claude-agent-sdk')).toEqual({ runtime: 'builtin' });
+    expect(resolveAgentRuntimeModelCatalogIdentity({}, 'dsh')).toEqual({ runtime: 'builtin' });
+    expect(resolveAgentRuntimeModelCatalogIdentity(agent, 'dsh')).toEqual({ runtime: 'builtin' });
   });
 });

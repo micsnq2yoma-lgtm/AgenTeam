@@ -8,10 +8,10 @@ import {
 } from "./distribution-policy";
 
 describe("Agent Runtime distribution policy", () => {
-  it("loads the fully available product policy", () => {
+  it("loads the shipped product policy with Integrated DSH retired", () => {
     expect(AGENT_RUNTIME_DISTRIBUTION_POLICY).toEqual({
       schemaVersion: 1,
-      allowedIntegratedRuntimes: ["claude-agent-sdk", "dsh"],
+      allowedIntegratedRuntimes: ["claude-agent-sdk"],
       allowedExternalRuntimes: ["claude-code", "codex", "antigravity"],
       defaultIntegratedRuntime: "claude-agent-sdk",
       selectorAvailability: "always",
@@ -43,7 +43,7 @@ describe("Agent Runtime distribution policy", () => {
         AGENT_RUNTIME_DISTRIBUTION_POLICY,
         "dsh",
       ),
-    ).toBe("dsh");
+    ).toBe("claude-agent-sdk");
     expect(
       resolveDefaultIntegratedRuntime(
         AGENT_RUNTIME_DISTRIBUTION_POLICY,

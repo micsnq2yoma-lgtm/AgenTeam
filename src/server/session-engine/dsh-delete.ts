@@ -110,7 +110,12 @@ export async function deleteProductSessionWithRuntime(
     metadata?.runtimeBinding
     && runtimeTypeForBinding(metadata.runtimeBinding) === 'dsh'
   ) {
-    return deleteDshProductSession(sessionId);
+    // Integrated DSH is retired and no longer bundled, so its native storage
+    // cannot be purged through the Runtime. Remove the Product record and
+    // leave DSH's own files on disk for the user to clean up.
+    withLogContext({ sessionId, runtime: 'dsh' }, () => {
+      console.log('[dsh] retired runtime: deleting Product record only; native DSH storage is left on disk');
+    });
   }
   return deleteSession(sessionId, { kind: 'user-delete' });
 }

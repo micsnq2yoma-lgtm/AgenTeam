@@ -147,13 +147,6 @@ echo "dev mode: tsx loads from top-level node_modules/tsx via find_tsx_runtime_l
 NODEJS_DIR="${PROJECT_DIR}/src-tauri/resources/nodejs"
 echo -e "${BLUE}[准备] 确保 Node.js 运行时匹配当前主机架构...${NC}"
 "${PROJECT_DIR}/scripts/download_nodejs.sh"
-if [ "$DSH_SOURCE" = "local" ]; then
-    node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" \
-        --source local --handoff "$DSH_HANDOFF" --target "darwin-$(uname -m | sed 's/^aarch64$/arm64/; s/^x86_64$/x64/')"
-else
-    node "${PROJECT_DIR}/scripts/integrated-runtimes/prepare-dsh-runtime.mjs" \
-        --source release --target "darwin-$(uname -m | sed 's/^aarch64$/arm64/; s/^x86_64$/x64/')"
-fi
 
 # Rebuild native addons against bundled Node ABI (fixes ERR_DLOPEN_FAILED
 # when system npm used a different Node.js version for initial install).

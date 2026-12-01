@@ -49,7 +49,7 @@ function input(
 
 describe("central Runtime resolver", () => {
   it("returns an existing frozen binding without consulting Agent preference", () => {
-    const existingBinding = createDshBinding("darwin-arm64");
+    const existingBinding = createClaudeSdkBinding();
     expect(
       resolveEffectiveRuntimeBinding(
         input({
@@ -63,6 +63,14 @@ describe("central Runtime resolver", () => {
       decision: "existing-session",
       readiness: "ready",
     });
+  });
+
+  it("refuses a frozen Integrated DSH binding now that DSH is retired", () => {
+    expect(
+      resolveEffectiveRuntimeBinding(
+        input({ existingBinding: createDshBinding("darwin-arm64") }),
+      ),
+    ).toMatchObject({ status: "failed", code: "runtime-not-allowed" });
   });
 
   it("uses the distribution default for an Agent without a Runtime choice", () => {
@@ -79,7 +87,7 @@ describe("central Runtime resolver", () => {
     });
   });
 
-  it("uses the configured default for an Agent without a Runtime choice", () => {
+  it("ignores a retired DSH configured default", () => {
     expect(
       resolveEffectiveRuntimeBinding(
         input({
@@ -88,21 +96,20 @@ describe("central Runtime resolver", () => {
       ),
     ).toMatchObject({
       status: "resolved",
-      binding: { family: "integrated", id: "dsh" },
+      binding: createClaudeSdkBinding(),
       decision: "distribution-default",
     });
   });
 
-  it.each([
-    ["claude-agent-sdk", "dsh"],
-    ["dsh", "claude-agent-sdk"],
-  ] as const)("keeps explicit %s when the default is %s", (id, defaultId) => {
-    expect(resolveEffectiveRuntimeBinding(input({
-      agentPreference: { family: "integrated", id },
-      configuredDefaultIntegratedRuntime: defaultId,
-    }))).toMatchObject({
-      status: "resolved", binding: { family: "integrated", id }, decision: "selected-integrated",
-    });
+  it("keeps an explicit SDK choice and remaps a desired DSH choice to the SDK", () => {
+    for (const id of ["claude-agent-sdk", "dsh"] as const) {
+      expect(resolveEffectiveRuntimeBinding(input({
+        agentPreference: { family: "integrated", id },
+        configuredDefaultIntegratedRuntime: "dsh",
+      }))).toMatchObject({
+        status: "resolved", binding: createClaudeSdkBinding(), decision: "selected-integrated",
+      });
+    }
   });
 
   it("preserves an existing SDK Session when the default changes to DSH", () => {
@@ -188,55 +195,18 @@ describe("central Runtime resolver", () => {
     });
   });
 
-  it("selects DSH only when exact readiness admits its target", () => {
+  it("does not depend on DSH readiness for a remapped DSH preference", () => {
     expect(
       resolveEffectiveRuntimeBinding(
-        input({ agentPreference: { family: "integrated", id: "dsh" } }),
+        input({
+          agentPreference: { family: "integrated", id: "dsh" },
+          readiness: readiness({ state: "unavailable", reason: "platform-unverified" }),
+        }),
       ),
     ).toMatchObject({
       status: "resolved",
-      binding: { family: "integrated", id: "dsh" },
+      binding: createClaudeSdkBinding(),
       decision: "selected-integrated",
-    });
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({
-          agentPreference: { family: "integrated", id: "dsh" },
-          readiness: readiness({
-            state: "unavailable",
-            reason: "platform-unverified",
-          }),
-        }),
-      ),
-    ).toEqual({
-      status: "failed",
-      code: "runtime-not-ready",
-      runtimeKey: "integrated:dsh",
-      message: "integrated:dsh is not ready: platform-unverified",
-    });
-  });
-
-  it("requires an explicit developer override for unverified bytes", () => {
-    const unverified = readiness({ state: "unverified-dev-runtime" });
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({
-          agentPreference: { family: "integrated", id: "dsh" },
-          readiness: unverified,
-        }),
-      ),
-    ).toMatchObject({ status: "failed", code: "runtime-not-ready" });
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({
-          agentPreference: { family: "integrated", id: "dsh" },
-          readiness: unverified,
-          allowUnverifiedDevRuntime: true,
-        }),
-      ),
-    ).toMatchObject({
-      status: "resolved",
-      readiness: "unverified-dev-runtime",
     });
   });
 

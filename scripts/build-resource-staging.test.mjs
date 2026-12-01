@@ -609,7 +609,7 @@ test('every setup, dev, and release entry point delegates native resources to on
   );
   assert.match(
     packageJson.scripts['tauri:dev'],
-    /^node scripts\/prepare-cliproxy\.mjs && npm run prepare:native-inference && npm run verify:dsh-runtime && npm run verify:dsh-runtime:fresh && tauri dev$/,
+    /^node scripts\/prepare-cliproxy\.mjs && npm run prepare:native-inference && tauri dev$/,
   );
   assert.match(nativeResourceScript, /prepare-document-processing\.mjs/);
   assert.match(nativeResourceScript, /prepare-speech-inference\.mjs/);
@@ -814,55 +814,20 @@ test('setup, local builds and CI share signed CLIProxy preparation without a pub
 });
 
 
-test('macOS signs all staged DSH Mach-O resources before bundling', t => {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-dsh-signing-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const staging = join(root, 'src-tauri/resources/integrated-runtimes/dsh');
-  const paths = ['bin/rg', 'prebuilds/spawn-helper', 'native/pty.node', 'lib/with space.dylib'];
-  // A real Mach-O header lets file(1) classify binaries without executing them.
-  const header = Buffer.alloc(32);
-  header.writeUInt32LE(0xfeedfacf, 0);
-  header.writeUInt32LE(0x0100000c, 4);
-  header.writeUInt32LE(2, 12);
-  for (const path of [...paths, 'runtime.js']) {
-    const absolute = join(staging, path);
-    mkdirSync(dirname(absolute), { recursive: true });
-    writeFileSync(absolute, path === 'runtime.js' ? 'export {};' : header);
-  }
-  const tools = join(root, 'tools');
-  mkdirSync(tools);
-  const signer = join(tools, 'codesign');
-  writeFileSync(signer, '#!/bin/bash\n[[ "$1 $2 $3 $4 $5 $6" == "--force --options runtime --timestamp --sign Test Developer ID" ]] || exit 2\nprintf "%s\n" "$7" >> "$SIGN_LOG"\n');
-  chmodSync(signer, 0o755);
-  const signFunction = buildMacos.match(/^sign_dsh_runtime\(\) \{[\s\S]*?^\}/m)?.[0];
-  assert.ok(signFunction);
-  const result = spawnSync('bash', ['-c', `${signFunction}\nsign_dsh_runtime`], { encoding: 'utf8', env: {
-    ...process.env, PATH: `${tools}:${process.env.PATH}`, PROJECT_DIR: root,
-    APPLE_SIGNING_IDENTITY: 'Test Developer ID', SIGN_LOG: join(root, 'signed'),
-  } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readFileSync(join(root, 'signed'), 'utf8').trim().split('\n').sort(), paths.map(path => join(staging, path)).sort());
-  writeFileSync(signer, '#!/bin/bash\nexit 1\n');
-  const failed = spawnSync('bash', ['-c', `${signFunction}\nsign_dsh_runtime`], { env: { ...process.env, PATH: `${tools}:${process.env.PATH}`, PROJECT_DIR: root } });
-  assert.equal(failed.status, 1, 'a failed native signature must stop the release build');
-  const prepareAt = buildMacos.indexOf('--source release --target "darwin-${NODE_TARGET_ARCH}"');
-  const signAt = buildMacos.indexOf('    sign_dsh_runtime', prepareAt);
-  assert.ok(signAt > prepareAt && signAt < buildMacos.indexOf('tauri:build:prepared', prepareAt));
-});
-
-test('macOS restores a coherent host Node, DSH and business bundle after cross-target builds', async t => {
+test('macOS restores a coherent host Node and business bundle after cross-target builds', async t => {
   const restoreStart = buildMacos.lastIndexOf('\nif [[ "$(uname -m)" == "arm64" ]]; then');
   const restoreEnd = buildMacos.indexOf('\n# 检查输出', restoreStart);
   assert.ok(restoreStart >= 0 && restoreEnd > restoreStart);
   assert.match(buildMacos, /^set -e$/m);
   const restore = buildMacos.slice(restoreStart, restoreEnd);
+  // Integrated DSH is retired: no build step may stage or sign it any more.
+  assert.doesNotMatch(buildMacos, /prepare-dsh-runtime|sign_dsh_runtime/);
 
   for (const scenario of [
     { host: 'arm64', target: 'darwin-arm64', previous: 'darwin-x64' },
     { host: 'x86_64', target: 'darwin-x64', previous: 'darwin-arm64' },
-    { host: 'arm64', target: 'darwin-arm64', previous: 'darwin-x64', failDsh: true },
   ]) {
-    await t.test(`${scenario.host}${scenario.failDsh ? ' with failed DSH preparation' : ''}`, t => {
+    await t.test(scenario.host, t => {
       const root = mkdtempSync(join(tmpdir(), 'myagents-host-staging-'));
       t.after(() => rmSync(root, { recursive: true, force: true }));
       const tools = join(root, 'tools');
@@ -878,11 +843,6 @@ test('macOS restores a coherent host Node, DSH and business bundle after cross-t
 printf 'darwin-%s' "$2" > "$PROJECT_DIR/node.target"`);
       executable(join(tools, 'node'), `
 case "$1" in
-  "$PROJECT_DIR/scripts/integrated-runtimes/prepare-dsh-runtime.mjs")
-    [[ "$2 $3 $4" == "--source release --target" ]] || exit 2
-    [[ "$TEST_FAIL_DSH" != "1" ]] || exit 23
-    printf '%s' "$5" > "$PROJECT_DIR/dsh.target"
-    ;;
   "$PROJECT_DIR/scripts/prepare-cliproxy.mjs")
     printf '%s' "$2" > "$PROJECT_DIR/cliproxy.target"
     ;;
@@ -890,21 +850,19 @@ case "$1" in
 esac`);
       executable(join(tools, 'npm'), `
 [[ "$*" == "run build:assets" ]] || exit 2
-[[ "$(cat "$PROJECT_DIR/node.target")" == "$(cat "$PROJECT_DIR/dsh.target")" ]] || exit 3
-cp "$PROJECT_DIR/dsh.target" "$PROJECT_DIR/assets.target"`);
-      for (const resource of ['node', 'dsh', 'assets', 'cliproxy']) {
+cp "$PROJECT_DIR/node.target" "$PROJECT_DIR/assets.target"`);
+      for (const resource of ['node', 'assets', 'cliproxy']) {
         writeFileSync(join(root, `${resource}.target`), scenario.previous);
       }
       const result = spawnSync('bash', ['-c', `set -e\n${restore}`], {
         cwd: root, encoding: 'utf8', env: {
           ...process.env, PATH: `${tools}:${process.env.PATH}`, PROJECT_DIR: root,
-          TEST_HOST_ARCH: scenario.host, TEST_FAIL_DSH: scenario.failDsh ? '1' : '0',
+          TEST_HOST_ARCH: scenario.host,
         },
       });
-      assert.equal(result.status, scenario.failDsh ? 23 : 0, result.stderr);
-      for (const resource of ['node', 'dsh', 'assets', 'cliproxy']) {
-        const expected = scenario.failDsh && resource !== 'node' ? scenario.previous : scenario.target;
-        assert.equal(readFileSync(join(root, `${resource}.target`), 'utf8'), expected, resource);
+      assert.equal(result.status, 0, result.stderr);
+      for (const resource of ['node', 'assets', 'cliproxy']) {
+        assert.equal(readFileSync(join(root, `${resource}.target`), 'utf8'), scenario.target, resource);
       }
     });
   }

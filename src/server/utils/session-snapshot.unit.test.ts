@@ -136,7 +136,8 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
       .toMatchObject({ runtime: 'builtin', providerId: 'anthropic-sub', model: 'claude-sonnet-4-6', permissionMode: 'fullAgency' });
     expect(snapshotForImSession(makeAgent({ runtime: undefined, providerId: 'deepseek' }),
       { runtimePolicy: { defaultIntegratedRuntime: 'dsh' } }))
-      .toMatchObject({ runtime: 'dsh', runtimeSource: 'integrated', permissionMode: 'full-autonomous' });
+      // Integrated DSH is retired, so a DSH global default is not admitted.
+      .toMatchObject({ runtime: 'builtin', permissionMode: 'fullAgency' });
   });
   it('keeps an explicit SDK choice when the global default is DSH', () => {
     expect(snapshotForImSession(makeAgent({ runtime: 'builtin', providerId: 'deepseek' }),

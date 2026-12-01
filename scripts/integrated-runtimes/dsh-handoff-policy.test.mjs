@@ -275,10 +275,10 @@ test("complete handoff staging replaces atomically only after verification", () 
   });
 });
 
-test("Tauri bundles only the published DSH handoff, excluding interrupted staging", () => {
+test("Tauri no longer bundles the retired Integrated DSH runtime", () => {
   const config = JSON.parse(readFileSync(resolve(repoRoot, "src-tauri/tauri.conf.json"), "utf8"));
   const resources = config.bundle.resources;
-  assert.equal(resources["../src-tauri/resources/integrated-runtimes/dsh"], "integrated-runtimes/dsh");
+  assert.equal(resources["../src-tauri/resources/integrated-runtimes/dsh"], undefined);
   assert.equal(resources["../src-tauri/resources/integrated-runtimes"], undefined);
 });
 
