@@ -1040,11 +1040,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (value === permissionMode || showConfigLockedReason()) return;
     if (value === ANTIGRAVITY_FULL_ACCESS) {
       toastRef.current.warning(t('input.antigravityAutonomyWarning'), 5000);
-    } else if (value === 'fullAgency' || value === 'bypassPermissions' || value === 'no-restrictions' || value === 'full-autonomous') {
+    } else if (value === 'fullAgency' || value === 'bypassPermissions' || value === 'no-restrictions') {
       toastRef.current.warning(t('input.autonomyWarning'), 5000);
     }
     onPermissionModeChange?.(value as PermissionMode);
-  }, [permissionMode, onPermissionModeChange, runtime, showConfigLockedReason, t]);
+  }, [permissionMode, onPermissionModeChange, showConfigLockedReason, t]);
 
   // Cycle permission mode — runtime-aware:
   // Builtin: auto → plan → fullAgency → auto
