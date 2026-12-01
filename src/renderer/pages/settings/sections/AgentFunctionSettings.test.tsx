@@ -21,7 +21,7 @@ describe('Agent function settings', () => {
     });
   });
 
-  it('groups default environment before queue mode and offers only the two Integrated runtimes', async () => {
+  it('groups default environment before queue mode and offers only the Claude Agent SDK', async () => {
     const user = userEvent.setup();
     const updateConfig = vi.fn().mockResolvedValue(undefined);
     render(<AgentFunctionSettings config={{}} updateConfig={updateConfig} />, { wrapper: ToastProvider });
@@ -34,15 +34,17 @@ describe('Agent function settings', () => {
     await user.click(screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' }));
     expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument();
     expect(screen.queryByText('Claude Code CLI')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /AgenTeam \(DeepSeek Harness\)/ }));
-    expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ defaultIntegratedRuntime: 'dsh' });
+    // Integrated DSH was retired, so the SDK is the only Integrated choice.
+    expect(screen.queryByText('AgenTeam (DeepSeek Harness)')).not.toBeInTheDocument();
+    expect(updateConfig).not.toHaveBeenCalled();
   });
 
   it('keeps the queue control independent of the default runtime', async () => {
     const user = userEvent.setup();
     const updateConfig = vi.fn().mockResolvedValue(undefined);
     render(<AgentFunctionSettings config={{ defaultIntegratedRuntime: 'dsh', chatQueueResponseMode: 'realtime' }} updateConfig={updateConfig} />, { wrapper: ToastProvider });
-    expect(screen.getByRole('button', { name: 'AgenTeam (DeepSeek Harness)' })).toBeInTheDocument();
+    // A retired DSH default is shown as the SDK it now resolves to.
+    expect(screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '轮次响应' }));
     expect(updateConfig).toHaveBeenCalledExactlyOnceWith({ chatQueueResponseMode: 'turn' });
   });

@@ -17,24 +17,24 @@ const detections: RuntimeDetections = {
 describe('RuntimeSelector launcher trigger', () => {
   it('shows the compact runtime name without a dropdown chevron', () => {
     const { container } = render(
-      <RuntimeSelector value="dsh" detections={detections} onChange={vi.fn()} variant="launcher" />,
+      <RuntimeSelector value="builtin" detections={detections} onChange={vi.fn()} variant="launcher" />,
     );
 
-    const trigger = screen.getByTitle('Runtime: AgenTeam (DeepSeek Harness)');
-    expect(trigger).toHaveTextContent('DeepSeek Harness');
-    expect(trigger).not.toHaveTextContent('AgenTeam (DeepSeek Harness)');
+    const trigger = screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
+    expect(trigger).toHaveTextContent('Claude Agent SDK');
+    expect(trigger).not.toHaveTextContent('AgenTeam (Claude Agent SDK)');
     expect(container.querySelectorAll('svg')).toHaveLength(0);
   });
 
   it('opens the runtime list when the name itself is clicked', async () => {
     const user = userEvent.setup();
-    render(<RuntimeSelector value="dsh" detections={detections} onChange={vi.fn()} variant="launcher" />);
+    render(<RuntimeSelector value="builtin" detections={detections} onChange={vi.fn()} variant="launcher" />);
 
-    const trigger = screen.getByTitle('Runtime: AgenTeam (DeepSeek Harness)');
+    const trigger = screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
     await user.click(trigger);
 
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: /AgenTeam \(Claude Agent SDK\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Codex CLI/ })).toBeInTheDocument();
   });
 });
 
@@ -48,7 +48,7 @@ describe('RuntimeSelector i18n', () => {
     render(
       <RuntimeSelector
         value="codex"
-        detections={{ ...detections, dsh: { installed: false } }}
+        detections={{ ...detections, 'claude-code': { installed: false } }}
         onChange={vi.fn()}
         onOpenSettings={vi.fn()}
       />,
@@ -61,17 +61,13 @@ describe('RuntimeSelector i18n', () => {
     expect(screen.getByText('Not installed')).toBeInTheDocument();
   });
 
-  it.each(['launcher', 'panel'] as const)('groups DeepSeek Harness in the %s menu without an experimental badge', async (variant) => {
+  it.each(['launcher', 'panel'] as const)('does not offer the retired DeepSeek Harness in the %s menu', async (variant) => {
     const user = userEvent.setup();
-    const onChange = vi.fn();
     render(
       <RuntimeSelector
         value="builtin"
-        detections={{
-          ...detections,
-          dsh: { installed: true, version: '0.0.0', readiness: 'unverified-dev-runtime' },
-        }}
-        onChange={onChange}
+        detections={detections}
+        onChange={vi.fn()}
         variant={variant}
       />,
     );
@@ -80,12 +76,7 @@ describe('RuntimeSelector i18n', () => {
       ? screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)')
       : screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' }));
     expect(screen.getByText('Built-in Agent runtimes')).toBeInTheDocument();
-    expect(screen.getByText('External CLI')).toBeInTheDocument();
-    expect(screen.getAllByText('AgenTeam (DeepSeek Harness)').length).toBeGreaterThan(0);
-    expect(screen.queryByText('Experimental')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /AgenTeam \(DeepSeek Harness\)/ }));
-    expect(onChange).toHaveBeenCalledWith('dsh');
+    expect(screen.queryByText('AgenTeam (DeepSeek Harness)')).not.toBeInTheDocument();
   });
 
   it.each(['launcher', 'panel'] as const)('explains both runtime groups in the %s menu', async (variant) => {
