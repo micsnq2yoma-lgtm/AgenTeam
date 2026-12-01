@@ -6,6 +6,10 @@
  *  - 项目 (Project)          → 项目部 (a department zone)
  *  - 助理模式的常驻助理       → the department lead at the head desk
  *  - 员工 (a conversation)   → a seated employee
+ *  - 定时任务 (a scheduled task) → ONE seated employee, however many runs it
+ *    has made. Every run Session carries `cronTaskId`, and a new-session task
+ *    mints a Session per run; seating each run would fill the room with
+ *    copies of the same duty. The employee shows the most recent run.
  *
  * Action design follows what each conversation is actually doing, never a
  * random "busy" animation:
@@ -55,7 +59,7 @@ export interface TeamOfficeEntry {
 export interface TeamOffice {
   snapshot: OfficeSnapshot;
   entries: ReadonlyMap<string, TeamOfficeEntry>;
-  /** Projects with more conversations than seats, keyed by project id. */
+  /** Projects with more employees than seats, keyed by project id. */
   hiddenStaff: ReadonlyMap<string, number>;
   counts: { projects: number; employees: number; working: number };
 }
@@ -84,6 +88,41 @@ function familyFor(model: string | null | undefined, runtime: string | undefined
 
 function byRecentActivity(a: SessionMetadata, b: SessionMetadata): number {
   return (Date.parse(b.lastActiveAt) || 0) - (Date.parse(a.lastActiveAt) || 0);
+}
+
+/** Most visible status first: one employee standing for several runs shows the liveliest. */
+const STATUS_PRIORITY: readonly EmployeeStatus[] = ['working', 'scheduled', 'on-call', 'idle', 'resting'];
+
+interface Staffer {
+  /** The conversation the employee opens: the most recent run for a scheduled task. */
+  session: SessionMetadata;
+  status: EmployeeStatus;
+}
+
+/**
+ * One staffer per ordinary conversation, and one per scheduled task covering
+ * all of its run Sessions. Input must be sorted by recent activity.
+ */
+function staffersFor(
+  sessions: readonly SessionMetadata[],
+  sessionTags: ReadonlyMap<string, readonly SessionTag[]>,
+  now: number,
+): Staffer[] {
+  const staffers: Staffer[] = [];
+  const byTask = new Map<string, Staffer>();
+  for (const session of sessions) {
+    const status = employeeStatus(session, sessionTags.get(session.id), now);
+    const taskId = session.cronTaskId;
+    const existing = taskId ? byTask.get(taskId) : undefined;
+    if (existing) {
+      if (STATUS_PRIORITY.indexOf(status) < STATUS_PRIORITY.indexOf(existing.status)) existing.status = status;
+      continue;
+    }
+    const staffer: Staffer = { session, status };
+    staffers.push(staffer);
+    if (taskId) byTask.set(taskId, staffer);
+  }
+  return staffers;
 }
 
 export function buildTeamOffice({
@@ -116,12 +155,13 @@ export function buildTeamOffice({
   let working = 0;
 
   for (const project of departments) {
-    const all = (sessionsByProject.get(normalizeWorkspacePathIdentity(project.path)) ?? []).sort(byRecentActivity);
+    const sorted = (sessionsByProject.get(normalizeWorkspacePathIdentity(project.path)) ?? []).sort(byRecentActivity);
+    const all = staffersFor(sorted, sessionTags, now);
     const staff = all.slice(0, STAFF_PER_PROJECT);
     if (all.length > staff.length) hiddenStaff.set(project.id, all.length - staff.length);
     const projectName = project.displayName || project.name;
     const projectFamily = familyFor(project.model, undefined, 'claude');
-    const staffStatuses = staff.map((session) => employeeStatus(session, sessionTags.get(session.id), now));
+    const staffStatuses = staff.map((staffer) => staffer.status);
 
     if (isAssistantProject(project)) {
       const personId = `lead:${project.id}`;
@@ -141,8 +181,7 @@ export function buildTeamOffice({
       entries.set(personId, { personId, kind: 'lead', project, session: null, status });
     }
 
-    staff.forEach((session, index) => {
-      const status = staffStatuses[index]!;
+    staff.forEach(({ session, status }) => {
       const personId = `session:${session.id}`;
       employees += 1;
       if (status === 'working') working += 1;
