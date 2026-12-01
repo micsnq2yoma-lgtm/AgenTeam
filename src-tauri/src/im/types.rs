@@ -1481,7 +1481,6 @@ pub(crate) fn project_permission_for_provider(
 
 pub(crate) fn max_permission_for_runtime(runtime: Option<&str>) -> &'static str {
     match runtime {
-        Some("dsh") => "full-autonomous",
         Some("claude-code") => "bypassPermissions",
         Some("antigravity") => "auto",
         Some("codex") => "no-restrictions",
@@ -1997,41 +1996,6 @@ mod tests {
             base_channel().to_im_config(&agent).runtime.as_deref(),
             Some("builtin")
         );
-    }
-
-    #[test]
-    fn dsh_only_policy_drives_im_birth_and_rejects_incompatible_provider() {
-        let policy = crate::runtime_distribution_policy::RuntimeDistributionPolicy::parse(
-            r#"{
-                "schemaVersion": 1,
-                "allowedIntegratedRuntimes": ["dsh"],
-                "allowedExternalRuntimes": [],
-                "defaultIntegratedRuntime": "dsh",
-                "selectorAvailability": "hidden"
-            }"#,
-        )
-        .expect("valid DSH-only policy");
-        let mut agent = base_agent();
-        agent.runtime = Some("codex".to_string());
-        agent.runtime_preference = Some(RuntimePreferenceRust {
-            family: "external".to_string(),
-            id: "codex".to_string(),
-        });
-        agent.runtime_selection_available = false;
-        let channel = base_channel();
-
-        let ordinary = channel
-            .effective_runtime_projection_with_policy(&agent, None, None, &policy)
-            .expect("DSH-only ordinary IM projection");
-        assert_eq!(ordinary.0.as_deref(), Some("dsh"));
-
-        let incompatible = channel.effective_runtime_projection_with_policy(
-            &agent,
-            Some(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID),
-            None,
-            &policy,
-        );
-        assert!(incompatible.is_err());
     }
 
     #[test]

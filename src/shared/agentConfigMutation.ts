@@ -28,7 +28,7 @@ export function resolveAgentConfigMutation(current: AgentConfig, mutation: Agent
     }
     delete patch.reasoningEffort;
   } else if (patch.runtime !== undefined && !Object.hasOwn(patch, 'runtimeConfig')) {
-    const switchingBase = (patch.runtime === 'builtin' || patch.runtime === 'dsh')
+    const switchingBase = patch.runtime === 'builtin'
       && (patch.providerId ?? current.providerId) === CODEX_SUBSCRIPTION_PROVIDER_ID;
     Object.assign(patch, buildRuntimeChangePatch(current.runtimeConfig, patch.runtime));
     if (switchingBase) {
@@ -51,7 +51,7 @@ export function resolveAgentConfigMutation(current: AgentConfig, mutation: Agent
   }
   // Integrated runtimes store permission in the Product field, outside
   // runtimeConfig. A runtime switch must update both in the same config write.
-  if ((patch.runtime === 'builtin' || patch.runtime === 'dsh')
+  if (patch.runtime === 'builtin'
       && !Object.hasOwn(patch, 'permissionMode') && current.permissionMode !== undefined) {
     const permissionRuntime = providerRequiresClaudeSdk(patch.providerId ?? current.providerId) ? 'builtin' : patch.runtime;
     const permissionMode = projectPermissionModeForRuntime(current.permissionMode, permissionRuntime)

@@ -213,7 +213,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   contextIndicator,
   active = true,
   runtime = 'builtin',
-  usesExternalRuntimeControls = runtime !== 'builtin' && runtime !== 'dsh',
+  usesExternalRuntimeControls = runtime !== 'builtin',
   runtimeModels,
   runtimeModelsLoading = false,
   runtimeModelsError = false,
@@ -532,7 +532,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       : managedEffort
       ? (effortModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])
       : reasoningEffortChoices(
-        runtime === 'dsh' ? 'dsh' : isExternalRuntime ? (runtime ?? 'builtin') : 'builtin',
+        isExternalRuntime ? (runtime ?? 'builtin') : 'builtin',
         provider?.apiProtocol,
         provider?.id,
         selectedModel ?? provider?.primaryModel,
@@ -1041,7 +1041,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (value === ANTIGRAVITY_FULL_ACCESS) {
       toastRef.current.warning(t('input.antigravityAutonomyWarning'), 5000);
     } else if (value === 'fullAgency' || value === 'bypassPermissions' || value === 'no-restrictions' || value === 'full-autonomous') {
-      toastRef.current.warning(t(runtime === 'dsh' ? 'input.dshAutonomyWarning' : 'input.autonomyWarning'), 5000);
+      toastRef.current.warning(t('input.autonomyWarning'), 5000);
     }
     onPermissionModeChange?.(value as PermissionMode);
   }, [permissionMode, onPermissionModeChange, runtime, showConfigLockedReason, t]);

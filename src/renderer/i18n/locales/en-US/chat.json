@@ -51,7 +51,6 @@
     "agentSettings": "Agent settings",
     "autonomyWarning": "Autonomous mode is enabled. The Agent may perform irreversible actions.",
     "antigravityAutonomyWarning": "Full access allows Antigravity to use files and the network with your account’s permissions, without approval.",
-    "dshAutonomyWarning": "Full autonomy skips tool approvals and can use the computer and internet within your user account's permissions.",
     "toolsTitle": "Use tools",
     "toolsLabel": "Tools",
     "runtimeConfigAfterCurrentTurn": "Changes take effect after this turn.",

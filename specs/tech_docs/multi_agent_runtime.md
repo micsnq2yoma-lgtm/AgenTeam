@@ -1,6 +1,6 @@
 # Multi-Agent Runtime 架构
 
-> 本文定义 builtin、DSH、Claude Code、Codex 与 Antigravity 如何接入同一 Product Session。Runtime 的安装版本、完整 RPC schema 和字段枚举以锁文件、生成类型与实现为准，不在本文维护副本。
+> 本文定义 builtin、Claude Code、Codex 与 Antigravity 如何接入同一 Product Session。Runtime 的安装版本、完整 RPC schema 和字段枚举以锁文件、生成类型与实现为准，不在本文维护副本。
 
 ## 1. 总体边界
 
@@ -8,7 +8,6 @@
 routes
   -> session-engine/selector.ts
       -> builtin-adapter.ts  -> agent-session.ts       -> Claude Agent SDK
-      -> integrated-adapter.ts -> DSH RuntimeProcessHost -> native DSH
       -> external-adapter.ts -> external-session.ts    -> AgentRuntime
                                                          |- Claude Code CLI
                                                          |- Codex app-server
@@ -20,7 +19,7 @@ routes
 Runtime 抽象统一的是产品行为，不是 mutable state：
 
 - Product Session identity、metadata 与 transcript 仍由 Session 层拥有；
-- builtin 独立拥有 SDK Query 状态；Integrated DSH 与 external Runtime 复用 external-session 的 queue/config/transcript owners，各 adapter 拥有自己的原生执行状态；
+- builtin 独立拥有 SDK Query 状态；external Runtime 复用 external-session 的 queue/config/transcript owners，各 adapter 拥有自己的原生执行状态；
 - `src/server/session-core/` 只共享无副作用 policy；
 - 不为某个 Runtime 不支持的能力建立伪对称 stub；adapter 返回明确 capability/unsupported 结果。
 
@@ -92,19 +91,11 @@ Session identity、恢复与配置 snapshot 见 [`session_architecture.md`](sess
 
 owned desktop/Task/IM Session 持久化完整执行 identity 与配置 snapshot；Agent Channel 的 model/provider/permission/MCP 选择同样服从 Session。默认 reload 不改旧会话，也不触发 drift rotation；显式模型选择经 SessionEngine operation 应用，忙时下一轮生效。Analytics 和真实执行身份检查须携带完整 source，不能把 managed 与 system usage 合并。
 
-Claude SDK 与 DSH 的权限展示名称可以相同，传参词汇仍各自独立。Agent 配置 writer 切换内置运行环境时，在同一次原子写入中清理 `runtimeConfig` 和不属于目标运行环境的顶层 `permissionMode`；未显式选择目标权限时使用目标默认值。已有旧配置由 Renderer 与服务端按当前运行环境读取，跳过外来权限值；菜单显示与发送使用同一个解析结果，不按文案转换 key。
+Agent 配置 writer 切换运行环境时，在同一次原子写入中清理 `runtimeConfig` 和不属于目标运行环境的顶层 `permissionMode`；未显式选择目标权限时使用目标默认值。已有旧配置由 Renderer 与服务端按当前运行环境读取，跳过外来权限值；菜单显示与发送使用同一个解析结果，不按文案转换 key。
 
 Managed Runtime 的目标下载版本以 `src/shared/managed-codex-runtime.json` 为唯一锁定源；当前进程使用安装器已经原子发布并校验的 installed identity。更新下载期间不得因为目标锁变化而阻断现有健康版本或已有 Session。
 
 Windows 安装器用 `WinVerifyTrust` 校验暂存的 Codex 可执行文件，并从同一次校验的签名状态读取签名证书。证书 SHA-256 必须与已验证清单一致，清单声明发布者时也须核对证书主题。此步骤独立于 PowerShell 及其模块环境，任何校验失败都在发布新版本前终止安装。
-
-### Integrated DSH identity
-
-打包时的 DSH 来源由 [构建资源准备](build_resource_preparation.md#integrated-dsh-构建来源) 选定。Release lock 是正式包的 authority；显式本地 Dev 构建从已验证 handoff 派生一次性 effective lock。两种来源都在打包前冻结相同的 TypeScript/Rust 运行身份，不进入 Agent 设置或 Session 可变配置。
-
-DSH 是受控分发的 Integrated Runtime。`shared/integrated-runtimes/resolver.ts` 结合 distribution policy、Agent `runtimePreference`、Provider constraint 与 readiness，解析 `EffectiveRuntimeBinding`。产品发行版始终开放 Runtime 选择；Agent 未明确选择时，新 ordinary-provider Session 使用 allowlisted `config.defaultIntegratedRuntime` 或构建默认，明确选择则优先。通用设置中的“Agent 功能设置”配置此默认值，仅影响新 Session，不将显示的默认值自动写回 Agent。 Rust 按工作区的 `Project.agentId` 解析新 Session 身份时也必须保留明确的 builtin 结果；`None` 只表示无法确定 Agent 身份，不能用来表示 SDK，否则调用方会再次套用全局默认。已有 Session 优先读取 frozen `runtimeBinding`，未知组合只允许历史读取，不能静默回退 builtin。
-
-`SessionEngine` selector 将 DSH 交给 integrated adapter，其实现复用 external-session 的队列、交互、transcript 和配置 owner；调用方判断 SDK 专属路径时使用 `engine.kind === 'builtin'`，不能把所有非 external engine 当作 SDK。
 
 ## 5. 各 Runtime 协议
 
@@ -186,17 +177,9 @@ Codex Server → Client request 使用显式 allowlist。升级 app-server 时�
 
 工具与子 Agent item 在 adapter 内映射为标准 tool/content blocks：command、file change、MCP、dynamic tool、web search、image view/generation 与 collab-agent 都走同一 transcript/attachment pipeline。raw protocol payload 不越过 adapter，也不写日志。
 
-### 5.4 Integrated DSH
+### 5.4 Integrated DSH（已下线）
 
-`integrated-runtimes/dsh/runtime.ts` 通过 `RuntimeProcessHost` 和生成 client 连接一个 DSH generation。 DSH transport/process failure 必须发送 `session_complete` 给共享 lifecycle owner，释放该 generation 的 running/process 状态；只发送 error status 会阻止下一条 query 的原生恢复。Runtime 独占原生 Session/Turn、DSH 工具流水线、permission revision 与子 Agent 生命周期；Host 的 `SessionStore` 独占 Product transcript、冻结 identity 和 mutation/input journal。原生 receipt 决定输入是否被消费；legacy Session 仍等待 Product durable commit，V2 则更新 canonical projection 并保留执行恢复 journal，正文由后台 writer 提交。RPC 成功本身不能推断 DSH 输入已进入对话。
-
-结构化 `systemContext` 分别传入 global/root contributions，主项目指令由 Runtime 的 DSH 指令插件加载。Skills/MCP 等扩展由同一次 Product capability inventory 编译为声明式快照；子 Agent 由 DSH 原生工具创建。runtime-neutral `product-extensions` dispatcher 供 DSH reverse ports 与 Managed Codex 共用。DSH extension replacement 在原生事务边界更新，当前状态通过既有 SSE 和组件诊断投影。
-
-Fork/rewind/delete/retry/compact 走 SessionEngine 的 adapter operation；丢失回包由既有 Product journal 与原生 receipts 对账。Root/child 权限与 AskUser 复用产品交互。Agent 树来自 DSH 原生目录，个人任务按 Agent Session 读取，共享任务单独读取；客户端的中断按钮只中断当前轮次，给可延续子 Agent 发消息即可再次工作。官方 Shell/Jobs 组件拥有平台命令执行，Host 仅声明执行环境和处理权限。
-
-DSH 权限选择先存为 Session 的期望模式；当前 turn 使用 admission 时冻结的模式，不因设置变化中断。下一条 query 启动前，adapter 在原生 `config/apply` 边界同时落实 Product 权限、DSH sandbox 与 approval policy，确认有效后才发送 `turn/start`；应用失败则阻止这条 query，不能沿用旧权限执行。
-
-详细协议、制品边界与恢复规则见 [DSH 集成指南](./myagents_dsh_integrated_runtime.md)。
+DSH 已于 2026-12-01 下线，接入代码已删除；旧会话的识别与回落规则见 [DSH 下线记录](./myagents_dsh_integrated_runtime.md)。
 
 ### 5.5 Antigravity CLI
 
@@ -280,7 +263,7 @@ model、permission、reasoning 与 capability changes 都先进入 source-aware 
 
 ### 6.4 pre-warm
 
-Pre-warm 只适用于可保持 idle process 的 Codex/DSH；Claude Code 每 turn 启动进程，不预热。
+Pre-warm 只适用于可保持 idle process 的 Codex；Claude Code 每 turn 启动进程，不预热。
 
 pre-warm 建立真实、可由后续首条消息复用的 process/thread，但不把 Session 标为 running、不启动 per-turn watchdog，也不凭空发布 Product metadata。首个真实 turn 在统一 materialization helper 中提交 metadata 和 user transcript。
 
@@ -352,7 +335,7 @@ CLI 诊断命令与真实 Session 启动使用同一个 env resolver 和 adapter
 
 Codex 模型和推理强度来自原生 `model/list`（含分页），不维护静态模型白名单。已有 Codex Session 查询自己的活跃 app-server，包含 `system-cli` 和 `managed-provider`；没有活跃对应 Session 时才临时启动已安装 CLI 查询。临时查询的五分钟缓存按 Runtime source、解析后 executable/文件 revision、原生 home 与 PATH 区分，安装来源变化不会沿用另一份 CLI 的目录。
 
-DSH 与 Codex 共用 `runtimeSupportsPrewarm()`，先建立 Product Session/config owner 再预热。DSH compact 使用 `session/compact`；reasoning delta 若无独立 block lifecycle，由 Host 补齐 start/stop 后投影，保持与 text/tool 的顺序。
+Codex 使用 `runtimeSupportsPrewarm()`，先建立 Product Session/config owner 再预热。
 
 ## 10. Context 用量
 
@@ -401,4 +384,4 @@ native compact 是 capability，不是所有 Runtime 的共同功能。builtin �
 
 Runtime selector/SessionEngine 路由不变；Builtin queue item 和 External lifecycle 是本轮渠道配置快照 owner。固定 system 能力与逐输入 CHANNEL_CONTEXT 共用 shared 模板，实时输入复用该轮 mode，排队/拒绝 steer 后的下一轮重新捕获。成功 terminal 携带 frozen mode 给 Heartbeat/Goal owner；普通镜像使用同一策略，不读最新 Channel 配置覆盖旧结果。
 
-统一发送通过现有 MyAgents CLI，handler 与上下文规则见 [自定义工具指南](sdk_custom_tools_guide.md#统一渠道消息工具)。Builtin、Managed Codex 新旧 thread、DSH、Claude Code 和系统 Codex 均运行 `agenteam im send-message`；不额外注册 MCP/host tool，不修改 Session runtime/MCP authority，也不要求 /new。
+统一发送通过现有 MyAgents CLI，handler 与上下文规则见 [自定义工具指南](sdk_custom_tools_guide.md#统一渠道消息工具)。Builtin、Managed Codex 新旧 thread、Claude Code 和系统 Codex 均运行 `agenteam im send-message`；不额外注册 MCP/host tool，不修改 Session runtime/MCP authority，也不要求 /new。

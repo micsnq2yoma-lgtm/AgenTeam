@@ -67,7 +67,6 @@ afterEach(() => {
 describe('resolveWorkspaceConfig permissionMode (#295)', () => {
   it.each([
     ['builtin', 'fullAgency', 'auto'],
-    ['dsh', 'full-autonomous', 'approval-required'],
   ])('uses full autonomy for new %s sessions and preserves the snapshot fallback', async (runtime, defaultMode, snapshotMode) => {
     const workspacePath = join(scratch, 'workspace');
     writeConfig({ agents: [{ id: 'agent-1', name: 'Agent', enabled: true, workspacePath, runtime }] });
@@ -79,41 +78,6 @@ describe('resolveWorkspaceConfig permissionMode (#295)', () => {
     const existingSession = { runtime, configSnapshotAt: '2026-10-04T00:00:00.000Z' } as SessionMetadata;
     expect(resolveWorkspaceConfig(workspacePath, existingSession, options).permissionMode).toBe(snapshotMode);
   });
-
-  it('applies the app session mode preference to a new DSH session while retaining workspace overrides', async () => {
-    const workspacePath = join(scratch, 'workspace');
-    const agent = { id: 'dsh-agent', name: 'DSH', enabled: true, workspacePath, runtime: 'dsh' };
-    writeConfig({ defaultPermissionMode: 'auto', agents: [agent] });
-    writeProjects([]);
-    const { resolveWorkspaceConfig } = await import('../utils/admin-config');
-    const resolvePermission = () => resolveWorkspaceConfig(workspacePath, null, { includeMcp: false }).permissionMode;
-    expect(resolvePermission()).toBe('approval-required');
-    writeConfig({ defaultPermissionMode: 'plan', agents: [agent] });
-    expect(resolvePermission()).toBe('approval-required');
-    writeConfig({ defaultPermissionMode: 'auto', agents: [{ ...agent, permissionMode: 'workspace-autonomous' }] });
-    expect(resolvePermission()).toBe('workspace-autonomous');
-  });
-
-  it.each(['workspace-autonomous', 'full-autonomous'])(
-    'preserves DSH Agent permission %s for legacy resolution without overriding an owned snapshot', async permissionMode => {
-      const workspacePath = join(scratch, 'workspace');
-      writeConfig({ agents: [{
-        id: 'dsh-agent', name: 'DSH', enabled: true, workspacePath,
-        runtime: 'dsh', permissionMode,
-      }] });
-      writeProjects([]);
-      const { resolveWorkspaceConfig } = await import('../utils/admin-config');
-      const resolve = (metadata?: Partial<SessionMetadata>) => resolveWorkspaceConfig(
-        workspacePath, metadata as SessionMetadata | undefined, { includeMcp: false },
-      ).permissionMode;
-
-      expect(resolve()).toBe(permissionMode);
-      expect(resolve({ runtime: 'dsh' })).toBe(permissionMode);
-      expect(resolve({ runtime: 'dsh', permissionMode: 'approval-required' })).toBe('approval-required');
-      expect(resolve({ runtime: 'dsh', configSnapshotAt: '2026-10-04T00:00:00.000Z' })).toBe('approval-required');
-      expect(resolve({ runtime: 'dsh', permissionMode: 'workspace-autonomous', configSnapshotAt: '2026-10-04T00:00:00.000Z' })).toBe('workspace-autonomous');
-    },
-  );
 
   it('returns agent permissionMode so pre-warm starts under the configured mode', async () => {
     const workspacePath = join(scratch, 'workspace');

@@ -104,10 +104,6 @@ Plugin 变更不能原地修改正在运行的 SDK Query。Builtin adapter 在�
 
 其它 `system-cli` Runtime 不消费 MyAgents-owned Claude Plugin projection。
 
-### Integrated DSH
-
-DSH 与 Managed Codex 共用 Product capability inventory、Plugin 组件 discovery 与 Host dispatcher，由 `integrated-runtimes/dsh/extension-compiler.ts` 输出原生声明。当前可用投影包括 Skills、Commands、MCP 和 Host tools。Host 会生成 Agent descriptor，但当前 DSH 尚无角色编译器，对应组件返回 `unsupported`；Plugin Hooks/LSP 等不可表达组件也保留逐项诊断，不能假装已经应用。原生 replacement 与 catalog/read-back 决定实际可用状态，Host 不重建 DSH 工具或子 Agent loop。详细边界见 [DSH 集成指南](myagents_dsh_integrated_runtime.md#6-prompt-与扩展)。
-
 ## Slash Command projection
 
 Chat 的 slash menu 合并两类快照：

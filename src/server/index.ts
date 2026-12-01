@@ -514,7 +514,7 @@ import {
   updateSessionMetadata,
   getAttachmentPath,
 } from './SessionStore';
-import { deleteProductSessionWithRuntime } from './session-engine/dsh-delete';
+import { deleteProductSessionWithRuntime } from './session-engine/session-delete';
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
 import {
   findProjectAgentByWorkspacePath,
@@ -757,7 +757,7 @@ function desktopScenarioForAnalyticsSource(
 }
 
 function usesProductProviderConfiguration(runtime: RuntimeType): boolean {
-  return runtime === 'builtin' || runtime === 'dsh';
+  return runtime === 'builtin';
 }
 
 function runtimeBackedProviderIdentityFromSnapshot(
@@ -3728,24 +3728,11 @@ async function main() {
           payload.runtimeSource === 'system-cli'
             ? payload.runtimeSource
             : undefined;
-        if (runtimeSourceValue === 'integrated' && runtimeValue !== 'dsh') {
+        if (runtimeSourceValue === 'integrated') {
           return jsonResponse(
             {
               success: false,
-              error: 'runtimeSource=integrated requires runtime=dsh.',
-            },
-            400,
-          );
-        }
-        if (
-          runtimeValue === 'dsh' &&
-          runtimeSourceValue &&
-          runtimeSourceValue !== 'integrated'
-        ) {
-          return jsonResponse(
-            {
-              success: false,
-              error: 'runtime=dsh requires runtimeSource=integrated.',
+              error: 'runtimeSource=integrated is no longer supported: Integrated DSH has been retired.',
             },
             400,
           );
@@ -9534,13 +9521,10 @@ async function main() {
           }
           if (
             patch.runtime &&
-            ((snapshot.runtimeSource === 'integrated' &&
-              patch.runtime === 'dsh') ||
-              (snapshot.runtimeSource === 'managed-provider' &&
+            ((snapshot.runtimeSource === 'managed-provider' &&
                 patch.runtime === 'codex') ||
               (snapshot.runtimeSource === 'system-cli' &&
-                patch.runtime !== 'builtin' &&
-                patch.runtime !== 'dsh'))
+                patch.runtime !== 'builtin'))
           ) {
             patch.runtimeSource = snapshot.runtimeSource;
           }
@@ -10083,7 +10067,7 @@ async function main() {
               : engine.getRuntimeIdentity().runtime;
           const activeRuntime = engine.getRuntimeIdentity().runtime;
           const activeRuntimeSource = engine.getRuntimeIdentity().runtimeSource;
-          const expectedRuntimeSource = effectiveRuntime === 'builtin' ? 'builtin' : effectiveRuntime === 'dsh' ? 'integrated'
+          const expectedRuntimeSource = effectiveRuntime === 'builtin' ? 'builtin'
             : snapshotMetaForConfig?.runtimeSource ?? snapshotMetaForConfig?.providerExecutionIdentity?.runtimeSource ?? 'system-cli';
           if (snapshotOwnsConfig && (effectiveRuntime !== activeRuntime || expectedRuntimeSource !== (activeRuntimeSource ?? 'builtin'))) {
             imRequestRegistry.unregister(payload.requestId);

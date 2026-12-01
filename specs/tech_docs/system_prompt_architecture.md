@@ -60,11 +60,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 ### 中央入口
 
 `src/server/system-prompt.ts` 是产品级 Prompt 的唯一中央 assembler。它先用
-`buildProductSessionPrompt()` 生成共同的场景/能力内容，再由两个公开出口投送：
-
-- `buildSystemPromptAppend()` 为内置 Claude Agent SDK 和外部 CLI 生成整段 append；
-- `buildDshSystemContext()` 为 Integrated DSH 输出有名字、顺序和 scope 的
-  `SystemContextSnapshot`，避免把产品变化重新硬编码进 Runtime。
+`buildProductSessionPrompt()` 生成共同的场景/能力内容，再由 `buildSystemPromptAppend()` 为内置 Claude Agent SDK 和外部 CLI 生成整段 append。
 
 调用方传入：
 
@@ -171,7 +167,6 @@ Prompt 中出现一个能力名称，不等于真实 Tool 已被注册或授权�
 | Claude Code CLI          | 临时文件 + `--append-system-prompt-file`                    | Claude Code 原生发现 `CLAUDE.md` / rules                                                                      |
 | Antigravity CLI          | ACP 建立或恢复会话时传入 `_meta.antigravity.systemPrompt.append` | Host 将根目录的 `CLAUDE.md`、`.claude/CLAUDE.md` 和 `.claude/rules/` 下的规则与产品指令合并 |
 | Codex                    | `thread/start` / `thread/resume` 的 `developerInstructions` | Codex 原生发现 `AGENTS.md`，并将 `CLAUDE.md` 配为 fallback；MyAgents 另外把 `.claude/rules/*.md` 格式化后追加 |
-| Integrated DSH           | 当前生成契约中的 `systemContext.sections/contexts`        | DSH 每目录互斥加载 `CLAUDE.md` → `AGENTS.override.md` → `AGENTS.md`；Host 仅冻结 `.claude/CLAUDE.md` 与 rules companion supplement |
 
 External Runtime 的兼容读取拒绝 symlink，并限制递归深度、文件数量、单文件大小和总
 大小，避免 Workspace 文件把任意工作区外文件或无界内容注入模型上下文。
@@ -179,8 +174,7 @@ External Runtime 的兼容读取拒绝 symlink，并限制递归深度、文件�
 Workspace Skill 是另一条 progressive-disclosure 管线，不属于 Workspace instruction
 正文。Host 默认按 `.claude/skills`、`.agents/skills` 的顺序合并有效候选；相同有效
 folder 由前者优先，resolver/adapter API 可传入 ordered subset。初始 Prompt 只出现有效
-name/description。Integrated DSH 在调用 Skill 时通过 DSH `resourceBase` 暴露 package
-目录，Codex/Claude 继续使用各自 native parser；`references/`、`scripts/`、`assets/`
+name/description。Codex/Claude 使用各自 native parser；`references/`、`scripts/`、`assets/`
 只在模型实际需要时由普通工具读取，不递归塞入 system Prompt。
 
 ## Runtime 投送与生命周期
@@ -209,36 +203,6 @@ SDK 默认会记录并跨 resume 复用 system prompt；Builtin 显式关闭该�
   `--append-system-prompt-file`；保留 Claude Code 默认 preset 和 OAuth/Keychain 行为。
 - Codex：使用 `developerInstructions`，新建与 resume thread 都走同一字段。
 - Antigravity 在建立或恢复会话前检查 ACP 的场景指令追加能力。需要投送指令而 CLI 不支持时，启动会返回错误。
-
-### Integrated DSH
-
-DSH 不消费上述单体 append。`external-session.ts` 在 Session create/resume/config apply
-边界调用 `buildDshSystemContext()`，按下列稳定顺序发送：
-
-1. `global/product-identity`（order `-80`）：MyAgents 产品身份；
-2. `global/capability-routing`（order `-70`）：按需使用 Tool/Skill，不把 Prompt 当权限；
-3. `root/product-session`（order `10`）：当前 scenario 和产品会话内容；
-4. Runtime 根据 initialize 已接受的执行环境注册 `runtime:workspace` context（order `90`）；
-5. 可选 `global/workspace-supplement` context（order `100`）：Claude companion 文件。
-
-Runtime 自己维护更稳定的操作契约和 compaction continuity；Host 维护会随产品演进的
-身份、场景和 companion 内容。正文按 literal Markdown 投送，`{{...}}` 不做 DSH 变量
-替换。Snapshot 的 revision fingerprint 参与 DSH config identity；相同内容不触发无意义
-replacement，已有 admitted turn 仍使用 birth 时冻结值。
-
-`runtime:workspace` 只告诉模型受管 Workspace 的规范绝对路径，并由 DSH scope 传给 fresh
-child；它不增加 allowed root，也不授予文件或进程权限。该值属于 Workspace binding 的
-动态 context，不进入更稳定的 system-section 前缀，也不需要 Host 在产品 snapshot 中
-重复维护。
-
-根目录/嵌套主指令由 DSH Agent Instructions 自己发现和写入 durable Session：同一目录
-只取首个非空的 `CLAUDE.md`、`AGENTS.override.md`、`AGENTS.md`。Host collector 不再把
-这些主文件重复塞入 DSH system context；它只收集 `.claude/CLAUDE.md` 和按 code-point
-排序的 `.claude/rules/**/*.md`，并遵循现有 symlink/深度/数量/大小边界。
-
-Managed Codex 的 IM/Agent Channel 当前还会在中央 assembler 之后追加
-`myagents-managed-codex-interaction-limits`：禁用结构化问答工具的场景必须改用普通聊天
-文本向 IM 用户澄清。这是 Runtime capability 限制，不应伪装成通用场景规则。
 
 ### Pre-warm 与场景变化
 
@@ -314,8 +278,7 @@ Task 智能讨论采用“薄动态 reminder + product-owned Skill”分工：`T
    只保留触发条件和高代价边界。
 5. 检查 pre-warm、resume、replacement 和 live Session 不可变语义。
 6. 更新本文件的片段矩阵，并补 `system-prompt*.unit.test.ts` 中相应的 inclusion / exclusion
-   断言；若影响 DSH，同时断言 contribution id/order/scope、literal body 与 legacy Runtime
-   不回归。
+   断言。
 
 ### 新增动态 Reminder
 
@@ -342,7 +305,7 @@ badge、visible tail、标题、预览、搜索和测试 Checklist。
 | `src/server/utils/cli-tools-registry.ts`           | 用户 CLI 工具注册表的 Prompt projection 与缓存                        |
 | `src/server/agent-session.ts`                      | Builtin SDK systemPrompt append、persistent Query 生命周期            |
 | `src/server/runtimes/external-session.ts`          | External Runtime 的统一组装、Workspace merge、Runtime-specific append |
-| `src/server/runtimes/workspace-instructions.ts`    | Codex 指令兼容读取、DSH companion 补充与安全上限                       |
+| `src/server/runtimes/workspace-instructions.ts`    | Codex/Antigravity 指令兼容读取与安全上限                       |
 | `src/server/runtimes/claude-code.ts`               | Claude Code append-system-prompt 临时文件投送                         |
 | `src/server/runtimes/codex.ts`                     | Codex developerInstructions 投送                                      |
 | `src/shared/systemReminder.ts`                     | 通用 reminder 解析、escaping 与共享 builders                          |

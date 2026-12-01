@@ -1,13 +1,10 @@
 import type { MessagePageRequest } from '../session-transcript/message-page';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
-import type { RuntimeAgentWorkControl, RuntimeAgentWorkTree } from '../../shared/types/subagent-lifecycle';
 import type { AsyncQuestionReply } from '../../shared/asyncUserQuestions';
 import type { BackgroundAgentPermissionMode, ProxySettings } from '../../shared/config-types';
 import type {
   RuntimeConfig,
   RuntimeExtensionDiagnostics,
-  RuntimePermissionRuleMutationResult,
-  RuntimePermissionRulesSnapshot,
   RuntimePermissionDiagnostics,
   RuntimeSource,
   RuntimeType,
@@ -440,20 +437,6 @@ export interface SessionEngine {
   applyModelSelection(input: { model: string; providerEnv?: ProviderEnv; reasoningEffort?: string }): Promise<{ success: boolean; status?: string; error?: string }>;
   updateModel(model: string, opts?: { imConfigSync?: boolean }): Promise<{ success: boolean; error?: string }>;
   updatePermissionMode(mode: string): Promise<{ success: boolean; error?: string }>;
-  /** Optional because only Runtimes with an authoritative exact-rule API expose it. */
-  listAgentWork?(tasksFor?: string): Promise<RuntimeAgentWorkTree>;
-  controlAgentWork?(input: RuntimeAgentWorkControl): Promise<void>;
-  listPermissionRules?(): Promise<RuntimePermissionRulesSnapshot>;
-  addPermissionRule?(input: Readonly<{
-    expectedRevision: string;
-    tool: string;
-    permissionClass: string;
-    target: string;
-  }>): Promise<RuntimePermissionRuleMutationResult>;
-  revokePermissionRule?(input: Readonly<{
-    expectedRevision: string;
-    ruleId: string;
-  }>): Promise<RuntimePermissionRuleMutationResult>;
   updateReasoningEffort(effort: string): Promise<{ success: boolean; error?: string }>;
   updateOfficialToolIds(ids: OfficialToolId[] | null): Promise<{ success: boolean; error?: string; skipped?: string }>;
   updateProxyConfig(proxySettings: ProxySettings | null): Promise<{ success: boolean; error?: string; skipped?: string }>;

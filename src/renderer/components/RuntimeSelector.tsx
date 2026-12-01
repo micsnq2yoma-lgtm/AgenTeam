@@ -25,7 +25,7 @@ import {
 } from '../../shared/integrated-runtimes/distribution-policy';
 
 // Runtime types that have backend implementations (not just type definitions)
-const IMPLEMENTED_RUNTIMES = new Set<RuntimeType>(['builtin', 'dsh', 'claude-code', 'codex', 'antigravity']);
+const IMPLEMENTED_RUNTIMES = new Set<RuntimeType>(['builtin', 'claude-code', 'codex', 'antigravity']);
 
 // ─── Runtime display metadata ───
 
@@ -37,7 +37,6 @@ const RUNTIME_OPTIONS: {
 }[] = (
   [
     ['builtin', 'integrated'],
-    ['dsh', 'integrated'],
     ['claude-code', 'external'],
     ['antigravity', 'external'],
     ['codex', 'external'],

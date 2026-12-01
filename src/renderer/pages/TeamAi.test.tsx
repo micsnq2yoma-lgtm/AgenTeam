@@ -152,8 +152,8 @@ describe('Team AI peer detail', () => {
     await selectPeer();
     await openConfig();
     fireEvent.click(within(row('teamAi.runtime')).getByRole('button'));
-    fireEvent.click(await screen.findByText('AgenTeam (DeepSeek Harness)'));
-    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('agent', 'bot-a', peer, { kind: 'updateConfig', change: { runtime: 'dsh' } }));
+    fireEvent.click(await screen.findByText('Claude Code CLI'));
+    await waitFor(() => expect(mocks.action).toHaveBeenCalledWith('agent', 'bot-a', peer, { kind: 'updateConfig', change: { runtime: 'claude-code' } }));
     expect(await screen.findByText('teamAi.config.needsNewMessage')).toBeInTheDocument();
     expect(mocks.action.mock.calls.some(call => call[3].kind === 'new')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'teamAi.config.needsNewConfirm' }));
@@ -166,7 +166,7 @@ describe('Team AI peer detail', () => {
     await selectPeer();
     await openConfig();
     fireEvent.click(within(row('teamAi.runtime')).getByRole('button'));
-    fireEvent.click(await screen.findByText('AgenTeam (DeepSeek Harness)'));
+    fireEvent.click(await screen.findByText('Claude Code CLI'));
     await waitFor(() => expect(mocks.action).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.channels.mock.calls.length).toBeGreaterThan(1));
     expect(screen.queryByText('teamAi.config.needsNewMessage')).not.toBeInTheDocument();

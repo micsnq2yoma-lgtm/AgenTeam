@@ -21,8 +21,23 @@ describe("Agent Runtime distribution policy", () => {
     ).toBe(true);
   });
 
-  it("accepts a valid DSH-only hidden distribution", () => {
+  it("accepts a valid SDK-only hidden distribution", () => {
     expect(
+      parseAgentRuntimeDistributionPolicy({
+        schemaVersion: 1,
+        allowedIntegratedRuntimes: ["claude-agent-sdk"],
+        allowedExternalRuntimes: [],
+        defaultIntegratedRuntime: "claude-agent-sdk",
+        selectorAvailability: "hidden",
+      }),
+    ).toMatchObject({
+      allowedIntegratedRuntimes: ["claude-agent-sdk"],
+      selectorAvailability: "hidden",
+    });
+  });
+
+  it("refuses a policy that still names the retired DSH", () => {
+    expect(() =>
       parseAgentRuntimeDistributionPolicy({
         schemaVersion: 1,
         allowedIntegratedRuntimes: ["dsh"],
@@ -30,11 +45,7 @@ describe("Agent Runtime distribution policy", () => {
         defaultIntegratedRuntime: "dsh",
         selectorAvailability: "hidden",
       }),
-    ).toMatchObject({
-      allowedIntegratedRuntimes: ["dsh"],
-      defaultIntegratedRuntime: "dsh",
-      selectorAvailability: "hidden",
-    });
+    ).toThrow();
   });
 
   it("accepts only an allowed default override", () => {
@@ -50,18 +61,6 @@ describe("Agent Runtime distribution policy", () => {
         "future-runtime",
       ),
     ).toBe("claude-agent-sdk");
-    expect(
-      resolveDefaultIntegratedRuntime(
-        parseAgentRuntimeDistributionPolicy({
-          schemaVersion: 1,
-          allowedIntegratedRuntimes: ["dsh"],
-          allowedExternalRuntimes: [],
-          defaultIntegratedRuntime: "dsh",
-          selectorAvailability: "hidden",
-        }),
-        "claude-agent-sdk",
-      ),
-    ).toBe("dsh");
   });
 
   it("rejects unknown, duplicate, empty, and inconsistent policy", () => {

@@ -77,8 +77,6 @@ bundled-guides/external-agenteam-cli/      ├── npm-global/       (AI 自�
 
 `status.agents` 与默认 `agent list` 共用持久化 Agent/workspace registry 的用户可见、
 非归档过滤；禁用但可见的 Agent 与历史 orphan 仍计入，internal Agent 不计入。
-DSH TaskGraph 的 `owner=root` 是当前对话主 Agent，其他 owner 为 Runtime child ID；
-CLI help 解释其与 Host Workspace Agent ID/可变显示名的区别，不重写持久化身份。
 
 CLI 渠道发现区分连接 ID、安装身份和注册协议：`agent list` / `agent channel list` 与 `im channels` 复用 Rust `/api/im/channels` 的只读身份投影。`platform` 来自 live adapter 的注册协议，`pluginId` 是安装标识；未注册/已停止插件的 `platform` 为 null，内置渠道仍可由配置类型确定。目录包含已配置但停止的连接，不为查询启动插件。Agent 渠道条目的既有 `type` 仅为配置兼容保留，不能当作协议或写回替换安装身份；按 `id` / `channelId`（旧 global alias `botId`）匹配连接。此投影仅服务 CLI，不修改 Session 的发送 scope 或隐藏上下文。
 
@@ -96,12 +94,10 @@ CLI 脚本只有一条执行 authority：`cli.rs` 使用当前安装包的 bundl
 优先级：--port 标志 > 已继承 AGENTEAM_PORT > Global sidecar.port
 ```
 
-- **AI 调用场景**：SDK 路径由 `buildClaudeSessionEnv()` 提供端口；DSH generation 由 Host 显式注入当前 `AGENTEAM_PORT` 与 Product `AGENTEAM_SESSION_ID`，来源为 Sidecar bootstrap 和 Session binding，不继承环境中的陈旧 routing 值。
+- **AI 调用场景**：SDK 路径由 `buildClaudeSessionEnv()` 提供端口。
 - **终端调用场景**：只有没有 Session 身份且环境没有有效 `AGENTEAM_PORT` 时，`cli.rs` 才从 `~/.myagents/sidecar.port` 读取并校验 Global 端口。已有 Session 身份（包括格式无效的值）不能回退 Global。
 
 App 启动时生成进程生命周期内的内部 CLI capability，并自动注入 Global/Session Sidecar、集成终端和受管 Agent Runtime。内部 Agent 从 Bash 调用完整的内置 `agenteam` CLI，不需要用户配置 token；CLI 独立进程仍凭自动注入的 `AGENTEAM_INTERNAL_CLI_TOKEN` 向 Sidecar 证明内部身份。DSH generation 由 Host 显式注入当前 `AGENTEAM_PORT`、Product `AGENTEAM_SESSION_ID` 和该内部 capability，不继承陈旧 routing 值。普通终端不会获得内部 capability：它通过薄启动器发现 Global Host 后，必须携带设置页生成的 `AGENTEAM_API_TOKEN`，并且只能进入静态公开清单。端口、Session ID、`--port` 和 payload 自报来源都不是内部身份。
-
-DSH 的 `buildDshChildEnvironment()` 要求调用方显式选择 `sessionCli`：真实 Session 必须同时提供端口、Product Session ID 和 App 内部 capability；仅安装校验、诊断等无 Session 调用传 `null`。`DshRuntimeProcessHost` 接收这份已构造的环境，不自行回退到无 Session 身份的环境。缺失或无效的内部 capability 在启动边界直接失败。DSH 的进程环境只对精确的 `AGENTEAM_INTERNAL_CLI_TOKEN` 开放这一项内部 CLI 例外；Provider、MCP 凭据和外部 `AGENTEAM_API_TOKEN` 仍被拒绝，且 capability 值不进入诊断、协议快照或持久化。
 
 外部访问默认关闭。Rust App owner 在 `config.json.externalCliAccess` 中锁内管理开关、单个可恢复 token 与创建时间；普通 Renderer `AppConfig` 投影和通用 `config get/set` 不暴露或修改这份私有 envelope。设置 → 外部调用是唯一明文显示、复制、重置和启停入口。关闭或重置只影响后续准入，已经准入的业务继续按各自 owner 完成。
 
@@ -114,9 +110,9 @@ Renderer 的日志关联使用独立的 `x-myagents-log-session-id`，不提供 
 错误 Session/Global 落点在业务 handler 前拒绝，缺失/非法端口在 CLI 发 HTTP 前返回结构化
 scope 错误。普通无 Session 身份的外部 CLI 保留全局管理行为。顶层 `--version` 与 `version`
 进入同一路由，`--help` 仍可本地运行。构建后的 CLI fixture 覆盖两 Session 的 current/task/goal、
-身份头、缺失/非法路由与既有全局命令；实际安装包/Bash 联合证据由 DSH 自检 workstream 管理。
+身份头、缺失/非法路由与既有全局命令。
 
-`agenteam reload` 与 MCP mutation 的当前会话更新使用 `SessionEngine.updateMcpServers` / `updateAgents`，工作区从同一 adapter 的 context 读取。显式 reload 的 `forceReload` 只由 builtin adapter 交给既有 SDK deferred restart；DSH / Managed Codex 使用自己的 extension reconciliation 边界。Admin API 不直接调用 SDK 配置 setter：Integrated DSH 并非 external CLI，但同样不拥有 SDK Query，误调用会在 DSH Sidecar 内启动 SDK 并重复发布同一 Product transcript 操作。
+`agenteam reload` 与 MCP mutation 的当前会话更新使用 `SessionEngine.updateMcpServers` / `updateAgents`，工作区从同一 adapter 的 context 读取。显式 reload 的 `forceReload` 只由 builtin adapter 交给既有 SDK deferred restart；Managed Codex 使用自己的 extension reconciliation 边界。Admin API 不直接调用 SDK 配置 setter：非 builtin Session 不拥有 SDK Query，误调用会在其 Sidecar 内启动 SDK 并重复发布同一 Product transcript 操作。
 
 ### 命令体系
 
@@ -630,8 +626,6 @@ Skill 安装目录（`~/.agenteam/skills/<name>/` 或 `<工作区>/.claude/skill
 | `SPEECH_SESSION_REQUIRED` | 必须从拥有 authoritative Session + Workspace 的 MyAgents 会话调用；不要补传 scope 参数 |
 | `SPEECH_JOB_NOT_FOUND` | 该 job 不属于当前 Session 或已不存在；先在同一 Session 运行 `agenteam speech list` |
 | `MyAgents <new-group>` 进了 GUI | app-binary 直调只兼容已发布 group；canonical `agenteam <new-group>` 不受 Rust group 名单约束 |
-
-DSH Session 路由下，`agenteam skill list` 的 JSON 保留安装字段，并增加 `runtimeAvailability`（准入状态、effective/desired revision、组件调用开关与原因）。文本输出使用同一回执。没有回执显示 unknown，不用 enabled 推断模型可调用；模型可调用不代表已经授予执行权限。
 
 ### 已移除内置 MCP 的旧定义
 

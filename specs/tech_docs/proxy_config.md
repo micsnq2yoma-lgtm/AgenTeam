@@ -39,11 +39,11 @@ MyAgents 的代理不是一个 process-global 开关，而是按网络请求 own
 - 桌面启动前核验电脑出口。Windows 使用当前用户的系统网络设置，按填写地址的协议族访问 ipify 的 IPv4 或 IPv6 端点。运行中每 15 秒复核，匹配结果最多有效 25 秒。未知、过期或不匹配都会阻止业务。锁定时只启动本地恢复窗口，允许修改地址、重新检测或关闭限制。
 - 切换策略或电脑出口失效时，客户端会停止使用先前网络的模型进程，暂停活动中的 Goal，并记录被打断的 Task。恢复后不会自动重跑这一次任务；周期任务保留后续计划。
 - 电脑通过后，内置 Claude Agent SDK 可通过本地 Bridge 使用 OpenAI 或 Anthropic 官方 API Key。每次实际模型请求先通过该供应商的选定路径向同一域名的 `/cdn-cgi/trace` 发送不含密钥或提示词的检查。供应商边缘返回的域名和出口 IP 必须匹配，且 Rust 仍须确认电脑出口。模型 POST 复用这条经过证书校验的 TLS 连接。中途换连接、重定向、检查不可用、目标不受支持均拒绝。重试重新核验。Anthropic 的消息和 token 计数使用原生 Messages 协议。
-- Claude 订阅、外部 CLI（Claude Code / Codex / Antigravity）、Integrated DSH 和第三方模型中转无法提供上述逐请求证明，**不再被拒绝**，改用三层保护（目标：出口 IP 不是填入的地址时不能使用应用，避免账号因 IP 变化被风控）：
+- Claude 订阅、外部 CLI（Claude Code / Codex / Antigravity）和第三方模型中转无法提供上述逐请求证明，**不再被拒绝**，改用三层保护（目标：出口 IP 不是填入的地址时不能使用应用，避免账号因 IP 变化被风控）：
   1. **每轮开始前的新鲜核验**：`admitModelTurn()`（`src/server/model-turn-admission.ts`）向 Rust 的 `/api/model-egress/admission?maxAgeMs=3000` 要求证据不超过 3 秒，过期则 Rust 立即重新探测，不使用最长 25 秒的缓存。会话启动（`startSession`）只检查 Rust 当前结论（`admitModelAccess()`）。
   2. **供应商域名核验**：能提供 `/cdn-cgi/trace` 的域名（官方 `api.anthropic.com`、`api.openai.com`、`chatgpt.com`）经所选代理路径核验边缘看到的 IP，不匹配或无法核验都拒绝本轮；其他域名只在**明确不匹配**时拒绝，没有 trace 端点（多数中转、Google、DSH）则跳过，仅靠第 1、3 层。该检查由 Sidecar 进程发出，网络栈可能与 CLI 不完全相同，只能降低风险，不能证明实际连接的出口。
   3. **对话中出口失效即锁定**：Rust 监控把结论变为不匹配或无法确认时，`egress_shell` 暂停 Goal、记录被打断的 Task、停止全部 Sidecar（所有模型进程随之结束）并重启为只有恢复窗口的状态。检测延迟约 15 秒，匹配证据最长有效 25 秒。
-  接入点：内置 Claude 在 `prepareProviderBinding().beforeTurn`（每条消息进入 SDK 之前）；外部 Runtime 与 DSH 在 `runtimes/factory.ts` 的 `withModelAdmission`（`startSession` / `sendMessage`）；非回合的模型相关网络访问（Codex 目录、Gemini 图片探测、供应商探测）用 `admitModelAccess()`；Rust 侧的供应商 HTTP、OAuth 刷新、模型发现、托管 Codex 登录与安装、外部 Runtime 会话启动、CLIProxy 启动统一经 `proxy_config::ensure_model_egress_admitted()`，只要求电脑出口当前已通过。
+  接入点：内置 Claude 在 `prepareProviderBinding().beforeTurn`（每条消息进入 SDK 之前）；外部 Runtime 在 `runtimes/factory.ts` 的 `withModelAdmission`（`startSession` / `sendMessage`）；非回合的模型相关网络访问（Codex 目录、Gemini 图片探测、供应商探测）用 `admitModelAccess()`；Rust 侧的供应商 HTTP、OAuth 刷新、模型发现、托管 Codex 登录与安装、外部 Runtime 会话启动、CLIProxy 启动统一经 `proxy_config::ensure_model_egress_admitted()`，只要求电脑出口当前已通过。
   知识库在线嵌入（`src-tauri/src/knowledge/online_embedding.rs`）属于 Rust 侧模型出站请求：每批嵌入与查询嵌入前先调用 `proxy_config::ensure_model_egress_admitted()`，再调用 `egress_restriction::fresh_exit_ip(3s)` 要求 3 秒内的新鲜出口证据，不满足则该批直接返回 `EgressBlocked` 并降级为 BM25；Rust 侧无 Node `admitModelTurn` 的域名 `/cdn-cgi/trace` 核验层，因此知识库在线嵌入请求只具备出口核验的前两层（当前出口放行 + 3 秒新鲜出口 IP 核验，以及运行中 15 秒监控锁定）。
   官方 API Key 的逐请求核验保持不变；桥接层（`openai-bridge/handler.ts`）对非官方上游只做 Rust 当前结论检查后走普通路由。
   **保护范围与残余风险**：保证是"每轮开始前出口正确，进行中出口变化约 15 秒内被发现并掐断"，弱于 API Key 的逐请求证明。订阅程序自己发起的令牌刷新、上报和更新检查走别的域名，不在核验范围；用户终端、第三方工具自行建立的连接以及系统 DNS 同样不在范围内。
@@ -102,14 +102,6 @@ Provider 选中时从 overlay 构造 env，未选中时从 immutable inherited s
 
 Node generic HTTP 必须走 `fetchWithGeneralProxy()`；需要 cancellation/deadline 时走 `cancellableFetch()`。这些 helper 使用 package-pinned dispatcher，并在 baseline 改变后退休旧连接池。普通 `fetch` 不保证消费 `HTTP_PROXY`。
 
-Integrated DSH canonical Web 是另一条显式路径：`WebFetch` 使用 general 代理决策，Provider utility/WebSearch 使用 Provider scope 决策。直连时使用 OS resolver（包含 hosts 与本地名称），校验 DNS 地址格式并 pin，首个地址连接失败后继续尝试其余地址；显式代理负责远端 DNS。Web 请求不按 hostname、端口或公网/私网/Fake-IP 地址分类设置禁令，所有权限模式一致；工具审批、HTTP(S)/无 userinfo、TLS、重定向次数和资源限制仍生效。这与 Claude Code/普通 CLI 的显式代理语义一致，也允许在本地 DNS 被代理软件接管或不可直达时工作。 OS DNS 查询不可中断：超时或取消后不再发送 HTTP，但调用与并发槽等待查询结算后才清理并返回原超时/取消原因，因此 DNS 阶段不承诺硬性返回时限。
-
-模型可见的原生 `web_fetch` 由 DSH Runtime 内的 `ProductSafeHttpClient` 执行；其代理入口是 DSH composition 安装的 general network transport，来源为 Host 创建子进程时冻结的 general 代理快照。Host 的 canonical `WebFetch` 选路不覆盖该原生工具。两条路径均保留 HTTP(S) URL 与资源校验，并允许 localhost、IPv4/IPv6 私网、Fake-IP 和自定义端口；明确选中代理的请求由代理解析 DNS。
-
-Integrated DSH 的已接纳协议通过既有 `host/credential/resolve` 返回有界 `providerNetwork`，由 Runtime 的模型请求 scope 消费；代理认证 URL 仅在请求生命周期中存在，不写入 profile、Session 或日志。该策略与 `getProviderProxyEnvironment` 共用 immutable inherited baseline / app overlay 决策；不是从 general process.env 反推。后续请求可使用新设置，并发请求不互相切换全局 dispatcher。精确协议版本和交付身份以本次构建的 effective lock 与生成契约为准，构建选择见 [Integrated DSH 构建来源](build_resource_preparation.md#integrated-dsh-构建来源)。
-
-Integrated DSH Shell 也属于 general owner。创建 Runtime 进程时，Host 将 `getGeneralProxyEnvironment()` 的显式快照交给 `buildDshChildEnvironment()`，只准入标准大小写 HTTP/HTTPS/ALL_PROXY 与 NO_PROXY 键，并把键名纳入 Runtime 的 sealed environment。主 Agent 和子 Agent Shell 使用同一份快照；SOCKS5 使用既有 HTTP bridge，关闭或未选中 general scope 时恢复 inherited baseline。不能直接放开 `process.env` 继承，也不能使用当前模型的 Provider proxy env 代替 Shell policy。命令自身仍须支持标准代理环境变量（例如 curl）；这不会为任意程序安装透明网络代理。
-
 Plugin Bridge 是受控例外：社区插件无法被强制改用 helper，所以 Bridge 在加载插件前安装同一 general dispatcher 为 process-global fetch/dispatcher，并在 Channel lifecycle replacement 时重建。
 
 ## Provider 路径
@@ -149,14 +141,11 @@ Claude Code CLI、Codex CLI 和 Antigravity CLI 还可在 Agent 配置选择：
 
 已打开的 PTY 拥有自己的出生 env，配置变化不会重写它；新 Terminal 使用新策略。
 
-Integrated DSH 不使用 external CLI 的 `envPolicy`；Agent 从外部 Runtime 切换到 DSH 后，即使磁盘仍保存 `terminal`，Shell 也按 general scope 创建和更新。
-
 ## 配置变化生命周期
 
 - Settings 在 Rust 配置写锁内更新 `config.json`；
 - 活跃 Sidecar 接收 hot proxy state propagation，`/api/proxy/set` 在 `sidecar-composition.ts` 中属于 common，Global 和 Session 都必须能接收；后续 generic 请求和新 Provider subprocess 使用新 policy；
 - 系统 CLI 的有效代理环境变化后，空闲时释放旧进程，进行中的对话轮次结束后再应用。其他 CLI 或通用请求的独立选择不会重启该会话。托管 Codex 始终按 `codex-sub` 的 Provider 选择执行。
-- DSH Shell 的代理快照属于进程 generation；general baseline 变化复用 external Session lifecycle 的 config invalidation，在 idle 边界释放旧进程，下次启动读取新快照。当前轮不被中断，轮内 A → B → A 撤销不必要的重启；
 - Plugin Bridge 与 IM Channel 通过各自 keyed lifecycle lock 在安全空闲边界 replacement，不能并发启动第二实例；
 - 连续设置变化由 generation / reconciliation 收敛到最新磁盘配置；
 - 代理变化不能打断已建立的用户 Terminal 或把正在执行的 Provider turn 临时改成另一套 env。

@@ -1924,10 +1924,8 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
                     .clone();
                 // Native CLI selection ignores dormant Product Provider/model fields.
                 let old_product = old_identity.runtime == "builtin"
-                    || old_identity.runtime == "dsh"
                     || old_identity.runtime_source.as_deref() == Some("managed-provider");
                 let next_product = new_identity.runtime == "builtin"
-                    || new_identity.runtime == "dsh"
                     || new_identity.runtime_source.as_deref() == Some("managed-provider");
                 let old_model = if is_external_runtime_type(&old_identity.runtime) {
                     old_runtime_config

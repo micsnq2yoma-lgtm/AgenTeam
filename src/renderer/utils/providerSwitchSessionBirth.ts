@@ -35,7 +35,7 @@ export function buildProviderSwitchSessionBirth(args: {
   mcpEnabledServers: string[];
   enabledPluginIds: string[];
   enabledOfficialToolIds?: OfficialToolId[];
-  targetIntegratedRuntime: 'builtin' | 'dsh';
+  targetIntegratedRuntime: 'builtin';
 }): ProviderSwitchSessionBirth {
   const common = {
     permissionMode: args.permissionMode,

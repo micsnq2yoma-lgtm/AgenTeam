@@ -95,24 +95,13 @@ describe('Agent Channel effective config', () => {
     expect(resolveAgentChannelPermissionMode(a, channel())).toBe('bypassPermissions');
   });
 
-  it('uses authoritative Integrated DSH preference ahead of a stale legacy projection', () => {
-    const a = agent({
-      runtime: 'codex',
-      runtimePreference: { family: 'integrated', id: 'dsh' },
-      providerId: 'deepseek',
-    });
-
-    expect(resolveAgentChannelRuntime(a, channel())).toBe('dsh');
-    expect(resolveAgentChannelPermissionMode(a, channel())).toBe('full-autonomous');
-  });
-
   it('applies subscription constraints after Integrated preference but preserves explicit External preference', () => {
     expect(resolveAgentChannelRuntime(agent({
-      runtimePreference: { family: 'integrated', id: 'dsh' },
+      runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' },
       providerId: 'anthropic-sub',
     }), channel())).toBe('builtin');
     expect(resolveAgentChannelRuntime(agent({
-      runtimePreference: { family: 'integrated', id: 'dsh' },
+      runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' },
       providerId: 'codex-sub',
     }), channel())).toBe('codex');
     expect(resolveAgentChannelRuntime(agent({

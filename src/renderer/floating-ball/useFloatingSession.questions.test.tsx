@@ -83,8 +83,8 @@ describe('Companion question receipts', () => {
       throw new Error(`Unexpected route: ${path}`);
     });
   });
-  it('attributes DSH companion sends, terminal and tool events to the frozen Session', async () => {
-    harness.snapshot = { runtime: 'dsh', runtimeSource: 'integrated', model: 'deepseek-test', permissionMode: 'workspace-autonomous' };
+  it('attributes CLI companion sends, terminal and tool events to the frozen Session', async () => {
+    harness.snapshot = { runtime: 'claude-code', runtimeSource: 'system-cli', model: 'deepseek-test', permissionMode: 'default' };
     const { result } = renderHook(() => useFloatingSession({ current: 'pin' }));
     await waitFor(() => expect(result.current.ready).toBe(true));
     harness.fetch.mockResolvedValueOnce(response({ success: true }));
@@ -98,7 +98,7 @@ describe('Companion question receipts', () => {
     event('chat:message-error', { message: 'private error' });
     event('chat:message-stopped', null);
     for (const name of ['message_send', 'message_complete', 'message_error', 'message_stop', 'tool_use']) {
-      expect(track).toHaveBeenCalledWith(name, expect.objectContaining({ source: 'floating_ball', session_id: 'companion-test', runtime: 'dsh', runtime_source: 'integrated' }));
+      expect(track).toHaveBeenCalledWith(name, expect.objectContaining({ source: 'floating_ball', session_id: 'companion-test', runtime: 'claude-code', runtime_source: 'system-cli' }));
     }
     expect(track).toHaveBeenCalledWith('message_send', expect.objectContaining({ model: 'deepseek-test', has_image: false }));
     const completion = vi.mocked(track).mock.calls.find(([name]) => name === 'message_complete')![1];

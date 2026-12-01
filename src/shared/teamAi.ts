@@ -89,5 +89,5 @@ export interface TeamSessionState extends TeamSessionTarget { state: string | nu
 
 /** Native CLI MCP/plugins belong to CLI config; integrated/managed runtimes expose Product controls. */
 export function canManageSessionExtensions(runtime: string | undefined, source: string | undefined): boolean {
-  return runtime === 'builtin' || runtime === 'dsh' || source === 'managed-provider';
+  return runtime === 'builtin' || source === 'managed-provider';
 }

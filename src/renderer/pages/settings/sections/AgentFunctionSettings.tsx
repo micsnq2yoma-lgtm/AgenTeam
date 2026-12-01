@@ -53,7 +53,6 @@ export default function AgentFunctionSettings({
   }
   const [detections, setDetections] = useState<RuntimeDetections>({
     builtin: { installed: true },
-    dsh: { installed: false },
     antigravity: { installed: false },
     "claude-code": { installed: false },
     codex: { installed: false },
@@ -91,11 +90,8 @@ export default function AgentFunctionSettings({
             detections={detections}
             variant="panel"
             integratedOnly
-            onChange={(runtime) =>
-              void updateConfig({
-                defaultIntegratedRuntime:
-                  runtime === "dsh" ? "dsh" : "claude-agent-sdk",
-              })
+            onChange={() =>
+              void updateConfig({ defaultIntegratedRuntime: "claude-agent-sdk" })
             }
           />
         </div>
@@ -106,7 +102,6 @@ export default function AgentFunctionSettings({
           <p className="text-sm font-medium text-[var(--ink)]">{permissionModeLabel}</p>
           <p className="text-xs text-[var(--ink-muted)]">
             {tSettings("general.defaultSessionModeDescription")}
-            {permissionMode === "plan" && ` ${tSettings("general.defaultSessionModeDshPlan")}`}
           </p>
         </div>
         <CustomSelect

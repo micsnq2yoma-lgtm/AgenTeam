@@ -4,7 +4,6 @@ import type { RuntimeDetections } from '../../shared/types/runtime';
 
 const DEFAULT_DETECTIONS: RuntimeDetections = {
   builtin: { installed: true },
-  dsh: { installed: false },
   antigravity: { installed: false },
   'claude-code': { installed: false },
   codex: { installed: false },

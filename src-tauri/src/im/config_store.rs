@@ -1770,7 +1770,7 @@ mod agent_monitor_tests {
     fn salvage_agents_projects_the_root_runtime_default_without_persisting_it_per_agent() {
         let keys = std::collections::HashMap::new();
         let value = serde_json::json!({
-            "defaultIntegratedRuntime": "dsh",
+            "defaultIntegratedRuntime": "claude-agent-sdk",
             "agents": [{
                 "id": "a",
                 "name": "A",
@@ -1781,7 +1781,7 @@ mod agent_monitor_tests {
 
         let agents = salvage_agents_from_value(&value, &keys).expect("valid Agent");
         assert!(agents[0].runtime_selection_available);
-        assert_eq!(agents[0].default_integrated_runtime.as_deref(), Some("dsh"));
+        assert_eq!(agents[0].default_integrated_runtime.as_deref(), Some("claude-agent-sdk"));
         assert!(serde_json::to_value(&agents[0])
             .expect("serialized Agent")
             .get("defaultIntegratedRuntime")

@@ -280,14 +280,14 @@ const allowSessionOpening = () => () => undefined;
 describe('Tab-owned query clock integration', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('attributes immediate DSH tool and terminal analytics to this Tab rather than the active context', async () => {
+  it('attributes immediate CLI tool and terminal analytics to this Tab rather than the active context', async () => {
     sseHarness.state.eventHandler = null;
-    render(<TabProvider tabId="dsh-analytics-tab" agentDir="/tmp/workspace" sessionId="pending-dsh-analytics" claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
+    render(<TabProvider tabId="cli-analytics-tab" agentDir="/tmp/workspace" sessionId="pending-cli-analytics" claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
     await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
     vi.mocked(track).mockClear();
     act(() => {
       sseHarness.state.eventHandler?.('chat:system-init', {
-        sessionId: 'pending-dsh-analytics', runtime: 'dsh', runtimeSource: 'integrated', info: { model: 'deepseek-test', tools: [] },
+        sessionId: 'pending-cli-analytics', runtime: 'claude-code', runtimeSource: 'system-cli', info: { model: 'deepseek-test', tools: [] },
       }, { connectionGeneration: sseHarness.state.generation });
       sseHarness.state.eventHandler?.('chat:tool-use-start', { id: 'runtime-tool', name: 'read', input: {} }, { connectionGeneration: sseHarness.state.generation });
       sseHarness.state.eventHandler?.('chat:server-tool-use-start', { id: 'provider-tool', name: 'web_search', input: {} }, { connectionGeneration: sseHarness.state.generation });
@@ -297,7 +297,7 @@ describe('Tab-owned query clock integration', () => {
     });
     for (const name of ['tool_use', 'message_complete', 'message_error', 'message_stop']) {
       expect(track).toHaveBeenCalledWith(name, expect.objectContaining({
-        source: 'desktop', session_id: 'pending-dsh-analytics', tab_id: 'dsh-analytics-tab', runtime: 'dsh', runtime_source: 'integrated',
+        source: 'desktop', session_id: 'pending-cli-analytics', tab_id: 'cli-analytics-tab', runtime: 'claude-code', runtime_source: 'system-cli',
       }));
     }
     const completion = vi.mocked(track).mock.calls.find(([event]) => event === 'message_complete')?.[1];
@@ -1776,7 +1776,7 @@ describe('TabProvider session activity ownership', () => {
       if (url.endsWith('/sessions/real-birth?limit=1')) {
         return new Response(JSON.stringify({
           success: true,
-          session: { id: 'real-birth', agentDir: '/tmp/workspace', runtime: 'dsh', runtimeSource: 'integrated' },
+          session: { id: 'real-birth', agentDir: '/tmp/workspace', runtime: 'claude-code', runtimeSource: 'system-cli' },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -1797,12 +1797,12 @@ describe('TabProvider session activity ownership', () => {
     emit('chat:system-init', {
       info: { timestamp: '2026-07-15T00:00:00.000Z', model: 'model-a' },
       sessionId: 'real-birth',
-      runtime: 'dsh',
+      runtime: 'claude-code',
       runtimeSource: 'integrated',
     });
 
     await waitFor(() => expect(screen.getByTestId('session-meta')).toHaveTextContent(
-      JSON.stringify({ id: 'real-birth', runtime: 'dsh' }),
+      JSON.stringify({ id: 'real-birth', runtime: 'claude-code' }),
     ));
     expect(screen.getByTestId('live-runtime-session-id')).toHaveTextContent('real-birth');
     expect(onSessionIdChange).toHaveBeenCalledWith('real-birth');
@@ -1821,8 +1821,8 @@ describe('TabProvider session activity ownership', () => {
       return new Response(JSON.stringify({
         success: true,
         session: reads === 1
-          ? { id: 'real-delayed-metadata', runtime: 'dsh' }
-          : { id: 'real-delayed-metadata', agentDir: '/tmp/workspace', runtime: 'dsh' },
+          ? { id: 'real-delayed-metadata', runtime: 'claude-code' }
+          : { id: 'real-delayed-metadata', agentDir: '/tmp/workspace', runtime: 'claude-code' },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
     render(
@@ -1840,7 +1840,7 @@ describe('TabProvider session activity ownership', () => {
     await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
     emit('chat:system-init', {
       info: { timestamp: '2026-07-15T00:00:00.000Z', model: 'model-a' },
-      sessionId: 'real-delayed-metadata', runtime: 'dsh', runtimeSource: 'integrated',
+      sessionId: 'real-delayed-metadata', runtime: 'claude-code', runtimeSource: 'system-cli',
     });
     await waitFor(() => expect(reads).toBe(1));
     expect(screen.getByTestId('session-meta')).toHaveTextContent('null');
@@ -1848,7 +1848,7 @@ describe('TabProvider session activity ownership', () => {
     emit('chat:message-complete', {});
     await waitFor(() => expect(reads).toBe(2));
     await waitFor(() => expect(screen.getByTestId('session-meta')).toHaveTextContent(
-      JSON.stringify({ id: 'real-delayed-metadata', runtime: 'dsh' }),
+      JSON.stringify({ id: 'real-delayed-metadata', runtime: 'claude-code' }),
     ));
   });
 

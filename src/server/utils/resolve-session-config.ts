@@ -99,16 +99,11 @@ export function resolveSessionConfig(
     }
     const permissionMode = effectiveRuntime === 'builtin'
       ? eff.permissionMode
-      : effectiveRuntime === 'dsh'
-        ? (projectPermissionModeForRuntime(eff.permissionMode, effectiveRuntime)
-          ?? getDefaultRuntimePermissionMode(effectiveRuntime))
       : (projectPermissionModeForRuntime(eff.permissionMode, effectiveRuntime)
         ?? getMaxPermissionForRuntime(effectiveRuntime));
     return {
       runtime: effectiveRuntime,
-      runtimeSource: effectiveRuntime === 'dsh'
-        ? 'integrated'
-        : effectiveRuntime !== 'builtin' ? 'system-cli' : undefined,
+      runtimeSource: effectiveRuntime !== 'builtin' ? 'system-cli' : undefined,
       model: eff.model,
       permissionMode,
       mcpEnabledServers: eff.mcpEnabledServers,
@@ -135,9 +130,7 @@ export function resolveSessionConfig(
     ? runtimeSourceForBinding(meta.runtimeBinding)
     : runtime === 'builtin'
       ? undefined
-      : runtime === 'dsh'
-        ? 'integrated'
-        : (meta?.runtime !== undefined
+      : (meta?.runtime !== undefined
       ? (meta.runtimeSource
         ?? meta.providerExecutionIdentity?.runtimeSource
         ?? 'system-cli')
@@ -150,7 +143,7 @@ export function resolveSessionConfig(
   // (which is the builtin/provider field). Without this branch a fresh
   // unsnapshotted external session would read `agent.model` (Claude) and
   // hand it to Codex → 400 (issue #224).
-  const usesIntegratedProvider = runtime === 'builtin' || runtime === 'dsh';
+  const usesIntegratedProvider = runtime === 'builtin';
   const rawModel = usesIntegratedProvider
     ? (snapshotOwnsConfig ? meta?.model : (meta?.model ?? agent?.model))
     : (snapshotOwnsConfig

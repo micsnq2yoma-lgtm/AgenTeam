@@ -37,10 +37,6 @@ describe('buildRuntimeChangePatch', () => {
       family: 'integrated',
       id: 'claude-agent-sdk',
     });
-    expect(buildRuntimeChangePatch(undefined, 'dsh').runtimePreference).toEqual({
-      family: 'integrated',
-      id: 'dsh',
-    });
   });
 
   it('preserves envPolicy across runtime switches', () => {

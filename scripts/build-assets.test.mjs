@@ -34,7 +34,7 @@ test('direct Tauri builds retain the public asset hook', () => {
 test('explicit platform builds prepare assets before disabling only the invocation hook', () => {
   for (const file of ['build_macos.sh', 'build_dev.sh', 'build_windows.ps1', 'build_dev_win.ps1']) {
     const source = read(file);
-    // Release builds also refresh the local bundles after restoring the host DSH.
+    // macOS release builds also refresh the local bundles inside the target loop.
     assert.equal(source.match(/npm run build:assets\b/g)?.length, file === 'build_macos.sh' ? 2 : 1, file);
     assert.doesNotMatch(source, /npm run build:(?:web|server|bridge|cli)\b/, file);
     assert.match(source, /"beforeBuildCommand"\s*:\s*null/, file);

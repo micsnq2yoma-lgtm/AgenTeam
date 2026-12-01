@@ -20,8 +20,7 @@ describe('turn Provider attribution', () => {
     expect(buildTurnProviderAnalytics({ baseUrl: 'https://api.example.test' }).provider_base_url).toBe('https://api.example.test');
   });
 
-  it('never labels an unknown DSH Provider as the DSH Runtime itself', () => {
-    expect(runtimeProviderAnalytics('dsh')).toMatchObject({ provider_id: null, provider_name: null, api_protocol: null });
+  it('labels CLI Runtime providers and drops invalid base URLs', () => {
     expect(runtimeProviderAnalytics('codex').provider_name).toBe('OpenAI Codex CLI');
     expect(buildTurnProviderAnalytics({ baseUrl: 'invalid' }).provider_base_url).toBeNull();
     expect(buildTurnProviderAnalytics({ apiProtocol: 'openai' }).provider_base_url).toBeNull();

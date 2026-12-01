@@ -16,7 +16,6 @@ import {
   persistExternalUserMessageAppend,
   pushExternalSessionMessage,
   removeAndPersistExternalSessionMessage,
-  retryUnadmittedDshTranscript,
   resetExternalTranscriptState,
   setExternalSessionMessages,
 } from './transcript-persistence';
@@ -64,28 +63,6 @@ describe('external transcript persistence owner', () => {
       cursor: current,
     }));
     vi.mocked(updateSessionMetadata).mockResolvedValue(null);
-  });
-
-  it('truncates only the proven unadmitted DSH retry target', async () => {
-    const desktopQuery = { visibleText: 'target', primaryContext: { kind: 'floating-context' as const, input: { appName: 'Editor', selectedText: 'context' } } };
-    setExternalSessionMessages('session-a', [message('prior'), { ...message('target'), desktopQuery }], cursor(2));
-    vi.mocked(mutateSessionTranscript).mockResolvedValueOnce({
-      ok: true,
-      action: 'replaced',
-      cursor: cursor(1),
-    } as Awaited<ReturnType<typeof mutateSessionTranscript>>);
-
-    await expect(retryUnadmittedDshTranscript('session-a', 'target')).resolves.toMatchObject({
-      success: true,
-      content: 'target',
-      desktopQuery,
-    });
-    expect(mutateSessionTranscript).toHaveBeenCalledWith(
-      'session-a',
-      expect.objectContaining({ persistedMessageCount: 2 }),
-      { kind: 'dsh-unadmitted-retry', targetMessageId: 'target', targetMessageCount: 1 },
-    );
-    expect(getExternalSessionMessagesSnapshot().map(item => item.id)).toEqual(['prior']);
   });
 
   it('tracks transcript Session ownership and cursor together', () => {

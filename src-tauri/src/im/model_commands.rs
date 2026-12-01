@@ -701,7 +701,6 @@ fn default_change_notice(
     }
     let identity = defaults.runtime_identity();
     let product_provider = identity.runtime == "builtin"
-        || identity.runtime == "dsh"
         || identity.runtime_source.as_deref() == Some("managed-provider");
     let provider = if product_provider {
         defaults.provider_id.as_deref()
@@ -732,7 +731,6 @@ fn default_change_notice(
         ("codex", Some("managed-provider")) => "Managed Codex",
         ("codex", _) => "Codex CLI",
         ("claude-code", _) => "Claude Code",
-        ("dsh", _) => "DeepSeek Harness",
         _ => "AgenTeam",
     };
     Some(Some(format!("当前 Agent 默认模型发生变化：{}（{}）。当前对话的模型仍然是 {}。\n如需变更，可发送 /new 创建新会话，或发送 /model 调整模型。", model.unwrap_or("默认模型"), runtime, snapshot["model"].as_str().unwrap_or("默认模型"))))

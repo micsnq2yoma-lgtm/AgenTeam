@@ -48,7 +48,7 @@ describe('peer profile birth', () => {
   it.each([
     ['unknown Runtime', { runtime: 'gone' }, 'runtime'],
     ['deleted Provider', { runtime: 'builtin', providerId: 'deleted', model: 'm' }, 'provider'],
-    ['disabled Provider', { runtime: 'dsh', providerId: 'off', model: 'x' }, 'provider'],
+    ['disabled Provider', { runtime: 'builtin', providerId: 'off', model: 'x' }, 'provider'],
     ['removed model', { runtime: 'builtin', providerId: 'anthropic', model: 'retired' }, 'model'],
     ['last model removed', { runtime: 'builtin', providerId: 'custom-endpoint', model: 'anything' }, 'model'],
     ['malformed value', 'nope', 'malformed'],
@@ -76,7 +76,7 @@ describe('complete peer profile births', () => {
   });
 
   it('keeps a provider-specific effort that a runtime-only coercer would reset', () => {
-    const born = completePeerProfileSnapshot({ ...agentTemplate, reasoningEffort: 'default' }, { runtime: 'dsh', runtimeSource: 'integrated', providerId: 'deepseek', model: 'v4', reasoningEffort: 'high' });
+    const born = completePeerProfileSnapshot({ ...agentTemplate, reasoningEffort: 'default' }, { runtime: 'builtin', providerId: 'deepseek', model: 'v4', reasoningEffort: 'high' });
     expect(born.reasoningEffort).toBe('high');
   });
 

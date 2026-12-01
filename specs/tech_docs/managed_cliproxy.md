@@ -1,6 +1,6 @@
 # 托管 CLIProxy 组件
 
-`antigravity-sub` 使用 Rust 管理的原版 CLIProxy Anthropic 接口，可由 Claude Agent SDK 或 Integrated DSH 执行，不经过 OpenAI Bridge。随包基线由 `src/shared/managed-cliproxy-source.json` 锁定；线上资源按最低 MyAgents 版本选择，独立于客户端发版。组件完整性、资源策略与模型目录分开裁决。MyAgents 不维护模型白名单，不以模型请求验证登录。
+`antigravity-sub` 使用 Rust 管理的原版 CLIProxy Anthropic 接口，由 Claude Agent SDK 执行，不经过 OpenAI Bridge。随包基线由 `src/shared/managed-cliproxy-source.json` 锁定；线上资源按最低 MyAgents 版本选择，独立于客户端发版。组件完整性、资源策略与模型目录分开裁决。MyAgents 不维护模型白名单，不以模型请求验证登录。
 
 ## Owner 与数据流
 
@@ -10,11 +10,11 @@ Renderer 设置操作 → Tauri commands → Rust CliProxyManager
                                       ├─ account-state / component-state
                                       └─ 临时 localhost OAuth callback relay
 
-Session / Task / Goal / Channel 的 SDK Query 或 DSH 模型请求；SDK title / vision one-shot
+Session / Task / Goal / Channel 的 SDK Query 模型请求；SDK title / vision one-shot
   → prepareProviderBinding(non-secret endpointSource)
   → Rust management API（准确 Sidecar generation）
   → execution-only binding + native model metadata
-  → Claude SDK / DSH → CLIProxy /v1/messages → Antigravity
+  → Claude SDK → CLIProxy /v1/messages → Antigravity
 ```
 
 Rust 是账号目录注册、正式/候选指针、组件选择、进程、准入和 lease 的 owner。CLIProxy 独占 OAuth state、token 文件与 refresh；MyAgents 不读取完整 token 文档、不调用强制 refresh、不自行交换 Google code。浏览器 URL 由原版生成，Rust 只校验并转交回调。

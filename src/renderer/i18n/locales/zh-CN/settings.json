@@ -109,7 +109,6 @@
     "defaultRuntimeDescription": "修改后默认以此运行环境运行，可在 Agent 设置中单独修改",
     "defaultSessionModeTitle": "默认会话模式",
     "defaultSessionModeDescription": "用于未单独设置权限的新会话。",
-    "defaultSessionModeDshPlan": "规划模式适用于 Claude Agent SDK，DSH 会使用请求批准。",
     "defaultModelTitle": "默认模型",
     "defaultModelDescription": "新建任务时，Agent 和项目均未指定模型则使用这里的选择。",
     "defaultModelAutomatic": "自动选择",
@@ -2131,7 +2130,7 @@
       }
     },
     "browserCapabilities": {
-      "managed": "供 AI 操作网页，支持内置 Claude、DSH 和托管 Codex。与对话侧栏的页面、登录状态各自独立；保存的 Cookie 可供其他会话复用，但部分网站仍需重新登录。",
+      "managed": "供 AI 操作网页，支持内置 Claude 和托管 Codex。与对话侧栏的页面、登录状态各自独立；保存的 Cookie 可供其他会话复用，但部分网站仍需重新登录。",
       "playwright": "可自行配置的网页自动化工具，使用独立浏览器环境，不自动复用侧栏或内置浏览器的登录状态。外部运行时需在各自的工具配置中接入。"
     }
   },
@@ -2383,25 +2382,5 @@
       "cronTaskDescription": "查看和管理运行中的循环任务（开发调试用）",
       "openPanel": "打开面板"
     }
-  },
-  "collaboration": {
-    "title": "DSH 子 Agent 协作",
-    "description": "为 DSH 会话设置子 Agent 的模型与协作范围。配置在安全边界生效；已有子 Agent 保留创建时的模型。",
-    "depth": "最大嵌套深度",
-    "active": "同时执行上限",
-    "retained": "保留 Agent 上限",
-    "depthHint": "根 Agent 深度为 0。默认 2：允许根创建子 Agent，子 Agent 还可再创建一层后代。所有层共享执行额度。",
-    "strategy": "默认子模型策略",
-    "inherit": "继承直接父 Agent",
-    "fixed": "指定模型",
-    "agent": "允许 Agent 自主选择",
-    "roles": "角色指定模型",
-    "roleName": "扩展 Agent 的角色名",
-    "addRole": "添加角色",
-    "authorized": "额外授权模型",
-    "authorizedHint": "根模型与角色指定模型自动进入授权集合。开启自主选择后，Agent 可从这些模型中选择；取消授权会阻止旧子 Agent 的后续请求。",
-    "timing": "协作消息生效时机",
-    "timingHint": "仅控制 Agent 间消息与完成报告。默认实时：最近一次模型思考或工具步骤结束后注入。上方对话队列设置继续控制用户输入。",
-    "unavailable": "模型当前不可用"
   }
 }

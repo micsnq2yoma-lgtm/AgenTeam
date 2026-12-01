@@ -5,7 +5,6 @@ import type { AgentRuntime } from './types';
 import { ClaudeCodeRuntime } from './claude-code';
 import { AntigravityRuntime } from './antigravity';
 import { CodexRuntime } from './codex';
-import { DshRuntime } from '../integrated-runtimes/dsh/runtime';
 import { admitModelAccess, admitModelTurn, modelEgressHostsForRuntime } from '../model-turn-admission';
 
 // ─── Runtime registry ───
@@ -13,7 +12,7 @@ import { admitModelAccess, admitModelTurn, modelEgressHostsForRuntime } from '..
 const runtimes: Partial<Record<RuntimeType, AgentRuntime>> = {};
 
 // Runtime types that have actual implementations
-const SUPPORTED_AGENT_RUNTIMES = new Set<RuntimeType>(['dsh', 'claude-code', 'codex', 'antigravity']);
+const SUPPORTED_AGENT_RUNTIMES = new Set<RuntimeType>(['claude-code', 'codex', 'antigravity']);
 
 /**
  * Restricted-mode admission for every external runtime in one place (design: proxy_config.md).
@@ -47,9 +46,6 @@ function withModelAdmission(runtime: AgentRuntime, type: RuntimeType): AgentRunt
 function ensureRuntime(type: RuntimeType): AgentRuntime {
   if (!runtimes[type]) {
     switch (type) {
-      case 'dsh':
-        runtimes[type] = new DshRuntime();
-        break;
       case 'claude-code':
         runtimes[type] = new ClaudeCodeRuntime();
         break;
@@ -86,7 +82,7 @@ export function getExternalRuntime(type: RuntimeType): AgentRuntime {
 }
 
 /**
- * External CLI classification (Claude Code / Codex), excluding Integrated DSH.
+ * External CLI classification (Claude Code / Codex / Antigravity).
  * This does not imply SDK ownership: builtin-only operations must check
  * `type === 'builtin'` explicitly.
  */
@@ -94,16 +90,12 @@ export function isExternalRuntime(type: RuntimeType | undefined): boolean {
   return type === 'claude-code' || type === 'codex' || type === 'antigravity';
 }
 
-export function isDshRuntime(type: RuntimeType | undefined): type is 'dsh' {
-  return type === 'dsh';
-}
-
 /**
  * Get the current runtime type from environment or default to 'builtin'
  */
 export function getCurrentRuntimeType(): RuntimeType {
   const env = process.env.AGENTEAM_RUNTIME;
-  if (env === 'dsh' || env === 'claude-code' || env === 'codex' || env === 'antigravity') return env;
+  if (env === 'claude-code' || env === 'codex' || env === 'antigravity') return env;
   return 'builtin';
 }
 
@@ -114,7 +106,6 @@ export function getCurrentRuntimeType(): RuntimeType {
  * interpreted as system-cli for backward compatibility.
  */
 export function getCurrentRuntimeSource(): RuntimeSource | undefined {
-  if (getCurrentRuntimeType() === 'dsh') return 'integrated';
   if (!isExternalRuntime(getCurrentRuntimeType())) return undefined;
   return getCurrentRuntimeType() === 'codex' && process.env.AGENTEAM_RUNTIME_SOURCE === 'managed-provider'
     ? 'managed-provider'

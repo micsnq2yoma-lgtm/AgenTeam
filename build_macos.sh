@@ -245,8 +245,7 @@ ensure_host_esbuild() {
 echo -e "${BLUE}[5/7] 构建前端和服务端...${NC}"
 ensure_host_esbuild
 
-# DSH is a native runtime. Assets are built after selecting each target's
-# exact release handoff inside the target loop below.
+# Assets are built inside the per-target loop below.
 BUILD_ASSETS_CONFIG='{"build":{"beforeBuildCommand":null}}'
 
 # SDK native binary 按架构在 per-target loop 里拷贝（见下方 Tauri 构建循环）。

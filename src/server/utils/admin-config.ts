@@ -1885,9 +1885,7 @@ export function resolveWorkspaceConfig(
     ? runtimeSourceForBinding(sessionMeta.runtimeBinding)
     : resolvedRuntime === 'builtin'
       ? undefined
-      : resolvedRuntime === 'dsh'
-        ? 'integrated'
-        : sessionMeta?.runtime !== undefined
+      : sessionMeta?.runtime !== undefined
           ? (sessionMeta.runtimeSource ??
             sessionMeta.providerExecutionIdentity?.runtimeSource ??
             'system-cli')
@@ -1903,7 +1901,7 @@ export function resolveWorkspaceConfig(
   let providerRoute: ProviderRoute | undefined;
   let providerId: string | undefined;
   const usesIntegratedProvider =
-    resolvedRuntime === 'builtin' || resolvedRuntime === 'dsh';
+    resolvedRuntime === 'builtin';
   const projectProviderId = sessionMeta ? undefined : project?.providerId;
   const projectModel = sessionMeta ? undefined : project?.model;
   const defaultModel = !sessionMeta && usesIntegratedProvider
@@ -2070,14 +2068,6 @@ export function resolveWorkspaceConfig(
         asBuiltinPermissionMode(project?.permissionMode) ??
         asBuiltinPermissionMode(config.defaultPermissionMode) ??
         fallback);
-  } else if (resolvedRuntime === 'dsh') {
-    permissionMode = projectPermissionModeForRuntime(sessionMeta?.permissionMode, resolvedRuntime)
-      ?? (snapshotOwnsConfig ? undefined
-        : (projectPermissionModeForRuntime(agent?.permissionMode, resolvedRuntime)
-          ?? projectPermissionModeForRuntime(project?.permissionMode, resolvedRuntime)))
-      ?? (sessionMeta
-        ? getDefaultRuntimePermissionMode(resolvedRuntime)
-        : getDefaultNewSessionPermissionMode(resolvedRuntime, config.defaultPermissionMode));
   } else {
     const rawPermissionMode = sessionMeta
       ? sessionMeta.permissionMode

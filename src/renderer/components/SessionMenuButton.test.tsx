@@ -38,7 +38,7 @@ function renderMenu(overrides: Partial<ComponentProps<typeof SessionMenuButton>>
     <ToastProvider>
       <SessionMenuButton
         sessionId={SESSION_ID}
-        runtime="dsh"
+        runtime="claude-code"
         sessionTitle="Test session"
         workspacePath="/Users/zhihu/Documents/project/MyAgents"
         boundChannel={null}
@@ -69,10 +69,10 @@ describe('SessionMenuButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
 
-    const runtimeName = screen.getByText('AgenTeam (DeepSeek Harness)');
+    const runtimeName = screen.getByText('Claude Code CLI');
     const sessionIdLabel = screen.getByText('SessionID:');
     expect(runtimeName.compareDocumentPosition(sessionIdLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'AgenTeam (DeepSeek Harness)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Claude Code CLI' })).not.toBeInTheDocument();
     expect(screen.getByText('SessionID:')).toBeInTheDocument();
     expect(screen.getByText(SESSION_ID)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '复制 SessionID' })).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe('SessionMenuButton', () => {
     fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
 
     expect(screen.getByText('运行环境加载中…')).toBeInTheDocument();
-    expect(screen.queryByText('AgenTeam (DeepSeek Harness)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Claude Code CLI')).not.toBeInTheDocument();
   });
 
   it('hides the trigger tooltip while the session menu is open', () => {

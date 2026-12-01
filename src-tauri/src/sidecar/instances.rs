@@ -408,7 +408,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     // The generic legacy/Tab path has no Session binding yet. It still consumes
     // the same admitted Agent/distribution identity as the canonical Session
     // lifecycle, including source, and never lets Node invent a builtin default
-    // for a DSH-only distribution.
+    // for a distribution that excludes it.
     if let Some(identity) = &runtime_identity {
         if let Some(runtime) = identity.runtime_for_env() {
             cmd.env("AGENTEAM_RUNTIME", runtime);
@@ -1646,12 +1646,12 @@ mod sidecar_process_role_invariant_tests {
         assert!(crate::runtime_distribution_policy::policy()
             .allows_runtime(&default.runtime, default.runtime_source.as_deref()));
 
-        let dsh = generic_sidecar_runtime_identity(Some(RuntimeIdentity::new(
-            Some("dsh"),
-            Some("integrated"),
+        let codex = generic_sidecar_runtime_identity(Some(RuntimeIdentity::new(
+            Some("codex"),
+            Some("system-cli"),
         )))
-        .expect("admitted DSH identity");
-        assert_eq!(dsh.runtime_source.as_deref(), Some("integrated"));
+        .expect("admitted Codex identity");
+        assert_eq!(codex.runtime_source.as_deref(), Some("system-cli"));
 
         assert!(
             generic_sidecar_runtime_identity(Some(RuntimeIdentity::incompatible(

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { AGENT_RUNTIME_DISTRIBUTION_POLICY } from "./distribution-policy";
 import {
   createClaudeSdkBinding,
-  createDshBinding,
   createManagedCodexBinding,
 } from "./identity";
 import {
@@ -12,15 +11,10 @@ import {
   type RuntimeResolutionInput,
 } from "./resolver";
 
-function readiness(
-  dshState: RuntimeReadinessCatalog["integrated"]["dsh"] = {
-    state: "ready",
-  },
-): RuntimeReadinessCatalog {
+function readiness(): RuntimeReadinessCatalog {
   return {
     integrated: {
       "claude-agent-sdk": { state: "ready" },
-      dsh: dshState,
     },
     external: {
       antigravity: { state: "ready", implementationVersion: "1.5.13" },
@@ -65,14 +59,6 @@ describe("central Runtime resolver", () => {
     });
   });
 
-  it("refuses a frozen Integrated DSH binding now that DSH is retired", () => {
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({ existingBinding: createDshBinding("darwin-arm64") }),
-      ),
-    ).toMatchObject({ status: "failed", code: "runtime-not-allowed" });
-  });
-
   it("uses the distribution default for an Agent without a Runtime choice", () => {
     expect(
       resolveEffectiveRuntimeBinding(
@@ -101,21 +87,12 @@ describe("central Runtime resolver", () => {
     });
   });
 
-  it("keeps an explicit SDK choice and remaps a desired DSH choice to the SDK", () => {
-    for (const id of ["claude-agent-sdk", "dsh"] as const) {
-      expect(resolveEffectiveRuntimeBinding(input({
-        agentPreference: { family: "integrated", id },
-        configuredDefaultIntegratedRuntime: "dsh",
-      }))).toMatchObject({
-        status: "resolved", binding: createClaudeSdkBinding(), decision: "selected-integrated",
-      });
-    }
-  });
-
-  it("preserves an existing SDK Session when the default changes to DSH", () => {
+  it("keeps an explicit SDK choice", () => {
     expect(resolveEffectiveRuntimeBinding(input({
-      existingBinding: createClaudeSdkBinding(), configuredDefaultIntegratedRuntime: "dsh",
-    }))).toMatchObject({ binding: createClaudeSdkBinding(), decision: "existing-session" });
+      agentPreference: { family: "integrated", id: "claude-agent-sdk" },
+    }))).toMatchObject({
+      status: "resolved", binding: createClaudeSdkBinding(), decision: "selected-integrated",
+    });
   });
 
   it("lets an explicit External preference win over dormant Provider fields", () => {
@@ -163,7 +140,7 @@ describe("central Runtime resolver", () => {
     expect(
       resolveEffectiveRuntimeBinding(
         input({
-          agentPreference: { family: "integrated", id: "dsh" },
+          agentPreference: { family: "integrated", id: "claude-agent-sdk" },
           providerConstraint: {
             kind: "requires-integrated-runtime",
             runtimeId: "claude-agent-sdk",
@@ -195,40 +172,4 @@ describe("central Runtime resolver", () => {
     });
   });
 
-  it("does not depend on DSH readiness for a remapped DSH preference", () => {
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({
-          agentPreference: { family: "integrated", id: "dsh" },
-          readiness: readiness({ state: "unavailable", reason: "platform-unverified" }),
-        }),
-      ),
-    ).toMatchObject({
-      status: "resolved",
-      binding: createClaudeSdkBinding(),
-      decision: "selected-integrated",
-    });
-  });
-
-  it("keeps excluded existing Sessions readable but refuses execution", () => {
-    const dshOnlyPolicy = {
-      schemaVersion: 1 as const,
-      allowedIntegratedRuntimes: ["claude-agent-sdk" as const],
-      allowedExternalRuntimes: [],
-      defaultIntegratedRuntime: "claude-agent-sdk" as const,
-      selectorAvailability: "hidden" as const,
-    };
-    expect(
-      resolveEffectiveRuntimeBinding(
-        input({
-          policy: dshOnlyPolicy,
-          existingBinding: createDshBinding("darwin-arm64"),
-        }),
-      ),
-    ).toMatchObject({
-      status: "failed",
-      code: "runtime-not-allowed",
-      runtimeKey: "integrated:dsh",
-    });
-  });
 });

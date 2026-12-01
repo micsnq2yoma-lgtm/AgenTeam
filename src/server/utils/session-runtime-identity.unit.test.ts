@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { createDshBinding } from '../../shared/integrated-runtimes/identity';
 import type { SessionMetadata } from '../types/session';
 import { normalizeSessionRuntimeIdentity } from './session-runtime-identity';
 
@@ -60,16 +59,18 @@ describe('normalizeSessionRuntimeIdentity', () => {
     expect(normalizeSessionRuntimeIdentity(normalizedManaged)).toEqual(normalizedManaged);
   });
 
-  it('preserves the canonical DSH compatibility projection from its authoritative binding', () => {
+  it('keeps a frozen retired DSH binding readable and quarantined without rewriting it', () => {
+    const runtimeBinding = { family: 'integrated', id: 'dsh', implementationVersion: '0.1.0' };
     const normalized = normalizeSessionRuntimeIdentity(session({
-      runtime: 'builtin',
-      runtimeBinding: createDshBinding('darwin-arm64'),
+      runtime: 'dsh' as never,
+      runtimeSource: 'integrated',
+      runtimeBinding: runtimeBinding as never,
     }));
 
     expect(normalized).toMatchObject({
       runtime: 'dsh',
-      runtimeSource: 'integrated',
-      runtimeBinding: { family: 'integrated', id: 'dsh' },
+      runtimeBinding,
+      runtimeBindingCompatibility: { state: 'incompatible', code: 'retired-runtime' },
     });
     expect(normalizeSessionRuntimeIdentity(normalized)).toEqual(normalized);
   });

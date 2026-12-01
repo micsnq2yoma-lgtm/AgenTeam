@@ -22,18 +22,19 @@ import {
 import { coerceReasoningEffortForRuntime } from '../reasoningEffort';
 import type { AgentRuntimeDistributionPolicy } from '../integrated-runtimes/distribution-policy';
 
-const DSH_ONLY_POLICY: AgentRuntimeDistributionPolicy = {
+const SDK_ONLY_POLICY: AgentRuntimeDistributionPolicy = {
   schemaVersion: 1,
-  allowedIntegratedRuntimes: ['dsh'],
+  allowedIntegratedRuntimes: ['claude-agent-sdk'],
   allowedExternalRuntimes: [],
-  defaultIntegratedRuntime: 'dsh',
+  defaultIntegratedRuntime: 'claude-agent-sdk',
   selectorAvailability: 'hidden',
 };
 
 describe('normalizeRuntime', () => {
   test('passes through valid runtimes', () => {
     expect(normalizeRuntime('builtin')).toBe('builtin');
-    expect(normalizeRuntime('dsh')).toBe('dsh');
+    // A stored retired DSH projection normalizes to the SDK.
+    expect(normalizeRuntime('dsh')).toBe('builtin');
     expect(normalizeRuntime('claude-code')).toBe('claude-code');
     expect(normalizeRuntime('codex')).toBe('codex');
   });
@@ -128,22 +129,15 @@ describe('resolveEffectiveRuntime', () => {
     expect(resolveEffectiveRuntime('nonsense')).toBe('builtin');
   });
 
-  test('a DSH-only build uses DSH regardless of stored incompatible intent', () => {
-    expect(resolveEffectiveRuntime('builtin', undefined, undefined, undefined, DSH_ONLY_POLICY)).toBe('dsh');
+  test('an SDK-only build uses the SDK regardless of stored External intent', () => {
+    expect(resolveEffectiveRuntime('builtin', undefined, undefined, undefined, SDK_ONLY_POLICY)).toBe('builtin');
     expect(resolveEffectiveRuntime(
       'codex',
       { family: 'external', id: 'codex' },
       'system-cli',
       undefined,
-      DSH_ONLY_POLICY,
-    )).toBe('dsh');
-    expect(resolveEffectiveRuntime(
-      'builtin',
-      { family: 'integrated', id: 'dsh' },
-      undefined,
-      'codex-sub',
-      DSH_ONLY_POLICY,
-    )).toBe('dsh');
+      SDK_ONLY_POLICY,
+    )).toBe('builtin');
   });
 
   test('SCOPE: resolves only the agent-CONFIG dimension, NOT the session-frozen runtime', () => {
@@ -164,8 +158,6 @@ describe('resolveEffectiveRuntime', () => {
 describe('runtimeSourceForRuntimeType', () => {
   test('projects only legal source families for each Runtime type', () => {
     expect(runtimeSourceForRuntimeType('builtin', 'system-cli')).toBeUndefined();
-    expect(runtimeSourceForRuntimeType('dsh')).toBe('integrated');
-    expect(runtimeSourceForRuntimeType('dsh', 'system-cli')).toBe('integrated');
     expect(runtimeSourceForRuntimeType('claude-code', 'managed-provider')).toBe('system-cli');
     expect(runtimeSourceForRuntimeType('codex', 'managed-provider')).toBe('managed-provider');
     expect(runtimeSourceForRuntimeType('codex')).toBe('system-cli');
@@ -174,7 +166,6 @@ describe('runtimeSourceForRuntimeType', () => {
 
 describe('runtimeSupportsPrewarm', () => {
   test('keeps every persistent protocol runtime in the shared prewarm set', () => {
-    expect(runtimeSupportsPrewarm('dsh')).toBe(true);
     expect(runtimeSupportsPrewarm('codex')).toBe(true);
     expect(runtimeSupportsPrewarm('claude-code')).toBe(false);
     expect(runtimeSupportsPrewarm('builtin')).toBe(false);

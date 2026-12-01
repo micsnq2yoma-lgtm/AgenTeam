@@ -1,6 +1,5 @@
 import {
   createClaudeSdkBinding,
-  createDshBinding,
   createManagedCodexBinding,
   resolveAgentRuntimePreference,
   type AgentRuntimePreference,
@@ -17,7 +16,6 @@ import type { ProviderExecutionConstraint } from "./provider-constraints";
 
 export type {
   ApiFamily,
-  DshApiFamily,
   ProviderExecutionConstraint,
 } from "./provider-constraints";
 
@@ -123,10 +121,7 @@ function resolveIntegrated(
   }
   return {
     status: "resolved",
-    binding:
-      id === "dsh"
-        ? createDshBinding(input.readiness.platformTarget)
-        : createClaudeSdkBinding(),
+    binding: createClaudeSdkBinding(),
     decision,
     readiness: readiness.state,
   };
@@ -226,15 +221,6 @@ export function resolveEffectiveRuntimeBinding(
         input.configuredDefaultIntegratedRuntime,
       ),
     };
-  }
-
-  // Integrated DSH was retired. A desired preference that still names it
-  // (an Agent the startup migration has not rewritten yet) starts new
-  // Sessions on the Claude Agent SDK. Frozen Session bindings are not
-  // remapped: resolveExisting refuses them through the distribution policy.
-  // Mirrors runtime_identity_from_preference in src-tauri/src/sidecar.
-  if (preference.family === "integrated" && preference.id === "dsh") {
-    preference = { family: "integrated", id: "claude-agent-sdk" };
   }
 
   if (preference.family === "external") {

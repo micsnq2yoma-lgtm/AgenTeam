@@ -21,11 +21,6 @@ export function getDefaultNewSessionPermissionMode(
   preference: unknown = DEFAULT_CONFIG.defaultPermissionMode,
 ): string {
   if (runtime === 'builtin') return normalizeDefaultSessionPermissionMode(preference);
-  if (runtime === 'dsh') {
-    return normalizeDefaultSessionPermissionMode(preference) === 'fullAgency'
-      ? 'full-autonomous'
-      : 'approval-required';
-  }
   return getDefaultRuntimePermissionMode(runtime);
 }
 

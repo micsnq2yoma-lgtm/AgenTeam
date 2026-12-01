@@ -1,6 +1,6 @@
 # Builtin Claude 工具权限架构
 
-本文描述 Builtin Claude Agent SDK 的工具可见性、`canUseTool` 与 hooks 如何共同形成 MyAgents 权限边界。Integrated DSH 与 External Runtime 由 `session-engine` adapter 和各 Runtime 原生协议拥有，不复用本文回调。
+本文描述 Builtin Claude Agent SDK 的工具可见性、`canUseTool` 与 hooks 如何共同形成 MyAgents 权限边界。External Runtime 由 `session-engine` adapter 和各 Runtime 原生协议拥有，不复用本文回调。
 
 SDK 类型与行为必须先核对当前安装的：
 

@@ -1,5 +1,4 @@
 import { providerRequiresClaudeSdk } from '../integrated-runtimes/provider-constraints';
-export type { PermissionReview, PermissionOperation } from '../../../contracts/myagents-dsh/public-contract.generated';
 // Multi-Agent Runtime types (v0.1.59)
 // Defines runtime types and metadata for external CLI agent integration
 
@@ -24,13 +23,17 @@ import {
  * - claude-code: Claude Code CLI (user-installed `claude`)
  * - codex: OpenAI Codex CLI (user-installed `codex`)
  */
-export type RuntimeType = 'builtin' | 'dsh' | 'claude-code' | 'codex' | 'antigravity';
+export type RuntimeType = 'builtin' | 'claude-code' | 'codex' | 'antigravity';
 
 /**
  * Distinguishes user-managed CLI runtimes from product-managed runtime-backed
  * providers. Missing source is treated as `system-cli` for existing sessions.
  */
 export type RuntimeSource = 'integrated' | 'system-cli' | 'managed-provider';
+
+/** Structured permission review shape (formerly generated from the retired DSH contract). */
+export type PermissionOperation = ({ readonly "kind": "command"; readonly "dialect": ("bash") | ("pwsh"); readonly "command": string; readonly "cwd": string; readonly "description"?: string; }) | ({ readonly "kind": "web_search"; readonly "query": string; readonly "provider": string; readonly "allowedDomains"?: ReadonlyArray<string>; readonly "blockedDomains"?: ReadonlyArray<string>; }) | ({ readonly "kind": "web_fetch"; readonly "url": string; readonly "prompt": string; }) | ({ readonly "kind": "file_change"; readonly "path": string; readonly "action": ("create") | ("write") | ("edit"); readonly "before"?: string; readonly "after": string; readonly "replacements"?: number; }) | ({ readonly "kind": "generic"; readonly "action": string; readonly "target": string; readonly "arguments"?: unknown; });
+export type PermissionReview = { readonly "operation": ({ readonly "kind": "command"; readonly "dialect": ("bash") | ("pwsh"); readonly "command": string; readonly "cwd": string; readonly "description"?: string; }) | ({ readonly "kind": "web_search"; readonly "query": string; readonly "provider": string; readonly "allowedDomains"?: ReadonlyArray<string>; readonly "blockedDomains"?: ReadonlyArray<string>; }) | ({ readonly "kind": "web_fetch"; readonly "url": string; readonly "prompt": string; }) | ({ readonly "kind": "file_change"; readonly "path": string; readonly "action": ("create") | ("write") | ("edit"); readonly "before"?: string; readonly "after": string; readonly "replacements"?: number; }) | ({ readonly "kind": "generic"; readonly "action": string; readonly "target": string; readonly "arguments"?: unknown; }); readonly "actor": { readonly "agentId": string; readonly "origin": ("root") | ("foreground_child") | ("background_child"); }; readonly "scope": { readonly "tool": string; readonly "permissionClass": string; readonly "target": string; readonly "lifetimeMs": (null) | (number); readonly "owner": ("session_tree") | ("single_operation"); }; };
 
 /** Optional review details, separate from the Runtime's authorization input. */
 export interface PermissionOperationDisplay {
@@ -46,7 +49,6 @@ export function runtimeSourceForRuntimeType(
   runtimeSource?: RuntimeSource | null,
 ): RuntimeSource | undefined {
   if (runtime === 'builtin') return undefined;
-  if (runtime === 'dsh') return 'integrated';
   if (runtime === 'codex' && runtimeSource === 'managed-provider') {
     return 'managed-provider';
   }
@@ -68,7 +70,6 @@ export function runtimeSourceForRuntimeType(
  */
 export const VALID_RUNTIMES = [
   'builtin',
-  'dsh',
   'claude-code',
   'codex',
   'antigravity',
@@ -94,7 +95,6 @@ export const _exhaustiveRuntimeCheck: _AssertRuntimeExhaustive = true;
 /** Human-readable display names keyed by runtime type. */
 export const RUNTIME_DISPLAY_NAMES: Record<RuntimeType, string> = {
   builtin: 'Built-in (Claude Agent SDK)',
-  dsh: 'AgenTeam (DeepSeek Harness)',
   'claude-code': 'Claude Code CLI',
   antigravity: 'Antigravity CLI',
   codex: 'OpenAI Codex CLI',
@@ -102,7 +102,7 @@ export const RUNTIME_DISPLAY_NAMES: Record<RuntimeType, string> = {
 
 /** Runtime processes that can be started before the first user turn. */
 export function runtimeSupportsPrewarm(runtime: RuntimeType): boolean {
-  return runtime === 'dsh' || runtime === 'codex';
+  return runtime === 'codex';
 }
 
 /**
@@ -295,7 +295,7 @@ export interface RuntimeDetection {
   installed: boolean;
   version?: string;
   path?: string;
-  /** Resolver-facing readiness; DSH remains experimental until native release evidence is accepted. */
+  /** Resolver-facing readiness of a Product-managed runtime. */
   readiness?: 'ready' | 'unverified-dev-runtime' | 'unavailable';
   reason?: 'not-distributed' | 'artifact-missing' | 'artifact-invalid' | 'platform-unverified' | 'protocol-mismatch';
 }
@@ -540,12 +540,6 @@ export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
   { value: 'plan', label: '规划', icon: '📋', description: '先规划再执行', hidden: true },
 ];
 
-export const DSH_PERMISSION_MODES: RuntimePermissionMode[] = [
-  { value: 'approval-required', label: '请求批准', icon: '\u{1F6E1}', description: '项目内行动，使用工具需审批' },
-  { value: 'workspace-autonomous', label: '项目自主', icon: '\u{1F4C1}', description: '项目内无限制，无需审批' },
-  { value: 'full-autonomous', label: '完全自主', icon: '\u26A1', description: '无限制使用电脑与互联网，无需审批' },
-];
-
 // ─── Codex permission modes (pre-defined for v2) ───
 
 export const CODEX_PERMISSION_MODES: RuntimePermissionMode[] = [
@@ -578,7 +572,6 @@ export const CODEX_PERMISSION_MODES: RuntimePermissionMode[] = [
  */
 export function getRuntimePermissionModes(runtime: RuntimeType): RuntimePermissionMode[] {
   switch (runtime) {
-    case 'dsh': return DSH_PERMISSION_MODES;
     case 'claude-code': return CC_PERMISSION_MODES;
     case 'antigravity': return ANTIGRAVITY_PERMISSION_MODES;
     case 'codex': return CODEX_PERMISSION_MODES;
@@ -660,7 +653,6 @@ export const CC_MODELS: RuntimeModelInfo[] = [
  */
 export function getDefaultRuntimePermissionMode(runtime: RuntimeType): string {
   switch (runtime) {
-    case 'dsh': return 'approval-required';
     case 'claude-code': return 'manual';
     case 'antigravity': return 'accept-edits';
     case 'codex': return 'full-auto';
@@ -689,7 +681,6 @@ export function getDefaultRuntimePermissionMode(runtime: RuntimeType): string {
  */
 export function getMaxPermissionForRuntime(runtime: RuntimeType): string {
   switch (runtime) {
-    case 'dsh':         return 'full-autonomous';
     case 'builtin':     return 'fullAgency';
     case 'claude-code': return 'bypassPermissions';
     case 'antigravity': return 'auto';
@@ -826,32 +817,6 @@ export interface RuntimeExtensionDiagnostics {
   state: RuntimeExtensionApplyState;
   components: RuntimeExtensionComponentStatus[];
 }
-
-/** One exact, root-origin permission grant owned and persisted by the Runtime. */
-export interface RuntimePermissionRule {
-  ruleId: string;
-  revision: string;
-  tool: string;
-  permissionClass: string;
-  target: string;
-  origin: 'root';
-  createdAt: number;
-  /** null means the Runtime grant lasts for this Session, until revoked. */
-  expiresAt: number | null;
-}
-
-/** Authoritative Runtime permission policy snapshot. */
-export interface RuntimePermissionRulesSnapshot {
-  readonly permissionMode: string;
-  readonly autoAllowTools: readonly string[];
-  readonly revision: string;
-  readonly rules: readonly RuntimePermissionRule[];
-}
-
-export type RuntimePermissionRuleMutationResult =
-  | { state: 'applied'; revision: string; rule?: RuntimePermissionRule }
-  | { state: 'already_effective'; revision: string; rule: RuntimePermissionRule }
-  | { state: 'already_absent'; revision: string };
 
 /**
  * Non-sensitive permission reconciliation summary. Exact targets stay behind

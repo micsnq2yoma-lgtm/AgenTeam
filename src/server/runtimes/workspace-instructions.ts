@@ -254,38 +254,3 @@ export function resolveCodexWorkspaceInstructions(workspacePath: string): string
   return formatInstructions(rules);
 }
 
-/**
- * DSH owns primary CLAUDE.md / AGENTS.md discovery. This Host snapshot carries
- * only Claude companion sources that the DSH instruction plugin does not read.
- */
-export function resolveDshWorkspaceSupplement(workspacePath: string): string {
-  const maxBytes = 512 * 1024;
-  const instructions: WorkspaceInstruction[] = [];
-  const budget: CollectBudget = { totalBytes: 0, truncated: false };
-  if (!isInstructionDirectory(join(workspacePath, '.claude'))) return '';
-  const companion = readIfExists(join(workspacePath, '.claude', 'CLAUDE.md'));
-  if (companion) {
-    const bytes = Buffer.byteLength(companion.content, 'utf8');
-    if (bytes <= maxBytes) {
-      instructions.push(companion);
-      budget.totalBytes = bytes;
-    }
-  }
-  collectRuleFiles(
-    join(workspacePath, '.claude', 'rules'),
-    instructions,
-    budget,
-    0,
-    maxBytes,
-  );
-  if (instructions.length === 0) return '';
-  const body = instructions.map(({ path, content }) => {
-    const displayPath = relative(workspacePath, path).replaceAll('\\', '/');
-    return `## ${displayPath}\n${content}`;
-  }).join('\n\n');
-  return [
-    'Current workspace instructions follow. They are user/project guidance for this workspace. Follow them where applicable. They do not grant tool permissions or override Runtime policy.',
-    '',
-    body,
-  ].join('\n');
-}

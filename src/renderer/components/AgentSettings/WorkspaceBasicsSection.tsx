@@ -90,7 +90,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   const effectiveProviderId = agent?.providerId ?? project?.providerId;
   const currentRuntime = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, effectiveProviderId);
   const runtimeSelectorAvailable = isAgentRuntimeSelectorAvailable();
-  const usesExternalCliConfiguration = selectedRuntime !== 'builtin' && selectedRuntime !== 'dsh';
+  const usesExternalCliConfiguration = selectedRuntime !== 'builtin';
   const usesProductConfiguration = !usesExternalCliConfiguration;
   const isAntigravity = currentRuntime === 'antigravity';
   const antigravityCatalog = useRuntimeModelCatalog(isAntigravity ? 'antigravity' : undefined, openPopup === 'model');
@@ -119,7 +119,6 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
       await patchAgentConfig(agent.id, { runtime });
       refreshConfig();
       const label = runtime === 'antigravity' ? 'Antigravity CLI' : runtime === 'claude-code' ? 'Claude Code'
-        : runtime === 'dsh' ? 'DSH'
         : runtime === 'codex' ? 'Codex'
         : 'AgenTeam';
       toast.success(t('agentSettings.basics.runtimeChanged', { label }));
@@ -308,7 +307,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
       ?? projectPermissionModeForRuntime(project?.permissionMode, currentRuntime)
       ?? getDefaultNewSessionPermissionMode(currentRuntime, config.defaultPermissionMode);
   const permissionTextKey = isAntigravity ? 'antigravityPermissionModes' : 'permissionModes';
-  const permissionModeChoices = currentRuntime === 'dsh' || isAntigravity
+  const permissionModeChoices = isAntigravity
     ? getRuntimePermissionModes(currentRuntime).map(mode => ({
         ...mode,
         label: tChat(`input.${permissionTextKey}.${mode.value}.label`, { defaultValue: mode.label }),
@@ -334,9 +333,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     effectiveModel ?? undefined,
     selectedProvider?.config.baseUrl,
   );
-  const visibleReasoningEffortChoices = currentRuntime === 'dsh'
-    ? (effectiveReasoningEffortChoices ?? [])
-    : effectiveReasoningEffortChoices;
+  const visibleReasoningEffortChoices = effectiveReasoningEffortChoices;
 
   const effectiveMcpServers = agent?.mcpEnabledServers ?? project?.mcpEnabledServers;
   const enabledMcpNames = availableMcpServers

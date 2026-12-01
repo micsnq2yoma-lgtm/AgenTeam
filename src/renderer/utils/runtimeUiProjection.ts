@@ -7,7 +7,7 @@ export function supportsRuntimeConversationBranches(
   source: RuntimeSource | undefined,
   codexVersion: string | undefined,
 ): boolean {
-  return runtime === 'builtin' || runtime === 'dsh'
+  return runtime === 'builtin'
     || (runtime === 'codex' && supportsCodexConversationBranch(source, codexVersion));
 }
 
@@ -23,7 +23,6 @@ export function shouldUseExternalRuntimeInputControls(args: {
   managedProviderRuntimeActive: boolean;
 }): boolean {
   return args.currentRuntime !== 'builtin'
-    && args.currentRuntime !== 'dsh'
     && !args.managedProviderRuntimeActive;
 }
 

@@ -10,7 +10,7 @@ Session 不是单一对象，而是同一产品会话在不同生命周期阶段
 |---|---|---|
 | Product Session identity 与 metadata | `SessionStore` | 稳定 `sessionId`、workspace、标题、Runtime 类型、配置快照等 |
 | 当前 Product Session 绑定 | `session-engine/product-session-binding.ts` | 当前 Sidecar 正在服务哪个 Product Session |
-| Runtime execution identity | 对应 SessionEngine adapter | builtin 的 SDK Session UUID；DSH/外部 Runtime 的 session/thread id |
+| Runtime execution identity | 对应 SessionEngine adapter | builtin 的 SDK Session UUID；外部 Runtime 的 session/thread id |
 | Sidecar 生命周期与 Owner | Rust `SidecarManager` | 创建、复用、replacement、Owner 附着与释放 |
 | transcript | `SessionStore` | MyAgents UI、搜索与恢复使用的产品历史 |
 | 当前 turn 与 Runtime queue | 对应 adapter | admission、执行、stop 与 terminal settlement |
@@ -25,7 +25,7 @@ Session 不是单一对象，而是同一产品会话在不同生命周期阶段
 每个 Product Session 有稳定的 `SessionMetadata.id`。它拥有历史、Tab/Sidecar scope、workspace、配置快照和产品级状态。Runtime 还可以拥有独立执行身份：
 
 - builtin 使用 `sdkSessionId` 作为 Claude Agent SDK 的 create/resume candidate；
-- DSH、Codex、Claude Code 和 Antigravity 使用 `runtimeSessionId`；
+- Codex、Claude Code 和 Antigravity 使用 `runtimeSessionId`；
 - Rewind、Fork 或 provider history 边界可以替换执行身份，但不得偷偷替换 Product Session identity。
 
 普通新会话中两个身份可能相同，这只是初始化结果，不是可依赖的不变量。读取和写入 metadata 时使用 `src/server/types/session.ts` 的当前类型，不在文档中复制完整字段表。
@@ -63,11 +63,9 @@ backend-created draft 使用 `materializationState: 'prepared'` 隐藏尚未提�
 
 只有满足这些条件后，Rust 才释放调用方提交且已验证的 Tab owner。失败时保留 Session 与 Tab，不能用 Renderer 的 `isGenerating`、事前端口探测或列表缓存代替最终裁决。
 
-### 2.4 DSH 原生存储
+### 2.4 已下线的 DSH 会话
 
-DSH 原生会话使用官方 JSONL persistence，Runtime 自己的 coordination SQLite 只保存 locator、mutation/checkpoint 和文件恢复记录。Host SessionStore 拥有独立的产品目录、transcript 与输入/mutation journal；二者以原生 receipt 对账，不互相替代。
-
-每个 Product Session 的 Runtime home 与附件根由 `dshSessionOwnedPaths()` 派生，进程 replacement 沿用同一 home。当前接入没有旧 DSH 协议读取、开发数据重置或迁移入口；旧开发数据由维护人员在写入进程停止后手动清理。目录和恢复约束见 [DSH 集成指南](myagents_dsh_integrated_runtime.md#4-数据与持久化)。
+DSH 会话的冻结绑定保留不改写，以 `retired-runtime` 兼容状态隔离，不能继续执行；删除时只删产品记录，DSH 原生存储留在磁盘。见 [DSH 下线记录](myagents_dsh_integrated_runtime.md#3-冻结的-session-身份)。
 
 ## 3. Session metadata 的语义
 
@@ -81,7 +79,7 @@ DSH 原生会话使用官方 JSONL persistence，Runtime 自己的 coordination 
 - 尚未建立 snapshot 的兼容会话；
 - 独立的 Cloud registered Agent live-follow 场景。
 
-新建桌面 Session 在 Agent 或 Project 没有独立权限设置时继承「通用设置 → 默认会话模式」。出厂默认「完全自主」，Claude Agent SDK 使用 `fullAgency`，DSH 使用 `full-autonomous`。选择规划模式时，DSH 使用 `approval-required`。新建 Agent 保留继承关系，已有 Session 继续按原快照和兼容规则解析。
+新建桌面 Session 在 Agent 或 Project 没有独立权限设置时继承「通用设置 → 默认会话模式」。出厂默认「完全自主」，Claude Agent SDK 使用 `fullAgency`。新建 Agent 保留继承关系，已有 Session 继续按原快照和兼容规则解析。
 
 「通用设置 → 默认模型」保存一对服务商和模型。新建桌面 Session 在 Agent 和 Project 都没有模型设置时采用该选择，发送时将实际选择固化到 Session。
 
@@ -185,7 +183,7 @@ Builtin Rewind 以保留前缀末条 native 内容的精确 chain UUID 为边界
 
 新 Fork 统一先实体化 native history，builtin 同时映射 SDK UUID；完整执行配置复用 `snapshotForForkedSession`，不手工挑字段。Fork 不继承 source 的 Agent origin、Goal、置顶或 Tag。旧 lazy fork 通过记录的 binding/source 解析真实 native 来源，允许尚未启动的旧分支继续 fork；新请求不再生成 lazy fork 或通过设置切回旧路径。prepared 发布、附件复制和清理见 [V2 transcript](session_transcript_v2.md#生命周期与显式操作)。
 
-Retry 经 `POST /chat/retry` 进入 adapter，`/chat/external-retry` 仅保留同一语义的路由别名。Builtin 使用现有串行 mutation scope：内部重发可以重入，外部接纳等待该 scope 结束。External 的 mutation lease 覆盖重发接纳；期间新入队的消息保留，自身 replay 排到队首后才释放 dispatch。V1 复用既有删除事件、V2 由 writer 发布删除操作，先同步移除旧消息再接收 replay。不支持精确 native history 操作的 Runtime 返回明确能力错误，不以只截断产品记录代替。Codex 的边界选择见 [Runtime 文档](multi_agent_runtime.md#53-codex)。 DSH 新 root 输入的 operation identity 必须经 transcript owner 写入 canonical user 后再捕获 admission journal，不能依赖 adapter 原对象的后续修改。Retry 仅在同一 native Session 的精确 operation lookup 证明未接纳时使用产品记录截断；缺字段旧历史与分支继承的源 Session identity 走普通完整 native rewind 的边界校验/提交后重发，不推断未接纳、不补造标识。
+Retry 经 `POST /chat/retry` 进入 adapter，`/chat/external-retry` 仅保留同一语义的路由别名。Builtin 使用现有串行 mutation scope：内部重发可以重入，外部接纳等待该 scope 结束。External 的 mutation lease 覆盖重发接纳；期间新入队的消息保留，自身 replay 排到队首后才释放 dispatch。V1 复用既有删除事件、V2 由 writer 发布删除操作，先同步移除旧消息再接收 replay。不支持精确 native history 操作的 Runtime 返回明确能力错误，不以只截断产品记录代替。Codex 的边界选择见 [Runtime 文档](multi_agent_runtime.md#53-codex)。
 
 Retry 的 `model` / `reasoningEffort` 是与普通发送一致的可选发送意图：UI 传当前选项，adapter 在同一 mutation scope 内将其带入重新入队。不能只传消息 ID 后依赖预热进程默认模型，也不能把 Runtime 展示用的 reported model 反写成配置 authority。未传选项的旧调用仍采用既有后端默认语义。
 
@@ -229,9 +227,9 @@ Goal 的详细产品行为和 Task/Goal provider routing 见 [`task_center.md`](
 
 backend-created target 只有在 Runtime dispatch claim 成功后才发布 prepared Session；ACK 不明时保留 identity，不能自动重试导致重复执行。`session start/send` 的每一层外部 timeout 都大于内层 owner/ACK timeout；transport error、成功状态但不可解析的 ACK 和外层超时统一是 `admission_unconfirmed`，只有明确拒绝才是 definitive failure。
 
-本地与跨设备 fresh Inbox 共用上述出生入口。目标 Sidecar 启动时 metadata 尚不存在；出生完成后，DSH/外部 adapter 必须在 Inbox admission 从已写入的 owned Session snapshot 捕获权限、模型与推理配置，不能沿用 bootstrap 的空 desired state。已有 owned Session 的缺失字段仍按产品默认解析，不重新继承 Agent 当前设置。DSH 原生 Plan 状态只更新 Runtime 的 Plan owner，不投影为权限变化或写回 Session permission snapshot。
+本地与跨设备 fresh Inbox 共用上述出生入口。目标 Sidecar 启动时 metadata 尚不存在；出生完成后，外部 adapter 必须在 Inbox admission 从已写入的 owned Session snapshot 捕获权限、模型与推理配置，不能沿用 bootstrap 的空 desired state。已有 owned Session 的缺失字段仍按产品默认解析，不重新继承 Agent 当前设置。
 
-Session Inbox 与用户手动 query 的投递时机独立：通用 `chatQueueResponseMode` 只控制手动 query；builtin / DSH / Codex 的 Inbox 固定 realtime。原 Runtime queue 负责接纳与派发，native receipt 决定消费与上屏；排队 HTTP 回执不代表模型已感知。A 运行、手动 B 等下一轮时，Inbox C 可在 A 的安全消费点进入 A，B 仍等待 A terminal。已消费的多个请求由原 turn owner 保存关联，在 terminal 前同步取走快照，分别返回同轮结果；未消费输入不能借用 A 的结果，reply / watch notification 也不触发自动回复。
+Session Inbox 与用户手动 query 的投递时机独立：通用 `chatQueueResponseMode` 只控制手动 query；builtin / Codex 的 Inbox 固定 realtime。原 Runtime queue 负责接纳与派发，native receipt 决定消费与上屏；排队 HTTP 回执不代表模型已感知。A 运行、手动 B 等下一轮时，Inbox C 可在 A 的安全消费点进入 A，B 仍等待 A terminal。已消费的多个请求由原 turn owner 保存关联，在 terminal 前同步取走快照，分别返回同轮结果；未消费输入不能借用 A 的结果，reply / watch notification 也不触发自动回复。
 
 `agenteam session get` 不进入 Inbox、不唤醒 Runtime，也不创建 turn。它按 message id 合并持久 snapshot、活跃内存与 streaming overlay，先严格投影 user/assistant 的可见顶层 text，再执行 `before`/`limit` 分页。user 正文与请求气泡共用 `parseLeadingSystemReminder` / `parseSessionSendRequestDisplay`：可见 tail 优先，无 tail 的 `send.request` 只显示请求 payload；自动 result/watch 及其它纯隐藏提醒不显示。旧已存请求同样按此规则读取，不改写历史；裸历史 XML 保持原可见文本语义。疑似结构化 assistant 内容只要解析或 block schema 异常就 fail closed，工具、思考、隐藏控制信息和无 text 结构块绝不回退为原始 JSON。活跃 owner 的 `liveSessionState` 与 `session state` 共用 `projectSessionActivity` 的 idle/running/waiting_user_action 三态；无 live owner 时仍返回 `isLive=false / liveSessionState=null`，不采样调用方状态。Rust 在 owner transport 或响应体失败时释放旧 dispatch、重新解析当前 owner 并只重试一次；最终错误保留 `SESSION_OWNER_UNAVAILABLE` 与 `SESSION_OWNER_INVALID_RESPONSE` 的区别。锚点只在可读文本序列内成立，失效时明确报错，避免静默重复或漏读。
 
@@ -240,7 +238,7 @@ Session Inbox 与用户手动 query 的投递时机独立：通用 `chatQueueRes
 内部跨设备请求的 `networkReturn` 是 Rust 验证后的 opaque 关联，存于原 turn/watch owner。目标原 terminal 回调通过 App 当前身份 scope 的 return registry 返回，来源仍投递自己的原 Inbox，拿到真实 source settlement 后再 ACK。`watch` 复用原 one-shot registry/formatter，返回 idle/error 不创建模型 turn。来源未公开或目标退出网络不取消已接纳工作；双方协商恢复能力后，临时断线可在有界窗口内恢复终态投递，不重放原请求；旧版本仍为连接内回传。身份、加密、恢复期限与失效通知规则见 `agent_network.md`。
 当前 Session 的文本分页由 Rust Management API 发往 owner Sidecar 的 `POST /api/internal/session/text-page`；该路径必须登记为 Session role 路由。否则历史 Session 可从持久化读取，当前 Session 却会在生产 role gate 返回 404。
 
-Desktop、Goal、Task、Inbox、IM、Heartbeat 和 Memory 的执行都经 SessionEngine；DSH 的 `integrated` kind 不能落入 SDK enqueue/config 路径。DSH 强制发送先 interrupt 并持久化 partial terminal，再提升目标 queue item。跨 Sidecar Inbox 只有收到可解析的 `{ accepted: true }` 才算投递成功，HTTP 2xx 的协议错误必须保留上层重试权。
+Desktop、Goal、Task、Inbox、IM、Heartbeat 和 Memory 的执行都经 SessionEngine。跨 Sidecar Inbox 只有收到可解析的 `{ accepted: true }` 才算投递成功，HTTP 2xx 的协议错误必须保留上层重试权。
 
 ### 5.3 Registered Agent origin
 
@@ -329,7 +327,7 @@ mount 期配置同步必须受 disposition 门控；用户主动修改配置可�
 
 Managed Provider 的启动消息以 `providerExecutionIdentity` 中的 Provider/model 对决定首发参数及输入框初始化，不依赖异步 metadata 到达，也不能按输入框外观回落到工作区旧模型。adopt 与 metadata hydration 复用 `sessionSnapshotProviderProjection`，依据 `runtimeSource` / execution identity 选择投影；Managed Codex 的 Provider 权限词汇与 Runtime 权限词汇仍通过既有转换函数分别更新。Managed adopt 请求期间，owned Session 快照中实际改变的 model、permission、reasoningEffort 各自保留新值，其余字段正常采纳响应；metadata 对象重建或标签更新不应丢弃整个 adopt。`configSnapshotAt` 只标识快照归属，不充当更新版本。启动消息消费后，用户主动切换继续经过原 Session snapshot writer，不重新应用启动选择。
 
-Sidecar ready 而 External/DSH Product Session 尚未绑定 workspace owner 时，Agent/MCP setter 返回 `pending_next_start / awaiting_product_session_owner`；birth 从落盘 authority 编译扩展，不能伪造 live apply。DSH replacement resume 先恢复当前 Session 实际 permission/config，再校验持久 permission revision chain；mutation journal 只协调 fork/rewind/delete。
+Sidecar ready 而 External Product Session 尚未绑定 workspace owner 时，Agent/MCP setter 返回 `pending_next_start / awaiting_product_session_owner`；birth 从落盘 authority 编译扩展，不能伪造 live apply。
 
 ### 7.2 snapshot setter guard
 
@@ -352,7 +350,6 @@ Sidecar ready 而 External/DSH Product Session 尚未绑定 workspace owner 时�
 | `src/server/session-engine/` | Product binding、Runtime selector 与统一 adapter contract |
 | `src/server/agent-session.ts` | builtin public facade |
 | `src/server/builtin-session/` | builtin lifecycle、queue、turn、config 与 transcript owners |
-| `src/server/integrated-runtimes/dsh/` | DSH process、生成协议、native history 与 Host ports |
 | `src/server/runtimes/external-session.ts` | external public facade |
 | `src/server/runtimes/external-session/` | external process、queue、config、transcript 与 result owners |
 | `src-tauri/src/sidecar/` | Session Sidecar、generation、Owner 与 recovery |

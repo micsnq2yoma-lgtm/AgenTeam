@@ -5,8 +5,6 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="x86_64-unknown-linux-gnu"
 MODE="release"
-DSH_SOURCE="release"
-DSH_HANDOFF=""
 case "${1:-}" in
     ""|"$TARGET") ;;
     --debug) MODE="debug" ;;
@@ -19,19 +17,8 @@ case "${1:-}" in
         exit 0 ;;
     *) echo "Unsupported target/option: $1. Only Ubuntu 24.04 x64 is supported." >&2; exit 1 ;;
 esac
-if [ "$#" -gt 0 ]; then shift; fi
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --dsh-source) DSH_SOURCE="${2:-}"; shift 2 ;;
-        --dsh-handoff) DSH_HANDOFF="${2:-}"; shift 2 ;;
-        *) echo "Unsupported DSH build option: $1" >&2; exit 1 ;;
-    esac
-done
-if [ "$DSH_SOURCE" != "release" ] && [ "$DSH_SOURCE" != "local" ]; then
-    echo "Invalid DSH source: $DSH_SOURCE" >&2; exit 1
-fi
-if [ "$DSH_SOURCE" = "local" ] && { [ "$MODE" != "debug" ] || [ -z "$DSH_HANDOFF" ]; }; then
-    echo "Local DSH handoff requires --debug --dsh-source local --dsh-handoff /absolute/path" >&2; exit 1
+if [ "$#" -gt 1 ]; then
+    echo "Unsupported extra option: $2" >&2; exit 1
 fi
 
 # Reject wrong hosts before reading .env, installing tools or touching staging.

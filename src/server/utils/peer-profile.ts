@@ -68,7 +68,7 @@ export function resolvePeerProfileBirth(
   const identity = value.providerExecutionIdentity as RuntimeBackedProviderIdentity | undefined;
   const providerId = identity?.providerId ?? (typeof value.providerId === 'string' ? value.providerId : undefined);
   const model = typeof value.model === 'string' ? value.model : undefined;
-  if (providerId && (runtime === 'builtin' || runtime === 'dsh' || identity)) {
+  if (providerId && (runtime === 'builtin' || identity)) {
     const provider = getAllEffectiveProviders(config).find(candidate => candidate.id === providerId);
     if (!provider || !isProviderEnabled(provider)) return { kind: 'rejected', reason: 'provider' };
     const models = (provider as { models?: Array<{ model?: unknown }> }).models ?? [];

@@ -1,4 +1,3 @@
-import type { RuntimeAgentWorkControl } from '../../shared/types/subagent-lifecycle';
 import type { McpServerDefinition } from '../../shared/config-types';
 import { normalizeOfficialToolIds } from '../../shared/official-tools';
 import { getSessionEngine } from '../session-engine';
@@ -30,46 +29,6 @@ function parseDesktopInteractionScenario(value: unknown): Extract<InteractionSce
     return { type: 'desktop', surface: scenario.surface };
   }
   return null;
-}
-
-function permissionIdentifier(value: unknown): string | null {
-  const hasControlCharacter = typeof value === 'string'
-    && [...value].some(character => {
-      const code = character.charCodeAt(0);
-      return code <= 31 || code === 127;
-    });
-  return typeof value === 'string'
-    && value.length > 0
-    && value.length <= 256
-    && !hasControlCharacter
-    ? value
-    : null;
-}
-
-function permissionTarget(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 && value.length <= 8_192
-    ? value
-    : null;
-}
-
-function permissionRuleCapabilityError(): Response {
-  return jsonResponse({
-    success: false,
-    error: 'The active Session Runtime does not expose authoritative permission rules.',
-  }, 409);
-}
-
-function permissionMutationErrorStatus(error: unknown): number {
-  const code = error && typeof error === 'object' && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : '';
-  const message = error instanceof Error ? error.message : '';
-  return code === 'permission_revision_stale'
-    || code === 'permission_mutation_busy'
-    || message.includes('permission_revision_stale')
-    || message.includes('only while the root turn is idle')
-    ? 409
-    : 500;
 }
 
 export async function handleSessionConfigRoute(
@@ -195,119 +154,6 @@ export async function handleSessionConfigRoute(
     } catch (error) {
       console.error('[api/session/permission-mode] Error:', error);
       return jsonResponse({ success: false, error: error instanceof Error ? error.message : 'Failed to set permission mode' }, 500);
-    }
-  }
-
-  if (pathname === '/api/session/agent-work' && request.method === 'GET') {
-    const engine = getSessionEngine();
-    if (!engine.listAgentWork) return jsonResponse({ success: false, error: 'Agent work is unavailable' }, 409);
-    const tasksFor = new URL(request.url).searchParams.get('tasksFor') ?? undefined;
-    if (tasksFor !== undefined && (tasksFor.length < 1 || tasksFor.length > 256)) return jsonResponse({ success: false, error: 'Invalid Agent identity' }, 400);
-    try { return jsonResponse({ success: true, ...await engine.listAgentWork(tasksFor) }); }
-    catch (error) { return jsonResponse({ success: false, error: error instanceof Error ? error.message : 'Agent work read failed' }, 409); }
-  }
-  if (pathname === '/api/session/agent-work' && request.method === 'POST') {
-    const engine = getSessionEngine();
-    if (!engine.controlAgentWork) return jsonResponse({ success: false, error: 'Agent controls are unavailable' }, 409);
-    try {
-      const value: unknown = await request.json();
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return jsonResponse({ success: false, error: 'Invalid Agent action' }, 400);
-      const input = value as Record<string, unknown>;
-      const identifier = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
-      const kind = input.kind;
-      if (!identifier(input.agentId) || !['resume', 'stop', 'message'].includes(String(kind))
-        || (kind === 'message' ? !identifier(input.clientMessageId) || typeof input.message !== 'string' || input.message.length < 1 || input.message.length > 12000
-          : !Number.isSafeInteger(input.expectedHandleRevision) || Number(input.expectedHandleRevision) < 0)
-        || (kind === 'resume' && !identifier(input.clientRequestId))) return jsonResponse({ success: false, error: 'Invalid Agent action' }, 400);
-      const allowed = kind === 'message' ? ['kind', 'agentId', 'clientMessageId', 'message']
-        : kind === 'resume' ? ['kind', 'agentId', 'expectedHandleRevision', 'clientRequestId'] : ['kind', 'agentId', 'expectedHandleRevision'];
-      if (Object.keys(input).some(key => !allowed.includes(key))) return jsonResponse({ success: false, error: 'Unknown Agent action field' }, 400);
-      await engine.controlAgentWork(input as RuntimeAgentWorkControl);
-      return jsonResponse({ success: true });
-    } catch (error) { return jsonResponse({ success: false, error: error instanceof Error ? error.message : 'Agent action failed' }, 409); }
-  }
-
-  if (pathname === '/api/session/permission-rules' && request.method === 'GET') {
-    const engine = getSessionEngine();
-    const identity = engine.getRuntimeIdentity();
-    if (
-      identity.runtime !== 'dsh'
-      || identity.runtimeSource !== 'integrated'
-      || !engine.listPermissionRules
-    ) {
-      return permissionRuleCapabilityError();
-    }
-    try {
-      return jsonResponse({ success: true, ...(await engine.listPermissionRules()) });
-    } catch (error) {
-      console.error('[api/session/permission-rules] Error:', error);
-      return jsonResponse({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to inspect permission rules',
-      }, 500);
-    }
-  }
-
-  if (pathname === '/api/session/permission-rules' && request.method === 'POST') {
-    const engine = getSessionEngine();
-    const identity = engine.getRuntimeIdentity();
-    if (
-      identity.runtime !== 'dsh'
-      || identity.runtimeSource !== 'integrated'
-      || !engine.addPermissionRule
-    ) {
-      return permissionRuleCapabilityError();
-    }
-    try {
-      const payload = await request.json() as Record<string, unknown>;
-      const expectedRevision = permissionIdentifier(payload.expectedRevision);
-      const tool = permissionIdentifier(payload.tool);
-      const permissionClass = permissionIdentifier(payload.permissionClass);
-      const target = permissionTarget(payload.target);
-      if (!expectedRevision || !tool || !permissionClass || !target) {
-        return jsonResponse({ success: false, error: 'Invalid exact permission rule.' }, 400);
-      }
-      const mutation = await engine.addPermissionRule({
-        expectedRevision,
-        tool,
-        permissionClass,
-        target,
-      });
-      return jsonResponse({ success: true, mutation });
-    } catch (error) {
-      console.error('[api/session/permission-rules] Add error:', error);
-      return jsonResponse({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to add permission rule',
-      }, permissionMutationErrorStatus(error));
-    }
-  }
-
-  if (pathname === '/api/session/permission-rules' && request.method === 'DELETE') {
-    const engine = getSessionEngine();
-    const identity = engine.getRuntimeIdentity();
-    if (
-      identity.runtime !== 'dsh'
-      || identity.runtimeSource !== 'integrated'
-      || !engine.revokePermissionRule
-    ) {
-      return permissionRuleCapabilityError();
-    }
-    try {
-      const url = new URL(request.url);
-      const expectedRevision = permissionIdentifier(url.searchParams.get('expectedRevision'));
-      const ruleId = permissionIdentifier(url.searchParams.get('ruleId'));
-      if (!expectedRevision || !ruleId) {
-        return jsonResponse({ success: false, error: 'Invalid permission rule revocation.' }, 400);
-      }
-      const mutation = await engine.revokePermissionRule({ expectedRevision, ruleId });
-      return jsonResponse({ success: true, mutation });
-    } catch (error) {
-      console.error('[api/session/permission-rules] Revoke error:', error);
-      return jsonResponse({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to revoke permission rule',
-      }, permissionMutationErrorStatus(error));
     }
   }
 

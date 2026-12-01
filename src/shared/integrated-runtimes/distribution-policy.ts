@@ -6,7 +6,7 @@ import {
   type IntegratedRuntimeId,
 } from "./identity";
 
-export type DistributionRuntimeType = "builtin" | "dsh" | ExternalRuntimeId;
+export type DistributionRuntimeType = "builtin" | ExternalRuntimeId;
 
 export type RuntimeSelectorAvailability = "always" | "hidden";
 
@@ -86,8 +86,8 @@ export function isRuntimeSelectorAvailable(
   return policy.selectorAvailability === "always";
 }
 
-export function integratedRuntimeType(id: IntegratedRuntimeId): "builtin" | "dsh" {
-  return id === "claude-agent-sdk" ? "builtin" : "dsh";
+export function integratedRuntimeType(_id: IntegratedRuntimeId): "builtin" {
+  return "builtin";
 }
 
 export function resolveDefaultIntegratedRuntime(
@@ -105,7 +105,7 @@ export function resolveDefaultIntegratedRuntime(
 export function defaultIntegratedRuntimeType(
   policy: AgentRuntimeDistributionPolicy,
   configuredDefault?: unknown,
-): "builtin" | "dsh" {
+): "builtin" {
   return integratedRuntimeType(
     resolveDefaultIntegratedRuntime(policy, configuredDefault),
   );
@@ -118,9 +118,6 @@ export function isRuntimeAllowedByDistribution(
 ): boolean {
   if (runtime === "builtin") {
     return policy.allowedIntegratedRuntimes.includes("claude-agent-sdk");
-  }
-  if (runtime === "dsh") {
-    return policy.allowedIntegratedRuntimes.includes("dsh");
   }
   if (runtime === "codex" && runtimeSource === "managed-provider") {
     return policy.allowedIntegratedRuntimes.includes("claude-agent-sdk");

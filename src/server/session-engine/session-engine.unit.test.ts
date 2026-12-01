@@ -219,7 +219,7 @@ const mocks = vi.hoisted(() => {
     isExternalSessionStateRestoredFor: vi.fn(() => true),
     isExternalTurnCurrent: vi.fn((queueId: string) => state.externalCurrentQueueId === queueId),
     popLastUserMessageForRetry: vi.fn(async () => ({ success: true, content: 'retry' })),
-    retryLastExternalUserMessage: vi.fn(async () => ({ success: true, content: 'dsh-retry' })),
+    retryLastExternalUserMessage: vi.fn(async () => ({ success: true, content: 'external-retry' })),
     prewarmExternalSession: vi.fn(async () => ({ prewarmed: true })),
     respondExternalAskUserQuestion: vi.fn(async () => true),
     respondExternalPlanApproval: vi.fn(async () => true),
@@ -1181,25 +1181,6 @@ describe('session-engine selector and adapters', () => {
     expect(mocks.popLastUserMessageForRetry).toHaveBeenCalledWith('user-1');
   });
 
-  it('routes DSH retry through the admission-aware mutation owner', async () => {
-    mocks.state.useExternal = true;
-    mocks.getActiveRuntimeType.mockReturnValue('dsh');
-    const previousRuntime = process.env.AGENTEAM_RUNTIME;
-    process.env.AGENTEAM_RUNTIME = 'dsh';
-
-    try {
-      await expect(retryLastExternalUserMessageAtSelector('user-dsh-1')).resolves.toEqual({
-        success: true,
-        content: 'dsh-retry',
-      });
-    } finally {
-      if (previousRuntime === undefined) delete process.env.AGENTEAM_RUNTIME;
-      else process.env.AGENTEAM_RUNTIME = previousRuntime;
-    }
-    expect(mocks.retryLastExternalUserMessage).toHaveBeenCalledWith('user-dsh-1');
-    expect(mocks.popLastUserMessageForRetry).not.toHaveBeenCalled();
-  });
-
   it('returns external desktop acceptance before dispatch finishes and broadcasts dispatch failures', async () => {
     mocks.state.useExternal = true;
     let resolveDispatch!: (result: { queued: boolean; error?: string }) => void;
@@ -1300,28 +1281,6 @@ describe('session-engine selector and adapters', () => {
     expect(result).toEqual({ success: true, alreadyStopped: true });
     expect(mocks.stopExternalSession).not.toHaveBeenCalled();
     expect(mocks.interruptCurrentResponse).toHaveBeenCalledTimes(1);
-  });
-
-  it('never falls back to builtin stop for an inactive DSH Session', async () => {
-    mocks.state.useExternal = true;
-    mocks.state.externalActive = false;
-    mocks.getActiveRuntimeType.mockReturnValue('dsh');
-    const previousRuntime = process.env.AGENTEAM_RUNTIME;
-    process.env.AGENTEAM_RUNTIME = 'dsh';
-
-    try {
-      await expect(stopActiveTurn()).resolves.toEqual({ success: true, alreadyStopped: true });
-      await expect(stopOwnedTurn({ kind: 'task', id: 'task-1' })).resolves.toEqual({
-        success: true,
-        alreadyStopped: true,
-      });
-    } finally {
-      if (previousRuntime === undefined) delete process.env.AGENTEAM_RUNTIME;
-      else process.env.AGENTEAM_RUNTIME = previousRuntime;
-    }
-
-    expect(mocks.interruptCurrentResponse).not.toHaveBeenCalled();
-    expect(mocks.cancelQueuedTurnsByOwner).not.toHaveBeenCalled();
   });
 
   it('reports a failed external process stop instead of clearing it as stopped', async () => {
@@ -2636,40 +2595,6 @@ describe('session-engine selector and adapters', () => {
     expect(mocks.restoreExternalSessionState).toHaveBeenCalledWith(prepared.sessionId, '/workspace', { type: 'desktop' });
   });
 
-  it('does not carry a provisional DSH native Session across Product materialization', async () => {
-    mocks.state.useExternal = true;
-    mocks.getActiveRuntimeType.mockReturnValue('dsh');
-    mocks.getActiveRuntimeSource.mockReturnValue('integrated');
-    await resetProductSessionBinding({ sessionId: 'pending-dsh-session' });
-    mocks.state.sessionMetadata.clear();
-    mocks.getExternalQueueStatus.mockReturnValueOnce([]);
-    const prepared = await getSessionEngine().materializePendingDesktopSession({
-      workspacePath: '/workspace',
-      phase: 'prepare',
-    });
-    expect(prepared).toMatchObject({ success: true, sessionId: expect.any(String) });
-
-    mocks.state.externalProcessAlive = true;
-
-    const result = await getSessionEngine().materializePendingDesktopSession({
-      workspacePath: '/workspace',
-      phase: 'commit',
-      preparedSessionId: prepared.sessionId,
-    });
-
-    expect(result).toMatchObject({ success: true, sessionId: prepared.sessionId });
-    expect(mocks.stopExternalSession).toHaveBeenCalledTimes(1);
-    expect(mocks.updateSessionMetadata).not.toHaveBeenCalledWith(
-      prepared.sessionId,
-      expect.objectContaining({ runtimeSessionId: expect.any(String) }),
-    );
-    expect(mocks.restoreExternalSessionState).toHaveBeenCalledWith(
-      prepared.sessionId,
-      '/workspace',
-      { type: 'desktop' },
-    );
-  });
-
   it('stops the external runtime when an injected turn times out', async () => {
     mocks.state.useExternal = true;
     mocks.sendExternalMessage.mockImplementationOnce(async (...args: unknown[]) => {
@@ -3175,20 +3100,4 @@ describe('session-engine selector and adapters', () => {
     expect(getPlanApprovalResponseEngine('plan-1').kind).toBe('external');
   });
 
-  it('keeps DSH interaction responses on the integrated owner after process loss', () => {
-    mocks.state.useExternal = true;
-    mocks.state.externalActive = false;
-    mocks.state.pendingExternalAsk = false;
-    const previousRuntime = process.env.AGENTEAM_RUNTIME;
-    process.env.AGENTEAM_RUNTIME = 'dsh';
-
-    try {
-      expect(getPermissionResponseEngine().kind).toBe('integrated');
-      expect(getAskUserQuestionResponseEngine('stale-ask').kind).toBe('integrated');
-      expect(getPlanApprovalResponseEngine('stale-plan').kind).toBe('integrated');
-    } finally {
-      if (previousRuntime === undefined) delete process.env.AGENTEAM_RUNTIME;
-      else process.env.AGENTEAM_RUNTIME = previousRuntime;
-    }
-  });
 });

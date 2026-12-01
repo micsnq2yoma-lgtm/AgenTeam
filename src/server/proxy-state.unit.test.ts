@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProxySettings } from '../shared/config-types';
-import { buildDshChildEnvironment } from './integrated-runtimes/dsh/child-environment';
 
 vi.mock('node:fs', async importOriginal => ({
   ...await importOriginal<typeof import('node:fs')>(),
@@ -164,20 +163,6 @@ describe('proxy-state provider scope', () => {
     expect(proxyState.getMyAgentsProxyForGeneralUrl('https://space.example.com/v1')).toBe(
       generalUsesApp ? 'http://myagents.proxy:7890' : undefined,
     );
-
-    const shellEnv = buildDshChildEnvironment({
-      nodeExecutablePath: '/verified/node',
-      sessionCli: null,
-      inheritedEnvironment: { HTTPS_PROXY: 'http://stale.proxy:9999' },
-      proxyEnvironment: proxyState.getGeneralProxyEnvironment(),
-    }).env;
-    expect(shellEnv.HTTPS_PROXY).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
-    );
-    expect(shellEnv.HTTP_PROXY).toBe(generalUsesApp ? 'http://myagents.proxy:7890' : undefined);
-    expect(shellEnv.NO_PROXY).toContain('localhost');
-    expect(shellEnv.no_proxy).toBe(shellEnv.NO_PROXY);
-    if (!generalUsesApp) expect(shellEnv.NO_PROXY).toContain('.corp.local');
 
     const providerEnv: Record<string, string | undefined> = {};
     proxyState.applyProviderProxyPolicyToEnv(providerEnv, providerId);

@@ -80,7 +80,6 @@ describe('restricted-mode model admission', () => {
     expect(modelEgressHostsForRuntime('claude-code')).toEqual(['api.anthropic.com']);
     expect(modelEgressHostsForRuntime('codex')).toEqual(['chatgpt.com']);
     expect(modelEgressHostsForRuntime('antigravity')).toEqual([]);
-    expect(modelEgressHostsForRuntime('dsh')).toEqual([]);
   });
 
   it('leaves official API-key providers to their per-request proof', () => {

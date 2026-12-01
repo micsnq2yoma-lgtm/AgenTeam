@@ -110,31 +110,3 @@ export function finalizeResidualSubagentCall<T extends ResidualSubagentCall>(
   };
 }
 
-export interface RuntimeAgentWorkSnapshot extends SubagentLifecycle {
-  /** Native DSH catalog identity; legacy work-only fields below are UI adapters. */
-  native?: { mode: 'one-shot' | 'continuable'; activity: 'running' | 'inactive' };
-  agentId: string;
-  taskId: string;
-  parentToolUseId: string;
-  totalUsage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number; costUsd: number | null };
-  context?: { capacity?: number; projectedInputTokens?: number; providerInputTokens?: number };
-}
-export type RuntimeAgentWorkControl =
-  | { kind: 'resume'; agentId: string; clientRequestId: string; expectedHandleRevision: number }
-  | { kind: 'stop'; agentId: string; expectedHandleRevision: number }
-  | { kind: 'message'; agentId: string; clientMessageId: string; message: string };
-
-/** Effective facts are separate from global desired settings and contain no credentials. */
-export interface RuntimeAgentWorkTree {
-  items: readonly RuntimeAgentWorkSnapshot[];
-  taskLists?: readonly {
-    agentId: string;
-    list: 'personal' | 'shared';
-    tasks: readonly { id: string; subject: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled'; owner?: string; offerTo?: readonly string[]; blockedBy?: readonly string[] }[];
-  }[];
-  configuration: {
-    revision: string; maxDepth: number; maxActiveChildren: number; maxRetainedChildren: number;
-    messageDelivery: 'realtime' | 'turn'; modelPolicy: 'inherit' | 'fixed' | 'agent';
-    desiredState: 'effective' | 'pending' | 'invalid';
-  };
-}

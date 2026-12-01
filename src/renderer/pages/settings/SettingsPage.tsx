@@ -2,7 +2,6 @@ import { isProjectActiveForUser } from '@/config/types';
 import WorkspaceSelector, { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceSelector';
 import AgentFunctionSettings from './sections/AgentFunctionSettings';
 import { AgentNetworkSettingsSection } from './sections/AgentNetworkSettingsSection';
-import { DshCollaborationSettings } from './DshCollaborationSettings';
 import { isLinuxDesktop } from '@/utils/desktopPlatform';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
@@ -6075,12 +6074,6 @@ export default function Settings({
                         </button>
                       </div>
                     </div>
-
-                    <DshCollaborationSettings
-                      value={config.dshCollaboration}
-                      providers={providers}
-                      updateConfig={updateConfig}
-                    />
 
                     {/* Legacy Chat History Entry */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">

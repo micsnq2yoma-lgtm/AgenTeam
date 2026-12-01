@@ -2,11 +2,13 @@ import packageJson from "../../../package.json";
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from "../config-types";
 import managedCodexRuntimeLock from "../managed-codex-runtime.json";
 import type { RuntimeSource, RuntimeType } from "../types/runtime";
-import dshLock from "./effective-dsh-lock";
 
 export const CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION = packageJson.dependencies["@anthropic-ai/claude-agent-sdk"];
 
-export const INTEGRATED_RUNTIME_IDS = ["claude-agent-sdk", "dsh"] as const;
+export const INTEGRATED_RUNTIME_IDS = ["claude-agent-sdk"] as const;
+
+/** Integrated DSH was retired; persisted references are recognized only to quarantine them. */
+export const RETIRED_INTEGRATED_RUNTIME_ID = "dsh";
 export type IntegratedRuntimeId = (typeof INTEGRATED_RUNTIME_IDS)[number];
 
 export const EXTERNAL_RUNTIME_IDS = ["claude-code", "codex", "antigravity"] as const;
@@ -21,17 +23,6 @@ export type EffectiveRuntimeBinding =
       family: "integrated";
       id: "claude-agent-sdk";
       implementationVersion: string;
-    }
-  | {
-      family: "integrated";
-      id: "dsh";
-      implementationVersion: string;
-      protocolVersion: string;
-      protocolSchemaSha256: string;
-      runtimeArtifactSha256: string;
-      compatibilityManifestSha256: string;
-      sessionFormat: string;
-      platformTarget: string;
     }
   | {
       family: "managed-provider";
@@ -49,7 +40,8 @@ export type RuntimeBindingCompatibilityCode =
   | "invalid-runtime-binding"
   | "unknown-legacy-runtime"
   | "illegal-legacy-runtime-source"
-  | "legacy-managed-provider-without-codex-proof";
+  | "legacy-managed-provider-without-codex-proof"
+  | "retired-runtime";
 
 export type RuntimeBindingCompatibility = {
   state: "incompatible";
@@ -125,6 +117,11 @@ export function parseAgentRuntimePreference(
   ) {
     return { family: "integrated", id: value.id as IntegratedRuntimeId };
   }
+  // Desired state that still names the retired Integrated DSH starts new
+  // Sessions on the SDK (parity: runtime_identity_from_preference in Rust).
+  if (value.family === "integrated" && value.id === RETIRED_INTEGRATED_RUNTIME_ID) {
+    return { family: "integrated", id: "claude-agent-sdk" };
+  }
   if (value.family === "external" && isExternalRuntimeId(value.id)) {
     return { family: "external", id: value.id };
   }
@@ -141,16 +138,17 @@ export function parseAgentRuntimePreference(
 export function preferenceFromLegacyAgentFacts(
   facts: LegacyAgentRuntimePreferenceFacts,
 ): AgentRuntimePreference | undefined {
-  const runtime = facts.runtime ?? (facts.defaultIntegratedRuntime === "dsh" ? "dsh" : "builtin");
+  const runtime = facts.runtime ?? "builtin";
   const source = facts.runtimeSource;
   if (runtime === "builtin") {
     return source === undefined
       ? { family: "integrated", id: "claude-agent-sdk" }
       : undefined;
   }
-  if (runtime === "dsh") {
+  // A retired DSH projection is desired state that falls back to the SDK.
+  if (runtime === RETIRED_INTEGRATED_RUNTIME_ID) {
     return source === undefined || source === "integrated"
-      ? { family: "integrated", id: "dsh" }
+      ? { family: "integrated", id: "claude-agent-sdk" }
       : undefined;
   }
   if (!isExternalRuntimeId(runtime)) return undefined;
@@ -189,9 +187,6 @@ export function agentRuntimePreferenceForRuntime(
   if (runtime === "builtin") {
     return { family: "integrated", id: "claude-agent-sdk" };
   }
-  if (runtime === "dsh") {
-    return { family: "integrated", id: "dsh" };
-  }
   return { family: "external", id: runtime };
 }
 
@@ -199,7 +194,7 @@ export function runtimeTypeForAgentRuntimePreference(
   preference: AgentRuntimePreference,
 ): RuntimeType {
   if (preference.family === "external") return preference.id;
-  return preference.id === "dsh" ? "dsh" : "builtin";
+  return "builtin";
 }
 
 export function createClaudeSdkBinding(): EffectiveRuntimeBinding {
@@ -207,37 +202,6 @@ export function createClaudeSdkBinding(): EffectiveRuntimeBinding {
     family: "integrated",
     id: "claude-agent-sdk",
     implementationVersion: CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION,
-  };
-}
-
-/** Native startup and Product Session birth must accept the same host targets. */
-export function resolveDshPlatformTarget(
-  platform: string,
-  arch: string,
-): "darwin-arm64" | "darwin-x64" | "win32-x64" | "linux-x64" {
-  const target = `${platform}-${arch}`;
-  if (target === "darwin-arm64" || target === "darwin-x64" || target === "win32-x64" || target === "linux-x64") {
-    return target;
-  }
-  throw new Error(`DSH has no accepted platform target for ${target}`);
-}
-
-export function createDshBinding(
-  platformTarget: string,
-): EffectiveRuntimeBinding {
-  if (!isNonEmptyString(platformTarget)) {
-    throw new Error("DSH binding requires a platform target");
-  }
-  return {
-    family: "integrated",
-    id: "dsh",
-    implementationVersion: dshLock.runtime.version,
-    protocolVersion: dshLock.protocol.version,
-    protocolSchemaSha256: dshLock.protocol.schemaSha256,
-    runtimeArtifactSha256: dshLock.handoff.runtimeManifestSha256,
-    compatibilityManifestSha256: dshLock.handoff.compatibilitySha256,
-    sessionFormat: dshLock.runtime.sessionFormat,
-    platformTarget,
   };
 }
 
@@ -263,29 +227,6 @@ export function parseEffectiveRuntimeBinding(
       family: "integrated",
       id: "claude-agent-sdk",
       implementationVersion: value.implementationVersion,
-    };
-  }
-  if (
-    value.family === "integrated" &&
-    value.id === "dsh" &&
-    isNonEmptyString(value.implementationVersion) &&
-    isNonEmptyString(value.protocolVersion) &&
-    isNonEmptyString(value.protocolSchemaSha256) &&
-    isNonEmptyString(value.runtimeArtifactSha256) &&
-    isNonEmptyString(value.compatibilityManifestSha256) &&
-    isNonEmptyString(value.sessionFormat) &&
-    isNonEmptyString(value.platformTarget)
-  ) {
-    return {
-      family: "integrated",
-      id: "dsh",
-      implementationVersion: value.implementationVersion,
-      protocolVersion: value.protocolVersion,
-      protocolSchemaSha256: value.protocolSchemaSha256,
-      runtimeArtifactSha256: value.runtimeArtifactSha256,
-      compatibilityManifestSha256: value.compatibilityManifestSha256,
-      sessionFormat: value.sessionFormat,
-      platformTarget: value.platformTarget,
     };
   }
   if (
@@ -329,9 +270,21 @@ function legacyHasManagedCodexProof(facts: LegacyRuntimeBindingFacts): boolean {
   );
 }
 
+/** A frozen binding that names the retired Integrated DSH runtime. */
+export function isRetiredRuntimeBinding(value: unknown): boolean {
+  return isRecord(value) && value.family === "integrated" && value.id === RETIRED_INTEGRATED_RUNTIME_ID;
+}
+
 export function resolvePersistedRuntimeBinding(
   facts: LegacyRuntimeBindingFacts,
 ): PersistedRuntimeBindingResolution {
+  if (isRetiredRuntimeBinding(facts.runtimeBinding)
+      || (facts.runtimeBinding === undefined && facts.runtime === RETIRED_INTEGRATED_RUNTIME_ID)) {
+    return incompatibility(
+      "retired-runtime",
+      "This Session used Integrated DSH, which has been retired. Its history stays readable; continue in a new Session.",
+    );
+  }
   if (facts.runtimeBinding !== undefined) {
     const parsed = parseEffectiveRuntimeBinding(facts.runtimeBinding);
     return parsed
@@ -409,22 +362,20 @@ export function legacyProjectionForBinding(
   if (binding.family === "managed-provider") {
     return { runtime: "codex", runtimeSource: "managed-provider" };
   }
-  return binding.id === "dsh"
-    ? { runtime: "dsh", runtimeSource: "integrated" }
-    : { runtime: "builtin" };
+  return { runtime: "builtin" };
 }
 
 /** Runtime implementation selected by an authoritative binding, independent of its legacy projection. */
 export function runtimeTypeForBinding(binding: EffectiveRuntimeBinding): RuntimeType {
   if (binding.family === "external") return binding.id;
   if (binding.family === "managed-provider") return "codex";
-  return binding.id === "dsh" ? "dsh" : "builtin";
+  return "builtin";
 }
 
 export function runtimeSourceForBinding(binding: EffectiveRuntimeBinding): RuntimeSource | undefined {
   if (binding.family === "external") return "system-cli";
   if (binding.family === "managed-provider") return "managed-provider";
-  return binding.id === "dsh" ? "integrated" : undefined;
+  return undefined;
 }
 
 export function runtimeBindingKey(binding: EffectiveRuntimeBinding): string {

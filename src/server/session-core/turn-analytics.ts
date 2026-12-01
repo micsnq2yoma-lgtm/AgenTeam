@@ -66,7 +66,7 @@ export function buildTurnProviderAnalytics(
 export function runtimeProviderAnalytics(runtime: RuntimeType): TurnProviderAnalytics {
   return {
     provider_id: null,
-    provider_name: runtime === 'dsh' ? null : RUNTIME_DISPLAY_NAMES[runtime],
+    provider_name: RUNTIME_DISPLAY_NAMES[runtime],
     api_protocol: null,
     provider_api_protocol: null,
     provider_api_family: null,

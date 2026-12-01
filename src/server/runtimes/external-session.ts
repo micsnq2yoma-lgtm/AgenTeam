@@ -9,7 +9,6 @@ import { getExternalChannelSnapshot, setExternalChannelSnapshot } from './extern
 import { desktopContextOf, desktopQueryOwnsEnvelope } from '../../shared/agentMentions';
 import { runtimeProviderAnalytics } from '../session-core/turn-analytics';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
-import type { RuntimeAgentWorkControl } from '../../shared/types/subagent-lifecycle';
 import {
   asyncQuestionSetsInContent,
   sameAsyncQuestionReply,
@@ -24,10 +23,8 @@ import { getExternalPendingMessageOperations } from './external-session/operatio
 // the external CLI handles all SDK interaction, tool execution, and session persistence.
 // We only need to: spawn process, relay events, and handle permission delegation.
 
-import { createHash } from 'node:crypto';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../shared/config-types';
 import { getProcessProxyEnvKey, getProviderProxyScopeKey, getRuntimeProxyEnvironment, setProcessProxyConfig } from '../proxy-state';
-import { isConcreteProviderRoute } from '../../shared/providerRoute';
 
 import {
   broadcast as broadcastSse,
@@ -40,7 +37,6 @@ import { toClientTranscriptOperation } from '../session-transcript/client';
 import { killWithEscalation } from './utils/kill-with-escalation';
 import { InactivityWatchdog } from '../utils/inactivity-watchdog';
 import {
-  buildDshSystemContext,
   buildSystemPromptAppend,
 } from '../system-prompt';
 import type { InteractionScenario } from '../system-prompt';
@@ -52,7 +48,6 @@ import {
   supportsHostAskUserQuestion,
 } from '../host-interaction';
 import type {
-  AgentRuntime,
   ExternalRuntimeConfigPatch,
   ExternalRuntimeConfigSnapshot,
   RuntimeConfigApplyMode,
@@ -94,13 +89,11 @@ import {
   getExternalRuntime,
   getCurrentRuntimeSource,
   getCurrentRuntimeType,
-  isDshRuntime,
   isExternalRuntime,
 } from './factory';
 import {
   resolveAntigravityWorkspaceInstructions,
   resolveCodexWorkspaceInstructions,
-  resolveDshWorkspaceSupplement,
 } from './workspace-instructions';
 import {
   runtimeSupportsPrewarm,
@@ -134,20 +127,8 @@ import {
 import {
   commitPreparedSessionForFirstUserTurn,
   commitCodexConversationRewind,
-  abortDshForkProduct,
-  beginDshForkMutation,
-  beginDshInput,
-  beginDshRewindMutation,
-  commitDshForkProduct,
-  commitDshRewindProduct,
-  recordPreparedDshFork,
-  recordPreparedDshRewind,
-  requestDshForkAbort,
   resolvePendingConversationMutation,
   saveSessionMetadata,
-  settleDshRootOperation,
-  settleDshInput,
-  stageDshForkProduct,
   publishForkSession,
   updateSessionMetadata,
   getSessionMetadata,
@@ -194,10 +175,6 @@ import type {
   TurnAnalyticsSource,
 } from '../types/session';
 import { createSessionMetadata } from '../types/session';
-import {
-  assertDshResolvedImagesMatch,
-  replayDshProductInput,
-} from '../session-engine/dsh-root-operation';
 import type { SystemInitInfo } from '../../shared/types/system';
 import {
   finalizeResidualSubagentCall,
@@ -280,7 +257,6 @@ import {
   compileManagedCodexCommand,
   compileManagedCodexExtensionSnapshot,
 } from './managed-codex/extensions/compiler';
-import { compileProductExtensionSnapshot } from './product-extensions/compiler';
 import type {
   ManagedCodexExtensionSnapshot,
   ManagedCodexExtensionUpdateResult,
@@ -401,7 +377,6 @@ import {
   buildImCancelledPayload,
   buildImCompletePayload,
   buildImErrorPayload,
-  formatImResumeFailure,
 } from '../utils/im-terminal-payload';
 import {
   beginExternalTurnPromotion,
@@ -530,7 +505,6 @@ import {
   resetExternalTranscriptState,
   setExternalSessionMessages,
   setLastPersistedRuntimeUsageTotals,
-  retryUnadmittedDshTranscript,
 } from './external-session/transcript-persistence';
 import { TranscriptPresentation } from '../session-transcript/presentation';
 import {
@@ -644,38 +618,7 @@ let currentTurnAnalyticsOrigin: SessionOrigin | null = null;
 let externalSessionMutationInFlight = false;
 /** Queue item whose force-send owns the current intentional turn interruption. */
 let externalForceTransferQueueId: string | null = null;
-let queuedDshRootRecovery: Readonly<{
-  sessionId: string;
-  promise: Promise<void>;
-}> | null = null;
-
-function getBoundDshMetadata() {
-  if (getCurrentRuntimeType() !== 'dsh') return null;
-  const sessionId = getExternalLifecycleSessionId();
-  return sessionId ? getSessionMetadata(sessionId) : null;
-}
-
-function hasPendingDshMutation(): boolean {
-  return Boolean(getBoundDshMetadata()?.pendingDshMutation);
-}
-
-function getPendingDshRootOperation() {
-  return getBoundDshMetadata()?.pendingDshRootOperation;
-}
-
-let pendingDshProductEvents = 0;
 let pendingAntigravityProductEvents = 0;
-function hasPendingDshNativeWork(): boolean {
-  if (getCurrentRuntimeType() !== 'dsh') return false;
-  const active = getExternalActivePair();
-  return (
-    hasPendingDshMutation() ||
-    Boolean(getPendingDshRootOperation()) ||
-    pendingDshProductEvents > 0 ||
-    (getBoundDshMetadata()?.pendingDshInputs?.length ?? 0) > 0 ||
-    Boolean(active?.runtime.getActiveRootOperation?.(active.process))
-  );
-}
 function hasPendingAntigravityWork(): boolean {
   if (getCurrentRuntimeType() !== 'antigravity') return false;
   return pendingAntigravityProductEvents > 0 || getExternalActiveProcess()?.hasPendingBackgroundWork?.() === true;
@@ -699,10 +642,6 @@ const externalKnowledgePromptByProcess = new WeakMap<RuntimeProcess, string>();
 let antigravityMcpIds: string[] | null = null;
 let pendingAntigravityMcpRestart = false;
 let externalProcessConfigInvalidationInFlight: Promise<void> | null = null;
-let dshDesiredExtensionSnapshot: ManagedCodexExtensionSnapshot | null = null;
-let dshExtensionStatus: RuntimeExtensionDiagnostics | null = null;
-let dshPermissionStatus: RuntimePermissionDiagnostics | null = null;
-let dshDesiredInteractionScenario: InteractionScenario | null = null;
 function clearPendingExternalProcessConfigRestarts(): void {
   pendingExternalProxyRestart = false;
   pendingExternalProxyRestartOriginalKey = null;
@@ -853,26 +792,6 @@ function scheduleManagedCodexAdmissionReplacementPrewarm(): void {
   timer.unref?.();
 }
 
-async function reconcileDshExtensionsAtTurnBoundary(): Promise<void> {
-  const active = getExternalActivePair();
-  if (
-    !isDshProductRuntime() ||
-    !active ||
-    active.process.exited ||
-    !active.runtime.reconcileDshExtensions
-  )
-    return;
-  const status = await active.runtime.reconcileDshExtensions(active.process);
-  if (
-    status &&
-    (status.state === 'applied' || status.state === 'unchanged') &&
-    dshDesiredInteractionScenario
-  ) {
-    setExternalLifecycleScenario(dshDesiredInteractionScenario);
-    dshDesiredInteractionScenario = null;
-  }
-}
-
 function scheduleExternalQueueDrainAfterTurnBoundary(): void {
   if (isExternalTurnFinalizationInFlight()) {
     void waitExternalTurnFinalization(60_000).then((settled) => {
@@ -888,45 +807,13 @@ function scheduleExternalQueueDrainAfterTurnBoundary(): void {
     });
     return;
   }
-  const dshReconciliation = isDshProductRuntime()
-    ? (async () => {
-        await reconcileDshExtensionsAtTurnBoundary();
-        const active = getExternalActivePair();
-        if (
-          active &&
-          !active.process.exited &&
-          getPendingDshRootOperation() &&
-          !active.runtime.getActiveRootOperation?.(active.process)
-        )
-          await resumePendingDshRootOperation(active.runtime, active.process);
-        const sessionId = getExternalLifecycleSessionId();
-        const workspacePath = getExternalLifecycleWorkspacePath();
-        if (active && !active.process.exited && sessionId && workspacePath)
-          await resumePendingDshInputs(active.runtime, active.process, {
-            sessionId,
-            workspacePath,
-            scenario: getExternalLifecycleScenario(),
-            channelDelivery: NO_CHANNEL_DELIVERY,
-          });
-      })()
-    : null;
-  if (
-    !dshReconciliation &&
-    pendingExternalProcessConfigRestartReasons().length === 0
-  ) {
+  if (pendingExternalProcessConfigRestartReasons().length === 0) {
     setTimeout(() => drainExternalQueueAfterTurn(), 0);
     clearExternalTurnTrace();
     return;
   }
 
-  const finalization = Promise.resolve(dshReconciliation)
-    .catch((error) => {
-      console.warn(
-        '[external-session] DSH extension boundary reconciliation failed:',
-        summarizeExternalRuntimeMessageForLog(error),
-      );
-      return null;
-    })
+  const finalization = Promise.resolve()
     .then(() =>
       pendingExternalProcessConfigRestartReasons().length > 0
         ? applyPendingExternalProcessConfigInvalidation()
@@ -1180,21 +1067,6 @@ function clearPendingRealtimeSteeredUserMessagesWithCancellation(): void {
   while (pendingRealtimeSteeredUserMessages.length > 0) {
     const pending = pendingRealtimeSteeredUserMessages.shift();
     if (pending) {
-      if (
-        getSessionMetadata(pending.sessionId)?.pendingDshInputs?.some(
-          (input) =>
-            input.clientUserMessageId ===
-            pending.operation.userProjection.message.id,
-        )
-      ) {
-        // Stop retires the transport request even when native input truth
-        // still needs reconciliation. Keep its journal/projection untouched;
-        // a recreated input must not inherit a live reply lease from this turn.
-        if (pending.operation.context.requestId) {
-          finalizeRejectedExternalOperation(pending.operation, 'cancelled', 'Session stopped before input consumption was confirmed');
-        }
-        continue;
-      }
       markExternalUserMessageRetracted(pending.operation);
       broadcast('queue:cancelled', { queueId: pending.queueId });
       finalizeRejectedExternalOperation(pending.operation, 'cancelled', 'Session stopped before input consumption was confirmed');
@@ -1274,17 +1146,7 @@ function surfaceRealtimeSteeredUserMessage(
     '[external-session] Failed to persist accepted realtime steered user message',
     admissionActivityAt,
   )
-    .then(async () => {
-      const anchor = userMsg.runtimeOperationAnchor;
-      if (anchor?.runtime === 'dsh') {
-        const settled = await settleDshInput({
-          sessionId: entry.sessionId,
-          clientOperationId: anchor.clientOperationId,
-          clientUserMessageId: userMsg.id,
-          state: 'projected',
-        });
-        if (!settled.success) throw new Error(settled.error);
-      }
+    .then(() => {
       markExternalUserMessagePersisted(entry.operation);
       return true;
     })
@@ -1371,15 +1233,7 @@ function captureExternalRuntimeConfigSnapshot(
   context: ExternalSendContext,
 ): ExternalRuntimeConfigSnapshot {
   const runtime = getCurrentRuntimeType();
-  const providerRoute = runtime === 'dsh'
-    ? context.providerRoute ?? resolveWorkspaceConfig(
-        context.workspacePath, getExternalSessionMetadata(context.sessionId), { includeMcp: false },
-      ).providerRoute
-    : undefined;
   return {
-    ...(isConcreteProviderRoute(providerRoute)
-      ? { providerRoute: { ...providerRoute } }
-      : {}),
     model: coerceExternalRuntimeModel(
       model ?? context.model ?? getExternalRuntimeDesiredModel(),
       runtime,
@@ -1588,21 +1442,6 @@ function getExternalActiveSteerPair(): SteerCapableActivePair | null {
   if (getExternalLifecycleState() !== 'running') return null;
   if (isExternalTurnCompleted() || getExternalTurnStartTime() === 0)
     return null;
-  if (active.runtime.type === 'dsh') {
-    const root =
-      active.runtime.getActiveRootOperation?.(active.process) ?? null;
-    const pending = getPendingDshRootOperation();
-    if (root?.origin === 'collaboration' && root.realtimeSteerEligible)
-      return active as SteerCapableActivePair;
-    if (
-      !root?.realtimeSteerEligible ||
-      !pending ||
-      pending.clientOperationId !== root.clientOperationId ||
-      pending.clientUserMessageId !== root.clientUserMessageId ||
-      pending.sourceRuntimeSessionId !== getExternalRuntimeSessionId()
-    )
-      return null;
-  }
   return active as SteerCapableActivePair;
 }
 
@@ -1612,7 +1451,6 @@ function resetModuleState(): void {
   resetExternalLifecycleState();
   resetExternalTurnLifecycleState();
   externalForceTransferQueueId = null;
-  queuedDshRootRecovery = null;
   if (watchdogTimer) {
     clearInterval(watchdogTimer);
     watchdogTimer = null;
@@ -1627,10 +1465,6 @@ function resetModuleState(): void {
   clearPendingExternalProcessConfigRestarts();
   antigravityMcpIds = null;
   resetManagedCodexExtensionState();
-  dshDesiredExtensionSnapshot = null;
-  dshExtensionStatus = null;
-  dshPermissionStatus = null;
-  dshDesiredInteractionScenario = null;
   currentTurnAnalyticsSource = null;
   currentTurnAnalyticsOrigin = null;
   clearExternalPermissionSuggestions();
@@ -2181,36 +2015,6 @@ async function persistExternalUserMessageAdmission(params: {
   runtimeImages?: readonly ResolvedImagePayload[];
 }): Promise<void> {
   const userMsg = params.operation.userProjection.message;
-  let dshRootOperation:
-    | {
-        clientOperationId: string;
-        runtimeSessionId: string;
-        productImageSha256: readonly string[];
-      }
-    | undefined;
-  if (getCurrentRuntimeType() === 'dsh') {
-    const runtimeSessionId = getExternalRuntimeSessionId();
-    if (!runtimeSessionId) {
-      throw new Error(
-        'DSH Product admission has no persisted Runtime Session owner',
-      );
-    }
-    params.operation.dshClientOperationId ??= `turn-${crypto.randomUUID()}`;
-    dshRootOperation = {
-      clientOperationId: params.operation.dshClientOperationId,
-      runtimeSessionId,
-      productImageSha256: (params.runtimeImages ?? []).map((image) =>
-        createHash('sha256')
-          .update(Buffer.from(image.data, 'base64'))
-          .digest('hex'),
-      ),
-    };
-    userMsg.runtimeOperationAnchor = {
-      runtime: 'dsh',
-      clientOperationId: dshRootOperation.clientOperationId,
-      runtimeSessionId,
-    };
-  }
   const metadataResult = await ensureExternalSessionMetadataForRealUserTurn({
     sessionId: params.sessionId,
     workspacePath: params.workspacePath,
@@ -2228,7 +2032,6 @@ async function persistExternalUserMessageAdmission(params: {
     params.failureContext,
     metadataResult.preparedExisting ? undefined : params.lastActiveAt,
     metadataResult.preparedExisting ? 'skip' : 'update',
-    dshRootOperation,
   );
   markExternalUserMessagePersisted(params.operation);
 
@@ -2268,147 +2071,6 @@ async function persistExternalUserMessageAdmission(params: {
             deliverExternalSessionBoundUser(params.sessionId, userProjection),
         };
   admitExternalTurnChannelDelivery(params.channelDelivery, userAdmission);
-}
-
-async function resumePendingDshRootOperation(
-  runtime: AgentRuntime,
-  process: RuntimeProcess,
-): Promise<boolean> {
-  if (runtime.type !== 'dsh') return false;
-  const sessionId = getExternalLifecycleSessionId();
-  if (!sessionId) throw new Error('DSH recovery has no Product Session owner');
-  const pending = getSessionMetadata(sessionId)?.pendingDshRootOperation;
-  const runtimeSessionId = getExternalRuntimeSessionId();
-  const active = runtime.getActiveRootOperation?.(process) ?? null;
-  if (active) {
-    if (active.origin === 'collaboration') return true;
-    if (
-      pending &&
-      (pending.clientOperationId !== active.clientOperationId ||
-        pending.clientUserMessageId !== active.clientUserMessageId ||
-        pending.sourceRuntimeSessionId !== runtimeSessionId)
-    ) {
-      throw new Error(
-        'The active DSH operation differs from the Product admission journal',
-      );
-    }
-    return true;
-  }
-  if (!pending) return false;
-  if (pending.sourceRuntimeSessionId !== runtimeSessionId) {
-    throw new Error(
-      'The pending DSH operation changed Runtime Session authority',
-    );
-  }
-
-  const transcript = await loadSessionTranscript(sessionId);
-  const users = transcript.messages.filter(
-    (message) =>
-      message.role === 'user' && message.id === pending.clientUserMessageId,
-  );
-  if (users.length !== 1) {
-    throw new Error('The pending DSH operation lacks one exact Product user');
-  }
-  const replay = replayDshProductInput(pending, users[0]!);
-  setExternalSessionMessages(sessionId, transcript.messages, transcript.cursor);
-  const images = resolveImagePayloads(sessionId, replay.images);
-  assertDshResolvedImagesMatch(pending, images);
-
-  clearExternalPrewarmingSession();
-  setExternalTurnCompleted(false);
-  setExternalLastTurnSucceeded(false);
-  resetTurnAccumulators();
-  seedTurnWatchdogEstimate();
-  resetWatchdog();
-  markExternalTurnStarted();
-  beginExternalTurnTrace('dsh_recovered_product_admission', sessionId);
-  setExternalSessionState('running');
-  await runtime.sendMessage(process, replay.message, images, {
-    clientUserMessageId: pending.clientUserMessageId,
-    clientOperationId: pending.clientOperationId,
-    allowRealtimeSteer: false,
-  });
-  return true;
-}
-
-async function resumePendingDshInputs(
-  runtime: AgentRuntime,
-  process: RuntimeProcess,
-  context: ExternalSendContext,
-): Promise<void> {
-  if (runtime.type !== 'dsh') return;
-  const inputs = getSessionMetadata(context.sessionId)?.pendingDshInputs ?? [];
-  if (inputs.length > 32)
-    throw new Error('The DSH input journal exceeds its recovery bound');
-  if (!inputs.length) return;
-  if (!runtime.steerMessage || !runtime.cancelSteeredMessage)
-    throw new Error('DSH input recovery ports are unavailable');
-  const recoveries = inputs.map((input) => {
-    if (input.sourceRuntimeSessionId !== getExternalRuntimeSessionId())
-      throw new Error('DSH input recovery changed Runtime Session authority');
-    const replay = replayDshProductInput(input, input.userMessage);
-    const images = resolveImagePayloads(context.sessionId, replay.images);
-    assertDshResolvedImagesMatch(input, images);
-    const admission = Promise.withResolvers<void>();
-    void admission.promise.catch(() => undefined);
-    if (
-      !pendingRealtimeSteeredUserMessages.some(
-        (entry) =>
-          entry.operation.userProjection.message.id ===
-          input.clientUserMessageId,
-      )
-    ) {
-      const recoveredContext: ExternalSendContext = {
-        ...context,
-        desktopQuery: input.userMessage.desktopQuery,
-        asyncQuestionReply: input.userMessage.asyncQuestionReply,
-      };
-      const operation = createExternalMessageOperation({
-        text: replay.message,
-        images: replay.images,
-        context: recoveredContext,
-        runtimeConfig: captureExternalRuntimeConfigSnapshot(
-          undefined,
-          undefined,
-          recoveredContext,
-        ),
-        userMessage: structuredClone(input.userMessage),
-        surfaceMode: 'queue-started',
-        queueId: input.queueId,
-      });
-      registerPendingRealtimeSteeredUserMessage({
-        queueId: input.queueId,
-        sessionId: context.sessionId,
-        operation,
-        text: replay.message,
-        activityFacts: { inputText: replay.message },
-        channelDelivery: NO_CHANNEL_DELIVERY,
-        userChannelProjection: { kind: 'skip' },
-        admission: admission.promise,
-        steerAcknowledged: false,
-      });
-    }
-    return { input, replay, images, admission };
-  });
-  for (const { input, replay, images, admission } of recoveries) {
-    try {
-      if (input.state === 'cancel_requested') {
-        await runtime.cancelSteeredMessage(process, {
-          clientOperationId: input.clientOperationId,
-          clientUserMessageId: input.clientUserMessageId,
-        });
-      } else {
-        await runtime.steerMessage(process, replay.message, images, {
-          clientOperationId: input.clientOperationId,
-          clientUserMessageId: input.clientUserMessageId,
-        });
-      }
-      admission.resolve();
-    } catch (error) {
-      admission.reject(error);
-      throw error;
-    }
-  }
 }
 
 /** Register a new session in SessionStore on the first real user message.
@@ -2512,16 +2174,6 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     title,
     origin: params.birthOrigin,
   });
-  const birthRoute = params.runtimeConfig.providerRoute;
-  if (getCurrentRuntimeType() === 'dsh' && isConcreteProviderRoute(birthRoute)) {
-    meta.providerRoute = { ...birthRoute };
-    meta.providerId = birthRoute.providerId;
-    meta.model = birthRoute.model;
-    meta.permissionMode = params.runtimeConfig.permissionMode;
-    meta.reasoningEffort = params.runtimeConfig.reasoningEffort || 'default';
-    meta.configSnapshotAt = new Date().toISOString();
-    delete meta.providerEnvJson;
-  }
   if (pendingBirth?.runtimeSessionId) {
     meta.runtimeSessionId = pendingBirth.runtimeSessionId;
   }
@@ -3173,27 +2825,7 @@ export async function restoreExternalSessionState(
     persistedRuntimeType !== undefined &&
     persistedRuntimeType !== currentRuntimeType;
 
-  if (
-    !isCrossRuntime &&
-    currentRuntimeType === 'dsh' &&
-    meta?.runtimeSessionId &&
-    !hasExistingMessages &&
-    !meta.pendingDshRootOperation
-  ) {
-    const cleared = await updateSessionMetadata(sessionId, {
-      runtimeSessionId: '',
-    });
-    if (!cleared) {
-      return {
-        success: false,
-        error: 'Failed to clear a pre-turn DSH Runtime Session binding',
-      };
-    }
-    clearExternalRuntimeSessionId();
-    console.log(
-      `[external-session] Cleared pre-turn DSH Runtime Session binding for ${sessionId}`,
-    );
-  } else if (isCrossRuntime) {
+  if (isCrossRuntime) {
     clearExternalRuntimeSessionId(); // Different runtime — cannot resume
     console.log(
       `[external-session] Cross-runtime session: persisted=${persistedRuntimeType}, current=${currentRuntimeType}, will start fresh`,
@@ -3258,16 +2890,6 @@ export async function restoreExternalSessionState(
   console.log(
     `[external-session] Restored state for session ${sessionId}, runtimeSessionId=${JSON.stringify(summarizeSensitiveValueForLog(getExternalRuntimeSessionId()))} (${getExternalSessionMessageCount()} messages), permissionMode=${getExternalRuntimeDesiredPermissionMode() || '(default)'}, model=${getExternalRuntimeDesiredModel() || '(default)'}, effort=${getExternalRuntimeDesiredReasoningEffort() || '(default)'}`,
   );
-  if (currentRuntimeType === 'dsh' && meta?.pendingDshRootOperation) {
-    try {
-      await prewarmExternalSession({ sessionId, workspacePath, scenario });
-    } catch (error) {
-      return {
-        success: false,
-        error: `DSH root operation recovery failed: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-  }
   return { success: true };
 }
 
@@ -3456,7 +3078,6 @@ export async function updateExternalRuntimeConfig(
       isExternalTurnFinalizationInFlight(),
     ) ||
     externalSessionMutationInFlight ||
-    hasPendingDshNativeWork() ||
     hasPendingAntigravityWork();
   const noop = isExternalRuntimeConfigPatchNoopAgainstDesired(normalized, {
     allowLiveReportedModel: !shouldDefer,
@@ -3593,7 +3214,7 @@ export function getExternalSessionReasoningEffort(): string | undefined {
  */
 export function shouldUseExternalRuntime(): boolean {
   const runtime = getCurrentRuntimeType();
-  return isExternalRuntime(runtime) || isDshRuntime(runtime);
+  return isExternalRuntime(runtime);
 }
 
 /**
@@ -3723,7 +3344,7 @@ function persistExternalPartialAssistantProjection(
     toolCount: 0,
     contextUsage: null,
     runtimeTurnAnchor:
-      getCurrentRuntimeType() === 'codex' || getCurrentRuntimeType() === 'dsh'
+      getCurrentRuntimeType() === 'codex'
         ? (getExternalRuntimeTurnAnchor() ?? undefined)
         : undefined,
     completionState: 'partial',
@@ -3818,13 +3439,6 @@ function isManagedCodexProductRuntime(): boolean {
   );
 }
 
-function isDshProductRuntime(): boolean {
-  return (
-    getCurrentRuntimeType() === 'dsh' &&
-    getCurrentRuntimeSource() === 'integrated'
-  );
-}
-
 type ExternalSkillAdmission = {
   globalSkillInventory: GlobalSkillInventorySnapshot;
   capabilitySnapshot: EffectiveProjectCapabilitySnapshot;
@@ -3853,11 +3467,7 @@ function buildCurrentExternalSkillAdmission(
     projection.unavailableSkillNames,
   ]);
   const activeRevision = getExternalActiveCapabilityRevision();
-  if (
-    activeRevision !== null &&
-    activeRevision !== revision &&
-    !isDshProductRuntime()
-  ) {
+  if (activeRevision !== null && activeRevision !== revision) {
     pendingExternalCapabilityRestart = true;
   }
   return {
@@ -3890,15 +3500,9 @@ function buildCurrentManagedCodexExtensionSnapshot(input?: {
       .mcpServers;
   const skillAdmission =
     input?.skillAdmission ?? buildCurrentExternalSkillAdmission(workspacePath);
-  const compile = isDshProductRuntime()
-    ? compileProductExtensionSnapshot
-    : compileManagedCodexExtensionSnapshot;
-  return compile({
+  return compileManagedCodexExtensionSnapshot({
     workspacePath,
-    scenario:
-      input?.scenario ??
-      (isDshProductRuntime() ? dshDesiredInteractionScenario : null) ??
-      getExternalLifecycleScenario(),
+    scenario: input?.scenario ?? getExternalLifecycleScenario(),
     enabledPluginIds:
       getProductExtensionSessionEnabledPluginIds() ??
       metadata?.enabledPluginIds ??
@@ -3907,7 +3511,7 @@ function buildCurrentManagedCodexExtensionSnapshot(input?: {
     capabilitySnapshot: skillAdmission.capabilitySnapshot,
     globalSkillInventory: skillAdmission.globalSkillInventory,
     unavailableSkillNames: skillAdmission.unavailableSkillNames,
-    agentRoleTarget: isDshProductRuntime() ? 'dsh' : 'managed-codex',
+    agentRoleTarget: 'managed-codex',
   });
 }
 
@@ -4035,142 +3639,24 @@ async function reconcileManagedCodexExtensionSnapshot(
   }
 }
 
-function pendingDshExtensionStatus(
-  snapshot: ManagedCodexExtensionSnapshot,
-): RuntimeExtensionDiagnostics {
-  return {
-    desiredRevision: `myagents-dsh-v2:${snapshot.revision}`,
-    effectiveRevision: null,
-    state: 'pending_next_start',
-    components: snapshot.components.map((component) =>
-      component.state === 'applied'
-        ? { ...component, state: 'pending_next_start' as const }
-        : { ...component },
-    ),
-  };
-}
-
-function failedDshExtensionResult(
-  componentName: import('./managed-codex/extensions/contracts').ManagedCodexExtensionComponentKind,
-  message: string,
-  snapshot?: ManagedCodexExtensionSnapshot,
-): ProductExtensionUpdateResult {
-  const extensionStatus: RuntimeExtensionDiagnostics = {
-    desiredRevision: snapshot ? `myagents-dsh-v2:${snapshot.revision}` : '',
-    effectiveRevision: dshExtensionStatus?.effectiveRevision ?? null,
-    state: 'failed',
-    components: [
-      ...(snapshot?.components ?? []),
-      {
-        component: componentName,
-        state: 'failed',
-        code: 'dsh_extension_reconcile_failed',
-        message,
-      },
-    ],
-  };
-  dshExtensionStatus = extensionStatus;
-  return {
-    success: false,
-    error: message,
-    extensionStatus,
-  };
-}
-
-async function reconcileDshExtensionSnapshot(
-  componentName: import('./managed-codex/extensions/contracts').ManagedCodexExtensionComponentKind,
-  build: () => ManagedCodexExtensionSnapshot = buildCurrentManagedCodexExtensionSnapshot,
-): Promise<ProductExtensionUpdateResult> {
-  await awaitExternalLifecycleStarting();
-  if (!isDshProductRuntime())
-    return notApplicableProductExtensionResult(componentName);
-
-  let snapshot: ManagedCodexExtensionSnapshot;
-  try {
-    snapshot = build();
-    dshDesiredExtensionSnapshot = snapshot;
-  } catch (error) {
-    return failedDshExtensionResult(
-      componentName,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-  const pair = getExternalActivePair();
-  if (!pair || pair.process.exited) {
-    const extensionStatus = pendingDshExtensionStatus(snapshot);
-    dshExtensionStatus = extensionStatus;
-    return { success: true, extensionStatus };
-  }
-  if (!pair.runtime.replaceDshExtensions) {
-    return failedDshExtensionResult(
-      componentName,
-      'Integrated DSH adapter does not expose live Product extension replacement',
-      snapshot,
-    );
-  }
-  const sessionId = getExternalLifecycleSessionId();
-  const workspacePath = getExternalLifecycleWorkspacePath();
-  if (!sessionId || !workspacePath) {
-    return failedDshExtensionResult(
-      componentName,
-      'Integrated DSH extension replacement has no Product Session owner',
-      snapshot,
-    );
-  }
-  try {
-    const attached = await attachProductHostTools({
-      snapshot,
-      sessionId,
-      workspacePath,
-    });
-    const extensionStatus = await pair.runtime.replaceDshExtensions(
-      pair.process,
-      attached,
-    );
-    dshDesiredExtensionSnapshot = attached;
-    dshExtensionStatus = extensionStatus;
-    return {
-      success: extensionStatus.state !== 'failed',
-      ...(extensionStatus.state === 'failed'
-        ? { error: 'DSH rejected the desired Product extension generation' }
-        : {}),
-      extensionStatus,
-    };
-  } catch (error) {
-    // Once handed to the adapter, an ambiguously delivered candidate remains
-    // adapter-owned so generation-fenced reverse calls cannot lose their Host
-    // dispatcher while DSH reconciles or terminates.
-    return failedDshExtensionResult(
-      componentName,
-      error instanceof Error ? error.message : String(error),
-      snapshot,
-    );
-  }
-}
-
 async function reconcileProductExtensionSnapshot(
   componentName: import('./managed-codex/extensions/contracts').ManagedCodexExtensionComponentKind,
   build: () => ManagedCodexExtensionSnapshot = buildCurrentManagedCodexExtensionSnapshot,
   preservePromotion?: ExternalTurnPromotionToken | null,
 ): Promise<ProductExtensionUpdateResult> {
   await awaitExternalLifecycleStarting();
-  if (
-    (isDshProductRuntime() || isManagedCodexProductRuntime()) &&
-    !getExternalLifecycleWorkspacePath()
-  ) {
+  if (isManagedCodexProductRuntime() && !getExternalLifecycleWorkspacePath()) {
     // The renderer may publish its durable Agent/MCP intent immediately after
     // Sidecar connection, before the first Product Session has bound the
     // workspace owner. Session birth compiles those authoritative sources; the
     // live projection is therefore queued, not a configuration failure.
     return pendingProductExtensionOwnerResult(componentName);
   }
-  return isDshProductRuntime()
-    ? reconcileDshExtensionSnapshot(componentName, build)
-    : reconcileManagedCodexExtensionSnapshot(
-        componentName,
-        build,
-        preservePromotion,
-      );
+  return reconcileManagedCodexExtensionSnapshot(
+    componentName,
+    build,
+    preservePromotion,
+  );
 }
 
 export async function handleExternalMcpServersChange(
@@ -4178,7 +3664,7 @@ export async function handleExternalMcpServersChange(
   selectedIds?: readonly string[],
 ): Promise<ProductExtensionUpdateResult & { servers?: string[] }> {
   const antigravity = getCurrentRuntimeType() === 'antigravity';
-  if (!antigravity && !isManagedCodexProductRuntime() && !isDshProductRuntime()) {
+  if (!antigravity && !isManagedCodexProductRuntime()) {
     const result = notApplicableProductExtensionResult('mcp');
     return { ...result, servers: servers.map((server) => server.id) };
   }
@@ -4240,12 +3726,6 @@ export async function handleExternalMcpServersChange(
       extensionStatus: { desiredRevision: '', effectiveRevision: null, state: 'failed',
         components: [{ component: 'mcp', state: 'failed', code: 'mcp_selection_rejected', message }] },
     };
-    if (isDshProductRuntime()) {
-      return {
-        ...failedDshExtensionResult('mcp', message),
-        servers: requestedIds,
-      };
-    }
     const current = getManagedCodexExtensionStatus();
     const extensionStatus = {
       ...current,
@@ -4275,28 +3755,15 @@ export async function handleExternalAgentsChange(): Promise<ProductExtensionUpda
 export async function handleExternalDesktopInteractionScenarioChange(
   scenario: Extract<InteractionScenario, { type: 'desktop' }>,
 ): Promise<ProductExtensionUpdateResult> {
-  if (!isManagedCodexProductRuntime() && !isDshProductRuntime()) {
+  if (!isManagedCodexProductRuntime()) {
     return notApplicableProductExtensionResult('scenario');
   }
   const wasBusy = isExternalTurnBusy();
   const result = await reconcileProductExtensionSnapshot('scenario', () =>
     buildCurrentManagedCodexExtensionSnapshot({ scenario }),
   );
-  if (result.success) {
-    if (isDshProductRuntime() && wasBusy) {
-      dshDesiredInteractionScenario = scenario;
-      if (
-        (result.extensionStatus.state === 'applied' ||
-          result.extensionStatus.state === 'unchanged') &&
-        !isExternalTurnBusy()
-      ) {
-        setExternalLifecycleScenario(scenario);
-        dshDesiredInteractionScenario = null;
-      }
-    } else if (!wasBusy) {
-      setExternalLifecycleScenario(scenario);
-      dshDesiredInteractionScenario = null;
-    }
+  if (result.success && !wasBusy) {
+    setExternalLifecycleScenario(scenario);
   }
   return result;
 }
@@ -4304,7 +3771,7 @@ export async function handleExternalDesktopInteractionScenarioChange(
 export async function handleExternalSessionEnabledPluginsChange(
   enabledIds: readonly string[] | null,
 ): Promise<ProductExtensionUpdateResult> {
-  if (!isManagedCodexProductRuntime() && !isDshProductRuntime()) {
+  if (!isManagedCodexProductRuntime()) {
     return notApplicableProductExtensionResult('plugins');
   }
   setProductExtensionSessionEnabledPluginIds(enabledIds);
@@ -4318,22 +3785,6 @@ export function getProductExtensionConfigSnapshot(): {
   extensionStatus?: RuntimeExtensionDiagnostics;
   permissionStatus?: RuntimePermissionDiagnostics;
 } {
-  if (isDshProductRuntime()) {
-    const snapshot = dshDesiredExtensionSnapshot;
-    return {
-      mcpServerIds:
-        snapshot?.mcpServers.map((server) => server.id) ??
-        getProductExtensionSessionMcpServers()?.map((server) => server.id) ??
-        [],
-      agentNames: snapshot?.agents.map((agent) => agent.name) ?? [],
-      enabledPluginIds:
-        snapshot?.enabledPluginIds ??
-        getProductExtensionSessionEnabledPluginIds() ??
-        [],
-      ...(dshExtensionStatus ? { extensionStatus: dshExtensionStatus } : {}),
-      ...(dshPermissionStatus ? { permissionStatus: dshPermissionStatus } : {}),
-    };
-  }
   if (!isManagedCodexProductRuntime()) {
     return {
       mcpServerIds: getCurrentRuntimeType() === 'antigravity' ? antigravityMcpIds : null,
@@ -4405,7 +3856,6 @@ export async function requireCurrentExternalSkill(
 function currentSessionProxyKey(): string | null {
   const runtime = getCurrentRuntimeType();
   if (isManagedCodexProductRuntime()) return getProviderProxyScopeKey(CODEX_SUBSCRIPTION_PROVIDER_ID);
-  if (runtime === 'dsh') return getProcessProxyEnvKey();
   if (runtime === 'builtin' || activeExternalEnvPolicy?.proxy === 'terminal') return null;
   return getProcessProxyEnvKey(getRuntimeProxyEnvironment(runtime));
 }
@@ -4743,10 +4193,6 @@ async function _doStartExternalSession(options: {
       getExternalSessionMetadata(options.sessionId)?.knowledgeBaseIds,
     ),
   });
-  const dshWorkspaceSupplement = runtimeType === 'dsh'
-    ? resolveDshWorkspaceSupplement(options.workspacePath) : '';
-  const buildDshPrompt = async () =>
-    buildDshSystemContext(options.scenario, await sessionPromptOptions(), dshWorkspaceSupplement);
 
   // Cross-runtime workspace protocol: append workspace instruction files
   // so external runtimes receive the same project context as the builtin SDK.
@@ -4816,13 +4262,6 @@ async function _doStartExternalSession(options: {
         }).mcpServers)
       : undefined;
   if (acpConfig?.selectedMcpServerIds) antigravityMcpIds = [...acpConfig.selectedMcpServerIds];
-  const dshMcpServers =
-    runtimeType === 'dsh'
-      ? (getProductExtensionSessionMcpServers() ??
-        resolveWorkspaceConfig(options.workspacePath, existingMetadataAtStart, {
-          includeMcp: true,
-        }).mcpServers)
-      : undefined;
   const externalSkillAdmission =
     options.skillAdmission ??
     buildCurrentExternalSkillAdmission(options.workspacePath);
@@ -4851,24 +4290,10 @@ async function _doStartExternalSession(options: {
       'no-live-process',
     );
   }
-  const dshExtensionSnapshot =
-    runtimeType === 'dsh'
-      ? await attachProductHostTools({
-          snapshot: buildCurrentManagedCodexExtensionSnapshot({
-            workspacePath: options.workspacePath,
-            scenario: options.scenario,
-            mcpServers: dshMcpServers ?? [],
-            skillAdmission: externalSkillAdmission,
-          }),
-          sessionId: options.sessionId,
-          workspacePath: options.workspacePath,
-        })
-      : undefined;
-  if (dshExtensionSnapshot) dshDesiredExtensionSnapshot = dshExtensionSnapshot;
   // The process may emit its native identity before the first product message creates metadata.
-  const deferInitialAdmission = !!options.initialMessage && (runtimeType === 'dsh' || runtimeType === 'antigravity'
+  const deferInitialAdmission = !!options.initialMessage && (runtimeType === 'antigravity'
     || !!(options.dispatchPromotion && options.requiredSystemSkill));
-  const canMaterializeDeferredBirth = runtimeType === 'dsh' || options.metadataBirthPending
+  const canMaterializeDeferredBirth = options.metadataBirthPending
     || !['im', 'agent-channel', 'registeredAgent'].includes(options.scenario.type);
   if (
     shouldTrackPendingExternalSessionBirth({
@@ -5072,8 +4497,7 @@ async function _doStartExternalSession(options: {
   };
   const receiveRuntimeEvent = (event: UnifiedEvent): void => {
     const continuing = event.kind === 'root_turn_admitted' && event.origin === 'collaboration';
-    if (runtimeType !== 'dsh' &&
-      !(runtimeType === 'antigravity' && (continuing || runtimeProductQueuedCount > 0))) {
+    if (!(runtimeType === 'antigravity' && (continuing || runtimeProductQueuedCount > 0))) {
       handleUnifiedEvent(event);
       return;
     }
@@ -5090,8 +4514,7 @@ async function _doStartExternalSession(options: {
     }
     runtimeProductQueuedCount++;
     runtimeProductQueuedBytes += eventBytes;
-    if (runtimeType === 'dsh') pendingDshProductEvents++;
-    else pendingAntigravityProductEvents++;
+    pendingAntigravityProductEvents++;
     runtimeProductTail = runtimeProductTail
       .then(async () => {
         if (
@@ -5108,28 +4531,11 @@ async function _doStartExternalSession(options: {
               `${runtimeType} collaboration could not settle the previous Product turn`,
             );
         }
-        if (runtimeType === 'dsh' && event.kind === 'user_message_cancelled') {
-          const pending = getSessionMetadata(
-            options.sessionId,
-          )?.pendingDshInputs?.find(
-            (input) => input.clientUserMessageId === event.clientUserMessageId,
-          );
-          if (pending) {
-            const result = await settleDshInput({
-              sessionId: options.sessionId,
-              clientOperationId: pending.clientOperationId,
-              clientUserMessageId: pending.clientUserMessageId,
-              state: 'cancelled',
-            });
-            if (!result.success) throw new Error(result.error);
-          }
-        }
         handleUnifiedEvent(event);
       })
       .catch(failRuntimeProductProjection)
       .finally(() => {
-        if (runtimeType === 'dsh') pendingDshProductEvents--;
-        else pendingAntigravityProductEvents--;
+        pendingAntigravityProductEvents--;
         runtimeProductQueuedCount--;
         runtimeProductQueuedBytes -= eventBytes;
       });
@@ -5137,10 +4543,8 @@ async function _doStartExternalSession(options: {
   let currentEventReceiver: ((event: UnifiedEvent) => void) | undefined;
   const nativeGeneration = getExternalRuntimeGeneration();
   const startOnce = async (resumeId: string | undefined): Promise<RuntimeProcess> => {
-    const dshSystemContext = runtimeType === 'dsh' ? await buildDshPrompt() : undefined;
-    const nativePromptOptions = runtimeType === 'dsh' ? undefined : await sessionPromptOptions();
-    let systemPromptAppend = nativePromptOptions
-      ? buildSystemPromptAppend(options.scenario, nativePromptOptions) : '';
+    const nativePromptOptions = await sessionPromptOptions();
+    let systemPromptAppend = buildSystemPromptAppend(options.scenario, nativePromptOptions);
     if (workspaceInstructions) systemPromptAppend += '\n\n' + workspaceInstructions;
     if (systemPromptOptions.channelBound) {
       systemPromptAppend = appendManagedCodexInteractionLimitPrompt(
@@ -5179,13 +4583,7 @@ async function _doStartExternalSession(options: {
         // awaiting and before any runtime can consume the prompt.
         initialTurn: runtimeInitialTurn,
         systemPromptAppend,
-        ...(dshSystemContext === undefined
-          ? {}
-          : { systemContext: dshSystemContext, refreshProductSystemContext: buildDshPrompt }),
         model: startModel,
-        providerRoute: runtimeType === 'dsh'
-          ? options.messageOperation?.runtimeConfig.providerRoute
-          : undefined,
         permissionMode: runtimePermissionMode,
         reasoningEffort: startReasoningEffort,
         scenario: options.scenario,
@@ -5195,13 +4593,10 @@ async function _doStartExternalSession(options: {
         runtimeSource,
         mcpServers: sessionMcpServers,
         managedCodexExtensions: managedCodexExtensionSnapshot,
-        dshExtensions: dshExtensionSnapshot,
       },
       receive,
     );
-    if (nativePromptOptions) {
-      externalKnowledgePromptByProcess.set(process, JSON.stringify(nativePromptOptions.knowledgeLibraries));
-    }
+    externalKnowledgePromptByProcess.set(process, JSON.stringify(nativePromptOptions.knowledgeLibraries));
     return process;
   };
 
@@ -5219,7 +4614,6 @@ async function _doStartExternalSession(options: {
         runtimeInitialTurn = {
           message: options.initialRuntimeMessage ?? options.initialMessage,
           clientUserMessageId,
-          clientOperationId: options.messageOperation?.dshClientOperationId,
           images: options.initialImages,
         };
       }
@@ -5338,72 +4732,34 @@ async function _doStartExternalSession(options: {
         externalSkillAdmission,
       );
     }
-    let recoveredDshRootInFlight = false;
-    if (runtimeType === 'dsh') {
-      await waitExternalTurnFinalization(60_000);
-      recoveredDshRootInFlight = await resumePendingDshRootOperation(
-        runtime,
-        process,
-      );
-      await resumePendingDshInputs(runtime, process, {
-        sessionId: options.sessionId,
-        workspacePath: options.workspacePath,
-        scenario: options.scenario,
-        channelDelivery: NO_CHANNEL_DELIVERY,
-      });
-      await runtimeProductTail;
-    }
     let deferredInitialDispatched = false;
     if (deferInitialAdmission) {
-      if (recoveredDshRootInFlight) {
-        if (!options.messageOperation) {
-          throw new Error(
-            'Deferred DSH input is missing its Product operation owner',
-          );
-        }
-        if (options.dispatchPromotion)
-          finishExternalTurnPromotion(options.dispatchPromotion);
-        enqueueExistingExternalMessageOperation({
-          ...options.messageOperation,
-          context: {
-            ...options.messageOperation.context,
-            beforeDispatch: undefined,
-          },
-          deferredDispatchAccepted: options.onDispatchAccepted,
-        });
-        setExternalSessionState('running');
-        deferredInitialDispatched = true;
-      } else {
-        const clientUserMessageId = await admitInitialMessage();
-        if (!clientUserMessageId) {
-          throw new Error(
-            'Deferred DSH input is missing its Product user identity',
-          );
-        }
-        if (options.dispatchPromotion) {
-          assertExternalTurnPromotionCurrent(options.dispatchPromotion);
-          finishExternalTurnPromotion(options.dispatchPromotion, {
-            status: 'dispatched',
-          });
-        }
-        await runtime.sendMessage(
-          process,
-          options.initialRuntimeMessage ?? options.initialMessage!,
-          options.initialImages,
-          {
-            clientUserMessageId,
-            clientOperationId: options.messageOperation?.dshClientOperationId,
-          },
+      const clientUserMessageId = await admitInitialMessage();
+      if (!clientUserMessageId) {
+        throw new Error(
+          'Deferred initial input is missing its Product user identity',
         );
-        if (runtimeType === 'antigravity' && options.messageOperation) {
-          if (options.messageOperation.context.asyncQuestionReply && persistInitialQuestionReply) {
-            await admitExternalAsyncQuestionReply(options.messageOperation, initialOperationGeneration, options.onDispatchAccepted, persistInitialQuestionReply);
-          } else {
-            notifyExternalMessageDispatchAccepted(options.messageOperation, options.sessionId, options.onDispatchAccepted);
-          }
-        }
-        deferredInitialDispatched = true;
       }
+      if (options.dispatchPromotion) {
+        assertExternalTurnPromotionCurrent(options.dispatchPromotion);
+        finishExternalTurnPromotion(options.dispatchPromotion, {
+          status: 'dispatched',
+        });
+      }
+      await runtime.sendMessage(
+        process,
+        options.initialRuntimeMessage ?? options.initialMessage!,
+        options.initialImages,
+        { clientUserMessageId },
+      );
+      if (runtimeType === 'antigravity' && options.messageOperation) {
+        if (options.messageOperation.context.asyncQuestionReply && persistInitialQuestionReply) {
+          await admitExternalAsyncQuestionReply(options.messageOperation, initialOperationGeneration, options.onDispatchAccepted, persistInitialQuestionReply);
+        } else {
+          notifyExternalMessageDispatchAccepted(options.messageOperation, options.sessionId, options.onDispatchAccepted);
+        }
+      }
+      deferredInitialDispatched = true;
     }
     if (
       options.dispatchPromotion &&
@@ -5422,7 +4778,6 @@ async function _doStartExternalSession(options: {
         {
           clientUserMessageId:
             options.messageOperation?.userProjection.message.id,
-          clientOperationId: options.messageOperation?.dshClientOperationId,
         },
       );
       if (options.messageOperation && persistInitialQuestionReply) {
@@ -5515,11 +4870,7 @@ async function _doStartExternalSession(options: {
       }
       return;
     }
-    const resumeGuidance = runtimeType === 'dsh' && options.resumeSessionId
-      && (options.scenario.type === 'im' || options.scenario.type === 'agent-channel')
-      && options.scenario.sourceType === 'private' && !(failure instanceof ExternalTurnPromotionCanceledError);
-    const rawMessage = failure instanceof Error ? failure.message : String(failure);
-    const message = resumeGuidance ? formatImResumeFailure(rawMessage) : rawMessage;
+    const message = failure instanceof Error ? failure.message : String(failure);
     if (managedCodexExtensionSnapshot) {
       markManagedCodexExtensionFailed(message);
       broadcastManagedCodexExtensionDiagnostics(true);
@@ -5555,7 +4906,7 @@ async function _doStartExternalSession(options: {
       });
     }
     // Re-throw so the HTTP handler returns an error response
-    throw resumeGuidance ? new Error(message, { cause: failure }) : failure;
+    throw failure;
   }
 }
 
@@ -6020,7 +5371,7 @@ async function dispatchExternalMessageOperation(
   }
 
   const promptProcess = getExternalActiveProcess();
-  if (getCurrentRuntimeType() !== 'dsh' && promptProcess && !promptProcess.exited) {
+  if (promptProcess && !promptProcess.exited) {
     const activeSession = getExternalLifecycleSessionId();
     const metadata = getExternalSessionMetadata(activeSession);
     const refresh = await awaitDuringExternalTurnPromotion(
@@ -6438,7 +5789,6 @@ async function dispatchExternalMessageOperation(
       hasImages ? resolvedImages : undefined,
       {
         clientUserMessageId: userMsg.id,
-        clientOperationId: operation.dshClientOperationId,
       },
     );
     if (activeRuntime.type === 'antigravity' && !operation.context.asyncQuestionReply) {
@@ -6573,30 +5923,11 @@ async function steerExternalMessage(input: {
           : undefined,
       inboxMeta: input.context.inboxMeta,
     });
-  if (getCurrentRuntimeType() === 'dsh') {
-    const owner = active.runtime.getActiveRootOperation?.(active.process);
-    const runtimeSessionId = getSessionMetadata(
-      input.context.sessionId,
-    )?.runtimeSessionId;
-    if (!owner || !runtimeSessionId)
-      return {
-        result: {
-          queued: false,
-          error: 'DSH realtime input lost its native operation owner',
-        },
-      };
-    userMsg.runtimeOperationAnchor = {
-      runtime: 'dsh',
-      runtimeSessionId,
-      clientOperationId: owner.clientOperationId,
-    };
-  }
   const originalUserContent = userMsg.content;
   const channelRuntimeText = await prepareExternalChannelInput(input.text, input.context, true);
   if (input.operation.userProjection.retracted) return { result: { queued: false } };
   userMsg.content = decoratePreparedExternalChannelInput(String(userMsg.content), input.context);
   const admission = Promise.withResolvers<void>();
-  let dshIntentPersisted = false;
   void admission.promise.catch(() => undefined);
   registerPendingRealtimeSteeredUserMessage({
     queueId: input.queueId,
@@ -6627,42 +5958,10 @@ async function steerExternalMessage(input: {
       resolvedImages && resolvedImages.length > 0 ? resolvedImages : undefined,
       {
         clientUserMessageId: userMsg.id,
-        ...(userMsg.runtimeOperationAnchor?.runtime === 'dsh'
-          ? {
-              clientOperationId:
-                userMsg.runtimeOperationAnchor.clientOperationId,
-              beforeDispatch: async (identity: {
-                clientOperationId: string;
-                inputFingerprint: string;
-              }) => {
-                const anchor = userMsg.runtimeOperationAnchor!;
-                if (identity.clientOperationId !== anchor.clientOperationId)
-                  throw new Error(
-                    'DSH realtime input changed its Product operation owner',
-                  );
-                const intent = await beginDshInput({
-                  sessionId: input.context.sessionId,
-                  runtimeSessionId: anchor.runtimeSessionId,
-                  clientOperationId: anchor.clientOperationId,
-                  queueId: input.queueId,
-                  userMessage: userMsg,
-                  productImageSha256: (resolvedImages ?? []).map((image) =>
-                    createHash('sha256')
-                      .update(Buffer.from(image.data, 'base64'))
-                      .digest('hex'),
-                  ),
-                  runtimeInputFingerprint: identity.inputFingerprint,
-                });
-                if (!intent.success) throw new Error(intent.error);
-                dshIntentPersisted = true;
-              },
-            }
-          : {}),
       },
     );
     admission.resolve();
     if (
-      getCurrentRuntimeType() !== 'dsh' &&
       acknowledgePendingRealtimeSteeredUserMessage(userMsg.id) &&
       isExternalTurnCompleted()
     ) {
@@ -6676,15 +5975,6 @@ async function steerExternalMessage(input: {
     admission.reject(err);
     if (input.operation.userProjection.inTranscript) return { result: { queued: true } };
     if (isRuntimeSteerUnavailableError(err)) {
-      if (dshIntentPersisted) {
-        const anchor = userMsg.runtimeOperationAnchor!;
-        const settled = await settleDshInput({ sessionId: input.context.sessionId,
-          clientOperationId: anchor.clientOperationId, clientUserMessageId: userMsg.id, state: 'cancelled' });
-        if (!settled.success) {
-          console.warn('[external-session] definite DSH rejection awaits intent settlement:', settled.error);
-          return { result: { queued: true } };
-        }
-      }
       forgetPendingRealtimeSteeredUserMessage(userMsg.id);
       // This input was not admitted. Rebuild its context at the next actual
       // turn boundary rather than nesting the rejected steer projection.
@@ -6693,16 +5983,6 @@ async function steerExternalMessage(input: {
       return deferRealtimeOperationToTurnBoundary(input);
     }
     const message = err instanceof Error ? err.message : String(err);
-    if (dshIntentPersisted) {
-      console.warn(
-        '[external-session] DSH realtime input awaits native receipt reconciliation',
-      );
-      broadcast('chat:agent-error', {
-        message:
-          '消息已保存，正在等待 Runtime 确认；重新连接后会核对原消息状态。',
-      });
-      return { result: { queued: true } };
-    }
     console.warn(
       `[external-session] realtime steer failed, retracting user message ${userMsg.id}: ${message}`,
     );
@@ -6822,7 +6102,6 @@ function enqueueExternalQueuedMessage(
     canCancel: true,
     canForceExecute: true,
   });
-  void ensureQueuedDshRootRecovery().catch(() => undefined);
   scheduleExternalQueueDrainAfterDirectAdmission();
   return {
     queued: true,
@@ -6830,82 +6109,6 @@ function enqueueExternalQueuedMessage(
     userMessageId: userMessage.id,
     dispatch: queued.dispatchAcceptance,
   };
-}
-
-function pendingQueuedDshRootRecoveryContext(): Readonly<{
-  sessionId: string;
-  workspacePath: string;
-  scenario: InteractionScenario;
-}> | null {
-  if (getCurrentRuntimeType() !== 'dsh' || hasExternalRuntimeProcess())
-    return null;
-  const sessionId = getExternalLifecycleSessionId();
-  const workspacePath = getExternalLifecycleWorkspacePath();
-  if (!sessionId || !workspacePath) return null;
-  const metadata = getSessionMetadata(sessionId);
-  if (!metadata?.pendingDshRootOperation && !metadata?.pendingDshInputs?.length)
-    return null;
-  return { sessionId, workspacePath, scenario: getExternalLifecycleScenario() };
-}
-
-function ensureQueuedDshRootRecovery(): Promise<void> {
-  // Startup can expose the process before the recovered operation is restored.
-  // Join its owner before interpreting process presence as recovery completion.
-  if (queuedDshRootRecovery?.sessionId === getExternalLifecycleSessionId()) {
-    return queuedDshRootRecovery.promise;
-  }
-  const context = pendingQueuedDshRootRecoveryContext();
-  if (!context) return Promise.resolve();
-
-  const generation = getExternalOperationGeneration();
-  const recovery = (async () => {
-    await awaitExternalLifecycleStarting();
-    const current = pendingQueuedDshRootRecoveryContext();
-    if (!current || current.sessionId !== context.sessionId) {
-      scheduleExternalQueueDrainAfterTurnBoundary();
-      return;
-    }
-    const result = await prewarmExternalSession(current);
-    if (
-      !result.prewarmed &&
-      pendingQueuedDshRootRecoveryContext()?.sessionId === context.sessionId
-    ) {
-      throw new Error(result.reason ?? 'DSH recovery did not start');
-    }
-    if (
-      getExternalLifecycleSessionId() === context.sessionId &&
-      isCurrentExternalOperationGeneration(generation)
-    ) {
-      scheduleExternalQueueDrainAfterTurnBoundary();
-    }
-  })()
-    .catch((error) => {
-      const message =
-        'DSH root operation recovery failed before queued dispatch';
-      console.error(
-        `[external-session] ${message}:`,
-        summarizeExternalRuntimeMessageForLog(error),
-      );
-      if (
-        getExternalLifecycleSessionId() === context.sessionId &&
-        isCurrentExternalOperationGeneration(generation)
-      ) {
-        broadcast('chat:agent-error', { message });
-        clearExternalQueueWithCancellation('failed', message);
-        setExternalSessionState('idle');
-      }
-      throw new Error(message, { cause: error });
-    })
-    .finally(() => {
-      if (queuedDshRootRecovery?.promise === recovery) {
-        queuedDshRootRecovery = null;
-      }
-    });
-  queuedDshRootRecovery = Object.freeze({
-    sessionId: context.sessionId,
-    promise: recovery,
-  });
-  return recovery;
 }
 
 /** Validate at ingress and again at the existing dispatch gate after queue waits. */
@@ -7011,8 +6214,6 @@ function enqueueExternalInput(
   }
   const lifecycleState = getExternalLifecycleState();
   const canSteerActiveTurn = getExternalActiveSteerPair() !== null;
-  const pendingDshRootBlocksAdmission =
-    Boolean(getPendingDshRootOperation()) && !canSteerActiveTurn;
   // Mid-turn defer: turn-level external runtimes hold this as a queue pill
   // instead of starting a 2nd turn. Codex app-server can append to the active
   // turn via turn/steer, but only in realtime mode and only when no earlier
@@ -7024,8 +6225,6 @@ function enqueueExternalInput(
   // path) — without it the optimistic pill would orphan + a stray bubble would appear.
   if (
     externalSessionMutationInFlight ||
-    hasPendingDshMutation() ||
-    pendingDshRootBlocksAdmission ||
     hasPendingAntigravityWork() ||
     (context.asyncQuestionReply && lifecycleState === 'idle') ||
     (lifecycleState === 'idle' && hasExternalSendInFlight()) ||
@@ -7263,8 +6462,7 @@ export function enqueueExternalSendForIm(
  */
 function drainExternalQueueAfterTurn(): void {
   if (
-    externalSessionMutationInFlight || hasPendingDshMutation() ||
-    (hasPendingDshNativeWork() && getExternalActiveSteerPair() === null) ||
+    externalSessionMutationInFlight ||
     hasPendingAntigravityWork() ||
     !canDrainExternalOperations(getExternalLifecycleState(), getExternalActiveSteerPair() !== null)
   )
@@ -7274,8 +6472,7 @@ function drainExternalQueueAfterTurn(): void {
 
 async function drainExternalOperationsAfterTurn(): Promise<void> {
   if (
-    externalSessionMutationInFlight || hasPendingDshMutation() ||
-    (hasPendingDshNativeWork() && getExternalActiveSteerPair() === null) ||
+    externalSessionMutationInFlight ||
     hasPendingAntigravityWork() ||
     !canDrainExternalOperations(getExternalLifecycleState(), getExternalActiveSteerPair() !== null)
   )
@@ -7450,10 +6647,6 @@ export async function forceExecuteExternalQueueItem(
       throw error;
     }
   } else {
-    // Idle DSH work can still be blocked by a durable root-operation journal
-    // after process loss. Join the exact recovery owner before acknowledging
-    // force; ordinary queue:started remains the dispatch/surface authority.
-    await ensureQueuedDshRootRecovery();
     drainExternalQueueAfterTurn();
   }
   return true;
@@ -7468,96 +6661,6 @@ export type ExternalQueueCancellation = {
 export async function cancelExternalQueueItem(
   queueId: string,
 ): Promise<ExternalQueueCancellation | null> {
-  let pending = pendingRealtimeSteeredUserMessages.find(
-    (entry) => entry.queueId === queueId,
-  );
-  if (!pending) {
-    const sessionId = getExternalLifecycleSessionId();
-    const saved = getBoundDshMetadata()?.pendingDshInputs?.find(
-      (input) => input.queueId === queueId,
-    );
-    if (sessionId && saved) {
-      const intent = await settleDshInput({
-        sessionId,
-        clientOperationId: saved.clientOperationId,
-        clientUserMessageId: saved.clientUserMessageId,
-        state: 'cancel_requested',
-      });
-      if (!intent.success) throw new Error(intent.error);
-      await ensureQueuedDshRootRecovery();
-      const active = getExternalActivePair();
-      const workspacePath = getExternalLifecycleWorkspacePath();
-      if (active && !active.process.exited && workspacePath)
-        await resumePendingDshInputs(active.runtime, active.process, {
-          sessionId,
-          workspacePath,
-          scenario: getExternalLifecycleScenario(),
-          channelDelivery: NO_CHANNEL_DELIVERY,
-        });
-      pending = pendingRealtimeSteeredUserMessages.find(
-        (entry) => entry.queueId === queueId,
-      );
-      if (!pending) {
-        if (
-          getSessionMetadata(sessionId)?.pendingDshInputs?.some(
-            (input) => input.clientUserMessageId === saved.clientUserMessageId,
-          )
-        ) {
-          throw new Error(
-            'DSH input cancellation is still waiting for Runtime recovery',
-          );
-        }
-        return (await getSessionData(sessionId))?.messages.some(
-          (message) => message.id === saved.clientUserMessageId,
-        )
-          ? null
-          : { cancelledText: visibleDesktopMirrorText(saved.userMessage.content) };
-      }
-    }
-  }
-  const anchor =
-    pending?.operation.userProjection.message.runtimeOperationAnchor;
-  if (pending && anchor?.runtime === 'dsh') {
-    const active = getExternalActivePair();
-    if (
-      !active ||
-      active.process.exited ||
-      !active.runtime.cancelSteeredMessage ||
-      pending.sessionId !== getExternalLifecycleSessionId()
-    )
-      return null;
-    // Input preparation may still be publishing its native identity. Cancel
-    // only after that admission resolves, keeping the pill on transport failure.
-    const intent = await settleDshInput({
-      sessionId: pending.sessionId,
-      clientOperationId: anchor.clientOperationId,
-      clientUserMessageId: pending.operation.userProjection.message.id,
-      state: 'cancel_requested',
-    });
-    if (!intent.success) throw new Error(intent.error);
-    await pending.admission?.catch(() => undefined);
-    const state = await active.runtime.cancelSteeredMessage(active.process, {
-      clientOperationId: anchor.clientOperationId,
-      clientUserMessageId: pending.operation.userProjection.message.id,
-    });
-    if (state !== 'cancelled') return null;
-    const settled = await settleDshInput({
-      sessionId: pending.sessionId,
-      clientOperationId: anchor.clientOperationId,
-      clientUserMessageId: pending.operation.userProjection.message.id,
-      state: 'cancelled',
-    });
-    if (!settled.success) throw new Error(settled.error);
-    const entry = takePendingRealtimeSteeredUserMessage(
-      pending.operation.userProjection.message.id,
-    );
-    if (entry) {
-      markExternalUserMessageRetracted(entry.operation);
-      broadcast('queue:cancelled', { queueId });
-      finalizeRejectedExternalOperation(entry.operation, 'cancelled', 'Input cancelled before native consumption');
-    }
-    return { cancelledText: visibleDesktopMirrorText(pending.text) };
-  }
   if (isExternalTurnCurrent(queueId)) return null;
   const item = cancelExternalQueuedMessageOperation(queueId);
   if (!item) {
@@ -7616,31 +6719,7 @@ export function getExternalQueueStatus(): Array<{ id: string; messagePreview: st
     if (queued.some(item => item.id === operation.queueId)) continue;
     queued.push({ id: operation.queueId, messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100), agentMentions: operation.context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext), asyncQuestionReply: operation.context.asyncQuestionReply, canCancel: false, canForceExecute: false });
   }
-  if (getCurrentRuntimeType() !== 'dsh') return queued;
-  const ids = new Set(queued.map((item) => item.id));
-  const result = [
-    ...queued,
-    ...pendingRealtimeSteeredUserMessages
-      .filter((entry) => !ids.has(entry.queueId))
-      .map((entry) => ({
-        id: entry.queueId,
-        messagePreview: visibleDesktopMirrorText(entry.text).slice(0, 120),
-        agentMentions: entry.operation.context.desktopQuery?.agentMentions,
-        primaryContext: desktopContextOf(entry.operation.context.desktopQuery?.primaryContext),
-      })),
-  ];
-  const displayed = new Set(result.map((item) => item.id));
-  return [
-    ...result,
-    ...(getBoundDshMetadata()?.pendingDshInputs ?? [])
-      .filter((input) => !displayed.has(input.queueId))
-      .map((input) => ({
-        id: input.queueId,
-        messagePreview: visibleDesktopMirrorText(input.userMessage.content).slice(0, 120),
-        agentMentions: input.userMessage.desktopQuery?.agentMentions,
-        primaryContext: desktopContextOf(input.userMessage.desktopQuery?.primaryContext),
-      })),
-  ];
+  return queued;
 }
 
 /**
@@ -7713,22 +6792,6 @@ export async function respondExternalPlanApproval(
   return true;
 }
 
-function getExternalPermissionRulePair() {
-  const active = getExternalActivePair();
-  if (!active || active.process.exited) {
-    throw new Error('No live Runtime process owns permission rules');
-  }
-  if (
-    getActiveRuntimeType() !== 'dsh' ||
-    getActiveRuntimeSource() !== 'integrated'
-  ) {
-    throw new Error(
-      'The active Runtime does not expose authoritative permission rules',
-    );
-  }
-  return active;
-}
-
 export async function inspectExternalRuntime(runtime: RuntimeType) {
   const active = getExternalActivePair();
   if (
@@ -7738,61 +6801,6 @@ export async function inspectExternalRuntime(runtime: RuntimeType) {
   )
     return null;
   return active.runtime.inspectRuntime(active.process);
-}
-
-export async function listExternalAgentWork(tasksFor?: string) {
-  const active = getExternalActivePair();
-  if (!active?.runtime.listAgentWork)
-    throw new Error('Active Runtime does not expose Agent work');
-  return active.runtime.listAgentWork(active.process, tasksFor);
-}
-export async function controlExternalAgentWork(input: RuntimeAgentWorkControl) {
-  const active = getExternalActivePair();
-  if (!active?.runtime.controlAgentWork)
-    throw new Error('Active Runtime does not expose Agent controls');
-  return active.runtime.controlAgentWork(active.process, input);
-}
-
-export async function listExternalPermissionRules() {
-  const active = getExternalPermissionRulePair();
-  if (!active.runtime.listPermissionRules) {
-    throw new Error(
-      'The active Runtime does not support permission rule inspection',
-    );
-  }
-  return active.runtime.listPermissionRules(active.process);
-}
-
-export async function addExternalPermissionRule(
-  input: Readonly<{
-    expectedRevision: string;
-    tool: string;
-    permissionClass: string;
-    target: string;
-  }>,
-) {
-  const active = getExternalPermissionRulePair();
-  if (!active.runtime.addPermissionRule) {
-    throw new Error(
-      'The active Runtime does not support permission rule grants',
-    );
-  }
-  return active.runtime.addPermissionRule(active.process, input);
-}
-
-export async function revokeExternalPermissionRule(
-  input: Readonly<{
-    expectedRevision: string;
-    ruleId: string;
-  }>,
-) {
-  const active = getExternalPermissionRulePair();
-  if (!active.runtime.revokePermissionRule) {
-    throw new Error(
-      'The active Runtime does not support permission rule revocation',
-    );
-  }
-  return active.runtime.revokePermissionRule(active.process, input);
 }
 
 /**
@@ -8242,7 +7250,6 @@ export function isExternalSessionActive(): boolean {
 export function isExternalSessionBusy(): boolean {
   return (
     externalSessionMutationInFlight ||
-    hasPendingDshNativeWork() ||
     hasPendingAntigravityWork() ||
     isExternalTurnBusy() ||
     hasExternalSendInFlight() ||
@@ -8359,7 +7366,7 @@ export async function compactExternalContext(): Promise<{
   error?: string;
 }> {
   await awaitExternalLifecycleStarting();
-  if (!isManagedCodexProductRuntime() && !isDshProductRuntime()) {
+  if (!isManagedCodexProductRuntime()) {
     return {
       success: false,
       status: 409,
@@ -8555,40 +7562,7 @@ async function withExternalConversationMutation(
     return result.success && afterCommit ? await afterCommit(result) : result;
   } finally {
     lease.release();
-    await recoverPendingDshConversationMutationAfterLease();
     setTimeout(drainExternalQueueAfterTurn, 0);
-  }
-}
-
-async function recoverPendingDshConversationMutationAfterLease(): Promise<void> {
-  if (!hasPendingDshNativeWork()) return;
-  const sessionId = getExternalLifecycleSessionId();
-  const workspacePath = getExternalLifecycleWorkspacePath();
-  if (!sessionId || !workspacePath) {
-    restartSidecarForConversationMutation('storage-inconsistent');
-    return;
-  }
-  const scenario = getExternalLifecycleScenario();
-  const stopped =
-    !hasExternalRuntimeProcess() ||
-    (await stopExternalSession({
-      preserveQueue: true,
-      reason: 'conversation-mutation',
-    }));
-  if (!stopped) {
-    restartSidecarForConversationMutation('source-stop-unconfirmed');
-    return;
-  }
-  const recovery = await prewarmExternalSession({
-    sessionId,
-    workspacePath,
-    scenario,
-  }).catch(() => ({ prewarmed: false }));
-  if (
-    !recovery.prewarmed &&
-    getSessionMetadata(sessionId)?.pendingDshMutation
-  ) {
-    restartSidecarForConversationMutation('storage-inconsistent');
   }
 }
 
@@ -8608,392 +7582,6 @@ async function getCodexConversationBranchPair(): Promise<
   if (!prewarm.prewarmed && !hasExternalRuntimeProcess()) return null;
   active = getExternalActivePair();
   return active && !active.process.exited ? active : null;
-}
-
-async function getDshConversationMutationPair(): Promise<
-  ReturnType<typeof getExternalActivePair>
-> {
-  let active = getExternalActivePair();
-  if (active && !active.process.exited) return active;
-  const sessionId = getExternalLifecycleSessionId();
-  const workspacePath = getExternalLifecycleWorkspacePath();
-  if (!sessionId || !workspacePath) return null;
-  const prewarm = await prewarmExternalSession({
-    sessionId,
-    workspacePath,
-    scenario: getExternalLifecycleScenario(),
-  });
-  if (!prewarm.prewarmed && !hasExternalRuntimeProcess()) return null;
-  active = getExternalActivePair();
-  return active && !active.process.exited ? active : null;
-}
-
-function dshMutationFailureResult(
-  error: unknown,
-  errorCode:
-    | 'native_fork_failed'
-    | 'native_mutation_failed'
-    | 'persistence_failed' = 'native_mutation_failed',
-): ExternalConversationOperationResult {
-  return {
-    success: false,
-    status: errorCode === 'persistence_failed' ? 500 : 502,
-    errorCode,
-    error:
-      error instanceof Error
-        ? error.message
-        : 'DSH conversation mutation failed',
-  };
-}
-
-function dshStoreFailureResult(result: {
-  success: false;
-  reason: string;
-  error: string;
-}): ExternalConversationOperationResult {
-  return {
-    success: false,
-    status: result.reason === 'precondition_failed' ? 409 : 500,
-    errorCode:
-      result.reason === 'storage_consistency_error'
-        ? 'storage_consistency_error'
-        : result.reason === 'precondition_failed'
-          ? 'anchor_unavailable'
-          : 'persistence_failed',
-    error: result.error,
-  };
-}
-
-async function forkDshConversation(
-  assistantMessageId: string,
-  requestedTargetSessionId?: string,
-): Promise<ExternalConversationOperationResult> {
-  return withExternalConversationMutation(async () => {
-    const sessionId = getExternalLifecycleSessionId();
-    if (requestedTargetSessionId) {
-      const prior = getSessionMetadata(requestedTargetSessionId);
-      if (prior) {
-        if (prior.forkOrigin?.sessionId !== sessionId || prior.forkOrigin.messageId !== assistantMessageId) {
-          return { success: false, status: 409, error: 'Fork target belongs to another operation' };
-        }
-        if (prior.materializationState) return { success: false, status: 409, error: 'Fork publication is still in progress' };
-        return { success: true, newSessionId: prior.id, agentDir: prior.agentDir, title: prior.title };
-      }
-    }
-    const source = sessionId ? getSessionMetadata(sessionId) : null;
-    if (!source?.runtimeSessionId) {
-      return {
-        success: false,
-        status: 409,
-        errorCode: 'anchor_unavailable',
-        error: 'The DSH Session binding is unavailable',
-      };
-    }
-    const active = await getDshConversationMutationPair();
-    if (!active) {
-      return {
-        success: false,
-        status: 502,
-        errorCode: 'native_mutation_failed',
-        error: 'The DSH Runtime is unavailable',
-      };
-    }
-    const { createDshForkTargetFacts, getDshConversationMutationContext } =
-      await import('../integrated-runtimes/dsh/runtime');
-    let context;
-    try {
-      context = getDshConversationMutationContext(active.process);
-    } catch (error) {
-      return dshMutationFailureResult(error, 'native_fork_failed');
-    }
-    if (context.runtimeSessionId !== source.runtimeSessionId) {
-      return {
-        success: false,
-        status: 409,
-        errorCode: 'anchor_unavailable',
-        error: 'The active DSH Runtime owns a different Session',
-      };
-    }
-
-    const forked = createSessionMetadata(
-      source.agentDir,
-      snapshotForForkedSession(source),
-    );
-    if (requestedTargetSessionId) forked.id = requestedTargetSessionId;
-    forked.forkOrigin = { sessionId: sessionId!, messageId: assistantMessageId };
-    forked.runtimeSessionId = `dsh-${crypto.randomUUID()}`;
-    forked.title = `🌿 ${source.title || 'Chat'}`;
-    forked.titleSource = 'auto';
-    forked.origin = { kind: 'desktop', surface: 'session_fork' };
-    forked.materializationState = 'prepared';
-    forked.materializationSourceSessionId = sessionId;
-    const targetFacts = await createDshForkTargetFacts(forked.id);
-    const clientMutationId = `dsh-fork-${crypto.randomUUID()}`;
-    const begun = await beginDshForkMutation({
-      sourceSessionId: sessionId,
-      sourceAssistantMessageId: assistantMessageId,
-      clientMutationId,
-      targetProductSessionId: forked.id,
-      targetRuntimeSessionId: forked.runtimeSessionId,
-      targetRuntimeHome: targetFacts.runtimeHome,
-      targetPersistenceRef: targetFacts.persistenceRef,
-      targetWorkspaceIdentity: context.workspaceIdentity,
-    });
-    if (!begun.success) return dshStoreFailureResult(begun);
-
-    let prepared;
-    try {
-      prepared = await context.controller.prepareFork({
-        clientMutationId,
-        sourceRuntimeTurnId: begun.value.intent.sourceRuntimeTurnId,
-        targetRuntimeHome: targetFacts.runtimeHome,
-        targetPersistenceRef: targetFacts.persistenceRef,
-        targetWorkspaceIdentity: context.workspaceIdentity,
-        targetRuntimeSessionId: forked.runtimeSessionId,
-      });
-    } catch (error) {
-      // Runtime prepare can commit before a transport failure. The journal is
-      // intentionally retained so restart can replay this exact mutation ID.
-      return dshMutationFailureResult(error, 'native_fork_failed');
-    }
-    const recorded = await recordPreparedDshFork({
-      sourceSessionId: sessionId,
-      clientMutationId,
-      token: prepared.mutation.token,
-      sourceStableBoundaryId: prepared.boundary.stableBoundaryId,
-    });
-    if (!recorded.success) return dshStoreFailureResult(recorded);
-
-    const staged = await stageDshForkProduct({
-      sourceSessionId: sessionId,
-      clientMutationId,
-      targetMetadata: forked,
-      targetMessages: begun.value.targetMessages,
-    });
-    if (!staged.success) {
-      const abortIntent = await requestDshForkAbort({
-        sourceSessionId: sessionId,
-        clientMutationId,
-        token: prepared.mutation.token,
-      });
-      if (!abortIntent.success) return dshStoreFailureResult(abortIntent);
-      try {
-        const aborted = await context.controller.abortFork(
-          clientMutationId,
-          prepared.mutation.token,
-        );
-        if (aborted.state === 'aborted') {
-          await abortDshForkProduct({
-            sourceSessionId: sessionId,
-            clientMutationId,
-          });
-        }
-      } catch {
-        // Both durable journals remain available for restart recovery.
-      }
-      return dshStoreFailureResult(staged);
-    }
-    let committed = prepared.mutation;
-    if (committed.state !== 'committed') {
-      try {
-        committed = await context.controller.commitFork(
-          clientMutationId,
-          committed.token,
-        );
-      } catch (error) {
-        return dshMutationFailureResult(error, 'native_fork_failed');
-      }
-    }
-    if (committed.state !== 'committed') {
-      return dshMutationFailureResult(
-        new Error(`DSH fork settled as ${committed.state}`),
-        'native_fork_failed',
-      );
-    }
-    const product = await commitDshForkProduct({
-      sourceSessionId: sessionId,
-      clientMutationId,
-      token: committed.token,
-    });
-    if (!product.success) return dshStoreFailureResult(product);
-    return {
-      success: true,
-      newSessionId: product.value.id,
-      agentDir: product.value.agentDir,
-      title: product.value.title,
-    };
-  });
-}
-
-async function rewindDshConversation(
-  userMessageId: string,
-  afterCommit?: (result: ExternalConversationOperationResult) => Promise<ExternalConversationOperationResult>,
-  allowUnadmittedRetry = false,
-): Promise<ExternalConversationOperationResult> {
-  let restart:
-    | {
-        sessionId: string;
-        workspacePath: string;
-        scenario: InteractionScenario;
-      }
-    | undefined;
-  const result = await withExternalConversationMutation(async () => {
-    const sessionId = getExternalLifecycleSessionId();
-    const metadata = sessionId ? getSessionMetadata(sessionId) : null;
-    if (!metadata?.runtimeSessionId) {
-      return {
-        success: false,
-        status: 409,
-        errorCode: 'anchor_unavailable',
-        error: 'The DSH Session binding is unavailable',
-      };
-    }
-    const active = await getDshConversationMutationPair();
-    if (!active) {
-      return {
-        success: false,
-        status: 502,
-        errorCode: 'native_mutation_failed',
-        error: 'The DSH Runtime is unavailable',
-      };
-    }
-    const { getDshConversationMutationContext } = await import(
-      '../integrated-runtimes/dsh/runtime'
-    );
-    let context;
-    try {
-      context = getDshConversationMutationContext(active.process);
-    } catch (error) {
-      return dshMutationFailureResult(error);
-    }
-    if (context.runtimeSessionId !== metadata.runtimeSessionId) {
-      return {
-        success: false,
-        status: 409,
-        errorCode: 'anchor_unavailable',
-        error: 'The active DSH Runtime owns a different Session',
-      };
-    }
-    if (allowUnadmittedRetry) {
-      const target = getExternalSessionMessagesSnapshot().find(
-        message => message.id === userMessageId && message.role === 'user',
-      );
-      const anchor = target?.runtimeOperationAnchor;
-      if (!target) {
-        return { success: false, status: 409, errorCode: 'anchor_unavailable', error: 'The DSH retry target is unavailable' };
-      }
-      // Only this execution's exact operation can prove non-admission. Older
-      // rows may lack the anchor; fork prefixes can retain their source identity.
-      // Both must use full native rewind below, never Product-only truncation.
-      if (anchor?.runtime === 'dsh' && anchor.runtimeSessionId === context.runtimeSessionId) {
-        try {
-          const lookup = await context.controller.getTurn(anchor.clientOperationId);
-          if (!lookup.admission) return retryUnadmittedDshTranscript(sessionId, userMessageId);
-        } catch (error) {
-          return dshMutationFailureResult(error);
-        }
-      }
-    }
-    const clientMutationId = `dsh-rewind-${crypto.randomUUID()}`;
-    const begun = await beginDshRewindMutation({
-      sessionId,
-      targetUserMessageId: userMessageId,
-      clientMutationId,
-    });
-    if (!begun.success) return dshStoreFailureResult(begun);
-
-    let prepared;
-    try {
-      const history = await context.controller.readHistory();
-      const { rewindBoundaryBeforeRuntimeTurn } = await import(
-        '../integrated-runtimes/dsh/mutations'
-      );
-      const boundary = rewindBoundaryBeforeRuntimeTurn(
-        history,
-        begun.value.intent.targetRuntimeTurnId,
-      );
-      const mutation = await context.controller.prepareRewind({
-        clientMutationId,
-        target: boundary,
-        sourceTranscriptPostcondition: history.transcriptPostcondition,
-      });
-      prepared = { mutation, boundary, history };
-    } catch (error) {
-      return dshMutationFailureResult(error);
-    }
-    const recorded = await recordPreparedDshRewind({
-      sessionId,
-      clientMutationId,
-      token: prepared.mutation.token,
-      targetStableBoundaryId: prepared.boundary.stableBoundaryId,
-      sourceTranscriptPostcondition: prepared.history.transcriptPostcondition,
-      targetTranscriptPostcondition: prepared.boundary.transcriptPostcondition,
-    });
-    if (!recorded.success) return dshStoreFailureResult(recorded);
-    let committed = prepared.mutation;
-    if (committed.state !== 'committed') {
-      try {
-        committed = await context.controller.commitRewind(
-          clientMutationId,
-          committed.token,
-        );
-      } catch (error) {
-        return dshMutationFailureResult(error);
-      }
-    }
-    if (committed.state !== 'committed') {
-      return dshMutationFailureResult(
-        new Error(`DSH rewind settled as ${committed.state}`),
-      );
-    }
-    const product = await commitDshRewindProduct({
-      sessionId,
-      clientMutationId,
-      token: committed.token,
-    });
-    if (!product.success) return dshStoreFailureResult(product);
-    const transcript = await loadSessionTranscript(sessionId);
-    setExternalSessionMessages(
-      sessionId,
-      transcript.messages,
-      transcript.cursor,
-    );
-    const stopped =
-      !hasExternalRuntimeProcess() ||
-      (await stopExternalSession({ reason: 'conversation-mutation', preserveQueue: Boolean(afterCommit) }));
-    if (!stopped) {
-      restartSidecarForConversationMutation('source-stop-unconfirmed');
-      return {
-        success: true,
-        content: begun.value.targetUserMessage.content,
-        desktopQuery: begun.value.targetUserMessage.desktopQuery,
-        attachments: begun.value.targetUserMessage.attachments,
-        fileRewindStatus: 'complete',
-        errorCode: 'restore_failed',
-        error: 'The conversation was rewound and the DSH Sidecar is restarting',
-      };
-    }
-    restart = {
-      sessionId,
-      workspacePath: metadata.agentDir,
-      scenario: getExternalLifecycleScenario(),
-    };
-    return {
-      success: true,
-      content: begun.value.targetUserMessage.content,
-      desktopQuery: begun.value.targetUserMessage.desktopQuery,
-      attachments: begun.value.targetUserMessage.attachments,
-      fileRewindStatus: 'complete',
-    };
-  }, afterCommit);
-  if (restart) {
-    void prewarmExternalSession({
-      sessionId: restart.sessionId,
-      workspacePath: restart.workspacePath,
-      scenario: restart.scenario,
-    }).catch(() => undefined);
-  }
-  return result;
 }
 
 function restartSidecarForConversationMutation(
@@ -9034,9 +7622,6 @@ export async function rewindExternalConversation(
   userMessageId: string,
   afterCommit?: (result: ExternalConversationOperationResult) => Promise<ExternalConversationOperationResult>,
 ): Promise<ExternalConversationOperationResult> {
-  if (getCurrentRuntimeType() === 'dsh') {
-    return rewindDshConversation(userMessageId, afterCommit);
-  }
   if (getCurrentRuntimeType() !== 'codex') {
     return { success: false, status: 400, errorCode: 'unsupported_runtime', error: 'Conversation rewind is only supported by Codex' };
   }
@@ -9177,20 +7762,10 @@ export async function rewindExternalConversation(
   return result;
 }
 
-export function retryDshConversation(
-  userMessageId: string,
-  afterCommit: (result: ExternalConversationOperationResult) => Promise<ExternalConversationOperationResult>,
-): Promise<ExternalConversationOperationResult> {
-  return rewindDshConversation(userMessageId, afterCommit, true);
-}
-
 export async function forkExternalConversation(
   assistantMessageId: string,
   requestedTargetSessionId?: string,
 ): Promise<ExternalConversationOperationResult> {
-  if (getCurrentRuntimeType() === 'dsh') {
-    return forkDshConversation(assistantMessageId, requestedTargetSessionId);
-  }
   if (getCurrentRuntimeType() !== 'codex') {
     return {
       success: false,
@@ -9378,11 +7953,7 @@ export async function retryLastExternalUserMessage(
       error: 'Cannot retry while a turn is in progress',
     };
   }
-  if (getCurrentRuntimeType() !== 'dsh') {
-    return rewindExternalConversation(userMessageId);
-  }
-
-  return rewindDshConversation(userMessageId, undefined, true);
+  return rewindExternalConversation(userMessageId);
 }
 
 /**
@@ -9471,7 +8042,7 @@ export async function prewarmExternalSession(options: {
   // effect may fire before that state settles. Backend check uses the
   // authoritative source (SessionStore) and closes the race-window hole.
   const meta = getExternalSessionMetadata(options.sessionId);
-  if (runtimeType !== 'dsh' && !meta
+  if (!meta
     && findProjectAgentByWorkspacePath(options.workspacePath)?.knowledgeBaseIds?.length) {
     return { prewarmed: false, reason: 'The Session has not captured its library bindings' };
   }
@@ -9549,22 +8120,6 @@ export async function prewarmExternalSession(options: {
     getExternalRuntimeSessionId()
       ? getExternalRuntimeSessionId()
       : undefined;
-
-  if (runtimeType === 'dsh' && !resumeSessionId) {
-    emitPerfTrace({
-      trace: 'runtime',
-      phase: 'prewarm_skipped',
-      runtime: runtimeType,
-      sessionId: options.sessionId,
-      durationMs: elapsedMs(start),
-      status: 'skipped',
-      detail: { reason: 'awaiting_first_turn' },
-    });
-    return {
-      prewarmed: false,
-      reason: 'Fresh DSH Session starts with the first Product turn',
-    };
-  }
 
   // Permission always comes from the persisted Session/Agent authority. A Tab
   // reopen may prewarm before renderer state has hydrated; accepting a caller
@@ -9710,7 +8265,6 @@ export function getRuntimePermissionModes(runtimeType: RuntimeType): unknown[] {
  * Called by both turn_complete (Codex) and session_complete (CC) to avoid duplication. */
 async function persistTurnResult(
   terminalGeneration: number,
-  clientOperationId?: string,
 ): Promise<void> {
   const resultTurnId = getExternalExecutionTurnId() ?? undefined;
   // Defense-in-depth: the `session_complete` handler reads `persistInFlight`
@@ -9895,7 +8449,7 @@ async function persistTurnResult(
       contextUsage: turnContextUsage,
       lastActiveAt: terminalActivityAt,
       runtimeTurnAnchor:
-        getCurrentRuntimeType() === 'codex' || getCurrentRuntimeType() === 'dsh'
+        getCurrentRuntimeType() === 'codex'
           ? (runtimeTurnAnchor ?? undefined)
           : undefined,
       terminalStatus: turnSucceededAtTerminal ? 'complete' : 'error',
@@ -9909,26 +8463,6 @@ async function persistTurnResult(
       console.error(
         `[external-session] Failed to save session messages: ${persistFailureReason ?? 'unknown error'}`,
       );
-    }
-    if (
-      runtimeType === 'dsh' &&
-      persistResult.ok &&
-      runtimeTurnAnchor?.origin !== 'collaboration'
-    ) {
-      if (!clientOperationId) {
-        throw new Error(
-          'DSH terminal persistence lacks its exact operation identity',
-        );
-      }
-      const settlement = await settleDshRootOperation({
-        sessionId: lifecycleSessionId,
-        clientOperationId,
-      });
-      if (!settlement.success) {
-        throw new Error(
-          `Failed to settle DSH Product operation journal: ${settlement.error}`,
-        );
-      }
     }
     if (
       turnSucceededAtTerminal &&
@@ -10139,14 +8673,6 @@ async function persistTurnResult(
     finalizeExternalActiveRequest(
       finalizedTurnSucceeded ? 'completed' : 'failed',
     );
-    try {
-      await reconcileDshExtensionsAtTurnBoundary();
-    } catch (error) {
-      console.warn(
-        '[external-session] DSH extension boundary reconciliation failed:',
-        summarizeExternalRuntimeMessageForLog(error),
-      );
-    }
     await applyPendingExternalProcessConfigInvalidation();
     // Mid-turn queue drain: a turn just ended (completed OR interrupted via force) → surface +
     // send the next queued desktop message. Deferred to the next macrotask so queue:started
@@ -10670,7 +9196,6 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       getExternalProductContent()?.adoptRuntimeTurn(event.runtimeTurnId, event.clientUserMessageId);
       if (
         getCurrentRuntimeType() === 'codex' ||
-        getCurrentRuntimeType() === 'dsh' ||
         getCurrentRuntimeType() === 'antigravity'
       ) {
         if (event.origin === 'collaboration') {
@@ -10682,7 +9207,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           resetWatchdog();
           markExternalTurnStarted();
           beginExternalTurnTrace(
-            getCurrentRuntimeType() === 'dsh' ? 'dsh_collaboration_turn_started' : 'antigravity_continuation_started',
+            'antigravity_continuation_started',
             getExternalLifecycleSessionId(),
           );
           setExternalSessionState('running');
@@ -11463,12 +9988,6 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       const diagnostics = isManagedCodexProductRuntime()
         ? { ...event.diagnostics, extensions: getManagedCodexExtensionStatus() }
         : event.diagnostics;
-      if (isDshProductRuntime() && diagnostics.extensions) {
-        dshExtensionStatus = diagnostics.extensions;
-      }
-      if (isDshProductRuntime() && diagnostics.permissions) {
-        dshPermissionStatus = diagnostics.permissions;
-      }
       if (isManagedCodexProductRuntime())
         setManagedCodexRuntimeDiagnostics(diagnostics);
       console.log(
@@ -11533,8 +10052,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       // RPC-acknowledged pill at the turn boundary. An unresolved RPC is not
       // acceptance: it may still return the exact no-active rejection and must
       // remain available for turn-boundary demotion without transcript writes.
-      if (getCurrentRuntimeType() !== 'dsh')
-        surfaceAcknowledgedPendingRealtimeSteeredUserMessages();
+      surfaceAcknowledgedPendingRealtimeSteeredUserMessages();
       if (getCurrentRuntimeType() !== 'antigravity') {
         finalizeExternalSubagentLifecycleProjection(
           getExternalUserRequestedStop() ? 'interrupted' : 'failed',
@@ -11551,32 +10069,6 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
       if (turnPlan.kind !== 'persist-success') {
         const message = turnPlan.message;
-        let dshTerminalSettlement: Promise<void> | null = null;
-        if (
-          getCurrentRuntimeType() === 'dsh' &&
-          getExternalRuntimeTurnAnchor()?.origin !== 'collaboration'
-        ) {
-          dshTerminalSettlement = event.clientOperationId
-            ? settleDshRootOperation({
-                sessionId: getExternalLifecycleSessionId(),
-                clientOperationId: event.clientOperationId,
-              }).then((result) => {
-                if (!result.success) throw new Error(result.error);
-              })
-            : Promise.reject(
-                new Error(
-                  'DSH non-success terminal lacks its exact operation identity',
-                ),
-              );
-          dshTerminalSettlement = dshTerminalSettlement.catch((error) => {
-            console.error(
-              '[external-session] failed to settle DSH terminal journal:',
-              error,
-            );
-            throw error;
-          });
-          trackExternalTurnFinalization(dshTerminalSettlement);
-        }
         let completionTerminal: SessionCompletionTerminal | null = null;
         if (
           terminalGeneration > terminalGenerationBefore &&
@@ -11605,11 +10097,6 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           );
           clearExternalPermissionSuggestions();
           drainPendingInteractiveRequestsAsExpired('stop');
-          if (dshTerminalSettlement) {
-            void dshTerminalSettlement.finally(() =>
-              setTimeout(drainExternalQueueAfterTurn, 0),
-            );
-          }
           break;
         }
 
@@ -11666,10 +10153,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
             withSessionCompletionTerminal(null, completionTerminal),
           );
         }
-        const boundary = dshTerminalSettlement
-          ? Promise.all([dshTerminalSettlement, partialPersistence])
-          : partialPersistence;
-        void boundary
+        void partialPersistence
           .then(scheduleExternalQueueDrainAfterTurnBoundary)
           .catch((error) => {
             const failure =
@@ -11697,7 +10181,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       // Fire-and-forget: handleUnifiedEvent is a sync stream callback; persistTurnResult is async.
       // Tracked by turnFinalization so idle-waiters / the next turn wait for the flush.
       trackExternalTurnFinalization(
-        persistTurnResult(terminalGeneration, event.clientOperationId).catch(
+        persistTurnResult(terminalGeneration).catch(
           (err) =>
             console.error(
               '[external-session] persistTurnResult (turn_complete) failed:',

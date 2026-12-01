@@ -572,9 +572,7 @@ describe("Chat execution selection (#685)", () => {
 
   it.each([
     ["builtin", undefined, "fullAgency"],
-    ["dsh", undefined, "full-autonomous"],
     ["builtin", "plan", "plan"],
-    ["dsh", "auto", "approval-required"],
   ] as const)(
     "uses the %s model fallback and app permission preference %s for a new session",
     async (runtime, preference, permissionMode) => {
@@ -582,7 +580,7 @@ describe("Chat execution selection (#685)", () => {
       render(
         <Harness
           runtime={runtime}
-          source={runtime === "dsh" ? "integrated" : null}
+          source={null}
           sessionId="pending-tab-selection"
           initialMessage={{ text: "feedback" }}
         />,
@@ -619,15 +617,11 @@ describe("Chat execution selection (#685)", () => {
     expect(mocks.send.mock.calls[0]?.[7]).toMatchObject({ providerId, model: expectedModel });
   });
 
-  it.each(["builtin", "dsh", "codex"] as const)(
+  it.each(["builtin", "codex"] as const)(
     "preserves %s launch selection and send routing",
     async (runtime) => {
       const external = runtime === "codex";
-      const source = external
-        ? "system-cli"
-        : runtime === "dsh"
-          ? "integrated"
-          : null;
+      const source = external ? "system-cli" : null;
       render(
         <Harness
           runtime={runtime}
@@ -663,21 +657,13 @@ describe("Chat execution selection (#685)", () => {
     },
   );
 
-  it.each(["builtin", "dsh", "codex"] as const)(
+  it.each(["builtin", "codex"] as const)(
     "preserves %s adoption and ordinary sending",
     async (runtime) => {
       const external = runtime === "codex";
-      const source = external
-        ? "system-cli"
-        : runtime === "dsh"
-          ? "integrated"
-          : null;
+      const source = external ? "system-cli" : null;
       const model = external ? chosenModel : "mimo-v2.5";
-      const permission = external
-        ? "full-auto"
-        : runtime === "dsh"
-          ? "workspace-autonomous"
-          : "plan";
+      const permission = external ? "full-auto" : "plan";
       const get = mocks.get.getMockImplementation()!;
       mocks.get.mockImplementation(async (path: string) =>
         path === "/api/session/config"

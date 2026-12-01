@@ -1,20 +1,18 @@
 import type { TurnProviderAnalytics } from '../session-core/turn-analytics';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
-import type { RuntimeAgentWorkControl, RuntimeAgentWorkTree } from '../../shared/types/subagent-lifecycle';
 import type { AsyncQuestionSet } from '../../shared/asyncUserQuestions';
 import type { ProviderRoute } from '../../shared/providerRoute';
 // AgentRuntime abstraction types (v0.1.59)
 // Defines the interface that all runtime implementations must satisfy
 
-import type { RuntimeType, RuntimeModelInfo, RuntimePermissionMode, RuntimeDetection, RuntimeDiagnostics, RuntimeEnvPolicy, RuntimeExtensionDiagnostics, RuntimePermissionRuleMutationResult, RuntimePermissionRulesSnapshot, RuntimeSource } from '../../shared/types/runtime';
+import type { RuntimeType, RuntimeModelInfo, RuntimePermissionMode, RuntimeDetection, RuntimeDiagnostics, RuntimeEnvPolicy, RuntimeSource } from '../../shared/types/runtime';
 import type { McpServerDefinition } from '../../shared/config-types';
-import type { DshSystemContextSnapshot, InteractionScenario } from '../system-prompt';
+import type { InteractionScenario } from '../system-prompt';
 import type { ModelUsageEntry } from '../types/session';
 import type { ToolAttachment } from '../../shared/types/tool-attachment';
 import type { SubagentLifecycle, SubagentLifecycleStatus } from '../../shared/types/subagent-lifecycle';
 import type { LargeValueRef } from '../utils/large-value-store';
 import type { ManagedCodexExtensionSnapshot } from './managed-codex/extensions/contracts';
-import type { DshProductExtensionSource } from '../integrated-runtimes/dsh/extension-compiler';
 import type { PermissionOperationDisplay, PermissionReview } from '../../shared/types/runtime';
 import type { ToolPermissionOption } from '../../shared/types/toolPermission';
 
@@ -79,10 +77,6 @@ export interface SessionStartOptions {
   workspacePath: string;
   initialTurn?: RuntimeInitialTurn;
   systemPromptAppend?: string;
-  /** Declarative Host context used only by the Integrated DSH Runtime. */
-  systemContext?: DshSystemContextSnapshot;
-  /** Re-project the owned Product snapshot at an Integrated DSH root boundary. */
-  refreshProductSystemContext?: () => Promise<DshSystemContextSnapshot>;
   model?: string;
   /** Product-owned DSH birth selection; credentials remain Host-owned. */
   providerRoute?: ProviderRoute;
@@ -124,11 +118,6 @@ export interface SessionStartOptions {
    * adapter. It is generation-scoped and never persisted by the runtime.
    */
   managedCodexExtensions?: ManagedCodexExtensionSnapshot;
-  /**
-   * Product-owned declarative inventory for the Integrated DSH component
-   * compiler. Credential material remains generation-scoped in the Host.
-   */
-  dshExtensions?: DshProductExtensionSource;
 }
 
 /**
@@ -552,43 +541,6 @@ export interface AgentRuntime {
     onEvent: UnifiedEventCallback,
   ): Promise<RuntimeProcess>;
 
-  /**
-   * Replace the declarative Product extension generation owned by an
-   * Integrated DSH process. The adapter preserves desired/effective state
-   * when DSH has prepared a candidate that is waiting for an operation
-   * boundary.
-   */
-  replaceDshExtensions?(
-    process: RuntimeProcess,
-    extensions: DshProductExtensionSource,
-  ): Promise<RuntimeExtensionDiagnostics>;
-
-  /** Retry a prepared DSH extension generation at a quiescent boundary. */
-  reconcileDshExtensions?(
-    process: RuntimeProcess,
-  ): Promise<RuntimeExtensionDiagnostics | null>;
-
-  /** Inspect the authoritative Runtime permission policy for this Session. */
-  listAgentWork?(process: RuntimeProcess, tasksFor?: string): Promise<RuntimeAgentWorkTree>;
-  controlAgentWork?(process: RuntimeProcess, input: RuntimeAgentWorkControl): Promise<void>;
-  listPermissionRules?(process: RuntimeProcess): Promise<RuntimePermissionRulesSnapshot>;
-
-  /** Pre-authorize one exact Runtime-owned permission tuple. */
-  addPermissionRule?(
-    process: RuntimeProcess,
-    input: Readonly<{
-      expectedRevision: string;
-      tool: string;
-      permissionClass: string;
-      target: string;
-    }>,
-  ): Promise<RuntimePermissionRuleMutationResult>;
-
-  /** Revoke one exact Runtime-owned permission rule. */
-  revokePermissionRule?(
-    process: RuntimeProcess,
-    input: Readonly<{ expectedRevision: string; ruleId: string }>,
-  ): Promise<RuntimePermissionRuleMutationResult>;
 
   /** Send a follow-up user message to an active session */
   sendMessage(
@@ -602,14 +554,6 @@ export interface AgentRuntime {
       allowRealtimeSteer?: boolean;
     },
   ): Promise<void>;
-
-  /** Exact active root and whether this Host generation may steer it in-place. */
-  getActiveRootOperation?(process: RuntimeProcess): Readonly<{
-    clientOperationId: string;
-    clientUserMessageId?: string;
-    origin?: 'collaboration';
-    realtimeSteerEligible?: boolean;
-  }> | null;
 
   /**
    * Compact the active conversation through the runtime's native control

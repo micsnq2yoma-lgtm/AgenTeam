@@ -15,7 +15,6 @@ import {
   ANTIGRAVITY_PERMISSION_MODES,
   CC_PERMISSION_MODES,
   CODEX_PERMISSION_MODES,
-  DSH_PERMISSION_MODES,
 } from '../../shared/types/runtime';
 import SimpleChatInput, { type SimpleChatInputHandle } from './SimpleChatInput';
 import type { SimpleChatInputProps } from './chat-input/types';
@@ -288,7 +287,7 @@ describe('SimpleChatInput send paths', () => {
 
   it('keeps Runtime selection out of the Chat composer', async () => {
     await i18n.changeLanguage('zh-CN');
-    renderInput({ runtime: 'dsh', mode: 'chat' });
+    renderInput({ runtime: 'builtin', mode: 'chat' });
 
     expect(screen.queryByTitle(/^Runtime:/)).not.toBeInTheDocument();
     expect(screen.getByTitle('切换执行模式')).toBeInTheDocument();
@@ -482,7 +481,6 @@ describe('SimpleChatInput send paths', () => {
 
   it.each([
     { runtime: 'builtin' as const, modes: undefined, initial: 'auto', key: 'fullAgency' },
-    { runtime: 'dsh' as const, modes: DSH_PERMISSION_MODES, initial: 'approval-required', key: 'full-autonomous' },
   ])('keeps the $runtime permission key when both menus display 完全自主', async ({ runtime, modes, initial, key }) => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();

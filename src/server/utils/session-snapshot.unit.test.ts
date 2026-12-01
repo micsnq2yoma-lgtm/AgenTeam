@@ -19,7 +19,7 @@ function makeAgent(overrides: Partial<AgentConfig>): AgentConfig {
   };
 }
 
-it.each(['builtin', 'dsh', 'codex'] as const)('freezes %s library bindings at Session birth', runtime => {
+it.each(['builtin', 'codex'] as const)('freezes %s library bindings at Session birth', runtime => {
   const before = 'kb_0123456789ab';
   const after = 'kb_fedcba987654';
   const agent = makeAgent({ runtime, knowledgeBaseIds: [before] });
@@ -31,36 +31,6 @@ it.each(['builtin', 'dsh', 'codex'] as const)('freezes %s library bindings at Se
 });
 
 describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
-  it('DSH freezes an authoritative integrated binding and ordinary Provider route', () => {
-    const snap = snapshotForOwnedSession(makeAgent({
-      runtime: 'dsh',
-      providerId: 'anthropic-api',
-      model: 'claude-sonnet-4-6',
-      reasoningEffort: 'default',
-      permissionMode: 'plan',
-      runtimeConfig: {
-        model: 'stale-external-model',
-        permissionMode: 'full-auto',
-      },
-    }));
-
-    expect(snap).toMatchObject({
-      runtime: 'dsh',
-      runtimeSource: 'integrated',
-      runtimeBinding: { family: 'integrated', id: 'dsh' },
-      providerId: 'anthropic-api',
-      providerRoute: {
-        kind: 'provider',
-        providerId: 'anthropic-api',
-        model: 'claude-sonnet-4-6',
-      },
-      model: 'claude-sonnet-4-6',
-      reasoningEffort: 'default',
-      permissionMode: 'plan',
-    });
-    expect(snap.providerEnvJson).toBeUndefined();
-  });
-
   it('builtin: captures agent.reasoningEffort', () => {
     const snap = snapshotForOwnedSession(makeAgent({ reasoningEffort: 'max', model: 'claude-fable-5' }));
     expect(snap.reasoningEffort).toBe('max');
@@ -131,7 +101,7 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
   });
   it('uses desktop distribution and subscription constraints for IM template births', () => {
     const options = { runtimePolicy: { defaultIntegratedRuntime: 'dsh' } };
-    expect(snapshotForImSession(makeAgent({ runtime: 'dsh', runtimePreference: { family: 'integrated', id: 'dsh' },
+    expect(snapshotForImSession(makeAgent({ runtime: 'dsh' as never, runtimePreference: { family: 'integrated', id: 'dsh' } as never,
       providerId: 'anthropic-sub', model: 'claude-sonnet-4-6' }), options))
       .toMatchObject({ runtime: 'builtin', providerId: 'anthropic-sub', model: 'claude-sonnet-4-6', permissionMode: 'fullAgency' });
     expect(snapshotForImSession(makeAgent({ runtime: undefined, providerId: 'deepseek' }),
@@ -380,10 +350,6 @@ describe('explicit Team Runtime switch', () => {
   it('scrubs Managed Codex choices when switching the same Runtime to the native CLI owner', () => {
     const source: SessionMetadata = {id:'s',agentDir:'/w',title:'S',createdAt:'',lastActiveAt:'',runtime:'codex',runtimeSource:'managed-provider',providerId:'codex-sub',model:'managed-only',reasoningEffort:'xhigh'};
     expect(snapshotForImRuntimeSwitch(source,'codex')).toMatchObject({runtime:'codex',runtimeSource:'system-cli',model:undefined,providerId:undefined,reasoningEffort:undefined});
-  });
-  it.each([['builtin','dsh'],['dsh','builtin']] as const)('%s to %s carries Session choices without Agent defaults', (from,to) => {
-    const source: SessionMetadata = {id:'s',agentDir:'/w',title:'S',createdAt:'',lastActiveAt:'',runtime:from,providerId:'session-provider',model:'session-model',reasoningEffort:'high',mcpEnabledServers:['m'],enabledPluginIds:['p']};
-    expect(snapshotForImRuntimeSwitch(source,to)).toMatchObject({runtime:to,providerId:'session-provider',model:'session-model',reasoningEffort:'high',mcpEnabledServers:['m'],enabledPluginIds:['p']});
   });
   it('does not leak an integrated model into a native CLI birth', () => {
     const source: SessionMetadata = {id:'s',agentDir:'/w',title:'S',createdAt:'',lastActiveAt:'',runtime:'builtin',providerId:'session-provider',model:'claude-model',reasoningEffort:'high'};

@@ -84,12 +84,8 @@ export interface PersistInputOptionParams {
   /** Agent id; null when the workspace has no Basic Agent yet. */
   agentId?: string | null;
 
-  /** Whether the active runtime uses the shared non-builtin process adapter.
-   *  `usesProductConfiguration` separates Integrated DSH from External CLIs. */
+  /** Whether the active runtime uses the shared non-builtin process adapter. */
   isExternalRuntime: boolean;
-  /** Integrated runtimes such as DSH use the shared process adapter while
-   * Product Agent/Project fields continue to own Provider/model/permission. */
-  usesProductConfiguration?: boolean;
   fields: InputOptionFields;
 
   /** Disk writers — injected so the helper has zero direct module imports
@@ -287,10 +283,6 @@ export async function persistInputOptionChange(
     params.pushRuntimeConfigToSidecar &&
     (
       params.fields.runtimeModel !== undefined
-      || (params.usesProductConfiguration && (
-        params.fields.builtinSelection !== undefined
-        || params.fields.builtinModel !== undefined
-      ))
       || params.fields.permissionMode !== undefined
       || params.fields.runtimeBackedProviderSelection !== undefined
     )
@@ -299,12 +291,6 @@ export async function persistInputOptionChange(
       const runtimeConfig: Pick<RuntimeConfig, 'model' | 'permissionMode' | 'reasoningEffort'> = {};
       if (params.fields.runtimeBackedProviderSelection) {
         runtimeConfig.model = params.fields.runtimeBackedProviderSelection.model;
-      } else if (params.usesProductConfiguration) {
-        if (params.fields.builtinSelection !== undefined) {
-          runtimeConfig.model = params.fields.builtinSelection.model;
-        } else if (params.fields.builtinModel !== undefined) {
-          runtimeConfig.model = params.fields.builtinModel ?? undefined;
-        }
       } else if (params.fields.runtimeModel !== undefined) {
         runtimeConfig.model = params.fields.runtimeModel ?? undefined;
       }
@@ -337,8 +323,7 @@ function buildProjectPatch(
 ): Partial<Omit<Project, 'id'>> {
   const patch: Partial<Omit<Project, 'id'>> = {};
   const { fields } = params;
-  const runtimeOwnsConfiguration = params.isExternalRuntime
-    && !params.usesProductConfiguration;
+  const runtimeOwnsConfiguration = params.isExternalRuntime;
 
   if (fields.runtimeBackedProviderSelection !== undefined) {
     patch.providerId = fields.runtimeBackedProviderSelection.providerId;
@@ -374,8 +359,7 @@ function buildProjectPatch(
 function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPatch {
   const patch: SessionSnapshotPatch = {};
   const { fields } = params;
-  const runtimeOwnsConfiguration = params.isExternalRuntime
-    && !params.usesProductConfiguration;
+  const runtimeOwnsConfiguration = params.isExternalRuntime;
 
   if (fields.runtimeBackedProviderSelection !== undefined) {
     patch.providerId = fields.runtimeBackedProviderSelection.providerId;
@@ -445,7 +429,7 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
 function buildAgentPatch(params: PersistInputOptionParams): AgentConfigMutation {
   const patch: AgentConfigMutation = {};
   const { fields } = params;
-  const runtimeOwnsConfiguration = params.isExternalRuntime && !params.usesProductConfiguration;
+  const runtimeOwnsConfiguration = params.isExternalRuntime;
   if (fields.runtimeBackedProviderSelection) {
     patch.runtimeBackedProviderSelection = fields.runtimeBackedProviderSelection;
     if (fields.permissionMode !== undefined) patch.permissionMode = fields.permissionMode as PermissionMode;

@@ -167,7 +167,6 @@ use types::{GroupActivation, GroupPermission, ImConfig, ImPlatform};
 
 pub(super) fn normalize_runtime_type(runtime: Option<&str>) -> String {
     match runtime {
-        Some("dsh") => "dsh".to_string(),
         Some("claude-code") => "claude-code".to_string(),
         Some("codex") => "codex".to_string(),
         _ => "builtin".to_string(),
@@ -185,9 +184,6 @@ pub(super) fn runtime_source_for_runtime(
     let runtime = normalize_runtime_type(Some(runtime));
     if runtime == "builtin" {
         return None;
-    }
-    if runtime == "dsh" {
-        return Some("integrated".to_string());
     }
     if runtime == "codex"
         && runtime_config
@@ -958,11 +954,9 @@ mod tests {
     use super::runtime_source_for_runtime;
 
     #[test]
-    fn runtime_source_projection_keeps_dsh_integrated_and_external_cli_explicit() {
-        assert_eq!(
-            runtime_source_for_runtime("dsh", None).as_deref(),
-            Some("integrated"),
-        );
+    fn runtime_source_projection_keeps_external_cli_explicit() {
+        // The retired Integrated DSH projects as the builtin SDK, never a CLI.
+        assert_eq!(runtime_source_for_runtime("dsh", None), None);
         assert_eq!(
             runtime_source_for_runtime(
                 "codex",

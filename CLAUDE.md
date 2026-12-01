@@ -67,7 +67,7 @@ Owner 和 source of truth 必须针对具体事实、scope 与 lifecycle phase �
 
 ### Runtime 分流只有一个入口
 
-Builtin SDK、Integrated DSH 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一经过 `src/server/session-engine/` facade，由 selector 选择 adapter。Route handler 不得自行写 builtin / external 分支；“等待 idle”也不等于 turn 成功，terminal 必须读取对应 adapter 的真实成功状态。
+Builtin SDK 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一经过 `src/server/session-engine/` facade，由 selector 选择 adapter。Route handler 不得自行写 builtin / external 分支；“等待 idle”也不等于 turn 成功，terminal 必须读取对应 adapter 的真实成功状态。
 
 ### 持久化 authority
 
@@ -111,7 +111,7 @@ Builtin SDK、Integrated DSH 与 Claude Code / Codex 等外部 Runtime 的 sessi
 | 内置 Node / 三方 Provider / 代理 | `specs/tech_docs/bundled_node.md`、`specs/tech_docs/third_party_providers.md`、`specs/tech_docs/proxy_config.md` 中命中的文档 |
 | 搜索 / i18n / 埋点 / 日志 | 对应 `specs/tech_docs/search_architecture.md`、`specs/tech_docs/i18n_architecture.md`、`specs/tech_docs/analytics_design.md`、`specs/tech_docs/unified_logging.md` |
 | setup / build / 资源准备脚本（新增或修改） | `specs/tech_docs/build_resource_preparation.md`；按资源追加所属模块文档 |
-| Integrated DSH（已下线，2026-12-01） | 不再下载、打包或启动；旧 DSH 会话只读并被 Rust 拒绝启动，期望配置回落到内置 SDK。残留代码待清理，先读 `specs/tech_docs/myagents_dsh_integrated_runtime.md` 顶部的下线说明 |
+| 已下线的 Integrated DSH（旧会话识别、期望配置回落） | `specs/tech_docs/myagents_dsh_integrated_runtime.md` |
 | 自动更新、发布 | `specs/tech_docs/auto_update.md` 与 `specs/guides/` 下对应平台文档 |
 
 ## 验证与维护

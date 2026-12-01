@@ -168,7 +168,7 @@ export function TaskAdvancedConfigEditor(props: Props) {
   const rawEffectiveRuntime = runtimeCatalogIdentity.runtime;
   const effectiveRuntimeSource = runtimeCatalogIdentity.source;
   const effectiveRuntime: RuntimeType = rawEffectiveRuntime;
-  const usesProductConfiguration = effectiveRuntime === 'builtin' || effectiveRuntime === 'dsh';
+  const usesProductConfiguration = effectiveRuntime === 'builtin';
   const availableProviders = useMemo(
     () => projectProvidersForRuntime(credentialedProviders, effectiveRuntime),
     [credentialedProviders, effectiveRuntime],
@@ -231,7 +231,7 @@ export function TaskAdvancedConfigEditor(props: Props) {
       }
 
       // Product provider/model/MCP fields remain valid for Builtin and DSH.
-      if (nextEffective !== 'builtin' && nextEffective !== 'dsh') {
+      if (nextEffective !== 'builtin') {
         if (providerId !== undefined) setProviderId(undefined);
         if (model !== undefined) setModel(undefined);
         if (mcpEnabledServers !== undefined) setMcpEnabledServers(undefined);

@@ -66,7 +66,6 @@ import {
   CC_PERMISSION_MODES,
   ANTIGRAVITY_PERMISSION_MODES,
   CODEX_PERMISSION_MODES,
-  DSH_PERMISSION_MODES,
   getDefaultRuntimePermissionMode,
   isAgentRuntimeSelectorAvailable,
   projectPermissionModeForRuntime,
@@ -298,7 +297,7 @@ export default function Launcher({
   //  - launcherRuntime: who really executes this message. A model that needs another
   //    executor (a Codex subscription model under DSH) switches it, and the picker shows it.
   const selectedRuntime = resolveAgentRuntimeSelection(selectedAgent, config.defaultIntegratedRuntime);
-  const selectedRuntimeIsExternal = selectedRuntime !== 'builtin' && selectedRuntime !== 'dsh';
+  const selectedRuntimeIsExternal = selectedRuntime !== 'builtin';
   // The inherited default model only counts when the preferred runtime can take it.
   const defaultModel = !selectedRuntimeIsExternal && availableDefault
     && isProviderModelCompatibleWithRuntime(selectedRuntime, availableDefault.provider, availableDefault.model)
@@ -323,7 +322,7 @@ export default function Launcher({
   // DSH uses the shared AgentRuntime process path, but its Provider, model,
   // permission and extension selections remain Product-owned. Keep that
   // separate from user-managed CLI configuration.
-  const isExternalRuntime = launcherRuntime !== 'builtin' && launcherRuntime !== 'dsh';
+  const isExternalRuntime = launcherRuntime !== 'builtin';
   const usesManagedCodexProvider = !selectedRuntimeIsExternal && isRuntimeBackedProvider(launcherProvider);
   // The same runtime-scoped value drives the menu and the new Session handoff.
   // Cached/configured permissions from another runtime are not portable.
@@ -331,18 +330,13 @@ export default function Launcher({
     projectPermissionModeForRuntime(launcherPermissionMode, launcherRuntime)
       ?? getDefaultNewSessionPermissionMode(launcherRuntime, config.defaultPermissionMode)
   ) as PermissionMode;
-  const runtimeExecutionUnavailable =
-    launcherRuntime === 'dsh' &&
-    runtimeDetections.dsh.readiness !== 'ready' &&
-    runtimeDetections.dsh.readiness !== 'unverified-dev-runtime';
   // Codex and Antigravity models come from their CLI; Claude Code's are static.
   const runtimeModelCatalog = useRuntimeModelCatalog(
     launcherRuntime === 'codex' || launcherRuntime === 'antigravity' ? launcherRuntime : undefined,
   );
   const launcherRuntimeModels = launcherRuntime === 'claude-code' ? CC_MODELS : runtimeModelCatalog.models;
   const launcherRuntimePermissionModes: RuntimePermissionMode[] | undefined =
-    launcherRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES : launcherRuntime === 'dsh'
-      ? DSH_PERMISSION_MODES
+    launcherRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES
       : launcherRuntime === 'claude-code'
         ? CC_PERMISSION_MODES
         : launcherRuntime === 'codex'
@@ -352,14 +346,8 @@ export default function Launcher({
   const effectiveLauncherModel = launcherSelectedModel
     ?? (launcherProvider?.id === defaultModelProviderId ? defaultModel : undefined);
   const launcherProviderModelIncomplete =
-    (!isExternalRuntime && isRuntimeBackedProvider(launcherProvider) &&
-      !(effectiveLauncherModel ?? launcherProvider?.primaryModel)?.trim()) ||
-    (launcherRuntime === 'dsh' &&
-      !isProviderModelCompatibleWithRuntime(
-        launcherRuntime,
-        launcherProvider,
-        effectiveLauncherModel ?? launcherProvider?.primaryModel,
-      ));
+    !isExternalRuntime && isRuntimeBackedProvider(launcherProvider) &&
+      !(effectiveLauncherModel ?? launcherProvider?.primaryModel)?.trim();
   const imageUnderstandingConfiguredForInput = useMemo(() => {
     return isImageUnderstandingSelectionAvailable(
       providers,
@@ -894,10 +882,6 @@ export default function Launcher({
         toastRef.current.error(t('toasts.selectWorkspaceFirst'));
         return false;
       }
-      if (runtimeExecutionUnavailable) {
-        toastRef.current.warning(t('toasts.runtimeUnavailable'));
-        return false;
-      }
       if (launcherProviderModelIncomplete) {
         toastRef.current.warning(t('toasts.selectCompatibleProviderModel'));
         return false;
@@ -1111,7 +1095,6 @@ export default function Launcher({
       config.enabledPlugins,
       isExternalRuntime,
       launcherRuntime,
-      runtimeExecutionUnavailable,
       launcherProviderModelIncomplete,
       providers,
       t,

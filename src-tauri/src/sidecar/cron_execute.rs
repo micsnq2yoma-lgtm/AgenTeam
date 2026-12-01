@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn task_sidecar_preserves_integrated_dsh_runtime_source() {
+    fn task_sidecar_preserves_the_configured_runtime_source() {
         assert_eq!(
             runtime_source_from_runtime_config(Some(&serde_json::json!({
                 "source": "integrated"

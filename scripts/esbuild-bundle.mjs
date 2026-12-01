@@ -21,10 +21,8 @@ import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { preparePlaywrightControlRuntime } from './prepare-playwright-control-runtime.mjs';
-import { dshBuildDefines } from './integrated-runtimes/dsh-build-selection.mjs';
 import { verifyAgentNetworkProtocol } from './verify-agent-network-protocol.mjs';
 
 await verifyAgentNetworkProtocol();
@@ -180,7 +178,6 @@ await build({
   platform: 'node',
   target: 'node22',
   define: {
-    ...dshBuildDefines(fileURLToPath(new URL('..', import.meta.url))),
     // Compile-time version constant. Replaces `process.env.npm_package_version`
     // fallbacks across the codebase so `agenteam version` reports the real
     // shipped build instead of a stale hardcoded string in production.

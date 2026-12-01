@@ -378,7 +378,7 @@ Channel credential、token、App Secret和provider env不得进入日志、analy
 
 - 私聊管理命令与普通聊天复用 Rust Channel 的 `access::admit_input` 准入；原生 adapter 只提供可信平台身份，不再用启动名单提前过滤。Telegram 的旧用户名匹配只读 `sender_username`，昵称不能授权。群管理命令仍不开放；平台凭据、扫码登录、群触发能力不随使用模式改变。
 - group默认Mention，未证明mention的事件不能触发AI。
-- 新 IM Session 由 snapshot compiler 固定最高 unattended 权限（DSH 为 `full-autonomous`）；`/mode` 与渠道权限覆盖已移除。已有 snapshot 权限保持原值，桌面主动修改仍按 Session 规则生效，不能在恢复或每轮隐式提权。
+- 新 IM Session 由 snapshot compiler 固定最高 unattended 权限；`/mode` 与渠道权限覆盖已移除。已有 snapshot 权限保持原值，桌面主动修改仍按 Session 规则生效，不能在恢复或每轮隐式提权。
 - credentials、prompt正文、tool参数、群history和platform payload不写常规日志。
 - platform/network request使用统一proxy、timeout、rate-limit与retry policy；401/invalid credential停止或降级，不无限重试。
 - QR credential provisioning只由Rust访问HTTPS allowlist并归一化response；Renderer只持短期session handle和展示数据。Provider返回的handle是opaque值，生成与新旧轮询入口共用长度/控制字符校验，禁止按字母数字白名单拒绝或过滤；WeCom query与Feishu form分别按参数编码，不能改变原值。WeCom轮询不跟随重定向，会话码不进入日志或URL错误正文。

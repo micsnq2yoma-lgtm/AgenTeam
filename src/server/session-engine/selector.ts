@@ -6,7 +6,6 @@ import {
   hasPendingExternalPlanApproval,
   isExternalSessionActive,
   popLastUserMessageForRetry,
-  retryLastExternalUserMessage,
   prewarmExternalSession,
   restoreExternalSessionState,
   shouldUseExternalRuntime,
@@ -17,8 +16,6 @@ import { memoryRefreshTracker, type MemoryRefreshObservation } from './memory-re
 import { appendMemoryRefresh } from '../../shared/memoryRefresh';
 import { createBuiltinSessionEngine } from './builtin-adapter';
 import { createExternalSessionEngine } from './external-adapter';
-import { createDshSessionEngine } from '../integrated-runtimes/dsh/adapter';
-import { getCurrentRuntimeType, isDshRuntime } from '../runtimes/factory';
 import type { ExternalRuntimeConfigPatch } from '../runtimes/types';
 import type {
   ExternalConfigSource,
@@ -95,11 +92,10 @@ function queryFacade(engine:SessionEngine):SessionEngine {
   };
 }
 const builtinEngine = queryFacade(createBuiltinSessionEngine());
-const dshEngine = queryFacade(createDshSessionEngine());
 const externalEngine = queryFacade(createExternalSessionEngine());
 
 function selectedNonBuiltinEngine(): SessionEngine {
-  return isDshRuntime(getCurrentRuntimeType()) ? dshEngine : externalEngine;
+  return externalEngine;
 }
 
 const EXTERNAL_CONFIG_SOURCES = new Set<ExternalConfigSource>([
@@ -225,9 +221,7 @@ export function retryLastExternalUserMessageAtSelector(
       error: 'external-retry is only for external runtimes; builtin uses /chat/rewind',
     });
   }
-  return getCurrentRuntimeType() === 'dsh'
-    ? retryLastExternalUserMessage(userMessageId)
-    : popLastUserMessageForRetry(userMessageId);
+  return popLastUserMessageForRetry(userMessageId);
 }
 
 export function getSessionEngine(): SessionEngine {
@@ -245,7 +239,7 @@ export function getSessionRuntimeType(): ReturnType<typeof getActiveRuntimeType>
 /**
  * Historical stop behavior: when a legacy external runtime is selected but
  * no external session is active yet, /chat/stop falls back to the builtin
- * interrupt path. DSH Sessions never cross that ownership boundary.
+ * interrupt path.
  */
 export async function stopActiveTurn(): Promise<{ success: boolean; alreadyStopped?: boolean; error?: string }> {
   const engine = getSessionEngine();
@@ -283,9 +277,8 @@ export async function stopActiveTurn(): Promise<{ success: boolean; alreadyStopp
       : { success: false, error: String(settled.error ?? 'Failed to settle paused Goal turn') };
   }
   if (shouldUseExternalRuntime()) {
-    const dshSelected = isDshRuntime(getCurrentRuntimeType());
     const externalResult = await selectedNonBuiltinEngine().stopTurn();
-    if (dshSelected || !externalResult.success || !externalResult.alreadyStopped) return externalResult;
+    if (!externalResult.success || !externalResult.alreadyStopped) return externalResult;
     const stopped = await interruptCurrentResponse();
     return stopped ? { success: true } : { success: true, alreadyStopped: true };
   }
@@ -294,9 +287,8 @@ export async function stopActiveTurn(): Promise<{ success: boolean; alreadyStopp
 
 export async function stopOwnedTurn(owner: TurnOwner): Promise<{ success: boolean; alreadyStopped?: boolean; error?: string }> {
   if (shouldUseExternalRuntime()) {
-    const dshSelected = isDshRuntime(getCurrentRuntimeType());
     const externalResult = await selectedNonBuiltinEngine().stopOwnedTurn(owner);
-    if (dshSelected || !externalResult.success || !externalResult.alreadyStopped) return externalResult;
+    if (!externalResult.success || !externalResult.alreadyStopped) return externalResult;
   }
   return builtinEngine.stopOwnedTurn(owner);
 }
@@ -349,13 +341,10 @@ export async function stopOwnedTurnByQueueId(
 }
 
 /**
- * Legacy External permission prompts route by process liveness. A DSH-bound
- * Session keeps DSH ownership even after process loss so a stale response
- * cannot settle an unrelated Builtin request.
+ * Legacy External permission prompts route by process liveness.
  */
 export function getPermissionResponseEngine(): SessionEngine {
   if (!shouldUseExternalRuntime()) return builtinEngine;
-  if (isDshRuntime(getCurrentRuntimeType())) return dshEngine;
   return isExternalSessionActive() ? externalEngine : builtinEngine;
 }
 
@@ -367,13 +356,11 @@ export function getPermissionResponseEngine(): SessionEngine {
  */
 export function getAskUserQuestionResponseEngine(requestId: string): SessionEngine {
   if (!shouldUseExternalRuntime()) return builtinEngine;
-  if (isDshRuntime(getCurrentRuntimeType())) return dshEngine;
   return hasPendingExternalAskUserQuestion(requestId) ? externalEngine : builtinEngine;
 }
 
 /** Plan review responses follow the pending request owner, like AskUserQuestion. */
 export function getPlanApprovalResponseEngine(requestId: string): SessionEngine {
   if (!shouldUseExternalRuntime()) return builtinEngine;
-  if (isDshRuntime(getCurrentRuntimeType())) return dshEngine;
   return hasPendingExternalPlanApproval(requestId) ? externalEngine : builtinEngine;
 }

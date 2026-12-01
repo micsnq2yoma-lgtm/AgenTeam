@@ -30,7 +30,7 @@ describe('buildProviderSwitchSessionBirth', () => {
       reasoningEffort: 'max',
       mcpEnabledServers: ['filesystem'],
       enabledPluginIds: ['plugin-a'],
-      targetIntegratedRuntime: 'dsh',
+      targetIntegratedRuntime: 'builtin',
     })).toEqual({
       runtime: 'codex',
       opts: {
@@ -160,19 +160,6 @@ describe('buildProviderSwitchSessionBirth', () => {
     }).opts.permissionMode).toBe('no-restrictions');
   });
 
-  it('returns from Managed Codex to the Agent\'s DSH Integrated Runtime', () => {
-    const targetProvider = PRESET_PROVIDERS.find(provider => provider.id === 'zhipu');
-    expect(targetProvider).toBeDefined();
-
-    expect(resolveProviderSwitchIntegratedRuntime({
-      targetProvider: targetProvider!,
-      currentSessionRuntime: 'codex',
-      agentRuntimePreference: { family: 'integrated', id: 'dsh' },
-      legacyAgentRuntime: 'builtin',
-      legacyAgentProviderId: CODEX_SUBSCRIPTION_PROVIDER_ID,
-    })).toBe('dsh');
-  });
-
   it('uses the global default when returning from a managed Provider with no Agent Runtime choice', () => {
     const targetProvider = PRESET_PROVIDERS.find(provider => provider.id === 'zhipu')!;
     expect(resolveProviderSwitchIntegratedRuntime({
@@ -183,38 +170,8 @@ describe('buildProviderSwitchSessionBirth', () => {
       legacyAgentRuntime: 'builtin',
     })).toBe('builtin');
     expect(resolveProviderSwitchIntegratedRuntime({
-      targetProvider, currentSessionRuntime: 'builtin', configuredDefaultIntegratedRuntime: 'dsh',
+      targetProvider, currentSessionRuntime: 'builtin', configuredDefaultIntegratedRuntime: 'claude-agent-sdk',
     })).toBe('builtin');
-  });
-
-  it('keeps the official Claude routes on SDK and portable subscriptions on DSH', () => {
-    for (const id of ['anthropic-sub', 'anthropic-api', 'xai-sub', 'antigravity-sub']) {
-      const targetProvider = PRESET_PROVIDERS.find(provider => provider.id === id);
-      expect(targetProvider).toBeDefined();
-      expect(resolveProviderSwitchIntegratedRuntime({
-        targetProvider: targetProvider!,
-        currentSessionRuntime: 'dsh',
-        agentRuntimePreference: { family: 'integrated', id: 'dsh' },
-      })).toBe(id.startsWith('anthropic-') ? 'builtin' : 'dsh');
-    }
-  });
-
-  it('creates an ordinary Provider Session on DSH when DSH remains selected', () => {
-    const targetIntent: ProviderExecutionIntent = {
-      kind: 'builtin-provider',
-      route: createConcreteProviderRoute('zhipu', 'glm-5.3'),
-    };
-
-    expect(buildProviderSwitchSessionBirth({
-      targetIntent,
-      providerId: 'zhipu',
-      model: 'glm-5.3',
-      permissionMode: 'auto',
-      reasoningEffort: 'default',
-      mcpEnabledServers: [],
-      enabledPluginIds: [],
-      targetIntegratedRuntime: 'dsh',
-    }).runtime).toBe('dsh');
   });
 
   it('maps runtime-backed initial session permission before session metadata is created', () => {

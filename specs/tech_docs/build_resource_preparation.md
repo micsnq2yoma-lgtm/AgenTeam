@@ -24,14 +24,6 @@
 
 ## 当前入口职责
 
-### Integrated DSH 构建来源
-
-`scripts/integrated-runtimes/prepare-dsh-runtime.mjs` 在打包前选择 DSH handoff。唯一的发行选择是 `src/shared/integrated-runtimes/dsh-release.json` 中的 `version`；正式入口和直接 `npm run tauri:build` 从该版本的 GitHub Release `manifest.json` 选择目标资产。packaged Dev 入口也默认使用该版本，只有显式传入 `local` 和绝对 handoff 路径才改用本地资源。Release 构建按清单校验整个 `.tar.gz` 的大小与 SHA-256，再读取必要的身份清单、复制到临时 staging 并原子暂存；不再逐文件扫描暂存副本。本地 handoff 没有归档摘要，暂存副本使用构建机 Node 调用官方 handoff 结构 verifier；不执行目标 Node/npm 或 Runtime self-check。`tauri:build:prepared` 消费已暂存的 Runtime，不重复遍历交付清单。macOS 正式构建在每个目标的准备完成后，为 DSH staging 内所有 Mach-O 文件附加 Developer ID、secure timestamp 与 hardened runtime 签名，再交给 Tauri 打包和公证；签名不修改 Release 归档、缓存或上游清单。
-
-本地 Dev 的 effective lock 和 compatibility 由 handoff 派生，写入 ignored 的 `dsh-build-selection-v1.json`；Vite、Sidecar esbuild 与 Rust build.rs 在同一次构建读取该身份。打包 Dev App 与正式 App 都运行这个 Sidecar bundle，只有 `tauri dev` 运行源码。它不改动已提交的版本选择。每个目标有自己的原生 DSH 资产，因此 macOS 双目标构建在目标循环中分别准备 DSH 并重建业务 bundle。`npm run tauri:build:prepared` 只供已调用 prepare 的平台脚本使用；通用直接入口负责自己准备。若绑定版本的 GitHub Release 尚不可用，默认构建会在请求清单时失败；需打 Dev 包时可显式使用 `--dsh-source local --dsh-handoff /absolute/path`（Windows 为 `-DshSource local -DshHandoff`）。本地 handoff 由 MyAgents-dsh 的 `scripts/build-local-handoff.mjs` 生成，先在其仓库完成 setup 并提交源代码即可；本地 Dev 不要求模型密钥或原生模型验收，handoff 标记为待原生验证。该仓库的 `specs/tech_docs/assurance/development-and-local-integration.md` 维护完整入口。
-
-升级正式绑定的 DSH 版本时只编辑 `dsh-release.json` 的版本号。MyAgents 通过 `https://github.com/hAcKlyc/MyAgents-dsh/releases/download/v<version>/manifest.json` 读取发布方维护的四平台清单，按目标核对包大小、archive/handoff/Runtime/compatibility 摘要、共同源码提交、原生模块和 Host 契约，再派生本次 effective lock。Release 的完整字节校验以归档摘要为界，暂存复制失败会回滚旧目录，但不对复制后的每个文件重新计算摘要；本地 handoff 仍逐文件验证。客户端静态生成文件保留为未准备的 source-mode 编译快照，不用旧版本中嵌入的版本号和摘要阻止选定的新 Runtime。运行时检查必要文件和路径，并在进程握手中核对协议身份与 Host 方法表面，不重新遍历交付清单。`dsh-lock.json` 保留未准备的 source-mode 开发身份快照；显式本地 Dev 构建以 handoff 派生的 effective lock 为准。未打包的 `tauri:dev` 沿用 staged Runtime 与 source-mode 路径；`local` 覆盖范围是 `build_dev*` 的打包构建。
-
 `setup.sh` / `setup_windows.ps1` 准备开发依赖与 host 资源；平台 build 脚本检查本次目标并准备安装包。不能把“以前运行过 setup”作为资源就绪依据。两类入口复用资源 helper，由 helper 校验版本、目标、完整性后决定复用或补齐。
 
 Windows Dev 与 Release 都通过 `ensure_claude_sdk_package.ps1 -Stage` 校验当前锁定的 SDK native 包，并把通过校验的 `claude.exe` 暂存到 Tauri 资源目录。暂存先复制、核对 SHA-256 与 PE 签名，再替换旧文件；不能让 Dev 入口沿用上一次构建留下的二进制。应用内置 SDK 包版本与用户 PATH 上独立安装的 `claude` CLI 版本应分别诊断。
@@ -42,7 +34,7 @@ macOS Dev / Release 在构建业务 bundle 前检查已安装的 SDK JS wrapper�
 
 Linux 的 setup 通过 `build_linux.sh --install-deps` 和 `--prepare` 复用资源路径，debug/release 也走该脚本。macOS/Windows 的开发版仍可使用项目 node_modules 提供 sharp/tsx；正式包必须携带自包含资源。
 
-macOS 正式构建完成各目标打包后，收尾步骤使用同一准备入口恢复主机架构的 Node、DSH 和 CLIProxy，并在恢复 DSH 选择后重建业务 bundle。Node 与 DSH 的原生依赖必须属于同一目标，业务 bundle 也必须绑定恢复后的 DSH 身份；只恢复 Node 会让本地启动加载另一架构的 Runtime。此步骤只更新 checkout 的 staging，不修改已经打包的 App；任一准备或业务构建失败都会使脚本失败，重跑准备入口可恢复，不提供跨资源事务回滚。
+macOS 正式构建完成各目标打包后，收尾步骤使用同一准备入口恢复主机架构的 Node 和 CLIProxy，并重建业务 bundle；只恢复部分资源会让本地启动加载另一架构的原生依赖。此步骤只更新 checkout 的 staging，不修改已经打包的 App；任一准备或业务构建失败都会使脚本失败，重跑准备入口可恢复，不提供跨资源事务回滚。
 
 ## macOS 公证上传
 
@@ -60,10 +52,10 @@ Tauri JS event API 与 Rust 生成的注册/清理脚本是成对的依赖契约
 
 ## 业务 bundle 与本次 Runtime 选择一致
 
-`npm run build:assets` 是前端、Sidecar、Bridge、CLI 的组合入口。构建派生的 DSH 契约和身份进入业务 bundle，因此必须在选定本次 target 的 handoff 后执行，不能跨 target 复用上一份 bundle。各产物细节仍属于既有 Vite / esbuild driver。
+`npm run build:assets` 是前端、Sidecar、Bridge、CLI 的组合入口。每个 target 构建前都重新执行，不能跨 target 复用上一份 bundle。各产物细节仍属于既有 Vite / esbuild driver。
 
 - 直接 `npm run tauri:build`：主配置的 `beforeBuildCommand` 调用 `build:assets`。
-- macOS/Windows build：先成功运行 `build:assets`，再用**本次命令的配置覆盖**关闭钩子；不修改持久 Tauri 配置。macOS release 在每个 target loop 中先 prepare DSH 再构建业务 bundle；单目标 Dev/Windows 构建只执行一次。
+- macOS/Windows build：先成功运行 `build:assets`，再用**本次命令的配置覆盖**关闭钩子；不修改持久 Tauri 配置。macOS release 在每个 target loop 中构建业务 bundle；单目标 Dev/Windows 构建只执行一次。
 - Linux build：沿用 Tauri 默认钩子，只执行一次。Linux `--prepare` 仅准备开发资源及 Node 业务 bundle，不生成前端发行包或 Rust 应用。
 
 遗漏显式业务构建后关闭钩子会打包旧产物。`scripts/build-assets.test.mjs` 检查组合入口、失败短路、各平台调用次序以及默认钩子，`scripts/linux-package.test.mjs` 执行隔离的 Linux 入口流程。
@@ -93,7 +85,7 @@ Tauri JS event API 与 Rust 生成的注册/清理脚本是成对的依赖契约
 
 Rust 源码变化由 Cargo dep-info 跟踪，资源/config 由现有 build.rs 与 tauri-build 的 `rerun-if-changed` 跟踪。开发入口不得通过 touch 源文件、修改 LastWriteTime 或删除可执行文件强制重编译；若发现漏跟踪，应修正对应输入声明。打包前清理 bundle/staging 的职责保持独立。
 
-构建脚本读取 checkout 内的输入时，使用执行期 `std::env::var_os("CARGO_MANIFEST_DIR")`；禁止用 `env!` / `option_env!` 将编译脚本时的目录固化进可执行文件。缓存脚本可能来自已删除或仍存在的旧 checkout，后者会静默混用 package、组件 source pin 和 DSH selection。`build-resource-staging.test.mjs` 对主构建脚本及 CLIProxy 校验模块约束这一边界。临时工作树的验证使用独立 Cargo target，不复用主工作区 target；应用和依赖的其它编译期路径也属于各自 checkout，不能据此承诺整个缓存可跨 checkout 共享。
+构建脚本读取 checkout 内的输入时，使用执行期 `std::env::var_os("CARGO_MANIFEST_DIR")`；禁止用 `env!` / `option_env!` 将编译脚本时的目录固化进可执行文件。缓存脚本可能来自已删除或仍存在的旧 checkout，后者会静默混用 package、组件 source pin。`build-resource-staging.test.mjs` 对主构建脚本及 CLIProxy 校验模块约束这一边界。临时工作树的验证使用独立 Cargo target，不复用主工作区 target；应用和依赖的其它编译期路径也属于各自 checkout，不能据此承诺整个缓存可跨 checkout 共享。
 
 平台入口在执行依赖检查、`npm install` / `npm rebuild` 等依赖操作前，必须先以脚本所在目录确定项目并切换 cwd；不能等到 TypeScript 或 Tauri 构建阶段才切换。用绝对路径从另一目录调用开发脚本，也应只检查和更新该脚本所属 checkout 的依赖。上述测试同时覆盖 macOS 开发入口的跨目录初始化和 Windows 开发入口的安装顺序。
 
@@ -111,7 +103,7 @@ Rust 源码变化由 Cargo dep-info 跟踪，资源/config 由现有 build.rs �
 
 ## 下载时限、重试与原始缓存
 
-构建资源的 HTTP 字节获取共用 `build-resource-download.mjs`，版本选择、SHA/签名校验、缓存提交仍由原资源 owner 负责。DSH、Cuse、CLIProxy 默认每次请求（含响应体）30 分钟，最多 5 次尝试（首次请求加 4 次重试），仅临时网络故障和 408/429/500/502/503/504 退避重试。下载时按请求覆盖 Undici 的响应头与正文计时，避免其默认五分钟先于总期限中断；每次资源下载拥有独立的 `EnvHttpProxyAgent`，与 curl/npm 一样读取标准 HTTP_PROXY、HTTPS_PROXY、NO_PROXY 环境配置，完成或失败后关闭连接池，不依赖 Node 与 npm Undici 的全局 dispatcher 兼容性。实际下载需先安装项目 npm 依赖，前置检查与缓存命中不加载 transport 依赖；独立 Rust CI 也先安装锁定依赖再准备资源。永久 HTTP、超限或校验失败不以重复请求掩盖。错误包括请求 URL、已尝试次数与单次时限。
+构建资源的 HTTP 字节获取共用 `build-resource-download.mjs`，版本选择、SHA/签名校验、缓存提交仍由原资源 owner 负责。Cuse、CLIProxy 默认每次请求（含响应体）30 分钟，最多 5 次尝试（首次请求加 4 次重试），仅临时网络故障和 408/429/500/502/503/504 退避重试。下载时按请求覆盖 Undici 的响应头与正文计时，避免其默认五分钟先于总期限中断；每次资源下载拥有独立的 `EnvHttpProxyAgent`，与 curl/npm 一样读取标准 HTTP_PROXY、HTTPS_PROXY、NO_PROXY 环境配置，完成或失败后关闭连接池，不依赖 Node 与 npm Undici 的全局 dispatcher 兼容性。实际下载需先安装项目 npm 依赖，前置检查与缓存命中不加载 transport 依赖；独立 Rust CI 也先安装锁定依赖再准备资源。永久 HTTP、超限或校验失败不以重复请求掩盖。错误包括请求 URL、已尝试次数与单次时限。
 
 文档/语音锁定大资源默认每次 30 分钟，显式更长时限仍保留；先尝试一次 Node transport，临时网络失败后沿原有 curl 代理兼容回退再尝试最多四次，总计不超过五次。curl 每次传输沿用该资源的时限，父进程预算覆盖剩余传输与重试间隔。完整性失败不触发 curl 回退，只有校验成功的文件能进入内容寻址缓存。原有离线命中、旧 cache 迁移与 fingerprint 规则继续有效。
 

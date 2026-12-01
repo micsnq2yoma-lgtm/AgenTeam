@@ -291,9 +291,6 @@ pub(super) fn normalize_runtime_source_name(
     if runtime == "builtin" {
         return "builtin";
     }
-    if runtime == "dsh" {
-        return "integrated";
-    }
     match runtime_source {
         Some("managed-provider") => "managed-provider",
         _ => "system-cli",

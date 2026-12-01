@@ -240,7 +240,6 @@ import {
   ANTIGRAVITY_PERMISSION_MODES,
   CODEX_PERMISSION_MODES,
   coerceModelForRuntime,
-  DSH_PERMISSION_MODES,
   getDefaultRuntimePermissionMode,
   projectPermissionModeForRuntime,
   resolveEffectiveRuntime,
@@ -782,7 +781,7 @@ export default function Chat({
   );
   const currentRuntime = (sessionRuntime as RuntimeType | null) ?? agentRuntime;
   const inheritedModel = availableDefault
-    && (currentRuntime === 'builtin' || currentRuntime === 'dsh')
+    && (currentRuntime === 'builtin')
     && isProviderModelCompatibleWithRuntime(currentRuntime, availableDefault.provider, availableDefault.model)
     ? availableDefault
     : undefined;
@@ -1765,7 +1764,6 @@ export default function Chat({
   const [runtimeDetections, setRuntimeDetections] = useState<RuntimeDetections>(
     {
       builtin: { installed: true },
-      dsh: { installed: false },
       antigravity: { installed: false },
       'claude-code': { installed: false },
       codex: { installed: false },
@@ -1863,14 +1861,9 @@ export default function Chat({
   const defaultRuntimePermissionMode = isPendingSessionId(sessionId)
     ? getDefaultNewSessionPermissionMode(currentRuntime, config.defaultPermissionMode)
     : getDefaultRuntimePermissionMode(currentRuntime);
-  const dshWorkspacePermissionMode =
-    projectPermissionModeForRuntime(currentAgent?.permissionMode, 'dsh') ??
-    projectPermissionModeForRuntime(currentProject?.permissionMode, 'dsh');
   const [runtimePermissionMode, setRuntimePermissionMode] = useState<string>(
     coerceExternalRuntimePermissionForUi(
-      currentRuntime === 'dsh'
-        ? dshWorkspacePermissionMode
-        : currentAgent?.runtimeConfig?.permissionMode,
+      currentAgent?.runtimeConfig?.permissionMode,
       currentRuntime,
     ) ||
       defaultRuntimePermissionMode ||
@@ -1896,40 +1889,30 @@ export default function Chat({
     const cfg = currentAgent?.runtimeConfig as
       | { permissionMode?: string; model?: string }
       | undefined;
-    const saved =
-      currentRuntime === 'dsh'
-        ? dshWorkspacePermissionMode
-        : managedProviderRuntimeActive
-          ? currentAgent?.permissionMode
-          : cfg?.permissionMode;
+    const saved = managedProviderRuntimeActive
+      ? currentAgent?.permissionMode
+      : cfg?.permissionMode;
     const effective = managedProviderRuntimeActive
       ? (projectManagedCodexPermissionToRuntime(saved) ?? 'auto-edit')
       : (coerceExternalRuntimePermissionForUi(saved, currentRuntime) ??
         (defaultRuntimePermissionMode || 'default'));
     setRuntimePermissionMode(effective);
-    setRuntimeModel(
-      currentRuntime === 'dsh'
-        ? undefined
-        : coerceExternalRuntimeModelForUi(cfg?.model, currentRuntime),
-    );
+    setRuntimeModel(coerceExternalRuntimeModelForUi(cfg?.model, currentRuntime));
     // #324 — re-seed effort on runtime transition. RUNTIME_CONFIG_PER_RUNTIME_FIELDS
     // scrubs reasoningEffort on agent runtime change, so a leftover value from a
     // different runtime can't be read here; absent = 'default'.
     setReasoningEffort(
-      currentRuntime === 'dsh'
-        ? (currentAgent?.reasoningEffort ?? 'default')
-        : (coerceReasoningEffortForUi(
-            (cfg as { reasoningEffort?: string } | undefined)?.reasoningEffort,
-            currentRuntime,
-          ) ?? 'default'),
+      coerceReasoningEffortForUi(
+        (cfg as { reasoningEffort?: string } | undefined)?.reasoningEffort,
+        currentRuntime,
+      ) ?? 'default',
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: only re-sync on runtime transitions, not on every currentAgent.runtimeConfig edit
   }, [currentRuntime, isExternalRuntime, managedProviderRuntimeActive]);
 
   // Runtime-specific models and permission modes
   const runtimePermissionModes =
-    currentRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES : currentRuntime === 'dsh'
-      ? DSH_PERMISSION_MODES
+    currentRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES
       : currentRuntime === 'claude-code'
         ? CC_PERMISSION_MODES
         : currentRuntime === 'codex'
@@ -2113,10 +2096,6 @@ export default function Chat({
       currentProvider,
       effectiveModel,
     );
-  const runtimeExecutionUnavailable =
-    currentRuntime === 'dsh' &&
-    runtimeDetections.dsh.readiness !== 'ready' &&
-    runtimeDetections.dsh.readiness !== 'unverified-dev-runtime';
   const effectiveRuntimePermissionMode = isExternalRuntime
     ? (coerceExternalRuntimePermissionForUi(
         runtimePermissionMode,
@@ -2287,7 +2266,7 @@ export default function Chat({
     // than builtinSelection; picker chrome must not select the model authority.
     const launchProviderSelection =
       launchMessage.providerExecutionIdentity ??
-      (currentRuntime === 'builtin' || currentRuntime === 'dsh'
+      (currentRuntime === 'builtin'
         ? launchMessage.builtinSelection
         : undefined);
     // #244 (cross-review W2): when the initialMessage carries no explicit
@@ -3355,7 +3334,6 @@ export default function Chat({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
         isExternalRuntime,
-        usesProductConfiguration: currentRuntime === 'dsh',
         fields: {
           builtinSelection: patch.builtinSelection,
           builtinProviderEnvPolicy: patch.builtinProviderEnvPolicy,
@@ -4805,12 +4783,6 @@ export default function Chat({
         showPinnedProviderUnavailableToast();
         return false;
       }
-      if (runtimeExecutionUnavailable) {
-        toastRef.current.warning(t(runtimeDetectionPending
-          ? 'shell.sessionMenu.runtimeLoading'
-          : 'shell.toasts.runtimeUnavailable'));
-        return false;
-      }
       if (runtimeProviderSelectionIncomplete) {
         toastRef.current.warning(t('shell.toasts.reselectModelFirst'));
         return false;
@@ -4973,7 +4945,6 @@ export default function Chat({
       inputUsesExternalRuntimeControls,
       scrollToBottom,
       pinnedProviderUnavailable,
-      runtimeExecutionUnavailable,
       runtimeDetectionPending,
       runtimeProviderSelectionIncomplete,
       builtinSnapshotProviderSelectionIncomplete,
@@ -5423,7 +5394,7 @@ export default function Chat({
   const managedCodexCompactSupported =
     currentRuntime === 'codex' && managedProviderRuntimeActive;
   const nativeRuntimeCompactSupported =
-    managedCodexCompactSupported || currentRuntime === 'dsh';
+    managedCodexCompactSupported;
   const manualContextCompactSupported =
     currentRuntime === 'builtin' || nativeRuntimeCompactSupported;
   const runtimeClientActionSlashCommands = useMemo(
@@ -5741,8 +5712,7 @@ export default function Chat({
   const supportsAgentStatusPanel =
     currentRuntime === 'builtin' ||
     currentRuntime === 'codex' ||
-    currentRuntime === 'antigravity' ||
-    currentRuntime === 'dsh';
+    currentRuntime === 'antigravity';
   const agentStatusSlot = useMemo(
     () =>
       !supportsAgentStatusPanel ? undefined : (
@@ -5921,7 +5891,7 @@ export default function Chat({
     const rewindSessionId = sessionIdRef.current;
     const isCodexRewind = currentRuntime === 'codex';
     const hasRecoverableNativeRewind =
-      isCodexRewind || currentRuntime === 'dsh';
+      isCodexRewind;
 
     // 1. 乐观更新 UI（瞬时反馈）
     // Pause auto-scroll to prevent animated scrolling during rewind's DOM changes.
@@ -6800,7 +6770,7 @@ export default function Chat({
                       : handleFork
                   }
                   conversationOperations={
-                    currentRuntime === 'codex' || currentRuntime === 'dsh'
+                    currentRuntime === 'codex'
                       ? currentRuntime : 'builtin'
                   }
                   rewindableUserMessageIds={rewindableUserMessageIds}
@@ -6882,16 +6852,11 @@ export default function Chat({
               providers={providerUiProviders}
               providerAvailable={
                 currentProviderAvailableForInput &&
-                !runtimeExecutionUnavailable &&
                 !runtimeProviderSelectionIncomplete
               }
               availableProviderIds={availableProviderIdsForInput}
               providerUnavailableMessage={
-                runtimeExecutionUnavailable
-                  ? t(runtimeDetectionPending
-                      ? 'shell.sessionMenu.runtimeLoading'
-                      : 'shell.toasts.runtimeUnavailable')
-                  : builtinSnapshotProviderSelectionIncomplete
+                builtinSnapshotProviderSelectionIncomplete
                     ? t('shell.toasts.reselectModelFirst')
                     : undefined
               }
@@ -6999,7 +6964,7 @@ export default function Chat({
               onRuntimeModelsRetry={retryRuntimeModels}
               runtimeSupportsImageInput={currentRuntime === 'antigravity' ? systemInitInfo?.supportsImageInput : undefined}
               runtimePermissionModes={
-                currentRuntime === 'dsh' || inputUsesExternalRuntimeControls
+                inputUsesExternalRuntimeControls
                   ? runtimePermissionModes
                   : undefined
               }

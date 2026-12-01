@@ -11,12 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type {
-  RuntimePermissionRule,
-  RuntimePermissionRulesSnapshot,
-} from '../../shared/types/runtime';
 import { PROXY_ENV_KEYS } from '../../shared/proxyScope';
-import { createDshBinding } from '../../shared/integrated-runtimes/identity';
 import {
   getDefaultRuntimePermissionMode,
   getMaxPermissionForRuntime,
@@ -32,7 +27,6 @@ import type {
   InjectedTurnRequest,
 } from '../session-engine/types';
 import type { MirrorPayload } from '../utils/im-mirror';
-let createSessionMetadata: typeof import('../types/session').createSessionMetadata;
 import type {
   AgentRuntime,
   RuntimeProcess,
@@ -122,14 +116,8 @@ class FakeRuntime implements AgentRuntime {
   readonly startSessionInitialMessages: Array<string | undefined> = [];
   readonly startSessionResumeIds: Array<string | undefined> = [];
   readonly startSessionHasHostDispatcher: boolean[] = [];
-  readonly startSessionDshExtensionSkills: string[][] = [];
-  readonly startSessionSystemContexts: Array<
-    SessionStartOptions['systemContext']
-  > = [];
-  readonly replacedDshExtensionSkills: string[][] = [];
   readonly sendMessageRealtimeSteerEligibilities: Array<boolean | undefined> =
     [];
-  dshExtensionReconcileCalls = 0;
   readonly steeredMessages: Array<{
     message: string;
     clientUserMessageId?: string;
@@ -144,12 +132,6 @@ class FakeRuntime implements AgentRuntime {
     decision: string;
     reason?: string;
   }> = [];
-  readonly permissionRuleMutations: Array<{
-    kind: 'add' | 'revoke';
-    value: string;
-  }> = [];
-  private permissionRevisionNumber = 1;
-  private permissionRules: RuntimePermissionRule[] = [];
   getTurnProviderAnalytics?: AgentRuntime['getTurnProviderAnalytics'];
   canSteerMessage?: AgentRuntime['canSteerMessage'];
   steerMessage?: AgentRuntime['steerMessage'];
@@ -184,9 +166,6 @@ class FakeRuntime implements AgentRuntime {
     clientUserMessageId: string;
   }> | null;
   private activeRootRealtimeSteerEligible = false;
-  private pendingDshExtensions: NonNullable<
-    SessionStartOptions['dshExtensions']
-  > | null = null;
 
   constructor(
     private readonly scripts: TurnScript[],
@@ -378,15 +357,10 @@ class FakeRuntime implements AgentRuntime {
     this.effectiveEffort = options.reasoningEffort ?? '';
     this.startSessionInitialMessages.push(options.initialTurn?.message);
     this.startSessionResumeIds.push(options.resumeSessionId);
-    this.startSessionSystemContexts.push(options.systemContext);
     this.startSessionHasHostDispatcher.push(
       Boolean(
-        options.managedCodexExtensions?.hostToolDispatcher ??
-          options.dshExtensions?.hostToolDispatcher,
+        options.managedCodexExtensions?.hostToolDispatcher,
       ),
-    );
-    this.startSessionDshExtensionSkills.push(
-      (options.dshExtensions?.skills ?? []).map((skill) => skill.name),
     );
     const gate = this.startGate;
     if (gate) {
@@ -400,9 +374,7 @@ class FakeRuntime implements AgentRuntime {
       process.requiresPermissionModeRestart = mode => full !== (mode === 'dangerously-skip-permissions');
     }
     process.loadedSkillNames = (
-      options.managedCodexExtensions?.skills ??
-      options.dshExtensions?.skills ??
-      []
+      options.managedCodexExtensions?.skills ?? []
     )
       .map((skill) => skill.name)
       .filter((name) => !this.omittedLoadedSkillNames.has(name));
@@ -428,7 +400,7 @@ class FakeRuntime implements AgentRuntime {
         this.playTurn(options.initialTurn.message);
       }
     };
-    if (this.type === 'dsh' || this.type === 'antigravity') initialize();
+    if (this.type === 'antigravity') initialize();
     else this.defer(initialize);
     return process;
   }
@@ -444,149 +416,12 @@ class FakeRuntime implements AgentRuntime {
       if (this.rejectedSendGate) await this.rejectedSendGate;
       throw new Error('fake dispatch acknowledgement lost');
     }
-    if (this.type === 'dsh') {
-      if (!options?.clientOperationId || !options.clientUserMessageId) {
-        throw new Error('fake DSH dispatch lacks Product operation identity');
-      }
-      this.sendMessageRealtimeSteerEligibilities.push(
-        options.allowRealtimeSteer,
-      );
-      this.activeRootOperation = {
-        clientOperationId: options.clientOperationId,
-        clientUserMessageId: options.clientUserMessageId,
-      };
-      this.activeRootRealtimeSteerEligible =
-        options.allowRealtimeSteer !== false;
-    }
     this.emitRootTurnAdmission(options?.clientUserMessageId);
     this.playTurn(message);
   }
 
-  async replaceDshExtensions(
-    process: RuntimeProcess,
-    extensions: NonNullable<SessionStartOptions['dshExtensions']>,
-  ) {
-    const revision = `myagents-dsh-v2:${extensions.revision}`;
-    this.replacedDshExtensionSkills.push(
-      extensions.skills.map((skill) => skill.name),
-    );
-    if (this.activeRootOperation) {
-      this.pendingDshExtensions = extensions;
-      return {
-        desiredRevision: revision,
-        effectiveRevision: null,
-        state: 'deferred_until_idle' as const,
-        components: [...(extensions.components ?? [])],
-      };
-    }
-    process.loadedSkillNames = extensions.skills.map((skill) => skill.name);
-    return {
-      desiredRevision: revision,
-      effectiveRevision: revision,
-      state: 'applied' as const,
-      components: [...(extensions.components ?? [])],
-    };
-  }
-
-  async reconcileDshExtensions(process: RuntimeProcess) {
-    this.dshExtensionReconcileCalls += 1;
-    const extensions = this.pendingDshExtensions;
-    if (!extensions) return null;
-    if (this.activeRootOperation) {
-      return {
-        desiredRevision: `myagents-dsh-v2:${extensions.revision}`,
-        effectiveRevision: null,
-        state: 'deferred_until_idle' as const,
-        components: [...(extensions.components ?? [])],
-      };
-    }
-    this.pendingDshExtensions = null;
-    process.loadedSkillNames = extensions.skills.map((skill) => skill.name);
-    const revision = `myagents-dsh-v2:${extensions.revision}`;
-    return {
-      desiredRevision: revision,
-      effectiveRevision: revision,
-      state: 'applied' as const,
-      components: [...(extensions.components ?? [])],
-    };
-  }
-
   async compactContext(): Promise<void> {
     this.compactCalls += 1;
-  }
-
-  async listPermissionRules(): Promise<RuntimePermissionRulesSnapshot> {
-    return {
-      permissionMode: 'acceptEdits',
-      autoAllowTools: ['Read'],
-      revision: `permission-revision-${this.permissionRevisionNumber}`,
-      rules: [...this.permissionRules],
-    };
-  }
-
-  async addPermissionRule(
-    _process: RuntimeProcess,
-    input: Readonly<{
-      expectedRevision: string;
-      tool: string;
-      permissionClass: string;
-      target: string;
-    }>,
-  ) {
-    if (
-      input.expectedRevision !==
-      `permission-revision-${this.permissionRevisionNumber}`
-    ) {
-      throw new Error('permission_revision_stale');
-    }
-    this.permissionRevisionNumber += 1;
-    const rule: RuntimePermissionRule = {
-      ruleId: `rule-${this.permissionRevisionNumber}`,
-      revision: `permission-revision-${this.permissionRevisionNumber}`,
-      tool: input.tool,
-      permissionClass: input.permissionClass,
-      target: input.target,
-      origin: 'root',
-      createdAt: 1_000,
-      expiresAt: 2_000,
-    };
-    this.permissionRules = [rule];
-    this.permissionRuleMutations.push({ kind: 'add', value: input.target });
-    return { state: 'applied' as const, revision: rule.revision, rule };
-  }
-
-  async revokePermissionRule(
-    _process: RuntimeProcess,
-    input: Readonly<{ expectedRevision: string; ruleId: string }>,
-  ) {
-    if (
-      input.expectedRevision !==
-      `permission-revision-${this.permissionRevisionNumber}`
-    ) {
-      throw new Error('permission_revision_stale');
-    }
-    this.permissionRevisionNumber += 1;
-    this.permissionRules = this.permissionRules.filter(
-      (rule) => rule.ruleId !== input.ruleId,
-    );
-    this.permissionRuleMutations.push({ kind: 'revoke', value: input.ruleId });
-    return {
-      state: 'applied' as const,
-      revision: `permission-revision-${this.permissionRevisionNumber}`,
-    };
-  }
-
-  getActiveRootOperation(): Readonly<{
-    clientOperationId: string;
-    clientUserMessageId: string;
-    realtimeSteerEligible?: boolean;
-  }> | null {
-    return this.activeRootOperation
-      ? {
-          ...this.activeRootOperation,
-          realtimeSteerEligible: this.activeRootRealtimeSteerEligible,
-        }
-      : null;
   }
 
   async setModel(_process: RuntimeProcess, model: string | undefined): Promise<void> {
@@ -727,7 +562,7 @@ class FakeRuntime implements AgentRuntime {
 
   private emitRootTurnAdmission(clientUserMessageId?: string): void {
     if (
-      (!this.branchConversation && this.type !== 'dsh') ||
+      !this.branchConversation ||
       !clientUserMessageId
     )
       return;
@@ -777,41 +612,12 @@ class FakeRuntime implements AgentRuntime {
 
   private emit(event: Parameters<UnifiedEventCallback>[0]): void {
     if (!this.callback) throw new Error('fake runtime callback not installed');
-    const projected =
-      event.kind === 'turn_complete' &&
-      this.type === 'dsh' &&
-      this.activeRootOperation
-        ? {
-            ...event,
-            clientOperationId: this.activeRootOperation.clientOperationId,
-          }
-        : event;
+    const projected = event;
     if (event.kind === 'turn_complete') {
       this.activeRootOperation = null;
       this.activeRootRealtimeSteerEligible = false;
     }
     this.callback(projected);
-  }
-
-  emitPermissionDiagnostics(): void {
-    this.emit({
-      kind: 'runtime_diagnostics',
-      diagnostics: {
-        runtime: 'dsh',
-        runtimeSource: 'integrated',
-        effectiveEnv: { cwd: '/workspace' },
-        status: { mcpServers: 'ok' },
-        permissions: {
-          desiredProductMode: 'auto',
-          desiredRuntimeMode: 'acceptEdits',
-          effectiveRuntimeMode: 'acceptEdits',
-          policyRevision: `permission-revision-${this.permissionRevisionNumber}`,
-          ruleCount: this.permissionRules.length,
-          state: 'applied',
-        },
-        timestamp: '2026-08-30T00:00:00.000Z',
-      },
-    });
   }
 
   private defer(fn: () => void, delayMs = 0): void {
@@ -880,7 +686,6 @@ async function createHarness(
   } = {},
 ): Promise<Harness> {
   vi.resetModules();
-  ({ createSessionMetadata } = await import('../types/session'));
   const home = mkdtempSync(join(tmpdir(), 'myagents-external-mock-'));
   mkdirSync(join(home, '.agenteam'), { recursive: true });
   for (const name of REQUIRED_SYSTEM_SKILLS) {
@@ -995,11 +800,9 @@ async function createHarness(
   runtime.type = options.runtimeType ?? 'codex';
   vi.doMock('./factory', () => ({
     getCurrentRuntimeSource: () =>
-      options.runtimeSource ??
-      (options.runtimeType === 'dsh' ? 'integrated' : 'system-cli'),
+      options.runtimeSource ?? 'system-cli',
     getCurrentRuntimeType: () => runtime.type,
     getExternalRuntime: () => runtime,
-    isDshRuntime: (type: RuntimeType | undefined) => type === 'dsh',
     isExternalRuntime: (type: RuntimeType | undefined) =>
       Boolean(type && type !== 'builtin'),
     isRuntimeSupported: () => true,
@@ -1170,110 +973,6 @@ function desktopRequest(
 }
 
 describe('Runtime turn analytics', () => {
-  it.each(['fresh', 'orphaned-native'] as const)('creates and resumes an Intel Mac DSH Session from %s state', async (birthState) => {
-    const harness = await createHarness([
-      { kind: 'success', text: 'first Intel answer' },
-      { kind: 'success', text: 'resumed Intel answer' },
-    ], {
-      runtimeType: 'dsh', runtimeSource: 'integrated',
-      config: { defaultProviderId: 'deepseek', providerApiKeys: { deepseek: 'synthetic-test-key' } },
-    });
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-    vi.spyOn(process, 'arch', 'get').mockReturnValue('x64');
-    const sessionId = `dsh-intel-${birthState}`;
-    const workspacePath = join(harness.home, 'workspace');
-    if (birthState === 'orphaned-native') {
-      // Old builds could create a native ID, then reject the Product snapshot.
-      // Reopening after upgrade must not resume that unbound native identity.
-      harness.externalSession.setRuntimeSessionId('old-unbound-native');
-      await expect(harness.externalSession.restoreExternalSessionState(
-        sessionId, workspacePath, { type: 'desktop' },
-      )).resolves.toEqual({ success: true });
-    }
-    const request = (text: string): DesktopMessageRequest => ({
-      ...desktopRequest(sessionId, workspacePath, text),
-      providerRoute: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-flash' },
-      model: 'deepseek-flash', permissionMode: 'full-autonomous',
-    });
-    const first = await harness.engine.sendDesktopMessage(request('first Intel question'));
-    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    const metadata = harness.sessionStore.getSessionMetadata(sessionId);
-    expect(metadata).toMatchObject({
-      runtime: 'dsh', runtimeSource: 'integrated', runtimeSessionId: expect.any(String),
-      runtimeBinding: { family: 'integrated', id: 'dsh', platformTarget: 'darwin-x64' },
-      providerId: 'deepseek', model: 'deepseek-flash',
-    });
-    expect(harness.runtime.startSessionResumeIds).toEqual([undefined]);
-    await harness.externalSession.stopExternalSession();
-    await expect(harness.externalSession.restoreExternalSessionState(
-      sessionId, workspacePath, { type: 'desktop' },
-    )).resolves.toEqual({ success: true });
-    const second = await harness.engine.sendDesktopMessage(request('second Intel question'));
-    await expect(second.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(harness.runtime.startSessionResumeIds).toEqual([undefined, metadata?.runtimeSessionId]);
-    const restored = await harness.sessionStore.getSessionData(sessionId);
-    const answers = restored?.messages.filter(message => message.role === 'assistant').map(message => message.content);
-    expect(answers).toEqual([
-      expect.stringContaining('first Intel answer'),
-      expect.stringContaining('resumed Intel answer'),
-    ]);
-  });
-
-  it('carries the DSH desktop Provider through native startup, birth and config adoption', async () => {
-    const harness = await createHarness([{ kind: 'success', text: 'selected Provider answer' }], {
-      runtimeType: 'dsh', runtimeSource: 'integrated',
-      config: { defaultProviderId: 'deepseek', providerApiKeys: { deepseek: 'synthetic-default', 'zhipu-ai': 'synthetic-selected' } },
-    });
-    const sessionId = 'dsh-carried-provider';
-    const route = { kind: 'provider', providerId: 'zhipu-ai', model: 'glm-5.3' } as const;
-    const start = harness.runtime.startSession.bind(harness.runtime);
-    const nativeStart = vi.spyOn(harness.runtime, 'startSession').mockImplementation(async (options, events) => {
-      expect(harness.sessionStore.getSessionMetadata(sessionId)).toBeNull();
-      expect(options.providerRoute).toEqual(route);
-      return start(options, events);
-    });
-    const request = desktopRequest(sessionId, join(harness.home, 'workspace'), 'selected Provider question');
-    Object.assign(request, { providerRoute: route, model: route.model, permissionMode: 'workspace-autonomous' });
-    const receipt = await harness.engine.sendDesktopMessage(request);
-    await expect(receipt.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(nativeStart).toHaveBeenCalledOnce();
-    expect(harness.sessionStore.getSessionMetadata(sessionId)).toMatchObject({
-      providerRoute: route, providerId: route.providerId, model: route.model, configSnapshotAt: expect.any(String),
-    });
-    expect(harness.engine.getSessionConfigSnapshot()).toMatchObject({ providerRoute: route, providerId: route.providerId });
-    const restored = await harness.sessionStore.getSessionData(sessionId);
-    expect(restored?.messages.find(message => message.role === 'assistant')?.content).toContain('selected Provider answer');
-  });
-
-  it('uses DSH execution Provider attribution and preserves unknown usage', async () => {
-    const harness = await createHarness([
-      { kind: 'success', text: 'answer', usage: { inputTokens: 12, outputTokens: 0 } },
-    ], { runtimeType: 'dsh', runtimeSource: 'integrated' });
-    harness.runtime.getTurnProviderAnalytics = () => ({
-      provider_id: 'deepseek', provider_name: 'DeepSeek', api_protocol: 'anthropic',
-      provider_api_protocol: 'anthropic', provider_api_family: 'anthropic-messages',
-      provider_base_url: 'https://api.deepseek.com/anthropic',
-    });
-    const request = desktopRequest('dsh-analytics', join(harness.home, 'workspace'), 'hello');
-    request.permissionMode = 'workspace-autonomous';
-    const receipt = await harness.engine.sendDesktopMessage(request);
-    await expect(receipt.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(harness.analyticsEvents).toEqual([
-      { event: 'ai_turn_complete', params: expect.objectContaining({
-        session_id: 'dsh-analytics', source: 'desktop', runtime: 'dsh', runtime_source: 'integrated',
-        model: 'gpt-5-codex', provider_id: 'deepseek', provider_name: 'DeepSeek',
-        api_protocol: 'anthropic', provider_api_family: 'anthropic-messages',
-        provider_base_url: 'https://api.deepseek.com/anthropic', input_tokens: 12, output_tokens: 0,
-      }) },
-    ]);
-    expect(harness.analyticsEvents[0].params.cache_read_tokens).toBeUndefined();
-    expect(harness.analyticsEvents[0].params.cache_creation_tokens).toBeUndefined();
-  });
-
   it('freezes Provider metadata before asynchronous transcript persistence', async () => {
     const harness = await createHarness([{ kind: 'success', text: 'answer' }]);
     const provider = {
@@ -1309,9 +1008,8 @@ describe('Runtime turn analytics', () => {
   });
 
   it.each(['failed', 'interrupted'] as const)('does not report %s turns as successful completion', async status => {
-    const harness = await createHarness([{ kind: 'failure', status, error: 'fake failure', usage: { inputTokens: 12, outputTokens: 3 } }], { runtimeType: 'dsh' });
+    const harness = await createHarness([{ kind: 'failure', status, error: 'fake failure', usage: { inputTokens: 12, outputTokens: 3 } }], {});
     const request = desktopRequest('terminal-analytics', join(harness.home, 'workspace'), 'hello');
-    request.permissionMode = 'workspace-autonomous';
     const receipt = await harness.engine.sendDesktopMessage(request);
     await receipt.dispatchAcceptance;
     await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
@@ -1331,41 +1029,6 @@ describe('Runtime turn analytics', () => {
   });
 });
 
-async function restorePersistedDshSession(
-  harness: Harness,
-  sessionId: string,
-  workspacePath: string,
-): Promise<void> {
-  mkdirSync(workspacePath, { recursive: true });
-  await harness.sessionStore.saveSessionMetadata(
-    createSessionMetadata(workspacePath, {
-      id: sessionId,
-      runtimeBinding: createDshBinding('darwin-arm64'),
-      runtimeSessionId: `runtime-${sessionId}`,
-      configSnapshotAt: '2026-09-05T00:00:00.000Z',
-    }),
-  );
-  const transcript =
-    await harness.sessionStore.loadSessionTranscript(sessionId);
-  await expect(
-    harness.sessionStore.appendSessionMessages(sessionId, transcript.cursor, [
-      {
-        id: `user-${sessionId}`,
-        role: 'user',
-        content: 'existing DSH turn',
-        timestamp: '2026-09-05T00:00:00.000Z',
-      },
-    ]),
-  ).resolves.toMatchObject({ ok: true });
-  await expect(
-    harness.externalSession.restoreExternalSessionState(
-      sessionId,
-      workspacePath,
-      { type: 'desktop' },
-    ),
-  ).resolves.toEqual({ success: true });
-}
-
 type TestInjectedTurnRequest = Omit<
   InjectedTurnRequest,
   'assistantChannelDelivery'
@@ -1375,7 +1038,6 @@ type TestInjectedTurnRequest = Omit<
 function runInjectedTurn(harness: Harness, request: TestInjectedTurnRequest) {
   return harness.engine.runInjectedTurn({
     assistantChannelDelivery: 'none',
-    ...(harness.runtime.type === 'dsh' ? { permissionMode: getMaxPermissionForRuntime('dsh') } : {}),
     ...request,
   });
 }
@@ -6293,7 +5955,7 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
-  it.each(['dsh', 'claude-code', 'codex'] as const)('keeps the %s IM reply open when structured questions are unavailable (#675)', async runtimeType => {
+  it.each(['claude-code', 'codex'] as const)('keeps the %s IM reply open when structured questions are unavailable (#675)', async runtimeType => {
     const harness = await createHarness([{ kind: 'silent' }, { kind: 'success', text: 'continued after clarification' }], { runtimeType });
     const sessionId = 'im-question-unavailable';
     const workspacePath = join(harness.home, 'workspace');
@@ -6332,7 +5994,7 @@ describe('external SessionEngine with fake runtime', () => {
     unsubscribe();
   });
 
-  it.each((['claude-code', 'dsh', 'codex'] as const).flatMap(runtimeType =>
+  it.each((['claude-code', 'codex'] as const).flatMap(runtimeType =>
     (['native-card', 'text'] as const).flatMap(capability => (['answer', 'cancel'] as const).map(action => ({ runtimeType, capability, action }))),
   ))('retains $runtimeType $capability question $action semantics', async ({ runtimeType, capability, action }) => {
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType });
@@ -6362,65 +6024,6 @@ describe('external SessionEngine with fake runtime', () => {
     expect(events.filter(type => ['complete', 'error', 'cancelled'].includes(type))).toHaveLength(1);
     expect(harness.externalSession.hasPendingExternalAskUserQuestion('card-tool')).toBe(false);
     unsubscribe();
-  });
-
-  it('resumes the same DSH IM session after a config recovery fence without replaying rejected input', async () => {
-    const harness = await createHarness([
-      { kind: 'success', text: 'first reply' },
-      { kind: 'success', text: 'reply after recovery' },
-    ], { runtimeType: 'dsh' });
-    const sessionId = 'dsh-im-config-fence';
-    const workspacePath = join(harness.home, 'workspace');
-    const request = (message: string) => ({ message, requestId: message, sessionId, workspacePath,
-      scenario: { type: 'agent-channel' as const, platform: 'openclaw-weixin', sourceType: 'private' as const },
-      permissionMode: 'approval-required', model: 'deepseek-flash', metadataBirthPending: true });
-    const first = await harness.engine.enqueueImMessage(request('first'));
-    await first.dispatchAcceptance;
-    await harness.engine.waitIdle(2_000, 10);
-    vi.spyOn(harness.runtime, 'getConfigCapabilities').mockReturnValue({
-      model: 'live_session_rpc', permissionMode: 'next_turn_state', reasoningEffort: 'next_turn_state',
-    });
-    vi.spyOn(harness.runtime, 'setModel').mockImplementationOnce(async process => {
-      // ProcessHost owns the native code -> terminal event translation; its
-      // unit regression verifies this boundary. Exercise the real lifecycle
-      // owner here while a message-snapshot config call is still in flight.
-      process.kill();
-      const error = Object.assign(new Error('product-operation durability became uncertain'), { code: 'session_recovery_required' });
-      harness.runtime.emitForTest({ kind: 'session_complete', subtype: 'error', result: error.message });
-      throw error;
-    });
-    const rejected = await harness.engine.enqueueImMessage(request('rejected before dispatch'));
-    expect(rejected.success).toBe(false);
-    expect(harness.runtime.sentMessages).toEqual(['first']);
-    expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(false);
-    const next = await harness.engine.enqueueImMessage(request('new input'));
-    expect(next.success).toBe(true);
-    await next.dispatchAcceptance;
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(harness.runtime.startSessionResumeIds).toEqual([undefined, 'fake-thread-1']);
-    expect(harness.runtime.sentMessages).toEqual(['first', 'new input']);
-    expect(harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId).toBe('fake-thread-1');
-  });
-
-  it.each(['private', 'group'] as const)('offers /new only to private peers when DSH resume fails (%s)', async sourceType => {
-    const harness = await createHarness([{ kind: 'success', text: 'old reply' }], { runtimeType: 'dsh' });
-    const sessionId = 'dsh-im-resume-failed';
-    const workspacePath = join(harness.home, 'workspace');
-    const request = (requestId: string) => ({ message: 'follow up', requestId, sessionId, workspacePath,
-      scenario: { type: 'agent-channel' as const, platform: 'feishu', sourceType },
-      permissionMode: 'full-auto', model: 'deepseek-flash', metadataBirthPending: true });
-    const first = await harness.engine.enqueueImMessage(request('first'));
-    await first.dispatchAcceptance;
-    await harness.engine.waitIdle(2_000, 10);
-    await harness.externalSession.stopExternalSession();
-    vi.spyOn(harness.runtime, 'startSession').mockRejectedValueOnce(new Error('synthetic native resume failure'));
-    const result = await harness.engine.enqueueImMessage(request('failed-resume'));
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error?.includes('/new')).toBe(sourceType === 'private');
-      expect(result.error).toContain('synthetic native resume failure');
-    }
-    expect(harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId).toBe('fake-thread-1');
   });
 
   it('admits consecutive IM follow-ups immediately and drains them FIFO at turn boundaries', async () => {
@@ -6482,7 +6085,7 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
-  it.each(['dsh', 'codex'] as const)('admits %s IM follow-ups in the active turn and settles every request once', async runtimeType => {
+  it.each(['codex'] as const)('admits %s IM follow-ups in the active turn and settles every request once', async runtimeType => {
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType, realtimeSteering: true, config: { chatQueueResponseMode: 'realtime' } });
     const sessionId = `im-realtime-${runtimeType}`;
     const { imEventBus } = await import('../utils/im-event-bus');
@@ -6517,7 +6120,7 @@ describe('external SessionEngine with fake runtime', () => {
     } finally { unsubscribe(); }
   });
 
-  it.each((['dsh', 'codex'] as const).flatMap(runtimeType =>
+  it.each((['codex'] as const).flatMap(runtimeType =>
     (['consumed-cancel', 'pending-cancel', 'unconfirmed', 'rejected'] as const).map(outcome => ({ runtimeType, outcome })),
   ))('settles realtime IM lifecycle from a desktop turn (%j)', async ({ runtimeType, outcome }) => {
     const harness = await createHarness([{ kind: 'silent' }], {
@@ -6545,21 +6148,14 @@ describe('external SessionEngine with fake runtime', () => {
         await waitFor(() => imRequestRegistry.get('im-follow-up')?.status === 'running', 'IM native consumption');
         await expect(harness.engine.cancelImRequest('im-follow-up', 'user')).resolves.toEqual({ aborted: true, mode: 'running' });
       } else if (outcome === 'pending-cancel') {
-        if (runtimeType === 'dsh') harness.runtime.cancelSteeredMessage = async () => 'cancelled';
         await expect(harness.engine.cancelImRequest('im-follow-up', 'user')).resolves.toMatchObject({ aborted: true });
       } else if (outcome === 'unconfirmed') {
         harness.runtime.emitForTest({ kind: 'turn_complete', status: 'success', result: 'Desktop answer' });
-        if (runtimeType === 'dsh') {
-          // DSH's durable input receipt, rather than a turn-terminal guess,
-          // decides whether an admitted but unconsumed input was cancelled.
-          expect(imRequestRegistry.get('im-follow-up')).toBeDefined();
-          harness.runtime.emitForTest({ kind: 'user_message_cancelled', clientUserMessageId: harness.runtime.steeredMessages[0].clientUserMessageId! });
-        }
       }
       await waitFor(() => events.some(event => ['error', 'cancelled'].includes(event.type)), 'IM exact terminal');
       const terminals = events.filter(event => ['error', 'cancelled', 'complete'].includes(event.type));
       expect(terminals).toHaveLength(1);
-      expect(terminals[0]).toMatchObject({ requestId: 'im-follow-up', type: outcome.endsWith('cancel') || (runtimeType === 'dsh' && outcome === 'unconfirmed') ? 'cancelled' : 'error' });
+      expect(terminals[0]).toMatchObject({ requestId: 'im-follow-up', type: outcome.endsWith('cancel') ? 'cancelled' : 'error' });
       expect(imRequestRegistry.get('im-follow-up')).toBeUndefined();
       expect(harness.runtime.sentMessages).toEqual(['desktop work']);
       // Late duplicate receipts cannot attach the retired request to another turn.
@@ -6568,8 +6164,8 @@ describe('external SessionEngine with fake runtime', () => {
     } finally { unsubscribe(); }
   });
 
-  it.each(['waiting-steer', 'demoted-steer', 'durable-stop'] as const)('settles realtime IM cancellation at its operation owner: %s', async phase => {
-    const runtimeType = phase === 'durable-stop' ? 'dsh' : 'codex';
+  it.each(['waiting-steer', 'demoted-steer'] as const)('settles realtime IM cancellation at its operation owner: %s', async phase => {
+    const runtimeType = 'codex';
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType, realtimeSteering: true,
       deferSteerSuccess: phase === 'waiting-steer', rejectSteerUnavailable: phase === 'demoted-steer', config: { chatQueueResponseMode: 'realtime' } });
     const sessionId = `im-owner-${phase}`, workspacePath = join(harness.home, 'workspace');
@@ -6584,14 +6180,6 @@ describe('external SessionEngine with fake runtime', () => {
     try {
       const first = await harness.engine.sendDesktopMessage({ ...desktopRequest(sessionId, workspacePath, 'desktop'), permissionMode: getMaxPermissionForRuntime(runtimeType), model: undefined });
       await first.dispatchAcceptance;
-      if (phase === 'durable-stop') {
-        const original = harness.runtime.steerMessage!.bind(harness.runtime);
-        harness.runtime.steerMessage = async (process, message, images, options) => {
-          await options?.beforeDispatch?.({ clientOperationId: options.clientOperationId!, inputFingerprint: 'a'.repeat(64) });
-          await original(process, message, images, options);
-          if (options?.beforeDispatch) throw new Error('uncertain transport after durable input');
-        };
-      }
       const second = await harness.engine.enqueueImMessage(request('im-owner-second'));
       await waitFor(() => harness.runtime.steeredMessages.length === 1, 'first steer dispatch');
       let target = 'im-owner-second';
@@ -6602,24 +6190,10 @@ describe('external SessionEngine with fake runtime', () => {
         harness.runtime.releaseSteerSuccess();
         await third.dispatchAcceptance;
         expect(harness.runtime.steeredMessages.map(item => item.message)).toEqual(['im-owner-second']);
-      } else if (phase === 'demoted-steer') {
+      } else {
         await waitFor(() => harness.engine.getQueueStatus().some(item => item.messagePreview === target), 'demoted queue ownership');
         await expect(harness.engine.cancelImRequest(target, 'user')).resolves.toMatchObject({ aborted: true, mode: 'queued' });
         await second.dispatchAcceptance;
-      } else {
-        await second.dispatchAcceptance;
-        const saved = harness.sessionStore.getSessionMetadata(sessionId)?.pendingDshInputs?.[0];
-        expect(saved).toBeDefined();
-        await harness.engine.stopTurn();
-        expect(imRequestRegistry.get(target)).toBeUndefined();
-        // Native journal remains authoritative for transcript reconciliation,
-        // while the stopped IM request has already released its reply lease.
-        expect(harness.sessionStore.getSessionMetadata(sessionId)?.pendingDshInputs?.[0]?.clientUserMessageId).toBe(saved!.clientUserMessageId);
-        harness.runtime.cancelSteeredMessage = async (_process, input) => {
-          harness.runtime.emitForTest({ kind: 'user_message_cancelled', clientUserMessageId: input.clientUserMessageId });
-          return 'cancelled';
-        };
-        await expect(harness.engine.cancelQueuedMessage(saved!.queueId)).resolves.toMatchObject({ status: 'cancelled' });
       }
       const terminals = events.filter(event => event.requestId === target && ['error', 'cancelled', 'complete'].includes(event.type));
       expect(terminals).toEqual([expect.objectContaining({ requestId: target, type: 'cancelled' })]);
@@ -6628,8 +6202,8 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
   it.each([{ mode: 'turn', boundary: false }, { mode: 'realtime', boundary: true }] as const)('keeps IM explicit next-turn constraints (%j)', async ({ mode, boundary }) => {
-    const harness = await createHarness([{ kind: 'success', text: 'first answer', completeDelayMs: 150 }, { kind: 'success', text: 'second answer' }], { runtimeType: 'dsh', realtimeSteering: true, config: { chatQueueResponseMode: mode } });
-    const request = (message: string, requestId: string) => ({ message, requestId, sessionId: 'im-turn-mode', workspacePath: join(harness.home, 'workspace'), scenario: { type: 'agent-channel' as const, platform: 'feishu', sourceType: 'private' as const }, permissionMode: getMaxPermissionForRuntime('dsh'), metadataBirthPending: true });
+    const harness = await createHarness([{ kind: 'success', text: 'first answer', completeDelayMs: 150 }, { kind: 'success', text: 'second answer' }], { runtimeType: 'codex', realtimeSteering: true, config: { chatQueueResponseMode: mode } });
+    const request = (message: string, requestId: string) => ({ message, requestId, sessionId: 'im-turn-mode', workspacePath: join(harness.home, 'workspace'), scenario: { type: 'agent-channel' as const, platform: 'feishu', sourceType: 'private' as const }, permissionMode: getMaxPermissionForRuntime('codex'), metadataBirthPending: true });
     await harness.engine.enqueueImMessage(request('first', 'turn-first'));
     const second = await harness.engine.enqueueImMessage({ ...request('second', 'turn-second'), turnBoundaryOnly: boundary });
     expect(harness.runtime.steeredMessages).toEqual([]);
@@ -7503,7 +7077,7 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
-  it.each(['dsh', 'codex', 'claude-code'] as const)('keeps unbound desktop prompts free of Agent channel context through %s', async runtimeType => {
+  it.each(['codex', 'claude-code'] as const)('keeps unbound desktop prompts free of Agent channel context through %s', async runtimeType => {
     vi.doMock('../tools/channel-messaging', async original => ({
       ...await original<typeof import('../tools/channel-messaging')>(),
       readChannelPromptOptions: async () => ({ channelBound: false }),
@@ -8705,288 +8279,6 @@ describe('external SessionEngine with fake runtime', () => {
     ).toEqual(forked?.messages);
   });
 
-  it('queues DSH Agent and MCP sync until the Product Session owner is bound', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-
-    await expect(
-      harness.externalSession.handleExternalAgentsChange(),
-    ).resolves.toMatchObject({
-      success: true,
-      extensionStatus: {
-        state: 'pending_next_start',
-        components: [
-          {
-            component: 'agents',
-            code: 'awaiting_product_session_owner',
-          },
-        ],
-      },
-    });
-    await expect(
-      harness.externalSession.handleExternalMcpServersChange([]),
-    ).resolves.toMatchObject({
-      success: true,
-      servers: [],
-      extensionStatus: {
-        state: 'pending_next_start',
-        components: [
-          {
-            component: 'mcp',
-            code: 'awaiting_product_session_owner',
-          },
-        ],
-      },
-    });
-    expect(harness.runtime.startSessionInitialMessages).toHaveLength(0);
-  });
-
-
-  it('creates a fresh DSH native Session only when the first Product turn is sent', async () => {
-    const harness = await createHarness(
-      [{ kind: 'success', text: 'first DSH answer' }],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-materialized-before-first-turn';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    await expect(
-      harness.externalSession.prewarmExternalSession({
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-      }),
-    ).resolves.toEqual({
-      prewarmed: false,
-      reason: 'Fresh DSH Session starts with the first Product turn',
-    });
-    expect(harness.runtime.startSessionInitialMessages).toEqual([]);
-
-    await harness.sessionStore.saveSessionMetadata(
-      createSessionMetadata(workspacePath, {
-        id: sessionId,
-        runtimeBinding: createDshBinding('darwin-arm64'),
-        runtimeSessionId: 'provisional-dsh-session',
-        configSnapshotAt: '2026-09-05T00:00:00.000Z',
-        model: 'deepseek-v4-pro',
-      }),
-    );
-    await expect(
-      harness.externalSession.restoreExternalSessionState(
-        sessionId,
-        workspacePath,
-        { type: 'desktop' },
-      ),
-    ).resolves.toEqual({ success: true });
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId,
-    ).toBe('');
-
-    await expect(
-      harness.externalSession.prewarmExternalSession({
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        model: 'deepseek-v4-pro',
-      }),
-    ).resolves.toEqual({
-      prewarmed: false,
-      reason: 'Fresh DSH Session starts with the first Product turn',
-    });
-    expect(harness.runtime.startSessionInitialMessages).toEqual([]);
-    expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(false);
-
-    const sent = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'create DSH on first send'),
-      model: 'deepseek-v4-pro',
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    await expect(sent.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.startSessionResumeIds).toEqual([undefined]);
-    expect(harness.runtime.startSessionInitialMessages).toEqual([undefined]);
-    expect(harness.runtime.sentMessages).toEqual(['create DSH on first send']);
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId,
-    ).toBe('fake-thread-1');
-  });
-
-
-  it('queues a new Product turn behind the exact active DSH operation recovered on resume', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          text: 'recovered turn finished',
-          completeDelayMs: 20,
-        },
-        { kind: 'success', text: 'new turn finished' },
-      ],
-      {
-        runtimeType: 'dsh',
-        recoveredActiveRoot: {
-          clientOperationId: 'operation-before-restart',
-          clientUserMessageId: 'user-before-restart',
-        },
-      },
-    );
-    const sessionId = 'session-dsh-active-takeover';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-    await harness.sessionStore.saveSessionMetadata(
-      createSessionMetadata(workspacePath, {
-        id: sessionId,
-        runtimeBinding: createDshBinding('darwin-arm64'),
-        runtimeSessionId: 'runtime-dsh-active-takeover',
-        configSnapshotAt: '2026-08-30T00:00:00.000Z',
-      }),
-    );
-    const transcript =
-      await harness.sessionStore.loadSessionTranscript(sessionId);
-    await expect(
-      harness.sessionStore.appendSessionMessages(sessionId, transcript.cursor, [
-        {
-          id: 'user-before-restart',
-          role: 'user',
-          content: 'work that survived the Host restart',
-          timestamp: '2026-08-30T00:00:00.000Z',
-        },
-      ]),
-    ).resolves.toMatchObject({ ok: true });
-
-    await expect(
-      harness.externalSession.restoreExternalSessionState(
-        sessionId,
-        workspacePath,
-        { type: 'desktop' },
-      ),
-    ).resolves.toEqual({ success: true });
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'run only after recovered work',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.startSessionResumeIds).toEqual([
-      'runtime-dsh-active-takeover',
-    ]);
-    expect(harness.runtime.startSessionInitialMessages).toEqual([undefined]);
-    expect(harness.runtime.sentMessages).toEqual([
-      '__recovered_active_turn__',
-      'run only after recovered work',
-    ]);
-    expect((await harness.sessionStore.getSessionData(sessionId))?.messages).toEqual([
-      expect.objectContaining({ id: 'user-before-restart', role: 'user' }),
-      expect.objectContaining({
-        role: 'assistant',
-        content: expect.stringContaining('recovered turn finished'),
-        runtimeTurnAnchor: {
-          turnId: 'fake-turn-1',
-          rootUserMessageId: 'user-before-restart',
-        },
-      }),
-      expect.objectContaining({
-        role: 'user',
-        content: 'run only after recovered work',
-      }),
-      expect.objectContaining({
-        role: 'assistant',
-        content: expect.stringContaining('new turn finished'),
-      }),
-    ]);
-  });
-
-
-  it.each(['stop', 'transport failure'] as const)('starts one DSH root recovery when queued work follows %s', async (exit) => {
-    const harness = await createHarness(
-      [
-        { kind: 'silent' },
-        {
-          kind: 'success',
-          text: 'recovered operation terminal',
-          completeDelayMs: 20,
-        },
-        { kind: 'success', text: 'queued follow-up terminal' },
-      ],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-queued-recovery';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    const first = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(
-        sessionId,
-        workspacePath,
-        'operation before process stop',
-      ),
-      permissionMode: 'approval-required',
-    });
-    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)
-        ?.pendingDshRootOperation,
-    ).toBeDefined();
-
-    if (exit === 'stop') {
-      await expect(harness.engine.stopTurn()).resolves.toEqual({ success: true, alreadyStopped: false });
-    } else {
-      harness.runtime.emitForTest({ kind: 'session_complete', subtype: 'error', result: 'Protocol input reached EOF' });
-      await waitFor(() => !harness.externalSession.hasExternalRuntimeProcess(), 'failed process release');
-    }
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)
-        ?.pendingDshRootOperation,
-    ).toBeDefined();
-
-    const followUp = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'run after exact recovery'),
-      permissionMode: 'approval-required',
-    });
-    expect(followUp).toMatchObject({
-      queued: true,
-      queueId: expect.any(String),
-    });
-    await expect(
-      harness.engine.forceQueuedMessage(followUp.queueId!),
-    ).resolves.toBe(true);
-
-    await expect(followUp.dispatchAcceptance).resolves.toEqual({
-      accepted: true,
-    });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.startSessionInitialMessages).toEqual([
-      undefined,
-      undefined,
-    ]);
-    expect(harness.runtime.sentMessages).toEqual([
-      'operation before process stop',
-      '__recovered_active_turn__',
-      'run after exact recovery',
-    ]);
-    expect(
-      broadcastEvents.filter(
-        (item) =>
-          item.event === 'queue:started' &&
-          (item.data as { userMessage?: { content?: string } }).userMessage
-            ?.content === 'run after exact recovery',
-      ),
-    ).toHaveLength(1);
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)
-        ?.pendingDshRootOperation,
-    ).toBeUndefined();
-  });
-
-
   it('does not re-arm the external watchdog from a late intentional-stop event', async () => {
     const harness = await createHarness([{ kind: 'silent' }], {
       emitSessionCompleteOnStop: true,
@@ -9013,227 +8305,7 @@ describe('external SessionEngine with fake runtime', () => {
     );
   });
 
-
-  it('replays a journaled Product user with the same DSH operation id before later work', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          text: 'journaled turn finished',
-          completeDelayMs: 20,
-        },
-        { kind: 'success', text: 'later turn finished' },
-      ],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-journal-replay';
-    const runtimeSessionId = 'runtime-dsh-journal-replay';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-    await harness.sessionStore.saveSessionMetadata(
-      createSessionMetadata(workspacePath, {
-        id: sessionId,
-        runtimeBinding: createDshBinding('darwin-arm64'),
-        runtimeSessionId,
-        configSnapshotAt: '2026-08-30T00:00:00.000Z',
-      }),
-    );
-    const transcript =
-      await harness.sessionStore.loadSessionTranscript(sessionId);
-    const journaledUser = {
-      id: 'user-before-native-admission',
-      role: 'user' as const,
-      content: 'persisted before native admission',
-      timestamp: '2026-08-30T00:00:00.000Z',
-    };
-    await expect(
-      harness.sessionStore.beginDshRootOperation({
-        sessionId,
-        cursor: transcript.cursor,
-        runtimeSessionId,
-        clientOperationId: 'operation-before-native-admission',
-        userMessage: journaledUser,
-        productImageSha256: [],
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(
-      harness.sessionStore.appendSessionMessages(sessionId, transcript.cursor, [
-        journaledUser,
-      ]),
-    ).resolves.toMatchObject({ ok: true });
-
-    await expect(
-      harness.externalSession.restoreExternalSessionState(
-        sessionId,
-        workspacePath,
-        { type: 'desktop' },
-      ),
-    ).resolves.toEqual({ success: true });
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'later work must wait',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.sentMessages).toEqual([
-      'persisted before native admission',
-      'later work must wait',
-    ]);
-    expect(harness.runtime.sendMessageRealtimeSteerEligibilities[0]).toBe(
-      false,
-    );
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)
-        ?.pendingDshRootOperation,
-    ).toBeUndefined();
-    expect((await harness.sessionStore.getSessionData(sessionId))?.messages).toEqual([
-      expect.objectContaining({ id: journaledUser.id, role: 'user' }),
-      expect.objectContaining({
-        role: 'assistant',
-        content: expect.stringContaining('journaled turn finished'),
-      }),
-      expect.objectContaining({
-        role: 'user',
-        content: 'later work must wait',
-      }),
-      expect.objectContaining({
-        role: 'assistant',
-        content: expect.stringContaining('later turn finished'),
-      }),
-    ]);
-  });
-
-
-  it.each(['active-process', 'resumed-process'] as const)('persists DSH execution identity for %s root inputs', async path => {
-    const harness = await createHarness([{ kind: 'success', text: 'first answer' }, { kind: 'success', text: 'second answer' }], { runtimeType: 'dsh' });
-    const sessionId = `dsh-anchor-${path}`;
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    for (const prompt of ['first input', 'second input']) {
-      expect(await runInjectedTurn(harness, { prompt, sessionId, workspacePath, scenario: { type: 'desktop' }, timeoutMs: 2_000, pollMs: 10 }))
-        .toMatchObject({ success: true });
-      expect(await harness.engine.waitIdle(2_000, 10)).toBe(true);
-      if (prompt === 'first input' && path === 'resumed-process') await harness.externalSession.stopExternalSession();
-    }
-    const rows = (await harness.sessionStore.getSessionData(sessionId))!.messages.filter(row => row.role === 'user' && row.content.includes('input'));
-    expect(rows).toHaveLength(2);
-    for (const row of rows) expect(row.runtimeOperationAnchor).toEqual({ runtime: 'dsh', runtimeSessionId: `runtime-${sessionId}`, clientOperationId: expect.any(String) });
-    expect(rows[0].runtimeOperationAnchor?.clientOperationId).not.toBe(rows[1].runtimeOperationAnchor?.clientOperationId);
-  });
-
-  it.each(['missing', 'inherited', 'admitted', 'unadmitted', 'invalid-boundary', 'legacy-entry'] as const)(
-    'retries DSH history through the authoritative mutation path: %s', async mode => {
-      const harness = await createHarness([], { runtimeType: 'dsh' });
-      const sessionId = `dsh-retry-${mode}`;
-      const workspacePath = join(harness.home, 'workspace');
-      await restorePersistedDshSession(harness, sessionId, workspacePath);
-      await harness.externalSession.prewarmExternalSession({ sessionId, workspacePath, scenario: { type: 'desktop' } });
-      const persistence = await import('./external-session/transcript-persistence');
-      const target = persistence.getExternalSessionMessagesSnapshot().find(row => row.role === 'user')!;
-      const anchor = mode === 'inherited' || mode === 'admitted' || mode === 'unadmitted'
-        ? { runtime: 'dsh' as const, runtimeSessionId: mode === 'inherited' ? 'source-runtime' : `runtime-${sessionId}`, clientOperationId: 'original-operation' }
-        : undefined;
-      if (anchor) {
-        harness.sessionStore.getActiveSessionTranscript(sessionId)!.writer.observe({ kind: 'message-update', messageId: target.id, details: { runtimeOperationAnchor: anchor } });
-      }
-      const begin = vi.spyOn(harness.sessionStore, 'beginDshRewindMutation').mockResolvedValue({ success: true, value: {
-        targetUserMessage: target, intent: { targetRuntimeTurnId: mode === 'invalid-boundary' ? 'missing-turn' : null },
-      } } as Awaited<ReturnType<typeof harness.sessionStore.beginDshRewindMutation>>);
-      vi.spyOn(harness.sessionStore, 'recordPreparedDshRewind').mockResolvedValue({ success: true } as Awaited<ReturnType<typeof harness.sessionStore.recordPreparedDshRewind>>);
-      const commit = vi.spyOn(harness.sessionStore, 'commitDshRewindProduct').mockResolvedValue({ success: true } as Awaited<ReturnType<typeof harness.sessionStore.commitDshRewindProduct>>);
-      const unadmitted = vi.spyOn(persistence, 'retryUnadmittedDshTranscript').mockResolvedValue({ success: true, content: target.content });
-      const getTurn = vi.fn(async () => ({ admission: mode === 'admitted' ? { clientOperationId: 'original-operation' } : null }));
-      const prepareRewind = vi.fn(async () => ({ token: 'rewind-token', state: 'committed' }));
-      const runtime = await import('../integrated-runtimes/dsh/runtime');
-      vi.spyOn(runtime, 'getDshConversationMutationContext').mockReturnValue({ runtimeSessionId: `runtime-${sessionId}`, controller: {
-        getTurn,
-        readHistory: async () => ({ events: [], mutationBoundaries: [], genesisBoundary: { stableBoundaryId: 'genesis', transcriptPostcondition: 'before' }, transcriptPostcondition: 'after' }),
-        prepareRewind,
-      } } as unknown as ReturnType<typeof runtime.getDshConversationMutationContext>);
-      const replay = vi.fn(async (result: Awaited<ReturnType<typeof harness.externalSession.rewindExternalConversation>>) => ({ ...result, retryQueued: true }));
-      const result = mode === 'legacy-entry'
-        ? await harness.externalSession.retryLastExternalUserMessage(target.id)
-        : await harness.externalSession.retryDshConversation(target.id, replay);
-      if (mode === 'invalid-boundary') {
-        expect(result.success).toBe(false);
-        expect(prepareRewind).not.toHaveBeenCalled();
-        expect(commit).not.toHaveBeenCalled();
-        expect(replay).not.toHaveBeenCalled();
-      } else {
-        expect(result).toMatchObject({ success: true, content: target.content });
-        if (mode !== 'legacy-entry') expect(replay).toHaveBeenCalledOnce();
-        if (mode === 'unadmitted') {
-          expect(unadmitted).toHaveBeenCalledWith(sessionId, target.id);
-          expect(begin).not.toHaveBeenCalled();
-          expect(prepareRewind).not.toHaveBeenCalled();
-        } else {
-          expect(unadmitted).not.toHaveBeenCalled();
-          expect(begin).toHaveBeenCalledOnce();
-          expect(prepareRewind).toHaveBeenCalledOnce();
-          expect(commit).toHaveBeenCalledOnce();
-        }
-      }
-      expect(getTurn).toHaveBeenCalledTimes(mode === 'admitted' || mode === 'unadmitted' ? 1 : 0);
-    },
-  );
-
-  it('keeps the saved desktop query through admitted DSH rewind', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-query-rewind';
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    await harness.externalSession.prewarmExternalSession({ sessionId, workspacePath, scenario: { type: 'desktop' } });
-    const desktopQuery = { visibleText: 'original query', primaryContext: { kind: 'floating-context' as const, input: { appName: 'Editor' } } };
-    const targetUserMessage = { id: 'query-user', role: 'user' as const, content: '<system-reminder><FLOATING_BALL_CONTEXT>context</FLOATING_BALL_CONTEXT></system-reminder>original query', timestamp: new Date().toISOString(), desktopQuery };
-    vi.spyOn(harness.sessionStore, 'beginDshRewindMutation').mockResolvedValue({ success: true, value: { targetUserMessage, intent: { targetRuntimeTurnId: null } } } as Awaited<ReturnType<typeof harness.sessionStore.beginDshRewindMutation>>);
-    vi.spyOn(harness.sessionStore, 'recordPreparedDshRewind').mockResolvedValue({ success: true } as Awaited<ReturnType<typeof harness.sessionStore.recordPreparedDshRewind>>);
-    vi.spyOn(harness.sessionStore, 'commitDshRewindProduct').mockResolvedValue({ success: true } as Awaited<ReturnType<typeof harness.sessionStore.commitDshRewindProduct>>);
-    const runtime = await import('../integrated-runtimes/dsh/runtime');
-    vi.spyOn(runtime, 'getDshConversationMutationContext').mockReturnValue({ runtimeSessionId: `runtime-${sessionId}`, controller: {
-      readHistory: async () => ({ genesisBoundary: { stableBoundaryId: 'genesis', transcriptPostcondition: 'before' }, transcriptPostcondition: 'after' }),
-      prepareRewind: async () => ({ token: 'rewind-token', state: 'committed' }),
-    } } as unknown as ReturnType<typeof runtime.getDshConversationMutationContext>);
-    const result = await harness.engine.rewindToUserMessage(targetUserMessage.id);
-    expect(result).toMatchObject({ success: true, content: targetUserMessage.content, desktopQuery });
-    const { retryDesktopRequest } = await import('../session-engine/retry');
-    expect(retryDesktopRequest({ sessionId, workspacePath, runtime: 'dsh' }, result, {})).toMatchObject({ text: 'original query', queryPrimaryContext: desktopQuery.primaryContext });
-  });
-
-  it.each(['consumed', 'cancelled'] as const)('restores DSH pending query previews and original context when %s', async (outcome) => {
-    const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'dsh', realtimeSteering: true,
-      recoveredActiveRoot: { clientOperationId: 'root-before-restart', clientUserMessageId: 'root-user' } });
-    harness.runtime.cancelSteeredMessage = async () => 'cancelled';
-    const sessionId = 'session-dsh-query-recovery';
-    const runtimeSessionId = `runtime-${sessionId}`;
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    const desktopQuery = { visibleText: 'visible follow-up', primaryContext: { kind: 'floating-context' as const, input: { appName: 'Editor', selectedText: 'hidden '.repeat(100) } }, agentMentions: [] };
-    const { composeQueryReminder } = await import('../../shared/agentMentions');
-    const userMessage = { id: 'pending-query-user', role: 'user' as const, content: composeQueryReminder(desktopQuery), timestamp: new Date().toISOString(), desktopQuery,
-      runtimeOperationAnchor: { runtime: 'dsh' as const, runtimeSessionId, clientOperationId: 'root-before-restart', clientUserMessageId: 'pending-query-user' } };
-    await expect(harness.sessionStore.beginDshInput({ sessionId, runtimeSessionId, clientOperationId: 'root-before-restart', queueId: 'pending-query', userMessage, productImageSha256: [], runtimeInputFingerprint: 'a'.repeat(64) })).resolves.toMatchObject({ success: true });
-    expect(harness.engine.getStreamReplaySnapshot().initState.queuedMessages).toContainEqual(expect.objectContaining({ id: 'pending-query', messagePreview: desktopQuery.visibleText, primaryContext: desktopQuery.primaryContext, agentMentions: [] }));
-    await harness.externalSession.prewarmExternalSession({ sessionId, workspacePath, scenario: { type: 'desktop' } });
-    await waitFor(() => harness.runtime.steeredMessages.length === 1, 'recovered DSH query dispatch');
-    expect(harness.engine.getStreamReplaySnapshot().initState.queuedMessages).toContainEqual(expect.objectContaining({ id: 'pending-query', messagePreview: desktopQuery.visibleText, primaryContext: desktopQuery.primaryContext }));
-    if (outcome === 'cancelled') {
-      await expect(harness.engine.cancelQueuedMessage('pending-query')).resolves.toMatchObject({ status: 'cancelled', cancelledText: desktopQuery.visibleText });
-      expect(harness.engine.getQueueStatus()).toEqual([]);
-      return;
-    }
-    harness.runtime.emitUserMessageAccepted(userMessage.id);
-    await waitFor(async () => (await harness.sessionStore.getSessionData(sessionId))?.messages.some(message => message.id === userMessage.id) ?? false, 'recovered DSH query persistence');
-    expect((await harness.sessionStore.getSessionData(sessionId))?.messages.find(message => message.id === userMessage.id)?.desktopQuery).toEqual(desktopQuery);
-  });
-
-
-  it.each((['dsh', 'codex', 'claude-code'] as const).flatMap(runtimeType =>
+  it.each((['codex', 'claude-code'] as const).flatMap(runtimeType =>
     (['idle', 'error'] as const).map(state => ({ runtimeType, state }))))(
     'starts independent $runtimeType work from $state without forcing a waiting-queue transition', async ({ runtimeType, state }) => {
       const harness = await createHarness([{ kind: 'success', text: 'independent answer' }], {
@@ -9260,7 +8332,7 @@ describe('external SessionEngine with fake runtime', () => {
     },
   );
 
-  it.each((['dsh', 'codex'] as const).flatMap(runtimeType =>
+  it.each((['codex'] as const).flatMap(runtimeType =>
     (['realtime', 'turn'] as const).map(responseMode => ({ runtimeType, responseMode }))))(
     'keeps injected $runtimeType work in its own turn with manual mode $responseMode', async ({ runtimeType, responseMode }) => {
     const harness = await createHarness([
@@ -9304,7 +8376,7 @@ describe('external SessionEngine with fake runtime', () => {
     ]);
   });
 
-  it.each(['dsh', 'codex', 'claude-code'] as const)('keeps a busy %s notification queued and rechecks its binding before the exact terminal', async runtimeType => {
+  it.each(['codex', 'claude-code'] as const)('keeps a busy %s notification queued and rechecks its binding before the exact terminal', async runtimeType => {
     const harness = await createHarness([
       {kind:'success',text:'warm'}, {kind:'success',text:'existing work',completeDelayMs:250}, {kind:'success',text:'notification answer'},
     ], {runtimeType});
@@ -9333,7 +8405,7 @@ describe('external SessionEngine with fake runtime', () => {
     expect((await harness.sessionStore.getSessionData(sessionId))?.messages.filter(message=>message.id==='status-event')).toHaveLength(1);
   });
 
-  it.each(['dsh', 'codex', 'claude-code'] as const)('admits a busy %s Inbox immediately, then dispatches through the same boundary queue', async runtimeType => {
+  it.each(['codex', 'claude-code'] as const)('admits a busy %s Inbox immediately, then dispatches through the same boundary queue', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'warm' },
       { kind: 'success', text: 'slow answer', completeDelayMs: 250 },
@@ -9357,7 +8429,7 @@ describe('external SessionEngine with fake runtime', () => {
     await waitFor(() => harness.runtime.sentMessages.includes('Inbox'), 'Inbox dispatch after native terminal');
     await harness.engine.waitIdle(2_000, 10);
   });
-  it.each(['dsh', 'codex'] as const)('injects %s Inbox ahead of a manual query waiting for the next turn, preserving all reply identities', async runtimeType => {
+  it.each(['codex'] as const)('injects %s Inbox ahead of a manual query waiting for the next turn, preserving all reply identities', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'shared A result', completeDelayMs: 600 },
       { kind: 'success', text: 'B result' },
@@ -9389,7 +8461,7 @@ describe('external SessionEngine with fake runtime', () => {
     expect(delivery.mock.calls.find(call => call[1].text.includes('B result'))?.[2]).toEqual([]);
   });
 
-  it.each(['dsh', 'codex'] as const)('keeps %s Inbox realtime when manual query mode is realtime', async runtimeType => {
+  it.each(['codex'] as const)('keeps %s Inbox realtime when manual query mode is realtime', async runtimeType => {
     const harness = await createHarness([{ kind: 'success', text: 'A result', completeDelayMs: 350 }],
       { runtimeType, realtimeSteering: true, config: { chatQueueResponseMode: 'realtime' } });
     const sessionId = `realtime-inbox-${runtimeType}`;
@@ -9419,29 +8491,6 @@ describe('external SessionEngine with fake runtime', () => {
     await c.dispatchAcceptance;
     await harness.engine.waitIdle(2_000, 10);
     expect(harness.runtime.steeredMessages.map(input => input.message)).toEqual(['C']);
-    expect(harness.runtime.sentMessages).toEqual(['A', 'C']);
-    expect(broadcastEvents.filter(item => item.event === 'queue:started' && (item.data as { queueId: string }).queueId === 'inbox-C')).toHaveLength(1);
-  });
-
-  it('demotes a definitely rejected DSH Inbox after clearing its pre-dispatch journal', async () => {
-    const harness = await createHarness([
-      { kind: 'success', text: 'A result', completeDelayMs: 300 },
-      { kind: 'success', text: 'C result' },
-    ], { runtimeType: 'dsh', realtimeSteering: true });
-    const sessionId = 'inbox-dsh-definite-reject'; const workspacePath = join(harness.home, 'workspace');
-    const a = await harness.engine.sendDesktopMessage({ ...desktopRequest(sessionId, workspacePath, 'A'), permissionMode: getMaxPermissionForRuntime('dsh') });
-    await a.dispatchAcceptance;
-    const persisted = vi.spyOn(harness.sessionStore, 'beginDshInput');
-    harness.runtime.steerMessage = async (_process, _message, _images, options) => {
-      await options?.beforeDispatch?.({ clientOperationId: options.clientOperationId!, inputFingerprint: 'a'.repeat(64) });
-      expect(harness.sessionStore.getSessionMetadata(sessionId)?.pendingDshInputs).toHaveLength(1);
-      throw new RuntimeSteerUnavailableError('turn_not_active');
-    };
-    const c = await harness.engine.enqueueInboxMessage({ text: 'C', queueId: 'inbox-C', sessionId, workspacePath });
-    await c.dispatchAcceptance;
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(persisted).toHaveBeenCalledOnce();
-    expect(harness.sessionStore.getSessionMetadata(sessionId)?.pendingDshInputs ?? []).toEqual([]);
     expect(harness.runtime.sentMessages).toEqual(['A', 'C']);
     expect(broadcastEvents.filter(item => item.event === 'queue:started' && (item.data as { queueId: string }).queueId === 'inbox-C')).toHaveLength(1);
   });
@@ -9513,7 +8562,7 @@ describe('external SessionEngine with fake runtime', () => {
     else expect(harness.mirrorCalls.some(call => call.role === 'assistant' && call.text === 'Task response')).toBe(true);
   });
 
-  it.each(['dsh', 'codex', 'claude-code'] as const)('delivers Channel handoff context and owned images through %s with target mode', async runtimeType => {
+  it.each(['codex', 'claude-code'] as const)('delivers Channel handoff context and owned images through %s with target mode', async runtimeType => {
     vi.doMock('../tools/channel-messaging', async original => ({
       ...await original<typeof import('../tools/channel-messaging')>(),
       readChannelPromptOptions: async () => ({ channelBound: true }),
@@ -9555,11 +8604,10 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
   it.each([
-    { runtimeType: 'dsh' as const, permissionMode: 'workspace-autonomous', source: 'local' },
-    { runtimeType: 'dsh' as const, permissionMode: 'full-autonomous', source: 'network' },
-    { runtimeType: 'dsh' as const, permissionMode: 'approval-required', source: 'external-cli' },
     { runtimeType: 'codex' as const, permissionMode: 'no-restrictions', source: 'local' },
+    { runtimeType: 'codex' as const, permissionMode: 'no-restrictions', source: 'network' },
     { runtimeType: 'claude-code' as const, permissionMode: 'bypassPermissions', source: 'local' },
+    { runtimeType: 'claude-code' as const, permissionMode: 'bypassPermissions', source: 'external-cli' },
   ])('starts a fresh $runtimeType/$source Inbox with the Agent birth snapshot after Sidecar bootstrap', async ({ runtimeType, permissionMode, source }) => {
     const harness = await createHarness([{ kind: 'success', text: 'Inbox finished' }], { runtimeType });
     const sessionId = `fresh-inbox-permission-${runtimeType}`;
@@ -9572,9 +8620,9 @@ describe('external SessionEngine with fake runtime', () => {
     const agent = {
       id: 'target-agent', name: 'Target', enabled: true, channels: [],
       runtime: runtimeType,
-      permissionMode: runtimeType === 'dsh' ? permissionMode : 'auto',
-      model: runtimeType === 'dsh' ? 'deepseek-flash' : undefined,
-      runtimeConfig: runtimeType === 'dsh' ? undefined : { permissionMode, model: runtimeType === 'codex' ? 'gpt-5.5' : 'opus' },
+      permissionMode: 'auto',
+      model: undefined,
+      runtimeConfig: { permissionMode, model: runtimeType === 'codex' ? 'gpt-5.5' : 'opus' },
     };
     const result = await handleFreshSessionStart({
       messageId: 'inbox-birth', fromLabel: 'Caller',
@@ -9586,7 +8634,7 @@ describe('external SessionEngine with fake runtime', () => {
       toSessionId: sessionId, text: 'Run the query', kind: 'request', replyBack: false,
     }, {
       sessionId, workspacePath, agent, runtime: runtimeType,
-      runtimeSource: runtimeType === 'dsh' ? 'integrated' : 'system-cli',
+      runtimeSource: 'system-cli',
     }, (text, options) => harness.engine.enqueueInboxMessage({
       text, sessionId, workspacePath, scenario: { type: 'desktop' },
       ...options,
@@ -9599,839 +8647,6 @@ describe('external SessionEngine with fake runtime', () => {
     expect(harness.sessionStore.getSessionMetadata(sessionId)?.permissionMode).toBe(permissionMode);
     await harness.engine.waitIdle(2_000, 10);
   });
-
-  it.each(['cold', 'warm', 'partial-snapshot'] as const)('keeps the existing DSH Session permission on $0 Inbox sends after Agent defaults change', async state => {
-    const harness = await createHarness([
-      { kind: 'success', text: 'first' }, { kind: 'success', text: 'second' },
-    ], { runtimeType: 'dsh' });
-    const sessionId = `owned-dsh-inbox-${state}`;
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-    const permissionMode = state === 'partial-snapshot' ? undefined : 'workspace-autonomous';
-    const metadata = createSessionMetadata(workspacePath, {
-      runtime: 'dsh', runtimeSource: 'integrated', runtimeBinding: createDshBinding('darwin-arm64'),
-      permissionMode, configSnapshotAt: '2026-10-04T00:00:00.000Z',
-    });
-    metadata.id = sessionId;
-    await harness.sessionStore.saveSessionMetadata(metadata);
-    // A complete owned snapshot with a missing permission means the Runtime's
-    // product default; it must not start following the Agent again.
-    writeFileSync(join(harness.home, '.agenteam', 'config.json'), JSON.stringify({ agents: [{
-      id: 'changed-agent', name: 'Changed Agent', enabled: true, workspacePath,
-      runtime: 'dsh', permissionMode: 'full-autonomous',
-    }] }));
-    await harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' });
-    const expected = permissionMode ?? 'approval-required';
-    const first = await harness.engine.enqueueInboxMessage({ text: 'first', sessionId, workspacePath });
-    await expect(first.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
-    expect(harness.runtime.effectivePermissionMode).toBe(expected);
-    await harness.engine.waitIdle(2_000, 10);
-    if (state === 'warm') {
-      const second = await harness.engine.enqueueInboxMessage({ text: 'second', sessionId, workspacePath });
-      await expect(second.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
-      expect(harness.runtime.effectivePermissionMode).toBe(expected);
-      await harness.engine.waitIdle(2_000, 10);
-    }
-    expect(harness.sessionStore.getSessionMetadata(sessionId)?.permissionMode).toBe(permissionMode);
-  });
-  it('persists DSH Runtime identity before admitting a fresh Product root turn', async () => {
-    const harness = await createHarness(
-      [{ kind: 'success', text: 'fresh DSH turn finished' }],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-fresh-admission';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'first Product input',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.startSessionInitialMessages).toEqual([undefined]);
-    expect(
-      harness.runtime.startSessionSystemContexts[0]?.sections.map(
-        ({ id }) => id,
-      ),
-    ).toEqual([
-      'myagents:identity',
-      'myagents:capability-routing',
-      'myagents:session',
-    ]);
-    expect(harness.runtime.sentMessages).toEqual(['first Product input']);
-    const metadata = harness.sessionStore.getSessionMetadata(sessionId);
-    expect(metadata).toMatchObject({
-      runtime: 'dsh',
-      runtimeSource: 'integrated',
-      runtimeSessionId: 'fake-thread-1',
-      runtimeBinding: { family: 'integrated', id: 'dsh' },
-    });
-    expect(metadata?.pendingDshRootOperation).toBeUndefined();
-  });
-
-
-  it('steers a realtime Desktop follow-up into a normally active DSH root turn', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          text: 'single DSH answer after steer',
-          completeDelayMs: 300,
-        },
-      ],
-      {
-        runtimeType: 'dsh',
-        realtimeSteering: true,
-      },
-    );
-    const sessionId = 'session-dsh-realtime-steer';
-    const workspacePath = join(harness.home, 'workspace');
-
-    const first = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'first DSH question'),
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await waitFor(
-      () => harness.runtime.sentMessages.includes('first DSH question'),
-      'first DSH dispatch',
-    );
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)
-        ?.pendingDshRootOperation,
-    ).toBeDefined();
-
-    const second = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'realtime DSH correction'),
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-
-    expect(second).toMatchObject({
-      success: true,
-      queued: true,
-      isInFlight: true,
-      deliveryMode: 'realtime',
-    });
-    await waitFor(
-      () => harness.runtime.steeredMessages.length === 1,
-      'DSH realtime steer dispatch',
-    );
-    expect(harness.runtime.sentMessages).toEqual(['first DSH question']);
-    expect(harness.runtime.steeredMessages[0]).toMatchObject({
-      message: 'realtime DSH correction',
-    });
-
-    // DSH projects durable queued-message delivery without a Product user id;
-    // the Host consumes the pending realtime projection in FIFO order.
-    harness.runtime.emitUserMessageAccepted();
-    await waitFor(
-      () =>
-        broadcastEvents.some(
-          (item) =>
-            item.event === 'queue:started' &&
-            (item.data as { userMessage?: { content?: string } }).userMessage
-              ?.content === 'realtime DSH correction',
-        ),
-      'DSH runtime accepted realtime user message',
-    );
-
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    expect(
-      (await harness.sessionStore.getSessionData(sessionId))?.messages.filter((message) => message.role === 'user')
-        .map((message) => message.content),
-    ).toEqual(['first DSH question', 'realtime DSH correction']);
-  });
-
-
-  it('preserves DSH Provider tool images and text through live content, terminal and disk reload', async () => {
-    const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-provider-image';
-    const workspacePath = join(harness.home, 'workspace');
-    await harness.sessionStore.saveSessionMetadata(createSessionMetadata(workspacePath, {
-      id: sessionId, runtimeBinding: createDshBinding('darwin-arm64'),
-    }));
-    await expect(harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' }))
-      .resolves.toEqual({ success: true });
-    const dispatch = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'generate an image'),
-      model: 'deepseek-v4-flash', permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    await dispatch.dispatchAcceptance;
-    const attachment = { kind: 'image' as const, mimeType: 'image/png',
-      refPath: `/api/attachment/tool/${sessionId}/turn/image.png` };
-    harness.runtime.emitForTest({ kind: 'provider_tool_use_start', toolUseId: 'provider-image',
-      toolName: 'image_generation', providerRouteId: 'provider', providerBlockType: 'server_tool_use', input: {} });
-    harness.runtime.emitForTest({ kind: 'provider_tool_result', toolUseId: 'provider-image',
-      toolName: 'image_generation', providerRouteId: 'different-provider', providerBlockType: 'image_result',
-      content: 'foreign result', isError: false, attachments: [attachment] });
-    harness.runtime.emitForTest({ kind: 'provider_tool_result', toolUseId: 'provider-image',
-      toolName: 'image_generation', providerRouteId: 'provider', providerBlockType: 'image_result',
-      content: 'Generated image', isError: false, attachments: [attachment] });
-    const assertImage = (messages: Array<{ role: string; content: string }>) => {
-      const blocks = messages.filter(message => message.role === 'assistant').flatMap(message => JSON.parse(message.content));
-      expect(blocks).toContainEqual(expect.objectContaining({ type: 'server_tool_use', providerRouteId: 'provider',
-        resultProviderBlockType: 'image_result', tool: expect.objectContaining({
-          id: 'provider-image', result: 'Generated image', isLoading: false, isError: false, attachments: [attachment],
-        }) }));
-      expect(JSON.stringify(blocks)).not.toContain('foreign result');
-    };
-    await waitFor(() => harness.engine.getLiveSessionOverlay(sessionId).liveStreamingMessage?.content.includes(attachment.refPath) ?? false,
-      'DSH Provider image live content');
-    assertImage((await harness.sessionStore.getSessionData(sessionId))!.messages);
-    harness.runtime.emitForTest({ kind: 'text_delta', text: 'Here is the image' });
-    harness.runtime.emitForTest({ kind: 'text_stop' });
-    harness.runtime.emitForTest({ kind: 'turn_complete', status: 'success' });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    assertImage((await harness.sessionStore.getSessionData(sessionId))!.messages);
-    await harness.externalSession.stopExternalSession();
-    await harness.sessionStore.drainSessionTranscripts();
-    const { readTranscriptFile } = await import('../session-transcript/file');
-    const { transcriptMessages } = await import('../../shared/sessionTranscript');
-    const saved = await readTranscriptFile(join(harness.home, '.agenteam', 'sessions-v2', `${sessionId}.jsonl`), sessionId);
-    assertImage(transcriptMessages(saved.projection));
-  });
-
-  it('projects DSH thinking, text, tools, usage, and terminal truth through the Product session', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          thinking: 'inspect the exact evidence',
-          text: 'integrated DSH answer',
-          includeTool: true,
-          completeDelayMs: 40,
-          usage: { inputTokens: 120, outputTokens: 24 },
-        },
-      ],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-product-projection';
-    const workspacePath = join(harness.home, 'workspace');
-
-    await harness.engine.sendDesktopMessage({
-      ...desktopRequest(
-        sessionId,
-        workspacePath,
-        'exercise the Product projection',
-      ),
-      model: 'deepseek-v4-flash',
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    await waitFor(
-      () =>
-        harness.engine
-          .getLiveSessionOverlay(sessionId)
-          .liveStreamingMessage?.content.includes('integrated DSH answer') ??
-        false,
-      'DSH live Product projection',
-    );
-
-    expect(broadcastEvents).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ event: 'chat:thinking-start' }),
-        expect.objectContaining({
-          event: 'chat:thinking-chunk',
-          data: { index: 0, delta: 'inspect the exact evidence' },
-        }),
-        expect.objectContaining({
-          event: 'chat:tool-use-start',
-          data: expect.objectContaining({ id: 'tool-1', name: 'FakeTool' }),
-        }),
-      ]),
-    );
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.sessionStore.getSessionMetadata(sessionId)).toMatchObject({
-      runtimeBinding: { family: 'integrated', id: 'dsh' },
-    });
-    expect(
-      harness.sessionStore.getSessionMetadata(sessionId)?.pendingDshRootOperation,
-    ).toBeUndefined();
-    expect((await harness.sessionStore.getSessionData(sessionId))?.messages).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          role: 'user',
-          content: 'exercise the Product projection',
-        }),
-        expect.objectContaining({
-          role: 'assistant',
-          content: expect.stringContaining('integrated DSH answer'),
-        }),
-        expect.objectContaining({
-          role: 'assistant',
-          content: expect.stringContaining('FakeTool'),
-        }),
-      ]),
-    );
-    expect(await harness.engine.getLatestAssistantResult()).toEqual({
-      sessionId,
-      latestResult: 'integrated DSH answer',
-    });
-  });
-
-
-  it('synthesizes a visible thinking lifecycle for DSH delta-only reasoning', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          thinking: 'reasoning arrives before ordinary text',
-          thinkingDeltaOnly: true,
-          text: 'visible answer',
-        },
-      ],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-delta-only-thinking';
-    const workspacePath = join(harness.home, 'workspace');
-
-    await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'show reasoning immediately'),
-      model: 'deepseek-v4-flash',
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    await waitFor(
-      () => broadcastEvents.some(({ event }) => event === 'chat:message-chunk'),
-      'DSH delta-only thinking projection',
-    );
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    const start = broadcastEvents.findIndex(
-      ({ event }) => event === 'chat:thinking-start',
-    );
-    const chunk = broadcastEvents.findIndex(
-      ({ event }) => event === 'chat:thinking-chunk',
-    );
-    const stop = broadcastEvents.findIndex(
-      ({ event, data }) =>
-        event === 'chat:content-block-stop' &&
-        (data as { type?: string }).type === 'thinking',
-    );
-    const text = broadcastEvents.findIndex(
-      ({ event }) => event === 'chat:message-chunk',
-    );
-
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(chunk).toBeGreaterThan(start);
-    expect(stop).toBeGreaterThan(chunk);
-    expect(text).toBeGreaterThan(stop);
-    expect(broadcastEvents[chunk]).toEqual({
-      event: 'chat:thinking-chunk',
-      data: { index: 0, delta: 'reasoning arrives before ordinary text' },
-    });
-  });
-
-
-  it('passes the shared Product capability winners into DSH extension admission', async () => {
-    const harness = await createHarness(
-      [{ kind: 'success', text: 'DSH extensions admitted' }],
-      { runtimeType: 'dsh', withManagedHostDispatcher: true },
-    );
-    const sessionId = 'session-dsh-extension-admission';
-    const workspacePath = join(harness.home, 'workspace');
-    const skillRoot = join(workspacePath, '.claude', 'skills', 'review');
-    mkdirSync(skillRoot, { recursive: true });
-    writeFileSync(
-      join(skillRoot, 'SKILL.md'),
-      '---\nname: review\ndescription: Review repository changes\n---\n\n# Review\n',
-    );
-
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'use the Product extensions',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    expect(harness.runtime.startSessionDshExtensionSkills).toHaveLength(1);
-    expect(harness.runtime.startSessionDshExtensionSkills[0]).toContain(
-      'review',
-    );
-    expect(harness.runtime.startSessionHasHostDispatcher).toEqual([true]);
-  });
-
-
-  it('replaces an idle DSH Product extension generation without restarting the process', async () => {
-    const harness = await createHarness(
-      [{ kind: 'success', text: 'initial generation' }],
-      { runtimeType: 'dsh', withManagedHostDispatcher: true },
-    );
-    const sessionId = 'session-dsh-live-extension-idle';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'start the integrated process',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    const skillRoot = join(workspacePath, '.claude', 'skills', 'live-review');
-    mkdirSync(skillRoot, { recursive: true });
-    writeFileSync(
-      join(skillRoot, 'SKILL.md'),
-      '---\nname: live-review\ndescription: Review the live generation\n---\n\n# Live review\n',
-    );
-    const update = await harness.externalSession.handleExternalAgentsChange();
-
-    expect(update).toMatchObject({
-      success: true,
-      extensionStatus: { state: 'applied' },
-    });
-    expect(harness.runtime.startSessionInitialMessages).toHaveLength(1);
-    expect(harness.runtime.replacedDshExtensionSkills.at(-1)).toContain(
-      'live-review',
-    );
-    expect(harness.engine.getSessionConfigSnapshot()).toMatchObject({
-      runtime: 'dsh',
-      runtimeSource: 'integrated',
-      agentNames: expect.any(Array),
-      extensionStatus: { state: 'applied' },
-    });
-  });
-
-
-  it('routes authoritative DSH permission rule list, add, and revoke through SessionEngine', async () => {
-    const harness = await createHarness(
-      [{ kind: 'success', text: 'DSH rule owner ready' }],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-permission-rules';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'start the integrated process',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    const initial = await harness.engine.listPermissionRules?.();
-    expect(initial).toMatchObject({
-      permissionMode: 'acceptEdits',
-      revision: 'permission-revision-1',
-      rules: [],
-    });
-    const added = await harness.engine.addPermissionRule?.({
-      expectedRevision: initial!.revision,
-      tool: 'Bash',
-      permissionClass: 'process.execute',
-      target: 'npm test',
-    });
-    expect(added).toMatchObject({
-      state: 'applied',
-      revision: 'permission-revision-2',
-      rule: { target: 'npm test', origin: 'root' },
-    });
-    const revoked = await harness.engine.revokePermissionRule?.({
-      expectedRevision: added!.revision,
-      ruleId:
-        added!.state === 'already_absent' ? 'missing' : added!.rule!.ruleId,
-    });
-    expect(revoked).toEqual({
-      state: 'applied',
-      revision: 'permission-revision-3',
-    });
-    await expect(harness.engine.listPermissionRules?.()).resolves.toMatchObject(
-      { rules: [] },
-    );
-    harness.runtime.emitPermissionDiagnostics();
-    await waitFor(
-      () =>
-        harness.engine.getSessionConfigSnapshot().permissionStatus
-          ?.policyRevision === 'permission-revision-3',
-      'serialized permission diagnostics',
-    );
-    expect(harness.engine.getSessionConfigSnapshot()).toMatchObject({
-      permissionStatus: {
-        desiredProductMode: 'auto',
-        desiredRuntimeMode: 'acceptEdits',
-        effectiveRuntimeMode: 'acceptEdits',
-        policyRevision: 'permission-revision-3',
-        ruleCount: 0,
-        state: 'applied',
-      },
-    });
-    expect(harness.runtime.permissionRuleMutations).toEqual([
-      { kind: 'add', value: 'npm test' },
-      { kind: 'revoke', value: 'rule-2' },
-    ]);
-  });
-
-
-  it('promotes a queued DSH Product extension generation at the terminal boundary', async () => {
-    const harness = await createHarness(
-      [
-        { kind: 'success', text: 'initial generation' },
-        { kind: 'success', text: 'long turn', completeDelayMs: 120 },
-      ],
-      { runtimeType: 'dsh', withManagedHostDispatcher: true },
-    );
-    const sessionId = 'session-dsh-live-extension-busy';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-    await runInjectedTurn(harness, {
-      prompt: 'start the integrated process',
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-      timeoutMs: 2_000,
-      pollMs: 10,
-    });
-    await harness.engine.waitIdle(2_000, 10);
-
-    const activeTurn = runInjectedTurn(harness, {
-      prompt: 'hold the current generation',
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-      timeoutMs: 2_000,
-      pollMs: 10,
-    });
-    await waitFor(
-      () =>
-        harness.runtime.sentMessages.includes('hold the current generation'),
-      'DSH busy turn admission',
-    );
-    const skillRoot = join(
-      workspacePath,
-      '.claude',
-      'skills',
-      'boundary-review',
-    );
-    mkdirSync(skillRoot, { recursive: true });
-    writeFileSync(
-      join(skillRoot, 'SKILL.md'),
-      '---\nname: boundary-review\ndescription: Review after the turn boundary\n---\n\n# Boundary review\n',
-    );
-    const reconciliationsBefore = harness.runtime.dshExtensionReconcileCalls;
-    const update = await harness.externalSession.handleExternalAgentsChange();
-    expect(update.extensionStatus.state).toBe('deferred_until_idle');
-
-    await expect(activeTurn).resolves.toMatchObject({ success: true });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    await waitFor(
-      () => harness.runtime.dshExtensionReconcileCalls > reconciliationsBefore,
-      'DSH terminal extension reconciliation',
-    );
-    expect(harness.runtime.startSessionInitialMessages).toHaveLength(1);
-    expect(harness.runtime.replacedDshExtensionSkills.at(-1)).toContain(
-      'boundary-review',
-    );
-  });
-
-
-  it('retires the Product DSH journal after an authoritative failed terminal', async () => {
-    const harness = await createHarness(
-      [{ kind: 'failure', error: 'provider failed' }],
-      { runtimeType: 'dsh' },
-    );
-    const sessionId = 'session-dsh-failed-terminal';
-    const workspacePath = join(harness.home, 'workspace');
-    mkdirSync(workspacePath, { recursive: true });
-
-    await expect(
-      runInjectedTurn(harness, {
-        prompt: 'this native turn fails',
-        sessionId,
-        workspacePath,
-        scenario: { type: 'desktop' },
-        timeoutMs: 2_000,
-        pollMs: 10,
-      }),
-    ).resolves.toMatchObject({ success: false, error: 'provider failed' });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-    await waitFor(
-      () =>
-        !harness.sessionStore.getSessionMetadata(sessionId)
-          ?.pendingDshRootOperation,
-      'failed DSH journal settlement',
-    );
-
-    expect((await harness.sessionStore.getSessionData(sessionId))?.messages).toEqual([
-      expect.objectContaining({
-        role: 'user',
-        content: 'this native turn fails',
-      }),
-    ]);
-  });
-
-
-  it('routes DSH native compaction through the same Session operation', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-compact';
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    await harness.externalSession.prewarmExternalSession({
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-    });
-    await waitFor(
-      () => harness.externalSession.hasExternalRuntimeProcess(),
-      'DSH prewarm',
-    );
-    expect(harness.runtime.startSessionResumeIds).toEqual([
-      `runtime-${sessionId}`,
-    ]);
-    broadcastEvents.length = 0;
-
-    await expect(harness.engine.compactContext()).resolves.toEqual({
-      success: true,
-    });
-
-    expect(harness.runtime.compactCalls).toBe(1);
-    expect(
-      broadcastEvents.filter(({ event }) => event === 'chat:system-status'),
-    ).toEqual([
-      { event: 'chat:system-status', data: { status: 'compacting' } },
-      {
-        event: 'chat:system-status',
-        data: { status: null, compactResult: 'success' },
-      },
-    ]);
-  });
-
-
-  it('retains full permission display through live delivery and reconnect replay', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-permission-display';
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    await harness.externalSession.prewarmExternalSession({
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-    });
-    const display = {
-      command: `printf '%s' '${'example'.repeat(200)}'`,
-      cwd: workspacePath,
-      alwaysAllowScope: 'session_workspace' as const,
-    };
-    harness.runtime.emitForTest({
-      kind: 'permission_request',
-      requestId: 'permission-display',
-      toolName: 'Bash',
-      toolUseId: 'bash-display',
-      input: {
-        tool: 'Bash',
-        permissionClass: 'process.execute',
-        target: workspacePath,
-        origin: 'root',
-      },
-      display,
-      defaultToNo: true,
-      suppressAlwaysAllowRule: true,
-    });
-    await waitFor(
-      () =>
-        broadcastEvents.some((event) => event.event === 'permission:request'),
-      'serialized permission delivery',
-    );
-    expect(broadcastEvents).toContainEqual({
-      event: 'permission:request',
-      data: expect.objectContaining({ display, defaultToNo: true, suppressAlwaysAllowRule: true }),
-    });
-    expect(
-      harness.engine.getStreamReplaySnapshot().pendingInteractiveRequests,
-    ).toContainEqual({
-      type: 'permission:request',
-      data: expect.objectContaining({ display, defaultToNo: true, suppressAlwaysAllowRule: true }),
-    });
-  });
-
-
-  it('retains structured permission review and call correlation through live delivery and reconnect replay', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-permission-review';
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    await harness.externalSession.prewarmExternalSession({
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-    });
-    const review = {
-      operation: {
-        kind: 'web_search' as const,
-        query: 'example '.repeat(200),
-        provider: 'fixture-search',
-        blockedDomains: ['excluded.example'],
-      },
-      actor: { agentId: 'child-search', origin: 'foreground_child' as const },
-      scope: {
-        tool: 'WebSearch',
-        permissionClass: 'network.search',
-        target: 'provider:fixture-search',
-        lifetimeMs: 60_000,
-        owner: 'session_tree' as const,
-      },
-    };
-    harness.runtime.emitForTest({
-      kind: 'permission_request',
-      requestId: 'permission-display',
-      toolName: 'WebSearch',
-      toolUseId: 'search-call',
-      rootToolUseId: 'search-call',
-      input: {
-        tool: 'Bash',
-        permissionClass: 'process.execute',
-        target: workspacePath,
-        origin: 'root',
-      },
-      review,
-    });
-    await waitFor(
-      () =>
-        broadcastEvents.some((event) => event.event === 'permission:request'),
-      'serialized permission delivery',
-    );
-    expect(broadcastEvents).toContainEqual({
-      event: 'permission:request',
-      data: expect.objectContaining({
-        review,
-        toolUseId: 'search-call',
-        rootToolUseId: 'search-call',
-        input: '',
-        blocksRoot: false,
-      }),
-    });
-    expect(
-      harness.engine.getStreamReplaySnapshot().pendingInteractiveRequests,
-    ).toContainEqual({
-      type: 'permission:request',
-      data: expect.objectContaining({
-        review,
-        toolUseId: 'search-call',
-        rootToolUseId: 'search-call',
-        input: '',
-        blocksRoot: false,
-      }),
-    });
-  });
-
-
-  it('keeps DSH context, TaskGraph, Plan, and Plan review projections distinct', async () => {
-    const harness = await createHarness([], { runtimeType: 'dsh' });
-    const sessionId = 'session-dsh-status-projections';
-    const workspacePath = join(harness.home, 'workspace');
-    await restorePersistedDshSession(harness, sessionId, workspacePath);
-    await harness.externalSession.prewarmExternalSession({
-      sessionId,
-      workspacePath,
-      scenario: { type: 'desktop' },
-    });
-    await waitFor(
-      () => harness.externalSession.hasExternalRuntimeProcess(),
-      'DSH projection prewarm',
-    );
-    broadcastEvents.length = 0;
-
-    harness.runtime.emitForTest({
-      kind: 'context_update',
-      contextOccupiedTokens: 0,
-      runtimeContextWindow: 128_000,
-    });
-    harness.runtime.emitForTest({
-      kind: 'agent_plan_update',
-      todos: [
-        {
-          key: 'task-1',
-          content: 'Inspect',
-          activeForm: 'Inspecting',
-          status: 'in_progress',
-        },
-      ],
-    });
-    harness.runtime.emitForTest({
-      kind: 'permission_request',
-      requestId: 'plan-review-1',
-      toolName: 'ExitPlanMode',
-      toolUseId: 'exit-plan-call-1',
-      interactionKind: 'plan_approval',
-      input: {
-        questions: [
-          {
-            id: 'review-1',
-            detail: '# Exact plan',
-            intent: { kind: 'plan-review', approve: 'Approve' },
-          },
-        ],
-      },
-    });
-
-    // Plan review is the last submitted event: its delivery proves earlier projections drained.
-    await waitFor(
-      () =>
-        broadcastEvents.some(
-          (event) => event.event === 'exit-plan-mode:request',
-        ),
-      'serialized plan review',
-    );
-    expect(broadcastEvents).toContainEqual({
-      event: 'chat:context-usage',
-      data: expect.objectContaining({
-        sessionId,
-        contextTokens: 0,
-        contextWindow: 128_000,
-        usedPercent: 0,
-        source: 'dsh',
-      }),
-    });
-    expect(broadcastEvents).toContainEqual({
-      event: 'chat:agent-plan-update',
-      data: {
-        sessionId,
-        todos: [
-          {
-            key: 'task-1',
-            content: 'Inspect',
-            activeForm: 'Inspecting',
-            status: 'in_progress',
-          },
-        ],
-      },
-    });
-    expect(broadcastEvents.map(({ event }) => event)).not.toContain('chat:permission-mode-changed');
-    expect(broadcastEvents).toContainEqual({
-      event: 'exit-plan-mode:request',
-      data: {
-        requestId: 'plan-review-1',
-        sessionId,
-        plan: '# Exact plan',
-        allowedPrompts: [],
-        blocksRoot: true,
-      },
-    });
-    expect(broadcastEvents.map(({ event }) => event)).not.toContain(
-      'permission:request',
-    );
-  });
-
 
   it('only replaces a system Codex process when its own proxy selection changes', async () => {
     const harness = await createHarness([], { runtimeType: 'codex', runtimeSource: 'system-cli' });
@@ -10451,7 +8666,7 @@ describe('external SessionEngine with fake runtime', () => {
     expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(false);
   });
 
-  it.each(['codex', 'dsh'] as const)(
+  it.each(['codex'] as const)(
     'applies general proxy changes to %s according to its owner with terminal envPolicy saved',
     async (runtimeType) => {
       const harness = await createHarness(
@@ -10492,7 +8707,6 @@ describe('external SessionEngine with fake runtime', () => {
           workspacePath,
           'start a process with the saved policy',
         ),
-        ...(runtimeType === 'dsh' ? { permissionMode: getMaxPermissionForRuntime('dsh') } : {}),
       });
       await expect(initial.dispatchAcceptance).resolves.toEqual({
         accepted: true,
@@ -10504,152 +8718,12 @@ describe('external SessionEngine with fake runtime', () => {
         await harness.externalSession.handleExternalProxyConfigChange({
           enabled: true, host: '127.0.0.1', port: 17868, scope: { mode: 'all' },
         });
-      expect(result).toEqual(
-        runtimeType === 'dsh'
-          ? { success: true }
-          : { success: true, skipped: 'proxy-not-owned-by-myagents' },
-      );
-      expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(
-        runtimeType !== 'dsh',
-      );
-    },
-  );
-
-
-  it.each([false, true])(
-    'defers DSH Shell proxy invalidation until terminal and cancels a reverted change: %s',
-    async (revert) => {
-      const harness = await createHarness(
-        [
-          {
-            kind: 'success',
-            text: 'completed with the original Shell environment',
-            completeDelayMs: 150,
-          },
-          { kind: 'success', text: 'next turn' },
-        ],
-        { runtimeType: 'dsh' },
-      );
-      await harness.externalSession.handleExternalProxyConfigChange({ enabled: false });
-      const sessionId = 'session-dsh-proxy-boundary';
-      const workspacePath = join(harness.home, 'workspace');
-      const initial = await harness.engine.sendDesktopMessage({
-        ...desktopRequest(
-          sessionId,
-          workspacePath,
-          'finish before replacing Shell environment',
-        ),
-        permissionMode: getMaxPermissionForRuntime('dsh'),
-      });
-      await expect(initial.dispatchAcceptance).resolves.toEqual({
-        accepted: true,
-      });
-      await waitFor(
-        () => harness.externalSession.getExternalSessionState() === 'running',
-        'active DSH turn',
-      );
-
-      const change = { enabled: true, host: '127.0.0.1', port: 17867, scope: { mode: 'all' } };
-      await expect(
-        harness.externalSession.handleExternalProxyConfigChange(change),
-      ).resolves.toEqual({ success: true });
+      expect(result).toEqual({ success: true, skipped: 'proxy-not-owned-by-myagents' });
       expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(true);
-      if (revert) {
-        await expect(
-          harness.externalSession.handleExternalProxyConfigChange({
-            enabled: false,
-          }),
-        ).resolves.toEqual({ success: true, skipped: 'unchanged-after-defer' });
-      }
-      await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-      expect((await harness.engine.getLatestAssistantResult()).latestResult).toBe(
-        'completed with the original Shell environment',
-      );
-      expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(revert);
-      const next = await harness.engine.sendDesktopMessage({
-        ...desktopRequest(
-          sessionId,
-          workspacePath,
-          'use the effective proxy policy',
-        ),
-        permissionMode: getMaxPermissionForRuntime('dsh'),
-      });
-      await expect(next.dispatchAcceptance).resolves.toEqual({
-        accepted: true,
-      });
-      await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-      expect(harness.runtime.startSessionInitialMessages).toHaveLength(
-        revert ? 1 : 2,
-      );
-      expect((await harness.engine.getLatestAssistantResult()).latestResult).toBe(
-        'next turn',
-      );
     },
   );
 
 
-  it('force-sends a queued DSH turn after durably closing the interrupted partial turn', async () => {
-    const harness = await createHarness(
-      [
-        {
-          kind: 'success',
-          text: 'partial before transfer',
-          completeDelayMs: 500,
-        },
-        { kind: 'success', text: 'forced answer' },
-      ],
-      { runtimeType: 'dsh', forceInterrupt: true },
-    );
-    const sessionId = 'session-dsh-force-transfer';
-    const workspacePath = join(harness.home, 'workspace');
-
-    const first = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'first'),
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    if (!first.success) throw new Error(first.error);
-    expect(first).toMatchObject({ success: true, queued: true });
-    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
-    await waitFor(
-      () =>
-        harness.engine
-          .getLiveSessionOverlay(sessionId)
-          .liveStreamingMessage?.content.includes('partial before transfer') ??
-        false,
-      'first DSH partial output',
-    );
-
-    const second = await harness.engine.sendDesktopMessage({
-      ...desktopRequest(sessionId, workspacePath, 'force this'),
-      permissionMode: getMaxPermissionForRuntime('dsh'),
-    });
-    expect(second).toMatchObject({ queued: true });
-    expect(second.queueId).toBeDefined();
-    await expect(
-      harness.engine.forceQueuedMessage(second.queueId!),
-    ).resolves.toBe(true);
-    await expect(second.dispatchAcceptance).resolves.toEqual({
-      accepted: true,
-    });
-    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
-
-    const messages =
-      (await harness.sessionStore.getSessionData(sessionId))?.messages ?? [];
-    expect(messages.map((message) => message.role)).toEqual([
-      'user',
-      'assistant',
-      'user',
-      'assistant',
-    ]);
-    expect(messages[1]).toMatchObject({
-      completionState: 'partial',
-      terminalStatus: 'stopped',
-    });
-    expect(harness.runtime.sentMessages).toEqual(['first', 'force this']);
-    expect(
-      broadcastEvents.some((event) => event.event === 'chat:agent-error'),
-    ).toBe(false);
-  });
   it('returns the current Antigravity catalog when a temporary query races the first prompt', async () => {
     const harness = await createHarness([{ kind: 'success', text: 'ready' }], { runtimeType: 'antigravity' });
     let resolveInstalled!: (models: RuntimeModelInfo[]) => void;

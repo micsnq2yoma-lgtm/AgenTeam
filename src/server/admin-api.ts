@@ -5,7 +5,7 @@ import { MODEL_ADD_OPTIONS_HELP } from '../shared/modelAddOptions';
 import { KNOWLEDGE_CLI_HELP, type KnowledgeCommand } from '../shared/knowledge/cli-contract';
 import { resolveAgentConfigMutation, mutationForAgentModelSelection, type AgentModelSelection } from '../shared/agentConfigMutation';
 import { APP_BUILD_IDENTITY, SIDECAR_BUILD_IDENTITY, SIDECAR_STARTED_AT } from './build-identity';
-import { CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION } from '../shared/integrated-runtimes/identity';
+import { CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION, RETIRED_INTEGRATED_RUNTIME_ID } from '../shared/integrated-runtimes/identity';
 /**
  * Admin API — Self-Configuration endpoints for the CLI tool.
  *
@@ -30,7 +30,6 @@ import {
   splitProviderModelInput,
   type McpServerDefinition,
   type PermissionMode,
-  type Provider,
   type ProxySettings,
 } from '../shared/config-types';
 import {
@@ -163,7 +162,6 @@ import {
 import { getDefaultNewSessionPermissionMode } from '../shared/runtimeBirthFields';
 import { getExternalRuntime, isRuntimeSupported } from './runtimes/factory';
 import { queryRuntimeModels } from './runtimes/external-session';
-import { isDshModelSelectable } from '../shared/integrated-runtimes/provider-constraints';
 import { isManagedCodexRuntimeInstalled } from './runtimes/codex-command-context';
 import { trackServer } from './analytics';
 
@@ -2623,7 +2621,7 @@ function validateConfigMutationKey(key: string, action: 'set' | 'unset'): AdminR
       ['agents', 'providers', 'providerVerifyStatus', 'defaultProviderId', 'presetCustomModels',
         'presetRemovedModels', 'mcpServers', 'mcpEnabledServers', 'imBotConfigs', 'externalCliAccess',
         'proxySettings', 'themeId', 'themeSelectionExplicit', 'forceWakeLock', 'cliToolRegistryEnabled',
-        'dshCollaboration', 'floatingBallSessionId', 'floatingBallSessionDate',
+        'floatingBallSessionId', 'floatingBallSessionDate',
         'floatingBallSessionWorkspace'].includes(root)) {
     return { success: false, error: `Cannot ${action} '${key}' via config ${action}. Use its dedicated command or Settings.` };
   }
@@ -6433,7 +6431,7 @@ CREATE OPTIONS (agenteam cron add ...)
                                   or explicit UTC.
   --workspace <path>              Workspace the task runs in. Defaults to the
                                   current session workspace.
-  --runtime <builtin|dsh|claude-code|codex|antigravity>
+  --runtime <builtin|claude-code|codex|antigravity>
   --runtime-config <json-object>  Optional runtime identity/config override.
   --provider-id / --model / --permission-mode
                                   Optional Task execution overrides. Omit all
@@ -6825,32 +6823,10 @@ export async function handleSkillList(payload: { workspacePath?: string } = {}):
   const workspacePath = payload.workspacePath ?? getCurrentWorkspacePath();
   const { json } = await sidecarSelf(`/api/skills?scope=all${workspacePath ? `&agentDir=${encodeURIComponent(workspacePath)}` : ''}`);
   if (json.success) {
-    const config = getSessionEngine().getSessionConfigSnapshot();
-    const status =
-      config.runtime === 'dsh' ? config.extensionStatus : undefined;
     const skills = Array.isArray(json.skills) ? json.skills : [];
     return {
       success: true,
-      data: skills.map((skill: Record<string, unknown>) => {
-        if (config.runtime !== 'dsh') return skill;
-        const matches =
-          status?.components.filter(
-            (component) =>
-              component.component === 'skill' &&
-              component.id === skill.name &&
-              component.admission !== undefined,
-          ) ?? [];
-        return {
-          ...skill,
-          runtimeAvailability: {
-            runtime: 'dsh',
-            desiredRevision: status?.desiredRevision ?? null,
-            effectiveRevision: status?.effectiveRevision ?? null,
-            state: matches.length === 1 ? matches[0].admission : 'unknown',
-            ...(matches.length === 1 ? { component: matches[0] } : {}),
-          },
-        };
-      }),
+      data: skills,
     };
   }
   return {
@@ -7612,7 +7588,7 @@ export async function handleRuntimeDiagnose(payload: {
   if (runtimeArg !== 'codex') {
     return {
       success: false,
-      error: `Diagnostic not yet implemented for runtime '${runtimeArg}'. Supported: codex, dsh.`,
+      error: `Diagnostic not yet implemented for runtime '${runtimeArg}'. Supported: codex.`,
       data: { runtime: runtimeArg, supported: false },
     };
   }
@@ -7915,11 +7891,13 @@ export async function handleSessionList(payload: {
       lastActiveAt: session.lastActiveAt,
       lastMessagePreview: session.lastMessagePreview ?? null,
       runtime: session.runtime ?? 'builtin',
-      runtimeSource:
-        runtimeSourceForRuntimeType(
-          (session.runtime as RuntimeType | undefined) ?? 'builtin',
-          session.runtimeSource,
-        ) ?? null,
+      // A retired DSH row keeps its historical identity; it is not a CLI Session.
+      runtimeSource: (session.runtime as string | undefined) === RETIRED_INTEGRATED_RUNTIME_ID
+        ? 'integrated'
+        : runtimeSourceForRuntimeType(
+            (session.runtime as RuntimeType | undefined) ?? 'builtin',
+            session.runtimeSource,
+          ) ?? null,
       model: session.model ?? null,
       origin: session.origin ?? null,
     }));
@@ -8205,21 +8183,10 @@ async function validateTaskOverrides(
   }
   const { runtime: effectiveRuntime, runtimeSource: effectiveRuntimeSource } =
     effectiveRuntimeIdentity;
-  if (runtimeConfigSource === 'integrated' && effectiveRuntime !== 'dsh') {
+  if (runtimeConfigSource === 'integrated') {
     return {
       success: false,
-      error: 'runtimeConfig.source=integrated requires runtime=dsh.',
-    };
-  }
-  if (
-    effectiveRuntime === 'dsh' &&
-    runtimeConfigSource &&
-    runtimeConfigSource !== 'integrated'
-  ) {
-    return {
-      success: false,
-      error:
-        'runtime=dsh requires runtimeConfig.source=integrated when a source is provided.',
+      error: 'runtimeConfig.source=integrated is no longer supported: Integrated DSH has been retired.',
     };
   }
   if (
@@ -8316,27 +8283,6 @@ async function validateTaskOverrides(
     effectiveRuntime === 'builtin' || runtimeConfigModel === undefined
       ? payload.model
       : runtimeConfigModel;
-  if (
-    effectiveRuntime === 'dsh' &&
-    hasProviderOverride &&
-    typeof modelOverride === 'string'
-  ) {
-    const providerId = payload.providerId as string;
-    const provider = findEffectiveProvider(
-      providerId,
-      loadConfig(),
-    ) as Provider | null;
-    if (!provider || !isDshModelSelectable(provider, modelOverride)) {
-      return {
-        success: false,
-        error: `Provider/model '${providerId}/${modelOverride}' is not an enabled ordinary API route configured for DSH.`,
-        recoveryHint: {
-          recoveryCommand: 'agenteam model list',
-          message: 'Choose a model from an enabled API Provider.',
-        },
-      };
-    }
-  }
   if (
     modelOverride !== undefined &&
     modelOverride !== null &&

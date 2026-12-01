@@ -8,24 +8,12 @@ set -e
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${PROJECT_DIR}"
 CLIPROXY_BUILD_ONLY=false
-DSH_SOURCE="release"
-DSH_HANDOFF=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --build-only) CLIPROXY_BUILD_ONLY=true; shift ;;
-        --dsh-source) DSH_SOURCE="${2:-}"; shift 2 ;;
-        --dsh-handoff) DSH_HANDOFF="${2:-}"; shift 2 ;;
-        *) echo "Usage: ./build_dev.sh [--build-only] [--dsh-source release|local] [--dsh-handoff /absolute/path]"; exit 1 ;;
+        *) echo "Usage: ./build_dev.sh [--build-only]"; exit 1 ;;
     esac
 done
-if [ "$DSH_SOURCE" != "release" ] && [ "$DSH_SOURCE" != "local" ]; then
-    echo "Invalid DSH source: $DSH_SOURCE" >&2
-    exit 1
-fi
-if [ "$DSH_SOURCE" = "local" ] && [ -z "$DSH_HANDOFF" ]; then
-    echo "--dsh-source local requires --dsh-handoff /absolute/path" >&2
-    exit 1
-fi
 
 # Reject a stale wrapper before stopping the app or deleting build/staging output.
 node "${PROJECT_DIR}/scripts/verify-claude-sdk-wrapper.mjs"

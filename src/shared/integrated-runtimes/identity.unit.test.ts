@@ -1,17 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import packageJson from "../../../package.json";
-import dshLock from "./dsh-lock.json";
 import {
   CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION,
-  createDshBinding,
-  legacyProjectionForBinding,
   parseAgentRuntimePreference,
-  parseEffectiveRuntimeBinding,
   preferenceFromLegacyAgentFacts,
   resolvePersistedRuntimeBinding,
-  resolveDshPlatformTarget,
-  runtimeBindingKey,
 } from "./identity";
 
 describe("Integrated Runtime identity", () => {
@@ -22,9 +16,10 @@ describe("Integrated Runtime identity", () => {
   });
 
   it("accepts only public Agent preference families and never accepts Pi", () => {
+    // Desired state naming the retired DSH falls back to the SDK.
     expect(
       parseAgentRuntimePreference({ family: "integrated", id: "dsh" }),
-    ).toEqual({ family: "integrated", id: "dsh" });
+    ).toEqual({ family: "integrated", id: "claude-agent-sdk" });
     expect(
       parseAgentRuntimePreference({ family: "external", id: "codex" }),
     ).toEqual({ family: "external", id: "codex" });
@@ -56,47 +51,25 @@ describe("Integrated Runtime identity", () => {
     ).toEqual({ family: "external", id: "claude-code" });
     expect(preferenceFromLegacyAgentFacts({ runtime: "dsh" })).toEqual({
       family: "integrated",
-      id: "dsh",
+      id: "claude-agent-sdk",
     });
-    expect(
-      preferenceFromLegacyAgentFacts({ runtime: "dsh", runtimeSource: "integrated" }),
-    ).toEqual({ family: "integrated", id: "dsh" });
-    expect(
-      preferenceFromLegacyAgentFacts({ runtime: "dsh", runtimeSource: "system-cli" }),
-    ).toBeUndefined();
     expect(
       preferenceFromLegacyAgentFacts({ runtime: "future-runtime" }),
     ).toBeUndefined();
   });
 
-  it.each(["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64"])("creates %s DSH bindings exclusively from the committed lock", (platformTarget) => {
-    const [platform, arch] = platformTarget.split("-");
-    expect(resolveDshPlatformTarget(platform, arch)).toBe(platformTarget);
-    const binding = createDshBinding(platformTarget);
-    expect(binding).toMatchObject({
-      family: "integrated",
-      id: "dsh",
-      implementationVersion: dshLock.runtime.version,
-      protocolVersion: dshLock.protocol.version,
-      protocolSchemaSha256: dshLock.protocol.schemaSha256,
-      runtimeArtifactSha256: dshLock.handoff.runtimeManifestSha256,
-      compatibilityManifestSha256: dshLock.handoff.compatibilitySha256,
-      sessionFormat: dshLock.runtime.sessionFormat,
-      platformTarget,
-    });
-    expect(parseEffectiveRuntimeBinding(binding)).toEqual(binding);
-    expect(runtimeBindingKey(binding)).toBe(`integrated:dsh:${dshLock.runtime.version}`);
-    expect(legacyProjectionForBinding(binding)).toEqual({
-      runtime: "dsh",
-      runtimeSource: "integrated",
-    });
+  it("quarantines retired DSH bindings and legacy projections without rewriting them", () => {
+    for (const facts of [
+      { runtimeBinding: { family: "integrated", id: "dsh", implementationVersion: "0.0.0" }, runtime: "builtin" },
+      { runtime: "dsh" },
+      { runtime: "dsh", runtimeSource: "integrated" },
+    ]) {
+      expect(resolvePersistedRuntimeBinding(facts)).toMatchObject({
+        status: "incompatible",
+        compatibility: { code: "retired-runtime" },
+      });
+    }
   });
-
-  it.each([["linux", "arm64"], ["win32", "arm64"], ["freebsd", "x64"], ["darwin", "ia32"]])(
-    "rejects unsupported DSH hosts %s-%s", (platform, arch) => {
-      expect(() => resolveDshPlatformTarget(platform, arch)).toThrow(`DSH has no accepted platform target for ${platform}-${arch}`);
-    },
-  );
 
   it("migrates every legal legacy identity without changing semantics", () => {
     expect(resolvePersistedRuntimeBinding({ runtime: "builtin" })).toMatchObject({
@@ -171,7 +144,7 @@ describe("Integrated Runtime identity", () => {
       resolvePersistedRuntimeBinding({
         runtimeBinding: {
           family: "integrated",
-          id: "dsh",
+          id: "pi",
           implementationVersion: "0.0.0",
         },
         runtime: "builtin",

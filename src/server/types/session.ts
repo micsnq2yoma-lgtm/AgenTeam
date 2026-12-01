@@ -113,16 +113,6 @@ export interface SessionMetadata {
   runtimeSessionId?: string;
   /** Crash-recoverable, bounded commit intent for a conversation rewind. */
   pendingConversationMutation?: PendingConversationMutation;
-  /** Crash-recoverable coordination journal for a DSH native mutation. */
-  pendingDshMutation?: PendingDshMutation;
-  /** Product-owned root-turn admission retained until exact DSH terminal settlement. */
-  pendingDshRootOperation?: PendingDshRootOperation;
-  /** Exact admitted inputs whose V2 body has not reached its commit boundary. */
-  pendingDshRootInputs?: PendingDshRootOperation[];
-  /** Bounded Product input intents awaiting native consumption/cancellation. */
-  pendingDshInputs?: PendingDshInput[];
-  /** Last verified DSH durable head reconciled into the Product transcript projection. */
-  dshProjectionCursor?: DshProjectionCursor;
   /** Runtime-level cumulative usage totals for restore-safe delta calculation. */
   runtimeUsageTotals?: MessageUsage;
   /**
@@ -208,36 +198,6 @@ export interface SessionData extends SessionMetadata {
   transcriptTurns?: import('../../shared/sessionTranscript').TranscriptTurn[];
 }
 
-export interface DshProjectionCursor {
-  schemaVersion: 1;
-  runtimeSessionId: string;
-  durableSequence: number;
-  transcriptPostcondition: string;
-}
-
-export interface PendingDshRootOperation {
-  /** V2 may lose an uncommitted body tail; the execution journal retains its exact input. */
-  userMessage?: SessionMessage;
-  /** Explicit birth proof permits recovery of an unpublished first V2 file only. */
-  transcriptBirth?: true;
-  schemaVersion: 1;
-  clientOperationId: string;
-  clientUserMessageId: string;
-  sourceRuntimeSessionId: string;
-  /** Ordered content digests for the image refs in the Product user row. */
-  productImageSha256: string[];
-  /** Digest of the immutable Product user/input projection used for replay. */
-  productInputFingerprint: string;
-}
-
-export interface PendingDshInput extends PendingDshRootOperation {
-  queueId: string;
-  userMessage: SessionMessage;
-  runtimeInputFingerprint: string;
-  delivery: 'realtime';
-  state: 'pending' | 'cancel_requested';
-}
-
 export type PendingConversationMutation =
   | {
       schemaVersion: 1;
@@ -262,48 +222,6 @@ export type PendingConversationMutation =
       transcript?: ConversationMutationTranscript;
     };
 
-type PendingDshMutationBase = {
-  schemaVersion: 1;
-  clientMutationId: string;
-  sourceRuntimeSessionId: string;
-  /** Persisted after prepare and deliberately optional for prepare-response crash recovery. */
-  token?: string;
-};
-
-export type PendingDshMutation =
-  | (PendingDshMutationBase & {
-      kind: 'dsh-fork';
-      sourceMessageCount: number;
-      sourceAssistantMessageId: string;
-      sourceRuntimeTurnId: string;
-      targetProductSessionId: string;
-      targetRuntimeSessionId: string;
-      targetRuntimeHome: string;
-      targetPersistenceRef: string;
-      targetWorkspaceIdentity: string;
-      targetMessageCount: number;
-      settlement?: 'commit' | 'abort';
-      sourceStableBoundaryId?: string;
-    })
-  | (PendingDshMutationBase & {
-      kind: 'dsh-rewind';
-      sourceMessageCount: number;
-      transcript?: ConversationMutationTranscript;
-      targetUserMessageId: string;
-      /** The retained assistant turn before the removed user; null selects Runtime genesis. */
-      targetRuntimeTurnId: string | null;
-      targetMessageCount: number;
-      targetStableBoundaryId?: string;
-      sourceTranscriptPostcondition?: string;
-      targetTranscriptPostcondition?: string;
-    })
-  | (PendingDshMutationBase & {
-      kind: 'dsh-delete';
-      /** Legacy journals may retain this; deletion never depends on transcript decoding. */
-      sourceMessageCount?: number;
-      /** DSH has tombstoned native state; Product must finish purge and removal. */
-      runtimeCommitted?: true;
-    });
 export interface ConversationMutationTranscript {
   format: 2;
   sourceGeneration: string;

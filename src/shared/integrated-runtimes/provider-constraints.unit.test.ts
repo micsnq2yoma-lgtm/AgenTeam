@@ -11,8 +11,6 @@ import {
 } from "../config-types";
 import {
   getProviderExecutionConstraint,
-  isDshModelSelectable,
-  isDshProviderEligible,
 } from "./provider-constraints";
 
 function preset(id: string): Provider {
@@ -46,12 +44,10 @@ describe("Provider execution constraints", () => {
     expect(getProviderExecutionConstraint(preset(XAI_SUBSCRIPTION_PROVIDER_ID))).toEqual({
       kind: "portable", apiFamily: "openai-responses", credentialKind: "host-managed-oauth",
     });
-    expect(isDshProviderEligible(preset(XAI_SUBSCRIPTION_PROVIDER_ID))).toBe(true);
     const provider = preset(ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID);
     expect(getProviderExecutionConstraint(provider)).toEqual({
       kind: "portable", apiFamily: "anthropic-messages", credentialKind: "proxy-managed",
     });
-    expect(isDshProviderEligible(provider)).toBe(true);
   });
 
   it("derives ordinary API families only from explicit protocol fields", () => {
@@ -108,15 +104,5 @@ describe("Provider execution constraints", () => {
       type: "subscription",
       subscriptionAuth: { kind: "host-managed-oauth" },
     })).toThrow(/CLIProxy and Anthropic Messages/);
-  });
-
-  it("admits current ordinary API models without a Provider/model allowlist", () => {
-    const deepseek = preset("deepseek");
-    expect(isDshProviderEligible(deepseek)).toBe(true);
-    expect(isDshModelSelectable(deepseek, "deepseek-v4-pro")).toBe(true);
-    expect(isDshModelSelectable(deepseek, "deepseek-flash")).toBe(true);
-    expect(isDshModelSelectable(deepseek, "not-configured")).toBe(false);
-    expect(isDshProviderEligible(preset("anthropic-sub"))).toBe(false);
-    expect(isDshProviderEligible(preset("anthropic-api"))).toBe(false);
   });
 });

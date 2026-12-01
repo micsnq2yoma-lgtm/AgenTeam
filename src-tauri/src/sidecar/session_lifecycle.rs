@@ -2310,8 +2310,7 @@ pub async fn cmd_delete_session_if_unowned(
         // Do not unlink until the exact old Node process has actually exited.
         retire_session_writer(&sidecars, &sessionId)?;
         let client = crate::local_http::blocking_builder()
-            // Integrated DSH deletion verifies and starts the pinned Runtime,
-            // tombstones native state, purges it, then commits Product removal.
+            // Product deletion commits transcript and attachment removal.
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(|error| format!("Failed to create local HTTP client: {error}"))?;
@@ -3229,26 +3228,16 @@ mod session_lifecycle_tests {
 
     #[test]
     fn persisted_binding_and_compatibility_state_survive_owner_resolution() {
-        let binding = serde_json::json!({
-            "family": "integrated",
-            "id": "dsh",
-            "implementationVersion": "0.0.0",
-            "protocolVersion": "2.0.0",
-            "protocolSchemaSha256": "schema",
-            "runtimeArtifactSha256": "artifact",
-            "compatibilityManifestSha256": "compatibility",
-            "sessionFormat": "dsh-session-events-v1",
-            "platformTarget": "darwin-arm64"
-        });
-        let dsh = RuntimeIdentity::new(Some("dsh"), Some("integrated")).with_binding(&binding);
+        let binding = serde_json::json!({ "family": "external", "id": "codex" });
+        let codex = RuntimeIdentity::new(Some("codex"), Some("system-cli")).with_binding(&binding);
         let expected = resolve_runtime_identity_for_owner(
             &SidecarOwner::Tab("tab-a".to_string()),
             None,
             None,
-            Some(dsh.clone()),
+            Some(codex.clone()),
             Some(RuntimeIdentity::new(Some("builtin"), None)),
         );
-        assert_eq!(expected, dsh);
+        assert_eq!(expected, codex);
 
         let incompatible = RuntimeIdentity::incompatible("invalid frozen binding");
         let expected = resolve_runtime_identity_for_owner(

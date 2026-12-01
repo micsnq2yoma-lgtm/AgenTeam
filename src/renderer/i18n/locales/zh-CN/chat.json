@@ -51,7 +51,6 @@
     "agentSettings": "Agent 设置",
     "autonomyWarning": "自主行动已启用：Agent 可能做出不可挽回的操作，请谨慎使用",
     "antigravityAutonomyWarning": "完全访问权限允许 Antigravity 在当前账户权限范围内操作文件和使用网络，无需审批。",
-    "dshAutonomyWarning": "完全自主将跳过工具审批，允许在当前用户权限范围内使用电脑与互联网。",
     "toolsTitle": "使用工具",
     "toolsLabel": "工具",
     "runtimeConfigAfterCurrentTurn": "更改将在当前轮结束后生效。",

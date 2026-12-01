@@ -5,7 +5,8 @@ use serde::Deserialize;
 const POLICY_JSON: &str =
     include_str!("../../src/shared/integrated-runtimes/distribution-policy.json");
 
-const INTEGRATED_RUNTIME_IDS: &[&str] = &["claude-agent-sdk", "dsh"];
+// Integrated DSH was retired; a policy naming it fails closed.
+const INTEGRATED_RUNTIME_IDS: &[&str] = &["claude-agent-sdk"];
 const EXTERNAL_RUNTIME_IDS: &[&str] = &["claude-code", "codex", "antigravity"];
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -79,7 +80,6 @@ impl RuntimeDistributionPolicy {
             .unwrap_or(&self.default_integrated_runtime);
         match default {
             "claude-agent-sdk" => "builtin",
-            "dsh" => "dsh",
             // Validation makes this unreachable. Keep the match exhaustive at
             // the legacy Runtime projection boundary rather than silently
             // inventing a default for a future Integrated Runtime.
@@ -90,11 +90,9 @@ impl RuntimeDistributionPolicy {
     pub(crate) fn allows_runtime(&self, runtime: &str, runtime_source: Option<&str>) -> bool {
         match (runtime, runtime_source) {
             ("builtin", _) => self.allows_integrated("claude-agent-sdk"),
-            ("dsh", _) => self.allows_integrated("dsh"),
             // The current policy schema has no independent managed-runtime
             // allowlist. Managed Codex belongs to the general product profile
-            // carried by the Claude-SDK-capable distribution; a DSH-only
-            // edition must leave incompatible Provider routes unavailable.
+            // carried by the Claude-SDK-capable distribution.
             ("codex", Some("managed-provider")) => self.allows_integrated("claude-agent-sdk"),
             (runtime @ ("claude-code" | "codex" | "antigravity"), _) => self.allows_external(runtime),
             _ => false,
@@ -142,28 +140,23 @@ mod tests {
     }
 
     #[test]
-    fn dsh_only_distribution_has_a_hidden_dsh_default() {
+    fn sdk_only_distribution_hides_the_selector_and_external_runtimes() {
         let policy = RuntimeDistributionPolicy::parse(
             r#"{
                 "schemaVersion": 1,
-                "allowedIntegratedRuntimes": ["dsh"],
+                "allowedIntegratedRuntimes": ["claude-agent-sdk"],
                 "allowedExternalRuntimes": [],
-                "defaultIntegratedRuntime": "dsh",
+                "defaultIntegratedRuntime": "claude-agent-sdk",
                 "selectorAvailability": "hidden"
             }"#,
         )
-        .expect("valid DSH-only policy");
+        .expect("valid SDK-only policy");
 
-        assert_eq!(policy.default_runtime(), "dsh");
+        assert_eq!(policy.default_runtime(), "builtin");
         assert!(!policy.selector_available());
-        assert!(policy.allows_runtime("dsh", Some("integrated")));
-        assert!(!policy.allows_runtime("builtin", None));
+        assert!(policy.allows_runtime("builtin", None));
+        assert!(!policy.allows_runtime("dsh", Some("integrated")));
         assert!(!policy.allows_runtime("codex", Some("system-cli")));
-        assert!(!policy.allows_runtime("codex", Some("managed-provider")));
-        assert_eq!(
-            policy.default_runtime_for_override(Some("claude-agent-sdk")),
-            "dsh"
-        );
     }
 
     #[test]
@@ -184,6 +177,8 @@ mod tests {
             r#"{"schemaVersion":1,"allowedIntegratedRuntimes":["dsh"],"allowedExternalRuntimes":[],"defaultIntegratedRuntime":"claude-agent-sdk","selectorAvailability":"hidden"}"#,
             r#"{"schemaVersion":1,"allowedIntegratedRuntimes":["dsh"],"allowedExternalRuntimes":["pi"],"defaultIntegratedRuntime":"dsh","selectorAvailability":"hidden"}"#,
             r#"{"schemaVersion":1,"allowedIntegratedRuntimes":["dsh"],"allowedExternalRuntimes":["gemini"],"defaultIntegratedRuntime":"dsh","selectorAvailability":"hidden"}"#,
+            // The retired Integrated DSH is no longer a known Integrated Runtime.
+            r#"{"schemaVersion":1,"allowedIntegratedRuntimes":["claude-agent-sdk","dsh"],"allowedExternalRuntimes":[],"defaultIntegratedRuntime":"claude-agent-sdk","selectorAvailability":"always"}"#,
         ] {
             assert!(RuntimeDistributionPolicy::parse(invalid).is_err());
         }

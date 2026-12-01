@@ -109,7 +109,6 @@
     "defaultRuntimeDescription": "Agents use this environment by default. You can change it for individual Agents in Agent settings.",
     "defaultSessionModeTitle": "Default session mode",
     "defaultSessionModeDescription": "Applies to new conversations without a separate permission setting.",
-    "defaultSessionModeDshPlan": "Plan mode applies to Claude Agent SDK. DSH uses Ask for approval.",
     "defaultModelTitle": "Default model",
     "defaultModelDescription": "Used for new tasks when neither the Agent nor the project specifies a model.",
     "defaultModelAutomatic": "Select automatically",
@@ -2131,7 +2130,7 @@
       }
     },
     "browserCapabilities": {
-      "managed": "Lets AI operate web pages in built-in Claude, DSH, and managed Codex. Pages and sign-ins are separate from the chat sidebar. Saved cookies can be reused across sessions, but some sites still require signing in again.",
+      "managed": "Lets AI operate web pages in built-in Claude and managed Codex. Pages and sign-ins are separate from the chat sidebar. Saved cookies can be reused across sessions, but some sites still require signing in again.",
       "playwright": "Configurable web automation in a separate browser environment. It does not automatically reuse sidebar or managed-browser sign-ins. External runtimes require setup in their own tool configuration."
     }
   },
@@ -2383,25 +2382,5 @@
       "cronTaskDescription": "View and manage running recurring tasks for development debugging.",
       "openPanel": "Open Panel"
     }
-  },
-  "collaboration": {
-    "title": "DSH agent collaboration",
-    "description": "Configure models and collaboration limits for DSH sessions. Changes apply at a safe boundary; existing agents retain their original model.",
-    "depth": "Maximum nesting depth",
-    "active": "Concurrent agents",
-    "retained": "Retained agents",
-    "depthHint": "Root depth is 0. Default 2 lets the root create children, and those children can delegate one further level. All levels share execution capacity.",
-    "strategy": "Default child model",
-    "inherit": "Inherit direct parent",
-    "fixed": "Use a specific model",
-    "agent": "Allow agent selection",
-    "roles": "Models by role",
-    "roleName": "Extension agent role",
-    "addRole": "Add role",
-    "authorized": "Additional authorized models",
-    "authorizedHint": "The root and fixed role models are included automatically. Agent selection uses this authorized catalog. Removing a model blocks further requests by agents using it.",
-    "timing": "Collaboration message timing",
-    "timingHint": "Controls messages between agents and completion reports. Realtime delivers after the current model or tool step. The chat queue setting above controls user input.",
-    "unavailable": "Model unavailable"
   }
 }

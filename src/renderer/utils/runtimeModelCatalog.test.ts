@@ -74,10 +74,8 @@ describe('resolveRuntimeModelCatalogIdentity', () => {
   });
 
   it('resolves a retired DSH preference or default to the builtin catalog', () => {
-    const agent = {
-      runtime: 'builtin' as const,
-      runtimePreference: { family: 'integrated' as const, id: 'dsh' as const },
-    };
+    // Persisted pre-retirement configs still carry the DSH id; the parser maps it to the SDK.
+    const agent = JSON.parse('{"runtime":"builtin","runtimePreference":{"family":"integrated","id":"dsh"}}');
     expect(resolveAgentRuntimeModelCatalogIdentity(agent)).toEqual({ runtime: 'builtin' });
     expect(resolveAgentRuntimeModelCatalogIdentity(agent, 'claude-agent-sdk')).toEqual({ runtime: 'builtin' });
     expect(resolveAgentRuntimeModelCatalogIdentity({}, 'dsh')).toEqual({ runtime: 'builtin' });

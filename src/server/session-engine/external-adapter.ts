@@ -5,7 +5,6 @@ import { retryDesktopRequest } from './retry';
 import { randomUUID } from 'node:crypto';
 import { broadcast } from '../sse';
 import {
-  addExternalPermissionRule,
   publishExternalTranscriptSaveStatus,
   cancelExternalQueueItem,
   cancelExternalQueuedTurnsByOwner,
@@ -54,17 +53,12 @@ import {
   tryAcquireExternalSessionMutationLease,
   isExternalSessionStateRestoredFor,
   isExternalTurnCurrent,
-  listExternalPermissionRules,
-  listExternalAgentWork,
   inspectExternalRuntime,
-  controlExternalAgentWork,
   respondExternalAskUserQuestion,
   respondExternalPermission,
   respondExternalPlanApproval,
-  revokeExternalPermissionRule,
   restoreExternalSessionState,
   rewindExternalConversation,
-  retryDshConversation,
   forkExternalConversation,
   setExternalModel,
   setExternalPermissionMode,
@@ -344,9 +338,6 @@ export function createExternalSessionEngine(): SessionEngine {
       const session = runtimeSessionId ? getSessionMetadata(runtimeSessionId) : null;
       const workspacePath = getRuntimeWorkspacePath();
       const extensions = getProductExtensionConfigSnapshot();
-      const providerRoute = getActiveRuntimeType() === 'dsh' && workspacePath
-        ? resolveWorkspaceConfig(workspacePath, session, { includeMcp: false }).providerRoute
-        : undefined;
       return {
         success: true,
         runtime: getActiveRuntimeType(),
@@ -361,10 +352,8 @@ export function createExternalSessionEngine(): SessionEngine {
           ? getEffectiveOfficialToolIdsForSession(workspacePath, session)
           : [],
         permissionMode: getExternalSessionPermissionMode(),
-        providerId: providerRoute && providerRoute.kind !== 'unknown-legacy'
-          ? providerRoute.providerId
-          : session?.providerExecutionIdentity?.providerId ?? null,
-        providerRoute: providerRoute ?? null,
+        providerId: session?.providerExecutionIdentity?.providerId ?? null,
+        providerRoute: null,
         providerExecutionIdentity: session?.providerExecutionIdentity ?? null,
         reasoningEffort: getExternalSessionReasoningEffort() ?? 'default',
       };
@@ -460,7 +449,6 @@ export function createExternalSessionEngine(): SessionEngine {
           birthOrigin: request.birthOrigin,
           permissionMode: request.permissionMode,
           model: request.model,
-          providerRoute: getActiveRuntimeType() === 'dsh' ? request.providerRoute : undefined,
           reasoningEffort: request.reasoningEffort,
           turnBoundaryOnly: request.turnBoundaryOnly,
           queueId: request.queueId,
@@ -897,20 +885,6 @@ export function createExternalSessionEngine(): SessionEngine {
       return setExternalPermissionMode(mode);
     },
 
-    listAgentWork(tasksFor) { return listExternalAgentWork(tasksFor); },
-    controlAgentWork(input) { return controlExternalAgentWork(input); },
-
-    listPermissionRules() {
-      return listExternalPermissionRules();
-    },
-
-    addPermissionRule(input) {
-      return addExternalPermissionRule(input);
-    },
-
-    revokePermissionRule(input) {
-      return revokeExternalPermissionRule(input);
-    },
 
     updateReasoningEffort(effort) {
       return setExternalReasoningEffort(effort);
@@ -956,14 +930,9 @@ export function createExternalSessionEngine(): SessionEngine {
       }
 
       await awaitExternalSessionStarting();
-      // DSH persistence is scoped by Product Session identity. A native Session
-      // created under a provisional Product id cannot be resumed after the id
-      // changes, so pending materialization never carries that native id across.
       // Codex native stores are independent of the Product id and retain
       // their existing handoff behavior.
-      const nativeSessionId = getActiveRuntimeType() === 'dsh'
-        ? undefined
-        : getExternalNativeSessionId() || undefined;
+      const nativeSessionId = getExternalNativeSessionId() || undefined;
       return commitPendingProductSession({
         preparedSessionId: request.preparedSessionId,
         async beforeBind() {
@@ -1020,9 +989,6 @@ export function createExternalSessionEngine(): SessionEngine {
           return { ...rewound, success: false, conversationCommitted: true, retryQueued: false, error: String(error) };
         }
       };
-      if (getActiveRuntimeType() === 'dsh') {
-        return retryDshConversation(userMessageId, replay);
-      }
       return rewindExternalConversation(userMessageId, replay);
     },
 

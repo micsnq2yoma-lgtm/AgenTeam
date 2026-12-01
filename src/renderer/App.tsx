@@ -3837,7 +3837,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           configRef.current?.defaultIntegratedRuntime,
         );
         const workspaceUsesProductProvider =
-          workspaceRuntime === 'builtin' || workspaceRuntime === 'dsh';
+          workspaceRuntime === 'builtin';
         const workspaceProviders = projectProvidersForRuntime(
           appProvidersRef.current,
           workspaceRuntime,
@@ -4159,7 +4159,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           configRef.current?.defaultIntegratedRuntime,
         );
         const helperUsesProductProvider =
-          helperRuntime === 'builtin' || helperRuntime === 'dsh';
+          helperRuntime === 'builtin';
         const helperProviders = projectProvidersForRuntime(
           appProvidersRef.current,
           helperRuntime,

@@ -328,7 +328,7 @@ describe('builtin V2 execution independent of product storage', () => {
     expect((await store.getSessionData(metadata.id))?.messages.filter(message=>message.id==='task-status')).toHaveLength(1);
     expect(state.query).not.toHaveBeenCalled();
   });
-  it.each(['dsh', 'claude-code', 'codex'] as const)('does not start SDK prewarm or publish a %s transcript after a stray builtin reload', async runtime => {
+  it.each(['claude-code', 'codex'] as const)('does not start SDK prewarm or publish a %s transcript after a stray builtin reload', async runtime => {
     const workspace = join(state.home, 'workspace');
     await mkdir(workspace, { recursive: true });
     vi.stubEnv('AGENTEAM_RUNTIME', runtime);

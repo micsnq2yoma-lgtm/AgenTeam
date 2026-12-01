@@ -3,8 +3,8 @@ import { messageCompletionParams } from './conversation';
 
 describe('conversation completion analytics', () => {
   it('keeps absent usage unknown while preserving reported zeros', () => {
-    expect(messageCompletionParams('dsh', null, {})).toEqual({ runtime: 'dsh', runtime_source: 'integrated' });
-    expect(messageCompletionParams('dsh', null, { input_tokens: 0, output_tokens: 24, duration_ms: 0 })).toEqual({ runtime: 'dsh', runtime_source: 'integrated', input_tokens: 0, output_tokens: 24, duration_ms: 0 });
+    expect(messageCompletionParams('claude-code', 'system-cli', {})).toEqual({ runtime: 'claude-code', runtime_source: 'system-cli' });
+    expect(messageCompletionParams('claude-code', 'system-cli', { input_tokens: 0, output_tokens: 24, duration_ms: 0 })).toEqual({ runtime: 'claude-code', runtime_source: 'system-cli', input_tokens: 0, output_tokens: 24, duration_ms: 0 });
   });
 
   it('separates managed/system Codex and ignores invalid optional telemetry', () => {

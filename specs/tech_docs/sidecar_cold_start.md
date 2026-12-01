@@ -42,7 +42,7 @@
 
 因此 Global 不会为了 Settings 或 Provider 一次性操作创建虚假的当前 Session，也不会启动持久 Query 或恢复 Runtime；Session 进程也不会重复运行应用级 retention timer 和 migration scan。Skill seed 仍是可重复执行的共享初始化：更新后第一个启动的进程可能是 Session，它在接收 turn 前必须能够看到必需的 bundled skills，不能依赖另一个进程已经完成初始化。
 
-SDK `schedulePreWarm` 只接受 `builtin` Runtime，不能用“不是 external CLI”推断 SDK ownership：Integrated DSH 的 Runtime 也是集成分发，但拥有自己的原生进程。配置刷新经 SessionEngine 路由；SDK content binding 同样只绑定 builtin，避免误预热同时给 DSH transcript 挂上第二个 SSE publisher。
+SDK `schedulePreWarm` 只接受 `builtin` Runtime，不能用“不是 external CLI”推断 SDK ownership。配置刷新经 SessionEngine 路由；SDK content binding 同样只绑定 builtin，避免误预热同时给其他 Runtime 的 transcript 挂上第二个 SSE publisher。
 
 `DeferredInitState` 是路由级就绪权威：`sidecar-composition.ts` 会在调用 handler 或解析请求体前拒绝未知路由和角色不匹配的路由；其余允许的路由除 `/health`、`/refs/:id` 外，由 route gate 读取状态机，未就绪时返回结构化 503。`/health/live`、`/health/ready`、`/health/functional` 分别表达存活、就绪和功能状态；初始化失败只写入这一状态机，不再维护第二条 Promise 失败通道。稳定运行后，这些检查都只是内存判断。Browser/Vite 的单进程开发模式由 `start_dev.sh --dev-union` 显式启用；生产环境只有 Rust 传入的 `global|session` 两种角色。详见 `pit_of_success.md` 的「DeferredInitState」节。
 
@@ -60,7 +60,7 @@ SDK `schedulePreWarm` 只接受 `builtin` Runtime，不能用“不是 external 
 
 ## External Runtime pre-warm：process ready ≠ MCP ready
 
-Codex / DSH 的 persistent runtime 预热和 Sidecar HTTP readiness 是两层不同契约。Sidecar `/health/ready` 只说明 Node owner 可接请求；external `startSession()` 返回才说明该 runtime 能接首轮 turn。
+Codex 的 persistent runtime 预热和 Sidecar HTTP readiness 是两层不同契约。Sidecar `/health/ready` 只说明 Node owner 可接请求；external `startSession()` 返回才说明该 runtime 能接首轮 turn。
 
 Managed Codex 又多一层：`initialize` 完成后 app-server 已存活，但 MyAgents 通过进程参数注入的 MCP 仍异步启动。`CodexRuntime.startSession()` 在发起 `thread/start|resume` 的 native startup boundary 消费从应用级 demand 接受时开始的 10 秒 absolute dispatch grace；Codex 原生 `startup_timeout_sec=60` 是单次启动尝试的上界，不重置也不延长前者。grace 到期只放行基础 turn，Runtime 状态与 tool catalog 仍持续观察；late-ready 会直接更新当前 Product Session，若启动准入时尚未把本地 MCP 放入进程，则 external-session owner 在 idle boundary replacement 并自动 pre-warm。这个 owner 不包含 Codex 用户目录自有配置；只有 process exit、thread/RPC failure 仍是 Runtime startup failure。
 

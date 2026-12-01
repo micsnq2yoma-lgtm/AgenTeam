@@ -20,7 +20,6 @@ export function shouldSessionSnapshotUseProviderPicker(args: {
   runtime: RuntimeType;
 }): boolean {
   return args.runtime === 'builtin'
-    || args.runtime === 'dsh'
     || isManagedProviderSessionSnapshot(args.session);
 }
 

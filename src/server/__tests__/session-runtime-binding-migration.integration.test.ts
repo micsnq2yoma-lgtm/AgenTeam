@@ -97,11 +97,12 @@ describe("Session Runtime binding migration", () => {
         code: "unknown-legacy-runtime",
       },
     });
+    // A frozen DSH binding is quarantined as retired and kept verbatim.
     expect(rows[3]).toMatchObject({
       runtime: "builtin",
       runtimeBindingCompatibility: {
         state: "incompatible",
-        code: "invalid-runtime-binding",
+        code: "retired-runtime",
       },
     });
     expect(rows[3].runtimeBinding).toEqual({

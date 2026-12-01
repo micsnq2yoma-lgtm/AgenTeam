@@ -6,12 +6,10 @@ import {
   type Provider,
 } from "../config-types";
 
-export type DshApiFamily =
+export type ApiFamily =
   | "anthropic-messages"
   | "openai-completions"
   | "openai-responses";
-
-export type ApiFamily = DshApiFamily;
 
 export const OFFICIAL_DEEPSEEK_ANTHROPIC_BASE_URL =
   "https://api.deepseek.com/anthropic";
@@ -109,37 +107,4 @@ export function getProviderExecutionConstraint(
         : "openai-completions",
     credentialKind,
   };
-}
-
-type DshSelectableProviderShape = Pick<
-  Provider,
-  | "id"
-  | "type"
-  | "execution"
-  | "subscriptionAuth"
-  | "enabled"
-  | "apiProtocol"
-  | "upstreamFormat"
-  | "models"
->;
-
-export function isDshProviderEligible(
-  provider: DshSelectableProviderShape,
-): boolean {
-  if (provider.enabled === false) return false;
-  try {
-    return getProviderExecutionConstraint(provider).kind === "portable";
-  } catch {
-    return false;
-  }
-}
-
-export function isDshModelSelectable(
-  provider: DshSelectableProviderShape,
-  modelId: string | null | undefined,
-): boolean {
-  const model = modelId?.trim();
-  return isDshProviderEligible(provider)
-    && !!model
-    && provider.models.some((candidate) => candidate.model === model);
 }

@@ -255,7 +255,7 @@ describe('current Runtime configuration ownership', () => {
   it('reports the bundled SDK implementation version in both runtime discovery receipts', async () => {
     const { CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION } = await import('../shared/integrated-runtimes/identity');
     const { getExternalRuntime } = await import('./runtimes/factory');
-    const spies = (['dsh', 'claude-code', 'codex'] as const).map(runtime => vi.spyOn(getExternalRuntime(runtime), 'detect').mockResolvedValue({ installed: false }));
+    const spies = (['claude-code', 'codex'] as const).map(runtime => vi.spyOn(getExternalRuntime(runtime), 'detect').mockResolvedValue({ installed: false }));
     try {
       const { handleRuntimeList, handleRuntimeDescribe } = await import('./admin-api');
       expect(await handleRuntimeList()).toMatchObject({ success: true, data: expect.arrayContaining([{ runtime: 'builtin', displayName: expect.any(String), installed: true, version: CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION }]) });
@@ -1941,26 +1941,6 @@ describe('admin-api task runtime model identity', () => {
     expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
   });
 
-  it('rejects Task subscription Providers because DSH admits ordinary API routes only', async () => {
-    const { getExternalRuntime } = await import('./runtimes/factory');
-    vi.spyOn(getExternalRuntime('dsh'), 'detect').mockResolvedValueOnce({
-      installed: true, version: '0.0.0',
-    });
-    const { handleTaskCreateDirect } = await import('./admin-api');
-
-    const result = await handleTaskCreateDirect({
-      name: 'invalid-dsh-provider-owner',
-      runtime: 'dsh',
-      runtimeConfig: { source: 'integrated' },
-      providerId: 'anthropic-sub',
-      model: 'claude-sonnet-4-6',
-    });
-
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('enabled ordinary API route configured for DSH');
-    expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
-  });
-
   it('validates a Task update against the persisted complete runtime identity', async () => {
     managementApiMocks.managementApi
       .mockResolvedValueOnce({
@@ -2305,7 +2285,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it.each([
-    { runtime: 'builtin', runtimePreference: { family: 'integrated', id: 'dsh' }, base: 'dsh' },
+    { runtime: 'builtin', runtimePreference: { family: 'integrated', id: 'dsh' }, base: 'builtin' },
     { runtime: 'codex', runtimePreference: undefined, base: 'builtin' },
   ])('restores the integrated base when the CLI leaves managed Codex ($runtime)', async ({ runtime, runtimePreference, base }) => {
     writeJson(join(scratch, '.agenteam', 'config.json'), {
@@ -2323,7 +2303,7 @@ describe('admin-api agent set configuration intent', () => {
     expect(saved).not.toHaveProperty('runtimeConfig');
   });
 
-  it('writes DSH runtimePreference atomically with the legacy Runtime projection', async () => {
+  it('refuses to set the retired DSH as an Agent Runtime', async () => {
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-runtime-dsh',
@@ -2331,37 +2311,14 @@ describe('admin-api agent set configuration intent', () => {
         workspacePath: '/tmp/myagents-agent-runtime-dsh',
         runtime: 'codex',
         runtimePreference: { family: 'external', id: 'codex' },
-        runtimeConfig: { model: 'gpt-5.6-sol', permissionMode: 'full-auto' },
       }],
     });
     const { handleAgentSet } = await import('./admin-api');
 
-    const result = await handleAgentSet({
-      id: 'agent-runtime-dsh',
-      key: 'runtime',
-      value: 'dsh',
-    });
+    const result = await handleAgentSet({ id: 'agent-runtime-dsh', key: 'runtime', value: 'dsh' });
 
-    expect(result.success).toBe(true);
-    expect((readConfig().agents as Record<string, unknown>[])[0]).toMatchObject({
-      runtime: 'dsh',
-      runtimePreference: { family: 'integrated', id: 'dsh' },
-    });
-    expect((readConfig().agents as Record<string, unknown>[])[0]).not.toHaveProperty('runtimeConfig');
-    expect(managementApiMocks.managementApi).toHaveBeenCalledWith(
-      '/api/agent/reload-config',
-      'POST',
-      {
-        agentId: 'agent-runtime-dsh',
-        patch: {
-          runtime: 'dsh',
-          // AgenTeam keeps following the global default permission when the Agent has no explicit one,
-          // so a runtime change does not pin a permissionMode (upstream does).
-          runtimeConfig: null,
-          runtimePreference: { family: 'integrated', id: 'dsh' },
-        },
-      },
-    );
+    expect(result.success).toBe(false);
+    expect((readConfig().agents as Record<string, unknown>[])[0]).toMatchObject({ runtime: 'codex' });
   });
 
   it('rejects an invalid permission mode without mutating either config store', async () => {

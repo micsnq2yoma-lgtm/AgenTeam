@@ -18,7 +18,7 @@ Rust 在 metadata 尚未发布的窗口，沿 active 或 recovering SessionSidec
 
 - Message/Block/Tool 的产品 ID 稳定。用户插话结束当前展示段，后续主文本进入新段；晚到工具、附件与完整帧仍更新原目标。
 - `ProductTranscriptContent` / `TranscriptPresentation` 只持有 native response、stream index、parent、SDK delivery UUID 到产品目标的关联。正文在 writer projection；完整帧确认 partial，retraction 按 root/child scope 删除对应块。
-- Product binding 共享 Session identity，不共享 Runtime presentation 权限。Builtin transcript binding 只在 `builtin` Runtime 返回该 identity；DSH / external Sidecar 中 dormant SDK facade 不得订阅 writer。否则正文只追加一次，两个发布器却各自生成 SSE revision，实时显示会逐 delta 重复；这不是应由 Renderer 按文字内容去重的故障。
+- Product binding 共享 Session identity，不共享 Runtime presentation 权限。Builtin transcript binding 只在 `builtin` Runtime 返回该 identity；external Sidecar 中 dormant SDK facade 不得订阅 writer。否则正文只追加一次，两个发布器却各自生成 SSE revision，实时显示会逐 delta 重复；这不是应由 Renderer 按文字内容去重的故障。
 - 同一 native 文本块跨插话时记录片段边界，完整帧按边界确认各产品段；只有末段可取得该 native delivery 的末端锚点，中间段的 fork/rewind 明确拒绝。Codex item 的 `nativeText` 保留缩短/更正/空字符串；native item id 不伪装为 SDK UUID。
 - Builtin 的产品错误提示通过 `ProductTranscriptContent.appendDiagnostic` 创建独立 assistant 记录，携带 `messageKind: diagnostic`，无 native UUID/anchor，不改变当前 native assistant、block/tool 目标和 usage。字段从创建操作进入 canonical 历史，并经 wire、冷恢复和 fork 保留；诊断自身不是 native fork 点。旧无标记 Error 不按正文猜来源或自动拆分。
 - 工具 JSON 输入以 `inputJson` + `inputComplete` 表达，旧 wire 的 `input` 在读取时派生。结果/输入大字符串分块入日志；媒体字节仍走既有附件管线。
@@ -58,16 +58,6 @@ Node 冷读先校验原始 batch 字节与操作 schema，再仅在该 batch 的
 - Retry 复用 Rewind 的提交与普通消息写入，不存在只修改产品 transcript 的 external retry mutation。V2 writer 在逻辑截断时发布删除操作，V1 facade 在提交后发布既有 `chat:messages-retracted`；二者均先删除后接纳 replay。native 边界、配置继承、并发次序与结果确认统一见 [Session 操作契约](session_architecture.md#44-rewindforkretry-与-reload-anchor)。
 - Delete 先做原 owner/busy 检查，并确认对应 Node 进程退出后才调用 Global 删除。进程退役期间保留 owner identity，失败不删文件。不能仅凭超时假设旧 IO 已取消。
 - SIGINT/SIGTERM 使用有截止时间的 `drainSessionTranscripts`；强杀只恢复已提交前缀，允许丢失最后的未提交尾部。
-
-## DSH 原生执行与产品历史
-
-DSH 同样使用 V2 canonical projection 和后台 writer；旧 Session 的 legacy 格式不变。流式文本、thinking、工具、插话分段、partial Stop/error 与 collaboration 均进入同一 Product 内容路径。collaboration turn 使用明确的 `origin: collaboration`，没有伪造的用户消息；Node/Rust codec 共享 fixture。native terminal 只赋给末展示段，恢复保留已展示的消息和 block 身份，不把整轮正文重复塞入末段。
-
-DSH 的执行事务仍由 SessionStore journal 裁决，不能把 V2 的保存状态当作 native 成功状态。`pendingDshRootOperation` 表示当前 root admission；`pendingDshRootInputs` 保留尚未确认正文落盘的准确用户输入。普通后续执行使用 active projection，不获取后台正文的物理文件锁；即使正文写入一直悬挂，接纳与收据结算也不等待正文 IO，立即写执行记录时也不能提前清掉上一笔尚未落盘的输入或 rewind generation。writer 的 metadata callback 只有在本次提交覆盖当前 live revision 时才退休这些记录；异步发布返回的旧快照不能覆盖当前执行状态，也不能确认尚未覆盖的执行字段；连续发送、插话收据和 metadata 发布失败均遵守这个顺序。
-
-冷恢复先采用 journal 中准确、缺失的 root 输入，再依据 native receipts 恢复输出。唯一允许重新建立尚未出现的 V2 文件的情形，是 journal 持有明确的未发布出生证明；已经发布却丢失或损坏的历史不能被这条路径重建。后者保持不可覆盖，并允许已验证的 native Session 继续产生 live 内容；fork/rewind 仍拒绝不完整来源。
-
-显式 DSH fork/rewind 先确认完整来源。fork 目标通过既有 V2 candidate/file owner 写入，prepared 期间不可见，native commit 后才发布，abort 清理目标文件与复制附件。rewind 在替换前写入 source/target generation 和 revision 证明；冷恢复以此识别已经发布的替换，保留其后新接纳的输入。原生 delete 已 purge 后，先退休 active writer，再删除 V2 文件，避免后台保存复活已删除会话。
 
 ## 展示、故障提示与搜索
 

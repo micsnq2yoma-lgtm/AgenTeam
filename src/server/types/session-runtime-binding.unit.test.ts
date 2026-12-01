@@ -1,20 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createDshBinding,
   createManagedCodexBinding,
 } from "../../shared/integrated-runtimes/identity";
 import { createSessionMetadata } from "./session";
 
 describe("Session metadata Runtime binding birth", () => {
-  it("persists a supplied DSH binding and only writes its legacy projection", () => {
-    const runtimeBinding = createDshBinding("darwin-arm64");
-    const metadata = createSessionMetadata("/workspace", { runtimeBinding });
+  it("never births a Session on the retired Integrated DSH", () => {
+    const metadata = createSessionMetadata("/workspace", {
+      runtimeBinding: { family: "integrated", id: "dsh", implementationVersion: "0.1.0" } as never,
+    });
 
-    expect(metadata.runtimeBinding).toEqual(runtimeBinding);
-    expect(metadata.runtime).toBe("dsh");
-    expect(metadata.runtimeSource).toBe("integrated");
-    expect(metadata.runtimeBindingCompatibility).toBeUndefined();
+    expect(metadata.runtimeBinding).toBeUndefined();
+    expect(metadata.runtimeBindingCompatibility).toMatchObject({
+      state: "incompatible",
+      code: "retired-runtime",
+    });
   });
 
   it("projects managed and External bindings for legacy readers", () => {
@@ -40,7 +41,7 @@ describe("Session metadata Runtime binding birth", () => {
       runtime: "builtin",
       runtimeBinding: {
         family: "integrated",
-        id: "dsh",
+        id: "pi",
         implementationVersion: "incomplete",
       } as never,
     });

@@ -106,7 +106,7 @@ Codex 保留 `mcp` / `mcp__*` namespace，因此 host tool 使用独立的 `myag
 
 其它 external Runtime 没有等价 host-tool protocol 时，不得假装 in-process MCP 已跨 Runtime 可用。是否支持必须由 adapter capability 明确表达。
 
-Integrated DSH 使用同一 discovery/dispatcher，但由 DSH compiler 创建 `host_tool` 声明，reverse port 把原生调用交给共享 handler。声明、实际调用与输出附件分别按 generation 校验，不复用 Codex wire name。
+
 
 ## 不应恢复的旧 surface
 
@@ -128,4 +128,4 @@ Task/Cron completion 与 IM scheduled delivery 由统一 `agenteam` CLI / manage
 
 `tools/channel-messaging.ts` 为 `agenteam im send-message` 的统一 Node handler，各 Runtime 的 CLI 共用请求 schema、文件约束及 Rust management API。Rust 拥有连接、精确默认绑定和最终发送；调用方身份来自 Sidecar/generation，schema 不接受模型指定 sessionId。两种 mode 都提供工具，配置只管普通回推。
 
-Builtin、Managed Codex 新旧 thread、DSH、Claude Code 和系统 Codex 均通过既有 MyAgents CLI 运行 `agenteam im send-message`。不注册新 MCP/host tool；system prompt 和逐轮 reminder 统一写 CLI 方法。可用性依赖可信 Session/Agent 资格，不依赖正在进行的 IM request。
+Builtin、Managed Codex 新旧 thread、Claude Code 和系统 Codex 均通过既有 MyAgents CLI 运行 `agenteam im send-message`。不注册新 MCP/host tool；system prompt 和逐轮 reminder 统一写 CLI 方法。可用性依赖可信 Session/Agent 资格，不依赖正在进行的 IM request。

@@ -56,7 +56,7 @@ function boundDiagnosticLogMessage(message: string): string {
 
 export function projectRuntimeExtensionDiagnosticLogEntry(
   extensions: RuntimeExtensionDiagnostics | undefined,
-  runtime: RuntimeDiagnostics['runtime'] = 'codex',
+  _runtime: RuntimeDiagnostics['runtime'] = 'codex',
 ): RuntimeDiagnosticLogEntry | null {
   const degradedExtensions = extensions?.components.filter(component => (
     component.state === 'failed' || component.state === 'unsupported'
@@ -74,9 +74,7 @@ export function projectRuntimeExtensionDiagnosticLogEntry(
   return {
     level: extensions?.state === 'failed' ? 'error' : 'warn',
     message: boundDiagnosticLogMessage(
-      runtime === 'dsh'
-        ? `[dsh-diag] DSH extension component(s) degraded: ${visible.join('; ')}${remainder}`
-        : `[codex-diag] Managed Codex extension component(s) degraded: ${visible.join('; ')}${remainder}`,
+      `[codex-diag] Managed Codex extension component(s) degraded: ${visible.join('; ')}${remainder}`,
     ),
   };
 }
@@ -89,7 +87,7 @@ export function projectRuntimeExtensionDiagnosticLogEntry(
 export function projectRuntimeDiagnosticLogEntries(
   diagnostics: RuntimeDiagnostics,
 ): RuntimeDiagnosticLogEntry[] {
-  const prefix = diagnostics.runtime === 'dsh' ? 'dsh-diag' : 'codex-diag';
+  const prefix = 'codex-diag';
   const issues = diagnostics.issues ?? [];
   const visibleIssues = issues.slice(0, MAX_VISIBLE_DIAGNOSTIC_ITEMS);
   const entries: RuntimeDiagnosticLogEntry[] = visibleIssues.map(issue => ({

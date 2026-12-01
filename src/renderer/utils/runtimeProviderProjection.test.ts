@@ -25,53 +25,20 @@ function provider(id: string, primaryModel: string, models: string[]): Provider 
 }
 
 describe('runtime Provider projection', () => {
-  it('keeps a saved official Claude provider selectable on a DSH base', () => {
-    const official = provider('anthropic-sub', 'claude-example', ['claude-example']);
-    expect(projectProvidersForRuntime([official], 'dsh', official.id)).toEqual([official]);
-    expect(projectProvidersForRuntime([official], 'dsh', 'deepseek')).toEqual([]);
-  });
-  it('shows API transports in DSH while keeping both official Claude choices on the SDK', () => {
-    const ids = ['anthropic-sub', 'anthropic-api', 'xai-sub', 'antigravity-sub', 'deepseek'];
-    const presets = PRESET_PROVIDERS.filter(candidate => ids.includes(candidate.id));
-    expect(projectProvidersForRuntime(presets, 'dsh').map(candidate => candidate.id))
-      .toEqual(['xai-sub', 'antigravity-sub', 'deepseek']);
-    expect(projectProvidersForRuntime(presets, 'builtin').map(candidate => candidate.id))
-      .toEqual(presets.map(candidate => candidate.id));
-  });
-  it('keeps every ordinary API Provider and all of its configured models', () => {
-    const projected = projectProvidersForRuntime([
+  it('keeps every Product Provider and all of its configured models for each Runtime', () => {
+    const providers = [
       provider('deepseek', 'deepseek-v4-pro', ['deepseek-v4-pro', 'deepseek-v4-flash']),
-      provider('openrouter', 'anthropic/claude', ['anthropic/claude']),
-    ], 'dsh');
-
-    expect(projected).toHaveLength(2);
-    expect(projected[0].models?.map((model) => model.model)).toEqual([
-      'deepseek-v4-pro',
-      'deepseek-v4-flash',
-    ]);
-    expect(projected[1].models?.map((model) => model.model)).toEqual(['anthropic/claude']);
+      provider('anthropic-sub', 'claude-example', ['claude-example']),
+      MANAGED_CODEX_PROVIDER,
+    ];
+    expect(projectProvidersForRuntime(providers, 'builtin')).toEqual(providers);
+    expect(projectProvidersForRuntime(providers, 'codex', 'deepseek')).toEqual(providers);
+    expect(projectProvidersForRuntime(PRESET_PROVIDERS, 'builtin')).toHaveLength(PRESET_PROVIDERS.length);
   });
 
-  it('uses Product Provider/model membership without restricting Builtin', () => {
-    const openrouter = provider('openrouter', 'claude', ['claude', 'future-model']);
-    expect(isProviderModelCompatibleWithRuntime('dsh', openrouter, 'claude')).toBe(true);
-    expect(isProviderModelCompatibleWithRuntime('dsh', openrouter, 'missing')).toBe(false);
+  it('does not restrict Provider/model membership', () => {
+    const openrouter = provider('openrouter', 'claude', ['claude']);
     expect(isProviderModelCompatibleWithRuntime('builtin', openrouter, 'missing')).toBe(true);
-  });
-
-  it('keeps Managed Codex as a runtime-backed choice without admitting it as a DSH cell', () => {
-    const managedCodex = {
-      ...MANAGED_CODEX_PROVIDER,
-      primaryModel: 'gpt-5.4-codex',
-      models: [{
-        model: 'gpt-5.4-codex',
-        modelName: 'GPT-5.4 Codex',
-        modelSeries: 'codex',
-      }],
-    };
-
-    expect(projectProvidersForRuntime([managedCodex], 'dsh')).toEqual([managedCodex]);
-    expect(isProviderModelCompatibleWithRuntime('dsh', managedCodex, 'gpt-5.4-codex')).toBe(true);
   });
 });
 
@@ -86,17 +53,14 @@ describe('hidden provider ids', () => {
 
 describe('describeExecutionRuntime', () => {
   const provider = (id: string) => ({ id, name: id, models: [] }) as never;
-  it('tells a Codex subscription model apart from the DSH preference, and DSH returns with a portable model', async () => {
+  it('tells a Codex subscription model apart from the builtin base', async () => {
     const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');
-    expect(describeExecutionRuntime('dsh', provider('codex-sub'))).toEqual({ runtime: 'codex', source: 'managed-provider' });
     expect(describeExecutionRuntime('builtin', provider('codex-sub'))).toEqual({ runtime: 'codex', source: 'managed-provider' });
-    // Integrated DSH is retired: a stored DSH base executes on the builtin SDK.
-    expect(describeExecutionRuntime('dsh', provider('deepseek'))).toEqual({ runtime: 'builtin' });
-    expect(describeExecutionRuntime('dsh', undefined)).toEqual({ runtime: 'builtin' });
+    expect(describeExecutionRuntime('builtin', provider('deepseek'))).toEqual({ runtime: 'builtin' });
+    expect(describeExecutionRuntime('builtin', undefined)).toEqual({ runtime: 'builtin' });
   });
-  it('shows a fixed-owner provider as the Claude Agent SDK under DSH, and ignores provider models under an External CLI', async () => {
+  it('ignores provider models under an External CLI', async () => {
     const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');
-    expect(describeExecutionRuntime('dsh', provider('anthropic-sub'))).toEqual({ runtime: 'builtin' });
     expect(describeExecutionRuntime('claude-code', provider('codex-sub'))).toEqual({ runtime: 'claude-code' });
   });
 });

@@ -5,9 +5,7 @@
 # 如需验证安装器，可传入 -BundleNsis 构建 Debug NSIS 安装包。
 
 param(
-    [switch]$BundleNsis,
-    [ValidateSet("release", "local")][string]$DshSource = "release",
-    [string]$DshHandoff
+    [switch]$BundleNsis
 )
 
 $ErrorActionPreference = "Stop"

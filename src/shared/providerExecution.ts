@@ -22,7 +22,6 @@ import {
 export { getProviderExecutionConstraint } from './integrated-runtimes/provider-constraints';
 export type {
   ApiFamily,
-  DshApiFamily,
   ProviderExecutionConstraint,
 } from './integrated-runtimes/provider-constraints';
 

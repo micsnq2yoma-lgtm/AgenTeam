@@ -17,7 +17,6 @@ import {
   createRuntimeBackedProviderIdentity,
   managedCodexProviderPermissionToRuntimePermission,
 } from '../../shared/providerExecution';
-import { createDshBinding, resolveDshPlatformTarget } from '../../shared/integrated-runtimes/identity';
 
 /** Complete Product Session execution snapshots. Desktop, Task and IM share
  * the owned snapshot compiler; IM changes only its birth permission policy.
@@ -109,13 +108,6 @@ export function snapshotRuntimeIdentity(
   runtime: RuntimeType,
   runtimeSource?: RuntimeSource,
 ): Pick<SessionMetadata, 'runtime' | 'runtimeSource' | 'runtimeBinding'> {
-  if (runtime === 'dsh') {
-    return {
-      runtime,
-      runtimeSource: 'integrated',
-      runtimeBinding: createDshBinding(resolveDshPlatformTarget(process.platform, process.arch)),
-    };
-  }
   return {
     runtime,
     runtimeSource: runtime === 'builtin'
@@ -197,7 +189,7 @@ export function snapshotForImRuntimeSwitch(
   source: Pick<SessionMetadata, 'runtime' | 'runtimeSource' | 'permissionMode' | 'providerId' | 'model' | 'reasoningEffort' | 'providerEnvJson' | 'mcpEnabledServers' | 'enabledPluginIds' | 'enabledOfficialToolIds' | 'knowledgeBaseIds'>,
   runtime: RuntimeType,
 ): OwnedSessionSnapshot {
-  const integrated = source.runtime === 'builtin' || source.runtime === 'dsh';
+  const integrated = source.runtime === 'builtin';
   const agent: AgentConfig = {
     id: 'runtime-switch', name: 'Runtime switch', enabled: true, channels: [],
     runtime: source.runtime as RuntimeType | undefined,
@@ -275,8 +267,7 @@ export function snapshotForOwnedSession(
   }
   const snapshotAgent = agentForSnapshotRuntime(agent, options);
   const runtime = snapshotAgent.runtime ?? 'builtin';
-  const isDsh = runtime === 'dsh';
-  const isExternal = runtime !== 'builtin' && !isDsh;
+  const isExternal = runtime !== 'builtin';
   const hasStaleManagedProviderId = snapshotAgent.providerId === CODEX_SUBSCRIPTION_PROVIDER_ID;
   const builtinProviderId = !isExternal && !hasStaleManagedProviderId
     ? snapshotAgent.providerId

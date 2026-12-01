@@ -3546,13 +3546,12 @@ fn finish_runtime_detection(
     gate.done.notify_all();
 }
 
-fn run_runtime_detection(resource_dir: Option<&Path>) -> HashMap<String, RuntimeDetectionResult> {
+fn run_runtime_detection() -> HashMap<String, RuntimeDetectionResult> {
     let distribution = crate::runtime_distribution_policy::policy();
-    run_runtime_detection_with_policy(resource_dir, distribution)
+    run_runtime_detection_with_policy(distribution)
 }
 
 fn run_runtime_detection_with_policy(
-    resource_dir: Option<&Path>,
     distribution: &crate::runtime_distribution_policy::RuntimeDistributionPolicy,
 ) -> HashMap<String, RuntimeDetectionResult> {
     let mut results = HashMap::new();
@@ -3570,15 +3569,6 @@ fn run_runtime_detection_with_policy(
                 readiness: Some("ready".to_string()),
                 reason: None,
             }
-        } else {
-            runtime_not_distributed()
-        },
-    );
-
-    results.insert(
-        "dsh".to_string(),
-        if distribution.allows_integrated("dsh") {
-            detect_dsh_runtime(resource_dir)
         } else {
             runtime_not_distributed()
         },
@@ -3624,19 +3614,16 @@ fn runtime_not_distributed() -> RuntimeDetectionResult {
 /// in-flight-join gate is preserved inside the blocking helper.
 #[tauri::command]
 pub async fn cmd_detect_runtimes<R: Runtime>(
-    app_handle: AppHandle<R>,
+    _app_handle: AppHandle<R>,
 ) -> HashMap<String, RuntimeDetectionResult> {
-    let resource_dir = app_handle.path().resource_dir().ok();
-    tauri::async_runtime::spawn_blocking(move || detect_runtimes_blocking(resource_dir))
+    tauri::async_runtime::spawn_blocking(detect_runtimes_blocking)
         .await
         // spawn_blocking only errors if the task panics — fall back to empty
         // detections (renderer's default is all-not-installed) rather than crash.
         .unwrap_or_else(|_| HashMap::new())
 }
 
-fn detect_runtimes_blocking(
-    resource_dir: Option<PathBuf>,
-) -> HashMap<String, RuntimeDetectionResult> {
+fn detect_runtimes_blocking() -> HashMap<String, RuntimeDetectionResult> {
     let now = Instant::now();
     let gate = runtime_detection_gate();
     match runtime_detection_gate_decision(gate, now, RUNTIME_DETECTION_CACHE_TTL) {
@@ -3666,7 +3653,7 @@ fn detect_runtimes_blocking(
     let start = trace_start();
     emit_perf_trace(PerfTrace::new(PerfTraceName::Runtime, "detect_start"));
 
-    let results = run_runtime_detection(resource_dir.as_deref());
+    let results = run_runtime_detection();
 
     emit_perf_trace(
         PerfTrace::new(PerfTraceName::Runtime, "detect_done")
@@ -3704,119 +3691,6 @@ fn detect_cli(binary_name: &str) -> RuntimeDetectionResult {
     }
 }
 
-fn dsh_platform_target_for(os: &str, arch: &str) -> Option<&'static str> {
-    match (os, arch) {
-        ("macos", "aarch64") => Some("darwin-arm64"),
-        ("macos", "x86_64") => Some("darwin-x64"),
-        ("windows", "x86_64") => Some("win32-x64"),
-        ("linux", "x86_64") => Some("linux-x64"),
-        _ => None,
-    }
-}
-
-fn dsh_platform_target() -> Option<&'static str> {
-    dsh_platform_target_for(std::env::consts::OS, std::env::consts::ARCH)
-}
-
-fn json_string_at<'a>(value: &'a serde_json::Value, path: &[&str]) -> Option<&'a str> {
-    path.iter()
-        .try_fold(value, |current, key| current.get(*key))?
-        .as_str()
-}
-
-fn detect_dsh_runtime(resource_dir: Option<&Path>) -> RuntimeDetectionResult {
-    let lock = serde_json::from_str::<serde_json::Value>(env!("MYAGENTS_DSH_EFFECTIVE_LOCK_JSON"));
-    let Ok(lock) = lock else {
-        return RuntimeDetectionResult {
-            installed: false,
-            version: None,
-            path: None,
-            readiness: Some("unavailable".to_string()),
-            reason: Some("artifact-invalid".to_string()),
-        };
-    };
-    detect_dsh_runtime_with_lock(resource_dir, &lock)
-}
-
-fn detect_dsh_runtime_with_lock(
-    resource_dir: Option<&Path>,
-    lock: &serde_json::Value,
-) -> RuntimeDetectionResult {
-    let version = json_string_at(lock, &["runtime", "version"]).map(str::to_string);
-    let Some(target) = dsh_platform_target() else {
-        return RuntimeDetectionResult {
-            installed: false,
-            version,
-            path: None,
-            readiness: Some("unavailable".to_string()),
-            reason: Some("platform-unverified".to_string()),
-        };
-    };
-    let platform_claim = lock
-        .get("platforms")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|platforms| {
-            platforms.iter().find(|platform| {
-                platform.get("target").and_then(serde_json::Value::as_str) == Some(target)
-            })
-        })
-        .and_then(|platform| platform.get("claim"))
-        .and_then(serde_json::Value::as_str);
-    if !matches!(
-        platform_claim,
-        Some("implementation-complete_pending-native-validation" | "verified")
-    ) {
-        return RuntimeDetectionResult {
-            installed: false,
-            version,
-            path: None,
-            readiness: Some("unavailable".to_string()),
-            reason: Some("platform-unverified".to_string()),
-        };
-    }
-
-    let mut candidates = Vec::new();
-    if let Some(resource_dir) = resource_dir {
-        candidates.push(resource_dir.join("integrated-runtimes").join("dsh"));
-    }
-    if cfg!(debug_assertions) {
-        candidates.push(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("resources")
-                .join("integrated-runtimes")
-                .join("dsh"),
-        );
-    }
-    let root = candidates.into_iter().find(|root| {
-        root.join("runtime-artifact")
-            .join("package.json")
-            .is_file()
-            && root
-                .join("runtime-artifact")
-                .join("runtime-server-process.artifact.mjs")
-                .is_file()
-    });
-    match root {
-        Some(root) => {
-            let release_ready =
-                lock.get("release").is_some() && platform_claim == Some("verified");
-            RuntimeDetectionResult {
-                installed: true,
-                version,
-                path: Some(root.to_string_lossy().to_string()),
-                readiness: Some(if release_ready { "ready" } else { "unverified-dev-runtime" }.to_string()),
-                reason: None,
-            }
-        }
-        None => RuntimeDetectionResult {
-            installed: false,
-            version,
-            path: None,
-            readiness: Some("unavailable".to_string()),
-            reason: Some("artifact-missing".to_string()),
-        },
-    }
-}
 
 fn detect_cli_output(path: &Path, args: &[&str]) -> Option<String> {
     // MUST use process_cmd::new() to prevent Windows console flash.
@@ -3860,26 +3734,6 @@ fn detect_cli_output(path: &Path, args: &[&str]) -> Option<String> {
 mod runtime_detection_cache_tests {
     use super::*;
 
-    fn dsh_fixture_lock(claim: &str, release: bool) -> serde_json::Value {
-        let mut lock = serde_json::json!({
-            "runtime": { "version": "fixture-runtime" },
-            "platforms": [{ "target": dsh_platform_target().unwrap(), "claim": claim }]
-        });
-        if release {
-            lock["release"] = serde_json::json!({ "tag": "fixture-release" });
-        }
-        lock
-    }
-
-    fn dsh_fixture_files(resource_dir: &Path) -> std::path::PathBuf {
-        let dsh = resource_dir.join("integrated-runtimes").join("dsh");
-        let artifact = dsh.join("runtime-artifact");
-        fs::create_dir_all(&artifact).unwrap();
-        fs::write(artifact.join("package.json"), "{}").unwrap();
-        fs::write(artifact.join("runtime-server-process.artifact.mjs"), "").unwrap();
-        dsh
-    }
-
     #[test]
     fn runtime_detection_cache_hit_within_ttl() {
         let cached_at = Instant::now();
@@ -3903,71 +3757,28 @@ mod runtime_detection_cache_tests {
     }
 
     #[test]
-    fn dsh_only_detection_cannot_be_reenabled_by_installed_runtimes() {
+    fn sdk_only_detection_cannot_be_reenabled_by_installed_runtimes() {
         let policy = crate::runtime_distribution_policy::RuntimeDistributionPolicy::parse(
             r#"{
                 "schemaVersion": 1,
-                "allowedIntegratedRuntimes": ["dsh"],
+                "allowedIntegratedRuntimes": ["claude-agent-sdk"],
                 "allowedExternalRuntimes": [],
-                "defaultIntegratedRuntime": "dsh",
+                "defaultIntegratedRuntime": "claude-agent-sdk",
                 "selectorAvailability": "hidden"
             }"#,
         )
-        .expect("valid DSH-only policy");
-        let results = run_runtime_detection_with_policy(None, &policy);
+        .expect("valid SDK-only policy");
+        let results = run_runtime_detection_with_policy(&policy);
 
-        for runtime in ["builtin", "claude-code", "codex"] {
+        for runtime in ["claude-code", "codex", "antigravity"] {
             let detection = results.get(runtime).expect("detection row");
             assert!(!detection.installed);
             assert_eq!(detection.readiness.as_deref(), Some("unavailable"));
             assert_eq!(detection.reason.as_deref(), Some("not-distributed"));
         }
-        assert_ne!(
-            results
-                .get("dsh")
-                .and_then(|detection| detection.reason.as_deref()),
-            Some("not-distributed"),
-        );
-    }
-
-    #[test]
-    fn bundled_dsh_detection_uses_admitted_build_identity_on_supported_targets() {
-        if dsh_platform_target().is_none() {
-            return;
-        }
-        let temporary = tempfile::tempdir().unwrap();
-        dsh_fixture_files(temporary.path());
-        for (claim, release, readiness) in [
-            ("verified", true, "ready"),
-            ("verified", false, "unverified-dev-runtime"),
-        ] {
-            let lock = dsh_fixture_lock(claim, release);
-            let result = detect_dsh_runtime_with_lock(Some(temporary.path()), &lock);
-            assert!(result.installed, "unexpected DSH detection: {:?}", result.reason);
-            assert_eq!(result.readiness.as_deref(), Some(readiness));
-            assert_eq!(result.version.as_deref(), Some("fixture-runtime"));
-        }
-    }
-
-    #[test]
-    fn dsh_detection_does_not_reverify_build_manifests() {
-        if dsh_platform_target().is_none() {
-            return;
-        }
-        let temporary = tempfile::tempdir().unwrap();
-        let dsh = dsh_fixture_files(temporary.path());
-
-        let result = detect_dsh_runtime_with_lock(Some(temporary.path()), &dsh_fixture_lock("verified", true));
-        assert!(result.installed);
-        assert_eq!(result.path.as_deref(), dsh.to_str());
-    }
-
-    #[test]
-    fn dsh_platform_target_includes_intel_macos() {
-        assert_eq!(dsh_platform_target_for("macos", "aarch64"), Some("darwin-arm64"));
-        assert_eq!(dsh_platform_target_for("macos", "x86_64"), Some("darwin-x64"));
-        assert_eq!(dsh_platform_target_for("windows", "x86_64"), Some("win32-x64"));
-        assert_eq!(dsh_platform_target_for("linux", "x86_64"), Some("linux-x64"));
+        assert!(results.get("builtin").is_some_and(|detection| detection.installed));
+        // The retired Integrated DSH is not a detection row at all.
+        assert!(!results.contains_key("dsh"));
     }
 
     #[test]

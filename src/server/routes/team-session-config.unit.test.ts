@@ -73,16 +73,16 @@ describe('Team AI peer config', () => {
     mocks.birth.mockReturnValue({ runtime: 'builtin', providerId: 'q', model: 'b' });
     const model = await (await peerConfig('/api/im/peer-config/compose', { change: { selection: optionB.selection } }))!.json();
     expect(model).toMatchObject({ profile: { providerId: 'q', model: 'b' }, apply: null });
-    mocks.snapshot.mockReturnValue({ runtime: 'dsh', runtimeSource: 'integrated', providerId: 'p', model: 'a', mcpEnabledServers: ['mcp-a'] });
-    const runtime = await (await peerConfig('/api/im/peer-config/compose', { change: { runtime: 'dsh' } }))!.json();
-    expect(runtime).toMatchObject({ profile: { runtime: 'dsh', runtimeSource: 'integrated' }, apply: null, inEffect: false });
+    mocks.snapshot.mockReturnValue({ runtime: 'claude-code', runtimeSource: 'system-cli', providerId: 'p', model: 'a', mcpEnabledServers: ['mcp-a'] });
+    const runtime = await (await peerConfig('/api/im/peer-config/compose', { change: { runtime: 'codex' } }))!.json();
+    expect(runtime).toMatchObject({ profile: { runtime: 'claude-code', runtimeSource: 'system-cli' }, apply: null, inEffect: false });
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
   it('says when the current Session already runs a config it was not asked to change', async () => {
     metadata = { ...metadata, providerId: 'p', model: 'a' };
     mocks.snapshot.mockReturnValue({ runtime: 'builtin', providerId: 'p', model: 'a' });
-    const back = await (await peerConfig('/api/im/peer-config/compose', { profile: { runtime: 'dsh', runtimeSource: 'integrated', providerId: 'p', model: 'a' }, change: { runtime: 'builtin' } }))!.json();
+    const back = await (await peerConfig('/api/im/peer-config/compose', { profile: { runtime: 'claude-code', runtimeSource: 'system-cli', providerId: 'p', model: 'a' }, change: { runtime: 'builtin' } }))!.json();
     expect(back).toMatchObject({ profile: { runtime: 'builtin', model: 'a' }, apply: null, inEffect: true });
   });
 
@@ -91,7 +91,7 @@ describe('Team AI peer config', () => {
     expect(effort).toMatchObject({ profile: { reasoningEffort: 'high' }, apply: { path: '/api/im/session-effort', body: { sessionId: 'current', effort: 'high' } } });
     const tools = await (await peerConfig('/api/im/peer-config/compose', { change: { tools: { mcpEnabledServers: [], enabledPluginIds: ['plugin-a'], enabledOfficialToolIds: [] } } }))!.json();
     expect(tools).toMatchObject({ profile: { mcpEnabledServers: [], enabledPluginIds: ['plugin-a'] }, apply: { path: '/api/im/session-tools', body: { enabledPluginIds: ['plugin-a'] } } });
-    metadata = { ...metadata, runtime: 'dsh', runtimeSource: 'integrated' };
+    metadata = { ...metadata, runtime: 'claude-code', runtimeSource: 'system-cli' };
     const elsewhere = await (await peerConfig('/api/im/peer-config/compose', { change: { effort: 'high' } }))!.json();
     expect(elsewhere).toMatchObject({ profile: { reasoningEffort: 'high' }, apply: null });
   });
