@@ -94,9 +94,9 @@ async function startHost(
       cwd: scratch,
       env: {
         ...fixtureEnv(home),
-        MYAGENTS_SIDECAR_ID:
+        AGENTEAM_SIDECAR_ID:
           role === "global" ? "__global__" : "source-session",
-        MYAGENTS_MANAGEMENT_PORT: String(managementPort),
+        AGENTEAM_MANAGEMENT_PORT: String(managementPort),
         [INTERNAL_CLI_TOKEN_ENV]: internalToken,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -316,8 +316,8 @@ describe("production external CLI Session collaboration routing", () => {
         {
           env: {
             ...fixtureEnv(hosts.global.home),
-            MYAGENTS_PORT: String(hosts.global.port),
-            MYAGENTS_API_TOKEN: externalToken,
+            AGENTEAM_PORT: String(hosts.global.port),
+            AGENTEAM_API_TOKEN: externalToken,
           },
         },
       );
@@ -414,7 +414,7 @@ describe("shipped channel CLI through the production Session router", () => {
   it("discovers only the CLI channel entrypoint in the shipped readme", async () => {
     const { stdout } = await run(process.execPath, [cliBundle, "im", "readme", "--json"], {
       env: { ...fixtureEnv(hosts.session.home),
-        MYAGENTS_PORT: String(hosts.session.port), MYAGENTS_SESSION_ID: "source-session",
+        AGENTEAM_PORT: String(hosts.session.port), AGENTEAM_SESSION_ID: "source-session",
         [INTERNAL_CLI_TOKEN_ENV]: internalToken },
     });
     const output = JSON.parse(stdout);
@@ -428,7 +428,7 @@ describe("shipped channel CLI through the production Session router", () => {
     const before = calls.length;
     const { stdout } = await run(process.execPath, [cliBundle, "im", "send-message", "--help", "--json"], {
       env: { ...fixtureEnv(hosts.session.home),
-        MYAGENTS_PORT: String(hosts.session.port), MYAGENTS_SESSION_ID: "source-session",
+        AGENTEAM_PORT: String(hosts.session.port), AGENTEAM_SESSION_ID: "source-session",
         [INTERNAL_CLI_TOKEN_ENV]: internalToken },
     });
     const output = JSON.parse(stdout);
@@ -449,8 +449,8 @@ describe("shipped channel CLI through the production Session router", () => {
     return new Promise<{ code: number | null; output: Record<string, unknown> }>((resolveRun, reject) => {
       const child = spawn(process.execPath, args, {
         env: { ...fixtureEnv(hosts.session.home),
-          MYAGENTS_PORT: String(hosts.session.port),
-          MYAGENTS_SESSION_ID: "source-session",
+          AGENTEAM_PORT: String(hosts.session.port),
+          AGENTEAM_SESSION_ID: "source-session",
           [INTERNAL_CLI_TOKEN_ENV]: internalToken },
         stdio: ["pipe", "pipe", "pipe"],
       });

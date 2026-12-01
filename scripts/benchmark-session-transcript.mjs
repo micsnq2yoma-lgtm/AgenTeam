@@ -44,7 +44,7 @@ if (process.argv.includes("--index-fixtures")) {
     }
     console.log(JSON.stringify({ mib, version, logBytes: (await stat(path)).size }));
   }
-  console.log(JSON.stringify({ root, purpose: "MYAGENTS_TRANSCRIPT_INDEX_BENCH_DIR" }));
+  console.log(JSON.stringify({ root, purpose: "AGENTEAM_TRANSCRIPT_INDEX_BENCH_DIR" }));
   process.exit(0);
 }
 const metrics = {

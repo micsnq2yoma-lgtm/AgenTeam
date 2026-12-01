@@ -177,7 +177,7 @@ jobs:
             () => prepareDocumentProcessing(options),
           );
           NODE
-          export MYAGENTS_KB_TEST_RESOURCE_ROOT="$PWD/src-tauri/resources"
+          export AGENTEAM_KB_TEST_RESOURCE_ROOT="$PWD/src-tauri/resources"
           test_name=search::knowledge_indexer::tests::resource_backed_ingestion_indexes_five_formats_end_to_end
           log="$RUNNER_TEMP/k4-resource-test.log"
           cargo test --manifest-path src-tauri/Cargo.toml --locked --lib "$test_name" \

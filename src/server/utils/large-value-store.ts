@@ -69,11 +69,11 @@ const META_PART_RE = /^[a-f0-9]{8,32}\.meta\.json\.part$/;
  * Root directory for spilled ref bodies. Created lazily on first spill so
  * unit tests / fresh installs don't see an empty unused directory.
  *
- * Override via `MYAGENTS_REFS_DIR` (used by tests to isolate the on-disk
+ * Override via `AGENTEAM_REFS_DIR` (used by tests to isolate the on-disk
  * surface from the shared user dir).
  */
 function getRefsDir(): string {
-  const override = process.env.MYAGENTS_REFS_DIR;
+  const override = process.env.AGENTEAM_REFS_DIR;
   if (override && override.length > 0) return override;
   return join(homedir(), ".agenteam", "refs");
 }

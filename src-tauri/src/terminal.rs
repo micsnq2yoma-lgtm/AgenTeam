@@ -503,7 +503,7 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
 
     // 3. Sidecar port — lets `agenteam` CLI talk to the Tab's session sidecar
     if let Some(port) = sidecar_port {
-        cmd.env("MYAGENTS_PORT", port.to_string());
+        cmd.env("AGENTEAM_PORT", port.to_string());
     }
     crate::external_cli::inject_internal_token_builder(cmd);
 
@@ -526,5 +526,5 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
     }
 
     // 7. Terminal indicator (so scripts can detect they're in MyAgents terminal)
-    cmd.env("MYAGENTS_TERMINAL", "1");
+    cmd.env("AGENTEAM_TERMINAL", "1");
 }

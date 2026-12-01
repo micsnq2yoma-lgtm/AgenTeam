@@ -28,7 +28,7 @@ export async function admitTaskNotification(
   prompt: string,
   workspacePath: string,
 ): Promise<InboxAdmissionResult> {
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID;
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
   if (!sidecarId || engine.getCurrentSessionContext().sessionId !== event.targetSessionId)
     return { queued: false, error: "Notification target Session mismatch" };
   const identity = { sidecarId, taskId: event.taskId, deliveryId: event.deliveryId, attemptId: event.attemptId };
@@ -98,7 +98,7 @@ export function taskNotificationContext(
 ): Record<string, unknown> {
   const result = { ...payload };
   delete result.notificationContext;
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID;
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
   if (caller.kind === "external-cli" || !sidecarId) return result;
   const queueId = engine.getExecutionTurnId();
   if (!queueId) return result;

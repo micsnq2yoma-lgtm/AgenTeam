@@ -34,12 +34,12 @@ import {
   updateExternalRuntimeConfig,
 } from './external-session';
 
-const originalRuntime = process.env.MYAGENTS_RUNTIME;
+const originalRuntime = process.env.AGENTEAM_RUNTIME;
 
 describe('external runtime config snapshot guard', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    process.env.MYAGENTS_RUNTIME = 'codex';
+    process.env.AGENTEAM_RUNTIME = 'codex';
     mocks.data = { messages: [] };
     mocks.metadata = {
       id: 'snapshot-session',
@@ -55,9 +55,9 @@ describe('external runtime config snapshot guard', () => {
 
   afterEach(() => {
     if (originalRuntime === undefined) {
-      delete process.env.MYAGENTS_RUNTIME;
+      delete process.env.AGENTEAM_RUNTIME;
     } else {
-      process.env.MYAGENTS_RUNTIME = originalRuntime;
+      process.env.AGENTEAM_RUNTIME = originalRuntime;
     }
   });
 

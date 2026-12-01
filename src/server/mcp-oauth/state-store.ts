@@ -21,7 +21,7 @@ import { ensureDirSync } from '../utils/fs-utils';
 import { withFileLock } from '../utils/file-lock';
 
 export function getOAuthConfigDir(): string {
-  return process.env.MYAGENTS_CONFIG_DIR || join(homedir(), '.agenteam');
+  return process.env.AGENTEAM_CONFIG_DIR || join(homedir(), '.agenteam');
 }
 
 function getStateFile(): string {

@@ -107,14 +107,14 @@ fn source_in_use_keeps_the_same_recovery_at_admission_conversion_and_publication
     assert_eq!(ConversionError::store(KbSourceInUse), expected);
 }
 
-// Run with MYAGENTS_KB_TEST_RESOURCE_ROOT pointing at the prepared app resource
+// Run with AGENTEAM_KB_TEST_RESOURCE_ROOT pointing at the prepared app resource
 // directory containing document-processing/v1 and the shared inference runtime.
 // cargo test --manifest-path src-tauri/Cargo.toml --lib resource_backed_document_ingest -- --ignored
 #[test]
 #[ignore = "requires the prepared native document Worker, PDFium and OCR resource bundle"]
 fn resource_backed_document_ingest_reaches_ready_with_markdown_and_assets() {
-    let resources = std::env::var_os("MYAGENTS_KB_TEST_RESOURCE_ROOT")
-        .expect("set MYAGENTS_KB_TEST_RESOURCE_ROOT to prepared native app resources");
+    let resources = std::env::var_os("AGENTEAM_KB_TEST_RESOURCE_ROOT")
+        .expect("set AGENTEAM_KB_TEST_RESOURCE_ROOT to prepared native app resources");
     let resources = Path::new(&resources).canonicalize().unwrap();
     let data = tempdir().unwrap();
     let inputs = tempdir().unwrap();

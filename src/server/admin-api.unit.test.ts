@@ -168,10 +168,10 @@ beforeEach(() => {
   mkdirSync(join(scratch, '.agenteam'), { recursive: true });
   prevHome = process.env.HOME;
   prevUserProfile = process.env.USERPROFILE;
-  prevSidecarId = process.env.MYAGENTS_SIDECAR_ID;
+  prevSidecarId = process.env.AGENTEAM_SIDECAR_ID;
   process.env.HOME = scratch;
   process.env.USERPROFILE = scratch;
-  process.env.MYAGENTS_SIDECAR_ID = 'test-session-sidecar';
+  process.env.AGENTEAM_SIDECAR_ID = 'test-session-sidecar';
   vi.resetModules();
   agentSessionMocks.agentDir = undefined;
   agentSessionMocks.getSidecarPort.mockReturnValue(0);
@@ -212,8 +212,8 @@ afterEach(() => {
   else process.env.HOME = prevHome;
   if (prevUserProfile === undefined) delete process.env.USERPROFILE;
   else process.env.USERPROFILE = prevUserProfile;
-  if (prevSidecarId === undefined) delete process.env.MYAGENTS_SIDECAR_ID;
-  else process.env.MYAGENTS_SIDECAR_ID = prevSidecarId;
+  if (prevSidecarId === undefined) delete process.env.AGENTEAM_SIDECAR_ID;
+  else process.env.AGENTEAM_SIDECAR_ID = prevSidecarId;
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -1717,8 +1717,8 @@ describe('admin-api Task Agent experience', () => {
     });
     const { setCronTaskContext } = await import('./tools/cron-tools');
     const { handleTaskComment } = await import('./admin-api');
-    const previousSessionId = process.env.MYAGENTS_SESSION_ID;
-    process.env.MYAGENTS_SESSION_ID = 'session-active';
+    const previousSessionId = process.env.AGENTEAM_SESSION_ID;
+    process.env.AGENTEAM_SESSION_ID = 'session-active';
     setCronTaskContext('task-active', false, 'session-active');
 
     try {
@@ -1737,15 +1737,15 @@ describe('admin-api Task Agent experience', () => {
       );
     } finally {
       setCronTaskContext(null, false, 'session-active');
-      if (previousSessionId === undefined) delete process.env.MYAGENTS_SESSION_ID;
-      else process.env.MYAGENTS_SESSION_ID = previousSessionId;
+      if (previousSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
+      else process.env.AGENTEAM_SESSION_ID = previousSessionId;
     }
   });
 
   it('rejects an omitted comment Task ID outside an active Task turn', async () => {
     const { handleTaskComment } = await import('./admin-api');
-    const previousSessionId = process.env.MYAGENTS_SESSION_ID;
-    process.env.MYAGENTS_SESSION_ID = 'session-idle';
+    const previousSessionId = process.env.AGENTEAM_SESSION_ID;
+    process.env.AGENTEAM_SESSION_ID = 'session-idle';
     try {
       expect(await handleTaskComment({ body: 'Ambiguous result.' })).toMatchObject({
         success: false,
@@ -1753,8 +1753,8 @@ describe('admin-api Task Agent experience', () => {
       });
       expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
     } finally {
-      if (previousSessionId === undefined) delete process.env.MYAGENTS_SESSION_ID;
-      else process.env.MYAGENTS_SESSION_ID = previousSessionId;
+      if (previousSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
+      else process.env.AGENTEAM_SESSION_ID = previousSessionId;
     }
   });
 
@@ -1764,8 +1764,8 @@ describe('admin-api Task Agent experience', () => {
       comment: { id: 'comment-agent' },
     });
     const { handleTaskComment } = await import('./admin-api');
-    const previousSessionId = process.env.MYAGENTS_SESSION_ID;
-    process.env.MYAGENTS_SESSION_ID = 'session-trusted';
+    const previousSessionId = process.env.AGENTEAM_SESSION_ID;
+    process.env.AGENTEAM_SESSION_ID = 'session-trusted';
     try {
       await handleTaskComment({
         id: 'task-1',
@@ -1783,8 +1783,8 @@ describe('admin-api Task Agent experience', () => {
         },
       );
     } finally {
-      if (previousSessionId === undefined) delete process.env.MYAGENTS_SESSION_ID;
-      else process.env.MYAGENTS_SESSION_ID = previousSessionId;
+      if (previousSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
+      else process.env.AGENTEAM_SESSION_ID = previousSessionId;
     }
   });
 });
@@ -4285,7 +4285,7 @@ describe('admin-api Agent / Session discovery', () => {
     expect(list.data).toEqual([expect.objectContaining({ channels: [expect.objectContaining(expected)] })]);
     expect(channels.data).toEqual([expect.objectContaining(expected)]);
     expect(im.data).toMatchObject({ channels: [expect.objectContaining({ platform: 'openclaw:wecom', pluginId: 'wecom-openclaw-plugin' })] });
-    delete process.env.MYAGENTS_SIDECAR_ID;
+    delete process.env.AGENTEAM_SIDECAR_ID;
     const globalIm = await handleImChannels();
     expect(globalIm.data).toMatchObject({ channels: [expect.objectContaining({ platform: 'openclaw:wecom', pluginId: 'wecom-openclaw-plugin' })] });
     expect(JSON.stringify([list, channels])).not.toContain('never-disclose');

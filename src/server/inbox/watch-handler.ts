@@ -163,7 +163,7 @@ export async function handleAdminSessionWatch(
   const watcherMeta = getSessionMetadata(watcherSessionId);
   const watchId = randomUUID();
   const targetLabel = await deriveLabel(targetSessionId, targetMeta);
-  const managementPort = process.env.MYAGENTS_MANAGEMENT_PORT;
+  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
   if (!managementPort) {
     return {
       status: 500,
@@ -171,7 +171,7 @@ export async function handleAdminSessionWatch(
         watched: false,
         watchId,
         targetSessionId,
-        error: { code: 'watch_failed', message: 'MYAGENTS_MANAGEMENT_PORT not set' },
+        error: { code: 'watch_failed', message: 'AGENTEAM_MANAGEMENT_PORT not set' },
       },
     };
   }

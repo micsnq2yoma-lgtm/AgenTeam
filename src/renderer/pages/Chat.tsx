@@ -3942,7 +3942,7 @@ export default function Chat({
     // Known limitation: this gate accepts `currentAgent` as authoritative
     // before `sessionRuntime` arrives via SSE chat:system-init / REST
     // loadSession. For the vast majority of opens that's correct — the
-    // sidecar was just spawned with `MYAGENTS_RUNTIME` derived from the
+    // sidecar was just spawned with `AGENTEAM_RUNTIME` derived from the
     // same `currentAgent.runtime` we read here. The narrow race window is:
     // user changes agent.runtime in another tab AFTER its sidecar spawned
     // with the old value but BEFORE this tab's first render. Tightening

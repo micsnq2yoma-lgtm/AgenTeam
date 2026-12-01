@@ -95,7 +95,7 @@ export function startMcpStartupDemand(options: {
   const controller = new AbortController();
   const requestId = `mcp-${randomUUID()}`;
   const executableIdentity = mcpStartupExecutableIdentity(options.executables);
-  const sidecarId = options.sidecarId ?? process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = options.sidecarId ?? process.env.AGENTEAM_SIDECAR_ID?.trim();
   const call = options.managementCall ?? managementApi;
   const requestBody = {
     sidecarId,
@@ -185,7 +185,7 @@ export async function settleMcpStartupLease(
     sidecarId?: string;
   } = {},
 ): Promise<boolean> {
-  const sidecarId = options.sidecarId ?? process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = options.sidecarId ?? process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!sidecarId) return false;
   const response = await (options.managementCall ?? managementApi)(
     '/api/mcp/startup/settle',

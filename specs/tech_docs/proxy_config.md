@@ -88,7 +88,7 @@ Renderer 与 Sidecar 的控制面、Rust 到 Sidecar、IPC 及内部 HTTP 必须
 
 `read_proxy_settings()` 只回答“应用代理配置是否有效”，不能替代 general-aware decision；Provider 可能在 `generalRequests=false` 时仍被选中。
 
-应用代理注入子进程时同时保留覆盖前的 inherited proxy snapshot，并标记 `MYAGENTS_PROXY_INJECTED`。未选择应用代理时保留 inherited proxy vars，只合并 localhost exclusion；不能擅自删除 inherited `ALL_PROXY`。
+应用代理注入子进程时同时保留覆盖前的 inherited proxy snapshot，并标记 `AGENTEAM_PROXY_INJECTED`。未选择应用代理时保留 inherited proxy vars，只合并 localhost exclusion；不能擅自删除 inherited `ALL_PROXY`。
 
 ## Node 三基线
 

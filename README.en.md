@@ -114,7 +114,7 @@ App data lives in `~/.agenteam`.
 - **Team look**: choose the Agent Team skin; on supported systems you can also enable the desktop pet to summon AgenTeam at any time.
 - **Chat bots**: connect Feishu / DingTalk / Telegram to a project.
 - **Assistant memory**: edit `.claude/rules/03-USER.md` any time to correct the profile; turn off cross-assistant sharing with `shareUserProfile: false` in `config.json`; toggle proactive reminders in `memory/PROACTIVE_RULES.md`.
-- **External calls**: authorise other Agents to use AgenTeam through the CLI; see the [external Agent guide](bundled-guides/external-myagents-cli/SKILL.md).
+- **External calls**: authorise other Agents to use AgenTeam through the CLI; see the [external Agent guide](bundled-guides/external-agenteam-cli/SKILL.md).
 
 ## Architecture
 

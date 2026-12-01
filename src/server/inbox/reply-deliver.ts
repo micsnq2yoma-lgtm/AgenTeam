@@ -139,9 +139,9 @@ export async function deliverInboxReply(
   const callerMeta = getSessionMetadata(inboxMeta.fromSessionId);
   const resumeWorkspacePath = callerMeta?.agentDir;
 
-  const managementPort = process.env.MYAGENTS_MANAGEMENT_PORT;
+  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
   if (!managementPort) {
-    console.error('[inbox/reply] MYAGENTS_MANAGEMENT_PORT not set — cannot push reply');
+    console.error('[inbox/reply] AGENTEAM_MANAGEMENT_PORT not set — cannot push reply');
     return false;
   }
 

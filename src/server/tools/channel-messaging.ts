@@ -11,7 +11,7 @@ export async function readChannelScope(): Promise<Record<
   string,
   unknown
 > | null> {
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID;
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
   if (!sidecarId) return null;
   const response = await managementApi("/api/im/channel-context", "POST", {
     sidecarId,
@@ -45,7 +45,7 @@ export async function sendChannelMessage(
         error: issue?.message ?? parsed.error.message };
     }
     const request = parsed.data;
-    const sidecarId = process.env.MYAGENTS_SIDECAR_ID;
+    const sidecarId = process.env.AGENTEAM_SIDECAR_ID;
     if (!sidecarId)
       throw new Error("A live Session is required to send channel messages.");
     for (const attachment of request.attachments ?? []) {

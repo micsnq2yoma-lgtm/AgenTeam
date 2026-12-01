@@ -1426,7 +1426,7 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     // Inject management API port for Bun→Rust IPC (v0.1.21)
     let mgmt_port = crate::management_api::get_management_port();
     if mgmt_port > 0 {
-        cmd.env("MYAGENTS_MANAGEMENT_PORT", mgmt_port.to_string());
+        cmd.env("AGENTEAM_MANAGEMENT_PORT", mgmt_port.to_string());
     }
     crate::external_cli::inject_internal_token(&mut cmd);
     crate::proxy_config::stamp_model_egress_policy(&mut cmd);
@@ -1435,23 +1435,23 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     // this ensure attempt. In particular, missing Session metadata is not an
     // implicit builtin identity for a metadata creator.
     if let Some(runtime) = resolved_identity.runtime_for_env() {
-        cmd.env("MYAGENTS_RUNTIME", runtime);
+        cmd.env("AGENTEAM_RUNTIME", runtime);
     }
     if let Some(runtime_source) = resolved_identity.runtime_source_for_env() {
-        cmd.env("MYAGENTS_RUNTIME_SOURCE", runtime_source);
+        cmd.env("AGENTEAM_RUNTIME_SOURCE", runtime_source);
     }
     if let Some(runtime_binding_json) = &resolved_identity.runtime_binding_json {
-        cmd.env("MYAGENTS_RUNTIME_BINDING", runtime_binding_json);
+        cmd.env("AGENTEAM_RUNTIME_BINDING", runtime_binding_json);
     }
     let sidecar_generation = manager_guard.next_generation(session_id);
     let activity_binding = super::types::SessionActivityBinding::default();
     cmd.env(
-        "MYAGENTS_SESSION_ACTIVITY_TOKEN",
+        "AGENTEAM_SESSION_ACTIVITY_TOKEN",
         activity_binding.token.to_string(),
     );
-    cmd.env("MYAGENTS_SIDECAR_ID", session_id);
+    cmd.env("AGENTEAM_SIDECAR_ID", session_id);
     cmd.env(
-        "MYAGENTS_SIDECAR_GENERATION",
+        "AGENTEAM_SIDECAR_GENERATION",
         sidecar_generation.to_string(),
     );
     let runtime_for_trace = resolved_identity.runtime.clone();
@@ -2591,7 +2591,7 @@ mod session_lifecycle_tests {
     #[test]
     fn desktop_transition_writer_child() {
         use std::io::{BufRead, Read, Write};
-        let Some(directory) = std::env::var_os("MYAGENTS_TRANSITION_TEST_CHILD") else {
+        let Some(directory) = std::env::var_os("AGENTEAM_TRANSITION_TEST_CHILD") else {
             return;
         };
         let directory = std::path::PathBuf::from(directory);
@@ -2640,7 +2640,7 @@ mod session_lifecycle_tests {
         let directory = tempfile::tempdir().unwrap();
         let mut command = crate::process_cmd::new(std::env::current_exe().unwrap());
         command.args(["--exact", "sidecar::session_lifecycle::session_lifecycle_tests::desktop_transition_writer_child", "--nocapture"])
-            .env("MYAGENTS_TRANSITION_TEST_CHILD", directory.path())
+            .env("AGENTEAM_TRANSITION_TEST_CHILD", directory.path())
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         let child = crate::process_cmd::spawn_tree(&mut command).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

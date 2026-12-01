@@ -24,7 +24,7 @@ agenteam runtime describe dsh --json
 agenteam diagnose runtime dsh --json
 agenteam agent list --json
 agenteam agent show <agent-id> --json
-rg -n "MYAGENTS_RUNTIME|integrated-dsh|external-session|external-runtime|runtime_diagnostics|RuntimeDiagnostics|runtimeSource|managed-provider|managed-codex|codex-sub|Codex|app-server|envPolicy|mcp|admission" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -200
+rg -n "AGENTEAM_RUNTIME|integrated-dsh|external-session|external-runtime|runtime_diagnostics|RuntimeDiagnostics|runtimeSource|managed-provider|managed-codex|codex-sub|Codex|app-server|envPolicy|mcp|admission" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -200
 ```
 
 先确认：当前 Session ID、Provider、runtime、runtimeSource、model、permission mode、Workspace。不要把 Agent 默认配置直接当作已有 Session 的实际身份。

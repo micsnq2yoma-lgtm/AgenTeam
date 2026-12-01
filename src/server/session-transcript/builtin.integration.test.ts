@@ -331,7 +331,7 @@ describe('builtin V2 execution independent of product storage', () => {
   it.each(['dsh', 'claude-code', 'codex'] as const)('does not start SDK prewarm or publish a %s transcript after a stray builtin reload', async runtime => {
     const workspace = join(state.home, 'workspace');
     await mkdir(workspace, { recursive: true });
-    vi.stubEnv('MYAGENTS_RUNTIME', runtime);
+    vi.stubEnv('AGENTEAM_RUNTIME', runtime);
     try {
       await agent.initializeAgent(workspace);
       const metadata = await store.createSession(workspace, { id: agent.getSessionId(), runtime });
@@ -2543,7 +2543,7 @@ vi.mock('../utils/management-api-client', async original => {
   return {
     ...actual,
     managementApi: async (...args: Parameters<typeof actual.managementApi>) => {
-      if (process.env.MYAGENTS_SIDECAR_ID !== 'knowledge-prompt-probe') return actual.managementApi(...args);
+      if (process.env.AGENTEAM_SIDECAR_ID !== 'knowledge-prompt-probe') return actual.managementApi(...args);
       const [path] = args;
       if (path === '/api/im/channel-context') {
         return { ok: true, channels: [], defaultTarget: null, sourceType: null };
@@ -2578,7 +2578,7 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
   const homeVariable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   const previousHome = process.env[homeVariable];
   vi.stubEnv(homeVariable, state.home);
-  vi.stubEnv('MYAGENTS_SIDECAR_ID', 'knowledge-prompt-probe');
+  vi.stubEnv('AGENTEAM_SIDECAR_ID', 'knowledge-prompt-probe');
   knowledgeProjectionProbe.diskScopeWhenAssembling.length = 0;
   let send: Promise<unknown> | undefined;
   try {
@@ -2617,6 +2617,6 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
     releaseWrite?.();
     await send?.catch(() => undefined);
     vi.stubEnv(homeVariable, previousHome);
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', undefined);
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', undefined);
   }
 });

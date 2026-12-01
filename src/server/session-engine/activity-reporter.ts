@@ -7,10 +7,10 @@ import type { SessionEngine } from './types';
 
 type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletionStatus;
 
-let activityToken = process.env.MYAGENTS_SESSION_ACTIVITY_TOKEN;
+let activityToken = process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
 // This capability belongs to the host Sidecar, never to a Runtime child,
 // MCP server or command launched by an Agent.
-delete process.env.MYAGENTS_SESSION_ACTIVITY_TOKEN;
+delete process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
 
 const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|message-error)|(?:permission|ask-user-question|enter-plan-mode|exit-plan-mode):(?:request|expired))$/;
 

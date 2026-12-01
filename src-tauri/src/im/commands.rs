@@ -2215,7 +2215,7 @@ mod group_access_tests {
                 "--nocapture",
             ])
             .env("HOME", home.path())
-            .env("MYAGENTS_GROUP_ACCESS_TEST_HOME", home.path())
+            .env("AGENTEAM_GROUP_ACCESS_TEST_HOME", home.path())
             .output()
             .unwrap();
         assert!(
@@ -2228,7 +2228,7 @@ mod group_access_tests {
 
     #[tokio::test]
     async fn stopped_group_commands_child() {
-        let Some(home) = std::env::var_os("MYAGENTS_GROUP_ACCESS_TEST_HOME") else {
+        let Some(home) = std::env::var_os("AGENTEAM_GROUP_ACCESS_TEST_HOME") else {
             return;
         };
         let home = std::path::PathBuf::from(home);

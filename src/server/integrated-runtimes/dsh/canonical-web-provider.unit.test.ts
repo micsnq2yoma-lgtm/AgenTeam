@@ -13,7 +13,7 @@ const anthropicProfile: DshModelExecutionProfile = Object.freeze({
   provider: 'anthropic-api',
   modelId: 'claude-sonnet-4-6',
   baseUrl: 'https://api.anthropic.com',
-  credentialRef: 'MYAGENTS_PROVIDER_ANTHROPIC_API_API_KEY',
+  credentialRef: 'AGENTEAM_PROVIDER_ANTHROPIC_API_API_KEY',
   contextWindow: 200_000,
   maxTokens: 64_000,
 });
@@ -25,7 +25,7 @@ const zhipuProfile: DshModelExecutionProfile = Object.freeze({
   provider: 'zhipu-ai',
   modelId: 'glm-5.3',
   baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-  credentialRef: 'MYAGENTS_PROVIDER_ZHIPU_AI_API_KEY',
+  credentialRef: 'AGENTEAM_PROVIDER_ZHIPU_AI_API_KEY',
   contextWindow: 1_000_000,
   maxTokens: 131_072,
 });
@@ -37,7 +37,7 @@ const zhipuAnthropicProfile: DshModelExecutionProfile = Object.freeze({
   provider: 'zhipu',
   modelId: 'glm-5.3',
   baseUrl: 'https://open.bigmodel.cn/api/anthropic',
-  credentialRef: 'MYAGENTS_PROVIDER_ZHIPU_API_KEY',
+  credentialRef: 'AGENTEAM_PROVIDER_ZHIPU_API_KEY',
   contextWindow: 1_000_000,
   maxTokens: 131_072,
 });

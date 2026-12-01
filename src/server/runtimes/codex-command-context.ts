@@ -73,14 +73,14 @@ const MANAGED_SAFE_ENV_KEYS = [
   // Non-secret MyAgents control-plane env. Managed Codex still gets an
   // isolated CODEX_HOME and no provider auth env, but its shell tool must be
   // able to run the MyAgents CLI just like builtin/external runtime shells.
-  'MYAGENTS_PORT',
-  'MYAGENTS_MANAGEMENT_PORT',
-  'MYAGENTS_VERSION',
+  'AGENTEAM_PORT',
+  'AGENTEAM_MANAGEMENT_PORT',
+  'AGENTEAM_VERSION',
   // App-lifecycle capability used only to distinguish MyAgents-owned CLI
   // calls from ordinary local processes. It is intentionally separate from
   // provider auth and the persistent external API token.
   INTERNAL_CLI_TOKEN_ENV,
-  'MYAGENTS_PROXY_INJECTED',
+  'AGENTEAM_PROXY_INJECTED',
   ...PROXY_ENV_KEYS,
 ] as const;
 
@@ -347,7 +347,7 @@ function buildManagedCodexEnv(): Record<string, string | undefined> {
   } else {
     env.TMPDIR = env.TMPDIR || tmpdir();
   }
-  env.MYAGENTS_RUNTIME_SOURCE = 'managed-provider';
+  env.AGENTEAM_RUNTIME_SOURCE = 'managed-provider';
   return env;
 }
 

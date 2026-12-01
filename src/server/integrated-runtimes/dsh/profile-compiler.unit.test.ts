@@ -40,7 +40,7 @@ describe("DSH ModelExecutionProfile compiler", () => {
         provider: "deepseek",
         modelId,
         baseUrl: "https://api.deepseek.com/anthropic",
-        credentialRef: "MYAGENTS_PROVIDER_DEEPSEEK_API_KEY",
+        credentialRef: "AGENTEAM_PROVIDER_DEEPSEEK_API_KEY",
         contextWindow: 1_000_000,
         maxTokens: 384_000,
         inputModalities: modelId === "deepseek-flash" ? ["text", "image"] : ["text"],

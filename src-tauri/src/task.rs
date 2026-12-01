@@ -4905,7 +4905,7 @@ pub fn task_docs_dir(task_id: &str) -> Result<PathBuf, String> {
 
 /// Root dir for all task documents — `~/.agenteam/tasks/`.
 ///
-/// Honors `MYAGENTS_TASK_DOCS_ROOT` **only in debug / test builds** so tests
+/// Honors `AGENTEAM_TASK_DOCS_ROOT` **only in debug / test builds** so tests
 /// (and the one-off migration script) can redirect to a tempdir without
 /// touching the real user profile. Production builds ignore the env var to
 /// shut down the "user's shell rc or a rogue child-process env accidentally
@@ -4915,11 +4915,11 @@ pub fn task_docs_dir(task_id: &str) -> Result<PathBuf, String> {
 fn task_docs_root() -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     {
-        if let Ok(override_path) = std::env::var("MYAGENTS_TASK_DOCS_ROOT") {
+        if let Ok(override_path) = std::env::var("AGENTEAM_TASK_DOCS_ROOT") {
             let p = PathBuf::from(&override_path);
             if !p.is_absolute() {
                 return Err(format!(
-                    "MYAGENTS_TASK_DOCS_ROOT must be absolute, got {}",
+                    "AGENTEAM_TASK_DOCS_ROOT must be absolute, got {}",
                     override_path
                 ));
             }
@@ -5826,7 +5826,7 @@ static TEST_DOCS_ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceL
 pub(crate) fn ensure_test_docs_root() {
     TEST_DOCS_ROOT.get_or_init(|| {
         let dir = tempfile::tempdir().expect("create shared test docs tempdir");
-        std::env::set_var("MYAGENTS_TASK_DOCS_ROOT", dir.path());
+        std::env::set_var("AGENTEAM_TASK_DOCS_ROOT", dir.path());
         dir
     });
 }

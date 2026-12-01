@@ -899,10 +899,10 @@ async function createHarness(
   }
   previousHome = process.env.HOME;
   previousUserProfile = process.env.USERPROFILE;
-  previousRuntime = process.env.MYAGENTS_RUNTIME;
+  previousRuntime = process.env.AGENTEAM_RUNTIME;
   process.env.HOME = home;
   process.env.USERPROFILE = home;
-  process.env.MYAGENTS_RUNTIME = options.runtimeType ?? 'codex';
+  process.env.AGENTEAM_RUNTIME = options.runtimeType ?? 'codex';
 
   let messagePersistStarted = false;
   let messagePersistCount = 0;
@@ -1120,8 +1120,8 @@ function restoreEnv(): void {
   else process.env.HOME = previousHome;
   if (previousUserProfile === undefined) delete process.env.USERPROFILE;
   else process.env.USERPROFILE = previousUserProfile;
-  if (previousRuntime === undefined) delete process.env.MYAGENTS_RUNTIME;
-  else process.env.MYAGENTS_RUNTIME = previousRuntime;
+  if (previousRuntime === undefined) delete process.env.AGENTEAM_RUNTIME;
+  else process.env.AGENTEAM_RUNTIME = previousRuntime;
   broadcastEvents.length = 0;
 }
 
@@ -10894,7 +10894,7 @@ vi.mock('../utils/management-api-client', async original => {
   return {
     ...actual,
     managementApi: async (...args: Parameters<typeof actual.managementApi>) => {
-      if (process.env.MYAGENTS_SIDECAR_ID !== 'knowledge-prompt-probe') return actual.managementApi(...args);
+      if (process.env.AGENTEAM_SIDECAR_ID !== 'knowledge-prompt-probe') return actual.managementApi(...args);
       const [path] = args;
       if (path === '/api/im/channel-context') {
         return { ok: true, channels: [], defaultTarget: null, sourceType: null };
@@ -10931,8 +10931,8 @@ it.each(['bind', 'clear', 'Agent default changes before birth'] as const)(
     const coldIds = mode === 'clear' ? [kb] : [];
     const updatedIds = mode === 'clear' ? [] : [kb];
     knowledgeProjectionProbe.sessionId = sessionId;
-    const previousSidecar = process.env.MYAGENTS_SIDECAR_ID;
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', 'knowledge-prompt-probe');
+    const previousSidecar = process.env.AGENTEAM_SIDECAR_ID;
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', 'knowledge-prompt-probe');
     try {
       if (mode !== 'Agent default changes before birth') {
         await harness.sessionStore.saveSessionMetadata({
@@ -10963,7 +10963,7 @@ it.each(['bind', 'clear', 'Agent default changes before birth'] as const)(
       expect(harness.sessionStore.getSessionMetadata(sessionId)?.knowledgeBaseIds).toEqual(updatedIds);
       expect(nativeStart.mock.calls.at(-1)?.[0].systemPromptAppend?.includes('Orchard')).toBe(updatedIds.length > 0);
     } finally {
-      vi.stubEnv('MYAGENTS_SIDECAR_ID', previousSidecar);
+      vi.stubEnv('AGENTEAM_SIDECAR_ID', previousSidecar);
     }
   },
 );

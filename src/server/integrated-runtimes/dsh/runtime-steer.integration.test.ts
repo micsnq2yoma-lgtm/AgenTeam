@@ -51,7 +51,7 @@ describe('DSH native collaboration boundaries', () => {
     await writeFile(join(fixture.home, 'node'), 'synthetic fixture');
     await mkdir(join(fixture.home, 'integrated-runtimes/dsh/runtime-artifact'), { recursive: true });
     const workspacePath = join(fixture.home, 'workspace'); await mkdir(workspacePath);
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'synthetic');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'synthetic');
     fixture.request.mockImplementation(async (method: string, params: DshRpcObject) => {
       switch (method) {
         case 'extension/replace': {

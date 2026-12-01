@@ -44,7 +44,7 @@ it('preserves a Renderer Agent edit concurrent with an Admin library binding int
     agents: [{ id: 'owner', name: 'Before', enabled: true, channels: [] }],
   }));
   vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', profile);
-  vi.stubEnv('MYAGENTS_SIDECAR_ID', 'kb-binding-intent-sidecar');
+  vi.stubEnv('AGENTEAM_SIDECAR_ID', 'kb-binding-intent-sidecar');
   vi.resetModules();
   const { promise: entered, resolve: enter } = Promise.withResolvers<void>();
   const { promise: resume, resolve: release } = Promise.withResolvers<void>();

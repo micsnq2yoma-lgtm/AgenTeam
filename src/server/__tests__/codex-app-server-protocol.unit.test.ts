@@ -744,13 +744,13 @@ describe('Codex app-server protocol helpers', () => {
       'mcp_servers.remote-http.url="https://example.com/mcp"',
     );
     expect(args).toContain(
-      'mcp_servers.remote-http.env_http_headers={Authorization="MYAGENTS_MCP_REMOTE_HTTP_AUTHORIZATION"}',
+      'mcp_servers.remote-http.env_http_headers={Authorization="AGENTEAM_MCP_REMOTE_HTTP_AUTHORIZATION"}',
     );
     expect(args).toContain('mcp_servers.remote-http.startup_timeout_sec=60');
     expect(args.join('\n')).not.toContain('secret-token');
     expect(args.join('\n')).not.toContain('remote-secret');
     expect(env.FS_TOKEN).toBe('secret-token');
-    expect(env.MYAGENTS_MCP_REMOTE_HTTP_AUTHORIZATION).toBe(
+    expect(env.AGENTEAM_MCP_REMOTE_HTTP_AUTHORIZATION).toBe(
       'Bearer remote-secret',
     );
     expect(env.REMOTE_TOKEN).toBeUndefined();
@@ -1188,7 +1188,7 @@ describe('Codex app-server protocol helpers', () => {
         name: 'Stdio collision',
         type: 'stdio',
         command: 'node',
-        env: { MYAGENTS_MCP_A_AUTHORIZATION: 'stdio-secret' },
+        env: { AGENTEAM_MCP_A_AUTHORIZATION: 'stdio-secret' },
         isBuiltin: false,
       },
     ];
@@ -1204,10 +1204,10 @@ describe('Codex app-server protocol helpers', () => {
     expect(projection.failures).toEqual([
       expect.objectContaining({
         serverId: 'b',
-        message: expect.stringMatching(/MYAGENTS_MCP_A_AUTHORIZATION.*a/i),
+        message: expect.stringMatching(/AGENTEAM_MCP_A_AUTHORIZATION.*a/i),
       }),
     ]);
-    expect(env.MYAGENTS_MCP_A_AUTHORIZATION).toBe('Bearer http-secret');
+    expect(env.AGENTEAM_MCP_A_AUTHORIZATION).toBe('Bearer http-secret');
     expect(Object.values(env)).not.toContain('stdio-secret');
   });
 

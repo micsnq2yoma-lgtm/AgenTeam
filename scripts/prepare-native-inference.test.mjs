@@ -142,7 +142,7 @@ test('native inference preparation owns one lock and passes the document runtime
 test('native inference arguments define one target and reject conflicting preflight modes', () => {
   assert.deepEqual(
     parseNativeInferenceArgs(['aarch64-apple-darwin'], {
-      MYAGENTS_NATIVE_RESOURCES_OFFLINE: '1',
+      AGENTEAM_NATIVE_RESOURCES_OFFLINE: '1',
     }),
     {
       target: 'aarch64-apple-darwin',

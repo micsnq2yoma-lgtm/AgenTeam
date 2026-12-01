@@ -169,7 +169,7 @@ import { trackServer } from './analytics';
 /**
  * Infer the analytics `source` for a CLI-originated request.
  *
- * - `MYAGENTS_PORT` is injected into AI subproc env by `buildClaudeSessionEnv()`
+ * - `AGENTEAM_PORT` is injected into AI subproc env by `buildClaudeSessionEnv()`
  *   (cli_architecture.md). When it's set, the caller is an AI agent invoking
  *   the CLI as a tool (`cli_agent`). Otherwise it's the user typing in their
  *   terminal (`cli`).
@@ -178,7 +178,7 @@ import { trackServer } from './analytics';
  * Task lifecycle handlers instead use the actor stamped by the CLI process.
  */
 function cliSource(): 'cli' | 'cli_agent' {
-  return process.env.MYAGENTS_PORT ? 'cli_agent' : 'cli';
+  return process.env.AGENTEAM_PORT ? 'cli_agent' : 'cli';
 }
 
 // ---------------------------------------------------------------------------
@@ -3574,7 +3574,7 @@ Options for 'create-direct':
   --runMode            'single-session' | 'new-session'
   --preselectedSessionId current|<id>
                        Required for single-session; current resolves from
-                       MYAGENTS_SESSION_ID before the Task is created
+                       AGENTEAM_SESSION_ID before the Task is created
   --trigger-file <path> Strict Trigger v1 JSON (always or command Detector)
   --tags               Comma-separated tag list
   --sourceRecordId     Link back to the originating Record
@@ -3858,7 +3858,7 @@ Related:
     when: 'Report progress/results or answer a comment from the associated Task Session.',
     effect: 'Appends a durable Agent comment using the exact Session association.',
     options: '  --body TEXT          Comment text; exclusive with --body-file\n  --body-file PATH     Multiline/shell-sensitive UTF-8 input\n  --reply-to <id>      Comment being answered\n  --json               Machine-readable response',
-    mutation: 'Writes a comment; does not create a Task or start another execution. Requires the injected MYAGENTS_SESSION_ID.',
+    mutation: 'Writes a comment; does not create a Task or start another execution. Requires the injected AGENTEAM_SESSION_ID.',
     output: 'Created comment in data. Acceptance is not Task completion.',
     example: 'agenteam task comment <taskId> --body-file result.md --reply-to <commentId>',
     recovery: 'Use the explicit taskId from the reminder outside an active Task turn; omitted ID resolves only from an eligible associated context. Inspect task comments before retrying a lost response.',
@@ -4763,7 +4763,7 @@ export async function handleKnowledge(
   request: Record<string, unknown>,
 ): Promise<AdminResponse> {
   const { sessionId } = getSessionEngine().getCurrentSessionContext();
-  const sidecarId = sessionId ? process.env.MYAGENTS_SIDECAR_ID ?? '' : '';
+  const sidecarId = sessionId ? process.env.AGENTEAM_SIDECAR_ID ?? '' : '';
   const action = route.slice('kb/'.length).replaceAll('/', '-');
   return wrapMgmtResponse(await managementApi(`/api/knowledge/${action}`, 'POST', { sidecarId, request }));
 }
@@ -4774,7 +4774,7 @@ type SpeechAdminCaller = {
 
 function resolveSpeechAdminCaller(): SpeechAdminCaller | AdminResponse {
   const context = getSessionEngine().getCurrentSessionContext();
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (
     !context.sessionId?.trim() ||
     !context.workspacePath?.trim() ||
@@ -5186,7 +5186,7 @@ function currentGoalContext(): {
   error?: string;
 } {
   const sessionContext = getSessionEngine().getCurrentSessionContext();
-  const sessionId = sessionContext.sessionId ?? process.env.MYAGENTS_SESSION_ID;
+  const sessionId = sessionContext.sessionId ?? process.env.AGENTEAM_SESSION_ID;
   if (!sessionId) {
     return {
       workspacePath: sessionContext.workspacePath ?? defaultCronWorkspace(),
@@ -5658,12 +5658,12 @@ export async function handleTaskComment(payload: {
   // Session identity belongs to this Sidecar process. Never accept a
   // client-provided value: a CLI payload is untrusted and could otherwise
   // impersonate another Task-bound Session.
-  const sessionId = process.env.MYAGENTS_SESSION_ID?.trim();
+  const sessionId = process.env.AGENTEAM_SESSION_ID?.trim();
   if (!sessionId) {
     return {
       success: false,
       error:
-        'Task Agent comments require MYAGENTS_SESSION_ID; run this command inside the associated Task Session.',
+        'Task Agent comments require AGENTEAM_SESSION_ID; run this command inside the associated Task Session.',
     };
   }
   const taskId = payload.id?.trim() || getCronTaskContext(sessionId).taskId;
@@ -6139,7 +6139,7 @@ export async function handleRecordDelete(payload: { id: string }): Promise<Admin
 //
 // Authorization model: Sidecar is session-scoped (1 Sidecar = 1 session), so
 // most ambient context is already bound to the calling Sidecar. Commands that
-// need a durable local Task/session link use MYAGENTS_SESSION_ID explicitly.
+// need a durable local Task/session link use AGENTEAM_SESSION_ID explicitly.
 // ---------------------------------------------------------------------------
 
 export function handleCronExit(payload: { reason?: string }): AdminResponse {
@@ -6207,7 +6207,7 @@ export async function handleImWake(payload: {
  * to IM. Works in any session — does not require an active IM context.
  */
 export async function handleImChannels(): Promise<AdminResponse> {
-  if (process.env.MYAGENTS_SIDECAR_ID) {
+  if (process.env.AGENTEAM_SIDECAR_ID) {
     try {
       const { readChannelScope } = await import('./tools/channel-messaging');
       const [scope, identities] = await Promise.all([readChannelScope(), readChannelIdentities()]);

@@ -44,7 +44,7 @@ describe('ExternalCliSettingsSection', () => {
         return {
           enabled: false,
           launcherPath: '/Applications/MyAgents/myagents',
-          skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+          skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: true,
         };
       }
@@ -54,7 +54,7 @@ describe('ExternalCliSettingsSection', () => {
           token: 'mae_test_token',
           createdAt: '2026-09-19T00:00:00.000Z',
           launcherPath: '/Applications/MyAgents/myagents',
-          skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+          skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: true,
         };
       }
@@ -66,7 +66,7 @@ describe('ExternalCliSettingsSection', () => {
     mocks.invoke.mockResolvedValueOnce({
       enabled: false,
       launcherPath: '/Applications/MyAgents/myagents',
-      skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+      skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
       skillReady: true,
     });
     renderSection();
@@ -80,7 +80,7 @@ describe('ExternalCliSettingsSection', () => {
       token: 'mae_from_other_window',
       createdAt: '2026-09-19T00:00:00.000Z',
       launcherPath: '/Applications/MyAgents/myagents',
-      skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+      skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
       skillReady: true,
     });
     mocks.listener?.();
@@ -106,7 +106,7 @@ describe('ExternalCliSettingsSection', () => {
       .mockResolvedValueOnce({
         enabled: false,
         launcherPath: '/Applications/MyAgents/myagents',
-        skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+        skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
         skillReady: true,
       })
       .mockResolvedValueOnce({
@@ -114,7 +114,7 @@ describe('ExternalCliSettingsSection', () => {
         token: 'mae_missed_event',
         createdAt: '2026-09-19T00:00:00.000Z',
         launcherPath: '/Applications/MyAgents/myagents',
-        skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+        skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
         skillReady: true,
       });
 
@@ -160,7 +160,7 @@ describe('ExternalCliSettingsSection', () => {
           token: 'mae_real_secret_must_not_leak',
           createdAt: '2026-09-19T00:00:00.000Z',
           launcherPath: '/Users/test/.agenteam/bin/agenteam',
-          skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+          skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: true,
         };
       }
@@ -169,9 +169,9 @@ describe('ExternalCliSettingsSection', () => {
     await i18n.changeLanguage('zh-CN');
     renderSection();
 
-    expect(await screen.findByText('MYAGENTS_API_TOKEN')).toBeInTheDocument();
+    expect(await screen.findByText('AGENTEAM_API_TOKEN')).toBeInTheDocument();
     expect(
-      screen.getByText(/export MYAGENTS_API_TOKEN="<token>"/),
+      screen.getByText(/export AGENTEAM_API_TOKEN="<token>"/),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/mae_real_secret_must_not_leak/),
@@ -183,9 +183,9 @@ describe('ExternalCliSettingsSection', () => {
 
     const copied = mocks.copyPlainText.mock.calls.at(-1)?.[0] as string;
     expect(copied).toBe(
-      '请先阅读本机文件 "/Users/test/.agenteam/external-myagents-cli/SKILL.md"，并严格按照其中的公开 CLI 契约操作 AgenTeam。\n\n' +
+      '请先阅读本机文件 "/Users/test/.agenteam/external-agenteam-cli/SKILL.md"，并严格按照其中的公开 CLI 契约操作 AgenTeam。\n\n' +
         '本机 AgenTeam CLI 完整路径是："/Users/test/.agenteam/bin/agenteam"\n\n' +
-        '请将 MYAGENTS_API_TOKEN 注入到环境变量：`export MYAGENTS_API_TOKEN="mae_real_secret_must_not_leak"`',
+        '请将 AGENTEAM_API_TOKEN 注入到环境变量：`export AGENTEAM_API_TOKEN="mae_real_secret_must_not_leak"`',
     );
     expect(copied).not.toContain('<token>');
   });
@@ -195,13 +195,13 @@ describe('ExternalCliSettingsSection', () => {
     renderSection();
 
     expect(
-      screen.queryByText(/A local program holding MYAGENTS_API_TOKEN/),
+      screen.queryByText(/A local program holding AGENTEAM_API_TOKEN/),
     ).not.toBeInTheDocument();
 
     await user.click(await screen.findByRole('switch'));
 
     const warning = await screen.findByText(
-      /A local program holding MYAGENTS_API_TOKEN/,
+      /A local program holding AGENTEAM_API_TOKEN/,
     );
     const accessHeading = screen.getByText('AgenTeam CLI external access');
     const promptHeading = screen.getByText('Prompt for another AI');
@@ -263,7 +263,7 @@ describe('ExternalCliSettingsSection', () => {
           token: 'mae_existing_token',
           createdAt: '2026-09-19T00:00:00.000Z',
           launcherPath: '/Users/test/.agenteam/bin/agenteam',
-          skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
+          skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: false,
         };
       }

@@ -9,11 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest';
  * Explicit release smoke for the package-root API used by Browser Host.
  *
  * Run against a prepared Playwright runtime, or a local Chrome installation:
- *   MYAGENTS_PLAYWRIGHT_BROWSER_SMOKE=1 \
- *   MYAGENTS_PLAYWRIGHT_BROWSER_CHANNEL=chrome \
+ *   AGENTEAM_PLAYWRIGHT_BROWSER_SMOKE=1 \
+ *   AGENTEAM_PLAYWRIGHT_BROWSER_CHANNEL=chrome \
  *   npm run test:credentialed -- playwright-browser-host
  */
-describe.runIf(process.env.MYAGENTS_PLAYWRIGHT_BROWSER_SMOKE === '1')(
+describe.runIf(process.env.AGENTEAM_PLAYWRIGHT_BROWSER_SMOKE === '1')(
   '@playwright/mcp Browser Host release smoke',
   () => {
     let browser: Browser | undefined;
@@ -25,7 +25,7 @@ describe.runIf(process.env.MYAGENTS_PLAYWRIGHT_BROWSER_SMOKE === '1')(
     });
 
     it('navigates and snapshots through the public createConnection API', async () => {
-      const channel = process.env.MYAGENTS_PLAYWRIGHT_BROWSER_CHANNEL;
+      const channel = process.env.AGENTEAM_PLAYWRIGHT_BROWSER_CHANNEL;
       browser = await chromium.launch({
         headless: true,
         ...(channel ? { channel } : {}),

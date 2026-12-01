@@ -578,7 +578,7 @@ const SUPPRESS_PER_TOKEN_LOG_BROADCAST = true;
  * remains a context-injected MCP because its tool surface is a runtime-dynamic
  * passthrough of OpenClaw plugin tools — no fixed schema to teach via prompt.
  */
-export const MYAGENTS_CONTEXT_INJECTED_MCP_IDS = [
+export const AGENTEAM_CONTEXT_INJECTED_MCP_IDS = [
   'im-bridge-tools',
 ] as const;
 
@@ -1641,14 +1641,14 @@ const _pendingAttachments: MessageAttachment[] = [];
 
 /** Set the sidecar port (called once from index.ts on startup).
  *
- *  Side effect: exports `MYAGENTS_PORT` to `process.env` so every subprocess
+ *  Side effect: exports `AGENTEAM_PORT` to `process.env` so every subprocess
  *  spawned later via `augmentedProcessEnv()` (external runtimes: claude-code /
  *  codex) inherits it automatically — the AI's shell tool can then invoke
- *  `agenteam` CLI without the CLI bailing with `MYAGENTS_PORT not set`. This is
+ *  `agenteam` CLI without the CLI bailing with `AGENTEAM_PORT not set`. This is
  *  the pit-of-success alternative to editing three runtime `spawn()` call sites
  *  individually: a new runtime added tomorrow gets the same guarantee for free.
  *
- *  The builtin SDK path still sets `env.MYAGENTS_PORT` explicitly in
+ *  The builtin SDK path still sets `env.AGENTEAM_PORT` explicitly in
  *  `buildClaudeSessionEnv()` (idempotent) because pre-warm can spawn before
  *  this function is called and the process.env write would arrive too late. */
 export { getSidecarPort, setSidecarPort } from './session-core/sidecar-port';
@@ -3956,7 +3956,7 @@ export function getAgents(): Record<string, AgentDefinition> | null {
  * Returns true when the corresponding sidecar context is set, mirroring the
  * inclusion conditions in `buildSdkMcpServers()` Pattern 1.
  *
- * The `Record<typeof MYAGENTS_CONTEXT_INJECTED_MCP_IDS[number], …>` shape
+ * The `Record<typeof AGENTEAM_CONTEXT_INJECTED_MCP_IDS[number], …>` shape
  * makes TypeScript enforce 1:1 alignment between the reserved id list and
  * the predicates: adding a new reserved id without a predicate (or vice
  * versa) is a compile error. This is the pit-of-success against the drift
@@ -3969,7 +3969,7 @@ export function getAgents(): Record<string, AgentDefinition> | null {
  * "未启用". The fix routes the permission gate through this single map.
  */
 const CONTEXT_INJECTED_BUILTIN_PREDICATES: Record<
-  typeof MYAGENTS_CONTEXT_INJECTED_MCP_IDS[number],
+  typeof AGENTEAM_CONTEXT_INJECTED_MCP_IDS[number],
   () => boolean
 > = {
   // Permission follows the map installed on the live Query, not a newer
@@ -3988,7 +3988,7 @@ export function getCurrentImBridgeTurnContext(): import('./session-core/im-bridg
 
 function getActiveContextInjectedBuiltinIds(): Set<string> {
   const ids = new Set<string>();
-  for (const id of MYAGENTS_CONTEXT_INJECTED_MCP_IDS) {
+  for (const id of AGENTEAM_CONTEXT_INJECTED_MCP_IDS) {
     if (CONTEXT_INJECTED_BUILTIN_PREDICATES[id]()) ids.add(id);
   }
   return ids;
@@ -4023,15 +4023,15 @@ function checkMcpToolPermission(toolName: string, server?: McpServerProvenance):
   if (isContextInjectedSdkTool(server, activeBuiltins)) {
     return { allowed: true };
   }
-  // For ids in MYAGENTS_CONTEXT_INJECTED_MCP_IDS but NOT currently active,
+  // For ids in AGENTEAM_CONTEXT_INJECTED_MCP_IDS but NOT currently active,
   // reject with a context-specific message instead of the generic "未启用".
   // Driven by the reserved-id list so it can never drift from Pattern 1.
   // Retired MCP names (`cron-tools` / `im-cron` / `im-media`) intentionally
   // fall through to the regular user-MCP check below — they were dropped
   // from the reserved list in v0.2.11, so user MCPs may now legitimately
   // claim those names.
-  if ((MYAGENTS_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(serverId)
-    || (MYAGENTS_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(parts[1])) {
+  if ((AGENTEAM_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(serverId)
+    || (AGENTEAM_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(parts[1])) {
     return { allowed: false, reason: 'IM Bridge 工具仅允许当前会话由应用注册的 SDK 服务使用' };
   }
 
@@ -4119,7 +4119,7 @@ async function buildSdkMcpServers(
     // Reserve MyAgents context-injected builtin ids: a user MCP with the same id
     // would otherwise overwrite the builtin in result[id] and inherit its
     // auto-trust in canUseTool — see issue #148.
-    if ((MYAGENTS_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(normalized)) {
+    if ((AGENTEAM_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(normalized)) {
       failures[s.id] = 'MCP_CONFIG_INVALID';
       console.warn(`[agent] MCP "${s.id}" skipped: id is reserved by MyAgents (context-injected builtin). Rename to avoid this.`);
       return false;
@@ -4188,7 +4188,7 @@ async function buildSdkMcpServers(
     if (server.id === MANAGED_BROWSER_MCP_ID && server.command === '__browser_host__') {
       const productSessionId = browserProductSessionIdOverride
         || sessionId
-        || process.env.MYAGENTS_SIDECAR_ID?.trim();
+        || process.env.AGENTEAM_SIDECAR_ID?.trim();
       if (!productSessionId || !agentDir) {
         throw new Error('Browser Host requires Product Session and workspace identity');
       }
@@ -6039,12 +6039,12 @@ function sealCcAuthEnv(env: NodeJS.ProcessEnv): void {
   }
 }
 
-const WINDOWS_UTF8_BASH_ENV_SENTINEL = 'MYAGENTS_WINDOWS_UTF8';
+const WINDOWS_UTF8_BASH_ENV_SENTINEL = 'AGENTEAM_WINDOWS_UTF8';
 const WINDOWS_UTF8_BASH_ENV_FILENAME = 'windows-utf8-bash-env.sh';
 const WINDOWS_UTF8_BASH_ENV_CONTENT = [
   '# MyAgents-managed Bash prelude for Windows SDK tool output.',
-  `if [ -n "\${MYAGENTS_ORIGINAL_BASH_ENV:-}" ] && [ "\${MYAGENTS_ORIGINAL_BASH_ENV}" != "\${BASH_ENV:-}" ] && [ -r "\${MYAGENTS_ORIGINAL_BASH_ENV}" ]; then`,
-  '  . "${MYAGENTS_ORIGINAL_BASH_ENV}"',
+  `if [ -n "\${AGENTEAM_ORIGINAL_BASH_ENV:-}" ] && [ "\${AGENTEAM_ORIGINAL_BASH_ENV}" != "\${BASH_ENV:-}" ] && [ -r "\${AGENTEAM_ORIGINAL_BASH_ENV}" ]; then`,
+  '  . "${AGENTEAM_ORIGINAL_BASH_ENV}"',
   'fi',
   `export ${WINDOWS_UTF8_BASH_ENV_SENTINEL}=1`,
   'export LANG=C.UTF-8',
@@ -6101,7 +6101,7 @@ export function applyWindowsUtf8SubprocessEnv(
   const existingBashEnv = env.BASH_ENV;
   const existingBashEnvForShell = existingBashEnv ? toGitBashEnvPath(existingBashEnv) : undefined;
   if (existingBashEnvForShell && existingBashEnvForShell !== bashEnvScriptForShell) {
-    env.MYAGENTS_ORIGINAL_BASH_ENV = existingBashEnvForShell;
+    env.AGENTEAM_ORIGINAL_BASH_ENV = existingBashEnvForShell;
   }
   env.BASH_ENV = bashEnvScriptForShell;
 }
@@ -6182,11 +6182,11 @@ export function buildClaudeSessionEnv(
   // interactive shells with nvm treat those vars as incompatible and print a
   // warning before every Bash/zsh tool run. Skills that need a predictable
   // global install target should use:
-  //   npm_config_prefix="$MYAGENTS_NPM_GLOBAL_PREFIX" npm install -g <pkg>
+  //   npm_config_prefix="$AGENTEAM_NPM_GLOBAL_PREFIX" npm install -g <pkg>
   if (myAgentsNpmGlobalPrefix) {
-    env.MYAGENTS_NPM_GLOBAL_PREFIX = myAgentsNpmGlobalPrefix;
+    env.AGENTEAM_NPM_GLOBAL_PREFIX = myAgentsNpmGlobalPrefix;
     if (myAgentsNpmGlobalBinDir) {
-      env.MYAGENTS_NPM_GLOBAL_BIN = myAgentsNpmGlobalBinDir;
+      env.AGENTEAM_NPM_GLOBAL_BIN = myAgentsNpmGlobalBinDir;
     }
     scrubMyAgentsNpmPrefixEnv(env, myAgentsNpmGlobalPrefix);
   }
@@ -6287,9 +6287,9 @@ export function buildClaudeSessionEnv(
   // Self-Config CLI: expose sidecar port so the `agenteam` CLI can call back
   const sidecarPort = getSidecarPort();
   if (sidecarPort > 0) {
-    env.MYAGENTS_PORT = String(sidecarPort);
+    env.AGENTEAM_PORT = String(sidecarPort);
   }
-  env.MYAGENTS_SESSION_ID = sessionId;
+  env.AGENTEAM_SESSION_ID = sessionId;
 
   // Windows: Set CLAUDE_CODE_GIT_BASH_PATH so SDK finds git-bash directly
   // without relying on which("git") in PATH (which may be stale after NSIS install).
@@ -11321,7 +11321,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     // task that needs human approval. Cron creation should always default
     // to "" (sentinel for runtime max). Users who explicitly want a
     // stricter mode can pass `--permissionMode plan` via the cron tool.
-    if (process.env.MYAGENTS_MANAGEMENT_PORT && !getImCronContext()) {
+    if (process.env.AGENTEAM_MANAGEMENT_PORT && !getImCronContext()) {
       // PRD 0.2.9 — When the session's providerEnv came from the workspace
       // agent (the common case), surface the providerId too so the cron
       // tool can build live-resolve cron tasks. The agent lookup is local
@@ -11608,7 +11608,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         // bot / bridge plugin) and are MyAgents-managed, not third-party. In IM
         // sessions there is no UI to confirm against anyway, so blocking on
         // confirmation would deadlock the call. The reserved id list in
-        // MYAGENTS_CONTEXT_INJECTED_MCP_IDS guarantees no user MCP can take
+        // AGENTEAM_CONTEXT_INJECTED_MCP_IDS guarantees no user MCP can take
         // the same name (filtered out in buildSdkMcpServers), so this auto-allow
         // can't be hijacked.
         if (isContextInjectedSdkTool(options.mcpServer, getActiveContextInjectedBuiltinIds())) {

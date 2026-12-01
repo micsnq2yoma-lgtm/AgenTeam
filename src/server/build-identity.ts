@@ -36,6 +36,6 @@ export const SIDECAR_BUILD_IDENTITY: SidecarBuildIdentity = Object.freeze(
 );
 export const SIDECAR_STARTED_AT = new Date().toISOString();
 export const APP_BUILD_IDENTITY = Object.freeze({
-  version: process.env.MYAGENTS_APP_VERSION ?? null,
+  version: process.env.AGENTEAM_APP_VERSION ?? null,
   mode: process.env.MYAGENTS_APP_BUILD_MODE ?? null,
 });

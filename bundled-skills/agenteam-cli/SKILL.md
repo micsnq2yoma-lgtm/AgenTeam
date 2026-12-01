@@ -25,7 +25,7 @@ AgenTeam 是带状态的 Agent 平台：Goal、Task、Record、IM Bot、MCP、Pr
 
 ## 前置：CLI 是否可用
 
-CLI 通过 `~/.agenteam/bin/agenteam` 暴露，App 内 Agent 的 PATH 和调用上下文由产品注入，直接运行命令。它通过 Sidecar Admin API 操作（端口由 `MYAGENTS_PORT` 注入）。外部终端或 AI 需用户在「设置 → 外部调用」主动开启并取得受保护的 `MYAGENTS_API_TOKEN`，只允许公开命令；不要读取内部凭据来绕过授权，也不要输出 token。
+CLI 通过 `~/.agenteam/bin/agenteam` 暴露，App 内 Agent 的 PATH 和调用上下文由产品注入，直接运行命令。它通过 Sidecar Admin API 操作（端口由 `AGENTEAM_PORT` 注入）。外部终端或 AI 需用户在「设置 → 外部调用」主动开启并取得受保护的 `AGENTEAM_API_TOKEN`，只允许公开命令；不要读取内部凭据来绕过授权，也不要输出 token。
 
 - 遇到 `command not found`：让用户重启一次应用触发 CLI 同步
 - 遇到 `ECONNREFUSED`：Sidecar 没起来，让用户检查应用是否在运行

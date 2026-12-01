@@ -207,13 +207,13 @@ export async function handleAdminInbox(
   const resumeWorkspacePath = resolveResumeWorkspacePath(body.toSessionId);
 
   // POST to Rust management API
-  const managementPort = process.env.MYAGENTS_MANAGEMENT_PORT;
+  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
   if (!managementPort) {
     return {
       status: 500,
       response: {
         delivered: false,
-        error: { code: 'delivery_failed', message: 'MYAGENTS_MANAGEMENT_PORT not set' },
+        error: { code: 'delivery_failed', message: 'AGENTEAM_MANAGEMENT_PORT not set' },
       },
     };
   }

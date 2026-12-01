@@ -29,12 +29,12 @@ Use this skill's scripts for deterministic image work only: preparing layout gui
 
 ## Storage Controls
 
-The built-in `$imagegen` path stores generated PNG bytes in the rollout that invokes it, even when it also writes a file under `${CODEX_HOME:-$HOME/.codex}/generated_images` or `${MYAGENTS_HOME:-$HOME/.myagents}/generated_images`. Deleting files later reduces filesystem use, but it does not shrink an already-written rollout. Keep image generation isolated and bounded:
+The built-in `$imagegen` path stores generated PNG bytes in the rollout that invokes it, even when it also writes a file under `${CODEX_HOME:-$HOME/.codex}/generated_images` or `${AGENTEAM_HOME:-$HOME/.myagents}/generated_images`. Deleting files later reduces filesystem use, but it does not shrink an already-written rollout. Keep image generation isolated and bounded:
 
 - Use one lightweight generation worker per visual job. Do not batch multiple base/row jobs into the same worker.
 - Workers must return only `selected_source=...` and `qa_note=...`; they must not include Markdown image previews, base64, or extra visual attachments in their final response.
 - The parent must not open every generated PNG visually. Use worker QA for each job and inspect only the final contact sheet.
-- After copying the selected generated output into `decoded/`, remove the selected original from `${CODEX_HOME:-$HOME/.codex}/generated_images` or `${MYAGENTS_HOME:-$HOME/.myagents}/generated_images` when it lives there, then remove its now-empty generation directory if possible.
+- After copying the selected generated output into `decoded/`, remove the selected original from `${CODEX_HOME:-$HOME/.codex}/generated_images` or `${AGENTEAM_HOME:-$HOME/.myagents}/generated_images` when it lives there, then remove its now-empty generation directory if possible.
 - For storage-sensitive full runs, ask the user whether to use the `$imagegen` CLI fallback when available. That path requires local API credentials and explicit user confirmation, but it can avoid built-in image payloads being embedded in rollout events.
 
 ## Brand Discovery
@@ -171,8 +171,8 @@ Only mark a step complete when the real file, image, or decision exists. If this
 1. Prepare a pet run folder and imagegen job manifest:
 
 ```bash
-MYAGENTS_HOME="${MYAGENTS_HOME:-$HOME/.myagents}"
-SKILL_DIR="${HATCH_PET_SKILL_DIR:-$MYAGENTS_HOME/skills/hatch-pet}"
+AGENTEAM_HOME="${AGENTEAM_HOME:-$HOME/.myagents}"
+SKILL_DIR="${HATCH_PET_SKILL_DIR:-$AGENTEAM_HOME/skills/hatch-pet}"
 python "$SKILL_DIR/scripts/prepare_pet_run.py" \
   --pet-name "<Name>" \
   --description "<one sentence>" \
@@ -238,7 +238,7 @@ mv "$TMP_MANIFEST" "$RUN_DIR/imagegen-jobs.json"
 If the copied source is under a known generated-images directory, delete the original generated file after the decoded copy exists:
 
 ```bash
-for GENERATED_ROOT in "${MYAGENTS_HOME:-$HOME/.myagents}/generated_images" "${CODEX_HOME:-$HOME/.codex}/generated_images"; do
+for GENERATED_ROOT in "${AGENTEAM_HOME:-$HOME/.myagents}/generated_images" "${CODEX_HOME:-$HOME/.codex}/generated_images"; do
   case "$SOURCE" in
     "$GENERATED_ROOT"/*)
       rm -f "$SOURCE"
@@ -343,10 +343,10 @@ run/
   qa/run-summary.json
 ```
 
-Package output is written outside the run directory by default. In AgenTeam, write custom pets to `${MYAGENTS_HOME:-$HOME/.myagents}/pets` so the desktop pet picker can load them directly. The same package shape is compatible with Codex if copied under `${CODEX_HOME:-$HOME/.codex}/pets`.
+Package output is written outside the run directory by default. In AgenTeam, write custom pets to `${AGENTEAM_HOME:-$HOME/.myagents}/pets` so the desktop pet picker can load them directly. The same package shape is compatible with Codex if copied under `${CODEX_HOME:-$HOME/.codex}/pets`.
 
 ```text
-${MYAGENTS_HOME:-$HOME/.myagents}/pets/<pet-name>/
+${AGENTEAM_HOME:-$HOME/.myagents}/pets/<pet-name>/
   pet.json
   spritesheet.webp
 ```
@@ -358,8 +358,8 @@ RUN_DIR=/absolute/path/to/run
 PET_ID=$(jq -r '.pet_id' "$RUN_DIR/pet_request.json")
 DISPLAY_NAME=$(jq -r '.display_name' "$RUN_DIR/pet_request.json")
 DESCRIPTION=$(jq -r '.description' "$RUN_DIR/pet_request.json")
-MYAGENTS_HOME="${MYAGENTS_HOME:-$HOME/.myagents}"
-PET_DIR="$MYAGENTS_HOME/pets/$PET_ID"
+AGENTEAM_HOME="${AGENTEAM_HOME:-$HOME/.myagents}"
+PET_DIR="$AGENTEAM_HOME/pets/$PET_ID"
 mkdir -p "$PET_DIR"
 cp "$RUN_DIR/final/spritesheet.webp" "$PET_DIR/spritesheet.webp"
 jq -n --arg id "$PET_ID" --arg displayName "$DISPLAY_NAME" --arg description "$DESCRIPTION" '{id: $id, displayName: $displayName, description: $description, spritesheetPath: "spritesheet.webp"}' > "$PET_DIR/pet.json"
@@ -539,4 +539,4 @@ For extraction-induced motion popping, do not regenerate imagery first. If the s
 - Row-by-row review confirms the animation cycles are complete enough for the AgenTeam/Codex pet contract.
 - Motion previews do not show unintended size popping, reversed directional cadence, or wrong row semantics.
 - Non-pixel styles are accepted when readable at pet size and consistent across rows.
-- `${MYAGENTS_HOME:-$HOME/.myagents}/pets/<pet-name>/pet.json` and `${MYAGENTS_HOME:-$HOME/.myagents}/pets/<pet-name>/spritesheet.webp` are staged together for custom pets.
+- `${AGENTEAM_HOME:-$HOME/.myagents}/pets/<pet-name>/pet.json` and `${AGENTEAM_HOME:-$HOME/.myagents}/pets/<pet-name>/spritesheet.webp` are staged together for custom pets.

@@ -99,7 +99,7 @@ test("the release Sidecar can lazily load Browser Host from its packaged runtime
         ...process.env,
         HOME: homeDir,
         USERPROFILE: homeDir,
-        MYAGENTS_SIDECAR_ID: "__global__",
+        AGENTEAM_SIDECAR_ID: "__global__",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

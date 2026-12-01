@@ -3896,7 +3896,7 @@ async fn handle_bridge_message(
 // turn is called by the `agenteam task` CLI. The CLI is the entry point for
 // `actor` / `source` audit classification (PRD §10.2.1 caller-inference table):
 //
-// - `MYAGENTS_SESSION_ID` set in the CLI process → `actor=agent, source=cli`
+// - `AGENTEAM_SESSION_ID` set in the CLI process → `actor=agent, source=cli`
 // - Otherwise (user terminal reading `~/.agenteam/sidecar.port`) →
 //   `actor=user, source=cli`
 //

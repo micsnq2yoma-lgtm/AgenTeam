@@ -413,11 +413,11 @@ describe("DSH RuntimeProcessHost", () => {
     });
     await test.host.start();
     expect(test.spawnedEnvironment).toMatchObject({
-      MYAGENTS_PORT: "31417",
-      MYAGENTS_SESSION_ID: "product-session-1",
-      MYAGENTS_INTERNAL_CLI_TOKEN: "app-capability",
+      AGENTEAM_PORT: "31417",
+      AGENTEAM_SESSION_ID: "product-session-1",
+      AGENTEAM_INTERNAL_CLI_TOKEN: "app-capability",
     });
-    expect(test.spawnedEnvironment?.MYAGENTS_API_TOKEN).toBeUndefined();
+    expect(test.spawnedEnvironment?.AGENTEAM_API_TOKEN).toBeUndefined();
     expect(JSON.stringify(test.host.diagnosticSnapshot)).not.toContain("app-capability");
     await test.host.stop();
   });

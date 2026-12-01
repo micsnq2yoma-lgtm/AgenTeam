@@ -54,7 +54,7 @@ describe('DSH product Browser capability lifecycle', () => {
     await writeFile(join(fixture.home, 'node'), 'synthetic fixture');
     await mkdir(join(fixture.home, 'integrated-runtimes/dsh/runtime-artifact'), { recursive: true });
     const workspacePath = join(fixture.home, 'workspace'); await mkdir(workspacePath);
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'synthetic');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'synthetic');
     fixture.adopt.mockReset().mockResolvedValue(undefined);
     fixture.acquire.mockReset().mockResolvedValue({ url: 'http://127.0.0.1:31337/mcp/playwright', token: 'a'.repeat(32), hostGeneration: 1 });
     let rejectNextReplacement = false;

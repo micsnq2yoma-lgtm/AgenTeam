@@ -8,12 +8,12 @@ use std::sync::{Mutex, OnceLock};
 use tauri::Emitter;
 
 const CONFIG_KEY: &str = "externalCliAccess";
-const EXTERNAL_CLI_SKILL_DIR: &str = "external-myagents-cli";
+const EXTERNAL_CLI_SKILL_DIR: &str = "external-agenteam-cli";
 const EXTERNAL_CLI_SKILL_FILE: &str = "SKILL.md";
 const EXTERNAL_CLI_SKILL_CONTENT: &str =
-    include_str!("../../bundled-guides/external-myagents-cli/SKILL.md");
+    include_str!("../../bundled-guides/external-agenteam-cli/SKILL.md");
 pub const INTERNAL_TOKEN_HEADER: &str = "x-myagents-internal-cli-token";
-pub const INTERNAL_TOKEN_ENV: &str = "MYAGENTS_INTERNAL_CLI_TOKEN";
+pub const INTERNAL_TOKEN_ENV: &str = "AGENTEAM_INTERNAL_CLI_TOKEN";
 
 static INTERNAL_TOKEN: OnceLock<String> = OnceLock::new();
 static EXTERNAL_CLI_SKILL_SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -95,8 +95,8 @@ fn launcher_path() -> String {
         crate::cli::CLI_COMMAND_NAME.to_string()
     };
     crate::app_dirs::myagents_data_dir()
-        .map(|dir| dir.join("bin").join(file_name))
-        .unwrap_or_else(|| PathBuf::from(file_name))
+        .map(|dir| dir.join("bin").join(&file_name))
+        .unwrap_or_else(|| PathBuf::from(&file_name))
         .to_string_lossy()
         .into_owned()
 }
@@ -126,7 +126,33 @@ pub(crate) fn ensure_external_cli_skill() -> Result<bool, String> {
         .get_or_init(|| Mutex::new(()))
         .lock()
         .map_err(|error| format!("External CLI guide lock failed: {error}"))?;
-    reconcile_external_cli_skill(&data_dir)
+    let changed = reconcile_external_cli_skill(&data_dir)?;
+    retire_legacy_external_cli_guide(&data_dir);
+    Ok(changed)
+}
+
+/// Guide directory used before the product CLI was renamed to `agenteam`.
+const LEGACY_EXTERNAL_CLI_SKILL_DIR: &str = "external-myagents-cli";
+
+/// Best-effort removal of the guide projected by older releases so external
+/// AIs are never pointed at stale `myagents` instructions. Only the guide file
+/// is deleted; the directory is removed only when nothing else is left in it,
+/// and link-like directories are never followed.
+fn retire_legacy_external_cli_guide(data_dir: &Path) {
+    let legacy_dir = data_dir.join(LEGACY_EXTERNAL_CLI_SKILL_DIR);
+    let Ok(metadata) = fs::symlink_metadata(&legacy_dir) else {
+        return;
+    };
+    if !metadata.file_type().is_dir()
+        || crate::workspace_files::path_safety::metadata_is_link_like(&metadata)
+    {
+        return;
+    }
+    let legacy_file = legacy_dir.join(EXTERNAL_CLI_SKILL_FILE);
+    if fs::symlink_metadata(&legacy_file).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        let _ = fs::remove_file(&legacy_file);
+    }
+    let _ = fs::remove_dir(&legacy_dir);
 }
 
 fn reconcile_external_cli_skill(data_dir: &Path) -> Result<bool, String> {
@@ -372,6 +398,23 @@ pub fn authorize_external_token(token: &str) -> Result<ExternalCliAdmission, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_myagents_guide_is_retired_without_touching_other_files() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join(LEGACY_EXTERNAL_CLI_SKILL_DIR);
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join(EXTERNAL_CLI_SKILL_FILE), b"old myagents guide").unwrap();
+        retire_legacy_external_cli_guide(root.path());
+        assert!(!legacy.exists());
+
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join(EXTERNAL_CLI_SKILL_FILE), b"old myagents guide").unwrap();
+        fs::write(legacy.join("notes.txt"), b"user file").unwrap();
+        retire_legacy_external_cli_guide(root.path());
+        assert!(!legacy.join(EXTERNAL_CLI_SKILL_FILE).exists());
+        assert_eq!(fs::read(legacy.join("notes.txt")).unwrap(), b"user file");
+    }
 
     #[test]
     fn constant_time_comparison_requires_equal_bytes() {

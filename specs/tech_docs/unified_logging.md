@@ -154,8 +154,8 @@ Node Sidecar 只拥有自己的懒写文件：文件名含 timestamp + PID + non
 ### 5. logUtils.ts (共享常量)
 
 ```typescript
-export const MYAGENTS_DIR = join(homedir(), '.myagents');
-export const LOGS_DIR = join(MYAGENTS_DIR, 'logs');
+export const AGENTEAM_DIR = join(homedir(), '.myagents');
+export const LOGS_DIR = join(AGENTEAM_DIR, 'logs');
 export const LOG_RETENTION_DAYS = 30;
 ```
 

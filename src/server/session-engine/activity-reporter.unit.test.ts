@@ -46,7 +46,7 @@ describe('SessionEngine activity reporting', () => {
     const oldToken = '11111111-1111-4111-8111-111111111111';
     const nextToken = '22222222-2222-4222-8222-222222222222';
     const unrelatedToken = '33333333-3333-4333-8333-333333333333';
-    vi.stubEnv('MYAGENTS_SESSION_ACTIVITY_TOKEN', oldToken);
+    vi.stubEnv('AGENTEAM_SESSION_ACTIVITY_TOKEN', oldToken);
     vi.resetModules();
     const reporter = await import('./activity-reporter');
     const blocked = Promise.withResolvers<{ ok: boolean }>();

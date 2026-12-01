@@ -21,7 +21,7 @@ describe('managed subscription SDK env', () => {
     { mainContext: 1_000_000, childContext: 200_000, mainSuffix: '[1m]', childSuffix: '' },
     { mainContext: 200_000, childContext: 1_000_000, mainSuffix: '', childSuffix: '[1m]' },
   ])('keeps routed split aliases scoped to their own context: $mainContext / $childContext', async ({ mainContext, childContext, mainSuffix, childSuffix }) => {
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', 'test-session');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', 'test-session');
     const grant = { providerId: 'antigravity-sub', baseUrl: 'http://127.0.0.1:15432', apiKey: 'local-test-key'.repeat(4),
       instanceGeneration: randomUUID(), accountGeneration: randomUUID(), leaseId: randomUUID(),
       modelPolicy: { id: 'main-model', thinking: false, contextLength: mainContext } };
@@ -41,7 +41,7 @@ describe('managed subscription SDK env', () => {
   });
 
   it('uses the execution binding and approved capability snapshot instead of inherited routing or edited metadata', async () => {
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', 'test-session');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', 'test-session');
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://other.example');
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'inherited-secret');
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'inherited-oauth');
@@ -99,7 +99,7 @@ describe('buildClaudeSessionEnv npm prefix isolation', () => {
     expect(env.npm_config_prefix).toBeUndefined();
     expect(env.NPM_CONFIG_PREFIX).toBeUndefined();
     expect(env.PREFIX).toBeUndefined();
-    expect(env.MYAGENTS_NPM_GLOBAL_PREFIX).toBe(prefix);
+    expect(env.AGENTEAM_NPM_GLOBAL_PREFIX).toBe(prefix);
     const pathEntries = pathValue.split(delimiter);
     expect(pathEntries).toContain(binDir);
     expect(pathEntries).toContain(appBinDir);
@@ -151,11 +151,11 @@ describe('Windows SDK subprocess UTF-8 env', () => {
     applyWindowsUtf8SubprocessEnv(env, { platform: 'win32', useBashEnvPrelude: true, home });
 
     expect(env.BASH_ENV).toContain('windows-utf8-bash-env.sh');
-    expect(env.MYAGENTS_ORIGINAL_BASH_ENV).toBe('C:/custom/bash-env.sh');
+    expect(env.AGENTEAM_ORIGINAL_BASH_ENV).toBe('C:/custom/bash-env.sh');
     expect(env.CLAUDE_CODE_SHELL_PREFIX).toBe('echo existing;');
     const prelude = readFileSync(env.BASH_ENV!, 'utf-8');
-    expect(prelude).toContain('MYAGENTS_WINDOWS_UTF8');
-    expect(prelude).toContain('MYAGENTS_ORIGINAL_BASH_ENV');
+    expect(prelude).toContain('AGENTEAM_WINDOWS_UTF8');
+    expect(prelude).toContain('AGENTEAM_ORIGINAL_BASH_ENV');
     expect(prelude).toContain('chcp.com 65001');
   });
 

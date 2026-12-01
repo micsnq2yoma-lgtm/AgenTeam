@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 
 // Explicit native smoke must consume one prepared artifact's lock AND public
 // contract, just like the build. Normal test pools retain the source snapshot.
-const resourceRoot = resolve(process.env.MYAGENTS_DSH_NATIVE_SMOKE_RESOURCE_ROOT ?? 'src-tauri/resources');
+const resourceRoot = resolve(process.env.AGENTEAM_DSH_NATIVE_SMOKE_RESOURCE_ROOT ?? 'src-tauri/resources');
 const selection = JSON.parse(readFileSync(resolve(resourceRoot, 'integrated-runtimes/dsh-build-selection-v1.json'), 'utf8'));
 
 export default defineConfig({

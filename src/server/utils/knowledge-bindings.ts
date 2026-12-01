@@ -31,7 +31,7 @@ export async function validateKnowledgeBindings(value: unknown): Promise<Binding
 export async function readSessionKnowledgeLibraries(
   ids?: readonly string[],
 ): Promise<SessionKnowledgeLibrary[]> {
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!sidecarId || !ids?.length) return [];
   const response = await managementApi('/api/knowledge/prompt', 'POST', { sidecarId, request: {} });
   if (response.ok !== true || !Array.isArray(response.libraries)) return [];

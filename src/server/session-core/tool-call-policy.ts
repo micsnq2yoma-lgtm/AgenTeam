@@ -3,4 +3,4 @@
  * MyAgents. Runtime-native tool configurations keep their own timeout
  * authority until they explicitly adopt this policy.
  */
-export const MYAGENTS_TOOL_CALL_TIMEOUT_MS = 300_000;
+export const AGENTEAM_TOOL_CALL_TIMEOUT_MS = 300_000;

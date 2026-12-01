@@ -16,11 +16,11 @@ afterEach(() => {
 
 describe('resolveManagedOAuthCredential', () => {
   it('authenticates a Global Sidecar by its immutable process identity', async () => {
-    vi.stubEnv('MYAGENTS_MANAGEMENT_PORT', '31415');
-    vi.stubEnv('MYAGENTS_SIDECAR_GENERATION', '7');
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', '__global__');
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'internal-capability');
-    vi.stubEnv('MYAGENTS_SESSION_ID', 'stale-product-session');
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
+    vi.stubEnv('AGENTEAM_SIDECAR_GENERATION', '7');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', '__global__');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'internal-capability');
+    vi.stubEnv('AGENTEAM_SESSION_ID', 'stale-product-session');
     mocks.cancellableFetch.mockResolvedValue(new Response(JSON.stringify({
       ok: true,
       accessToken: 'managed-token',
@@ -56,9 +56,9 @@ describe('resolveManagedOAuthCredential', () => {
   });
 
   it('does not substitute a Product Session id for process authority', async () => {
-    vi.stubEnv('MYAGENTS_MANAGEMENT_PORT', '31415');
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', '');
-    vi.stubEnv('MYAGENTS_SESSION_ID', 'session-1');
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', '');
+    vi.stubEnv('AGENTEAM_SESSION_ID', 'session-1');
 
     const { resolveManagedOAuthCredential } = await import('./management-api-client');
     await expect(resolveManagedOAuthCredential('xai-sub', { reason: 'request' }))

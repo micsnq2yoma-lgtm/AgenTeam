@@ -111,7 +111,7 @@ macOS 用 `./setup.sh`，再 `./start_dev.sh`；Ubuntu 24.04 用 `./setup.sh` �
 - **团队形象**：选择智能体团队的皮肤；支持的系统上还可以开启桌面宠物，在任何时候唤起 AgenTeam。
 - **聊天机器人**：把飞书 / 钉钉 / Telegram 接到某个项目。
 - **助理记忆**：随时直接修改 `.claude/rules/03-USER.md` 更正画像；关闭跨助理共享用 `config.json` 的 `shareUserProfile: false`；主动提醒在 `memory/PROACTIVE_RULES.md` 开关。
-- **外部调用**：授权其他 Agent 通过 CLI 使用 AgenTeam，见[外部 Agent 接入指南](bundled-guides/external-myagents-cli/SKILL.md)。
+- **外部调用**：授权其他 Agent 通过 CLI 使用 AgenTeam，见[外部 Agent 接入指南](bundled-guides/external-agenteam-cli/SKILL.md)。
 
 ## 架构
 

@@ -40,7 +40,7 @@ const CODEX_MCP_PARENT_ENV_DENY = new Set([
   'LD_PRELOAD',
   'DYLD_INSERT_LIBRARIES',
   'DYLD_LIBRARY_PATH',
-  'MYAGENTS_RUNTIME_SOURCE',
+  'AGENTEAM_RUNTIME_SOURCE',
   'OPENAI_API_KEY',
   'OPENAI_BASE_URL',
   'OPENAI_ORG_ID',
@@ -127,7 +127,7 @@ function codexMcpServerName(id: string): string | null {
 function codexMcpEnvVarName(serverName: string, key: string): string {
   const safeServer = serverName.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
   const safeKey = key.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
-  return `MYAGENTS_MCP_${safeServer}_${safeKey}`.slice(0, 180);
+  return `AGENTEAM_MCP_${safeServer}_${safeKey}`.slice(0, 180);
 }
 
 function uniqueCodexMcpEnvVarName(

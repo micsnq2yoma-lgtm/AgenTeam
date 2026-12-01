@@ -157,7 +157,7 @@ function assertCredentialRef(value: string): string {
 
 export function dshProviderCredentialRef(providerId: string): string {
   const normalized = providerId.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
-  return assertCredentialRef(`MYAGENTS_PROVIDER_${normalized}_API_KEY`);
+  return assertCredentialRef(`AGENTEAM_PROVIDER_${normalized}_API_KEY`);
 }
 
 export function isOfficialDeepSeekDshRoute(

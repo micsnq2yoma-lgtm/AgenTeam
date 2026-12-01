@@ -421,7 +421,7 @@ Session MCP surface 使用原始插件 JSON Schema 进行 tools/list 和调用�
 真正的工具调用使用另一条独立预算：
 
 Sidecar 通过 `/mcp/call-tool` 调用插件工具时，使用
-`src/server/session-core/tool-call-policy.ts::MYAGENTS_TOOL_CALL_TIMEOUT_MS`
+`src/server/session-core/tool-call-policy.ts::AGENTEAM_TOOL_CALL_TIMEOUT_MS`
 作为 MyAgents 管理的整个工具调用外层预算，当前为 300 秒。主动停止
 Turn 仍通过 `getCurrentTurnSignal()` 立即取消 Sidecar 的请求等待。插件内部单次
 网络请求、分片或重试的超时继续由插件自己负责，不与这个外层预算混用。

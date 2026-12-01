@@ -584,8 +584,8 @@ fn resource_backed_ingestion_indexes_five_formats_end_to_end() {
     use crate::document_processing::DocumentProcessingManager;
     use crate::local_inference::{LocalComputeCoordinator, LocalInferenceRuntimeRegistry};
 
-    let root = std::env::var_os("MYAGENTS_KB_TEST_RESOURCE_ROOT")
-        .expect("point MYAGENTS_KB_TEST_RESOURCE_ROOT at prepared document resources");
+    let root = std::env::var_os("AGENTEAM_KB_TEST_RESOURCE_ROOT")
+        .expect("point AGENTEAM_KB_TEST_RESOURCE_ROOT at prepared document resources");
     let resources = PathBuf::from(root).canonicalize().unwrap();
     let data = tempdir().unwrap();
     let input = tempdir().unwrap();

@@ -37,7 +37,7 @@ function engine(run: SessionEngine["enqueueInboxMessage"]) {
   } as unknown as SessionEngine;
 }
 beforeEach(() => {
-  vi.stubEnv("MYAGENTS_SIDECAR_ID", "A2");
+  vi.stubEnv("AGENTEAM_SIDECAR_ID", "A2");
   management.mockReset().mockResolvedValue({ ok: true, accepted: true });
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -159,7 +159,7 @@ describe("desktop chat as a Task result destination", () => {
   const context = (source: SessionEngine, caller = { kind: "internal" }) =>
     (taskNotificationContext(source, {}, caller) as { notificationContext?: Record<string, unknown> }).notificationContext;
 
-  beforeEach(() => vi.stubEnv("MYAGENTS_SIDECAR_ID", "A2"));
+  beforeEach(() => vi.stubEnv("AGENTEAM_SIDECAR_ID", "A2"));
   afterEach(() => vi.unstubAllEnvs());
 
   it("marks a turn in a user-visible desktop chat, without ever sending a Session id", () => {

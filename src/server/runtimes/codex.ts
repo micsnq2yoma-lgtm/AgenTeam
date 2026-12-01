@@ -66,7 +66,7 @@ import type { ToolAttachment } from '../../shared/types/tool-attachment';
 import type { SubagentLifecycleStatus } from '../../shared/types/subagent-lifecycle';
 import { MCP_PREWARM_GRACE_MS } from '../session-core/mcp-prewarm-policy';
 import { classifyMcpFailure, type McpFailureCode } from '../../shared/mcpFailure';
-import { MYAGENTS_TOOL_CALL_TIMEOUT_MS } from '../session-core/tool-call-policy';
+import { AGENTEAM_TOOL_CALL_TIMEOUT_MS } from '../session-core/tool-call-policy';
 import { summarizeSensitiveValueForLog } from '../utils/log-summary';
 import { supportsCodexConversationBranch } from '../../shared/codex-conversation-capability';
 import type {
@@ -267,7 +267,7 @@ export const CODEX_INITIALIZE_CAPABILITIES = Object.freeze({
 
 export function buildCodexInitializeParams(experimentalApi = false): Record<string, unknown> {
   return {
-    clientInfo: { name: 'MyAgents', title: null, version: process.env.MYAGENTS_VERSION || '0.1.60' },
+    clientInfo: { name: 'MyAgents', title: null, version: process.env.AGENTEAM_VERSION || '0.1.60' },
     capabilities: experimentalApi
       ? { ...CODEX_INITIALIZE_CAPABILITIES, experimentalApi: true }
       : CODEX_INITIALIZE_CAPABILITIES,
@@ -3097,7 +3097,7 @@ function buildEffectiveEnvSnapshot(
     // 'terminal' = inherited from user's interactive shell.
     proxyPolicy,
     pathHead,
-    myagentsProxyInjected: env.MYAGENTS_PROXY_INJECTED === '1',
+    myagentsProxyInjected: env.AGENTEAM_PROXY_INJECTED === '1',
     hasOpenaiApiKey: !!(env.OPENAI_API_KEY && env.OPENAI_API_KEY.length > 0),
     hasAnthropicApiKey: !!(env.ANTHROPIC_API_KEY && env.ANTHROPIC_API_KEY.length > 0),
     hasCodexHome: !!(env.CODEX_HOME && env.CODEX_HOME.length > 0),
@@ -3662,7 +3662,7 @@ export class CodexRuntime implements AgentRuntime {
     // consults `$PWD` (vs. the kernel-level cwd Rust's spawn passes) sees the
     // workspace, not the sidecar's launch directory. Codex review SM finding.
     codexEnv.PWD = options.workspacePath;
-    codexEnv.MYAGENTS_SESSION_ID = options.sessionId;
+    codexEnv.AGENTEAM_SESSION_ID = options.sessionId;
     const extensionSnapshot = runtimeSource === 'managed-provider'
       ? options.managedCodexExtensions
       : undefined;
@@ -6028,7 +6028,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     pending.timeout = setTimeout(() => {
       codexProc.abortPendingHostCall(callId, `Managed Codex Host tool timed out: ${tool}`);
-    }, MYAGENTS_TOOL_CALL_TIMEOUT_MS);
+    }, AGENTEAM_TOOL_CALL_TIMEOUT_MS);
     const call: ManagedCodexHostToolCall = {
       processGeneration: codexProc.processGeneration,
       threadId: pending.threadId,

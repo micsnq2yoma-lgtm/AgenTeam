@@ -30,8 +30,8 @@ const PROXY_ENV_KEYS = [
   'all_proxy',
   'NO_PROXY',
   'no_proxy',
-  'MYAGENTS_PROXY_INJECTED',
-  'MYAGENTS_PROXY_INHERITED_ENV_JSON',
+  'AGENTEAM_PROXY_INJECTED',
+  'AGENTEAM_PROXY_INHERITED_ENV_JSON',
 ] as const;
 
 const originalEnv = { ...process.env };
@@ -123,8 +123,8 @@ describe('proxy-state provider scope', () => {
     generalUsesApp,
     providerUsesApp,
   }) => {
-    process.env.MYAGENTS_PROXY_INJECTED = '1';
-    process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON = JSON.stringify({
+    process.env.AGENTEAM_PROXY_INJECTED = '1';
+    process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON = JSON.stringify({
       HTTPS_PROXY: 'http://system.proxy:8080',
       NO_PROXY: '.corp.local',
     });
@@ -194,8 +194,8 @@ describe('proxy-state provider scope', () => {
     expect(Object.isFrozen(requestPolicy)).toBe(true);
     expect(providerEnv.NO_PROXY).toContain('localhost');
     if (!providerUsesApp) expect(providerEnv.NO_PROXY).toContain('.corp.local');
-    expect(providerEnv.MYAGENTS_PROXY_INJECTED).toBeUndefined();
-    expect(providerEnv.MYAGENTS_PROXY_INHERITED_ENV_JSON).toBeUndefined();
+    expect(providerEnv.AGENTEAM_PROXY_INJECTED).toBeUndefined();
+    expect(providerEnv.AGENTEAM_PROXY_INHERITED_ENV_JSON).toBeUndefined();
     expect(proxyState.getProxyForProviderUrl(providerId, 'https://api.example.com/v1')).toBe(
       providerUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
     );
@@ -217,8 +217,8 @@ describe('proxy-state provider scope', () => {
     generalUsesApp,
     providerUsesApp,
   }) => {
-    process.env.MYAGENTS_PROXY_INJECTED = '1';
-    process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON = JSON.stringify({
+    process.env.AGENTEAM_PROXY_INJECTED = '1';
+    process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON = JSON.stringify({
       HTTP_PROXY: 'http://system-http.proxy:8080',
       HTTPS_PROXY: 'http://system-https.proxy:8443',
     });
@@ -246,8 +246,8 @@ describe('proxy-state provider scope', () => {
   });
 
   it('keeps a SOCKS bridge overlay for a selected provider when general requests inherit', async () => {
-    process.env.MYAGENTS_PROXY_INJECTED = '1';
-    process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON = JSON.stringify({
+    process.env.AGENTEAM_PROXY_INJECTED = '1';
+    process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON = JSON.stringify({
       HTTPS_PROXY: 'http://system.proxy:8080',
       NO_PROXY: '.corp.local',
     });
@@ -292,8 +292,8 @@ describe('proxy-state provider scope', () => {
     generalUsesApp,
     providerUsesApp,
   }) => {
-    process.env.MYAGENTS_PROXY_INJECTED = '1';
-    process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON = JSON.stringify({
+    process.env.AGENTEAM_PROXY_INJECTED = '1';
+    process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON = JSON.stringify({
       HTTP_PROXY: 'http://system.proxy:8080',
       HTTPS_PROXY: 'http://system.proxy:8080',
     });

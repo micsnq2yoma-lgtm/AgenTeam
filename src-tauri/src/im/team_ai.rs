@@ -680,7 +680,7 @@ mod tests {
         let output = crate::process_cmd::new(std::env::current_exe().unwrap())
             .args(["--exact", "im::team_ai::tests::peer_profiles_disk_child", "--nocapture"])
             .env("HOME", home.path())
-            .env("MYAGENTS_TEAM_AI_TEST_HOME", home.path())
+            .env("AGENTEAM_TEAM_AI_TEST_HOME", home.path())
             .output()
             .unwrap();
         assert!(
@@ -694,7 +694,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn peer_profiles_disk_child() {
-        let Some(home) = std::env::var_os("MYAGENTS_TEAM_AI_TEST_HOME") else {
+        let Some(home) = std::env::var_os("AGENTEAM_TEAM_AI_TEST_HOME") else {
             return;
         };
         let dir = std::path::PathBuf::from(home).join(".agenteam");

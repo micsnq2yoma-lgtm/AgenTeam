@@ -147,14 +147,14 @@ export async function handleAdminSessionStart(
     };
   }
 
-  const managementPort = process.env.MYAGENTS_MANAGEMENT_PORT;
+  const managementPort = process.env.AGENTEAM_MANAGEMENT_PORT;
   if (!managementPort) {
     return {
       status: 502,
       response: {
         accepted: false,
         agentId,
-        error: { code: 'delivery_failed', message: 'MYAGENTS_MANAGEMENT_PORT not set' },
+        error: { code: 'delivery_failed', message: 'AGENTEAM_MANAGEMENT_PORT not set' },
       },
     };
   }

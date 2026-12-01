@@ -76,7 +76,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     const beforeHelp = requests.length;
     const help = await execFileAsync(process.execPath, [outfile, '--help'], {
       cwd: repoRoot,
-      env: { ...process.env, VITEST: '', MYAGENTS_PORT: '' },
+      env: { ...process.env, VITEST: '', AGENTEAM_PORT: '' },
     });
     assert.match(help.stdout, /Usage: agenteam/);
     assert.equal(requests.length, beforeHelp, 'top-level help must remain local');
@@ -84,8 +84,8 @@ test('built CLI keeps internal surfaces and the public external contract', async
       await assert.rejects(execFileAsync(process.execPath, [outfile, ...args, '--json'], {
         cwd: repoRoot,
         env: {
-          ...process.env, VITEST: '', MYAGENTS_PORT: String(address.port),
-          MYAGENTS_INTERNAL_CLI_TOKEN: 'internal-test-capability',
+          ...process.env, VITEST: '', AGENTEAM_PORT: String(address.port),
+          AGENTEAM_INTERNAL_CLI_TOKEN: 'internal-test-capability',
         },
       }), (error) => {
         assert.equal(JSON.parse(error.stdout).code, 'UNKNOWN_COMMAND_GROUP');
@@ -112,8 +112,8 @@ test('built CLI keeps internal surfaces and the public external contract', async
         env: {
           ...process.env,
           VITEST: '',
-          MYAGENTS_PORT: String(address.port),
-          MYAGENTS_INTERNAL_CLI_TOKEN: 'internal-test-capability',
+          AGENTEAM_PORT: String(address.port),
+          AGENTEAM_INTERNAL_CLI_TOKEN: 'internal-test-capability',
         },
       });
       assert.equal(requests.length, before + 1);
@@ -123,9 +123,9 @@ test('built CLI keeps internal surfaces and the public external contract', async
     const externalEnv = {
       ...process.env,
       VITEST: '',
-      MYAGENTS_PORT: String(address.port),
-      MYAGENTS_API_TOKEN: 'external-test-token',
-      MYAGENTS_INTERNAL_CLI_TOKEN: '',
+      AGENTEAM_PORT: String(address.port),
+      AGENTEAM_API_TOKEN: 'external-test-token',
+      AGENTEAM_INTERNAL_CLI_TOKEN: '',
     };
     for (const contract of [
       {
@@ -153,7 +153,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     const beforeOfflineHelp = requests.length;
     const leafHelp = await execFileAsync(process.execPath, [outfile, 'task', 'start', '--help'], {
       cwd: repoRoot,
-      env: { ...externalEnv, MYAGENTS_PORT: '' },
+      env: { ...externalEnv, AGENTEAM_PORT: '' },
     });
     assert.match(leafHelp.stdout, /agenteam task start <taskId>/);
     assert.match(leafHelp.stdout, /Effect:/);
@@ -161,7 +161,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
 
     const aliasHelp = await execFileAsync(process.execPath, [outfile, 'task', 'remove', '--help'], {
       cwd: repoRoot,
-      env: { ...externalEnv, MYAGENTS_PORT: '' },
+      env: { ...externalEnv, AGENTEAM_PORT: '' },
     });
     assert.match(aliasHelp.stdout, /agenteam task remove <taskId>/);
     assert.doesNotMatch(aliasHelp.stdout, /agenteam task delete <taskId>/);
@@ -170,7 +170,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     await assert.rejects(
       execFileAsync(process.execPath, [outfile, 'kb', 'list', '--json'], {
         cwd: repoRoot,
-        env: { ...externalEnv, MYAGENTS_SESSION_ID: '' },
+        env: { ...externalEnv, AGENTEAM_SESSION_ID: '' },
       }),
       error => {
         assert.equal(error.code, 2);
@@ -252,7 +252,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     await new Promise(resolveClose => unavailableServer.close(resolveClose));
     const unavailableEnv = {
       ...externalEnv,
-      MYAGENTS_PORT: String(unavailableAddress.port),
+      AGENTEAM_PORT: String(unavailableAddress.port),
     };
     for (const extraArgs of [['--json'], []]) {
       await assert.rejects(
@@ -269,7 +269,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
         error => {
           assert.equal(error.code, 3);
           if (extraArgs.length > 0) {
-            assert.equal(JSON.parse(error.stdout).code, 'MYAGENTS_UNAVAILABLE');
+            assert.equal(JSON.parse(error.stdout).code, 'AGENTEAM_UNAVAILABLE');
           } else {
             assert.match(error.stderr, /Cannot connect to the AgenTeam app/);
           }
@@ -295,7 +295,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
       for (const args of [['agent', 'current'], ['task', 'list'], ['goal', 'list'], ['kb', 'list']]) {
         const output = await execFileAsync(process.execPath, [outfile, ...args, '--json'], {
           cwd: scratch,
-          env: { ...process.env, VITEST: '', MYAGENTS_PORT: String(scopedAddress.port), MYAGENTS_SESSION_ID: sessionId, MYAGENTS_INTERNAL_CLI_TOKEN: 'internal-test-capability' },
+          env: { ...process.env, VITEST: '', AGENTEAM_PORT: String(scopedAddress.port), AGENTEAM_SESSION_ID: sessionId, AGENTEAM_INTERNAL_CLI_TOKEN: 'internal-test-capability' },
         });
         assert.match(output.stdout, new RegExp(sessionId));
         assert.equal(scopedRequests.at(-1).header, sessionId);
@@ -312,7 +312,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     ]) {
       await assert.rejects(execFileAsync(process.execPath, [outfile, 'agent', 'current', '--json'], {
         cwd: scratch,
-        env: { ...process.env, VITEST: '', MYAGENTS_PORT: port, MYAGENTS_SESSION_ID: sessionId, MYAGENTS_INTERNAL_CLI_TOKEN: 'internal-test-capability' },
+        env: { ...process.env, VITEST: '', AGENTEAM_PORT: port, AGENTEAM_SESSION_ID: sessionId, AGENTEAM_INTERNAL_CLI_TOKEN: 'internal-test-capability' },
       }), error => {
         assert.equal(error.code, 3);
         assert.equal(JSON.parse(error.stdout).code, code);

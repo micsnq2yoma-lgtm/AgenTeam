@@ -37,8 +37,8 @@ const DEFAULT_PROXY_PORT: u16 = 7890;
 /// can't be called directly).
 pub const LOCALHOST_NO_PROXY: &str = "localhost,localhost.localdomain,127.0.0.1,127.0.0.0/8,::1";
 
-pub const PROXY_INJECTED_MARKER_ENV: &str = "MYAGENTS_PROXY_INJECTED";
-pub const PROXY_INHERITED_ENV_JSON: &str = "MYAGENTS_PROXY_INHERITED_ENV_JSON";
+pub const PROXY_INJECTED_MARKER_ENV: &str = "AGENTEAM_PROXY_INJECTED";
+pub const PROXY_INHERITED_ENV_JSON: &str = "AGENTEAM_PROXY_INHERITED_ENV_JSON";
 
 // The sidecar reads this immutable launch identity alongside the current
 // settings before model admission. A malformed snapshot always blocks it.
@@ -48,7 +48,7 @@ pub(crate) fn stamp_model_egress_policy(cmd: &mut Command) {
         Ok(Some(ip)) => ip.to_string(),
         Err(_) => "blocked".to_string(),
     };
-    cmd.env("MYAGENTS_EGRESS_EXPECTED_IP", expected);
+    cmd.env("AGENTEAM_EGRESS_EXPECTED_IP", expected);
 }
 
 pub(crate) const MODEL_EGRESS_LOCKED: &str =

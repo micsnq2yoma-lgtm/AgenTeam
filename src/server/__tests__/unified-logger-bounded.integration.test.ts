@@ -32,7 +32,7 @@ const { TEST_LOGS_ROOT, TEST_LOGS_DIR } = vi.hoisted(() => {
 });
 
 vi.mock('../logUtils', () => ({
-  MYAGENTS_DIR: TEST_LOGS_ROOT,
+  AGENTEAM_DIR: TEST_LOGS_ROOT,
   LOGS_DIR: TEST_LOGS_DIR,
   ensureLogsDir: () => {
     if (!existsSync(TEST_LOGS_DIR)) {

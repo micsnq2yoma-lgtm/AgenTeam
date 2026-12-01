@@ -39,7 +39,7 @@ import {
   isExternalCliPublicRoute,
 } from '../shared/externalCliCapabilities';
 
-const inheritedMyAgentsSessionId = process.env.MYAGENTS_SESSION_ID;
+const inheritedMyAgentsSessionId = process.env.AGENTEAM_SESSION_ID;
 
 describe('knowledge CLI contracts', () => {
   const kb = 'kb_0123456789ab';
@@ -120,12 +120,12 @@ describe('knowledge CLI contracts', () => {
 });
 
 beforeEach(() => {
-  delete process.env.MYAGENTS_SESSION_ID;
+  delete process.env.AGENTEAM_SESSION_ID;
 });
 
 afterEach(() => {
-  if (inheritedMyAgentsSessionId === undefined) delete process.env.MYAGENTS_SESSION_ID;
-  else process.env.MYAGENTS_SESSION_ID = inheritedMyAgentsSessionId;
+  if (inheritedMyAgentsSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
+  else process.env.AGENTEAM_SESSION_ID = inheritedMyAgentsSessionId;
 });
 
 
@@ -228,7 +228,7 @@ describe('CLI dry-run admission', () => {
 
 describe('public external CLI declaration', () => {
   it('accepts the bundled external guide examples through the public CLI grammar', () => {
-    const guide = readFileSync(join(process.cwd(), 'bundled-guides/external-myagents-cli/SKILL.md'), 'utf8');
+    const guide = readFileSync(join(process.cwd(), 'bundled-guides/external-agenteam-cli/SKILL.md'), 'utf8');
     const invocations = [...guide.matchAll(/^<CLI> ([^\n]+)$/gm)]
       .map(([, invocation]) => invocation.trim())
       .filter(invocation => invocation !== '--help' && !invocation.endsWith(' --help'));
@@ -291,14 +291,14 @@ describe('public external CLI declaration', () => {
     try {
       fetchMock.mockRejectedValueOnce(new DOMException('deadline', 'TimeoutError'));
       expect(await callApi('model/verify')).toMatchObject({
-        code: 'MYAGENTS_REQUEST_TIMEOUT', error: expect.stringContaining('Provider verification'),
+        code: 'AGENTEAM_REQUEST_TIMEOUT', error: expect.stringContaining('Provider verification'),
       });
       fetchMock.mockRejectedValueOnce(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
-      expect(await callApi('status')).toMatchObject({ code: 'MYAGENTS_UNAVAILABLE' });
+      expect(await callApi('status')).toMatchObject({ code: 'AGENTEAM_UNAVAILABLE' });
       fetchMock.mockRejectedValueOnce(new DOMException('deadline', 'TimeoutError'));
       expect(await callApi('session/send')).toMatchObject({ code: 'admission_unconfirmed' });
       fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
-      expect(await callApi('status')).toMatchObject({ code: 'MYAGENTS_REQUEST_FAILED' });
+      expect(await callApi('status')).toMatchObject({ code: 'AGENTEAM_REQUEST_FAILED' });
       expect(fetchMock).toHaveBeenCalledTimes(4);
     } finally { fetchMock.mockRestore(); }
   });
@@ -315,7 +315,7 @@ describe('public external CLI declaration', () => {
       return new Response(body, { headers: { 'Content-Type': 'application/json' } });
     });
     try {
-      expect(await callApi('model/verify')).toMatchObject({ code: 'MYAGENTS_REQUEST_FAILED' });
+      expect(await callApi('model/verify')).toMatchObject({ code: 'AGENTEAM_REQUEST_FAILED' });
       expect(await callApi('session/send')).toMatchObject({ code: 'admission_unconfirmed' });
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally { fetchMock.mockRestore(); }
@@ -891,7 +891,7 @@ describe('agenteam CLI Task notification updates', () => {
 
 describe('agenteam CLI Task comments', () => {
   it('keeps an explicit Task identity for injected follow-up turns', () => {
-    process.env.MYAGENTS_SESSION_ID = 'session-comment';
+    process.env.AGENTEAM_SESSION_ID = 'session-comment';
     expect(buildRequestBody('task', 'comment', ['task-1'], {
       body: 'Verification passed.',
       replyTo: 'comment-user',
@@ -903,7 +903,7 @@ describe('agenteam CLI Task comments', () => {
   });
 
   it('lets the Session Sidecar resolve Task identity only for an active Task turn', () => {
-    process.env.MYAGENTS_SESSION_ID = 'session-task-turn';
+    process.env.AGENTEAM_SESSION_ID = 'session-task-turn';
     expect(buildRequestBody('task', 'comment', [], { body: 'Work completed.' })).toEqual({
       id: undefined,
       body: 'Work completed.',
@@ -1018,10 +1018,10 @@ describe('agenteam CLI Task Detector contracts', () => {
   });
 
   it('resolves current Session before create and supports trigger update/clear actions', () => {
-    const previous = process.env.MYAGENTS_SESSION_ID;
+    const previous = process.env.AGENTEAM_SESSION_ID;
     const dir = mkdtempSync(join(tmpdir(), 'myagents-trigger-cli-'));
     try {
-      process.env.MYAGENTS_SESSION_ID = 'session-canonical';
+      process.env.AGENTEAM_SESSION_ID = 'session-canonical';
       const spec = join(dir, 'trigger.json');
       writeFileSync(spec, JSON.stringify(trigger));
       expect(buildRequestBody('task', 'create-direct', ['watch inbox'], {
@@ -1060,8 +1060,8 @@ describe('agenteam CLI Task Detector contracts', () => {
       });
       expect(buildRequestBody('task', 'reset-checkpoint', ['task-1'], {})).toEqual({ id: 'task-1' });
     } finally {
-      if (previous === undefined) delete process.env.MYAGENTS_SESSION_ID;
-      else process.env.MYAGENTS_SESSION_ID = previous;
+      if (previous === undefined) delete process.env.AGENTEAM_SESSION_ID;
+      else process.env.AGENTEAM_SESSION_ID = previous;
       rmSync(dir, { recursive: true, force: true });
     }
   });

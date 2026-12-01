@@ -160,8 +160,8 @@ pub fn run(args: &[String]) -> i32 {
 
     // Preserve an explicit Session port. Only terminal-style invocations with
     // no inherited port may fall back to the Global Sidecar port file.
-    let inherited_port = std::env::var("MYAGENTS_PORT").ok();
-    let inherited_session = std::env::var("MYAGENTS_SESSION_ID").ok();
+    let inherited_port = std::env::var("AGENTEAM_PORT").ok();
+    let inherited_session = std::env::var("AGENTEAM_SESSION_ID").ok();
     let global_port =
         should_inject_global_port(inherited_port.as_deref(), inherited_session.as_deref())
             .then(discover_sidecar_port)
@@ -203,7 +203,7 @@ fn run_node(
     command.stdout(Stdio::inherit());
     command.stderr(Stdio::inherit());
     if let Some(port) = global_port {
-        command.env("MYAGENTS_PORT", port);
+        command.env("AGENTEAM_PORT", port);
     }
     command.env("NO_PROXY", crate::proxy_config::LOCALHOST_NO_PROXY);
     command.env("no_proxy", crate::proxy_config::LOCALHOST_NO_PROXY);

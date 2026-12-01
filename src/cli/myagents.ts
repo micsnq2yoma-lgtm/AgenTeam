@@ -9,9 +9,9 @@ import { channelMessageSchema } from '../shared/channelMessage';
  * these route/body/output contracts.
  *
  * Environment:
- *   MYAGENTS_PORT — Sidecar port (injected by buildClaudeSessionEnv)
- *   MYAGENTS_SESSION_ID — current AgenTeam session id for attached-session tasks
- *   MYAGENTS_API_TOKEN — token for public calls from an ordinary local process
+ *   AGENTEAM_PORT — Sidecar port (injected by buildClaudeSessionEnv)
+ *   AGENTEAM_SESSION_ID — current AgenTeam session id for attached-session tasks
+ *   AGENTEAM_API_TOKEN — token for public calls from an ordinary local process
  *
  * No shebang here. `npm run build:cli` (esbuild) injects `#!/usr/bin/env node`
  * through `--banner:js` so the *built* `myagents.cjs` artifact is what carries
@@ -43,7 +43,7 @@ const longRequestDispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 // Port is resolved after arg parsing (--port flag can override env)
 import { CLI_SESSION_HEADER, isCliProductSessionId } from '../shared/cli-session-scope';
 
-let PORT = process.env.MYAGENTS_PORT ?? '';
+let PORT = process.env.AGENTEAM_PORT ?? '';
 let BASE = '';
 
 export function resolveCliPort(portFlag: unknown, inheritedPort: string): string {
@@ -55,7 +55,7 @@ export function resolveCliPort(portFlag: unknown, inheritedPort: string): string
 export function validateCliRouting(port: string, sessionId: string | undefined): string | undefined {
   if (sessionId !== undefined && !isCliProductSessionId(sessionId)) return 'CLI_SESSION_SCOPE_INVALID';
   if (!/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65_535) {
-    return sessionId === undefined ? 'MYAGENTS_PORT_REQUIRED' : 'CLI_SESSION_ROUTE_REQUIRED';
+    return sessionId === undefined ? 'AGENTEAM_PORT_REQUIRED' : 'CLI_SESSION_ROUTE_REQUIRED';
   }
   return undefined;
 }
@@ -300,7 +300,7 @@ function parseGoalDeadlineFlag(raw: unknown): string | undefined {
 
 function taskCliCaller(): { actor: 'agent' | 'user'; source: 'cli' } {
   return {
-    actor: process.env.MYAGENTS_SESSION_ID?.trim() ? 'agent' : 'user',
+    actor: process.env.AGENTEAM_SESSION_ID?.trim() ? 'agent' : 'user',
     source: 'cli',
   };
 }
@@ -420,7 +420,7 @@ Global flags:
   --json      Output as JSON
   --dry-run   Preview only commands whose exact leaf help documents support;
               unsupported mutations fail without applying changes
-  --port NUM  Override Sidecar port (default: $MYAGENTS_PORT)
+  --port NUM  Override Sidecar port (default: $AGENTEAM_PORT)
 
 Choose by intent:
   Manage this app's capabilities: mcp / model / skill / config and their --help
@@ -511,7 +511,7 @@ Run 'agenteam <command> --help' for details on a specific command.`;
 export function publicCliHelp(positional: string[]): string | undefined {
   const group = positional[0];
   if (!group) {
-    return `agenteam — AgenTeam local external CLI\n\nUsage: agenteam <public-command> [options]\n\nPublic commands:\n${EXTERNAL_CLI_PUBLIC_COMMANDS.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
+    return `agenteam — AgenTeam local external CLI\n\nUsage: agenteam <public-command> [options]\n\nPublic commands:\n${EXTERNAL_CLI_PUBLIC_COMMANDS.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and AGENTEAM_API_TOKEN set.`;
   }
   const publicGroups = new Set([
     'status',
@@ -533,13 +533,13 @@ export function publicCliHelp(positional: string[]): string | undefined {
     const allowedFlags = matched.capability.flags.length > 0
       ? matched.capability.flags.map(flag => `--${flag}`).join(', ')
       : '(none beyond --help and --json)';
-    return `${usage}\n\n${matched.capability.help}\nAllowed flags: ${allowedFlags}\n\nThis command is available to local external programs. Set MYAGENTS_API_TOKEN; credentials are never accepted as positional arguments. Use --json for one machine-readable response.`;
+    return `${usage}\n\n${matched.capability.help}\nAllowed flags: ${allowedFlags}\n\nThis command is available to local external programs. Set AGENTEAM_API_TOKEN; credentials are never accepted as positional arguments. Use --json for one machine-readable response.`;
   }
   if (positional.length === 1) {
     const matching = EXTERNAL_CLI_PUBLIC_COMMANDS.filter(
       (command) => command === group || command.startsWith(`${group} `),
     );
-    return `${group} — public external CLI commands\n\n${matching.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
+    return `${group} — public external CLI commands\n\n${matching.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and AGENTEAM_API_TOKEN set.`;
   }
   return undefined;
 }
@@ -547,7 +547,7 @@ export function publicCliHelp(positional: string[]): string | undefined {
 async function canShowInternalTopHelp(
   portFlag: unknown,
 ): Promise<boolean> {
-  const token = process.env.MYAGENTS_INTERNAL_CLI_TOKEN?.trim();
+  const token = process.env.AGENTEAM_INTERNAL_CLI_TOKEN?.trim();
   const port = resolveCliPort(portFlag, PORT);
   if (!token || !port) return false;
   try {
@@ -578,8 +578,8 @@ export async function callApi(
   route: string,
   body: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
-  const internalToken = process.env.MYAGENTS_INTERNAL_CLI_TOKEN?.trim();
-  const externalToken = process.env.MYAGENTS_API_TOKEN?.trim();
+  const internalToken = process.env.AGENTEAM_INTERNAL_CLI_TOKEN?.trim();
+  const externalToken = process.env.AGENTEAM_API_TOKEN?.trim();
   try {
     // A business request is sent exactly once. Retrying after a transport
     // failure could duplicate mutations whose response was lost after commit.
@@ -593,8 +593,8 @@ export async function callApi(
           : externalToken
             ? { Authorization: `Bearer ${externalToken}` }
             : {}),
-        ...(process.env.MYAGENTS_SESSION_ID === undefined ? {} : {
-          [CLI_SESSION_HEADER]: process.env.MYAGENTS_SESSION_ID,
+        ...(process.env.AGENTEAM_SESSION_ID === undefined ? {} : {
+          [CLI_SESSION_HEADER]: process.env.AGENTEAM_SESSION_ID,
         }),
       },
       body: JSON.stringify(body),
@@ -649,7 +649,7 @@ export async function callApi(
     if (!preConnectFailure) {
       return {
         success: false,
-        code: timedOut ? 'MYAGENTS_REQUEST_TIMEOUT' : 'MYAGENTS_REQUEST_FAILED',
+        code: timedOut ? 'AGENTEAM_REQUEST_TIMEOUT' : 'AGENTEAM_REQUEST_FAILED',
         error: timedOut
           ? route === 'model/verify'
             ? 'Provider verification did not return within the request deadline.'
@@ -660,7 +660,7 @@ export async function callApi(
     }
     return {
       success: false,
-      code: 'MYAGENTS_UNAVAILABLE',
+      code: 'AGENTEAM_UNAVAILABLE',
       error: 'Cannot connect to the AgenTeam app.',
       suggestion: 'Start AgenTeam and retry the same command.',
     };
@@ -775,7 +775,7 @@ export function adminHttpErrorResult(
 export function commandResultExitCode(result: Record<string, unknown>): 0 | 1 | 2 | 3 {
   if (result.success) return 0;
   if (result.code === 'admission_unconfirmed' || result.code === 'INPUT_VALIDATION_ERROR') return 2;
-  if (result.code === 'MYAGENTS_UNAVAILABLE') return 3;
+  if (result.code === 'AGENTEAM_UNAVAILABLE') return 3;
   return 1;
 }
 
@@ -1686,7 +1686,7 @@ function printRuntimeDiagnose(data: Record<string, unknown>): void {
   console.log(`  ALL_PROXY:   ${proxy.all ?? '(unset)'}`);
   console.log(`  NO_PROXY:    ${proxy.no ?? '(unset)'}`);
   console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'myagents'}`);
-  console.log(`  MYAGENTS_PROXY_INJECTED: ${env.myagentsProxyInjected ? 'yes' : 'no'}`);
+  console.log(`  AGENTEAM_PROXY_INJECTED: ${env.myagentsProxyInjected ? 'yes' : 'no'}`);
   const sandbox = env.codexSandbox as Record<string, unknown> | undefined;
   if (sandbox) {
     console.log(`  Codex sandbox detected: ${sandbox.detected ? 'yes' : 'no'}`);
@@ -2993,7 +2993,7 @@ async function main(): Promise<void> {
     positional.push('version');
     delete flags.version;
   }
-  const invocationError = process.env.MYAGENTS_INTERNAL_CLI_TOKEN?.trim()
+  const invocationError = process.env.AGENTEAM_INTERNAL_CLI_TOKEN?.trim()
     ? validateInternalCliInvocation(positional, flags)
     : validateExternalCliInvocation(positional, flags);
   if (invocationError) return exitAgentCliError(flags, invocationError);
@@ -3016,7 +3016,7 @@ async function main(): Promise<void> {
     if (dryRunError) return exitAgentCliError(flags, dryRunError);
   }
 
-  if (flags.help && !process.env.MYAGENTS_INTERNAL_CLI_TOKEN?.trim()) {
+  if (flags.help && !process.env.AGENTEAM_INTERNAL_CLI_TOKEN?.trim()) {
     const help = publicCliHelp(positional);
     if (help) {
       console.log(help);
@@ -3026,7 +3026,7 @@ async function main(): Promise<void> {
 
   // Resolve port: --port flag overrides env
   PORT = resolveCliPort(flags.port, PORT);
-  const routeError = validateCliRouting(PORT, process.env.MYAGENTS_SESSION_ID);
+  const routeError = validateCliRouting(PORT, process.env.AGENTEAM_SESSION_ID);
   if (routeError) {
     if (jsonMode) {
       return exitAgentCliError(flags, {
@@ -3105,7 +3105,7 @@ async function main(): Promise<void> {
       || code === 'caller_session_required'
       || code === 'watch_failed'
     ) process.exit(2);
-    if (code === 'MYAGENTS_UNAVAILABLE') process.exit(3);
+    if (code === 'AGENTEAM_UNAVAILABLE') process.exit(3);
     process.exit(1); // fallback
   }
 
@@ -4534,9 +4534,9 @@ export function buildRequestBody(
       };
     }
     if (action === 'comment') {
-      const id = rest[0] ?? (flags.id as string | undefined) ?? process.env.MYAGENTS_TASK_ID;
-      if (!process.env.MYAGENTS_SESSION_ID?.trim()) {
-        console.error('Error: task comment requires MYAGENTS_SESSION_ID and must run inside an associated Task Session.');
+      const id = rest[0] ?? (flags.id as string | undefined) ?? process.env.AGENTEAM_TASK_ID;
+      if (!process.env.AGENTEAM_SESSION_ID?.trim()) {
+        console.error('Error: task comment requires AGENTEAM_SESSION_ID and must run inside an associated Task Session.');
         process.exit(2);
       }
       return {
@@ -4664,7 +4664,7 @@ export function buildRequestBody(
     if (action === 'create-direct') {
       assertStringFlag(flags.name, 'name');
       if (
-        process.env.MYAGENTS_API_TOKEN?.trim() &&
+        process.env.AGENTEAM_API_TOKEN?.trim() &&
         flags.preselectedSessionId === 'current'
       ) {
         return exitAgentCliError(flags, {
@@ -5317,11 +5317,11 @@ function resolvePreselectedSessionId(
   }
   const value = raw.trim();
   if (value !== 'current') return value;
-  const current = process.env.MYAGENTS_SESSION_ID?.trim();
+  const current = process.env.AGENTEAM_SESSION_ID?.trim();
   if (current) return current;
   return exitAgentCliError(flags, {
     code: 'CURRENT_SESSION_UNAVAILABLE',
-    error: '--preselectedSessionId current requires MYAGENTS_SESSION_ID.',
+    error: '--preselectedSessionId current requires AGENTEAM_SESSION_ID.',
     suggestion: 'Run this command inside an AgenTeam Session, or pass an explicit id from `agenteam session list --agent <agentId> --json`.',
     suggestedCommand: 'agenteam session list --agent <agentId> --json',
   });
@@ -5732,7 +5732,7 @@ if (!process.env.VITEST) {
         JSON.stringify(
           {
             success: false,
-            code: 'MYAGENTS_CLI_ERROR',
+            code: 'AGENTEAM_CLI_ERROR',
             error: message,
             suggestion:
               'Check the command leaf help and retry with explicit, non-empty flag values.',

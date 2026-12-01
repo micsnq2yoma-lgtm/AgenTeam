@@ -1712,7 +1712,7 @@ pub fn run() {
             }
 
             // Start the internal control plane before any backend automation can
-            // create a Sidecar that needs MYAGENTS_MANAGEMENT_PORT.
+            // create a Sidecar that needs AGENTEAM_MANAGEMENT_PORT.
             let automation_app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let port = match management_api::start_management_api().await {

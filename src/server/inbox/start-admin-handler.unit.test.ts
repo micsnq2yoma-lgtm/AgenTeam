@@ -44,7 +44,7 @@ function registry(archived = false) {
 describe('handleAdminSessionStart', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.MYAGENTS_MANAGEMENT_PORT = '43123';
+    process.env.AGENTEAM_MANAGEMENT_PORT = '43123';
     mocks.resolvePersistedAgentWorkspaceRegistry.mockResolvedValue(registry());
     mocks.getSessionMetadata.mockReturnValue({ title: 'Source chat', agentDir: '/source' });
   });

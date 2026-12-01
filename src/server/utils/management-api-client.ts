@@ -7,8 +7,8 @@ import {
 
 export const ADMIN_LOOPBACK_TIMEOUT_MS = 10_000;
 
-const MGMT_PORT = process.env.MYAGENTS_MANAGEMENT_PORT;
-const SIDECAR_GENERATION = process.env.MYAGENTS_SIDECAR_GENERATION;
+const MGMT_PORT = process.env.AGENTEAM_MANAGEMENT_PORT;
+const SIDECAR_GENERATION = process.env.AGENTEAM_SIDECAR_GENERATION;
 
 export function managementRequestHeaders(): Record<string, string> {
   const internalToken = process.env[INTERNAL_CLI_TOKEN_ENV]?.trim();
@@ -107,7 +107,7 @@ export async function resolveManagedOAuthCredential(
   if (providerId !== 'xai-sub') {
     throw new Error(`Unsupported managed OAuth provider: ${providerId}`);
   }
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!sidecarId) {
     throw new Error('Managed OAuth requires a Sidecar process identity');
   }

@@ -20,7 +20,7 @@ Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」
 
 ### 外部调用
 
-设置 → 外部调用允许用户授权本机其他 AI 或终端调用公开 AgenTeam CLI 能力，默认关闭。启用后通过受保护设置界面提供的连接指引配置 `MYAGENTS_API_TOKEN`；不要把 token 贴进对话或日志。旧外部脚本也需授权，只设置端口或伪造 Session 环境不能替代认证。
+设置 → 外部调用允许用户授权本机其他 AI 或终端调用公开 AgenTeam CLI 能力，默认关闭。启用后通过受保护设置界面提供的连接指引配置 `AGENTEAM_API_TOKEN`；不要把 token 贴进对话或日志。旧外部脚本也需授权，只设置端口或伪造 Session 环境不能替代认证。
 
 外部调用使用公开命令、单向 start/send，没有内部 Session 的自动回复或 watch。App 内 Agent 仍使用产品自动注入的调用身份。这个开关与 Agent 网络目标的入网/开放设置独立。
 

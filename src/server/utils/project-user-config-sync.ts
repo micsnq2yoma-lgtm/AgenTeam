@@ -12,7 +12,7 @@ import {
   type GlobalSkillInventorySnapshot,
 } from '../global-skill-inventory';
 
-const MYAGENTS_USER_DIR = '.agenteam';
+const AGENTEAM_USER_DIR = '.agenteam';
 
 /**
  * Get the MyAgents user directory path.
@@ -21,7 +21,7 @@ const MYAGENTS_USER_DIR = '.agenteam';
 export function getMyAgentsUserDir(): string {
   const { home, temp } = getCrossPlatformEnv();
   const homeDir = home || temp;
-  return join(homeDir, MYAGENTS_USER_DIR);
+  return join(homeDir, AGENTEAM_USER_DIR);
 }
 
 export interface ProjectUserConfigSyncOptions {

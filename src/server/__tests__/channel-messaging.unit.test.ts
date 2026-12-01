@@ -26,7 +26,7 @@ describe("unified channel send capability", () => {
     { channels: [{}], defaultTarget: null, bound: false },
     { channels: [{}], defaultTarget: { channelId: "c", id: "peer" }, bound: true },
   ])("projects capabilities from the current Session binding: $bound", async ({ channels, defaultTarget, bound }) => {
-    vi.stubEnv("MYAGENTS_SIDECAR_ID", "sidecar");
+    vi.stubEnv("AGENTEAM_SIDECAR_ID", "sidecar");
     api.mockResolvedValueOnce({ ok: true, channels, defaultTarget });
     expect(await readChannelPromptOptions()).toEqual({ channelBound: bound });
     expect(api).toHaveBeenCalledExactlyOnceWith("/api/im/channel-context", "POST", { sidecarId: "sidecar" });
@@ -41,7 +41,7 @@ describe("unified channel send capability", () => {
   });
 
   it("validates every attachment before requesting any send", async () => {
-    vi.stubEnv("MYAGENTS_SIDECAR_ID", "sidecar");
+    vi.stubEnv("AGENTEAM_SIDECAR_ID", "sidecar");
     const dir = workspace();
     const valid = join(dir, "valid.txt");
     writeFileSync(valid, "hello");
@@ -61,7 +61,7 @@ describe("unified channel send capability", () => {
     expect(api).not.toHaveBeenCalled();
   });
   it("preserves uncertain and partial outcomes without retrying", async () => {
-    vi.stubEnv("MYAGENTS_SIDECAR_ID", "sidecar");
+    vi.stubEnv("AGENTEAM_SIDECAR_ID", "sidecar");
     api.mockResolvedValueOnce({
       ok: false,
       code: "transport_outcome_unknown",
@@ -92,7 +92,7 @@ describe("unified channel send capability", () => {
     expect(api).toHaveBeenCalledTimes(2);
   });
   it("does not register a separate native channel tool", async () => {
-    vi.stubEnv("MYAGENTS_SIDECAR_ID", "sidecar");
+    vi.stubEnv("AGENTEAM_SIDECAR_ID", "sidecar");
     const attached = await attachProductHostTools<ProductHostToolInventory>({
       sessionId: "session", workspacePath: workspace(), snapshot: {mcpServers:[],dynamicTools:[],components:[]},
     });

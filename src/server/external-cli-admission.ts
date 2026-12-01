@@ -86,14 +86,14 @@ export async function admitAdminRequest(
       response: {
         success: false,
         code: 'EXTERNAL_CLI_TOKEN_REQUIRED',
-        error: 'External CLI access requires MYAGENTS_API_TOKEN.',
+        error: 'External CLI access requires AGENTEAM_API_TOKEN.',
         suggestion:
           'Enable External Calls in MyAgents Settings and export the token.',
       },
     };
   }
 
-  const sidecarId = process.env.MYAGENTS_SIDECAR_ID?.trim();
+  const sidecarId = process.env.AGENTEAM_SIDECAR_ID?.trim();
   if (!sidecarId) {
     return {
       status: 503,
@@ -128,7 +128,7 @@ export async function admitAdminRequest(
         code: disabled ? 'EXTERNAL_CLI_DISABLED' : 'EXTERNAL_CLI_TOKEN_INVALID',
         error: disabled
           ? 'MyAgents CLI external access is disabled.'
-          : 'MYAGENTS_API_TOKEN is invalid or has been reset.',
+          : 'AGENTEAM_API_TOKEN is invalid or has been reset.',
         suggestion: disabled
           ? 'Enable External Calls in MyAgents Settings.'
           : 'Copy the current token from MyAgents Settings and retry.',

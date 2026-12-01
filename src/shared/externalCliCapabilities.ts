@@ -111,6 +111,6 @@ export function findExternalCliPublicCapability(
     : undefined;
 }
 
-export const EXTERNAL_CLI_TOKEN_ENV = 'MYAGENTS_API_TOKEN';
-export const INTERNAL_CLI_TOKEN_ENV = 'MYAGENTS_INTERNAL_CLI_TOKEN';
+export const EXTERNAL_CLI_TOKEN_ENV = 'AGENTEAM_API_TOKEN';
+export const INTERNAL_CLI_TOKEN_ENV = 'AGENTEAM_INTERNAL_CLI_TOKEN';
 export const INTERNAL_CLI_TOKEN_HEADER = 'x-myagents-internal-cli-token';

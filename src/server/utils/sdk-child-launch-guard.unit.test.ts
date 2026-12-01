@@ -60,8 +60,8 @@ describe('createGuardedSdkQuery', () => {
   });
 
   it('keeps mixed-version Sidecars usable when launch-guard identity is absent', async () => {
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', '');
-    vi.stubEnv('MYAGENTS_MANAGEMENT_PORT', '31415');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', '');
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '31415');
     const executablePath = executableFixture();
     const query = {};
     const createQuery = vi.fn(() => query);

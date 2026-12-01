@@ -7,7 +7,7 @@ import { getHomeDirOrNull } from './utils/platform';
 
 const UNKNOWN_POLICY = '无法确认限制模式配置，已暂停模型请求。';
 const PROCESS_POLICY_CHANGED = '限制模式配置已变更，请等待客户端重新启动。';
-const birthExpectedIp = process.env.MYAGENTS_EGRESS_EXPECTED_IP;
+const birthExpectedIp = process.env.AGENTEAM_EGRESS_EXPECTED_IP;
 
 export function readModelEgressPolicy(path: string, birthIp: string | undefined): string | null {
   let config: unknown;

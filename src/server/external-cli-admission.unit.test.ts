@@ -19,8 +19,8 @@ function request(headers: Record<string, string> = {}): Request {
 
 describe('external CLI admission', () => {
   beforeEach(() => {
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'internal-capability');
-    vi.stubEnv('MYAGENTS_SIDECAR_ID', 'sidecar-1');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'internal-capability');
+    vi.stubEnv('AGENTEAM_SIDECAR_ID', 'sidecar-1');
     managementApi.mockReset();
   });
 

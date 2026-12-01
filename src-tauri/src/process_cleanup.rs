@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
-const STARTUP_OWNER_ENV: &str = "MYAGENTS_STARTUP_PROCESS_OWNER";
+const STARTUP_OWNER_ENV: &str = "AGENTEAM_STARTUP_PROCESS_OWNER";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AppGeneration {
@@ -116,7 +116,7 @@ fn startup_stamp(process: &sysinfo::Process) -> Option<&str> {
 fn is_legacy_sidecar_in_profile(process: &sysinfo::Process, scope: &StartupProcessScope) -> bool {
     // Both historical Sidecar launch paths inject this ID. Use the home only
     // to protect the ref inventory from a possible writer during migration.
-    if process_env(process, "MYAGENTS_SIDECAR_ID").is_none() {
+    if process_env(process, "AGENTEAM_SIDECAR_ID").is_none() {
         return false;
     }
     let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -704,7 +704,7 @@ mod tests {
     #[test]
     #[ignore = "spawned by the startup cleanup regression test"]
     fn startup_cleanup_test_process() {
-        if std::env::var_os("MYAGENTS_STARTUP_CLEANUP_TEST_CHILD").is_some() {
+        if std::env::var_os("AGENTEAM_STARTUP_CLEANUP_TEST_CHILD").is_some() {
             std::thread::sleep(Duration::from_secs(120));
         }
     }
@@ -722,19 +722,19 @@ mod tests {
                 "--skip=--myagents-sidecar",
                 "process_cleanup::tests::startup_cleanup_test_process",
             ])
-            .env("MYAGENTS_STARTUP_CLEANUP_TEST_CHILD", "1")
+            .env("AGENTEAM_STARTUP_CLEANUP_TEST_CHILD", "1")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         match scope {
             Some(scope) => command.env(STARTUP_OWNER_ENV, scope.stamp()),
             None => command.env_remove(STARTUP_OWNER_ENV),
         };
-        command.env_remove("MYAGENTS_SIDECAR_ID");
+        command.env_remove("AGENTEAM_SIDECAR_ID");
         if let Some(home) = legacy_home {
             let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
             command
                 .env(home_key, home)
-                .env("MYAGENTS_SIDECAR_ID", "legacy");
+                .env("AGENTEAM_SIDECAR_ID", "legacy");
         }
         crate::process_cmd::spawn_tree(&mut command).expect("spawn cleanup test child")
     }

@@ -43,22 +43,22 @@ import {
   type DshRuntimeNotificationHandlers,
 } from "./protocol-types";
 
-const nativeSmokeEnabled = process.env.MYAGENTS_DSH_NATIVE_SMOKE === "1";
+const nativeSmokeEnabled = process.env.AGENTEAM_DSH_NATIVE_SMOKE === "1";
 const nativeSmokeResourceRoot =
-  process.env.MYAGENTS_DSH_NATIVE_SMOKE_RESOURCE_ROOT;
-const nativeSoakEnabled = process.env.MYAGENTS_DSH_NATIVE_SOAK === "1";
+  process.env.AGENTEAM_DSH_NATIVE_SMOKE_RESOURCE_ROOT;
+const nativeSoakEnabled = process.env.AGENTEAM_DSH_NATIVE_SOAK === "1";
 
 function requestedNativeSoakIterations(): number {
-  const raw = process.env.MYAGENTS_DSH_NATIVE_SOAK_ITERATIONS ?? "12";
+  const raw = process.env.AGENTEAM_DSH_NATIVE_SOAK_ITERATIONS ?? "12";
   if (!/^\d+$/.test(raw)) {
     throw new Error(
-      "MYAGENTS_DSH_NATIVE_SOAK_ITERATIONS must be an integer from 1 to 50",
+      "AGENTEAM_DSH_NATIVE_SOAK_ITERATIONS must be an integer from 1 to 50",
     );
   }
   const iterations = Number(raw);
   if (iterations < 1 || iterations > 50) {
     throw new Error(
-      "MYAGENTS_DSH_NATIVE_SOAK_ITERATIONS must be an integer from 1 to 50",
+      "AGENTEAM_DSH_NATIVE_SOAK_ITERATIONS must be an integer from 1 to 50",
     );
   }
   return iterations;
@@ -801,9 +801,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       const cliBundlePath = join(resolve(nativeSmokeResourceRoot ?? 'src-tauri/resources'), 'cli/myagents.cjs');
       const cliCommand = `node '${cliBundlePath.replaceAll("'", "'\\''")}' status --json`;
       const curl = '/usr/bin/curl -q -fsS --max-time 5';
-      const command = 'printf "%s|%s" "$MYAGENTS_PORT" "$MYAGENTS_SESSION_ID"'
+      const command = 'printf "%s|%s" "$AGENTEAM_PORT" "$AGENTEAM_SESSION_ID"'
         + `; ${curl} http://dsh-shell-fixture.invalid/root`
-        + `; ${curl} "http://127.0.0.1:$MYAGENTS_PORT/shell-loopback"`
+        + `; ${curl} "http://127.0.0.1:$AGENTEAM_PORT/shell-loopback"`
         + (largeReview ? ` # ${"example".repeat(10_000)}` : "");
       const spillSizes = [64_000, 64_001, 81_000, 1_053_000];
       const calls = [

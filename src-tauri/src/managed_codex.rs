@@ -1650,7 +1650,7 @@ fn managed_env() -> Result<HashMap<String, String>, String> {
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
         "NODE_EXTRA_CA_CERTS",
-        "MYAGENTS_PROXY_INJECTED",
+        "AGENTEAM_PROXY_INJECTED",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "ALL_PROXY",
@@ -1668,7 +1668,7 @@ fn managed_env() -> Result<HashMap<String, String>, String> {
     }
     env.insert("CODEX_HOME".to_string(), normalize_out_path(home));
     env.insert(
-        "MYAGENTS_RUNTIME_SOURCE".to_string(),
+        "AGENTEAM_RUNTIME_SOURCE".to_string(),
         "managed-provider".to_string(),
     );
     Ok(env)

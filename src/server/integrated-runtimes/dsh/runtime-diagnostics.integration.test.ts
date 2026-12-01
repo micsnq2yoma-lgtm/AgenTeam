@@ -69,9 +69,9 @@ describe('DSH failed admission diagnostics', () => {
     await writeFile(join(fixture.home, 'node'), 'synthetic');
     await mkdir(join(fixture.home, 'integrated-runtimes/dsh/runtime-artifact'), { recursive: true });
     const workspacePath = join(fixture.home, 'workspace'); await mkdir(workspacePath);
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'must-not-be-forwarded');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'must-not-be-forwarded');
     const host = await startDshStorageManagement({ sessionId: 'storage-only', workspacePath });
-    expect(fixture.host?.childEnvironment.env.MYAGENTS_INTERNAL_CLI_TOKEN).toBeUndefined();
+    expect(fixture.host?.childEnvironment.env.AGENTEAM_INTERNAL_CLI_TOKEN).toBeUndefined();
     expect(() => fixture.host?.hostHandlers['host/credential/resolve']({} as never, {} as never)).toThrow('cannot execute');
     await host.stop();
   });
@@ -82,7 +82,7 @@ describe('DSH failed admission diagnostics', () => {
     await writeFile(join(fixture.home, 'node'), 'synthetic');
     await mkdir(join(fixture.home, 'integrated-runtimes/dsh/runtime-artifact'), { recursive: true });
     const workspacePath = join(fixture.home, 'workspace'); await mkdir(workspacePath);
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'synthetic');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'synthetic');
     const logs: Array<{ message: string; sessionId?: string; runtime?: string }> = [];
     const capture = (...args: unknown[]) => logs.push({ message: args.join(' '), ...getLogContext() });
     vi.spyOn(console, 'log').mockImplementation(capture);

@@ -1958,7 +1958,7 @@ mod system_skills_tests {
         assert!(support.contains("先用 `/agenteam-docs` 确认正确产品预期"));
         assert!(support.contains("不读取 `~/.agenteam/credentials/`"));
         assert!(!support.contains("agenteam space"));
-        assert!(tool_install.contains("MYAGENTS_NPM_GLOBAL_PREFIX"));
+        assert!(tool_install.contains("AGENTEAM_NPM_GLOBAL_PREFIX"));
         assert!(tool_install.contains("不写 Agent-CLI Registry"));
     }
 
@@ -2153,9 +2153,9 @@ mod system_skills_tests {
     #[test]
     #[ignore = "explicit native acceptance against a prepared Cuse bundle; no user directories"]
     fn cuse_prepared_bundle_native_smoke() {
-        let source = std::env::var_os("MYAGENTS_CUSE_SMOKE_SOURCE")
+        let source = std::env::var_os("AGENTEAM_CUSE_SMOKE_SOURCE")
             .map(std::path::PathBuf::from)
-            .expect("set MYAGENTS_CUSE_SMOKE_SOURCE to the prepared cuse directory");
+            .expect("set AGENTEAM_CUSE_SMOKE_SOURCE to the prepared cuse directory");
         let tmp = tempfile::tempdir().unwrap();
         let installed = tmp.path().join("cuse");
         assert!(matches!(

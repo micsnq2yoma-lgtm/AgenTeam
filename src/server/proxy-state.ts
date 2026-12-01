@@ -22,10 +22,10 @@ import {
 
 export const PROXY_NO_PROXY_VAL = 'localhost,localhost.localdomain,127.0.0.1,127.0.0.0/8,::1';
 
-const proxyWasInjectedByRust = process.env.MYAGENTS_PROXY_INJECTED === '1';
-const proxyInheritedEnvJson = process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON;
-delete process.env.MYAGENTS_PROXY_INJECTED;
-delete process.env.MYAGENTS_PROXY_INHERITED_ENV_JSON;
+const proxyWasInjectedByRust = process.env.AGENTEAM_PROXY_INJECTED === '1';
+const proxyInheritedEnvJson = process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON;
+delete process.env.AGENTEAM_PROXY_INJECTED;
+delete process.env.AGENTEAM_PROXY_INHERITED_ENV_JSON;
 
 let inheritedProxySnapshot: Record<string, string | undefined> = readInheritedProxySnapshot();
 
@@ -179,8 +179,8 @@ function copyProxyEnvVars(
     if (value !== undefined) target[key] = value;
     else delete target[key];
   }
-  delete target.MYAGENTS_PROXY_INJECTED;
-  delete target.MYAGENTS_PROXY_INHERITED_ENV_JSON;
+  delete target.AGENTEAM_PROXY_INJECTED;
+  delete target.AGENTEAM_PROXY_INHERITED_ENV_JSON;
   const inheritedNoProxy = target.no_proxy || target.NO_PROXY;
   const noProxy = mergeNoProxyWithLocalhost(inheritedNoProxy);
   target.NO_PROXY = noProxy;

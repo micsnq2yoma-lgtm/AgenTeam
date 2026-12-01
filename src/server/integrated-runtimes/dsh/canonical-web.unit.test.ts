@@ -13,7 +13,7 @@ const profile: DshModelExecutionProfile = Object.freeze({
   provider: 'anthropic-api',
   modelId: 'claude-sonnet-4-6',
   baseUrl: 'https://api.anthropic.com',
-  credentialRef: 'MYAGENTS_PROVIDER_ANTHROPIC_API_API_KEY',
+  credentialRef: 'AGENTEAM_PROVIDER_ANTHROPIC_API_API_KEY',
   contextWindow: 200_000,
   maxTokens: 64_000,
 });

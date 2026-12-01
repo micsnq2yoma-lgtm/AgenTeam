@@ -40,7 +40,7 @@
     "disabledToast": "CLI external access disabled",
     "loadFailed": "Failed to load external access settings: {{message}}",
     "saveFailed": "Failed to save external access settings: {{message}}",
-    "tokenLabel": "MYAGENTS_API_TOKEN",
+    "tokenLabel": "AGENTEAM_API_TOKEN",
     "showToken": "Show token",
     "hideToken": "Hide token",
     "copyToken": "Copy token",
@@ -56,8 +56,8 @@
     "promptLoading": "Reading the local guide and CLI paths…",
     "promptLoadFailed": "The local invocation paths could not be loaded. Try again shortly.",
     "guideUnavailable": "The external CLI guide is temporarily unavailable. Restart AgenTeam; access and token controls remain available.",
-    "handoffPrompt": "First read the local file \"{{skillPath}}\" and strictly follow its public CLI contract when operating AgenTeam.\n\nThe absolute path to the AgenTeam CLI on this computer is: \"{{launcherPath}}\"\n\nInject MYAGENTS_API_TOKEN into the environment: `{{tokenCommand}}`",
-    "securityWarning": "A local program holding MYAGENTS_API_TOKEN can register any eligible directory accessible to the current OS user and AgenTeam as a Project Agent, then let that Agent read or modify the project. Protect it like a password.",
+    "handoffPrompt": "First read the local file \"{{skillPath}}\" and strictly follow its public CLI contract when operating AgenTeam.\n\nThe absolute path to the AgenTeam CLI on this computer is: \"{{launcherPath}}\"\n\nInject AGENTEAM_API_TOKEN into the environment: `{{tokenCommand}}`",
+    "securityWarning": "A local program holding AGENTEAM_API_TOKEN can register any eligible directory accessible to the current OS user and AgenTeam as a Project Agent, then let that Agent read or modify the project. Protect it like a password.",
     "copyFailed": "Copy failed"
   },
   "general": {

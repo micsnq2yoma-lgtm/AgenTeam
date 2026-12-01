@@ -295,7 +295,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     // Inject management API port for Bun→Rust IPC (v0.1.21)
     let mgmt_port = crate::management_api::get_management_port();
     if mgmt_port > 0 {
-        cmd.env("MYAGENTS_MANAGEMENT_PORT", mgmt_port.to_string());
+        cmd.env("AGENTEAM_MANAGEMENT_PORT", mgmt_port.to_string());
     }
     crate::external_cli::inject_internal_token(&mut cmd);
     crate::proxy_config::stamp_model_egress_policy(&mut cmd);
@@ -399,9 +399,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
             port
         );
     }
-    cmd.env("MYAGENTS_SIDECAR_ID", tab_id);
+    cmd.env("AGENTEAM_SIDECAR_ID", tab_id);
     cmd.env(
-        "MYAGENTS_SIDECAR_GENERATION",
+        "AGENTEAM_SIDECAR_GENERATION",
         sidecar_generation.to_string(),
     );
 
@@ -411,13 +411,13 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     // for a DSH-only distribution.
     if let Some(identity) = &runtime_identity {
         if let Some(runtime) = identity.runtime_for_env() {
-            cmd.env("MYAGENTS_RUNTIME", runtime);
+            cmd.env("AGENTEAM_RUNTIME", runtime);
         }
         if let Some(runtime_source) = identity.runtime_source_for_env() {
-            cmd.env("MYAGENTS_RUNTIME_SOURCE", runtime_source);
+            cmd.env("AGENTEAM_RUNTIME_SOURCE", runtime_source);
         }
         if let Some(runtime_binding_json) = &identity.runtime_binding_json {
-            cmd.env("MYAGENTS_RUNTIME_BINDING", runtime_binding_json);
+            cmd.env("AGENTEAM_RUNTIME_BINDING", runtime_binding_json);
         }
     }
 

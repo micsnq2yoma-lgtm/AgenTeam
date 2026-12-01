@@ -886,7 +886,7 @@ export interface RuntimeEffectiveEnv {
   proxyPolicy?: RuntimeProxyPolicy;
   /** First few PATH entries for visibility (full PATH would be too noisy). */
   pathHead?: string[];
-  /** True when MYAGENTS_PROXY_INJECTED=1 reached the runtime. */
+  /** True when AGENTEAM_PROXY_INJECTED=1 reached the runtime. */
   myagentsProxyInjected?: boolean;
   /** Codex-only sandbox probe used to diagnose loopback proxy/network blocks. */
   codexSandbox?: {

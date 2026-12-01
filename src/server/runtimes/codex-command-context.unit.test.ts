@@ -102,10 +102,10 @@ describe('codex command context', () => {
     vi.stubEnv('OPENAI_API_KEY', 'must-not-leak');
     vi.stubEnv('CODEX_ACCESS_TOKEN', 'must-not-leak');
     vi.stubEnv('CODEX_HOME', '/tmp/user-codex-home');
-    vi.stubEnv('MYAGENTS_PORT', '31415');
-    vi.stubEnv('MYAGENTS_MANAGEMENT_PORT', '27182');
-    vi.stubEnv('MYAGENTS_VERSION', '9.9.9-test');
-    vi.stubEnv('MYAGENTS_INTERNAL_CLI_TOKEN', 'internal-sidecar-capability');
+    vi.stubEnv('AGENTEAM_PORT', '31415');
+    vi.stubEnv('AGENTEAM_MANAGEMENT_PORT', '27182');
+    vi.stubEnv('AGENTEAM_VERSION', '9.9.9-test');
+    vi.stubEnv('AGENTEAM_INTERNAL_CLI_TOKEN', 'internal-sidecar-capability');
 
     const installDir = join(
       tempHome,
@@ -132,10 +132,10 @@ describe('codex command context', () => {
     expect(context.env.CODEX_HOME).toBe(getManagedCodexHome());
     expect(context.env.OPENAI_API_KEY).toBeUndefined();
     expect(context.env.CODEX_ACCESS_TOKEN).toBeUndefined();
-    expect(context.env.MYAGENTS_PORT).toBe('31415');
-    expect(context.env.MYAGENTS_MANAGEMENT_PORT).toBe('27182');
-    expect(context.env.MYAGENTS_VERSION).toBe('9.9.9-test');
-    expect(context.env.MYAGENTS_INTERNAL_CLI_TOKEN).toBe('internal-sidecar-capability');
+    expect(context.env.AGENTEAM_PORT).toBe('31415');
+    expect(context.env.AGENTEAM_MANAGEMENT_PORT).toBe('27182');
+    expect(context.env.AGENTEAM_VERSION).toBe('9.9.9-test');
+    expect(context.env.AGENTEAM_INTERNAL_CLI_TOKEN).toBe('internal-sidecar-capability');
     const rules = readFileSync(join(getManagedCodexHome(), 'rules', 'agenteam.rules'), 'utf-8');
     expect(rules).toContain('prefix_rule(pattern=["agenteam"], decision="allow")');
     expect(rules).not.toContain('"myagents"');

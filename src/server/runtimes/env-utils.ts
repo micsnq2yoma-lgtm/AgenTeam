@@ -82,7 +82,7 @@ export function augmentedProcessEnv(
   if (policy?.proxy !== 'terminal') return getRuntimeProxyEnvironment(runtime, env);
 
   for (const key of PROXY_ENV_KEYS) delete env[key];
-  delete env.MYAGENTS_PROXY_INJECTED;
+  delete env.AGENTEAM_PROXY_INJECTED;
 
   const detected = getDetectedTerminalProxyEnv();
   if (detected) {

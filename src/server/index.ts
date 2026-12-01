@@ -1911,7 +1911,7 @@ async function routeAdminApi(
     }
     const { managementApi } = await import('./utils/management-api-client');
     const result = await managementApi('/api/agent-network/watches', 'POST', {
-      sidecarId: process.env.MYAGENTS_SIDECAR_ID, ...(cancel ? { cancel } : {}), all,
+      sidecarId: process.env.AGENTEAM_SIDECAR_ID, ...(cancel ? { cancel } : {}), all,
     }, { timeoutMs: 22_000 });
     const { projectSessionWatchManagement } = await import('./inbox/watch-handler');
     return result.ok === true ? projectSessionWatchManagement(result.result, cancel, all)
@@ -1920,7 +1920,7 @@ async function routeAdminApi(
   if (route === 'agent/network-diagnose') {
     const { managementApi } = await import('./utils/management-api-client');
     const result = await managementApi('/api/agent-network/diagnose', 'POST', {
-      sidecarId: process.env.MYAGENTS_SIDECAR_ID, cursor: payload.cursor ?? null, limit: payload.limit ?? 100, network:payload.network??null,
+      sidecarId: process.env.AGENTEAM_SIDECAR_ID, cursor: payload.cursor ?? null, limit: payload.limit ?? 100, network:payload.network??null,
     }, { timeoutMs: 38_000 });
     return result.ok === true ? { success: true, data: result.data }
       : { success: false, code: 'NETWORK_DIAGNOSTIC_UNAVAILABLE', error: 'Network diagnostics unavailable.' };
@@ -2146,7 +2146,7 @@ async function main() {
     sidecarComposition.mode === 'development-union'
       ? 'development-union'
       : sidecarRole;
-  process.env.MYAGENTS_SIDECAR_ROLE = sidecarRoleLabel;
+  process.env.AGENTEAM_SIDECAR_ROLE = sidecarRoleLabel;
   const dirDisplay =
     agentDir.length > 50
       ? agentDir.slice(0, 3) + '...' + agentDir.slice(-44)
@@ -2170,8 +2170,8 @@ async function main() {
 
   // Store sidecar port BEFORE initializeAgent() so that:
   //   1. pre-warm's buildClaudeSessionEnv() reads the correct sidecarPort
-  //      (OpenAI bridge loopback URL + MYAGENTS_PORT injection both need it).
-  //   2. setSidecarPort's process.env.MYAGENTS_PORT side effect is in place
+  //      (OpenAI bridge loopback URL + AGENTEAM_PORT injection both need it).
+  //   2. setSidecarPort's process.env.AGENTEAM_PORT side effect is in place
   //      before any external runtime subprocess (or `agenteam` CLI invocation
   //      from pre-warm bash tools) can spawn. This eliminates a subtle timing
   //      coincidence where the old ordering depended on pre-warm's 500ms
@@ -2470,7 +2470,7 @@ async function main() {
         request.method === 'POST'
       ) {
         const expectedGeneration =
-          process.env.MYAGENTS_SIDECAR_GENERATION?.trim();
+          process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
           .get('x-myagents-sidecar-generation')
           ?.trim();
@@ -2498,7 +2498,7 @@ async function main() {
         request.method === 'POST'
       ) {
         const expectedGeneration =
-          process.env.MYAGENTS_SIDECAR_GENERATION?.trim();
+          process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
           .get('x-myagents-sidecar-generation')
           ?.trim();
@@ -4073,7 +4073,7 @@ async function main() {
             400,
           );
         }
-        const expectedAuthority = process.env.MYAGENTS_SESSION_DELETE_AUTHORITY;
+        const expectedAuthority = process.env.AGENTEAM_SESSION_DELETE_AUTHORITY;
         const providedAuthority = request.headers.get(
           'X-MyAgents-Session-Delete-Authority',
         );
@@ -6613,7 +6613,7 @@ async function main() {
           // App-wide invalidation is advisory here: every Session resolves the
           // disk authority again at its own turn admission, so a renderer fanout
           // outage must not turn a committed save into a false rollback.
-          if (process.env.MYAGENTS_MANAGEMENT_PORT) {
+          if (process.env.AGENTEAM_MANAGEMENT_PORT) {
             void managementApi(
               '/api/app/config-changed',
               'POST',
@@ -10095,7 +10095,7 @@ async function main() {
           try {
             // Set IM cron context for the im-cron tool (parity with /api/im/chat)
             let bridgeSurfaceRequiresTurnBoundary = false;
-            if (payload.botId && process.env.MYAGENTS_MANAGEMENT_PORT) {
+            if (payload.botId && process.env.AGENTEAM_MANAGEMENT_PORT) {
               const usesProductProvider =
                 usesProductProviderConfiguration(effectiveRuntime);
               const imCronModel = snapshotResolvedConfig.model;
@@ -11341,7 +11341,7 @@ description: >
           const { handleInboxDrain } = await import('./inbox/drain-handler');
           // PRD 0.2.18 cross-review fix (CC): workspacePath comes from THIS
           // sidecar's session metadata. process.cwd() is app bundle / `/`, and
-          // MYAGENTS_AGENT_DIR env is not reliable for sidecar-to-sidecar inbox.
+          // AGENTEAM_AGENT_DIR env is not reliable for sidecar-to-sidecar inbox.
           const engine = getSessionEngine();
           const injector: import('./inbox/drain-handler').InboxInjector =
             async (text, inboxMeta, options) => {

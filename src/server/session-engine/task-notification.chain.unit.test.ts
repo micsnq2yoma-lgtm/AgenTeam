@@ -55,7 +55,7 @@ const pushEvent = (over: Partial<TaskResultEvent> = {}): TaskResultEvent => ({
 const ctxOf = (e: SessionEngine) =>
   (taskNotificationContext(e, {}, { kind: "internal" }) as { notificationContext?: Record<string, unknown> }).notificationContext;
 
-beforeEach(() => { vi.stubEnv("MYAGENTS_SIDECAR_ID", "A2"); management.mockReset(); });
+beforeEach(() => { vi.stubEnv("AGENTEAM_SIDECAR_ID", "A2"); management.mockReset(); });
 afterEach(() => vi.unstubAllEnvs());
 
 describe("desktop Task result push-back, whole chain", () => {

@@ -474,7 +474,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     await ensureShellPath();
     const ccEnv = augmentedProcessEnv('claude-code', options.envPolicy);
     ccEnv.PWD = options.workspacePath;
-    ccEnv.MYAGENTS_SESSION_ID = options.sessionId;
+    ccEnv.AGENTEAM_SESSION_ID = options.sessionId;
     const proc = spawn([resolveCommand('claude', ccEnv), ...args], {
       cwd: options.workspacePath,
       env: ccEnv,

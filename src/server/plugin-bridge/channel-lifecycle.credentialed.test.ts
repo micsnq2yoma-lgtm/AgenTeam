@@ -1,5 +1,5 @@
 /** Explicit installed-protocol smoke. No real transport is invoked. Run only
- * with MYAGENTS_CHANNEL_PLUGIN_ROOT pointing at an approved plugin install. */
+ * with AGENTEAM_CHANNEL_PLUGIN_ROOT pointing at an approved plugin install. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -9,7 +9,7 @@ import { patchChannelLifecycleSource, patchWecomCliSource } from "./plugin-compa
 import { normalizePluginMessage } from "./channel-context";
 import { normalizeImInbound } from "../session-core/channel-context";
 
-const root = process.env.MYAGENTS_CHANNEL_PLUGIN_ROOT;
+const root = process.env.AGENTEAM_CHANNEL_PLUGIN_ROOT;
 function installed(kind: "weixin" | "wecom", path: string): string {
   const original = readFileSync(join(root!, path), "utf8");
   const patched = patchChannelLifecycleSource(original, kind);

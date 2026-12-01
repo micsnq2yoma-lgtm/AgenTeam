@@ -3,7 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getBuiltinMcpInstance } from '../../tools/builtin-mcp-registry';
 import { getImBridgeToolServer } from '../../tools/im-bridge-tools';
-import { MYAGENTS_TOOL_CALL_TIMEOUT_MS } from '../../session-core/tool-call-policy';
+import { AGENTEAM_TOOL_CALL_TIMEOUT_MS } from '../../session-core/tool-call-policy';
 import { maybeSpill } from '../../utils/large-value-store';
 import type {
   ProductDynamicToolSpec,
@@ -232,8 +232,8 @@ class McpHostToolDispatcher implements ProductHostToolDispatcher {
       undefined,
       {
         signal: call.signal,
-        timeout: MYAGENTS_TOOL_CALL_TIMEOUT_MS,
-        maxTotalTimeout: MYAGENTS_TOOL_CALL_TIMEOUT_MS,
+        timeout: AGENTEAM_TOOL_CALL_TIMEOUT_MS,
+        maxTotalTimeout: AGENTEAM_TOOL_CALL_TIMEOUT_MS,
       },
     );
     return mapMcpResult(result as Parameters<typeof mapMcpResult>[0], this.sessionId);
