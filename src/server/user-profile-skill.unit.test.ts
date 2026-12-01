@@ -15,7 +15,7 @@ function help(path: string[]): string {
 
 /** Every concrete `agenteam <group> <leaf> …` invocation written in the Skill. */
 function invocations(markdown: string): string[] {
-  return [...markdown.matchAll(/myagents [a-z][^`\n]*/g)].map(match => match[0].trim());
+  return [...markdown.matchAll(/agenteam [a-z][^`\n]*/g)].map(match => match[0].trim());
 }
 
 describe('agenteam-user-profile skill uses real CLI commands', () => {

@@ -78,7 +78,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
       cwd: repoRoot,
       env: { ...process.env, VITEST: '', MYAGENTS_PORT: '' },
     });
-    assert.match(help.stdout, /Usage: myagents/);
+    assert.match(help.stdout, /Usage: agenteam/);
     assert.equal(requests.length, beforeHelp, 'top-level help must remain local');
     for (const args of [['space', 'list'], ['issue', 'get', 'iss_old']]) {
       await assert.rejects(execFileAsync(process.execPath, [outfile, ...args, '--json'], {
