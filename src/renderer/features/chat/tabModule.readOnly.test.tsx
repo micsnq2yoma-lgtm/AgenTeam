@@ -10,8 +10,7 @@ vi.mock('@/context/TabProvider', () => ({
   },
 }));
 vi.mock('@/pages/Chat', () => ({ default: () => <div data-testid="live-chat" /> }));
-vi.mock('./ReadOnlySessionHistory', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./ReadOnlySessionHistory')>(),
+vi.mock('@/features/chat/ReadOnlySessionHistory', () => ({
   default: function ReadOnlyProbe({ sessionId, onNewSession }: { sessionId: string; onNewSession: () => void }) {
     return <button type="button" data-testid="read-only" onClick={onNewSession}>{sessionId}</button>;
   },
@@ -33,14 +32,14 @@ function binding(startupError: string | null, onNewSession = vi.fn(async () => t
 }
 
 describe('chatTabModule refused Runtime routing', () => {
-  it('shows read-only history without mounting the live Chat for an incompatible binding', () => {
+  it('shows read-only history without mounting the live Chat for an incompatible binding', async () => {
     const onNewSession = vi.fn(async () => true);
     const Renderer = chatTabModule.render;
     render(<Renderer tab={tab} isActive isDeferred={false} binding={binding(
       'RUNTIME_BINDING_INCOMPATIBLE: Integrated DSH has been retired.', onNewSession,
     )} />);
 
-    expect(screen.getByTestId('read-only')).toHaveTextContent('retired-dsh');
+    expect(await screen.findByTestId('read-only')).toHaveTextContent('retired-dsh');
     expect(screen.queryByTestId('live-tab-provider')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('read-only'));
     expect(onNewSession).toHaveBeenCalledWith('tab-1', 'retired-dsh');

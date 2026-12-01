@@ -16,9 +16,10 @@ import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
 import type { HistoryEntrySource } from '@/analytics';
 import type { RuntimeBackedProviderIdentity } from '@/../shared/providerExecution';
 import { chatTabPersistenceCodec, type PersistedChatTab } from '@/features/chat/tabPersistence';
-import ReadOnlySessionHistory, { isIncompatibleRuntimeBindingError } from '@/features/chat/ReadOnlySessionHistory';
+import { isIncompatibleRuntimeBindingError } from '@/features/chat/runtimeBindingRefusal';
 
 const Chat = lazy(() => import('@/pages/Chat'));
+const ReadOnlySessionHistory = lazy(() => import('@/features/chat/ReadOnlySessionHistory'));
 
 function getWorkspaceName(path: string): string {
   const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -92,10 +93,12 @@ const ChatTabRenderer = memo(function ChatTabRenderer({
   if (tab.sessionId && isIncompatibleRuntimeBindingError(binding.startupError?.(tab.id))) {
     const sessionId = tab.sessionId;
     return (
-      <ReadOnlySessionHistory
-        sessionId={sessionId}
-        onNewSession={() => { void binding.onNewSession(tab.id, sessionId); }}
-      />
+      <Suspense fallback={<ChatBootOverlay />}>
+        <ReadOnlySessionHistory
+          sessionId={sessionId}
+          onNewSession={() => { void binding.onNewSession(tab.id, sessionId); }}
+        />
+      </Suspense>
     );
   }
   return (

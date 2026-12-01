@@ -15,7 +15,8 @@ vi.mock('@/utils/sessionExport', async (importOriginal) => ({
   exportSessionAsMarkdown: mocks.exportSessionAsMarkdown,
 }));
 
-import ReadOnlySessionHistory, { isIncompatibleRuntimeBindingError } from './ReadOnlySessionHistory';
+import ReadOnlySessionHistory from './ReadOnlySessionHistory';
+import { isIncompatibleRuntimeBindingError } from './runtimeBindingRefusal';
 
 function renderHistory(onNewSession = vi.fn()) {
   render(
