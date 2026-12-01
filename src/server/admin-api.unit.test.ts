@@ -111,6 +111,17 @@ vi.mock('./sse', () => ({
   broadcast: vi.fn(),
 }));
 
+const skillDataRoot = vi.hoisted(() => ({ value: '' }));
+
+vi.mock('./session-core/skill-data-env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./session-core/skill-data-env')>();
+  return {
+    ...actual,
+    skillDataDirFor: (name: string) => actual.skillDataDirFor(name, skillDataRoot.value),
+    purgeSkillDataDir: (dir: string) => actual.purgeSkillDataDir(dir, skillDataRoot.value),
+  };
+});
+
 vi.mock('./utils/management-api-client', () => ({
   ADMIN_LOOPBACK_TIMEOUT_MS: 10_000,
   managementApi: managementApiMocks.managementApi,
@@ -804,6 +815,74 @@ describe('admin-api Skill scope and sync', () => {
     } finally {
       cancellation._setGeneralFetchTransportForTests();
     }
+  });
+});
+
+describe('admin-api Skill personal data folder', () => {
+  let root = '';
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'skill-data-root-'));
+    skillDataRoot.value = root;
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+    skillDataRoot.value = '';
+  });
+
+  async function withSkillSidecar(run: (calls: string[]) => Promise<void>): Promise<void> {
+    const cancellation = await import('./utils/cancellation');
+    const calls: string[] = [];
+    agentSessionMocks.getSidecarPort.mockReturnValue(32123);
+    cancellation._setGeneralFetchTransportForTests(async (url, init) => {
+      const parsed = new URL(String(url));
+      calls.push(`${init?.method ?? 'GET'} ${parsed.pathname}`);
+      const response = parsed.pathname === '/api/skills'
+        ? { success: true, skills: [{ name: 'invoice-reimbursement', folderName: 'invoice-reimbursement', scope: 'user' }] }
+        : { success: true, skill: { name: 'invoice-reimbursement', scope: 'user' } };
+      return new Response(JSON.stringify(response), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    try {
+      await run(calls);
+    } finally {
+      cancellation._setGeneralFetchTransportForTests();
+    }
+  }
+
+  it('reports the data folder in skill info and keeps it on removal', async () => {
+    const dataDir = join(root, 'invoice-reimbursement');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'purposes.json'), '{"purposes":[]}');
+    await withSkillSidecar(async (calls) => {
+      const { handleSkillInfo, handleSkillRemove } = await import('./admin-api');
+      expect(await handleSkillInfo({ name: 'invoice-reimbursement', scope: 'user' })).toMatchObject({
+        success: true,
+        data: { dataDir, dataDirExists: true },
+      });
+      const removed = await handleSkillRemove({ name: 'invoice-reimbursement', scope: 'user' });
+      expect(removed).toMatchObject({ success: true, data: { dataDir, dataPurged: false } });
+      expect(removed.hint).toContain(dataDir);
+      expect(calls.some(call => call.startsWith('DELETE'))).toBe(true);
+      expect(readFileSync(join(dataDir, 'purposes.json'), 'utf8')).toBe('{"purposes":[]}');
+    });
+  });
+
+  it('previews and then deletes the data folder only with --purge-data', async () => {
+    const dataDir = join(root, 'invoice-reimbursement');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, 'purposes.json'), '{}');
+    await withSkillSidecar(async (calls) => {
+      const { handleSkillRemove } = await import('./admin-api');
+      const preview = await handleSkillRemove({ name: 'invoice-reimbursement', scope: 'user', dryRun: true, purgeData: true });
+      expect(preview).toMatchObject({ success: true, data: { dryRun: true, purgeData: true, dataDirExists: true } });
+      expect(existsSync(dataDir)).toBe(true);
+      expect(calls.some(call => call.startsWith('DELETE'))).toBe(false);
+
+      expect(await handleSkillRemove({ name: 'invoice-reimbursement', scope: 'user', purgeData: true })).toMatchObject({
+        success: true,
+        data: { dataPurged: true },
+      });
+      expect(existsSync(dataDir)).toBe(false);
+    });
   });
 });
 

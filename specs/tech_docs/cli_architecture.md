@@ -586,7 +586,7 @@ CLI → /api/admin/task/create-direct → resolveTaskWorkspace(payload)
 
 ```
 PATH 优先级（agent-session.ts::buildClaudeSessionEnv）：
-  ~/.agenteam/bin             → 官方 myagents launcher + Tool Registry shims
+  ~/.agenteam/bin             → 官方 agenteam launcher + Tool Registry shims
   systemNodeDirs              → 用户安装的 Node.js（npm 更可靠）
   bundledNodeDir              → 内置 Node.js（fallback）
   ~/.myagents/npm-global/bin  → MyAgents-localized npm installs / legacy AI 自装 CLI 落点
@@ -596,6 +596,14 @@ PATH 优先级（agent-session.ts::buildClaudeSessionEnv）：
 `agenteam` 是 app-owned Runtime 中的产品保留命令，因此官方 bin 必须先于 npm-global、Windows AppData npm 和 inherited PATH；否则正确 launcher 仍会被旧同名 npm 包遮蔽。这个顺序由 shared Session builder、external shell fallback 与内嵌终端共同遵守，不修改用户普通外部终端的系统 PATH。`~/.agenteam/bin` 还保存 Tool Registry shims，继续由其命名碰撞校验约束；CLI 迁移不会扫描或删除其它文件。
 
 `~/.myagents/npm-global/` 是 MyAgents 建议的 AI 自装 CLI 落点。`buildClaudeSessionEnv()` 只注入 `AGENTEAM_NPM_GLOBAL_PREFIX` 和 PATH，不再给整个 SDK shell env 设置 `npm_config_prefix` / `NPM_CONFIG_PREFIX` / `PREFIX`，否则 nvm 会在每次 zsh/bash 初始化时吐兼容性警告。需要固定安装落点的 skill 用命令级 env：`npm_config_prefix="$AGENTEAM_NPM_GLOBAL_PREFIX" npm install -g <pkg>`。
+
+## Skill 个人数据目录
+
+Skill 安装目录（`~/.agenteam/skills/<name>/` 或 `<工作区>/.claude/skills/<name>/`）归安装器所有，`skill add --force` 会整体替换。Skill 产生的用户数据因此放在独立的 `~/.agenteam/skill-data/<name>/`：
+
+- **入口唯一：** `src/shared/skillData.ts` 定义 `AGENTEAM_SKILL_DATA_ROOT` 与目录名。Sidecar 启动时由 `session-core/skill-data-env.ts::installSkillDataRootEnv()` 写入 `process.env`，内置 SDK（`buildClaudeSessionEnv` 复制 `process.env`）与外部 Runtime 随之继承；Managed Codex 的环境白名单显式放行；Rust 集成终端在 `terminal.rs` 注入同名变量，两份字面量由 `skillData.parity.test.ts` 锁定。Skill 不自行拼家目录路径。
+- **生命周期：** 安装不创建目录，由 Skill 首次写入时创建。更新与 `skill remove` 都保留数据目录，`skill remove --purge-data` 才删除；删除拒绝符号链接和逃逸数据根的真实路径。`skill info` 返回 `dataDir` / `dataDirExists`。
+- **范围：** 项目范围 Skill 与用户范围共用以 Skill 名称区分的同一数据目录。该目录只放用户数据（以后作为账号同步的一个类别），不放缓存或大文件。
 
 ## 安全设计
 

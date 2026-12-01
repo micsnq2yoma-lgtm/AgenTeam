@@ -14,6 +14,7 @@ import { ensureShellPath, getShellEnv } from '../utils/shell';
 import { applyProviderProxyPolicyToEnv } from '../proxy-state';
 import { admitModelAccess } from '../model-turn-admission';
 import { augmentedProcessEnv, resolveCommand } from './env-utils';
+import { SKILL_DATA_ROOT_ENV } from '../../shared/skillData';
 
 export interface CodexCommandContext {
   source: RuntimeSource;
@@ -81,6 +82,8 @@ const MANAGED_SAFE_ENV_KEYS = [
   // provider auth and the persistent external API token.
   INTERNAL_CLI_TOKEN_ENV,
   'AGENTEAM_PROXY_INJECTED',
+  // Skill scripts run from Codex's shell tool need their personal data root.
+  SKILL_DATA_ROOT_ENV,
   ...PROXY_ENV_KEYS,
 ] as const;
 

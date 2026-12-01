@@ -62,7 +62,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "skill/list": ["workspace","verbose"],
   "skill/info": ["name","scope","workspace"],
   "skill/add": ["force","plugin","scope","skill","url"],
-  "skill/remove": ["name","scope","workspace"],
+  "skill/remove": ["name","purgeData","scope","workspace"],
   "skill/enable": ["name","scope","workspace"],
   "skill/disable": ["name","scope","workspace"],
   "skill/sync": ["apply"],
