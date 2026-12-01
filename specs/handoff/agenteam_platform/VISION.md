@@ -1,6 +1,6 @@
 # AgenTeam Hub：替代上游服务的自建平台
 
-> 状态：架构提案，待用户确认（2026-12-01，按用户反馈收窄范围）。依据：AgenTeam main `2b14314`、账号同步计划（`claude/compassionate-planck-48pty4` 的 `specs/handoff/account_sync/PLAN.md`）、邮件计划（`docs/mail-assistant-plan`）。
+> 状态：范围与第 4 节决定已由用户确认（2026-12-01）；进入交接拆分。依据：AgenTeam main `2b14314`、账号同步计划（`claude/compassionate-planck-48pty4` 的 `specs/handoff/account_sync/PLAN.md`）、邮件计划（`docs/mail-assistant-plan`）。
 >
 > 按 CLAUDE.md，新的状态 owner、通信方式和进程类型须先经用户确认；确认后再拆成交接任务。
 
@@ -26,7 +26,7 @@ Hub 不经手任何人的模型流量和第三方凭据，所以控制面放香�
 | 上游账号（`MyAgents_space`，未公开） | AgenTeam 目前没有账号系统 | Hub 账号服务（§2.1） |
 | `MyAgents-Agenthub` | Agent 网络的中转（Cloudflare Worker）、设备身份签发、协议源码 | Hub 中转与签发（§2.4）；协议包 Apache-2.0，fork 为 `AgenTeam-Protocol` |
 | `download.myagents.io` | CLIProxy、Managed Codex 运行时、语音模型包、Cuse、二维码资源的下载源（27 处） | Hub 分发服务（§2.5） |
-| `hAcKlyc/MyAgents-dsh` 发布 | Integrated DSH 二进制来源 | 待定：fork 自建发布，或下线 DSH（§4 问题 3） |
+| `hAcKlyc/MyAgents-dsh` 发布 | Integrated DSH 二进制来源 | 下线 DSH（§4） |
 | 社区 Skill 来源 | 目前靠 GitHub 仓库（AgenTeam-Skills）手动安装 | Hub Skills 中心（§2.2），仍以 AgenTeam-Skills 为源 |
 
 App 更新已经指向自己的 GitHub Releases，可以一并迁到 Hub 分发服务，也可以保持不变。
@@ -74,7 +74,7 @@ App 更新已经指向自己的 GitHub Releases，可以一并迁到 Hub 分发�
 
 ### 2.5 分发服务
 
-- 托管资源包：语音模型、浏览器运行时、CLIProxy、Managed Codex 运行时（以及 DSH 构建，若保留），带 SHA-256 和签名。
+- 托管资源包：语音模型、浏览器运行时、CLIProxy、Managed Codex 运行时，带 SHA-256 和签名。
 - 可选托管 App 更新清单（Tauri updater + minisign）和安装包；香港服务器对国内下载更快。
 - 所有资源用对象存储承载，Hub 只出清单和签名。
 
@@ -92,16 +92,19 @@ App 更新已经指向自己的 GitHub Releases，可以一并迁到 Hub 分发�
 | Agent 网络 | 指向 Hub 中转，使用 Hub 签发的设备证书 |
 | 分发 | 资源下载改为 Hub；移除 `download.myagents.io` |
 | 邮件 | 按邮件计划在客户端实现（M1 `MailService`），与 Hub 无关 |
+| DSH | 下线：移除运行时选择项与下载，已有会话提示迁移 |
 | 模型、限制模式、IM、任务、知识库 | 不变 |
 
-## 4. 需要你决定的问题
+## 4. 已确定的决定（2026-12-01，用户确认）
 
-1. **邮件网关方案 A 是否保留？** 方案 A（固定出口网关）是之前为限制模式下的邮件设计的，需要一台额外的网关服务器。现在既然各人用自己的客户端和网络，建议改回"邮件连接按各人现有的限制模式校验"：本机出口 IP 不符就拒绝，并在文档里写明"仅 HTTP 代理时 IMAP 可能不经同一出口"这一限制；需要严格保证的人自行配置全局代理或 TUN 模式。
-2. **会话同步默认加密方式**：端到端（服务端看不到内容，丢恢复密钥就找不回）还是托管加密？账号同步计划已选"默认端到端、可选托管"，是否不变？
-3. **DSH**：fork 继续维护，还是下线？
-4. **App 更新**：迁到 Hub，还是继续用 GitHub Releases？
-5. **团队范围**：只供你和受邀成员（50 人内）还是以后开放注册？
-6. **Hub 是否开源**及许可。
+| 问题 | 决定 |
+|---|---|
+| 1. 邮件出口 | 撤回方案 A 固定出口网关，改回本机限制模式校验，并在文档和设置页写明"仅 HTTP 代理时 IMAP 可能不经同一出口"（邮件计划 `f6f19c4`） |
+| 2. 同步加密 | 默认端到端，可按类别改选托管 |
+| 3. DSH | **下线**：移除对 `hAcKlyc/MyAgents-dsh` 的依赖，用户改用内置 SDK 或 Claude Code / Codex；已有 DSH 会话给出迁移提示 |
+| 4. App 更新 | 先继续用 GitHub Releases；Hub 分发服务上线后再迁移更新清单 |
+| 5. 使用范围 | 仅受邀成员（50 人内），不做计费和对外服务条款 |
+| 6. 许可 | Hub 闭源（私有仓库），以后再决定是否开源 |
 
 ## 5. 直接建成需要什么
 
@@ -136,12 +139,12 @@ AgenTeam-Protocol（Hub API + Agent 网络协议 fork）
 ## 6. 与在途工作的关系
 
 - **账号同步计划**：就是本文 §2.1、§2.3 的详细设计，已做的决定全部保留。
-- **邮件**：完全在客户端；M0 继续真机验收，M1 按邮件计划做 `MailService`。方案 A 是否保留见 §4 问题 1。
+- **邮件**：完全在客户端；M0 继续真机验收，M1 按邮件计划做 `MailService`，出口按本机限制模式校验。
 - **AgenTeam-Skills**：继续作为 Skill 源仓库，Hub 在其上做索引与分发。
 
 ## 7. 风险
 
 - **运维**：多了一台需要监控、备份、证书续期和安全更新的服务器。
 - **合规**：手机号、邮箱和（托管模式下的）会话内容属于个人信息，需要隐私政策；数据存放在香港，访问来自大陆，涉及数据出境规则。
-- **上游许可**：协议包 Apache-2.0 可 fork；DSH 的许可需在 fork 前核实。
+- **上游许可**：协议包 Apache-2.0 可 fork。
 - **同步数据量**：长会话历史较大，需单会话 / 单账号上限，附件暂不同步。
