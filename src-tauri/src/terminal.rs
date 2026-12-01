@@ -273,6 +273,16 @@ pub async fn close_all_terminals(state: &Arc<TerminalManager>) -> TerminalCleanu
 }
 
 /// Clean up a single terminal session: kill child, abort reader task.
+
+/// Mirrors `SKILL_DATA_ROOT_ENV` / `SKILL_DATA_DIR_NAME` in `src/shared/skillData.ts`
+/// (pinned by `skillData.parity.test.ts`).
+const SKILL_DATA_ROOT_ENV: &str = "AGENTEAM_SKILL_DATA_ROOT";
+const SKILL_DATA_DIR_NAME: &str = "skill-data";
+
+fn skill_data_root() -> Option<std::path::PathBuf> {
+    crate::app_dirs::myagents_data_dir().map(|dir| dir.join(SKILL_DATA_DIR_NAME))
+}
+
 fn cleanup_session(
     session: TerminalSession,
     terminal_id: &str,
@@ -506,6 +516,11 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
         cmd.env("AGENTEAM_PORT", port.to_string());
     }
     crate::external_cli::inject_internal_token_builder(cmd);
+    // Skill scripts find their personal data folder through the same variable
+    // the Sidecar publishes (src/shared/skillData.ts).
+    if let Some(root) = skill_data_root() {
+        cmd.env(SKILL_DATA_ROOT_ENV, root);
+    }
 
     // 4. Suppress zsh PROMPT_EOL_MARK (%) — the partial-line indicator that appears
     //    when zsh thinks the cursor is not at column 0 on startup. Previous fixes

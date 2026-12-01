@@ -492,6 +492,7 @@ import {
   isCurrentImBridgeToolSurfaceInstalled,
   setBackgroundAgentPermissionMode,
 } from './agent-session';
+import { installSkillDataRootEnv } from './session-core/skill-data-env';
 import type { ProviderEnv } from './provider-types';
 import { getHomeDirOrNull } from './utils/platform';
 import { getScriptDir } from './utils/runtime';
@@ -2177,6 +2178,9 @@ async function main() {
   //      coincidence where the old ordering depended on pre-warm's 500ms
   //      debounce outlasting the few µs between these two calls.
   setSidecarPort(port);
+  // Skill scripts find their personal data folder through this variable;
+  // publish it before any session or external runtime can spawn.
+  installSkillDataRootEnv();
 
   // ── Deferred init state ─────────────────────────────────────────────────
   // Everything heavy (skill seed, socks bridge, initializeAgent, external

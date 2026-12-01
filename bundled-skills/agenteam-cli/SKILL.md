@@ -219,9 +219,9 @@ agenteam diagnose runtime dsh                           # 资源校验、当前�
 
 ```bash
 agenteam skill list [--verbose]                          # 已装 skill（全局 + 项目级）
-agenteam skill info <name>                              # 某 skill 的详情
+agenteam skill info <name>                              # 某 skill 的详情（含个人数据目录 dataDir）
 agenteam skill add <source> [--scope user|project] [--plugin X] [--skill Y] [--force] [--dry-run]
-agenteam skill remove <name>                            # 删除
+agenteam skill remove <name> [--purge-data]             # 删除；默认保留个人数据目录，--purge-data 一并删除
 agenteam skill enable <name>                            # 启用
 agenteam skill disable <name>                           # 禁用非 Required Skill；Required System Skill 会拒绝
 agenteam skill sync [name ...]                           # 预览 ~/.claude/skills 的导入候选，不写入
@@ -243,6 +243,8 @@ agenteam skill sync [name ...] --apply                   # 导入选定候选；
 | `file:///absolute/path/private.skill` | 本地 file URL |
 
 本地来源会物化复制到 AgenTeam 管理目录，不保留 source symlink；`--dry-run` 只解析和预览，不写目标或 staging。
+
+**Skill 个人数据目录**：Skill 产生的用户数据（如报销用途库、偏好）必须写到 `$AGENTEAM_SKILL_DATA_ROOT/<skill 名称>/`，不要写进 Skill 自己的安装目录——`skill add --force` 更新会整体替换安装目录。这个目录在更新和 `skill remove` 时都保留，只有 `skill remove --purge-data` 才删除。编写或修改 Skill 脚本时按此约定读写；首次写入时自行创建目录。
 
 **不支持**：`.tar.gz/.tgz`、GitLab、私有仓库、git SSH。
 

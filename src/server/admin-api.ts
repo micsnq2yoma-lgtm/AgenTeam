@@ -1,3 +1,4 @@
+import { purgeSkillDataDir, skillDataDirExists, skillDataDirFor } from './session-core/skill-data-env';
 import { readChannelIdentities, projectConfiguredChannel, projectScopedChannels } from './utils/channel-discovery';
 import { nextAgentNetworkExposureRevision } from "../shared/config-types";
 import { MODEL_ADD_OPTIONS_HELP } from '../shared/modelAddOptions';
@@ -4194,7 +4195,9 @@ one skill before enabling or removing it.`,
 
 Read-only. --scope user|project selects a scope; --workspace PATH selects the
 project workspace. --json returns frontmatter and body with identity/scope
-metadata in data. Use skill list for enabled state; inspecting does not enable it.`,
+metadata in data, plus dataDir/dataDirExists for the Skill's personal data
+folder under $AGENTEAM_SKILL_DATA_ROOT, which updates and removal keep.
+Use skill list for enabled state; inspecting does not enable it.`,
   'skill/add': `agenteam skill add <source> — Install a skill
 
 Sources: GitHub owner/repo or URL, HTTPS .zip, local directory, .zip or .skill.
@@ -4206,8 +4209,9 @@ response before retrying; use skill enable explicitly as needed.`,
   'skill/remove': `agenteam skill remove <name> — Uninstall an installed skill
 
 --scope user|project and --workspace PATH select the original skill owner.
---dry-run previews removal; --json returns the result in data.
-Use skill list/info to select the exact name and scope before removing.`,
+The Skill's personal data folder ($AGENTEAM_SKILL_DATA_ROOT/<name>) is kept;
+--purge-data also deletes it. --dry-run previews removal; --json returns the
+result in data. Use skill list/info to select the exact name and scope first.`,
   'skill/enable': `agenteam skill enable <name> — Enable an installed skill
 
 --scope user|project and --workspace PATH select the skill owner. --json returns
@@ -6891,7 +6895,14 @@ export async function handleSkillInfo(payload: {
     `/api/skill/${encodeURIComponent(folderName)}?scope=${scope}${scope === 'project' ? `&agentDir=${encodeURIComponent(workspacePath!)}` : ''}`,
   );
   if (json.success) {
-    return { success: true, data: json.skill ?? null };
+    const dataDir = skillDataDirFor(folderName);
+    const skill = json.skill && typeof json.skill === 'object' ? json.skill as Record<string, unknown> : null;
+    return {
+      success: true,
+      data: skill
+        ? { ...skill, dataDir, dataDirExists: dataDir ? await skillDataDirExists(dataDir) : false }
+        : null,
+    };
   }
   return { success: false, error: String(json.error ?? 'Skill not found') };
 }
@@ -7181,6 +7192,7 @@ export async function handleSkillRemove(payload: {
   scope?: 'user' | 'project';
   workspacePath?: string;
   dryRun?: boolean;
+  purgeData?: boolean;
 }): Promise<AdminResponse> {
   if (!payload.name) return { success: false, error: 'name is required' };
   if (payload.scope !== undefined && payload.scope !== 'user' && payload.scope !== 'project') return { success: false, error: 'Invalid skill scope' };
@@ -7196,13 +7208,40 @@ export async function handleSkillRemove(payload: {
     if ((preview.json.skill as { systemOwned?: boolean } | undefined)?.systemOwned) {
       return { success: false, error: 'System Skill is read-only' };
     }
-    return { success: true, data: { name: payload.name, folderName, scope, dryRun: true }, hint: `Preview only: would remove ${scope} skill "${folderName}"` };
+    const dataDir = skillDataDirFor(folderName);
+    const dataDirExists = dataDir ? await skillDataDirExists(dataDir) : false;
+    return {
+      success: true,
+      data: { name: payload.name, folderName, scope, dryRun: true, dataDir, dataDirExists, purgeData: payload.purgeData === true },
+      hint: `Preview only: would remove ${scope} skill "${folderName}"${dataDirExists ? (payload.purgeData ? ` and delete its data folder ${dataDir}` : `; its data folder ${dataDir} would be kept`) : ''}`,
+    };
   }
   const { json } = await sidecarSelf(
     `/api/skill/${encodeURIComponent(folderName)}?scope=${scope}${scope === 'project' ? `&agentDir=${encodeURIComponent(workspacePath!)}` : ''}`,
     'DELETE',
   );
-  if (json.success) return { success: true, data: { name: payload.name } };
+  if (json.success) {
+    const dataDir = skillDataDirFor(folderName);
+    if (!dataDir || !(await skillDataDirExists(dataDir))) {
+      return { success: true, data: { name: payload.name, dataDir, dataPurged: false } };
+    }
+    if (payload.purgeData) {
+      try {
+        await purgeSkillDataDir(dataDir);
+      } catch (error) {
+        return {
+          success: false,
+          error: `Skill removed, but its data folder was not deleted: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      return { success: true, data: { name: payload.name, dataDir, dataPurged: true } };
+    }
+    return {
+      success: true,
+      data: { name: payload.name, dataDir, dataPurged: false },
+      hint: `Kept the Skill's personal data at ${dataDir}; reinstalling the Skill reuses it. Delete that folder yourself if it is no longer needed.`,
+    };
+  }
   return {
     success: false,
     error: String(json.error ?? 'Failed to remove skill'),

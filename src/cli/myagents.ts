@@ -141,6 +141,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         key === 'clear-mcp-override' ||
         key === 'clear-trigger' ||
         key === 'purge' ||
+        key === 'purge-data' ||
         key === 'stdin' ||
         key === 'active' ||
         key === 'archived' ||
@@ -4450,7 +4451,7 @@ export function buildRequestBody(
       };
     }
     if (action === 'remove' || action === 'info' || action === 'enable' || action === 'disable') {
-      return { name: rest[0] || flags.name, scope: flags.scope as string | undefined, workspacePath: flags.workspace, ...(action === 'remove' ? { dryRun: flags.dryRun === true } : {}) };
+      return { name: rest[0] || flags.name, scope: flags.scope as string | undefined, workspacePath: flags.workspace, ...(action === 'remove' ? { dryRun: flags.dryRun === true, purgeData: flags.purgeData === true } : {}) };
     }
     if (action === 'sync') {
       return { apply: flags.apply === true, names: rest };
