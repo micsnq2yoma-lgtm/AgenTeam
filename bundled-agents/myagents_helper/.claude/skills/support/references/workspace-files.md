@@ -16,7 +16,7 @@
 ## 取证
 
 ```bash
-myagents status --json
+agenteam status --json
 rg -n "cmd_workspace|workspace_files|DirectoryPanel|SimpleChatInput|FilePreviewModal|RichDocViewer|WorkspaceTree|workspace:files-changed|watch_start|watch_stop|Unsupported file type|File type not supported|symlink|resolve_existing_inside_workspace" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -180
 rg -n "\\[AppErrorBoundary\\]|\\[REACT\\] \\[ERROR\\]" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -80
 ```

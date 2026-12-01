@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
 import { channelMessageSchema } from '../shared/channelMessage';
 /**
- * myagents — Self-Configuration CLI for AgenTeam
+ * agenteam — Self-Configuration CLI for AgenTeam
  *
  * Parses local CLI concerns and forwards stateful work to the Sidecar Admin
  * API. This source is bundled into the app; HOME launchers contain no copy of
@@ -86,7 +86,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
   const repeatable = new Set(['args', 'env', 'headers', 'models', 'model-names', 'image', 'file']);
 
   // PRD 0.2.18 cross-review fix (Codex): added short-flag → long-flag mapping
-  // so `myagents session send <sid> -p "..."` works as documented in PRD §3.1
+  // so `agenteam session send <sid> -p "..."` works as documented in PRD §3.1
   // and SKILL.md. Only specific aliases are mapped; bare `-` prefixed positional
   // args remain valid (none of the current commands actually use bare-`-`
   // positional, but the explicit allow-list keeps the door open if needed).
@@ -356,7 +356,7 @@ function camelCase(s: string): string {
  * 422.
  *
  * If `value` is non-empty, returns it (narrowed to `string`). If empty,
- * exits 1 with a `myagents <command>` usage line for the AI to follow.
+ * exits 1 with a `agenteam <command>` usage line for the AI to follow.
  *
  * `flagAlternative` documents the `--<flag>` form a caller can use as a
  * workaround when shell quoting drops a positional.
@@ -374,7 +374,7 @@ function requirePositional(
     {
       code: 'ARGUMENT_REQUIRED',
       error: `${command} requires <${argName}>.`,
-      suggestedCommand: `myagents ${command} <${argName}>${flagAlternative ? ` --${flagAlternative} <${argName}>` : ''}`,
+      suggestedCommand: `agenteam ${command} <${argName}>${flagAlternative ? ` --${flagAlternative} <${argName}>` : ''}`,
     },
     1,
   );
@@ -384,9 +384,9 @@ function requirePositional(
 // Help text
 // ---------------------------------------------------------------------------
 
-export const TOP_HELP = `myagents — AgenTeam product capabilities CLI
+export const TOP_HELP = `agenteam — AgenTeam product capabilities CLI
 
-Usage: myagents <command> [options]
+Usage: agenteam <command> [options]
 
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
@@ -432,86 +432,86 @@ Choose by intent:
   copy the complete qualified ID and use the same Session commands.
 
 Examples:
-  myagents mcp list
-  myagents mcp show playwright
-  myagents mcp add --id playwright --type stdio --command npx --args @playwright/mcp@latest
-  myagents mcp enable playwright --scope both
-  myagents mcp oauth discover notion-mcp
-  myagents mcp oauth start notion-mcp
-  myagents vision readme
-  myagents vision analyze --image myagents_files/screenshot.png --prompt "Summarize the UI state"
-  myagents speech transcribe --file myagents_files/meeting.m4a
-  myagents model list
-  myagents model set-key deepseek sk-xxx
-  myagents skill list
-  myagents skill add vercel-labs/skills --skill react-best-practices
-  myagents skill add https://github.com/anthropics/skills --plugin document-skills
-  myagents skill add ./private-skill --dry-run
-  myagents skill add "npx skills add foo/bar --skill baz" --force
-  myagents skill remove my-skill
-  myagents skill sync
-  myagents task readme
-  myagents goal get
-  myagents goal create --objective-file goal-objective.txt --max-executions 12
-  myagents goal update --status complete
-  myagents runtime list                       # see installed runtimes + install hints
-  myagents runtime describe codex             # models + permission modes
-  myagents runtime diagnose codex             # auth / features / MCP / apps / env snapshot (issue #194)
-  myagents diagnose runtime codex             # alias for runtime diagnose
-  myagents agent list --archived              # archived Agent workspaces
-  myagents agent create --workspacePath /absolute/path --json
-  myagents agent current --json               # compact current context diagnostic
-  myagents agent show <agentId>                # identity + effective defaults
-  myagents agent network-diagnose --json      # protocol/devices/connection state
-  myagents session list --agent <agentId>      # recent reusable contexts
-  myagents session start --agent <agentId> -p "review this" # fresh context
-  myagents session get <sessionId> --limit 5 --json
-  myagents agent archive <agent-id>
-  myagents agent unarchive <agent-id>
-  myagents task list --query "review" --limit 20
-  myagents task get <taskId>            # returns metadata + docs paths
+  agenteam mcp list
+  agenteam mcp show playwright
+  agenteam mcp add --id playwright --type stdio --command npx --args @playwright/mcp@latest
+  agenteam mcp enable playwright --scope both
+  agenteam mcp oauth discover notion-mcp
+  agenteam mcp oauth start notion-mcp
+  agenteam vision readme
+  agenteam vision analyze --image myagents_files/screenshot.png --prompt "Summarize the UI state"
+  agenteam speech transcribe --file myagents_files/meeting.m4a
+  agenteam model list
+  agenteam model set-key deepseek sk-xxx
+  agenteam skill list
+  agenteam skill add vercel-labs/skills --skill react-best-practices
+  agenteam skill add https://github.com/anthropics/skills --plugin document-skills
+  agenteam skill add ./private-skill --dry-run
+  agenteam skill add "npx skills add foo/bar --skill baz" --force
+  agenteam skill remove my-skill
+  agenteam skill sync
+  agenteam task readme
+  agenteam goal get
+  agenteam goal create --objective-file goal-objective.txt --max-executions 12
+  agenteam goal update --status complete
+  agenteam runtime list                       # see installed runtimes + install hints
+  agenteam runtime describe codex             # models + permission modes
+  agenteam runtime diagnose codex             # auth / features / MCP / apps / env snapshot (issue #194)
+  agenteam diagnose runtime codex             # alias for runtime diagnose
+  agenteam agent list --archived              # archived Agent workspaces
+  agenteam agent create --workspacePath /absolute/path --json
+  agenteam agent current --json               # compact current context diagnostic
+  agenteam agent show <agentId>                # identity + effective defaults
+  agenteam agent network-diagnose --json      # protocol/devices/connection state
+  agenteam session list --agent <agentId>      # recent reusable contexts
+  agenteam session start --agent <agentId> -p "review this" # fresh context
+  agenteam session get <sessionId> --limit 5 --json
+  agenteam agent archive <agent-id>
+  agenteam agent unarchive <agent-id>
+  agenteam task list --query "review" --limit 20
+  agenteam task get <taskId>            # returns metadata + docs paths
                                         # (task.md is canonical; retained
                                         #  legacy docs are listed if present)
-  myagents task comments <taskId> --limit 50
-  myagents task comment <taskId> --body-file result.md
-  myagents task append-session <taskId> <sessionId>
-  myagents task run <taskId>
-  myagents task start <taskId>          # resume a stopped schedule
-  myagents task stop <taskId>           # pause schedule and active execution
-  myagents task runs <taskId> --limit 5
-  myagents task exit --reason "goal achieved" # only inside an eligible Task run
-  myagents task run-now <taskId>        # bypass Detector; does not change checkpoint
-  myagents task rerun <taskId>
-  myagents task trigger validate --spec-file trigger.json
-  myagents task trigger test <taskId> --expect quiet|activate
+  agenteam task comments <taskId> --limit 50
+  agenteam task comment <taskId> --body-file result.md
+  agenteam task append-session <taskId> <sessionId>
+  agenteam task run <taskId>
+  agenteam task start <taskId>          # resume a stopped schedule
+  agenteam task stop <taskId>           # pause schedule and active execution
+  agenteam task runs <taskId> --limit 5
+  agenteam task exit --reason "goal achieved" # only inside an eligible Task run
+  agenteam task run-now <taskId>        # bypass Detector; does not change checkpoint
+  agenteam task rerun <taskId>
+  agenteam task trigger validate --spec-file trigger.json
+  agenteam task trigger test <taskId> --expect quiet|activate
     # Test does not commit AgenTeam checkpoint/Activation state, but the local
     # command really runs and its own external side effects are not rolled back.
-  myagents task check-now <taskId>
-  myagents task reset-checkpoint <taskId>
-  myagents task create-direct --name "review PR" \\
+  agenteam task check-now <taskId>
+  agenteam task reset-checkpoint <taskId>
+  agenteam task create-direct --name "review PR" \\
       --taskMdContent "Review this PR and verify the acceptance criteria" \\
       --runtime codex --model gpt-5.2 --permissionMode full-auto
     # Per-task runtime/model/permissionMode overrides — consult
-    #   myagents runtime list  +  myagents runtime describe <runtime>
+    #   agenteam runtime list  +  agenteam runtime describe <runtime>
     # before choosing values. Omit any flag to inherit the agent workspace default.
       --workspaceId proj --workspacePath /path/to/proj \\
       --name "Space Issue #123" --taskMdContent-file task.md
       --message "completed Space issue"
-  myagents record list
-  myagents plugin list
-  myagents cc-plugin list
-  myagents cc-plugin install anthropics/example-plugin
-  myagents cc-plugin install file:///path/to/dev-plugin
-  myagents cc-plugin enable my-plugin
-  myagents version
-  myagents reload
+  agenteam record list
+  agenteam plugin list
+  agenteam cc-plugin list
+  agenteam cc-plugin install anthropics/example-plugin
+  agenteam cc-plugin install file:///path/to/dev-plugin
+  agenteam cc-plugin enable my-plugin
+  agenteam version
+  agenteam reload
 
-Run 'myagents <command> --help' for details on a specific command.`;
+Run 'agenteam <command> --help' for details on a specific command.`;
 
 export function publicCliHelp(positional: string[]): string | undefined {
   const group = positional[0];
   if (!group) {
-    return `myagents — AgenTeam local external CLI\n\nUsage: myagents <public-command> [options]\n\nPublic commands:\n${EXTERNAL_CLI_PUBLIC_COMMANDS.map((command) => `  myagents ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
+    return `agenteam — AgenTeam local external CLI\n\nUsage: agenteam <public-command> [options]\n\nPublic commands:\n${EXTERNAL_CLI_PUBLIC_COMMANDS.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
   }
   const publicGroups = new Set([
     'status',
@@ -527,8 +527,8 @@ export function publicCliHelp(positional: string[]): string | undefined {
   if (matched && matched.commandLength === positional.length) {
     const invokedCommand = positional.slice(0, matched.commandLength).join(' ');
     const usage = matched.capability.usage.replace(
-      `myagents ${matched.capability.command}`,
-      `myagents ${invokedCommand}`,
+      `agenteam ${matched.capability.command}`,
+      `agenteam ${invokedCommand}`,
     );
     const allowedFlags = matched.capability.flags.length > 0
       ? matched.capability.flags.map(flag => `--${flag}`).join(', ')
@@ -539,7 +539,7 @@ export function publicCliHelp(positional: string[]): string | undefined {
     const matching = EXTERNAL_CLI_PUBLIC_COMMANDS.filter(
       (command) => command === group || command.startsWith(`${group} `),
     );
-    return `${group} — public external CLI commands\n\n${matching.map((command) => `  myagents ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
+    return `${group} — public external CLI commands\n\n${matching.map((command) => `  agenteam ${command}`).join('\n')}\n\nExternal use requires the AgenTeam app to be running, External Calls enabled in Settings, and MYAGENTS_API_TOKEN set.`;
   }
   return undefined;
 }
@@ -763,7 +763,7 @@ export function adminHttpErrorResult(
       code: 'SESSION_SIDECAR_REQUIRED',
       error: 'Reload requires a Session Sidecar; the current Global Sidecar does not own session runtime state.',
       suggestion: 'Run the command from an active AgenTeam chat session, or open its help for details.',
-      suggestedCommand: 'myagents reload --help',
+      suggestedCommand: 'agenteam reload --help',
     };
   }
   return {
@@ -930,7 +930,7 @@ export function printResult(
     const missing = data.missingKeys as string[] | undefined;
     if (missing && missing.length > 0) {
       console.log(`\nDeclared but unconfigured: ${missing.join(', ')}`);
-      console.log(`  → Run: myagents tool env ${String(data.name)} set ${missing[0]}=<value>`);
+      console.log(`  → Run: agenteam tool env ${String(data.name)} set ${missing[0]}=<value>`);
     }
     if (result.hint) console.log(`\n${result.hint}`);
     return;
@@ -988,7 +988,7 @@ export function printResult(
     if (data.dispatchedAt) {
       console.log(`  dispatched: ${formatCronInstantWithUtc(data.dispatchedAt, resolveLocalTimezone())}`);
     }
-    console.log(`  runs:    myagents cron runs ${data.taskId ?? '<id>'} --limit 1`);
+    console.log(`  runs:    agenteam cron runs ${data.taskId ?? '<id>'} --limit 1`);
     return;
   }
   if ((group === 'cron' || group === 'task') && action === 'stop') {
@@ -999,7 +999,7 @@ export function printResult(
     console.log(`  status: ${status}`);
     printTaskNextExecution(data?.nextExecutionAt);
     if (status === 'blocked') {
-      console.log(`  restart: myagents task rerun ${taskId}`);
+      console.log(`  restart: agenteam task rerun ${taskId}`);
     }
     return;
   }
@@ -1199,7 +1199,7 @@ export function printResult(
     if (messages.length === 0) console.log('(no readable text messages)');
     if (session.hasMoreBefore === true && messages[0]?.id) {
       console.log(
-        `Earlier: myagents session get ${String(session.id)} --before ${String(messages[0].id)}`,
+        `Earlier: agenteam session get ${String(session.id)} --before ${String(messages[0].id)}`,
       );
     }
     return;
@@ -1215,7 +1215,7 @@ export function printResult(
     } else {
       console.log('  result:  AgenTeam will push the target turn result back as a <myagents-session-event type="send.result"> block.');
     }
-    console.log(`  follow-up: myagents session send ${String(result.sessionId ?? '<sessionId>')} -p "<prompt>"`);
+    console.log(`  follow-up: agenteam session send ${String(result.sessionId ?? '<sessionId>')} -p "<prompt>"`);
     console.log('  observation: start/send already return the result automatically; use watch for separately observed work.');
     return;
   }
@@ -1242,7 +1242,7 @@ export function printResult(
     return;
   }
   if (group === 'diagnose') {
-    // `myagents diagnose runtime <type>` — sugar for `runtime diagnose`.
+    // `agenteam diagnose runtime <type>` — sugar for `runtime diagnose`.
     printRuntimeDiagnose(result.data as Record<string, unknown>);
     return;
   }
@@ -1320,7 +1320,7 @@ export function printResult(
     const docs = (task.docs as Record<string, unknown> | undefined) ?? {};
     if (docs.taskMd) console.log(`  task.md: ${String(docs.taskMd)}`);
     printTaskNextExecution(task.nextExecutionAt ?? data.nextExecutionAt);
-    console.log(`  inspect: myagents task get ${String(task.id ?? task.taskId ?? '<taskId>')}`);
+    console.log(`  inspect: agenteam task get ${String(task.id ?? task.taskId ?? '<taskId>')}`);
     return;
   }
 
@@ -1421,7 +1421,7 @@ function formatDetectorOccurredAt(value: unknown): string {
  *     task_id:   <uuid>
  *     name:      <string>
  *     docs_path: ~/.agenteam/tasks/<uuid>/
- *     dispatch:  myagents task run <uuid>
+ *     dispatch:  agenteam task run <uuid>
  */
 function printTaskCreateResult(data: Record<string, unknown>): void {
   // Handler returns { task, dispatched?, runResult? } — `task` is the full
@@ -1472,7 +1472,7 @@ function printTaskCreateResult(data: Record<string, unknown>): void {
 
   const nextSteps = data?.nextSteps as Record<string, string> | undefined;
   const isAttached = task?.dispatchOrigin === 'attached-session';
-  const dispatch = nextSteps?.dispatch ?? (!isAttached && id ? `myagents task run ${id}` : '');
+  const dispatch = nextSteps?.dispatch ?? (!isAttached && id ? `agenteam task run ${id}` : '');
   if (dispatch) console.log(`  dispatch:  ${dispatch}`);
   const inspect = nextSteps?.inspect;
   if (inspect && isAttached) console.log(`  inspect:   ${inspect}`);
@@ -1495,7 +1495,7 @@ function singleLine(value: unknown): string {
 
 
 /**
- * Format `myagents runtime list` output.
+ * Format `agenteam runtime list` output.
  *
  * Structure each row as `runtime  installed  version  displayName`, with
  * non-installed rows following up on the next line with the install hint.
@@ -1518,11 +1518,11 @@ function printRuntimeList(rows: Array<Record<string, unknown>>): void {
     if (hint) console.log(`    \u2192 ${String(hint)}`);
   }
   console.log('');
-  console.log('Describe a runtime:  myagents runtime describe <runtime>');
+  console.log('Describe a runtime:  agenteam runtime describe <runtime>');
 }
 
 /**
- * Format `myagents runtime describe <runtime>` output.
+ * Format `agenteam runtime describe <runtime>` output.
  *
  * Show the four things an AI needs before choosing override values:
  *   - install state (version string when installed, install hint otherwise)
@@ -1548,7 +1548,7 @@ function printRuntimeDescribe(data: Record<string, unknown>): void {
     console.log(`  ${String(discovery.message ?? 'Model list is temporarily unavailable.')}`);
   } else if (models.length === 0) {
     console.log(runtime === 'dsh'
-      ? '  Models come from the selected Provider. Run: myagents model list'
+      ? '  Models come from the selected Provider. Run: agenteam model list'
       : '  (none reported — runtime may not be installed, or has no static model list)');
   } else {
     for (const m of models) {
@@ -1581,7 +1581,7 @@ function printRuntimeDescribe(data: Record<string, unknown>): void {
 }
 
 /**
- * Format `myagents diagnose runtime <type>` output.
+ * Format `agenteam diagnose runtime <type>` output.
  *
  * Five sections: header (runtime + version + installed state) + auth + features
  * + mcpServers + apps + effectiveEnv. Each section reports `unsupported` or an
@@ -1723,7 +1723,7 @@ function printRuntimeDiagnose(data: Record<string, unknown>): void {
 }
 
 /**
- * Format `myagents agent show <id>` output.
+ * Format `agenteam agent show <id>` output.
  *
  * Exposes the resolved defaults an AI would need to decide whether a task
  * override is meaningful or a no-op. Keys are printed one-per-line with
@@ -1765,7 +1765,7 @@ function printAgentShow(data: Record<string, unknown>): void {
   console.log(`  Claude plugins: ${fmt(defaults.enabledPluginIds)}`);
   console.log(`  official tools: ${fmt(defaults.enabledOfficialToolIds)}`);
   console.log('');
-  console.log('Describe this runtime:  myagents runtime describe <runtime>');
+  console.log('Describe this runtime:  agenteam runtime describe <runtime>');
 }
 
 /**
@@ -1841,7 +1841,7 @@ function printMcpList(servers: Array<Record<string, unknown>>): void {
 }
 
 /**
- * Format `myagents mcp show <id>` output.
+ * Format `agenteam mcp show <id>` output.
  *
  * Parallels printAgentShow — prints the user-visible config + enable state
  * (global / per-project) for a single server. Env and headers are rendered
@@ -2262,7 +2262,7 @@ function printCronStatus(data: Record<string, unknown>): void {
     console.log(`Next execution: ${formatCronInstantWithUtc(data.nextExecutionAt, localTz)}`);
   }
   if (data.lastExecutedAt || data.nextExecutionAt) {
-    console.log(`Display timezone: ${localTz} (${timezoneOffset(Date.now(), localTz, 'utc')}); per-task cron tz is shown by 'myagents cron list'.`);
+    console.log(`Display timezone: ${localTz} (${timezoneOffset(Date.now(), localTz, 'utc')}); per-task cron tz is shown by 'agenteam cron list'.`);
   }
 }
 
@@ -2586,10 +2586,10 @@ function printTaskDetail(task: Record<string, unknown>): void {
 
   // Footer — next-step hints so the AI / user doesn't have to guess
   console.log('\nNext steps:');
-  console.log('  myagents task update-status <id> <status> [--message ...]  # transition state machine');
-  console.log('  myagents task run <id>                                     # dispatch immediately');
-  console.log('  myagents task rerun <id>                                   # re-arm stopped/blocked task');
-  console.log('  myagents task --help                                       # full Task CLI reference');
+  console.log('  agenteam task update-status <id> <status> [--message ...]  # transition state machine');
+  console.log('  agenteam task run <id>                                     # dispatch immediately');
+  console.log('  agenteam task rerun <id>                                   # re-arm stopped/blocked task');
+  console.log('  agenteam task --help                                       # full Task CLI reference');
 }
 
 function printThoughtList(thoughts: Array<Record<string, unknown>>): void {
@@ -2760,8 +2760,8 @@ function printAnydocResult(action: string, result: Record<string, unknown>): voi
     console.log(`AnyDoc job accepted: ${jobId}`);
     console.log(`Status: ${state}`);
     console.log(`Output when ready: ${String(output.documentPath ?? '(unknown)')}`);
-    console.log(`→ Run: myagents anydoc status ${jobId}`);
-    console.log(`→ Run: myagents anydoc cancel ${jobId}`);
+    console.log(`→ Run: agenteam anydoc status ${jobId}`);
+    console.log(`→ Run: agenteam anydoc cancel ${jobId}`);
     return;
   }
   console.log(`AnyDoc job: ${jobId}`);
@@ -2813,8 +2813,8 @@ async function waitForAnydocJob(
   let lastStage = '';
   const onInterrupt = () => {
     console.error(`AnyDoc wait interrupted; job ${jobId} is still app-owned and was not cancelled.`);
-    console.error(`→ Run: myagents anydoc status ${jobId}`);
-    console.error(`→ Run: myagents anydoc cancel ${jobId}`);
+    console.error(`→ Run: agenteam anydoc status ${jobId}`);
+    console.error(`→ Run: agenteam anydoc cancel ${jobId}`);
     process.exit(130);
   };
   process.once('SIGINT', onInterrupt);
@@ -2827,7 +2827,7 @@ async function waitForAnydocJob(
           success: false,
           code: 'DOCUMENT_PROTOCOL_ERROR',
           error: 'The status response did not contain the expected document job.',
-          suggestion: `Retry with myagents anydoc status ${jobId}.`,
+          suggestion: `Retry with agenteam anydoc status ${jobId}.`,
         };
       }
       const state = String(job.state ?? '');
@@ -2906,8 +2906,8 @@ function printSpeechResult(action: string, result: Record<string, unknown>): voi
     console.log(`Speech job accepted: ${jobId}`);
     console.log(`Status: ${state}`);
     console.log(`Output when ready: ${String(output.transcriptMarkdownPath ?? '(unknown)')}`);
-    console.log(`→ Run: myagents speech status ${jobId}`);
-    console.log(`→ Run: myagents speech cancel ${jobId}`);
+    console.log(`→ Run: agenteam speech status ${jobId}`);
+    console.log(`→ Run: agenteam speech cancel ${jobId}`);
     return;
   }
   console.log(`Speech job: ${jobId}`);
@@ -2936,8 +2936,8 @@ async function waitForSpeechJob(
   let lastStage = '';
   const onInterrupt = () => {
     console.error(`Speech wait interrupted; job ${jobId} is still app-owned and was not cancelled.`);
-    console.error(`→ Run: myagents speech status ${jobId}`);
-    console.error(`→ Run: myagents speech cancel ${jobId}`);
+    console.error(`→ Run: agenteam speech status ${jobId}`);
+    console.error(`→ Run: agenteam speech cancel ${jobId}`);
     process.exit(130);
   };
   process.once('SIGINT', onInterrupt);
@@ -2950,7 +2950,7 @@ async function waitForSpeechJob(
           success: false,
           code: 'SPEECH_PROTOCOL_ERROR',
           error: 'The status response did not contain the expected speech job.',
-          suggestion: `Retry with myagents speech status ${jobId}.`,
+          suggestion: `Retry with agenteam speech status ${jobId}.`,
         };
       }
       const state = String(job.state ?? '');
@@ -3157,9 +3157,9 @@ export function buildRoute(group: string, action: string, rest: string[]): strin
     const oauthAction = rest[0] || 'status';
     return `mcp/oauth/${oauthAction}`;
   }
-  // Tool readmes: `myagents task readme`, compatibility `cron readme`,
-  // `myagents im readme`, `myagents widget ...`,
-  // `myagents thought readme`. `thought` is included so the AI's natural
+  // Tool readmes: `agenteam task readme`, compatibility `cron readme`,
+  // `agenteam im readme`, `agenteam widget ...`,
+  // `agenteam thought readme`. `thought` is included so the AI's natural
   // generalization from cron/im/widget readme doesn't 404 — the server returns
   // a brief "no separate readme" message redirecting back to the prompt brief.
   if (action === 'readme' && (group === 'task' || group === 'cron' || group === 'im' || group === 'widget' || group === 'thought')) {
@@ -3171,7 +3171,7 @@ export function buildRoute(group: string, action: string, rest: string[]): strin
     if (action === 'update') return 'goal/update';
   }
   // `widget` only exists for readme lookup — any form of invocation
-  // (`myagents widget`, `myagents widget chart`, `myagents widget readme chart`)
+  // (`agenteam widget`, `agenteam widget chart`, `agenteam widget readme chart`)
   // routes to the same handler. The handler parses modules from the payload.
   if (group === 'widget') {
     return 'readme/widget';
@@ -3234,7 +3234,7 @@ export function validateCliCommand(
       suggestion: isRetiredDocumentDraft
         ? 'Use the published local document conversion command group.'
         : 'List the commands supported by this AgenTeam build.',
-      suggestedCommand: isRetiredDocumentDraft ? 'myagents anydoc --help' : 'myagents --help',
+      suggestedCommand: isRetiredDocumentDraft ? 'agenteam anydoc --help' : 'agenteam --help',
     };
   }
   if (helpMode && positional.length === 1) return undefined;
@@ -3254,7 +3254,7 @@ export function validateCliCommand(
       return {
         code: 'SUBCOMMAND_REQUIRED',
         error: `Missing subcommand for: ${positional.join(' ')}`,
-        suggestedCommand: `myagents ${group} --help`,
+        suggestedCommand: `agenteam ${group} --help`,
       };
     }
   }
@@ -3264,7 +3264,7 @@ export function validateCliCommand(
     code: 'UNKNOWN_COMMAND',
     error: `Unknown command: ${command}`,
     suggestion: `List the published ${group} commands and retry with one of them.`,
-    suggestedCommand: `myagents ${group} --help`,
+    suggestedCommand: `agenteam ${group} --help`,
   };
 }
 
@@ -3290,8 +3290,8 @@ export function validateDryRunSupport(
   if (DRY_RUN_PREVIEW_COMMANDS.has(command)) return undefined;
   return {
     code: 'DRY_RUN_UNSUPPORTED',
-    error: `myagents ${command} does not support --dry-run. No changes were applied.`,
-    suggestion: `Read myagents ${command} --help; remove --dry-run only when ready to run the command.`,
+    error: `agenteam ${command} does not support --dry-run. No changes were applied.`,
+    suggestion: `Read agenteam ${command} --help; remove --dry-run only when ready to run the command.`,
   };
 }
 
@@ -3315,12 +3315,12 @@ export function validateInternalCliInvocation(positional: string[], flags: Recor
   const unknown = Object.keys(flags).find(flag => !globals.has(flag) && !allowed.has(flag));
   if (unknown) return {
     code: 'UNKNOWN_FLAG',
-    error: `Unknown flag for '${positional.join(' ') || 'myagents'}': ${flagSpelling(flags, unknown)}.`,
-    suggestion: `Run myagents ${positional.slice(0, 2).join(' ')} --help for supported options.`,
+    error: `Unknown flag for '${positional.join(' ') || 'agenteam'}': ${flagSpelling(flags, unknown)}.`,
+    suggestion: `Run agenteam ${positional.slice(0, 2).join(' ')} --help for supported options.`,
   };
   if (!groupHelp && ((action === 'readme' && group !== 'widget' && positional.length > 2)
     || (['status', 'version', 'reload'].includes(group ?? '') && positional.length > 1))) {
-    return { code: 'ARGUMENT_INVALID', error: 'Unexpected positional arguments.', suggestion: `Run myagents ${group} --help.` };
+    return { code: 'ARGUMENT_INVALID', error: 'Unexpected positional arguments.', suggestion: `Run agenteam ${group} --help.` };
   }
   if (!groupHelp && publicLeaf && publicLeaf.capability.maxPositionals !== undefined) {
     const maximum = route === 'task/create-direct' ? 1 : publicLeaf.capability.maxPositionals;
@@ -3344,7 +3344,7 @@ export function validateExternalCliInvocation(
       ? {
         code: 'UNKNOWN_FLAG',
         error: `Unknown public CLI flag: ${flagSpelling(flags, unsupported)}.`,
-        suggestion: 'Run myagents --help for the supported public commands.',
+        suggestion: 'Run agenteam --help for the supported public commands.',
       }
       : undefined;
   }
@@ -3358,7 +3358,7 @@ export function validateExternalCliInvocation(
         ? {
           code: 'UNKNOWN_FLAG',
           error: `Unknown public CLI flag: ${flagSpelling(flags, unsupported)}.`,
-          suggestion: `Run myagents ${group} --help for the supported public commands.`,
+          suggestion: `Run agenteam ${group} --help for the supported public commands.`,
         }
         : undefined;
     }
@@ -3370,13 +3370,13 @@ export function validateExternalCliInvocation(
       return {
         code: 'SUBCOMMAND_REQUIRED',
         error: `Missing subcommand for: ${positional.join(' ')}`,
-        suggestedCommand: `myagents ${group} --help`,
+        suggestedCommand: `agenteam ${group} --help`,
       };
     }
     return {
       code: 'UNKNOWN_COMMAND',
       error: `Unknown public command: ${positional.join(' ')}`,
-      suggestion: 'Run myagents --help for the supported public commands.',
+      suggestion: 'Run agenteam --help for the supported public commands.',
     };
   }
   const unsupported = Object.keys(flags).find(
@@ -3386,7 +3386,7 @@ export function validateExternalCliInvocation(
     return {
       code: 'UNKNOWN_FLAG',
       error: `Unknown flag for '${matched.capability.command}': ${flagSpelling(flags, unsupported)}.`,
-      suggestion: `Run myagents ${matched.capability.command} --help for the supported flags.`,
+      suggestion: `Run agenteam ${matched.capability.command} --help for the supported flags.`,
     };
   }
 
@@ -3443,7 +3443,7 @@ function resolveImMediaFilePath(
     return exitAgentCliError(flags, {
       code: 'FILE_COUNT_INVALID',
       error: 'im send-media accepts exactly one --file <path>.',
-      suggestion: 'Run `myagents im send-media --help`, then retry with one absolute file path.',
+      suggestion: 'Run `agenteam im send-media --help`, then retry with one absolute file path.',
     });
   }
 
@@ -3456,7 +3456,7 @@ function resolveImMediaFilePath(
     return exitAgentCliError(flags, {
       code: 'FILE_REQUIRED',
       error: 'im send-media requires --file <path>.',
-      suggestion: 'Run `myagents im send-media --help`, then retry with one absolute file path.',
+      suggestion: 'Run `agenteam im send-media --help`, then retry with one absolute file path.',
     });
   }
 
@@ -3673,7 +3673,7 @@ function resolveSessionPromptText(
       {
         code: 'PROMPT_REQUIRED',
         error: `session ${action} requires --prompt "<text>" or --prompt-file <path>`,
-        suggestedCommand: `myagents session ${action} --help`,
+        suggestedCommand: `agenteam session ${action} --help`,
       },
       3,
     );
@@ -3689,8 +3689,8 @@ function resolveSessionPromptText(
             '-p / --prompt content contains newlines; use --prompt-file so shells preserve the complete request.',
           suggestedCommand:
             action === 'send'
-              ? 'myagents session send <sessionId> --prompt-file <path>'
-              : 'myagents session start --agent <agentId> --prompt-file <path>',
+              ? 'agenteam session send <sessionId> --prompt-file <path>'
+              : 'agenteam session start --agent <agentId> --prompt-file <path>',
         },
         3,
       );
@@ -3704,8 +3704,8 @@ function resolveSessionPromptText(
           error: `-p / --prompt content is ${promptBytes} bytes, exceeds ${MAX_PROMPT_BYTES} (4 KB) limit.`,
           suggestedCommand:
             action === 'send'
-              ? 'myagents session send <sessionId> --prompt-file <path>'
-              : 'myagents session start --agent <agentId> --prompt-file <path>',
+              ? 'agenteam session send <sessionId> --prompt-file <path>'
+              : 'agenteam session start --agent <agentId> --prompt-file <path>',
         },
         3,
       );
@@ -3733,7 +3733,7 @@ function buildAnydocRequestBody(
       code: 'UNKNOWN_COMMAND',
       error: `Unknown AnyDoc command: ${action}`,
       suggestion: 'Inspect the published AnyDoc commands.',
-      suggestedCommand: 'myagents anydoc --help',
+      suggestedCommand: 'agenteam anydoc --help',
     });
   }
   const unsupported = Object.keys(flags).find(key => !allowed.has(key));
@@ -3741,9 +3741,9 @@ function buildAnydocRequestBody(
     const displayFlag = unsupported.replace(/[A-Z]/g, value => `-${value.toLowerCase()}`);
     return exitAgentCliError(flags, {
       code: unsupported === 'dryRun' ? 'DRY_RUN_UNSUPPORTED' : 'FLAG_UNSUPPORTED',
-      error: `myagents anydoc ${action} does not support --${displayFlag}.`,
+      error: `agenteam anydoc ${action} does not support --${displayFlag}.`,
       suggestion: 'Read the exact leaf help and retry with only documented options.',
-      suggestedCommand: `myagents anydoc ${action} --help`,
+      suggestedCommand: `agenteam anydoc ${action} --help`,
     });
   }
 
@@ -3754,7 +3754,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_FILE_COUNT_INVALID',
         error: 'anydoc convert requires exactly one --file <input>.',
         suggestion: 'Choose one supported local document and retry.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     if (rest.length > 0) {
@@ -3762,7 +3762,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_ARGUMENT_UNEXPECTED',
         error: `anydoc convert does not accept positional input: ${rest.join(' ')}`,
         suggestion: 'Pass the single input through --file <input>.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     if (flags.waitInvalidValue !== undefined) {
@@ -3770,7 +3770,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_WAIT_VALUE_INVALID',
         error: '--wait is a presence flag and does not accept true or false.',
         suggestion: 'Use bare --wait, or omit it for immediate acceptance.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     if (flags.output !== undefined && (typeof flags.output !== 'string' || !flags.output.trim())) {
@@ -3778,7 +3778,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_OUTPUT_PATH_INVALID',
         error: '--output requires a directory path.',
         suggestion: 'Pass an output root directory, not a document filename.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     if (flags.password !== undefined && typeof flags.password !== 'string') {
@@ -3786,7 +3786,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_PASSWORD_VALUE_REQUIRED',
         error: '--password requires a value.',
         suggestion: 'Pass the document password or omit --password.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     const source = files[0].trim();
@@ -3795,7 +3795,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_SOURCE_PATH_INVALID',
         error: 'anydoc convert accepts one local file path, not a URL.',
         suggestion: 'Choose a local file and retry.',
-        suggestedCommand: 'myagents anydoc convert --help',
+        suggestedCommand: 'agenteam anydoc convert --help',
       });
     }
     const pathMod = require('path') as typeof import('path');
@@ -3813,7 +3813,7 @@ function buildAnydocRequestBody(
       return exitAgentCliError(flags, {
         code: 'DOCUMENT_ARGUMENT_UNEXPECTED',
         error: 'anydoc list does not accept positional arguments.',
-        suggestedCommand: 'myagents anydoc list --help',
+        suggestedCommand: 'agenteam anydoc list --help',
       });
     }
     const rawLimit = flags.limit ?? '20';
@@ -3823,7 +3823,7 @@ function buildAnydocRequestBody(
         code: 'DOCUMENT_LIST_LIMIT_INVALID',
         error: '--limit must be an integer from 1 to 100.',
         suggestion: 'Retry with --limit 20 or another allowed value.',
-        suggestedCommand: 'myagents anydoc list --help',
+        suggestedCommand: 'agenteam anydoc list --help',
       });
     }
     return { limit };
@@ -3834,7 +3834,7 @@ function buildAnydocRequestBody(
       code: 'DOCUMENT_JOB_ID_REQUIRED',
       error: `anydoc ${action} requires exactly one <job-id>.`,
       suggestion: 'Copy the exact job ID from anydoc list.',
-      suggestedCommand: 'myagents anydoc list',
+      suggestedCommand: 'agenteam anydoc list',
     });
   }
   return { jobId: rest[0].trim() };
@@ -3858,7 +3858,7 @@ function buildSpeechRequestBody(
       code: 'UNKNOWN_COMMAND',
       error: `Unknown speech command: ${action}`,
       suggestion: 'Inspect the published speech commands.',
-      suggestedCommand: 'myagents speech --help',
+      suggestedCommand: 'agenteam speech --help',
     });
   }
   const unsupported = Object.keys(flags).find(key => !allowed.has(key));
@@ -3866,9 +3866,9 @@ function buildSpeechRequestBody(
     const displayFlag = unsupported.replace(/[A-Z]/g, value => `-${value.toLowerCase()}`);
     return exitAgentCliError(flags, {
       code: unsupported === 'dryRun' ? 'DRY_RUN_UNSUPPORTED' : 'FLAG_UNSUPPORTED',
-      error: `myagents speech ${action} does not support --${displayFlag}.`,
+      error: `agenteam speech ${action} does not support --${displayFlag}.`,
       suggestion: 'Session and Workspace scope are injected automatically; use only documented options.',
-      suggestedCommand: `myagents speech ${action} --help`,
+      suggestedCommand: `agenteam speech ${action} --help`,
     });
   }
   if (action === 'transcribe') {
@@ -3878,7 +3878,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_FILE_COUNT_INVALID',
         error: 'speech transcribe requires exactly one --file <input>.',
         suggestion: 'Choose one local audio/video attachment in the current Workspace.',
-        suggestedCommand: 'myagents speech transcribe --help',
+        suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
     if (rest.length > 0) {
@@ -3886,7 +3886,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_ARGUMENT_UNEXPECTED',
         error: `speech transcribe does not accept positional input: ${rest.join(' ')}`,
         suggestion: 'Pass the single input through --file <input>.',
-        suggestedCommand: 'myagents speech transcribe --help',
+        suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
     if (flags.waitInvalidValue !== undefined) {
@@ -3894,7 +3894,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_WAIT_VALUE_INVALID',
         error: '--wait is a presence flag and does not accept true or false.',
         suggestion: 'Use bare --wait, or omit it for immediate acceptance.',
-        suggestedCommand: 'myagents speech transcribe --help',
+        suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
     if (flags.output !== undefined && (typeof flags.output !== 'string' || !flags.output.trim())) {
@@ -3902,7 +3902,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_OUTPUT_PATH_INVALID',
         error: '--output requires a directory path.',
         suggestion: 'Pass an output root inside the current Workspace.',
-        suggestedCommand: 'myagents speech transcribe --help',
+        suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
     const source = files[0].trim();
@@ -3911,7 +3911,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_SOURCE_PATH_INVALID',
         error: 'speech transcribe accepts one local file path, not a URL.',
         suggestion: 'Choose a local attachment in the current Workspace.',
-        suggestedCommand: 'myagents speech transcribe --help',
+        suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
     const pathMod = require('path') as typeof import('path');
@@ -3927,7 +3927,7 @@ function buildSpeechRequestBody(
       return exitAgentCliError(flags, {
         code: 'SPEECH_ARGUMENT_UNEXPECTED',
         error: 'speech list does not accept positional arguments.',
-        suggestedCommand: 'myagents speech list --help',
+        suggestedCommand: 'agenteam speech list --help',
       });
     }
     const rawLimit = flags.limit ?? '20';
@@ -3937,7 +3937,7 @@ function buildSpeechRequestBody(
         code: 'SPEECH_LIST_LIMIT_INVALID',
         error: '--limit must be an integer from 1 to 100.',
         suggestion: 'Retry with --limit 20 or another allowed value.',
-        suggestedCommand: 'myagents speech list --help',
+        suggestedCommand: 'agenteam speech list --help',
       });
     }
     return { limit };
@@ -3947,7 +3947,7 @@ function buildSpeechRequestBody(
       code: 'SPEECH_JOB_ID_REQUIRED',
       error: `speech ${action} requires exactly one <job-id>.`,
       suggestion: 'Copy the exact job ID from speech list.',
-      suggestedCommand: 'myagents speech list',
+      suggestedCommand: 'agenteam speech list',
     });
   }
   return { jobId: rest[0].trim() };
@@ -3981,9 +3981,9 @@ function assertSupportedCronFlags(
   const displayFlag = unsupported.replace(/[A-Z]/g, value => `-${value.toLowerCase()}`);
   exitAgentCliError(flags, {
     code: 'FLAG_UNSUPPORTED',
-    error: `myagents cron ${action} does not support --${displayFlag}.`,
+    error: `agenteam cron ${action} does not support --${displayFlag}.`,
     suggestion: 'Retry with only the documented Cron fields; unsupported flags are never ignored.',
-    suggestedCommand: 'myagents cron readme',
+    suggestedCommand: 'agenteam cron readme',
   });
 }
 
@@ -3996,7 +3996,7 @@ export function buildRequestBody(
   if (group === 'kb') {
     const route = buildRoute(group, action, rest);
     if (!isKnowledgeCommand(route)) return exitAgentCliError(flags, {
-      code: 'UNKNOWN_COMMAND', error: 'Unknown knowledge command.', suggestedCommand: 'myagents kb --help',
+      code: 'UNKNOWN_COMMAND', error: 'Unknown knowledge command.', suggestedCommand: 'agenteam kb --help',
     });
     try {
       return buildKnowledgeInput(route, route.split('/').length === 3 ? rest.slice(1) : rest, flags);
@@ -4004,7 +4004,7 @@ export function buildRequestBody(
       return exitAgentCliError(flags, {
         code: 'KB_INVALID_INPUT',
         error: error instanceof Error ? error.message : 'Invalid knowledge command arguments.',
-        suggestedCommand: `myagents ${route.replaceAll('/', ' ')} --help`,
+        suggestedCommand: `agenteam ${route.replaceAll('/', ' ')} --help`,
       });
     }
   }
@@ -4061,7 +4061,7 @@ export function buildRequestBody(
         : '';
       if (!objective) {
         console.error('Error: goal create requires --objective-file <local-path>.');
-        console.error('  Usage: myagents goal create --objective-file goal-objective.txt');
+        console.error('  Usage: agenteam goal create --objective-file goal-objective.txt');
         process.exit(2);
       }
       const deadline = parseGoalDeadlineFlag(flags.deadline);
@@ -4086,7 +4086,7 @@ export function buildRequestBody(
       const status = ((flags.status as string | undefined) ?? '').trim();
       if (status !== 'complete' && status !== 'blocked') {
         console.error('Error: goal update requires --status complete|blocked.');
-        console.error('  Usage: myagents goal update --status complete');
+        console.error('  Usage: agenteam goal update --status complete');
         process.exit(2);
       }
       const reason = (
@@ -4102,7 +4102,7 @@ export function buildRequestBody(
   // CLI tool registry commands (PRD 0.2.36)
   if (group === 'tool') {
     if (action === 'add') {
-      // `myagents tool add <dir>` — dir is positional; --dir also accepted
+      // `agenteam tool add <dir>` — dir is positional; --dir also accepted
       return { dir: rest[0] ?? flags.dir, dryRun: flags.dryRun };
     }
     if (action === 'env') {
@@ -4243,7 +4243,7 @@ export function buildRequestBody(
           code: 'WORKSPACE_PATH_REQUIRED',
           error: 'agent create requires --workspacePath <absolute-path>.',
           suggestedCommand:
-            'myagents agent create --workspacePath /absolute/path --json',
+            'agenteam agent create --workspacePath /absolute/path --json',
         });
       }
       return { workspacePath };
@@ -4278,7 +4278,7 @@ export function buildRequestBody(
     return {};
   }
 
-  // Runtime discovery commands (v0.1.69+): `myagents runtime list|describe`
+  // Runtime discovery commands (v0.1.69+): `agenteam runtime list|describe`
   // Pure query endpoints — no body mutation — meant to be consulted BEFORE
   // choosing values for `task create-direct --runtime/--model/...`.
   if (group === 'runtime') {
@@ -4290,7 +4290,7 @@ export function buildRequestBody(
     };
     return {};
   }
-  // Sugar form: `myagents diagnose runtime <type>` (issue #194).
+  // Sugar form: `agenteam diagnose runtime <type>` (issue #194).
   if (group === 'diagnose' && action === 'runtime') {
     return {
       runtime: requirePositional(rest[0] ?? (flags.runtime as string | undefined), 'runtime', 'diagnose runtime', 'runtime'),
@@ -4386,12 +4386,12 @@ export function buildRequestBody(
   }
 
   // Generative UI widget readme. Accept any of:
-  //   myagents widget                         → action='list',    rest=[]           → modules=[]
-  //   myagents widget readme                  → action='readme',  rest=[]           → modules=[]
-  //   myagents widget readme chart            → action='readme',  rest=['chart']    → modules=['chart']
-  //   myagents widget readme chart interactive → rest=['chart','interactive']       → modules=['chart','interactive']
-  //   myagents widget chart                   → action='chart',   rest=[]           → modules=['chart']
-  //   myagents widget chart interactive       → action='chart',   rest=['interactive'] → modules=['chart','interactive']
+  //   agenteam widget                         → action='list',    rest=[]           → modules=[]
+  //   agenteam widget readme                  → action='readme',  rest=[]           → modules=[]
+  //   agenteam widget readme chart            → action='readme',  rest=['chart']    → modules=['chart']
+  //   agenteam widget readme chart interactive → rest=['chart','interactive']       → modules=['chart','interactive']
+  //   agenteam widget chart                   → action='chart',   rest=[]           → modules=['chart']
+  //   agenteam widget chart interactive       → action='chart',   rest=['interactive'] → modules=['chart','interactive']
   // Modules = positional args AFTER `widget`, minus any leading `readme`/`list` keyword.
   if (group === 'widget') {
     const candidates = [action, ...rest].filter(Boolean);
@@ -4470,7 +4470,7 @@ export function buildRequestBody(
     return {};
   }
 
-  // Task Center (v0.1.69) — covers all `myagents task <action>` subcommands.
+  // Task Center (v0.1.69) — covers all `agenteam task <action>` subcommands.
   //
   // Caller provenance is internal CLI metadata, never a user-settable flag.
   // The CLI process can observe its own Session identity; the Sidecar process
@@ -4672,7 +4672,7 @@ export function buildRequestBody(
           error:
             'External task creation cannot use --preselectedSessionId current.',
           suggestion:
-            'Pass an explicit Session id from `myagents session list --agent <agentId> --json`.',
+            'Pass an explicit Session id from `agenteam session list --agent <agentId> --json`.',
         });
       }
       // Resolve task.md body: `--taskMdFile` (industry-standard for long
@@ -4811,7 +4811,7 @@ export function buildRequestBody(
   if (group === 'record' || group === 'thought') {
     if (action === 'list') {
       if (group === 'thought' && flags.kind !== undefined) {
-        console.error('Error: thought list does not support --kind. Use myagents record list --kind text|audio.');
+        console.error('Error: thought list does not support --kind. Use agenteam record list --kind text|audio.');
         process.exit(1);
       }
       const kind = typeof flags.kind === 'string' ? flags.kind : undefined;
@@ -4925,7 +4925,7 @@ export function buildRequestBody(
           {
             code: 'AGENT_REQUIRED',
             error: 'session list requires --agent <agentId>.',
-            suggestedCommand: 'myagents agent list --json',
+            suggestedCommand: 'agenteam agent list --json',
           },
           3,
         );
@@ -4966,7 +4966,7 @@ export function buildRequestBody(
           {
             code: 'AGENT_REQUIRED',
             error: 'session start requires --agent <agentId>.',
-            suggestedCommand: 'myagents agent list --json',
+            suggestedCommand: 'agenteam agent list --json',
           },
           3,
         );
@@ -5057,12 +5057,12 @@ export function buildRequestBody(
     if (action === 'watch') {
       const targetSessionId = rest[0] ?? flags.targetSessionId ?? flags.to;
       if (typeof targetSessionId !== 'string' || !targetSessionId.trim() || rest.length > 1) {
-        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch requires exactly one Session reference.', suggestedCommand: 'myagents session watch --help' });
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch requires exactly one Session reference.', suggestedCommand: 'agenteam session watch --help' });
       }
       const unsupportedFlag = ['prompt', 'promptFile', 'then', 'thenFile', 'thenPrompt', 'thenPromptFile']
         .find((key) => flags[key] !== undefined);
       if (unsupportedFlag) {
-        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch does not accept prompt/then flags. Use `myagents session send` to ask the target session to do new work.' });
+        return exitAgentCliError(flags, { code: 'ARGUMENT_INVALID', error: 'session watch does not accept prompt/then flags. Use `agenteam session send` to ask the target session to do new work.' });
       }
       return { targetSessionId: targetSessionId.trim() };
     }
@@ -5180,7 +5180,7 @@ export function normalizeScheduleFlag(
     const kind = obj.kind;
     if (kind === 'loop') {
       console.error('Error: Cron Loop has retired. Use Goal Mode instead:');
-      console.error('  myagents goal create --objective-file <path>');
+      console.error('  agenteam goal create --objective-file <path>');
       process.exit(2);
     }
     if (kind !== 'at' && kind !== 'every' && kind !== 'cron') {
@@ -5311,8 +5311,8 @@ function resolvePreselectedSessionId(
     return exitAgentCliError(flags, {
       code: 'TASK_SESSION_REQUIRED',
       error: '--preselectedSessionId requires current or a Session id.',
-      suggestion: 'Pass `--preselectedSessionId current` inside an AgenTeam Session, or use an id from `myagents session list --agent <agentId> --json`.',
-      suggestedCommand: 'myagents session list --agent <agentId> --json',
+      suggestion: 'Pass `--preselectedSessionId current` inside an AgenTeam Session, or use an id from `agenteam session list --agent <agentId> --json`.',
+      suggestedCommand: 'agenteam session list --agent <agentId> --json',
     });
   }
   const value = raw.trim();
@@ -5322,8 +5322,8 @@ function resolvePreselectedSessionId(
   return exitAgentCliError(flags, {
     code: 'CURRENT_SESSION_UNAVAILABLE',
     error: '--preselectedSessionId current requires MYAGENTS_SESSION_ID.',
-    suggestion: 'Run this command inside an AgenTeam Session, or pass an explicit id from `myagents session list --agent <agentId> --json`.',
-    suggestedCommand: 'myagents session list --agent <agentId> --json',
+    suggestion: 'Run this command inside an AgenTeam Session, or pass an explicit id from `agenteam session list --agent <agentId> --json`.',
+    suggestedCommand: 'agenteam session list --agent <agentId> --json',
   });
 }
 
@@ -5344,8 +5344,8 @@ function validateTaskSessionBinding(
     exitAgentCliError(flags, {
       code: 'TASK_SESSION_REQUIRED',
       error: '--runMode single-session requires --preselectedSessionId current|<session-id>.',
-      suggestion: 'Use `current` inside AgenTeam, or choose a materialized id from `myagents session list --agent <agentId> --json`.',
-      suggestedCommand: 'myagents session list --agent <agentId> --json',
+      suggestion: 'Use `current` inside AgenTeam, or choose a materialized id from `agenteam session list --agent <agentId> --json`.',
+      suggestedCommand: 'agenteam session list --agent <agentId> --json',
     });
   }
 }
@@ -5531,7 +5531,7 @@ function buildTaskEndConditions(
  * to `{ desktop: true }` via serde so omitting it is the right behavior.
  *
  * Flags supported:
- *   --notificationBotChannelId <bot-id>     IM bot id (see `myagents im channels`)
+ *   --notificationBotChannelId <bot-id>     IM bot id (see `agenteam im channels`)
  *   --notificationBotThread <chat-id>       Override bot routing thread / channel
  *   --notificationDesktop true|false        Toggle desktop notification (default true)
  *   --notificationEvents execution,...     Optional replacement event filter;
@@ -5589,7 +5589,7 @@ function buildNotificationFromFlags(
       return exitAgentCliError(flags, {
         code: 'NOTIFICATION_CHANNEL_INVALID',
         error:
-          '--notificationBotChannelId requires a bot id (e.g. --notificationBotChannelId feishu_main). See: myagents im channels',
+          '--notificationBotChannelId requires a bot id (e.g. --notificationBotChannelId feishu_main). See: agenteam im channels',
       });
     }
     out.botChannelId = channel;
@@ -5736,7 +5736,7 @@ if (!process.env.VITEST) {
             error: message,
             suggestion:
               'Check the command leaf help and retry with explicit, non-empty flag values.',
-            suggestedCommand: `myagents ${rawArgs
+            suggestedCommand: `agenteam ${rawArgs
               .slice(0, 4)
               .filter((arg) => !arg.startsWith('-'))
               .join(' ')} --help`,

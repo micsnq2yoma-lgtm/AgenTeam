@@ -375,7 +375,7 @@ grep -E '\[(record|recording|speech)\]|RECORDING_|SPEECH_' ~/.myagents/logs/unif
 
 - `RECORDING_*` 优先检查平台权限、设备 identity 与 PipeWire/WASAPI/ScreenCaptureKit；模型重装不能修复 capture 问题。
 - `SPEECH_RESOURCE_*` / `SPEECH_MODEL_*` 检查 native manifest、共享 ORT、签名 manifest、pack hash 与最小加载。
-- Agent 的 `SPEECH_JOB_NOT_FOUND` 先回到原发起 Session 执行 `myagents speech list`；不要要求暴露全局 job 列表。
+- Agent 的 `SPEECH_JOB_NOT_FOUND` 先回到原发起 Session 执行 `agenteam speech list`；不要要求暴露全局 job 列表。
 - 音频 artifact 已存在但 transcript 为空时，确认该 Record 是否只需要用户手动点击“开始转录”；缺少自动 backfill 本身不一定是故障。
 
 排查过程中不要把用户音频、转录全文或 `~/.myagents/records/` 打包进日志附件。

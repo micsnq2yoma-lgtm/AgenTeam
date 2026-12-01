@@ -1117,7 +1117,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 //
 // System skills are different: they encode flow-level contracts that
 // must evolve in lockstep with Rust / CLI / shape changes. Example:
-// `/task-implement` used to call `myagents task update-progress <id>
+// `/task-implement` used to call `agenteam task update-progress <id>
 // "..."`; when we removed that CLI in v0.1.69+ the skill had to update
 // in the same release, else existing users' AI calls would fail with
 // "unknown command". The seed-once path can't deliver updates — we
@@ -1129,7 +1129,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "82";
+const SYSTEM_SKILLS_VERSION: &str = "83";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1182,7 +1182,7 @@ const SYSTEM_SKILLS: &[&str] = &[
     // v18: tool-creator — meta-skill for the CLI tool registry (PRD 0.2.36
     // cli_first_tool_registry). Teaches AI to author standards-compliant
     // Agent-CLI tools (tool.json + entry + readme/--help contract) and
-    // register them via `myagents tool add`. System skill because its
+    // register them via `agenteam tool add`. System skill because its
     // contract must track the registry's server-side validation (800-char
     // description cap, reserved names) in lockstep.
     "tool-creator",
@@ -1194,7 +1194,7 @@ const SYSTEM_SKILLS: &[&str] = &[
     "agenteam-memory-molt",
     // v65: knowledge base retrieval for Sessions with bound libraries, and the
     // curator workflow targeted by the managed knowledge curation Task. Both
-    // document the `myagents kb` surface and must track it in lockstep.
+    // document the `agenteam kb` surface and must track it in lockstep.
     "agenteam-knowledge",
     "agenteam-knowledge-curator",
     // v66: builds and maintains the assistant's USER.md profile from materials the
@@ -1705,7 +1705,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "82");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "83");
         assert!(SYSTEM_SKILLS.contains(&"cuse"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"cuse"));
         assert!(SYSTEM_SKILLS.contains(&"agenteam-task-alignment"));
@@ -1717,7 +1717,7 @@ mod system_skills_tests {
             assert!(REQUIRED_SYSTEM_SKILLS.contains(&name));
         }
         let knowledge = include_str!("../../bundled-skills/agenteam-knowledge/SKILL.md");
-        assert!(knowledge.contains("myagents kb search"));
+        assert!(knowledge.contains("agenteam kb search"));
         assert!(knowledge.contains("kb://"));
         let bundled = include_str!("../../bundled-skills/agenteam-cli/SKILL.md");
         let anydoc = include_str!("../../bundled-skills/agenteam-anydoc/SKILL.md");
@@ -1728,27 +1728,27 @@ mod system_skills_tests {
             .expect("agenteam-cli frontmatter");
         assert!(!description.to_ascii_lowercase().contains("anydoc"));
         assert!(bundled.contains("AnyDoc"));
-        assert!(bundled.contains("myagents anydoc --help"));
+        assert!(bundled.contains("agenteam anydoc --help"));
         assert!(bundled.contains("/agenteam-anydoc"));
-        assert!(anydoc.contains("myagents anydoc convert --file <input>"));
+        assert!(anydoc.contains("agenteam anydoc convert --file <input>"));
         assert!(bundled.contains("/agenteam-speech-recognition"));
-        assert!(speech.contains("myagents speech transcribe --file <input>"));
+        assert!(speech.contains("agenteam speech transcribe --file <input>"));
         assert!(!speech.contains("--session-id"));
-        assert!(!bundled.contains("myagents space"));
-        assert!(bundled.contains("myagents agent network-diagnose"));
+        assert!(!bundled.contains("agenteam space"));
+        assert!(bundled.contains("agenteam agent network-diagnose"));
         assert!(bundled.contains("只有精确 leaf help 明确声明支持的命令才使用 `--dry-run`"));
-        assert!(bundled.contains("myagents goal create --objective-file goal-objective.txt"));
+        assert!(bundled.contains("agenteam goal create --objective-file goal-objective.txt"));
         assert!(bundled.contains("workspace 或系统 temp 均可"));
         assert!(bundled.contains("--max-executions <正整数>"));
         assert!(bundled.contains("agenteam-task-automation"));
-        assert!(bundled.contains("myagents task start <taskId>"));
-        assert!(bundled.contains("myagents agent current --json"));
+        assert!(bundled.contains("agenteam task start <taskId>"));
+        assert!(bundled.contains("agenteam agent current --json"));
         assert!(bundled.contains("enabled/runtime/runtimeConfig/providerId/model/permissionMode"));
         assert!(bundled.contains("--providerId X --model X"));
         assert!(bundled.contains("--query X --limit N"));
-        assert!(bundled.contains("myagents record create"));
+        assert!(bundled.contains("agenteam record create"));
         assert!(bundled.contains("--sourceRecordId X"));
-        assert!(!bundled.contains("myagents thought create '...'"));
+        assert!(!bundled.contains("agenteam thought create '...'"));
         assert!(!bundled.contains("--sourceThoughtId X"));
         assert!(bundled.contains("没有 30 天恢复或 undelete 承诺"));
         assert!(!bundled.contains("myagents-sensor"));
@@ -1760,7 +1760,7 @@ mod system_skills_tests {
         assert!(automation.contains("--startAt"));
         assert!(automation.contains("默认在 `run` 后约 2 秒"));
         assert!(automation.contains("没有 30 天恢复承诺"));
-        assert!(automation.contains("myagents task readme"));
+        assert!(automation.contains("agenteam task readme"));
         assert!(automation.contains("--maxExecutions 1"));
         assert!(automation.contains("`data.receipt`"));
         assert!(automation.contains("`changed: false`"));
@@ -1957,7 +1957,7 @@ mod system_skills_tests {
         assert!(helper.contains("`/tool-install`"));
         assert!(support.contains("先用 `/agenteam-docs` 确认正确产品预期"));
         assert!(support.contains("不读取 `~/.agenteam/credentials/`"));
-        assert!(!support.contains("myagents space"));
+        assert!(!support.contains("agenteam space"));
         assert!(tool_install.contains("MYAGENTS_NPM_GLOBAL_PREFIX"));
         assert!(tool_install.contains("不写 Agent-CLI Registry"));
     }

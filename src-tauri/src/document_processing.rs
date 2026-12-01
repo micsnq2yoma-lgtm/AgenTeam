@@ -645,9 +645,9 @@ impl DocumentProcessingManager {
             DocumentServiceError::new(
                 "DOCUMENT_UNSUPPORTED_FORMAT",
                 "The source extension is not in the supported document/image allowlist.",
-                "Run `myagents anydoc convert --help` to see supported formats.",
+                "Run `agenteam anydoc convert --help` to see supported formats.",
             )
-            .with_command("myagents anydoc convert --help")
+            .with_command("agenteam anydoc convert --help")
         })?;
         let output_root = resolve_output_root(
             request.output_root.as_deref(),
@@ -686,7 +686,7 @@ impl DocumentProcessingManager {
                 "The document conversion queue is full (16 jobs).",
                 "Wait for an existing job to finish or cancel one, then retry.",
             )
-            .with_command("myagents anydoc list"));
+            .with_command("agenteam anydoc list"));
         }
         let (job_id, staging_dir, public_dir) = reserve_job_identity(&output_root, &state.jobs)?;
         let output_root_identity = same_file::Handle::from_path(&output_root).map_err(|_| {
@@ -2535,7 +2535,7 @@ fn resolve_output_root(
             "Choose an output root; the tool creates <job-id>/document.md inside it.",
         )
         .with_command(format!(
-            "myagents anydoc convert --file <input> --output \"{}\"",
+            "agenteam anydoc convert --file <input> --output \"{}\"",
             parent.display()
         )));
     }
@@ -2769,9 +2769,9 @@ fn validate_job_id(value: &str) -> Result<(), DocumentServiceError> {
         Err(DocumentServiceError::new(
             "DOCUMENT_JOB_ID_INVALID",
             "The job ID must look like YYYYMMDD_<12 lowercase hex>.",
-            "Copy the job ID from `myagents anydoc list` and retry.",
+            "Copy the job ID from `agenteam anydoc list` and retry.",
         )
-        .with_command("myagents anydoc list"))
+        .with_command("agenteam anydoc list"))
     }
 }
 
@@ -3565,7 +3565,7 @@ fn job_not_found(job_id: &str) -> DocumentServiceError {
         format!("Document job {job_id} was not found."),
         "List recent jobs and copy the exact ID.",
     )
-    .with_command("myagents anydoc list")
+    .with_command("agenteam anydoc list")
 }
 fn manager_unavailable() -> DocumentServiceError {
     DocumentServiceError::new(
@@ -3589,7 +3589,7 @@ fn cancelled_error() -> DocumentJobError {
         retryable: true,
         recovery_hint: Some(RecoveryHint {
             message: "Submit the source again to create a new job.".into(),
-            recovery_command: Some("myagents anydoc convert --file <input>".into()),
+            recovery_command: Some("agenteam anydoc convert --file <input>".into()),
         }),
     }
 }
@@ -3600,7 +3600,7 @@ fn interrupted_error(job_id: &str) -> DocumentJobError {
         retryable: true,
         recovery_hint: Some(RecoveryHint {
             message: "Submit the conversion again; interrupted jobs are not resumed.".into(),
-            recovery_command: Some("myagents anydoc convert --file <input>".into()),
+            recovery_command: Some("agenteam anydoc convert --file <input>".into()),
         }),
     }
 }
@@ -3609,12 +3609,12 @@ fn worker_error(job_id: &str, code: &str, retryable: bool) -> DocumentJobError {
         "DOCUMENT_PASSWORD_REQUIRED" => (
             "This document is encrypted and requires --password.",
             "Submit a new job with the document password.",
-            Some("myagents anydoc convert --file <input> --password <password>"),
+            Some("agenteam anydoc convert --file <input> --password <password>"),
         ),
         "DOCUMENT_PASSWORD_INVALID" => (
             "The supplied document password is incorrect.",
             "Check the password and submit a new job.",
-            Some("myagents anydoc convert --file <input> --password <password>"),
+            Some("agenteam anydoc convert --file <input> --password <password>"),
         ),
         "DOCUMENT_ENCRYPTION_SCHEME_UNSUPPORTED" => (
             "This document encryption scheme is not supported.",
@@ -3624,22 +3624,22 @@ fn worker_error(job_id: &str, code: &str, retryable: bool) -> DocumentJobError {
         "DOCUMENT_UNSUPPORTED_FORMAT" => (
             "This file format is not supported by the local document converter.",
             "Inspect the supported formats and choose one local file.",
-            Some("myagents anydoc convert --help"),
+            Some("agenteam anydoc convert --help"),
         ),
         "DOCUMENT_RESOURCE_LIMIT" => (
             "The document exceeds a fixed processing safety limit.",
             "Choose a smaller document or split it before retrying.",
-            Some("myagents anydoc convert --help"),
+            Some("agenteam anydoc convert --help"),
         ),
         "DOCUMENT_SOURCE_IN_USE" => (
             "The source file is in use and cannot be copied.",
             "Close the application writing the file and submit it again.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_SOURCE_CHANGED" | "DOCUMENT_INPUT_READ_FAILED" => (
             "The source changed or became unreadable while the private snapshot was being copied.",
             "Wait for the source application to finish saving, then submit a new job.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_NO_USABLE_CONTENT" | "DOCUMENT_OCR_NO_TEXT" => (
             "No usable text could be recovered from this document.",
@@ -3649,7 +3649,7 @@ fn worker_error(job_id: &str, code: &str, retryable: bool) -> DocumentJobError {
         "DOCUMENT_MALFORMED" => (
             "The document is damaged or could not be parsed safely.",
             "Open the source in its native application, resave it, and retry.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_RESOURCE_MISSING"
         | "DOCUMENT_RESOURCE_INVALID"
@@ -3664,34 +3664,34 @@ fn worker_error(job_id: &str, code: &str, retryable: bool) -> DocumentJobError {
         "DOCUMENT_TIMEOUT" => (
             "The conversion exceeded the 30 minute job deadline.",
             "Split the document into a smaller input and submit a new job.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_WORKER_CRASHED"
         | "DOCUMENT_WORKER_START_FAILED"
         | "DOCUMENT_WORKER_PROTOCOL_ERROR" => (
             "The isolated document Worker exited or failed its private protocol.",
             "Restart MyAgents if the error repeats, then submit a new job.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_PUBLISH_FAILED" | "DOCUMENT_STAGING_WRITE_FAILED" => (
             "The converted artifact could not be published safely.",
             "Check output permissions and free disk space, then submit a new job.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_OUTPUT_COLLISION" => (
             "The reserved output job directory was created by another process before publish.",
             "Submit the conversion again to reserve a new unique job directory.",
-            Some("myagents anydoc convert --file <input>"),
+            Some("agenteam anydoc convert --file <input>"),
         ),
         "DOCUMENT_OUTPUT_PATH_UNSAFE" | "DOCUMENT_OUTPUT_PERMISSION_DENIED" => (
             "The output directory changed or is no longer writable.",
             "Choose a stable writable output directory and submit a new job.",
-            Some("myagents anydoc convert --file <input> --output <directory>"),
+            Some("agenteam anydoc convert --file <input> --output <directory>"),
         ),
         _ => (
             "The document could not be converted safely.",
             "Inspect this terminal job, then submit a new job after correcting the source.",
-            Some("myagents anydoc status <job-id>"),
+            Some("agenteam anydoc status <job-id>"),
         ),
     };
     DocumentJobError {

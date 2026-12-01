@@ -90,9 +90,9 @@ fn config_path() -> Result<PathBuf, String> {
 
 fn launcher_path() -> String {
     let file_name = if cfg!(windows) {
-        "myagents.cmd"
+        format!("{}.cmd", crate::cli::CLI_COMMAND_NAME)
     } else {
-        "myagents"
+        crate::cli::CLI_COMMAND_NAME.to_string()
     };
     crate::app_dirs::myagents_data_dir()
         .map(|dir| dir.join("bin").join(file_name))

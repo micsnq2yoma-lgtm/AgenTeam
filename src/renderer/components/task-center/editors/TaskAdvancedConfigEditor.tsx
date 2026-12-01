@@ -194,7 +194,7 @@ export function TaskAdvancedConfigEditor(props: Props) {
   //
   // The runtimeConfig scrub now reuses `buildRuntimeChangePatch` so it's in
   // lockstep with the agent-level confirmRuntimeChange / Settings /
-  // Launcher / `myagents agent set runtime` paths.
+  // Launcher / `agenteam agent set runtime` paths.
   //
   // No-op guard compares the complete catalog identity. Codex system CLI and
   // managed provider share a RuntimeType but not model/permission vocabularies,

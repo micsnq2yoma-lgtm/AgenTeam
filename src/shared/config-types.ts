@@ -1073,7 +1073,7 @@ export interface AppConfig {
   defaultIntegratedRuntime?: 'claude-agent-sdk' | 'dsh';
   experimentalSplitView?: boolean; // 实验性：文件预览在右侧分屏而非弹窗
   /** 实验室：用户注册 CLI 工具注册表（PRD 0.2.36）。默认关。
-   *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 myagents CLI
+   *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 agenteam CLI
    *  本身以及 cron / task / widget / thought 等已发布 CLI 能力。 */
   cliToolRegistryEnabled?: boolean;
   /** 实验室：显示 Team AI 面板入口。默认关闭；只控制导航，不停用 Agent 或 Channel。 */

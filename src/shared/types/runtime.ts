@@ -408,7 +408,7 @@ export const RUNTIME_CONFIG_PER_RUNTIME_FIELDS = [
  * Build the `{ runtime, runtimeConfig }` patch to apply when an agent's
  * runtime is being changed. Centralizes the "drop non-portable fields"
  * policy so every callsite (in-chat switch, Settings panel, Launcher
- * selector, `myagents agent set runtime <v>` CLI) behaves identically.
+ * selector, `agenteam agent set runtime <v>` CLI) behaves identically.
  *
  * Returns `runtimeConfig: undefined` instead of `{}` when scrubbing empties
  * the object so the caller's atomic-merge logic doesn't persist a noise
@@ -499,7 +499,7 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
 //
 // These mirror the `PermissionMode` string union in `src/server/agent-session.ts`
 // (`'auto' | 'plan' | 'fullAgency' | 'custom'`). Exposing them here lets
-// `myagents runtime describe builtin` show the same allowlist other runtimes
+// `agenteam runtime describe builtin` show the same allowlist other runtimes
 // expose — otherwise the discovery flow returns an empty permissionModes list
 // for builtin and the AI caller has no way to know what values `--permissionMode`
 // accepts without reading source code.

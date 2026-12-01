@@ -255,7 +255,7 @@ export async function handleAdminSessionStart(
           message: outcome.reason ?? 'admission acknowledgement was not confirmed',
         },
         recoveryHint: {
-          recoveryCommand: `myagents session list --agent ${agentId}`,
+          recoveryCommand: `agenteam session list --agent ${agentId}`,
           message: 'Check whether the new Session materialized; do not automatically resend.',
         },
       },

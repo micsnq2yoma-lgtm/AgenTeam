@@ -1,6 +1,6 @@
 // Session Inbox admin API handler — POST /api/session/inbox (PRD 0.2.18 §5.2).
 //
-// 由 CLI `myagents session send` 通过 sidecar admin API 调用。流程:
+// 由 CLI `agenteam session send` 通过 sidecar admin API 调用。流程:
 //   1. 解析 body: { toSessionId, prompt, replyBack }
 //   2. 推导 caller label(从本 sidecar 的 session metadata)
 //   3. 构造 PendingInboxMessage(kind=Request)

@@ -1,6 +1,6 @@
 // Session Inbox module (PRD 0.2.18)
 //
-// 实现 session 间异步消息通道——AI 通过 `myagents session send` CLI 命令
+// 实现 session 间异步消息通道——AI 通过 `agenteam session send` CLI 命令
 // 把 prompt 投递给另一个 session,target 处理后回应自动推回 caller。
 //
 // 关键设计(详见 specs/prd/prd_0.2.18_session_inbox.md):

@@ -31,7 +31,7 @@ describe('systemReminder', () => {
     expect(parsed.kind).toBe(PROVIDER_HANDOFF_TAG);
     expect(parsed.visibleText).toBe('接着之前的对话继续。');
     expect(parsed.body).toContain('previousSessionId: session-old');
-    expect(parsed.body).toContain('myagents session get <previousSessionId>');
+    expect(parsed.body).toContain('agenteam session get <previousSessionId>');
     expect(parsed.body).toContain('previousProvider: Anthropic');
     // A model id cannot close the envelope or forge the tag.
     expect(raw.match(/<\/system-reminder>/g)).toHaveLength(1);
@@ -116,7 +116,7 @@ describe('systemReminder', () => {
     expect(parsed.body).toContain('taskMdPath: /tmp/a&amp;b/task.md');
     expect(parsed.body).toContain('author: Agent &lt;one&gt;');
     expect(parsed.body).toContain(
-      '`myagents task comment task-1 --body-file <reply-file> --reply-to comment-1 --json`',
+      '`agenteam task comment task-1 --body-file <reply-file> --reply-to comment-1 --json`',
     );
     expect(parsed.visibleText).toBe('只处理第一个问题');
     expect(parsed.body).not.toContain('<myagents-session-event');
@@ -299,7 +299,7 @@ describe('systemReminder', () => {
     const parsed = parseLeadingSystemReminder(raw);
 
     expect(parsed.body).toContain('disabled autonomous Goal termination');
-    expect(parsed.body).not.toContain('myagents goal update --status');
+    expect(parsed.body).not.toContain('agenteam goal update --status');
     expect(parsed.visibleText).toBe('Continue');
   });
 

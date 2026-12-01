@@ -190,7 +190,7 @@ describe('Session observation CLI', () => {
   });
 });
 
-describe('myagents CLI port authority', () => {
+describe('agenteam CLI port authority', () => {
   it('keeps --port above inherited Session or Rust-injected Global ports', () => {
     expect(resolveCliPort('32003', '32002')).toBe('32003');
     expect(resolveCliPort(undefined, '32002')).toBe('32002');
@@ -343,7 +343,7 @@ describe('public external CLI declaration', () => {
       const aliases = 'aliases' in capability ? capability.aliases : [];
       for (const command of [capability.command, ...aliases]) {
         const help = publicCliHelp(command.split(' '));
-        expect(help, command).toContain(`myagents ${command}`);
+        expect(help, command).toContain(`agenteam ${command}`);
         expect(help, command).toContain('Purpose:');
         expect(help, command).toContain('Effect:');
         expect(help, command).toContain('Result:');
@@ -352,11 +352,11 @@ describe('public external CLI declaration', () => {
         expect(help, command).not.toContain('[fields]');
       }
     }
-    expect(publicCliHelp(['task', 'remove'])).not.toContain('myagents task delete');
+    expect(publicCliHelp(['task', 'remove'])).not.toContain('agenteam task delete');
   });
 });
 
-describe('myagents CLI port authority', () => {
+describe('agenteam CLI port authority', () => {
   it('rejects a missing or invalid Session route while preserving explicit terminal routing', () => {
     expect(validateCliRouting('31417', 'product-a')).toBeUndefined();
     expect(validateCliRouting('31417', undefined)).toBeUndefined();
@@ -477,7 +477,7 @@ describe('skill source normalization', () => {
   });
 });
 
-describe('myagents CLI command grammar', () => {
+describe('agenteam CLI command grammar', () => {
   it.each(['diagnose', 'vision', 'im'])('identifies bare %s as missing a subcommand', group => {
     expect(validateCliCommand([group])).toMatchObject({ code: 'SUBCOMMAND_REQUIRED' });
     expect(validateCliCommand([group], true)).toBeUndefined();
@@ -500,7 +500,7 @@ describe('myagents CLI command grammar', () => {
     expect(validateCliCommand(['definitely-unknown'])).toMatchObject({
       code: 'UNKNOWN_COMMAND_GROUP',
       error: expect.stringContaining('definitely-unknown'),
-      suggestedCommand: 'myagents --help',
+      suggestedCommand: 'agenteam --help',
     });
   });
 
@@ -508,7 +508,7 @@ describe('myagents CLI command grammar', () => {
     expect(validateCliCommand(['mcp', 'definitely-unknown'])).toMatchObject({
       code: 'UNKNOWN_COMMAND',
       error: expect.stringContaining('mcp definitely-unknown'),
-      suggestedCommand: 'myagents mcp --help',
+      suggestedCommand: 'agenteam mcp --help',
     });
     expect(validateCliCommand(['mcp', 'oauth', 'start'])).toBeUndefined();
     expect(validateCliCommand(['task', 'create-attached'])).toMatchObject({ code: 'UNKNOWN_COMMAND' });
@@ -528,7 +528,7 @@ describe('myagents CLI command grammar', () => {
       .toBe('anydoc/status');
     expect(validateCliCommand(['document'])).toMatchObject({
       code: 'UNKNOWN_COMMAND_GROUP',
-      suggestedCommand: 'myagents anydoc --help',
+      suggestedCommand: 'agenteam anydoc --help',
     });
   });
 
@@ -539,12 +539,12 @@ describe('myagents CLI command grammar', () => {
     expect(buildRoute('speech', 'wait', ['speech_01'])).toBe('speech/status');
     expect(validateCliCommand(['speech', 'unknown'])).toMatchObject({
       code: 'UNKNOWN_COMMAND',
-      suggestedCommand: 'myagents speech --help',
+      suggestedCommand: 'agenteam speech --help',
     });
   });
 });
 
-describe('myagents CLI AnyDoc contracts', () => {
+describe('agenteam CLI AnyDoc contracts', () => {
   it('resolves source and output paths locally without forwarding CLI-only wait', () => {
     const parsed = parseArgs([
       'anydoc',
@@ -612,8 +612,8 @@ describe('myagents CLI AnyDoc contracts', () => {
         },
       }, false);
       const output = log.mock.calls.flat().join('\n');
-      expect(output).toContain('myagents anydoc status 20260815_7f3a91c2b6d4');
-      expect(output).toContain('myagents anydoc cancel 20260815_7f3a91c2b6d4');
+      expect(output).toContain('agenteam anydoc status 20260815_7f3a91c2b6d4');
+      expect(output).toContain('agenteam anydoc cancel 20260815_7f3a91c2b6d4');
       expect(output).toContain('/tmp/out/document.md');
     } finally {
       log.mockRestore();
@@ -737,7 +737,7 @@ describe('myagents CLI AnyDoc contracts', () => {
   });
 });
 
-describe('myagents CLI speech contracts', () => {
+describe('agenteam CLI speech contracts', () => {
   it('resolves local paths without forwarding CLI-only wait or caller scope', () => {
     const parsed = parseArgs([
       'speech',
@@ -823,8 +823,8 @@ describe('myagents CLI speech contracts', () => {
       }, false);
 
       const output = log.mock.calls.flat().join('\n');
-      expect(output).toContain('myagents speech status speech_01');
-      expect(output).toContain('myagents speech cancel speech_01');
+      expect(output).toContain('agenteam speech status speech_01');
+      expect(output).toContain('agenteam speech cancel speech_01');
       expect(output).toContain('Transcript: unavailable');
       expect(output).not.toContain('/workspace/transcripts/speech_failed/transcript.md');
     } finally {
@@ -833,18 +833,18 @@ describe('myagents CLI speech contracts', () => {
   });
 });
 
-describe('myagents CLI Sidecar capability diagnostics', () => {
+describe('agenteam CLI Sidecar capability diagnostics', () => {
   it('turns Global Sidecar reload rejection into an actionable Session-only error', () => {
     expect(adminHttpErrorResult('reload', 404, 'Not Found')).toMatchObject({
       success: false,
       code: 'SESSION_SIDECAR_REQUIRED',
       error: expect.stringContaining('Session Sidecar'),
-      suggestedCommand: 'myagents reload --help',
+      suggestedCommand: 'agenteam reload --help',
     });
   });
 });
 
-describe('myagents CLI Task notification updates', () => {
+describe('agenteam CLI Task notification updates', () => {
   it('accepts exact targets, explicit off/current, empty events and receipt-only operations', () => {
     for (const target of ['off', 'current', '{"type":"conversation","channelId":"c","sessionKey":"group:one"}']) {
       expect(buildRequestBody('task', 'update', ['t'], { notificationTarget: target, notificationEvents: '[]' })).toMatchObject({ notificationPatch: { version: 1, events: [], im: target.startsWith('{') ? JSON.parse(target) : { type: target } } });
@@ -889,7 +889,7 @@ describe('myagents CLI Task notification updates', () => {
   });
 });
 
-describe('myagents CLI Task comments', () => {
+describe('agenteam CLI Task comments', () => {
   it('keeps an explicit Task identity for injected follow-up turns', () => {
     process.env.MYAGENTS_SESSION_ID = 'session-comment';
     expect(buildRequestBody('task', 'comment', ['task-1'], {
@@ -912,7 +912,7 @@ describe('myagents CLI Task comments', () => {
   });
 });
 
-describe('myagents CLI Task provider overrides', () => {
+describe('agenteam CLI Task provider overrides', () => {
   it('forwards the original task.md file path so Rust can re-read app-owned discussion candidates', () => {
     const dir = mkdtempSync(join(tmpdir(), 'myagents-task-candidate-'));
     const file = join(dir, 'task.md');
@@ -952,7 +952,7 @@ describe('myagents CLI Task provider overrides', () => {
   });
 });
 
-describe('myagents CLI Task Detector contracts', () => {
+describe('agenteam CLI Task Detector contracts', () => {
   const trigger = {
     source: { type: 'time' },
     detector: {
@@ -1089,8 +1089,8 @@ describe('myagents CLI Task Detector contracts', () => {
     expect(buildRequestBody('task', 'exit', [], { reason: 'complete' })).toEqual({
       reason: 'complete',
     });
-    expect(TOP_HELP).toContain('myagents task start <taskId>');
-    expect(TOP_HELP).toContain('myagents task exit --reason');
+    expect(TOP_HELP).toContain('agenteam task start <taskId>');
+    expect(TOP_HELP).toContain('agenteam task exit --reason');
   });
 
   it('rejects malformed values on canonical scheduled Task aliases', () => {
@@ -1301,7 +1301,7 @@ describe('myagents CLI Task Detector contracts', () => {
   });
 });
 
-describe('myagents CLI Task dispatch output', () => {
+describe('agenteam CLI Task dispatch output', () => {
   it.each(['run', 'rerun'])('hides only the internal %s attempt ordinal and preserves the semantic receipt', (action) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     try {
@@ -1340,11 +1340,11 @@ describe('myagents CLI Task dispatch output', () => {
 });
 
 
-describe('myagents CLI Agent / Session collaboration contracts', () => {
+describe('agenteam CLI Agent / Session collaboration contracts', () => {
   it('advertises Agent discovery and fresh Session collaboration at top level', () => {
     expect(TOP_HELP).toContain('agent     Discover local/network Agents');
     expect(TOP_HELP).toContain('session   Discover, start, message, and observe');
-    expect(TOP_HELP).toContain('myagents session start --agent <agentId>');
+    expect(TOP_HELP).toContain('agenteam session start --agent <agentId>');
   });
 
   it('builds explicit Agent discovery and Session list requests', () => {
@@ -1540,7 +1540,7 @@ describe('myagents CLI Agent / Session collaboration contracts', () => {
         sessionId: 'session-new',
         messageId: 'message-1',
         recoveryHint: {
-          recoveryCommand: 'myagents session list --agent agent-1',
+          recoveryCommand: 'agenteam session list --agent agent-1',
           message: 'Check whether the new Session materialized; do not automatically resend.',
         },
       }, false);
@@ -1548,14 +1548,14 @@ describe('myagents CLI Agent / Session collaboration contracts', () => {
       expect(output).toContain('session-new');
       expect(output).toContain('message-1');
       expect(output).toContain('do not automatically resend');
-      expect(output).toContain('myagents session list --agent agent-1');
+      expect(output).toContain('agenteam session list --agent agent-1');
     } finally {
       error.mockRestore();
     }
   });
 });
 
-describe('myagents CLI Goal file inputs', () => {
+describe('agenteam CLI Goal file inputs', () => {
   it('reads shell-sensitive objective and reason text from local files', () => {
     const dir = mkdtempSync(join(process.cwd(), '.goal-cli-test-'));
     try {
@@ -1745,7 +1745,7 @@ describe('myagents CLI Goal file inputs', () => {
   });
 });
 
-describe('myagents CLI parseArgs', () => {
+describe('agenteam CLI parseArgs', () => {
   it('normalizes file-only Goal flags to camelCase', () => {
     expect(parseArgs([
       'goal',
@@ -1862,7 +1862,7 @@ describe('myagents CLI parseArgs', () => {
   });
 });
 
-describe('myagents CLI IM contracts', () => {
+describe('agenteam CLI IM contracts', () => {
   it('serializes the advertised send-media file flag as one scalar path', () => {
     for (const args of [
       ['im', 'send-media', '--file', '/tmp/chart.png', '--caption', 'Daily chart'],
@@ -1922,7 +1922,7 @@ describe('myagents CLI IM contracts', () => {
   });
 });
 
-describe('myagents CLI cron time handling', () => {
+describe('agenteam CLI cron time handling', () => {
   it('forwards every supported Task runtime override on cron add and update', () => {
     const runtimeConfig = '{"source":"system-cli","model":"gpt-5.6-sol"}';
     expect(buildRequestBody('cron', 'add', [], {
@@ -1975,7 +1975,7 @@ describe('myagents CLI cron time handling', () => {
         imaginaryRouting: 'silent-drop',
       })).toThrow('process.exit(2)');
       expect(error).toHaveBeenCalledWith(
-        'Error: myagents cron add does not support --imaginary-routing.',
+        'Error: agenteam cron add does not support --imaginary-routing.',
       );
     } finally {
       exit.mockRestore();
@@ -2085,7 +2085,7 @@ describe('myagents CLI cron time handling', () => {
     try {
       expect(() => normalizeScheduleFlag('{"kind":"loop"}')).toThrow('process.exit(2)');
       expect(error).toHaveBeenCalledWith(expect.stringContaining('Goal Mode'));
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('myagents goal create --objective-file'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('agenteam goal create --objective-file'));
     } finally {
       exit.mockRestore();
       error.mockRestore();

@@ -573,7 +573,7 @@ const SUPPRESS_PER_TOKEN_LOG_BROADCAST = true;
  * its id here too. See issue #148 for the original drift.
  *
  * v0.2.11 — `cron-tools`, `im-cron`, and `im-media` were retired in favour of
- * `myagents` CLI commands + system prompt guidance (single CLI surface usable
+ * `agenteam` CLI commands + system prompt guidance (single CLI surface usable
  * across builtin / DSH / Codex / Claude Code runtimes). Only `im-bridge-tools`
  * remains a context-injected MCP because its tool surface is a runtime-dynamic
  * passthrough of OpenClaw plugin tools — no fixed schema to teach via prompt.
@@ -1644,7 +1644,7 @@ const _pendingAttachments: MessageAttachment[] = [];
  *  Side effect: exports `MYAGENTS_PORT` to `process.env` so every subprocess
  *  spawned later via `augmentedProcessEnv()` (external runtimes: claude-code /
  *  codex) inherits it automatically — the AI's shell tool can then invoke
- *  `myagents` CLI without the CLI bailing with `MYAGENTS_PORT not set`. This is
+ *  `agenteam` CLI without the CLI bailing with `MYAGENTS_PORT not set`. This is
  *  the pit-of-success alternative to editing three runtime `spawn()` call sites
  *  individually: a new runtime added tomorrow gets the same guarantee for free.
  *
@@ -2381,7 +2381,7 @@ const builtinToolTraceStarts = new Map<string, number>();
 // PRD 0.2.18 Session Inbox — per-turn binding of inbox metadata.
 //
 // Bound when the message generator yields a queued item that carries inboxMeta
-// (i.e. the message came in via /api/inbox/drain from a `myagents session send`
+// (i.e. the message came in via /api/inbox/drain from a `agenteam session send`
 // caller). Read at SDK result event handler: if replyBack=true, the turn's text
 // output is collected and pushed back to the caller via deliverInboxReply().
 //
@@ -3823,7 +3823,7 @@ export async function setSessionProviderEnv(providerEnv: ProviderEnv | undefined
  * The pre-warmed session is invisible to the frontend until the first user message.
  */
 /**
- * Force a session restart triggered by an explicit `myagents reload`.
+ * Force a session restart triggered by an explicit `agenteam reload`.
  *
  * Unlike `setMcpServers` / `setAgents` / provider / proxy paths, this bypasses
  * the `isCurrentSessionSnapshotted()` guard. The snapshot guard exists to
@@ -4073,7 +4073,7 @@ function checkMcpToolPermission(toolName: string, server?: McpServerProvenance):
  *    OpenClaw plugin bridge which exposes a runtime-dynamic tool surface.
  *    Other historical context-injected MCPs (`cron-tools`, `im-cron`,
  *    `im-media`) were retired in v0.2.11 — the AI now reaches those
- *    capabilities through the `myagents` CLI + system prompt guidance,
+ *    capabilities through the `agenteam` CLI + system prompt guidance,
  *    so the same surface is available across builtin / DSH / Codex /
  *    Claude Code runtimes.
  * 2. Builtin registry (command='__builtin__') — in-process servers, user-toggled via Settings,
@@ -6284,7 +6284,7 @@ export function buildClaudeSessionEnv(
   // and break Anthropic subscription OAuth. Enabled global Skills are instead
   // projected into project .claude/skills/ at Query birth.
 
-  // Self-Config CLI: expose sidecar port so the `myagents` CLI can call back
+  // Self-Config CLI: expose sidecar port so the `agenteam` CLI can call back
   const sidecarPort = getSidecarPort();
   if (sidecarPort > 0) {
     env.MYAGENTS_PORT = String(sidecarPort);
@@ -8963,7 +8963,7 @@ export async function enqueueUserMessage(
   requestId?: string,
   // PRD 0.2.18 Session Inbox — inbox metadata for cross-session transcriptState.messages.
   // Present when message came in via /api/inbox/drain (caller sent through
-  // `myagents session send`). Carries reply-back instruction + caller identity;
+  // `agenteam session send`). Carries reply-back instruction + caller identity;
   // bound per-turn at generator yield, read at result handler for reply pushback.
   inboxMeta?: import('./inbox/types').InboxTurnMeta,
   analyticsSource?: TurnAnalyticsSource,
@@ -10837,10 +10837,10 @@ async function resolveBuiltinForkSource(source: SessionMetadata, visited = new S
 export function isAutoAllowedRecordCliCommand(command: string): boolean {
   const cmd = command.trim();
   return (
-    /^myagents[ \t]+record[ \t]+list(?:[ \t]+(?:--kind[ \t]+(?:text|audio)|--tag[ \t]+[a-z0-9][a-z0-9-]{0,31}|--limit[ \t]+\d{1,4}|--json))*[ \t]*$/.test(cmd)
-    || /^myagents[ \t]+thought[ \t]+list(?:[ \t]+(?:--tag[ \t]+[a-z0-9][a-z0-9-]{0,31}|--limit[ \t]+\d{1,4}|--json))*[ \t]*$/.test(cmd)
-    || /^myagents[ \t]+(?:record|thought)[ \t]+create[ \t]+(?:--content[ \t]+)?'[^']*'[ \t]*$/.test(cmd)
-    || /^myagents[ \t]+(?:record|thought)[ \t]+create[ \t]+--content-file[ \t]+[^ \t\n\r;|&<>$`'"]+[ \t]*$/.test(cmd)
+    /^agenteam[ \t]+record[ \t]+list(?:[ \t]+(?:--kind[ \t]+(?:text|audio)|--tag[ \t]+[a-z0-9][a-z0-9-]{0,31}|--limit[ \t]+\d{1,4}|--json))*[ \t]*$/.test(cmd)
+    || /^agenteam[ \t]+thought[ \t]+list(?:[ \t]+(?:--tag[ \t]+[a-z0-9][a-z0-9-]{0,31}|--limit[ \t]+\d{1,4}|--json))*[ \t]*$/.test(cmd)
+    || /^agenteam[ \t]+(?:record|thought)[ \t]+create[ \t]+(?:--content[ \t]+)?'[^']*'[ \t]*$/.test(cmd)
+    || /^agenteam[ \t]+(?:record|thought)[ \t]+create[ \t]+--content-file[ \t]+[^ \t\n\r;|&<>$`'"]+[ \t]*$/.test(cmd)
   );
 }
 
@@ -11503,7 +11503,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           runtime: 'builtin',
           // Universal CLI capability surface (cron / IM media). Was external-runtime
           // only when builtin still had `cron-tools` / `im-cron` / `im-media` MCPs;
-          // those got dropped in favour of `myagents` CLI calls so builtin needs the
+          // those got dropped in favour of `agenteam` CLI calls so builtin needs the
           // same prompt now. Single CLI, single source of truth across all runtimes.
           cliToolsEnabled: true,
           ...await readChannelPromptOptions(),
@@ -11619,19 +11619,19 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           };
         }
 
-        // Auto-allow read-only `myagents` CLI Bash invocations. After the v0.2.11
+        // Auto-allow read-only `agenteam` CLI Bash invocations. After the v0.2.11
         // cron / im-cron / im-media → CLI migration, the AI reaches MyAgents'
-        // own scheduling / IM / widget surface through `myagents <group> …`
+        // own scheduling / IM / widget surface through `agenteam <group> …`
         // instead of MCP tools. Read-only forms (no quoted arg, no shell-injection
         // surface) are auto-allowed so the AI doesn't burn a permission prompt
-        // on `myagents cron list` or `myagents im channels`. Mutating commands
+        // on `agenteam cron list` or `agenteam im channels`. Mutating commands
         // (`cron add`, `cron exit`, `cron remove`, `im send-media`, `im wake`)
         // are NOT in this allowlist — they go through the normal canUseTool
         // prompt in desktop mode, and through the headless fast-path below in
         // IM / cron mode.
         //
         // Whitespace separators are restricted to space + tab — `\s` would also
-        // match `\n`/`\r`, letting `myagents widget readme\nrm` slip through
+        // match `\n`/`\r`, letting `agenteam widget readme\nrm` slip through
         // (shell executes the second line as any PATH binary whose name happens
         // to fit the trailing token shape). Non-whitespace shell metachars
         // (`;`, `|`, `&&`, `>`, `$(`, backticks, …) already fail the strict
@@ -11639,10 +11639,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         if (toolName === 'Bash' && !options.defaultToNo && !options.suppressAlwaysAllowRule) {
           const cmd = ((input as Record<string, unknown>)?.command as string | undefined)?.trim() ?? '';
 
-          // 1. Widget design contract: `myagents widget [readme|list|<module>] [<module>...]`
+          // 1. Widget design contract: `agenteam widget [readme|list|<module>] [<module>...]`
           //    — module names limited to `[a-z][a-z0-9-]*`.
-          if (/^myagents[ \t]+widget(?:[ \t]+(?:readme|list))?(?:[ \t]+[a-z][a-z0-9-]*)*[ \t]*$/.test(cmd)) {
-            console.log(`[permission] myagents widget readme auto-allowed: ${cmd}`);
+          if (/^agenteam[ \t]+widget(?:[ \t]+(?:readme|list))?(?:[ \t]+[a-z][a-z0-9-]*)*[ \t]*$/.test(cmd)) {
+            console.log(`[permission] agenteam widget readme auto-allowed: ${cmd}`);
             return {
               behavior: 'allow' as const,
               updatedInput: input as Record<string, unknown>
@@ -11650,33 +11650,33 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           }
 
           // 2. Cron / IM read-only surface (zero-arg listings + readme):
-          //    `myagents cron list|status|readme [--json]`
-          //    `myagents im channels|readme [--json]`
-          if (/^myagents[ \t]+(?:cron[ \t]+(?:list|status|readme)|im[ \t]+(?:channels|readme))(?:[ \t]+--json)?[ \t]*$/.test(cmd)) {
-            console.log(`[permission] myagents readonly CLI auto-allowed: ${cmd}`);
+          //    `agenteam cron list|status|readme [--json]`
+          //    `agenteam im channels|readme [--json]`
+          if (/^agenteam[ \t]+(?:cron[ \t]+(?:list|status|readme)|im[ \t]+(?:channels|readme))(?:[ \t]+--json)?[ \t]*$/.test(cmd)) {
+            console.log(`[permission] agenteam readonly CLI auto-allowed: ${cmd}`);
             return {
               behavior: 'allow' as const,
               updatedInput: input as Record<string, unknown>
             };
           }
 
-          // 3. Cron run history: `myagents cron runs <taskId> [--limit N] [--full] [--json]`
+          // 3. Cron run history: `agenteam cron runs <taskId> [--limit N] [--full] [--json]`
           //    — taskId is an opaque slug-style id (alphanumerics + dash/underscore,
           //    bounded length); --limit takes a small integer. Order-agnostic flags.
-          if (/^myagents[ \t]+cron[ \t]+runs[ \t]+[a-zA-Z0-9_-]{1,64}(?:[ \t]+(?:--limit[ \t]+\d{1,4}|--full|--json))*[ \t]*$/.test(cmd)) {
-            console.log(`[permission] myagents cron runs auto-allowed: ${cmd}`);
+          if (/^agenteam[ \t]+cron[ \t]+runs[ \t]+[a-zA-Z0-9_-]{1,64}(?:[ \t]+(?:--limit[ \t]+\d{1,4}|--full|--json))*[ \t]*$/.test(cmd)) {
+            console.log(`[permission] agenteam cron runs auto-allowed: ${cmd}`);
             return {
               behavior: 'allow' as const,
               updatedInput: input as Record<string, unknown>
             };
           }
 
-          // 4. Record browse: canonical `myagents record list`; published
-          //    `myagents thought list` remains accepted as a compatibility alias.
+          // 4. Record browse: canonical `agenteam record list`; published
+          //    `agenteam thought list` remains accepted as a compatibility alias.
           //    --query is intentionally NOT in the allowlist — it carries arbitrary
           //    user text (the search string) which can hold shell metachars. That
           //    form falls through to the normal user-confirm / IM fast-path.
-          // 5. Text Record capture: canonical `myagents record create '<content>'`;
+          // 5. Text Record capture: canonical `agenteam record create '<content>'`;
           //    `thought create` remains accepted as a compatibility alias.
           //    Mutating, but the side effect is bounded — append-only into the
           //    user's Record list, no filesystem / network surface, fully
@@ -11701,7 +11701,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           //      text Record create doesn't accept `--tag` (tags are derived
           //      from inline `#xxx` in the content), and the prompt no
           //      longer advertises it after issue-148-followup review.
-          // 6. Text Record capture via file: `myagents record create --content-file <path>`
+          // 6. Text Record capture via file: `agenteam record create --content-file <path>`
           //    Path is shell-quote-free (a single token without metachars), so
           //    the regex constraint here is the path-token character class
           //    `[^ \t;|&<>$\`'"]` — explicitly forbid every shell metachar
@@ -11710,7 +11710,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           //    CLI validates size, NUL bytes, and read errors before sending
           //    anything to the management API. Issue #149 follow-up.
           if (isAutoAllowedRecordCliCommand(cmd)) {
-            console.log(`[permission] myagents Record CLI auto-allowed: ${cmd}`);
+            console.log(`[permission] agenteam Record CLI auto-allowed: ${cmd}`);
             return {
               behavior: 'allow' as const,
               updatedInput: input as Record<string, unknown>

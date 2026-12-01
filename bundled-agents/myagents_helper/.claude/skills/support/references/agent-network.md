@@ -9,12 +9,12 @@
 按实际版本的精确 help 选择只读命令：
 
 ```bash
-myagents version
-myagents agent network-diagnose --json
-myagents agent list --json
-myagents session state <完整Session-selector> --json
-myagents session get <完整Session-selector> --limit 5 --json
-myagents session watches --json
+agenteam version
+agenteam agent network-diagnose --json
+agenteam agent list --json
+agenteam session state <完整Session-selector> --json
+agenteam session get <完整Session-selector> --limit 5 --json
+agenteam session watches --json
 rg -n 'agent-network|NETWORK_|WATCH_OWNER|admission_unconfirmed|requestId|watchId|targetSession' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -180
 ```
 

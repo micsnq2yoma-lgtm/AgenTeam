@@ -429,7 +429,7 @@ describe('Codex app-server protocol helpers', () => {
       output: '/Users/private/CODEX_OUTPUT_MARKER',
       error: 'CODEX_ERROR_MARKER from /Users/private',
     };
-    const command = `myagents anydoc convert ${markers.input} --password ${markers.password} --output ${markers.output}`;
+    const command = `agenteam anydoc convert ${markers.input} --password ${markers.password} --output ${markers.output}`;
     const commandDetail = summarizeCodexNotificationForLog('item/completed', {
       threadId: 'thread-private',
       item: {
@@ -461,7 +461,7 @@ describe('Codex app-server protocol helpers', () => {
     for (const marker of Object.values(markers)) {
       expect(combined).not.toContain(marker);
     }
-    expect(combined).not.toContain('myagents anydoc convert');
+    expect(combined).not.toContain('agenteam anydoc convert');
   });
 
   it('keeps promoted stderr and generic error events semantic without retaining provider payloads', () => {

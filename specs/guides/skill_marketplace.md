@@ -35,48 +35,48 @@ https://example.com/x.zip
 
 ```bash
 # 列出已安装
-myagents skill list
+agenteam skill list
 
 # 从 GitHub 链接安装
-myagents skill add foo/bar
-myagents skill add https://github.com/vercel-labs/skills/tree/main/skills/react-best-practices
-myagents skill add foo/bar --skill baz
-myagents skill add "npx skills add foo/bar --skill baz"     # 整条 npx 命令照抄
+agenteam skill add foo/bar
+agenteam skill add https://github.com/vercel-labs/skills/tree/main/skills/react-best-practices
+agenteam skill add foo/bar --skill baz
+agenteam skill add "npx skills add foo/bar --skill baz"     # 整条 npx 命令照抄
 
 # 从本地来源安装（目录、.zip、.skill）
-myagents skill add ./private-skill
-myagents skill add ../packages/private-skill --scope project
-myagents skill add /absolute/path/private.skill
-myagents skill add file:///absolute/path/private-skill
+agenteam skill add ./private-skill
+agenteam skill add ../packages/private-skill --scope project
+agenteam skill add /absolute/path/private.skill
+agenteam skill add file:///absolute/path/private-skill
 
 # 从 Claude Plugins 市场安装某个插件合集
-myagents skill add anthropics/skills --plugin document-skills
-myagents skill add anthropics/skills --plugin example-skills
+agenteam skill add anthropics/skills --plugin document-skills
+agenteam skill add anthropics/skills --plugin example-skills
 
 # 装到当前工作区而非全局
-myagents skill add foo/bar --scope project
+agenteam skill add foo/bar --scope project
 
 # 覆盖已存在的同名技能
-myagents skill add foo/bar --force
+agenteam skill add foo/bar --force
 
 # 只验证不落盘
-myagents skill add foo/bar --dry-run
+agenteam skill add foo/bar --dry-run
 
 # 其他管理命令
-myagents skill info my-skill
-myagents skill remove my-skill
-myagents skill enable my-skill
-myagents skill disable my-skill
+agenteam skill info my-skill
+agenteam skill remove my-skill
+agenteam skill enable my-skill
+agenteam skill disable my-skill
 
 # 从 ~/.claude/skills 把存量 skill 同步过来
-myagents skill sync
+agenteam skill sync
 ```
 
 ## 支持的市场
 
 | 市场 | 形态 | 如何在 MyAgents 使用 |
 |------|------|---------------------|
-| [Anthropic 官方 skills 仓](https://github.com/anthropics/skills) | `.claude-plugin/marketplace.json` | `myagents skill add anthropics/skills --plugin document-skills` |
+| [Anthropic 官方 skills 仓](https://github.com/anthropics/skills) | `.claude-plugin/marketplace.json` | `agenteam skill add anthropics/skills --plugin document-skills` |
 | [Anthropic 官方 plugins 目录](https://github.com/anthropics/claude-plugins-official) | 同上 | 粘 URL，按提示选插件合集 |
 | [Vercel `skills.sh`](https://skills.sh) / [vercel-labs/skills](https://github.com/vercel-labs/skills) | 标准 GitHub 仓库 | 粘 URL 或 `owner/repo` 直接装 |
 | [SkillsMP](https://skillsmp.com) | 聚合站（底层指向 GitHub） | 在站上拿到源仓库 URL 后粘给 MyAgents |
@@ -103,7 +103,7 @@ GitHub 下载使用 MyAgents 的通用代理基线；任意 HTTPS zip 使用逐�
 
 我们不委托 `npx skills`，而是原生实现：
 
-| 维度 | `npx skills add -g` | `myagents skill add` |
+| 维度 | `npx skills add -g` | `agenteam skill add` |
 |------|--------------------|----------------------|
 | 安装位置 | `~/.claude/skills/` | `~/.myagents/skills/`（被 MyAgents 直接识别） |
 | 外部依赖 | 需要系统 npm/npx | 不依赖用户系统 Node/npm |
@@ -115,7 +115,7 @@ URL 语法完全兼容 — 用户从 skills.sh / Claude Code README 复制的任
 
 ## 已知限制（后续迭代）
 
-- 不支持搜索（`myagents skill find <query>`）
+- 不支持搜索（`agenteam skill find <query>`）
 - 不支持市场订阅持久化与 `skill update`
 - 不支持 GitLab / 私有仓库 / git SSH URL
 - 不支持 `.tar.gz` / `.tgz`

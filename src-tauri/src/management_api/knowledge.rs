@@ -473,7 +473,7 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
                 });
                 let mut response = json!({"ok": true, "outcomes": outcomes});
                 if proposal_needed {
-                    response["suggestion"] = json!("Use myagents kb taxonomy propose.");
+                    response["suggestion"] = json!("Use agenteam kb taxonomy propose.");
                 }
                 Ok(response)
             })

@@ -17,8 +17,8 @@
 - 选项不可用时区分 Provider 约束、DSH 资源、系统 CLI 安装/登录、Managed Codex readiness；不能只改旧字段。
 
 ```bash
-myagents runtime list --json
-myagents agent show <agent-id> --json
+agenteam runtime list --json
+agenteam agent show <agent-id> --json
 rg -n "runtimeSource|defaultIntegratedRuntime|integrated-dsh|managed-provider|codex-sub" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -120
 ```
 
@@ -26,10 +26,10 @@ rg -n "runtimeSource|defaultIntegratedRuntime|integrated-dsh|managed-provider|co
 
 - 设置：设置 → 关于&反馈 → 实验室 → CLI 工具注册表
 - 字段：`cliToolRegistryEnabled`，默认关闭
-- 关闭时用户 CLI Tool 与 `tool-creator` 不注入；稳定内置 `myagents` CLI 不受影响
+- 关闭时用户 CLI Tool 与 `tool-creator` 不注入；稳定内置 `agenteam` CLI 不受影响
 
 ```bash
-myagents tool --help
+agenteam tool --help
 ```
 
 若关闭，help 只显示开启指引属于正常行为。开启后当前 Session 仍看不到工具描述时，再核对 Session 刷新边界和 tool registry sync。

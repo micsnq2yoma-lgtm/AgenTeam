@@ -1,7 +1,7 @@
 ---
 name: agenteam-anydoc
 description: >-
-  当用户要读取、解析、提取或转换本地 Office、PDF、扫描件、图片、OpenDocument、RTF、EPUB 或 CSV，尤其需要离线 OCR、文档转 Markdown、处理加密文档或追踪转换任务时使用。通过 AgenTeam 内置 `myagents anydoc` CLI 提交和管理本地异步转换；不用于 URL 抓取、目录批量处理、云 OCR、GPT/VLM 识别或文档索引。
+  当用户要读取、解析、提取或转换本地 Office、PDF、扫描件、图片、OpenDocument、RTF、EPUB 或 CSV，尤其需要离线 OCR、文档转 Markdown、处理加密文档或追踪转换任务时使用。通过 AgenTeam 内置 `agenteam anydoc` CLI 提交和管理本地异步转换；不用于 URL 抓取、目录批量处理、云 OCR、GPT/VLM 识别或文档索引。
 metadata:
   author: AgenTeam
 ---
@@ -12,18 +12,18 @@ metadata:
 
 ## 使用顺序
 
-1. 先运行 `myagents anydoc --help` 选择命令。
-2. 调用前读取 exact leaf help，例如 `myagents anydoc convert --help`；参数和格式支持以当前安装版本的 help 为准，不凭记忆补参数。
+1. 先运行 `agenteam anydoc --help` 选择命令。
+2. 调用前读取 exact leaf help，例如 `agenteam anydoc convert --help`；参数和格式支持以当前安装版本的 help 为准，不凭记忆补参数。
 3. 需要机器读取结果时加 `--json`。不要为这个命令组添加 `--dry-run`。
 
 ## 核心命令
 
 ```bash
-myagents anydoc convert --file <input> [--output <directory>] [--password <password>] [--wait] [--json]
-myagents anydoc status <job-id> [--json]
-myagents anydoc wait <job-id> [--json]
-myagents anydoc cancel <job-id> [--json]
-myagents anydoc list [--limit <1..100>] [--json]
+agenteam anydoc convert --file <input> [--output <directory>] [--password <password>] [--wait] [--json]
+agenteam anydoc status <job-id> [--json]
+agenteam anydoc wait <job-id> [--json]
+agenteam anydoc cancel <job-id> [--json]
+agenteam anydoc list [--limit <1..100>] [--json]
 ```
 
 `convert` 每次只接收一个本地文件。`--output` 始终是输出根目录，不是 `document.md` 的文件地址；省略时使用当前 Workspace 的默认转换目录。没有可确认 Workspace 时，按错误提示显式传目录。
@@ -45,20 +45,20 @@ myagents anydoc list [--limit <1..100>] [--json]
 立即提交，让 Agent 稍后查询：
 
 ```bash
-myagents anydoc convert --file ./proposal.docx --json
-myagents anydoc status <job-id> --json
+agenteam anydoc convert --file ./proposal.docx --json
+agenteam anydoc status <job-id> --json
 ```
 
 当前工作必须等待结果：
 
 ```bash
-myagents anydoc convert --file ./scan.pdf --output ./converted --wait --json
+agenteam anydoc convert --file ./scan.pdf --output ./converted --wait --json
 ```
 
 恢复一个遗忘的任务 ID：
 
 ```bash
-myagents anydoc list --limit 20 --json
+agenteam anydoc list --limit 20 --json
 ```
 
-任何不确定项都回到 exact help：`myagents anydoc <command> --help`。
+任何不确定项都回到 exact help：`agenteam anydoc <command> --help`。

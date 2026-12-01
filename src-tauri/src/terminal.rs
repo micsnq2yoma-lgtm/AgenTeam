@@ -82,7 +82,7 @@ pub async fn cmd_terminal_create(
         return Err(format!("Terminal {} already exists", id));
     }
 
-    // The embedded terminal advertises the same official `myagents` command
+    // The embedded terminal advertises the same official `agenteam` command
     // as Agent runtimes. Startup reconciliation is intentionally best-effort,
     // so terminal creation is its fail-closed admission boundary.
     tauri::async_runtime::spawn_blocking(crate::cli::ensure_launcher)
@@ -501,7 +501,7 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
     cmd.env("NO_PROXY", &no_proxy);
     cmd.env("no_proxy", &no_proxy);
 
-    // 3. Sidecar port — lets `myagents` CLI talk to the Tab's session sidecar
+    // 3. Sidecar port — lets `agenteam` CLI talk to the Tab's session sidecar
     if let Some(port) = sidecar_port {
         cmd.env("MYAGENTS_PORT", port.to_string());
     }

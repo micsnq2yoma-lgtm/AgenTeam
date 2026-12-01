@@ -136,9 +136,10 @@ describe('codex command context', () => {
     expect(context.env.MYAGENTS_MANAGEMENT_PORT).toBe('27182');
     expect(context.env.MYAGENTS_VERSION).toBe('9.9.9-test');
     expect(context.env.MYAGENTS_INTERNAL_CLI_TOKEN).toBe('internal-sidecar-capability');
-    const rules = readFileSync(join(getManagedCodexHome(), 'rules', 'myagents.rules'), 'utf-8');
-    expect(rules).toContain('prefix_rule(pattern=["myagents"], decision="allow")');
-    expect(rules).toContain(JSON.stringify(join(tempHome, '.agenteam', 'bin', process.platform === 'win32' ? 'myagents.cmd' : 'myagents')));
+    const rules = readFileSync(join(getManagedCodexHome(), 'rules', 'agenteam.rules'), 'utf-8');
+    expect(rules).toContain('prefix_rule(pattern=["agenteam"], decision="allow")');
+    expect(rules).not.toContain('"myagents"');
+    expect(rules).toContain(JSON.stringify(join(tempHome, '.agenteam', 'bin', process.platform === 'win32' ? 'agenteam.cmd' : 'agenteam')));
   });
 
   it('prefers executableRelativePath from managed installed metadata', async () => {

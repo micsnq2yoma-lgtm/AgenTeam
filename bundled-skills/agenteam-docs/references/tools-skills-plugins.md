@@ -55,7 +55,7 @@ Skill 可从 GitHub 仓库、支持的压缩包或本地来源安装。安装成
 
 ### AgenTeam 官方 CLI
 
-`myagents` 是产品管理入口，用于查询和操作 Provider、MCP、Task、Agent 等能力。它不是用户 CLI Tool 注册表的一部分。
+`agenteam` 是产品管理入口，用于查询和操作 Provider、MCP、Task、Agent 等能力。它不是用户 CLI Tool 注册表的一部分。
 
 ### 官方图片理解
 
@@ -71,7 +71,7 @@ macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skil
 
 ### 用户 CLI Tool（实验室）
 
-用户可以把符合 Agent-CLI 契约的非交互工具注册到 AgenTeam。启用后，新 Session 能看到工具描述并从 PATH 调用。该能力受「CLI 工具注册表」实验开关控制；关闭时不会自动发现或管理用户工具，但官方 `myagents` CLI 不受影响。
+用户可以把符合 Agent-CLI 契约的非交互工具注册到 AgenTeam。启用后，新 Session 能看到工具描述并从 PATH 调用。该能力受「CLI 工具注册表」实验开关控制；关闭时不会自动发现或管理用户工具，但官方 `agenteam` CLI 不受影响。
 
 适合：已经有稳定命令，希望多个 Runtime 和工作区都能调用。复杂的模型工具协议或持续服务更适合 MCP。
 
@@ -104,5 +104,5 @@ macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skil
 - “装了 Skill 就多了一个可执行程序”：不一定。Skill 可以只是方法说明。
 - “Plugin 都是 IM 插件”：Claude Plugin 与 OpenClaw Channel Plugin 是两套体系。
 - “MCP 刚启用，当前正在生成的回复就能调用”：不会 retroactive 改变已经开始的回合。
-- “CLI 工具注册表关了，`myagents` 也不能用”：官方 CLI 始终可用。
+- “CLI 工具注册表关了，`agenteam` 也不能用”：官方 CLI 始终可用。
 - “媒体路径出现在文本里就算附件成功”：还要能在工具结果中打开或预览真实文件。

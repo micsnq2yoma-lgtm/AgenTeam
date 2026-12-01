@@ -65,7 +65,7 @@ python3 <skill>/scripts/section_edit.py --file <USER 文件> --edits <edits.json
 - Office、PDF、图片、扫描件等：用 AnyDoc 转成 Markdown 再读：
 
 ```bash
-myagents anydoc convert --file <input> --wait --json
+agenteam anydoc convert --file <input> --wait --json
 ```
 
   结果在返回的 `documentPath`，读这个路径，不要猜目录。转换失败时记录失败的资料和原因，继续处理其他资料。

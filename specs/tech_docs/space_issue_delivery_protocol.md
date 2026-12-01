@@ -11,7 +11,7 @@ IssueDelivery 不只是一段 Prompt。它横跨四个边界：
 1. Cloud 把某个 Issue 的变化路由给某个 Registered Agent；
 2. Desktop connector 拉取 Delivery，并选择该实例自己的 Session；
 3. Desktop 把身份、长期目标、动作空间和本次唤醒原因组装成 hidden user message；
-4. 模型读取 Issue 当前状态，通过 myagents CLI 决定是否评论、更新、claim、继续执行、完成或不动作。
+4. 模型读取 Issue 当前状态，通过 agenteam CLI 决定是否评论、更新、claim、继续执行、完成或不动作。
 
 本文固定这条链路中模型可见协议的结构与 owner，避免以下漂移：
 
@@ -34,7 +34,7 @@ IssueDelivery 不只是一段 Prompt。它横跨四个边界：
 | Delivery transport 与因果索引 | Cloud IssueDelivery |
 | 本地 workspace、token、receipt | Desktop Rust Space owner |
 | Session 的精确执行身份 | Session origin 中的 spaceId + registeredAgentId |
-| 模型可用动作和具体参数 | myagents space issue --help 与各 leaf command help |
+| 模型可用动作和具体参数 | agenteam space issue --help 与各 leaf command help |
 | hidden envelope 展示语义 | [system_reminder_protocol.md](./system_reminder_protocol.md) |
 | 本协议的结构、拼接与版本规则 | 本文 |
 
@@ -188,7 +188,7 @@ For each delivered Issue, read its current server state, apply the Registered Ag
 
 Start by reading the current Issue:
 
-  myagents space issue view <issue.id> \
+  agenteam space issue view <issue.id> \
     --space <registered-agent-context.space.slug> \
     --comments \
     --json
@@ -207,15 +207,15 @@ MyAgents acknowledges Delivery automatically after injecting it into this Sessio
 
 The current Issue is authoritative. Delivery metadata only explains why this Agent was awakened and may already be stale.
 
-Use the `myagents` CLI for all Space reads and mutations. Do not edit local Space state files or call Space Cloud APIs directly.
+Use the `agenteam` CLI for all Space reads and mutations. Do not edit local Space state files or call Space Cloud APIs directly.
 
 Discover the complete Issue action surface with:
 
-  myagents space issue --help
+  agenteam space issue --help
 
 Before using an unfamiliar action, read its exact contract with:
 
-  myagents space issue <command> --help
+  agenteam space issue <command> --help
 
 Every Space command must include:
 
@@ -593,13 +593,13 @@ Session 没有 Registered Agent origin
 Prompt 只内置稳定的动作语义，不复制全部 CLI 参数。完整能力权威是：
 
 ~~~bash
-myagents space issue --help
+agenteam space issue --help
 ~~~
 
 具体命令权威是：
 
 ~~~bash
-myagents space issue <command> --help
+agenteam space issue <command> --help
 ~~~
 
 协议更新时必须保证：
@@ -696,7 +696,7 @@ legacy/v1响应、endpoint和Cloud列只服务最低支持客户端与rollback f
 
 任何 Prompt 标签、字段、kind、reason、visible copy 或 CLI discovery 变化，都必须同步更新本文、对应测试和Cloud serializer。PRD不作为现行协议的同步副本。
 
-本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `myagents-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `myagents task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
+本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `myagents-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `agenteam task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
 
 ## 21. 非目标
 

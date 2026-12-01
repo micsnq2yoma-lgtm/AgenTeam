@@ -13,7 +13,7 @@ function help(path: string[]): string {
   return String((handleHelp({ path }).data as { text?: string })?.text ?? '');
 }
 
-/** Every concrete `myagents <group> <leaf> …` invocation written in the Skill. */
+/** Every concrete `agenteam <group> <leaf> …` invocation written in the Skill. */
 function invocations(markdown: string): string[] {
   return [...markdown.matchAll(/myagents [a-z][^`\n]*/g)].map(match => match[0].trim());
 }
@@ -22,7 +22,7 @@ describe('agenteam-user-profile skill uses real CLI commands', () => {
   const lines = invocations(SKILL);
 
   it('invokes at least the AnyDoc conversion', () => {
-    expect(lines.some(line => line.startsWith('myagents anydoc convert'))).toBe(true);
+    expect(lines.some(line => line.startsWith('agenteam anydoc convert'))).toBe(true);
   });
 
   it.each(lines)('%s exists in its leaf help with every flag it uses', line => {
@@ -34,7 +34,7 @@ describe('agenteam-user-profile skill uses real CLI commands', () => {
     }
     expect(path.length, line).toBeGreaterThanOrEqual(2);
     const text = help(path);
-    expect(text, `${line}: no help for ${path.join(' ')}`).toContain(`myagents ${path.join(' ')}`);
+    expect(text, `${line}: no help for ${path.join(' ')}`).toContain(`agenteam ${path.join(' ')}`);
     for (const flag of line.matchAll(/--[a-z][a-z-]*/g)) {
       expect(text, `${line}: ${flag[0]}`).toContain(flag[0]);
     }

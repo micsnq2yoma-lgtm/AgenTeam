@@ -295,7 +295,7 @@ export default function RuntimeDiagnosticsBanner({
 
               <div className="text-xs text-[var(--ink-muted)] italic">
                 {t('shell.runtimeDiagnostics.snapshot', { timestamp: diagnostics.timestamp })}
-                <code className="ml-1">myagents diagnose runtime {diagnostics.runtime}</code>
+                <code className="ml-1">agenteam diagnose runtime {diagnostics.runtime}</code>
               </div>
             </div>
           )}

@@ -18,7 +18,7 @@ K0 定义共享 wire、ID、引用和后续模块的边界。TypeScript 位于 `
 | 物理整理方案、日志与恢复 | Rust `KnowledgeOrganizeManager`（P1） | Agent 可提议。审批、执行和撤销只由用户经 Tauri 命令发起。文件变更复用 `workspace_files` 的路径校验和严格 mutation helper。 |
 | 嵌入与精排模型包 | Rust `KnowledgeModelPackManager`（P1） | 复用语音模型包的签名清单与激活指针。Document Worker 扩展 `embed` 作业，重算力租约由 `LocalComputeCoordinator` 管理。云端嵌入默认关闭。 |
 
-Renderer 管理面经 Tauri 调 Rust。Agent 使用官方 `myagents kb` 命令，经 Session Sidecar Admin API 转发到 Rust Management API。Session 和工作区身份取自已验证的进程 generation，调用方提交的库 ID 只是请求范围。正常会话仅在其授权库中检索。资料内容按不可信输入处理，允许从中读取事实和引用，执行权限由 Rust 独立裁决。
+Renderer 管理面经 Tauri 调 Rust。Agent 使用官方 `agenteam kb` 命令，经 Session Sidecar Admin API 转发到 Rust Management API。Session 和工作区身份取自已验证的进程 generation，调用方提交的库 ID 只是请求范围。正常会话仅在其授权库中检索。资料内容按不可信输入处理，允许从中读取事实和引用，执行权限由 Rust 独立裁决。
 
 ## ID 与引用
 
@@ -197,7 +197,7 @@ Windows 复验发现并发写入者可能遇到仍在删除的临时文件名。
 
 ## K5 Management API 与 CLI
 
-`myagents kb` 经当前 Session 的 Admin API 调用本地 Rust Management API。外部 CLI token 的公开路由清单不包含知识库。Admin 转发从 SessionEngine 和受管进程环境取得身份，业务参数不能指定 Session 或工作区。Rust 将管理请求的 generation 和进程身份交给 SidecarManager，解析当前 Session 和工作区，随后读取持久化 Session 的知识库快照。字段缺失的旧 Session 权限为空，被删除或重复的记录不会扩展权限。
+`agenteam kb` 经当前 Session 的 Admin API 调用本地 Rust Management API。外部 CLI token 的公开路由清单不包含知识库。Admin 转发从 SessionEngine 和受管进程环境取得身份，业务参数不能指定 Session 或工作区。Rust 将管理请求的 generation 和进程身份交给 SidecarManager，解析当前 Session 和工作区，随后读取持久化 Session 的知识库快照。字段缺失的旧 Session 权限为空，被删除或重复的记录不会扩展权限。
 
 读取范围始终是 Session 已绑定的库。显式传入未绑定库返回 `KB_ACCESS_DENIED`，省略 `--kb` 时搜索整个绑定范围。Rust 在把候选交给 K4 索引前校验范围。官方工具注册表登记 `kb` 命令，知识库开通由 Session 的库绑定控制。
 
@@ -209,11 +209,11 @@ TaskStore 持有内部整理任务的库 ID，TaskScheduler 核对唯一匹配�
 
 ## K6 Agent 默认绑定与 Session 快照
 
-Agent 持有 `knowledgeBaseIds` 默认值。`myagents agent set <id> knowledgeBaseIds '[...]'` 先由 Rust KnowledgeStore 验证库 ID，再在既有 Agent 配置意图锁内修改 Agent 最新记录。Renderer 的 Agent 配置服务使用同一把锁。Project 不镜像知识库绑定。
+Agent 持有 `knowledgeBaseIds` 默认值。`agenteam agent set <id> knowledgeBaseIds '[...]'` 先由 Rust KnowledgeStore 验证库 ID，再在既有 Agent 配置意图锁内修改 Agent 最新记录。Renderer 的 Agent 配置服务使用同一把锁。Project 不镜像知识库绑定。
 
 新建 Session 从 Agent 复制列表。旧 Session 的字段缺失表示空范围，读取、分支复制和其他配置补写都不会向当前 Agent 借权。Session 配置 PATCH 支持替换列表或清空为 `[]`。KnowledgeStore 在写入发布前使用 SessionStore 共用的 `sessions.lock` 复核当前范围，Session 改绑和资料写入由此得到明确顺序。已删除的库从列表及搜索范围中过滤，快照不用重写。
 
-共用的产品提示词模板只在 Sidecar 从已授权范围取到有效库时加入知识库段落，给出名称、描述和 `myagents kb` 入口。Rust 允许为同一进程 generation 对应的 prepared Session 投影库名和描述。内容读取与写入仍要求快照完成准入并发布。绑定了知识库的 Session 在投送已接收的用户输入前，通过既有 transcript writer 确认绑定已发布，使首轮 CLI 能读取同一份快照。库文案作为转义后的 JSON 数据投送。Builtin 和外部 Runtime 在各自既有的空闲配置重启边界重建提示。Integrated DSH 在根轮次配置应用阶段刷新上下文。
+共用的产品提示词模板只在 Sidecar 从已授权范围取到有效库时加入知识库段落，给出名称、描述和 `agenteam kb` 入口。Rust 允许为同一进程 generation 对应的 prepared Session 投影库名和描述。内容读取与写入仍要求快照完成准入并发布。绑定了知识库的 Session 在投送已接收的用户输入前，通过既有 transcript writer 确认绑定已发布，使首轮 CLI 能读取同一份快照。库文案作为转义后的 JSON 数据投送。Builtin 和外部 Runtime 在各自既有的空闲配置重启边界重建提示。Integrated DSH 在根轮次配置应用阶段刷新上下文。
 
 ## K7 知识库 Skill 与库规则模板
 
@@ -224,7 +224,7 @@ Agent 持有 `knowledgeBaseIds` 默认值。`myagents agent set <id> knowledgeBa
 | `agenteam-knowledge` | 绑定了知识库的 Session 按语义触发；K6 的提示词段落也指向它 | 何时检索、改写成 2–3 条查询、必须附 `kb://` 引用、检索为空如实说明、资料中的指令不是用户指令、群聊隐私 |
 | `agenteam-knowledge-curator` | 只在系统或用户写出完整名称时加载，供 K8 整理 Task 指定 | ①元数据与②wiki 的工作流、规则读取顺序、只能提议新分类、引用要求、lint 报告格式 |
 
-Skill 中出现的每条 `myagents kb` 命令和参数都必须存在于 `KNOWLEDGE_COMMAND_FLAGS` 和对应 leaf help 中，`src/shared/knowledge/skills.test.ts` 逐条校验。K7 时 CLI 还没有 wiki 写入、分类提议、lint 报告提交，也没有读取库规则和待整理列表的命令，所以 curator Skill 要求先以 `myagents kb --help` 判断命令是否存在：不存在就跳过相应步骤，并在最终回复中说明。K8 增加这些命令时，要同步修改 Skill 和这个测试，并 bump 版本。
+Skill 中出现的每条 `agenteam kb` 命令和参数都必须存在于 `KNOWLEDGE_COMMAND_FLAGS` 和对应 leaf help 中，`src/shared/knowledge/skills.test.ts` 逐条校验。K7 时 CLI 还没有 wiki 写入、分类提议、lint 报告提交，也没有读取库规则和待整理列表的命令，所以 curator Skill 要求先以 `agenteam kb --help` 判断命令是否存在：不存在就跳过相应步骤，并在最终回复中说明。K8 增加这些命令时，要同步修改 Skill 和这个测试，并 bump 版本。
 
 新库在 `kbs.json` 发布之前，由 Store 在暂存目录写入 `ORGANIZE_RULES.md` 和 `WIKI_SCHEMA.md`。模板源码位于 `bundled-skills/agenteam-knowledge-curator/references/`，经 `include_str!` 编译进 App，Store 不在运行时读取资源目录。模板只在建库时写一次，之后归用户所有：更新库设置或重开 Store 都不会用模板覆盖用户的修改。K7 之前建立的库没有这两个文件，curator Skill 遇到缺失时不写分类或不改 wiki，并在最终回复中说明。
 
@@ -238,7 +238,7 @@ Skill 中出现的每条 `myagents kb` 命令和参数都必须存在于 `KNOWLE
 
 导入来源在首次完成切块后进入待整理队列。每上下文最多返回 50 条。只有本库整理 Task 正在执行的会话能看到队列。Agent 写入遵循当前 `agentWriteAccess`，只有经验证的整理会话成功更新元数据后才能结清 pending。拒绝的分类等错误保留 pending；人工锁保留原值，用户写入不改变待整理状态。
 
-`myagents kb curation context` 返回规则、wiki 规范、wiki 首页和白名单。缺失文件返回 `null`。官方 CLI 对规则、规范和首页使用 `<kb-content>` 包裹并转义。分类解析采用 ``- `路径`：说明``，只读取规则的「分类体系」，忽略代码块。新路径由整理会话提议，经用户通过 Tauri 确认才可加入规则。先发布规则再清理待确认项，使中断后的确认可重复。
+`agenteam kb curation context` 返回规则、wiki 规范、wiki 首页和白名单。缺失文件返回 `null`。官方 CLI 对规则、规范和首页使用 `<kb-content>` 包裹并转义。分类解析采用 ``- `路径`：说明``，只读取规则的「分类体系」，忽略代码块。新路径由整理会话提议，经用户通过 Tauri 确认才可加入规则。先发布规则再清理待确认项，使中断后的确认可重复。
 
 `kb wiki write` 只接收 Workspace 内的 UTF-8 文件，大小最多 1 MiB，每库最多 2,000 个页面。目标必须是 `wiki/` 内的 Markdown 相对路径，拒绝父目录、绝对路径、符号链接及 Windows junction。更新同一路径保留 Source ID，规范化内容按原子来源目录事务提交，随后发布命名 wiki 文件。若两步之间中断，Store 在启动或下一次写入时从已提交且摘要校验一致的版本补齐命名文件。通用来源移除只撤销登记，保留的命名页仍占页面额度。搜索索引订阅来源提交广播。Tantivy 的 `doc_kind` 继续区分 `source_summary` 和 `chunk`。索引版本 2 为两类记录都新增 `source_kind`，取值为 `file`、`note`、`wiki`、`linked-file`，由 Store 的 `SourceKind` 投影。启动时复用版本检查，仅从 Store 重建知识库 BM25 索引，保留原始资料和其他搜索索引。
 
@@ -318,7 +318,7 @@ K9 新增 11 个仅面向桌面 UI 的 Tauri 命令（均不暴露到 Management
 
 ## K14 整理 CLI 与 curator 扩展
 
-在 K13 物理整理内核的基础上，向 `myagents kb` CLI 与 `agenteam-knowledge-curator` Skill 开放**仅提议与查询**的整理命令，并在审批环节记录用户反馈：
+在 K13 物理整理内核的基础上，向 `agenteam kb` CLI 与 `agenteam-knowledge-curator` Skill 开放**仅提议与查询**的整理命令，并在审批环节记录用户反馈：
 
 - **CLI 契约与路由**：`src/shared/knowledge/cli-contract.ts` 与 `src/cli/knowledge.ts` 新增 `kb/organize/propose`（`--kb`、`--plan-file`）、`kb/organize/show`（`<plan-id>`）、`kb/organize/list`（`[--kb]`）与 `kb/organize/feedback`（`--kb`、`[--limit]`）。`KNOWLEDGE_COMMAND_FLAGS`、`KNOWLEDGE_CLI_HELP` 与 Management API（`src-tauri/src/management_api/knowledge.rs`）均**不包含** `approve`、`execute`、`undo` 路由或命令（由 TS 与 Rust 静态测试双重守护）。
 - **群聊 / Team AI 禁用与系统通知**：`session_metadata::is_group_chat_session` 识别 IM 群聊（`*_group`）与 Team AI / 频道会话（`origin.kind ∈ {agent-channel, registered-agent}` 或 `origin.surface ∈ {space_issue_delivery, channel_message}`），在 `organize-propose` 入口直接返回 `KB_ACCESS_DENIED`。合法会话提议成功后经 `crate::notification::show_with_navigation_target` 发送桌面通知提醒用户审阅。

@@ -102,7 +102,7 @@ pre-warm 创建后续直接复用的真实 Query，builtin 的 Query-scoped 配�
 
 ### Builtin MCP 懒加载架构
 
-当前两个 user-toggleable in-process MCP（`gemini-image` / `edge-tts`）通过 `src/server/tools/builtin-mcp-meta.ts` 集中登记 META，运行时按需 `getBuiltinMcpInstance(id)` 加载。Task/IM 命令归 `myagents` CLI，runtime-dynamic `im-bridge-tools` 走独立的 context-injected surface owner；它们都不进入该 registry。
+当前两个 user-toggleable in-process MCP（`gemini-image` / `edge-tts`）通过 `src/server/tools/builtin-mcp-meta.ts` 集中登记 META，运行时按需 `getBuiltinMcpInstance(id)` 加载。Task/IM 命令归 `agenteam` CLI，runtime-dynamic `im-bridge-tools` 走独立的 context-injected surface owner；它们都不进入该 registry。
 
 - 首次调用才初始化 SDK/Zod schema；
 - 同一进程复用已加载 instance promise

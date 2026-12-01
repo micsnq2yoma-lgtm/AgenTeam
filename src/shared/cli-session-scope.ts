@@ -13,7 +13,7 @@ export function cliSessionScopeError(requested: string | null, current: string |
     error: 'The CLI request does not belong to this Sidecar Session.',
     recoveryHint: {
       message: 'Retry from the active Session so its current routing context is used.',
-      recoveryCommand: 'myagents agent current --json',
+      recoveryCommand: 'agenteam agent current --json',
     },
   };
 }

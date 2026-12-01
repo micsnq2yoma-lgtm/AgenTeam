@@ -314,7 +314,7 @@ pub async fn start_management_api() -> Result<u16, String> {
             "/api/agent/stop-channels",
             post(agent_stop_channels_handler),
         )
-        // Task Center (v0.1.69) — HTTP surface for the `myagents task` CLI.
+        // Task Center (v0.1.69) — HTTP surface for the `agenteam task` CLI.
         .route("/api/task/list", get(task_list_handler))
         .route("/api/task/get", get(task_get_handler))
         .route("/api/task/notification/terminal", post(task_notifications::terminal))
@@ -3893,7 +3893,7 @@ async fn handle_bridge_message(
 // ========================================================================
 //
 // These endpoints are called by the Bun Admin API (admin-api.ts), which in
-// turn is called by the `myagents task` CLI. The CLI is the entry point for
+// turn is called by the `agenteam task` CLI. The CLI is the entry point for
 // `actor` / `source` audit classification (PRD §10.2.1 caller-inference table):
 //
 // - `MYAGENTS_SESSION_ID` set in the CLI process → `actor=agent, source=cli`
@@ -4672,7 +4672,7 @@ struct ThoughtListQuery {
     query: Option<String>,
     limit: Option<usize>,
     /// `active` (default) / `archived` / `all`. CLI parity with v0.2.16
-    /// archive feature so `myagents thought list --archived` works.
+    /// archive feature so `agenteam thought list --archived` works.
     archived: Option<String>,
 }
 
@@ -4950,7 +4950,7 @@ struct TaskReadDocQuery {
     doc: String,
 }
 
-/// `GET /api/task/read-doc?id=&doc=` — used by the `myagents task show-doc`
+/// `GET /api/task/read-doc?id=&doc=` — used by the `agenteam task show-doc`
 /// CLI so Agents running in a workspace can read a Task's markdown without
 /// hardcoding the filesystem path (task docs live in the user profile dir
 /// after v0.1.69, not in the workspace).
@@ -5287,7 +5287,7 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
         .is_some_and(|event| event.get("channelHandoff").is_some())
     {
         return Json(
-            serde_json::json!({"ok":false,"error":"Channel handoffs must use myagents im send-message"}),
+            serde_json::json!({"ok":false,"error":"Channel handoffs must use agenteam im send-message"}),
         );
     }
     let Some(manager) = get_sidecar_state() else {
@@ -5517,11 +5517,11 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_JOB_NOT_FOUND" => (
             "The speech job was not found for this Session.",
-            "Run `myagents speech list` in the Session that submitted the job.",
+            "Run `agenteam speech list` in the Session that submitted the job.",
         ),
         "SPEECH_JOB_NOT_CANCELLABLE" => (
             "The speech job is already terminal and cannot be cancelled.",
-            "Run `myagents speech status <job-id>` to inspect its terminal result.",
+            "Run `agenteam speech status <job-id>` to inspect its terminal result.",
         ),
         "SPEECH_MEDIA_LIMIT_EXCEEDED" => (
             "The media source is empty or exceeds the 4 GiB / 8 hour limits.",
@@ -5537,7 +5537,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_UNSUPPORTED_CODEC" => (
             "The probed media container and audio codec combination is not supported.",
-            "Re-export the audio as WAV/PCM or another format listed by `myagents speech transcribe --help`.",
+            "Re-export the audio as WAV/PCM or another format listed by `agenteam speech transcribe --help`.",
         ),
         "SPEECH_CORRUPT_MEDIA" => (
             "The media container or selected audio stream is damaged.",
@@ -5557,7 +5557,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_LIST_LIMIT_INVALID" => (
             "Speech list limit must be from 1 through 100.",
-            "Retry with `myagents speech list --limit 20`.",
+            "Retry with `agenteam speech list --limit 20`.",
         ),
         "SPEECH_MANAGER_UNAVAILABLE" => (
             "The speech recognition manager is unavailable.",
@@ -5565,7 +5565,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         _ => (
             "The speech recognition operation failed.",
-            "Inspect the returned code, then run `myagents speech --help` for recovery guidance.",
+            "Inspect the returned code, then run `agenteam speech --help` for recovery guidance.",
         ),
     };
     serde_json::json!({

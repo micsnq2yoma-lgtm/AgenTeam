@@ -231,7 +231,7 @@ describe('Task turn orchestrator', () => {
     }));
     const prompt = runInjectedTurn.mock.calls[0][0].prompt;
     expect(prompt).not.toContain('Task collaboration:');
-    expect(prompt).not.toContain('myagents task comment');
+    expect(prompt).not.toContain('agenteam task comment');
   });
 
   it('materializes one exact external Session before runtime-native preparation', async () => {

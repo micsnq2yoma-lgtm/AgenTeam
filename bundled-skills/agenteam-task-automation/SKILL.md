@@ -41,7 +41,7 @@ Task 解决四类问题：
 | 当前 Session 围绕同一目标连续多轮自主推进 | Goal Mode，不用循环 Task 模拟 |
 | App 完全退出后仍必须由 OS 常驻执行 | 不属于 AgenTeam Task；不要伪装成已部署成功 |
 
-Cron 只是已发布的兼容命令面，不是另一种资源；Sensor 也不是独立产品实体。`TaskStore` 是唯一权威，新 Agent 工作流统一使用 `myagents task ...`。
+Cron 只是已发布的兼容命令面，不是另一种资源；Sensor 也不是独立产品实体。`TaskStore` 是唯一权威，新 Agent 工作流统一使用 `agenteam task ...`。
 
 ### 生命周期应怎样理解
 
@@ -49,7 +49,7 @@ Cron 只是已发布的兼容命令面，不是另一种资源；Sensor 也不�
 
 AgenTeam App 必须在线才会产生 tick 或执行检查。Task 可以在 App 后台驻留时运行，但完全退出或 OS 休眠期间不会运行，也不会逐个补跑错过的 tick。
 
-正常创建和列表会自动继承当前 AgenTeam workspace，不需要先查 ID。只有明确跨 workspace 操作时才同时传 `--workspaceId` / `--workspacePath`；若要诊断当前身份，使用 `myagents agent current --json`。命令语法有疑问时运行 `myagents task readme` 获取当前紧凑契约；精确参数以对应命令的 leaf help 为准。
+正常创建和列表会自动继承当前 AgenTeam workspace，不需要先查 ID。只有明确跨 workspace 操作时才同时传 `--workspaceId` / `--workspacePath`；若要诊断当前身份，使用 `agenteam agent current --json`。命令语法有疑问时运行 `agenteam task readme` 获取当前紧凑契约；精确参数以对应命令的 leaf help 为准。
 
 ## 选择激活方式
 
@@ -79,7 +79,7 @@ AgenTeam App 必须在线才会产生 tick 或执行检查。Task 可以在 App 
 未来某时执行一次：
 
 ```bash
-myagents task create-direct --name "send release reminder" \
+agenteam task create-direct --name "send release reminder" \
   --taskMdFile task-action.md --executionMode scheduled \
   --dispatchAt 2026-08-04T09:00:00+08:00 \
   --runMode single-session --preselectedSessionId current --json
@@ -88,7 +88,7 @@ myagents task create-direct --name "send release reminder" \
 周期执行：
 
 ```bash
-myagents task create-direct --name "daily report" \
+agenteam task create-direct --name "daily report" \
   --taskMdFile task-action.md --executionMode recurring \
   --cronExpression "0 9 * * *" --cronTimezone Asia/Shanghai \
   --runMode new-session --json
@@ -103,7 +103,7 @@ myagents task create-direct --name "daily report" \
 条件 Task 与普通 Task 只有一个创建差异：验证通过后在 `create-direct` 加入生产用 `--trigger-file`。例如：
 
 ```bash
-myagents task create-direct --name "watch CI failure" \
+agenteam task create-direct --name "watch CI failure" \
   --taskMdFile task-action.md --executionMode recurring --intervalMinutes 5 \
   --runMode single-session --preselectedSessionId current \
   --maxExecutions 1 --trigger-file trigger.production.json --json
@@ -124,7 +124,7 @@ myagents task create-direct --name "watch CI failure" \
 当 `--aiCanExit true` 且行动已经完成、继续运行无意义时，Task 内的 AI 可以调用：
 
 ```bash
-myagents task exit --reason "goal achieved: ..."
+agenteam task exit --reason "goal achieved: ..."
 ```
 
 它不是临时失败的逃生按钮。瞬时错误应按 `task.md` 的处理策略重试或报告；不要擅自结束用户仍需要的周期任务。
@@ -134,8 +134,8 @@ myagents task exit --reason "goal achieved: ..."
 创建命令始终加 `--json`，从结果解析权威 `taskId`，然后回读并启用：
 
 ```bash
-myagents task get <taskId> --json
-myagents task run <taskId> --json
+agenteam task get <taskId> --json
+agenteam task run <taskId> --json
 ```
 
 创建、`get`、`run`、`rerun` 的 JSON 结果都提供固定的 `data.receipt`：从这里读取 `taskId`、`status`、`statusMeaning`、`changed`、`nextExecutionAt`、瞬时 `executionState` 和 `resultAccess`，不要猜测不同命令的旧字段层级。`Running` 只表示 scheduler enabled；重复或并发 `task run` 已经 Running 的 Task 会成功返回 `changed: false`，不会创建第二次派发，也不应重试。`start`、`stop` 的既有回执仍包含权威状态与 `nextExecutionAt`。首次从 Todo 启用用 `task run`；暂停后恢复用 `task start`；终态重新派发用 `task rerun`。不要通过目录时间或猜测名称寻找刚创建的 Task。
@@ -173,16 +173,16 @@ Task 结果由目标聊天当前 Session 转述，自动通知遵守 `auto/tool_
 ## 治理
 
 ```bash
-myagents task get <taskId> --json       # 权威配置、状态、Detector health/checkpoint
-myagents task runs <taskId> --limit 5 --full --json # 最近 AI 执行历史与结果正文
-myagents task check-now <taskId>        # 真实 Detector 检查；提交状态，命中会激活 AI
-myagents task run-now <taskId>          # 绕过 Detector，直接执行 AI
-myagents task stop <taskId>             # 暂停 schedule，保留 checkpoint
-myagents task start <taskId>            # 按原 anchor 恢复；查看回执 nextExecutionAt
-myagents task reset-checkpoint <taskId> # 只清平台 checkpoint
-myagents task update <taskId> --clear-trigger # 改回 always
-myagents task archive <taskId>           # 用户专属的长期可恢复归档
-myagents task delete <taskId>            # 在对话中先取得用户确认，再执行；CLI 不弹窗
+agenteam task get <taskId> --json       # 权威配置、状态、Detector health/checkpoint
+agenteam task runs <taskId> --limit 5 --full --json # 最近 AI 执行历史与结果正文
+agenteam task check-now <taskId>        # 真实 Detector 检查；提交状态，命中会激活 AI
+agenteam task run-now <taskId>          # 绕过 Detector，直接执行 AI
+agenteam task stop <taskId>             # 暂停 schedule，保留 checkpoint
+agenteam task start <taskId>            # 按原 anchor 恢复；查看回执 nextExecutionAt
+agenteam task reset-checkpoint <taskId> # 只清平台 checkpoint
+agenteam task update <taskId> --clear-trigger # 改回 always
+agenteam task archive <taskId>           # 用户专属的长期可恢复归档
+agenteam task delete <taskId>            # 在对话中先取得用户确认，再执行；CLI 不弹窗
 ```
 
 `check-now` 会提交真实 AgenTeam 状态；部署前不提交 AgenTeam 状态的验证使用 `trigger test`（脚本自身副作用仍真实发生）。`run-now` 不改变 schedule anchor 或 Detector checkpoint。
@@ -191,10 +191,10 @@ myagents task delete <taskId>            # 在对话中先取得用户确认，�
 
 ## 本地 Task 评论
 
-Task 可以作为跨 Session 的本地协作中枢。需要回看时间线时用 `myagents task comments <taskId> --json`。只有当结果、风险、经验或待用户决策的信息确实值得沉淀到 Task 时，Agent 才显式调用：
+Task 可以作为跨 Session 的本地协作中枢。需要回看时间线时用 `agenteam task comments <taskId> --json`。只有当结果、风险、经验或待用户决策的信息确实值得沉淀到 Task 时，Agent 才显式调用：
 
 ```bash
-myagents task comment <taskId> --body-file result.md --json
+agenteam task comment <taskId> --body-file result.md --json
 ```
 
 在 Task 自身触发的执行 turn 内可省略 `<taskId>`；在用户评论注入的后续 turn 中，必须使用隐藏提醒提供的显式 Task ID。

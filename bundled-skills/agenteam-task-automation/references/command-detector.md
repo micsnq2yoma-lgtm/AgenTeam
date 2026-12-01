@@ -106,15 +106,15 @@ activate：
 准备三份测试 spec，分别把脚本指向 quiet、activate、failure fixture；不要修改生产 spec：
 
 ```bash
-myagents task trigger validate --spec-file trigger.production.json --json
+agenteam task trigger validate --spec-file trigger.production.json --json
 
-myagents task trigger test --spec-file trigger.test-quiet.json \
+agenteam task trigger test --spec-file trigger.test-quiet.json \
   --workspacePath /absolute/workspace --expect quiet --json
 
-myagents task trigger test --spec-file trigger.test-activate.json \
+agenteam task trigger test --spec-file trigger.test-activate.json \
   --workspacePath /absolute/workspace --expect activate --json
 
-myagents task trigger test --spec-file trigger.test-failure.json \
+agenteam task trigger test --spec-file trigger.test-failure.json \
   --workspacePath /absolute/workspace --json
 ```
 
@@ -131,7 +131,7 @@ myagents task trigger test --spec-file trigger.test-failure.json \
 用下面的权威状态诊断：
 
 ```bash
-myagents task get <taskId> --json
+agenteam task get <taskId> --json
 ```
 
 查看 Trigger health、`lastError` 和有界 `stderrTail`，修复后重新 `trigger test`，再按用户意图 `check-now` 或恢复 Task。不要再创建一条 AI 定时任务检查 Detector 是否健康。

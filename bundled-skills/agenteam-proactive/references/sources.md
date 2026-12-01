@@ -4,8 +4,8 @@
 
 ## 内置来源（无需配置）
 
-- IM：`myagents session list` / `myagents session get <id>` 看最近的会话与 Inbox 来信。
-- 任务结果：`myagents task list` 与最近的 task.result。
+- IM：`agenteam session list` / `agenteam session get <id>` 看最近的会话与 Inbox 来信。
+- 任务结果：`agenteam task list` 与最近的 task.result。
 - Records：工作区内用户的录音转写与记录文件。
 
 ## 邮箱（用户自行配置）

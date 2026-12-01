@@ -30,7 +30,7 @@ import { verifyAgentNetworkProtocol } from './verify-agent-network-protocol.mjs'
 await verifyAgentNetworkProtocol();
 
 // Read package.json version once and inject as a compile-time constant.
-// This is the ONLY way `myagents version` can show the real shipped
+// This is the ONLY way `agenteam version` can show the real shipped
 // version in production: the runtime `process.env.npm_package_version`
 // is set by `npm run …` (dev), not by Tauri's sidecar spawn (prod), so
 // without compile-time injection the admin-api falls back to a stale
@@ -182,7 +182,7 @@ await build({
   define: {
     ...dshBuildDefines(fileURLToPath(new URL('..', import.meta.url))),
     // Compile-time version constant. Replaces `process.env.npm_package_version`
-    // fallbacks across the codebase so `myagents version` reports the real
+    // fallbacks across the codebase so `agenteam version` reports the real
     // shipped build instead of a stale hardcoded string in production.
     __MYAGENTS_VERSION__: JSON.stringify(PKG_VERSION),
     __MYAGENTS_BUILD_IDENTITY__: JSON.stringify(BUILD_IDENTITY),

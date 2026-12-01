@@ -55,6 +55,6 @@ describe('external MyAgents CLI guide', () => {
   it('requires the absolute launcher and external token environment variable', () => {
     expect(guide).toContain('CLI 绝对路径');
     expect(guide).toContain('MYAGENTS_API_TOKEN');
-    expect(guide).toContain('PATH 不保证能发现 `myagents`');
+    expect(guide).toContain('PATH 不保证能发现 `agenteam`');
   });
 });

@@ -155,7 +155,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
       cwd: repoRoot,
       env: { ...externalEnv, MYAGENTS_PORT: '' },
     });
-    assert.match(leafHelp.stdout, /myagents task start <taskId>/);
+    assert.match(leafHelp.stdout, /agenteam task start <taskId>/);
     assert.match(leafHelp.stdout, /Effect:/);
     assert.equal(requests.length, beforeOfflineHelp);
 
@@ -163,8 +163,8 @@ test('built CLI keeps internal surfaces and the public external contract', async
       cwd: repoRoot,
       env: { ...externalEnv, MYAGENTS_PORT: '' },
     });
-    assert.match(aliasHelp.stdout, /myagents task remove <taskId>/);
-    assert.doesNotMatch(aliasHelp.stdout, /myagents task delete <taskId>/);
+    assert.match(aliasHelp.stdout, /agenteam task remove <taskId>/);
+    assert.doesNotMatch(aliasHelp.stdout, /agenteam task delete <taskId>/);
 
     const beforeExternalKnowledge = requests.length;
     await assert.rejects(

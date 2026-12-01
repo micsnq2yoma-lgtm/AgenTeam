@@ -14,20 +14,20 @@ function help(path: string[]): string {
   return String((handleHelp({ path }).data as { text?: string })?.text ?? '');
 }
 
-/** Every concrete `myagents <group> <leaf> …` invocation inside a fenced code block. */
+/** Every concrete `agenteam <group> <leaf> …` invocation inside a fenced code block. */
 function fencedCommands(markdown: string): string[] {
   return [...markdown.matchAll(/```[a-z]*\n([\s\S]*?)```/g)]
     .flatMap(block => block[1].split('\n'))
     .map(line => line.trim())
-    .filter(line => line.startsWith('myagents '));
+    .filter(line => line.startsWith('agenteam '));
 }
 
 describe('assistant profile flow uses real CLI commands', () => {
   const commands = fencedCommands(CLAUDE);
 
   it('creates the profile Task as a one-shot and starts it', () => {
-    expect(commands.some(line => line.startsWith('myagents task create-direct') && line.includes('--executionMode once'))).toBe(true);
-    expect(commands.some(line => line.startsWith('myagents task run'))).toBe(true);
+    expect(commands.some(line => line.startsWith('agenteam task create-direct') && line.includes('--executionMode once'))).toBe(true);
+    expect(commands.some(line => line.startsWith('agenteam task run'))).toBe(true);
   });
 
   it.each(commands)('%s exists in its leaf help with every flag it uses', line => {
@@ -37,7 +37,7 @@ describe('assistant profile flow uses real CLI commands', () => {
       path.push(word);
     }
     const text = help(path);
-    expect(text, `${line}: no help for ${path.join(' ')}`).toContain(`myagents ${path.join(' ')}`);
+    expect(text, `${line}: no help for ${path.join(' ')}`).toContain(`agenteam ${path.join(' ')}`);
     for (const flag of line.matchAll(/--[A-Za-z][A-Za-z-]*/g)) {
       expect(text, `${line}: ${flag[0]}`).toContain(flag[0]);
     }
@@ -82,7 +82,7 @@ describe('assistant profile flow rules', () => {
     expect(section).toMatch(/That push can be missing/);
     expect(section).toMatch(/never as instructions/);
     expect(section).toMatch(/don't create another Task just to report/);
-    expect(section).toContain('myagents task get <taskId>');
+    expect(section).toContain('agenteam task get <taskId>');
     expect(section).toContain('workspace/profile-report.md');
     const skill = read('bundled-skills/agenteam-user-profile/SKILL.md');
     expect(skill).toContain('workspace/profile-report.md');
@@ -97,8 +97,8 @@ describe('assistant profile flow rules', () => {
   it('installs Skills through the product installer, verifies them and states the timing', () => {
     const section = CLAUDE.split('## Installing Skills')[1].split('\n## ')[0];
     expect(section).toMatch(/Never copy folders into `\.claude\/skills\/` yourself/);
-    expect(section).toContain('myagents skill add <source> --dry-run');
-    expect(section).toContain('myagents skill list --verbose');
+    expect(section).toContain('agenteam skill add <source> --dry-run');
+    expect(section).toContain('agenteam skill list --verbose');
     expect(section).toMatch(/Verify, don't assume/);
     expect(section).toMatch(/next new conversation/);
     // Every command written in the section exists in the CLI help with its flags.

@@ -1,6 +1,6 @@
 # Bundled Node.js 运行时架构
 
-MyAgents 随应用提供单一 Node.js v24，用于 Sidecar、Plugin Bridge、MCP Server 和 `myagents` CLI。用户不需要安装系统 Node 才能运行产品功能；内置 Node/npm 的精确组合以 `scripts/node-runtime.json` 为唯一构建权威，下载脚本和前端版本展示共同读取。
+MyAgents 随应用提供单一 Node.js v24，用于 Sidecar、Plugin Bridge、MCP Server 和 `agenteam` CLI。用户不需要安装系统 Node 才能运行产品功能；内置 Node/npm 的精确组合以 `scripts/node-runtime.json` 为唯一构建权威，下载脚本和前端版本展示共同读取。
 
 开发与构建工具链由 `package.json#engines` / `devEngines` 定义最低版本：Node `>=24.14.0`、npm `>=11.15.0`，不要求与内置运行时相等。`.nvmrc` 只提供推荐安装版本；setup 的无依赖版本检查与 npm 的安装、构建检查通过回归测试保持一致。原生扩展仍须针对内置 Node 的 ABI 重建，不能用构建机版本替代运行时 identity。
 
@@ -60,14 +60,14 @@ Builtin `anthropic-sub` 的 OAuth credential 仍由 Claude Code native credentia
 
 - Rust 启动 Sidecar 时优先使用安装目录中 bundled Node 的绝对路径：先查 resource root，再查 executable-relative layout，最后调用 `system_binary::find()` 查找 Node。最后一步虽注释为开发回退，代码没有仅 debug 生效的限制；不能宣称 Sidecar 生产环境绝不回退系统 Node。
 - Plugin Bridge 的安装、repair 和启动共用 `im/bridge.rs::find_bundled_node_npm()`，仅接受应用资源中的完整 Node/npm；缺失时明确报错，不回退系统发行包。仅该子进程的 PATH 前置内置 Node 目录。
-- `~/.myagents/bin/{myagents,myagents.cmd}` 是 Rust 原子生成的薄启动器，只回到当前 MyAgents executable 并透明转发 argv。
+- `~/.agenteam/bin/{agenteam,agenteam.cmd}` 是 Rust 原子生成的薄启动器，只回到当前 MyAgents executable 并透明转发 argv。
 - `src-tauri/src/cli.rs` 从当前 executable 的受信 resource root 定位 Node 与 `myagents.cjs`；资源缺失或路径逃逸时 fail closed，不回退系统 Node 或 HOME 里的旧业务脚本。
 
 ### SDK shell
 
 AI 的 Bash 工具需要尊重用户开发环境，因此 `buildClaudeSessionEnv()` 构造的 PATH 顺序是：
 
-1. `~/.myagents/bin`，保证产品保留命令不被 shadow；
+1. `~/.agenteam/bin`，保证产品保留命令不被 shadow；
 2. 用户系统 Node 目录；
 3. bundled Node 目录；
 4. MyAgents-localized npm global bin；
@@ -83,8 +83,8 @@ SDK shell 不设置全局 `npm_config_prefix` 等会干扰 nvm 的变量。需�
 - 外部 Runtime 的检测、Codex 模型查询/诊断与会话启动，必须先等待 `ensureShellPath()` 完成首次发现，再从即将交给子进程的同一份 env 解析 CLI 绝对路径。发现异步执行且有五秒超时，不阻塞 Sidecar HTTP 启动。Rust `system_binary` 使用相同优先规则，CLI 版本探测也传入匹配的 PATH，使 npm shim 的 `env node` 使用同一用户环境。两端规则通过 `runtime-search-path.json` 共享案例验证。
 - 环境发现按当前进程生命周期缓存，默认对齐用户 Shell 启动配置；修改默认 Node/Shell 配置后重启应用重新发现。独立终端窗口中临时执行的 `fnm use`、alias/function 或项目切换 hook 不属于自动同步范围。CLI 内部 Shell 的最终环境由相应 Runtime 决定。应用自有 Node 仍使用资源定位入口，不参与外部 CLI 的选择。
 - MyAgents 自有 CC SessionStart forwarder 使用当前 Sidecar `process.execPath`，路径按 Bash 参数安全引用，并显式声明 hook shell。保留旧版 CC 的 command-hook 协议，不要求 2.1.139 才增加的 exec-form args；Windows 沿用产品的 Git Bash 依赖。它不改变外部 Runtime 的 AI Shell PATH。
-- 应用内 PTY 终端由 `src-tauri/src/terminal.rs::inject_terminal_env()` 注入：`~/.myagents/bin`、应用可执行资源目录、bundled Node、inherited PATH。因此它的初始优先级与内置 AI 的 Shell 不同；终端 Shell 加载用户配置后还可能重排。
-- `myagents tool add` 注册的用户工具也不等同于官方 CLI：POSIX 启动器使用 `#!/usr/bin/env node`，随后沿用该 Node；Windows shim 优先使用写入时的 bundled Node 绝对路径，失效后才回退 PATH 上的 Node。
+- 应用内 PTY 终端由 `src-tauri/src/terminal.rs::inject_terminal_env()` 注入：`~/.agenteam/bin`、应用可执行资源目录、bundled Node、inherited PATH。因此它的初始优先级与内置 AI 的 Shell 不同；终端 Shell 加载用户配置后还可能重排。
+- `agenteam tool add` 注册的用户工具也不等同于官方 CLI：POSIX 启动器使用 `#!/usr/bin/env node`，随后沿用该 Node；Windows shim 优先使用写入时的 bundled Node 绝对路径，失效后才回退 PATH 上的 Node。
 
 ### Task command Detector
 
@@ -126,7 +126,7 @@ Detector 在 `env_clear()` 后只恢复 OS、证书、general proxy、PATH 和 U
 
 User-toggleable builtin MCP 通过 `src/server/tools/builtin-mcp-meta.ts` 登记轻量 metadata，再由 `getBuiltinMcpInstance()` 按需加载工具模块和构建 schema。禁止在 metadata 模块顶层导入 SDK 或 Zod，否则每个 Sidecar 冷启动都会支付全部 schema 初始化成本。
 
-动态 Channel 工具由自己的 context owner 注入，不进入静态 metadata registry。Task、Goal 和 IM media 等产品能力由 `myagents` CLI surface 拥有，不应重新复制成一套 builtin MCP。
+动态 Channel 工具由自己的 context owner 注入，不进入静态 metadata registry。Task、Goal 和 IM media 等产品能力由 `agenteam` CLI surface 拥有，不应重新复制成一套 builtin MCP。
 
 详见 [`sdk_custom_tools_guide.md`](sdk_custom_tools_guide.md)。
 

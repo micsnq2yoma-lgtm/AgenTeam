@@ -46,8 +46,8 @@ Support 的职责是解释“为什么实际行为没有符合正确预期”，
 常用只读基线：
 
 ```bash
-myagents status --json
-myagents version
+agenteam status --json
+agenteam version
 rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -5
 ```
 

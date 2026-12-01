@@ -1,6 +1,6 @@
 # 本地文档转换与端侧 OCR 架构
 
-本文是 `myagents anydoc` 当前实现的模块规范，只维护 owner、状态机、协议、资源、限制、安全不变量和排查路径。若数值或字段与代码冲突，以 `src-tauri/src/document_processing.rs`、`src-tauri/document-worker/`、CLI exact help 和测试为准，并同步修正文档。
+本文是 `agenteam anydoc` 当前实现的模块规范，只维护 owner、状态机、协议、资源、限制、安全不变量和排查路径。若数值或字段与代码冲突，以 `src-tauri/src/document_processing.rs`、`src-tauri/document-worker/`、CLI exact help 和测试为准，并同步修正文档。
 
 ## 定位与边界
 
@@ -9,11 +9,11 @@ AnyDoc 是统一的“本地文件转 Markdown”能力，OCR 只是扫描 PDF �
 公开入口只有：
 
 ```text
-myagents anydoc convert --file <input> [--output <directory>] [--password <password>] [--wait] [--json]
-myagents anydoc status <job-id> [--json]
-myagents anydoc wait <job-id> [--json]
-myagents anydoc cancel <job-id> [--json]
-myagents anydoc list [--limit <1..100>] [--json]
+agenteam anydoc convert --file <input> [--output <directory>] [--password <password>] [--wait] [--json]
+agenteam anydoc status <job-id> [--json]
+agenteam anydoc wait <job-id> [--json]
+agenteam anydoc cancel <job-id> [--json]
+agenteam anydoc list [--limit <1..100>] [--json]
 ```
 
 不存在 `inspect`、`readme`、同步 backend、结果内联或分页协议。所有 backend conversion 都是异步 job；`wait` 只在 CLI 进程内轮询短 `status` 请求。
@@ -21,7 +21,7 @@ myagents anydoc list [--limit <1..100>] [--json]
 ## Owner 与调用链
 
 ```text
-myagents CLI bundle
+agenteam CLI bundle
   -> current Sidecar /api/admin/anydoc/*
   -> Rust loopback Management API /api/document/*
   -> App-global DocumentProcessingManager
@@ -181,7 +181,7 @@ speech 的用户可移除模型权重不属于本节的 build cache，也不进�
 
 - `agenteam-anydoc` 必须同时存在于 TS required set、Rust system bundle、workspace required mirror，并随 `SYSTEM_SKILLS_VERSION` 同步安装。
 - 其 frontmatter description 承担相关意图发现；正文说明异步 workflow、安全和边界。
-- `agenteam-cli` frontmatter description 不得出现 AnyDoc；正文只含 AnyDoc 能力名、`myagents anydoc --help`、`/agenteam-anydoc` 三个索引要素。
+- `agenteam-cli` frontmatter description 不得出现 AnyDoc；正文只含 AnyDoc 能力名、`agenteam anydoc --help`、`/agenteam-anydoc` 三个索引要素。
 - `system-prompt-cli-tools.ts` 不增加 AnyDoc section/hint。
 - exact group/leaf help 是当前 CLI 参数、输出、exit 和 recovery authority；没有 `readme` route。
 

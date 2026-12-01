@@ -1,7 +1,7 @@
 ---
 name: agenteam-knowledge
 description: >-
-  当前 Session 绑定了知识库，且用户的问题可能要依据库内资料回答时使用：查找、引用或核对资料中的事实、条款、数据、会议记录与文档内容，或把一个本地文件导入知识库。通过内置 `myagents kb` CLI 检索和读取，回答时必须附 `kb://` 引用。不用于本地文件格式转换（用 agenteam-anydoc）、长期记忆的记录与整理（用 memory 系列），也不用于知识库的批量整理（由整理 Task 负责）。
+  当前 Session 绑定了知识库，且用户的问题可能要依据库内资料回答时使用：查找、引用或核对资料中的事实、条款、数据、会议记录与文档内容，或把一个本地文件导入知识库。通过内置 `agenteam kb` CLI 检索和读取，回答时必须附 `kb://` 引用。不用于本地文件格式转换（用 agenteam-anydoc）、长期记忆的记录与整理（用 memory 系列），也不用于知识库的批量整理（由整理 Task 负责）。
 metadata:
   author: AgenTeam
 ---
@@ -12,8 +12,8 @@ metadata:
 
 ## 使用顺序
 
-1. 先运行 `myagents kb --help` 选择命令；调用前读取 exact leaf help，例如 `myagents kb search --help`。参数以当前安装版本的 help 为准，不凭记忆补参数。
-2. 用 `myagents kb list --json` 确认可访问的库及其用途。列表为空说明当前 Session 没有绑定知识库：直接告诉用户，不要假装检索过。
+1. 先运行 `agenteam kb --help` 选择命令；调用前读取 exact leaf help，例如 `agenteam kb search --help`。参数以当前安装版本的 help 为准，不凭记忆补参数。
+2. 用 `agenteam kb list --json` 确认可访问的库及其用途。列表为空说明当前 Session 没有绑定知识库：直接告诉用户，不要假装检索过。
 3. 需要机器读取结果时加 `--json`。
 
 ## 何时检索
@@ -28,7 +28,7 @@ metadata:
 把用户的问题改写成 2–3 条互补的查询，一次提交：
 
 ```bash
-myagents kb search "<主问题的关键词>" --query "<同义或换一种说法>" --query "<关键实体或术语>" --json
+agenteam kb search "<主问题的关键词>" --query "<同义或换一种说法>" --query "<关键实体或术语>" --json
 ```
 
 - 第一条保留用户原话里的关键实体和术语；其余用同义词、全称/简称、中英文对照或更具体的子问题。检索是关键词匹配（BM25），不理解语义，换说法能显著提高召回。
@@ -36,9 +36,9 @@ myagents kb search "<主问题的关键词>" --query "<同义或换一种说法>
 - 结果只有片段。要核对上下文时：
 
 ```bash
-myagents kb get <chunk-ref> --context 1 --json
-myagents kb read <source-ref> --page <n> --json
-myagents kb read <source-ref> --heading "<exact title>" --json
+agenteam kb get <chunk-ref> --context 1 --json
+agenteam kb read <source-ref> --page <n> --json
+agenteam kb read <source-ref> --heading "<exact title>" --json
 ```
 
 `kb read` 每次最多返回 64 KiB；需要后续内容时，用同一个 source 和同一个选择条件，加上返回的 `nextCursor` 再读一次。
@@ -75,11 +75,11 @@ myagents kb read <source-ref> --heading "<exact title>" --json
 普通对话中的写入（导入文件、修改元数据）需要该库允许，且默认只有整理 Task 能写。只在用户明确要求时使用：
 
 ```bash
-myagents kb add --file <path> --json
-myagents kb status <job-id> --json
-myagents kb meta set <source-ref> --tags <a,b> --json
+agenteam kb add --file <path> --json
+agenteam kb status <job-id> --json
+agenteam kb meta set <source-ref> --tags <a,b> --json
 ```
 
 `kb add` 只接受当前 Workspace 内的普通文件。写入被拒绝时，把返回的 `code` 和 `suggestion` 告诉用户，不要换其他方式绕过。
 
-任何不确定项都回到 exact help：`myagents kb <command> --help`。
+任何不确定项都回到 exact help：`agenteam kb <command> --help`。

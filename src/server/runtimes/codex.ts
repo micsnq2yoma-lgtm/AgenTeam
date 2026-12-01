@@ -3562,7 +3562,7 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   /**
-   * Standalone diagnostic run (issue #194 — used by `myagents diagnose runtime
+   * Standalone diagnostic run (issue #194 — used by `agenteam diagnose runtime
    * codex`). Spawns a short-lived `codex app-server`, runs initialize, fans
    * out the four diagnostic RPCs, and tears down. Does NOT start a thread —
    * the three core RPCs (`getAuthStatus`, `experimentalFeature/list`,

@@ -44,7 +44,7 @@
 | ⏰ **自动化任务** 定时、间隔、Cron；先跑脚本，满足条件再唤醒 Agent | 🧰 **技能与工具** Skill 沉淀方法，MCP 接工具与数据源（STDIO / HTTP / SSE） |
 | 💬 **聊天机器人** 内置飞书、钉钉、Telegram，插件扩展更多平台 | 🛰️ **设备组网** 自建 AgentNet，跨设备交接任务，端到端加密 |
 | 🧠 **助理记忆** 工作区文件做记忆：用户画像、长期会话感知更新、跨助理共享、可选的主动提醒 | 📚 **知识库** 本地转换与全文索引，带 `kb://` 引用，可由整理 Agent 维护 |
-| 🔍 **全文搜索** 侧栏搜索栏检索全部任务的标题和内容 | 🧑‍💻 **CLI** Agent 通过 `myagents` CLI 建任务、调其他 Agent；外部 Agent 授权后也能用 |
+| 🔍 **全文搜索** 侧栏搜索栏检索全部任务的标题和内容 | 🧑‍💻 **CLI** Agent 通过 `agenteam` CLI 建任务、调其他 Agent；外部 Agent 授权后也能用 |
 
 ## 记忆：助理怎么记住你
 
@@ -77,7 +77,7 @@ memory/topics/ · 日志      ← 按需读取，不占每轮上下文
 
 ## 知识库
 
-把文档、PDF 和图片整理成可检索的资料库：来源在本机转换为规范化 Markdown，建立全文索引，用 `kb://库/来源#片段` 精确引用。给助理绑定知识库后，它会用 `myagents kb` 检索并带引用回答；每个库可指定一个整理 Agent，定期补全元数据、维护 wiki 页面和分类建议，物理整理需要你审批。详见[知识库契约](specs/tech_docs/knowledge_base.md)。
+把文档、PDF 和图片整理成可检索的资料库：来源在本机转换为规范化 Markdown，建立全文索引，用 `kb://库/来源#片段` 精确引用。给助理绑定知识库后，它会用 `agenteam kb` 检索并带引用回答；每个库可指定一个整理 Agent，定期补全元数据、维护 wiki 页面和分类建议，物理整理需要你审批。详见[知识库契约](specs/tech_docs/knowledge_base.md)。
 
 ## 快速开始
 
@@ -120,7 +120,7 @@ macOS 用 `./setup.sh`，再 `./start_dev.sh`；Ubuntu 24.04 用 `./setup.sh` �
 | `src/renderer/` | React 19 + Vite 桌面界面；`features/team-office/` 是智能体团队与皮肤 |
 | `src/server/` | Node.js Sidecar：SessionEngine 与各 Runtime 适配，每个会话独立进程 |
 | `src-tauri/` | Tauri v2 Rust 壳：进程、持久化、HTTP/SSE 代理、自动化任务存储 |
-| `src/cli/` | `myagents` CLI |
+| `src/cli/` | `agenteam` CLI |
 | `src/shared/` | 前后端共用的类型与纯逻辑 |
 | `src-tauri/src/profile_sync.rs` `memory_*.rs` | 画像同步，以及记忆更新与 Gardener / Molt 的调度 |
 | `bundled-workspaces/` `bundled-skills/` | 内置小 T 助理模板与系统技能（记忆、画像、知识库、主动提醒等） |

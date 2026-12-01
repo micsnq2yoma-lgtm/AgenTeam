@@ -44,7 +44,7 @@ In the sidebar's **Agent Team** view, every project is a department: the assista
 | ⏰ **Automations** One-off, interval and Cron schedules; run a script first and wake the Agent only when a condition is met | 🧰 **Skills and tools** Skills capture your methods; MCP connects tools and data (STDIO / HTTP / SSE) |
 | 💬 **Chat bots** Built-in Feishu, DingTalk and Telegram, more platforms via plugins | 🛰️ **Multi-device network** Self-hosted AgentNet hands work across devices, end-to-end encrypted |
 | 🧠 **Assistant memory** Workspace files as memory: a user profile, long-lived sessions that notice updates, sharing across assistants, optional proactive reminders | 📚 **Knowledge bases** Local conversion and full-text indexing with `kb://` citations, maintainable by a curator Agent |
-| 🔍 **Full-text search** The sidebar search bar finds any task by title or content | 🧑‍💻 **CLI** Agents use the `myagents` CLI to create tasks and call other Agents; authorised external Agents can too |
+| 🔍 **Full-text search** The sidebar search bar finds any task by title or content | 🧑‍💻 **CLI** Agents use the `agenteam` CLI to create tasks and call other Agents; authorised external Agents can too |
 
 ## Memory: how the assistant remembers you
 
@@ -80,7 +80,7 @@ Principles: workspace files are the only authority for memory; background upkeep
 
 ## Knowledge bases
 
-Turn documents, PDFs and images into a searchable library: sources are converted to normalised Markdown on your machine, indexed for full-text search and cited precisely as `kb://library/source#chunk`. Bind a library to an assistant and it searches with `myagents kb` and answers with citations; each library can name a curator Agent that fills in metadata, maintains wiki pages and proposes categories on a schedule, while physical reorganisation needs your approval. See the [knowledge base contract](specs/tech_docs/knowledge_base.md).
+Turn documents, PDFs and images into a searchable library: sources are converted to normalised Markdown on your machine, indexed for full-text search and cited precisely as `kb://library/source#chunk`. Bind a library to an assistant and it searches with `agenteam kb` and answers with citations; each library can name a curator Agent that fills in metadata, maintains wiki pages and proposes categories on a schedule, while physical reorganisation needs your approval. See the [knowledge base contract](specs/tech_docs/knowledge_base.md).
 
 ## Quick start
 
@@ -123,7 +123,7 @@ App data lives in `~/.agenteam`.
 | `src/renderer/` | React 19 + Vite desktop UI; `features/team-office/` holds Agent Team and its skins |
 | `src/server/` | Node.js Sidecar: SessionEngine and Runtime adapters, one process per session |
 | `src-tauri/` | Tauri v2 Rust shell: processes, persistence, HTTP/SSE proxy, automation store |
-| `src/cli/` | The `myagents` CLI |
+| `src/cli/` | The `agenteam` CLI |
 | `src/shared/` | Types and pure logic shared by the UI and the Sidecar |
 | `src-tauri/src/profile_sync.rs` `memory_*.rs` | Profile sync, and scheduling of memory update and Gardener / Molt |
 | `bundled-workspaces/` `bundled-skills/` | Built-in 小 T assistant template and system skills (memory, profile, knowledge, proactive and more) |

@@ -1718,7 +1718,7 @@ pub async fn cmd_update_agent_config(
 
 /// Re-read the authoritative Agent record from disk and project the selected
 /// fields into running Agent/IM instances. Shared by the Tauri command and the
-/// loopback Management API used by `myagents agent set`.
+/// loopback Management API used by `agenteam agent set`.
 pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
     app_handle: &AppHandle<R>,
     agent_state: &ManagedAgents,

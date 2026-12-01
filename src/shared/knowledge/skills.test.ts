@@ -14,10 +14,10 @@ const SKILLS = {
 
 const camel = (flag: string) => flag.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
-/** Every concrete `myagents kb …` invocation written in a Skill. */
+/** Every concrete `agenteam kb …` invocation written in a Skill. */
 function invocations(markdown: string): string[] {
   const found: string[] = [];
-  for (const match of markdown.matchAll(/myagents kb[^`\n]*/g)) found.push(match[0].trim());
+  for (const match of markdown.matchAll(/agenteam kb[^`\n]*/g)) found.push(match[0].trim());
   return found;
 }
 
@@ -39,7 +39,7 @@ describe('knowledge Skills track the bundled CLI contract', () => {
       for (const line of lines) {
         const route = routeOf(line);
         const flags = [...line.matchAll(/--([a-z][a-z-]*)/g)].map(match => match[1]);
-        // `myagents kb --help` and `myagents kb <command> --help` are generic.
+        // `agenteam kb --help` and `agenteam kb <command> --help` are generic.
         if (route === 'kb' || line.includes('<command>')) {
           expect(flags.every(flag => flag === 'help'), line).toBe(true);
           continue;
@@ -70,7 +70,7 @@ describe('knowledge Skills track the bundled CLI contract', () => {
       'kb/curation/context', 'kb/wiki/write', 'kb/wiki/log', 'kb/wiki/lint-report', 'kb/taxonomy/propose',
       'kb/organize/propose', 'kb/organize/show', 'kb/organize/list', 'kb/organize/feedback',
     ]));
-    expect(SKILLS.curator).not.toContain('myagents kb --help');
+    expect(SKILLS.curator).not.toContain('agenteam kb --help');
   });
 
   it('never exposes approve, execute, or undo organize commands in CLI contract or help', () => {

@@ -21,7 +21,7 @@
   [`space_issue_delivery_protocol.md`](./space_issue_delivery_protocol.md) 拥有。
 - Runtime 原生协议与启动参数细节由
   [`multi_agent_runtime.md`](./multi_agent_runtime.md) 拥有。
-- `myagents` CLI 的命令契约、工具注册表和实验门控由
+- `agenteam` CLI 的命令契约、工具注册表和实验门控由
   [`cli_architecture.md`](./cli_architecture.md) 拥有。
 
 当前模板、条件和 Runtime 参数以代码、类型和测试为最终事实；本文解释 owner、边界和
@@ -80,7 +80,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 
 受管「浏览器」的登录态保存不属于 Prompt 契约。应用级 Browser Host 会在成功工具调用和 Context teardown 边界自动 checkpoint Cookie；模型无需、也不应被提示主动调用存储工具来维持产品正确性。该 headed Context 不使用 Playwright `storageState()`，避免身份维护创建用户可见的临时页面；localStorage 与 IndexedDB 不跨 Product Session 恢复。标准 `playwright` 仍遵循上游 MCP 的 argv/storage-state 语义，MyAgents 不用隐藏 Prompt 改写它。
 
-固定 Channel prompt 的准入由 Rust Session owner 的 `/api/im/channel-context` 返回的精确绑定投影为 `channelBound`；Agent 能力列表不参与该判断，builtin 与 external/DSH 共用入口。`scenario` 描述入口能力，不断言消息来自桌面；已绑定渠道不注入 Widget 指南。打开或从桌面输入不改变既有发送模式，实际来源与模式仍由 admission 的逐轮上下文描述。产品身份按需使用 `myagents agent current --json`，构建诊断使用 `myagents version --json`，不逐轮注入内部 Runtime ID 或构建指纹。
+固定 Channel prompt 的准入由 Rust Session owner 的 `/api/im/channel-context` 返回的精确绑定投影为 `channelBound`；Agent 能力列表不参与该判断，builtin 与 external/DSH 共用入口。`scenario` 描述入口能力，不断言消息来自桌面；已绑定渠道不注入 Widget 指南。打开或从桌面输入不改变既有发送模式，实际来源与模式仍由 admission 的逐轮上下文描述。产品身份按需使用 `agenteam agent current --json`，构建诊断使用 `agenteam version --json`，不逐轮注入内部 Runtime ID 或构建指纹。
 
 ### 场景模型
 
@@ -138,11 +138,11 @@ System Prompt 的职责是让模型在正确场景“想起” MyAgents 能力�
 完整手册：
 
 1. 稳定产品能力只注入触发条件、关键边界和发现命令。
-2. 完整用法由模型按需执行 `myagents <topic> readme` 或 `--help` 获取。
+2. 完整用法由模型按需执行 `agenteam <topic> readme` 或 `--help` 获取。
 3. 用户注册工具只注入 enabled 工具的名称与 description；实际执行由
-   `~/.myagents/bin` shim 和工具目录拥有。
+   `~/.agenteam/bin` shim 和工具目录拥有。
 4. 用户工具注入最多展开 `CLI_TOOL_PROMPT_MAX_TOOLS` 个，超出部分降级为
-   `myagents tool list` 指引；description 也有独立长度上限，避免注册表无限挤占上下文。
+   `agenteam tool list` 指引；description 也有独立长度上限，避免注册表无限挤占上下文。
 5. 注册表读取使用 mtime + size 缓存。开关或注册表变化影响下一次 Session 创建 /
    pre-warm，不会 retroactive 改写已运行 Session 的 Prompt。
 

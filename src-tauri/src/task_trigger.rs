@@ -1672,8 +1672,8 @@ mod tests {
             "../../bundled-skills/agenteam-task-automation/references/command-detector.md"
         );
         let index = include_str!("../../bundled-skills/agenteam-task-automation/SKILL.md");
-        assert!(index.contains("myagents task start <taskId>"));
-        assert!(!index.contains("myagents cron start <taskId>"));
+        assert!(index.contains("agenteam task start <taskId>"));
+        assert!(!index.contains("agenteam cron start <taskId>"));
         let blocks = skill
             .split("```json")
             .skip(1)

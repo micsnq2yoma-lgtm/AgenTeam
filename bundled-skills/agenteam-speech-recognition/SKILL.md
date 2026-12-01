@@ -1,7 +1,7 @@
 ---
 name: agenteam-speech-recognition
 description: >-
-  当用户要把当前 AgenTeam Workspace 内的单个本地音频或视频附件转成带时间戳的文字稿，或要查询、等待、取消、列出自己当前 Session 发起的语音识别任务时使用。通过内置 `myagents speech` CLI 调用 App 持有的离线异步任务；不用于录制会议、读取 Record、在线 ASR、批量目录、URL、说话人区分或 AI 纪要。
+  当用户要把当前 AgenTeam Workspace 内的单个本地音频或视频附件转成带时间戳的文字稿，或要查询、等待、取消、列出自己当前 Session 发起的语音识别任务时使用。通过内置 `agenteam speech` CLI 调用 App 持有的离线异步任务；不用于录制会议、读取 Record、在线 ASR、批量目录、URL、说话人区分或 AI 纪要。
 metadata:
   author: AgenTeam
 ---
@@ -12,18 +12,18 @@ metadata:
 
 ## 使用顺序
 
-1. 先运行 `myagents speech --help` 选择命令。
-2. 调用前读取 exact leaf help，例如 `myagents speech transcribe --help`；参数、格式与错误恢复以当前安装版本为准。
+1. 先运行 `agenteam speech --help` 选择命令。
+2. 调用前读取 exact leaf help，例如 `agenteam speech transcribe --help`；参数、格式与错误恢复以当前安装版本为准。
 3. 需要机器读取结果时加 `--json`。这个命令组不支持 `--dry-run`。
 
 ## 核心命令
 
 ```bash
-myagents speech transcribe --file <input> [--output <directory>] [--wait] [--json]
-myagents speech status <job-id> [--json]
-myagents speech wait <job-id> [--json]
-myagents speech cancel <job-id> [--json]
-myagents speech list [--limit <1..100>] [--json]
+agenteam speech transcribe --file <input> [--output <directory>] [--wait] [--json]
+agenteam speech status <job-id> [--json]
+agenteam speech wait <job-id> [--json]
+agenteam speech cancel <job-id> [--json]
+agenteam speech list [--limit <1..100>] [--json]
 ```
 
 `transcribe` 每次必须且只能接收一个当前 Workspace 内的本地普通文件。`--output` 是 Workspace 内的输出根目录；省略时使用 `myagents_files/speech-transcriptions/`。命令不创建 Record、不运行说话人区分，也不生成纪要或待办。
@@ -50,9 +50,9 @@ myagents speech list [--limit <1..100>] [--json]
 常用流程：
 
 ```bash
-myagents speech transcribe --file ./meeting.m4a --json
-myagents speech status <job-id> --json
-myagents speech list --limit 20 --json
+agenteam speech transcribe --file ./meeting.m4a --json
+agenteam speech status <job-id> --json
+agenteam speech list --limit 20 --json
 ```
 
-任何不确定项都回到 exact help：`myagents speech <command> --help`。
+任何不确定项都回到 exact help：`agenteam speech <command> --help`。

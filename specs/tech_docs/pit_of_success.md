@@ -341,7 +341,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 
 **Surface.** 用户从界面执行不可恢复删除时，复用 `src/renderer/components/ConfirmDialog.tsx`：先记录待确认对象，确认后调用既有 mutation；请求中禁用重复确认，成功后关闭，失败保留确认与错误反馈。Task 列表、卡片与详情遵循同一行为。普通通知走现有 toast。ESLint 禁止通过 `window` / `globalThis` 使用这些浏览器 dialog。
 
-**CLI boundary.** AI 调用 `myagents task delete` 等不可恢复操作前，先在对话中获得用户对明确对象的授权；已有明确授权无需再次询问。CLI 执行不依赖用户点击 UI 弹窗。
+**CLI boundary.** AI 调用 `agenteam task delete` 等不可恢复操作前，先在对话中获得用户对明确对象的授权；已有明确授权无需再次询问。CLI 执行不依赖用户点击 UI 弹窗。
 
 <a id="killwithescalation"></a>
 ## `killWithEscalation`
@@ -564,7 +564,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 <a id="builtin-mcp"></a>
 ## Builtin MCP 懒加载架构
 
-**Problem.** in-process MCP 若在 tool module 顶层 import `@anthropic-ai/claude-agent-sdk`（~900KB）+ `zod/v4`（~470KB）并构造 per-tool schema，Sidecar 冷启动会无条件支付约 500-1000ms 税，即使当前 Session 根本不用该 MCP。当前 META registry 只有 user-toggleable `gemini-image` / `edge-tts`；历史 `cron-tools` / `im-cron` / `im-media` 已迁移到 `myagents` CLI，runtime-dynamic `im-bridge-tools` 由独立 context-injected surface owner 懒初始化。
+**Problem.** in-process MCP 若在 tool module 顶层 import `@anthropic-ai/claude-agent-sdk`（~900KB）+ `zod/v4`（~470KB）并构造 per-tool schema，Sidecar 冷启动会无条件支付约 500-1000ms 税，即使当前 Session 根本不用该 MCP。当前 META registry 只有 user-toggleable `gemini-image` / `edge-tts`；历史 `cron-tools` / `im-cron` / `im-media` 已迁移到 `agenteam` CLI，runtime-dynamic `im-bridge-tools` 由独立 context-injected surface owner 懒初始化。
 
 **Architecture: 两层 META / INSTANCE**
 

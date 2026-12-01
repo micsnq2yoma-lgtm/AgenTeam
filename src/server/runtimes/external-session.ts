@@ -4709,8 +4709,8 @@ async function _doStartExternalSession(options: {
   // Pass the current runtime so L1 identity text reports the correct CLI
   // (e.g. "OpenAI Codex CLI" instead of the builtin default).
   //
-  // cliToolsEnabled: true — teach the AI about `myagents cron …` / `myagents
-  // im send-media` / `myagents im wake|channels` via a progressive-disclosure
+  // cliToolsEnabled: true — teach the AI about `agenteam cron …` / `myagents
+  // im send-media` / `agenteam im wake|channels` via a progressive-disclosure
   // appendix. v0.2.11+ also enables this on the builtin path (agent-session.ts)
   // because the corresponding in-process MCP servers (`cron-tools`, `im-cron`,
   // `im-media`) were retired in favour of the CLI surface — single source of

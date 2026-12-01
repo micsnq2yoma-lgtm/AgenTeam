@@ -12,13 +12,13 @@ describe('buildCliToolsAppend', () => {
   it('discovers local capabilities and local/network collaboration without conflating Task or permission scope', () => {
     const text = buildSessionInboxSection({ type: 'desktop' });
     for (const command of [
-      'myagents agent current --json', 'myagents version --json',
-      'myagents --help', 'myagents agent list', 'myagents agent show <agentId>',
-      'myagents session list --agent <agentId>', 'myagents session start --agent <agentId>',
-      'myagents session send <sessionId>', 'myagents session get <sessionId>',
-      'myagents session state <sessionId>', 'myagents session watch <sessionId>',
-      'myagents session watches', 'myagents agent network-diagnose --json',
-      'myagents <group> <action> --help',
+      'agenteam agent current --json', 'agenteam version --json',
+      'agenteam --help', 'agenteam agent list', 'agenteam agent show <agentId>',
+      'agenteam session list --agent <agentId>', 'agenteam session start --agent <agentId>',
+      'agenteam session send <sessionId>', 'agenteam session get <sessionId>',
+      'agenteam session state <sessionId>', 'agenteam session watch <sessionId>',
+      'agenteam session watches', 'agenteam agent network-diagnose --json',
+      'agenteam <group> <action> --help',
     ]) expect(text).toContain(command);
     expect(text).toContain('MCP, providers, skills and configuration');
     expect(text).toContain('durable work, scheduling and run tracking');
@@ -40,13 +40,13 @@ describe('buildCliToolsAppend', () => {
 
     expect(text).toContain('<myagents-cli-task-automation>');
     expect(text).toContain('agenteam-task-automation');
-    expect(text).toContain('myagents task readme');
+    expect(text).toContain('agenteam task readme');
     expect(text).not.toContain('<myagents-cli-cron>');
     expect(text).toContain('<myagents-cli-goal>');
     expect(text).toContain('<myagents-cli-record>');
-    expect(text).toContain('myagents record create');
-    expect(text).not.toContain('myagents thought create');
-    expect(text).toContain('myagents goal --help');
+    expect(text).toContain('agenteam record create');
+    expect(text).not.toContain('agenteam thought create');
+    expect(text).toContain('agenteam goal --help');
     expect(text).toContain('goal-objective.txt');
     expect(text).toContain('system\ntemp files are both accepted');
     expect(text).not.toContain('<myagents-user-tools>');
@@ -84,13 +84,13 @@ describe('buildCliToolsAppend', () => {
     );
 
     expect(cronText).not.toContain('<myagents-cli-goal>');
-    expect(cronText).not.toContain('myagents goal create');
+    expect(cronText).not.toContain('agenteam goal create');
     expect(cronText).toContain('<myagents-cli-task-exit>');
-    expect(cronText).toContain('myagents task exit');
+    expect(cronText).toContain('agenteam task exit');
     expect(imGroupText).not.toContain('<myagents-cli-goal>');
-    expect(imGroupText).not.toContain('myagents goal create');
+    expect(imGroupText).not.toContain('agenteam goal create');
     expect(agentChannelGroupText).not.toContain('<myagents-cli-goal>');
-    expect(agentChannelGroupText).not.toContain('myagents goal create');
+    expect(agentChannelGroupText).not.toContain('agenteam goal create');
   });
 
   it('exposes Record capture in desktop conversations and private channels', () => {
@@ -116,7 +116,7 @@ describe('buildCliToolsAppend', () => {
     for (const scenario of scenarios) {
       const text = buildCliToolsAppend(scenario);
       expect(text).not.toContain('<myagents-cli-record>');
-      expect(text).not.toContain('myagents record create');
+      expect(text).not.toContain('agenteam record create');
       if (scenario.type === 'im' || scenario.type === 'agent-channel') {
         expect(text).not.toContain('<myagents-cli-im-media>');
       }
@@ -142,10 +142,10 @@ describe('buildCliToolsAppend', () => {
     );
 
     expect(text).toContain('<myagents-cli-vision>');
-    expect(text).toContain('myagents vision analyze');
+    expect(text).toContain('agenteam vision analyze');
     expect(text).toContain('--prompt-file');
     expect(text).toContain('[Unsupported Image]');
-    expect(text).toContain('myagents vision --help');
+    expect(text).toContain('agenteam vision --help');
     expect(text).toContain('shell-sensitive');
     expect(text).toContain('user-provided');
   });
@@ -158,8 +158,8 @@ describe('buildCliToolsAppend', () => {
 
     expect(text).toContain('<myagents-cli-speech>');
     expect(text).toContain('agenteam-speech-recognition');
-    expect(text).toContain('myagents speech --help');
+    expect(text).toContain('agenteam speech --help');
     expect(text).toContain('automatically binds');
-    expect(text).not.toContain('myagents speech transcribe --file');
+    expect(text).not.toContain('agenteam speech transcribe --file');
   });
 });

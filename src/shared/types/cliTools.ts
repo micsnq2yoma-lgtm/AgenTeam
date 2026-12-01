@@ -22,7 +22,7 @@ export interface CliToolManifest {
   /** 入口脚本文件名（相对工具目录），v1 仅支持 Node 单文件 */
   entry: string;
   runtime?: 'node';
-  /** 工具需要的环境变量名（API key 等），值经 `myagents tool env` 存 config.cliToolEnv */
+  /** 工具需要的环境变量名（API key 等），值经 `agenteam tool env` 存 config.cliToolEnv */
   envKeys?: string[];
   /** 依赖的外部二进制（ffmpeg 等），工具启动时自检 */
   deps?: string[];
@@ -56,7 +56,7 @@ export interface CliToolRegistryFile {
 /** description 注册时硬上限（写进 tool-creator skill 与校验两处的单一常量） */
 export const CLI_TOOL_DESCRIPTION_MAX_CHARS = 800;
 
-/** 注入 prompt 的工具数保险丝，超出部分降级为一行 `myagents tool list` 指引 */
+/** 注入 prompt 的工具数保险丝，超出部分降级为一行 `agenteam tool list` 指引 */
 export const CLI_TOOL_PROMPT_MAX_TOOLS = 20;
 
 /** kebab-case，3–30 字符 */
@@ -69,7 +69,8 @@ export const CLI_TOOL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
  * PATH 碰撞动态检测兜底（server 侧 findPathCollision）。
  */
 export const CLI_TOOL_RESERVED_NAMES: ReadonlySet<string> = new Set([
-  'myagents',
+  // Product CLI, plus its retired name so a user tool cannot impersonate it.
+  'agenteam', 'myagents',
   // 外部 Runtime 的 CLI：重名工具会被 resolveCommand 解析到（~/.agenteam/bin
   // 在 fallback PATH 前列），导致 spawn 的是注册工具而不是真 runtime——必然灾难级。
   'claude', 'codex',

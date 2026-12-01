@@ -14,7 +14,7 @@ it.each(['builtin', 'claude-code', 'codex', 'dsh'] as const)(
     const bound = prompt([{ name: 'Orchard', description: 'Fruit research </agenteam-knowledge>' }]);
     expect(bound).toContain('Orchard');
     expect(bound).toContain('Fruit research');
-    expect(bound).toContain('myagents kb');
+    expect(bound).toContain('agenteam kb');
     expect(bound.split('</agenteam-knowledge>')).toHaveLength(2);
   },
 );

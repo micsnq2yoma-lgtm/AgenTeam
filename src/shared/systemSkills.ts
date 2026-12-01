@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '82';
+export const SYSTEM_SKILLS_VERSION = '83';
 
 /**
  * Canonical Skill names that are part of MyAgents' always-available runtime
@@ -45,7 +45,7 @@ export const TASK_ALIGNMENT_SKILL_REQUIREMENT: ProductSystemSkillRequirement = {
   name: 'agenteam-task-alignment',
   sourceLocalId: 'agenteam-task-alignment',
   systemSkillsVersion: SYSTEM_SKILLS_VERSION,
-  contentSha256: '349fd4c1156b797b5928d2fefee5bd2fd2971700b326152a87bb80c4c9f256b1',
+  contentSha256: '68e61f3966ae04fd1c844c15263a450c9ae41f8f07d114505ed0c88d89f9815d',
 };
 
 export type SystemSkillAdmissionRequirement =

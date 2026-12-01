@@ -2,7 +2,7 @@
 name: agenteam-cli
 description: >-
   你正在 AgenTeam 这款 AI 产品里运行——AgenTeam 自带一套"产品能力"（定时任务、任务中心、记录收集、MCP 工具接入、
-  模型 Provider、IM Bot 渠道、社区插件、Skills 安装、Agent 网络与 Session 协作、Generative UI Widget、Goal 目标模式等），通过内置 `myagents` CLI 操作。
+  模型 Provider、IM Bot 渠道、社区插件、Skills 安装、Agent 网络与 Session 协作、Generative UI Widget、Goal 目标模式等），通过内置 `agenteam` CLI 操作。
   当用户的需求**落在 AgenTeam 产品能力的射程内**，就加载并使用这个 skill，用 CLI 主动帮用户把事情做掉，
   而不是让用户去 GUI 点击。
   典型触发场景：用户说"每天 X 点帮我 Y / 等 X 发生后继续 / 持续盯着，命中才处理"（→ agenteam-task-automation）、"记一下这个想法"（→ record）、"派发成任务"（→ task）、
@@ -25,14 +25,14 @@ AgenTeam 是带状态的 Agent 平台：Goal、Task、Record、IM Bot、MCP、Pr
 
 ## 前置：CLI 是否可用
 
-CLI 通过 `~/.agenteam/bin/myagents` 暴露，App 内 Agent 的 PATH 和调用上下文由产品注入，直接运行命令。它通过 Sidecar Admin API 操作（端口由 `MYAGENTS_PORT` 注入）。外部终端或 AI 需用户在「设置 → 外部调用」主动开启并取得受保护的 `MYAGENTS_API_TOKEN`，只允许公开命令；不要读取内部凭据来绕过授权，也不要输出 token。
+CLI 通过 `~/.agenteam/bin/agenteam` 暴露，App 内 Agent 的 PATH 和调用上下文由产品注入，直接运行命令。它通过 Sidecar Admin API 操作（端口由 `MYAGENTS_PORT` 注入）。外部终端或 AI 需用户在「设置 → 外部调用」主动开启并取得受保护的 `MYAGENTS_API_TOKEN`，只允许公开命令；不要读取内部凭据来绕过授权，也不要输出 token。
 
 - 遇到 `command not found`：让用户重启一次应用触发 CLI 同步
 - 遇到 `ECONNREFUSED`：Sidecar 没起来，让用户检查应用是否在运行
 
 ## 使用模式
 
-1. **探索先行**：不熟的命令组用 `myagents <group> --help`；不知道某个 runtime 支持什么 model/permissionMode 用 `myagents runtime describe <runtime>`，**不要靠猜**
+1. **探索先行**：不熟的命令组用 `agenteam <group> --help`；不知道某个 runtime 支持什么 model/permissionMode 用 `agenteam runtime describe <runtime>`，**不要靠猜**
 2. **按 leaf 契约预览**：只有精确 leaf help 明确声明支持的命令才使用 `--dry-run`；不支持的 mutation 会 fail closed，不能声称已预览
 3. **机器可读**：加 `--json` 解析结构化输出
 4. **按失败阶段恢复**：读取错误 code 与恢复提示；只读查询可重试。写入、发送工作或接纳未知时，先查询真实状态，不能盲目重复执行。
@@ -55,34 +55,34 @@ CLI 通过 `~/.agenteam/bin/myagents` 暴露，App 内 Agent 的 PATH 和调用�
 
 ### AnyDoc 本地文档转换
 
-AgenTeam 内置 AnyDoc 本地文档转 Markdown/OCR 能力。先运行 `myagents anydoc --help`；需要详细使用说明时加载 `/agenteam-anydoc`。
+AgenTeam 内置 AnyDoc 本地文档转 Markdown/OCR 能力。先运行 `agenteam anydoc --help`；需要详细使用说明时加载 `/agenteam-anydoc`。
 
 ### 本地附件语音识别
 
-AgenTeam 能把当前 Workspace 内的单个本地音频或视频附件提交给 App-owned 离线异步转写任务。先运行 `myagents speech --help`；需要完整 Session 隔离、输入格式与任务生命周期说明时加载 `/agenteam-speech-recognition`。Session 与 Workspace 由产品自动绑定，不自行传参。
+AgenTeam 能把当前 Workspace 内的单个本地音频或视频附件提交给 App-owned 离线异步转写任务。先运行 `agenteam speech --help`；需要完整 Session 隔离、输入格式与任务生命周期说明时加载 `/agenteam-speech-recognition`。Session 与 Workspace 由产品自动绑定，不自行传参。
 
 ### 知识库
 
-当前 Session 绑定了知识库时，用它检索和引用资料。先运行 `myagents kb --help`；检索、引用和不可信资料的处理规则见 `/agenteam-knowledge`。
+当前 Session 绑定了知识库时，用它检索和引用资料。先运行 `agenteam kb --help`；检索、引用和不可信资料的处理规则见 `/agenteam-knowledge`。
 
 ### MCP 工具（mcp）
 
 ```bash
-myagents mcp list                                       # 看用户配了哪些 MCP
-myagents mcp show <id>                                  # 看某个 MCP 的完整配置（command/args/env/headers）
-myagents mcp add --id <id> --type <stdio|sse|http> ...  # 新增
-myagents mcp remove <id>                                # 删除
-myagents mcp enable <id> --scope <user|project|both>    # 启用
-myagents mcp disable <id> --scope <user|project|both>   # 禁用
-myagents mcp test <id>                                  # 实际握手测试连通性
-myagents mcp env <id> set KEY=val [KEY2=val2 ...]       # 设环境变量（覆盖）
-myagents mcp env <id> get [KEY ...]                     # 读环境变量
-myagents mcp env <id> delete KEY [KEY2 ...]             # 删环境变量
-myagents mcp oauth discover <id>                        # 探测 MCP server 是否支持 OAuth + 拿到 metadata
-myagents mcp oauth start <id> [--clientId X --clientSecret Y --scopes "..." --callbackPort N]
+agenteam mcp list                                       # 看用户配了哪些 MCP
+agenteam mcp show <id>                                  # 看某个 MCP 的完整配置（command/args/env/headers）
+agenteam mcp add --id <id> --type <stdio|sse|http> ...  # 新增
+agenteam mcp remove <id>                                # 删除
+agenteam mcp enable <id> --scope <user|project|both>    # 启用
+agenteam mcp disable <id> --scope <user|project|both>   # 禁用
+agenteam mcp test <id>                                  # 实际握手测试连通性
+agenteam mcp env <id> set KEY=val [KEY2=val2 ...]       # 设环境变量（覆盖）
+agenteam mcp env <id> get [KEY ...]                     # 读环境变量
+agenteam mcp env <id> delete KEY [KEY2 ...]             # 删环境变量
+agenteam mcp oauth discover <id>                        # 探测 MCP server 是否支持 OAuth + 拿到 metadata
+agenteam mcp oauth start <id> [--clientId X --clientSecret Y --scopes "..." --callbackPort N]
                                                         # 启动 OAuth 授权流程（会打开浏览器）
-myagents mcp oauth status <id>                          # 看授权状态（已授权 / token 是否过期）
-myagents mcp oauth revoke <id>                          # 撤销授权
+agenteam mcp oauth status <id>                          # 看授权状态（已授权 / token 是否过期）
+agenteam mcp oauth revoke <id>                          # 撤销授权
 ```
 
 **何时用：**
@@ -94,9 +94,9 @@ myagents mcp oauth revoke <id>                          # 撤销授权
 
 ### CLI 工具注册表（tool） — PRD 0.2.36，实验室开启后可用
 
-这是实验功能，默认关闭。使用前先运行 `myagents tool --help`：
+这是实验功能，默认关闭。使用前先运行 `agenteam tool --help`：
 
-- 如果 help 提示去「设置 → 关于&反馈 → 实验室 → CLI 工具注册表」开启，说明当前会话不能创建、注册或管理用户 CLI 工具；不要继续尝试 `tool-creator` / `myagents tool add`，转而完成一次性任务或请用户打开实验开关。
+- 如果 help 提示去「设置 → 关于&反馈 → 实验室 → CLI 工具注册表」开启，说明当前会话不能创建、注册或管理用户 CLI 工具；不要继续尝试 `tool-creator` / `agenteam tool add`，转而完成一次性任务或请用户打开实验开关。
 - 如果 help 返回完整 `list/add/remove/env` 用法，才按下面流程处理。
 
 注册的 CLI 工具会投 shim 到 `~/.agenteam/bin/`（全 runtime + 终端的 PATH 上），
@@ -105,16 +105,16 @@ description 自动注入所有新 session 的上下文——未来的 AI 会自�
 --json / readme 子命令 / ≤800 字 description）；这里只管注册与管理。
 
 ```bash
-myagents tool list                       # 注册表总览（含 enabled 状态 + 缺失 env key）
-myagents tool add <dir>                  # 注册（dir 须含 tool.json + 入口脚本；不在
+agenteam tool list                       # 注册表总览（含 enabled 状态 + 缺失 env key）
+agenteam tool add <dir>                  # 注册（dir 须含 tool.json + 入口脚本；不在
                                          #  ~/.agenteam/tools/ 下会自动拷入）[--dry-run]
-myagents tool info <name>                # 看 manifest + enabled + 缺失 env
-myagents tool enable <name>              # 进新 session 的上下文
-myagents tool disable <name>             # 从上下文隐藏（shim 仍在 PATH，可手动调）
-myagents tool remove <name> [--purge]    # 反注册（--purge 连工具目录一起删）
-myagents tool env <name> set KEY=val     # 设 per-tool 环境变量（API key；工具启动时读）
-myagents tool env <name> get             # 读（值已脱敏）
-myagents tool env <name> delete KEY      # 删
+agenteam tool info <name>                # 看 manifest + enabled + 缺失 env
+agenteam tool enable <name>              # 进新 session 的上下文
+agenteam tool disable <name>             # 从上下文隐藏（shim 仍在 PATH，可手动调）
+agenteam tool remove <name> [--purge]    # 反注册（--purge 连工具目录一起删）
+agenteam tool env <name> set KEY=val     # 设 per-tool 环境变量（API key；工具启动时读）
+agenteam tool env <name> get             # 读（值已脱敏）
+agenteam tool env <name> delete KEY      # 删
 ```
 
 **何时用：**
@@ -129,10 +129,10 @@ myagents tool env <name> delete KEY      # 删
 这是 AgenTeam 内置官方 CLI 工具，不属于 MCP，也不属于用户注册 `tool` 实验功能。它用于在当前会话启用“图片理解”工具时，让不支持多模态的主模型把本地工作区图片交给用户在「设置 → 工具箱」里配置好的读图模型分析。
 
 ```bash
-myagents vision readme
-myagents vision analyze --image <path> [--image <path> ...] [--prompt "what to inspect"]
-myagents vision analyze --image <path> --prompt-file <workspace-relative-text-file>
-myagents vision analyze --image @myagents_files/screenshot.png --prompt "Extract the error text and UI state"
+agenteam vision readme
+agenteam vision analyze --image <path> [--image <path> ...] [--prompt "what to inspect"]
+agenteam vision analyze --image <path> --prompt-file <workspace-relative-text-file>
+agenteam vision analyze --image @myagents_files/screenshot.png --prompt "Extract the error text and UI state"
 ```
 
 **约束：**
@@ -148,12 +148,12 @@ myagents vision analyze --image @myagents_files/screenshot.png --prompt "Extract
 ### 模型 Provider（model）
 
 ```bash
-myagents model list                                     # 看所有 Provider、验证状态、主模型与模型清单
-myagents model add --id <id> --name <显示名> --base-url <url> --models <m1,m2,...> [其它]
-myagents model remove <id>                              # 删除自定义 Provider（内置的删不掉）
-myagents model set-key <id> <apiKey>                    # 设 API Key
-myagents model set-default <id>                         # 设为默认 Provider
-myagents model verify <id> [--model <某个具体模型>]      # 实际发一条测试消息验证
+agenteam model list                                     # 看所有 Provider、验证状态、主模型与模型清单
+agenteam model add --id <id> --name <显示名> --base-url <url> --models <m1,m2,...> [其它]
+agenteam model remove <id>                              # 删除自定义 Provider（内置的删不掉）
+agenteam model set-key <id> <apiKey>                    # 设 API Key
+agenteam model set-default <id>                         # 设为默认 Provider
+agenteam model verify <id> [--model <某个具体模型>]      # 实际发一条测试消息验证
 ```
 
 **何时用：**
@@ -165,24 +165,24 @@ myagents model verify <id> [--model <某个具体模型>]      # 实际发一条
 ### Agent + Channel（agent）
 
 ```bash
-myagents agent list                                     # 发现本机和同一自建网络中可调用的 Agent
-myagents agent create --workspacePath /absolute/path    # 把既有目录幂等注册成 Project-backed Agent
-myagents agent current --json                          # 只看当前 Agent/workspace/Session
-myagents agent list --active                            # 只列出未归档 Agent 工作区
-myagents agent list --archived                          # 只列出已归档 Agent 工作区
-myagents agent show <id>                                # 看某 Agent 的 effective 默认（runtime/model/permissionMode）
-myagents agent enable <id>                              # 启用本机 Agent 主动能力，非网络开放或 Channel 开关
-myagents agent disable <id>                             # 暂停主动能力，不关闭显式 Session 协作
-myagents agent archive <id>                             # 归档 Agent 工作区，并暂停 proactive Channel
-myagents agent unarchive <id>                           # 取消归档；若归档前是 proactive，会恢复启用
-myagents agent set <id> <key> <value>                   # 改本机单个字段；合法 JSON 会解析，否则保留字符串
+agenteam agent list                                     # 发现本机和同一自建网络中可调用的 Agent
+agenteam agent create --workspacePath /absolute/path    # 把既有目录幂等注册成 Project-backed Agent
+agenteam agent current --json                          # 只看当前 Agent/workspace/Session
+agenteam agent list --active                            # 只列出未归档 Agent 工作区
+agenteam agent list --archived                          # 只列出已归档 Agent 工作区
+agenteam agent show <id>                                # 看某 Agent 的 effective 默认（runtime/model/permissionMode）
+agenteam agent enable <id>                              # 启用本机 Agent 主动能力，非网络开放或 Channel 开关
+agenteam agent disable <id>                             # 暂停主动能力，不关闭显式 Session 协作
+agenteam agent archive <id>                             # 归档 Agent 工作区，并暂停 proactive Channel
+agenteam agent unarchive <id>                           # 取消归档；若归档前是 proactive，会恢复启用
+agenteam agent set <id> <key> <value>                   # 改本机单个字段；合法 JSON 会解析，否则保留字符串
                                                         # key 仅限 enabled/runtime/runtimeConfig/providerId/model/permissionMode
                                                         # id / channels 用专用命令；未知 key 会在写盘前拒绝
-myagents agent channel list <agentId>                   # 列出某 Agent 的所有 Channel
-myagents agent channel add <agentId> --type <平台> --<凭证flag> ...
+agenteam agent channel list <agentId>                   # 列出某 Agent 的所有 Channel
+agenteam agent channel add <agentId> --type <平台> --<凭证flag> ...
                                                         # 添加 Channel（telegram / feishu / dingtalk / openclaw:xxx；先查 help）
-myagents agent channel remove <agentId> <channelId>     # 删除 Channel
-myagents agent runtime-status                           # 看本机 Channel 运行状态，非 Agent 网络在线状态
+agenteam agent channel remove <agentId> <channelId>     # 删除 Channel
+agenteam agent runtime-status                           # 看本机 Channel 运行状态，非 Agent 网络在线状态
 ```
 
 **何时用：**
@@ -199,12 +199,12 @@ myagents agent runtime-status                           # 看本机 Channel 运�
 ### Agent Runtime 发现（runtime）
 
 ```bash
-myagents runtime list                                   # builtin/dsh/claude-code/codex 的装机情况 + 版本
-myagents runtime list --json                            # 机读：installed/version/path
-myagents runtime describe <runtime>                     # 某 runtime 的 model 清单 + permissionMode 枚举
-myagents runtime diagnose codex [--workspacePath PATH]  # Codex 的 auth/features/MCP/apps/effective-env 快照（issue #194）
-myagents diagnose runtime codex                         # 同上的 sugar 写法
-myagents diagnose runtime dsh                           # 资源校验、当前进程/模型/权限/代理/扩展，不启动新 Session
+agenteam runtime list                                   # builtin/dsh/claude-code/codex 的装机情况 + 版本
+agenteam runtime list --json                            # 机读：installed/version/path
+agenteam runtime describe <runtime>                     # 某 runtime 的 model 清单 + permissionMode 枚举
+agenteam runtime diagnose codex [--workspacePath PATH]  # Codex 的 auth/features/MCP/apps/effective-env 快照（issue #194）
+agenteam diagnose runtime codex                         # 同上的 sugar 写法
+agenteam diagnose runtime dsh                           # 资源校验、当前进程/模型/权限/代理/扩展，不启动新 Session
 ```
 
 **何时用：**
@@ -218,14 +218,14 @@ myagents diagnose runtime dsh                           # 资源校验、当前�
 ### Skills（skill）
 
 ```bash
-myagents skill list [--verbose]                          # 已装 skill（全局 + 项目级）
-myagents skill info <name>                              # 某 skill 的详情
-myagents skill add <source> [--scope user|project] [--plugin X] [--skill Y] [--force] [--dry-run]
-myagents skill remove <name>                            # 删除
-myagents skill enable <name>                            # 启用
-myagents skill disable <name>                           # 禁用非 Required Skill；Required System Skill 会拒绝
-myagents skill sync [name ...]                           # 预览 ~/.claude/skills 的导入候选，不写入
-myagents skill sync [name ...] --apply                   # 导入选定候选；新导入默认禁用，需 skill enable
+agenteam skill list [--verbose]                          # 已装 skill（全局 + 项目级）
+agenteam skill info <name>                              # 某 skill 的详情
+agenteam skill add <source> [--scope user|project] [--plugin X] [--skill Y] [--force] [--dry-run]
+agenteam skill remove <name>                            # 删除
+agenteam skill enable <name>                            # 启用
+agenteam skill disable <name>                           # 禁用非 Required Skill；Required System Skill 会拒绝
+agenteam skill sync [name ...]                           # 预览 ~/.claude/skills 的导入候选，不写入
+agenteam skill sync [name ...] --apply                   # 导入选定候选；新导入默认禁用，需 skill enable
 ```
 
 **`skill add` 输入形态**（同一 resolver 全吃）：
@@ -257,30 +257,30 @@ myagents skill sync [name ...] --apply                   # 导入选定候选；
 ### 定时与未来自动化 Task
 
 ```bash
-myagents task readme                                    # 统一自动化模型与当前命令
-myagents agent current --json                          # 仅诊断当前 Agent/workspace/Session
-myagents task get <taskId> --json                       # 权威配置与运行状态
-myagents task run <taskId>                              # 首次启用 Todo Task
-myagents task start <taskId>                            # 恢复 schedule；看回执 nextExecutionAt
-myagents task stop <taskId>                             # 暂停并停止活跃执行
-myagents task runs <taskId> [--limit N]                 # 看 AI 执行历史
-myagents task run-now <taskId>                          # 绕过 Detector 立即执行
-myagents task exit [--reason "..."]                     # 仅在允许 AI exit 的 Task run 内
+agenteam task readme                                    # 统一自动化模型与当前命令
+agenteam agent current --json                          # 仅诊断当前 Agent/workspace/Session
+agenteam task get <taskId> --json                       # 权威配置与运行状态
+agenteam task run <taskId>                              # 首次启用 Todo Task
+agenteam task start <taskId>                            # 恢复 schedule；看回执 nextExecutionAt
+agenteam task stop <taskId>                             # 暂停并停止活跃执行
+agenteam task runs <taskId> [--limit N]                 # 看 AI 执行历史
+agenteam task run-now <taskId>                          # 绕过 Detector 立即执行
+agenteam task exit [--reason "..."]                     # 仅在允许 AI exit 的 Task run 内
 ```
 
 定时、未来唤醒、循环执行和“满足条件才处理”是同一类 Task 意图。先加载 `agenteam-task-automation`，由它选择普通 always 激活或 command Detector，并完成创建、回读和启动。不要让用户先选择 Cron 或 Sensor。
 
-`myagents cron ...` 继续作为旧用户/脚本的兼容 alias，但不是 Agent 新建自动化的规范入口。不要调用系统 `cron/crontab/at/launchctl/schtasks`。
+`agenteam cron ...` 继续作为旧用户/脚本的兼容 alias，但不是 Agent 新建自动化的规范入口。不要调用系统 `cron/crontab/at/launchctl/schtasks`。
 
 ### Goal 目标模式（goal）
 
 Goal 是当前会话内的持续执行模式：宿主会在每轮完成后自动发起下一轮，直到 AI 主动标记完成/受阻，或用户在 UI 中取消。它复用当前 session 上下文，不是独立任务中心任务。
 
 ```bash
-myagents goal get                                      # 查看当前 session 的 Goal
-myagents goal create --objective-file goal-objective.txt --max-executions 12   # 本地任意普通文本文件；可选 deadline/max/AI exit 条件
-myagents goal update --status complete                 # AI 判断目标完成时主动退出
-myagents goal update --status blocked                  # AI 判断无法继续时主动退出
+agenteam goal get                                      # 查看当前 session 的 Goal
+agenteam goal create --objective-file goal-objective.txt --max-executions 12   # 本地任意普通文本文件；可选 deadline/max/AI exit 条件
+agenteam goal update --status complete                 # AI 判断目标完成时主动退出
+agenteam goal update --status blocked                  # AI 判断无法继续时主动退出
 ```
 
 **何时用：**
@@ -295,40 +295,40 @@ myagents goal update --status blocked                  # AI 判断无法继续�
 用户要定时、未来唤醒、循环执行或满足条件才叫醒 AI 时，统一加载 `agenteam-task-automation`。command Detector 的协议、fixture 和测试由该 Skill 按需路由到自己的 reference；这里仅保留 Task Center 的通用命令索引。
 
 ```bash
-myagents record list [--kind text|audio --tag X --query X --limit N]
+agenteam record list [--kind text|audio --tag X --query X --limit N]
                                                         # 列统一记录；省略 --kind 时同时包含文字与音频
-myagents record create '...'                            # 记一条文字 Record（首选：单引号包裹防 shell 注入；
+agenteam record create '...'                            # 记一条文字 Record（首选：单引号包裹防 shell 注入；
                                                         # 用 #xxx 内联打 tag —— 没有 --tag flag）
-myagents record create --content '...'                  # 显式 flag 形态，同样使用单引号
-myagents record create --content-file <abs-path>        # 内容含多行 / CJK / shell 元字符 /
+agenteam record create --content '...'                  # 显式 flag 形态，同样使用单引号
+agenteam record create --content-file <abs-path>        # 内容含多行 / CJK / shell 元字符 /
                                                         # Windows 下单引号失灵时的保底通道
 
-myagents task list [--status X --tag X --query X --limit N --includeDeleted]
+agenteam task list [--status X --tag X --query X --limit N --includeDeleted]
                                                         # 默认当前 workspace；JSON 是紧凑投影
-myagents task get <taskId>                              # 详情 + statusHistory + 各 .md 文档路径
-myagents task create-direct --name "..." \
+agenteam task get <taskId>                              # 详情 + statusHistory + 各 .md 文档路径
+agenteam task create-direct --name "..." \
     [--taskMdFile <path> | --taskMdContent "..."] \
     [--runtime X --providerId X --model X --permissionMode X --runtimeConfig <jsonStr> --mcpEnabledServers a,b] \
     [--executor agent --executionMode once --runMode X --tags x,y --sourceRecordId X]
                                                         # 从完整 task.md 物化普通任务（当前 workspace 可自动继承）
-myagents task comments <taskId> [--limit 50 --before <cursor>]
+agenteam task comments <taskId> [--limit 50 --before <cursor>]
                                                         # 读取本地线性评论时间线
-myagents task comment [<taskId>] --body-file <path> [--reply-to <commentId>]
+agenteam task comment [<taskId>] --body-file <path> [--reply-to <commentId>]
                                                         # Agent 显式写回本地 Task；执行上下文可继承 taskId
-myagents task run <taskId>                              # 派发 todo 任务
-myagents task start <taskId>                            # 按保留 anchor 恢复，以 nextExecutionAt 为准
-myagents task stop <taskId>                             # 暂停 schedule 并停止活跃执行
-myagents task runs <taskId> [--limit N]                 # 查看最近 AI 执行历史
-myagents task exit [--reason "..."]                     # 仅在允许 AI exit 的 scheduled Task 内
-myagents task rerun <taskId>                            # 从 blocked/stopped/done 重新派发
-myagents task update-status <taskId> <status> [--message "..."]
+agenteam task run <taskId>                              # 派发 todo 任务
+agenteam task start <taskId>                            # 按保留 anchor 恢复，以 nextExecutionAt 为准
+agenteam task stop <taskId>                             # 暂停 schedule 并停止活跃执行
+agenteam task runs <taskId> [--limit N]                 # 查看最近 AI 执行历史
+agenteam task exit [--reason "..."]                     # 仅在允许 AI exit 的 scheduled Task 内
+agenteam task rerun <taskId>                            # 从 blocked/stopped/done 重新派发
+agenteam task update-status <taskId> <status> [--message "..."]
                                                         # 状态机：todo→running→verifying→done（或 →blocked/stopped）、done→archived
-myagents task append-session <taskId> <sessionId>       # 把一个聊天 session 关联到任务（任务过程中开了新会话用这个登记）
-myagents task archive <taskId> [--message "..."]        # 归档（仅用户可操作；AI 走会被拒）
-myagents task delete <taskId>                           # 不可恢复地移出产品使用；不删工作区脚本
+agenteam task append-session <taskId> <sessionId>       # 把一个聊天 session 关联到任务（任务过程中开了新会话用这个登记）
+agenteam task archive <taskId> [--message "..."]        # 归档（仅用户可操作；AI 走会被拒）
+agenteam task delete <taskId>                           # 不可恢复地移出产品使用；不删工作区脚本
 ```
 
-`create-direct` 和 `task list` 正常会继承当前 workspace，不需要先枚举 Agent 再手工拼 `workspaceId/path`；只有明确跨 workspace 时才传两者。`myagents agent current --json` 是紧凑诊断入口，不是 happy path 前置步骤。
+`create-direct` 和 `task list` 正常会继承当前 workspace，不需要先枚举 Agent 再手工拼 `workspaceId/path`；只有明确跨 workspace 时才传两者。`agenteam agent current --json` 是紧凑诊断入口，不是 happy path 前置步骤。
 
 创建 scheduled/recurring Task 可用 `--deadline <ISO-8601-with-offset>`、`--maxExecutions <正整数>`、`--aiCanExit true|false` 设置结束条件；quiet Detector 检查不消耗 maxExecutions。固定 interval 第一次 `run` 默认约 2 秒后产生首次 tick；要延后首次机会时传 `--startAt <ISO-8601-with-offset>`。Cron 等下一个墙钟点，scheduled 等 `dispatchAt`。
 
@@ -345,7 +345,7 @@ myagents task delete <taskId>                           # 不可恢复地移出�
 
 `task update <taskId>` 清覆盖用显式 flag：`--clearProviderOverride` / `--clearRuntimeOverride` / `--clearMcpOverride`。注意 `--mcpEnabledServers ""` 不是清回继承，而是显式无 MCP。
 
-`myagents thought list/create` 只为已发布脚本保留兼容，薄映射到文字 Record。新工作流一律使用 `myagents record`，不要主动生成 legacy 命令。
+`agenteam thought list/create` 只为已发布脚本保留兼容，薄映射到文字 Record。新工作流一律使用 `agenteam record`，不要主动生成 legacy 命令。
 
 **何时用：**
 - "看我还有啥没做完的" → `task list --status running` / `task list`
@@ -358,16 +358,16 @@ myagents task delete <taskId>                           # 不可恢复地移出�
 - "重新跑一遍" → `task rerun <taskId>`
 - `task list --json` 只返回紧凑发现字段和 `sessionCount`，不会展开历史 `sessionIds`；拿到 ID 后用 `task get` 读取完整状态与各 `.md` 文档路径
 
-**验证与恢复**：CLI 在转发给 Rust 前会前置校验 `--runtime` / `--model` / `--permissionMode`，不合法直接拒绝并带 `→ Run: myagents runtime describe <rt>` 指引；输出会打印 `overridesRequested` vs `overridden`，传了 override 但没落到持久化态会明确提示 drift。
+**验证与恢复**：CLI 在转发给 Rust 前会前置校验 `--runtime` / `--model` / `--permissionMode`，不合法直接拒绝并带 `→ Run: agenteam runtime describe <rt>` 指引；输出会打印 `overridesRequested` vs `overridden`，传了 override 但没落到持久化态会明确提示 drift。
 
 **归档与删除**：`task archive` 是仅用户可执行、长期可恢复的归档状态，Agent 调用会被 Task authority 拒绝。执行 `task delete/remove` 前在对话中向用户说明具体对象并取得确认；已有明确删除授权时直接执行，CLI 不弹界面确认框。删除不可恢复，没有 30 天恢复或 undelete 承诺；它会停止调度并清平台 Trigger state/pending activation，但内部 tombstone/审计仍用于 authority 与迁移安全，工作区脚本和脚本自持状态不归 TaskStore 删除。
 
 ### 社区插件（plugin）
 
 ```bash
-myagents plugin list                                    # 已装的 OpenClaw 社区插件
-myagents plugin install <npmSpec>                       # 从 npm 安装（如 @anthropic/wechat）
-myagents plugin remove <pluginId>                       # 卸载
+agenteam plugin list                                    # 已装的 OpenClaw 社区插件
+agenteam plugin install <npmSpec>                       # 从 npm 安装（如 @anthropic/wechat）
+agenteam plugin remove <pluginId>                       # 卸载
 ```
 
 **何时用：**
@@ -379,12 +379,12 @@ myagents plugin remove <pluginId>                       # 卸载
 ### Claude 插件（cc-plugin） — PRD 0.2.17
 
 ```bash
-myagents cc-plugin list                                 # 已装 Claude 插件 + 启停状态
-myagents cc-plugin install <source>                     # 来源：owner/repo / GitHub URL / 直链 zip / file:///abs
-myagents cc-plugin uninstall <name> [--purgeData]       # 卸载（数据目录默认保留）
-myagents cc-plugin enable <name>                        # 启用；按 Runtime 支持的扩展边界应用
-myagents cc-plugin disable <name>                       # 禁用
-myagents cc-plugin show <id|name>                       # 详情（含 manifest + 组件清单）
+agenteam cc-plugin list                                 # 已装 Claude 插件 + 启停状态
+agenteam cc-plugin install <source>                     # 来源：owner/repo / GitHub URL / 直链 zip / file:///abs
+agenteam cc-plugin uninstall <name> [--purgeData]       # 卸载（数据目录默认保留）
+agenteam cc-plugin enable <name>                        # 启用；按 Runtime 支持的扩展边界应用
+agenteam cc-plugin disable <name>                       # 禁用
+agenteam cc-plugin show <id|name>                       # 详情（含 manifest + 组件清单）
 ```
 
 **与上面 `plugin` 的区别：** `cc-plugin` 是 Claude Plugin 协议（skills/agents/MCP/hooks），落在 `~/.agenteam/plugins/<name>/`；SDK 加载支持的组件，DSH/Managed Codex 按各自 admission 支持部分扩展，不保证 SDK hooks 等价。`plugin`（无前缀）是 OpenClaw IM 渠道插件。
@@ -399,12 +399,12 @@ myagents cc-plugin show <id|name>                       # 详情（含 manifest 
 ### 通用配置 + 状态（config / status / version / reload）
 
 ```bash
-myagents config list [prefix]                           # 发现当前配置键、类型、说明；不返回值
-myagents config get <key>                               # 读，支持点号路径如 proxySettings.host
-myagents config set <key> <value> [--dry-run]           # 写，value 是 JSON 字面量（字符串要带引号）
-myagents status                                         # 应用整体运行状态
-myagents version                                        # App 与 Sidecar 版本、构建/启动时固定的代码身份
-myagents reload [--workspacePath <abs>]                 # 请求重读配置，实际应用按当前 Runtime 边界
+agenteam config list [prefix]                           # 发现当前配置键、类型、说明；不返回值
+agenteam config get <key>                               # 读，支持点号路径如 proxySettings.host
+agenteam config set <key> <value> [--dry-run]           # 写，value 是 JSON 字面量（字符串要带引号）
+agenteam status                                         # 应用整体运行状态
+agenteam version                                        # App 与 Sidecar 版本、构建/启动时固定的代码身份
+agenteam reload [--workspacePath <abs>]                 # 请求重读配置，实际应用按当前 Runtime 边界
 ```
 
 **何时用：**
@@ -415,14 +415,14 @@ myagents reload [--workspacePath <abs>]                 # 请求重读配置，�
 
 `status` 分别显示全局 MCP 配置、工作区选择和当前 Session 实际观测；unknown 表示没有可信的当前观测，不表示 0 个服务器。`skill list` 默认收起正常 admission 详情，异常和不可用原因仍显示；`--verbose` 展开，`--json` 保留完整结构。DSH 的模型目录由所选 Provider 提供，使用 `model list` 查询。
 
-DSH 会话的 MCP 排查先用 `myagents diagnose runtime dsh --json` 查看 `extensions` 的 admission / prepare 状态，再用 `myagents mcp show <id>` 核对配置。全局 `enabled` 只是开关，不证明当前会话已连接；`prepare_failed` 表示扩展准备失败。当前 DSH 尚未发布统一 `sessionMcp` effective snapshot，因此 `status` 的 unavailable / not observed 不能当作无服务器，也不能用配置或扁平工具名猜工具数量。诊断若只给泛化 reason，需保留该会话与对应时间的日志继续定位，不能宣称原始根因已经确定。
+DSH 会话的 MCP 排查先用 `agenteam diagnose runtime dsh --json` 查看 `extensions` 的 admission / prepare 状态，再用 `agenteam mcp show <id>` 核对配置。全局 `enabled` 只是开关，不证明当前会话已连接；`prepare_failed` 表示扩展准备失败。当前 DSH 尚未发布统一 `sessionMcp` effective snapshot，因此 `status` 的 unavailable / not observed 不能当作无服务器，也不能用配置或扁平工具名猜工具数量。诊断若只给泛化 reason，需保留该会话与对应时间的日志继续定位，不能宣称原始根因已经确定。
 
 ### IM 媒体下发（im）
 
 ```bash
-myagents im send-media --file <绝对路径> [--caption "..."]
+agenteam im send-media --file <绝对路径> [--caption "..."]
                                                         # 仅在 IM Bot / Agent Channel session 内可用
-myagents im readme                                      # 拉 IM 工具完整文档
+agenteam im readme                                      # 拉 IM 工具完整文档
 ```
 
 **何时用：**
@@ -439,33 +439,33 @@ Memory Evo 三项主动能力，不会关闭由 `channel.enabled` 独立控制�
 
 ```bash
 # 先发现 Agent，并确认哪个是当前 CLI 调用方
-myagents agent list
-myagents agent show <agentId>
-myagents agent network-diagnose --json                 # 本机连接、协议与设备目录；只读，不能开放远端 Agent
+agenteam agent list
+agenteam agent show <agentId>
+agenteam agent network-diagnose --json                 # 本机连接、协议与设备目录；只读，不能开放远端 Agent
 
 # 查看某 Agent 最近可复用的历史上下文（只读，不唤醒）
-myagents session list --agent <agentId> [--limit 10]
+agenteam session list --agent <agentId> [--limit 10]
 
 # 在目标 Agent 下开启干净的新上下文
-myagents session start --agent <agentId> -p "<prompt>"
-myagents session start --agent <agentId> --prompt-file <abs-path>
+agenteam session start --agent <agentId> -p "<prompt>"
+agenteam session start --agent <agentId> --prompt-file <abs-path>
 
 # 在已知 Session 的既有上下文里继续做新工作
-myagents session send <sessionId> -p "<prompt>"
-myagents session send <sessionId> --prompt-file <abs-path>   # 多行/长文本(>4KB)必用,跨平台稳定
+agenteam session send <sessionId> -p "<prompt>"
+agenteam session send <sessionId> --prompt-file <abs-path>   # 多行/长文本(>4KB)必用,跨平台稳定
 
 # start / send 默认在目标 turn 结束后把结果推回当前 Session
 # 仅通知、不需要结果回流时加 --no-reply
-myagents session start --agent <agentId> -p "<prompt>" --no-reply
+agenteam session start --agent <agentId> -p "<prompt>" --no-reply
 
 # 只观察另一个 Session；不注入新工作
-myagents session watch <sessionId>
-myagents session state <sessionId> --json                # idle / running / waiting_user_action；不启动 AI
-myagents session get <sessionId> --limit 5 --json         # 分页读取可见正文
-myagents session watches --json                         # 仅当前调用方的观察
-myagents session unwatch <watchId>                       # 或 --all；不停止目标工作
-myagents agent --help                                        # Agent identity 完整契约
-myagents session --help                                      # 完整用法 / EXIT CODES / 示例
+agenteam session watch <sessionId>
+agenteam session state <sessionId> --json                # idle / running / waiting_user_action；不启动 AI
+agenteam session get <sessionId> --limit 5 --json         # 分页读取可见正文
+agenteam session watches --json                         # 仅当前调用方的观察
+agenteam session unwatch <watchId>                       # 或 --all；不停止目标工作
+agenteam agent --help                                        # Agent identity 完整契约
+agenteam session --help                                      # 完整用法 / EXIT CODES / 示例
 ```
 
 **何时用:**
@@ -502,8 +502,8 @@ myagents session --help                                      # 完整用法 / EX
 ### Generative UI Widget 设计文档（widget）
 
 ```bash
-myagents widget readme                                  # 看有哪些 widget 模块（chart/diagram/interactive/dashboard/art）
-myagents widget readme <module1> [<module2> ...]        # 拉具体模块的完整设计规范
+agenteam widget readme                                  # 看有哪些 widget 模块（chart/diagram/interactive/dashboard/art）
+agenteam widget readme <module1> [<module2> ...]        # 拉具体模块的完整设计规范
 ```
 
 **何时用：**
@@ -520,11 +520,11 @@ myagents widget readme <module1> [<module2> ...]        # 拉具体模块的完�
 ### 接入 MCP 工具
 
 1. 从用户给的文档提取：server ID、类型（stdio/sse/http）、command 或 URL、所需环境变量
-2. `myagents mcp add --dry-run ...` 预览
+2. `agenteam mcp add --dry-run ...` 预览
 3. 核对预览是否符合已授权目标；仍有关键缺项或超出授权时再澄清
 4. 执行：`mcp add` → `mcp enable --scope both` → 配 env（如需）→ 如果是 OAuth 类的再 `mcp oauth start`
-5. `myagents mcp test <id>` 实际握手测试
-6. `myagents reload`
+5. `agenteam mcp test <id>` 实际握手测试
+6. `agenteam reload`
 7. 读取实际工具/admission 状态，说明当前 Runtime 的生效边界
 
 ### 配置模型服务（最常见、最有价值）
@@ -576,7 +576,7 @@ Claude Agent SDK 的原生协议是 Anthropic Messages API；DSH 可使用 Provi
 #### model add 完整 flag
 
 ```
-myagents model add \
+agenteam model add \
   --id <唯一ID>              # 必填
   --name <显示名>             # 必填
   --base-url <API地址>        # 必填
@@ -618,10 +618,10 @@ myagents model add \
 ### 配置 Agent Channel
 
 ```bash
-myagents agent channel list <agentId>                                       # 看现有
-myagents agent channel add --help                       # 查当前版本支持的字段/凭据 flag
-myagents agent channel add <agentId> --type <平台> ...   # 使用 help 声明的字段，不猜平台专用 flag
-myagents agent channel remove <agentId> <channelId>
+agenteam agent channel list <agentId>                                       # 看现有
+agenteam agent channel add --help                       # 查当前版本支持的字段/凭据 flag
+agenteam agent channel add <agentId> --type <平台> ...   # 使用 help 声明的字段，不猜平台专用 flag
+agenteam agent channel remove <agentId> <channelId>
 ```
 
 不同平台需要不同凭证；飞书也提供 UI 扫码创建。OpenClaw 社区实现使用 `openclaw:<pluginId>`，先安装对应插件；不要把内置飞书与社区飞书当同一条登录链路。

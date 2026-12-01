@@ -1,4 +1,4 @@
-//! CLI mode and launcher authority for the `myagents` binary.
+//! CLI mode and launcher authority for the `agenteam` command.
 //!
 //! The app bundle is the only owner of CLI business code. The files under
 //! `~/.agenteam/bin/` are deterministic thin launchers that re-enter the
@@ -21,7 +21,7 @@ pub const CLI_BOOTSTRAP_ARG: &str = "--myagents-cli-entry";
 
 /// CLI subcommands retained for backwards-compatible direct app-binary calls.
 ///
-/// The canonical `myagents` launcher uses [`CLI_BOOTSTRAP_ARG`], so adding a new
+/// The canonical `agenteam` launcher uses [`CLI_BOOTSTRAP_ARG`], so adding a new
 /// business group no longer depends on mirroring it here. This list only keeps
 /// previously published `MyAgents <group> ...` invocations working.
 const CLI_COMMANDS: &[&str] = &[
@@ -29,6 +29,14 @@ const CLI_COMMANDS: &[&str] = &[
     "goal", "plugin", "skill", "task", "thought", "im", "session", "widget", "space", "diagnose",
     "tool",
 ];
+
+/// Name of the product CLI command published under `~/.agenteam/bin/`.
+pub const CLI_COMMAND_NAME: &str = "agenteam";
+
+/// Launcher names published by releases before the CLI took the product name.
+/// They are removed rather than kept as aliases so Agents and users only ever
+/// see one command.
+const RETIRED_LAUNCHER_NAMES: &[&str] = &["myagents", "myagents.cmd"];
 
 #[cfg(not(test))]
 static LAUNCHER_RECONCILE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -306,8 +314,13 @@ fn reconcile_launchers(
     // Install the extensionless entry first. If the second rename fails, an
     // old Windows .cmd will try to parse this shell launcher as JavaScript and
     // fail closed instead of executing the old business payload.
-    let mut changed = install_launcher(&bin_dir.join("myagents"), posix.as_bytes(), true)?;
-    changed |= install_launcher(&bin_dir.join("myagents.cmd"), windows.as_bytes(), false)?;
+    let mut changed = install_launcher(&bin_dir.join(CLI_COMMAND_NAME), posix.as_bytes(), true)?;
+    changed |= install_launcher(
+        &bin_dir.join(format!("{CLI_COMMAND_NAME}.cmd")),
+        windows.as_bytes(),
+        false,
+    )?;
+    changed |= retire_legacy_launchers(&bin_dir)?;
 
     let retired_marker = data_dir.join(".cli-version");
     match fs::symlink_metadata(&retired_marker) {
@@ -341,6 +354,41 @@ fn reconcile_launchers(
         }
     }
 
+    Ok(changed)
+}
+
+/// Remove launchers left by releases that named the command `myagents`.
+///
+/// Only regular files and symlinks owned by the product bin directory are
+/// removed; a directory at that name is left alone and reported as unchanged.
+fn retire_legacy_launchers(bin_dir: &Path) -> Result<bool, CliBootstrapError> {
+    let mut changed = false;
+    for name in RETIRED_LAUNCHER_NAMES {
+        let path = bin_dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => {
+                fs::remove_file(&path).map_err(|error| {
+                    CliBootstrapError::new(
+                        "CLI_RETIRED_LAUNCHER_REMOVE_FAILED",
+                        "install",
+                        Some(path.clone()),
+                        error.to_string(),
+                    )
+                })?;
+                changed = true;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(CliBootstrapError::new(
+                    "CLI_RETIRED_LAUNCHER_INSPECT_FAILED",
+                    "validate",
+                    Some(path),
+                    error.to_string(),
+                ));
+            }
+        }
+    }
     Ok(changed)
 }
 
@@ -470,7 +518,7 @@ fn install_launcher(
     let file_name = path
         .file_name()
         .and_then(|value| value.to_str())
-        .unwrap_or("myagents");
+        .unwrap_or(CLI_COMMAND_NAME);
     let (mut file, temp_path) = create_launcher_temp(parent, file_name)?;
 
     let install_result = (|| -> Result<(), CliBootstrapError> {
@@ -887,7 +935,7 @@ mod tests {
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let launcher = temp.path().join("myagents");
+        let launcher = temp.path().join("agenteam");
         fs::write(
             &launcher,
             build_posix_launcher(executable.to_str().unwrap(), CliPlatform::Macos),
@@ -1042,9 +1090,15 @@ mod tests {
         let executable = Path::new("/Applications/MyAgents.app/Contents/MacOS/MyAgents");
         assert!(reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap());
         assert!(!data_dir.join(".cli-version").exists());
-        let launcher = fs::read_to_string(bin_dir.join("myagents")).unwrap();
+        let launcher = fs::read_to_string(bin_dir.join("agenteam")).unwrap();
         assert!(launcher.contains(CLI_BOOTSTRAP_ARG));
         assert!(!launcher.contains("stale CLI business payload"));
+        assert!(fs::read_to_string(bin_dir.join("agenteam.cmd"))
+            .unwrap()
+            .contains(CLI_BOOTSTRAP_ARG));
+        // No compatibility alias: the old command name must stop resolving.
+        assert!(!bin_dir.join("myagents").exists());
+        assert!(!bin_dir.join("myagents.cmd").exists());
         assert_eq!(
             fs::read(bin_dir.join(".myagents.tmp.new")).unwrap(),
             b"partial legacy write",
@@ -1094,6 +1148,7 @@ mod tests {
         fs::create_dir_all(&bin_dir).unwrap();
         let external = temp.path().join("external-cli");
         fs::write(&external, b"do not change").unwrap();
+        symlink(&external, bin_dir.join("agenteam")).unwrap();
         symlink(&external, bin_dir.join("myagents")).unwrap();
 
         reconcile_launchers(
@@ -1104,10 +1159,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(fs::read(&external).unwrap(), b"do not change");
-        assert!(fs::symlink_metadata(bin_dir.join("myagents"))
+        assert!(fs::symlink_metadata(bin_dir.join("agenteam"))
             .unwrap()
             .file_type()
             .is_file());
+        assert!(fs::symlink_metadata(bin_dir.join("myagents")).is_err());
     }
 
     #[cfg(unix)]

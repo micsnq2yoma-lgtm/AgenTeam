@@ -33,7 +33,7 @@
   },
   "externalCli": {
     "title": "External Calls",
-    "description": "Let local programs call AgenTeam through the myagents CLI bundled with the app. The app must remain running.",
+    "description": "Let local programs call AgenTeam through the agenteam CLI bundled with the app. The app must remain running.",
     "enableTitle": "AgenTeam CLI external access",
     "enableDescription": "Off by default. When enabled, only commands in the public list with the current token are accepted.",
     "enabledToast": "CLI external access enabled",
@@ -2347,7 +2347,7 @@
     "teamAiPanelTitle": "Team AI panel",
     "teamAiPanelDescription": "Show the Team AI management panel under More in the sidebar. Turning this off hides the entry; existing Agents and Channels keep running.",
     "cliRegistryTitle": "CLI Tool Registry",
-    "cliRegistryDescription": "Allow AI to create and register command-line tools, then manage them in Tools. New sessions can discover enabled tools automatically. MCP and built-in myagents CLI capabilities are not affected.",
+    "cliRegistryDescription": "Allow AI to create and register command-line tools, then manage them in Tools. New sessions can discover enabled tools automatically. MCP and built-in agenteam CLI capabilities are not affected.",
     "desktopPetTitle": "Desktop Pet",
     "desktopPetDescription": "Show the Desktop Pet settings on the Team look page. The floating ball itself is controlled by the Enable switch there.",
     "desktopPetEnabled": "Desktop Pet settings shown",

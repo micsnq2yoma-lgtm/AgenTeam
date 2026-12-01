@@ -17,7 +17,7 @@
 ## 取证
 
 ```bash
-myagents status --json
+agenteam status --json
 rg -n "\\[sidecar\\]|\\[agent\\]|pre-warm|system_init|session|resume|message-replay|cold-history|terminal_reason|RuntimeDiagnostics|runtimeSource|managed-provider|rewind|fork|No conversation found|num_turns|owner|\\[Goal\\]|\\[task\\]" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -240
 ```
 

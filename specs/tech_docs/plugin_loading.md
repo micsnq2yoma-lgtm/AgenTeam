@@ -8,8 +8,8 @@ Claude Plugin 与 OpenClaw Plugin 是两套独立体系：
 
 | 体系 | 用途 | CLI / API | Owner |
 |------|------|-----------|-------|
-| Claude Plugin | Claude 协议的 Skills、Commands、Agents、MCP、Hooks 等组件 | `myagents cc-plugin *`、`/api/cc-plugin/*` | Node Plugin Store + AppConfig |
-| OpenClaw Plugin | Agent Channel 的第三方渠道适配器 | `myagents plugin *`、Rust `/api/plugin/*` | Rust Plugin Bridge lifecycle |
+| Claude Plugin | Claude 协议的 Skills、Commands、Agents、MCP、Hooks 等组件 | `agenteam cc-plugin *`、`/api/cc-plugin/*` | Node Plugin Store + AppConfig |
+| OpenClaw Plugin | Agent Channel 的第三方渠道适配器 | `agenteam plugin *`、Rust `/api/plugin/*` | Rust Plugin Bridge lifecycle |
 
 Builtin Runtime 不解析 Plugin 内部组件，也不复制 SDK 的 manifest、hook 或 MCP 语义。MyAgents 只校验受控安装目录并向 SDK 传递 `{ type: 'local', path }`。Managed Codex 与 Integrated DSH 是显式 projection 路径：各自的 Product Extension compiler 从可信安装目录读取组件，并逐项报告 converted、unsupported 或 conflict。
 

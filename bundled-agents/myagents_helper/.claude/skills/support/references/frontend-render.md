@@ -12,8 +12,8 @@
 - 长文本流式卡顿与 render exception 分开：当前 Markdown 稳定前缀按块缓存，布局估算只重算变化行；巨大单个代码块/首次挂载仍有成本。记录消息形态、长度、是否 streaming、是否能滚动及首个错误，不把所有卡顿都归给网络或历史保存。
 
 ```bash
-myagents status --json
-myagents version
+agenteam status --json
+agenteam version
 rg -n "\\[AppErrorBoundary\\]|\\[REACT\\] \\[ERROR\\]|Cannot read properties|Minified React error|render" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -100
 rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -5
 ```

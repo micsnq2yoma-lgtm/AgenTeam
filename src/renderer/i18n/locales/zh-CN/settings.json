@@ -33,7 +33,7 @@
   },
   "externalCli": {
     "title": "外部调用",
-    "description": "让本机脚本通过安装包自带的 myagents CLI 调用 AgenTeam。App 必须保持运行。",
+    "description": "让本机脚本通过安装包自带的 agenteam CLI 调用 AgenTeam。App 必须保持运行。",
     "enableTitle": "AgenTeam CLI 外部调用",
     "enableDescription": "默认关闭。开启后，只有携带当前 token 且属于公开清单的命令会被接受。",
     "enabledToast": "已开启 CLI 外部调用",

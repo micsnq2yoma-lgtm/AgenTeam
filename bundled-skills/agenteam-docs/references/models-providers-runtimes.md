@@ -14,7 +14,7 @@
 
 ### API Key Provider
 
-用户提供 API Key 和服务地址，AgenTeam 按 Provider/模型声明使用 Anthropic、OpenAI Responses 或 Chat Completions 等接口。内置列表和模型会随版本变化，应在「模型供应商」或 `myagents model list` 查询，不依赖静态名称表。
+用户提供 API Key 和服务地址，AgenTeam 按 Provider/模型声明使用 Anthropic、OpenAI Responses 或 Chat Completions 等接口。内置列表和模型会随版本变化，应在「模型供应商」或 `agenteam model list` 查询，不依赖静态名称表。
 
 适合：用户已有第三方 API 额度，或需要特定厂商模型。
 
@@ -79,7 +79,7 @@ AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并�
 - Task 可以覆盖该次执行的 Runtime、Model、Permission 和 MCP，不必修改 Agent 默认值。
 - Session 出生后会保留必要的 Runtime identity；切换 Agent 默认值不会把历史 Session 静默变成另一种 Runtime。
 
-需要现场值时使用 `myagents runtime list`、`runtime describe`、`agent show` 或设置页，不猜模型 ID。
+需要现场值时使用 `agenteam runtime list`、`runtime describe`、`agent show` 或设置页，不猜模型 ID。
 
 ## MCP 在不同 Runtime 中的关系
 
@@ -93,7 +93,7 @@ AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并�
 
 AgenTeam 自身的 Provider 请求、插件安装、远程 MCP 与外部 Runtime 是不同网络链路。外部 system-cli Runtime 可以选择跟随 AgenTeam 代理或终端环境；订阅管理的 Runtime 跟随对应 Provider 设置。
 
-“终端能用、AgenTeam 里不行”不一定是 Runtime 没安装，可能是 PATH、代理、认证 home 或所选 Runtime 身份不同。Codex system-cli 可使用 Runtime diagnostics 对比实际 auth、MCP、apps 和 effective env；DSH 使用 `myagents diagnose runtime dsh` 读取资源、进程及有效配置，不启动新的 Session。
+“终端能用、AgenTeam 里不行”不一定是 Runtime 没安装，可能是 PATH、代理、认证 home 或所选 Runtime 身份不同。Codex system-cli 可使用 Runtime diagnostics 对比实际 auth、MCP、apps 和 effective env；DSH 使用 `agenteam diagnose runtime dsh` 读取资源、进程及有效配置，不启动新的 Session。
 
 ## 正确预期与生效时机
 

@@ -166,7 +166,7 @@ test('native validation rejects wrong architecture and truncated PE for every su
 
 
 test('tsx host validation loads from a filesystem path with spaces and URL fragments', t => {
-  const root = mkdtempSync(join(tmpdir(), 'myagents runtime #fragment-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam runtime #fragment-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const require = createRequire(import.meta.url);
   const platform = `${process.platform}-${process.arch}`;

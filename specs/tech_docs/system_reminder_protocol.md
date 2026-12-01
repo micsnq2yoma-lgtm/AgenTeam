@@ -135,7 +135,7 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 | Goal 第一轮启动 | `src/shared/systemReminder.ts::buildGoalContinuationReminder`，调用方 `src/server/session-engine/goal-orchestrator.ts::goalContext` | `<system-reminder><GOAL_CONTINUATION>...</GOAL_CONTINUATION></system-reminder>` + 原始 Goal query visible tail；用户气泡显示原文与 Goal badge |
 | Goal 自动续跑 | 同一 builder，调用方 `/goal/execute-sync` | `<system-reminder><GOAL_CONTINUATION>...</GOAL_CONTINUATION></system-reminder>`，第二轮起纯隐藏 |
 | Goal 普通 query context | `src/shared/systemReminder.ts::buildGoalContextReminder`，调用方 Goal-aware chat enqueue 路径 | `<system-reminder><GOAL_CONTEXT>...</GOAL_CONTEXT></system-reminder>` + 用户 visible query |
-| 切换 Provider 时「保留上下文」首轮 | `src/shared/systemReminder.ts::buildProviderHandoffReminder`，调用方 Chat 的 provider-switch 确认（`confirmProviderSwitch(true)`）经 fork / runtime-backed launch 的 first turn 提供 `provider-handoff` typed context，SessionEngine facade 组合 | `<system-reminder><PROVIDER_HANDOFF>...</PROVIDER_HANDOFF></system-reminder>` + 可见「接着之前的对话继续」；hidden 只携带旧 Session id 与原 provider/model 名，指示新模型用 `myagents session get` 读取旧 transcript；旧 Session 仍是其历史的唯一 owner，不复制 transcript |
+| 切换 Provider 时「保留上下文」首轮 | `src/shared/systemReminder.ts::buildProviderHandoffReminder`，调用方 Chat 的 provider-switch 确认（`confirmProviderSwitch(true)`）经 fork / runtime-backed launch 的 first turn 提供 `provider-handoff` typed context，SessionEngine facade 组合 | `<system-reminder><PROVIDER_HANDOFF>...</PROVIDER_HANDOFF></system-reminder>` + 可见「接着之前的对话继续」；hidden 只携带旧 Session id 与原 provider/model 名，指示新模型用 `agenteam session get` 读取旧 transcript；旧 Session 仍是其历史的唯一 owner，不复制 transcript |
 | 浮球消息 | `src/shared/systemReminder.ts::buildFloatingBallContextReminder`，调用方 `src/renderer/floating-ball/useFloatingSession.ts` 提供 typed context，SessionEngine facade 组合 | `<system-reminder><FLOATING_BALL_CONTEXT>...</FLOATING_BALL_CONTEXT></system-reminder>` + 用户文本 |
 | Agent 提及 | `src/shared/agentMentions.ts::composeQueryReminder`，调用方 SessionEngine facade | 单 leading envelope 内的 `<AGENT_MENTIONS>`；正文保留完整代号，不自动执行协作 |
 | 工作区指令变化提醒 | `src/shared/memoryRefresh.ts::appendMemoryRefresh`，调用方 `src/server/session-engine/selector.ts` 的 facade（Desktop、IM、Inbox 准入）；跟踪由 `session-engine/memory-refresh.ts` 负责 | 追加在已有 leading envelope 末尾的 `<MEMORY_REFRESH>`，或包住纯文本；不新增 badge，见下方「MEMORY_REFRESH」 |
@@ -145,7 +145,7 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 
 command Trigger 命中时仍使用 `CRON_TASK` 这一兼容 tag；builder 在 hidden payload 中追加规范化 `<activation-event>`，只包含 event id/kind/time、reason code 与 untrusted handoff。Detector checkpoint、stderr、命令路径和 harness error 永不进入 Session。handoff 来自外部事实，必须被 XML escape 并明确作为不可信上下文；它不能覆盖 `task.md`、消息 role 或 Session/Runtime 配置。没有 Activation Event 的 always Task 保持原 reminder wire shape。
 
-`TASK_COMMENT` 与 `myagents-space-issue` 是相互独立的回复契约：前者只指向本地 `myagents task comment`，后者继续指向 Cloud Issue 命令。即使两种 query 进入同一个 Attached Task Session，也不得根据 Task 类型改写来源 reminder、自动镜像或双写。
+`TASK_COMMENT` 与 `myagents-space-issue` 是相互独立的回复契约：前者只指向本地 `agenteam task comment`，后者继续指向 Cloud Issue 命令。即使两种 query 进入同一个 Attached Task Session，也不得根据 Task 类型改写来源 reminder、自动镜像或双写。
 
 相关但不是完整复用模板的入口：
 

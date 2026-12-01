@@ -17,7 +17,7 @@ AgenTeam 是开源、桌面端、本地优先的个人 Agent 工作台。它把�
   │       ├─ Channel / 飞书 Bot 等（通信入口）
   │       ├─ 长期记忆 / 记忆维护 / 主动机制（持续上下文与主动性）
   │       └─ 多个独立 Session（不同工作；Session 内可用 Goal 持续推进）
-  ├─ 用户与 Agent 共用的产品能力（GUI / myagents CLI）
+  ├─ 用户与 Agent 共用的产品能力（GUI / agenteam CLI）
   │   └─ Task（Session 之外的持久任务、追踪与调度）
   │       └─ 定时唤醒，或先运行脚本、按结果决定是否唤起 AI
   └─ Record（面向用户的文字 / 录音上下文收集）

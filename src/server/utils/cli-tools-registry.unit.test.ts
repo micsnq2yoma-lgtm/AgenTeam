@@ -37,7 +37,7 @@ describe('buildUserToolsSectionText', () => {
     expect(text).toContain(`## tool-${CLI_TOOL_PROMPT_MAX_TOOLS - 1}`);
     expect(text).not.toContain(`## tool-${CLI_TOOL_PROMPT_MAX_TOOLS}`);
     expect(text).toContain('…and 5 more registered tool(s)');
-    expect(text).toContain('myagents tool list');
+    expect(text).toContain('agenteam tool list');
   });
 });
 

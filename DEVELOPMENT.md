@@ -78,7 +78,7 @@ npm run test:credentialed   # 真实 Provider / SDK smoke，仅显式本地运�
 src/renderer/              React 前端
 src/server/                Node.js Sidecar 与 SessionEngine
 src/server/plugin-bridge/  OpenClaw Plugin Bridge
-src/cli/                   myagents CLI
+src/cli/                   agenteam CLI
 src/shared/                共享类型与逻辑
 src-tauri/                 Tauri Rust 桌面层与 Worker
 bundled-agents/            内置 Agent

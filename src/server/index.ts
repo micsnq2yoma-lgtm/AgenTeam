@@ -1030,7 +1030,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-task-alignment',
   // v10: ultra-research removed — not generic enough.
   'download-anything',
-  // v9: agenteam-cli — global skill that exposes the entire `myagents`
+  // v9: agenteam-cli — global skill that exposes the entire `agenteam`
   // CLI surface (cron / task / mcp / model / agent / runtime / skill /
   // plugin / widget / im / config) to every AI session in the product.
   // Force-synced because SKILL.md must track CLI changes in lockstep.
@@ -1047,7 +1047,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-docs',
   // v18: tool-creator — meta-skill for the CLI tool registry (PRD 0.2.36).
   // Teaches AI to author standards-compliant Agent-CLI tools and register
-  // them via `myagents tool add`. Force-synced because its contract (eight
+  // them via `agenteam tool add`. Force-synced because its contract (eight
   // rules / description cap / readme template) must track registry
   // validation in lockstep.
   'tool-creator',
@@ -1058,7 +1058,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-memory-gardener',
   'agenteam-memory-molt',
   // v65: knowledge retrieval for bound Sessions and the managed curator flow.
-  // Both document the `myagents kb` surface, so they update in lockstep.
+  // Both document the `agenteam kb` surface, so they update in lockstep.
   'agenteam-knowledge',
   'agenteam-knowledge-curator',
   // v66: user profile generation for assistant workspaces (managed Task only).
@@ -1832,7 +1832,7 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleRecordCreate>[0],
     );
 
-  // Session Inbox (PRD 0.2.18) — `myagents session send`
+  // Session Inbox (PRD 0.2.18) — `agenteam session send`
   if (route === 'session/list') {
     return await api.handleSessionList(
       payload as Parameters<typeof api.handleSessionList>[0],
@@ -2172,7 +2172,7 @@ async function main() {
   //   1. pre-warm's buildClaudeSessionEnv() reads the correct sidecarPort
   //      (OpenAI bridge loopback URL + MYAGENTS_PORT injection both need it).
   //   2. setSidecarPort's process.env.MYAGENTS_PORT side effect is in place
-  //      before any external runtime subprocess (or `myagents` CLI invocation
+  //      before any external runtime subprocess (or `agenteam` CLI invocation
   //      from pre-warm bash tools) can spawn. This eliminates a subtle timing
   //      coincidence where the old ordering depended on pre-warm's 500ms
   //      debounce outlasting the few µs between these two calls.
@@ -10175,7 +10175,7 @@ async function main() {
               // message) keeps a stale mcpServers config and bridge plugin tools
               // appear "disconnected".
               //
-              // (v0.2.11) `im-media` was retired here — `myagents im send-media`
+              // (v0.2.11) `im-media` was retired here — `agenteam im send-media`
               // CLI is the new path, no SDK sync needed for it. `im-bridge-tools`
               // is the only remaining context-injected MCP this re-sync targets.
               //
@@ -10558,7 +10558,7 @@ async function main() {
               // PRD 0.2.18 Phase 3 — inbox envelope bridge fields (optional).
               // When present, buildCronEventRelayMessage wraps the cron content with
               // an `<inbox-message from="..." reply_back="false">` prefix so
-              // the IM Bot AI can `myagents session send <fromSessionId>` to
+              // the IM Bot AI can `agenteam session send <fromSessionId>` to
               // follow up. Cron uses reply_back=false because the cron task
               // session is short-lived and doesn't await a reply.
               fromSessionId?: string;
@@ -11157,7 +11157,7 @@ description: >
 
       // ============= SESSION INBOX (PRD 0.2.18) =============
       //
-      // Note: `myagents session send` CLI hits `/api/admin/session/send`
+      // Note: `agenteam session send` CLI hits `/api/admin/session/send`
       // (handled by `routeAdminApi` → `handleAdminInbox`). The previous raw
       // route at `/api/session/inbox` was deleted (cross-review Architecture
       // flagged it as duplicate dead code — CLI never hit it).

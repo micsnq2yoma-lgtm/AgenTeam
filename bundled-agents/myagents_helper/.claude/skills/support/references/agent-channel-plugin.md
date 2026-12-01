@@ -16,11 +16,11 @@
 ## 取证
 
 ```bash
-myagents agent list --json
-myagents agent show <agent-id> --json
-myagents agent channel list <agent-id> --json
-myagents agent runtime-status --json
-myagents plugin list --json
+agenteam agent list --json
+agenteam agent show <agent-id> --json
+agenteam agent channel list <agent-id> --json
+agenteam agent runtime-status --json
+agenteam plugin list --json
 rg -n "\\[telegram\\]|\\[dingtalk\\]|\\[feishu\\]|\\[im\\]|\\[bridge\\]|OpenClaw|qr-login|Gateway|plugin not ready|npm install|session|terminal_reason|tool-attachment" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -200
 ```
 

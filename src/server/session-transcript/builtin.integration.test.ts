@@ -2082,7 +2082,7 @@ it('checks context MCP provenance in foreground, bypass hooks and background gra
 it.each(['defaultToNo', 'suppressAlwaysAllowRule'] as const)('honors %s on product CLI calls without removing ordinary auto-approval', async hint => {
   const options = await startSdkContractSession();
   (await import('../builtin-session/config')).configState.currentPermissionMode = 'custom';
-  const input = { command: "myagents record create 'note'" };
+  const input = { command: "agenteam record create 'note'" };
   const base = { signal: new AbortController().signal, toolUseID: 'record', requestId: 'record' };
   await expect(options.canUseTool!('Bash', input, base)).resolves.toMatchObject({ behavior: 'allow' });
   const restricted = options.canUseTool!('Bash', input, { ...base, [hint]: true });

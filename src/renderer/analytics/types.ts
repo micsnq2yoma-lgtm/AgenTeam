@@ -32,13 +32,13 @@ export interface BaseEventParams {
  * 触发来源 — GUI/CLI/Cron/IM 共用枚举。
  *
  * 适用规则：当一个事件可以由多个入口触发（例如任务创建既可以通过 GUI
- * 的"+ 新建"按钮，也可以通过 `myagents task create-direct` CLI），就必须
+ * 的"+ 新建"按钮，也可以通过 `agenteam task create-direct` CLI），就必须
  * 带上这个字段，方便后续按渠道做拆分分析。详见 `specs/tech_docs/analytics_design.md`。
  *
  * 取值约定：
  *   - `desktop`     桌面端 GUI（未来若有移动端 app，再加 `mobile`）
  *   - `floating_ball` 桌面悬浮球伴侣窗（独立于主 Tab 的 AI turn）
- *   - `cli`         用户在终端手动跑 `myagents` 命令
+ *   - `cli`         用户在终端手动跑 `agenteam` 命令
  *   - `cli_agent`   AI 子进程（agent）通过 CLI 调用（`MYAGENTS_PORT` 在环境里）
  *   - `cron`        定时任务调度器
  *   - `im`          IM Bot（飞书 / Telegram / 钉钉）
@@ -411,7 +411,7 @@ export interface TaskDeleteParams {
  *
  * 双触发面：
  *   - GUI（ChannelWizard / ChannelDetailView）→ source: 'desktop'
- *   - CLI（`myagents agent channel add/remove`）→ source: cliSource()
+ *   - CLI（`agenteam agent channel add/remove`）→ source: cliSource()
  */
 export interface AgentChannelMutationParams {
   source: Source;

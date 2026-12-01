@@ -159,7 +159,7 @@ describe('ExternalCliSettingsSection', () => {
           enabled: true,
           token: 'mae_real_secret_must_not_leak',
           createdAt: '2026-09-19T00:00:00.000Z',
-          launcherPath: '/Users/test/.agenteam/bin/myagents',
+          launcherPath: '/Users/test/.agenteam/bin/agenteam',
           skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
           skillReady: true,
         };
@@ -184,7 +184,7 @@ describe('ExternalCliSettingsSection', () => {
     const copied = mocks.copyPlainText.mock.calls.at(-1)?.[0] as string;
     expect(copied).toBe(
       '请先阅读本机文件 "/Users/test/.agenteam/external-myagents-cli/SKILL.md"，并严格按照其中的公开 CLI 契约操作 AgenTeam。\n\n' +
-        '本机 AgenTeam CLI 完整路径是："/Users/test/.agenteam/bin/myagents"\n\n' +
+        '本机 AgenTeam CLI 完整路径是："/Users/test/.agenteam/bin/agenteam"\n\n' +
         '请将 MYAGENTS_API_TOKEN 注入到环境变量：`export MYAGENTS_API_TOKEN="mae_real_secret_must_not_leak"`',
     );
     expect(copied).not.toContain('<token>');
@@ -262,7 +262,7 @@ describe('ExternalCliSettingsSection', () => {
           enabled: true,
           token: 'mae_existing_token',
           createdAt: '2026-09-19T00:00:00.000Z',
-          launcherPath: '/Users/test/.agenteam/bin/myagents',
+          launcherPath: '/Users/test/.agenteam/bin/agenteam',
           skillPath: '/Users/test/.agenteam/external-myagents-cli/SKILL.md',
           skillReady: false,
         };
