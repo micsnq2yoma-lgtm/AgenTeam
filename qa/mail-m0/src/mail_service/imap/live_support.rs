@@ -1,11 +1,10 @@
 //! Owner-only inputs, admission and MIME checks for the Windows M0 probe.
 use mail_builder::MessageBuilder;
 use mail_parser::Message;
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-};
+use std::io::{self, Write};
+#[cfg(test)]
+use std::{fs, path::Path};
+#[cfg(test)]
 use zeroize::Zeroizing;
 pub(super) type Outcome<T> = Result<T, &'static str>;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -28,6 +27,7 @@ pub(super) fn provider(choice: &str) -> Outcome<Provider> {
     Ok(Provider { tag, host, drafts })
 }
 
+#[cfg(test)]
 pub(super) fn prompt(label: &str) -> Outcome<String> {
     println!("{label}");
     let mut input = String::new();
@@ -39,12 +39,14 @@ pub(super) fn prompt(label: &str) -> Outcome<String> {
 
 // The standalone probe has no access to the running App's admitted-exit snapshot.
 // Refuse active restrictions and unreadable configurations before opening a socket.
+#[cfg(test)]
 pub(super) fn admit(path: &Path) -> Outcome<()> {
     let bytes = Zeroizing::new(fs::read(path).map_err(|_| "egress_policy_unavailable")?);
     let root: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| "egress_policy_unavailable")?;
     admit_root(&root)
 }
+#[cfg(test)]
 fn admit_root(root: &serde_json::Value) -> Outcome<()> {
     match root
         .as_object()

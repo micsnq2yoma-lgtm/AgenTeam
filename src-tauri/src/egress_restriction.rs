@@ -96,6 +96,48 @@ fn save_policy(path: &Path, policy: &Policy) -> Result<(), String> {
     .map(|_| ())
 }
 
+// This separate QA process never owns the settings writer. Bind its operation
+// to a readable on-disk policy and revision, including across atomic replacements.
+#[cfg(all(windows, debug_assertions, feature = "mail-m0-qa"))]
+pub(crate) fn qa_policy_revision(status: &EgressRestrictionStatus) -> Option<SystemTime> {
+    qa_policy_revision_at(&config_path().ok()?, status)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "mail-m0-qa"))]
+fn qa_policy_revision_at(path: &Path, status: &EgressRestrictionStatus) -> Option<SystemTime> {
+    let modified = || std::fs::metadata(path).ok()?.modified().ok();
+    let before = modified()?;
+    let policy = load_policy(path).ok()?;
+    (policy.enabled == status.enabled
+        && policy.expected_ip == status.expected_ip
+        && modified()? == before)
+        .then_some(before)
+}
+
+#[cfg(all(test, windows, debug_assertions, feature = "mail-m0-qa"))]
+#[test]
+fn mail_qa_disk_policy_must_be_readable_and_match_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let disabled = Gate::new(Ok(Policy::default())).status;
+    let enabled = Gate::new(Policy::from_input(true, "8.8.8.8")).status;
+    assert!(qa_policy_revision_at(&path, &disabled).is_none());
+    std::fs::write(&path, "{}").unwrap();
+    assert!(qa_policy_revision_at(&path, &disabled).is_some());
+    assert!(qa_policy_revision_at(&path, &enabled).is_none());
+    std::fs::write(
+        &path,
+        r#"{"egressRestriction":{"enabled":true,"expectedIp":"8.8.8.8"}}"#,
+    )
+    .unwrap();
+    assert!(qa_policy_revision_at(&path, &enabled).is_some());
+    assert!(qa_policy_revision_at(&path, &disabled).is_none());
+    let changed = Gate::new(Policy::from_input(true, "1.1.1.1")).status;
+    assert!(qa_policy_revision_at(&path, &changed).is_none());
+    std::fs::write(&path, "!").unwrap();
+    assert!(qa_policy_revision_at(&path, &disabled).is_none());
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum CheckState {
@@ -548,13 +590,17 @@ pub async fn verify_for_startup() -> bool {
 
 pub fn start_monitor(app: tauri::AppHandle) {
     let mut updates = subscribe_access();
-    let mut policy_updates = subscribe_access();
     tauri::async_runtime::spawn(async move {
         while updates.changed().await.is_ok() {
             let status = updates.borrow_and_update().clone();
             let _ = app.emit(EVENT, status);
         }
     });
+    start_probe_monitor();
+}
+
+pub(crate) fn start_probe_monitor() {
+    let mut policy_updates = subscribe_access();
     tauri::async_runtime::spawn(async move {
         loop {
             let current = policy_updates.borrow_and_update().clone();

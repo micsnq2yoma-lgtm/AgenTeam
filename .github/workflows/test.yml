@@ -32,6 +32,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Test the mail acceptance form with offline fixtures
+        run: node --test qa/mail-m0/window/owner.test.cjs
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:classification
@@ -331,10 +333,20 @@ jobs:
           Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140.dll') src-tauri/resources/vcruntime140.dll
           Copy-Item (Join-Path $env:WINDIR 'System32\vcruntime140_1.dll') src-tauri/resources/vcruntime140_1.dll
       - run: cargo check --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build the opt-in Windows mail acceptance application
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features mail-m0-qa --bin myagents
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $usage = & src-tauri/target/debug/myagents.exe 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 2 -or $usage -notmatch '--mail-m0-qa') {
+            throw 'The QA executable must require explicit opt-in on startup'
+          }
+          exit 0
       - name: Run native workspace and knowledge tests with Tauri's application manifest
         shell: pwsh
         run: |
-          $messages = & cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --no-run --message-format=json
+          $messages = & cargo test --manifest-path src-tauri/Cargo.toml --locked --features mail-m0-qa --lib --no-run --message-format=json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $testExecutable = $messages | ForEach-Object { $_ | ConvertFrom-Json } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'app_lib' -and $_.executable } |
@@ -356,6 +368,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $testExecutable 'knowledge::'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $testExecutable 'mail_qa' --color never | Tee-Object -Variable mailResults
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($mailResults -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;')) {
+            throw 'Expected the offline mail acceptance application tests to run'
+          }
           & $testExecutable 'document_processing::' --format pretty --color never | Tee-Object -Variable documentResults
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $requiredCases = @(

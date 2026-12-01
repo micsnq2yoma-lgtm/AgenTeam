@@ -16,6 +16,10 @@ mod commands;
 pub mod config_io;
 pub mod egress_restriction;
 mod egress_shell;
+#[cfg(all(windows, debug_assertions, feature = "mail-m0-qa"))]
+pub mod mail_qa;
+#[cfg(all(windows, debug_assertions, feature = "mail-m0-qa"))]
+mod mail_qa_window;
 mod crash_artifact_retention;
 pub mod cron_task;
 mod cuse_skill;

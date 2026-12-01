@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>邮箱真机验收</title>
+<style>
+:root { color-scheme:light dark; font: 16px/1.5 "Segoe UI",sans-serif; }
+body { margin: auto; padding: 24px; max-width: 40rem; }
+h1 { margin: 0 0 .35em; font-size: 1.5rem; }
+h2 { margin: .8em 0 .3em; font-size: 1.1rem; }
+p { margin: .4em 0; }
+fieldset { border: 0; margin: 0; padding: 0; }
+label { display: block; margin: 1rem 0 .25rem; }
+input:not([type=checkbox]),select { display:block; width:100%; box-sizing:border-box; padding:.45rem; font:inherit; }
+input[type=checkbox] { width:1.1rem; height:1.1rem; vertical-align:middle; }
+button { font:inherit; padding:.4rem 1rem; margin-top:.8rem; }
+:focus-visible { outline: 2px solid Highlight; outline-offset:2px; }
+#summary { white-space:pre-line; }
+small { font-size:.9em; }
+</style>
+<script defer src="/owner.js"></script>
+</head>
+<body>
+<main>
+<h1>邮箱真机验收</h1>
+<p>请选择一封未读、主题唯一且仅带一个小附件的测试邮件。整封邮件须小于 8 MiB。</p>
+<p id="egress" role="status" aria-live="polite">正在核对本机出口许可…</p>
+<button type="button" id="recheck" disabled>重新核对本机出口许可</button>
+<form id="probe" autocomplete="off">
+<fieldset id="controls" disabled>
+<label for="provider">邮箱服务商</label>
+<select id="provider"><option value="gmail">Gmail</option><option value="163">网易 163</option><option value="qq">QQ 邮箱</option></select>
+<p><small>请在 Windows 凭据管理器中添加普通凭据，目标名为 <code id="credential"></code>，用户名填邮箱地址，密码填客户端授权码或应用专用密码。</small></p>
+<div id="comparison" hidden>
+<label for="mode">163 客户端标识对照</label>
+<select id="mode"><option value="without">登录前省略 ID</option><option value="with">登录前发送 ID（名称及版本）</option></select>
+<small>两次用同一封未读邮件及同一网络。可先做只读对照，再按需写入草稿。</small>
+</div>
+<label for="subject">测试邮件的完整主题</label>
+<input id="subject" required maxlength="180" spellcheck="false">
+<label for="digest">本机原附件的 SHA-256</label>
+<input id="digest" required minlength="64" maxlength="64" pattern="[0-9A-Fa-f]{64}" spellcheck="false">
+<small>从本机原文件计算，填入 64 位十六进制值。</small>
+<label for="append"><input id="append" type="checkbox"> 我已核对原账号草稿箱为 <code id="drafts"></code>，同意本次写入一封测试回复草稿。</label>
+<small>留空可执行只读检查。</small><br>
+<button type="submit" id="run">运行只读检查</button>
+</fieldset>
+</form>
+<p id="summary" role="status" aria-live="polite"></p>
+<section id="manual" hidden>
+<h2>网页端核对</h2>
+<p>先查看收件列表中的未读标记，再打开原会话检查草稿所属账号和收件人，并核对已发送列表无新增。QQ 另记录是否触发设备或异地验证。</p>
+<p>只回传服务商、ID 模式、各项结果和错误类别。未观察的项目填“未验证”。</p>
+</section>
+</main>
+</body>
+</html>

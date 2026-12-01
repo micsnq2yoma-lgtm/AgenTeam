@@ -1,6 +1,32 @@
-#[cfg(test)]
+#[cfg(any(test, all(windows, feature = "desktop-qa")))]
 mod mail_service {
     mod imap;
+    #[cfg(all(windows, feature = "desktop-qa"))]
+    pub use imap::run_desktop_acceptance;
+}
+
+#[cfg(all(windows, feature = "desktop-qa"))]
+pub use mail_service::run_desktop_acceptance;
+
+/// Explicit per-run input from the account holder. No paths or credentials.
+#[cfg(all(windows, any(test, feature = "desktop-qa")))]
+pub struct AcceptanceInput {
+    pub provider: String,
+    pub send_id: bool,
+    pub subject: String,
+    pub expected_sha256: String,
+    pub append_consent: bool,
+}
+
+/// A true field denotes an observed result. An unset field is not evidence.
+#[cfg(all(windows, any(test, feature = "desktop-qa")))]
+#[derive(Default)]
+pub struct AcceptanceReport {
+    pub search_passed: bool,
+    pub unread_after_peek: bool,
+    pub attachment_sha256_match: bool,
+    pub draft_acknowledged: bool,
+    pub error_category: Option<&'static str>,
 }
 #[cfg(test)]
 mod boundary {

@@ -26,6 +26,7 @@ license does not automatically license them.
 | AnyDoc, pdf-inspector, and office-crypto document parsers | MIT License |
 | PP-OCRv6 Small ONNX models and PaddleOCR dictionary | Apache License 2.0 |
 | ONNX Runtime CPU | MIT License |
+| Windows M0 mail acceptance build (opt-in): `io-imap` 0.12.0, `imap-codec` 2.0.0-alpha.10, `imap-types` 2.0.0-alpha.8 | MIT OR Apache-2.0 for each crate. Both Cargo lockfiles pin the reviewed alpha versions. Updates require reviewing both resolutions and rerunning the IMAP wire tests. |
 | Opus audio codec (bundled through `libopus_sys`) | 3-clause BSD-style license; Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, and other contributors identified in the bundled `COPYING` file |
 | PDFium and its Chromium third-party components | BSD-style and the licenses identified by the accompanying PDFium/Chromium notices |
 | Tauri, React, and other npm or Cargo dependencies | Licenses declared by the respective packages |
@@ -76,6 +77,7 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 | AnyDoc、pdf-inspector 与 office-crypto 文档解析器 | MIT License |
 | PP-OCRv6 Small ONNX 模型与 PaddleOCR 字典 | Apache License 2.0 |
 | ONNX Runtime CPU | MIT License |
+| Windows M0 邮件验收测试构建：`io-imap` 0.12.0、`imap-codec` 2.0.0-alpha.10、`imap-types` 2.0.0-alpha.8 | 均为 MIT OR Apache-2.0。探针和桌面端的 Cargo.lock 固定已复核的 alpha 版本。升级时核对两份锁文件并重跑 IMAP 回环协议测试。 |
 | Opus 音频编解码器（通过 `libopus_sys` 内置） | 三条款 BSD-style 许可；Copyright 2001-2023 Xiph.Org、Skype Limited、Octasic 及内置 `COPYING` 文件列明的其他贡献者 |
 | PDFium 及其 Chromium 第三方组件 | BSD-style 及随附 PDFium/Chromium 声明中列明的许可 |
 | Tauri、React 及其他 npm 或 Cargo 依赖 | 各软件包声明的许可 |

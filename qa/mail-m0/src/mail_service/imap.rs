@@ -1,8 +1,10 @@
+#[cfg(test)]
 use io_imap::{
     client::{ImapClient, ImapClientStd, ImapStream},
     rfc3501::search::ImapMessageSearchOptions,
     types::{core::Vec1, mailbox::Mailbox, search::SearchKey},
 };
+#[cfg(test)]
 use std::{
     any::Any,
     io::{self, BufRead, BufReader, Read, Write},
@@ -14,12 +16,15 @@ use std::{
 #[cfg(windows)]
 mod live_support;
 
+#[cfg(test)]
 struct Socket(TcpStream);
+#[cfg(test)]
 impl Read for Socket {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         self.0.read(b)
     }
 }
+#[cfg(test)]
 impl Write for Socket {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         self.0.write(b)
@@ -28,6 +33,7 @@ impl Write for Socket {
         self.0.flush()
     }
 }
+#[cfg(test)]
 impl ImapStream for Socket {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
@@ -50,9 +56,12 @@ fn client_id() -> io_imap::rfc2971::id::ImapServerIdOptions {
 }
 
 // Synthetic fixtures: the sender differs from Reply-To and there is a parent reference.
+#[cfg(test)]
 const ORIGINAL: &[u8] = b"From: sender@example.invalid\r\nReply-To: replies@example.invalid\r\nMessage-ID: <original@example.invalid>\r\nReferences: <parent@example.invalid>\r\nSubject: Fixture\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=fixture\r\n\r\n--fixture\r\nContent-Type: text/plain\r\n\r\nOriginal\r\n--fixture\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=tiny.bin\r\n\r\nfile\r\n--fixture--\r\n";
+#[cfg(test)]
 const REPLY: &[u8] = b"To: replies@example.invalid\r\nSubject: Re: Fixture\r\nIn-Reply-To: <original@example.invalid>\r\nReferences: <parent@example.invalid> <original@example.invalid>\r\n\r\nTest reply";
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Id,
@@ -69,6 +78,7 @@ enum Command {
 
 // This is the mock peer's wire policy, independent of the expected sequence. Exact
 // operands bind the two PEEK requests and APPEND target to this session's fixture.
+#[cfg(test)]
 fn allowed_command(command: &str) -> Option<Command> {
     match command {
         concat!(
@@ -130,6 +140,7 @@ fn loopback_authenticate_select_without_id() {
     exercise_session(Command::Authenticate, Command::Select, false);
 }
 
+#[cfg(test)]
 fn exercise_session(auth: Command, open: Command, with_id: bool) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -273,9 +284,13 @@ fn exercise_session(auth: Command, open: Command, with_id: bool) {
     server.join().unwrap();
 }
 
+#[cfg(all(windows, feature = "desktop-qa"))]
+pub use live::run_desktop_acceptance;
+
 #[cfg(windows)]
 mod live {
     use super::{client_id, live_support::*};
+    use crate::{AcceptanceInput, AcceptanceReport};
     use io_imap::{
         client::{ImapClient, ImapClientStd, ImapStream},
         rfc3501::{
@@ -290,45 +305,75 @@ mod live {
     use sha2::{Digest, Sha256};
     use std::{
         any::Any,
-        io::{self, IsTerminal, Read, Write},
+        io::{self, Read, Write},
         net::{TcpStream, ToSocketAddrs},
-        path::PathBuf,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
         time::Duration,
     };
     use zeroize::Zeroizing;
     const WAIT: Duration = Duration::from_secs(15);
 
-    struct TlsSocket {
-        stream: TlsStream<TcpStream>,
-        policy: PathBuf,
+    struct Admission {
+        check_owner: Box<dyn Fn() -> bool + Send + Sync>,
+        cancelled: AtomicBool,
     }
-    impl Read for TlsSocket {
+
+    impl Admission {
+        fn new(check_owner: impl Fn() -> bool + Send + Sync + 'static) -> Arc<Self> {
+            Arc::new(Self {
+                check_owner: Box::new(check_owner),
+                cancelled: AtomicBool::new(false),
+            })
+        }
+
+        fn check(&self) -> Outcome<()> {
+            if !self.cancelled.load(Ordering::Acquire) && (self.check_owner)() {
+                return Ok(());
+            }
+            // Once the session loses its admission, a later policy change must not
+            // resurrect an IMAP session authenticated under the previous decision.
+            self.cancelled.store(true, Ordering::Release);
+            Err("egress_blocked")
+        }
+    }
+
+    struct GatedStream<S> {
+        stream: S,
+        gate: Arc<Admission>,
+    }
+    impl<S: Read> Read for GatedStream<S> {
         fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.gate.check().map_err(io::Error::other)?;
             self.stream.read(bytes)
         }
     }
-    impl Write for TlsSocket {
+    impl<S: Write> Write for GatedStream<S> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            admit(&self.policy).map_err(io::Error::other)?;
+            self.gate.check().map_err(io::Error::other)?;
             self.stream.write(bytes)
         }
         fn flush(&mut self) -> io::Result<()> {
+            self.gate.check().map_err(io::Error::other)?;
             self.stream.flush()
         }
     }
-    impl ImapStream for TlsSocket {
+
+    impl ImapStream for GatedStream<TlsStream<GatedStream<TcpStream>>> {
         fn as_any_mut(&mut self) -> &mut dyn Any {
             self
         }
         fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-            self.stream.get_ref().set_read_timeout(timeout)
+            self.stream.get_ref().stream.set_read_timeout(timeout)
         }
     }
 
-    fn connect(host: &str, policy: PathBuf) -> Outcome<ImapClientStd> {
-        admit(&policy)?;
+    fn connect(host: &str, gate: &Arc<Admission>) -> Outcome<ImapClientStd> {
+        gate.check()?;
         for addr in (host, 993).to_socket_addrs().map_err(|_| "dns_failed")? {
-            admit(&policy)?;
+            gate.check()?;
             let Ok(sock) = TcpStream::connect_timeout(&addr, WAIT) else {
                 continue;
             };
@@ -336,15 +381,25 @@ mod live {
                 .map_err(|_| "socket_timeout")?;
             sock.set_write_timeout(Some(WAIT))
                 .map_err(|_| "socket_timeout")?;
-            admit(&policy)?;
+            gate.check()?;
+            // Also guard raw TLS frames. Handshakes, buffered flushes and any
+            // shutdown traffic all use the same owner decision as IMAP writes.
+            let transport = GatedStream {
+                stream: sock,
+                gate: gate.clone(),
+            };
             let stream = TlsConnector::builder()
                 .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
                 .build()
                 .map_err(|_| "tls_unavailable")?
-                .connect(host, sock)
+                .connect(host, transport)
                 .map_err(|_| "tls_verification_or_handshake_failed")?;
-            let mut client = ImapClientStd::new(TlsSocket { stream, policy });
-            // Default high-level greeting can emit CAPABILITY; this probe must not.
+            let mut client = ImapClientStd::new(GatedStream {
+                stream,
+                gate: gate.clone(),
+            });
+            // The high-level greeting can emit CAPABILITY when no capabilities
+            // were included in the server greeting. No extra command is needed.
             client
                 .run(ImapGreetingGet::new(Default::default()))
                 .map_err(|_| "imap_greeting")?;
@@ -373,7 +428,172 @@ mod live {
             .data)
     }
 
-    fn run() -> Outcome<()> {
+    fn run(
+        input: &AcceptanceInput,
+        gate: &Arc<Admission>,
+        confirm_append: impl FnOnce(&Provider) -> Outcome<bool>,
+        report: &mut AcceptanceReport,
+    ) -> Outcome<()> {
+        let p = provider(&input.provider)?;
+        if input.send_id && p.tag != "163" {
+            return Err("invalid_comparison_mode");
+        }
+        let subject = &input.subject;
+        if subject.is_empty() || subject.len() > 180 || subject.chars().any(char::is_control) {
+            return Err("invalid_subject");
+        }
+        let digest = parse_digest(&input.expected_sha256)?;
+        gate.check()?;
+        let target = format!("AgenTeam-Mail-M0-{}", p.tag);
+        let entry = Entry::new_with_target(&target, "AgenTeam-Mail-M0", p.tag)
+            .map_err(|_| "keychain_unavailable")?;
+        let account = entry
+            .get_attributes()
+            .map_err(|_| "keychain_entry_missing")?
+            .remove("username")
+            .ok_or("keychain_username_missing")?;
+        check_address(&account)?;
+        let mut client = connect(p.host, gate)?;
+        if input.send_id {
+            client.id(client_id()).map_err(|_| "id_rejected")?;
+        }
+        {
+            gate.check()?;
+            let secret = Zeroizing::new(
+                entry
+                    .get_password()
+                    .map_err(|_| "keychain_secret_unavailable")?,
+            );
+            gate.check()?;
+            client
+                .login(&account, &secret, Default::default())
+                .map_err(|_| "login_failed_or_rejected")?;
+        }
+        client
+            .examine(Mailbox::Inbox, Default::default())
+            .map_err(|_| "examine_failed")?;
+        let ids = search_unread(&mut client, subject)?;
+        let [uid] = ids.as_slice() else {
+            return Err("expected_one_matching_unread_message");
+        };
+
+        let mut source = LimitedBody::default();
+        client
+            .fetch_body_stream(*uid, true, &mut source)
+            .map_err(|_| "peek_failed_or_message_too_large")?;
+        let raw = MessageParser::default()
+            .parse(&source.0)
+            .ok_or("mime_parse_failed")?;
+        if raw.subject() != Some(subject.as_str()) {
+            return Err("exact_subject_mismatch");
+        }
+        report.search_passed = true;
+        if !search_unread(&mut client, subject)?.contains(uid) {
+            return Err("unread_after_peek_failed");
+        }
+        report.unread_after_peek = true;
+        if raw.attachment_count() != 1 {
+            return Err("expected_exactly_one_attachment");
+        }
+        let attachment = raw.attachments().next().ok_or("missing_attachment")?;
+        if Sha256::digest(attachment.contents()).as_slice() != digest.as_slice() {
+            return Err("attachment_sha256_mismatch");
+        }
+        report.attachment_sha256_match = true;
+        if input.append_consent && confirm_append(&p)? {
+            let bytes = draft(&raw, &account, subject)?;
+            gate.check()?;
+            client
+                .append(
+                    Mailbox::try_from(p.drafts).map_err(|_| "draft_mailbox_invalid")?,
+                    &bytes,
+                    ImapMessageAppendOptions {
+                        flags: vec![Flag::Draft],
+                        ..Default::default()
+                    },
+                )
+                .map_err(|_| "append_unconfirmed_check_web_before_retry")?;
+            report.draft_acknowledged = true;
+        }
+        client.logout().map_err(|_| {
+            if report.draft_acknowledged {
+                "logout_failed_draft_already_acknowledged"
+            } else {
+                "logout_failed"
+            }
+        })?;
+        Ok(())
+    }
+
+    fn collect(
+        input: AcceptanceInput,
+        admit: impl Fn() -> bool + Send + Sync + 'static,
+        confirm_append: impl FnOnce(&Provider) -> Outcome<bool>,
+    ) -> AcceptanceReport {
+        let gate = Admission::new(admit);
+        let mut report = AcceptanceReport::default();
+        if let Err(category) = run(&input, &gate, confirm_append, &mut report) {
+            // A disconnect at APPEND can have happened after the draft was
+            // stored. Never turn that uncertainty into a retryable denial.
+            report.error_category = Some(
+                if gate.cancelled.load(Ordering::Acquire)
+                    && !report.draft_acknowledged
+                    && category != "append_unconfirmed_check_web_before_retry"
+                {
+                    "egress_blocked"
+                } else {
+                    category
+                },
+            );
+        }
+        report
+    }
+
+    #[cfg(feature = "desktop-qa")]
+    pub fn run_desktop_acceptance(
+        input: AcceptanceInput,
+        admit: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> AcceptanceReport {
+        collect(input, admit, |_| Ok(true))
+    }
+
+    #[test]
+    fn denied_owner_check_precedes_keychain_and_transport() {
+        let input = AcceptanceInput {
+            provider: "gmail".into(),
+            send_id: false,
+            subject: "fixture".into(),
+            expected_sha256: "00".repeat(32),
+            append_consent: true,
+        };
+        let report = collect(input, || false, |_| panic!("unexpected write"));
+        assert_eq!(report.error_category, Some("egress_blocked"));
+        assert!(!report.search_passed && !report.unread_after_peek);
+        assert!(!report.attachment_sha256_match && !report.draft_acknowledged);
+    }
+
+    #[test]
+    fn revoked_session_blocks_writes_reads_and_buffered_flushes_until_drop() {
+        let permitted = Arc::new(AtomicBool::new(true));
+        let host = permitted.clone();
+        let gate = Admission::new(move || host.load(Ordering::Acquire));
+        let mut stream = GatedStream {
+            stream: io::Cursor::new(Vec::new()),
+            gate,
+        };
+        stream.write_all(b"admitted").unwrap();
+        permitted.store(false, Ordering::Release);
+        assert!(stream.write_all(b"revoked").is_err());
+        permitted.store(true, Ordering::Release);
+        assert!(stream.flush().is_err());
+        assert!(stream.read(&mut [0; 1]).is_err());
+        assert!(stream.write_all(b"restored").is_err());
+        assert_eq!(stream.stream.into_inner(), b"admitted");
+    }
+
+    #[cfg(test)]
+    fn standalone() -> Outcome<()> {
+        use std::io::IsTerminal;
         if !io::stdin().is_terminal() {
             return Err("interactive_owner_terminal_required");
         }
@@ -384,99 +604,54 @@ mod live {
                 "no-id" => false,
                 _ => return Err("invalid_comparison_mode"),
             };
-        let subject = prompt("Exact subject of your one unread test message:")?;
-        if subject.is_empty() || subject.len() > 180 || subject.chars().any(char::is_control) {
-            return Err("invalid_subject");
-        }
-        let digest = parse_digest(&prompt("Paste SHA-256 of the local reference attachment:")?)?;
+        let input = AcceptanceInput {
+            provider: p.tag.to_owned(),
+            send_id,
+            subject: prompt("Exact subject of your one unread test message:")?,
+            expected_sha256: prompt("Paste SHA-256 of the local reference attachment:")?,
+            append_consent: true,
+        };
         let policy = dirs::home_dir()
             .ok_or("profile_missing")?
             .join(".agenteam/config.json");
         admit(&policy)?;
-        let target = format!("AgenTeam-Mail-M0-{}", p.tag);
-        let entry = Entry::new_with_target(&target, "AgenTeam-Mail-M0", p.tag)
-            .map_err(|_| "keychain_unavailable")?;
-        let account = entry
-            .get_attributes()
-            .map_err(|_| "keychain_entry_missing")?
-            .remove("username")
-            .ok_or("keychain_username_missing")?;
-        check_address(&account)?;
-        let mut client = connect(p.host, policy)?;
-        if send_id {
-            client.id(client_id()).map_err(|_| "id_rejected")?;
-        }
-        {
-            let secret = Zeroizing::new(
-                entry
-                    .get_password()
-                    .map_err(|_| "keychain_secret_unavailable")?,
-            );
-            client
-                .login(&account, &secret, Default::default())
-                .map_err(|_| "login_failed_or_rejected")?;
-        }
-        client
-            .examine(Mailbox::Inbox, Default::default())
-            .map_err(|_| "examine_failed")?;
-        let ids = search_unread(&mut client, &subject)?;
-        let [uid] = ids.as_slice() else {
-            return Err("expected_one_matching_unread_message");
-        };
-        println!("uid_search=pass");
-        let mut source = LimitedBody::default();
-        client
-            .fetch_body_stream(*uid, true, &mut source)
-            .map_err(|_| "peek_failed_or_message_too_large")?;
-        let raw = MessageParser::default()
-            .parse(&source.0)
-            .ok_or("mime_parse_failed")?;
-        if raw.subject() != Some(&subject) {
-            return Err("exact_subject_mismatch");
-        }
-        if !search_unread(&mut client, &subject)?.contains(uid) {
-            return Err("unread_after_peek_failed");
-        }
-        println!("peek_unread=pass");
-        if raw.attachment_count() != 1 {
-            return Err("expected_exactly_one_attachment");
-        }
-        let attachment = raw.attachments().next().ok_or("missing_attachment")?;
-        if Sha256::digest(attachment.contents()).as_slice() != digest.as_slice() {
-            return Err("attachment_sha256_mismatch");
-        }
-        println!("attachment_sha256=match");
-        let bytes = draft(&raw, &account, &subject)?;
-        println!(
-            "Provider {}. One reply draft will be appended to {}. No submission.",
-            p.tag, p.drafts
+        let report = collect(
+            input,
+            move || admit(&policy).is_ok(),
+            |p| {
+                println!(
+                    "One reply draft will be appended to {} for {}.",
+                    p.drafts, p.tag
+                );
+                if prompt("Verify the Drafts folder and type APPEND to confirm:")? == "APPEND" {
+                    Ok(true)
+                } else {
+                    Err("draft_cancelled")
+                }
+            },
         );
-        if prompt("Verify this is the web client's Drafts folder. Type APPEND to confirm:")?
-            != "APPEND"
-        {
-            return Err("draft_cancelled");
+        if report.search_passed {
+            println!("uid_search=pass");
         }
-        client
-            .append(
-                Mailbox::try_from(p.drafts).map_err(|_| "draft_mailbox_invalid")?,
-                &bytes,
-                ImapMessageAppendOptions {
-                    flags: vec![Flag::Draft],
-                    ..Default::default()
-                },
-            )
-            .map_err(|_| "append_unconfirmed_check_web_before_retry")?;
-        println!("draft_append=acknowledged; confirm thread and Sent in web client");
-        client
-            .logout()
-            .map_err(|_| "logout_failed_draft_already_acknowledged")?;
-        Ok(())
+        if report.unread_after_peek {
+            println!("peek_unread=pass");
+        }
+        if report.attachment_sha256_match {
+            println!("attachment_sha256=match");
+        }
+        if report.draft_acknowledged {
+            println!("draft_append=acknowledged; confirm thread and Sent in web client");
+        }
+        match report.error_category {
+            Some(category) => Err(category),
+            None => Ok(()),
+        }
     }
 
     #[test]
     #[ignore = "requires account holder, Windows Credential Manager, and live provider"]
     fn owner_acceptance() {
-        if let Err(category) = run() {
+        if let Err(category) = standalone() {
             panic!("M0 acceptance: {category}")
         }
     }

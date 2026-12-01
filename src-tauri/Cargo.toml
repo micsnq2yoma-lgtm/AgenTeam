@@ -19,6 +19,9 @@ rust-version = "1.88"
 name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+mail-m0-qa = ["dep:mail-m0-probe"]
+
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
 url = "2"
@@ -165,6 +168,7 @@ screencapturekit = { version = "=8.0.1", features = ["macos_13_0"] }
 # - Authenticode verification for Managed Codex via WinVerifyTrust
 # Minimal feature set — version 0.59 is already pulled transitively, so no new lock entry.
 [target.'cfg(windows)'.dependencies]
+mail-m0-probe = { path = "../qa/mail-m0", optional = true, features = ["desktop-qa"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.59", features = [
     "Wdk_Foundation",
