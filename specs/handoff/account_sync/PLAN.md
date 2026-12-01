@@ -1,6 +1,6 @@
 # 规划：AgenTeam 账号登录与跨设备对话同步
 
-> 状态：**策略草案，等待用户在第 6 节做决定**。决定之后再拆成阶段任务交给 Gemini 执行（沿用前几次的 HANDOFF 流程）。
+> 状态：**策略草案，等待用户在第 6 节做决定**。第 9 节为竞品调研及据此做的调整。决定之后再拆成阶段任务交给 Gemini 执行（沿用前几次的 HANDOFF 流程）。
 > 依据：AgenTeam main `2b14314`；上游 [hAcKlyc/MyAgents](https://github.com/hAcKlyc/MyAgents) main `3ec20da`（0.5.18）。
 
 ## 1. 先说结论
@@ -114,3 +114,47 @@ V1 旧格式会话：只同步元数据（L1），历史不同步，或者以后
 - **外部运行时会话**：要确认 Codex / Claude Code 的会话在产品历史 V2 里是否完整；如果不完整，只读同步看到的内容会缺失。
 - **切换账号和多环境**：所有缓存、副本、游标都必须按账号隔离（上游在这方面有现成的规则）。
 - **开源许可**：客户端是 AGPL；服务端要不要开源、采用什么许可，需要单独决定。
+
+## 9. 竞品调研（2026-12）
+
+### 9.1 各家做法
+| 产品 | 账号 / 同步方式 | 跨设备继续对话 | 加密 | 对我们的启示 |
+|---|---|---|---|---|
+| **Warp**（终端 + 本地 Agent） | 默认只存本机；在 Settings > Privacy 里**手动开启**"把 AI 对话存到云端"后，每次交互后自动同步；企业管理员可以统一关闭 | 在另一台机器打开同一对话，**两边从同一个快照各自独立继续**，不实时互通；继续别人分享的对话会**分叉**出新对话 | 文档未写端到端 | **和我们的"单写入方 + 基于历史开新会话"思路几乎一致**，可以直接借鉴交互 |
+| **Cursor**（IDE Agent） | 本机对话**至今不支持跨设备同步**，官方只说"在关注中"；变通办法是把本地 Agent 转成云端 Agent | 只能转成云端 Agent（在云端环境 + 仓库里运行，不在本机） | — | 本地 Agent 的历史同步确实难，连头部产品都没做 |
+| **Claude Code** | 同一 claude.ai 账号下，云端会话可以用 `--teleport` 拉到本地终端继续 | **单向**：只能云端 → 本地，本地会话不能推到云端；要求工作区干净、在同一个仓库、分支已推送 | — | "继续"的前提是**工作区状态可以重建**（这里靠 git 分支），对话本身不够 |
+| **Raycast AI** | Pro 订阅的 Cloud Sync，可以**按类别单独开关**（AI 对话、笔记、片段等）；**凭据和密码永远不同步** | AI 对话在多台 Mac 之间同步 | 服务端加密存储（非端到端） | 按类别开关、密钥不同步；更新日志里修过"超长对话同步时丢历史"，说明**分块同步要专门测** |
+| **TypingMind** | 默认只存本机；开启 Cloud Sync 后存到官方服务器（也同步 API Key） | — | 传输和静态加密，非端到端；社区插件提供客户端加密后同步到自己的 S3 | 官方服务器方案最省事，但有人愿意为"同步到自己的存储"付出额外成本 |
+| **LobeChat** | 早期用 Yjs（CRDT）+ WebRTC 点对点同步，无需服务器；**要求两台设备同时在线**，网络环境苛刻，官方标为实验功能；1.0 起改为服务端数据库的云同步 | — | 点对点 | **点对点 CRDT 路线不适合我们**，他们自己也转向了服务端 |
+| **Cherry Studio** | 不做账号；WebDAV（如坚果云）/ S3 **备份与恢复**，可设自动备份周期 | 不支持，换设备要手动恢复 | 取决于存储 | 成本最低的过渡方案 |
+| **Chatbox** | 官方 FAQ 写明**不支持自动多设备同步**，对话只存本机，靠导出 / 导入（应用商店页面却宣传跨设备同步，以 FAQ 为准） | 不支持 | — | 同上 |
+| **Obsidian Sync** | 账号 + 独立的"仓库密码"；创建远程仓库时选**端到端加密（默认）或托管加密** | — | 端到端：scrypt + HKDF 派生密钥，AES-256-GCM；**忘记仓库密码无法找回**；部分元数据（哪台设备上传、时间）不加密 | **两种加密模式让用户自己选**，正好对应第 5.3 节的两难 |
+| **1Password** | 账号密码 + 本机生成的 Secret Key 共同派生密钥；新设备首次登录要输入 Secret Key，或由**已信任设备扫码批准**（端到端加密通道传凭据） | — | 端到端 | 端到端模式下"新设备怎么拿到密钥"的成熟做法：恢复密钥 + 已登录设备批准 |
+
+### 9.2 登录协议
+- 能打开浏览器的桌面 App，业界标准是 **RFC 8252（OAuth 2.0 for Native Apps）**：系统浏览器 + 授权码 + PKCE，回调到本机 loopback 地址或自定义协议（AgenTeam 已有 `agenteam://` 深链）。
+- 上游用的"App 发起 → 浏览器授权 → App 轮询"更接近 **RFC 8628（设备授权）**，而 RFC 8628 本身说明它是给**没有浏览器或输入受限**的设备用的，不推荐用来替代桌面 App 的浏览器登录。
+- **建议**：桌面端用 RFC 8252（loopback + PKCE），失败时退回轮询；凭据三态、防迟到写回等规则仍照搬上游（第 3 节）。
+
+### 9.3 调研后对本方案的调整
+1. **同步默认关闭，由用户手动开启**（Warp、TypingMind 都这样做），并且**按类别开关**（Raycast）：会话列表、对话记录分别开关。
+2. **密钥永远不同步**（Raycast）。API Key、MCP 凭据、OAuth token 都排除在外。
+3. **加密做成两种模式让用户选**（Obsidian）：端到端（默认推荐，提示密码丢失无法找回）或托管加密。端到端模式下，新设备通过**恢复密钥**或**已登录设备批准**拿到密钥（1Password）。
+4. **"在另一台设备继续" = 分叉出新会话**（Warp），原会话保持只读、不被修改。这和第 4 节 L3 的建议一致，现在有了成熟产品先例。
+5. **不走点对点 CRDT**（LobeChat 已放弃），也不做多设备同时写同一会话。
+6. **可选的快速过渡方案**：在账号体系上线前，先做"导出 / 导入"或"WebDAV / S3 备份与恢复"（Cherry Studio、Chatbox），几乎不涉及服务端，能先解决"换电脑带走记录"的需求。
+7. **超长对话的分块同步要专门测试**（Raycast 修过相关问题）。
+8. 预期管理：Cursor 至今没有做本地历史同步，说明这项功能本身有难度；按分层路线推进更稳。
+
+### 9.4 资料来源
+- Warp：[Cloud-synced conversations](https://docs.warp.dev/agents/local-agents/cloud-conversations/)、[Handoff from local to cloud](https://docs.warp.dev/platform/handoff/local-to-cloud/)、[Warp Drive](https://docs.warp.dev/knowledge-and-collaboration/warp-drive)
+- Cursor：[Cloud sync for Agent/Chat history across devices](https://forum.cursor.com/t/cloud-sync-for-agent-chat-history-across-devices-especially-remote-ssh/166367)、[Cloud Sync for Chat History](https://forum.cursor.com/t/cloud-sync-for-chat-history/137456)
+- Claude Code：[Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web)、[Remote Control](https://code.claude.com/docs/en/remote-control.md)
+- Raycast：[Cloud Sync](https://manual.raycast.com/cloud-sync)、[Raycast AI Privacy & Security](https://manual.raycast.com/raycast-ai-privacy-security)、[v0.69 changelog](https://www.raycast.com/changelog/macos/0-69)
+- TypingMind：[Cloud sync and backup overview](https://docs.typingmind.com/cloud-sync-and-backup/cloud-sync-and-backup-overview)、[TypingMind S3 Sync](https://www.producthunt.com/products/typingmind-s3-sync)
+- LobeChat：[WebRTC Sync](https://lobehub.com/docs/self-hosting/advanced/webrtc)、[RFC 009 基于 YJS 的跨端同步](https://lobehub.com/blog/rfc-009)、[LobeChat v1 changelog](https://lobehub.com/ar/changelog/2024-06-19-lobe-chat-v1)
+- Cherry Studio：[WebDAV 备份](https://docs.cherry-ai.com/pre-basic/data-settings/webdav)、[S3 兼容存储备份](https://docs.cherry-ai.com/en-us/pre-basic/data-settings/s3-compatible)
+- Chatbox：[Data Storage FAQ](https://chatboxai.app/en/guide/faq/data-storage)
+- Obsidian：[Sync security and privacy](https://obsidian.md/help/sync/security)、[Verify Obsidian Sync encryption](https://obsidian.md/blog/verify-obsidian-sync-encryption/)
+- 1Password：[Account password and Secret Key](https://agilebits.github.io/security-design/apsk.html)、[QR code sign-in security](https://support.1password.com/qr-code-security/)
+- 协议：[RFC 8628 OAuth 2.0 Device Authorization Grant](https://datatracker.ietf.org/doc/rfc8628)
