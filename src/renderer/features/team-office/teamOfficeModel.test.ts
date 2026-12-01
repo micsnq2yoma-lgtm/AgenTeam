@@ -111,6 +111,48 @@ describe('buildTeamOffice', () => {
     expect(office.hiddenStaff.get('app')).toBe(2);
   });
 
+  it('seats a scheduled task as one employee however many runs it has made', () => {
+    const app = project({ id: 'app', path: '/work/app' });
+    const runs = Array.from({ length: 8 }, (_, i) => session({
+      id: `run${i}`,
+      agentDir: '/work/app',
+      title: '每日短篇小说推荐',
+      cronTaskId: 'task-novel',
+      lastActiveAt: new Date(NOW - i * 24 * 60 * 60_000).toISOString(),
+    }));
+    const office = buildTeamOffice({
+      projects: [app],
+      sessions: runs,
+      // The running task's tag can sit on an older run than the latest one.
+      sessionTags: tags([['run3', [{ type: 'cron' }]]]),
+      now: NOW,
+    });
+
+    expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:run0']);
+    expect(office.snapshot.people[0]).toMatchObject({ name: '每日短篇小说推荐', anim: 'thinking' });
+    expect(office.entries.get('session:run0')?.session?.id).toBe('run0');
+    expect(office.counts.employees).toBe(1);
+    expect(office.hiddenStaff.has('app')).toBe(false);
+  });
+
+  it('keeps ordinary conversations and separate scheduled tasks as their own employees', () => {
+    const app = project({ id: 'app', path: '/work/app' });
+    const office = buildTeamOffice({
+      projects: [app],
+      sessions: [
+        session({ id: 'chat', agentDir: '/work/app' }),
+        session({ id: 'a1', agentDir: '/work/app', cronTaskId: 'a', lastActiveAt: '2026-11-18T11:30:00.000Z' }),
+        session({ id: 'a2', agentDir: '/work/app', cronTaskId: 'a', lastActiveAt: '2026-11-17T11:30:00.000Z' }),
+        session({ id: 'b1', agentDir: '/work/app', cronTaskId: 'b', lastActiveAt: '2026-11-16T11:30:00.000Z' }),
+      ],
+      sessionTags: tags(),
+      now: NOW,
+    });
+
+    expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:a1', 'session:chat', 'session:b1']);
+    expect(office.counts.employees).toBe(3);
+  });
+
   it('skips product maintenance sessions', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const office = buildTeamOffice({
