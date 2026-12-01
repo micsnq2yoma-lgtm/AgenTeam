@@ -20,7 +20,7 @@ const categories = new Set([
   "append_unconfirmed_check_web_before_retry", "attachment_sha256_mismatch",
   "dns_failed", "draft_mailbox_invalid", "egress_blocked", "egress_restriction_locked",
   "exact_subject_mismatch", "examine_failed", "expected_exactly_one_attachment",
-  "expected_one_matching_unread_message", "id_rejected", "imap_greeting",
+  "no_matching_unread_message", "multiple_matching_unread_messages", "id_rejected", "imap_greeting",
   "invalid_comparison_mode", "invalid_local_sha256", "invalid_search", "invalid_subject",
   "keychain_entry_missing", "keychain_secret_unavailable", "keychain_unavailable",
   "keychain_username_missing", "login_failed_or_rejected", "logout_failed",

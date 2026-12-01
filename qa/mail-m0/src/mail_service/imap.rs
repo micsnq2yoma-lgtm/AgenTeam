@@ -474,7 +474,11 @@ mod live {
             .map_err(|_| "examine_failed")?;
         let ids = search_unread(&mut client, subject)?;
         let [uid] = ids.as_slice() else {
-            return Err("expected_one_matching_unread_message");
+            return Err(if ids.is_empty() {
+                "no_matching_unread_message"
+            } else {
+                "multiple_matching_unread_messages"
+            });
         };
 
         let mut source = LimitedBody::default();
