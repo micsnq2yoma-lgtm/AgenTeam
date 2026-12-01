@@ -292,6 +292,8 @@ jobs:
       - name: Verify selective Sherpa source extraction on Windows
         run: node --test scripts/sherpa-source-extraction.test.mjs
       - uses: dtolnay/rust-toolchain@1.92.0
+      - name: Run mail protocol and dependency boundary tests on Windows
+        run: cargo test --locked --manifest-path qa/mail-m0/Cargo.toml
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
