@@ -19,7 +19,7 @@ export interface SessionExportResult {
 }
 
 /** Extract text from assistant message stored as JSON content blocks. */
-function extractAssistantText(content: string): string {
+export function extractAssistantText(content: string): string {
     try {
         const blocks = JSON.parse(content);
         if (!Array.isArray(blocks)) return content;

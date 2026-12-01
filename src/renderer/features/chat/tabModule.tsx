@@ -16,6 +16,7 @@ import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
 import type { HistoryEntrySource } from '@/analytics';
 import type { RuntimeBackedProviderIdentity } from '@/../shared/providerExecution';
 import { chatTabPersistenceCodec, type PersistedChatTab } from '@/features/chat/tabPersistence';
+import ReadOnlySessionHistory, { isIncompatibleRuntimeBindingError } from '@/features/chat/ReadOnlySessionHistory';
 
 const Chat = lazy(() => import('@/pages/Chat'));
 
@@ -86,6 +87,17 @@ const ChatTabRenderer = memo(function ChatTabRenderer({
   isDeferred: boolean;
   binding: ChatRenderBinding;
 }) {
+  // Rust refused this Session's frozen Runtime (e.g. retired Integrated DSH):
+  // there is no Session Sidecar to drive a live Chat, so show history only.
+  if (tab.sessionId && isIncompatibleRuntimeBindingError(binding.startupError?.(tab.id))) {
+    const sessionId = tab.sessionId;
+    return (
+      <ReadOnlySessionHistory
+        sessionId={sessionId}
+        onNewSession={() => { void binding.onNewSession(tab.id, sessionId); }}
+      />
+    );
+  }
   return (
     <TabProvider
       tabId={tab.id}

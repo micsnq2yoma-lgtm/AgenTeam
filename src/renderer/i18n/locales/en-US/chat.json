@@ -1263,65 +1263,6 @@
       "thinking": "Thinking…"
     }
   },
-  "agentTree": {
-    "personalTasks": "Personal tasks",
-    "sharedTasks": "Shared tasks",
-    "taskOwner": "Owner",
-    "taskOffered": "Offered to",
-    "taskBlockedBy": "Blocked by",
-    "interruptTurn": "Interrupt current turn",
-    "nativeModes": {
-      "one-shot": "One-time delegation",
-      "continuable": "Continuable Agent"
-    },
-    "nativeStates": {
-      "running": "Running",
-      "inactive": "Inactive"
-    },
-    "taskStates": {
-      "pending": "Pending",
-      "in_progress": "In progress",
-      "completed": "Completed",
-      "cancelled": "Cancelled"
-    },
-    "title": "Agent work tree",
-    "close": "Close",
-    "unknown": "Unknown",
-    "loading": "Loading…",
-    "empty": "No child agents in this session.",
-    "descendants": "This activation finished; descendants remain active",
-    "tokens": "Reported tokens",
-    "context": "Estimated next input / capacity",
-    "details": "View details",
-    "parent": "Direct parent",
-    "message": "Follow up",
-    "resume": "Resume this node",
-    "stop": "Stop subtree",
-    "send": "Send",
-    "states": {
-      "queued": "Queued",
-      "running": "Running",
-      "waiting_child": "Waiting for child",
-      "waiting_delivery": "Waiting for delivery",
-      "waiting_interaction": "Waiting for user",
-      "completed": "Completed",
-      "failed": "Failed",
-      "aborted": "Interrupted",
-      "interrupted": "Interrupted",
-      "stopping": "Stopping",
-      "closed": "Closed"
-    },
-    "messageAccepted": "Message received. It takes effect at the next allowed execution boundary.",
-    "latestResult": "Latest result",
-    "provider": "Provider",
-    "model": "Model",
-    "activation": "Activations",
-    "roles": {
-      "general": "General",
-      "Explore": "Explore",
-      "Plan": "Plan"
-    }
-  },
   "discussionRecovery": {
     "retryStartup": "Retry startup (without sending)",
     "saved": "The original discussion input is saved.",
@@ -1336,5 +1277,16 @@
     "unavailable": "No recoverable original was saved for this discussion. Check the original Record or saved conversation.",
     "resend": "Confirm resend",
     "resendConfirm": "The send response was lost and the message may already have been admitted. Check history and the queue first; resending may create a duplicate."
+  },
+  "readOnlyHistory": {
+    "title": "This conversation can no longer continue",
+    "description": "Its runtime is no longer available in AgenTeam, so the history is shown read-only. Start a new conversation to keep working.",
+    "newSession": "New conversation",
+    "export": "Export as Markdown",
+    "loading": "Loading history…",
+    "loadFailed": "The history could not be loaded.",
+    "empty": "This conversation has no messages.",
+    "user": "You",
+    "assistant": "Assistant"
   }
 }

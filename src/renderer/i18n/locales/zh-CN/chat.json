@@ -1263,65 +1263,6 @@
       "thinking": "思考中…"
     }
   },
-  "agentTree": {
-    "personalTasks": "个人任务",
-    "sharedTasks": "共享任务",
-    "taskOwner": "负责人",
-    "taskOffered": "开放给",
-    "taskBlockedBy": "依赖",
-    "interruptTurn": "中断当前轮次",
-    "nativeModes": {
-      "one-shot": "一次性委派",
-      "continuable": "可延续 Agent"
-    },
-    "nativeStates": {
-      "running": "执行中",
-      "inactive": "未运行"
-    },
-    "taskStates": {
-      "pending": "待办",
-      "in_progress": "进行中",
-      "completed": "已完成",
-      "cancelled": "已取消"
-    },
-    "title": "Agent 任务树",
-    "close": "关闭",
-    "unknown": "未知",
-    "loading": "读取中…",
-    "empty": "本会话尚未创建子 Agent。",
-    "descendants": "本次已完成，后台后代仍在活动",
-    "tokens": "已报告 tokens",
-    "context": "预计下次输入 / 容量",
-    "details": "查看详情",
-    "parent": "直接父 Agent",
-    "message": "追问",
-    "resume": "恢复此节点",
-    "stop": "停止子树",
-    "send": "发送",
-    "states": {
-      "queued": "排队中",
-      "running": "执行中",
-      "waiting_child": "等待后代",
-      "waiting_delivery": "等待消息投递",
-      "waiting_interaction": "等待用户",
-      "completed": "已完成",
-      "failed": "失败",
-      "aborted": "已中断",
-      "interrupted": "已中断",
-      "stopping": "停止中",
-      "closed": "已关闭"
-    },
-    "messageAccepted": "消息已接收，将在目标允许的执行边界生效。",
-    "latestResult": "最近结果",
-    "provider": "供应商",
-    "model": "模型",
-    "activation": "执行次数",
-    "roles": {
-      "general": "通用",
-      "Explore": "探索",
-      "Plan": "规划"
-    }
-  },
   "discussionRecovery": {
     "retryStartup": "重试启动（不会发送）",
     "saved": "讨论原始输入已保存。",
@@ -1336,5 +1277,16 @@
     "unavailable": "这次讨论没有保存可恢复的原文。请检查原始 Record 或已经保存的会话内容。",
     "resend": "确认重新发送",
     "resendConfirm": "发送响应丢失，正文可能已被接纳。请先检查会话历史和队列，重新发送可能产生重复消息。"
+  },
+  "readOnlyHistory": {
+    "title": "此对话已无法继续",
+    "description": "它使用的运行环境已不在 AgenTeam 中提供，下方以只读方式展示历史记录。如需继续，请新建对话。",
+    "newSession": "新建对话",
+    "export": "导出为 Markdown",
+    "loading": "正在加载历史记录…",
+    "loadFailed": "历史记录加载失败。",
+    "empty": "此对话没有消息。",
+    "user": "你",
+    "assistant": "助手"
   }
 }

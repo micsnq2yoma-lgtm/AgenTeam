@@ -65,7 +65,7 @@ backend-created draft 使用 `materializationState: 'prepared'` 隐藏尚未提�
 
 ### 2.4 已下线的 DSH 会话
 
-DSH 会话的冻结绑定保留不改写，以 `retired-runtime` 兼容状态隔离，不能继续执行；删除时只删产品记录，DSH 原生存储留在磁盘。见 [DSH 下线记录](myagents_dsh_integrated_runtime.md#3-冻结的-session-身份)。
+DSH 会话的冻结绑定保留不改写，以 `retired-runtime` 兼容状态隔离，不能继续执行；Chat Tab 以只读历史视图打开它（经 Global Sidecar 读取，不启动 Session Sidecar）；删除时只删产品记录，DSH 原生存储留在磁盘。见 [DSH 下线记录](myagents_dsh_integrated_runtime.md#3-冻结的-session-身份)。
 
 ## 3. Session metadata 的语义
 

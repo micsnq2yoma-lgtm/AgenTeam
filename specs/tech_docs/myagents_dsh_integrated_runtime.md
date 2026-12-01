@@ -28,4 +28,4 @@ Session 的 `runtimeBinding` 与 legacy `runtime` 投影是执行事实，**永�
 - `agenteam session list` 把旧 DSH 会话报告为 `runtime: "dsh"`、`runtimeSource: "integrated"`，不冒充 CLI 或内置 SDK 会话。
 - 删除旧 DSH 会话只删除产品记录（`session-engine/session-delete.ts`）；DSH 原生存储留在磁盘，由用户自行清理。
 
-只读查看器（在 UI 中打开旧 DSH 会话历史而不启动 Runtime）尚未实现。
+打开这类会话时，Rust ensure 返回 `RUNTIME_BINDING_INCOMPATIBLE`，Chat Tab 模块据此改为渲染 `features/chat/ReadOnlySessionHistory`：不挂载 TabProvider、不请求 Session Sidecar，经 Global Sidecar 的 `GET /sessions/:id`（与 Markdown 导出相同的只读路径）展示正文，并提供“新建对话”和“导出为 Markdown”。该视图适用于任何冻结 Runtime 无法执行的会话，不只 DSH。
