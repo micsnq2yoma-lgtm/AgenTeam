@@ -1,6 +1,7 @@
-// Query Navigator — floating right-side panel for quick session query navigation
-// Unified row design: dashes are always visible in the same position.
-// On hover, text labels slide in from the right — dashes stay anchored.
+// Query Navigator — floating left-edge tick rail for quick session query navigation.
+// Resting state shows thin horizontal ticks anchored at the left edge of the message area.
+// On hover/focus, brief single-line previews appear beside the ticks, and the currently
+// pointed/focused query displays a multi-line floating preview card without shifting rows.
 
 import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { Message } from '../../types/chat';
@@ -8,6 +9,9 @@ import { parseLeadingSystemReminder } from '../../../shared/systemReminder';
 
 /** Minimum user queries to show the navigator */
 const MIN_QUERIES = 3;
+const DEFAULT_ROW_HEIGHT = 34;
+const LIST_PADDING_Y = 12;
+const FLOATING_CARD_ESTIMATED_HEIGHT = 112;
 
 interface QueryNavigatorProps {
   messages: readonly Message[];
@@ -46,13 +50,24 @@ function isNonUserQueryMessage(text: string): boolean {
   );
 }
 
+/** Normalize raw query text for plain-text preview (trim + collapse excess blank lines/spaces). */
+function normalizePreviewText(text: string): string {
+  return text
+    .trim()
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .replace(/[ \t]+/g, ' ');
+}
+
 function createQuerySelector() {
   let previous: { id: string; text: string }[] = [];
   return (messages: readonly Message[]) => {
     const next = messages.flatMap(message => {
       if (message.role !== 'user') return [];
       const text = getVisibleQueryText(getQueryText(message));
-      return text.trim() && !isNonUserQueryMessage(text) ? [{ id: message.id, text }] : [];
+      return text.trim() && !isNonUserQueryMessage(text)
+        ? [{ id: message.id, text: normalizePreviewText(text) }]
+        : [];
     });
     if (previous.length !== next.length || next.some((row, i) =>
       row.id !== previous[i].id || row.text !== previous[i].text)) previous = next;
@@ -68,25 +83,29 @@ const QueryNavigator = memo(function QueryNavigator({
 }: QueryNavigatorProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [viewport, setViewport] = useState({ top: 0, height: 600, row: 34 });
+  const [viewport, setViewport] = useState({ top: 0, height: 600, row: DEFAULT_ROW_HEIGHT });
 
   const listRef = useRef<HTMLDivElement>(null);
-
 
   const selectQueries = useMemo(() => createQuerySelector(), []);
   const queries = useMemo(() => selectQueries(messages), [messages, selectQueries]);
 
-  // Clamp activeIndex to valid range (handles session switch, query list shrink)
+  // Clamp indices to valid range (handles session switch, query list shrink)
   const queryIndices = useMemo(() => new Map(queries.map((q, i) => [q.id, i])), [queries]);
   const activeIndex = activeId ? queryIndices.get(activeId) ?? -1 : -1;
   const focusedIndex = focusedId ? queryIndices.get(focusedId) ?? -1 : -1;
+  const pointedId = hoveredId ?? focusedId;
+  const pointedIndex = pointedId ? queryIndices.get(pointedId) ?? -1 : -1;
+  const pointedQuery = pointedIndex >= 0 ? queries[pointedIndex] : null;
   const hasRail = queries.length >= MIN_QUERIES;
+
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!hasRail || !list) return;
     const measure = () => {
-      const row = list.querySelector('button')?.getBoundingClientRect().height || 34;
+      const row = list.querySelector('button')?.getBoundingClientRect().height || DEFAULT_ROW_HEIGHT;
       setViewport({ top: list.scrollTop, height: list.clientHeight || 600, row });
     };
     measure();
@@ -108,7 +127,6 @@ const QueryNavigator = memo(function QueryNavigator({
     if (queries.length < MIN_QUERIES) return;
     const container = scrollContainerRef.current;
     if (!container) return;
-
 
     const observedElements = new WeakSet<Element>();
     const visibleSet = visibleIndicesRef.current;
@@ -216,18 +234,31 @@ const QueryNavigator = memo(function QueryNavigator({
   if (isExpanded && !mounted.includes(0)) mounted.unshift(0);
   if (isExpanded && !mounted.includes(queries.length - 1)) mounted.push(queries.length - 1);
   mounted.sort((a, b) => a - b);
+
+  // Clamp the floating preview card vertically within the rail panel so it never clips out of bounds.
+  const rawCardTop = pointedIndex >= 0
+    ? pointedIndex * viewport.row - viewport.top + LIST_PADDING_Y
+    : 0;
+  const maxCardTop = Math.max(0, viewport.height - FLOATING_CARD_ESTIMATED_HEIGHT);
+  const clampedCardTop = Math.min(maxCardTop, Math.max(0, rawCardTop));
+
   return (
     <div
-      className="absolute right-4 top-0 bottom-0 z-30 hidden md:flex items-center pointer-events-none"
+      data-query-navigator
+      className="pointer-events-none absolute bottom-0 left-4 top-0 z-30 hidden items-center md:flex"
     >
-      {/* Single unified container — dashes always anchored right, text slides in */}
+      {/* Unified left-edge rail: ticks stay anchored on the left; brief previews unfold to the right */}
       <div
+        data-query-navigator-rail
         aria-hidden={!isExpanded}
         onMouseEnter={() => setIsExpanded(true)}
-        onMouseLeave={() => setIsExpanded(false)}
-        className={`pointer-events-auto relative max-h-[60vh] overflow-hidden transition-[width,background-color,border-color,box-shadow] duration-200 ${
+        onMouseLeave={() => {
+          setIsExpanded(false);
+          setHoveredId(null);
+        }}
+        className={`pointer-events-auto relative max-h-[60vh] transition-[width,background-color,border-color,box-shadow] duration-[var(--duration-normal)] ease-out motion-reduce:transition-none ${
           isExpanded
-            ? 'w-72 rounded-xl border border-[var(--line)] shadow-lg'
+            ? 'w-56 rounded-xl border border-[var(--line)] shadow-lg'
             : 'w-5 border border-transparent'
         }`}
         style={isExpanded ? {
@@ -236,87 +267,130 @@ const QueryNavigator = memo(function QueryNavigator({
           WebkitBackdropFilter: 'blur(12px)',
         } : undefined}
       >
-        {/* Top fade mask */}
-        <div
-          className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 transition-opacity duration-200 ${
-            isExpanded ? 'opacity-100' : 'opacity-0'
-          }`}
-          style={{ background: 'linear-gradient(to bottom, var(--paper-elevated), var(--paper-elevated-a0))' }}
-        />
+        <div className="relative max-h-[60vh] overflow-hidden rounded-xl">
+          {/* Top fade mask */}
+          <div
+            className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 transition-opacity duration-[var(--duration-normal)] ${
+              isExpanded ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{ background: 'linear-gradient(to bottom, var(--paper-elevated), var(--paper-elevated-a0))' }}
+          />
 
-        {/* Scrollable list — each row: [text (conditional)] + [dash (always)] */}
-        <div
-          ref={listRef}
-          onScroll={event => {
-            const top = event.currentTarget.scrollTop;
-            setViewport(previous => previous.top === top ? previous : { ...previous, top });
-          }}
-          className="overflow-y-auto max-h-[60vh] py-3"
-        >
-          <div className="relative" style={{ height: queries.length * viewport.row }}>
-          {mounted.map(i => {
-            const q = queries[i];
-            const isActive = i === activeIndex;
-            return (
-              <button
-                key={q.id}
-                data-query-index={i}
-                style={{ position: 'absolute', top: i * viewport.row }}
-                onFocus={() => setFocusedId(q.id)}
-                onBlur={() => setFocusedId(null)}
-                onKeyDown={event => {
-                  if (event.key !== 'Tab' || !isExpanded) return;
-                  const next = i + (event.shiftKey ? -1 : 1);
-                  const list = listRef.current;
-                  if (!list || next < 0 || next >= queries.length || list.querySelector(`[data-query-index="${next}"]`)) return;
-                  event.preventDefault();
-                  list.scrollTop = next * viewport.row;
-                  setViewport(previous => ({ ...previous, top: list.scrollTop }));
-                  requestAnimationFrame(() => {
-                    if (list.contains(document.activeElement)) list.querySelector<HTMLButtonElement>(`[data-query-index="${next}"]`)?.focus();
-                  });
-                }}
-                type="button"
-                tabIndex={isExpanded ? 0 : -1}
-                onClick={() => isExpanded && handleQueryClick(q.id)}
-                className={`flex w-full items-center gap-1.5 py-[5px] text-left transition-colors ${
-                  isExpanded
-                    ? `px-3 cursor-pointer rounded-lg ${isActive ? 'bg-[var(--hover-bg)]' : 'hover:bg-[var(--hover-bg)]'}`
-                    : 'px-0 cursor-default justify-end'
-                }`}
-              >
-                {/* Query text — only visible when expanded */}
-                <span
-                  className={`flex-1 truncate text-sm leading-6 transition-opacity duration-200 ${
-                    isExpanded ? 'opacity-100' : 'opacity-0 w-0 overflow-hidden'
-                  } ${isActive ? 'text-[var(--accent)] font-medium' : 'text-[var(--ink-muted)]'}`}
-                >
-                  {q.text}
-                </span>
+          {/* Scrollable fixed-height virtualized list — each row: [tick (always)] + [brief text (expanded)] */}
+          <div
+            ref={listRef}
+            onScroll={event => {
+              const top = event.currentTarget.scrollTop;
+              setViewport(previous => previous.top === top ? previous : { ...previous, top });
+            }}
+            className="max-h-[60vh] overflow-y-auto py-3"
+          >
+            <div className="relative" style={{ height: queries.length * viewport.row }}>
+              {mounted.map(i => {
+                const q = queries[i];
+                const isActive = i === activeIndex;
+                const isPointed = i === pointedIndex;
+                return (
+                  <button
+                    key={q.id}
+                    data-query-index={i}
+                    data-query-active={isActive ? 'true' : undefined}
+                    data-query-pointed={isPointed ? 'true' : undefined}
+                    style={{ position: 'absolute', top: i * viewport.row, height: viewport.row }}
+                    onMouseEnter={() => setHoveredId(q.id)}
+                    onFocus={() => setFocusedId(q.id)}
+                    onBlur={() => setFocusedId(prev => (prev === q.id ? null : prev))}
+                    onKeyDown={event => {
+                      if (event.key !== 'Tab' || !isExpanded) return;
+                      const next = i + (event.shiftKey ? -1 : 1);
+                      const list = listRef.current;
+                      if (!list || next < 0 || next >= queries.length || list.querySelector(`[data-query-index="${next}"]`)) return;
+                      event.preventDefault();
+                      list.scrollTop = next * viewport.row;
+                      setViewport(previous => ({ ...previous, top: list.scrollTop }));
+                      requestAnimationFrame(() => {
+                        if (list.contains(document.activeElement)) {
+                          list.querySelector<HTMLButtonElement>(`[data-query-index="${next}"]`)?.focus();
+                        }
+                      });
+                    }}
+                    type="button"
+                    tabIndex={isExpanded ? 0 : -1}
+                    onClick={() => isExpanded && handleQueryClick(q.id)}
+                    className={`flex w-full items-center gap-2 text-left transition-colors duration-[var(--duration-fast)] ${
+                      isExpanded
+                        ? `cursor-pointer rounded-lg px-2.5 ${
+                            isPointed
+                              ? 'bg-[var(--hover-bg)]'
+                              : isActive
+                                ? 'bg-[var(--hover-bg)]/50 hover:bg-[var(--hover-bg)]'
+                                : 'hover:bg-[var(--hover-bg)]'
+                          }`
+                        : 'cursor-default justify-start px-0'
+                    }`}
+                  >
+                    {/* Left-anchored tick mark */}
+                    <span
+                      aria-hidden="true"
+                      className="flex w-4 flex-shrink-0 items-center justify-start"
+                    >
+                      <span
+                        className={`rounded-full transition-all duration-[var(--duration-fast)] motion-reduce:transition-none ${
+                          isPointed && isExpanded
+                            ? 'h-[2.5px] w-4 bg-[var(--accent)]'
+                            : isActive
+                              ? 'h-[2.5px] w-4 bg-[var(--ink)]'
+                              : isExpanded
+                                ? 'h-[1.5px] w-2.5 bg-[var(--ink-faint)]'
+                                : 'h-[1.5px] w-2.5 bg-[var(--ink-faint)] opacity-55'
+                        }`}
+                      />
+                    </span>
 
-                {/* Dash — always visible, same position */}
-                <span
-                  className={`flex-shrink-0 rounded-full transition-all duration-150 ${
-                    isActive
-                      ? 'w-[10px] h-[3px] bg-[var(--accent)]'
-                      : isExpanded
-                        ? 'w-[8px] h-[2px] bg-[var(--ink-faint)]'
-                        : 'w-[8px] h-[2px] bg-[var(--ink-faint)] opacity-40'
-                  } ${isExpanded ? 'mr-1' : 'mr-1.5'}`}
-                />
-              </button>
-            );
-          })}
+                    {/* Brief single-line preview — truncated via CSS max-width */}
+                    <span
+                      data-query-brief
+                      className={`max-w-[11rem] flex-1 truncate text-xs leading-5 transition-opacity duration-[var(--duration-normal)] ${
+                        isExpanded ? 'opacity-100' : 'w-0 overflow-hidden opacity-0'
+                      } ${
+                        isPointed
+                          ? 'font-medium text-[var(--ink)]'
+                          : isActive
+                            ? 'font-medium text-[var(--ink-secondary)]'
+                            : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {q.text}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Bottom fade mask */}
+          <div
+            className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 h-5 transition-opacity duration-[var(--duration-normal)] ${
+              isExpanded ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{ background: 'linear-gradient(to top, var(--paper-elevated), var(--paper-elevated-a0))' }}
+          />
         </div>
 
-        {/* Bottom fade mask */}
-        <div
-          className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 h-5 transition-opacity duration-200 ${
-            isExpanded ? 'opacity-100' : 'opacity-0'
-          }`}
-          style={{ background: 'linear-gradient(to top, var(--paper-elevated), var(--paper-elevated-a0))' }}
-        />
+        {/* Independent floating multi-line preview card for the currently pointed/focused query.
+            Positioned outside the fixed-height row list so sliding across rows never shifts layout. */}
+        {isExpanded && pointedQuery && (
+          <div
+            data-query-preview-card
+            data-query-preview-id={pointedQuery.id}
+            className="pointer-events-none absolute left-full ml-2 w-72 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 py-2.5 shadow-lg transition-[top,opacity] duration-[var(--duration-fast)] ease-out motion-reduce:transition-none"
+            style={{ top: clampedCardTop }}
+          >
+            <p className="line-clamp-4 whitespace-pre-line break-words text-sm leading-relaxed text-[var(--ink)] first-line:font-semibold">
+              {pointedQuery.text}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
