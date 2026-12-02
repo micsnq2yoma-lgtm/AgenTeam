@@ -136,3 +136,12 @@ Agent docs verified: CLAUDE.md 131 lines / 13728 bytes; 39 routed docs exist; lo
 | `screenshots/q3-wide-with-workspace-panel.png` | `eac78724921a2b039942a775a2e3eacf` | 91049 B | 1200px 宽窗展开右侧工作区面板：工作区以右侧抽屉展开，`chatContentWidth = 944px`（`>= 864px`），刻度条留在左侧宽留白区，与正文零重叠 |
 
 （修订复测期间在 `llua` 创建的临时 3 轮测试会话已删除恢复，本地 `tauri:dev` 已退出。）
+
+### 第二轮复审修订（隔离 `@container` 避免影响 `position: fixed` 后代）
+- **原因**：`container-type: inline-size`（`@container/chat-content`）附带 layout containment，挂在 `chatContentRef` 大容器上会让内部按视口坐标 `position: fixed` 定位的 `SelectionCommentMenu` 产生偏移。
+- **改法**：从 `chatContentRef` 移除 `@container/chat-content` 并恢复原 className 与注释；在 `Chat.tsx` 的 `<QueryNavigator />` 挂载处改用专属包装器 `<div className="@container/chat-content pointer-events-none absolute inset-0 z-30">`，仅隔离 `QueryNavigator`，不拦截消息区点击/选中/滚动，也不影响任何 `fixed` 弹层。
+- **验证**：
+  - 自动化：Vitest DOM 5 个文件 91/91 通过、`npm run typecheck` 0 错误、`npm run lint`（ESLint 0 警告、`depcruise` 17 条基线警告、`verify:agent-docs` 4/4 通过）。
+  - 桌面端实测：AI 回复中选中 `"火星表面覆盖着大量富含氧"` 后，`SelectionCommentMenu`（`引用 / 深入讲讲`）紧贴选区上方 6px 出现（`rangeRect.left = 372`, `menuRect.left = 372`, `gapY = 6px`，无偏移）；宽窗下刻度条悬停浮层卡片与点击跳转正常；820px 窄窗下 `chatContentWidth = 756px`，刻度条自动隐藏（`display: none`）；测试会话已清理恢复。
+- **新增截图**：
+  - `screenshots/selection-comment-menu-position.png`（MD5：`2fd37940c64177374ee827d27069812c`，112359 B）：AI 回复选词后评论菜单紧贴选区显示，同时左侧刻度条正常可见。
