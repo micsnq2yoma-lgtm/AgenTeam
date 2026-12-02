@@ -6789,7 +6789,7 @@ async function main() {
             return jsonResponse(
               {
                 success: false,
-                error: `${folderName} is a required MyAgents system skill and cannot be disabled`,
+                error: `${folderName} is a required AgenTeam system skill and cannot be disabled`,
               },
               409,
             );
@@ -11167,7 +11167,7 @@ description: >
             {
               success: false,
               code: 'INTERNAL_CALLER_REQUIRED',
-              error: 'Internal MyAgents caller identity is required.',
+              error: 'Internal AgenTeam caller identity is required.',
             },
             401,
           );

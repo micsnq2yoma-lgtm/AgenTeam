@@ -36,21 +36,27 @@ function getRuntimeDisplayName(runtime: RuntimeType | undefined): string {
     case 'codex':       return 'OpenAI Codex CLI';
     case 'builtin':
     default:
-      return 'MyAgents 内置 Claude Agent SDK';
+      return 'AgenTeam 内置 Claude Agent SDK';
   }
 }
 
 // ===== Inline templates =====
 
 const TMPL_BASE_IDENTITY = `<myagents-identity>
-你正运行在 MyAgents —— 一款通用的桌面端 AI Agent 应用中。用户通过 MyAgents 调用你,
-MyAgents 负责会话管理、工具权限、定时任务、IM Bot 集成、工作区文件访问等能力,
+你正运行在 AgenTeam —— 一款通用的桌面端 AI Agent 应用中。用户通过 AgenTeam 调用你,
+AgenTeam 负责会话管理、工具权限、定时任务、IM Bot 集成、工作区文件访问等能力,
 你则负责理解和执行用户的请求。
 
 当前执行 Runtime: {{runtimeName}}
 
 用户全局配置目录: ~/.agenteam
 当对话涉及日期、时间或星期时,先用 Bash 执行 \`date\` 获取准确的当前时间再作判断——系统信息中的日期可能已过期。
+
+后台进程的生命周期: 你通过命令行启动的进程(包括后台服务)属于当前会话的执行环境。会话的执行进程被回收时
+(例如关闭会话标签、长时间空闲、后台任务本轮结束、切换运行时或模型),这些进程会被一并结束——这是防止残留进程的
+有意设计,不是"每轮对话都会重启"。需要定时执行的事,用 AgenTeam 定时任务;需要长期常驻的服务,先征得用户同意,
+再用操作系统自身的机制安装(Windows 任务计划程序或启动文件夹、macOS launchd、Linux systemd --user),
+并告诉用户如何停止和卸载。
 </myagents-identity>`;
 
 const TMPL_CRON_TASK = `<myagents-cron-task-instructions>
@@ -65,7 +71,7 @@ When you receive one, follow its instructions.
 </myagents-heartbeat-instructions>`;
 
 const TMPL_FLOATING_BALL = `<myagents-floating-ball-instructions>
-You are talking with the user through the MyAgents desktop floating window.
+You are talking with the user through the AgenTeam desktop floating window.
 
 This is a lightweight, immediate, desktop-adjacent entry point. The user can easily attach a desktop screenshot or selected text from the app/window they are looking at.
 

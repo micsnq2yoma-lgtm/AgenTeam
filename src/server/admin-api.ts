@@ -770,12 +770,12 @@ export async function handleMcpTest(payload: {
           sessionScoped: true,
           hostGeneration: capability.hostGeneration,
         },
-        hint: 'MyAgents Browser Host is ready for the current Product Session. __browser_host__ is an internal projection marker, not a PATH executable.',
+        hint: 'AgenTeam Browser Host is ready for the current Product Session. __browser_host__ is an internal projection marker, not a PATH executable.',
       };
     } catch (error) {
       return {
         success: false,
-        error: `MyAgents Browser Host is unavailable for the current Product Session: ${error instanceof Error ? error.message : String(error)}`,
+        error: `AgenTeam Browser Host is unavailable for the current Product Session: ${error instanceof Error ? error.message : String(error)}`,
         data: {
           id,
           type: 'application-host',
@@ -785,7 +785,7 @@ export async function handleMcpTest(payload: {
         recoveryHint: {
           recoveryCommand: 'agenteam mcp test myagents-browser',
           message:
-            'Run this check from an active MyAgents Agent Session after the application Browser Host is ready.',
+            'Run this check from an active AgenTeam Agent Session after the application Browser Host is ready.',
         },
       };
     }
@@ -1185,7 +1185,7 @@ async function notifyAppConfigChanged(
   if (result.ok !== true) {
     const label = section === 'model' ? 'Model' : 'MCP';
     throw new Error(
-      `${label} configuration was saved, but app-wide refresh failed after ${action} '${id}': ${String(result.error ?? 'unknown Management API error')}. Restart MyAgents or retry the command to refresh every open window.`,
+      `${label} configuration was saved, but app-wide refresh failed after ${action} '${id}': ${String(result.error ?? 'unknown Management API error')}. Restart AgenTeam or retry the command to refresh every open window.`,
     );
   }
 }
@@ -1312,7 +1312,7 @@ export async function handleModelVerify(payload: {
         return {
           success: false,
           code: 'SUBSCRIPTION_AUTH_OWNER_REQUIRED',
-          error: `Provider '${id}' is authenticated by its external runtime, not by a MyAgents API key.`,
+          error: `Provider '${id}' is authenticated by its external runtime, not by an AgenTeam API key.`,
           recoveryHint: {
             message:
               'Open Settings → Model Providers → Codex (订阅), then complete the MyAgents-managed login there.',
@@ -1322,7 +1322,7 @@ export async function handleModelVerify(payload: {
       return {
         success: false,
         code: 'SUBSCRIPTION_AUTH_OWNER_REQUIRED',
-        error: `Provider '${id}' uses a host-managed subscription login, not a MyAgents API key.`,
+        error: `Provider '${id}' uses a host-managed subscription login, not an AgenTeam API key.`,
         recoveryHint: {
           recoveryCommand: 'agenteam model list --json',
           message:
@@ -1795,7 +1795,7 @@ export async function handleAgentResolveConflict(payload: {
         { timeoutMs: AGENT_LIFECYCLE_LOOPBACK_TIMEOUT_MS });
       if (stopped.ok !== true) throw new Error(String(stopped.error ?? 'Could not stop the Agent. No ownership changes were applied.'));
     });
-    return { success: true, hint: 'Workspace ownership repaired. Restart MyAgents before continuing existing sessions.' };
+    return { success: true, hint: 'Workspace ownership repaired. Restart AgenTeam before continuing existing sessions.' };
   } catch (error) {
     return agentWorkspaceIdentityFailure(error);
   }
@@ -3088,7 +3088,7 @@ Commands:
   cancel <job-id>            Cancel one queued or running job
   list                       List this Session's recent jobs
 
-Session ID and Workspace are bound automatically by MyAgents. Never pass or infer caller scope.
+Session ID and Workspace are bound automatically by AgenTeam. Never pass or infer caller scope.
 Run agenteam speech <command> --help for the exact contract.`,
   'speech/transcribe': `agenteam speech transcribe --file <input> — Submit one attachment transcription
 
@@ -3105,7 +3105,7 @@ OPTIONS
   --json                   Emit one machine-readable JSON document
 
 IDENTITY / PATH SAFETY
-  Caller scope is injected by MyAgents and cannot be overridden. Links, special files, directories, and URLs are rejected. The source and output must remain inside the authoritative Workspace.
+  Caller scope is injected by AgenTeam and cannot be overridden. Links, special files, directories, and URLs are rejected. The source and output must remain inside the authoritative Workspace.
 
 FIXED LIMITS
   One file, at most 4 GiB and 8 hours. Supported containers/codecs are probed from file content. Runtime deadline is max(30 minutes, twice the media duration).
@@ -3315,7 +3315,7 @@ Commands:
   analyze                  Analyze one or more local workspace image paths
 
 Options for 'analyze':
-  --image <path>           Image path inside the current MyAgents workspace (repeatable)
+  --image <path>           Image path inside the current AgenTeam workspace (repeatable)
   --prompt-file <path>     Workspace-relative text file with the inspection request
   --prompt '<text>'        Short literal request authored by the agent
   --json                   Output machine-readable JSON
@@ -3386,7 +3386,7 @@ See 'agenteam task readme' for the canonical automation + exit flow.`,
 
   goal: `agenteam goal — Manage the current session Goal Mode
 
-Goal Mode turns the current MyAgents session into a long-running objective. MyAgents
+Goal Mode turns the current AgenTeam session into a long-running objective. AgenTeam
 keeps starting the next turn with the current session context until the Goal is
 complete, blocked, or canceled by the user.
 
@@ -3552,7 +3552,7 @@ Commands:
                                   Validate a Trigger without running it
   trigger test <taskId> [--checkpoint-file <json>] [--expect quiet|activate]
   trigger test --spec-file <json> --workspacePath <abs> [--checkpoint-file <json>]
-                                  Really run the command, but do not commit MyAgents
+                                  Really run the command, but do not commit AgenTeam
                                   state, create an event, or activate AI
   reset-checkpoint <taskId>       Clear the platform-managed Detector checkpoint
   archive <taskId>                User-only recoverable long-lived archive state
@@ -3653,7 +3653,7 @@ Options for 'update' <taskId>:
 Detector safety:
   --trigger-file / --spec-file are regular non-symlink UTF-8 JSON files.
   Command args remain a JSON array and are never shell-split. trigger test is
-  a real process execution: MyAgents does not commit checkpoint/event state or
+  a real process execution: AgenTeam does not commit checkpoint/event state or
   activate AI, but the script's own external side effects still happen.
   check-now uses the persisted checkpoint and commits the normal outcome.
 
@@ -3939,14 +3939,14 @@ Related:
 
   'task/trigger/test': taskLeafHelp({
     usage:
-      'agenteam task trigger test <taskId>|--spec-file <json> — Execute a Detector without committing MyAgents state',
+      'agenteam task trigger test <taskId>|--spec-file <json> — Execute a Detector without committing AgenTeam state',
     when: 'During fixture validation or diagnosis before a real check-now.',
     effect:
-      'Really executes the command using a snapshot/fixture checkpoint but does not commit MyAgents checkpoint, health, events, or AI activation.',
+      'Really executes the command using a snapshot/fixture checkpoint but does not commit AgenTeam checkpoint, health, events, or AI activation.',
     options:
       '  <taskId>             Test the persisted Trigger\n  --spec-file <path>   Or test an unpersisted Trigger with --workspacePath\n  --checkpoint-file    Optional checkpoint value JSON object or null, without revision/value wrapper\n  --expect quiet|activate',
     mutation:
-      'No MyAgents state or AI mutation. Script file/network/database side effects are real and are not rolled back.',
+      'No AgenTeam state or AI mutation. Script file/network/database side effects are real and are not rolled back.',
     output: 'Structured quiet/activate result or harness failure diagnostics.',
     example:
       'agenteam task trigger test --spec-file trigger.test.json --workspacePath /abs/workspace --expect quiet --json',
@@ -4117,7 +4117,7 @@ on 'agenteam task create-direct / update'.
 
 Read recorded visible Session history: agenteam session get <sessionId>
 Find Session IDs with agenteam session list --agent <agentId>; see session get --help.
-This reads MyAgents records, not the platform's complete chat history.
+This reads AgenTeam records, not the platform's complete chat history.
 
 Identity: channelId (botId in the global listing) identifies a connection.
 platform is the registered protocol; pluginId identifies the installed plugin.
@@ -4170,7 +4170,7 @@ Published scripts may continue to use list/create. New Agent workflows use
 Use to render inline charts / SVG / dashboards in desktop Chat replies.
 IM bot sessions don't render widgets.`,
 
-  skill: `agenteam skill — Manage MyAgents skills (user skills live under ~/.agenteam/skills/)
+  skill: `agenteam skill — Manage AgenTeam skills (user skills live under ~/.agenteam/skills/)
 
 Commands:
   list [--verbose]           List skills; include normal admission details with --verbose [--workspace <path>]
@@ -4576,7 +4576,7 @@ OUTPUT
   correlates with the later send.result requestEventId. No completion is implied.
 
 IDENTITY / PERMISSIONS
-  Must be called from a real MyAgents Session. The target Agent owns runtime,
+  Must be called from a real AgenTeam Session. The target Agent owns runtime,
   model, permission, provider, MCP, plugin, and tool defaults; caller overrides
   are rejected.
 
@@ -4790,9 +4790,9 @@ function resolveSpeechAdminCaller(): SpeechAdminCaller | AdminResponse {
       success: false,
       code: 'SPEECH_SESSION_REQUIRED',
       error:
-        'Speech recognition requires an active MyAgents Session with an authoritative Workspace.',
+        'Speech recognition requires an active AgenTeam Session with an authoritative Workspace.',
       suggestion:
-        'Run the command from the MyAgents chat Session that should own the job.',
+        'Run the command from the AgenTeam chat Session that should own the job.',
       suggestedCommand: 'agenteam speech --help',
     };
   }
@@ -5197,7 +5197,7 @@ function currentGoalContext(): {
     return {
       workspacePath: sessionContext.workspacePath ?? defaultCronWorkspace(),
       error:
-        'No current session. Run this command from inside a MyAgents AI session.',
+        'No current session. Run this command from inside an AgenTeam AI session.',
     };
   }
   return {
@@ -6289,7 +6289,7 @@ CANONICAL COMMANDS
   runs <taskId> [--limit N]         Read recent AI execution history
   run-now <taskId>                  Bypass Detector; does not change schedule/checkpoint
   check-now <taskId>                Real Detector check; commits state and may activate AI
-  trigger validate/test ...         Validate without committing MyAgents state
+  trigger validate/test ...         Validate without committing AgenTeam state
   reset-checkpoint <taskId>         Clear only platform-managed Detector checkpoint
   rerun <taskId>                    Re-dispatch a terminal Task
   exit --reason <text>              End the current eligible scheduled Task from inside it
@@ -6330,12 +6330,12 @@ LIFECYCLE
   after run; Cron waits for the next wall-clock tick; scheduled waits for dispatchAt.
 
 SAFETY
-  Never use system cron/crontab/at/launchctl/schtasks for a MyAgents Task.
+  Never use system cron/crontab/at/launchctl/schtasks for an AgenTeam Task.
   The App must remain online. Archive is recoverable; delete is not and has no
   undelete/retention promise. Delete does not remove user workspace scripts.
   AI callers obtain confirmation in conversation before task delete/remove.
   Existing explicit authorization suffices; the CLI does not open a UI dialog.
-  trigger test runs the external command for real; only MyAgents state is not
+  trigger test runs the external command for real; only AgenTeam state is not
   committed, so isolate fixtures and external side effects.`;
 
 const README_CRON = `agenteam cron — Compatibility scheduled-task commands
@@ -6348,11 +6348,11 @@ NOTE
 WHAT
   Create, list, stop, and delete scheduled AI tasks (cron / interval / one-shot).
   Inspect one task with the canonical 'agenteam task get <taskId>' command.
-  Tasks run inside MyAgents regardless of which runtime the current chat uses.
+  Tasks run inside AgenTeam regardless of which runtime the current chat uses.
   A task can deliver results to an IM channel.
 
 TIME SEMANTICS
-  MyAgents stores execution facts as absolute instants (UTC internally), but
+  AgenTeam stores execution facts as absolute instants (UTC internally), but
   recurring wall-clock schedules are defined by cron expression + IANA timezone.
 
   For recurring "every day at 09:00" style tasks, the default create path is:
@@ -6479,19 +6479,19 @@ EXIT FROM INSIDE A TASK
   to mark the task complete and stop future executions.
 
 DO NOT
-  Use system cron / crontab / at / launchctl — they can't see MyAgents state.
+  Use system cron / crontab / at / launchctl — they can't see AgenTeam state.
   Only the \`agenteam task\` canonical surface or compatible \`agenteam cron\`
-  commands can create tasks inside MyAgents.`;
+  commands can create tasks inside AgenTeam.`;
 
 const README_IM = `agenteam im — Channel messaging
 
 Read recorded visible Session history with agenteam session get <sessionId>.
 Find IDs with agenteam session list --agent <agentId>; see agenteam session get --help
-for pagination. This reads MyAgents records, not the platform's complete chat history.
+for pagination. This reads AgenTeam records, not the platform's complete chat history.
 Connection identity is channelId (legacy global alias: botId). platform is the
 registered protocol, pluginId the installation identity; platform=null means unknown.
 
-Use the current command execution tool to run the MyAgents CLI:
+Use the current command execution tool to run the AgenTeam CLI:
   agenteam im send-message --input-file <absolute JSON path>
   agenteam im send-message --input-json '<JSON>'
   agenteam im send-message --input-file -
@@ -6547,7 +6547,7 @@ Other commands:
 const README_WIDGET = `agenteam widget — Generative UI widget design guidelines
 
 WHAT
-  Returns the MyAgents widget design system (color palette, component specs, layout rules) and the output format you MUST use to embed an interactive widget in a chat reply. Widgets render inline in the conversation — charts, SVG diagrams, interactive explainers, dashboards.
+  Returns the AgenTeam widget design system (color palette, component specs, layout rules) and the output format you MUST use to embed an interactive widget in a chat reply. Widgets render inline in the conversation — charts, SVG diagrams, interactive explainers, dashboards.
 
 WHEN TO CALL
   Before outputting your first <generative-ui-widget> tag in a desktop chat reply. Reach for a widget whenever ${WIDGET_TRIGGER_GUIDANCE}

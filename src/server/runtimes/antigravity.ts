@@ -1013,7 +1013,7 @@ export class AntigravityRuntime implements AgentRuntime {
             | undefined
         )?.systemPrompt?.append
       )
-        throw new Error("当前 Antigravity CLI 不支持 MyAgents 场景指令");
+        throw new Error("当前 Antigravity CLI 不支持 AgenTeam 场景指令");
       const servers: McpServer[] = [];
       const projected: McpEffectiveServerSnapshot[] = [];
       for (const definition of options.mcpServers ?? []) {

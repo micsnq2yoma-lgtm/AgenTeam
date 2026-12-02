@@ -18,13 +18,29 @@ it.each(['builtin', 'claude-code', 'codex'] as const)(
   },
 );
 
+it.each(['builtin', 'claude-code', 'codex'] as const)(
+  'tells the %s runtime the product name and how long its processes live',
+  runtime => {
+    const prompt = buildSystemPromptAppend({ type: 'desktop' }, { runtime });
+    expect(prompt).toContain('你正运行在 AgenTeam');
+    expect(prompt).not.toMatch(/(?<![A-Za-z-])MyAgents(?![A-Za-z-])/);
+    // Background processes end with the Session's execution environment; the
+    // model must not describe this as a restart after every turn, and must
+    // route long-lived work to Tasks or OS-native services with consent.
+    expect(prompt).toContain('后台进程的生命周期');
+    expect(prompt).toContain('不是"每轮对话都会重启"');
+    expect(prompt).toContain('AgenTeam 定时任务');
+    expect(prompt).toContain('先征得用户同意');
+  },
+);
+
 describe('buildSystemPromptAppend floating-ball surface', () => {
   it('adds floating-ball instructions only for the floating desktop surface', () => {
     expect(buildSystemPromptAppend({ type: 'desktop' })).not.toContain('<myagents-floating-ball-instructions>');
 
     const prompt = buildSystemPromptAppend({ type: 'desktop', surface: 'floating-ball' });
     expect(prompt).toContain('<myagents-floating-ball-instructions>');
-    expect(prompt).toContain('MyAgents desktop floating window');
+    expect(prompt).toContain('AgenTeam desktop floating window');
     expect(prompt).toContain('Keep responses concise');
   });
 });
@@ -72,7 +88,7 @@ describe('Session environment and desktop presentation', () => {
     for (const runtime of ['builtin', 'codex', 'claude-code'] as const) {
       const options = { runtime, channelBound: true };
       const text = buildSystemPromptAppend({ type: 'desktop' }, options);
-      expect(text).not.toContain('用户正通过 MyAgents 桌面客户端与你对话');
+      expect(text).not.toContain('用户正通过 AgenTeam 桌面客户端与你对话');
       expect(text).not.toContain('<myagents-generative-ui>');
       expect(text).toContain('<myagents-channel>');
       expect(text).toContain('桌面');

@@ -152,7 +152,7 @@ function hasCodexMcpTemplate(value: string): boolean {
 }
 
 function unsafeCodexMcpStdioValueReason(value: string): string | null {
-  if (hasCodexMcpTemplate(value)) return 'contains MyAgents env placeholder';
+  if (hasCodexMcpTemplate(value)) return 'contains AgenTeam env placeholder';
   if (CODEX_MCP_SECRET_VALUE_RE.test(value))
     return 'contains inline secret-looking value';
   if (/bearer\s+\S+/i.test(value)) return 'contains inline bearer token';
@@ -194,7 +194,7 @@ export function resolveStdioMcpLaunch(
 }
 
 function unsafeCodexMcpUrlReason(rawUrl: string): string | null {
-  if (hasCodexMcpTemplate(rawUrl)) return 'contains MyAgents env placeholder';
+  if (hasCodexMcpTemplate(rawUrl)) return 'contains AgenTeam env placeholder';
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -388,7 +388,7 @@ export function projectManagedCodexMcpLaunchConfig(
         );
       } else {
         unsupported(
-          `Codex app-server does not support MyAgents MCP type ${server.type}`,
+          `Codex app-server does not support AgenTeam MCP type ${server.type}`,
         );
       }
 

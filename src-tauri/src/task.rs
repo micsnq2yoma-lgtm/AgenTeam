@@ -5354,7 +5354,7 @@ pub async fn cmd_task_prepare_discussion(
 ) -> Result<PreparedTaskDiscussion, String> {
     validate_safe_id(&discussion_id, "discussionId")?;
     let root = crate::app_dirs::myagents_data_dir()
-        .ok_or_else(|| "cannot resolve MyAgents data dir".to_string())?
+        .ok_or_else(|| "cannot resolve AgenTeam data dir".to_string())?
         .join("task-discussions");
     if fs::symlink_metadata(&root)
         .ok()
@@ -5510,7 +5510,7 @@ pub async fn cmd_task_save_discussion_input(
     input: TaskDiscussionInput,
 ) -> Result<(), String> {
     let root = crate::app_dirs::myagents_data_dir()
-        .ok_or("cannot resolve MyAgents data dir")?
+        .ok_or("cannot resolve AgenTeam data dir")?
         .join("task-discussions");
     tauri::async_runtime::spawn_blocking(move || {
         save_discussion_input_under(&root, &discussion_id, &input)
@@ -5524,7 +5524,7 @@ pub async fn cmd_task_read_discussion_input(
     discussion_id: String,
 ) -> Result<Option<TaskDiscussionInput>, String> {
     let root = crate::app_dirs::myagents_data_dir()
-        .ok_or("cannot resolve MyAgents data dir")?
+        .ok_or("cannot resolve AgenTeam data dir")?
         .join("task-discussions");
     tauri::async_runtime::spawn_blocking(move || {
         read_discussion_input_under(&root, &discussion_id)
@@ -5542,7 +5542,7 @@ const TASK_DISCUSSION_CANDIDATE_MAX_BYTES: u64 = 1024 * 1024;
 /// closed instead of trusting the CLI's earlier snapshot.
 pub fn read_owned_discussion_candidate(raw_path: &str) -> Result<Option<String>, String> {
     let root = crate::app_dirs::myagents_data_dir()
-        .ok_or_else(|| "cannot resolve MyAgents data dir".to_string())?
+        .ok_or_else(|| "cannot resolve AgenTeam data dir".to_string())?
         .join("task-discussions");
     read_owned_discussion_candidate_under(&root, raw_path)
 }

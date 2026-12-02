@@ -339,7 +339,7 @@ export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; d
     ? `\n\n…and ${overflow} more registered tool(s) — run \`agenteam tool list\` to see all.`
     : '';
   return `<myagents-user-tools>
-The user has registered the following CLI tools in MyAgents. They are on PATH —
+The user has registered the following CLI tools in AgenTeam. They are on PATH —
 invoke them directly from your shell tool. Before first use in a session, run
 \`<tool> readme\` for the full usage doc; \`<tool> --help\` shows arguments.
 Pass --json for machine-readable output. Non-zero exit = failure; stderr carries

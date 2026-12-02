@@ -1671,7 +1671,7 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
     _creation_permit: &crate::sidecar::LifecycleSpawnPermit,
 ) -> Result<BridgeProcess, String> {
     let (node_path, _) = find_bundled_node_npm(app_handle).ok_or_else(|| {
-        "Bundled Node.js/npm is missing. Reinstall MyAgents to restore the plugin runtime."
+        "Bundled Node.js/npm is missing. Reinstall AgenTeam to restore the plugin runtime."
             .to_string()
     })?;
 
@@ -2294,7 +2294,7 @@ pub async fn install_openclaw_plugin<R: tauri::Runtime>(
     // package/network/script is an install failure, not a reason to retry with
     // a different Node ABI or run lifecycle scripts twice.
     let (node_bin, npm_cli) = find_bundled_node_npm(app_handle).ok_or_else(|| {
-        "Bundled Node.js/npm is missing. Reinstall MyAgents to restore the plugin runtime."
+        "Bundled Node.js/npm is missing. Reinstall AgenTeam to restore the plugin runtime."
             .to_string()
     })?;
     ensure_package_json(&base_dir, &plugin_id).await?;
@@ -2410,7 +2410,7 @@ async fn check_plugin_compat(pkg_json_path: &std::path::Path) -> Option<String> 
 
     if req > shim {
         Some(format!(
-            "Plugin requires openclaw >={} but MyAgents shim supports {}. Some features may not work.",
+            "Plugin requires openclaw >={} but AgenTeam shim supports {}. Some features may not work.",
             required_ver, SHIM_COMPAT_VERSION,
         ))
     } else {

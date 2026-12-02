@@ -134,7 +134,7 @@ describe('systemReminder', () => {
     expect(reminder).toContain(`<${FLOATING_BALL_CONTEXT_TAG}>`);
     expect(reminder).toContain('<application>Safari</application>');
     expect(reminder).toContain('<window-title>Docs</window-title>');
-    expect(reminder).toContain('This message comes from the MyAgents floating window.');
+    expect(reminder).toContain('This message comes from the AgenTeam floating window.');
     expect(reminder).toContain('<selected-text>\nraw &lt;text&gt; stays raw\n</selected-text>');
     expect(reminder).toContain('<screenshot attached="true" />');
   });

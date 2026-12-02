@@ -99,7 +99,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 
 | 层                | 职责                                                                           | 组合方式             |
 | ----------------- | ------------------------------------------------------------------------------ | -------------------- |
-| L1 基础身份       | MyAgents 身份、当前 Runtime、全局目录、时间判断约束                            | 始终包含             |
+| L1 基础身份       | AgenTeam 身份、当前 Runtime、全局目录、时间判断约束、后台进程生命周期         | 始终包含             |
 | L2 交互渠道       | 静态渠道概念；逐轮 CHANNEL_CONTEXT 提供实际绑定与输入来源                     | 不以桌面 Tab 推断渠道 |
 | L3 场景与产品交互 | Task、Heartbeat、Registered Agent、浮球、Widget、Session 协作                  | 按条件叠加           |
 | L4 CLI 能力发现   | Task、Goal、Record、IM 媒体、Vision、用户注册工具                              | 按场景与能力开关叠加 |
@@ -110,7 +110,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 
 | XML-like block                           | 主要内容                                                | 注入条件                                           |
 | ---------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
-| `myagents-identity`                      | 产品身份、准确 Runtime 名称、`~/.myagents`、时间检查    | 全部场景                                           |
+| `myagents-identity`                      | 产品身份、准确 Runtime 名称、`~/.agenteam`、时间检查、后台进程生命周期 | 全部场景                                           |
 | `myagents-cron-task-instructions`        | Task ID、触发间隔、可选自结束说明                       | `cron`                                             |
 | `myagents-heartbeat-instructions`        | 如何处理周期 Heartbeat                                  | `im`、`agent-channel`                              |
 | `myagents-registered-agent-instructions` | Registered Agent 身份、Issue 行动边界与当前状态读取要求 | `registeredAgent`                                  |
