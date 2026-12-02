@@ -6048,6 +6048,13 @@ mod tests {
             })
             .await
             .unwrap();
+        // The list orders by updated_at (milliseconds), newest first, and
+        // breaks ties by id. Two records created within the same millisecond
+        // therefore order by their random UUIDs, so wait for the clock to move
+        // before asserting that the newer record is listed first.
+        while now_ms() <= first.updated_at {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
         let second = store
             .create_text(TextRecordCreateInput {
                 content: "Second".to_string(),
@@ -6057,6 +6064,7 @@ mod tests {
             .unwrap();
         assert_eq!(first.title, "First");
         assert_eq!(first.tags, vec!["tag"]);
+        assert!(second.updated_at > first.updated_at);
         let listed = store.list(RecordListFilter::default()).await;
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, second.id);
