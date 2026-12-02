@@ -1,6 +1,6 @@
 # 对话界面三处细节优化 — 交付报告
 
-- **分支**：`feat/chat-ui-polish`（基于 `claude/chat-ui-polish-handoff` / `main` `b9e7ea63e`，尚未推送）
+- **分支**：`feat/chat-ui-polish`（基于 `claude/chat-ui-polish-handoff` / `main` `b9e7ea63e`，已推送到 `origin/feat/chat-ui-polish`）
 - **范围**：纯 Renderer 改动（无新增状态 owner、无通信模式/Sidecar 接口改动、无 lint suppress）
 
 ---
@@ -110,3 +110,29 @@ Agent docs verified: CLAUDE.md 131 lines / 13728 bytes; 39 routed docs exist; lo
 
 ### 清理状态
 - 临时测试会话已删除，`llua` 已恢复为原有单条会话；外观模式已恢复为 `跟随系统`；本地 `tauri:dev` 已退出。
+
+---
+
+## 5. 修改记录（Claude 复查修订）
+
+针对 Claude 验收结论中的必改项与建议项，在同一分支 `feat/chat-ui-polish` 完成了以下修订：
+
+1. **Q3 必改项 — 容器查询控制刻度条显隐（防窄面板压住正文）**：
+   - **选型理由**：选用方案一（按对话内容面板宽度显隐），在 `Chat.tsx` 中 `QueryNavigator` 的定位父容器 `chatContentRef` 上增加命名容器 `@container/chat-content`，将 `QueryNavigator` 外层显隐从视口断点 `hidden md:flex` 改为容器查询 `hidden @[54rem]/chat-content:flex`（`54rem = 48rem + 2×3rem = 864px`，保证 `max-w-3xl` 正文两侧各有至少 `3rem` 留白，刻度条 `16–36px` 与正文左边缘保持 ≥28px 间距，不挤压消息阅读宽度，也不受侧栏宽度或右侧面板模式影响）。
+   - `QueryNavigator.test.tsx` 补齐断言：`toHaveClass('left-4', 'hidden', '@[54rem]/chat-content:flex')` 且不包含 `md:flex`。
+2. **Q2 可选建议 — 不可滚动短内容不触发闪现**：
+   - `useChatScrollController.ts` 的 `syncAwayFromBottom` 在 `el.scrollHeight <= el.clientHeight`（或 `el === null`）时保持 `away = false`，并在 `useChatScrollController.test.tsx` 补充短内容断言。
+3. **文档更正**：已将本文顶部"尚未推送"更正为"已推送到 `origin/feat/chat-ui-polish`"。
+
+### 修订后自动化验证（原文尾部）
+- Vitest DOM：`5 passed (5)` / `91 passed (91)`（`useVirtuosoScroll.test.tsx` 10、`useChatScrollController.test.tsx` 37、`ScrollToBottomButton.test.tsx` 3、`QueryNavigator.test.tsx` 8、`Chat.executionSelection.test.tsx` 33）
+- `npm run typecheck`：`tsc --noEmit` 0 错误
+- `npm run lint`：ESLint 0 警告/错误，`depcruise` 保持 17 条基线警告，`verify:agent-docs` 4/4 通过
+
+### 修订后真机桌面端截图与 MD5
+| 文件 | MD5 | 大小 | 实测结果 |
+|---|---|---|---|
+| `screenshots/q3-narrow-820px.png` | `e7cc63f98f67b160bffe012e3bb91323` | 39365 B | 820px 窄窗：`chatContentWidth = 756px`（`< 864px`），刻度条自动隐藏（`display: none`），与正文零重叠 |
+| `screenshots/q3-wide-with-workspace-panel.png` | `eac78724921a2b039942a775a2e3eacf` | 91049 B | 1200px 宽窗展开右侧工作区面板：工作区以右侧抽屉展开，`chatContentWidth = 944px`（`>= 864px`），刻度条留在左侧宽留白区，与正文零重叠 |
+
+（修订复测期间在 `llua` 创建的临时 3 轮测试会话已删除恢复，本地 `tauri:dev` 已退出。）
