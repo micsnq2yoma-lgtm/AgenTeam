@@ -74,6 +74,7 @@ html[data-theme-id='myagents-default'][data-color-scheme='light'] {
   --warning: #d97706;
   --warning-bg: #fef3c7;
   --on-warning: #1c1612;
+  --status-running: #fea914;
   --info: #4a7ab5;
   --info-bg: #e4ecf4;
   --on-info: #000000;
@@ -203,6 +204,7 @@ html[data-theme-id='myagents-default'][data-color-scheme='dark'] {
   --warning: #f59e0b;
   --warning-bg: rgba(245, 158, 11, 0.15);
   --on-warning: #1a1614;
+  --status-running: #fea914;
   --info: #6b9fd4;
   --info-bg: rgba(107, 159, 212, 0.15);
   --on-info: #1a1614;
