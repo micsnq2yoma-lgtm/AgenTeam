@@ -1,4 +1,6 @@
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { readingFromClaudeRateLimit } from '../shared/subscriptionQuota';
+import { reportSubscriptionQuota } from './subscription-quota-reporter';
 import { sessionMessageToMessageWire } from './builtin-session/message-codec';
 import { projectMessagePage, type MessagePageRequest } from './session-transcript/message-page';
 import { captureChannelTurn, effectiveChannelDelivery, channelContextForInput, decorateChannelQuery, channelInputSource } from './session-core/channel-context';
@@ -12430,6 +12432,12 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               ? new Date((rli.resetsAt as number) * 1000).toISOString()
               : 'n/a';
             console.log(`[agent][sdk] rate_limit: status=${rli.status} utilization=${pct}% type=${rli.rateLimitType} overage=${rli.isUsingOverage} threshold=${rli.surpassedThreshold} resets=${resets}`);
+            // The SDK sends this only for claude.ai subscription logins; a
+            // third-party provider env never draws on the Claude plan.
+            const providerId = configState.currentProviderEnv?.providerId;
+            if (!providerId || providerId === 'anthropic-sub') {
+              reportSubscriptionQuota([readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now())]);
+            }
           }
         } else {
           // Compact summary for other types (assistant, user, system/session_state_changed, etc.)

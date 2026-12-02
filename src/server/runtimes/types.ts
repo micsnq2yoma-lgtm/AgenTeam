@@ -426,6 +426,8 @@ export type UnifiedEvent = (
   }
   | { kind: 'model_update'; model: string }
   | { kind: 'log'; level: 'info' | 'warn' | 'error'; message: string }
+  /** Subscription quota windows the vendor reported with this turn (see subscription_quota.md). */
+  | { kind: 'subscription_quota'; readings: import('../../shared/subscriptionQuota').SubscriptionQuotaReading[] }
 
   // === Runtime-discovered tools / diagnostics ===
   // Mutable tool discovery is separate from session_init so startup remains a

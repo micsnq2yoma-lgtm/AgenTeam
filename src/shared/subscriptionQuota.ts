@@ -1,0 +1,190 @@
+/**
+ * Subscription quota readings: the shared vocabulary between the Node runtime
+ * adapters (which observe vendor events), the Rust store (the single
+ * persistence owner) and the renderer (chip, panel, warnings).
+ *
+ * Readings are only ever taken from events the vendor already sends with a
+ * turn (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). Nothing
+ * here polls a vendor endpoint. See specs/tech_docs/subscription_quota.md.
+ */
+
+export type SubscriptionQuotaProvider = 'claude' | 'codex';
+
+export type SubscriptionQuotaStatus = 'allowed' | 'warning' | 'rejected';
+
+export type SubscriptionQuotaSource = 'claude-sdk' | 'claude-code' | 'codex';
+
+export interface SubscriptionQuotaReading {
+  provider: SubscriptionQuotaProvider;
+  /** Stable key of the window within the provider, e.g. `five_hour`, `codex:primary`. */
+  windowKey: string;
+  /** Share of the window used, 0–100 (Codex may exceed 100); null when the vendor did not say. */
+  utilization: number | null;
+  /** When the window resets, Unix milliseconds; null when unknown. */
+  resetsAt: number | null;
+  status: SubscriptionQuotaStatus | null;
+  /** Window length in minutes when known (Codex reports it; Claude windows are implied by their key). */
+  windowMinutes: number | null;
+  /** When this reading was observed, Unix milliseconds. */
+  observedAt: number;
+  source: SubscriptionQuotaSource;
+}
+
+export interface SubscriptionQuotaState {
+  readings: SubscriptionQuotaReading[];
+}
+
+const CLAUDE_WINDOW_MINUTES: Record<string, number> = {
+  five_hour: 300,
+  seven_day: 10_080,
+  seven_day_opus: 10_080,
+  seven_day_sonnet: 10_080,
+  seven_day_overage_included: 10_080,
+};
+
+function finite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function claudeStatus(value: unknown): SubscriptionQuotaStatus | null {
+  if (value === 'allowed') return 'allowed';
+  if (value === 'allowed_warning') return 'warning';
+  if (value === 'rejected') return 'rejected';
+  return null;
+}
+
+/**
+ * Claude Agent SDK / Claude Code `rate_limit_event.rate_limit_info`.
+ * `utilization` is a 0–1 fraction (verified against production logs) and
+ * `resetsAt` is Unix seconds; either may be absent.
+ */
+export function readingFromClaudeRateLimit(
+  info: unknown,
+  source: 'claude-sdk' | 'claude-code',
+  observedAt: number,
+): SubscriptionQuotaReading | null {
+  if (!info || typeof info !== 'object') return null;
+  const record = info as Record<string, unknown>;
+  const windowKey = typeof record.rateLimitType === 'string' && record.rateLimitType
+    ? record.rateLimitType
+    : null;
+  if (!windowKey) return null;
+  const fraction = finite(record.utilization);
+  const resetsAtSeconds = finite(record.resetsAt);
+  return {
+    provider: 'claude',
+    windowKey,
+    utilization: fraction === null ? null : Math.max(0, fraction * 100),
+    resetsAt: resetsAtSeconds === null ? null : resetsAtSeconds * 1000,
+    status: claudeStatus(record.status),
+    windowMinutes: CLAUDE_WINDOW_MINUTES[windowKey] ?? null,
+    observedAt,
+    source,
+  };
+}
+
+/**
+ * Codex app-server `account/rateLimits/updated` params (`{ rateLimits }`),
+ * per codex-rs app-server-protocol v2 `RateLimitSnapshot`: `primary` /
+ * `secondary` windows with `usedPercent` (0–100, may exceed 100),
+ * `windowDurationMins` and `resetsAt` (Unix seconds).
+ */
+export function readingsFromCodexRateLimits(params: unknown, observedAt: number): SubscriptionQuotaReading[] {
+  if (!params || typeof params !== 'object') return [];
+  const snapshot = (params as Record<string, unknown>).rateLimits;
+  if (!snapshot || typeof snapshot !== 'object') return [];
+  const record = snapshot as Record<string, unknown>;
+  const limitId = typeof record.limitId === 'string' && record.limitId ? record.limitId : 'codex';
+  const readings: SubscriptionQuotaReading[] = [];
+  for (const slot of ['primary', 'secondary'] as const) {
+    const window = record[slot];
+    if (!window || typeof window !== 'object') continue;
+    const w = window as Record<string, unknown>;
+    const used = finite(w.usedPercent);
+    const resetsAtSeconds = finite(w.resetsAt);
+    readings.push({
+      provider: 'codex',
+      windowKey: `${limitId}:${slot}`,
+      utilization: used === null ? null : Math.max(0, used),
+      resetsAt: resetsAtSeconds === null ? null : resetsAtSeconds * 1000,
+      // Codex states no per-window status; a full window is the only reliable "rejected".
+      status: used !== null && used >= 100 ? 'rejected' : null,
+      windowMinutes: finite(w.windowDurationMins),
+      observedAt,
+      source: 'codex',
+    });
+  }
+  return readings;
+}
+
+// ===== Presentation policy (renderer) =====
+
+export type QuotaSeverity = 'normal' | 'warning' | 'critical' | 'stale';
+
+export const QUOTA_WARNING_PERCENT = 80;
+export const QUOTA_CRITICAL_PERCENT = 95;
+
+/** A reading whose window already reset says nothing about the new window. */
+export function isQuotaReadingStale(reading: SubscriptionQuotaReading, now: number): boolean {
+  return reading.resetsAt !== null && reading.resetsAt <= now;
+}
+
+export function quotaSeverity(reading: SubscriptionQuotaReading, now: number): QuotaSeverity {
+  if (isQuotaReadingStale(reading, now)) return 'stale';
+  if (reading.status === 'rejected') return 'critical';
+  const used = reading.utilization;
+  if (used !== null && used >= QUOTA_CRITICAL_PERCENT) return 'critical';
+  if (reading.status === 'warning' || (used !== null && used >= QUOTA_WARNING_PERCENT)) return 'warning';
+  return 'normal';
+}
+
+const SEVERITY_RANK: Record<QuotaSeverity, number> = { critical: 3, warning: 2, normal: 1, stale: 0 };
+
+/** Tightest first: severity, then share used, then the window that resets soonest. */
+export function compareQuotaReadings(a: SubscriptionQuotaReading, b: SubscriptionQuotaReading, now: number): number {
+  const severity = SEVERITY_RANK[quotaSeverity(b, now)] - SEVERITY_RANK[quotaSeverity(a, now)];
+  if (severity !== 0) return severity;
+  const used = (b.utilization ?? -1) - (a.utilization ?? -1);
+  if (used !== 0) return used;
+  return (a.resetsAt ?? Number.MAX_SAFE_INTEGER) - (b.resetsAt ?? Number.MAX_SAFE_INTEGER);
+}
+
+export function tightestQuotaReading(
+  readings: readonly SubscriptionQuotaReading[],
+  provider: SubscriptionQuotaProvider,
+  now: number,
+): SubscriptionQuotaReading | null {
+  const own = readings.filter(reading => reading.provider === provider);
+  if (own.length === 0) return null;
+  return [...own].sort((a, b) => compareQuotaReadings(a, b, now))[0];
+}
+
+/** Providers ordered by their tightest window, for the quota panel. */
+export function quotaProvidersByPressure(
+  readings: readonly SubscriptionQuotaReading[],
+  now: number,
+): { provider: SubscriptionQuotaProvider; windows: SubscriptionQuotaReading[] }[] {
+  const groups = new Map<SubscriptionQuotaProvider, SubscriptionQuotaReading[]>();
+  for (const reading of readings) {
+    groups.set(reading.provider, [...(groups.get(reading.provider) ?? []), reading]);
+  }
+  return [...groups.entries()]
+    .map(([provider, windows]) => ({ provider, windows: [...windows].sort((a, b) => compareQuotaReadings(a, b, now)) }))
+    .sort((a, b) => compareQuotaReadings(a.windows[0], b.windows[0], now));
+}
+
+/**
+ * Which subscription quota a session draws on. Claude subscription work runs
+ * either on the builtin SDK with the native Claude login (no provider env /
+ * `anthropic-sub`) or on the Claude Code runtime; Codex work on either Codex
+ * runtime source or the managed `codex-sub` provider.
+ */
+export function subscriptionQuotaProviderFor(input: {
+  runtime?: string | null;
+  providerId?: string | null;
+}): SubscriptionQuotaProvider | null {
+  if (input.runtime === 'claude-code') return 'claude';
+  if (input.runtime === 'codex' || input.providerId === 'codex-sub') return 'codex';
+  if ((!input.runtime || input.runtime === 'builtin') && input.providerId === 'anthropic-sub') return 'claude';
+  return null;
+}

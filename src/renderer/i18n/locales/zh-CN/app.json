@@ -891,5 +891,48 @@
     "previewUnavailable": "该来源暂无可预览的正文或原件。",
     "noExcerpt": "暂无可展示的片段摘要。",
     "resolveFailed": "无法解析知识库引用，请稍后重试。"
+  },
+  "subscriptionQuota": {
+    "title": "订阅额度",
+    "provider": {
+      "claude": "Claude",
+      "codex": "Codex"
+    },
+    "window": {
+      "five_hour": "5 小时额度",
+      "seven_day": "每周额度",
+      "seven_day_opus": "每周 · Opus",
+      "seven_day_sonnet": "每周 · Sonnet",
+      "seven_day_overage_included": "每周（含超额）",
+      "overage": "超额用量",
+      "hours": "{{count}} 小时额度"
+    },
+    "windowShort": {
+      "five_hour": "5h",
+      "seven_day": "周",
+      "seven_day_opus": "周·Opus",
+      "seven_day_sonnet": "周·Sonnet",
+      "seven_day_overage_included": "周",
+      "overage": "超额",
+      "hours": "{{count}}h"
+    },
+    "resetsInMinutes": "{{count}} 分钟后重置",
+    "resetsInHours": "{{hours}} 小时 {{minutes}} 分后重置",
+    "resetsInDays": "{{count}} 天后重置",
+    "observedJustNow": "刚刚读取",
+    "observedMinutes": "{{count}} 分钟前读取",
+    "observedHours": "{{count}} 小时前读取",
+    "observedDays": "{{count}} 天前读取",
+    "staleWindow": "已重置，等待新读数",
+    "staleShort": "已重置",
+    "usedUp": "已用完",
+    "unknownUse": "用量未知",
+    "passiveNote": "读数来自对话时厂商返回的信息，AgenTeam 不会主动查询。",
+    "chipAria": "{{provider}} {{window}}：{{value}}，查看全部订阅额度",
+    "noticePercent": "{{provider}} {{window}}已用 {{percent}}，{{reset}}。",
+    "noticeNear": "{{provider}} {{window}}即将用完，{{reset}}。",
+    "noticeUsedUp": "{{provider}} {{window}}已用完，{{reset}}。可以切换到其他模型继续。",
+    "switchModel": "切换模型",
+    "dismiss": "关闭额度提醒"
   }
 }

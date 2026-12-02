@@ -30,6 +30,7 @@ pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
 pub mod hub_account;
+pub mod subscription_quota;
 pub mod i18n;
 pub mod im;
 pub mod inbox;
@@ -555,6 +556,7 @@ pub fn run() {
             hub_account::cmd_hub_skills_state,
             hub_account::cmd_hub_skills_sync,
             hub_account::cmd_hub_skill_install,
+            subscription_quota::cmd_subscription_quota_state,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,

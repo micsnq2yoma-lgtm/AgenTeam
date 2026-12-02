@@ -95,6 +95,7 @@ Builtin SDK 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一�
 | 助理用户画像、USER 文件章节归属、记忆维护与记忆变化提醒 | `specs/tech_docs/assistant_profile.md`；提醒协议再读 `specs/tech_docs/system_reminder_protocol.md` |
 | Task / Thought / Goal / Cron provider routing | `specs/tech_docs/task_center.md`、`specs/tech_docs/task_provider_routing.md` |
 | AgenTeam Hub 账号登录、Hub 凭据与请求 | `specs/tech_docs/hub_account.md` |
+| Claude / Codex 订阅额度读数、额度标记与提醒 | `specs/tech_docs/subscription_quota.md` |
 | 跨设备 Agent 网络、设备身份 / 连接、协议包更新 | `specs/tech_docs/agent_network.md`；同时涉及 Session 投递时再读 `specs/tech_docs/session_architecture.md` 的 Inbox 章节 |
 | IM Bot / Telegram / Dingtalk / 飞书 | `specs/tech_docs/im_integration_architecture.md` |
 | Plugin Bridge / OpenClaw / SDK shim | `specs/tech_docs/plugin_bridge_architecture.md` |
