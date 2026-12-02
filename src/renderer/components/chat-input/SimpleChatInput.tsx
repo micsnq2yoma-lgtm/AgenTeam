@@ -1,4 +1,5 @@
 import { agentMentionToken, activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
+import { sessionMentionToken } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { RestrictedModelHint } from '@/components/EgressRestriction';
@@ -591,16 +592,20 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [atPosition, setAtPosition] = useState<number | null>(null);
-  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath);
+  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath, sessionId);
   const chooseMention = (option: MentionOption) => {
-    if (option.kind !== 'agent' && option.kind !== 'thought') {
+    if (option.kind !== 'agent' && option.kind !== 'thought' && option.kind !== 'session') {
       mentionPicker.activateControl(option);
       return;
     }
     const text = inputValueRef.current;
     const end = textareaRef.current?.selectionStart ?? (atPosition ?? 0) + 1 + fileSearchQuery.length;
     if (atPosition === null || text[atPosition] !== '@' || end < atPosition + 1) return;
-    const token = option.kind === 'agent' ? agentMentionToken(option.value.agent.selector) : option.value.content;
+    const token = option.kind === 'agent'
+      ? agentMentionToken(option.value.agent.selector)
+      : option.kind === 'session'
+        ? sessionMentionToken(option.value.id)
+        : option.value.content;
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
     if (option.kind === 'agent') setAgentMentions(previous => [...previous.filter(item => item.agent.selector !== option.value.agent.selector), option.value]);
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);

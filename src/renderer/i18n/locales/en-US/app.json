@@ -314,7 +314,8 @@
       "goalMode": "Goal Mode",
       "sessionRequest": "Session request",
       "agentMentions": "Agent",
-      "providerHandoff": "Context kept"
+      "providerHandoff": "Context kept",
+      "sessionReferences": "Conversation"
     },
     "systemInfo": "System info",
     "expand": "Expand"

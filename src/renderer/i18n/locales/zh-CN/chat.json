@@ -120,7 +120,8 @@
       "thoughtSoftCap": "已显示前 {{count}} 条匹配，请输入更精确的关键词",
       "group": {
         "agent": "Agent",
-        "thought": "想法"
+        "thought": "想法",
+        "session": "会话"
       },
       "results": "提及选项",
       "local": "本机",
@@ -133,7 +134,8 @@
       "failed": "暂时无法加载",
       "unavailable": "当前场景不可用",
       "networkPartial": "网络 Agent 列表尚未完整加载",
-      "partial": "仅展示部分结果，请缩小搜索范围"
+      "partial": "仅展示部分结果，请缩小搜索范围",
+      "sameWorkspace": "本工作区"
     },
     "antigravityPermissionModes": {
       "accept-edits": {
@@ -530,8 +532,12 @@
         "handoverSuccess": "已交接到 {{target}}",
         "handoverNotifyFailed": "已交接到 {{target}}，但通知未送达 IM",
         "handoverFailed": "交接失败",
-        "handoverFailedWithError": "交接失败：{{error}}"
-      }
+        "handoverFailedWithError": "交接失败：{{error}}",
+        "referenceCopied": "已复制会话引用，粘贴到任意对话的输入框即可让 AI 读取这段对话"
+      },
+      "continueInNew": "在新对话中继续",
+      "copyReference": "复制引用",
+      "continueDraft": "请先阅读 {{token}} 的对话，说明上次做到哪里；如果还有没完成的工作就接着做，已经完成就说明一下并等我下一步的指示。"
     },
     "history": {
       "title": "项目历史记录",

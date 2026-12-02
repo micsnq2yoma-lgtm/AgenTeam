@@ -9,14 +9,24 @@ import type { AgentMentionSnapshot } from "../../../../shared/agentMentions";
 import type { Thought } from "../../../../shared/types/thought";
 import { thoughtListPage, taskCenterAvailable } from "@/api/taskCenter";
 import type { PickerPage } from "@/api/pickerPage";
+import { getSessions } from "@/api/sessionClient";
 import {
   useAgentNetworkSnapshot,
   useAgentNetworkDirectoryVersion,
 } from "@/features/agent-network/store";
 
-export type MentionKind = "agent" | "thought";
+export type MentionKind = "agent" | "session" | "thought";
+/** A conversation the user can reference with `@Session-id:`. */
+export interface SessionMentionPick {
+  id: string;
+  title: string;
+  workspaceName: string;
+  sameWorkspace: boolean;
+  lastActiveAt: string;
+}
 export type MentionItem =
   | { kind: "agent"; key: string; value: AgentMentionSnapshot }
+  | { kind: "session"; key: string; value: SessionMentionPick }
   | { kind: "thought"; key: string; value: Thought };
 export interface MentionGroup {
   kind: MentionKind;
@@ -35,7 +45,42 @@ export type MentionOption =
       key: string;
       group: MentionKind;
     };
-const ORDER: MentionKind[] = ["agent", "thought"];
+const ORDER: MentionKind[] = ["agent", "thought", "session"];
+const SESSION_PICKER_LIMIT = 200;
+
+function folderName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path;
+}
+
+/** Sessions of this workspace first (most recent first), then other workspaces;
+ * the current conversation is never offered. Other workspaces only appear when
+ * the user searches, so a reference across workspaces is always an explicit pick. */
+export function sessionMentionPicks(
+  sessions: readonly { id: string; agentDir: string; title: string; lastActiveAt: string }[],
+  query: string,
+  workspace: string | null | undefined,
+  currentSessionId: string | null | undefined,
+): SessionMentionPick[] {
+  const needle = query.trim().toLocaleLowerCase();
+  const picks = sessions
+    .filter((session) => session.id !== currentSessionId && session.title.trim())
+    .map((session) => ({
+      id: session.id,
+      title: session.title,
+      workspaceName: folderName(session.agentDir),
+      sameWorkspace: !!workspace && session.agentDir === workspace,
+      lastActiveAt: session.lastActiveAt,
+    }))
+    .filter((pick) =>
+      needle
+        ? pick.title.toLocaleLowerCase().includes(needle) || pick.workspaceName.toLocaleLowerCase().includes(needle)
+        : pick.sameWorkspace,
+    )
+    .sort((a, b) =>
+      Number(b.sameWorkspace) - Number(a.sameWorkspace) || b.lastActiveAt.localeCompare(a.lastActiveAt),
+    );
+  return picks.slice(0, SESSION_PICKER_LIMIT);
+}
 const empty = (kind: MentionKind): MentionGroup => ({
   kind,
   items: [],
@@ -81,6 +126,7 @@ export function useMentionPicker(
   open: boolean,
   query: string,
   workspace: string | null | undefined,
+  currentSessionId?: string | null,
 ) {
   const network = useAgentNetworkSnapshot("official");
   const directoryVersion = useAgentNetworkDirectoryVersion();
@@ -204,6 +250,12 @@ export function useMentionPicker(
               networkId: discoveryContext(result, agent)!.networkId,
             },
           }));
+        } else if (kind === "session") {
+          items = sessionMentionPicks(await getSessions(), query, workspace, currentSessionId).map((value) => ({
+            kind: "session",
+            key: `session:${value.id}`,
+            value,
+          }));
         } else {
           const page: PickerPage<Thought> = await thoughtListPage(query, cursor, 200);
           items = page.items.map((value) => ({
@@ -252,6 +304,8 @@ export function useMentionPicker(
       network.networkId,
       query,
       update,
+      workspace,
+      currentSessionId,
     ],
   );
   const invalidate = useCallback(() => {

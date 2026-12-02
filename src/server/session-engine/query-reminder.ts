@@ -16,6 +16,32 @@ import {
   discoveryContext,
 } from "../../shared/agentDiscovery";
 import type { DesktopMessageRequest } from "./types";
+import { getSessionMetadata } from "../SessionStore";
+import {
+  querySessionMentionIds,
+  type SessionReference,
+} from "../../shared/sessionMentions";
+
+/** `@Session-id:` tokens that name an existing Session become references; an
+ * unknown or mistyped id stays ordinary text. The assistant still reads the
+ * history through `agenteam session get`, which performs its own checks. */
+export function resolveSessionReferences(
+  text: string,
+  workspacePath: string,
+  lookup: typeof getSessionMetadata = getSessionMetadata,
+): SessionReference[] {
+  return querySessionMentionIds(text).flatMap((sessionId) => {
+    const metadata = lookup(sessionId);
+    if (!metadata) return [];
+    const folder = metadata.agentDir.split(/[\\/]/u).filter(Boolean).pop() ?? metadata.agentDir;
+    return [{
+      sessionId,
+      title: metadata.title || sessionId,
+      workspaceName: folder,
+      sameWorkspace: metadata.agentDir === workspacePath,
+    }];
+  });
+}
 
 /** Query metadata is prepared once by the common facade. Text that resembles
  * XML is never promoted into a trusted product context. Discovery grants no
@@ -33,16 +59,19 @@ export async function prepareDesktopQuery(
   if (requiredSystemSkill)
     assertKnownProductSystemSkillRequirement(requiredSystemSkill);
   request = { ...request, requiredSystemSkill };
+  const sessionReferences = resolveSessionReferences(request.text, request.workspacePath);
+  const references = sessionReferences.length ? { sessionReferences } : {};
   const selectors = queryAgentSelectors(request.text);
   if (!selectors.length)
     return {
       request: {
         ...request,
         desktopQuery:
-          request.queryPrimaryContext || requiredSystemSkill || request.queryMemoryRefresh
+          request.queryPrimaryContext || requiredSystemSkill || request.queryMemoryRefresh || sessionReferences.length
             ? {
                 visibleText: request.text,
                 requiredSystemSkill,
+                ...references,
                 primaryContext: request.queryPrimaryContext,
                 memoryRefresh: request.queryMemoryRefresh,
               }
@@ -50,6 +79,7 @@ export async function prepareDesktopQuery(
         text: composeQueryReminder({
           visibleText: request.text,
           primaryContext: request.queryPrimaryContext,
+          sessionReferences,
           memoryRefresh: request.queryMemoryRefresh,
         }),
       },
@@ -117,6 +147,7 @@ export async function prepareDesktopQuery(
             networkId: scope.networkId,
           };
         }),
+        ...references,
         primaryContext: request.queryPrimaryContext,
         memoryRefresh: request.queryMemoryRefresh,
       },
@@ -124,6 +155,7 @@ export async function prepareDesktopQuery(
         visibleText: request.text,
         primaryContext: request.queryPrimaryContext,
         agentMentions: mentions,
+        sessionReferences,
         memoryRefresh: request.queryMemoryRefresh,
       }),
     },
