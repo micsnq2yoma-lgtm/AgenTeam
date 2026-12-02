@@ -83,7 +83,7 @@ export function MentionPicker({
               </div>
               {picker.options(group).map((option) => {
                 const active = option.key === picker.selectedKey;
-                const isItem = option.kind === "agent" || option.kind === "thought";
+                const isItem = option.kind === "agent" || option.kind === "thought" || option.kind === "session";
                 return (
                   <button
                     key={option.key}
@@ -128,6 +128,17 @@ export function MentionPicker({
                               {highlight(option.value.agent.description)}
                             </span>
                           )}
+                        </span>
+                      </span>
+                    ) : option.kind === "session" ? (
+                      <span className="flex items-center gap-2.5 px-3 py-2">
+                        <span className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">
+                          {highlight(option.value.title)}
+                        </span>
+                        <span className="max-w-[45%] truncate text-xs text-[var(--ink-muted)]">
+                          {option.value.sameWorkspace
+                            ? t("input.mention.sameWorkspace")
+                            : highlight(option.value.workspaceName)}
                         </span>
                       </span>
                     ) : option.kind === "thought" ? (

@@ -199,6 +199,7 @@ import {
 import { BrowserPanelContext } from '@/context/BrowserPanelContext';
 import { BROWSER_BLANK_URL } from '@/components/browserConstants';
 import { CUSTOM_EVENTS, isPendingSessionId } from '../../shared/constants';
+import { sessionMentionToken } from '../../shared/sessionMentions';
 import { syncTeamAiPeerProfile } from '@/features/team-ai/client';
 import {
   applyBuiltinBrowserExecutionToolToggle,
@@ -6285,6 +6286,20 @@ export default function Chat({
     [onNewSession, resetSession],
   );
 
+  // Continue in a fresh conversation (same workspace, provider and runtime
+  // choices): the new composer is prefilled with an `@Session-id:` reference,
+  // so the assistant reads this conversation on demand. The user can edit the
+  // draft or change model before sending; nothing is sent automatically.
+  const handleContinueInNewConversation = useCallback(async () => {
+    const sourceSessionId = sessionIdRef.current;
+    if (!sourceSessionId || isPendingSessionId(sourceSessionId)) return;
+    const draft = t('shell.sessionMenu.continueDraft', {
+      token: sessionMentionToken(sourceSessionId),
+    });
+    await handleNewSession();
+    requestAnimationFrame(() => chatInputRef.current?.setValue(draft));
+  }, [handleNewSession, t]);
+
   return (
     <BrowserPanelContext.Provider value={browserPanelCtx}>
       {/*
@@ -6407,6 +6422,11 @@ export default function Chat({
                         onOpenRename={() =>
                           titleEditorRef.current?.openRename()
                         }
+                  onContinueInNewConversation={
+                    sessionId && !isPendingSessionId(sessionId)
+                      ? () => { void handleContinueInNewConversation(); }
+                      : undefined
+                  }
                   onFavoriteChanged={(_, updated) => {
                     if (updated) setSessionMeta(updated);
                   }}

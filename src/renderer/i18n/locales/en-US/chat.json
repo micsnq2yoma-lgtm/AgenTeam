@@ -120,7 +120,8 @@
       "thoughtSoftCap": "Showing the first {{count}} matches. Type a more specific keyword.",
       "group": {
         "agent": "Agent",
-        "thought": "Thoughts"
+        "thought": "Thoughts",
+        "session": "Conversations"
       },
       "results": "Mention options",
       "local": "Local",
@@ -133,7 +134,8 @@
       "failed": "Could not load results",
       "unavailable": "Unavailable in this context",
       "networkPartial": "Network Agent list is incomplete",
-      "partial": "Partial results. Refine your search."
+      "partial": "Partial results. Refine your search.",
+      "sameWorkspace": "This workspace"
     },
     "antigravityPermissionModes": {
       "accept-edits": {
@@ -530,8 +532,12 @@
         "handoverSuccess": "Handed over to {{target}}",
         "handoverNotifyFailed": "Handed over to {{target}}, but the IM notification was not delivered.",
         "handoverFailed": "Handover failed",
-        "handoverFailedWithError": "Handover failed: {{error}}"
-      }
+        "handoverFailedWithError": "Handover failed: {{error}}",
+        "referenceCopied": "Conversation reference copied. Paste it into any composer and the assistant can read this conversation."
+      },
+      "continueInNew": "Continue in a new conversation",
+      "copyReference": "Copy reference",
+      "continueDraft": "First read the conversation {{token}} and tell me where it stopped. If work remains, continue it; if it is done, say so and wait for my next instruction."
     },
     "history": {
       "title": "Project history",
