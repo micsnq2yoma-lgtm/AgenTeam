@@ -6516,10 +6516,10 @@ export default function Chat({
             </div>
           </div>
 
-          {/* Content area with relative positioning for floating input and container-query sizing for QueryNavigator */}
+          {/* Content area with relative positioning for floating input */}
           <div
             ref={chatContentRef}
-            className="@container/chat-content relative flex flex-1 flex-col overflow-hidden"
+            className="relative flex flex-1 flex-col overflow-hidden"
             {...dragHandlers}
           >
             {/* In-page text finder — Cmd/Ctrl+F */}
@@ -6699,15 +6699,19 @@ export default function Chat({
               onClose={() => setShowLogs(false)}
             />
 
-            {/* Query Navigator — floating left-edge tick rail for quick session navigation */}
-            <QueryNavigator
-              messages={chatScrollModel.visibleHistory}
-              scrollContainerRef={
-                scrollerRef as React.RefObject<HTMLDivElement | null>
-              }
-              pauseAutoScroll={pauseAutoScroll}
-              onNavigateToQuery={handleNavigateToQuery}
-            />
+            {/* Query Navigator — floating left-edge tick rail for quick session navigation.
+                Isolated in its own @container wrapper so container-type: inline-size does not
+                establish a containing block for position:fixed descendants (e.g. SelectionCommentMenu). */}
+            <div className="@container/chat-content pointer-events-none absolute inset-0 z-30">
+              <QueryNavigator
+                messages={chatScrollModel.visibleHistory}
+                scrollContainerRef={
+                  scrollerRef as React.RefObject<HTMLDivElement | null>
+                }
+                pauseAutoScroll={pauseAutoScroll}
+                onNavigateToQuery={handleNavigateToQuery}
+              />
+            </div>
 
             {/* Message list with max-width */}
                 <MessageList
