@@ -14,6 +14,7 @@ interface SettingsSidebarProps {
 const NAV_ITEMS: Array<{ section: SettingsSection; labelKey: string }> = [
   { section: 'providers', labelKey: 'sidebar.nav.providers' },
   { section: 'general', labelKey: 'sidebar.nav.general' },
+  { section: 'hub-account', labelKey: 'sidebar.nav.hubAccount' },
   { section: 'desktop-pet', labelKey: 'sidebar.nav.floatingBall' },
   { section: 'usage-stats', labelKey: 'sidebar.nav.usageStats' },
   { section: 'proxy', labelKey: 'sidebar.nav.proxy' },

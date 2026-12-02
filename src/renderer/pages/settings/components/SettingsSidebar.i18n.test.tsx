@@ -51,6 +51,7 @@ describe('SettingsSidebar i18n', () => {
     expect(labels).toEqual([
       'Models',
       'General',
+      'Team account',
       'Team look',
       'Usage',
       'Network Proxy',

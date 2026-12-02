@@ -29,6 +29,7 @@ pub mod floating_ball;
 pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
+pub mod hub_account;
 pub mod i18n;
 pub mod im;
 pub mod inbox;
@@ -546,6 +547,11 @@ pub fn run() {
             grok_auth::cmd_grok_verify_account,
             grok_auth::cmd_grok_fetch_models,
             grok_auth::cmd_grok_logout,
+            hub_account::cmd_hub_account_status,
+            hub_account::cmd_hub_set_base_url,
+            hub_account::cmd_hub_send_code,
+            hub_account::cmd_hub_verify_code,
+            hub_account::cmd_hub_logout,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,
