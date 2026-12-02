@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PermissionCommandDetails } from './PermissionCommandDetails';
 import { PermissionPrompt } from './PermissionPrompt';
 import { fetchJsonLargeValueRef } from '../api/largeValueRef';
 import { copyPlainText } from '@/utils/clipboard';
@@ -9,6 +11,11 @@ vi.mock('../api/largeValueRef', () => ({ fetchJsonLargeValueRef: vi.fn() }));
 vi.mock('../api/tauriClient', () => ({ getSessionPort: vi.fn().mockResolvedValue(4182) }));
 vi.mock('@/theme', () => ({ useResolvedTheme: () => ({ adapters: { prism: {} } }) }));
 vi.mock('@/utils/clipboard', () => ({ copyPlainText: vi.fn().mockResolvedValue(undefined) }));
+/** Busy-waits past React's 5ms scheduler slice so a commit yields before its passive effects. */
+function occupySchedulerSlice() {
+  const end = performance.now() + 20;
+  while (performance.now() < end) { /* intentional */ }
+}
 beforeEach(() => {
   vi.mocked(copyPlainText).mockClear();
   vi.mocked(fetchJsonLargeValueRef).mockReset();
@@ -85,6 +92,34 @@ describe('compact command approval authority', () => {
     expect(screen.getByText('shell.permissionPrompt.alwaysAllow').closest('button')).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'app:markdown.copy' }));
     await waitFor(() => expect(copyPlainText).toHaveBeenCalledExactlyOnceWith(command));
+    await screen.findByText('app:markdown.copied');
+  });
+
+  it('acknowledges a copy clicked in the same yielded commit that reveals the command', async () => {
+    // A slow non-act render (like a large loaded review) makes React's scheduler
+    // yield before passive effects run. A click observed in that commit's
+    // microtask used to be dropped by a mount flag that was still false.
+    let reveal!: () => void;
+    function LateCommand() {
+      const [shown, setShown] = useState(false);
+      useEffect(() => { reveal = () => setShown(true); }, []);
+      if (shown) occupySchedulerSlice();
+      return shown ? <PermissionCommandDetails command="printf late" dialect="terminal" /> : null;
+    }
+    render(<LateCommand />);
+    const clicked = new Promise<void>(resolve => {
+      const observer = new MutationObserver(() => {
+        const button = document.querySelector('button[aria-label="app:markdown.copy"]');
+        if (!button) return;
+        observer.disconnect();
+        fireEvent.click(button);
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    await Promise.resolve().then(() => reveal());
+    await clicked;
+    await waitFor(() => expect(copyPlainText).toHaveBeenCalledExactlyOnceWith('printf late'));
     await screen.findByText('app:markdown.copied');
   });
 });

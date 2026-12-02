@@ -4,7 +4,7 @@ import {
   FolderIcon,
   TerminalIcon,
 } from '@/components/icons';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useResolvedTheme } from '@/theme';
@@ -25,7 +25,10 @@ export function PermissionCommandDetails({ command, cwd, description, dialect }:
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const mounted = useRef(false);
   const resetCopy = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => {
+  // Layout phase: the flag is set in the same commit that exposes the Copy
+  // button. A passive effect can lag behind a yielded commit, silently
+  // dropping the result of a click that lands in between.
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
