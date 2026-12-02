@@ -1,4 +1,6 @@
 {
   "_comment": "Ed25519 public keys trusted to sign team Skill bundles (AgenTeam-Skills CI). key_id -> base64 32-byte public key. Public, safe to commit. Generate with AgenTeam-Skills tools/generate_signing_key.py; keep the old key listed while rotating. With no keys, Hub Skill installs are refused.",
-  "keys": {}
+  "keys": {
+    "skills-2026": "eaGRIlcKYI/w71lSVX/zc5sXYhsB+SuHr4dyUqLQQLY="
+  }
 }

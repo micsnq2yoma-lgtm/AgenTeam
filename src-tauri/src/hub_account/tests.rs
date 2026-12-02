@@ -558,6 +558,17 @@ mod skills_sync {
         TrustedKeys::from_json(&format!(r#"{{"keys":{{"{KEY_ID}":"{pk}"}}}}"#)).unwrap()
     }
 
+    /// `pinned()` falls back to "no keys" (refuse every install) on a bad
+    /// file, so a malformed pin would only surface as a runtime warning.
+    #[test]
+    fn pinned_key_file_parses_and_trusts_the_ci_signing_key() {
+        let file = include_str!("../../../src/shared/hub-skill-keys.json");
+        let keys = TrustedKeys::from_json(file).expect("pinned key file must be valid");
+        assert!(!keys.is_empty());
+        let ids: serde_json::Value = serde_json::from_str(file).unwrap();
+        assert!(ids["keys"][KEY_ID].is_string());
+    }
+
     fn hexsha(bytes: &[u8]) -> String {
         Sha256::digest(bytes)
             .iter()
