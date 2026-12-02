@@ -4026,6 +4026,10 @@ Input JSON:
   attachments   Up to 32 items: [{"path":"/absolute/path","caption":"optional"}].
                 Local files only; paths must be inside the workspace or allowed
                 temporary roots. Images <= 10 MiB; files <= 50 MiB; platform limits apply.
+                To send an image with words, put the words in text of the same call
+                (not in a separate reply): Feishu sends the text and images as one
+                message; Telegram uses the text as the first attachment's caption
+                (up to 1024 characters). Other platforms send text, then attachments.
   target        Optional {"type":"user"|"chat","id":"platform ID","idType":"optional"}.
                 Omit to use this Session's default conversation. An explicit target
                 changes this send only, and must use the same bound connection.
@@ -6495,6 +6499,11 @@ Use the current command execution tool to run the MyAgents CLI:
 The request contains text and/or attachments [{path, caption?}]. All attachment
 paths must be absolute, inside this workspace or allowed temporary roots.
 Images are limited to 10 MiB and files to 50 MiB; platform limits also apply.
+When words belong with an image or file, send them as text in the same request
+rather than in a separate reply: Feishu delivers the text and images as one message,
+Telegram uses the text as the first attachment's caption (up to 1024 characters),
+and other platforms send the text first, then each attachment. Content already sent
+this way must not be repeated in the automatic reply.
 Write arbitrary or long content to a JSON file rather than interpolating it
 into a shell command. Use exactly one input flag; - reads JSON from stdin.
 

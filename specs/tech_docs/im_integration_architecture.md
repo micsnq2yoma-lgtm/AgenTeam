@@ -246,7 +246,7 @@ builtin/external各自在真实turn owner中capture完整text block，成功term
 
 钉钉显式文字走真正的单次 send_text_message，而非只负责开启流的 send_message_returning_id；现有钉钉适配器无二进制上传能力，mediaTypes 为空，混合请求在任何外发前明确拒绝。
 
-所有附件先经 workspace/tmp canonical 路径、类型和大小校验；当前会话顺序发送，遇失败或不确定结果停止。跨会话先由工作区 owner 导入副本，再交给目标 Session；不在入口直接外发。sent/failed/unknown/partial 保留逐项回执；工具结果不进入普通镜像，显式发送不改变 auto 轮次后续回答的行为。旧 send-media CLI 仅转发该 handler。能力与 Runtime 的生命周期见 [工具指南](sdk_custom_tools_guide.md#统一渠道消息工具)。
+所有附件先经 workspace/tmp canonical 路径、类型和大小校验；当前会话顺序发送，遇失败或不确定结果停止。文字与附件同时发送时，平台有原生合并形式就合成一条消息，用户看到的是图文一体而不是先文字后图片：飞书在文字完整放得进一条、附件全是图片且都没有自带说明时，先上传全部图片，再发一条 post（文字段落后逐张附图）；Telegram 在第一个附件没有自带说明、文字不超过 1024 个 UTF-16 单位时，把文字作为该照片/文件的 caption（先按 Markdown 发送，解析被拒时以纯文本重发一次；被拒的请求不会产生消息）。合并的文字与附件共用同一条消息的回执。放不下、需要拆分或会改变内容顺序时保持原有逐条发送；钉钉不支持附件，Bridge 插件的 caption 能力未知，均不合并。判定规则为 `combined_attachment_count`。跨会话先由工作区 owner 导入副本，再交给目标 Session；不在入口直接外发。sent/failed/unknown/partial 保留逐项回执；工具结果不进入普通镜像，显式发送不改变 auto 轮次后续回答的行为。旧 send-media CLI 仅转发该 handler。能力与 Runtime 的生命周期见 [工具指南](sdk_custom_tools_guide.md#统一渠道消息工具)。
 
 ## 6. 权限与结构化提问
 

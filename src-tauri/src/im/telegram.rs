@@ -476,6 +476,10 @@ impl TelegramAdapter {
         }
 
         let description = json["description"].as_str().unwrap_or("Unknown error");
+        if json["error_code"].as_i64() == Some(400) && description.contains("can't parse entities")
+        {
+            return Err(TelegramError::MarkdownParseError);
+        }
         Err(TelegramError::Other(format!(
             "API error on {}: {}",
             method, description
@@ -505,6 +509,50 @@ impl TelegramAdapter {
         }
 
         let result = self.api_call_multipart("sendPhoto", form).await?;
+        Ok(result["message_id"].as_i64())
+    }
+
+    /// Send one photo or document with `text` as its caption, so the two arrive
+    /// as a single message. Markdown is tried first like ordinary text; a
+    /// rejected parse sent nothing, so it is retried once as plain text.
+    pub async fn send_media_with_text(
+        &self,
+        chat_id: &str,
+        data: Vec<u8>,
+        filename: &str,
+        image: bool,
+        text: &str,
+    ) -> Result<Option<i64>, TelegramError> {
+        let (method, field) = if image {
+            ("sendPhoto", "photo")
+        } else {
+            ("sendDocument", "document")
+        };
+        let mime = super::util::ext_to_mime(filename);
+        let form = |data: Vec<u8>, markdown: bool| {
+            let part = reqwest::multipart::Part::bytes(data)
+                .file_name(filename.to_string())
+                .mime_str(mime)
+                .unwrap_or_else(|_| reqwest::multipart::Part::bytes(Vec::new()));
+            let form = reqwest::multipart::Form::new()
+                .text("chat_id", chat_id.to_string())
+                .text("caption", text.to_string())
+                .part(field, part);
+            if markdown {
+                form.text("parse_mode", "Markdown")
+            } else {
+                form
+            }
+        };
+        let result = match self
+            .api_call_multipart(method, form(data.clone(), true))
+            .await
+        {
+            Err(TelegramError::MarkdownParseError) => {
+                self.api_call_multipart(method, form(data, false)).await?
+            }
+            other => other?,
+        };
         Ok(result["message_id"].as_i64())
     }
 

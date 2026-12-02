@@ -261,6 +261,50 @@ fn validate_media_capability(
 
 use crate::im::channel_send::{failure_status, send_text, SendProgress};
 
+/// Platforms that can carry text and media in one native message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CombineKind {
+    /// One post: text paragraphs plus any number of images (not files).
+    FeishuPost,
+    /// One photo/document whose caption is the text (Telegram: 1024 UTF-16 units).
+    TelegramCaption,
+    Unsupported,
+}
+
+const TELEGRAM_CAPTION_LIMIT: usize = 1024;
+
+/// How many leading attachments are sent in the same message as `text`;
+/// 0 keeps the old order (text, then each attachment on its own). Merging is
+/// only chosen when the whole text fits one message and no covered attachment
+/// carries its own caption, so no content is reordered, split or dropped.
+fn combined_attachment_count(
+    kind: CombineKind,
+    text: &str,
+    max_text_len: usize,
+    attachments: &[PreparedAttachment],
+) -> usize {
+    if text.trim().is_empty() || attachments.is_empty() {
+        return 0;
+    }
+    match kind {
+        CombineKind::FeishuPost
+            if text.len() <= max_text_len
+                && attachments
+                    .iter()
+                    .all(|item| item.image && item.caption.is_none()) =>
+        {
+            attachments.len()
+        }
+        CombineKind::TelegramCaption
+            if attachments[0].caption.is_none()
+                && text.encode_utf16().count() <= TELEGRAM_CAPTION_LIMIT =>
+        {
+            1
+        }
+        _ => 0,
+    }
+}
+
 pub(super) async fn send_channel_message_handler(
     headers: HeaderMap,
     Json(request): Json<SendRequest>,
@@ -386,6 +430,60 @@ async fn execute(headers: &HeaderMap, request: SendRequest) -> Result<Value, Str
     let mut items = Vec::new();
     let mut stopped = false;
     let mut accepted = 0;
+    let mut text = text;
+    let mut attachments = attachments;
+    let mut index_offset = 0;
+    let kind = match adapter.as_ref() {
+        im::AnyAdapter::Feishu(_) => CombineKind::FeishuPost,
+        im::AnyAdapter::Telegram(_) => CombineKind::TelegramCaption,
+        _ => CombineKind::Unsupported,
+    };
+    let combined = text.as_deref().map_or(0, |body| {
+        combined_attachment_count(kind, body, adapter.max_message_length(), &attachments)
+    });
+    if combined > 0 {
+        let body = text.take().unwrap_or_default();
+        let included: Vec<_> = attachments.drain(..combined).collect();
+        let result = match adapter.as_ref() {
+            im::AnyAdapter::Feishu(feishu) => {
+                let images = included.into_iter().map(|a| (a.data, a.name)).collect();
+                feishu.send_post_with_images(&target, &body, images).await
+            }
+            im::AnyAdapter::Telegram(telegram) => {
+                let first = included.into_iter().next().ok_or("attachment missing")?;
+                telegram
+                    .send_media_with_text(&transport, first.data, &first.name, first.image, &body)
+                    .await
+                    .map(|id| id.map(|id| id.to_string()))
+                    .map_err(|error| error.to_string())
+            }
+            _ => Err("combined send is not supported on this channel".into()),
+        };
+        // One platform message carries the text and every covered attachment,
+        // so they share its receipt.
+        let (status, ids, error) = match result {
+            Ok(id) => {
+                accepted += 1;
+                ("sent", id.into_iter().collect::<Vec<_>>(), None)
+            }
+            Err(error) => {
+                stopped = true;
+                (failure_status(&error), Vec::new(), Some(error))
+            }
+        };
+        let mut push = |kind: &str, index: usize| {
+            let mut item = json!({"kind":kind,"index":index,"status":status,"messageIds":ids});
+            if let Some(error) = &error {
+                item["error"] = json!(error);
+            }
+            items.push(item);
+        };
+        push("text", 0);
+        for index in 0..combined {
+            push("attachment", index);
+        }
+        index_offset = combined;
+    }
     if let Some(text) = text {
         match send_text(adapter, &target, &transport, &text, None).await {
             Ok(progress) => {
@@ -402,6 +500,7 @@ async fn execute(headers: &HeaderMap, request: SendRequest) -> Result<Value, Str
         }
     }
     for (index, attachment) in attachments.into_iter().enumerate() {
+        let index = index + index_offset;
         if stopped {
             items.push(json!({"kind":"attachment","index":index,"status":"not_attempted"}));
             continue;
@@ -491,6 +590,78 @@ async fn execute(headers: &HeaderMap, request: SendRequest) -> Result<Value, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attachment(image: bool, caption: Option<&str>) -> PreparedAttachment {
+        PreparedAttachment {
+            data: vec![1],
+            name: if image { "a.png" } else { "a.pdf" }.into(),
+            image,
+            caption: caption.map(String::from),
+        }
+    }
+
+    #[test]
+    fn text_with_images_is_planned_as_one_message_where_the_platform_allows() {
+        let images = [attachment(true, None), attachment(true, None)];
+        // Feishu: text and every image in one post.
+        assert_eq!(
+            combined_attachment_count(CombineKind::FeishuPost, "Report", 15000, &images),
+            2
+        );
+        // Telegram: the text becomes the first attachment's caption.
+        assert_eq!(
+            combined_attachment_count(CombineKind::TelegramCaption, "Report", 4096, &images),
+            1
+        );
+        // Platforms without a combined form keep the old separate sends.
+        assert_eq!(
+            combined_attachment_count(CombineKind::Unsupported, "Report", 4096, &images),
+            0
+        );
+    }
+
+    #[test]
+    fn merging_never_splits_drops_or_reorders_content() {
+        let image = [attachment(true, None)];
+        // Text that would be split into several messages stays separate.
+        assert_eq!(
+            combined_attachment_count(CombineKind::FeishuPost, &"x".repeat(20), 10, &image),
+            0
+        );
+        let long_caption = "字".repeat(TELEGRAM_CAPTION_LIMIT + 1);
+        assert_eq!(
+            combined_attachment_count(CombineKind::TelegramCaption, &long_caption, 4096, &image),
+            0
+        );
+        // A Feishu post cannot hold files, and an attachment's own caption
+        // would compete with the text.
+        let mixed = [attachment(true, None), attachment(false, None)];
+        assert_eq!(
+            combined_attachment_count(CombineKind::FeishuPost, "Report", 15000, &mixed),
+            0
+        );
+        let captioned = [attachment(true, Some("own caption"))];
+        for kind in [CombineKind::FeishuPost, CombineKind::TelegramCaption] {
+            assert_eq!(
+                combined_attachment_count(kind, "Report", 15000, &captioned),
+                0
+            );
+        }
+        // Telegram documents can carry the caption too.
+        assert_eq!(
+            combined_attachment_count(
+                CombineKind::TelegramCaption,
+                "Report",
+                4096,
+                &[attachment(false, None)]
+            ),
+            1
+        );
+        assert_eq!(
+            combined_attachment_count(CombineKind::FeishuPost, "  ", 15000, &image),
+            0
+        );
+    }
     #[test]
     fn explicit_self_requires_content_and_unbound_missing_fields_explain_handoff() {
         assert!(validate_direct_content(None, &[]).is_err());
