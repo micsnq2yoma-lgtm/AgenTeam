@@ -220,6 +220,7 @@ AgenTeam 包含自建 AgentNet 的客户端。Node Sidecar 负责本机业务适
 | Terminal / BrowserPanel | Rust native resource manager；绑定 exact Tab/resource generation | [DESIGN](./DESIGN.md)、[Pit-of-Success](./tech_docs/pit_of_success.md) |
 | 托管浏览器工具 | Rust 持有 Chromium 资源、Session capability 与身份持久化；Global Sidecar Registry 持有浏览器/Context，MCP backend 借用 | [托管浏览器](./tech_docs/managed_browser.md) |
 | Floating Companion | Rust 独立窗口 + Renderer 轻量 WebView；以 `Companion` owner 复用 Product Session | [Session](./tech_docs/session_architecture.md) |
+| Hub 账号 | Rust 持有 Hub 地址、登录状态与 token（钥匙串）并发出全部 Hub 请求；Renderer 只读状态 | [Hub 账号](./tech_docs/hub_account.md) |
 | Agent 网络 | Rust App identity/connector/TLS；Node 原 Inbox/SessionEngine；独立 AgentNet Worker/SQLite DO 中转 | [Agent 网络](./tech_docs/agent_network.md) |
 | Theme | Renderer app-global Theme owner；Appearance 只是明暗偏好 | [Theme](./tech_docs/theme_system.md) |
 | i18n | shared locale policy + Renderer resources + Rust native mirror | [i18n](./tech_docs/i18n_architecture.md) |
