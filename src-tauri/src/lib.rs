@@ -35,7 +35,7 @@ pub mod inbox;
 pub mod knowledge;
 mod keyed_lifecycle;
 pub mod legacy_upgrade;
-mod litellm_cache;
+mod model_catalog_cache;
 pub mod local_http;
 pub mod local_inference;
 pub mod logger;
@@ -1828,14 +1828,15 @@ pub fn run() {
             });
             ulog_info!("[App] Background update task spawned successfully");
 
-            // LiteLLM model-data cache: startup conditional check + 24h interval
-            // (gated by config.liteLLMModelDataRefresh, default on). Single owner
-            // lives in the Tauri process; the sidecar reads the cached file. See
-            // litellm_cache.rs.
+            // Model catalog cache (models.dev + LiteLLM): startup conditional
+            // check + 24h interval (gated by config.modelCatalogRefresh, legacy
+            // liteLLMModelDataRefresh, default on). Single owner lives in the
+            // Tauri process; the sidecar reads the cached files. See
+            // model_catalog_cache.rs.
             tauri::async_runtime::spawn(async move {
-                litellm_cache::start_periodic_refresh().await;
+                model_catalog_cache::start_periodic_refresh().await;
             });
-            ulog_info!("[App] LiteLLM model-data refresh task spawned");
+            ulog_info!("[App] Model catalog refresh task spawned");
 
             Ok(())
         })
