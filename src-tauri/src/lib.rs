@@ -552,6 +552,9 @@ pub fn run() {
             hub_account::cmd_hub_send_code,
             hub_account::cmd_hub_verify_code,
             hub_account::cmd_hub_logout,
+            hub_account::cmd_hub_skills_state,
+            hub_account::cmd_hub_skills_sync,
+            hub_account::cmd_hub_skill_install,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,
@@ -953,6 +956,9 @@ pub fn run() {
             // calls (extremely early startup) fall back to a synchronous
             // append protected by a mutex.
             logger::init_buffered_writer();
+            // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
+            // never blocks startup).
+            hub_account::start_background_skill_sync();
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut milestones = record_analytics::subscribe();

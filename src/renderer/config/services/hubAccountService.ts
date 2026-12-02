@@ -51,3 +51,35 @@ export const verifyHubCode = (kind: HubLoginKind, identifier: string, code: stri
   invoke<HubAccountStatus>('cmd_hub_verify_code', { kind, identifier, code });
 
 export const logoutHub = () => invoke<HubAccountStatus>('cmd_hub_logout');
+
+// ------------------------------------------------------------- team Skills
+
+export type HubSkillStatus = 'installed' | 'updateAvailable' | 'notInstalled' | 'conflict' | 'notInCatalog';
+
+export interface HubSkill {
+  name: string;
+  description: string;
+  /** required | recommended | optional (empty for Skills no longer in the catalog). */
+  policy: string;
+  currentVersion: string | null;
+  installedVersion: string | null;
+  status: HubSkillStatus;
+  /** Last install error code for this Skill, if any. */
+  error: string | null;
+}
+
+export interface HubSkillsState {
+  /** False when the app has no pinned signing key: nothing can be installed. */
+  trustedKeys: boolean;
+  checkedAt: number | null;
+  skills: HubSkill[];
+  lastError: HubAccountError | null;
+}
+
+export const HUB_SKILLS_CHANGED_EVENT = 'hub-skills:changed';
+
+export const getHubSkillsState = () => invoke<HubSkillsState>('cmd_hub_skills_state');
+
+export const syncHubSkills = () => invoke<HubSkillsState>('cmd_hub_skills_sync');
+
+export const installHubSkill = (name: string) => invoke<HubSkillsState>('cmd_hub_skill_install', { name });

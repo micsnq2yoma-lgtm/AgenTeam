@@ -15,6 +15,8 @@ import {
 } from '@/config/services/hubAccountService';
 import { listenWithCleanup } from '@/utils/tauriListen';
 
+import { HubSkillsPanel } from './HubSkillsPanel';
+
 const KNOWN_ERRORS = new Set([
   'invalid_code',
   'not_invited',
@@ -198,6 +200,8 @@ export function HubAccountSection() {
           </button>
         </section>
       )}
+
+      {configured && signedIn && <HubSkillsPanel />}
 
       {configured && !signedIn && status && (
         <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5" aria-label={t('hubAccount.loginTitle')}>

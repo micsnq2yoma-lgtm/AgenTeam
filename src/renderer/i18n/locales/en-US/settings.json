@@ -2422,6 +2422,40 @@
       "keychain_unavailable": "Could not write to the system keychain; sign-in was not saved",
       "not_configured": "Enter the Hub address first",
       "generic": "Something went wrong. Try again later."
+    },
+    "skills": {
+      "title": "Team skills",
+      "description": "Required skills install and update automatically; others can be installed on demand. Signatures are verified before installing.",
+      "checkNow": "Check for updates",
+      "checking": "Checking…",
+      "installing": "Installing…",
+      "install": "Install",
+      "update": "Update",
+      "installNamed": "Install {{name}}",
+      "updateNamed": "Update {{name}}",
+      "empty": "Your team has not published any skills yet.",
+      "loadFailed": "Could not load team skills. Try “Check for updates” later.",
+      "policy": {
+        "required": "Required",
+        "recommended": "Recommended",
+        "optional": "Optional"
+      },
+      "status": {
+        "installed": "Installed {{installed}}",
+        "updateAvailable": "Installed {{installed}}, update to {{current}} available",
+        "notInstalled": "Not installed (latest {{current}})",
+        "conflict": "A skill with this name already exists on this computer (not from your team); not overwritten",
+        "notInCatalog": "Installed {{installed}}; no longer offered by your team"
+      },
+      "errors": {
+        "no_trusted_keys": "This app version has no team skill signing key yet, so team skills cannot be installed.",
+        "untrusted_key": "The skill was signed with an untrusted key; install refused",
+        "invalid_signature": "The skill signature did not verify; install refused",
+        "bundle_mismatch": "The downloaded skill does not match the catalog; install refused",
+        "skill_conflict": "A skill with this name already exists. Remove or rename it first.",
+        "install_failed": "Install failed. Try again later.",
+        "network": "Cannot reach Hub. Check your network or proxy."
+      }
     }
   }
 }

@@ -1,6 +1,6 @@
 # AgenTeam Hub 账号（客户端）
 
-> 本文描述桌面端如何登录自建的 AgenTeam Hub。Hub 接口以 AgenTeam-Protocol 的 `hub-api/auth.openapi.yaml` 为准；Hub 服务端在私有仓库 AgenTeam-Hub。团队 Skill 的订阅与自动更新建立在本模块之上，单独成章（待补）。
+> 本文描述桌面端如何登录自建的 AgenTeam Hub。Hub 接口以 AgenTeam-Protocol 的 `hub-api/auth.openapi.yaml` 为准；Hub 服务端在私有仓库 AgenTeam-Hub。团队 Skill 的安装与自动更新见第 5 节。
 
 ## 1. Owner 与边界
 
@@ -33,3 +33,25 @@
 ## 4. 测试
 
 `src-tauri/src/hub_account/tests.rs` 在回环端口启动模拟 Hub，用内存钥匙串覆盖：登录只把 token 写入钥匙串；Hub 错误原样透传且不改状态；过期后并发请求只刷新一次；401 后刷新重试；只有刷新返回 401 才需重新登录（503 不会）；持续 401 进入需重新登录；退出登录注销远端并清除 token；更换地址退出登录；钥匙串失败不留会话；重启后无 token 进入需重新登录。界面测试见 `HubAccountSection.test.tsx`。
+
+团队技能另有测试覆盖：必装自动安装、其余按需；新版本更新与下架回退；签名或内容不符的包不会交给安装器；未内置公钥时拒绝安装；用户自有同名技能不被覆盖；安装失败下次重试；安装记录在重启后保留；界面测试见 `HubSkillsPanel.test.tsx`。
+
+## 5. 团队技能
+
+契约见 AgenTeam-Protocol `hub-api/skills.openapi.yaml`；实现在 `src-tauri/src/hub_account/skills.rs`。
+
+| 事实 | Owner | 存放 |
+|---|---|---|
+| 信任的签名公钥 | 随 App 构建 | `src/shared/hub-skill-keys.json`（公开；为空时拒绝安装任何团队技能） |
+| 本机从 Hub 安装过的技能与版本、同名冲突 | Rust `hub_account::skills` | `~/.agenteam/hub/skills.json` |
+| Skill 文件夹的写入 | 现有 Node 安装器（Global Sidecar `/api/skill/install-from-url`） | `~/.agenteam/skills/<name>/` |
+
+流程：拉取团队目录 → 下载签名包 → 校验 → 写入 `~/.agenteam/hub/staging/` → 交给现有安装器（同样的 zip 解压上限、暂存与原子发布）→ 删除暂存文件 → 记录版本 → 向 Hub 上报本机已装版本。
+
+1. **只信任 App 内置的公钥。** 包的大小、SHA-256 与目录一致，且 Ed25519 签名（与 Hub 相同的严格校验）能用内置公钥验证，才交给安装器。Hub 本身不能为任何包担保。
+2. **必装自动，其余按需。** 登录成功后立即同步一次，此后每 6 小时检查一次（启动 30 秒后首次）。`required` 技能自动安装、更新，并在管理员下架某版本后自动回退到当前版本；`recommended` / `optional` 只显示"可安装 / 可更新"，由用户点按安装。
+3. **不覆盖用户自己的技能。** 只有本模块记录过的文件夹才会被覆盖更新。同名文件夹已存在且不是团队安装的，记为冲突，之后的自动同步不再尝试；用户删除或改名后可手动重试。
+4. **单个失败不影响其他。** 每个技能的失败原因（签名、校验、冲突、安装失败、网络）分别记录并显示，下次同步会重试。
+5. **不自动删除。** 团队目录不再提供的技能显示为"已不再提供"，不会被删除。
+
+界面：设置 → 团队账号，登录后显示"团队技能"列表（`HubSkillsPanel`），通过 `cmd_hub_skills_state`、`cmd_hub_skills_sync`、`cmd_hub_skill_install` 操作，订阅 `hub-skills:changed` 事件。

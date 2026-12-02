@@ -28,6 +28,10 @@ struct FakeHub {
     verify_error: Mutex<Option<(StatusCode, &'static str)>>,
     /// Protected endpoint rejects even a current token.
     reject_all: AtomicBool,
+    // Skills center
+    catalog: Mutex<Vec<Value>>,
+    bundles: Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
+    reports: Mutex<Vec<Value>>,
 }
 
 type Shared = Arc<FakeHub>;
@@ -126,6 +130,39 @@ async fn logout(State(hub): State<Shared>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+fn authed(hub: &FakeHub, h: &HeaderMap) -> bool {
+    bearer(h) == *hub.access.lock().unwrap()
+}
+
+async fn catalog(State(hub): State<Shared>, h: HeaderMap) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    Json(json!({ "skills": *hub.catalog.lock().unwrap() })).into_response()
+}
+
+async fn bundle(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    axum::extract::Path((name, version)): axum::extract::Path<(String, String)>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    match hub.bundles.lock().unwrap().get(&(name, version)) {
+        Some(bytes) => bytes.clone().into_response(),
+        None => error(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+async fn report(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    hub.reports.lock().unwrap().push(body);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn start_hub() -> (String, Shared) {
     let hub = Shared::default();
     let app = Router::new()
@@ -135,6 +172,9 @@ async fn start_hub() -> (String, Shared) {
         .route("/v1/auth/logout", post(logout))
         .route("/v1/me", get(me))
         .route("/v1/devices", get(devices))
+        .route("/v1/skills", get(catalog))
+        .route("/v1/skills/{name}/versions/{version}/bundle", get(bundle))
+        .route("/v1/devices/current/skills", axum::routing::put(report))
         .with_state(hub.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -492,4 +532,315 @@ async fn restart_keeps_the_login_only_with_its_tokens() {
     // A corrupt file is treated as unconfigured, not as a crash.
     std::fs::write(&f.path, b"{not json").unwrap();
     assert_eq!(store::load_file(&f.path), store::AccountFile::default());
+}
+
+// ------------------------------------------------------------- team Skills
+
+mod skills_sync {
+    use super::*;
+    use crate::hub_account::skills::{
+        signed_message, skill_codes, HubSkillStatus, HubSkills, InstallFuture, InstallOutcome,
+        SkillInstaller, TrustedKeys,
+    };
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+
+    const KEY_ID: &str = "skills-2026";
+
+    fn signer() -> SigningKey {
+        SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn trusted() -> TrustedKeys {
+        let pk = STANDARD.encode(signer().verifying_key().to_bytes());
+        TrustedKeys::from_json(&format!(r#"{{"keys":{{"{KEY_ID}":"{pk}"}}}}"#)).unwrap()
+    }
+
+    fn hexsha(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Publish `bytes` as `name@version` on the fake Hub, signed by `key`.
+    fn publish(
+        hub: &FakeHub,
+        key: &SigningKey,
+        name: &str,
+        version: &str,
+        policy: &str,
+        bytes: &[u8],
+    ) {
+        let sha = hexsha(bytes);
+        let sig = key.sign(signed_message(name, version, &sha).as_bytes());
+        let entry = json!({
+            "name": name, "description": format!("{name} skill"), "policy": policy,
+            "current": { "version": version, "sha256": sha, "size": bytes.len(),
+                         "signature": STANDARD.encode(sig.to_bytes()), "key_id": KEY_ID,
+                         "commit": "abcdef0", "published_at": "2026-12-02T00:00:00Z", "yanked": false }
+        });
+        let mut catalog = hub.catalog.lock().unwrap();
+        catalog.retain(|e| e["name"] != name);
+        catalog.push(entry);
+        hub.bundles
+            .lock()
+            .unwrap()
+            .insert((name.into(), version.into()), bytes.to_vec());
+    }
+
+    #[derive(Default)]
+    struct FakeInstaller {
+        calls: Mutex<Vec<(String, bool, Vec<u8>)>>,
+        conflict: Mutex<std::collections::HashSet<String>>,
+        fail: AtomicBool,
+    }
+
+    impl SkillInstaller for FakeInstaller {
+        fn install_zip<'a>(
+            &'a self,
+            zip_path: &'a std::path::Path,
+            folder: &'a str,
+            overwrite: bool,
+        ) -> InstallFuture<'a> {
+            Box::pin(async move {
+                let bytes = std::fs::read(zip_path).map_err(|e| e.to_string())?;
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push((folder.to_string(), overwrite, bytes));
+                if self.fail.load(Ordering::SeqCst) {
+                    return Err("disk full".into());
+                }
+                if !overwrite && self.conflict.lock().unwrap().contains(folder) {
+                    return Ok(InstallOutcome::Conflict);
+                }
+                Ok(InstallOutcome::Installed)
+            })
+        }
+    }
+
+    struct SkillsFixture {
+        f: Fixture,
+        installer: Arc<FakeInstaller>,
+        skills: HubSkills,
+    }
+
+    async fn setup(keys: TrustedKeys) -> SkillsFixture {
+        let f = Fixture::new().await;
+        let account = Arc::new(f.signed_in().await);
+        let installer = Arc::new(FakeInstaller::default());
+        let now = Arc::clone(&f.now);
+        let skills = HubSkills::new(
+            account,
+            installer.clone(),
+            keys,
+            f.path.parent().unwrap().join("skills.json"),
+            Arc::new(move || now.load(Ordering::SeqCst)),
+            None,
+        );
+        SkillsFixture {
+            f,
+            installer,
+            skills,
+        }
+    }
+
+    fn status_of(state: &crate::hub_account::skills::HubSkillsState, name: &str) -> HubSkillStatus {
+        state.skills.iter().find(|s| s.name == name).unwrap().status
+    }
+
+    #[tokio::test]
+    async fn required_skills_install_and_others_wait_for_the_user() {
+        let t = setup(trusted()).await;
+        publish(
+            &t.f.hub,
+            &signer(),
+            "invoice",
+            "1",
+            "required",
+            b"zip-invoice-1",
+        );
+        publish(
+            &t.f.hub,
+            &signer(),
+            "notes",
+            "1",
+            "recommended",
+            b"zip-notes-1",
+        );
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(status_of(&state, "invoice"), HubSkillStatus::Installed);
+        assert_eq!(status_of(&state, "notes"), HubSkillStatus::NotInstalled);
+        let calls = t.installer.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!((calls[0].0.as_str(), calls[0].1), ("invoice", false));
+        assert_eq!(
+            calls[0].2, b"zip-invoice-1",
+            "installer gets the exact verified bytes"
+        );
+        assert_eq!(
+            t.f.hub.reports.lock().unwrap().last().unwrap()["installed"],
+            json!([{ "name": "invoice", "version": "1" }])
+        );
+        // Nothing changes on a second sync.
+        t.skills.sync(true).await.unwrap();
+        assert_eq!(t.installer.calls.lock().unwrap().len(), 1);
+
+        // The user installs a recommended Skill on request.
+        let state = t.skills.install("notes").await.unwrap();
+        assert_eq!(status_of(&state, "notes"), HubSkillStatus::Installed);
+        assert_eq!(
+            t.f.hub.reports.lock().unwrap().last().unwrap()["installed"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn new_versions_update_and_yanks_roll_back_hub_installed_skills() {
+        let t = setup(trusted()).await;
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        t.skills.sync(true).await.unwrap();
+        publish(&t.f.hub, &signer(), "invoice", "2", "required", b"v2");
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(state.skills[0].installed_version.as_deref(), Some("2"));
+        assert!(
+            t.installer.calls.lock().unwrap()[1].1,
+            "update overwrites our own folder"
+        );
+        // Admin yanks 2: the catalog points back at 1 and the client follows.
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(state.skills[0].installed_version.as_deref(), Some("1"));
+        assert_eq!(t.installer.calls.lock().unwrap().len(), 3);
+
+        // Optional Skills installed earlier only show that an update exists.
+        publish(&t.f.hub, &signer(), "extra", "1", "optional", b"e1");
+        t.skills.install("extra").await.unwrap();
+        publish(&t.f.hub, &signer(), "extra", "2", "optional", b"e2");
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(status_of(&state, "extra"), HubSkillStatus::UpdateAvailable);
+    }
+
+    #[tokio::test]
+    async fn bundles_that_fail_verification_never_reach_the_installer() {
+        let t = setup(trusted()).await;
+        // Signed by a key the app does not pin.
+        let rogue = SigningKey::from_bytes(&[9u8; 32]);
+        publish(&t.f.hub, &rogue, "rogue", "1", "required", b"evil");
+        // Hub serves different bytes than the catalog describes.
+        publish(&t.f.hub, &signer(), "swapped", "1", "required", b"good");
+        t.f.hub
+            .bundles
+            .lock()
+            .unwrap()
+            .insert(("swapped".into(), "1".into()), b"evil".to_vec());
+        let state = t.skills.sync(true).await.unwrap();
+        let err = |n: &str| {
+            state
+                .skills
+                .iter()
+                .find(|s| s.name == n)
+                .unwrap()
+                .error
+                .clone()
+        };
+        assert_eq!(
+            err("rogue").as_deref(),
+            Some(skill_codes::INVALID_SIGNATURE)
+        );
+        assert_eq!(
+            err("swapped").as_deref(),
+            Some(skill_codes::BUNDLE_MISMATCH)
+        );
+        assert!(t.installer.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_pinned_keys_nothing_is_installed() {
+        let t = setup(TrustedKeys::default()).await;
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        let state = t.skills.sync(true).await.unwrap();
+        assert!(!state.trusted_keys);
+        assert_eq!(
+            state.skills[0].error.as_deref(),
+            Some(skill_codes::NO_TRUSTED_KEYS)
+        );
+        assert!(t.installer.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_users_own_skill_with_the_same_name_is_never_overwritten() {
+        let t = setup(trusted()).await;
+        t.installer
+            .conflict
+            .lock()
+            .unwrap()
+            .insert("invoice".into());
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(status_of(&state, "invoice"), HubSkillStatus::Conflict);
+        assert!(
+            !t.installer.calls.lock().unwrap()[0].1,
+            "never asked to overwrite"
+        );
+        // Later syncs do not keep retrying the conflicting folder.
+        t.skills.sync(true).await.unwrap();
+        assert_eq!(t.installer.calls.lock().unwrap().len(), 1);
+        // After the user removes their copy, an explicit install succeeds.
+        t.installer.conflict.lock().unwrap().clear();
+        let state = t.skills.install("invoice").await.unwrap();
+        assert_eq!(status_of(&state, "invoice"), HubSkillStatus::Installed);
+    }
+
+    #[tokio::test]
+    async fn installer_failure_is_reported_and_retried_next_time() {
+        let t = setup(trusted()).await;
+        t.installer.fail.store(true, Ordering::SeqCst);
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(
+            state.skills[0].error.as_deref(),
+            Some(skill_codes::INSTALL_FAILED)
+        );
+        assert_eq!(status_of(&state, "invoice"), HubSkillStatus::NotInstalled);
+        t.installer.fail.store(false, Ordering::SeqCst);
+        let state = t.skills.sync(true).await.unwrap();
+        assert_eq!(status_of(&state, "invoice"), HubSkillStatus::Installed);
+        assert!(state.skills[0].error.is_none());
+    }
+
+    #[tokio::test]
+    async fn signed_out_sync_changes_nothing() {
+        let t = setup(trusted()).await;
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        // logout via a fresh manager view is not possible here; simulate by
+        // making Hub reject the session for good.
+        t.f.hub.reject_all.store(true, Ordering::SeqCst);
+        *t.f.hub.access.lock().unwrap() = "revoked".into();
+        *t.f.hub.refresh.lock().unwrap() = "revoked".into();
+        let e = t.skills.sync(true).await.unwrap_err();
+        assert_eq!(e.code, codes::NEEDS_RELOGIN);
+        assert!(t.installer.calls.lock().unwrap().is_empty());
+        assert!(t.skills.state().await.last_error.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_install_record_survives_restart() {
+        let t = setup(trusted()).await;
+        publish(&t.f.hub, &signer(), "invoice", "1", "required", b"v1");
+        t.skills.sync(true).await.unwrap();
+        let record = t.f.path.parent().unwrap().join("skills.json");
+        let text = std::fs::read_to_string(&record).unwrap();
+        assert!(
+            text.contains("\"invoice\"") && text.contains("\"version\": \"1\""),
+            "{text}"
+        );
+        assert!(!text.contains("at_"), "no tokens in the record");
+    }
 }

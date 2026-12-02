@@ -26,6 +26,8 @@ use super::types::{
 /// Refresh this many seconds before the access token's nominal expiry.
 const EXPIRY_SKEW_SECONDS: i64 = 30;
 const MAX_CODE_LEN: usize = 16;
+/// Upper bound for any JSON response from Hub.
+const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IDENTIFIER_LEN: usize = 254;
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -166,14 +168,16 @@ impl HubAccountManager {
 
     // ------------------------------------------------------------- HTTP
 
-    async fn call<T: DeserializeOwned>(
+    /// One HTTP call; a success yields the raw body (bounded by `max_bytes`).
+    async fn call_raw(
         &self,
         base: &str,
         method: reqwest::Method,
         path: &str,
         body: Option<Value>,
         bearer: Option<&str>,
-    ) -> Call<T> {
+        max_bytes: usize,
+    ) -> Call<Vec<u8>> {
         let mut req = self.http.request(method, format!("{base}{path}"));
         if let Some(token) = bearer {
             req = req.bearer_auth(token);
@@ -181,7 +185,7 @@ impl HubAccountManager {
         if let Some(body) = body {
             req = req.json(&body);
         }
-        let resp = match req.send().await {
+        let mut resp = match req.send().await {
             Ok(r) => r,
             Err(error) => {
                 crate::ulog_info!(
@@ -197,22 +201,29 @@ impl HubAccountManager {
         };
         let status = resp.status();
         if status.is_success() {
-            if status == StatusCode::NO_CONTENT {
-                return match serde_json::from_value(Value::Null) {
-                    Ok(v) => Call::Ok(v),
-                    Err(_) => Call::Failed(HubAccountError::new(
-                        codes::INVALID_RESPONSE,
-                        "Hub 返回了无效数据",
-                    )),
-                };
+            let invalid = || HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据");
+            if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+                return Call::Failed(invalid());
             }
-            return match resp.json::<T>().await {
-                Ok(v) => Call::Ok(v),
-                Err(_) => Call::Failed(HubAccountError::new(
-                    codes::INVALID_RESPONSE,
-                    "Hub 返回了无效数据",
-                )),
-            };
+            let mut bytes = Vec::new();
+            loop {
+                match resp.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if bytes.len() + chunk.len() > max_bytes {
+                            return Call::Failed(invalid());
+                        }
+                        bytes.extend_from_slice(&chunk);
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        return Call::Failed(HubAccountError::new(
+                            codes::NETWORK,
+                            "与 Hub 的连接中断",
+                        ))
+                    }
+                }
+            }
+            return Call::Ok(bytes);
         }
         let err = match resp.json::<WireErrorBody>().await {
             Ok(body) => HubAccountError {
@@ -235,6 +246,30 @@ impl HubAccountManager {
             Call::Unauthorized(err)
         } else {
             Call::Failed(err)
+        }
+    }
+
+    async fn call<T: DeserializeOwned>(
+        &self,
+        base: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+        bearer: Option<&str>,
+    ) -> Call<T> {
+        match self
+            .call_raw(base, method, path, body, bearer, MAX_JSON_BYTES)
+            .await
+        {
+            Call::Ok(bytes) => match decode_json(&bytes) {
+                Some(v) => Call::Ok(v),
+                None => Call::Failed(HubAccountError::new(
+                    codes::INVALID_RESPONSE,
+                    "Hub 返回了无效数据",
+                )),
+            },
+            Call::Unauthorized(e) => Call::Unauthorized(e),
+            Call::Failed(e) => Call::Failed(e),
         }
     }
 
@@ -533,16 +568,25 @@ impl HubAccountManager {
         Ok((base, token))
     }
 
-    /// An authenticated JSON call with one transparent refresh on `401`.
-    pub async fn authorized<T: DeserializeOwned>(
+    /// An authenticated call with one transparent refresh on `401`; returns the
+    /// raw body (bounded by `max_bytes`).
+    pub async fn authorized_raw(
         &self,
         method: reqwest::Method,
         path: &str,
         body: Option<Value>,
-    ) -> Result<T, HubAccountError> {
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, HubAccountError> {
         let (base, token) = self.access_token().await?;
         match self
-            .call::<T>(&base, method.clone(), path, body.clone(), Some(&token))
+            .call_raw(
+                &base,
+                method.clone(),
+                path,
+                body.clone(),
+                Some(&token),
+                max_bytes,
+            )
             .await
         {
             Call::Ok(v) => return Ok(v),
@@ -551,7 +595,7 @@ impl HubAccountManager {
         }
         let (base, token) = self.access_token_after_rejection(&token).await?;
         match self
-            .call::<T>(&base, method, path, body, Some(&token))
+            .call_raw(&base, method, path, body, Some(&token), max_bytes)
             .await
         {
             Call::Ok(v) => Ok(v),
@@ -568,6 +612,29 @@ impl HubAccountManager {
                 Err(Self::needs_relogin_error())
             }
         }
+    }
+
+    /// An authenticated JSON call with one transparent refresh on `401`.
+    pub async fn authorized<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T, HubAccountError> {
+        let bytes = self
+            .authorized_raw(method, path, body, MAX_JSON_BYTES)
+            .await?;
+        decode_json(&bytes)
+            .ok_or_else(|| HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据"))
+    }
+}
+
+/// Empty bodies (204) decode as JSON `null`.
+fn decode_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    if bytes.is_empty() {
+        serde_json::from_value(Value::Null).ok()
+    } else {
+        serde_json::from_slice(bytes).ok()
     }
 }
 
