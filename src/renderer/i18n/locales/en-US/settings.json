@@ -700,6 +700,10 @@
       "saving": "Saving...",
       "save": "Save",
       "add": "Add",
+      "deprecated": "Deprecated",
+      "deprecatedHint": "models.dev marks this model as deprecated. You can still add and use it, but the provider may retire it at any time.",
+      "releasedAt": "Released {{date}}",
+      "catalogHint": "Name, modalities or context come from the models.dev catalog (for reference; once added, the provider and your settings take precedence)",
       "modality": {
         "text": "Text",
         "image": "Image",
@@ -1930,17 +1934,17 @@
     "dialogs": {
       "vision": {
         "title": "Image Understanding Settings",
-        "description": "Choose a configured model for image understanding; missing metadata can be inferred by LiteLLM or confirmed by you.",
+        "description": "Choose a configured model for image understanding; missing metadata can be inferred from the model catalogs (models.dev / LiteLLM) or confirmed by you.",
         "model": "Image understanding model",
         "selectModel": "Choose model",
         "noImageModels": "No image-capable models available",
         "noImageModelsWarning": "Configure an API key in Model Providers first, then add a model that accepts image input.",
         "loadingModels": "Loading available models…",
         "loadModelsFailed": "Model capabilities could not be loaded. Try again shortly.",
-        "inferredBadge": "LiteLLM inferred",
+        "inferredBadge": "Catalog inferred",
         "confirmBadge": "Needs confirmation",
-        "inferredHint": "Image support for this model is inferred from the LiteLLM catalog.",
-        "confirmUnknownWarning": "Neither the model entry nor LiteLLM provides reliable image support data. Saving confirms that this model accepts image input."
+        "inferredHint": "Image support for this model is inferred across providers from the model catalogs (models.dev / LiteLLM).",
+        "confirmUnknownWarning": "Neither the model entry nor the model catalogs provide reliable image support data. Saving confirms that this model accepts image input."
       },
       "builtinMcp": {
         "title": "{{name}} Settings",
@@ -2372,8 +2376,8 @@
       "backgroundAgentPermissionSuffix": "cannot show permission dialogs. Inherit approved only allows tools you have already marked Always Allow; others are denied with a hint. Full auto lets Background Agents use all non-interactive tools, which is broader and should be used carefully.",
       "backgroundAgentPermissionInherit": "Inherit approved",
       "backgroundAgentPermissionFullAgency": "Full auto",
-      "liteLlmRefreshTitle": "Model Data Auto-Update (LiteLLM)",
-      "liteLlmRefreshDescription": "Periodically fetch the LiteLLM model registry from GitHub as fallback data for model context lengths, with a startup check and daily incremental updates.",
+      "modelCatalogRefreshTitle": "Model Catalog Auto-Update (models.dev / LiteLLM)",
+      "modelCatalogRefreshDescription": "Periodically fetch the models.dev and LiteLLM catalogs to fill in model display names, context and output limits, input modalities and API prices. Only gaps are filled; values you or the provider set always win. Startup check plus daily incremental updates.",
       "claudeTranscriptRetentionTitle": "Claude Transcript Retention Days",
       "claudeTranscriptRetentionDescription": "Writes cleanupPeriodDays to the Claude Agent SDK to control local transcript auto-cleanup.",
       "daysUnit": "days",

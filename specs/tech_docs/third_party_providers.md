@@ -193,6 +193,17 @@ Renderer 的 Provider definition 经 `optionResolve.ts::toProviderHistoryEnv` �
 
 这是一条 protocol compatibility boundary，不应写进某个 Provider UI component。
 
+## 模型目录（models.dev / LiteLLM）
+
+Rust `src-tauri/src/model_catalog_cache.rs` 是两份社区模型目录的唯一拉取 owner：models.dev（`https://models.dev/api.json` → `~/.agenteam/cache/models_dev_api.json`）与 LiteLLM（`litellm_model_prices.json`）。两者共用启动 90 秒后检查 + 24 小时周期、ETag / `If-None-Match`（304 不重写数据文件）、流式字节上限、形状校验后 tmp + rename 原子写，以及开关 `config.modelCatalogRefresh`（旧键 `liteLLMModelDataRefresh` 在新键缺失时仍生效，Renderer 加载时迁移）。Sidecar 不联网，只读缓存文件。
+
+`src/server/utils/model-capabilities.ts` 逐字段合并，优先级 custom > discovered > preset > models.dev > LiteLLM（头部注释为准）。models.dev 匹配分两步：
+
+1. **精确**：`src/shared/model-catalog-providers.ts` 把 AgenTeam Provider id 绑定到 models.dev 供应商 id，按"供应商 + 模型"匹配。可补该 Provider 自有模型行的空缺字段，是唯一的目录价格来源（`lookupModelPricing`）。订阅 / Coding Plan 绑定到厂商官方 API listing，`billing: 'subscription'` 表示成本只是"按 API 价格折算"。
+2. **回落**：去掉 `provider/` 前缀的模型 id 跨供应商匹配，只补能力字段（显示名、上下文 / 输入 / 输出上限、模态、推理档位、发布日期），不补价格和弃用状态；其模态证据与 LiteLLM 一样只能做正向推断，不能否决 Provider offering。Provider 已拥有的模型行不接受回落值（#516）。
+
+`limit.input` 单独记为 `maxInputTokens`，`effectiveContextWindow` 只用它收紧 preset / 目录窗口，不收紧用户或 Provider 发现声明的窗口。设置页模型发现通过 Global Sidecar `model/catalog` 管理路由取目录信息，只用于展示（显示名回填、模态 / 上下文预览、按发布日期排序、弃用提示）；添加模型时仅把显示名写入，目录能力不落盘，避免跨供应商推断变成"已声明"值。目录永远不决定 Provider 有哪些模型，也不按品牌开启协议能力。推理档位目前只解析，不自动打开 effort 选择器。
+
 ## 自定义 Provider
 
 ### 创建草稿与模型管理

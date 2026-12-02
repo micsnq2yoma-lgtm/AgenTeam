@@ -12,6 +12,8 @@ import {
   lookupModelCapability,
   modelSupportsModality,
   lookupProviderModelContextLength,
+  lookupModelPricing,
+  lookupModelCatalogEntries,
   __resetModelCapabilityCacheForTests,
 } from './model-capabilities';
 
@@ -426,5 +428,152 @@ describe('capability-suffix tolerance + per-field merge (#338)', () => {
     expect(applyContextWindowSuffix('[1m]')).toBeUndefined();
     expect(applyContextWindowSuffix('[1M]   ')).toBeUndefined();
     expect(applyContextWindowSuffix('   ')).toBeUndefined();
+  });
+});
+
+// T6 — models.dev joins the registry as source 4: below custom / discovered /
+// preset, above LiteLLM. Exact (provider-bound) matches may fill a provider
+// row's gaps and price turns; cross-provider fallbacks only add capabilities.
+describe('models.dev catalog source', () => {
+  let tmpHome: string;
+  let prevHome: string | undefined;
+  let prevUserProfile: string | undefined;
+
+  const writeCache = (name: string, body: unknown) => {
+    const cacheDir = join(tmpHome, '.agenteam', 'cache');
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(cacheDir, name), JSON.stringify(body));
+  };
+
+  beforeEach(() => {
+    prevHome = process.env.HOME;
+    prevUserProfile = process.env.USERPROFILE;
+    tmpHome = mkdtempSync(join(tmpdir(), 'ma-modelsdev-'));
+    mkdirSync(join(tmpHome, '.agenteam'), { recursive: true });
+    // getHomeDirOrNull reads USERPROFILE on Windows and HOME elsewhere.
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    writeCache('models_dev_api.json', {
+      deepseek: {
+        id: 'deepseek',
+        models: {
+          // Preset ships deepseek-v4-pro with a curated 1M window.
+          'deepseek-v4-pro': {
+            id: 'deepseek-v4-pro',
+            limit: { context: 64_000, output: 8_000 },
+            cost: { input: 0.66, output: 1.98, cache_read: 0.022 },
+            canonical_model_id: 'deepseek/deepseek-v4-pro',
+          },
+          'deepseek-new': {
+            id: 'deepseek-new',
+            name: 'DeepSeek New',
+            modalities: { input: ['text'], output: ['text'] },
+            limit: { context: 500_000, output: 64_000 },
+            cost: { input: 1, output: 2 },
+            canonical_model_id: 'deepseek/deepseek-new',
+          },
+        },
+      },
+      relay: {
+        id: 'relay',
+        models: {
+          'catalog-only-model': {
+            id: 'catalog-only-model',
+            name: 'Catalog Only',
+            modalities: { input: ['text'], output: ['text'] },
+            limit: { context: 400_000, input: 272_000 },
+            cost: { input: 5, output: 5 },
+          },
+        },
+      },
+    });
+    __resetModelCapabilityCacheForTests();
+  });
+
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    __resetModelCapabilityCacheForTests();
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  it('never overrides a preset value, and wins over LiteLLM per field', () => {
+    writeCache('litellm_model_prices.json', {
+      'catalog-only-model': { mode: 'chat', max_input_tokens: 100_000, max_output_tokens: 32_000 },
+    });
+    __resetModelCapabilityCacheForTests();
+
+    expect(lookupModelContextLength('deepseek-v4-pro')).toBe(1_000_000);
+    expect(lookupProviderModelContextLength('deepseek-v4-pro', 'deepseek')).toBe(1_000_000);
+    const cap = lookupModelCapability('catalog-only-model');
+    expect(cap?.contextLength).toBe(400_000);         // models.dev beats LiteLLM's 100K
+    expect(cap?.maxOutputTokens).toBe(32_000);        // gap models.dev left → LiteLLM
+    expect(cap?.source).toBe('modelsdev');
+  });
+
+  it('tightens a catalog window by its input cap but keeps a user-declared window', () => {
+    expect(lookupModelContextLength('catalog-only-model')).toBe(272_000);
+    const providersDir = join(tmpHome, '.agenteam', 'providers');
+    mkdirSync(providersDir, { recursive: true });
+    writeFileSync(
+      join(providersDir, 'mine.json'),
+      JSON.stringify({ id: 'mine', models: [{ model: 'catalog-only-model', contextLength: 400_000 }] }),
+    );
+    __resetModelCapabilityCacheForTests();
+    expect(lookupProviderModelContextLength('catalog-only-model', 'mine')).toBe(400_000);
+  });
+
+  it('fills a provider-owned row only from that provider\'s exact listing (#516)', () => {
+    writeFileSync(
+      join(tmpHome, '.agenteam', 'config.json'),
+      JSON.stringify({ presetCustomModels: { deepseek: [{ model: 'deepseek-new', modelName: 'x', source: 'discovered' }] } }),
+    );
+    const providersDir = join(tmpHome, '.agenteam', 'providers');
+    mkdirSync(providersDir, { recursive: true });
+    writeFileSync(
+      join(providersDir, 'amd.json'),
+      JSON.stringify({ id: 'amd', models: [{ model: 'catalog-only-model' }] }),
+    );
+    __resetModelCapabilityCacheForTests();
+
+    expect(lookupProviderModelContextLength('deepseek-new', 'deepseek')).toBe(500_000);
+    // `amd` owns a context-less row and has no models.dev binding: the relay's
+    // cross-provider listing must not leak into it.
+    expect(lookupProviderModelContextLength('catalog-only-model', 'amd')).toBeUndefined();
+  });
+
+  it('exact text-only listing vetoes images; a cross-provider fallback never does', () => {
+    writeFileSync(
+      join(tmpHome, '.agenteam', 'config.json'),
+      JSON.stringify({ presetCustomModels: { deepseek: [{ model: 'deepseek-new', source: 'discovered' }] } }),
+    );
+    __resetModelCapabilityCacheForTests();
+    expect(modelSupportsModality('deepseek-new', 'image', 'deepseek')).toBe(false);
+    expect(modelSupportsModality('deepseek-new', 'image')).toBe(true);
+    expect(modelSupportsModality('catalog-only-model', 'image')).toBe(true);
+  });
+
+  it('prices only exact matches; fallbacks and unbound providers get no price', () => {
+    expect(lookupModelPricing('deepseek', 'deepseek-v4-pro')).toEqual({
+      input: 0.66, output: 1.98, cacheRead: 0.022, source: 'modelsdev',
+    });
+    expect(lookupModelPricing('deepseek', 'catalog-only-model')).toBeUndefined();
+    expect(lookupModelPricing('tokendance', 'deepseek-v4-pro')).toBeUndefined();
+    expect(lookupModelPricing(undefined, 'deepseek-new')).toBeUndefined();
+
+    const entries = lookupModelCatalogEntries('deepseek', ['deepseek-new', 'catalog-only-model', 'unknown-x']);
+    expect(entries['deepseek-new']).toMatchObject({ match: 'exact', displayName: 'DeepSeek New' });
+    expect(entries['catalog-only-model']).toMatchObject({ match: 'fallback', displayName: 'Catalog Only' });
+    expect(entries['catalog-only-model'].pricing).toBeUndefined();
+    expect(entries['unknown-x']).toBeUndefined();
+  });
+
+  it('ignores an unreadable models.dev cache', () => {
+    writeFileSync(join(tmpHome, '.agenteam', 'cache', 'models_dev_api.json'), '<html>portal</html>');
+    __resetModelCapabilityCacheForTests();
+    expect(lookupModelCapability('catalog-only-model')).toBeUndefined();
+    expect(lookupModelContextLength('deepseek-v4-pro')).toBe(1_000_000);
   });
 });

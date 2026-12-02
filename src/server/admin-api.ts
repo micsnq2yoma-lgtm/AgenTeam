@@ -164,6 +164,7 @@ import { getExternalRuntime, isRuntimeSupported } from './runtimes/factory';
 import { queryRuntimeModels } from './runtimes/external-session';
 import { isManagedCodexRuntimeInstalled } from './runtimes/codex-command-context';
 import { trackServer } from './analytics';
+import { lookupModelCatalogEntries } from './utils/model-capabilities';
 
 /**
  * Infer the analytics `source` for a CLI-originated request.
@@ -1115,6 +1116,26 @@ export async function handleVisionAnalyze(payload: {
 // ---------------------------------------------------------------------------
 // Model Provider Handlers
 // ---------------------------------------------------------------------------
+
+const MAX_CATALOG_LOOKUP_MODELS = 2000;
+
+/**
+ * Renderer-only catalog lookup (Settings → model discovery enrichment). Reads
+ * the Rust-maintained models.dev cache through `model-capabilities.ts`; it
+ * never fetches the network and never mutates Provider configuration.
+ */
+export function handleModelCatalog(payload: {
+  providerId?: unknown;
+  models?: unknown;
+}): AdminResponse {
+  const providerId = typeof payload?.providerId === 'string' ? payload.providerId : undefined;
+  const models = Array.isArray(payload?.models)
+    ? payload.models
+      .filter((model): model is string => typeof model === 'string' && model.length > 0 && model.length <= 256)
+      .slice(0, MAX_CATALOG_LOOKUP_MODELS)
+    : [];
+  return { success: true, data: { entries: lookupModelCatalogEntries(providerId, models) } };
+}
 
 export function handleModelList(): AdminResponse {
   const config = loadConfig();

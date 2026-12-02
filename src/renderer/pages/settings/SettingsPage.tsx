@@ -6276,36 +6276,36 @@ export default function Settings({
                       </div>
                     </div>
 
-                    {/* LiteLLM Model Data Refresh Toggle */}
+                    {/* Model catalog (models.dev + LiteLLM) refresh toggle */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                       <div className="flex items-center justify-between">
                         <div>
                           <h3 className="text-sm font-medium text-[var(--ink)]">
-                            {tSettings('about.developer.liteLlmRefreshTitle')}
+                            {tSettings('about.developer.modelCatalogRefreshTitle')}
                           </h3>
                           <p className="mt-1 text-xs text-[var(--ink-muted)]">
                             {tSettings(
-                              'about.developer.liteLlmRefreshDescription',
+                              'about.developer.modelCatalogRefreshDescription',
                             )}
                           </p>
                         </div>
                         <button
                           onClick={() =>
                             updateConfig({
-                              liteLLMModelDataRefresh: !(
-                                config.liteLLMModelDataRefresh ?? true
+                              modelCatalogRefresh: !(
+                                config.modelCatalogRefresh ?? true
                               ),
                             })
                           }
                           className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                            (config.liteLLMModelDataRefresh ?? true)
+                            (config.modelCatalogRefresh ?? true)
                               ? 'bg-[var(--accent)]'
                               : 'bg-[var(--line-strong)]'
                           }`}
                         >
                           <span
                             className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              (config.liteLLMModelDataRefresh ?? true)
+                              (config.modelCatalogRefresh ?? true)
                                 ? 'translate-x-5'
                                 : 'translate-x-0'
                             }`}

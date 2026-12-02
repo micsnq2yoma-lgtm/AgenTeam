@@ -19,6 +19,7 @@ export type ImageUnderstandingCapabilitySource =
   | 'preset'
   | 'custom'
   | 'discovered'
+  | 'modelsdev'
   | 'litellm';
 
 export interface ImageUnderstandingModelOption {

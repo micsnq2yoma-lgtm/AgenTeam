@@ -532,6 +532,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 - 不能只凭模型营销名称声明超长窗口；需要 beta header、账户等级或付费开关的能力必须由实际 provider offering 表达，默认配置保持 wire-default。
 - registry key 永远存**裸 id**：`[1m]` / 手填空格形 ` 1m` 必须在 ingest + lookup 两侧 strip；不完整 capability 条目要 per-field merge（`mergeCapabilityInto`），per-entry first-wins 会遮蔽已知字段。
 - LiteLLM 的 `provider/model` 只能生成安全的 tail fallback：有不带 provider 的 literal 时按 literal裁决；没有 literal 时只暴露候选一致的字段。禁止按目录顺序或取 max；相同 tail在不同 Provider 上可能代表完全不同能力。
+- models.dev 同理：跨供应商回落以模型自家 listing（`canonical_model_id` 前缀等于 listing provider）为准，否则只暴露候选一致的字段；回落**永不带价格和弃用状态**。价格只来自 Provider 绑定表（`src/shared/model-catalog-providers.ts`）的精确匹配，缺价时不显示成本而不是显示 $0。
 - 模态能力保留 `supported / unsupported / unknown` 三态和逐字段来源。不完整证据的字段缺失不能转成 `false`；tail alias逐模态取共识，冲突保持 unknown。图片理解模型选择以 Provider offering row为 authority，推断信息只能提供正向提示，不能跨 Provider veto。
 
 ---
