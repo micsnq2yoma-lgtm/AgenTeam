@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  quotaProvidersByPressure,
+  quotaSeverity,
+  readingFromClaudeRateLimit,
+  readingsFromCodexRateLimits,
+  subscriptionQuotaProviderFor,
+  tightestQuotaReading,
+  type SubscriptionQuotaReading,
+} from './subscriptionQuota';
+
+const NOW = 1_800_000_000_000;
+
+function reading(over: Partial<SubscriptionQuotaReading>): SubscriptionQuotaReading {
+  return {
+    provider: 'claude',
+    windowKey: 'five_hour',
+    utilization: 10,
+    resetsAt: NOW + 3_600_000,
+    status: 'allowed',
+    windowMinutes: 300,
+    observedAt: NOW,
+    source: 'claude-sdk',
+    ...over,
+  };
+}
+
+describe('readingFromClaudeRateLimit', () => {
+  it('converts the SDK fraction and second timestamps seen in production logs', () => {
+    expect(
+      readingFromClaudeRateLimit(
+        { status: 'allowed_warning', utilization: 0.93, rateLimitType: 'five_hour', resetsAt: 1_796_301_600 },
+        'claude-sdk',
+        NOW,
+      ),
+    ).toEqual({
+      provider: 'claude',
+      windowKey: 'five_hour',
+      utilization: 93,
+      resetsAt: 1_796_301_600_000,
+      status: 'warning',
+      windowMinutes: 300,
+      observedAt: NOW,
+      source: 'claude-sdk',
+    });
+  });
+
+  it('keeps unknown utilization unknown and ignores events without a window', () => {
+    const r = readingFromClaudeRateLimit({ status: 'rejected', rateLimitType: 'seven_day_opus' }, 'claude-code', NOW);
+    expect(r).toMatchObject({ utilization: null, resetsAt: null, status: 'rejected', windowMinutes: 10_080, source: 'claude-code' });
+    expect(readingFromClaudeRateLimit({ status: 'allowed' }, 'claude-sdk', NOW)).toBeNull();
+    expect(readingFromClaudeRateLimit(null, 'claude-sdk', NOW)).toBeNull();
+  });
+});
+
+describe('readingsFromCodexRateLimits', () => {
+  it('maps primary and secondary windows of the app-server snapshot', () => {
+    const readings = readingsFromCodexRateLimits(
+      {
+        rateLimits: {
+          limitId: null,
+          primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_796_300_000 },
+          secondary: { usedPercent: 104, windowDurationMins: 10_080, resetsAt: 1_796_800_000 },
+          planType: 'pro',
+        },
+      },
+      NOW,
+    );
+    expect(readings).toEqual([
+      expect.objectContaining({ provider: 'codex', windowKey: 'codex:primary', utilization: 42, resetsAt: 1_796_300_000_000, windowMinutes: 300, status: null }),
+      // Codex may exceed 100%; a full window is the only reliable "rejected".
+      expect.objectContaining({ windowKey: 'codex:secondary', utilization: 104, status: 'rejected' }),
+    ]);
+    expect(readingsFromCodexRateLimits({ rateLimits: { limitId: 'gpt-6-luna', primary: null } }, NOW)).toEqual([]);
+    expect(readingsFromCodexRateLimits(undefined, NOW)).toEqual([]);
+  });
+});
+
+describe('quota presentation policy', () => {
+  it('classifies severity, and an already reset window is stale rather than full', () => {
+    expect(quotaSeverity(reading({ utilization: 50 }), NOW)).toBe('normal');
+    expect(quotaSeverity(reading({ utilization: 80 }), NOW)).toBe('warning');
+    expect(quotaSeverity(reading({ utilization: 20, status: 'warning' }), NOW)).toBe('warning');
+    expect(quotaSeverity(reading({ utilization: 95 }), NOW)).toBe('critical');
+    expect(quotaSeverity(reading({ utilization: null, status: 'rejected' }), NOW)).toBe('critical');
+    expect(quotaSeverity(reading({ utilization: 100, resetsAt: NOW - 1 }), NOW)).toBe('stale');
+  });
+
+  it('orders the tightest window and provider first', () => {
+    const readings = [
+      reading({ windowKey: 'seven_day', utilization: 40 }),
+      reading({ windowKey: 'five_hour', utilization: 85 }),
+      reading({ provider: 'codex', windowKey: 'codex:primary', utilization: 97, source: 'codex' }),
+      reading({ windowKey: 'seven_day_opus', utilization: 99, resetsAt: NOW - 10 }),
+    ];
+    expect(tightestQuotaReading(readings, 'claude', NOW)?.windowKey).toBe('five_hour');
+    expect(tightestQuotaReading(readings, 'codex', NOW)?.windowKey).toBe('codex:primary');
+    expect(quotaProvidersByPressure(readings, NOW).map(group => group.provider)).toEqual(['codex', 'claude']);
+    expect(quotaProvidersByPressure(readings, NOW)[1].windows.at(-1)?.windowKey).toBe('seven_day_opus');
+  });
+
+  it('maps a session to the subscription it draws on', () => {
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'anthropic-sub' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'codex-sub' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'deepseek' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBeNull();
+  });
+});

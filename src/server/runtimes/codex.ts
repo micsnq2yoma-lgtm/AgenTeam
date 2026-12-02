@@ -1,3 +1,4 @@
+import { readingsFromCodexRateLimits } from '../../shared/subscriptionQuota';
 import { parseAsyncQuestionSet } from '../../shared/asyncUserQuestions';
 // CodexRuntime — drives the Codex CLI as a subprocess via app-server (v0.1.60)
 //
@@ -5899,7 +5900,6 @@ export class CodexRuntime implements AgentRuntime {
       case 'configWarning':
       case 'skills/changed':
       case 'account/updated':
-      case 'account/rateLimits/updated':
       case 'account/login/completed':
       case 'app/list/updated':
       case 'item/mcpToolCall/progress':
@@ -5908,6 +5908,12 @@ export class CodexRuntime implements AgentRuntime {
       case 'thread/unarchived':
         // Not relevant to our event stream — ignore
         return null;
+
+      case 'account/rateLimits/updated': {
+        // Account-level (not per thread): the ChatGPT plan's quota windows.
+        const readings = readingsFromCodexRateLimits(p, Date.now());
+        return readings.length > 0 ? { kind: 'subscription_quota', readings } : null;
+      }
 
       case 'turn/plan/updated':
         return mapCodexTurnPlanUpdatedNotification(p);

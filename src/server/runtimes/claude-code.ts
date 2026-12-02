@@ -6,6 +6,7 @@
 // System prompt: --append-system-prompt-file (file-based; inline would be silently truncated by cmd.exe on Windows)
 // Session: --session-id / --resume
 
+import { readingFromClaudeRateLimit } from '../../shared/subscriptionQuota';
 import { spawn, type Subprocess } from '../utils/subprocess';
 import { writeFileSync , existsSync, unlinkSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
@@ -853,8 +854,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         return null;
       }
 
-      case 'rate_limit_event':
-        return { kind: 'log', level: 'warn', message: 'Rate limited by API' };
+      case 'rate_limit_event': {
+        // Claude Code sends this on every quota change, not only when a
+        // request is refused; it is a reading for the quota panel, never a
+        // warning by itself.
+        const reading = readingFromClaudeRateLimit(msg.rate_limit_info, 'claude-code', Date.now());
+        return reading ? { kind: 'subscription_quota', readings: [reading] } : null;
+      }
 
       default:
         return null;

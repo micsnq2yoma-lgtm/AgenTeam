@@ -1,3 +1,4 @@
+import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { projectMessagePage, type MessagePageRequest } from '../session-transcript/message-page';
@@ -10467,6 +10468,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       setExternalCurrentTurnContextUsage(contextUsage);
       break;
     }
+
+    case 'subscription_quota':
+      reportSubscriptionQuota(event.readings);
+      if (event.readings.some(reading => reading.status === 'rejected')) {
+        console.warn(`[external-runtime] subscription quota reached: ${event.readings.map(r => `${r.provider}/${r.windowKey}`).join(', ')}`);
+      }
+      break;
 
     case 'log':
       if (event.level === 'error') {

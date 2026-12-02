@@ -188,6 +188,10 @@ pub async fn start_management_api() -> Result<u16, String> {
         .route("/api/external-cli/admit", post(external_cli_admit_handler))
         .route("/api/session/text-page", post(session_text_page_handler))
         .route(
+            "/api/subscription-quota/report",
+            post(subscription_quota_report_handler),
+        )
+        .route(
             "/api/knowledge/validate-bindings",
             post(knowledge::validate_bindings),
         )
@@ -468,6 +472,20 @@ enum SessionReadProjection {
 }
 
 const SESSION_OWNER_READ_ATTEMPTS: u8 = 2;
+
+#[derive(serde::Deserialize)]
+struct SubscriptionQuotaReport {
+    readings: Vec<crate::subscription_quota::QuotaReading>,
+}
+
+/// Session Sidecars report the quota windows a vendor event just told them
+/// about; the app-level store keeps the newest reading per window.
+async fn subscription_quota_report_handler(
+    Json(report): Json<SubscriptionQuotaReport>,
+) -> Json<serde_json::Value> {
+    crate::subscription_quota::record_and_publish(report.readings);
+    Json(serde_json::json!({"ok": true}))
+}
 
 async fn session_text_page_handler(
     Json(request): Json<SessionTextPageRequest>,

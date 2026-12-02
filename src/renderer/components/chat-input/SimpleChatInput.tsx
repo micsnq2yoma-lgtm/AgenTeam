@@ -75,6 +75,8 @@ import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
 import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
+import SubscriptionQuotaIndicator, { SubscriptionQuotaNotice } from '../SubscriptionQuotaIndicator';
+import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
 import { useAttachmentHandling } from './hooks/useAttachmentHandling';
 import {
   deleteComposerDraft,
@@ -232,6 +234,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 }, ref) {
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
+  // The subscription plan this session draws on (null for API-key and other providers).
+  const quotaProvider = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize
   // effect and the textarea `rows` / min/max style props. Keep as a single
   // derived constant so a later tweak (e.g. bump to 4) propagates everywhere
@@ -1388,6 +1392,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           override with `pointer-events-auto`. */}
       {!isLauncherMode && (
         <div className="pointer-events-none mb-2 flex w-full max-w-3xl items-end justify-end gap-2 empty:hidden">
+          {quotaProvider && (
+            <SubscriptionQuotaNotice
+              provider={quotaProvider}
+              onSwitchModel={() => {
+                if (showConfigLockedReason()) return;
+                setShowModelMenu(true);
+              }}
+            />
+          )}
           {agentStatusSlot}
           {queuedMessages.length > 0 && (
             <QueuedMessagesPanel
@@ -2135,6 +2148,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 dismissModelMenuLayer();
               }
             }}>
+              {/* 订阅额度（自取数，只显示本会话使用的订阅） */}
+              {quotaProvider && <SubscriptionQuotaIndicator provider={quotaProvider} />}
               {/* PRD 0.2.32 — context 用量指示器（自取数 slot，model 按钮左侧） */}
               {contextIndicator}
               {/* Model Dropdown with Provider Selector */}
