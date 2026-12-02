@@ -782,4 +782,56 @@ describe('useChatScrollController', () => {
     act(() => result.current.onItemsRendered());
     expect(corrections()).toHaveLength(0);
   });
+
+  it('tracks isAwayFromBottom across at-bottom true -> false -> true without changing followEnabledRef', () => {
+    const scroller = document.createElement('div');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1200 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    let scrollTop = 800;
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = value; },
+    });
+    controls.scrollerRef.current = scroller;
+    controls.followEnabledRef.current = false;
+
+    const { result } = renderHook(() => useChatScrollController({
+      messages: [msg('m1')],
+      isActive: true,
+      sessionId: 's-away',
+    }));
+
+    act(() => {
+      result.current.attachScroller(scroller);
+      result.current.onViewportAdmissionChanged(true, 0);
+    });
+    expect(result.current.isAwayFromBottom).toBe(false);
+
+    // Within 200px threshold (distance = 80px) -> button stays hidden even when Virtuoso reports atBottom=false.
+    scrollTop = 720;
+    act(() => result.current.handleAtBottomChange(false));
+    expect(result.current.isAwayFromBottom).toBe(false);
+    expect(controls.followEnabledRef.current).toBe(false);
+
+    // Scroll further up past 200px threshold (distance = 260px) -> button appears.
+    scrollTop = 540;
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(result.current.isAwayFromBottom).toBe(true);
+    expect(controls.followEnabledRef.current).toBe(false);
+
+    // Return to bottom -> button hides immediately, followEnabledRef untouched by isAwayFromBottom.
+    scrollTop = 800;
+    act(() => result.current.handleAtBottomChange(true));
+    expect(result.current.isAwayFromBottom).toBe(false);
+    expect(controls.followEnabledRef.current).toBe(false);
+
+    // Non-scrollable short container -> stays false even if atBottom(false) fires.
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 400 });
+    scrollTop = 0;
+    act(() => result.current.handleAtBottomChange(false));
+    expect(result.current.isAwayFromBottom).toBe(false);
+  });
 });
