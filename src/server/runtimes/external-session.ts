@@ -4290,14 +4290,20 @@ async function _doStartExternalSession(options: {
       'no-live-process',
     );
   }
+  // An image-only turn arrives as `initialMessage: ""` plus images. Pre-warm is
+  // the only start without user input (initialMessage undefined, no images).
+  // Testing `options.initialMessage` for truthiness alone silently dropped an
+  // image-only first turn and leaked its dispatch promotion.
+  const hasInitialInput = Boolean(options.initialMessage) || (options.initialImages?.length ?? 0) > 0;
+  const initialText = options.initialMessage ?? '';
   // The process may emit its native identity before the first product message creates metadata.
-  const deferInitialAdmission = !!options.initialMessage && (runtimeType === 'antigravity'
+  const deferInitialAdmission = hasInitialInput && (runtimeType === 'antigravity'
     || !!(options.dispatchPromotion && options.requiredSystemSkill));
   const canMaterializeDeferredBirth = options.metadataBirthPending
     || !['im', 'agent-channel', 'registeredAgent'].includes(options.scenario.type);
   if (
     shouldTrackPendingExternalSessionBirth({
-      hasInitialMessage: !!options.initialMessage && !(deferInitialAdmission && canMaterializeDeferredBirth),
+      hasInitialMessage: hasInitialInput && !(deferInitialAdmission && canMaterializeDeferredBirth),
       hasResumeSessionId: Boolean(options.resumeSessionId),
       hasMetadata: Boolean(existingMetadataAtStart),
     })
@@ -4319,7 +4325,7 @@ async function _doStartExternalSession(options: {
   // Detect pre-warm: prewarmExternalSession calls us with initialMessage=undefined.
   // Stamp this onto the session_init broadcast so the frontend doesn't enter the
   // "loading" state for a process that hasn't started processing any turn yet.
-  setExternalPrewarmingSession(!options.initialMessage);
+  setExternalPrewarmingSession(!hasInitialInput);
   setExternalTurnCompleted(false);
   setExternalLastTurnSucceeded(false); // Reset — success only set after turn_complete
   resetTurnAccumulators();
@@ -4352,7 +4358,7 @@ async function _doStartExternalSession(options: {
   const initialOperationGeneration = getExternalOperationGeneration();
   let persistInitialQuestionReply: (() => Promise<void>) | undefined;
   const admitInitialMessage = async (): Promise<string | undefined> => {
-    if (!options.initialMessage || turnAdmissionActivated) return;
+    if (!hasInitialInput || turnAdmissionActivated) return;
     const messageOperation = options.messageOperation;
     if (!messageOperation) {
       throw new Error(
@@ -4372,19 +4378,19 @@ async function _doStartExternalSession(options: {
             ? options.scenario.surface
             : undefined,
       });
-    options.initialRuntimeMessage = await prepareExternalChannelInput(options.initialRuntimeMessage ?? options.initialMessage, messageOperation.context);
+    options.initialRuntimeMessage = await prepareExternalChannelInput(options.initialRuntimeMessage ?? initialText, messageOperation.context);
     options.channelDelivery = messageOperation.context.channelDelivery;
     assertExternalTurnPromotionCurrent(options.dispatchPromotion ?? null);
     commitExternalChannelInput(messageOperation.context);
     const channelDelivery = options.channelDelivery ?? NO_CHANNEL_DELIVERY;
     const userChannelProjection = projectExternalUserChannelAdmission(
       channelDelivery,
-      options.initialMessage,
+      initialText,
       options.initialImages,
     );
     const activityFacts = options.activityFacts ?? {
       origin: turnAnalyticsOrigin,
-      inputText: options.initialMessage,
+      inputText: initialText,
       systemMaintenanceKind: getExternalSessionMetadata(options.sessionId)
         ?.systemMaintenanceKind,
     };
@@ -4463,7 +4469,7 @@ async function _doStartExternalSession(options: {
     analyticsSource: options.analyticsSource ?? options.scenario.type,
     analyticsOrigin: options.analyticsOrigin ?? null,
   });
-  if (!options.initialMessage) {
+  if (!hasInitialInput) {
     currentTurnAnalyticsSource = null;
     currentTurnAnalyticsOrigin = null;
   }
@@ -4603,7 +4609,7 @@ async function _doStartExternalSession(options: {
   let startedProcess: RuntimeProcess | null = null;
   let terminalSettledByStop = false;
   try {
-    if (options.initialMessage && !deferInitialAdmission) {
+    if (hasInitialInput && !deferInitialAdmission) {
       const clientUserMessageId = await admitInitialMessage();
       if (!options.dispatchPromotion) {
         if (!clientUserMessageId) {
@@ -4612,7 +4618,7 @@ async function _doStartExternalSession(options: {
           );
         }
         runtimeInitialTurn = {
-          message: options.initialRuntimeMessage ?? options.initialMessage,
+          message: options.initialRuntimeMessage ?? initialText,
           clientUserMessageId,
           images: options.initialImages,
         };
@@ -4748,7 +4754,7 @@ async function _doStartExternalSession(options: {
       }
       await runtime.sendMessage(
         process,
-        options.initialRuntimeMessage ?? options.initialMessage!,
+        options.initialRuntimeMessage ?? initialText,
         options.initialImages,
         { clientUserMessageId },
       );
@@ -4763,7 +4769,7 @@ async function _doStartExternalSession(options: {
     }
     if (
       options.dispatchPromotion &&
-      options.initialMessage &&
+      hasInitialInput &&
       !deferredInitialDispatched
     ) {
       assertExternalTurnPromotionCurrent(options.dispatchPromotion);
@@ -4773,7 +4779,7 @@ async function _doStartExternalSession(options: {
       });
       await runtime.sendMessage(
         process,
-        options.initialRuntimeMessage ?? options.initialMessage,
+        options.initialRuntimeMessage ?? initialText,
         options.initialImages,
         {
           clientUserMessageId:
@@ -4907,6 +4913,16 @@ async function _doStartExternalSession(options: {
     }
     // Re-throw so the HTTP handler returns an error response
     throw failure;
+  } finally {
+    // A dispatch promotion must never outlive its start. Any path that neither
+    // dispatched nor settled it (e.g. the process exited before dispatch) would
+    // otherwise reject every later turn with "another turn is being promoted"
+    // until the Sidecar restarts. Settling is idempotent.
+    if (options.dispatchPromotion && isExternalTurnPromotionCurrent(options.dispatchPromotion)) {
+      finishExternalTurnPromotion(options.dispatchPromotion, {
+        status: startedProcess ? 'terminated' : 'not-dispatched',
+      });
+    }
   }
 }
 

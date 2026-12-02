@@ -2140,6 +2140,44 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
+  it('dispatches an image-only turn after the Runtime exited and keeps the Session usable', async () => {
+    // Regression: resuming an exited Runtime for `text: ""` + images skipped
+    // dispatch (falsy initialMessage) and leaked the dispatch promotion, so every
+    // later turn failed with "external_busy: another turn is being promoted".
+    const harness = await createHarness([
+      { kind: 'success', text: 'first answer' },
+      { kind: 'success', text: 'image answer' },
+      { kind: 'success', text: 'text answer' },
+    ]);
+    const sessionId = 'session-image-only-after-exit';
+    const workspacePath = join(harness.home, 'workspace');
+    const first = await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'first'));
+    await expect(first.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await harness.externalSession.stopExternalSession();
+
+    const send = harness.runtime.sendMessage.bind(harness.runtime);
+    const nativeSends: Array<{ message: string; images: number }> = [];
+    vi.spyOn(harness.runtime, 'sendMessage').mockImplementation(async (process, message, images, options) => {
+      nativeSends.push({ message, images: images?.length ?? 0 });
+      return send(process, message, images, options);
+    });
+    const image = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, workspacePath, ''),
+      images: [{ kind: 'inline_base64', name: 'shot.png', mimeType: 'image/png', data: 'aW1hZ2U=' }],
+    });
+    expect(image.error).toBeUndefined();
+    await expect(image.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(nativeSends).toEqual([{ message: '', images: 1 }]);
+
+    const next = await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'after image'));
+    expect(next.error).toBeUndefined();
+    await expect(next.dispatchAcceptance).resolves.toEqual({ accepted: true });
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    expect(nativeSends.map(sent => sent.message)).toEqual(['', 'after image']);
+  });
+
   it('resumes a healthy 0.146 Product Session with the current Host dispatcher', async () => {
     const harness = await createHarness(
       [{ kind: 'success', text: 'historical session continued' }],
