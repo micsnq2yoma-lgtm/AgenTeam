@@ -51,7 +51,7 @@ describe('QueryNavigator', () => {
     expect(navigate).toHaveBeenCalledWith('1000');
   });
 
-  it('anchors the tick rail to the left edge of the message area', () => {
+  it('anchors the tick rail to the left edge and hides via container query when the chat panel is narrow', () => {
     const scrollContainerRef = { current: document.createElement('div') };
 
     const { container } = render(
@@ -66,8 +66,9 @@ describe('QueryNavigator', () => {
       />,
     );
 
-    expect(container.firstElementChild).toHaveClass('left-4');
+    expect(container.firstElementChild).toHaveClass('left-4', 'hidden', '@[54rem]/chat-content:flex');
     expect(container.firstElementChild).not.toHaveClass('right-4');
+    expect(container.firstElementChild).not.toHaveClass('md:flex');
   });
 
   it('does not count task notifications toward the navigator threshold', () => {

@@ -201,8 +201,6 @@ export function useChatScrollController({
       if (el && el.scrollHeight > el.clientHeight) {
         const distanceFromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
         away = distanceFromBottom >= AWAY_FROM_BOTTOM_THRESHOLD_PX;
-      } else {
-        away = true;
       }
     }
     const activeSessionId = sessionIdRef.current;

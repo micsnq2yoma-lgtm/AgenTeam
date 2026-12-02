@@ -6516,10 +6516,10 @@ export default function Chat({
             </div>
           </div>
 
-          {/* Content area with relative positioning for floating input */}
+          {/* Content area with relative positioning for floating input and container-query sizing for QueryNavigator */}
           <div
             ref={chatContentRef}
-            className="relative flex flex-1 flex-col overflow-hidden"
+            className="@container/chat-content relative flex flex-1 flex-col overflow-hidden"
             {...dragHandlers}
           >
             {/* In-page text finder — Cmd/Ctrl+F */}

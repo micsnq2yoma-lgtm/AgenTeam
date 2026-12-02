@@ -245,7 +245,7 @@ const QueryNavigator = memo(function QueryNavigator({
   return (
     <div
       data-query-navigator
-      className="pointer-events-none absolute bottom-0 left-4 top-0 z-30 hidden items-center md:flex"
+      className="pointer-events-none absolute bottom-0 left-4 top-0 z-30 hidden items-center @[54rem]/chat-content:flex"
     >
       {/* Unified left-edge rail: ticks stay anchored on the left; brief previews unfold to the right */}
       <div

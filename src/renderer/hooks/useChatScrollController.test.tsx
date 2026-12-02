@@ -827,5 +827,11 @@ describe('useChatScrollController', () => {
     act(() => result.current.handleAtBottomChange(true));
     expect(result.current.isAwayFromBottom).toBe(false);
     expect(controls.followEnabledRef.current).toBe(false);
+
+    // Non-scrollable short container -> stays false even if atBottom(false) fires.
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 400 });
+    scrollTop = 0;
+    act(() => result.current.handleAtBottomChange(false));
+    expect(result.current.isAwayFromBottom).toBe(false);
   });
 });
