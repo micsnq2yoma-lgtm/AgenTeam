@@ -2882,7 +2882,17 @@ mod tests {
                     .unwrap(),
                 "r"
             );
-            assert_eq!(self.replies.lock().await.slot_count(), 0);
+            // `dispatch_event` deliberately runs `on_terminal` outside the
+            // router lock and only then re-locks to unregister the slot, so
+            // the callback can be observed before the slot is gone. Wait for
+            // that follow-up instead of racing the consumer task.
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while self.replies.lock().await.slot_count() != 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the terminal slot must be unregistered after its callback");
             assert!(self.terminal.try_recv().is_err());
         }
 
