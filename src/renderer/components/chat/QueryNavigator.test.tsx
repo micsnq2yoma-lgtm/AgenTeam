@@ -41,8 +41,9 @@ describe('QueryNavigator', () => {
       scrollContainerRef={{ current: document.createElement('div') }}
       pauseAutoScroll={vi.fn()} onNavigateToQuery={navigate} />);
     expect(container.querySelectorAll('button').length).toBeLessThan(40);
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]')!;
     const list = container.querySelector<HTMLElement>('.overflow-y-auto')!;
-    fireEvent.mouseEnter(list.parentElement!);
+    fireEvent.mouseEnter(rail);
     fireEvent.scroll(list, { target: { scrollTop: 34000 } });
     expect(container.querySelectorAll('button').length).toBeLessThan(40);
     const target = Array.from(container.querySelectorAll('button')).find(row => row.textContent === 'Question 1000');
@@ -50,7 +51,7 @@ describe('QueryNavigator', () => {
     expect(navigate).toHaveBeenCalledWith('1000');
   });
 
-  it('keeps the rail clear of the native message scrollbar gutter', () => {
+  it('anchors the tick rail to the left edge and hides via container query when the chat panel is narrow', () => {
     const scrollContainerRef = { current: document.createElement('div') };
 
     const { container } = render(
@@ -65,8 +66,9 @@ describe('QueryNavigator', () => {
       />,
     );
 
-    expect(container.firstElementChild).toHaveClass('right-4');
-    expect(container.firstElementChild).not.toHaveClass('right-0');
+    expect(container.firstElementChild).toHaveClass('left-4', 'hidden', '@[54rem]/chat-content:flex');
+    expect(container.firstElementChild).not.toHaveClass('right-4');
+    expect(container.firstElementChild).not.toHaveClass('md:flex');
   });
 
   it('does not count task notifications toward the navigator threshold', () => {
@@ -190,5 +192,61 @@ describe('QueryNavigator', () => {
 
     expect(container).toHaveTextContent('Visible follow-up');
     expect(container).not.toHaveTextContent('hidden schedule state');
+  });
+
+  it('shows a floating multi-line preview card for the pointed item and switches smoothly between items', () => {
+    const navigate = vi.fn();
+    const q1 = '第一条提问：请帮我分析这份架构文档里的三个关键问题，并给出具体的修改建议。';
+    const q2 = '第二条提问：请对比 React 19 和 React 18 在 useSyncExternalStore 行为上的差异。\n\n并列出常见的坑。';
+    const q3 = '第三条提问：帮我总结今天的改动。';
+
+    const { container } = render(
+      <QueryNavigator
+        messages={[userMessage('u1', q1), userMessage('u2', q2), userMessage('u3', q3)]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]')!;
+    // Collapsed by default: no floating preview card.
+    expect(container.querySelector('[data-query-preview-card]')).toBeNull();
+
+    // Hover rail and point at first item -> preview card displays first item's full text.
+    fireEvent.mouseEnter(rail);
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
+    expect(buttons).toHaveLength(3);
+    fireEvent.mouseEnter(buttons[0]);
+
+    const card1 = container.querySelector('[data-query-preview-card]');
+    expect(card1).not.toBeNull();
+    expect(card1).toHaveAttribute('data-query-preview-id', 'u1');
+    expect(card1).toHaveTextContent(q1);
+    // Non-pointed rows only render single-line truncated brief spans.
+    expect(buttons[1].querySelector('[data-query-brief]')).toHaveClass('truncate');
+
+    // Slide pointer to second item -> preview card switches to normalized second item text.
+    fireEvent.mouseEnter(buttons[1]);
+    const card2 = container.querySelector('[data-query-preview-card]');
+    expect(card2).toHaveAttribute('data-query-preview-id', 'u2');
+    expect(card2?.textContent).toContain('第二条提问：请对比 React 19');
+    expect(card2?.textContent).toContain('并列出常见的坑。');
+    expect(card2?.textContent).not.toContain('\n\n');
+
+    // Clicking a row navigates via onNavigateToQuery.
+    fireEvent.click(buttons[1]);
+    expect(navigate).toHaveBeenCalledWith('u2');
+
+    // Mouse leave collapses rail and hides preview card.
+    fireEvent.mouseLeave(rail);
+    expect(container.querySelector('[data-query-preview-card]')).toBeNull();
+
+    // Keyboard focus on a row also shows the preview card while expanded.
+    fireEvent.mouseEnter(rail);
+    fireEvent.focus(buttons[2]);
+    const card3 = container.querySelector('[data-query-preview-card]');
+    expect(card3).toHaveAttribute('data-query-preview-id', 'u3');
+    expect(card3).toHaveTextContent(q3);
   });
 });
