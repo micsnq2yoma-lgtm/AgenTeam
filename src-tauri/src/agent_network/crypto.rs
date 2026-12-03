@@ -750,7 +750,7 @@ pub(crate) mod tests {
     #[test]
     fn dpop_uses_stable_rfc7638_key_and_canonical_method_uri_and_token_hash() {
         let key = DevicePrivateKey::generate().unwrap();
-        let url = url::Url::parse("https://relay.myagents.test/v1/devices?cursor=ignored#ignored")
+        let url = url::Url::parse("https://relay.example.invalid/v1/devices?cursor=ignored#ignored")
             .unwrap();
         let proof = key
             .dpop("GET", &url, "isolated-token", Some("test-nonce"))
@@ -764,7 +764,7 @@ pub(crate) mod tests {
         assert!(header["jwk"].get("d").is_none());
         let claims: serde_json::Value =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(segments[1]).unwrap()).unwrap();
-        assert_eq!(claims["htu"], "https://relay.myagents.test/v1/devices");
+        assert_eq!(claims["htu"], "https://relay.example.invalid/v1/devices");
         assert_eq!(claims["htm"], "GET");
         assert_eq!(claims["nonce"], "test-nonce");
         assert_eq!(
@@ -837,7 +837,7 @@ pub(crate) mod tests {
     #[ignore = "Explicit OS integration: creates and deletes isolated real system credentials"]
     fn network_os_credentials_persist_scope_and_never_replace_a_generation() {
         let scope = KeyScope {
-            issuer: "https://isolated-credentials.myagents.invalid".into(),
+            issuer: "https://isolated-credentials.example.invalid".into(),
             environment: "development".into(),
             service_id: uuid::Uuid::new_v4().to_string(),
             principal_id: "isolated-test-owner".into(),

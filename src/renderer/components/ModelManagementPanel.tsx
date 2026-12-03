@@ -36,7 +36,6 @@ import {
 } from '@/utils/modelSettingsForm';
 import { PRESET_PROVIDERS, mergePresetModelWithCustomEntry, splitProviderModelInput, type Provider, type ModelEntity, type AppConfig, type PresetModelEntry, type PresetModelSettings } from '@/config/types';
 import {
-  fetchProviderModels,
   enrichExistingModelsFromDiscovery,
   toModelEntity,
   formatTokenCount,
@@ -343,7 +342,7 @@ export default function ModelManagementPanel({
     await onRefresh();
     setPendingCustomModel(null);
     setCustomInput(remainingInputIds.join(', '));
-  }, [pendingCustomModel, createManualModelEntity, customInputModelIds, activeModelIds, provider, onUpdateCustomProvider, onRefresh, discoveredModels, apiKey, t]);
+  }, [pendingCustomModel, createManualModelEntity, customInputModelIds, activeModelIds, provider, onUpdateCustomProvider, onRefresh]);
 
   const handleToggleEdit = useCallback((modelId: string) => {
     setPendingCustomModel(null);
