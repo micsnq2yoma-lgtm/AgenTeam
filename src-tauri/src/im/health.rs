@@ -225,6 +225,26 @@ fn write_health_state(path: &Path, state: &ImHealthState) -> Result<(), String> 
         .map_err(|error| format!("Failed to write health state: {error}"))
 }
 
+/// Clear persisted `active_sessions` in a channel's `state.json` while keeping
+/// `peer_session_history` intact. Used when moving a channel to another Project
+/// so old workspace bindings cannot carry over while history stays preserved.
+pub(super) fn clear_persisted_active_sessions_preserving_history(
+    path: &Path,
+) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let content = std::fs::read_to_string(path)
+        .map_err(|error| format!("Failed to read health state: {error}"))?;
+    let mut state: ImHealthState = serde_json::from_str(strip_bom(&content)).unwrap_or_default();
+    if state.active_sessions.is_empty() {
+        return Ok(());
+    }
+    state.active_sessions.clear();
+    state.last_persisted = chrono::Utc::now().to_rfc3339();
+    write_health_state(path, &state)
+}
+
 fn summarize_active_sessions(sessions: &[ImActiveSession]) -> String {
     sessions
         .iter()

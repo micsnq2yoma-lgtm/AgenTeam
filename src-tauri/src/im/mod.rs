@@ -25,6 +25,7 @@ mod inbound_metadata;
 mod model_commands;
 mod peer_names;
 mod platform_capabilities;
+mod project_commands;
 pub mod reply_router;
 pub mod router;
 pub mod runtime_change;

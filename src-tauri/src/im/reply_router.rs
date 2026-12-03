@@ -24,12 +24,64 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::adapter::{self, ImStreamAdapter};
-use super::types::{AskUserQuestionPayload, ImDeliveryProtocol, ImSourceType};
+use super::types::{
+    AnnouncedReplyContext, AskUserQuestionPayload, ImDeliveryProtocol, ImSourceType,
+};
 use super::{
     finalize_block, format_draft_text, has_sentence_boundary, GroupStreamContext, PendingApproval,
     PendingApprovals, PendingQuestion, PendingQuestions, THINKING_PLACEHOLDER,
 };
 use crate::{ulog_error, ulog_info, ulog_warn};
+
+pub const CONTEXT_BANNER_PREFIX: &str = "📁 ";
+
+/// One-line context banner prepended to the first visible private-chat AI reply
+/// after project, session, or model changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyContextBanner {
+    pub text: String,
+    pub context: AnnouncedReplyContext,
+}
+
+pub fn format_context_banner(project_name: &str, session_label: &str, model_label: &str) -> String {
+    format!(
+        "📁 {} · 💬 {} · 🤖 {}",
+        project_name, session_label, model_label
+    )
+}
+
+/// Split an injected context banner line from the reply body so native Feishu
+/// cards can place the banner in the card header without duplicating it.
+pub fn split_context_banner(text: &str) -> Option<(&str, &str)> {
+    let (first_line, rest) = text.split_once("\n\n")?;
+    if first_line.starts_with(CONTEXT_BANNER_PREFIX)
+        && first_line.contains(" · 💬 ")
+        && first_line.contains(" · 🤖 ")
+    {
+        Some((first_line, rest))
+    } else {
+        None
+    }
+}
+
+fn is_no_reply_text(text: &str) -> bool {
+    matches!(text.trim(), "NO_REPLY" | "<NO_REPLY>")
+}
+
+fn is_silent_or_empty_reply_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty() || is_no_reply_text(trimmed)
+}
+
+fn could_be_no_reply_prefix(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && ("NO_REPLY".starts_with(trimmed) || "<NO_REPLY>".starts_with(trimmed))
+}
+
+fn prepend_context_banner(banner: &str, body: &str) -> String {
+    format!("{}\n\n{}", banner, body)
+}
 
 fn terminal_text(data: Option<&Value>) -> Option<&str> {
     data.and_then(|value| {
@@ -111,6 +163,8 @@ pub struct ReplySlot {
     admission_finished: bool,
     terminal_callback_claimed: bool,
     producer_terminal: Option<Value>,
+    context_banner: Option<ReplyContextBanner>,
+    banner_prepended: bool,
 }
 
 impl ReplySlot {
@@ -150,6 +204,8 @@ impl ReplySlot {
             admission_finished: false,
             terminal_callback_claimed: false,
             producer_terminal: None,
+            context_banner: None,
+            banner_prepended: false,
         }
     }
 }
@@ -161,6 +217,7 @@ pub struct ReplyRouter {
     lifecycle: Option<ReplyLifecycle>,
     pending_approvals: PendingApprovals,
     pending_questions: PendingQuestions,
+    last_announced_context: Option<AnnouncedReplyContext>,
 }
 
 impl ReplyRouter {
@@ -173,7 +230,37 @@ impl ReplyRouter {
             lifecycle: None,
             pending_approvals,
             pending_questions,
+            last_announced_context: None,
         }
+    }
+
+    pub(crate) fn sync_last_announced_context(&mut self, ctx: Option<AnnouncedReplyContext>) {
+        if self.last_announced_context.is_none() {
+            self.last_announced_context = ctx;
+        }
+    }
+
+    pub(crate) fn set_context_banner(&mut self, request_id: &str, banner: ReplyContextBanner) {
+        if let Some(slot) = self.slots.get_mut(request_id) {
+            // Never attach context banners to group chats.
+            if slot.source_type == ImSourceType::Private {
+                slot.context_banner = Some(banner);
+            }
+        }
+    }
+
+    fn effective_banner<'a>(
+        last_announced: Option<&AnnouncedReplyContext>,
+        slot: &'a ReplySlot,
+    ) -> Option<&'a ReplyContextBanner> {
+        if slot.source_type != ImSourceType::Private {
+            return None;
+        }
+        let banner = slot.context_banner.as_ref()?;
+        if last_announced == Some(&banner.context) {
+            return None;
+        }
+        Some(banner)
     }
 
     /// Pre-register a slot when /api/im/enqueue accepts the request.
@@ -374,6 +461,7 @@ impl ReplyRouter {
                         .and_then(Value::as_str)
                         .map(String::from),
                     silent: true,
+                    announced_context: None,
                 });
             }
             return None;
@@ -403,6 +491,7 @@ impl ReplyRouter {
                 return Some(TerminalOutcome {
                     session_id: None,
                     silent: true,
+                    announced_context: None,
                 });
             }
         }
@@ -562,9 +651,12 @@ impl ReplyRouter {
         adapter: &A,
         sidecar_port: u16,
     ) -> Option<TerminalOutcome> {
+        let last_announced = self.last_announced_context.clone();
         let slot = self.slots.get_mut(request_id)?;
         let chat_id = slot.chat_id.clone();
         let data = event.get("data");
+        let banner_text = Self::effective_banner(last_announced.as_ref(), slot)
+            .map(|b| b.text.clone());
 
         match event_type {
             // Bus emits 'delta' (per-token streaming text). The accumulated text
@@ -577,13 +669,28 @@ impl ReplyRouter {
                 }
                 slot.block_text.push_str(chunk);
 
+                let draft_source = if !slot.any_text_sent
+                    && !slot.banner_prepended
+                    && !is_silent_or_empty_reply_text(&slot.block_text)
+                    && !could_be_no_reply_prefix(&slot.block_text)
+                {
+                    if let Some(ref banner) = banner_text {
+                        prepend_context_banner(banner, &slot.block_text)
+                    } else {
+                        slot.block_text.clone()
+                    }
+                } else {
+                    slot.block_text.clone()
+                };
+
                 // First meaningful text → create draft message (if adapter supports edit)
                 if adapter.supports_edit()
                     && slot.draft_id.is_none()
                     && !slot.block_text.trim().is_empty()
+                    && !could_be_no_reply_prefix(&slot.block_text)
                     && has_sentence_boundary(&slot.block_text)
                 {
-                    let display = format_draft_text(&slot.block_text, adapter.max_message_length());
+                    let display = format_draft_text(&draft_source, adapter.max_message_length());
                     if let Ok(Some(id)) =
                         adapter.send_message_returning_id(&chat_id, &display).await
                     {
@@ -599,7 +706,7 @@ impl ReplyRouter {
                     if slot.last_edit.elapsed() >= throttle {
                         slot.last_edit = Instant::now();
                         let display =
-                            format_draft_text(&slot.block_text, adapter.max_message_length());
+                            format_draft_text(&draft_source, adapter.max_message_length());
                         let _ = adapter.edit_message(&chat_id, did, &display).await;
                     }
                 }
@@ -619,12 +726,22 @@ impl ReplyRouter {
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| slot.block_text.clone());
-                if final_text.trim().is_empty() {
+                if final_text.trim().is_empty() || is_no_reply_text(&final_text) {
                     if let Some(ref did) = slot.draft_id {
                         let _ = adapter.delete_message(&chat_id, did).await;
                     }
                 } else {
-                    finalize_block(adapter, &chat_id, slot.draft_id.clone(), &final_text).await;
+                    let rendered = if !slot.any_text_sent && !slot.banner_prepended {
+                        if let Some(ref banner) = banner_text {
+                            slot.banner_prepended = true;
+                            prepend_context_banner(banner, &final_text)
+                        } else {
+                            final_text.clone()
+                        }
+                    } else {
+                        final_text.clone()
+                    };
+                    finalize_block(adapter, &chat_id, slot.draft_id.clone(), &rendered).await;
                     slot.any_text_sent = true;
                 }
                 slot.last_block_text = std::mem::take(&mut slot.block_text);
@@ -639,9 +756,13 @@ impl ReplyRouter {
                 // the peer_session, not from the event payload. Returning None here
                 // tells the caller "use the existing peer_session_id".
                 let trimmed_last = slot.last_block_text.trim();
-                let is_no_reply = (slot.group_activation_always
+                let trimmed_current = slot.block_text.trim();
+                let is_no_reply = ((slot.group_activation_always
                     || matches!(slot.source_type, ImSourceType::Group))
-                    && (trimmed_last == "<NO_REPLY>" || trimmed_last == "NO_REPLY");
+                    && (is_no_reply_text(trimmed_last) || is_no_reply_text(trimmed_current)))
+                    || (!slot.any_text_sent
+                        && (is_no_reply_text(trimmed_current)
+                            || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last))));
 
                 if is_no_reply {
                     if let Some(ref did) = slot.draft_id {
@@ -654,18 +775,23 @@ impl ReplyRouter {
                     return Some(TerminalOutcome {
                         session_id: None,
                         silent: true,
+                        announced_context: None,
                     });
                 }
 
                 // Flush any remaining block text
-                if !slot.block_text.trim().is_empty() {
-                    finalize_block(
-                        adapter,
-                        &chat_id,
-                        slot.draft_id.clone(),
-                        &slot.block_text.clone(),
-                    )
-                    .await;
+                if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
+                    let rendered = if !slot.any_text_sent && !slot.banner_prepended {
+                        if let Some(ref banner) = banner_text {
+                            slot.banner_prepended = true;
+                            prepend_context_banner(banner, &slot.block_text)
+                        } else {
+                            slot.block_text.clone()
+                        }
+                    } else {
+                        slot.block_text.clone()
+                    };
+                    finalize_block(adapter, &chat_id, slot.draft_id.clone(), &rendered).await;
                     slot.any_text_sent = true;
                 } else if let Some(ref did) = slot.draft_id {
                     let _ = adapter.delete_message(&chat_id, did).await;
@@ -684,10 +810,19 @@ impl ReplyRouter {
                         let _ = adapter.send_message(&chat_id, "(No response)").await;
                     }
                 }
+                let announced_context = if slot.banner_prepended {
+                    slot.context_banner.as_ref().map(|b| b.context.clone())
+                } else {
+                    None
+                };
                 slot.is_done = true;
+                if let Some(ref ctx) = announced_context {
+                    self.last_announced_context = Some(ctx.clone());
+                }
                 Some(TerminalOutcome {
                     session_id: None,
                     silent: false,
+                    announced_context,
                 })
             }
 
@@ -797,6 +932,7 @@ impl ReplyRouter {
                 Some(TerminalOutcome {
                     session_id: None,
                     silent: false,
+                    announced_context: None,
                 })
             }
 
@@ -823,9 +959,12 @@ impl ReplyRouter {
                 .await;
         }
 
+        let last_announced = self.last_announced_context.clone();
         let slot = self.slots.get_mut(request_id)?;
         let chat_id = slot.chat_id.clone();
         let data = event.get("data");
+        let banner_text = Self::effective_banner(last_announced.as_ref(), slot)
+            .map(|b| b.text.clone());
 
         if !slot.reply_dispatch_started {
             if let Err(error) = adapter.start_reply_dispatch(request_id).await {
@@ -852,10 +991,22 @@ impl ReplyRouter {
                     return None;
                 }
                 slot.block_text.push_str(chunk);
+                let partial_text = if !slot.any_text_sent
+                    && !is_silent_or_empty_reply_text(&slot.block_text)
+                    && !could_be_no_reply_prefix(&slot.block_text)
+                {
+                    if let Some(ref banner) = banner_text {
+                        prepend_context_banner(banner, &slot.block_text)
+                    } else {
+                        slot.block_text.clone()
+                    }
+                } else {
+                    slot.block_text.clone()
+                };
                 if let Some(stream_id) = slot.stream_id.as_deref() {
                     slot.sequence += 1;
                     if let Err(error) = adapter
-                        .update_reply_stream(stream_id, &slot.block_text, slot.sequence, false)
+                        .update_reply_stream(stream_id, &partial_text, slot.sequence, false)
                         .await
                     {
                         ulog_error!(
@@ -867,7 +1018,7 @@ impl ReplyRouter {
                     }
                 } else {
                     match adapter
-                        .start_reply_stream(request_id, &chat_id, &slot.block_text)
+                        .start_reply_stream(request_id, &chat_id, &partial_text)
                         .await
                     {
                         Ok(stream_id) if !stream_id.is_empty() => {
@@ -899,6 +1050,9 @@ impl ReplyRouter {
                         );
                     }
                 }
+                if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
+                    slot.any_text_sent = true;
+                }
                 slot.last_block_text = std::mem::take(&mut slot.block_text);
                 slot.sequence = 0;
                 None
@@ -917,10 +1071,11 @@ impl ReplyRouter {
         request_id: &str,
         adapter: &A,
     ) -> Option<TerminalOutcome> {
+        let last_announced = self.last_announced_context.clone();
         let slot = self.slots.get_mut(request_id)?;
         let event_type = event["type"].as_str()?;
         let automatic = slot.delivery_mode.allows_automatic();
-        let payloads = if automatic {
+        let mut payloads = if automatic {
             event
                 .pointer("/data/finalPayloads")
                 .filter(|value| value.is_array())
@@ -933,6 +1088,29 @@ impl ReplyRouter {
                 .await;
             json!([])
         };
+        let mut has_visible_text = false;
+        let mut pending_announced_context: Option<AnnouncedReplyContext> = None;
+        if event_type == "complete" && automatic {
+            let banner = Self::effective_banner(last_announced.as_ref(), slot).cloned();
+            if let Some(arr) = payloads.as_array_mut() {
+                for item in arr.iter_mut() {
+                    let visible = item
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| !is_silent_or_empty_reply_text(t));
+                    if visible {
+                        has_visible_text = true;
+                        if let Some(ref b) = banner {
+                            if let Some(orig) = item.get("text").and_then(Value::as_str) {
+                                item["text"] = json!(prepend_context_banner(&b.text, orig));
+                                pending_announced_context = Some(b.context.clone());
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
         let admission = if event_type == "complete" {
             adapter.complete_reply_dispatch(request_id, &payloads).await
         } else {
@@ -945,7 +1123,7 @@ impl ReplyRouter {
                 .abort_reply_dispatch(request_id, event_type, &payload)
                 .await
         };
-        match admission {
+        let accepted = match admission {
             Err(error) => {
                 ulog_warn!("[reply-router] OpenClaw terminal handoff pending requestId={} terminal={}: {}; retaining original outcome for recovery",
                     request_id, event_type, error);
@@ -954,6 +1132,7 @@ impl ReplyRouter {
             Ok(adapter::ReplyDispatchAdmission::DispatchMissing) => {
                 ulog_warn!("[reply-router] OpenClaw delivery unknown requestId={} terminal={}: original dispatcher no longer exists",
                     request_id, event_type);
+                false
             }
             Ok(adapter::ReplyDispatchAdmission::Accepted) => {
                 ulog_info!(
@@ -961,18 +1140,28 @@ impl ReplyRouter {
                     request_id,
                     event_type
                 );
+                true
             }
-        }
+        };
         slot.is_done = true;
+        let announced_context = if accepted {
+            pending_announced_context
+        } else {
+            None
+        };
+        if let Some(ref ctx) = announced_context {
+            self.last_announced_context = Some(ctx.clone());
+        }
         let silent = !automatic
+            || (event_type == "complete" && !has_visible_text)
             || (event_type == "complete"
                 && slot.group_activation_always
                 && payloads.as_array().is_some_and(|values| {
                     values.iter().any(|payload| {
-                        matches!(
-                            payload.get("text").and_then(Value::as_str).map(str::trim),
-                            Some("<NO_REPLY>" | "NO_REPLY")
-                        )
+                        payload
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(is_no_reply_text)
                     })
                 }));
         Some(TerminalOutcome {
@@ -985,6 +1174,7 @@ impl ReplyRouter {
                     .map(String::from)
             },
             silent,
+            announced_context,
         })
     }
 
@@ -996,9 +1186,12 @@ impl ReplyRouter {
         adapter: &A,
         sidecar_port: u16,
     ) -> Option<TerminalOutcome> {
+        let last_announced = self.last_announced_context.clone();
         let slot = self.slots.get_mut(request_id)?;
         let chat_id = slot.chat_id.clone();
         let data = event.get("data");
+        let banner_text = Self::effective_banner(last_announced.as_ref(), slot)
+            .map(|b| b.text.clone());
 
         match event_type {
             "delta" => {
@@ -1008,22 +1201,49 @@ impl ReplyRouter {
                 }
                 slot.block_text.push_str(chunk);
 
+                let stream_text = if !slot.any_text_sent
+                    && !slot.banner_prepended
+                    && !is_silent_or_empty_reply_text(&slot.block_text)
+                    && !could_be_no_reply_prefix(&slot.block_text)
+                {
+                    if let Some(ref banner) = banner_text {
+                        prepend_context_banner(banner, &slot.block_text)
+                    } else {
+                        slot.block_text.clone()
+                    }
+                } else {
+                    slot.block_text.clone()
+                };
+
                 if slot.stream_id.is_none()
                     && !slot.block_text.trim().is_empty()
+                    && !could_be_no_reply_prefix(&slot.block_text)
                     && has_sentence_boundary(&slot.block_text)
                 {
-                    if let Ok(sid) = adapter.start_stream(&chat_id, &slot.block_text).await {
+                    if let Ok(sid) = adapter.start_stream(&chat_id, &stream_text).await {
                         if !sid.is_empty() {
                             slot.stream_id = Some(sid);
                             slot.sequence = 1;
                             slot.any_text_sent = true;
                             slot.first_content_sent = true;
+                            if banner_text.is_some() {
+                                slot.banner_prepended = true;
+                            }
                         }
                     }
                 } else if let Some(ref sid) = slot.stream_id {
                     slot.sequence += 1;
+                    let text_for_chunk = if slot.banner_prepended {
+                        if let Some(ref banner) = banner_text {
+                            prepend_context_banner(banner, &slot.block_text)
+                        } else {
+                            slot.block_text.clone()
+                        }
+                    } else {
+                        slot.block_text.clone()
+                    };
                     let _ = adapter
-                        .stream_chunk(&chat_id, sid, &slot.block_text, slot.sequence, false)
+                        .stream_chunk(&chat_id, sid, &text_for_chunk, slot.sequence, false)
                         .await;
                 }
                 None
@@ -1057,12 +1277,28 @@ impl ReplyRouter {
                     .filter(|s| !s.is_empty())
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| slot.block_text.clone());
-                if !final_text.trim().is_empty() {
+                if !final_text.trim().is_empty() && !is_no_reply_text(&final_text) {
+                    let rendered = if (!slot.any_text_sent || slot.stream_id.is_some())
+                        && (!slot.banner_prepended || slot.stream_id.is_some())
+                    {
+                        if let Some(ref banner) = banner_text {
+                            if !slot.banner_prepended || slot.stream_id.is_some() {
+                                slot.banner_prepended = true;
+                                prepend_context_banner(banner, &final_text)
+                            } else {
+                                final_text.clone()
+                            }
+                        } else {
+                            final_text.clone()
+                        }
+                    } else {
+                        final_text.clone()
+                    };
                     if let Some(ref sid) = slot.stream_id {
-                        let _ = adapter.finalize_stream(&chat_id, sid, &final_text).await;
+                        let _ = adapter.finalize_stream(&chat_id, sid, &rendered).await;
                         slot.any_text_sent = true;
                     } else {
-                        let _ = adapter.send_message(&chat_id, &final_text).await;
+                        let _ = adapter.send_message(&chat_id, &rendered).await;
                         slot.any_text_sent = true;
                     }
                 } else if let Some(ref sid) = slot.stream_id {
@@ -1077,8 +1313,12 @@ impl ReplyRouter {
             "complete" => {
                 // C5 fix: see edit-based path. session_id NOT taken from event payload.
                 let trimmed_last = slot.last_block_text.trim();
-                let is_no_reply = slot.group_activation_always
-                    && (trimmed_last == "<NO_REPLY>" || trimmed_last == "NO_REPLY");
+                let trimmed_current = slot.block_text.trim();
+                let is_no_reply = (slot.group_activation_always
+                    && (is_no_reply_text(trimmed_last) || is_no_reply_text(trimmed_current)))
+                    || (!slot.any_text_sent
+                        && (is_no_reply_text(trimmed_current)
+                            || (trimmed_current.is_empty() && is_no_reply_text(trimmed_last))));
                 if is_no_reply {
                     if let Some(ref sid) = slot.stream_id {
                         let _ = adapter.abort_stream(&chat_id, sid).await;
@@ -1090,18 +1330,27 @@ impl ReplyRouter {
                     return Some(TerminalOutcome {
                         session_id: None,
                         silent: true,
+                        announced_context: None,
                     });
                 }
 
-                if !slot.block_text.trim().is_empty() {
-                    if let Some(ref sid) = slot.stream_id {
-                        let _ = adapter
-                            .finalize_stream(&chat_id, sid, &slot.block_text.clone())
-                            .await;
+                if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
+                    let rendered = if (!slot.any_text_sent && !slot.banner_prepended)
+                        || (slot.stream_id.is_some() && slot.banner_prepended)
+                    {
+                        if let Some(ref banner) = banner_text {
+                            slot.banner_prepended = true;
+                            prepend_context_banner(banner, &slot.block_text)
+                        } else {
+                            slot.block_text.clone()
+                        }
                     } else {
-                        let _ = adapter
-                            .send_message(&chat_id, &slot.block_text.clone())
-                            .await;
+                        slot.block_text.clone()
+                    };
+                    if let Some(ref sid) = slot.stream_id {
+                        let _ = adapter.finalize_stream(&chat_id, sid, &rendered).await;
+                    } else {
+                        let _ = adapter.send_message(&chat_id, &rendered).await;
                     }
                     slot.any_text_sent = true;
                 } else if let Some(ref sid) = slot.stream_id {
@@ -1121,10 +1370,19 @@ impl ReplyRouter {
                         let _ = adapter.send_message(&chat_id, "(No response)").await;
                     }
                 }
+                let announced_context = if slot.banner_prepended {
+                    slot.context_banner.as_ref().map(|b| b.context.clone())
+                } else {
+                    None
+                };
                 slot.is_done = true;
+                if let Some(ref ctx) = announced_context {
+                    self.last_announced_context = Some(ctx.clone());
+                }
                 Some(TerminalOutcome {
                     session_id: None,
                     silent: false,
+                    announced_context,
                 })
             }
 
@@ -1210,6 +1468,7 @@ impl ReplyRouter {
                 Some(TerminalOutcome {
                     session_id: None,
                     silent: false,
+                    announced_context: None,
                 })
             }
 
@@ -1419,6 +1678,9 @@ pub struct TerminalOutcome {
     pub session_id: Option<String>,
     /// Group "always" mode NO_REPLY → don't surface to the user (silent close).
     pub silent: bool,
+    /// When a private-chat context banner was prepended to a visible reply and
+    /// delivered, records the context that must be persisted as announced.
+    pub announced_context: Option<AnnouncedReplyContext>,
 }
 
 /// Thin wrapper enabling sharing a `ReplyRouter` across `ImEventConsumer`
@@ -1476,6 +1738,13 @@ mod tests {
     impl RecordingAdapter {
         fn sent_messages(&self) -> Vec<(String, String)> {
             self.sent_messages.lock().unwrap().clone()
+        }
+
+        fn sent_texts(&self) -> Vec<String> {
+            self.sent_messages()
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect()
         }
 
         fn reply_operations(&self) -> Vec<serde_json::Value> {
@@ -2301,6 +2570,7 @@ mod tests {
                 ConsumerLifetime {
                     cancel: cancel.clone(),
                     retire_when_idle: retired,
+                    preserve_producer: Arc::new(AtomicBool::new(false)),
                     manager: manager.clone(),
                     generation,
                 },
@@ -3056,5 +3326,225 @@ mod tests {
         ));
         replacement.unregister("next").await;
         probe.close().await;
+    }
+
+    #[tokio::test]
+    async fn context_banner_native_first_unchanged_changed_group_silent_error_and_merged_turn() {
+        use super::{format_context_banner, ReplyContextBanner};
+        use crate::im::types::AnnouncedReplyContext;
+
+        let adapter = RecordingAdapter::default();
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+
+        let ctx_v1 = AnnouncedReplyContext {
+            project_id: "proj-a".into(),
+            session_id: "sess-1".into(),
+            model: "claude-sonnet-4-6".into(),
+        };
+        let banner_v1 = ReplyContextBanner {
+            text: format_context_banner("AgenTeam", "首页重构", "claude-sonnet-4-6"),
+            context: ctx_v1.clone(),
+        };
+
+        // 1. First private reply includes banner and reports announced_context.
+        assert!(router.register("r1".into(), "c1".into(), "m1".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r1", banner_v1.clone());
+        router.dispatch(&json!({"requestId":"r1","type":"delta","data":"你好。"}), &adapter, 0).await;
+        let out = router.dispatch(&json!({"requestId":"r1","type":"complete","data":{}}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context.as_ref(), Some(&ctx_v1));
+        assert!(adapter.sent_texts().iter().any(|t| t == &format!("{}\n\n你好。", banner_v1.text)));
+        router.unregister("r1").await;
+
+        // 2. Unchanged context: second reply omits banner and does not re-announce.
+        assert!(router.register("r2".into(), "c1".into(), "m2".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r2", banner_v1.clone());
+        router.dispatch(&json!({"requestId":"r2","type":"delta","data":"第二条。"}), &adapter, 0).await;
+        let out = router.dispatch(&json!({"requestId":"r2","type":"complete","data":{}}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context, None);
+        assert_eq!(adapter.sent_texts().last().unwrap(), "第二条。");
+        router.unregister("r2").await;
+
+        // 3. After /new, /model, /project, or handover (session_id / model / project_id changes),
+        //    failed / cancelled / NO_REPLY / empty turns must NOT prepend or update announced_context.
+        let ctx_v2 = AnnouncedReplyContext {
+            project_id: "proj-b".into(),
+            session_id: "sess-2".into(),
+            model: "gpt-5".into(),
+        };
+        let banner_v2 = ReplyContextBanner {
+            text: format_context_banner("Backend", "sess-2", "gpt-5"),
+            context: ctx_v2.clone(),
+        };
+
+        // 3a. NO_REPLY does not prepend or advance announced context.
+        assert!(router.register("r-noreply".into(), "c1".into(), "m3".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r-noreply", banner_v2.clone());
+        router.dispatch(&json!({"requestId":"r-noreply","type":"delta","data":"NO_REPLY"}), &adapter, 0).await;
+        let out = router.dispatch(&json!({"requestId":"r-noreply","type":"complete","data":{}}), &adapter, 0).await.unwrap();
+        assert!(out.silent);
+        assert_eq!(out.announced_context, None);
+        router.unregister("r-noreply").await;
+
+        // 3b. Error turn does not prepend or advance announced context.
+        assert!(router.register("r-err".into(), "c1".into(), "m4".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r-err", banner_v2.clone());
+        let out = router.dispatch(&json!({"requestId":"r-err","type":"error","data":"boom"}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context, None);
+        assert!(!adapter.sent_texts().last().unwrap().contains("📁"));
+        router.unregister("r-err").await;
+
+        // 3c. Cancelled turn does not prepend or advance announced context.
+        assert!(router.register("r-cancel".into(), "c1".into(), "m5".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r-cancel", banner_v2.clone());
+        let out = router.dispatch(&json!({"requestId":"r-cancel","type":"cancelled","data":"user"}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context, None);
+        assert_eq!(adapter.sent_texts().last().unwrap(), "🛑 已取消");
+        router.unregister("r-cancel").await;
+
+        // 3d. Merged turn secondary request (empty finalPayloads) does not prepend or advance.
+        assert!(router.register("r-merged-2".into(), "c1".into(), "m6".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r-merged-2", banner_v2.clone());
+        let out = router.dispatch(&json!({"requestId":"r-merged-2","type":"complete","data":{"finalPayloads":[]}}), &adapter, 0).await.unwrap();
+        assert!(out.silent);
+        assert_eq!(out.announced_context, None);
+        router.unregister("r-merged-2").await;
+
+        // 3e. Now the real visible reply after change DOES prepend banner_v2 once.
+        assert!(router.register("r-real".into(), "c1".into(), "m7".into(), ImSourceType::Private, None, None, None));
+        router.set_context_banner("r-real", banner_v2.clone());
+        router.dispatch(&json!({"requestId":"r-real","type":"delta","data":"切换成功后的回复。"}), &adapter, 0).await;
+        let out = router.dispatch(&json!({"requestId":"r-real","type":"complete","data":{}}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context.as_ref(), Some(&ctx_v2));
+        assert_eq!(adapter.sent_texts().last().unwrap(), &format!("{}\n\n切换成功后的回复。", banner_v2.text));
+        router.unregister("r-real").await;
+
+        // 4. Group chats never prepend context banners even if set_context_banner is called.
+        let mut group_router = ReplyRouter::new(Default::default(), Default::default());
+        assert!(group_router.register("g1".into(), "grp".into(), "mg1".into(), ImSourceType::Group, None, None, None));
+        group_router.set_context_banner("g1", banner_v2.clone());
+        group_router.dispatch(&json!({"requestId":"g1","type":"delta","data":"群回复。"}), &adapter, 0).await;
+        let out = group_router.dispatch(&json!({"requestId":"g1","type":"complete","data":{}}), &adapter, 0).await.unwrap();
+        assert_eq!(out.announced_context, None);
+        assert_eq!(adapter.sent_texts().last().unwrap(), "群回复。");
+        group_router.unregister("g1").await;
+    }
+
+    #[tokio::test]
+    async fn context_banner_openclaw_bridge_prepends_first_visible_final_payload_and_skips_merged_empty() {
+        use super::{format_context_banner, ReplyContextBanner};
+        use crate::im::types::AnnouncedReplyContext;
+
+        let adapter = RecordingAdapter::default();
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let ctx = AnnouncedReplyContext {
+            project_id: "proj-a".into(),
+            session_id: "sess-oc".into(),
+            model: "claude-opus-4-6".into(),
+        };
+        let banner = ReplyContextBanner {
+            text: format_context_banner("AgenTeam", "Bridge对话", "claude-opus-4-6"),
+            context: ctx.clone(),
+        };
+
+        // Primary request in a merged turn gets the banner on stream + finalPayloads[0].
+        assert!(router.register("oc-1".into(), "c1".into(), "m1".into(), ImSourceType::Private, None, None, Some(ImDeliveryProtocol::OpenClawReply)));
+        router.set_context_banner("oc-1", banner.clone());
+        assert!(router.register("oc-2".into(), "c1".into(), "m2".into(), ImSourceType::Private, None, None, Some(ImDeliveryProtocol::OpenClawReply)));
+        router.set_context_banner("oc-2", banner.clone());
+
+        router.dispatch(&json!({"requestId":"oc-1","type":"delta","data":"桥接回复"}), &adapter, 0).await;
+        let out1 = router.dispatch(&json!({"requestId":"oc-1","type":"complete","data":{"finalPayloads":[{"text":"桥接回复"}]}}), &adapter, 0).await.unwrap();
+        assert!(!out1.silent);
+        assert_eq!(out1.announced_context.as_ref(), Some(&ctx));
+
+        // Secondary merged request has empty finalPayloads → silent, no banner, no second announcement.
+        let out2 = router.dispatch(&json!({"requestId":"oc-2","type":"complete","data":{"finalPayloads":[]}}), &adapter, 0).await.unwrap();
+        assert!(out2.silent);
+        assert_eq!(out2.announced_context, None);
+
+        let ops = adapter.reply_operations();
+        let oc1_complete = ops.iter().find(|op| op["kind"] == "complete" && op["requestId"] == "oc-1").unwrap();
+        assert_eq!(
+            oc1_complete["finalPayloads"][0]["text"],
+            format!("{}\n\n桥接回复", banner.text)
+        );
+        let oc2_complete = ops.iter().find(|op| op["kind"] == "complete" && op["requestId"] == "oc-2").unwrap();
+        assert_eq!(oc2_complete["finalPayloads"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn project_switch_preserve_producer_detaches_consumer_without_cancelling_source_session() {
+        let adapter = Arc::new(RecordingAdapter::default());
+        let mut probe = ConsumerProbe::start(adapter.clone()).await;
+        // Simulate `/project` switch shutdown: mark preserve_producer before cancelling consumer.
+        {
+            let guard = probe.consumers.lock().await;
+            let handle = guard.get("peer").unwrap();
+            handle
+                .preserve_producer
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            handle
+                .cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        probe.stopped().await;
+        // Source Sidecar must NOT receive /api/im/cancel so the accepted turn finishes normally.
+        assert!(
+            probe.cancellations.lock().unwrap().is_empty(),
+            "project switch must not cancel an already-admitted source Session turn"
+        );
+        probe.close().await;
+    }
+
+    #[test]
+    fn legacy_im_state_without_last_announced_context_loads_and_roundtrips_new_field() {
+        use crate::im::types::{AnnouncedReplyContext, ImHealthState};
+
+        // Legacy state.json without `lastAnnouncedContext` deserializes cleanly.
+        let legacy_json = json!({
+            "botUsername": "my_bot",
+            "status": "stopped",
+            "uptimeSeconds": 0,
+            "lastMessageAt": null,
+            "activeSessions": [],
+            "peerSessionHistory": [{
+                "sessionKey": "agent:a:telegram:private:1",
+                "sourceType": "private",
+                "sourceId": "1",
+                "sourceDisplayName": "Alice",
+                "workspacePath": "/ws/a",
+                "sessionIds": ["s1"]
+            }],
+            "errorMessage": null,
+            "restartCount": 0,
+            "bufferedMessages": 0,
+            "lastPersisted": "2026-12-01T00:00:00Z"
+        });
+        let parsed: ImHealthState = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(parsed.peer_session_history.len(), 1);
+        assert!(parsed.peer_session_history[0].last_announced_context.is_none());
+
+        // Round-trip through SessionRouter preserves last_announced_context.
+        let mut router = crate::im::router::SessionRouter::new_for_agent(
+            std::path::PathBuf::from("/ws/a"),
+            "a".into(),
+        );
+        router.restore_peer_history(parsed.peer_session_history);
+        let ctx = AnnouncedReplyContext {
+            project_id: "proj-a".into(),
+            session_id: "s1".into(),
+            model: "claude-sonnet-4-6".into(),
+        };
+        router.set_last_announced_context("agent:a:telegram:private:1", ctx.clone());
+        let wire = serde_json::to_string(&router.peer_history()).unwrap();
+        let mut restored = crate::im::router::SessionRouter::new_for_agent(
+            std::path::PathBuf::from("/ws/a"),
+            "a".into(),
+        );
+        restored.restore_peer_history(serde_json::from_str(&wire).unwrap());
+        assert_eq!(
+            restored.last_announced_context("agent:a:telegram:private:1"),
+            Some(ctx)
+        );
     }
 }
