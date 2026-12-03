@@ -7,6 +7,8 @@
 | 目录 / 文件 | 状态 |
 |---|---|
 | [`knowledge_base/`](./knowledge_base/) | 知识库：K0–K21 已合并；开发与验收由知识库协作者负责，见 [`HANDOFF.md`](./knowledge_base/HANDOFF.md)。M3–M5 阶段验收待执行 |
+| [`dsh_retirement/HANDOFF.md`](./dsh_retirement/HANDOFF.md) | 下线 Integrated DSH：已交接给协作者，分支 `dev/dsh-retirement` |
+| [`skill_data_dir/HANDOFF.md`](./skill_data_dir/HANDOFF.md) | Skill 个人数据目录（更新不覆盖用户数据）：已交接给协作者，分支 `dev/skill-data-dir` |
 | [`im_project_switch/DISCUSSION.md`](./im_project_switch/DISCUSSION.md) | IM 切换项目与多项目通知：评估已存档，待用户决策，未开发 |
 | [`launcher-runtime-selection-design.md`](./launcher-runtime-selection-design.md) | 启动页运行时选择的设计说明；`Launcher.tsx` 与其测试引用 |
 | [`upstream_cdn_migration.md`](./upstream_cdn_migration.md) | 下载组件（Codex 运行时、CLIProxy、Cuse）从 `download.myagents.io` 迁到自有服务器并换用自有签名密钥；交给负责服务器配置的协作者，提示词见文末 §8；未开工 |

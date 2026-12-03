@@ -39,6 +39,7 @@ import {
   getExternalMcpEffectiveSnapshot,
   getExternalCurrentTurnIdentity,
   getProductExtensionConfigSnapshot,
+  getExternalEffectivePermissionMode,
   getLastExternalAssistantText,
   handleExternalOfficialToolIdsChange,
   handleExternalProxyConfigChange,
@@ -352,6 +353,7 @@ export function createExternalSessionEngine(): SessionEngine {
           ? getEffectiveOfficialToolIdsForSession(workspacePath, session)
           : [],
         permissionMode: getExternalSessionPermissionMode(),
+        effectivePermissionMode: getExternalEffectivePermissionMode(),
         providerId: session?.providerExecutionIdentity?.providerId ?? null,
         providerRoute: null,
         providerExecutionIdentity: session?.providerExecutionIdentity ?? null,

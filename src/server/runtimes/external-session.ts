@@ -98,6 +98,7 @@ import {
 } from './workspace-instructions';
 import {
   runtimeSupportsPrewarm,
+  getDefaultRuntimePermissionMode,
   type RuntimeEnvPolicy,
   type RuntimeExtensionDiagnostics,
   type RuntimePermissionDiagnostics,
@@ -302,6 +303,7 @@ import {
   hasExternalQueuedMessageByOwner,
   hasExternalQueuedOperations,
   hasQueuedExternalConfigOperation,
+  discardQueuedExternalPermissionConfig,
   isCurrentExternalOperationGeneration,
   isExternalOperationDrainInFlight,
   isExternalQueueGenerationStaleError,
@@ -342,14 +344,14 @@ import {
   getExternalLifecycleWorkspacePath,
   getExternalRuntimeSessionId,
   getExternalSystemInitPayloadSnapshot,
-  getExternalUserRequestedStop,
+  getExternalStopInProgress,
   getExternalLiveRevision,
   getExternalRuntimeGeneration,
   isExternalLifecycleRunning,
   isExternalLifecycleStarting,
-  markExternalUserRequestedStop,
+  markExternalStopInProgress,
   nextExternalLiveRevision,
-  resetExternalUserRequestedStop,
+  resetExternalStopInProgress,
   resetExternalLifecycleState,
   setExternalActiveProcess,
   setExternalActiveRuntime,
@@ -600,17 +602,9 @@ export function summarizeExternalRuntimeMessageForLog(value: unknown): string {
 }
 
 // ─── Module state ───
-// #307: set true while stopExternalSession() is tearing down the process (user
-// pressed Stop / config-change restart / session takeover). When the killed
-// subprocess then emits its terminal session_complete (subtype='error' from the
-// non-zero exit, or an error_during_execution result), the session_complete
-// handler consults this flag to SUPPRESS the chat:agent-error / chat:message-error
-// banner — an abort we initiated is not a real failure. Mirrors the builtin path's
-// isAbortedTerminalReason()/isInterruptingResponse gate. terminal_reason alone is
-// insufficient here: CC `-p` has no mid-turn interrupt, so Stop = SIGTERM kill,
-// whose synthetic session_complete carries no terminal_reason. Consumed (reset to
-// false) the first time the handler reads it, with a backstop reset at session start.
-let watchdogTimer: ReturnType<typeof setInterval> | null = null; // Hung process detection (suspension-aware interval)
+// Host teardown owns settlement until process termination is confirmed.
+// Native kill callbacks must not reinterpret failure as user Stop.
+let watchdogTimer: ReturnType<typeof setInterval> | null = null;
 
 let externalTurnSeq = 0;
 let currentTurnTraceId = '';
@@ -1682,6 +1676,7 @@ function broadcastExternalSubagentLifecycle(
 
 function finalizeExternalSubagentLifecycleProjection(
   status: 'failed' | 'interrupted',
+  scope: 'turn' | 'process' = 'turn',
 ): void {
   const observedAt = Date.now();
   for (const update of finalizeExternalSubagentLifecyclesForTurn({
@@ -1694,10 +1689,10 @@ function finalizeExternalSubagentLifecycleProjection(
     );
   }
   const product = getExternalProductContent();
-  if (!product?.currentTurn) return;
+  if (!product || (scope === 'turn' && !product.currentTurn)) return;
   for (const message of product.writer.projection.messages.values()) {
     if (
-      message.turnId !== product.currentTurn.id ||
+      (scope === 'turn' && message.turnId !== product.currentTurn?.id) ||
       !Array.isArray(message.content)
     )
       continue;
@@ -2361,14 +2356,10 @@ function resetWatchdog(): void {
     console.error(
       `[external-session] Watchdog: no runtime activity for ${minutes} minutes of active time, killing process`,
     );
-    if (!isExternalTurnCompleted()) {
-      broadcast('chat:agent-error', {
-        message: `External runtime timed out (no activity for ${minutes} minutes)`,
-      });
-      broadcast('chat:message-error', 'External runtime timed out');
-      fireExternalImCallback('error', buildImErrorPayload('External runtime timed out'));
-    }
-    void stopExternalSession({ reason: 'failure' });
+    void stopExternalSession({
+      reason: 'failure',
+      error: `External runtime timed out (no activity for ${minutes} minutes). Work did not complete. Continue or retry to resume.`,
+    });
   }, WATCHDOG_INTERVAL_MS);
   watchdogTimer.unref?.();
 }
@@ -2386,7 +2377,7 @@ function clearWatchdogIfDispatchSettled(): void {
 }
 
 function recordRuntimeActivity(): void {
-  if (getExternalUserRequestedStop()) return;
+  if (getExternalStopInProgress()) return;
   if (isExternalTurnCompleted()) {
     // Extend only an already monitored send; idle/prewarm never acquires a timer.
     if (watchdogTimer && hasExternalSendInFlight()) externalWatchdog.markActivity();
@@ -2614,6 +2605,7 @@ function recordExternalCompletionTerminal(
     sessionId: getExternalLifecycleSessionId(),
     workspacePath: getExternalLifecycleWorkspacePath(),
     status,
+    fallbackOrigin: getExternalLifecycleAnalyticsOrigin() ?? undefined,
   });
 }
 
@@ -2624,17 +2616,19 @@ function notifyFailedExternalTurn(
 ): SessionCompletionTerminal | null {
   const metrics = consumeExternalTurnMetrics();
   const product = getExternalProductContent();
-  if (product) {
+  if (product?.currentTurn?.status === 'running') {
     getTranscriptPresentation()?.closeText();
     getTranscriptPresentation()?.closeThinking();
     product.finishTurn('error', { ...metrics, completionState: 'partial', terminalStatus: 'error', runtimeTurnAnchor: getExternalRuntimeTurnAnchor() ?? undefined });
+    // This Product-only row survives Tab detachment and Sidecar release. It has
+    // no native response/rewind anchor and does not replace partial work.
+    product.appendDiagnostic(`Error: ${error}`);
+    product.writer.requestCommit();
   }
   const completionTerminal = recordExternalCompletionTerminal('error');
   const activityFacts = getExternalTurnActivityFacts();
-  const finalization = persistExternalTerminalActivity(
-    activityFacts,
-    text,
-  ).finally(() => clearExternalTurnActivityFacts(activityFacts));
+  const finalization = persistExternalTerminalActivity(activityFacts, text)
+    .finally(() => clearExternalTurnActivityFacts(activityFacts));
   trackExternalTurnFinalization(finalization);
   notifyExternalTurnOutcome(
     terminalGeneration,
@@ -3081,6 +3075,22 @@ export async function updateExternalRuntimeConfig(
     ) ||
     externalSessionMutationInFlight ||
     hasPendingAntigravityWork();
+  const active = getExternalActivePair();
+  if (runtime === 'antigravity' && active && !active.process.exited
+    && keys.length === 1 && normalized.permissionMode !== undefined
+    && (source === 'desktop' || source === 'runtime-config')
+    && !getExternalStopInProgress()
+    && !externalSessionMutationInFlight && !isExternalTurnFinalizationInFlight()
+    && !isExternalOperationDrainInFlight()
+    && !active.process.requiresPermissionModeRestart?.(normalized.permissionMode)) {
+    applyDesiredExternalRuntimeConfigPatch(normalized);
+    // Supersede only intent already queued at this admission point. New
+    // operations admitted while the RPC awaits retain their own config.
+    discardQueuedExternalPermissionConfig();
+    const result = await applyExternalRuntimeConfigToActiveProcess(normalized, source);
+    return { success: !result.error, runtime, status: 'applied',
+      warnings: [...skippedWarnings, ...result.warnings], ...(result.error ? { error: result.error } : {}) };
+  }
   const noop = isExternalRuntimeConfigPatchNoopAgainstDesired(normalized, {
     allowLiveReportedModel: !shouldDefer,
   });
@@ -3332,9 +3342,10 @@ export function getExternalLiveAssistantMessage(): SessionMessage | null {
 
 function persistExternalPartialAssistantProjection(
   terminalStatus: 'stopped' | 'error',
+  diagnostic?: string,
 ): Promise<void> {
   const content = buildCurrentAssistantSnapshotContent();
-  if (!content && !getExternalProductContent()) return Promise.resolve();
+  if (!content && !diagnostic && !getExternalProductContent()) return Promise.resolve();
   const turnStartTime = getExternalTurnStartTime();
   const persistence = appendAndPersistExternalAssistantTurn({
     sessionId: getExternalLifecycleSessionId(),
@@ -3351,6 +3362,7 @@ function persistExternalPartialAssistantProjection(
         : undefined,
     completionState: 'partial',
     terminalStatus,
+    legacyDiagnostic: diagnostic,
   }).then((result) => {
     if (!result.ok) {
       throw new Error(
@@ -3780,6 +3792,13 @@ export async function handleExternalSessionEnabledPluginsChange(
   return reconcileProductExtensionSnapshot('plugins');
 }
 
+export function getExternalEffectivePermissionMode(): string | undefined {
+  const active = getExternalActivePair();
+  if (getCurrentRuntimeType() !== 'antigravity') return undefined;
+  return active && !active.process.exited ? active.process.getEffectivePermissionMode?.()
+    : getExternalRuntimeDesiredPermissionMode() || getDefaultRuntimePermissionMode('antigravity');
+}
+
 export function getProductExtensionConfigSnapshot(): {
   mcpServerIds: string[] | null;
   agentNames: string[] | null;
@@ -4148,7 +4167,7 @@ async function _doStartExternalSession(options: {
   const runtimeSource = getCurrentRuntimeSource();
   const runtime = getExternalRuntime(runtimeType);
   setExternalActiveRuntime(runtime);
-  resetExternalUserRequestedStop();
+  resetExternalStopInProgress();
 
   // Issue #194 — resolve agent envPolicy from disk if caller didn't pass it
   // explicitly. Most call sites (sendExternalMessage, prewarm) don't have
@@ -4827,6 +4846,7 @@ async function _doStartExternalSession(options: {
     ) {
       const stopped = await stopExternalSession({
         reason: failure instanceof ExternalTurnPromotionCanceledError ? 'user' : 'failure',
+        error: failure instanceof Error ? failure.message : String(failure),
         preserveQueue:
           failure instanceof ExternalTurnPromotionCanceledError
             ? options.dispatchPromotion?.preserveQueueOnCancel === true
@@ -4866,7 +4886,7 @@ async function _doStartExternalSession(options: {
     const settledByConcurrentTerminal =
       turnAdmissionActivated &&
       !terminalSettledByStop &&
-      (getExternalUserRequestedStop() ||
+      (getExternalStopInProgress() ||
         isExternalTurnGenerationCurrent(getExternalTurnTerminalGeneration()) ||
         (options.turnBinding !== undefined &&
           !isExternalTurnCurrent(options.turnBinding.queueId)));
@@ -5829,7 +5849,7 @@ async function dispatchExternalMessageOperation(
     if (
       !runtimeDispatchStarted &&
       turnAdmissionActivated &&
-      (getExternalUserRequestedStop() ||
+      (getExternalStopInProgress() ||
         getExternalActiveProcess() !== activeProcess)
     ) {
       return {
@@ -5844,7 +5864,7 @@ async function dispatchExternalMessageOperation(
     }
     const msg = err instanceof Error ? err.message : String(err);
     if (runtimeDispatchStarted) {
-      const stopped = await stopExternalSession({ reason: 'failure', preserveQueue: true });
+      const stopped = await stopExternalSession({ reason: 'failure', error: msg, preserveQueue: true });
       if (!stopped && hasExternalRuntimeProcess()) {
         if (dispatchPromotion) {
           finishExternalTurnPromotion(dispatchPromotion, {
@@ -7018,12 +7038,29 @@ type ExternalStopReason = 'user' | 'config-restart' | 'conversation-mutation' | 
 /**
  * Stop the active external session.
  */
-export async function stopExternalSession(options?: {
+type ExternalStopOptions = {
   reason?: ExternalStopReason;
+  /** The initiating failure, never the secondary process-kill error. */
+  error?: string;
   preserveQueue?: boolean;
   /** Config restart may stop an idle process while the next admitted turn owns this token. */
   preservePromotion?: ExternalTurnPromotionToken | null;
-}): Promise<boolean> {
+};
+
+let externalStopPromise: Promise<boolean> | null = null;
+
+export function stopExternalSession(options?: ExternalStopOptions): Promise<boolean> {
+  if (!getExternalActivePair()) return performExternalSessionStop(options);
+  if (externalStopPromise) return externalStopPromise;
+  const stopping = performExternalSessionStop(options);
+  externalStopPromise = stopping;
+  void stopping.finally(() => {
+    if (externalStopPromise === stopping) externalStopPromise = null;
+  }).catch(() => undefined);
+  return stopping;
+}
+
+async function performExternalSessionStop(options?: ExternalStopOptions): Promise<boolean> {
   const stoppedExecutionTurnId = getExternalExecutionTurnId() ?? undefined;
   const turnWasCompleted = isExternalTurnCompleted();
   clearWatchdog();
@@ -7037,6 +7074,8 @@ export async function stopExternalSession(options?: {
     : cancelExternalTurnPromotion({ preserveQueue });
   const active = getExternalActivePair();
   const reason = options?.reason ?? 'user';
+  const isFailure = reason === 'failure';
+  const failureMessage = options?.error ?? 'External runtime failed. Work did not complete.';
   const isConfigRestart = reason === 'config-restart' || reason === 'conversation-mutation';
   if (!active) {
     if (!canceledPromotion) {
@@ -7047,7 +7086,7 @@ export async function stopExternalSession(options?: {
     if (settlement.status === 'termination-unconfirmed') return false;
     if (settlement.status === 'terminated') return true;
     if (settlement.status === 'dispatched') {
-      return getExternalActivePair() ? stopExternalSession(options) : true;
+      return getExternalActivePair() ? performExternalSessionStop(options) : true;
     }
     clearExternalActiveRuntimeProcess();
     activeExternalEnvPolicy = undefined;
@@ -7068,16 +7107,23 @@ export async function stopExternalSession(options?: {
       clearPendingRealtimeSteeredUserMessagesWithCancellation();
     }
     setExternalSessionState('idle');
-    const completionTerminal = finalizeStoppedExternalTurn(
-      '',
-      {},
-      !isConfigRestart,
-    );
-    if (!isConfigRestart) {
-      broadcast(
-        'chat:message-stopped',
-        withSessionCompletionTerminal(null, completionTerminal),
+    let completionTerminal: SessionCompletionTerminal | null;
+    if (isFailure) {
+      markExternalTurnComplete(
+        { kind: 'turn_complete', status: 'failed', error: failureMessage },
+        { intentionalStopInProgress: false },
       );
+      completionTerminal = notifyFailedExternalTurn(getExternalTurnTerminalGeneration(), '', failureMessage);
+    } else {
+      completionTerminal = finalizeStoppedExternalTurn('', {}, !isConfigRestart);
+    }
+    if (!isConfigRestart) {
+      if (isFailure) {
+        broadcast('chat:agent-error', { message: failureMessage });
+        broadcast('chat:message-error', withSessionCompletionTerminal(failureMessage, completionTerminal));
+      } else {
+        broadcast('chat:message-stopped', withSessionCompletionTerminal(null, completionTerminal));
+      }
     }
     if (preserveQueue && !isConfigRestart) {
       setTimeout(drainExternalQueueAfterTurn, 0);
@@ -7096,11 +7142,9 @@ export async function stopExternalSession(options?: {
     status: 'ok',
     detail: { pid },
   });
-  // #307: mark this teardown as intentional BEFORE killing the process, so the
-  // session_complete the kill triggers is recognized as an abort (not a failure)
-  // and its error banner is suppressed. Set before the await — the exit handler
-  // can fire its session_complete during stopSession().
-  markExternalUserRequestedStop();
+  // Claim teardown before awaiting native stop. Kill callbacks only confirm
+  // process exit; this owner settles once using the initiating reason.
+  markExternalStopInProgress();
   let gracefulError: unknown;
   try {
     await active.runtime.stopSession(active.process, reason === 'failure' ? 'failure' : 'stop');
@@ -7177,7 +7221,7 @@ export async function stopExternalSession(options?: {
       `[external-session] Runtime process ${pid} is still alive after stop escalation`,
       gracefulError,
     );
-    resetExternalUserRequestedStop();
+    resetExternalStopInProgress();
     resetWatchdog();
     return false;
   }
@@ -7198,12 +7242,26 @@ export async function stopExternalSession(options?: {
   });
   // Stopping a leftover dispatch/idle process must not finish an already
   // terminal Product turn again (or replace its successful completion).
-  const completionTerminal = turnWasCompleted ? null : finalizeStoppedExternalTurn(
-    currentExternalTurnTextSnapshot(), consumeExternalTurnMetrics(), !isConfigRestart,
-  );
+  const terminalText = currentExternalTurnTextSnapshot();
+  let completionTerminal: SessionCompletionTerminal | null = null;
+  // Confirmed process death also owns children launched before a parent continuation.
+  finalizeExternalSubagentLifecycleProjection(isFailure ? 'failed' : 'interrupted', 'process');
   if (!turnWasCompleted) {
-    await persistExternalPartialAssistantProjection('stopped').catch((error) => {
-      console.error('[external-session] failed to persist stopped assistant projection:', error);
+    if (isFailure) {
+      markExternalTurnComplete(
+        { kind: 'turn_complete', status: 'failed', error: failureMessage },
+        { intentionalStopInProgress: false },
+      );
+      completionTerminal = notifyFailedExternalTurn(
+        getExternalTurnTerminalGeneration(), terminalText, failureMessage,
+      );
+    } else {
+      completionTerminal = finalizeStoppedExternalTurn(
+        terminalText, consumeExternalTurnMetrics(), !isConfigRestart,
+      );
+    }
+    await persistExternalPartialAssistantProjection(isFailure ? 'error' : 'stopped', isFailure ? `Error: ${failureMessage}` : undefined).catch((error) => {
+      console.error('[external-session] failed to persist terminal assistant projection:', error);
     });
   }
   resetTurnAccumulators();
@@ -7218,22 +7276,21 @@ export async function stopExternalSession(options?: {
   drainPendingInteractiveRequestsAsExpired('stop');
   setExternalSystemInitPayload(null);
   if (!isConfigRestart && !turnWasCompleted) {
-    fireExternalImCallback('cancelled', buildImCancelledPayload());
+    if (isFailure) fireExternalImCallback('error', buildImErrorPayload(failureMessage));
+    else fireExternalImCallback('cancelled', buildImCancelledPayload());
     finalizeExternalActiveRequest('failed');
     deliverExternalWatchError({
       turnId: stoppedExecutionTurnId,
       sessionId: getExternalLifecycleSessionId(),
-      text: currentExternalTurnTextSnapshot(),
-      errorCode: 'session_aborted',
-      errorMessage:
-        'external runtime session was stopped before turn completed',
+      text: terminalText,
+      errorCode: isFailure ? 'turn_failed' : 'session_aborted',
+      errorMessage: isFailure ? failureMessage : 'external runtime session was stopped before turn completed',
     });
     clearExternalInboxMetaOnRejection({
       turnId: stoppedExecutionTurnId,
       sessionId: getExternalLifecycleSessionId(),
-      errorCode: 'session_aborted',
-      errorMessage:
-        'external runtime session was stopped before turn completed',
+      errorCode: isFailure ? 'turn_failed' : 'session_aborted',
+      errorMessage: isFailure ? failureMessage : 'external runtime session was stopped before turn completed',
     });
   }
   if (!preserveQueue) {
@@ -7243,10 +7300,12 @@ export async function stopExternalSession(options?: {
   }
   setExternalSessionState('idle');
   if (!isConfigRestart && !turnWasCompleted) {
-    broadcast(
-      'chat:message-stopped',
-      withSessionCompletionTerminal(null, completionTerminal),
-    );
+    if (isFailure) {
+      broadcast('chat:agent-error', { message: failureMessage });
+      broadcast('chat:message-error', withSessionCompletionTerminal(failureMessage, completionTerminal));
+    } else {
+      broadcast('chat:message-stopped', withSessionCompletionTerminal(null, completionTerminal));
+    }
   }
   if (preserveQueue && !isConfigRestart) {
     setTimeout(drainExternalQueueAfterTurn, 0);
@@ -10074,7 +10133,8 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'turn_complete': {
-      if (getExternalUserRequestedStop() && isExternalTurnCompleted()) break;
+      // The host owns a pending teardown, including watchdog failure.
+      if (getExternalStopInProgress()) break;
       // Mark turn complete — session_complete will follow for CC -p mode
       if (!hasExternalSendInFlight()) clearWatchdog();
       // Defensive fallback: Codex should emit item/started userMessage for
@@ -10085,13 +10145,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       surfaceAcknowledgedPendingRealtimeSteeredUserMessages();
       if (getCurrentRuntimeType() !== 'antigravity') {
         finalizeExternalSubagentLifecycleProjection(
-          getExternalUserRequestedStop() ? 'interrupted' : 'failed',
+          getExternalStopInProgress() ? 'interrupted' : 'failed',
         );
       }
       const terminalGenerationBefore = getExternalTurnTerminalGeneration();
       const forceTransferInProgress = externalForceTransferQueueId !== null;
       const turnPlan = markExternalTurnComplete(event, {
-        intentionalStopInProgress: getExternalUserRequestedStop(),
+        intentionalStopInProgress: getExternalStopInProgress(),
         forceTransferInProgress,
       });
       if (forceTransferInProgress) externalForceTransferQueueId = null;
@@ -10166,6 +10226,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         });
         const partialPersistence = persistExternalPartialAssistantProjection(
           cleanup === 'stopped' ? 'stopped' : 'error',
+          cleanup === 'stopped' ? undefined : `Error: ${message}`,
         ).catch((error) => {
           console.error(
             '[external-session] failed to persist partial assistant projection:',
@@ -10223,9 +10284,11 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'session_complete': {
+      // Do not settle or clear the process while the host is still stopping it.
+      if (getExternalStopInProgress()) break;
       clearWatchdog();
       finalizeExternalSubagentLifecycleProjection(
-        getExternalUserRequestedStop() ? 'interrupted' : 'failed',
+        'failed', 'process',
       );
       console.log(
         `[external-session] session_complete: subtype=${event.subtype}, result=${(event.result || '').length > 0 ? `${(event.result || '').length}chars` : 'empty'}, turnCompleted=${isExternalTurnCompleted()}, assistantText=${getExternalAssistantText().length}chars`,
@@ -10251,7 +10314,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
       const presentedAssistantText = currentExternalTurnTextSnapshot();
       const sessionPlan = markExternalSessionComplete(event, {
         hasAssistantText: !!presentedAssistantText.trim(),
-        isUserRequestedStop: () => getExternalUserRequestedStop() || forceTransferInProgress,
+        isUserRequestedStop: () => getExternalStopInProgress() || forceTransferInProgress,
       });
       const terminalGeneration = getExternalTurnTerminalGeneration();
       if (sessionPlan.kind === 'ignore-prewarm-exit') {
@@ -10330,7 +10393,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
             errorMessage:
               'external runtime session was stopped before turn completed',
           });
-          if (forceTransferInProgress && !getExternalUserRequestedStop()) {
+          if (forceTransferInProgress && !getExternalStopInProgress()) {
             const partialPersistence =
               persistExternalPartialAssistantProjection('stopped');
             persistInFlight = true;
@@ -10365,7 +10428,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
             },
           });
           if (!isExternalTurnCompleted()) {
-            void persistExternalPartialAssistantProjection('error').catch(
+            void persistExternalPartialAssistantProjection('error', `Error: ${errorMessage}`).catch(
               (error) => {
                 console.error(
                   '[external-session] failed to persist partial assistant projection:',
@@ -10404,7 +10467,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         setExternalSessionState('idle');
         // Drain queued desktop messages on a failed turn too, so pills don't stick (the next
         // item resumes a fresh process via sendExternalMessage Case 2 if needed).
-        if (getExternalUserRequestedStop()) {
+        if (getExternalStopInProgress()) {
           setTimeout(() => drainExternalQueueAfterTurn(), 0);
           clearExternalTurnTrace();
         } else {

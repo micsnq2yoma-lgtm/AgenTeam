@@ -42,9 +42,9 @@ export function TodoCompletedIcon({ className = '' }: IconProps) {
 
 export function SubagentRunningIcon({ className = '' }: IconProps) {
   return (
-    <span aria-hidden className={`relative inline-flex size-3.5 shrink-0 items-center justify-center ${className}`}>
-      <span className="absolute inline-flex size-2.5 rounded-full bg-[var(--accent-cool)] opacity-70 animate-ping" />
-      <span className="relative inline-flex size-2 rounded-full bg-[var(--accent-cool)]" />
+    <span aria-hidden data-subagent-running-dot="true" className={`relative inline-flex size-3.5 shrink-0 items-center justify-center ${className}`}>
+      <span className="absolute inline-flex size-2.5 rounded-full bg-[var(--status-running)] opacity-70 animate-ping" />
+      <span className="relative inline-flex size-2 rounded-full bg-[var(--status-running)]" />
     </span>
   );
 }

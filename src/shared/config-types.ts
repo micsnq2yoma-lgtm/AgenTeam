@@ -3,6 +3,7 @@
 import { TOKENDANCE_MODELS, TOKENDANCE_MODEL_LIST_URL, TOKENDANCE_PROVIDER_ID, type ModelProtocol } from './tokendance';
 import { OPENCODE_GO_BASE_URL, OPENCODE_GO_MODEL_LIST_URL, OPENCODE_GO_MODELS, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 
+import { DEFAULT_MEMORY_AUTO_UPDATE_CONFIG } from './types/im';
 import type {
   HeartbeatConfig,
   MemoryAutoUpdateConfig,
@@ -802,14 +803,7 @@ export const PRESET_TEMPLATES: WorkspaceTemplate[] = [
           timezone: 'Asia/Shanghai',
         },
       },
-      memoryAutoUpdate: {
-        enabled: true,
-        intervalHours: 24,
-        queryThreshold: 3,
-        updateWindowStart: '21:00',
-        updateWindowEnd: '09:00',
-        updateWindowTimezone: undefined,
-      },
+      memoryAutoUpdate: { ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG },
       memoryEvolution: {
         enabled: true,
       },

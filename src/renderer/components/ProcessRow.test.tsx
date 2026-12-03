@@ -75,6 +75,60 @@ describe('ProcessRow thinking block expand behaviour', () => {
   });
 });
 
+describe('ProcessRow status indicator dot colors', () => {
+  it('uses the orange-yellow running token while thinking is active', () => {
+    const { container } = render(
+      <ProcessRow block={thinkingBlock()} index={0} totalBlocks={1} isStreaming />,
+    );
+    const dot = container.querySelector('[data-process-status-dot="running"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('bg-[var(--status-running)]');
+    expect(dot?.className).toContain('animate-pulse');
+  });
+
+  it('uses the success green token when thinking completes normally', () => {
+    const { container } = render(
+      <ProcessRow
+        block={thinkingBlock({ isComplete: true, thinkingDurationMs: 2000 })}
+        index={0}
+        totalBlocks={1}
+        isStreaming={false}
+      />,
+    );
+    const dot = container.querySelector('[data-process-status-dot="completed"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('bg-[var(--success)]');
+    expect(dot?.className).not.toContain('animate-pulse');
+  });
+
+  it('uses the error red token when thinking fails', () => {
+    const { container } = render(
+      <ProcessRow
+        block={thinkingBlock({ isComplete: true, isFailed: true, thinkingDurationMs: 1000 })}
+        index={0}
+        totalBlocks={1}
+        isStreaming={false}
+      />,
+    );
+    const dot = container.querySelector('[data-process-status-dot="error"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('bg-[var(--error)]');
+  });
+
+  it('keeps completed tool rows on the neutral muted dot', () => {
+    const block: ContentBlock = {
+      type: 'tool_use',
+      tool: { id: 'read-1', name: 'Read', input: { file_path: '/tmp/a.ts' }, result: 'ok', isLoading: false, streamIndex: 0 },
+    };
+    const { container } = render(
+      <ProcessRow block={block} index={0} totalBlocks={1} isStreaming={false} />,
+    );
+    const dot = container.querySelector('[data-process-status-dot="neutral"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('bg-[var(--ink-muted)]/40');
+  });
+});
+
 describe('ProcessRow Codex CollabAgent activity', () => {
   it('keeps the native delegation name after reopening a canonical tool block', () => {
     const block: ContentBlock = {

@@ -68,6 +68,14 @@ export function useAgentStatusState(
     void bgEpoch;
     let todos: TodoItem[] = [];
     const subagents: SubagentStatus[] = [];
+    // Native children may outlive a parent response or move to an earlier
+    // message after a continuation. Their persisted lifecycle remains authority.
+    const activeLifecycleGroups = new Set(messages.filter(message => Array.isArray(message.content)
+      && message.content.some(block => block.type === 'tool_use'
+        && block.tool?.subagentLifecycle?.status === 'running'))
+      .map(message => message.turnId ?? message.id));
+    const selectedMessage = messages.find(message => message.id === lifecycleMessageId);
+    const selectedGroup = selectedMessage?.turnId ?? lifecycleMessageId;
     let latestLifecycleMessageIndex = -1;
     let latestLifecycleSubagents: SubagentStatus[] = [];
     const seenSubagentToolIds = new Set<string>();
@@ -116,7 +124,8 @@ export function useAgentStatusState(
 
           if (tool.subagentLifecycle) {
             if (lifecycleMessageId !== undefined) {
-              if (lifecycleMessageId === msg.id) {
+              if (activeLifecycleGroups.has(msg.turnId ?? msg.id)
+                || (selectedGroup != null && selectedGroup === (msg.turnId ?? msg.id))) {
                 latestLifecycleSubagents.push(buildSubagentStatus(tool, input, 'sync', sessionId));
               }
               continue;

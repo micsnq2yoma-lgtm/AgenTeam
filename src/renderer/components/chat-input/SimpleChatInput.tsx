@@ -157,6 +157,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   reasoningEffort = 'default',
   onReasoningEffortChange,
   permissionMode = 'auto',
+  effectivePermissionMode,
   onPermissionModeChange,
   apiKeys = {},
   providerVerifyStatus = {},
@@ -264,7 +265,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       description: t(`input.permissionModes.${m.value === 'auto' && isRuntimeBackedProvider(provider) ? 'full-auto' : m.value}.description`, { defaultValue: m.description }),
       hidden: false,
     }));
-  const currentModeDisplay = displayPermissionModes.find(m => m.value === permissionMode)
+  const displayedPermissionMode = effectivePermissionMode === undefined ? permissionMode : effectivePermissionMode;
+  const permissionChangePending = effectivePermissionMode != null && effectivePermissionMode !== permissionMode;
+  const selectedModeDisplay = displayPermissionModes.find(m => m.value === permissionMode);
+  const currentModeDisplay = effectivePermissionMode === null ? { value: '', label: t('input.permissionModeReading'), icon: '' }
+    : displayPermissionModes.find(m => m.value === displayedPermissionMode)
     // Historical Codex read-only sessions remain read-only, but are no longer
     // offered as a new native preset. Never display a writable fallback for them.
     ?? (runtime === 'codex' && String(permissionMode) === 'suggest' ? {
@@ -1064,14 +1069,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   }, [inputValue, showFileSearch, atPosition, showSlashMenu, slashPosition]);
 
   const selectPermissionMode = useCallback((value: string) => {
-    if (value === permissionMode || showConfigLockedReason()) return;
+    if ((value === permissionMode && (effectivePermissionMode === undefined || value === effectivePermissionMode)) || showConfigLockedReason()) return;
     if (value === ANTIGRAVITY_FULL_ACCESS) {
       toastRef.current.warning(t('input.antigravityAutonomyWarning'), 5000);
     } else if (value === 'fullAgency' || value === 'bypassPermissions' || value === 'no-restrictions') {
       toastRef.current.warning(t('input.autonomyWarning'), 5000);
     }
     onPermissionModeChange?.(value as PermissionMode);
-  }, [permissionMode, onPermissionModeChange, showConfigLockedReason, t]);
+  }, [permissionMode, effectivePermissionMode, onPermissionModeChange, showConfigLockedReason, t]);
 
   // Cycle permission mode — runtime-aware:
   // Builtin: auto → plan → fullAgency → auto
@@ -1787,6 +1792,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   className="h-3.5 w-3.5 shrink-0"
                 />
                 <span className="toolbar-label truncate" title={currentModeDisplay?.label}>{currentModeDisplay?.label}</span>
+                {permissionChangePending && <span className="text-xs">{t('input.permissionModePending')}</span>}
                 <ChevronUpIcon className="h-3 w-3 shrink-0" />
               </button>
               <Popover
@@ -1796,9 +1802,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 placement="top-start"
                 className="composer-toolbar-menu-enter w-72 py-1"
               >
-                {runtime === 'antigravity' && isLoading && (
+                {runtime === 'antigravity' && (isLoading || permissionChangePending) && (
                   <p className="mx-3 border-b border-[var(--line-subtle)] py-2 text-xs text-[var(--ink-muted)]">
-                    {t('input.runtimeConfigAfterCurrentTurn')}
+                    {permissionChangePending
+                      ? t('input.permissionModePendingDetail', { current: currentModeDisplay?.label, selected: selectedModeDisplay?.label })
+                      : t('input.antigravityPermissionLive')}
                   </p>
                 )}
                 <PermissionModeMenuContent

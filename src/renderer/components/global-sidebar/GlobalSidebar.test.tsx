@@ -1974,9 +1974,9 @@ describe('GlobalSidebar rail flyout', () => {
     const rowByActivity = (name: string) =>
       view.container.querySelector(`[data-global-sidebar-session-row][data-session-activity="${name}"]`)!;
 
-    // Running: orange pulsing dot (--warning)
+    // Running: orange-yellow pulsing dot (--status-running)
     const runRow = rowByActivity('running');
-    expect(runRow.querySelector('[data-tab-activity-indicator="generating"] .bg-\\[var\\(--warning\\)\\]')).not.toBeNull();
+    expect(runRow.querySelector('[data-tab-activity-indicator="generating"] .bg-\\[var\\(--status-running\\)\\]')).not.toBeNull();
 
     // Waiting: solid non-pulsing dot (--accent-warm) + waiting pill in date column
     const waitRow = rowByActivity('waiting_for_user');

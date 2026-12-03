@@ -78,6 +78,8 @@ export interface SimpleChatInputProps {
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: string) => void;
   permissionMode?: PermissionMode;
+  /** undefined: no native readback; null: waiting for authoritative snapshot. */
+  effectivePermissionMode?: string | null;
   onPermissionModeChange?: (mode: PermissionMode) => void;
   apiKeys?: Record<string, string>;
   providerVerifyStatus?: Record<string, ProviderVerifyStatus>;

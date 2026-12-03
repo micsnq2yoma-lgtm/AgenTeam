@@ -1792,3 +1792,31 @@ describe('SimpleChatInput send paths', () => {
     expect(onToggleKb).toHaveBeenCalledWith('kb_111111111111', true);
   });
 });
+
+describe('Antigravity effective permission presentation', () => {
+  it.each([
+    ['accept-edits', 'dangerously-skip-permissions', '请求批准', '完全访问权限'],
+    ['dangerously-skip-permissions', 'accept-edits', '完全访问权限', '请求批准'],
+  ])('shows effective %s while %s is still pending and permits retrying the selection', async (effective, desired, activeLabel, desiredLabel) => {
+    await i18n.changeLanguage('zh-CN');
+    const change = vi.fn();
+    renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
+      isLoading: true, permissionMode: desired as PermissionMode, effectivePermissionMode: effective, onPermissionModeChange: change });
+    const toolbar = screen.getByTitle('切换执行模式');
+    expect(toolbar).toHaveTextContent(activeLabel);
+    expect(toolbar).toHaveTextContent('待生效');
+    fireEvent.click(toolbar);
+    expect(screen.getByText(new RegExp('当前生效：' + activeLabel + '；已选择：' + desiredLabel))).toBeInTheDocument();
+    fireEvent.click(screen.getByText(desiredLabel, { exact: true }));
+    expect(change).toHaveBeenCalledWith(desired);
+  });
+  it.each([null, 'dangerously-skip-permissions'])('shows authoritative readback %s without claiming an unconfirmed permission', async effective => {
+    await i18n.changeLanguage('zh-CN');
+    renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
+      isLoading: true, permissionMode: 'dangerously-skip-permissions' as PermissionMode, effectivePermissionMode: effective });
+    const toolbar = screen.getByTitle('切换执行模式');
+    expect(toolbar).toHaveTextContent(effective === null ? '正在读取权限' : '完全访问权限');
+    expect(toolbar).not.toHaveTextContent('待生效');
+    if (effective === null) expect(toolbar).not.toHaveTextContent('完全访问权限');
+  });
+});

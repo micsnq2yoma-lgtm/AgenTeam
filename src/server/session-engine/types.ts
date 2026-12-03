@@ -306,6 +306,8 @@ export type SessionEngineConfigSnapshot = {
   permissionStatus?: RuntimePermissionDiagnostics;
   enabledOfficialToolIds: OfficialToolId[] | null;
   permissionMode: string | null;
+  /** Current Runtime generation selection when native read-back is supported. */
+  effectivePermissionMode?: string;
   providerId: string | null;
   providerRoute?: ProviderRoute | null;
   providerExecutionIdentity?: RuntimeBackedProviderIdentity | null;

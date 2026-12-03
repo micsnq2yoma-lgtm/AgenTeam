@@ -77,6 +77,16 @@ export function queuedExternalMessageCount(): number {
   return externalOperationQueue.reduce((count, item) => count + (item.kind === 'message' ? 1 : 0), 0);
 }
 
+/** An explicit live selection supersedes older deferred permission intent. */
+export function discardQueuedExternalPermissionConfig(): void {
+  for (let index = externalOperationQueue.length - 1; index >= 0; index--) {
+    const operation = externalOperationQueue[index];
+    if (operation.kind !== 'config') continue;
+    delete operation.patch.permissionMode;
+    if (Object.keys(operation.patch).length === 0) externalOperationQueue.splice(index, 1);
+  }
+}
+
 export function hasQueuedExternalConfigOperation(): boolean {
   return externalOperationQueue.some((item) => item.kind === 'config');
 }
