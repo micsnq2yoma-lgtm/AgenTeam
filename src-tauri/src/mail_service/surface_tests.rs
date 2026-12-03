@@ -196,3 +196,35 @@ fn the_session_surface_is_exactly_search_fetch_and_append_draft() {
         .collect();
     assert_eq!(verbs, vec!["search", "fetch_message", "append_draft"]);
 }
+
+#[test]
+fn the_service_exposes_only_the_account_list_and_the_four_mail_abilities() {
+    let source = fs::read_to_string(module_dir().join("service.rs")).unwrap();
+    let start = source.find("impl MailService {").unwrap();
+    let end = start
+        + source[start..]
+            .find(
+                "
+}
+",
+            )
+            .unwrap();
+    let mut verbs: Vec<&str> = source[start..end]
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("pub fn "))
+        .map(|rest| rest.split(['(', '<']).next().unwrap())
+        .collect();
+    verbs.sort_unstable();
+    assert_eq!(
+        verbs,
+        vec![
+            "accounts",
+            "draft_reply",
+            "new",
+            "read",
+            "save_attachment",
+            "search"
+        ],
+        "a new public MailService method is a new ability and needs a design review"
+    );
+}

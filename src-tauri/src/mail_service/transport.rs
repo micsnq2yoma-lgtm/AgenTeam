@@ -35,6 +35,7 @@ use io_imap::types::mailbox::Mailbox;
 use io_imap::types::search::SearchKey;
 use io_imap::types::sequence::SequenceSet;
 use mail_parser::MessageParser;
+use serde::Serialize;
 
 use super::error::{MailError, MailErrorCode, MailResult};
 
@@ -47,7 +48,8 @@ const MAX_FIELD_CHARS: usize = 300;
 const HEADER_FIELDS: [&str; 5] = ["SUBJECT", "FROM", "DATE", "MESSAGE-ID", "REPLY-TO"];
 
 /// One message as a search result. Subject and sender are untrusted text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MessageSummary {
     pub uid: u32,
     pub subject: String,

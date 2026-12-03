@@ -19,9 +19,12 @@
 pub mod account;
 pub mod error;
 pub mod provider;
+pub mod service;
 pub mod transport;
 pub mod vault;
 
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
