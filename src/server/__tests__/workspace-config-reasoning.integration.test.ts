@@ -62,3 +62,36 @@ describe('resolveWorkspaceConfig reasoning effort fallback (provider 自定义�
     expect(await resolveEffort({ providerId: 'zhipu' })).toBeUndefined();
   });
 });
+
+describe('resolveWorkspaceConfig Codex subscription defaults (自定义默认设置)', () => {
+  async function resolveCodex(
+    agent: Record<string, unknown>,
+    config: Record<string, unknown>,
+  ): Promise<{ model?: string; reasoningEffort?: string }> {
+    const workspacePath = join(scratch, 'workspace');
+    writeJson('config.json', {
+      ...config,
+      agents: [{ id: 'agent', name: 'Agent', enabled: true, workspacePath, providerId: 'codex-sub', ...agent }],
+    });
+    writeJson('projects.json', []);
+    const { resolveWorkspaceConfig } = await import('../utils/admin-config');
+    const resolved = resolveWorkspaceConfig(workspacePath, undefined, { includeMcp: false });
+    return { model: resolved.model, reasoningEffort: resolved.reasoningEffort };
+  }
+
+  it('applies the provider default model and effort to headless Codex subscription births', async () => {
+    const resolved = await resolveCodex({}, {
+      providerPrimaryModels: { 'codex-sub': 'gpt-5.5' },
+      providerDefaultReasoningEfforts: { 'codex-sub': 'high' },
+    });
+    expect(resolved).toMatchObject({ model: 'gpt-5.5', reasoningEffort: 'high' });
+  });
+
+  it('keeps the Agent choice over the provider default and falls back to the Runtime default without one', async () => {
+    expect(await resolveCodex({ model: 'gpt-5.4', runtimeConfig: { reasoningEffort: 'low' } }, {
+      providerPrimaryModels: { 'codex-sub': 'gpt-5.5' },
+      providerDefaultReasoningEfforts: { 'codex-sub': 'high' },
+    })).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
+    expect(await resolveCodex({}, {})).toMatchObject({ model: undefined, reasoningEffort: undefined });
+  });
+});
