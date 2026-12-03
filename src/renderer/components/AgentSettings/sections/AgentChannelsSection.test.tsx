@@ -7,6 +7,7 @@ import { dismissTopmost } from '@/utils/closeLayer';
 import AgentChannelsSection from './AgentChannelsSection';
 import { startAndEnableAgentChannel, stopAndDisableAgentChannel } from '@/config/services/agentConfigService';
 
+vi.mock('@/hooks/useTaskCenterData', () => ({ usePassiveSessionMetadata: () => ({ title: '同名对话' }) }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: toastError }) }));
 
@@ -192,4 +193,24 @@ describe('AgentChannelsSection lifecycle intent', () => {
     expect(toastError).toHaveBeenCalledWith(expect.stringContaining('invalid test credentials'));
     expect(screen.getByRole('button', { name: /停止|Stop/u })).toBeEnabled();
   });
+});
+
+it('distinguishes identical titles, updates the binding and labels a QR-only bridge', () => {
+  const channel = { id: 'wx', type: 'openclaw:weixin' as const, enabled: true };
+  const peer = (id: string) => ({ sessionKey: id, sessionId: id, workspacePath: '/fixture', sourceType: 'private' as const, messageCount: 0, lastActive: '' });
+  const renderBindings = (...ids: string[]) => <AgentChannelsSection agent={{ ...agent, channels: [channel] }} onAgentChanged={vi.fn()}
+    status={{ agentId: agent.id, agentName: agent.name, enabled: true, channels: [{
+      channelId: channel.id, channelType: channel.type, status: 'awaiting-qr', activeSessions: ids.map(peer),
+      uptimeSeconds: 0, restartCount: 0, bufferedMessages: 0,
+    }] }} />;
+  const view = render(renderBindings('one', 'two'));
+  expect(screen.getAllByText(/同名对话/)).toHaveLength(2);
+  expect(screen.getByText('one')).toBeVisible();
+  expect(screen.getByText('two')).toBeVisible();
+  expect(screen.getByText('待扫码登录')).toBeVisible();
+  view.rerender(renderBindings('new'));
+  expect(screen.queryByText('one')).toBeNull();
+  expect(screen.getByText('new')).toBeVisible();
+  view.rerender(renderBindings());
+  expect(screen.queryByText('new')).toBeNull();
 });

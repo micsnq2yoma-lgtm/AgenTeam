@@ -889,11 +889,11 @@ pub async fn cmd_uninstall_openclaw_plugin(pluginId: String) -> Result<(), Strin
 /// Helper: get bridge port from agent channel.
 /// Both the outer (ManagedAgents) and inner (BridgeProcess) locks are held briefly
 /// to extract the port value, then released before the actual HTTP call.
-async fn get_bridge_port(
+async fn get_channel_bridge(
     agent_state: &ManagedAgents,
     agent_id: &str,
     channel_id: &str,
-) -> Result<u16, String> {
+) -> Result<(u16, Arc<HealthManager>), String> {
     let agents_guard = agent_state.lock().await;
     let agent = agents_guard
         .get(agent_id)
@@ -908,8 +908,7 @@ async fn get_bridge_port(
         .as_ref()
         .ok_or_else(|| "Channel has no Bridge process (not an OpenClaw plugin)".to_string())?;
     let port = bp_mutex.lock().await.port;
-    drop(agents_guard);
-    Ok(port)
+    Ok((port, Arc::clone(&ch.bot_instance.health)))
 }
 
 /// QR login: start QR code generation via Bridge.
@@ -922,7 +921,7 @@ pub async fn cmd_plugin_qr_login_start(
     agentId: String,
     channelId: String,
 ) -> Result<serde_json::Value, String> {
-    let port = get_bridge_port(&agentState, &agentId, &channelId).await?;
+    let (port, _) = get_channel_bridge(&agentState, &agentId, &channelId).await?;
     bridge::qr_login_start(port, None).await
 }
 
@@ -938,7 +937,7 @@ pub async fn cmd_plugin_qr_login_wait(
     channelId: String,
     sessionKey: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let port = get_bridge_port(&agentState, &agentId, &channelId).await?;
+    let (port, _) = get_channel_bridge(&agentState, &agentId, &channelId).await?;
     bridge::qr_login_wait(port, None, sessionKey.as_deref()).await
 }
 
@@ -949,13 +948,19 @@ pub async fn cmd_plugin_qr_login_wait(
 #[tauri::command]
 #[allow(non_snake_case)]
 pub async fn cmd_plugin_restart_gateway(
+    app_handle: AppHandle,
     agentState: tauri::State<'_, ManagedAgents>,
     agentId: String,
     channelId: String,
     accountId: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let port = get_bridge_port(&agentState, &agentId, &channelId).await?;
-    bridge::restart_gateway(port, accountId.as_deref()).await
+    let lock = agent_channel_lifecycle_lock(&agentId, &channelId);
+    let _guard = lock.lock().await;
+    let (port, health) = get_channel_bridge(&agentState, &agentId, &channelId).await?;
+    let result = bridge::restart_gateway(port, accountId.as_deref()).await?;
+    health.set_status(types::ImStatus::Online).await;
+    let _ = app_handle.emit("agent:status-changed", ());
+    Ok(result)
 }
 
 /// Restart all running channels that use the given OpenClaw plugin.
@@ -1418,10 +1423,17 @@ pub(super) fn configured_channel_status_from_state(
     health_state: types::ImHealthState,
     workspace_archived: bool,
 ) -> Option<ChannelStatus> {
-    if workspace_archived || !should_report_missing_configured_channel(agent_cfg, channel_cfg) {
+    if workspace_archived
+        || (health_state.active_sessions.is_empty()
+            && !should_report_missing_configured_channel(agent_cfg, channel_cfg))
+    {
         return None;
     }
-    let status = missing_configured_channel_status(&health_state.status);
+    let status = if should_report_missing_configured_channel(agent_cfg, channel_cfg) {
+        missing_configured_channel_status(&health_state.status)
+    } else {
+        types::ImStatus::Stopped
+    };
     let is_error = matches!(status, types::ImStatus::Error);
 
     Some(ChannelStatus {
@@ -1450,7 +1462,7 @@ async fn configured_channel_status_from_disk(
     channel_cfg: &ChannelConfigRust,
 ) -> Option<ChannelStatus> {
     let workspace_archived = is_agent_workspace_archived(agent_cfg);
-    if workspace_archived || !should_report_missing_configured_channel(agent_cfg, channel_cfg) {
+    if workspace_archived {
         return None;
     }
     let health = HealthManager::new(health::agent_channel_health_path(

@@ -1,3 +1,4 @@
+import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 /**
  * HistorySearchOverlayContent — history/search content inside the App Shell overlay.
  *
@@ -461,6 +462,8 @@ export default memo(function HistorySearchOverlayContent({
             if (result.deleted) {
                 removeSearchSessions([id]);
                 toast.success(t('historyOverlay.deleted'));
+            } else if (isSessionOwnerBlocker(result.reason)) {
+                toast.warning(tLauncher(`common:sessionDeletion.${result.reason}`));
             } else if (result.reason === 'in-use') {
                 toast.warning(tLauncher('rightRail.deleteBlockedByOwner'));
             } else if (result.reason === 'transition-in-progress') {

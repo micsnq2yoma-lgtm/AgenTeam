@@ -1285,7 +1285,14 @@ export async function querySessionHasPersistentOwners(sessionId: string): Promis
     return await invoke<boolean>('cmd_session_has_persistent_owners', { sessionId });
 }
 
+export type SessionOwnerBlocker = 'channel' | 'task' | 'goal' | 'active' | 'companion' | 'tab';
+
+export async function querySessionDeletionBlocker(sessionId: string): Promise<SessionOwnerBlocker | null> {
+    return isTauri() ? invoke('cmd_session_deletion_blocker', { sessionId }) : null;
+}
+
 export type SessionDeleteFailureReason =
+    | SessionOwnerBlocker
     | 'in-use'
     | 'not-found'
     | 'protected-session'

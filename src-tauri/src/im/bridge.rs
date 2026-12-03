@@ -189,6 +189,7 @@ pub struct BridgeAdapter {
     plugin_id: String,
     /// registerChannel identity; never inferred from the install directory.
     protocol_id: OnceLock<String>,
+    startup_status: OnceLock<super::types::ImStatus>,
     bridge_port: u16,
     client: Client,
     #[allow(dead_code)]
@@ -226,11 +227,19 @@ fn registered_protocol_id(body: &serde_json::Value) -> Option<String> {
 }
 
 impl BridgeAdapter {
+    pub(super) fn startup_status(&self) -> super::types::ImStatus {
+        self.startup_status
+            .get()
+            .cloned()
+            .unwrap_or(super::types::ImStatus::Connecting)
+    }
+
     pub fn new(plugin_id: String, bridge_port: u16) -> Self {
         let client = crate::local_http::json_client(Duration::from_secs(30));
         Self {
             plugin_id,
             protocol_id: OnceLock::new(),
+            startup_status: OnceLock::new(),
             bridge_port,
             client,
             max_msg_length: 4096,
@@ -581,6 +590,13 @@ impl ImAdapter for BridgeAdapter {
             if body["ready"].as_bool() == Some(true) {
                 let id = registered_protocol_id(&body)
                     .ok_or("Ready Bridge did not report a registered Channel identity")?;
+                let _ =
+                    self.startup_status
+                        .set(if body["waitingForQrLogin"].as_bool() == Some(true) {
+                            super::types::ImStatus::AwaitingQr
+                        } else {
+                            super::types::ImStatus::Online
+                        });
                 let current = self.protocol_id.get_or_init(|| id.clone());
                 if current != &id {
                     return Err("Bridge registered Channel identity changed during startup".into());
@@ -2923,7 +2939,7 @@ mod routing_identity_tests {
             .route(
                 "/status",
                 axum::routing::get(|| async {
-                    axum::Json(json!({"pluginId":"wecom", "ready":true}))
+                    axum::Json(json!({"pluginId":"wecom", "ready":true, "waitingForQrLogin":true}))
                 }),
             )
             .route(
@@ -2943,6 +2959,10 @@ mod routing_identity_tests {
         assert_eq!(
             adapter.routing_platform().unwrap(),
             crate::im::types::ImPlatform::OpenClaw("wecom".into())
+        );
+        assert_eq!(
+            adapter.startup_status(),
+            crate::im::types::ImStatus::AwaitingQr
         );
         assert_eq!(adapter.plugin_id(), "wecom-openclaw-plugin");
         let conflicting = BridgeAdapter::new("wecom-openclaw-plugin".into(), port);
