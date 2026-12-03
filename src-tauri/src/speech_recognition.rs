@@ -380,9 +380,17 @@ impl SpeechRecognitionManager {
         record_id: &str,
     ) -> Option<RecordTranscriptionFailure> {
         let state = self.state.lock().ok()?;
-        let latest = state.jobs.values()
-            .filter(|job| job.kind == SpeechJobKind::RecordBackfillAsr
-                && matches!(&job.origin, SpeechJobOrigin::Record { record_id: id } if id == record_id))
+        let latest = state
+            .jobs
+            .values()
+            .filter(|job| {
+                matches!(&job.origin, SpeechJobOrigin::Record { record_id: id } if id == record_id)
+                    && (job.kind == SpeechJobKind::RecordBackfillAsr
+                        || job
+                            .error
+                            .as_ref()
+                            .is_some_and(|e| e.code == "SPEECH_LOCAL_ENGINE_REMOVED"))
+            })
             .max_by(|a, b| (a.created_at, &a.job_id).cmp(&(b.created_at, &b.job_id)))?;
         if !matches!(
             latest.state,
@@ -424,9 +432,6 @@ impl SpeechRecognitionManager {
             ensure_private_directory(&directory)?;
         }
 
-        if migration::retire_local_models(&root).is_err() {
-            crate::ulog_warn!("[speech] model cleanup incomplete, retrying at next startup");
-        }
         let mut jobs = load_jobs(&root)?;
         recover_agent_publish_intents(&root, &mut jobs);
         recover_nonterminal_jobs(&root, &mut jobs)?;
@@ -957,11 +962,16 @@ impl SpeechRecognitionManager {
         Ok(state.queue.iter().cloned().collect())
     }
 
-    pub fn record_root(&self) -> &Path {
-        self.record_store.root_dir()
-    }
-
     async fn run_queue(self: Arc<Self>) {
+        let migration = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if migration::retire_local_models(&migration.root).is_err() {
+                crate::ulog_warn!("[speech] model cleanup incomplete, retrying at next startup");
+            }
+            if migration.project_retired_jobs().is_err() {
+                crate::ulog_warn!("[speech] could not project a retired local job");
+            }
+        });
         self.wake.notify_one();
         loop {
             tokio::select! { _ = self.wake.notified() => {}, _ = self.next_cloud_wakeup() => {} }
@@ -2086,7 +2096,7 @@ fn write_agent_artifacts(
                 .source
                 .media_kind
                 .as_deref()
-                .ok_or("SPEECH_WORKER_PROTOCOL_ERROR")?,
+                .ok_or("SPEECH_PUBLISH_FAILED")?,
             codec: job.source.codec.as_deref(),
         },
     };
@@ -2229,7 +2239,7 @@ fn ensure_private_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|error| format!("create speech store: {error}"))?;
     let metadata =
         fs::symlink_metadata(path).map_err(|error| format!("inspect speech store: {error}"))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    if !metadata.is_dir() || crate::workspace_files::path_safety::metadata_is_link_like(&metadata) {
         return Err("speech store path must be a plain directory".into());
     }
     #[cfg(unix)]
@@ -2584,7 +2594,7 @@ mod tests {
                 7,
                 SpeechJobState::Failed,
                 Some(SpeechJobError {
-                    code: "SPEECH_WORKER_PROTOCOL_ERROR".into(),
+                    code: "SPEECH_PUBLISH_FAILED".into(),
                     retryable: true,
                 }),
                 None,
@@ -2594,7 +2604,7 @@ mod tests {
         assert_eq!(
             manager.record_transcription_failure("record-a"),
             Some(RecordTranscriptionFailure {
-                code: "SPEECH_WORKER_PROTOCOL_ERROR".into(),
+                code: "SPEECH_PUBLISH_FAILED".into(),
                 retryable: true,
                 stage: SpeechJobStage::Transcribing,
             })
@@ -2621,6 +2631,14 @@ mod tests {
     fn upgrade_fails_unfinished_local_jobs_and_never_enqueues_them() {
         let root = tempfile::tempdir().unwrap();
         let initial = manager(&root);
+        let recording = tauri::async_runtime::block_on(initial.record_store.create_audio(
+            AudioRecordCreateInput {
+                title: "fixture".into(),
+                tracks: vec![AudioTrackKind::Microphone],
+                transcription_status: TranscriptionStatus::Queued,
+            },
+        ))
+        .unwrap();
         let now = Utc::now();
         let agent = fixture_job(
             "speech_agent",
@@ -2636,7 +2654,7 @@ mod tests {
             "speech_record_late",
             SpeechJobKind::RecordDiarization,
             SpeechJobOrigin::Record {
-                record_id: "record-late".into(),
+                record_id: recording.id.clone(),
             },
             SpeechJobState::Running,
             now + Duration::seconds(1),
@@ -2661,6 +2679,27 @@ mod tests {
             .unwrap();
         assert_eq!(agent.state, SpeechJobState::Failed);
         assert!(recovered.queue_snapshot().unwrap().is_empty());
+        recovered.project_retired_jobs().unwrap();
+        let migrated =
+            tauri::async_runtime::block_on(recovered.record_store.get(&recording.id)).unwrap();
+        assert_eq!(
+            migrated.audio.unwrap().transcription_status,
+            TranscriptionStatus::Failed
+        );
+        assert_eq!(
+            recovered
+                .record_transcription_failure(&recording.id)
+                .unwrap()
+                .code,
+            "SPEECH_LOCAL_ENGINE_REMOVED"
+        );
+        recovered.project_retired_jobs().unwrap();
+        assert_eq!(
+            tauri::async_runtime::block_on(recovered.record_store.get(&recording.id))
+                .unwrap()
+                .revision,
+            migrated.revision
+        );
         for job in recovered.state.lock().unwrap().jobs.values() {
             assert_eq!(
                 job.error.as_ref().unwrap().code,
@@ -2710,6 +2749,122 @@ mod tests {
     #[test]
     fn agent_private_copy_rejects_a_source_version_change() {
         let root = tempfile::tempdir().unwrap();
+        let source_path = root.path().join("source.wav");
+        fs::write(&source_path, b"first").unwrap();
+        let mut source = File::open(&source_path).unwrap();
+        let version = agent_source_version(&source.metadata().unwrap());
+        fs::write(&source_path, b"other-size").unwrap();
+
+        assert_eq!(
+            copy_agent_source(
+                &mut source,
+                &root.path().join("private.media"),
+                5,
+                &version,
+                || Ok(()),
+            ),
+            Err("SPEECH_SOURCE_CHANGED".into())
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cloud_attachment_uploads_once_and_publishes_to_its_session_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let service = manager(&temp);
+        let hub = crate::hub_account::tests::Fixture::new().await;
+        let account = hub.signed_in().await;
+        let input = workspace.path().join("fixture.flac");
+        fs::write(&input, b"fLaCsynthetic").unwrap();
+        fs::write(
+            service.root.parent().unwrap().join("config.json"),
+            br#"{"cloudSpeechUploadConsent":true}"#,
+        )
+        .unwrap();
+        let checkpoint = cloud::CloudCheckpoint {
+            owner: account.speech_owner().await.unwrap(),
+            key: Uuid::new_v4(),
+            remote_id: None,
+            retry_at: None,
+            cancel_requested: false,
+        };
+        let job = service
+            .admit_cloud_attachment("caller", workspace.path(), "fixture.flac", None, checkpoint)
+            .unwrap();
+        // The original attachment may move after admission. Its pinned bytes remain authoritative.
+        fs::remove_file(input).unwrap();
+        let (claimed, generation) = service.claim_next_job(&job.job_id, 1).unwrap().unwrap();
+        service
+            .run_cloud_with_account(&claimed, generation, &account)
+            .await;
+        assert_eq!(hub.speech_counts(), (1, 0));
+        assert!(service.get_agent_job("other-session", &job.job_id).is_err());
+        drop(service);
+
+        let restored = manager(&temp);
+        {
+            let mut state = restored.state.lock().unwrap();
+            let checkpoint = state
+                .jobs
+                .get_mut(&job.job_id)
+                .unwrap()
+                .cloud
+                .as_mut()
+                .unwrap();
+            assert!(checkpoint.remote_id.is_some());
+            checkpoint.retry_at = None;
+        }
+        let (claimed, generation) = restored.claim_next_job(&job.job_id, 1).unwrap().unwrap();
+        restored
+            .run_cloud_with_account(&claimed, generation, &account)
+            .await;
+        let done = restored.get_agent_job("caller", &job.job_id).unwrap();
+        assert_eq!(done.state, SpeechJobState::Succeeded);
+        assert!(done.error.is_none());
+        assert!(done.metrics.is_none());
+        assert!(done.output.artifact_available);
+        assert_eq!(hub.speech_counts(), (1, 0));
+        let json = fs::read(done.output.transcript_json_path.unwrap()).unwrap();
+        let transcript: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(transcript["provenance"]["provider"], "hub");
+        assert!(transcript["provenance"].get("modelPackRevision").is_none());
+        assert!(transcript["segments"].is_array());
+        assert!(!restored.root.join("private").join(&job.job_id).exists());
+    }
+
+    #[test]
+    fn agent_admission_reservation_is_bounded_and_released() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = manager(&root);
+        let mut reservation = manager.reserve_agent_admission().unwrap();
+        assert_eq!(
+            manager.state.lock().unwrap().agent_admission_reservations,
+            1
+        );
+        {
+            let mut state = manager.state.lock().unwrap();
+            reservation.release_locked(&mut state);
+            assert_eq!(state.agent_admission_reservations, 0);
+        }
+        drop(reservation);
+        assert_eq!(
+            manager.state.lock().unwrap().agent_admission_reservations,
+            0
+        );
+    }
+
+    #[test]
+    fn agent_publish_writes_only_transcript_artifacts_and_commits_exact_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = manager(&root);
+        let output_root = root.path().join("workspace-output");
+        let staging = output_root.join(".staging");
+        let private = manager.root.join("private").join("speech_publish");
+        ensure_private_directory(&staging).unwrap();
+        ensure_private_directory(&private).unwrap();
+        let token = "0123456789abcdef0123456789abcdef".to_string();
+        write_agent_staging_marker(&staging, &token).unwrap();
+        write_agent_private_staging_token(&private, &token).unwrap();
         let pending = PendingAgentJob {
             staging_dir: staging.clone(),
             staging_identity: same_file::Handle::from_path(&staging).unwrap(),

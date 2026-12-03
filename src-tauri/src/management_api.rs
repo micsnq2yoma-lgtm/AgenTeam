@@ -5731,9 +5731,9 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "The media container or selected audio stream is damaged.",
             "Verify playback, re-export the file, and retry the new local copy.",
         ),
-        "SPEECH_DEADLINE_EXCEEDED" | "SPEECH_WORKER_TIMEOUT" => (
-            "Local speech processing stopped because the Worker exceeded its deadline or heartbeat window.",
-            "Retry once; if it repeats, re-export the media and inspect AgenTeam diagnostics.",
+        "SPEECH_DEADLINE_EXCEEDED" => (
+            "The transcription job exceeded its deadline.",
+            "Retry the transcription from the original recording.",
         ),
         "SPEECH_SOURCE_UNAVAILABLE" | "SPEECH_SOURCE_UNSAFE" | "SPEECH_SOURCE_PATH_INVALID" | "SPEECH_SOURCE_CHANGED" => (
             "The media source is missing, unsafe, outside the current Workspace, or changed during admission.",

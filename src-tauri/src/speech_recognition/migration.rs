@@ -3,6 +3,48 @@ use std::{fs, io, path::Path};
 
 const RECEIPT: &str = ".local-model-cleanup-v1";
 
+impl super::SpeechRecognitionManager {
+    pub(super) fn project_retired_jobs(&self) -> Result<(), String> {
+        use super::{DiarizationStatus, SpeechJobOrigin, TranscriptionStatus};
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| "SPEECH_MANAGER_UNAVAILABLE")?;
+        let mut latest = std::collections::HashMap::new();
+        for job in state.jobs.values() {
+            if let SpeechJobOrigin::Record { record_id } = &job.origin {
+                let current = latest.entry(record_id).or_insert(job);
+                if (job.created_at, &job.job_id) > (current.created_at, &current.job_id) {
+                    *current = job;
+                }
+            }
+        }
+        for (id, job) in latest {
+            if job
+                .error
+                .as_ref()
+                .is_none_or(|e| e.code != "SPEECH_LOCAL_ENGINE_REMOVED")
+            {
+                continue;
+            }
+            let Some(record) = tauri::async_runtime::block_on(self.record_store.get(id)) else {
+                continue;
+            };
+            let Some(audio) = record.audio else { continue };
+            if audio.transcription_status != TranscriptionStatus::Failed
+                || audio.diarization_status != DiarizationStatus::Failed
+            {
+                tauri::async_runtime::block_on(self.record_store.update_audio_processing_status(
+                    id,
+                    Some(TranscriptionStatus::Failed),
+                    Some(DiarizationStatus::Failed),
+                ))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 fn plain_directory(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && !metadata_is_link_like(&metadata) => Ok(true),
@@ -142,6 +184,7 @@ mod tests {
             format!("models/packs/pack-{id}"),
             format!("models/private/.download-{id}"),
             format!("models/private/.staging-{id}"),
+            "models/packs/pack-11111111111111111111111111111111".to_owned(),
         ];
         let unrelated = [
             "models/packs/pack-fixture",
@@ -160,6 +203,11 @@ mod tests {
             format!(r#"{{"directoryName":"pack-{id}"}}"#),
         )
         .unwrap();
+        fs::write(
+            root.join(&recognized[3]).join("activation.json"),
+            br#"{"directoryName":"pack-11111111111111111111111111111111"}"#,
+        )
+        .unwrap();
         retire_local_models(root).unwrap();
         assert!(!root.join("models/active.json").exists());
         for path in &recognized {
@@ -169,6 +217,11 @@ mod tests {
             assert!(root.join(path).join("contents").is_file());
         }
         fs::create_dir(root.join(&recognized[0])).unwrap();
+        fs::write(
+            root.join("models/active.json"),
+            format!(r#"{{"directoryName":"pack-{id}"}}"#),
+        )
+        .unwrap();
         retire_local_models(root).unwrap();
         assert!(root.join(&recognized[0]).is_dir());
     }

@@ -6,7 +6,7 @@ use crate::hub_account::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CloudCheckpoint {
     pub owner: SpeechOwner,
@@ -16,6 +16,17 @@ pub(super) struct CloudCheckpoint {
     pub(super) retry_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub cancel_requested: bool,
+}
+
+impl std::fmt::Debug for CloudCheckpoint {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CloudCheckpoint")
+            .field("accepted", &self.remote_id.is_some())
+            .field("retry_at", &self.retry_at)
+            .field("cancel_requested", &self.cancel_requested)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) fn record_status(job: &SpeechJob) -> serde_json::Value {
