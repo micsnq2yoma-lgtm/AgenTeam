@@ -1131,6 +1131,27 @@ describe('RecordDetail note input', () => {
     for (const text of texts) expect(screen.getByRole('button', { name: text })).toBeInTheDocument();
   });
 
+  it('shows corrections needing confirmation even when the new revision has no speakers', async () => {
+    mocks.recordGet.mockResolvedValue({
+      ...RECORD, audio: { ...RECORD.audio, captureStatus: 'ready', transcriptionStatus: 'ready' },
+    });
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordTranscript.mockResolvedValue({
+      schemaVersion: 2, recordId: RECORD.id, projectionRevision: 2, processingId: 'rerun',
+      sampleRate: 16_000, state: 'recording_final', segments: [],
+      provenance: { provider: 'hub', modelPackRevision: 'test', onnxRuntimeVersion: 'test' },
+    });
+    mocks.recordDiarization.mockResolvedValue({
+      schemaVersion: 3, recordId: RECORD.id, projectionRevision: 2, processingId: 'rerun', sampleRate: 16_000,
+      provenance: { provider: 'hub', modelPackRevision: 'test', onnxRuntimeVersion: 'test' },
+      turns: [], overrideRevision: 1, speakers: [], segmentSpeakerOverrides: {},
+      segmentSpeakerAttributions: {}, conflicts: [{ kind: 'rename', targetId: '0' }],
+    });
+    render(<RecordDetail recordId={RECORD.id} isActive />);
+    await waitFor(() => expect(mocks.recordSpeechProjection).toHaveBeenCalled());
+    expect(await screen.findByText(/1 speaker correction\(s\) need confirmation|1 项说话人纠错需要重新确认/)).toBeInTheDocument();
+  });
+
   it('pulls a live transcript delta immediately after its change event', async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     mocks.recordTranscript.mockResolvedValue({

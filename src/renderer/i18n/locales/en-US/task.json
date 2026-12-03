@@ -188,7 +188,7 @@
     "mergeSpeakerTarget": "Choose a speaker to merge {{speaker}} into",
     "reassignSegmentSpeaker": "Reassign this sentence to another speaker",
     "speakerCorrectionFailed": "Speaker correction failed: {{message}}",
-    "speakerOverrideConflicts": "{{count}} speaker correction(s) could not be located after the model rerun. Review them again.",
+    "speakerOverrideConflicts": "{{count}} speaker correction(s) need confirmation in this transcription.",
     "recordInfo": "Record info",
     "tags": "Tags",
     "tagsPlaceholder": "#meeting #project",

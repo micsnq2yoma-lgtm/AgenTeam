@@ -188,7 +188,7 @@
     "mergeSpeakerTarget": "选择 {{speaker}} 要合并到的说话人",
     "reassignSegmentSpeaker": "改派这句话的说话人",
     "speakerCorrectionFailed": "说话人纠错失败：{{message}}",
-    "speakerOverrideConflicts": "模型重跑后有 {{count}} 项说话人纠错无法重新定位，请重新确认。",
+    "speakerOverrideConflicts": "本次转写有 {{count}} 项说话人纠错需要重新确认。",
     "recordInfo": "记录信息",
     "tags": "标签",
     "tagsPlaceholder": "#会议 #项目",

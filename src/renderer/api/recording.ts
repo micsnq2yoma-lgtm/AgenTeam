@@ -99,8 +99,9 @@ export function recordingStop(
 
 export function recordSpeechProjection(
   id: string,
+  revision?: number,
 ): Promise<RecordSpeechProjection> {
-  return command('cmd_record_transcript', { id });
+  return command('cmd_record_transcript', revision === undefined ? { id } : { id, revision });
 }
 
 export function recordTranscriptDelta(
