@@ -13,6 +13,26 @@ afterEach(() => {
 });
 
 describe('SessionEngine activity reporting', () => {
+  it('defers the parent completion while background work remains, then reports settlement', async () => {
+    let live: SessionEngineLiveState = { isBusy: true, sessionState: 'running' };
+    const terminal: SessionCompletionTerminal = {
+      sessionId: 'session', workspacePath: '/fixture', turnId: 'parent',
+      status: 'complete', origin: UNKNOWN_SESSION_ORIGIN,
+    };
+    const send = vi.fn(async () => undefined);
+    const notify = createSessionActivityReporter(() => ({
+      getLiveSessionState: () => live, getSessionCompletionTerminal: () => terminal,
+    }), send);
+    notify();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('running'));
+    live = { isBusy: false, sessionState: 'idle', hasBackgroundWork: true };
+    notify();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(send.mock.calls).toEqual([['running']]);
+    live = { isBusy: false, sessionState: 'idle', hasBackgroundWork: false };
+    notify();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('complete'));
+  });
   it('pushes live and terminal adapter facts in order without polling', async () => {
     let live: SessionEngineLiveState = { isBusy: false, sessionState: 'idle' };
     let terminal: SessionCompletionTerminal | null = null;

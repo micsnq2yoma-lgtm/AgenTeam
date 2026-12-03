@@ -207,6 +207,8 @@ export async function handleSessionReadRoute(
       sessionId: engine.getRuntimeIdentity().sessionId,
       sessionState: liveState.sessionState,
       isBusy: liveState.isBusy,
+      // A parent result does not settle SDK background Agent/Bash work.
+      hasBackgroundWork: liveState.hasBackgroundWork === true,
       // Rust BackgroundCompletion pauses its safety budget during a human wait.
       waitingForUser: liveState.waitingForUser === true,
       completionTerminal: engine.getSessionCompletionTerminal(),

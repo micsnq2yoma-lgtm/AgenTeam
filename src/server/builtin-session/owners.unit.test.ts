@@ -9,6 +9,8 @@ import {
   hasQueryBackgroundTask,
   hasQueryBackgroundTasks,
   hasQueryBackgroundWork,
+  setQueryRuntimeState,
+  isQueryRuntimeActive,
   replaceQueryBackgroundActivity,
   hasMessageResolver,
   incrementPreWarmFailCount,
@@ -883,4 +885,26 @@ describe('builtin-session owners', () => {
     expect(isCurrentQueryAuthority(second)).toBe(false);
     expect(isCurrentQueryAuthority(replacementForSameQuery)).toBe(true);
   });
+});
+
+
+it('scopes native notification draining to the exact Query and resets on replacement', () => {
+  const first = { close: vi.fn() } as never;
+  const next = { close: vi.fn() } as never;
+  setQuerySession(first);
+  expect(isQueryRuntimeActive()).toBe(false); // older CLI without state events
+  setQueryRuntimeState(first, 'running');
+  expect(isQueryRuntimeActive()).toBe(true);
+  setQueryRuntimeState(first, 'requires_action');
+  expect(isQueryRuntimeActive()).toBe(true);
+  setQuerySession(next);
+  expect(isQueryRuntimeActive()).toBe(false);
+  setQueryRuntimeState(next, 'running');
+  setQueryRuntimeState(first, 'idle');
+  expect(isQueryRuntimeActive()).toBe(true);
+  setQueryRuntimeState(next, 'idle');
+  expect(isQueryRuntimeActive()).toBe(false);
+  setQueryRuntimeState(next, 'running');
+  setQuerySession(null);
+  expect(isQueryRuntimeActive()).toBe(false);
 });

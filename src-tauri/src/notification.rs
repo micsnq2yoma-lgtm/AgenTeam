@@ -425,6 +425,19 @@ fn should_show_session_completion<R: Runtime>(app: &AppHandle<R>) -> bool {
 pub fn completion_terminal_from_sse_data(data: &str) -> Option<SessionCompletionTerminal> {
     let value: serde_json::Value = serde_json::from_str(data).ok()?;
     let payload = value.get("payload").unwrap_or(&value);
+    // A successful parent turn is not completion of outstanding background work.
+    // Errors remain visible; the background poller submits the eventual terminal.
+    if payload
+        .get("hasBackgroundWork")
+        .and_then(|value| value.as_bool())
+        == Some(true)
+        && payload
+            .pointer("/completionTerminal/status")
+            .and_then(|value| value.as_str())
+            == Some("complete")
+    {
+        return None;
+    }
     serde_json::from_value(payload.get("completionTerminal")?.clone()).ok()
 }
 
@@ -1016,6 +1029,14 @@ mod session_completion_tests {
             completion_terminal_from_sse_data(&raw.to_string()).map(|value| value.turn_id),
             Some("turn-1".to_string()),
         );
+
+        let mut background = raw.clone();
+        background["hasBackgroundWork"] = serde_json::json!(true);
+        assert!(completion_terminal_from_sse_data(&background.to_string()).is_none());
+        let background_live = serde_json::json!({ "payload": background });
+        assert!(completion_terminal_from_sse_data(&background_live.to_string()).is_none());
+        background["completionTerminal"]["status"] = serde_json::json!("error");
+        assert!(completion_terminal_from_sse_data(&background.to_string()).is_some());
 
         let live = serde_json::json!({
             "sessionId": "session-1",

@@ -44,6 +44,9 @@ struct SidecarSessionSnapshot {
     session_state: String,
     #[serde(default)]
     is_busy: bool,
+    /// SDK work can outlive its parent turn without another accepted input.
+    #[serde(default)]
+    has_background_work: bool,
     #[serde(default)]
     completion_terminal: Option<crate::notification::SessionCompletionTerminal>,
     /// The root turn is blocked on a human response. Older Sidecars omit it.
@@ -54,6 +57,7 @@ struct SidecarSessionSnapshot {
 impl SidecarSessionSnapshot {
     fn is_busy(&self) -> bool {
         self.is_busy
+            || self.has_background_work
             || self.waiting_for_user
             || matches!(self.session_state.as_str(), "running" | "starting")
     }
@@ -505,6 +509,20 @@ mod tests {
     use crate::sidecar::{SidecarManager, SidecarOwner};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn parent_idle_does_not_release_background_work() {
+        let active: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle", "isBusy": false, "hasBackgroundWork": true
+        }))
+        .unwrap();
+        assert!(active.is_busy());
+        let settled: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle", "isBusy": false, "hasBackgroundWork": false
+        }))
+        .unwrap();
+        assert!(!settled.is_busy());
+    }
 
     #[test]
     fn busy_snapshot_includes_accepted_queue_work_and_legacy_active_states() {

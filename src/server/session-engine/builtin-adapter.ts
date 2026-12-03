@@ -71,6 +71,7 @@ import {
   switchToSession,
   waitForSessionIdle,
   hasBuiltinBackgroundWork,
+  isBuiltinSessionActivityBusy,
 } from '../agent-session';
 import type { MessageWire, PermissionMode } from '../agent-session';
 import type { ProviderEnv } from '../provider-types';
@@ -282,7 +283,7 @@ export function createBuiltinSessionEngine(): SessionEngine {
     getLiveSessionState() {
       return {
         sessionState: getAgentState().sessionState,
-        isBusy: isSessionBusy(),
+        isBusy: isBuiltinSessionActivityBusy(),
         waitingForUser: isBuiltinWaitingForUser(),
         hasBackgroundWork: hasBuiltinBackgroundWork(),
       };

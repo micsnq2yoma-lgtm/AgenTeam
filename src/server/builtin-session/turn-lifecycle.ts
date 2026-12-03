@@ -69,6 +69,7 @@ import {
 } from '../utils/im-terminal-payload';
 import { formatTextPreviewForLog } from '../utils/log-summary';
 import { reportTurnUsage, successfulTurnUsageReport } from '../usage/usage-reporter';
+import { hasQueryBackgroundWork } from './lifecycle';
 
 export type BuiltinTurnTraceSnapshot = {
   turnId: string;
@@ -783,6 +784,8 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     } else {
       const completedAt = !isAbortResult && !terminalError ? new Date().toISOString() : undefined;
       const completionEvent = {
+        // Capture at settlement, not after asynchronous transcript persistence.
+        hasBackgroundWork: hasQueryBackgroundWork(),
         completed_at: completedAt,
         model: finalTurnUsage.model,
         input_tokens: finalTurnUsage.inputTokens,

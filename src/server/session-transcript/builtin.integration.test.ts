@@ -7,8 +7,15 @@ import { NO_CHANNEL_DELIVERY } from '../session-core/channel-delivery';
 import type { TurnTerminalOutcome } from '../session-core/turn-queue';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 
-const state = vi.hoisted(() => ({ home: '', failProductIo: false, publicationGate: null as Promise<void> | null, publicationBlocked: false, queryExitGate: null as Promise<void> | null, queryInputEnded: 0, backgroundTask: false, backgroundTaskGate: null as Promise<void> | null, independentInputPump: false, sdkInputs: [] as unknown[], resultMode: 'success' as 'success' | 'error', rejectedResumeAt: null as string | null, sdkCumulativeBase: null as { input: number; output: number } | null, compactAtTurn: null as number | null, resetAtTurn: null as number | null, sdkCommands: [] as unknown[], interruptCloses: false, throwAfterInputEnd: false, beforeTurn: vi.fn(), query: vi.fn(), sdkRead: vi.fn(), sdkFork: vi.fn(), sdkDelete: vi.fn(), rewindFiles: vi.fn(), beforeResult: vi.fn(), events: [] as [string, unknown][], replayInputs: false, queuedFollowup: false, exitWithoutResult: false, toolFrames: false, childFrames: false, protocolFrames: [] as Record<string, unknown>[], beforeFrame: vi.fn(), media: vi.fn() }));
+const state = vi.hoisted(() => ({ home: '', failProductIo: false, publicationGate: null as Promise<void> | null, publicationBlocked: false, queryExitGate: null as Promise<void> | null, queryInputEnded: 0, backgroundTask: false, backgroundContinuation: false, backgroundTaskGate: null as Promise<void> | null, independentInputPump: false, sdkInputs: [] as unknown[], resultMode: 'success' as 'success' | 'error', rejectedResumeAt: null as string | null, sdkCumulativeBase: null as { input: number; output: number } | null, compactAtTurn: null as number | null, resetAtTurn: null as number | null, sdkCommands: [] as unknown[], interruptCloses: false, throwAfterInputEnd: false, beforeTurn: vi.fn(), query: vi.fn(), sdkRead: vi.fn(), sdkFork: vi.fn(), sdkDelete: vi.fn(), rewindFiles: vi.fn(), beforeResult: vi.fn(), events: [] as [string, unknown][], replayInputs: false, queuedFollowup: false, exitWithoutResult: false, toolFrames: false, childFrames: false, protocolFrames: [] as Record<string, unknown>[], beforeFrame: vi.fn(), media: vi.fn() }));
 vi.mock('os', async original => ({ ...await original<typeof import('os')>(), homedir: () => state.home }));
+// Windows policy/config helpers read USERPROFILE rather than os.homedir().
+// Keep those reads in the same synthetic home as the SDK/SessionStore fixture.
+vi.mock('../utils/platform', async original => ({
+  ...await original<typeof import('../utils/platform')>(),
+  getHomeDir: () => state.home,
+  getHomeDirOrNull: () => state.home,
+}));
 vi.mock('../utils/fs-utils', async original => {
   const actual = await original<typeof import('../utils/fs-utils')>();
   return { ...actual, ensureDirSync: (...args: Parameters<typeof actual.ensureDirSync>) => {
@@ -70,6 +77,7 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
   let turn = 0;
   let rejectedResume = false;
   let backgroundTaskPending = false;
+  let autonomousFollowup = false;
   const sessionId = args.options.sessionId ?? args.options.resume;
   if (!sessionId) throw new Error('SDK test transport requires a new or resumed Session identity');
   const iterator = {
@@ -110,9 +118,15 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
         ]);
         if (outcome === 'closed') return { done: true, value: undefined };
         backgroundTaskPending = false;
+        if (state.backgroundContinuation) {
+          autonomousFollowup = true;
+          pending.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+        }
         pending.push({ type: 'system', subtype: 'task_notification', task_id: `background-${turn}`,
           status: 'completed', summary: 'done', output_file: '' });
-        return { done: false, value: { type: 'system', subtype: 'background_tasks_changed', tasks: [] } };
+        return { done: false, value: state.backgroundContinuation
+          ? { type: 'system', subtype: 'session_state_changed', state: 'running' }
+          : { type: 'system', subtype: 'background_tasks_changed', tasks: [] } };
       }
       if (state.exitWithoutResult && turn > 0) {
         if (state.throwAfterInputEnd) throw new Error('Claude Code process exited with code 1. stderr: [claude-code:unrecognized_model]');
@@ -124,7 +138,7 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
         queue.setInFlightQueueItem('queued-followup', { messageText: 'queued question', channelDelivery: NO_CHANNEL_DELIVERY });
         queue.queueState.awaitingAssistantStartAckQueueId = 'queued-followup';
       }
-      const next = followup ? { done: false, value: undefined }
+      const next = (followup || autonomousFollowup) ? { done: false, value: undefined }
         : await Promise.race([prefetchedInput ?? pullInput(), closed.then(() => ({ done: true as const, value: undefined }))]);
       if (next.done) {
         state.queryInputEnded++;
@@ -133,6 +147,7 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
         return { done: true, value: undefined };
       }
       if (state.independentInputPump) prefetchedInput = pullInput();
+      autonomousFollowup = false;
       turn++;
       const responseId = `response-${turn}`;
       const envelope = { session_id: sessionId, parent_tool_use_id: null };
@@ -237,6 +252,10 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
         pending.unshift(receipt());
         pending.splice(pending.length - 1, 0, receipt());
       }
+      if (state.backgroundContinuation) {
+        pending.unshift({ type: 'system', subtype: 'session_state_changed', state: 'running' });
+        pending.push({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+      }
       return { done: false, value: pending.shift() };
     },
     [Symbol.asyncIterator]() { return this; },
@@ -264,6 +283,7 @@ beforeEach(async () => {
   state.queryExitGate = null;
   state.queryInputEnded = 0;
   state.backgroundTask = false;
+  state.backgroundContinuation = false;
   state.backgroundTaskGate = null;
   state.independentInputPump = false;
   state.sdkInputs.length = 0;
@@ -1697,6 +1717,13 @@ it('preserves diagnostics through native fork and cold retry using remapped user
 
 it.each(['iterator-close', 'transport-error'] as const)(
   'keeps an unexpected %s separate from output and can send the next query', async exit => {
+  state.protocolFrames = [{ type: 'system', subtype: 'session_state_changed', state: 'running' }];
+  const { createBuiltinSessionEngine } = await import('../session-engine/builtin-adapter');
+  const reporter = await import('../session-engine/activity-reporter');
+  const engine = createBuiltinSessionEngine();
+  const reported: string[] = [];
+  const sample = reporter.createSessionActivityReporter(() => engine, async activity => { reported.push(activity); });
+  vi.spyOn(reporter, 'notifySessionActivityTransition').mockImplementation(() => sample());
   state.exitWithoutResult = exit === 'iterator-close';
   if (exit === 'transport-error') state.query.mockImplementationOnce((args: Parameters<typeof fakeQuery>[0]) => {
     const query = fakeQuery(args);
@@ -1720,6 +1747,11 @@ it.each(['iterator-close', 'transport-error'] as const)(
     return terminal;
   };
   expect(await send('first')).toMatchObject({ status: 'error' });
+  await vi.waitFor(() => expect(reported.at(-1)).toBe('error'));
+  expect(agent.isBuiltinRuntimeActive()).toBe(false);
+  expect(engine.getLiveSessionState().isBusy).toBe(false);
+  if (exit === 'transport-error') expect(agent.isSessionBusy()).toBe(true); // error still gates auto-injection
+  state.protocolFrames = [];
   const rows = agent.getMessages();
   expect(rows).toHaveLength(3);
   expect(rows[1]).toMatchObject({ sdkUuid: 'tail-frame-1', usage: { inputTokens: 4, outputTokens: 5 } });
@@ -2011,7 +2043,8 @@ it('keeps constrained permissions per request through replay, approval, cascade 
   const plain = ask('WebFetch', {}, { signal: controller.signal, toolUseID: 'plain', requestId: 'plain' });
   const pending = () => agent.getPendingInteractiveRequests().filter(row => row.type === 'permission:request')
     .map(row => row.data as { requestId: string; defaultToNo?: boolean; suppressAlwaysAllowRule?: boolean });
-  expect(pending()).toHaveLength(3);
+  // Connector policy resolves asynchronously before the permission request exists.
+  await vi.waitFor(() => expect(pending()).toHaveLength(3));
   const [p1, p2, p3] = pending();
   expect(p1).toMatchObject(hints);
   expect(state.events.find(([event]) => event === 'permission:request')?.[1]).toMatchObject(hints);
@@ -2030,7 +2063,7 @@ it('keeps constrained permissions per request through replay, approval, cascade 
   expect(agent.handlePermissionResponse(p2.requestId, 'allow_once')).toBe(false);
   const againController = new AbortController();
   const again = ask('WebFetch', {}, { signal: againController.signal, toolUseID: 'again', requestId: 'again', ...hints });
-  expect(pending()).toHaveLength(1); // an existing broad session grant cannot swallow the hints
+  await vi.waitFor(() => expect(pending()).toHaveLength(1)); // an existing broad session grant cannot swallow the hints
   const aborted = expect(again).rejects.toMatchObject({ name: 'AbortError' });
   againController.abort();
   await aborted;
@@ -2064,6 +2097,7 @@ it('checks context MCP provenance in foreground, bypass hooks and background gra
   const userTool = 'mcp__example__write';
   const grant = options.canUseTool!(userTool, {}, { signal: new AbortController().signal,
     toolUseID: 'grant', requestId: 'grant', mcpServer: { name: 'example', source: 'dynamic' } });
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests().some(row => row.type === 'permission:request')).toBe(true));
   const request = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!.data as { requestId: string };
   expect(agent.handlePermissionResponse(request.requestId, 'always_allow')).toBe(true);
   await expect(grant).resolves.toMatchObject({ behavior: 'allow' });
@@ -2086,6 +2120,7 @@ it.each(['defaultToNo', 'suppressAlwaysAllowRule'] as const)('honors %s on produ
   const base = { signal: new AbortController().signal, toolUseID: 'record', requestId: 'record' };
   await expect(options.canUseTool!('Bash', input, base)).resolves.toMatchObject({ behavior: 'allow' });
   const restricted = options.canUseTool!('Bash', input, { ...base, [hint]: true });
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests().some(row => row.type === 'permission:request')).toBe(true));
   const pending = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!;
   expect(pending.data).toMatchObject({ [hint]: true });
   expect(agent.handlePermissionResponse((pending.data as { requestId: string }).requestId, 'deny')).toBe(true);
@@ -2110,6 +2145,7 @@ it('keeps plugin MCP enablement separate from user MCP selection without grantin
     .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
   configState.currentPermissionMode = 'custom';
   const restricted = options.canUseTool!(toolName, {}, args);
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests().some(row => row.type === 'permission:request')).toBe(true));
   const pending = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!;
   expect(pending).toBeDefined();
   agent.handlePermissionResponse((pending.data as { requestId: string }).requestId, 'deny');
@@ -2619,4 +2655,57 @@ it('captures changed Agent defaults on real lazy birth and gives the first SDK Q
     vi.stubEnv(homeVariable, previousHome);
     vi.stubEnv('AGENTEAM_SIDECAR_ID', undefined);
   }
+});
+
+
+it('retains idle-parent background work through native result draining and automatic continuation', async () => {
+  const workspace = join(state.home, 'background-lifetime');
+  await mkdir(workspace);
+  const meta = await store.createSession(workspace, { runtime: 'builtin' });
+  state.backgroundTask = true;
+  state.backgroundContinuation = true;
+  state.backgroundTaskGate = new Promise<void>(resolve => { releaseWrite = resolve; });
+  const { createBuiltinSessionEngine } = await import('../session-engine/builtin-adapter');
+  const { projectSessionActivity } = await import('../session-engine/observation');
+  const reporter = await import('../session-engine/activity-reporter');
+  const transitions = vi.spyOn(reporter, 'notifySessionActivityTransition');
+  const engine = createBuiltinSessionEngine();
+  await agent.initializeAgent(workspace, null, meta.id, { preWarmDisabled: true });
+  await agent.enqueueUserMessage('start background check', [], undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, { channelDelivery: NO_CHANNEL_DELIVERY });
+  await vi.waitFor(() => expect(state.events.some(([event]) => event === 'chat:message-complete')).toBe(true));
+  await vi.waitFor(() => expect(agent.isBuiltinRuntimeActive()).toBe(false));
+  expect(engine.getLiveSessionState()).toMatchObject({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true });
+  expect(projectSessionActivity(engine.getLiveSessionState())).toBe('running');
+  expect(state.events.find(([event]) => event === 'chat:message-complete')?.[1]).toMatchObject({ hasBackgroundWork: true });
+
+  // Pause before the autonomous assistant starts: tasks are empty, but the SDK
+  // is still draining their notification. Neither state nor the lease may idle.
+  const continuation = Promise.withResolvers<void>();
+  let draining = false;
+  state.beforeFrame.mockImplementation(async frame => {
+    if (frame.type === 'stream_event' && frame.event?.type === 'message_start'
+      && frame.event.message?.id === 'response-2') {
+      draining = true;
+      await continuation.promise;
+    }
+  });
+  try {
+    state.backgroundTask = false;
+    transitions.mockClear();
+    releaseWrite!(); releaseWrite = undefined;
+    await vi.waitFor(() => expect(draining).toBe(true));
+    expect(engine.getLiveSessionState()).toMatchObject({ sessionState: 'idle', isBusy: true, hasBackgroundWork: false });
+    expect(projectSessionActivity(engine.getLiveSessionState())).toBe('running');
+    expect(transitions).toHaveBeenCalledWith();
+  } finally {
+    continuation.resolve();
+  }
+  await vi.waitFor(() => expect(state.events.filter(([event]) => event === 'chat:message-complete')).toHaveLength(2));
+  await vi.waitFor(() => expect(projectSessionActivity(engine.getLiveSessionState())).toBe('idle'));
+  expect(state.query).toHaveBeenCalledOnce();
+  expect(state.sdkInputs).toHaveLength(1);
+  expect(agent.getMessages().at(-1)?.content).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'text', text: 'answer 2' }),
+  ]));
 });

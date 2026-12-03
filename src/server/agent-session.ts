@@ -321,6 +321,8 @@ import {
   getQueryMcpPrewarmOwner,
   hasQueryBackgroundTask,
   hasQueryBackgroundWork,
+  setQueryRuntimeState,
+  isQueryRuntimeActive,
   replaceQueryBackgroundActivity,
   readQueryMcpStatuses,
   awaitSessionTermination as awaitBuiltinSessionTermination,
@@ -2006,10 +2008,19 @@ export function getStreamingAssistantId(): string | null {
  * through every existing gate).
  */
 export function isSessionBusy(): boolean {
-  return sessionState !== 'idle'
-    || isStreamingMessage
+  return sessionState !== 'idle' || hasBuiltinTurnWork();
+}
+
+function hasBuiltinTurnWork(): boolean {
+  return isStreamingMessage
     || hasQueuedOrInFlightWork()
     || queueState.promotedItemInFlight;
+}
+
+/** Activity/keepalive observes real work; an error alone still blocks auto-injection. */
+export function isBuiltinSessionActivityBusy(): boolean {
+  return sessionState === 'running' || sessionState === 'starting'
+    || hasBuiltinTurnWork() || isQueryRuntimeActive();
 }
 
 /**
@@ -10151,6 +10162,10 @@ export function hasBuiltinBackgroundWork(): boolean {
   return hasQueryBackgroundWork();
 }
 
+export function isBuiltinRuntimeActive(): boolean {
+  return isQueryRuntimeActive();
+}
+
 export async function waitForSessionIdle(
   timeoutMs: number = 600000,
   pollIntervalMs: number = 500
@@ -12768,10 +12783,15 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       }
 
       // SDK 0.2.83+: session_state_changed — authoritative turn boundary signal.
-      // Currently logged for diagnostic comparison with self-built sessionState.
+      // Native idle follows result flushing and background-notification draining.
+      // Keep it separate from product turn state so new input admission is unchanged.
       if (sdkMessage.type === 'system' && (sdkMessage as { subtype?: string }).subtype === 'session_state_changed') {
         const state = (sdkMessage as { state?: string }).state;
         console.log(`[agent] SDK session_state_changed: ${state} (our sessionState: ${sessionState})`);
+        if (state === 'idle' || state === 'running' || state === 'requires_action') {
+          setQueryRuntimeState(activeQuery, state);
+          notifySessionActivityTransition();
+        }
 
         // Adaptive startup timeout: extend when subprocess proves alive.
         // SDK emits session_state_changed:running early (before MCP handshake + system_init).
@@ -12810,6 +12830,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         if (sdkMessage.subtype === 'background_tasks_changed') {
           const wasWorking = hasQueryBackgroundWork(activeQuery);
           replaceQueryBackgroundActivity(activeQuery, sdkMessage.tasks);
+          notifySessionActivityTransition();
           if (wasWorking && !hasQueryBackgroundWork(activeQuery)) {
             if (deferredRewindResult) retireRewoundQueryWhenQuiescent();
             else applyDeferredRestartIfNeeded();
@@ -14006,6 +14027,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     // 安全关闭 SDK session
     const session = lifecycleState.query as Query | null;
     setQuerySession(null);
+    // An error may have been reported while the native loop was still running.
+    // Query teardown must publish the cleared activity even without a new state.
+    notifySessionActivityTransition();
     if (activeQuery) rewoundQueryInputGates.delete(activeQuery);
     clearBuiltinQueryMcpOwner(session ?? undefined);
     releaseBuiltinMcpAdmissionOwner();

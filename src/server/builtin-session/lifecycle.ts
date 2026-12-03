@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Query, SDKBackgroundTasksChangedMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Query, SDKBackgroundTasksChangedMessage, SDKSessionStateChangedMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { SystemInitInfo } from '../../shared/types/system';
 import type { SdkEffortLevel } from '../../shared/reasoningEffort';
 import type { McpFailureCode } from '../../shared/mcpFailure';
@@ -68,6 +68,9 @@ const queryBackgroundTasks = new Map<Query, Map<string, QueryBackgroundTask>>();
 // Activity is a replace-level SDK fact; task edge records also contain foreground
 // and ambient tasks and remain independently owned for presentation/cleanup.
 let queryHasBackgroundWork = false;
+// The native loop may still drain a task notification after its parent result.
+// This is an observation of the exact Query, not the product turn/admission state.
+let queryRuntimeState: SDKSessionStateChangedMessage['state'] | null = null;
 let isProcessing = false;
 let abortRequested = false;
 let sessionTerminationPromise: Promise<void> | null = null;
@@ -108,6 +111,7 @@ function replaceQuerySession(session: Query | null): void {
   }
   querySession = session;
   queryHasBackgroundWork = false;
+  queryRuntimeState = null;
   queryGeneration += 1;
   console.log(`[builtin-input] phase=query-replaced generation=${queryGeneration} previousQuery=${previousQuery !== null} query=${session !== null}`);
   queryMcpPrewarmOwner = null;
@@ -359,6 +363,15 @@ export function replaceQueryBackgroundActivity(
 
 export function hasQueryBackgroundWork(query: Query | null = querySession): boolean {
   return query !== null && querySession === query && queryHasBackgroundWork;
+}
+
+export function setQueryRuntimeState(query: Query, state: SDKSessionStateChangedMessage['state']): void {
+  if (querySession === query) queryRuntimeState = state;
+}
+
+export function isQueryRuntimeActive(query: Query | null = querySession): boolean {
+  return query !== null && querySession === query
+    && (queryRuntimeState === 'running' || queryRuntimeState === 'requires_action');
 }
 
 export function completeQueryBackgroundTask(
@@ -845,6 +858,7 @@ export function resetLifecycleForTest(): void {
   queryMcpMutationOwner = null;
   queryBackgroundTasks.clear();
   queryHasBackgroundWork = false;
+  queryRuntimeState = null;
   isProcessing = false;
   abortRequested = false;
   sessionTerminationPromise = null;

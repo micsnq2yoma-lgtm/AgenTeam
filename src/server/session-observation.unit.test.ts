@@ -16,6 +16,11 @@ describe('Session observation truth', () => {
     expect(projectSessionActivity({ sessionState: 'running', isBusy: true, waitingForUser: true })).toBe('waiting_user_action');
     expect(projectSessionActivity({ sessionState: 'idle', isBusy: false, waitingForUser: true })).toBe('idle');
   });
+  it('keeps background work visible after the parent turn is idle', () => {
+    expect(projectSessionActivity({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true })).toBe('running');
+    expect(projectSessionActivity({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true, waitingForUser: true })).toBe('waiting_user_action');
+    expect(projectSessionActivity({ sessionState: 'idle', isBusy: false, hasBackgroundWork: false })).toBe('idle');
+  });
   it('uses real live partial output without replacing it with an older successful answer', async () => {
     expect(await readLatestSessionResult('s', { latestResult: 'partial', terminalStatus: 'stopped', turnId: 't' }))
       .toEqual({ text: 'partial', source: 'live', scope: 'latest-session-result', terminalStatus: 'stopped', turnId: 't' });

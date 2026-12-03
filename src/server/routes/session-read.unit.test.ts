@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   engine: {
     getExecutionTurnId: vi.fn(() => 'turn-1'),
     getRuntimeIdentity: vi.fn(() => ({ kind: 'builtin', runtime: 'builtin', sessionId: 'sid' })),
-    getLiveSessionState: vi.fn<() => { sessionState: string; isBusy: boolean; waitingForUser?: boolean }>(() => ({ sessionState: 'idle', isBusy: false })),
+    getLiveSessionState: vi.fn<() => { sessionState: string; isBusy: boolean; waitingForUser?: boolean; hasBackgroundWork?: boolean }>(() => ({ sessionState: 'idle', isBusy: false })),
     getSessionCompletionTerminal: vi.fn<() => Record<string, unknown> | null>(() => null),
     getLatestAssistantResult: vi.fn(() => ({ sessionId: 'sid', latestResult: 'latest answer' })),
     getLiveSessionOverlay: vi.fn<() => Record<string, unknown>>(() => ({ isActive: false })),
@@ -83,6 +83,7 @@ describe('handleSessionReadRoute', () => {
       sessionId: 'sid',
       sessionState: 'idle',
       isBusy: true,
+      hasBackgroundWork: false,
       waitingForUser: false,
       completionTerminal: {
         sessionId: 'sid',
@@ -327,5 +328,11 @@ describe('handleSessionReadRoute', () => {
       new URL('http://local/api/session-state'),
     );
     expect(await readJson(response as Response)).toMatchObject({ isBusy: true, waitingForUser: true });
+  });
+  it('exposes background liveness to the host after the parent result', async () => {
+    mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true });
+    const response = await handleSessionReadRoute('/api/session-state',
+      new Request('http://local/api/session-state'), new URL('http://local/api/session-state'));
+    expect(await readJson(response as Response)).toMatchObject({ sessionState: 'idle', isBusy: false, hasBackgroundWork: true });
   });
 });

@@ -153,6 +153,8 @@ SDK background Agent/Bash 与父 turn 共用同一个 Query 和 Sidecar。自动
 
 后台执行活跃性由 exact Query 的 SDK `background_tasks_changed.tasks` 整表替换，排除 `ambient`；Query replacement 时清空。它通过 SessionEngine live snapshot 的 `hasBackgroundWork` 提供给调度。不能从任务卡片或 start/terminal edge registry 推断：前台任务也可能发 start，前台转后台未必重发 start，ambient 监听也不应阻塞 Goal。
 
+后台工作保活与产品 turn 结算分离：`/api/session-state` 显式传递 `hasBackgroundWork`，Rust 的 BackgroundCompletion 交接与释放共用该事实；父 turn idle 不允许回收仍有 SDK 后台工作的 Sidecar。SDK 的 `session_state_changed` 在 exact Query lifecycle 内记录，`running/requires_action` 参与 live snapshot 的 busy 投影，覆盖最后一个后台任务退出到原生续答结束的通知排空阶段；不改变产品输入准入的 busy 判断。观测 busy 保留真实运行、排队/准入中输入与原生活动；孤立的 terminal error 不代表仍在执行，不能永久保活。Query replacement 清空两种原生活动事实，旧 Query 事件不得写入新 Query；Query 退出后主动刷新活动，包含没有新状态广播的异常退出。后台整表及原生状态变化主动触发既有 App activity reporter，侧栏与 CLI 继续显示运行。成功的父 turn 完成 SSE 捕获 `hasBackgroundWork`，通知 owner 不据此提前发任务完成通知，错误通知仍保留；后台 owner 待所有活动结束后沿原有一次性资格发送最终通知。
+
 后台 task 的稳定 `task_id` 不等于一次执行。SDK `run_id` 在恢复同一 task 时变化，按字符串顺序比较运行先后；缺失值只兼容旧事件，不能覆盖已知新 run。`builtin-session/lifecycle.ts` 在 exact Query 的既有 registry 内同时裁决 start/terminal 的 run、活跃状态与双 terminal channel 的富信息补齐；已完成记录留到 Query finalization，不能让旧 run 的迟到 start/terminal 复活任务、释放新 run 或阻止新 run 完成。Renderer SSE 和通知记录携带可选 `runId`，新 run 重置旧 terminal 投影；历史 hydration 不覆盖已知更晚 run，同一 run 的摘要补齐 upsert 原通知，不同 run 使用不同通知 ID。旧历史缺字段时仍可读取，不改写磁盘历史。
 
 MCP pre-warm 是 soft readiness observation，不是 AI turn 的 admission authority。未 connected、读取失败或观察超时不能拒绝业务 turn；真正的 MCP surface replacement 则是 Query-generation correctness fence，必须在 turn boundary 串行应用。
