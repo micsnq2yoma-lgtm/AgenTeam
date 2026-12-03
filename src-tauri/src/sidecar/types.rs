@@ -1565,14 +1565,18 @@ mod lifecycle_contract_tests {
         insert_test_sidecar(&mut manager, "session-a", SidecarState::Healthy);
         let allowed = HashSet::from(["tab-a".to_string()]);
 
-        assert!(!manager.session_has_unreleasable_owners("session-a", &allowed));
+        assert!(manager
+            .session_deletion_blocker("session-a", Some(&allowed))
+            .is_none());
 
         manager
             .get_session_sidecar_mut("session-a")
             .expect("session sidecar")
             .owners
             .insert(SidecarOwner::Tab("tab-b".to_string()));
-        assert!(manager.session_has_unreleasable_owners("session-a", &allowed));
+        assert!(manager
+            .session_deletion_blocker("session-a", Some(&allowed))
+            .is_some());
 
         manager
             .get_session_sidecar_mut("session-a")
@@ -1581,7 +1585,9 @@ mod lifecycle_contract_tests {
             SidecarOwner::Tab("tab-a".to_string()),
             SidecarOwner::Agent("agent-a".to_string()),
         ]);
-        assert!(manager.session_has_unreleasable_owners("session-a", &allowed));
+        assert!(manager
+            .session_deletion_blocker("session-a", Some(&allowed))
+            .is_some());
     }
 
     #[test]

@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { createServer } from "vite";
+import { createServer, normalizePath } from "vite";
 import { chromium, webkit } from "playwright";
 
 const repo = resolve(import.meta.dirname, "..");
 const output = await mkdtemp(resolve(tmpdir(), "myagents-record-theme-"));
 const engine = process.argv[2] ?? "webkit";
 assert.ok(["webkit", "chrome"].includes(engine));
-const entryId = resolve(repo, "src/renderer/__record_theme.tsx");
-const apiId = resolve(repo, "src/renderer/__record_theme_api.ts");
+const entryId = normalizePath(resolve(repo, "src/renderer/__record_theme.tsx"));
+const apiId = normalizePath(resolve(repo, "src/renderer/__record_theme_api.ts"));
 const fixtureApi = `
 export * from '/api/recording.ts';
 export * from '/api/taskCenter.ts';
@@ -22,19 +22,18 @@ export const snapshot=()=>window.captureMode==='ready'?null:({recordId:'fixture'
  sourceActivity:[{track:'microphone',levelPercent:55,enabled:true},{track:'system',levelPercent:0,enabled:false}],warnings:[]});
 export const recordGet=async()=>({id:'fixture',kind:'audio',title:'录音播放器 · 主题验证',tags:[],createdAt:1700000000000,
  updatedAt:1700000000000,archived:false,convertedTaskIds:[],revision:2,artifacts:window.mediaTimelines?['microphone','system'].map((track,i)=>({path:'audio/'+track+'.opus',captureTimeline:{spans:[{sourceStart:0,sourceEnd:1196000,recordStart:i?3155:2086,recordEnd:1196000+(i?3155:2086),quality:'clock',discontinuity:true}]}})):[],audio:{mediaDurationMs:75000,
- captureStatus:window.captureMode,transcriptionStatus:window.captureMode==='ready'?'ready':'live',
+ captureStatus:window.captureMode,transcriptionStatus:window.captureMode==='ready'?'ready':'not_started',
  diarizationStatus:'not_applicable',tracks:['microphone','system'],sizeBytes:0}});
 export const recordingSnapshot=async()=>snapshot();
 export const recordSpeechProjection=async()=>({diarization:null,transcript:window.focusFixtureCount?{
  schemaVersion:1,recordId:'fixture',projectionRevision:1,state:'recording_final',sampleRate:16000,
- provenance:{provider:'sherpa-onnx',modelPackRevision:'test',onnxRuntimeVersion:'test'},
+ provenance:{provider:'hub'},
  segments:Array.from({length:window.focusFixtureCount},(_,i)=>({segmentId:'focus-'+i,track:'microphone',
  startSample:(4+i/2)*16000,endSample:(4.4+i/2)*16000,text:'转写定位 '+i,revision:1}))}:null});
 export const recordTimeline=async()=>({recordId:'fixture',revision:1,items:window.focusFixtureCount?[
  {type:'mark',markId:'focus-mark',mediaMs:2000,wallTime:1700000002000},
  ...Array.from({length:window.focusFixtureCount},(_,i)=>({type:'note',seq:i+1,noteId:'focus-note-'+i,
  anchorMediaMs:(3+i/2)*1000,startedAtWallTime:1700000000000,submittedAtWallTime:1700000003000,text:'笔记定位 '+i}))]:[]});
-export const speechModelPackStatus=async()=>({usable:true});
 export const recordMediaUrl=(_id,track)=>'/__record_tone.wav?track='+track;
 export const recordingPause=async()=>{window.captureMode='paused';return snapshot()};
 export const recordingResume=async()=>{window.captureMode='recording';return snapshot()};
@@ -86,6 +85,20 @@ const server = await createServer({
   configFile: resolve(repo, "vite.config.ts"),
   cacheDir: resolve(output, "vite-cache"),
   optimizeDeps: {
+    entries: [],
+    // The entry is virtual. Prebundle its imports before navigating to the fixture.
+    include: [
+      "react",
+      "react-dom/client",
+      "react-i18next",
+      "react-virtuoso",
+      "i18next",
+      "@floating-ui/react",
+      "@tauri-apps/api/event",
+      "@tauri-apps/api/window",
+      "@tauri-apps/api/core",
+      "@tauri-apps/plugin-dialog",
+    ],
     exclude: [
       "chartjs-umd-source",
       "d3-umd-source",
@@ -176,7 +189,10 @@ try {
       ? route.continue()
       : route.abort();
   });
-  await page.goto(server.resolvedUrls.local[0] + "__record_theme");
+  await page.goto(server.resolvedUrls.local[0] + "__record_theme", {
+    waitUntil: "domcontentloaded",
+    timeout: 120_000,
+  });
   await page.waitForFunction(() => window.audit?.themes.length === 9);
   const results = [];
   for (const theme of await page.evaluate(() => window.audit.themes)) {

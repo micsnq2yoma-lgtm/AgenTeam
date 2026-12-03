@@ -1,0 +1,31 @@
+{
+  "packages": {
+    "mcp": {
+      "macos-universal": {
+        "sha256": "6b733d50e40fe5d84a36db3caee9661d6c9131dbe8cecd2f3a29ba394de2c47f",
+        "size": 7461738,
+        "url": "https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/cuse-mcp-v0.4.8-macos-universal.zip"
+      },
+      "windows-x64": {
+        "sha256": "54c45d149cc5d79f6bef839122ccecf0eeb1baa48abb09097398517863a30208",
+        "size": 3054701,
+        "url": "https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/cuse-mcp-v0.4.8-windows-x64.zip"
+      }
+    },
+    "skill": {
+      "macos-universal": {
+        "sha256": "1bfd3f22a189eac9a85902f9d9c4b835c4a10273a7a89d9a0cc26fd108967af8",
+        "size": 7503129,
+        "url": "https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/cuse-skill-v0.4.8-macos-universal.zip"
+      },
+      "windows-x64": {
+        "sha256": "a0725b4d0505f3b5495a0ae7226429ae8dee4a3b76ae24ff18e3dc16c056ffd0",
+        "size": 3096545,
+        "url": "https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/cuse-skill-v0.4.8-windows-x64.zip"
+      }
+    }
+  },
+  "schema_version": 1,
+  "source_commit": "bb243f7f1025814137e0056aa305961b846f34cf",
+  "version": "0.4.8"
+}

@@ -1,0 +1,44 @@
+{
+  "name": "tavily",
+  "version": "1.0.0",
+  "description": "Search the web and extract page content with Tavily, a search API built for AI agents.",
+  "author": {
+    "name": "Tavily",
+    "url": "https://www.tavily.com/"
+  },
+  "homepage": "https://www.tavily.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Tavily",
+    "shortDescription": "Real-time web search and extraction for agents",
+    "longDescription": "Search the web and extract page content with Tavily, a search API built for AI agents.",
+    "developerName": "Tavily",
+    "category": "Research",
+    "capabilities": [],
+    "websiteURL": "https://www.tavily.com/",
+    "privacyPolicyURL": "https://www.tavily.com/privacy",
+    "termsOfServiceURL": "https://www.tavily.com/terms",
+    "defaultPrompt": [
+      "Search the web for the latest news on this topic"
+    ],
+    "brandColor": "#1E40AF",
+    "logo": "./assets/logo.png",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "面向 Agent 的实时网页搜索与抓取",
+        "longDescription": "用 Tavily 搜索网页并提取页面内容，专为 AI Agent 设计的搜索服务。",
+        "defaultPrompt": [
+          "在网上搜索这个话题的最新消息"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://docs.tavily.com/documentation/mcp"
+  }
+}

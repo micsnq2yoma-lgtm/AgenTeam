@@ -27,7 +27,6 @@ import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 import { withAbortSignal } from './utils/cancellation';
 import type { ProviderEnv } from './provider-types';
 import { admitModelAccess } from './model-turn-admission';
-import { TOKENDANCE_APP_URL, TOKENDANCE_PROVIDER_ID } from '../shared/tokendance';
 import { opencodeGoConversationId, opencodeGoHeaders } from './opencode-go-request';
 
 const PROBE_TIMEOUT_MS = 15000;
@@ -351,9 +350,6 @@ export async function probeAnthropicProviderDirect(args: {
           method: 'POST',
           headers: {
             ...anthropicAuthHeaders(providerEnv.authType, providerEnv.apiKey ?? ''),
-            ...(providerEnv.providerId === TOKENDANCE_PROVIDER_ID
-              ? { 'X-App-URL': TOKENDANCE_APP_URL }
-              : {}),
             ...opencodeGoHeaders(providerEnv.providerId, opencodeGoConversationId(conversationId)),
           },
           body: JSON.stringify({

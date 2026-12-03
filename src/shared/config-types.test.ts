@@ -29,7 +29,6 @@ import {
   withManagedCodexProviderCatalog,
 } from './config-types';
 import managedCodexRuntimeLock from './managed-codex-runtime.json';
-import { TOKENDANCE_PROVIDER_ID } from './tokendance';
 
 describe('MCP presets', () => {
   it('keeps standard Playwright generic and exposes the managed Browser separately', () => {
@@ -94,12 +93,12 @@ describe('MCP presets', () => {
 // (newly added), with explicit placement policies for recommended/subscription
 // providers. Drift here scrambles or drops providers from the picker.
 describe('normalizeProviderOrder', () => {
-  it('defaults to Token Dance, Claude subscription/API, ChatGPT, DeepSeek, Grok when nothing is saved', () => {
+  it('defaults to Claude subscription/API, ChatGPT, DeepSeek, Grok when nothing is saved', () => {
     const ids = withManagedCodexProviderCatalog(PRESET_PROVIDERS, DEFAULT_CONFIG)
       .map(provider => provider.id);
     const ordered = normalizeProviderOrder(ids);
-    expect(ordered.slice(0, 6)).toEqual([
-      TOKENDANCE_PROVIDER_ID, SUBSCRIPTION_PROVIDER_ID, 'anthropic-api',
+    expect(ordered.slice(0, 5)).toEqual([
+      SUBSCRIPTION_PROVIDER_ID, 'anthropic-api',
       CODEX_SUBSCRIPTION_PROVIDER_ID, 'deepseek', XAI_SUBSCRIPTION_PROVIDER_ID,
     ]);
     expect(new Set(ordered)).toEqual(new Set(ids));
@@ -110,23 +109,18 @@ describe('normalizeProviderOrder', () => {
     expect(normalizeProviderOrder(['a', 'b', 'c'], ['c', 'a'])).toEqual(['c', 'a', 'b']);
   });
 
-  it('pins Token Dance first while preserving every other saved relative position', () => {
+  it('keeps every saved relative position and drops the retired TokenDance id', () => {
     const ids = withManagedCodexProviderCatalog(PRESET_PROVIDERS, DEFAULT_CONFIG)
       .map(provider => provider.id);
-    const legacyOrder = ['deepseek', SUBSCRIPTION_PROVIDER_ID];
-    const introduced = normalizeProviderOrder(ids, legacyOrder);
-    expect(introduced.slice(0, 5)).toEqual([
-      TOKENDANCE_PROVIDER_ID, 'deepseek', SUBSCRIPTION_PROVIDER_ID,
-      CODEX_SUBSCRIPTION_PROVIDER_ID, XAI_SUBSCRIPTION_PROVIDER_ID,
-    ]);
-    const explicitOrder = ['deepseek', TOKENDANCE_PROVIDER_ID, SUBSCRIPTION_PROVIDER_ID];
-    const ordered = normalizeProviderOrder(ids, explicitOrder);
-    expect(ordered.slice(0, 3)).toEqual([TOKENDANCE_PROVIDER_ID, 'deepseek', SUBSCRIPTION_PROVIDER_ID]);
-    expect(normalizeProviderOrder(ids, ['unknown', 'deepseek', TOKENDANCE_PROVIDER_ID, TOKENDANCE_PROVIDER_ID]).slice(0, 2))
-      .toEqual([TOKENDANCE_PROVIDER_ID, 'deepseek']);
+    expect(ids).not.toContain('tokendance');
+    const saved = ['unknown', 'deepseek', 'tokendance', SUBSCRIPTION_PROVIDER_ID];
+    const ordered = normalizeProviderOrder(ids, saved);
+    expect(ordered.slice(0, 2)).toEqual(['deepseek', SUBSCRIPTION_PROVIDER_ID]);
+    expect(ordered).not.toContain('tokendance');
+    expect(ordered).not.toContain('unknown');
     expect(new Set(ordered).size).toBe(ids.length);
     expect(normalizeProviderOrder(ids, ordered)).toEqual(ordered);
-    expect(legacyOrder).toEqual(['deepseek', SUBSCRIPTION_PROVIDER_ID]);
+    expect(saved).toEqual(['unknown', 'deepseek', 'tokendance', SUBSCRIPTION_PROVIDER_ID]);
   });
 
   it('places newly introduced Codex subscription after Anthropic subscription when the saved order is missing it', () => {

@@ -144,9 +144,6 @@ vi.mock("@/theme", async () => {
 });
 
 vi.mock("@/api/recording", () => ({
-  speechModelPackInstall: vi.fn(),
-  speechModelPackRemove: vi.fn(),
-  speechModelPackStatus: vi.fn().mockResolvedValue(null),
 }));
 
 

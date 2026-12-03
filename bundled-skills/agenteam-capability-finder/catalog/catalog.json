@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "autoclip",
+      "title": "AutoClip",
+      "summary": "把长视频或 YouTube / B 站链接剪成各平台短视频，附封面、发布文案和发布包",
+      "intents": ["剪视频", "视频剪辑", "切片", "做短视频", "出片", "长视频剪成短视频", "做封面", "clip a video"],
+      "notFor": ["只想下载视频", "只想把音视频转成文字", "只想压缩或转换视频格式"],
+      "askFirst": true,
+      "risk": "normal",
+      "license": "MIT",
+      "source": {
+        "repository": "https://github.com/zhouxiaoka/autoclip",
+        "version": "1.6.7",
+        "commit": "6915d8ea0f8b56ae153f189fd2e05aafb807a104"
+      },
+      "requires": [
+        { "command": "uv", "hint": "安装 uv：https://docs.astral.sh/uv/getting-started/installation/ （它会自动准备 Python）" },
+        { "command": "ffmpeg", "hint": "安装 FFmpeg：macOS 用 brew install ffmpeg；Windows 用 winget install Gyan.FFmpeg" },
+        { "command": "ffprobe", "hint": "ffprobe 随 FFmpeg 一起安装" }
+      ],
+      "install": [
+        { "kind": "skill", "name": "autoclip", "payload": "payloads/autoclip" },
+        { "kind": "mcp", "id": "autoclip", "name": "AutoClip", "command": "uvx", "args": ["autoclip-mcp==1.6.7"] }
+      ],
+      "handoff": "autoclip",
+      "notes": "AutoClip 在本机处理视频。模型密钥可在 AutoClip 桌面版设置或环境变量 AUTOCLIP_API_KEY 中配置；没有密钥时可用它的零 API Key 模式。"
+    }
+  ]
+}

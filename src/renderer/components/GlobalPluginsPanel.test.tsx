@@ -23,6 +23,12 @@ vi.mock('@/components/Toast', () => ({
   useToast: () => mocks.toast,
 }));
 
+// The marketplace section owns its own config/OAuth wiring and has its own
+// test (PluginMarketplaceSection.test.tsx); keep this suite on installed plugins.
+vi.mock('@/components/PluginMarketplaceSection', () => ({
+  default: () => null,
+}));
+
 describe('GlobalPluginsPanel uninstall confirmation', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en-US');

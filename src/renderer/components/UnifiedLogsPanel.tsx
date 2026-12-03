@@ -156,7 +156,6 @@ export function UnifiedLogsPanel({ tabId, sessionId, isVisible, onClose }: Unifi
         }
         if (hideFilters.has('analytics')) {
             logs = logs.filter(log =>
-                !log.message.includes('analytics.myagents.io') &&
                 !log.message.includes('/api/unified-log')
             );
         }

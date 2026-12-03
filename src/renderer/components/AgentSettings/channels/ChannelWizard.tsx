@@ -25,7 +25,7 @@ import {
     invokeStartAgentChannel,
     modifyAgentChannelConfig,
     patchAgentChannelConfig,
-    patchAgentChannelOpenClawConfig,
+    completeChannelQrLogin,
     removeAgentChannelConfig,
 } from '@/config/services/agentConfigService';
 import { isDirtyChannelName } from '@/utils/channelDisplayName';
@@ -179,6 +179,8 @@ interface ChannelWizardProps {
     platform: ChannelType;
     onComplete: (channelId: string) => void;
     onCancel: () => void;
+    dismissRef?: React.RefObject<(() => void) | null>;
+    onDismiss?: () => void;
 }
 
 const MAX_CREDENTIAL_QR_REFRESHES = 5;
@@ -188,6 +190,8 @@ export default function ChannelWizard({
     platform,
     onComplete,
     onCancel,
+    dismissRef,
+    onDismiss,
 }: ChannelWizardProps) {
     const { t } = useTranslation('settings');
     const toast = useToast();
@@ -319,6 +323,7 @@ export default function ChannelWizard({
     const bindingStep = totalSteps; // All platforms have binding as the last step
 
     useEffect(() => {
+        isMountedRef.current = true;
         return () => {
             isMountedRef.current = false;
             credentialQrRunIdRef.current += 1;
@@ -640,7 +645,7 @@ export default function ChannelWizard({
             const { invoke } = await import('@tauri-apps/api/core');
             if (cancelRequestedRef.current || !isMountedRef.current) return;
             // 1. Start the channel (spawns Bridge process)
-            const channelCfg = { ...buildChannelConfig(), setupCompleted: true };
+            const channelCfg = buildChannelConfig();
             await persistWizardChannel(channelCfg);
             await refreshConfig();
             if (cancelRequestedRef.current || !isMountedRef.current) return;
@@ -680,18 +685,20 @@ export default function ChannelWizard({
                     if (!isMountedRef.current || qrAbortRef.current) return;
 
                     if (waitResult.connected) {
+                        try {
+                            await invoke('cmd_plugin_restart_gateway', { agentId: agent.id, channelId, accountId: waitResult.accountId });
+                            await completeChannelQrLogin(agent.id, channelId, waitResult.accountId);
+                            await refreshConfig();
+                        } catch (error) {
+                            if (isMountedRef.current && !qrAbortRef.current) {
+                                setQrStatus('error');
+                                setQrMessage(String(error));
+                            }
+                            return;
+                        }
+                        if (!isMountedRef.current || qrAbortRef.current) return;
                         setQrStatus('connected');
                         setQrMessage(t('agentSettings.channelWizard.qr.loginSuccessStarting'));
-                        await invoke('cmd_plugin_restart_gateway', {
-                            agentId: agent.id, channelId,
-                            accountId: waitResult.accountId,
-                        });
-                        // Persist accountId to channel config so Bridge finds credentials on restart
-                        if (waitResult.accountId) {
-                            await patchAgentChannelOpenClawConfig(agent.id, channelId,
-                                { type: 'set', key: 'accountId', value: waitResult.accountId });
-                            await refreshConfig();
-                        }
                         if (isMountedRef.current) {
                             track('agent_channel_create', { source: 'desktop', platform });
                             toastRef.current.success(t('agentSettings.channelWizard.toast.scanLoginSuccess'));
@@ -884,20 +891,26 @@ export default function ChannelWizard({
     }, [accessSaving, agent.id, channelId, platform, onComplete, refreshConfig]);
 
     // Cancel wizard - remove desired config before stopping the runtime.
-    const handleCancel = useCallback(async () => {
+    const cancelSetup = useCallback(async (afterRemoval: () => void) => {
         cancelRequestedRef.current = true;
         qrAbortRef.current = true;
         try {
             await removeAgentChannelConfig(agent.id, channelId);
             await refreshConfig();
-            if (isMountedRef.current) onCancel();
+            if (isMountedRef.current) afterRemoval();
         } catch (error) {
             await refreshConfig();
             if (isMountedRef.current) {
                 toastRef.current.error(t('agentSettings.channelDetail.deleteFailed', { message: String(error) }));
             }
         }
-    }, [agent.id, channelId, onCancel, refreshConfig, t]);
+    }, [agent.id, channelId, refreshConfig, t]);
+    const handleCancel = () => cancelSetup(onCancel);
+    useEffect(() => {
+        if (!dismissRef || !onDismiss || !isQrLogin) return;
+        dismissRef.current = () => { void cancelSetup(onDismiss); };
+        return () => { dismissRef.current = null; };
+    }, [cancelSetup, dismissRef, isQrLogin, onDismiss]);
 
     const handleCopyPermJson = useCallback(async () => {
         try {
@@ -1124,7 +1137,7 @@ export default function ChannelWizard({
                                 <div className="flex h-48 w-48 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--paper-inset)]">
                                     <p className="text-sm text-[var(--accent-danger)]">{t('agentSettings.channelWizard.qr.failed')}</p>
                                     <button
-                                        onClick={() => { setQrStatus('idle'); }}
+                                        onClick={() => { void startQrLogin(); }}
                                         className="rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"
                                     >
                                         {t('agentSettings.channelWizard.qr.retry')}

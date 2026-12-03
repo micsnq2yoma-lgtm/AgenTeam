@@ -1,0 +1,52 @@
+{
+  "name": "google-gmail",
+  "version": "1.0.0",
+  "description": "Search and read your Gmail.",
+  "author": {
+    "name": "Google LLC",
+    "url": "https://mail.google.com/"
+  },
+  "homepage": "https://mail.google.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Gmail",
+    "shortDescription": "Search and read your Gmail",
+    "longDescription": "Search and read email in your Gmail account. Requires a Google Cloud OAuth client you create yourself.",
+    "developerName": "Google LLC",
+    "category": "Communication",
+    "capabilities": [],
+    "websiteURL": "https://mail.google.com/",
+    "privacyPolicyURL": "https://policies.google.com/privacy",
+    "termsOfServiceURL": "https://policies.google.com/terms",
+    "defaultPrompt": [
+      "Find the emails related to this task and summarize them"
+    ],
+    "brandColor": "#EA4335",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "搜索和读取 Gmail 邮件",
+        "longDescription": "搜索和阅读 Gmail 里的邮件。需要你自己在 Google Cloud 创建 OAuth 客户端。",
+        "defaultPrompt": [
+          "找到和这个任务相关的邮件并总结"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.google.com/workspace",
+    "ownOAuthApp": {
+      "consoleURL": "https://console.cloud.google.com/apis/credentials",
+      "callbackPort": 53683,
+      "clientSecretRequired": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ]
+    }
+  }
+}

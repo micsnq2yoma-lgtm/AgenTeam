@@ -1,3 +1,4 @@
+import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 /**
  * SessionMenuButton — the "⋯" overflow menu for the current chat session.
  *
@@ -261,6 +262,8 @@ export default function SessionMenuButton({
             const result = await deleteSession(sessionId);
             if (result.deleted) {
                 toast.success(t('shell.sessionMenu.toasts.deleted'));
+            } else if (isSessionOwnerBlocker(result.reason)) {
+                toast.warning(t(`common:sessionDeletion.${result.reason}`));
             } else if (result.reason === 'in-use') {
                 toast.warning(t('shell.sessionMenu.deleteBlockedByOwner'));
             } else if (result.reason === 'transition-in-progress') {

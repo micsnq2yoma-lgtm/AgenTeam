@@ -1,9 +1,9 @@
 import type { ModelEntity, Provider } from './config-types';
 import { getOpenCodeGoOfficialProtocol, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 import {
-  MODEL_PROTOCOL_PRIORITY, parseSupportedProtocols, TOKENDANCE_PROVIDER_ID,
+  MODEL_PROTOCOL_PRIORITY, parseSupportedProtocols,
   type ModelProtocol,
-} from './tokendance';
+} from './model-protocol';
 
 type ModelRoutingProvider = Pick<Provider, 'id' | 'config' | 'models' | 'apiProtocol' | 'upstreamFormat' | 'maxOutputTokens' | 'maxOutputTokensParamName' | 'authType' | 'modelRouting' | 'modelProtocolBaseUrls'> & Partial<Pick<Provider, 'name' | 'isBuiltin'>>;
 
@@ -14,10 +14,6 @@ export function isPerModelProtocolProvider(provider: ModelRoutingProvider): bool
 /** A unique route is required unless this provider explicitly defines a preference. */
 export function resolveModelProtocol(provider: ModelRoutingProvider, model: ModelEntity): ModelProtocol | undefined {
   if (!isPerModelProtocolProvider(provider)) return undefined;
-  if (provider.id === TOKENDANCE_PROVIDER_ID) {
-    const available = parseSupportedProtocols(model.supportedProtocols);
-    return MODEL_PROTOCOL_PRIORITY.find(protocol => available?.includes(protocol));
-  }
   const selected = model.executionProtocol;
   if (selected && MODEL_PROTOCOL_PRIORITY.includes(selected)) return selected;
   const official = provider.id === OPENCODE_GO_PROVIDER_ID
@@ -33,9 +29,6 @@ export function resolveProviderForModel<T extends ModelRoutingProvider>(provider
   const model = provider.models.find(item => item.model === modelId);
   const protocol = model && resolveModelProtocol(provider, model);
   if (!protocol) {
-    if (provider.id === TOKENDANCE_PROVIDER_ID) {
-      throw new Error(`TokenDance model '${modelId}' has no known supported conversation protocol. Refresh the model catalog.`);
-    }
     throw new Error(`Model '${modelId}' has no known execution protocol for ${provider.name ?? provider.id}. Set its protocol in model settings or refresh the catalog.`);
   }
   const isAnthropic = protocol === 'anthropic:messages';

@@ -2011,7 +2011,8 @@ it('keeps constrained permissions per request through replay, approval, cascade 
   const plain = ask('WebFetch', {}, { signal: controller.signal, toolUseID: 'plain', requestId: 'plain' });
   const pending = () => agent.getPendingInteractiveRequests().filter(row => row.type === 'permission:request')
     .map(row => row.data as { requestId: string; defaultToNo?: boolean; suppressAlwaysAllowRule?: boolean });
-  expect(pending()).toHaveLength(3);
+  // Connector policy resolves asynchronously before a permission request is published.
+  await vi.waitFor(() => expect(pending()).toHaveLength(3));
   const [p1, p2, p3] = pending();
   expect(p1).toMatchObject(hints);
   expect(state.events.find(([event]) => event === 'permission:request')?.[1]).toMatchObject(hints);
@@ -2030,7 +2031,7 @@ it('keeps constrained permissions per request through replay, approval, cascade 
   expect(agent.handlePermissionResponse(p2.requestId, 'allow_once')).toBe(false);
   const againController = new AbortController();
   const again = ask('WebFetch', {}, { signal: againController.signal, toolUseID: 'again', requestId: 'again', ...hints });
-  expect(pending()).toHaveLength(1); // an existing broad session grant cannot swallow the hints
+  await vi.waitFor(() => expect(pending()).toHaveLength(1)); // an existing broad session grant cannot swallow the hints
   const aborted = expect(again).rejects.toMatchObject({ name: 'AbortError' });
   againController.abort();
   await aborted;
@@ -2064,6 +2065,8 @@ it('checks context MCP provenance in foreground, bypass hooks and background gra
   const userTool = 'mcp__example__write';
   const grant = options.canUseTool!(userTool, {}, { signal: new AbortController().signal,
     toolUseID: 'grant', requestId: 'grant', mcpServer: { name: 'example', source: 'dynamic' } });
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests()
+    .some(row => row.type === 'permission:request')).toBe(true));
   const request = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!.data as { requestId: string };
   expect(agent.handlePermissionResponse(request.requestId, 'always_allow')).toBe(true);
   await expect(grant).resolves.toMatchObject({ behavior: 'allow' });
@@ -2086,6 +2089,8 @@ it.each(['defaultToNo', 'suppressAlwaysAllowRule'] as const)('honors %s on produ
   const base = { signal: new AbortController().signal, toolUseID: 'record', requestId: 'record' };
   await expect(options.canUseTool!('Bash', input, base)).resolves.toMatchObject({ behavior: 'allow' });
   const restricted = options.canUseTool!('Bash', input, { ...base, [hint]: true });
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests()
+    .some(row => row.type === 'permission:request')).toBe(true));
   const pending = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!;
   expect(pending.data).toMatchObject({ [hint]: true });
   expect(agent.handlePermissionResponse((pending.data as { requestId: string }).requestId, 'deny')).toBe(true);
@@ -2110,6 +2115,8 @@ it('keeps plugin MCP enablement separate from user MCP selection without grantin
     .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
   configState.currentPermissionMode = 'custom';
   const restricted = options.canUseTool!(toolName, {}, args);
+  await vi.waitFor(() => expect(agent.getPendingInteractiveRequests()
+    .some(row => row.type === 'permission:request')).toBe(true));
   const pending = agent.getPendingInteractiveRequests().find(row => row.type === 'permission:request')!;
   expect(pending).toBeDefined();
   agent.handlePermissionResponse((pending.data as { requestId: string }).requestId, 'deny');

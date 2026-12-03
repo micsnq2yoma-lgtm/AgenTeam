@@ -18,10 +18,10 @@ import {
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { MODEL_PROTOCOL_PRIORITY, TOKENDANCE_PROVIDER_ID } from '../../shared/tokendance';
+import { MODEL_PROTOCOL_PRIORITY } from '../../shared/model-protocol';
 import { getOpenCodeGoOfficialProtocol, OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
 import { isPerModelProtocolProvider } from '../../shared/provider-model-routing';
-import type { ModelProtocol } from '../../shared/tokendance';
+import type { ModelProtocol } from '../../shared/model-protocol';
 
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useProviderModelDiscovery } from '@/hooks/useProviderModelDiscovery';
@@ -36,14 +36,12 @@ import {
 } from '@/utils/modelSettingsForm';
 import { PRESET_PROVIDERS, mergePresetModelWithCustomEntry, splitProviderModelInput, type Provider, type ModelEntity, type AppConfig, type PresetModelEntry, type PresetModelSettings } from '@/config/types';
 import {
-  fetchProviderModels,
   enrichExistingModelsFromDiscovery,
   toModelEntity,
   formatTokenCount,
   supportsModelDiscovery,
   synthesizeModalitiesFromDiscovered,
   sortDiscoveredByReleaseDate,
-  isTokenDanceConversationModel,
   type DiscoveredModel,
 } from '@/config/services/modelDiscoveryService';
 import { atomicModifyConfig, rebuildAndPersistAvailableProviders } from '@/config/configService';
@@ -172,7 +170,7 @@ export default function ModelManagementPanel({
   useCloseLayer(() => { onClose(); return true; }, 200);
 
   // ===== Discovery fetch =====
-  const canDiscover = discoveryAction !== undefined || ((!!apiKey || provider.id === TOKENDANCE_PROVIDER_ID || provider.id === OPENCODE_GO_PROVIDER_ID) && supportsModelDiscovery(provider));
+  const canDiscover = discoveryAction !== undefined || ((!!apiKey || provider.id === OPENCODE_GO_PROVIDER_ID) && supportsModelDiscovery(provider));
 
   const bundledModelsById = useMemo(
     () => new Map(
@@ -200,38 +198,6 @@ export default function ModelManagementPanel({
     enabled: canDiscover,
     discoveryAction,
     onDiscovered: async (result, isCurrent) => {
-      if (provider.id === TOKENDANCE_PROVIDER_ID) {
-        // Catalog capability is a merge intent, never a stale replacement of
-        // user-authored names, primary choice, or removals.
-        let changed = false;
-        await atomicModifyConfig(c => {
-          if (!isCurrent()) return c;
-          const entries = [...(c.presetCustomModels?.[provider.id] ?? [])];
-          // Derive the current enabled set from disk while holding the lock;
-          // an in-flight refresh must not resurrect a concurrently removed ID.
-          const bundled = PRESET_PROVIDERS.find(p => p.id === provider.id)?.models ?? [];
-          const removed = new Set(c.presetRemovedModels?.[provider.id] ?? []);
-          const currentModels = [...bundled.filter(m => !removed.has(m.model)), ...entries];
-          for (const model of currentModels) {
-            if (removed.has(model.model)) continue;
-            const found = result.find(m => m.id === model.model);
-            if (!found?.supportedProtocols) continue;
-            const index = entries.findIndex(m => m.model === model.model);
-            const existing = index < 0 ? model : entries[index];
-            if (JSON.stringify(existing.supportedProtocols) === JSON.stringify(found.supportedProtocols)) continue;
-            const updated = { ...existing, supportedProtocols: found.supportedProtocols };
-            if (index < 0) entries.push({ ...updated, source: 'discovered' });
-            else entries[index] = updated;
-            changed = true;
-          }
-          return changed ? { ...c, presetCustomModels: { ...c.presetCustomModels, [provider.id]: entries } } : c;
-        });
-        if (changed && isCurrent()) {
-          await rebuildAndPersistAvailableProviders();
-          await onRefresh();
-        }
-        if (!isCurrent()) return;
-      }
       if (!provider.isBuiltin && onUpdateCustomProvider) {
         const enrichedModels = enrichExistingModelsFromDiscovery(provider.models, result);
         if (enrichedModels !== provider.models) {
@@ -244,8 +210,7 @@ export default function ModelManagementPanel({
       }
     },
   });
-  const discoveredModels = useMemo(() => provider.id === TOKENDANCE_PROVIDER_ID
-    ? catalog.filter(isTokenDanceConversationModel) : catalog, [catalog, provider.id]);
+  const discoveredModels = catalog;
 
   // ===== Actions =====
   const handleSetPrimary = useCallback(async (modelId: string) => {
@@ -330,15 +295,6 @@ export default function ModelManagementPanel({
       ? pendingCustomModel
       : createManualModelEntity(modelId);
     const entity = applyModelSettingsPatch(base, patch);
-    if (provider.id === TOKENDANCE_PROVIDER_ID) {
-      const catalog = discoveredModels.length ? discoveredModels : await fetchProviderModels(provider, apiKey);
-      const matched = catalog.find(m => m.id === modelId);
-      const supportedProtocols = matched?.supportedProtocols;
-      if (!matched || !isTokenDanceConversationModel(matched)) {
-        throw new Error(t('providers.tokendance.models.protocolUnavailable'));
-      }
-      entity.supportedProtocols = supportedProtocols;
-    }
     const remainingInputIds = customInputModelIds.filter((id) => (
       id !== modelId && !activeModelIds.has(id)
     ));
@@ -386,7 +342,7 @@ export default function ModelManagementPanel({
     await onRefresh();
     setPendingCustomModel(null);
     setCustomInput(remainingInputIds.join(', '));
-  }, [pendingCustomModel, createManualModelEntity, customInputModelIds, activeModelIds, provider, onUpdateCustomProvider, onRefresh, discoveredModels, apiKey, t]);
+  }, [pendingCustomModel, createManualModelEntity, customInputModelIds, activeModelIds, provider, onUpdateCustomProvider, onRefresh]);
 
   const handleToggleEdit = useCallback((modelId: string) => {
     setPendingCustomModel(null);
@@ -431,32 +387,11 @@ export default function ModelManagementPanel({
     if (activeModelIds.has(model.id)) return;
     const entity = toModelEntity(model, provider);
 
-    if (isPerModelProtocolProvider(provider) && provider.id !== TOKENDANCE_PROVIDER_ID
+    if (isPerModelProtocolProvider(provider)
         && !bundledModelIds.has(model.id)
         && model.supportedProtocols?.length !== 1) {
       setEditingModelId(null);
       setPendingCustomModel(entity);
-      return;
-    }
-
-    if (provider.id === TOKENDANCE_PROVIDER_ID) {
-      if (!isTokenDanceConversationModel(model)) return;
-      await atomicModifyConfig(c => {
-        const entries = c.presetCustomModels?.[provider.id] ?? [];
-        const existing = entries.find(m => m.model === model.id);
-        return {
-          ...c,
-          presetRemovedModels: { ...c.presetRemovedModels,
-            [provider.id]: (c.presetRemovedModels?.[provider.id] ?? []).filter(id => id !== model.id),
-          },
-          presetCustomModels: { ...c.presetCustomModels,
-            [provider.id]: [...entries.filter(m => m.model !== model.id),
-              { ...entity, ...existing, supportedProtocols: entity.supportedProtocols }],
-          },
-        };
-      });
-      await rebuildAndPersistAvailableProviders();
-      await onRefresh();
       return;
     }
 
@@ -892,7 +827,7 @@ const ModelSettingsEditor = function ModelSettingsEditor({
   const officialProtocol = provider.id === OPENCODE_GO_PROVIDER_ID
     ? getOpenCodeGoOfficialProtocol(model.model) : undefined;
   const protocolLabel = (value: ModelProtocol) => t(`providers.models.protocols.${value.replace(':', '_')}`);
-  const showProtocol = isPerModelProtocolProvider(provider) && provider.id !== TOKENDANCE_PROVIDER_ID;
+  const showProtocol = isPerModelProtocolProvider(provider);
   const protocolLocked = Boolean(officialProtocol && !model.executionProtocol);
   const initialProtocol = initialModel.executionProtocol ?? officialProtocol ??
     (initialModel.supportedProtocols?.length === 1 ? initialModel.supportedProtocols[0] : '');

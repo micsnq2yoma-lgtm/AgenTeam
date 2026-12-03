@@ -1,3 +1,4 @@
+import { ChannelSessionBindings } from '../channels/ChannelSessionBindings';
 // Agent channels section: list channels, add/remove, start/stop, configure
 // All channel operations open in a unified overlay panel (same size as WorkspaceConfigPanel)
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -179,9 +180,12 @@ export default function AgentChannelsSection({
             const chStatus = getChannelStatus(status, channel.id);
             const isRunning = chStatus?.status === 'online' || chStatus?.status === 'connecting';
             const shouldStop = channel.enabled || isRunning;
-            const statusText = chStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
-              : chStatus?.status === 'connecting' ? t('agentSettings.channelDetail.statusConnecting')
-              : chStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
+            const setupIncomplete = channel.setupCompleted === false && chStatus?.status === 'online';
+            const statusText = setupIncomplete ? t('agentSettings.channelDetail.incomplete')
+              : chStatus?.status === 'awaiting-qr' ? t('agentSettings.channelDetail.awaitingQr')
+              : chStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
+                : chStatus?.status === 'connecting' ? t('agentSettings.channelDetail.statusConnecting')
+                : chStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
               : t('agentSettings.channelDetail.statusStopped');
             const isLoading = loading === channel.id;
 
@@ -198,20 +202,23 @@ export default function AgentChannelsSection({
                 onClick={() => setOverlay({ view: 'detail', channelId: channel.id })}
               >
                 <span className="flex-shrink-0"><ChannelPlatformIcon type={channel.type} /></span>
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="truncate text-sm font-medium text-[var(--ink)]">
-                    {displayName}
-                  </span>
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <div className={`h-1.5 w-1.5 rounded-full ${
-                      isRunning ? 'bg-[var(--success)]' : 'bg-[var(--ink-subtle)]'
-                    }`} />
-                    <span className={`text-xs ${
-                      isRunning ? 'text-[var(--success)]' : 'text-[var(--ink-muted)]'
-                    }`}>
-                      {statusText}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium text-[var(--ink)]">
+                      {displayName}
                     </span>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <div className={`h-1.5 w-1.5 rounded-full ${
+                        !setupIncomplete && isRunning ? 'bg-[var(--success)]' : 'bg-[var(--ink-subtle)]'
+                      }`} />
+                      <span className={`text-xs ${
+                        !setupIncomplete && isRunning ? 'text-[var(--success)]' : 'text-[var(--ink-muted)]'
+                      }`}>
+                        {statusText}
+                      </span>
+                    </div>
                   </div>
+                  <ChannelSessionBindings peers={chStatus?.activeSessions} />
                 </div>
                 <button
                   className={`flex-shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
@@ -256,9 +263,10 @@ export function ChannelOverlay({ agent, entry, onClose, onChanged }: {
   onChanged: () => void;
 }) {
   const [view, setView] = useState<ChannelOverlayEntry>(entry);
+  const dismissRef = useRef<(() => void) | null>(null);
   const startedInWizard = entry.view === 'add' && !!entry.platform;
   return (
-    <ChannelOverlayPanel onClose={onClose}>
+    <ChannelOverlayPanel onClose={() => (dismissRef.current ?? onClose)()}>
       {view.view === 'add' && !view.platform && (
         <ChannelPlatformSelect onSelect={platform => setView({ view: 'add', platform })} onCancel={onClose} />
       )}
@@ -266,6 +274,8 @@ export function ChannelOverlay({ agent, entry, onClose, onChanged }: {
         <ChannelWizard
           agent={agent}
           platform={view.platform}
+          dismissRef={dismissRef}
+          onDismiss={onClose}
           onComplete={() => onClose()}
           onCancel={() => (startedInWizard ? onClose() : setView({ view: 'add' }))}
         />

@@ -57,7 +57,6 @@
       "../bundled-agents": "bundled-agents",
       "../src-tauri/resources/cli": "cli",
       "../src-tauri/resources/document-processing": "document-processing",
-      "../src-tauri/resources/speech-inference": "speech-inference",
       "../bundled-workspaces": "bundled-workspaces",
       "../LICENSE": "legal/LICENSE",
       "../LICENSING.md": "legal/LICENSING.md",
@@ -66,6 +65,7 @@
       "../src/renderer/assets/brand/AgenTeam-LICENSE.txt": "legal/AgenTeam-LICENSE.txt",
       "../src/renderer/assets/brand/CormorantGaramond-OFL.txt": "legal/CormorantGaramond-OFL.txt",
       "../THIRD_PARTY_NOTICES.md": "legal/THIRD_PARTY_NOTICES.md",
+      "../src/renderer/plugin-marketplace/LOBE-ICONS-LICENSE": "legal/LOBE-ICONS-LICENSE.txt",
       "infoplist/en.lproj/InfoPlist.strings": "en.lproj/InfoPlist.strings",
       "infoplist/zh-Hans.lproj/InfoPlist.strings": "zh-Hans.lproj/InfoPlist.strings"
     },

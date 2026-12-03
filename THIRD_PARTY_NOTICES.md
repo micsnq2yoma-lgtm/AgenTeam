@@ -29,6 +29,7 @@ license does not automatically license them.
 | Opus audio codec (bundled through `libopus_sys`) | 3-clause BSD-style license; Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, and other contributors identified in the bundled `COPYING` file |
 | PDFium and its Chromium third-party components | BSD-style and the licenses identified by the accompanying PDFium/Chromium notices |
 | Mail connector libraries: io-imap 0.12.0, imap-codec 2.0.0-alpha.10 and imap-types 2.0.0-alpha.8 (pre-release), mail-parser, mail-builder | MIT OR Apache-2.0 (mail-parser and mail-builder: Apache-2.0 OR MIT); pinned in `Cargo.lock`, upgrades require reviewing the lockfile diff |
+| Brand logos in the built-in plugin marketplace (`src/renderer/plugin-marketplace/plugins/*/assets/`), from [Lobe Icons](https://github.com/lobehub/lobe-icons) via Paperclip | MIT License; Copyright © 2023 LobeHub (see `src/renderer/plugin-marketplace/LOBE-ICONS-LICENSE`). The marks remain trademarks of their owners and identify the corresponding services only; connecting to those services is governed by their own terms |
 | Tauri, React, and other npm or Cargo dependencies | Licenses declared by the respective packages |
 | User-installed Skills, plugins, MCP servers, and external runtimes | Licenses or service terms specified by their respective publishers |
 
@@ -80,6 +81,7 @@ MyAgents 包含、分发或集成第三方软件、SDK、运行时、Skills、�
 | Opus 音频编解码器（通过 `libopus_sys` 内置） | 三条款 BSD-style 许可；Copyright 2001-2023 Xiph.Org、Skype Limited、Octasic 及内置 `COPYING` 文件列明的其他贡献者 |
 | PDFium 及其 Chromium 第三方组件 | BSD-style 及随附 PDFium/Chromium 声明中列明的许可 |
 | 邮箱连接器库：io-imap 0.12.0、imap-codec 2.0.0-alpha.10、imap-types 2.0.0-alpha.8（预发布版）、mail-parser、mail-builder | MIT OR Apache-2.0（mail-parser、mail-builder 为 Apache-2.0 OR MIT）；版本固定在 `Cargo.lock`，升级须审查锁文件变化 |
+| 内置插件市场中的品牌图标（`src/renderer/plugin-marketplace/plugins/*/assets/`），来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，经 Paperclip 取得 | MIT License；Copyright © 2023 LobeHub（见 `src/renderer/plugin-marketplace/LOBE-ICONS-LICENSE`）。图标商标仍归各自所有者，仅用于标识对应服务；连接这些服务受其各自条款约束 |
 | Tauri、React 及其他 npm 或 Cargo 依赖 | 各软件包声明的许可 |
 | 用户安装的 Skills、插件、MCP servers 及外部运行时 | 各发布者声明的许可或服务条款 |
 

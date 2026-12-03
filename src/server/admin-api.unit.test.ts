@@ -356,8 +356,8 @@ describe('admin-api help registry', () => {
       expect(text).not.toMatch(/^\s*--workspace\b/m);
     }
     const transcribe = String((handleHelp({ path: ['speech', 'transcribe'] }).data as { text?: string })?.text ?? '');
-    expect(transcribe).toContain('at most 4 GiB and 8 hours');
-    expect(transcribe).toContain('SPEECH_RESOURCE_REQUIRED');
+    expect(transcribe).toContain('up to 200 MiB');
+    expect(transcribe).toContain('confirm audio upload');
     expect(transcribe).toContain('does not create a Record or perform diarization');
   });
 

@@ -35,29 +35,33 @@ vi.mock('@/features/knowledge/knowledgeClient', () => ({
 }));
 
 describe('EmbeddingModelCard (K21-a)', () => {
-  const tokenDanceProvider = PRESET_PROVIDERS.find((p) => p.id === 'tokendance')!;
-  const openAiProvider = PRESET_PROVIDERS.find((p) => p.id === 'openai-api') ?? PRESET_PROVIDERS[0];
+  const deepseekProvider = PRESET_PROVIDERS.find((p) => p.id === 'deepseek')!;
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('defaults to TokenDance and auto-selects recommended Qwen V4 (1024d) when logged in', async () => {
+  it('discovers embedding models for the saved provider and tests the saved model', async () => {
     mockFetchEmbeddingModels.mockResolvedValue([
-      { id: 'qwen-text-embedding-v4', displayName: 'Qwen: Text Embedding V4', category: 'embedding' },
-      { id: 'qwen3.7-text-embedding', displayName: 'Qwen: Qwen3.7 Text Embedding', category: 'embedding' },
+      { id: 'deepseek-embed', displayName: 'DeepSeek Embed', category: 'embedding' },
     ]);
     mockTestEmbeddingConnection.mockResolvedValue({
       ok: true,
-      dimension: 1024,
+      dimension: 1536,
       latencyMs: 120,
     });
     const onSave = vi.fn().mockResolvedValue(undefined);
 
     render(
       <EmbeddingModelCard
-        providers={[tokenDanceProvider, openAiProvider]}
-        apiKeys={{ tokendance: 'td-key-123' }}
+        providers={[deepseekProvider]}
+        apiKeys={{ 'deepseek': 'sk-test-123' }}
+        embeddingModel={{
+          enabled: true,
+          providerId: 'deepseek',
+          model: 'deepseek-embed',
+          dimensions: 1536,
+        }}
         onSaveEmbeddingModel={onSave}
       />,
     );
@@ -65,8 +69,6 @@ describe('EmbeddingModelCard (K21-a)', () => {
     await waitFor(() => {
       expect(mockFetchEmbeddingModels).toHaveBeenCalledTimes(1);
     });
-    expect(screen.queryByTestId('embedding-tokendance-logged-out-hint')).toBeNull();
-
     const testBtn = screen.getByRole('button', { name: 'providers.embedding.testConnection' });
     await waitFor(() => {
       expect((testBtn as HTMLButtonElement).disabled).toBe(false);
@@ -74,18 +76,23 @@ describe('EmbeddingModelCard (K21-a)', () => {
     fireEvent.click(testBtn);
 
     await waitFor(() => {
-      expect(mockTestEmbeddingConnection).toHaveBeenCalledWith(
-        'tokendance',
-        'qwen-text-embedding-v4',
-        1024,
-      );
+      expect(mockTestEmbeddingConnection).toHaveBeenCalledWith('deepseek', 'deepseek-embed', 1536);
     });
     expect(screen.getByTestId('embedding-test-result').textContent).toContain(
-      'providers.embedding.testOk:1024',
+      'providers.embedding.testOk:1536',
     );
   });
 
-  it('shows non-error login hint when TokenDance is logged out and handles discovery failure + 402 error', async () => {
+  it('starts with no provider selected and does not discover without an API key', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <EmbeddingModelCard providers={[deepseekProvider]} apiKeys={{}} onSaveEmbeddingModel={onSave} />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockFetchEmbeddingModels).not.toHaveBeenCalled();
+  });
+
+  it('shows a discovery failure and maps an insufficient-balance test error', async () => {
     mockFetchEmbeddingModels.mockRejectedValue(new Error('network error'));
     mockTestEmbeddingConnection.mockResolvedValue({
       ok: false,
@@ -97,19 +104,18 @@ describe('EmbeddingModelCard (K21-a)', () => {
 
     render(
       <EmbeddingModelCard
-        providers={[tokenDanceProvider, openAiProvider]}
-        apiKeys={{}}
+        providers={[deepseekProvider]}
+        apiKeys={{ 'deepseek': 'sk-test-123' }}
         embeddingModel={{
           enabled: true,
-          providerId: 'tokendance',
-          model: 'qwen-text-embedding-v4',
-          dimensions: 1024,
+          providerId: 'deepseek',
+          model: 'deepseek-embed',
+          dimensions: 1536,
         }}
         onSaveEmbeddingModel={onSave}
       />,
     );
 
-    expect(screen.getByTestId('embedding-tokendance-logged-out-hint')).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByTestId('embedding-discovery-error')).toBeTruthy();
     });

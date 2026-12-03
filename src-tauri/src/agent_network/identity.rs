@@ -556,7 +556,7 @@ mod tests {
     fn renewal_body_uses_the_account_certificate_contract_without_roster_fields() {
         let key = DevicePrivateKey::generate().unwrap();
         let scope = KeyScope {
-            issuer: "https://space-dev.myagents.io".into(),
+            issuer: "https://space-dev.example.invalid".into(),
             service_id: "00000000-0000-0000-0000-000000000001".into(),
             environment: "development".into(),
             principal_id: "account".into(),

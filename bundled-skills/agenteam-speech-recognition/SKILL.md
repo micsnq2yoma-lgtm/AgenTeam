@@ -1,14 +1,14 @@
 ---
 name: agenteam-speech-recognition
 description: >-
-  当用户要把当前 AgenTeam Workspace 内的单个本地音频或视频附件转成带时间戳的文字稿，或要查询、等待、取消、列出自己当前 Session 发起的语音识别任务时使用。通过内置 `agenteam speech` CLI 调用 App 持有的离线异步任务；不用于录制会议、读取 Record、在线 ASR、批量目录、URL、说话人区分或 AI 纪要。
+  当用户要把当前 AgenTeam Workspace 内的单个音频附件转成带时间戳的文字稿，或要查询、等待、取消、列出自己当前 Session 发起的语音识别任务时使用。通过内置 `agenteam speech` CLI 调用 App 持有的云转写异步任务；不用于录制会议、读取 Record、批量目录、URL、说话人区分或 AI 纪要。
 metadata:
   author: AgenTeam
 ---
 
 # agenteam-speech-recognition — 本地附件转写
 
-这是 AgenTeam 随 App 发布的离线附件转写能力。任务由 Desktop App 持有，并自动绑定发起调用的真实 Session 与 authoritative Workspace；不要传、猜测或请求用户提供 Session ID / Workspace 参数。
+用户须先在桌面端登录团队账号并确认上传音频。App 将原文件交给团队 Hub，由 Hub 调用云服务转写，完成后删除服务端音频。任务由 Desktop App 持有，并自动绑定发起调用的真实 Session 与 authoritative Workspace；不要传、猜测或请求用户提供 Session ID / Workspace 参数。
 
 ## 使用顺序
 
@@ -41,9 +41,9 @@ agenteam speech list [--limit <1..100>] [--json]
 
 ## 输入与安全边界
 
-- 支持范围由文件内容的 container + codec probe 决定，不依赖扩展名：WAV/PCM/ADPCM、AIFF/PCM、MP3、FLAC、OGG/Vorbis、M4A/AAC-LC/ALAC、MP4/AAC-LC/ALAC/MP3、MOV/PCM/AAC-LC/MP3。
+- 支持 Ogg Opus、MP3、纯音频 M4A/MP4、WAV、纯音频 WebM 和 FLAC。App 读取文件头判断容器，Hub 校验音轨。
 - 只传一个本地普通文件；不传 URL、目录、stdin、glob、特殊设备或 Workspace 外路径。
-- 单文件最大 4 GiB，可探测时长最大 8 小时；处理使用本地模型，不上传媒体。
+- 单个音频文件最多 200 MiB，Hub 同时限制解码后的时长。
 - 不从 RecordStore 猜文件、不把 `recordId` 当输入，也不为用户附件自动创建 Record。
 - 失败时保留 structured `code` 和 `suggestion`，按 leaf help 恢复；partial 目录不是成功产物。
 

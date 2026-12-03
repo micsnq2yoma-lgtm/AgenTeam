@@ -286,151 +286,6 @@
       },
       "connected": "Logged in"
     },
-    "tokendance": {
-      "partner": "Official",
-      "intro": "Register once for a range of models, with discounts up to 50%",
-      "account": "Token Dance account",
-      "details": "Provider details",
-      "manageAccount": "Manage account",
-      "manageOnWebsite": "Manage web authorization",
-      "website": "Visit Token Dance to learn more",
-      "quota": "Key quota reached · Manage authorization",
-      "done": "Done",
-      "retry": "Retry",
-      "balance": {
-        "loginRequired": "Log in to view your balance and top up.",
-        "label": "Account balance",
-        "previous": "Last balance",
-        "empty": "Top up to use models",
-        "refreshing": "Refreshing",
-        "loading": "Loading",
-        "refreshFailed": "Refresh failed",
-        "unavailable": "Temporarily unavailable",
-        "refresh": "Refresh balance",
-        "updatedAt": "Last updated: {{time}}"
-      },
-      "models": {
-        "protocolUnavailable": "Cannot confirm this model’s supported protocols. Refresh the model catalog and try again.",
-        "title": "Supported models",
-        "summary": "{{count}} enabled · Default {{model}}",
-        "manage": "Manage models",
-        "empty": "No models enabled",
-        "catalogFailed": "Catalog unavailable. Showing configured models."
-      },
-      "auth": {
-        "title": "Connect Token Dance",
-        "connect": "Connect",
-        "reconnect": "Reconnect",
-        "progress": "View progress",
-        "retrySave": "Retry saving",
-        "guide": "Log in and authorize on the webpage that opened",
-        "fallback": "If the page did not open, try “Open page” or copy the link below into your browser.",
-        "preparingLink": "Preparing authorization link…",
-        "copy": "Copy link",
-        "copied": "Copied",
-        "copyFailed": "Could not copy. Try again or open the page.",
-        "open": "Open page",
-        "openFailed": "Could not open the page. Try again or copy the link into your browser.",
-        "status": {
-          "idle": "Not logged in",
-          "preparing": "Preparing login",
-          "waiting": "Awaiting authorization",
-          "exchanging": "Connecting",
-          "saving": "Connecting",
-          "save-failed": "Save failed",
-          "failed": "Login incomplete",
-          "expired": "Authorization expired",
-          "connected": "Logged in",
-          "invalid": "Login expired"
-        },
-        "result": {
-          "idle": "Ready to connect",
-          "preparing": "Preparing login",
-          "waiting": "Waiting for authorization",
-          "exchanging": "Authorization received. Connecting…",
-          "saving": "Saving account",
-          "save-failed": "Account not saved yet",
-          "failed": "Login did not complete",
-          "expired": "This authorization expired",
-          "connected": "Logged in"
-        },
-        "hint": {
-          "idle": "Open the page to log in and authorize.",
-          "preparing": "The login page will open shortly.",
-          "waiting": "This continues automatically after you log in and authorize.",
-          "exchanging": "This panel closes automatically when connected.",
-          "saving": "This panel closes automatically after saving.",
-          "save-failed": "Retry saving without logging in again.",
-          "failed": "Reconnect to log in and authorize again.",
-          "expired": "Reconnect to open a new authorization page.",
-          "connected": "Your account has been saved."
-        },
-        "step": {
-          "open": "Open page",
-          "authorize": "Log in and authorize",
-          "complete": "Connect"
-        }
-      },
-      "error": {
-        "network_error": "Cannot reach Token Dance. Check your network and retry.",
-        "request_failed": "The request did not complete. Please retry.",
-        "exchange_failed": "Could not finish authorization. Please reconnect.",
-        "invalid_response": "Could not read the response. Please retry.",
-        "config_unavailable": "Cannot read local configuration. Please retry.",
-        "listener_failed": "Could not start web login. Please retry.",
-        "save_failed": "Could not save your account. Please retry saving.",
-        "account_changed": "The linked account changed. Please reconnect.",
-        "rate_limited": "Too many requests. Please try again shortly.",
-        "authorization_inactive": "This authorization has ended. Please reconnect."
-      },
-      "payment": {
-        "recovery": {
-          "reauthorize_api_key": "Login expired. Close this panel and reconnect your account.",
-          "api_key_quota": "The current key quota is exhausted. Manage authorization on the website.",
-          "top_up_balance": "Insufficient balance. Check your account on the website and retry."
-        },
-        "action": "Top up",
-        "title": "Top up account",
-        "subtitle": "Top up the currently linked Token Dance account.",
-        "scan": "Scan with WeChat or Alipay to pay",
-        "choose": "Choose an amount",
-        "custom": "Custom amount (CNY)",
-        "range": "Enter a whole amount from ¥1 to ¥100,000.",
-        "generate": "Generate payment QR code",
-        "creating": "Generating…",
-        "again": "Top up again",
-        "recipient": "Top up Token Dance account",
-        "qrAlt": "Payment QR code",
-        "qrFailed": "Could not generate the QR code. Close and try again.",
-        "countdown": "QR code expires in {{time}}",
-        "queryFailed": "Payment status unavailable. Retrying.",
-        "createUnknown": "Could not obtain a payment QR code. If you already paid, refresh your balance before trying another top-up.",
-        "status": {
-          "pending": "Awaiting payment",
-          "paid": "Paid",
-          "expired": "QR code expired",
-          "failed": "Failed",
-          "closed": "Closed",
-          "refunded": "Refunded"
-        },
-        "result": {
-          "pending": "Waiting for payment",
-          "paid": "Payment received",
-          "expired": "QR code expired",
-          "failed": "Payment did not complete",
-          "closed": "This payment is closed",
-          "refunded": "This payment was refunded"
-        },
-        "hint": {
-          "pending": "Updates automatically after payment. No manual confirmation needed.",
-          "paid": "Your account balance refreshes automatically.",
-          "expired": "You can top up again. If you already paid, refresh your balance first.",
-          "failed": "Choose an amount and try again.",
-          "closed": "Choose an amount and try again.",
-          "refunded": "Refund status is provided by Token Dance. Your balance will be checked again."
-        }
-      }
-    },
     "title": "Models",
     "cardTitles": {
       "claudeSubscription": "Claude (Subscription)",
@@ -443,11 +298,9 @@
     "embedding": {
       "title": "Knowledge Base Online Embedding Model",
       "privacyNotice": "When enabled, knowledge base text chunks are sent to the selected online embedding service (billed by the provider); disabling falls back to local BM25.",
-      "tokenDanceLoggedOutHint": "Sign in to TokenDance for zero-config built-in embedding models, or pick any other OpenAI-compatible provider.",
       "discoveryLoading": "Loading available embedding models…",
       "discoveryFailed": "Unable to fetch embedding model list. You can enter a model name manually.",
       "manualModelOption": "Enter model name manually…",
-      "recommendedBadge": "Recommended",
       "enableToggle": "Enable semantic search",
       "providerLabel": "Provider (OpenAI-compatible)",
       "selectProvider": "Select a provider",
@@ -638,7 +491,6 @@
       "primaryModelSummary": "Primary: {{name}}"
     },
     "order": {
-      "fixedFirst": "Pinned first",
       "drag": "Drag to reorder",
       "dragProvider": "Drag to reorder {{name}}",
       "moveUp": "Move up",
@@ -1295,6 +1147,10 @@
       "copy": "Copy",
       "channelNotFound": "Channel configuration not found",
       "backToList": "Back to list",
+      "incomplete": "Setup incomplete",
+      "awaitingQr": "Awaiting QR login",
+      "detachSession": "Unbind conversation",
+      "boundSessions": "Bound conversations",
       "statusRunning": "Running",
       "statusConnecting": "Connecting",
       "statusError": "Error",
@@ -1870,68 +1726,6 @@
         "unsupported": "This platform is not supported"
       }
     },
-    "speechResource": {
-      "capabilities": "Speech recognition capabilities",
-      "diarization": "Speaker separation",
-      "loading": "Reading local model status…",
-      "install": "Install models",
-      "installingAction": "Installing",
-      "update": "Update models",
-      "retry": "Retry installation",
-      "reinstall": "Reinstall",
-      "retryRemove": "Retry removal",
-      "removingAction": "Removing",
-      "remove": "Remove",
-      "downloadProgress": "{{downloaded}} / {{total}} downloaded",
-      "size": "{{download}} download · {{installed}} installed",
-      "authorizationHint": "The switch above only controls Agent access. Local recordings can always use installed speech capabilities.",
-      "operationFailed": "Speech model installation failed. Resources that did not pass verification were not activated.",
-      "removeFailed": "The speech models could not be removed. A job may still be using them.",
-      "activationWarning": "The models are installed, but directory synchronization could not be confirmed. They are usable now and may need reinstalling after a sudden power loss.",
-      "states": {
-        "checking": "Checking the official model manifest",
-        "not_installed": "Local models are not installed",
-        "downloading": "Downloading local models",
-        "verifying": "Verifying local models",
-        "installing": "Loading and activating local models",
-        "removing": "Removing local models",
-        "ready": "Local models are ready",
-        "update_available": "A local model update is available",
-        "error": "Local model operation failed"
-      },
-      "progress": {
-        "checking": "Verifying the manifest and signature…",
-        "verifying": "Securely extracting and checking files…",
-        "installing": "Loading models and activating atomically…",
-        "removing": "Removing models…"
-      },
-      "errors": {
-        "default": "Local speech resources are unavailable. Check the network and disk space, then try again.",
-        "SPEECH_RESOURCE_NETWORK": "The official manifest or a pinned upstream resource could not be reached. Check the network or proxy and try again.",
-        "SPEECH_RESOURCE_MANIFEST_INVALID": "The official manifest does not match this app version. No resources were installed.",
-        "SPEECH_RESOURCE_SIGNATURE_INVALID": "The official manifest signature is invalid. No untrusted resources were installed.",
-        "SPEECH_RESOURCE_DOWNLOAD_INVALID": "A model download was incomplete or failed verification. Corrupted resources were not installed.",
-        "SPEECH_RESOURCE_ARCHIVE_INVALID": "A model archive did not match the safe inventory. Its contents were not installed.",
-        "SPEECH_RESOURCE_PACK_INVALID": "The extracted model files were incomplete or failed verification. The resource was not activated.",
-        "SPEECH_RESOURCE_STORE_WRITE_FAILED": "The model resource could not be written safely. Check disk space and directory permissions, then try again.",
-        "SPEECH_RESOURCE_ACTIVATION_FAILED": "The models passed verification but could not be activated safely. Check disk space and directory permissions, then try again.",
-        "SPEECH_NATIVE_RUNTIME_UNAVAILABLE": "This app build does not include the local speech runtime, so models cannot be installed.",
-        "SPEECH_MODEL_PACK_UNAVAILABLE": "The model pack manifest is incompatible with this speech engine. The resource was not activated.",
-        "SPEECH_ASR_MODEL_LOAD_FAILED": "The speech recognition model failed to load. The resource was not activated.",
-        "SPEECH_VAD_MODEL_LOAD_FAILED": "The voice activity model failed to load. The resource was not activated.",
-        "SPEECH_DIARIZATION_MODEL_LOAD_FAILED": "The speaker recognition models failed to load. The resource was not activated.",
-        "SPEECH_MODEL_LOAD_FAILED": "The model loading self-check failed. The resource was not activated.",
-        "SPEECH_MODEL_LOAD_TIMEOUT": "The model loading self-check timed out. The resource was not activated; try again later.",
-        "SPEECH_WORKER_START_FAILED": "The built-in speech engine could not start. Restart AgenTeam and try again.",
-        "SPEECH_WORKER_PROTOCOL_ERROR": "The built-in speech engine returned an invalid response. Restart or update AgenTeam and try again.",
-        "SPEECH_PATH_ENCODING_UNSUPPORTED": "The current app or data-directory path cannot be used by the local speech engine. Move it to a standard Unicode path and try again.",
-        "SPEECH_RESOURCE_INSTALL_INTERRUPTED": "Model installation was interrupted. Resources that did not pass full verification were not activated.",
-        "SPEECH_RESOURCE_CHANGED": "The local model state changed. Refresh and retry removal.",
-        "SPEECH_RESOURCE_REMOVE_FAILED": "The local models could not be removed safely. Check directory permissions and try again.",
-        "SPEECH_RESOURCE_CORRUPT": "The installed models are incomplete or corrupted. Install them again.",
-        "SPEECH_RESOURCE_BUSY": "Speech resources are in use by a job. Try again later."
-      }
-    },
     "dialogs": {
       "vision": {
         "title": "Image Understanding Settings",
@@ -2247,6 +2041,108 @@
         "done": "✓ Install complete",
         "failed": "✗ Install failed"
       }
+    },
+    "marketplace": {
+      "title": "Plugin marketplace",
+      "count": "{{count}} built in",
+      "description": "Connect common third-party services in one click. Authorize in your browser after installing; credentials stay on this device. Then turn the connection on for the workspaces that need it in Agent settings or the chat input tools menu.",
+      "actions": {
+        "install": "Install",
+        "connect": "Connect",
+        "uninstall": "Disconnect and remove"
+      },
+      "state": {
+        "connected": "Connected",
+        "connecting": "Waiting for authorization…",
+        "working": "Working…",
+        "unavailable": "Coming soon",
+        "pendingTools": "{{count}} to review"
+      },
+      "toasts": {
+        "installed": "Installed {{name}}",
+        "oauthOpened": "Opened the {{name}} authorization page in your browser",
+        "connected": "{{name}} connected",
+        "removed": "Removed {{name}}"
+      },
+      "errors": {
+        "install": "Install failed",
+        "oauthStart": "Could not start authorization",
+        "revoke": "Could not revoke authorization. Try again later.",
+        "uninstall": "Remove failed"
+      },
+      "uninstall": {
+        "title": "Remove {{name}}?",
+        "message": "This deletes the authorization saved on this device and removes the connection from every workspace. You can install it again later.",
+        "confirm": "Remove"
+      },
+      "detail": {
+        "website": "Website",
+        "docs": "Docs",
+        "privacy": "Privacy policy",
+        "terms": "Terms of service",
+        "close": "Close",
+        "tryAsking": "Try asking",
+        "server": "Server",
+        "auth": "Authorization",
+        "oauth": "OAuth (sign in through your browser)",
+        "installHint": "Installing opens your browser to authorize. Works with the built-in runtime only for now.",
+        "enableHint": "Installed. Turn it on for a workspace in Agent settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now.",
+        "unavailableHint": "This connector is still being verified and can't be installed yet."
+      },
+      "categories": {
+        "Productivity": "Productivity",
+        "Coding": "Coding",
+        "Design": "Design",
+        "Research": "Research",
+        "Other": "Other",
+        "Communication": "Communication"
+      },
+      "tools": {
+        "title": "Tools & permissions",
+        "summary": "Read {{read}} · Write {{write}} · Destructive {{destructive}}",
+        "notListed": "Tools appear here after this connector is first used in a chat.",
+        "policy": "Read tools run directly in Auto mode; write tools follow the current permission mode; destructive tools ask every time (Full Agency included) and never run in IM, agent channels, scheduled tasks or background sub-agents.",
+        "pendingTitle": "{{count}} tools need review",
+        "pendingHint": "These tools appeared after you connected, or their definition changed. The agent cannot call them until you allow them.",
+        "reason": {
+          "new": "New",
+          "changed": "Changed"
+        },
+        "kind": {
+          "read": "Read",
+          "write": "Write",
+          "destructive": "Destructive"
+        },
+        "approve": "Allow",
+        "approveAll": "Allow all",
+        "approved": "Allowed {{count}} tools",
+        "approveFailed": "Could not allow tools. Try again later."
+      },
+      "ownApp": {
+        "title": "Connect {{name}}",
+        "why": "{{name}} has no one-click sign-in. Create your own OAuth app; the credentials stay in your device's keychain.",
+        "openConsole": "Open console",
+        "copy": "Copy",
+        "copied": "Copied",
+        "optional": "optional",
+        "scopes": "Scopes (one per line)",
+        "scopesHint": "Read-only by default. Add write scopes only when needed; write and delete tools are still confirmed.",
+        "storage": "The Client Secret is stored in the system keychain, never in a config file.",
+        "cancel": "Cancel",
+        "connect": "Save and authorize",
+        "steps": {
+          "slack": {
+            "create": "Create a Slack app (From scratch) in the workspace you want to connect.",
+            "redirect": "Under OAuth & Permissions → Redirect URLs add the address below, and enable MCP under Agents & AI Apps:",
+            "credentials": "Copy the Client ID and Client Secret from Basic Information and enter them below."
+          },
+          "google": {
+            "create": "Create a Google Cloud project, enable the matching API and MCP service, and configure the OAuth consent screen (for personal use keep it in Testing and add yourself as a test user).",
+            "redirect": "Create a \"Web application\" OAuth client and add the address below as an authorized redirect URI:",
+            "credentials": "Copy the client ID and client secret and enter them below."
+          }
+        }
+      }
     }
   },
   "helper": {
@@ -2389,6 +2285,10 @@
     }
   },
   "hubAccount": {
+    "allowSpeechConsent": "Allow audio uploads for cloud transcription",
+    "revokeSpeechConsent": "Withdraw permission to upload audio for transcription",
+    "speechConsentRevoked": "Audio upload permission withdrawn",
+    "speechConsentSaveFailed": "Could not save your permission setting. Please try again.",
     "intro": "Sign in to your team's AgenTeam Hub to install required team skills automatically and receive updates. Model API keys, mail credentials and other secrets stay on this computer.",
     "urlLabel": "Hub address",
     "urlHint": "Ask your team admin, e.g. https://hub.example.com.",

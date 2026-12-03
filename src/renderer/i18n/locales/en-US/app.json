@@ -171,7 +171,9 @@
     "quote": "Quote"
   },
   "blockGroup": {
-    "expandAll": "Expand all"
+    "expandAll": "Expand all",
+    "renderError": "This process card failed to render. Other content is unaffected.",
+    "retry": "Retry"
   },
   "agentStatus": {
     "runningCount": "{{count}} running",

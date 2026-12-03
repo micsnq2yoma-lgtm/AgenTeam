@@ -3100,7 +3100,7 @@ EXAMPLES
 
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
-  speech: `agenteam speech — Transcribe one local audio/video attachment
+  speech: `agenteam speech — Transcribe one Workspace audio attachment through team Hub
 
 Commands:
   transcribe --file <input>  Submit one Session-scoped ASR job
@@ -3114,10 +3114,10 @@ Run agenteam speech <command> --help for the exact contract.`,
   'speech/transcribe': `agenteam speech transcribe --file <input> — Submit one attachment transcription
 
 WHEN TO CALL
-  Convert one supported local audio/video attachment into an ASR transcript. This command does not create a Record or perform diarization.
+  Convert one supported Workspace audio attachment into an ASR transcript. This command does not create a Record or perform diarization.
 
 EFFECT
-  Creates an app-owned asynchronous job bound to the exact calling Session and its authoritative Workspace.
+  After sign-in and upload consent, sends the original audio to team Hub for cloud recognition. The app owns the asynchronous job, bound to the calling Session and Workspace.
 
 OPTIONS
   --file <input>           Required exactly once; local Workspace file
@@ -3129,7 +3129,7 @@ IDENTITY / PATH SAFETY
   Caller scope is injected by AgenTeam and cannot be overridden. Links, special files, directories, and URLs are rejected. The source and output must remain inside the authoritative Workspace.
 
 FIXED LIMITS
-  One file, at most 4 GiB and 8 hours. Supported containers/codecs are probed from file content. Runtime deadline is max(30 minutes, twice the media duration).
+  One audio file up to 200 MiB. Accepted containers are Ogg Opus, MP3, audio-only M4A/MP4, WAV, audio-only WebM and FLAC. Hub validates the audio streams and decoded duration.
 
 ASYNC / EXIT
   Without --wait, acceptance exits 0 immediately. With --wait, success exits 0; failed/cancelled/interrupted exits 1. Ctrl-C exits 130 without cancelling.
@@ -3138,7 +3138,7 @@ OUTPUT
   <output-root>/<job-id>/transcript.md and transcript.json, published together only after the exact job generation succeeds.
 
 ERROR RECOVERY
-  Follow the returned code and suggestion. Missing local models return SPEECH_RESOURCE_REQUIRED; Global CLI returns SPEECH_SESSION_REQUIRED.`,
+  Follow the returned code and suggestion. Sign in to your team account and confirm audio upload in the desktop app. Global CLI returns SPEECH_SESSION_REQUIRED.`,
   'speech/status': `agenteam speech status <job-id> — Inspect one transcription job
 
 WHEN TO CALL
@@ -4253,6 +4253,26 @@ all previewed candidates or the specified names into the user skill directory.
 New imports are disabled until skill enable. --json returns applied, synced or
 preview folders and failures in data. Preview again if a candidate disappeared.`,
 
+  capability: `agenteam capability — Optional external tools from the AgenTeam capability catalog
+
+Commands:
+  list [--all]       List catalog entries with installed / dismissed state (--all includes sensitive ones)
+  show <id>          Show one entry: what it does, requirements, install steps, license and source
+  check <id>         Check that required executables are on PATH (nothing is executed or installed)
+  install <id>       Install the entry's pinned Skill / MCP through the existing installers
+  dismiss <id>       Stop suggesting this entry in new sessions
+  undismiss <id>     Allow suggesting it again
+
+Use the agenteam-capability-finder Skill: ask the user before installing or
+running anything. Installed tools become available from the next message.`,
+  'capability/install': `agenteam capability install <id> — Install a catalog entry
+
+Mutates user configuration: installs the entry's pinned Skill into
+~/.agenteam/skills/ and adds + enables its MCP server (global and current
+project). Only run after the user agreed in this conversation. Fails without
+changes when a required executable is missing; run capability check first.
+Steps that are already present are kept. The tool is usable from the user's
+next message, not within the current turn.`,
   tool: `agenteam tool — CLI tool registry (user tools live under ~/.agenteam/tools/)
 
 Registered tools get a shim on ~/.agenteam/bin (already on PATH in every agent
@@ -9511,5 +9531,147 @@ export async function handleToolEnv(payload: {
   return {
     success: false,
     error: `Unknown action: ${String(action)}. Use 'set', 'get', or 'delete'.`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md)
+// ---------------------------------------------------------------------------
+
+async function loadCapabilityContext(id?: string) {
+  const service = await import('./capabilities/catalog-service');
+  const catalog = service.loadCapabilityCatalog();
+  const entry = id ? service.findCapability(catalog, id) : undefined;
+  return { service, catalog, entry };
+}
+
+function capabilityNotFound(id: string | undefined): AdminResponse {
+  return {
+    success: false,
+    error: id ? `Unknown capability "${id}"` : 'Capability id is required',
+    suggestedCommand: 'agenteam capability list',
+  };
+}
+
+export async function handleCapabilityList(payload: { all?: boolean }): Promise<AdminResponse> {
+  const { service, catalog } = await loadCapabilityContext();
+  const { isCapabilityInstalled } = await import('../shared/capability-catalog');
+  const state = service.readCapabilityInstallState();
+  const dismissed = service.readDismissedCapabilities();
+  const entries = catalog.entries
+    .filter(entry => payload.all === true || entry.risk === 'normal')
+    .map(entry => ({
+      id: entry.id,
+      title: entry.title,
+      summary: entry.summary,
+      risk: entry.risk,
+      installed: isCapabilityInstalled(entry, state),
+      dismissed: dismissed.has(entry.id),
+    }));
+  return { success: true, data: { entries } };
+}
+
+export async function handleCapabilityShow(payload: { id?: string }): Promise<AdminResponse> {
+  const { service, entry } = await loadCapabilityContext(payload.id);
+  if (!entry) return capabilityNotFound(payload.id);
+  const { isCapabilityInstalled } = await import('../shared/capability-catalog');
+  return {
+    success: true,
+    data: {
+      ...entry,
+      installed: isCapabilityInstalled(entry, service.readCapabilityInstallState()),
+      dismissed: service.readDismissedCapabilities().has(entry.id),
+      environment: service.checkCapability(entry),
+    },
+  };
+}
+
+export async function handleCapabilityCheck(payload: { id?: string }): Promise<AdminResponse> {
+  const { service, entry } = await loadCapabilityContext(payload.id);
+  if (!entry) return capabilityNotFound(payload.id);
+  const result = service.checkCapability(entry);
+  const missing = result.requirements.filter(req => !req.found);
+  return {
+    success: true,
+    data: result,
+    hint: missing.length === 0
+      ? `All requirements found. Install with: agenteam capability install ${entry.id}`
+      : `Missing: ${missing.map(req => `${req.command} (${req.hint})`).join('; ')}. The user installs these; do not install system dependencies for them.`,
+  };
+}
+
+/**
+ * Install one catalog entry through the existing Skill and MCP entry points.
+ * Steps already present are kept; nothing is installed from a source other
+ * than the catalog's pinned payload and package version.
+ */
+export async function handleCapabilityInstall(payload: { id?: string }): Promise<AdminResponse> {
+  const { service, entry } = await loadCapabilityContext(payload.id);
+  if (!entry) return capabilityNotFound(payload.id);
+  const environment = service.checkCapability(entry);
+  if (!environment.ready) {
+    return {
+      success: false,
+      error: `Missing requirements: ${environment.requirements.filter(req => !req.found).map(req => req.command).join(', ')}`,
+      hint: environment.requirements.filter(req => !req.found).map(req => `${req.command}: ${req.hint}`).join('\n'),
+      suggestedCommand: `agenteam capability check ${entry.id}`,
+    };
+  }
+  const { cpSync, existsSync, mkdtempSync, renameSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const catalogDir = service.defaultCapabilityPaths().catalogDir;
+  if (!catalogDir) return { success: false, error: 'Capability catalog is not bundled with this build' };
+
+  const state = service.readCapabilityInstallState();
+  const steps: Array<{ kind: string; name: string; result: 'installed' | 'already-installed' }> = [];
+  for (const step of entry.install) {
+    if (step.kind === 'skill') {
+      if (state.skills.has(step.name)) {
+        steps.push({ kind: 'skill', name: step.name, result: 'already-installed' });
+        continue;
+      }
+      const staging = mkdtempSync(join(tmpdir(), 'agenteam-capability-'));
+      try {
+        const dir = join(staging, step.name);
+        cpSync(join(catalogDir, step.payload), dir, { recursive: true, dereference: false });
+        const vendored = join(dir, 'SKILL.vendored.md');
+        if (!existsSync(vendored)) return { success: false, error: `Capability payload for ${step.name} is incomplete` };
+        renameSync(vendored, join(dir, 'SKILL.md'));
+        const added = await handleSkillAdd({ url: dir, scope: 'user' });
+        if (!added.success) return { success: false, error: `Skill install failed: ${added.error ?? 'unknown error'}`, data: { steps } };
+      } finally {
+        rmSync(staging, { recursive: true, force: true });
+      }
+      steps.push({ kind: 'skill', name: step.name, result: 'installed' });
+      continue;
+    }
+    if (!state.mcpServers.has(step.id)) {
+      const added = await handleMcpAdd({
+        server: { id: step.id, name: step.name, type: 'stdio', command: step.command, args: step.args },
+      });
+      if (!added.success) return { success: false, error: `MCP install failed: ${added.error ?? 'unknown error'}`, data: { steps } };
+    }
+    const enabled = await handleMcpEnable({ id: step.id, scope: 'both' });
+    if (!enabled.success) return { success: false, error: `MCP enable failed: ${enabled.error ?? 'unknown error'}`, data: { steps } };
+    steps.push({ kind: 'mcp', name: step.id, result: state.mcpServers.has(step.id) ? 'already-installed' : 'installed' });
+  }
+  return {
+    success: true,
+    data: { id: entry.id, steps, handoff: entry.handoff },
+    hint: `Installed ${entry.title}. It becomes available from the user's next message; then use the "${entry.handoff}" Skill.`,
+  };
+}
+
+export async function handleCapabilityDismiss(payload: { id?: string }, dismissed: boolean): Promise<AdminResponse> {
+  const { service, entry } = await loadCapabilityContext(payload.id);
+  if (!entry) return capabilityNotFound(payload.id);
+  const list = await service.setCapabilityDismissed(entry.id, dismissed);
+  return {
+    success: true,
+    data: { id: entry.id, dismissed, dismissedIds: list },
+    hint: dismissed
+      ? `${entry.title} will no longer be suggested in new sessions. The user can still ask for it by name.`
+      : `${entry.title} can be suggested again in new sessions.`,
   };
 }

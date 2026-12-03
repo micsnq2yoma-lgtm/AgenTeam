@@ -42,7 +42,6 @@ jobs:
           workspaces: |
             src-tauri
             src-tauri/document-worker
-            src-tauri/media-worker
       - name: Set up through the developer entry point
         run: ./setup.sh
       - name: Check build contracts

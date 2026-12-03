@@ -117,6 +117,20 @@ SDK 0.3.277 起同名 command 可能同时返回内置与插件/项目来源。S
 
 `pending-* → UUID` 的 Session birth upgrade 只有在内部 state 已采纳真实 id、父级 prop 只是补同步时才能保留对应 SDK command snapshot。真实 target replacement、reset 或切换 external Runtime 必须清空旧 snapshot；普通历史导航不能伪装成 birth upgrade。
 
+## 内置插件市场
+
+设置 → 插件页下方的"插件市场"列出随 App 打包的插件，数据在 `src/renderer/plugin-marketplace/`，使用 Codex 插件格式（`.agents/plugins/marketplace.json` + `plugins/<name>/.codex-plugin/plugin.json` + `.mcp.json` + `assets/`）。`catalog.ts` 显式导入并校验这些文件。
+
+当前条目全部是纯连接器（一个远程 http MCP + OAuth，没有 skills）。它们**不经过 Plugin Store、也不写插件目录**：
+
+- SDK 会直接连接插件 `.mcp.json` 中的服务，但不会为它走 MCP OAuth；`mcp-oauth` 只为 AgenTeam 配置的 MCP 注入授权头。
+- 因此安装 = 在一次 `atomicModifyConfig` 里写入自定义 http MCP（id `plugin-<name>`，`marketplacePlugin` 标记）并设为全局可用，然后走 `/api/mcp/oauth/start`；移除 = 先撤销 token，再走 MCP 删除级联。
+- 工作区 / Agent 启用沿用 MCP 的第二层状态（默认不启用）。
+
+连接器的工具分级、删除类逐次确认和工具变化隔离见 `specs/tech_docs/sdk_canUseTool_guide.md`「插件市场连接器」。`toolBaseline` 只由 Node 的 `src/server/connectors/tool-policy.ts` 写入；Renderer 的 MCP 写入路径通过 `preserveMcpOwnedFields` 保留它和 `marketplacePlugin`，换了 URL 才丢弃基线重新 TOFU。
+
+以后加入带 skills 的插件时，skills 部分交给 Plugin Store 安装，连接部分仍按上面投影到 MCP 配置，不要让 SDK 直接连接需要 OAuth 的插件 MCP。方案与待办见 `specs/handoff/connector_catalog/PROPOSAL.md` §7。
+
 ## 事件与失效
 
 | Event | 语义 |

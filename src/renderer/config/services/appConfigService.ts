@@ -31,6 +31,7 @@ import { workspacePathsEqual } from '../../../shared/workspacePath';
 import { type ImBotConfig, DEFAULT_IM_BOT_CONFIG } from '../../../shared/types/im';
 import { normalizeUiLanguage, resolveEffectiveLocale } from '../../../shared/i18n';
 import { normalizeThemeConfigRecord } from '../../../shared/theme';
+import { purgeRetiredProviders } from '../../../shared/retired-providers';
 // Agent migration is triggered from ConfigProvider after both config + projects are loaded
 import { isDebugMode } from '@/utils/debug';
 
@@ -170,6 +171,25 @@ function normalizeLoadedConfig(config: AppConfig): AppConfig {
     return omitNativeConfig(normalizeDeveloperSettings(
         normalizeThemeConfigRecord(config as unknown as Record<string, unknown>) as unknown as AppConfig,
     ));
+}
+
+/**
+ * Remove config left behind by retired providers (TokenDance), including the
+ * stored API key. Writes under the config lock and only when something is
+ * actually removed, so a clean config is never rewritten.
+ */
+export async function purgeRetiredProviderConfig(): Promise<void> {
+    if (isBrowserDevMode()) return;
+    await withConfigLock(async () => {
+        await ensureConfigDir();
+        const dir = await getConfigDir();
+        const configPath = await join(dir, CONFIG_FILE);
+        const latest = await safeLoadJson<Partial<AppConfig>>(configPath, isValidAppConfig);
+        if (!latest) return;
+        const record = latest as unknown as Record<string, unknown>;
+        if (!purgeRetiredProviders(record)) return;
+        await safeWriteJson(configPath, record);
+    });
 }
 
 export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> {

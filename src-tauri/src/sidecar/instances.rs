@@ -424,6 +424,9 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
+    // MCP credential capability (C2): replaces the null stdin with a pipe that
+    // carries a per-process capability, delivered right after spawn.
+    let credential_capability = crate::mcp_credentials::prepare_command(&mut cmd);
 
     // 关键诊断日志：打印当前可执行文件路径，确认运行的是正确版本
     ulog_info!("[sidecar] current_exe = {:?}", std::env::current_exe().ok());
@@ -461,6 +464,8 @@ fn start_tab_sidecar_admitted<R: Runtime>(
     };
 
     ulog_info!("[sidecar] Process spawned with pid: {:?}", child.id());
+    crate::mcp_credentials::deliver_capability(&mut child, &credential_capability);
+    drop(credential_capability);
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

@@ -924,6 +924,7 @@
         "backgroundFailed": "后台失败",
         "backgroundRunning": "后台运行中",
         "traceTitle": "调用记录 ({{count}})",
+        "traceOmitted": "已省略 {{count}} 条历史调用记录（完整记录保留在本地会话文件中）",
         "output": "输出"
       },
       "grep": {

@@ -12,10 +12,7 @@ import {
 import type { EmbeddingModelConfig, Provider } from '@/config/types';
 import { knowledgeClient } from '@/features/knowledge/knowledgeClient';
 import type { EmbeddingConnectionTestResult } from '@/features/knowledge/types';
-import { TOKENDANCE_PROVIDER_ID } from '../../../../shared/tokendance';
 
-const RECOMMENDED_TOKENDANCE_EMBEDDING_MODEL = 'qwen-text-embedding-v4';
-const DEFAULT_TOKENDANCE_DIMENSIONS = 1024;
 const MANUAL_MODEL_SENTINEL = '__manual__';
 
 interface EmbeddingModelCardProps {
@@ -38,20 +35,8 @@ export default function EmbeddingModelCard({
     () => providers.filter((p) => p.type !== 'subscription'),
     [providers],
   );
-  const hasTokenDanceKey = Boolean(apiKeys?.[TOKENDANCE_PROVIDER_ID]?.trim());
-  const hasTokenDanceProvider = useMemo(
-    () => eligibleProviders.some((p) => p.id === TOKENDANCE_PROVIDER_ID),
-    [eligibleProviders],
-  );
-
-  const initialProviderId =
-    embeddingModel?.providerId ||
-    (hasTokenDanceKey && hasTokenDanceProvider ? TOKENDANCE_PROVIDER_ID : '');
-  const initialDimensions = embeddingModel?.dimensions
-    ? String(embeddingModel.dimensions)
-    : initialProviderId === TOKENDANCE_PROVIDER_ID && !embeddingModel?.providerId
-      ? String(DEFAULT_TOKENDANCE_DIMENSIONS)
-      : '';
+  const initialProviderId = embeddingModel?.providerId ?? '';
+  const initialDimensions = embeddingModel?.dimensions ? String(embeddingModel.dimensions) : '';
 
   const [enabled, setEnabled] = useState(Boolean(embeddingModel?.enabled));
   const [providerId, setProviderId] = useState(initialProviderId);
@@ -68,19 +53,10 @@ export default function EmbeddingModelCard({
   const [lastSyncedKey, setLastSyncedKey] = useState(syncedKey);
   if (lastSyncedKey !== syncedKey) {
     setLastSyncedKey(syncedKey);
-    const nextProviderId =
-      embeddingModel?.providerId ||
-      (hasTokenDanceKey && hasTokenDanceProvider ? TOKENDANCE_PROVIDER_ID : '');
     setEnabled(Boolean(embeddingModel?.enabled));
-    setProviderId(nextProviderId);
+    setProviderId(embeddingModel?.providerId ?? '');
     setModel(embeddingModel?.model ?? '');
-    setDimensions(
-      embeddingModel?.dimensions
-        ? String(embeddingModel.dimensions)
-        : nextProviderId === TOKENDANCE_PROVIDER_ID && !embeddingModel?.providerId
-          ? String(DEFAULT_TOKENDANCE_DIMENSIONS)
-          : '',
-    );
+    setDimensions(embeddingModel?.dimensions ? String(embeddingModel.dimensions) : '');
   }
 
   const mounted = useRef(false);
@@ -104,8 +80,7 @@ export default function EmbeddingModelCard({
       setDiscoveryState('idle');
       return;
     }
-    const isTokenDance = selectedProvider.id === TOKENDANCE_PROVIDER_ID;
-    if (!isTokenDance && !selectedApiKey?.trim()) {
+    if (!selectedApiKey?.trim()) {
       setDiscoveredModels([]);
       setDiscoveryState('idle');
       return;
@@ -117,17 +92,6 @@ export default function EmbeddingModelCard({
         if (cancelled) return;
         setDiscoveredModels(models);
         setDiscoveryState('ready');
-        if (isTokenDance && models.length > 0) {
-          setModel((current) => {
-            if (current.trim()) return current;
-            const preferred =
-              models.find((m) => m.id === RECOMMENDED_TOKENDANCE_EMBEDDING_MODEL) ?? models[0];
-            return preferred.id;
-          });
-          setDimensions((current) =>
-            current.trim() ? current : String(DEFAULT_TOKENDANCE_DIMENSIONS),
-          );
-        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -151,16 +115,11 @@ export default function EmbeddingModelCard({
   const modelOptions = useMemo<SelectOption[]>(() => {
     const items: SelectOption[] = discoveredModels.map((m) => {
       const baseLabel = m.displayName ? `${m.displayName} (${m.id})` : m.id;
-      const isRecommended =
-        providerId === TOKENDANCE_PROVIDER_ID && m.id === RECOMMENDED_TOKENDANCE_EMBEDDING_MODEL;
-      return {
-        value: m.id,
-        label: isRecommended ? `${baseLabel} · ${t('providers.embedding.recommendedBadge')}` : baseLabel,
-      };
+      return { value: m.id, label: baseLabel };
     });
     items.push({ value: MANUAL_MODEL_SENTINEL, label: t('providers.embedding.manualModelOption') });
     return items;
-  }, [discoveredModels, providerId, t]);
+  }, [discoveredModels, t]);
 
   const showDiscoveredSelect =
     discoveredModels.length > 0 &&
@@ -178,10 +137,6 @@ export default function EmbeddingModelCard({
     setProviderId(nextId);
     setManualModelMode(false);
     setTestResult(null);
-    if (nextId === TOKENDANCE_PROVIDER_ID) {
-      setModel('');
-      setDimensions(String(DEFAULT_TOKENDANCE_DIMENSIONS));
-    }
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -236,9 +191,6 @@ export default function EmbeddingModelCard({
     }
   }, [enabled, model, onSaveEmbeddingModel, parsedDimensions, providerId, testing]);
 
-  const showTokenDanceLoggedOutHint =
-    !hasTokenDanceKey && (providerId === TOKENDANCE_PROVIDER_ID || !providerId);
-
   return (
     <section
       data-testid="embedding-model-card"
@@ -264,15 +216,6 @@ export default function EmbeddingModelCard({
           <span>{t('providers.embedding.enableToggle')}</span>
         </label>
       </div>
-
-      {showTokenDanceLoggedOutHint && (
-        <p
-          data-testid="embedding-tokendance-logged-out-hint"
-          className="mt-3 rounded-lg bg-[var(--paper-inset)] px-3 py-2 text-xs text-[var(--ink-muted)]"
-        >
-          {t('providers.embedding.tokenDanceLoggedOutHint')}
-        </p>
-      )}
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="space-y-1">

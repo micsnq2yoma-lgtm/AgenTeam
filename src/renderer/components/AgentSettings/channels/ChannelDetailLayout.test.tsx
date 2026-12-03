@@ -5,6 +5,7 @@ import ChannelDetailView from './ChannelDetailView';
 import BindCodePanel from '../../ImSettings/components/BindCodePanel';
 import BindQrPanel from '../../ImSettings/components/BindQrPanel';
 
+vi.mock('@/hooks/useTaskCenterData', () => ({ usePassiveSessionMetadata: () => ({ title: 'fixture title' }) }));
 const mocks = vi.hoisted(() => ({ tauri: false, invoke: vi.fn(), mutate: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), invoke: mocks.invoke }));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
@@ -154,5 +155,22 @@ describe('Channel detail layout', () => {
     expect(container.firstElementChild).not.toHaveClass('border');
     rerender(<BindQrPanel bindUrl="https://t.me/fixture?start=BIND_fixture" hasWhitelistUsers />);
     expect(container.firstElementChild).toHaveClass('border');
+  });
+});
+
+it.each(['online', 'stopped'])('detaches the displayed %s route and removes its old identity', async status => {
+  mocks.tauri = true;
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: mocks.invoke } });
+  mocks.invoke.mockImplementation(async command => command === 'cmd_agent_channel_status' ? {
+    channelId: 'c', channelType: 'telegram', status, uptimeSeconds: 0,
+    activeSessions: [{ sessionId: 'fixture-session', sessionKey: 'fixture-peer', workspacePath: '/fixture' }],
+    restartCount: 0, bufferedMessages: 0,
+  } : null);
+  show('telegram');
+  expect(await screen.findByText('fixture-session')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '解除此对话绑定' }));
+  await waitFor(() => expect(screen.queryByText('fixture-session')).toBeNull());
+  expect(mocks.invoke).toHaveBeenCalledWith('cmd_detach_channel_session', {
+    agentId: 'a', channelId: 'c', sessionId: 'fixture-session', sessionKey: 'fixture-peer',
   });
 });

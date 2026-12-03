@@ -1,5 +1,5 @@
 import type { ModelEntity } from './config-types';
-import type { ModelProtocol } from './tokendance';
+import type { ModelProtocol } from './model-protocol';
 
 export const OPENCODE_GO_PROVIDER_ID = 'opencode-go';
 export const OPENCODE_GO_BASE_URL = 'https://opencode.ai/zen/go';

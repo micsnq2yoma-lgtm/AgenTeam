@@ -361,4 +361,145 @@ describe('session-message-preview', () => {
 
     expect(result).toEqual({ found: false });
   });
+
+  describe('typed subagentCalls truncation', () => {
+    function makeSubagentCall(index: number, overrides: Record<string, unknown> = {}) {
+      return {
+        id: `sub-${index}`,
+        name: index === 70 ? 'Edit' : 'Bash',
+        input: { command: `cmd-${index}`, file_path: `/repo/file-${index}.ts` },
+        inputJson: JSON.stringify({ command: `cmd-${index}`, padding: 'a'.repeat(4000) }),
+        result: JSON.stringify({ stdout: 'x'.repeat(4000), index }),
+        isLoading: false,
+        ...overrides,
+      };
+    }
+
+    it.each(['rest', 'replay-array', 'replay-string'] as const)(
+      'keeps typed subagentCalls and omitted metadata for a 71-call running CollabAgent via %s',
+      (path) => {
+        const subagentCalls = Array.from({ length: 71 }, (_, i) => makeSubagentCall(i));
+        const blocks = [
+          {
+            type: 'tool_use',
+            id: 'block-collab',
+            tool: {
+              id: 'call_parent',
+              name: 'CollabAgent',
+              isLoading: false,
+              subagentLifecycle: { status: 'running', startedAt: 1000 },
+              subagentCalls,
+            },
+          },
+          { type: 'text', id: 'text-final', text: 'working...' },
+        ];
+        const serialized = JSON.stringify(blocks);
+        expect(Buffer.byteLength(serialized, 'utf8')).toBeGreaterThan(CLIENT_HISTORY_AUXILIARY_MAX_BYTES);
+
+        const projected = path === 'rest'
+          ? shrinkSessionMessageForClient(msg(serialized)).content
+          : shrinkReplayContentForClient(path === 'replay-array' ? blocks : serialized);
+        const output = (typeof projected === 'string' ? JSON.parse(projected) : projected) as Array<{
+          type: string;
+          tool?: {
+            subagentCalls?: unknown[];
+            subagentCallsOmittedCount?: number;
+            subagentLifecycle?: { status: string };
+          };
+        }>;
+
+        expect(Buffer.byteLength(JSON.stringify(output), 'utf8')).toBeLessThanOrEqual(CLIENT_HISTORY_AUXILIARY_MAX_BYTES);
+        const tool = output[0].tool!;
+        expect(tool.subagentLifecycle?.status).toBe('running');
+        expect(Array.isArray(tool.subagentCalls)).toBe(true);
+        expect(tool.subagentCalls!.every((entry) => (
+          typeof entry === 'object'
+          && entry !== null
+          && !Array.isArray(entry)
+          && typeof (entry as { id?: unknown }).id === 'string'
+          && typeof (entry as { name?: unknown }).name === 'string'
+        ))).toBe(true);
+        // Latest tail item (Edit at index 70) must be preserved for running parent summary.
+        const retainedIds = tool.subagentCalls!.map((entry) => (entry as { id: string }).id);
+        expect(retainedIds).toContain('sub-70');
+        expect((tool.subagentCalls!.length) + (tool.subagentCallsOmittedCount ?? 0)).toBe(71);
+        // Original input was not mutated.
+        expect(JSON.stringify(blocks)).toBe(serialized);
+      },
+    );
+
+    it('preserves active running subagent calls located inside the truncated middle region across 80/40/20/12 tiers', () => {
+      // Create heavy multi-tool pressure so the shrink loop passes through 80 -> 40 -> 20 -> 12 tiers.
+      const parentCountList = [
+        { parents: 1, callsPerParent: 95, padding: 1600, maxExpected: 80 },
+        { parents: 2, callsPerParent: 95, padding: 1600, maxExpected: 40 },
+        { parents: 6, callsPerParent: 95, padding: 1200, maxExpected: 20 },
+        { parents: 28, callsPerParent: 95, padding: 1000, maxExpected: 12 },
+      ];
+
+      for (const scenario of parentCountList) {
+        const blocks = Array.from({ length: scenario.parents }, (_, p) => ({
+          type: 'tool_use',
+          id: `parent-${p}`,
+          tool: {
+            id: `call-parent-${p}`,
+            name: 'CollabAgent',
+            subagentLifecycle: { status: 'running', startedAt: 1000 },
+            subagentCalls: Array.from({ length: scenario.callsPerParent }, (_, i) => ({
+              id: `p${p}-sub-${i}`,
+              name: i === 45 ? 'Grep' : 'Read',
+              input: { file_path: `/tmp/${i}.ts`, pad: 'p'.repeat(scenario.padding) },
+              result: 'r'.repeat(scenario.padding),
+              isLoading: i === 45, // Active call right in the middle of the truncated range
+            })),
+          },
+        }));
+
+        const out = shrinkReplayContentForClient(blocks) as Array<{
+          tool?: {
+            subagentCalls?: Array<{ id?: string; name?: string; isLoading?: boolean }>;
+            subagentCallsOmittedCount?: number;
+          };
+        }>;
+
+        expect(Buffer.byteLength(JSON.stringify(out), 'utf8')).toBeLessThanOrEqual(CLIENT_HISTORY_AUXILIARY_MAX_BYTES);
+        const firstTool = out[0].tool!;
+        const calls = firstTool.subagentCalls ?? [];
+        expect(calls.length).toBeLessThanOrEqual(scenario.maxExpected);
+        expect(calls.every((entry) => typeof entry === 'object' && entry !== null && typeof entry.name === 'string')).toBe(true);
+        // Active mid-range call (index 45) must always be retained.
+        expect(calls.some((entry) => entry.id === 'p0-sub-45' && entry.isLoading === true && entry.name === 'Grep')).toBe(true);
+        expect(calls.length + (firstTool.subagentCallsOmittedCount ?? 0)).toBe(scenario.callsPerParent);
+      }
+    });
+
+    it('strips legacy sentinel strings and merges their omitted counts when re-projecting', () => {
+      const blocks = [
+        {
+          type: 'tool_use',
+          id: 'legacy-block',
+          tool: {
+            id: 'call-legacy',
+            name: 'CollabAgent',
+            result: 'x'.repeat(CLIENT_HISTORY_AUXILIARY_MAX_BYTES + 1024),
+            subagentCalls: [
+              { id: 's1', name: 'Read', isLoading: false },
+              null,
+              '[history display truncated: omitted 31 array items]',
+            ],
+          },
+        },
+      ];
+
+      const out = shrinkReplayContentForClient(blocks) as Array<{
+        tool?: {
+          subagentCalls?: unknown[];
+          subagentCallsOmittedCount?: number;
+        };
+      }>;
+
+      expect(out[0].tool?.subagentCalls).toEqual([{ id: 's1', name: 'Read', isLoading: false }]);
+      expect(out[0].tool?.subagentCallsOmittedCount).toBe(31);
+    });
+  });
 });

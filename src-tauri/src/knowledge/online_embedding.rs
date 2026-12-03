@@ -247,7 +247,6 @@ fn is_loopback_host(host: &str) -> bool {
 /// OpenAI-compatible preset base URLs for known built-in providers.
 fn preset_openai_embedding_base_url(provider_id: &str) -> Option<&'static str> {
     match provider_id {
-        "tokendance" => Some("https://tokendance.space/gateway/v1"),
         "openai" | "openai-api" => Some("https://api.openai.com/v1"),
         "openrouter" => Some("https://openrouter.ai/api/v1"),
         "siliconflow" => Some("https://api.siliconflow.cn/v1"),
@@ -638,7 +637,7 @@ impl KnowledgeEmbeddingService {
             }
 
             if status_u16 == 402 {
-                // Insufficient balance (e.g. TokenDance 402 Payment Required) MUST NOT be retried.
+                // Insufficient balance (402 Payment Required) MUST NOT be retried.
                 ulog_warn!(
                     "[knowledge:embedding] insufficient balance provider={} status={}",
                     endpoint.provider_id,

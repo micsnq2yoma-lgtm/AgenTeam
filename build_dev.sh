@@ -158,7 +158,7 @@ rm -rf "${PROJECT_DIR}/src-tauri/target/debug/resources"
 echo -e "${GREEN}✓ 已清理并创建占位符${NC}"
 echo ""
 
-echo -e "${BLUE}[准备] 准备离线文档与语音推理资源 (${DEV_NATIVE_TARGET})...${NC}"
+echo -e "${BLUE}[准备] 准备离线文档处理资源 (${DEV_NATIVE_TARGET})...${NC}"
 node "${PROJECT_DIR}/scripts/prepare-native-inference.mjs" "$DEV_NATIVE_TARGET"
 node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$DEV_NATIVE_TARGET"
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then

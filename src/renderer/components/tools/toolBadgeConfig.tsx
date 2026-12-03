@@ -34,6 +34,7 @@ import { dshToolDisplayName } from '../../../shared/toolDisplay/dshToolNames';
 import {
   isSubagentCallRunning,
   isSubagentContainerRunning,
+  sanitizeSubagentCalls,
 } from './subagentActivity';
 
 // ===== MCP Server Name Registry =====
@@ -123,8 +124,13 @@ function getSubagentStringProp(call: SubagentToolCall, key: string): string | un
 }
 
 // Generate label for subagent tool call (used in Task tool display)
-function getSubagentCallLabel(call: SubagentToolCall, t?: ToolChromeTranslator, maxLength = 35): string {
-  const name = dshToolDisplayName(call.name);
+export function getSubagentCallLabel(call: SubagentToolCall | null | undefined, t?: ToolChromeTranslator, maxLength = 35): string {
+  if (!call || typeof call !== 'object' || typeof call.name !== 'string' || !call.name.trim()) {
+    const fallback = tc(t, 'labels.tool');
+    return fallback.length > maxLength ? `${fallback.substring(0, maxLength - 3)}...` : fallback;
+  }
+  const rawName = call.name.trim();
+  const name = dshToolDisplayName(rawName) || rawName;
   let label = name;
 
   switch (name) {
@@ -293,9 +299,10 @@ export interface ToolBadgeConfig {
 // ToolHeader (utils.tsx) rewrites this size class to `size-3` for its denser
 // header via regex, so the flat base size here does not change that view.
 export function getToolBadgeConfig(toolName: string): ToolBadgeConfig {
-  const displayName = dshToolDisplayName(toolName);
-  if (displayName !== toolName) return getToolBadgeConfig(displayName);
-  switch (toolName) {
+  const safeName = typeof toolName === 'string' ? toolName : '';
+  const displayName = dshToolDisplayName(safeName) || safeName;
+  if (displayName !== safeName) return getToolBadgeConfig(displayName);
+  switch (safeName) {
     // File operations - Green/Emerald
     case 'Read':
       return {
@@ -761,11 +768,12 @@ export function getToolLabel(tool: ToolUseSimple, t?: ToolChromeTranslator): str
     case 'Agent':
     case 'CollabAgent': {
       const isTaskRunning = isSubagentContainerRunning(tool);
+      const { calls: validSubagentCalls } = sanitizeSubagentCalls(tool);
       // When running, show the latest subagent tool (running or most recent).
-      if (isTaskRunning && tool.subagentCalls && tool.subagentCalls.length > 0) {
-        // Prefer the latest running tool, otherwise show the last tool.
-        const runningCall = [...tool.subagentCalls].reverse().find(isSubagentCallRunning);
-        const latestCall = runningCall || tool.subagentCalls[tool.subagentCalls.length - 1];
+      if (isTaskRunning && validSubagentCalls.length > 0) {
+        // Prefer the latest running tool, otherwise show the last valid tool.
+        const runningCall = [...validSubagentCalls].reverse().find(isSubagentCallRunning);
+        const latestCall = runningCall || validSubagentCalls[validSubagentCalls.length - 1];
         if (latestCall) {
           return getSubagentCallLabel(latestCall, t);
         }

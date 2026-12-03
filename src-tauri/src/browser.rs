@@ -1483,7 +1483,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn windows_external_open_preserves_oauth_query_parameters() {
-        let url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=437924003108-example.apps.googleusercontent.com&response_type=code&scope=openid%20email&redirect_uri=https%3A%2F%2Fspace.myagents.io%2Fapi%2Fauth%2Fgoogle%2Fcallback&state=abc";
+        let url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=437924003108-example.apps.googleusercontent.com&response_type=code&scope=openid%20email&redirect_uri=https%3A%2F%2Fspace.example.invalid%2Fapi%2Fauth%2Fgoogle%2Fcallback&state=abc";
         let encoded = wide_null_terminated(url);
         assert_eq!(encoded.last().copied(), Some(0));
         assert_eq!(

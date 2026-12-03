@@ -2651,7 +2651,7 @@ function notifyFailedExternalTurn(
   return completionTerminal;
 }
 
-function finalizeAcceptedExternalFailure(message: string): void {
+async function finalizeAcceptedExternalFailure(message: string): Promise<void> {
   const terminalGenerationBefore = getExternalTurnTerminalGeneration();
   markExternalTurnComplete(
     { kind: 'turn_complete', status: 'failed', error: message },
@@ -2659,11 +2659,20 @@ function finalizeAcceptedExternalFailure(message: string): void {
   );
   const terminalGeneration = getExternalTurnTerminalGeneration();
   if (terminalGeneration > terminalGenerationBefore) {
-    notifyFailedExternalTurn(
+    const completionTerminal = notifyFailedExternalTurn(
       terminalGeneration,
       currentExternalTurnTextSnapshot(),
       message,
     );
+    // Admission can fail before a RuntimeProcess exists. It still owns an
+    // accepted Product turn: persist the V1 diagnostic (V2 is finished above)
+    // and publish the same terminal event as failures of a running process.
+    // Finish before callers reset accumulators or let the next input drain.
+    await persistExternalPartialAssistantProjection('error', `Error: ${message}`).catch((error) => {
+      console.error('[external-session] failed to persist admission failure:', error);
+    });
+    broadcast('chat:agent-error', { message });
+    broadcast('chat:message-error', withSessionCompletionTerminal(message, completionTerminal));
   }
 }
 
@@ -4206,6 +4215,7 @@ async function _doStartExternalSession(options: {
     cliToolsEnabled: true,
     ...await readChannelPromptOptions(),
     userCliToolsEnabled: isCliToolRegistryEnabled(),
+    capabilityCatalogEnabled: true,
     enabledOfficialToolIds,
   } as const;
   const sessionPromptOptions = async () => ({
@@ -4918,15 +4928,12 @@ async function _doStartExternalSession(options: {
       !(failure instanceof ExternalTurnPromotionCanceledError) &&
       !terminalSettledByStop
     ) {
-      finalizeAcceptedExternalFailure(message);
+      await finalizeAcceptedExternalFailure(message);
       clearWatchdog();
       clearExternalTurnStartTime();
       resetTurnAccumulators();
       clearExternalTurnTrace();
       setExternalSessionState('error');
-      broadcast('chat:agent-error', {
-        message: `Failed to start ${runtimeType}: ${message}`,
-      });
     }
     if (options.dispatchPromotion && turnAdmissionActivated) {
       finishExternalTurnPromotion(options.dispatchPromotion, {
@@ -5883,7 +5890,7 @@ async function dispatchExternalMessageOperation(
         });
       }
     } else if (turnAdmissionActivated) {
-      finalizeAcceptedExternalFailure(msg);
+      await finalizeAcceptedExternalFailure(msg);
       clearWatchdog();
       clearExternalTurnStartTime();
       resetTurnAccumulators();

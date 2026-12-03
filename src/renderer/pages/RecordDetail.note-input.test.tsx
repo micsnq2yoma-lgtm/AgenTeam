@@ -15,12 +15,17 @@ import type {
 import RecordDetail, { safeRecordExportBaseName } from './RecordDetail';
 
 const mocks = vi.hoisted(() => ({
+  account: vi.fn(),
+  cloudJob: vi.fn(),
+  cancelJob: vi.fn(),
+  consent: true,
+  updateConfig: vi.fn(),
+  toastInfo: vi.fn(),
   recordAddMark: vi.fn(),
   recordAddNote: vi.fn(),
   recordGet: vi.fn(),
   recordSpeechProjection: vi.fn(),
   recordTranscript: vi.fn(),
-  recordTranscriptDelta: vi.fn(),
   recordDiarization: vi.fn(),
   recordReassignSegmentSpeaker: vi.fn(),
   recordTimeline: vi.fn(),
@@ -28,7 +33,6 @@ const mocks = vi.hoisted(() => ({
   recordingStop: vi.fn(),
   recordingSetSourceEnabled: vi.fn(),
   recordStartTranscription: vi.fn(),
-  speechModelPackStatus: vi.fn(),
   copyPlainText: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -45,14 +49,14 @@ vi.mock('@/api/recording', async (importOriginal) => {
     recordAddMark: mocks.recordAddMark,
     recordAddNote: mocks.recordAddNote,
     recordSpeechProjection: mocks.recordSpeechProjection,
-    recordTranscriptDelta: mocks.recordTranscriptDelta,
     recordReassignSegmentSpeaker: mocks.recordReassignSegmentSpeaker,
     recordTimeline: mocks.recordTimeline,
     recordingSnapshot: mocks.recordingSnapshot,
     recordingStop: mocks.recordingStop,
     recordingSetSourceEnabled: mocks.recordingSetSourceEnabled,
     recordStartTranscription: mocks.recordStartTranscription,
-    speechModelPackStatus: mocks.speechModelPackStatus,
+    recordCancelTranscription: mocks.cancelJob,
+    recordCloudJob: mocks.cloudJob,
   };
 });
 
@@ -63,14 +67,17 @@ vi.mock('@/api/taskCenter', async (importOriginal) => {
 
 vi.mock('@/components/Toast', () => ({
   useToast: () => ({
+    info: mocks.toastInfo,
     success: mocks.toastSuccess,
     error: mocks.toastError,
   }),
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
-  useConfig: () => ({ config: {}, projects: [], updateConfig: vi.fn() }),
+  useConfig: () => ({ config: { cloudSpeechUploadConsent: mocks.consent }, projects: [], updateConfig: mocks.updateConfig }),
 }));
+
+vi.mock('@/config/services/hubAccountService', () => ({ getHubAccountStatus: mocks.account }));
 
 vi.mock('@/utils/clipboard', () => ({
   copyPlainText: mocks.copyPlainText,
@@ -183,7 +190,6 @@ describe('RecordDetail note input', () => {
       transcript: await mocks.recordTranscript(), diarization: await mocks.recordDiarization(),
     }));
     mocks.recordTranscript.mockResolvedValue(null);
-    mocks.recordTranscriptDelta.mockResolvedValue(null);
     mocks.recordDiarization.mockResolvedValue(null);
     mocks.recordTimeline.mockResolvedValue({
       recordId: RECORD.id,
@@ -209,8 +215,11 @@ describe('RecordDetail note input', () => {
         ),
       }),
     );
-    mocks.speechModelPackStatus.mockResolvedValue({ usable: true });
     mocks.recordStartTranscription.mockResolvedValue(undefined);
+    mocks.account.mockResolvedValue({ state: 'signedIn' });
+    mocks.cloudJob.mockResolvedValue(null);
+    mocks.consent = true;
+    mocks.updateConfig.mockResolvedValue(undefined);
     mocks.copyPlainText.mockResolvedValue(undefined);
     mocks.recordAddNote.mockResolvedValue({
       recordId: RECORD.id,
@@ -612,7 +621,7 @@ describe('RecordDetail note input', () => {
     );
   });
 
-  it('keeps the live failure recovery notice visible after stable segments exist', async () => {
+  it('keeps saved segments readable after a historical live transcription failed', async () => {
     mocks.recordGet.mockResolvedValue({
       ...RECORD,
       audio: {
@@ -652,12 +661,24 @@ describe('RecordDetail note input', () => {
     );
 
     expect(await screen.findByText('已经稳定转写的内容')).toBeInTheDocument();
-    expect(
-      await screen.findByText(
-        /录音仍在安全保存.*停止后会自动重新处理|recording is still being saved safely.*processed again after you stop/i,
-      ),
-    ).toHaveAttribute('role', 'status');
+    expect(screen.queryByText(/停止后会自动重新处理|processed again after you stop/i)).toBeNull();
   });
+
+  it.each(['first-upload', 'already-approved', 'signed-out'])(
+    'checks upload authorization after saving a recording (%s)',
+    async scenario => {
+      mocks.consent = scenario === 'already-approved';
+      mocks.account.mockResolvedValue({ state: scenario === 'signed-out' ? 'signedOut' : 'signedIn' });
+      render(<RecordDetail recordId={RECORD.id} isActive initialRecordingSnapshot={SNAPSHOT} />);
+      fireEvent.click(await screen.findByRole('button', { name: /停止并保存|Stop and save/i }));
+      await waitFor(() => expect(mocks.recordingStop).toHaveBeenCalledOnce());
+      await waitFor(() => expect(mocks.account).toHaveBeenCalled());
+      const confirmation = { name: /允许上传并转写|Allow upload and transcribe/i };
+      if (scenario === 'first-upload') expect(await screen.findByRole('button', confirmation)).toBeInTheDocument();
+      else expect(screen.queryByRole('button', confirmation)).toBeNull();
+      expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
+    },
+  );
 
   it('keeps completed transcription failures recoverable after partial text exists', async () => {
     mocks.recordGet.mockResolvedValue({
@@ -1131,59 +1152,25 @@ describe('RecordDetail note input', () => {
     for (const text of texts) expect(screen.getByRole('button', { name: text })).toBeInTheDocument();
   });
 
-  it('pulls a live transcript delta immediately after its change event', async () => {
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  it('shows corrections needing confirmation even when the new revision has no speakers', async () => {
+    mocks.recordGet.mockResolvedValue({
+      ...RECORD, audio: { ...RECORD.audio, captureStatus: 'ready', transcriptionStatus: 'ready' },
+    });
+    mocks.recordingSnapshot.mockResolvedValue(null);
     mocks.recordTranscript.mockResolvedValue({
-      schemaVersion: 1,
-      recordId: RECORD.id,
-      projectionRevision: 1,
-      state: 'live',
-      sampleRate: 16_000,
-      provenance: {
-        provider: 'sherpa-onnx',
-        modelPackRevision: 'test',
-        onnxRuntimeVersion: 'test',
-      },
-      segments: [],
+      schemaVersion: 2, recordId: RECORD.id, projectionRevision: 2, processingId: 'rerun',
+      sampleRate: 16_000, state: 'recording_final', segments: [],
+      provenance: { provider: 'hub', modelPackRevision: 'test', onnxRuntimeVersion: 'test' },
     });
-
-    render(
-      <RecordDetail
-        recordId={RECORD.id}
-        isActive
-        initialRecordingSnapshot={SNAPSHOT}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(mocks.eventListeners.has('record:changed')).toBe(true);
+    mocks.recordDiarization.mockResolvedValue({
+      schemaVersion: 3, recordId: RECORD.id, projectionRevision: 2, processingId: 'rerun', sampleRate: 16_000,
+      provenance: { provider: 'hub', modelPackRevision: 'test', onnxRuntimeVersion: 'test' },
+      turns: [], overrideRevision: 1, speakers: [], segmentSpeakerOverrides: {},
+      segmentSpeakerAttributions: {}, conflicts: [{ kind: 'rename', targetId: '0' }],
     });
-    mocks.recordTranscriptDelta.mockResolvedValueOnce({
-      recordId: RECORD.id,
-      projectionRevision: 2,
-      state: 'live',
-      upserts: [
-        {
-          segmentId: 'event-segment',
-          track: 'microphone',
-          startSample: 16_000,
-          endSample: 24_000,
-          text: '通知后立即显示',
-          revision: 1,
-        },
-      ],
-      cursor: { journalBytes: 256, projectionRevision: 2 },
-    });
-
-    mocks.eventListeners.get('record:changed')?.({
-      payload: {
-        sequence: 1,
-        id: RECORD.id,
-        kind: 'transcript',
-      },
-    });
-
-    expect(await screen.findByText('通知后立即显示')).toBeInTheDocument();
+    render(<RecordDetail recordId={RECORD.id} isActive />);
+    await waitFor(() => expect(mocks.recordSpeechProjection).toHaveBeenCalled());
+    expect(await screen.findByText(/1 speaker correction\(s\) need confirmation|1 项说话人纠错需要重新确认/)).toBeInTheDocument();
   });
 
   it('reconciles the final transcript after stop releases the capture owner', async () => {
@@ -1349,7 +1336,7 @@ describe('RecordDetail note input', () => {
   });
 
   it.each([
-    { transcription: 'queued', diarization: 'queued', label: /等待本地转写|Waiting for local transcription/ },
+    { transcription: 'queued', diarization: 'queued', label: /等待转写|Waiting for transcription/ },
     { transcription: 'finalizing', diarization: 'queued', label: /正在整理完整文稿|Refining the full transcript/ },
     { transcription: 'finalizing', diarization: 'running', label: /正在识别说话人|Identifying speakers/ },
     { transcription: 'ready', diarization: 'running', label: /正在识别说话人|Identifying speakers/ },
@@ -1384,14 +1371,49 @@ describe('RecordDetail note input', () => {
     expect(await screen.findByRole('button', { name: /重新转写|Transcribe again/ })).toBeDisabled();
   });
 
+  it('shows the Hub quota retry time and lets the user cancel the deferred job', async () => {
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'queued' } });
+    mocks.cloudJob.mockResolvedValue({ state: 'queued', stage: 'copying', error: { code: 'quota_exceeded' }, cloud: { retryAt: '2030-01-02T12:00:00Z' } });
+    render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+    expect(await screen.findByText(/(Quota reached|额度已用完).*2030/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cancel transcription|取消转写/ }));
+    await waitFor(() => expect(mocks.cancelJob).toHaveBeenCalledWith(RECORD.id));
+  });
+
+  it.each(['signedOut', 'needsRelogin', 'decline', 'confirm', 'save failure'])(
+    'admits a new cloud transcription only after login and saved consent (%s)',
+    async scenario => {
+      mocks.consent = false;
+      mocks.recordingSnapshot.mockResolvedValue(null);
+      mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'not_started', sizeBytes: 1024 } });
+      const loginRequired = scenario === 'signedOut' || scenario === 'needsRelogin';
+      if (loginRequired) mocks.account.mockResolvedValue({ state: scenario });
+      if (scenario === 'save failure') mocks.updateConfig.mockRejectedValueOnce(new Error());
+      render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+      fireEvent.click(await screen.findByRole('button', { name: /开始转录|Start transcription/ }));
+      if (loginRequired) {
+        await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalled());
+        expect(mocks.updateConfig).not.toHaveBeenCalled();
+      } else {
+        const confirm = await screen.findByRole('button', { name: /允许上传并转写|Allow upload and transcribe/ });
+        expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
+        fireEvent.click(scenario === 'decline' ? screen.getByRole('button', { name: /取消|Cancel/ }) : confirm);
+        if (scenario === 'decline') expect(mocks.updateConfig).not.toHaveBeenCalled();
+        else await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: true }));
+        if (scenario === 'save failure') await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+      }
+      if (scenario === 'confirm') await waitFor(() => expect(mocks.recordStartTranscription).toHaveBeenCalledOnce());
+      else expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { capture: 'ready', transcription: 'finalizing', diarization: 'running', usable: true },
     { capture: 'ready', transcription: 'ready', diarization: 'running', usable: true },
-    { capture: 'ready', transcription: 'ready', diarization: 'ready', usable: false },
   ])('does not admit another rerun while unavailable: %j', async state => {
     mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: state.capture, transcriptionStatus: state.transcription, diarizationStatus: state.diarization, sizeBytes: 1024 } });
     mocks.recordingSnapshot.mockResolvedValue(null);
-    mocks.speechModelPackStatus.mockResolvedValue({ usable: state.usable });
     mocks.recordTranscript.mockResolvedValue({ schemaVersion: 1, recordId: RECORD.id, projectionRevision: 1, state: 'recording_final', sampleRate: 16000, provenance: { provider: 'sherpa-onnx', modelPackRevision: 'test', onnxRuntimeVersion: 'test' }, segments: [] });
     render(<RecordDetail recordId={RECORD.id} isActive={false} />);
     fireEvent.click(await screen.findByTitle(/更多记录操作|More record actions/));
@@ -1562,8 +1584,8 @@ describe('RecordDetail note input', () => {
   });
   it.each([
     [
-      'SPEECH_WORKER_PROTOCOL_ERROR',
-      /转写组件通信失败|transcription components could not communicate/i,
+      'SPEECH_LOCAL_ENGINE_REMOVED',
+      /本地识别已移除|local speech recognition was removed/i,
     ],
     ['SPEECH_CORRUPT_MEDIA', /音频解码失败|audio could not be decoded/i],
     [

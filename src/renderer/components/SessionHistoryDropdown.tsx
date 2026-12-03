@@ -1,3 +1,4 @@
+import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -348,6 +349,8 @@ export default function SessionHistoryDropdown({
             const result = await deleteSession(sessionId);
             if (result.deleted) {
                 setSessions((prev) => prev?.filter((s) => s.id !== sessionId) ?? null);
+            } else if (isSessionOwnerBlocker(result.reason)) {
+                toast.warning(t(`common:sessionDeletion.${result.reason}`));
             } else if (result.reason === 'in-use') {
                 toast.warning(t('shell.history.deleteBlockedByOwner'));
             } else if (result.reason === 'transition-in-progress') {

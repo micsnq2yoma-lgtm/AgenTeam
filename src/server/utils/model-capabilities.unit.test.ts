@@ -560,7 +560,7 @@ describe('models.dev catalog source', () => {
       input: 0.66, output: 1.98, cacheRead: 0.022, source: 'modelsdev',
     });
     expect(lookupModelPricing('deepseek', 'catalog-only-model')).toBeUndefined();
-    expect(lookupModelPricing('tokendance', 'deepseek-v4-pro')).toBeUndefined();
+    expect(lookupModelPricing('unbound-relay', 'deepseek-v4-pro')).toBeUndefined();
     expect(lookupModelPricing(undefined, 'deepseek-new')).toBeUndefined();
 
     const entries = lookupModelCatalogEntries('deepseek', ['deepseek-new', 'catalog-only-model', 'unknown-x']);

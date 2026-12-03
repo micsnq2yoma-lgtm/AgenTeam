@@ -391,11 +391,12 @@ Usage: agenteam <command> [options]
 
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
-  speech    Transcribe one local audio/video attachment with local models
+  speech    Transcribe one Workspace audio attachment through team Hub
   kb        Search, read, import and organize Session knowledge
   mcp       Manage MCP tool servers
   vision    Official image-understanding CLI tool
   tool      Manage registered CLI tools (Lab-gated; enable in Settings first)
+  capability Optional external tools: list, check, install on the user's request
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
@@ -3194,6 +3195,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'mcp/list', 'mcp/show', 'mcp/add', 'mcp/remove', 'mcp/enable', 'mcp/disable', 'mcp/env', 'mcp/test',
   'mcp/oauth/discover', 'mcp/oauth/start', 'mcp/oauth/status', 'mcp/oauth/revoke',
   'tool/list', 'tool/info', 'tool/add', 'tool/remove', 'tool/enable', 'tool/disable', 'tool/readme', 'tool/env',
+  'capability/list', 'capability/show', 'capability/check', 'capability/install', 'capability/dismiss', 'capability/undismiss',
   'vision/readme', 'vision/models', 'vision/analyze',
   'model/list', 'model/add', 'model/remove', 'model/set-key', 'model/set-default', 'model/verify',
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
@@ -3216,7 +3218,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'anydoc', 'speech', 'kb', 'mcp', 'tool', 'vision', 'model', 'agent', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'anydoc', 'speech', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -3878,7 +3880,7 @@ function buildSpeechRequestBody(
       return exitAgentCliError(flags, {
         code: 'SPEECH_FILE_COUNT_INVALID',
         error: 'speech transcribe requires exactly one --file <input>.',
-        suggestion: 'Choose one local audio/video attachment in the current Workspace.',
+        suggestion: 'Choose one supported audio file in the current Workspace.',
         suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
@@ -4098,6 +4100,12 @@ export function buildRequestBody(
       return { status, reason: reason || undefined };
     }
     return {};
+  }
+
+  // Capability catalog: list [--all] / <action> <id>
+  if (group === 'capability') {
+    if (action === 'list') return { all: flags.all === true };
+    return { id: rest[0] };
   }
 
   // CLI tool registry commands (PRD 0.2.36)

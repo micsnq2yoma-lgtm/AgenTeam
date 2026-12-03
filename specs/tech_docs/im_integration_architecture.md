@@ -81,6 +81,10 @@ GUI 只修复“多个其它方面有效的 Project 声明同一 Agent”这一�
 
 Rust adapter与Plugin Bridge都属于general request proxy consumer。effective proxy变化时，在Channel model-work gate到达idle边界后复用标准stop/start，以磁盘配置重建transport。连续变化按generation合并到最终intent；不能另建proxy专用进程管理器或复制SessionRouter。
 
+Channels 列表和详情从当前路由读取绑定的 Session ID，再从 Session 元数据读取标题。停止渠道会保留路由，停止期间从 health 快照读取。解绑以 Channel、peer key 和预期 Session ID 匹配当前记录，保留历史；在线渠道还需释放该 peer 的精确 Sidecar owner。删除对话仍由 Session lifecycle 在锁内裁决。
+
+QR 渠道启动 Bridge 后，如果插件报告 `waitingForQrLogin`，宿主状态为 `awaiting-qr`，可请求二维码。扫码结果、网关重启结果及向导配置分别处理；网关成功启动后更新渠道状态，登录账号和完成标记一起保存。
+
 ## Team AI 管理投影
 
 Team AI 复用既有 Project、Agent、Channel 和 Session，不另建执行器或数据库。Project service 在 `projects.json` 的写锁内维护 `purpose=team-ai`；创建复用 NewAgentPanel/mino，加入或移出只更新用途。实验室开关只控制侧栏入口，不参与后台执行和配置解析；界面规则见 [App Shell](../design/app_shell.md#team-ai)。

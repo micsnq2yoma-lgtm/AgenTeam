@@ -1271,7 +1271,6 @@ const server = honoServe({
 
         // 4. Update shared account (sendText/sendMedia closures use currentAccount)
         currentAccount = account;
-        waitingForQrLogin = false; // QR login complete, transitioning to running state
 
         // 5. Start gateway with new account
         const startAccount = capturedPlugin.gateway?.startAccount;
@@ -1302,6 +1301,7 @@ const server = honoServe({
             },
           };
           gatewayError = null;
+          waitingForQrLogin = false;
           gatewayStarted = true;
           // Pre-warm bot identity after QR-login restart — pluginConfig may have
           // been mutated (e.g. accountId persisted). Cache from the pre-QR
@@ -1318,6 +1318,8 @@ const server = honoServe({
               console.error('[plugin-bridge] Gateway restart error:', gatewayError);
             });
           (globalThis as Record<string, unknown>).__bridgeAbort = newAbort;
+        } else {
+          return Response.json({ ok: false, error: 'Plugin has no gateway startAccount handler' }, { status: 501 });
         }
         return Response.json({ ok: true });
       } catch (err) {

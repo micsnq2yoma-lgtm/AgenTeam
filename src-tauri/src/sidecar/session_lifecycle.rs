@@ -70,11 +70,22 @@ fn finish_unowned_session_after_drain(
 }
 
 pub(crate) async fn has_persisted_session_owner(session_id: &str) -> Result<bool, String> {
-    Ok(crate::session_goal::get_session_goal_manager()
+    Ok(persisted_delete_blocker(session_id).await?.is_some())
+}
+
+async fn persisted_delete_blocker(session_id: &str) -> Result<Option<&'static str>, String> {
+    if crate::session_goal::get_session_goal_manager()
         .has_session_identity_protection(session_id)
         .await
         .map_err(|error| error.to_string())?
-        || crate::task_scheduler::has_persistent_task_for_session(session_id).await)
+    {
+        return Ok(Some("goal"));
+    }
+    Ok(
+        crate::task_scheduler::has_persistent_task_for_session(session_id)
+            .await
+            .then_some("task"),
+    )
 }
 
 #[derive(Debug, Serialize)]
@@ -521,15 +532,27 @@ pub(crate) fn session_exists_for_continuation(
         || resolve_session_runtime_identity_full(session_id).is_some()
 }
 
-async fn has_non_tab_session_owner(
+async fn deletion_blocker(
     session_id: &str,
+    state: &ManagedSidecarManager,
     agents: &crate::im::ManagedAgents,
-    im_bots: &crate::im::ManagedImBots,
-) -> Result<bool, String> {
-    if has_persisted_session_owner(session_id).await? {
-        return Ok(true);
+    bots: &crate::im::ManagedImBots,
+) -> Result<Option<&'static str>, String> {
+    if let Some(reason) = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .session_deletion_blocker(session_id, None)
+    {
+        return Ok(Some(reason));
     }
-    Ok(crate::im::session_delivery::has_session_binding(agents, im_bots, session_id).await)
+    if let Some(reason) = persisted_delete_blocker(session_id).await? {
+        return Ok(Some(reason));
+    }
+    Ok(
+        crate::im::session_delivery::has_session_binding(agents, bots, session_id)
+            .await
+            .then_some("channel"),
+    )
 }
 
 // ============= Session-Centric Sidecar API (v0.1.11) =============
@@ -1460,6 +1483,9 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
+    // MCP credential capability (C2): replaces the null stdin with a pipe that
+    // carries a per-process capability, delivered right after spawn.
+    let credential_capability = crate::mcp_credentials::prepare_command(&mut cmd);
 
     // Spawn
     emit_perf_trace(
@@ -1483,6 +1509,8 @@ fn create_new_session_sidecar<'a, R: Runtime>(
         );
         format!("Failed to spawn sidecar: {}", e)
     })?;
+    crate::mcp_credentials::deliver_capability(&mut child, &credential_capability);
+    drop(credential_capability);
     emit_perf_trace(
         PerfTrace::new(PerfTraceName::SidecarBoot, "spawned")
             .duration_ms(elapsed_ms(boot_started))
@@ -2132,13 +2160,30 @@ pub async fn cmd_session_has_persistent_owners(
     im_state: tauri::State<'_, crate::im::ManagedImBots>,
     sessionId: String,
 ) -> Result<bool, String> {
-    let sidecars = state.inner().clone();
-    let has_live_owner = {
-        let manager = sidecars.lock().unwrap_or_else(|e| e.into_inner());
-        manager.session_has_persistent_owners(&sessionId)
-    };
-    Ok(has_live_owner
-        || has_non_tab_session_owner(&sessionId, agent_state.inner(), im_state.inner()).await?)
+    Ok(deletion_blocker(
+        &sessionId,
+        state.inner(),
+        agent_state.inner(),
+        im_state.inner(),
+    )
+    .await?
+    .is_some())
+}
+
+#[tauri::command]
+pub async fn cmd_session_deletion_blocker(
+    state: tauri::State<'_, ManagedSidecarManager>,
+    agent_state: tauri::State<'_, crate::im::ManagedAgents>,
+    im_state: tauri::State<'_, crate::im::ManagedImBots>,
+    session_id: String,
+) -> Result<Option<&'static str>, String> {
+    deletion_blocker(
+        &session_id,
+        state.inner(),
+        agent_state.inner(),
+        im_state.inner(),
+    )
+    .await
 }
 
 /// Retire a writer before storage deletion or recovery from an uncertain
@@ -2246,8 +2291,15 @@ pub async fn cmd_delete_session_if_unowned(
     // owner would make a delete click hang for the entire AI turn. This is
     // only a UX shortcut: the same predicate is checked again under the guard
     // below, which remains the correctness boundary for false -> true races.
-    if has_non_tab_session_owner(&sessionId, agent_state.inner(), im_state.inner()).await? {
-        return Ok(SessionDeleteCommandResult::refused("in-use"));
+    if let Some(reason) = deletion_blocker(
+        &sessionId,
+        state.inner(),
+        agent_state.inner(),
+        im_state.inner(),
+    )
+    .await?
+    {
+        return Ok(SessionDeleteCommandResult::refused(reason));
     }
     let _lifecycle = acquire_session_lifecycle(&[&sessionId]).await;
     // Do not lock IM routers while holding the Session lifecycle fence: IM
@@ -2255,10 +2307,11 @@ pub async fn cmd_delete_session_if_unowned(
     // bindings are disk-only and safe to repeat here. Any live binding that
     // appears after the preflight first attaches an Agent owner under this same
     // fence, and `session_has_owners` below catches it.
-    if has_persisted_session_owner(&sessionId).await?
-        || crate::im::session_delivery::configured_session_binding_exists(&sessionId)
-    {
-        return Ok(SessionDeleteCommandResult::refused("in-use"));
+    if let Some(reason) = persisted_delete_blocker(&sessionId).await? {
+        return Ok(SessionDeleteCommandResult::refused(reason));
+    }
+    if crate::im::session_delivery::configured_session_binding_exists(&sessionId) {
+        return Ok(SessionDeleteCommandResult::refused("channel"));
     }
     let sidecars = state.inner().clone();
     let releasable_tab_ids = releasableTabIds.into_iter().collect::<HashSet<_>>();
@@ -2266,8 +2319,10 @@ pub async fn cmd_delete_session_if_unowned(
     tauri::async_runtime::spawn_blocking(move || {
         let session_port = {
             let manager = sidecars.lock().map_err(|error| error.to_string())?;
-            if manager.session_has_unreleasable_owners(&sessionId, &releasable_tab_ids) {
-                return Ok(SessionDeleteCommandResult::refused("in-use"));
+            if let Some(reason) =
+                manager.session_deletion_blocker(&sessionId, Some(&releasable_tab_ids))
+            {
+                return Ok(SessionDeleteCommandResult::refused(reason));
             }
             manager
                 .get_session_sidecar(&sessionId)
@@ -2277,7 +2332,7 @@ pub async fn cmd_delete_session_if_unowned(
         if let Some(port) = session_port {
             match super::background::check_sidecar_is_busy(port) {
                 Some(false) => {}
-                Some(true) => return Ok(SessionDeleteCommandResult::refused("in-use")),
+                Some(true) => return Ok(SessionDeleteCommandResult::refused("active")),
                 None => return Ok(SessionDeleteCommandResult::refused("activity-unavailable")),
             }
         }
@@ -2286,8 +2341,10 @@ pub async fn cmd_delete_session_if_unowned(
         // Revalidate owners before the storage mutation while the outer
         // per-Session lifecycle fence still excludes new owner acquisition.
         let mut manager = sidecars.lock().map_err(|error| error.to_string())?;
-        if manager.session_has_unreleasable_owners(&sessionId, &releasable_tab_ids) {
-            return Ok(SessionDeleteCommandResult::refused("in-use"));
+        if let Some(reason) =
+            manager.session_deletion_blocker(&sessionId, Some(&releasable_tab_ids))
+        {
+            return Ok(SessionDeleteCommandResult::refused(reason));
         }
         let delete_authority = {
             let Some(instance) = manager.get_instance_mut(GLOBAL_SIDECAR_ID) else {

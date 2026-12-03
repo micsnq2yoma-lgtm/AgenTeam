@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { AgentInput, AgentStatusTodoSnapshot, Message, ToolUseSimple } from '@/types/chat';
 import {
+  getSubagentCallTotalCount,
   isBackgroundSubagentTool,
   isSubagentContainerRunning,
   isSubagentContainerTool,
@@ -260,7 +261,7 @@ export function useAgentStatusState(
 const firstSeenAtByToolId = new Map<string, number>();
 
 function buildSubagentStatus(
-  tool: Pick<ToolUseSimple, 'id' | 'name' | 'parsedInput' | 'taskStartTime' | 'taskStats' | 'subagentCalls' | 'subagentLifecycle'>,
+  tool: Pick<ToolUseSimple, 'id' | 'name' | 'parsedInput' | 'taskStartTime' | 'taskStats' | 'subagentCalls' | 'subagentCallsOmittedCount' | 'subagentLifecycle'>,
   input: AgentInput | undefined,
   mode: 'sync' | 'background',
   sessionId: string | null,
@@ -288,7 +289,7 @@ function buildSubagentStatus(
     status: tool.subagentLifecycle?.status ?? 'running',
     inputTokens: lifecycle?.usage?.inputTokens ?? tool.taskStats?.inputTokens ?? 0,
     outputTokens: lifecycle?.usage?.outputTokens ?? tool.taskStats?.outputTokens ?? 0,
-    toolCount: tool.taskStats?.toolCount ?? tool.subagentCalls?.length ?? 0,
+    toolCount: tool.taskStats?.toolCount ?? getSubagentCallTotalCount(tool),
   };
 }
 

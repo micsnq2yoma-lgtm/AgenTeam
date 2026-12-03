@@ -1,0 +1,52 @@
+{
+  "name": "google-drive",
+  "version": "1.0.0",
+  "description": "Search and read files in Google Drive.",
+  "author": {
+    "name": "Google LLC",
+    "url": "https://drive.google.com/"
+  },
+  "homepage": "https://drive.google.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Google Drive",
+    "shortDescription": "Search and read files in Google Drive",
+    "longDescription": "Search and read documents, sheets and files in your Google Drive. Requires a Google Cloud OAuth client you create yourself.",
+    "developerName": "Google LLC",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://drive.google.com/",
+    "privacyPolicyURL": "https://policies.google.com/privacy",
+    "termsOfServiceURL": "https://policies.google.com/terms",
+    "defaultPrompt": [
+      "Find the Drive files related to this task and summarize them"
+    ],
+    "brandColor": "#1FA463",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "搜索和读取 Google Drive 文件",
+        "longDescription": "搜索和阅读 Google Drive 里的文档、表格和文件。需要你自己在 Google Cloud 创建 OAuth 客户端。",
+        "defaultPrompt": [
+          "找到和这个任务相关的 Drive 文件并总结"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.google.com/workspace",
+    "ownOAuthApp": {
+      "consoleURL": "https://console.cloud.google.com/apis/credentials",
+      "callbackPort": 53683,
+      "clientSecretRequired": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly"
+      ]
+    }
+  }
+}

@@ -927,6 +927,14 @@ export async function removeAgentChannelConfig(agentId: string, channelId: strin
   if (authoritativeChannels) await syncAgentRuntime(agentId, { channels: authoritativeChannels });
 }
 
+export function completeChannelQrLogin(agentId: string, channelId: string, accountId?: string): Promise<ChannelConfig> {
+  return modifyAgentChannelConfig(agentId, channelId, channel => ({
+    ...channel,
+    setupCompleted: true,
+    ...(accountId ? { openclawPluginConfig: { ...channel.openclawPluginConfig, accountId } } : {}),
+  }));
+}
+
 /**
  * Mutate one OpenClaw plugin config field against the disk-latest channel.
  * The field operation, rather than a renderer-owned full snapshot, is the

@@ -11,7 +11,9 @@ function toolIdentity(tool: TranscriptObject): TranscriptObject {
   const { input: _input, inputJson: _inputJson, parsedInput: _parsed, inputComplete: _complete, result: _result, ...details } = tool;
   return {
     ...details,
-    ...(Array.isArray(tool.subagentCalls) ? { subagentCalls: tool.subagentCalls.map(call => object(call) ? toolIdentity(call) : call) } : {}),
+    ...(Array.isArray(tool.subagentCalls) ? {
+      subagentCalls: tool.subagentCalls.filter(object).map(toolIdentity),
+    } : {}),
   };
 }
 

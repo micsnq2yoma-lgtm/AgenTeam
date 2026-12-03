@@ -75,7 +75,7 @@ Tauri JS event API 与 Rust 生成的注册/清理脚本是成对的依赖契约
 
 ## 日志与成本
 
-准备日志使用 `HIT`（校验后复用）、`MISS`（指纹变化/缺失/损坏，需要准备）、`STAGED`（复制到本次打包目录）与 `WAIT`（等待资源锁）。已有 Node 下载器保留带版本/架构原因的 `[nodejs]` 日志；文档、语音与 CLIProxy 同样标记缓存结果。Cuse 在判断本地资源前仍会联网检查当前发布清单，`CHECK` 不等于下载完整资源。
+准备日志使用 `HIT`（校验后复用）、`MISS`（指纹变化/缺失/损坏，需要准备）、`STAGED`（复制到本次打包目录）与 `WAIT`（等待资源锁）。已有 Node 下载器保留带版本/架构原因的 `[nodejs]` 日志；文档、语音与 CLIProxy 同样标记缓存结果。Cuse 在判断本地资源前仍会联网检查所选清单（默认 latest；`--locked` 使用仓库锁），`CHECK` 不等于下载完整资源。
 
 热缓存仍要读文件校验并复制，不能承诺零 IO 或整个 build 离线。前端与 Node 业务产物按本次 target 的 Runtime 选择构建，不在 Tauri 钩子重复执行；Rust 保留自身增量编译机制。完整安装包、签名及真实 OS 运行仍按对应平台发布指南验收。
 
@@ -107,13 +107,13 @@ Rust 源码变化由 Cargo dep-info 跟踪，资源/config 由现有 build.rs �
 
 文档/语音锁定大资源默认每次 30 分钟，显式更长时限仍保留；先尝试一次 Node transport，临时网络失败后沿原有 curl 代理兼容回退再尝试最多四次，总计不超过五次。curl 每次传输沿用该资源的时限，父进程预算覆盖剩余传输与重试间隔。完整性失败不触发 curl 回退，只有校验成功的文件能进入内容寻址缓存。原有离线命中、旧 cache 迁移与 fingerprint 规则继续有效。
 
-Cuse 的原始 ZIP 使用同一 `acquireLockedResource` helper，缓存到 `resources/cuse-cache`；解包到 `bundled-skills/cuse` 后的平台签名只改变构建副本。当前 release metadata 仍每次检查，不把旧缓存当成最新发布。CLIProxy 继续按仓库签名快照选择版本，其已有 ZIP 缓存不变。Node、tsx、sharp 已有的 target/version cache 和复制流程不另建一套。
+Cuse 的原始 ZIP 使用同一 `acquireLockedResource` helper，缓存到 `resources/cuse-cache`；解包到 `bundled-skills/cuse` 后的平台签名只改变构建副本。所选 release metadata 仍每次检查，不把旧缓存当成发布 authority。离线发布准备的清单重定位只生成新 staging 的候选清单/锁，不下载 ZIP、不改变 prepare 的主机校验或当前锁，契约见 [Cuse](cuse_bundle.md#v048-清单离线重定位)。CLIProxy 继续按仓库签名快照选择版本，其已有 ZIP 缓存不变。Node、tsx、sharp 已有的 target/version cache 和复制流程不另建一套。
 
 尚无 Node 的引导阶段使用平台自带下载器：Unix Node curl 为 30 分钟/次、最多 5 次尝试；Windows Node/rustup/Git 共用 PowerShell 5.1 兼容的 `download-build-file.ps1`，30 分钟/次、最多 5 次尝试，仅重试临时故障，私有 partial 下载完成后才替换目标，失败清理 partial。Windows Git installer 不再仅判断文件存在，历史半包和新下载均须通过 Authenticode 完整性校验。npm 资源下载由项目 `.npmrc` 统一为 30 分钟、四次重试；在临时目录安装 SDK、tsx/sharp 的 helper 显式传入相同参数，避免丢失项目配置。Managed Codex 的 npm 打包下载先试一次镜像，回退官方源最多四次；直接使用官方源时最多五次。Cargo 使用项目 `.cargo/config.toml` 的原生 HTTP timeout 和 retry 配置（1800 秒、四次重试）；这些参数遵循包管理器自身的请求语义，不是整条编译命令的时限。Git 源码拉取、rustup 和系统包管理器仍由工具自身管理，不能把整项编译或工具安装当成单个文件下载。发布上传与 App 运行时下载不属于此策略。
 
-## Eigen 源码归档
+## 文档处理原生资源
 
-语音原生构建的 Eigen 归档由 `src-tauri/document-worker/resource-lock.json` 固定，所有目标共用同一下载入口。下载地址使用 [CP2K 官方依赖镜像](https://www.cp2k.org/static/downloads/eigen-5.0.1.tar.gz)；上游来源仍是 [Eigen 5.0.1 GitLab 归档](https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz)。切换前已下载两份归档并确认逐字节一致，锁定的大小、SHA-256、版本和文件名均不变，也满足固定 Sherpa 源码内 `cmake/eigen.cmake` 的摘要要求。更换 URL 不改变内容寻址下载缓存身份；完整 lock 参与的 prepared fingerprint 会变化，现有入口按新指纹重建。
+随包原生推理资源由文档构建器准备。资源清单、OCR 模型和 ONNX Runtime 的目标、签名及缓存规则见[文档处理](document_processing.md)。
 
 v0.5.12 Ubuntu setup 曾收到原地址的 HTTP 406；本机后续请求能成功，尚无证据确定 GitLab 当时拒绝请求的具体策略。此修复只更换经过校验的资源位置，不将 406 归入临时故障、不扩展 curl 回退条件，也不接受重新打包后摘要不同的同版本归档。镜像可用性仍需真实网络与对应平台构建验证；默认测试保持离线。
 

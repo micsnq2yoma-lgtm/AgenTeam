@@ -12,6 +12,7 @@ import {
 
 export const CLIENT_HISTORY_AUXILIARY_MAX_BYTES = 256 * 1024;
 const MAX_JSON_SHRINK_DEPTH = 8;
+const LEGACY_OMITTED_ARRAY_ITEMS_PATTERN = /^\[history display truncated: omitted (\d+) array items\]$/;
 
 interface StructuredShrinkLimits {
   thinkingBytes: number;
@@ -242,10 +243,174 @@ function shrinkJsonStringForHistory(value: string, maxStringBytes: number, maxAr
   }
 }
 
-function shrinkToolForHistory(tool: Record<string, unknown>, limits: StructuredShrinkLimits): Record<string, unknown> {
+function parsePositiveInt(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+function extractLegacyOmittedCount(value: unknown): number {
+  if (typeof value !== 'string') return 0;
+  const match = LEGACY_OMITTED_ARRAY_ITEMS_PATTERN.exec(value.trim());
+  if (!match) return 0;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function selectRetainedSubagentCallIndices(
+  calls: Record<string, unknown>[],
+  maxItems: number,
+): number[] {
+  if (maxItems <= 0 || calls.length === 0) return [];
+  if (calls.length <= maxItems) {
+    return calls.map((_, index) => index);
+  }
+
+  const activeIndices: number[] = [];
+  for (let i = 0; i < calls.length; i++) {
+    if (calls[i].isLoading === true) {
+      activeIndices.push(i);
+    }
+  }
+
+  if (activeIndices.length >= maxItems) {
+    return activeIndices.slice(activeIndices.length - maxItems);
+  }
+
+  const selected = new Set<number>(activeIndices);
+  const remaining = maxItems - selected.size;
+  const tailQuota = Math.max(1, Math.ceil(remaining * 0.75));
+  let tailAdded = 0;
+
+  for (let i = calls.length - 1; i >= 0 && tailAdded < tailQuota; i--) {
+    if (!selected.has(i)) {
+      selected.add(i);
+      tailAdded++;
+    }
+  }
+
+  const headQuota = remaining - tailAdded;
+  let headAdded = 0;
+  for (let i = 0; i < calls.length && headAdded < headQuota; i++) {
+    if (!selected.has(i)) {
+      selected.add(i);
+      headAdded++;
+    }
+  }
+
+  return [...selected].sort((a, b) => a - b);
+}
+
+function shrinkSubagentCallForHistory(
+  call: Record<string, unknown>,
+  limits: StructuredShrinkLimits,
+): Record<string, unknown> {
   const output: Record<string, unknown> = {};
 
+  for (const [key, value] of Object.entries(call)) {
+    // Preserve stable identity and lifecycle fields intact.
+    if (
+      key === 'id'
+      || key === 'name'
+      || key === 'isLoading'
+      || key === 'isError'
+      || key === 'isStopped'
+      || key === 'isFailed'
+      || key === 'streamIndex'
+    ) {
+      output[key] = value;
+      continue;
+    }
+
+    if (limits.minimalToolDetails && (key === 'input' || key === 'parsedInput' || key === 'inputJson')) {
+      continue;
+    }
+
+    if (limits.omitDuplicateInput && key === 'input' && typeof call.inputJson === 'string') {
+      continue;
+    }
+
+    if (key === 'result' || key === 'inputJson') {
+      output[key] = typeof value === 'string'
+        ? shrinkJsonStringForHistory(value, limits.toolStringBytes, limits.jsonArrayItems, limits.rawToolStringBytes)
+        : shrinkJsonValueForHistory(value, limits.toolStringBytes, limits.jsonArrayItems);
+      continue;
+    }
+
+    if (key === 'parsedInput' || key === 'input') {
+      output[key] = shrinkJsonValueForHistory(value, limits.parsedInputStringBytes, limits.jsonArrayItems);
+      continue;
+    }
+
+    if (typeof value === 'string') {
+      output[key] = truncateStringForHistory(value, limits.rawToolStringBytes);
+    } else if (typeof value === 'object' && value !== null) {
+      output[key] = shrinkJsonValueForHistory(value, limits.toolStringBytes, limits.jsonArrayItems);
+    } else {
+      output[key] = value;
+    }
+  }
+
+  return output;
+}
+
+function shrinkSubagentCallsForHistory(
+  value: unknown,
+  existingOmitted: unknown,
+  limits: StructuredShrinkLimits,
+): { calls: Record<string, unknown>[]; omittedCount: number } {
+  const baseOmitted = parsePositiveInt(existingOmitted);
+  if (!Array.isArray(value)) {
+    return { calls: [], omittedCount: baseOmitted };
+  }
+
+  const validCalls: Record<string, unknown>[] = [];
+  let legacyOmitted = 0;
+
+  for (const entry of value) {
+    if (isRecord(entry)) {
+      validCalls.push(entry);
+    } else {
+      legacyOmitted += extractLegacyOmittedCount(entry);
+    }
+  }
+
+  const retainedIndices = selectRetainedSubagentCallIndices(validCalls, limits.jsonArrayItems);
+  const calls = retainedIndices.map((index) => shrinkSubagentCallForHistory(validCalls[index], limits));
+  const omittedCount = baseOmitted + legacyOmitted + (validCalls.length - calls.length);
+
+  return { calls, omittedCount };
+}
+
+function shrinkToolForHistory(tool: Record<string, unknown>, limits: StructuredShrinkLimits): Record<string, unknown> {
+  const output: Record<string, unknown> = {};
+  const hasSubagentCalls = 'subagentCalls' in tool;
+
   for (const [key, value] of Object.entries(tool)) {
+    if (key === 'id' || key === 'name') {
+      output[key] = value;
+      continue;
+    }
+
+    if (key === 'subagentCallsOmittedCount') {
+      if (!hasSubagentCalls) {
+        const preserved = parsePositiveInt(value);
+        if (preserved > 0) output[key] = preserved;
+      }
+      continue;
+    }
+
+    if (key === 'subagentCalls') {
+      const { calls, omittedCount } = shrinkSubagentCallsForHistory(
+        value,
+        tool.subagentCallsOmittedCount,
+        limits,
+      );
+      output.subagentCalls = calls;
+      if (omittedCount > 0) {
+        output.subagentCallsOmittedCount = omittedCount;
+      }
+      continue;
+    }
+
     if (limits.minimalToolDetails && (key === 'input' || key === 'parsedInput' || key === 'inputJson')) {
       continue;
     }
@@ -261,7 +426,7 @@ function shrinkToolForHistory(tool: Record<string, unknown>, limits: StructuredS
       continue;
     }
 
-    if (key === 'parsedInput' || key === 'input' || key === 'subagentCalls') {
+    if (key === 'parsedInput' || key === 'input') {
       output[key] = shrinkJsonValueForHistory(value, limits.parsedInputStringBytes, limits.jsonArrayItems);
       continue;
     }
@@ -326,11 +491,32 @@ function shrinkStructuredContentForClient(content: string): string | null {
     }
     if (isRecord(block.tool)) {
       const tool: Record<string, unknown> = {};
-      for (const key of ['id', 'name', 'isLoading', 'isError', 'isStopped', 'isFailed', 'streamIndex']) {
+      for (const key of ['id', 'name', 'isLoading', 'isError', 'isStopped', 'isFailed', 'streamIndex', 'subagentLifecycle']) {
         if (key in block.tool) tool[key] = block.tool[key];
       }
       if (typeof block.tool.result === 'string') {
         tool.result = truncateStringForHistory(block.tool.result, 256);
+      }
+      if (Array.isArray(block.tool.subagentCalls) || parsePositiveInt(block.tool.subagentCallsOmittedCount) > 0) {
+        const rawCalls = Array.isArray(block.tool.subagentCalls) ? block.tool.subagentCalls : [];
+        const validCalls: Record<string, unknown>[] = [];
+        let legacyOmitted = 0;
+        for (const entry of rawCalls) {
+          if (isRecord(entry)) validCalls.push(entry);
+          else legacyOmitted += extractLegacyOmittedCount(entry);
+        }
+        const latestRunning = [...validCalls].reverse().find((call) => call.isLoading === true);
+        const kept = latestRunning ? [{
+          ...(typeof latestRunning.id === 'string' ? { id: latestRunning.id } : {}),
+          ...(typeof latestRunning.name === 'string' ? { name: latestRunning.name } : {}),
+          isLoading: true,
+          ...(typeof latestRunning.isError === 'boolean' ? { isError: latestRunning.isError } : {}),
+        }] : [];
+        const omittedCount = parsePositiveInt(block.tool.subagentCallsOmittedCount)
+          + legacyOmitted
+          + (validCalls.length - kept.length);
+        if (kept.length > 0) tool.subagentCalls = kept;
+        if (omittedCount > 0) tool.subagentCallsOmittedCount = omittedCount;
       }
       output.tool = tool;
     }

@@ -34,6 +34,7 @@ import {
 import {
   clearServerToken,
   getServerState,
+  hydrateServerState,
   resetStateStoreCacheForTests,
   saveStateStore,
   setServerToken,
@@ -110,6 +111,8 @@ describe('mcp oauth', () => {
 
     expect(registrationRequest?.grant_types).toEqual(['authorization_code', 'refresh_token']);
     expect(registrationRequest?.token_endpoint_auth_method).toBe('none');
+    // Shown on vendors' consent screens.
+    expect(registrationRequest?.client_name).toBe('AgenTeam Desktop');
   });
 
   test('process role parsing defaults safely and rejects unknown owners', () => {
@@ -341,7 +344,7 @@ describe('mcp oauth', () => {
         },
       },
     });
-    expect(getServerState('notion')?.token?.accessToken).toBe('old-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-access');
 
     writeExternalState({
       notion: {
@@ -562,6 +565,11 @@ describe('mcp oauth', () => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
 
+    // Settle the plaintext → vault migration first: the simulated external
+    // writer below does not take the state lock, so it must not race the
+    // scheduler's first scan writing the store.
+    await hydrateServerState('long');
+    await hydrateServerState('noExpiry');
     startTokenRefreshScheduler();
     writeExternalState({
       ...JSON.parse(readFileSync(stateFile(), 'utf-8')),
@@ -585,9 +593,9 @@ describe('mcp oauth', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(refreshCalls).toBe(1);
-    expect(getServerState('short')?.token?.accessToken).toBe('short-refreshed');
-    expect(getServerState('short')?.token?.refreshToken).toBe('short-rotated');
-    expect(getServerState('noExpiry')?.token?.accessToken).toBe('no-expiry-access');
+    expect((await hydrateServerState('short'))?.token?.accessToken).toBe('short-refreshed');
+    expect((await hydrateServerState('short'))?.token?.refreshToken).toBe('short-rotated');
+    expect((await hydrateServerState('noExpiry'))?.token?.accessToken).toBe('no-expiry-access');
   });
 
   test('bounded store rescans do not turn a failed token endpoint into a five-second request loop', async () => {
@@ -679,6 +687,63 @@ describe('mcp oauth', () => {
     } finally {
       abortTimeoutSpy.mockRestore();
     }
+  });
+
+  test('RFC 8707 resource is sent on authorization, code exchange and refresh', async () => {
+    const tokenRequests: URLSearchParams[] = [];
+    globalThis.fetch = (async (_url, init) => {
+      tokenRequests.push(new URLSearchParams(String(init?.body)));
+      return new Response(JSON.stringify({
+        access_token: 'access',
+        refresh_token: 'refresh',
+        token_type: 'Bearer',
+        expires_in: 3600,
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+
+    const committed: unknown[] = [];
+    const { authUrl, waitForToken } = await startAuthorizationFlow('notion', {
+      clientId: 'client-id',
+      authorizationEndpoint: 'https://auth.example.com/authorize',
+      tokenEndpoint: 'https://auth.example.com/token',
+      callbackPort: 0,
+      resource: 'https://mcp.example.com/mcp',
+    }, async (token) => { committed.push(token); });
+    const authorizationUrl = new URL(authUrl);
+    expect(authorizationUrl.searchParams.get('resource')).toBe('https://mcp.example.com/mcp');
+    const redirectUri = authorizationUrl.searchParams.get('redirect_uri');
+    const state = authorizationUrl.searchParams.get('state');
+    if (!redirectUri || !state) throw new Error('authorization URL missing callback parameters');
+    await originalFetch(`${redirectUri}?code=authorization-code&state=${encodeURIComponent(state)}`);
+    expect(await waitForToken).not.toBeNull();
+    expect(tokenRequests[0]?.get('resource')).toBe('https://mcp.example.com/mcp');
+
+    await saveStateStore({
+      notion: {
+        discovery: {
+          authServerUrl: 'https://auth.example.com',
+          authorizationEndpoint: 'https://auth.example.com/authorize',
+          tokenEndpoint: 'https://auth.example.com/token',
+          resource: 'https://mcp.example.com/mcp',
+          discoveredAt: Date.now(),
+        },
+        registration: { clientId: 'client-id', registeredAt: 1 },
+        token: { accessToken: 'old', refreshToken: 'old-refresh', tokenType: 'Bearer', expiresAt: Date.now() - 1000 },
+      },
+    });
+    await refreshToken('notion');
+    expect(tokenRequests.at(-1)?.get('grant_type')).toBe('refresh_token');
+    expect(tokenRequests.at(-1)?.get('resource')).toBe('https://mcp.example.com/mcp');
+  });
+
+  test('flows without a discovered resource send no resource parameter', async () => {
+    const { authUrl } = await startAuthorizationFlow('notion', {
+      clientId: 'client-id',
+      authorizationEndpoint: 'https://auth.example.com/authorize',
+      tokenEndpoint: 'https://auth.example.com/token',
+      callbackPort: 0,
+    }, async () => {});
+    expect(new URL(authUrl).searchParams.has('resource')).toBe(false);
   });
 
   test('authorization callback reports failure when durable credential commit fails', async () => {
@@ -872,6 +937,52 @@ describe('mcp oauth', () => {
     expect(getServerState('notion')?.discovery).toEqual(discovery);
   });
 
+  test('revoke posts refresh then access token with client auth to the advertised endpoint only', async () => {
+    const requests: Array<{ url: string; body: URLSearchParams }> = [];
+    globalThis.fetch = (async (url, init) => {
+      requests.push({ url: String(url), body: new URLSearchParams(String(init?.body)) });
+      return new Response('', { status: 200 });
+    }) as typeof fetch;
+    const token = { accessToken: 'live-access', refreshToken: 'live-refresh', tokenType: 'Bearer' };
+    await saveStateStore({
+      notion: {
+        discovery: {
+          authServerUrl: 'https://auth.example.com',
+          authorizationEndpoint: 'https://auth.example.com/authorize',
+          tokenEndpoint: 'https://auth.example.com/token',
+          revocationEndpoint: 'https://auth.example.com/token',
+          discoveredAt: Date.now(),
+        },
+        registration: { clientId: 'client-id', clientSecret: 'client-secret', registeredAt: 1 },
+        token,
+      },
+      linear: {
+        // No advertised endpoint: must not guess a URL and leak the token to it.
+        discovery: {
+          authServerUrl: 'https://auth.example.com',
+          authorizationEndpoint: 'https://auth.example.com/authorize',
+          tokenEndpoint: 'https://auth.example.com/token',
+          discoveredAt: Date.now(),
+        },
+        token,
+      },
+    });
+
+    await revokeAuthorization('notion');
+    expect(requests.map(r => [r.url, r.body.get('token_type_hint'), r.body.get('token')])).toEqual([
+      ['https://auth.example.com/token', 'refresh_token', 'live-refresh'],
+      ['https://auth.example.com/token', 'access_token', 'live-access'],
+    ]);
+    expect(requests[0].body.get('client_id')).toBe('client-id');
+    expect(requests[0].body.get('client_secret')).toBe('client-secret');
+    expect(getServerState('notion')?.token).toBeUndefined();
+
+    requests.length = 0;
+    await revokeAuthorization('linear');
+    expect(requests).toEqual([]);
+    expect(getServerState('linear')?.token).toBeUndefined();
+  });
+
   test('revoke linearizes after an in-flight authorization flow and remains the final credential state', async () => {
     const discovery = {
       authServerUrl: 'https://auth.example.com',
@@ -967,7 +1078,7 @@ describe('mcp oauth', () => {
     resetStateStoreCacheForTests();
 
     expect(outcome.kind).toBe('failed');
-    expect(getServerState('notion')?.token?.accessToken).toBe('old-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-access');
     expect(readFileSync(stateFile(), 'utf-8')).not.toContain('unpersisted-access');
   });
 
@@ -1048,7 +1159,7 @@ describe('mcp oauth', () => {
       const outcome = await refreshToken('notion');
       expect(outcome).toEqual({ kind: 'failed', error: 'HTTP 500', http: 'failed' });
       expect(getServerState('notion')?.tokenRevision).toBe(7);
-      expect(getServerState('notion')?.token?.accessToken).toBe('old-secret-access');
+      expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-secret-access');
       expect(logs.join('\n')).not.toContain('old-secret-access');
       expect(logs.join('\n')).not.toContain('old-secret-refresh');
       expect(logs.join('\n')).not.toContain('server-error-including-secret-token-material');
@@ -1096,7 +1207,7 @@ describe('mcp oauth', () => {
 
     expect(outcome).toEqual({ kind: 'failed', error: expectedError, http: 'failed' });
     expect(getServerState('notion')?.tokenRevision).toBe(9);
-    expect(getServerState('notion')?.token?.accessToken).toBe('preserved-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('preserved-access');
   });
 
   test('not-refreshable outcomes identify the missing prerequisite without network I/O', async () => {
@@ -1169,7 +1280,7 @@ describe('mcp oauth', () => {
     const outcome = await refreshToken('notion');
 
     expect(outcome.kind).toBe('refreshed_by_self');
-    expect(getServerState('notion')?.token?.accessToken).toBe('fresh-after-stale-lock');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('fresh-after-stale-lock');
   });
 
   test('cross-process refresh lock permits one HTTP refresh and followers observe it', async () => {

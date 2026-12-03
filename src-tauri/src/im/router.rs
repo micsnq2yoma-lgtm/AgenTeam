@@ -954,9 +954,12 @@ impl SessionRouter {
 
     /// Clear all live peer bindings while preserving `peer_history` on the
     /// source Agent side (used when a Channel switches to another Project).
-    pub fn clear_active_bindings_preserving_history(&mut self) {
+    pub async fn release_bindings_preserving_history(
+        &mut self,
+        manager: &ManagedSidecarManager,
+    ) -> Result<usize, String> {
         self.remember_current_peers();
-        self.peer_sessions.clear();
+        self.release_all(manager).await
     }
 
     /// Insert-or-replace a peer_session — used by handover to redirect a
@@ -1083,6 +1086,21 @@ impl SessionRouter {
             self.peer_sessions.remove(&transition.session_key);
         }
         true
+    }
+
+    pub(super) fn detach_peer(&mut self, key: &str, expected: &str) -> Result<PeerSession, String> {
+        if !self
+            .peer_sessions
+            .get(key)
+            .is_some_and(|peer| peer.session_id == expected)
+        {
+            return Err("The conversation binding changed; refresh and retry.".into());
+        }
+        self.remember_current_peers();
+        Ok(self
+            .peer_sessions
+            .remove(key)
+            .expect("validated peer under router lock"))
     }
 
     /// Remove every peer_session bound to `session_id` except `keep_session_key`.
@@ -1838,6 +1856,20 @@ mod tests {
                 .map(|target| target.session_key),
             Some("agent:a:openclaw:weixin:private:current".to_string())
         );
+    }
+
+    #[test]
+    fn detach_requires_exact_current_peer_and_preserves_history() {
+        let mut router = SessionRouter::new(PathBuf::from("/fixture"));
+        router.upsert_peer_session(peer("a", "one"));
+        router.upsert_peer_session(peer("b", "two"));
+        assert!(router.detach_peer("a", "two").is_err());
+        assert!(router.detach_peer("a", "one").is_ok());
+        assert_eq!(router.bound_session_ids(), vec!["two"]);
+        assert!(router
+            .peer_history()
+            .iter()
+            .any(|entry| entry.session_ids.contains(&"one".into())));
     }
 
     #[test]

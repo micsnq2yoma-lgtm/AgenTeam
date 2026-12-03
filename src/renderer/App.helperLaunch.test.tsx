@@ -92,7 +92,7 @@ const mocks = vi.hoisted(() => {
     hasSessionSidecar: vi.fn(async () => true),
     getSessionGeneration: vi.fn(async () => 1 as number | null),
     startBackgroundCompletion: vi.fn(async () => ({ started: false, sessionId: 'session' })),
-    querySessionHasPersistentOwners: vi.fn(async () => false),
+    querySessionDeletionBlocker: vi.fn(async (): Promise<'channel' | null> => null),
     canRestoreSession: vi.fn(async () => true),
     recordGet: vi.fn(async (recordId: string) => ({
       id: recordId,
@@ -225,7 +225,7 @@ vi.mock('@/api/tauriClient', () => ({
   updateGlobalServerUrl: vi.fn(),
   canRestoreSession: mocks.canRestoreSession,
   getUserSchedulerLifecycleSnapshot: vi.fn(async () => ({ runningTaskCount: 0, deleteProtectedSessionIds: [] })),
-  querySessionHasPersistentOwners: mocks.querySessionHasPersistentOwners,
+  querySessionDeletionBlocker: mocks.querySessionDeletionBlocker,
   sessionHasPersistentOwners: vi.fn(async () => false),
 }));
 
@@ -569,7 +569,7 @@ describe('App helper launch', () => {
     mocks.updateSession.mockReset();
     mocks.updateSession.mockResolvedValue(undefined);
     mocks.cancelBackgroundCompletion.mockResolvedValue(undefined);
-    mocks.querySessionHasPersistentOwners.mockResolvedValue(false);
+    mocks.querySessionDeletionBlocker.mockResolvedValue(null);
     mocks.canRestoreSession.mockResolvedValue(true);
     mocks.recordGet.mockResolvedValue({
       id: 'restored-record',
@@ -1723,8 +1723,8 @@ describe('App helper launch', () => {
 
   it('keeps current work unchanged when an earlier deletion owns the Session transition', async () => {
     const sessionId = '66666666-7777-4888-8999-000000000000';
-    let resolveOwnerCheck!: (value: boolean) => void;
-    mocks.querySessionHasPersistentOwners.mockReturnValueOnce(new Promise((resolve) => {
+    let resolveOwnerCheck!: (value: 'channel' | null) => void;
+    mocks.querySessionDeletionBlocker.mockReturnValueOnce(new Promise((resolve) => {
       resolveOwnerCheck = resolve;
     }));
     mocks.deleteTargetSessionId = sessionId;
@@ -1745,7 +1745,7 @@ describe('App helper launch', () => {
     const restoreButton = await screen.findByTestId('restore-session');
     fireEvent.click(screen.getByTestId('app-delete-session'));
     await waitFor(() => {
-      expect(mocks.querySessionHasPersistentOwners).toHaveBeenCalledWith(sessionId);
+      expect(mocks.querySessionDeletionBlocker).toHaveBeenCalledWith(sessionId);
     });
 
     fireEvent.click(restoreButton);
@@ -1755,12 +1755,12 @@ describe('App helper launch', () => {
     expect(mocks.canRestoreSession).not.toHaveBeenCalled();
 
     await act(async () => {
-      resolveOwnerCheck(true);
+      resolveOwnerCheck('channel');
     });
     await waitFor(() => {
       expect(mocks.deleteResults).toEqual([{
         deleted: false,
-        reason: 'in-use',
+        reason: 'channel',
       }]);
     });
     const currentTabs = latestTabbarProps()?.tabs as Array<{ id: string }>;
@@ -2682,14 +2682,14 @@ describe('App helper launch', () => {
       };
     expect(providerProps.sessionId).toMatch(/^pending-/);
 
-    let resolveOwnerCheck!: (hasOwners: boolean) => void;
-    mocks.querySessionHasPersistentOwners.mockReturnValueOnce(new Promise((resolve) => {
+    let resolveOwnerCheck!: (value: 'channel' | null) => void;
+    mocks.querySessionDeletionBlocker.mockReturnValueOnce(new Promise((resolve) => {
       resolveOwnerCheck = resolve;
     }));
     mocks.deleteTargetSessionId = 'delete-first-real-session';
     fireEvent.click(screen.getByTestId('app-delete-session'));
     await waitFor(() => {
-      expect(mocks.querySessionHasPersistentOwners).toHaveBeenCalledWith(
+      expect(mocks.querySessionDeletionBlocker).toHaveBeenCalledWith(
         mocks.deleteTargetSessionId,
       );
     });
@@ -2706,7 +2706,7 @@ describe('App helper launch', () => {
     );
 
     await act(async () => {
-      resolveOwnerCheck(false);
+      resolveOwnerCheck(null);
     });
     await waitFor(() => {
       expect(mocks.deleteResults).toEqual([{ deleted: true }]);
@@ -2738,14 +2738,14 @@ describe('App helper launch', () => {
         ) => Promise<boolean>;
       };
 
-    let resolveOwnerCheck!: (hasOwners: boolean) => void;
-    mocks.querySessionHasPersistentOwners.mockReturnValueOnce(new Promise((resolve) => {
+    let resolveOwnerCheck!: (value: 'channel' | null) => void;
+    mocks.querySessionDeletionBlocker.mockReturnValueOnce(new Promise((resolve) => {
       resolveOwnerCheck = resolve;
     }));
     mocks.deleteTargetSessionId = 'delete-first-owned-session';
     fireEvent.click(screen.getByTestId('app-delete-session'));
     await waitFor(() => {
-      expect(mocks.querySessionHasPersistentOwners).toHaveBeenCalledWith(
+      expect(mocks.querySessionDeletionBlocker).toHaveBeenCalledWith(
         mocks.deleteTargetSessionId,
       );
     });
@@ -2755,10 +2755,10 @@ describe('App helper launch', () => {
       { sidecarAlreadyMigrated: true },
     )).resolves.toBe(false);
     await act(async () => {
-      resolveOwnerCheck(true);
+      resolveOwnerCheck('channel');
     });
     await waitFor(() => {
-      expect(mocks.deleteResults).toEqual([{ deleted: false, reason: 'in-use' }]);
+      expect(mocks.deleteResults).toEqual([{ deleted: false, reason: 'channel' }]);
     });
     expect(mocks.upgradeSessionId).not.toHaveBeenCalled();
     expect(mocks.releaseTabSession).toHaveBeenCalledWith(

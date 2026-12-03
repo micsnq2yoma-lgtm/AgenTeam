@@ -4,10 +4,12 @@ import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ContentBlock } from '@/types/chat';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
+import ProcessBlockErrorBoundary from './ProcessBlockErrorBoundary';
 import ProcessRow from './ProcessRow';
 
 interface BlockGroupProps {
   blocks: ContentBlock[];
+  messageId?: string;
   isLatestActiveSection?: boolean;
   isStreaming?: boolean;
 }
@@ -19,6 +21,7 @@ const VISIBLE_TAIL = 1;
 
 const BlockGroup = memo(function BlockGroup({
   blocks,
+  messageId,
   isLatestActiveSection = false,
   isStreaming = false
 }: BlockGroupProps) {
@@ -48,14 +51,15 @@ const BlockGroup = memo(function BlockGroup({
         <div className="flex flex-col">
           {/* Head: first block — always visible */}
           {blocks.slice(0, VISIBLE_HEAD).map((block, i) => (
-            <ProcessRow
-              key={i}
-              block={block}
-              index={i}
-              totalBlocks={blocks.length}
-              isStreaming={isStreamingActive}
-              onUserExpand={handleChildExpand}
-            />
+            <ProcessBlockErrorBoundary key={i} messageId={messageId} block={block}>
+              <ProcessRow
+                block={block}
+                index={i}
+                totalBlocks={blocks.length}
+                isStreaming={isStreamingActive}
+                onUserExpand={handleChildExpand}
+              />
+            </ProcessBlockErrorBoundary>
           ))}
 
           {/* Middle: collapsible zone — Pattern 3 §3.2.3 (Collapse = unmount).
@@ -69,14 +73,15 @@ const BlockGroup = memo(function BlockGroup({
                 {blocks.slice(VISIBLE_HEAD, -VISIBLE_TAIL).map((block, i) => {
                   const index = VISIBLE_HEAD + i;
                   return (
-                    <ProcessRow
-                      key={index}
-                      block={block}
-                      index={index}
-                      totalBlocks={blocks.length}
-                      isStreaming={isStreamingActive}
-                      onUserExpand={handleChildExpand}
-                    />
+                    <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
+                      <ProcessRow
+                        block={block}
+                        index={index}
+                        totalBlocks={blocks.length}
+                        isStreaming={isStreamingActive}
+                        onUserExpand={handleChildExpand}
+                      />
+                    </ProcessBlockErrorBoundary>
                   );
                 })}
               </div>
@@ -119,14 +124,15 @@ const BlockGroup = memo(function BlockGroup({
           {blocks.slice(-VISIBLE_TAIL).map((block, i) => {
             const index = blocks.length - VISIBLE_TAIL + i;
             return (
-              <ProcessRow
-                key={index}
-                block={block}
-                index={index}
-                totalBlocks={blocks.length}
-                isStreaming={isStreamingActive}
-                onUserExpand={handleChildExpand}
-              />
+              <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
+                <ProcessRow
+                  block={block}
+                  index={index}
+                  totalBlocks={blocks.length}
+                  isStreaming={isStreamingActive}
+                  onUserExpand={handleChildExpand}
+                />
+              </ProcessBlockErrorBoundary>
             );
           })}
         </div>
@@ -139,14 +145,15 @@ const BlockGroup = memo(function BlockGroup({
     <div className="my-3 overflow-hidden rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/30 transition-all select-none">
       <div className="flex flex-col">
         {blocks.map((block, index) => (
-          <ProcessRow
-            key={index}
-            block={block}
-            index={index}
-            totalBlocks={blocks.length}
-            isStreaming={isStreamingActive}
-            onUserExpand={handleChildExpand}
-          />
+          <ProcessBlockErrorBoundary key={index} messageId={messageId} block={block}>
+            <ProcessRow
+              block={block}
+              index={index}
+              totalBlocks={blocks.length}
+              isStreaming={isStreamingActive}
+              onUserExpand={handleChildExpand}
+            />
+          </ProcessBlockErrorBoundary>
         ))}
       </div>
     </div>

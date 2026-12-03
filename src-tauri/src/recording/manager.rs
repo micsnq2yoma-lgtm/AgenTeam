@@ -10,9 +10,6 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
-use super::analysis::{
-    analysis_spool_relative_path, cleanup_analysis_spool, AnalysisControl, TrackAnalysisHandle,
-};
 use super::archive::{
     recover_ogg_opus_archive, ArchiveResult, TrackArchiveHandle, ARCHIVE_SAMPLE_RATE,
 };
@@ -24,14 +21,14 @@ use super::lifecycle::{LifecycleEvent, LifecycleJournal};
 use crate::record::{
     audio_track_relative_path, AudioRecordCreateInput, AudioTrackArtifactInput, AudioTrackKind,
     CaptureStatus, ManagedRecordStore, Record, RecordArchiveFilter, RecordKind, RecordListFilter,
-    RecordTranscriptTrackOffset, TranscriptionStatus,
+    TranscriptionStatus,
 };
 use crate::record_analytics::{
     self, AnalyticsOutcome, AnalyticsSource, AnalyticsSurface, CaptureSources,
-    RecordAnalyticsMilestone, RecordingFinishReason, RecordingRecoveryOutcome, SpeechResourceState,
-    SystemAudioCapability, TranscriptionMode,
+    RecordAnalyticsMilestone, RecordingFinishReason, RecordingRecoveryOutcome,
+    SystemAudioCapability,
 };
-use crate::speech_recognition::{self, SpeechResourceStatus};
+use crate::speech_recognition;
 use crate::wake_lock::WakeLock;
 use crate::{ulog_info, ulog_warn};
 
@@ -169,9 +166,6 @@ struct ActiveRecording {
     time_journal_cursors: Vec<(AudioTrackKind, usize)>,
     session: Option<Arc<StdMutex<Box<dyn CaptureSession>>>>,
     archives: Vec<TrackArchiveHandle>,
-    analyses: Vec<TrackAnalysisHandle>,
-    live_transcription: bool,
-    live_analysis_enabled: bool,
     _wake_lock: Option<WakeLock>,
 }
 
@@ -352,11 +346,6 @@ impl RecordingManager {
             .as_ref()
             .map(|audio| audio.tracks.clone())
             .unwrap_or_default();
-        let live_revision_path = workspace.join("transcript/revisions.jsonl");
-        let resume_transcription =
-            fs::symlink_metadata(&live_revision_path).is_ok_and(|metadata| {
-                metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() > 0
-            });
         let repair_inputs: Vec<(AudioTrackKind, std::path::PathBuf)> = tracks
             .iter()
             .copied()
@@ -418,12 +407,12 @@ impl RecordingManager {
             }
         }
         let media_ms = media_samples.saturating_mul(1_000) / ARCHIVE_SAMPLE_RATE as u64;
-        let status = if artifacts.is_empty() {
-            CaptureStatus::Failed
-        } else {
-            CaptureStatus::Interrupted
-        };
         let has_artifacts = !artifacts.is_empty();
+        let status = if has_artifacts {
+            CaptureStatus::Interrupted
+        } else {
+            CaptureStatus::Failed
+        };
         let mut terminal = if artifacts.is_empty() {
             self.record_store
                 .update_audio_capture(&record.id, status, 0, Some(Vec::new()))
@@ -433,59 +422,25 @@ impl RecordingManager {
                 .finalize_audio_capture(&record.id, status, media_ms, artifacts)
                 .await?
         };
-        for track in tracks {
-            let Ok(relative_path) = analysis_spool_relative_path(track) else {
-                continue;
-            };
-            let path = workspace.join(relative_path);
-            if let Err(error) = cleanup_analysis_spool(&path) {
-                ulog_warn!(
-                    "[recording] recovery analysis cleanup failed recordId={} track={:?} error={}",
-                    record.id,
-                    track,
-                    error
-                );
-            }
+        // Only interrupted captures reach this recovery path. A historical local
+        // transcription never constitutes consent to upload the recovered archive.
+        if let Err(code) = cleanup_legacy_capture_spools(&workspace) {
+            ulog_warn!("[recording] legacy spool cleanup failed code={}", code);
         }
-        if resume_transcription {
+        if record.audio.as_ref().is_some_and(|audio| {
+            matches!(
+                audio.transcription_status,
+                TranscriptionStatus::Live
+                    | TranscriptionStatus::Lagging
+                    | TranscriptionStatus::Recovering
+                    | TranscriptionStatus::Queued
+                    | TranscriptionStatus::Finalizing
+            )
+        }) {
             terminal = self
                 .record_store
-                .update_audio_processing_status(
-                    &record.id,
-                    Some(if has_artifacts {
-                        TranscriptionStatus::Recovering
-                    } else {
-                        TranscriptionStatus::Failed
-                    }),
-                    None,
-                )
+                .update_audio_processing_status(&record.id, Some(TranscriptionStatus::Failed), None)
                 .await?;
-            if has_artifacts {
-                if let Some(speech) = speech_recognition::global() {
-                    match speech.submit_record_backfill(&record.id).await {
-                        Ok(_) => {
-                            if let Some(latest) = self.record_store.get(&record.id).await {
-                                terminal = latest;
-                            }
-                        }
-                        Err(error) => {
-                            ulog_warn!(
-                                "[recording] recovery backfill admission failed recordId={} error={}",
-                                record.id,
-                                error
-                            );
-                            terminal = self
-                                .record_store
-                                .update_audio_processing_status(
-                                    &record.id,
-                                    Some(TranscriptionStatus::Failed),
-                                    None,
-                                )
-                                .await?;
-                        }
-                    }
-                }
-            }
         }
         let mut journal = LifecycleJournal::open(&workspace, &record.id)?;
         journal.append(
@@ -534,53 +489,33 @@ impl RecordingManager {
                 normalized_recording_error(error, "RECORDING_START_FAILED")
             );
         }
-        let capability = speech_recognition::global().map(|manager| manager.capability_snapshot());
-        let resource_state = match capability.as_ref().map(|value| value.resource_status) {
-            Some(SpeechResourceStatus::Ready) => SpeechResourceState::Ready,
-            Some(SpeechResourceStatus::NotInstalled) | None => SpeechResourceState::NotInstalled,
-            Some(SpeechResourceStatus::NativeUnavailable) => SpeechResourceState::NativeUnavailable,
+        let (record_id, capture_sources, system_audio_capability) = match &result {
+            Ok(result) => (
+                Some(result.snapshot.record_id.clone()),
+                analytics_capture_sources(&result.snapshot.sources),
+                if !selection.system {
+                    SystemAudioCapability::NotRequested
+                } else if result
+                    .snapshot
+                    .sources
+                    .iter()
+                    .any(|source| source.track == AudioTrackKind::System)
+                {
+                    SystemAudioCapability::Available
+                } else {
+                    SystemAudioCapability::Unavailable
+                },
+            ),
+            Err(_) => (
+                None,
+                analytics_requested_sources(selection),
+                if selection.system {
+                    SystemAudioCapability::Unavailable
+                } else {
+                    SystemAudioCapability::NotRequested
+                },
+            ),
         };
-        let (record_id, capture_sources, transcription_mode, system_audio_capability) =
-            match &result {
-                Ok(result) => (
-                    Some(result.snapshot.record_id.clone()),
-                    analytics_capture_sources(&result.snapshot.sources),
-                    if capability
-                        .as_ref()
-                        .is_some_and(|value| value.resource_status == SpeechResourceStatus::Ready)
-                    {
-                        TranscriptionMode::Live
-                    } else {
-                        TranscriptionMode::Unavailable
-                    },
-                    if !selection.system {
-                        SystemAudioCapability::NotRequested
-                    } else if result
-                        .snapshot
-                        .sources
-                        .iter()
-                        .any(|source| source.track == AudioTrackKind::System)
-                    {
-                        SystemAudioCapability::Available
-                    } else {
-                        SystemAudioCapability::Unavailable
-                    },
-                ),
-                Err(_) => (
-                    None,
-                    analytics_requested_sources(selection),
-                    if resource_state == SpeechResourceState::Ready {
-                        TranscriptionMode::Live
-                    } else {
-                        TranscriptionMode::Unavailable
-                    },
-                    if selection.system {
-                        SystemAudioCapability::Unavailable
-                    } else {
-                        SystemAudioCapability::NotRequested
-                    },
-                ),
-            };
         if result.as_ref().is_err()
             || result
                 .as_ref()
@@ -591,8 +526,6 @@ impl RecordingManager {
                 record_id,
                 ok: result.is_ok(),
                 capture_sources,
-                transcription_mode,
-                resource_state,
                 system_audio_capability,
                 error_code: result
                     .as_ref()
@@ -644,22 +577,12 @@ impl RecordingManager {
 
         let title = format!("录音 {}", Local::now().format("%Y-%m-%d %H:%M"));
         let tracks = plan.sources.iter().map(|source| source.track).collect();
-        let speech = speech_recognition::global()
-            .filter(|manager| {
-                manager.capability_snapshot().resource_status == SpeechResourceStatus::Ready
-            })
-            .cloned();
-        let initial_transcription_status = if speech.is_some() {
-            TranscriptionStatus::NotStarted
-        } else {
-            TranscriptionStatus::Unavailable
-        };
-        let mut record = self
+        let record = self
             .record_store
             .create_audio(AudioRecordCreateInput {
                 title,
                 tracks,
-                transcription_status: initial_transcription_status,
+                transcription_status: TranscriptionStatus::NotStarted,
             })
             .await?;
         record_analytics::emit_record_create(
@@ -743,69 +666,6 @@ impl RecordingManager {
                 return Err(error);
             }
         };
-        let (analyses, live_transcription) = if let Some(speech) = speech.as_ref() {
-            match start_analyses(&workspace, &plan) {
-                Ok(analyses) => {
-                    let sources = analyses.iter().map(TrackAnalysisHandle::source).collect();
-                    match speech.start_record_live(&record.id, sources).await {
-                        Ok(()) => {
-                            match self
-                                .record_store
-                                .update_audio_processing_status(
-                                    &record.id,
-                                    Some(TranscriptionStatus::Queued),
-                                    None,
-                                )
-                                .await
-                            {
-                                Ok(queued) => record = queued,
-                                Err(error) => ulog_warn!(
-                                    "[recording] live queued status commit failed recordId={} error={}",
-                                    record.id,
-                                    error
-                                ),
-                            }
-                            (analyses, true)
-                        }
-                        Err(error) => {
-                            ulog_warn!(
-                                "[recording] live transcription admission failed recordId={} error={}",
-                                record.id,
-                                error
-                            );
-                            cleanup_rejected_analyses(analyses);
-                            record = self
-                                .record_store
-                                .update_audio_processing_status(
-                                    &record.id,
-                                    Some(TranscriptionStatus::Failed),
-                                    None,
-                                )
-                                .await?;
-                            (Vec::new(), false)
-                        }
-                    }
-                }
-                Err(error) => {
-                    ulog_warn!(
-                        "[recording] analysis spool admission failed recordId={} error={}",
-                        record.id,
-                        error
-                    );
-                    record = self
-                        .record_store
-                        .update_audio_processing_status(
-                            &record.id,
-                            Some(TranscriptionStatus::Failed),
-                            None,
-                        )
-                        .await?;
-                    (Vec::new(), false)
-                }
-            }
-        } else {
-            (Vec::new(), false)
-        };
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let mut warnings = plan
             .warnings
@@ -835,9 +695,6 @@ impl RecordingManager {
             time_journal_cursors: Vec::new(),
             session: None,
             archives,
-            analyses,
-            live_transcription,
-            live_analysis_enabled: live_transcription,
             _wake_lock: wake_lock,
         };
         let preparing_snapshot = preparing.snapshot();
@@ -858,7 +715,7 @@ impl RecordingManager {
             let Some(RecordingSlot::Live(active)) = state.slot.as_mut() else {
                 return Err("recording admission was superseded".to_string());
             };
-            let (sinks, source_sinks) = capture_sinks(&active.archives, &active.analyses);
+            let (sinks, source_sinks) = capture_sinks(&active.archives);
             // Device callbacks can run before open() returns. The owner must
             // publish their media epoch before allowing that first callback.
             let started = Instant::now();
@@ -899,7 +756,7 @@ impl RecordingManager {
             }
             active.session = Some(session);
         }
-        let mut updated = match self
+        let updated = match self
             .record_store
             .update_audio_capture(&record.id, CaptureStatus::Recording, 0, None)
             .await
@@ -917,20 +774,6 @@ impl RecordingManager {
                 return Err(error);
             }
         };
-        if live_transcription {
-            match self
-                .record_store
-                .update_audio_processing_status(&record.id, Some(TranscriptionStatus::Live), None)
-                .await
-            {
-                Ok(live) => updated = live,
-                Err(error) => ulog_warn!(
-                    "[recording] live transcription status commit failed recordId={} error={}",
-                    record.id,
-                    error
-                ),
-            }
-        }
         let snapshot_result = {
             let mut state = self.state.lock().await;
             let Some(RecordingSlot::Live(active)) = state.slot.as_mut() else {
@@ -1043,15 +886,7 @@ impl RecordingManager {
         }
         self.validate_command_revision(&input).await?;
 
-        let (
-            session,
-            generation,
-            media_ms,
-            paused_started_at,
-            analysis_controls,
-            live_analysis_enabled,
-            record_id,
-        ) = {
+        let (session, generation, media_ms, paused_started_at) = {
             let mut state = self.state.lock().await;
             let Some(RecordingSlot::Live(active)) = state.slot.as_mut() else {
                 return Err("RECORDING_NOT_ACTIVE".to_string());
@@ -1087,14 +922,6 @@ impl RecordingManager {
             for archive in &active.archives {
                 archive.sink.set_accepting(!pause);
             }
-            let analysis_controls = active
-                .analyses
-                .iter()
-                .map(|analysis| (analysis.track, analysis.control()))
-                .collect::<Vec<_>>();
-            for (_, control) in &analysis_controls {
-                control.set_accepting(!pause && active.live_analysis_enabled);
-            }
             (
                 active
                     .session
@@ -1104,9 +931,6 @@ impl RecordingManager {
                 active.generation,
                 media_ms,
                 active.pause_started,
-                analysis_controls,
-                active.live_analysis_enabled,
-                active.record_id.clone(),
             )
         };
         let result = tokio::task::spawn_blocking(move || {
@@ -1132,48 +956,6 @@ impl RecordingManager {
             return Err(error);
         }
 
-        let mut live_control_ok = if pause && live_analysis_enabled {
-            let checkpoint =
-                match tokio::task::spawn_blocking(move || checkpoint_analyses(&analysis_controls))
-                    .await
-                {
-                    Ok(checkpoint) => checkpoint,
-                    Err(error) => Err(format!("analysis checkpoint panicked: {error}")),
-                };
-            match checkpoint {
-                Ok(offsets) => {
-                    if let Some(speech) = speech_recognition::global() {
-                        if let Err(error) = speech.pause_record_live(&record_id, offsets) {
-                            ulog_warn!(
-                                "[recording] live pause flush failed recordId={} error={}",
-                                record_id,
-                                error
-                            );
-                            false
-                        } else {
-                            true
-                        }
-                    } else {
-                        ulog_warn!(
-                            "[recording] live pause owner unavailable recordId={}",
-                            record_id
-                        );
-                        false
-                    }
-                }
-                Err(error) => {
-                    ulog_warn!(
-                        "[recording] analysis pause checkpoint failed recordId={} error={}",
-                        record_id,
-                        error
-                    );
-                    false
-                }
-            }
-        } else {
-            true
-        };
-
         let status = if pause {
             CaptureStatus::Paused
         } else {
@@ -1197,26 +979,6 @@ impl RecordingManager {
                 return Err(error);
             }
         };
-        if !pause && live_analysis_enabled {
-            live_control_ok = if let Some(speech) = speech_recognition::global() {
-                if let Err(error) = speech.resume_record_live(&record_id) {
-                    ulog_warn!(
-                        "[recording] live resume failed recordId={} error={}",
-                        record_id,
-                        error
-                    );
-                    false
-                } else {
-                    true
-                }
-            } else {
-                ulog_warn!(
-                    "[recording] live resume owner unavailable recordId={}",
-                    record_id
-                );
-                false
-            };
-        }
         let snapshot_result = {
             let mut state = self.state.lock().await;
             let Some(RecordingSlot::Live(active)) = state.slot.as_mut() else {
@@ -1227,9 +989,6 @@ impl RecordingManager {
             }
             active.revision = updated.revision;
             active.capture_status = status;
-            if !live_control_ok {
-                active.live_analysis_enabled = false;
-            }
             let journal_result = if pause {
                 active.media_before_segment_ms = media_ms;
                 active.segment_started = None;
@@ -1476,9 +1235,6 @@ impl RecordingManager {
         for archive in &active.archives {
             archive.sink.set_accepting(false);
         }
-        for analysis in &active.analyses {
-            analysis.control().set_accepting(false);
-        }
         if let Err(error) = active.journal.append(
             now_ms(),
             media_ms,
@@ -1514,20 +1270,18 @@ impl RecordingManager {
 
         let session = active.session.take();
         let archives = std::mem::take(&mut active.archives);
-        let analyses = std::mem::take(&mut active.analyses);
-        let settled = match tokio::task::spawn_blocking(move || {
-            settle_capture_resources(session, archives, analyses)
-        })
-        .await
-        {
-            Ok(settled) => settled,
-            Err(error) => {
-                let error = format!("recording finalization panicked: {error}");
-                self.release_failed_settlement(generation, &active.record_id, &error)
-                    .await;
-                return Err(error);
-            }
-        };
+        let settled =
+            match tokio::task::spawn_blocking(move || settle_capture_resources(session, archives))
+                .await
+            {
+                Ok(settled) => settled,
+                Err(error) => {
+                    let error = format!("recording finalization panicked: {error}");
+                    self.release_failed_settlement(generation, &active.record_id, &error)
+                        .await;
+                    return Err(error);
+                }
+            };
 
         let finalizing_record = self
             .record_store
@@ -1665,50 +1419,35 @@ impl RecordingManager {
                 error
             );
         }
-        if active.live_transcription {
-            if let Some(speech) = speech_recognition::global() {
-                if let Err(error) =
-                    speech.finish_record_live(&active.record_id, settled.analysis_offsets.clone())
+        if let Some(speech) = speech_recognition::global() {
+            let status = if has_usable_archives {
+                match speech.submit_record_backfill(&active.record_id).await {
+                    Ok(_) => None,
+                    Err(code)
+                        if matches!(code.as_str(), "speech_consent_required" | "needs_relogin") =>
+                    {
+                        Some(TranscriptionStatus::NotStarted)
+                    }
+                    Err(_) => Some(TranscriptionStatus::Failed),
+                }
+            } else {
+                Some(TranscriptionStatus::Failed)
+            };
+            if let Some(status) = status {
+                if self
+                    .record_store
+                    .update_audio_processing_status(&active.record_id, Some(status), None)
+                    .await
+                    .is_err()
                 {
                     ulog_warn!(
-                        "[recording] live final boundary failed recordId={} error={}",
-                        active.record_id,
-                        error
+                        "[recording] could not project cloud admission status recordId={}",
+                        active.record_id
                     );
                 }
-                if has_usable_archives {
-                    if let Err(error) = speech.submit_record_backfill(&active.record_id).await {
-                        ulog_warn!(
-                            "[recording] final transcript backfill admission failed recordId={} error={}",
-                            active.record_id,
-                            error
-                        );
-                        if let Ok(failed) = self
-                            .record_store
-                            .update_audio_processing_status(
-                                &active.record_id,
-                                Some(TranscriptionStatus::Failed),
-                                None,
-                            )
-                            .await
-                        {
-                            terminal_record = failed;
-                        }
-                    }
-                } else if let Ok(failed) = self
-                    .record_store
-                    .update_audio_processing_status(
-                        &active.record_id,
-                        Some(TranscriptionStatus::Failed),
-                        None,
-                    )
-                    .await
-                {
-                    terminal_record = failed;
-                }
-                if let Some(latest) = self.record_store.get(&active.record_id).await {
-                    terminal_record = latest;
-                }
+            }
+            if let Some(latest) = self.record_store.get(&active.record_id).await {
+                terminal_record = latest;
             }
         }
         let terminal_snapshot = RecordingSnapshot {
@@ -1763,13 +1502,6 @@ impl RecordingManager {
                 settled.archive_errors.join("; ")
             );
         }
-        if !settled.analysis_errors.is_empty() {
-            ulog_warn!(
-                "[recording] live analysis degraded recordId={} errors={}",
-                terminal_snapshot.record_id,
-                settled.analysis_errors.join("; ")
-            );
-        }
         Ok(terminal_snapshot)
     }
 
@@ -1810,8 +1542,6 @@ impl RecordingManager {
             sinks,
             prior_status,
             media_ms,
-            analysis_controls,
-            live_analysis_enabled,
             record_id,
             frozen_snapshot,
             repaired_tracks,
@@ -1836,14 +1566,6 @@ impl RecordingManager {
             }
             for archive in &active.archives {
                 archive.sink.set_accepting(false);
-            }
-            let analysis_controls = active
-                .analyses
-                .iter()
-                .map(|analysis| (analysis.track, analysis.control()))
-                .collect::<Vec<_>>();
-            for (_, control) in &analysis_controls {
-                control.set_accepting(false);
             }
             if prior_status == CaptureStatus::Recording {
                 active.media_before_segment_ms = media_ms;
@@ -1873,8 +1595,6 @@ impl RecordingManager {
                 sinks,
                 prior_status,
                 media_ms,
-                analysis_controls,
-                active.live_analysis_enabled,
                 active.record_id.clone(),
                 active.snapshot(),
                 repaired_tracks,
@@ -1950,51 +1670,6 @@ impl RecordingManager {
             }
             return;
         }
-
-        let resume_live_analysis = if live_analysis_enabled {
-            let checkpoint =
-                tokio::task::spawn_blocking(move || checkpoint_analyses(&analysis_controls)).await;
-            match checkpoint {
-                Ok(Ok(offsets)) => {
-                    if let Some(speech) = speech_recognition::global() {
-                        if let Err(error) = speech.flush_record_live(&record_id, offsets) {
-                            ulog_warn!(
-                                "[recording] live device-gap flush failed recordId={} error={}",
-                                record_id,
-                                error
-                            );
-                            false
-                        } else {
-                            true
-                        }
-                    } else {
-                        ulog_warn!(
-                            "[recording] live device-gap owner unavailable recordId={}",
-                            record_id
-                        );
-                        false
-                    }
-                }
-                Ok(Err(error)) => {
-                    ulog_warn!(
-                        "[recording] analysis device-gap checkpoint failed recordId={} error={}",
-                        record_id,
-                        error
-                    );
-                    false
-                }
-                Err(error) => {
-                    ulog_warn!(
-                        "[recording] analysis device-gap checkpoint panicked recordId={} error={}",
-                        record_id,
-                        error
-                    );
-                    false
-                }
-            }
-        } else {
-            false
-        };
 
         let mut reopened = None;
         for attempt in 1..=CAPTURE_RECOVERY_ATTEMPTS {
@@ -2073,7 +1748,6 @@ impl RecordingManager {
                     ) {
                         Ok(_) => {
                             active.session = Some(session.clone());
-                            active.live_analysis_enabled &= resume_live_analysis;
                             if prior_status == CaptureStatus::Recording {
                                 active.segment_started = Some(Instant::now());
                                 for (_, sink) in &active.source_sinks {
@@ -2081,11 +1755,6 @@ impl RecordingManager {
                                 }
                                 for archive in &active.archives {
                                     archive.sink.set_accepting(true);
-                                }
-                                for analysis in &active.analyses {
-                                    analysis
-                                        .control()
-                                        .set_accepting(active.live_analysis_enabled);
                                 }
                             }
                             Ok(active.snapshot())
@@ -2255,14 +1924,11 @@ impl RecordingManager {
 struct SettledResources {
     archives: Vec<ArchiveResult>,
     archive_errors: Vec<String>,
-    analysis_offsets: Vec<RecordTranscriptTrackOffset>,
-    analysis_errors: Vec<String>,
 }
 
 fn settle_capture_resources(
     session: Option<Arc<StdMutex<Box<dyn CaptureSession>>>>,
     archives: Vec<TrackArchiveHandle>,
-    analyses: Vec<TrackAnalysisHandle>,
 ) -> SettledResources {
     let mut archive_errors = Vec::new();
     if let Some(session) = session {
@@ -2282,38 +1948,31 @@ fn settle_capture_resources(
             Err(error) => archive_errors.push(error),
         }
     }
-    let mut analysis_offsets = Vec::with_capacity(analyses.len());
-    let mut analysis_errors = Vec::new();
-    for analysis in analyses {
-        let track = analysis.track;
-        let source = analysis.source();
-        match analysis.finish() {
-            Ok(result) => {
-                debug_assert_eq!(result.track, track);
-                debug_assert_eq!(result.path, source.path());
-                if result.overrun_samples > 0 {
-                    analysis_errors.push("SPEECH_ANALYSIS_OVERRUN".to_string());
-                }
-                analysis_offsets.push(RecordTranscriptTrackOffset {
-                    track,
-                    sample: result.samples_16k,
-                });
-            }
-            Err(error) => {
-                analysis_errors.push(error);
-                analysis_offsets.push(RecordTranscriptTrackOffset {
-                    track,
-                    sample: source.snapshot().committed_samples,
-                });
-            }
-        }
-    }
     SettledResources {
         archives: finalized,
         archive_errors,
-        analysis_offsets,
-        analysis_errors,
     }
+}
+
+// Pre-cloud recordings could leave these two private PCM files behind after a crash.
+fn cleanup_legacy_capture_spools(workspace: &Path) -> Result<(), String> {
+    let directory = workspace.join("analysis");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata)
+            if metadata.is_dir()
+                && !crate::workspace_files::path_safety::metadata_is_link_like(&metadata) => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("RECORDING_LEGACY_SPOOL_UNAVAILABLE".into()),
+    }
+    for name in ["microphone.pcm16", "system.pcm16"] {
+        match fs::remove_file(directory.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("RECORDING_LEGACY_SPOOL_UNAVAILABLE".into()),
+        }
+    }
+    Ok(())
 }
 
 fn start_archives(workspace: &Path, plan: &CapturePlan) -> Result<Vec<TrackArchiveHandle>, String> {
@@ -2333,57 +1992,8 @@ fn start_archives(workspace: &Path, plan: &CapturePlan) -> Result<Vec<TrackArchi
     Ok(archives)
 }
 
-fn start_analyses(
-    workspace: &Path,
-    plan: &CapturePlan,
-) -> Result<Vec<TrackAnalysisHandle>, String> {
-    let mut analyses = Vec::with_capacity(plan.sources.len());
-    for source in &plan.sources {
-        let path = workspace.join(analysis_spool_relative_path(source.track)?);
-        match TrackAnalysisHandle::start(source.track, path, source.format.into()) {
-            Ok(analysis) => analyses.push(analysis),
-            Err(error) => {
-                cleanup_rejected_analyses(analyses);
-                return Err(error);
-            }
-        }
-    }
-    Ok(analyses)
-}
-
-fn cleanup_rejected_analyses(analyses: Vec<TrackAnalysisHandle>) {
-    for analysis in analyses {
-        let path = analysis.source().path().to_path_buf();
-        let _ = analysis.finish();
-        if let Err(error) = cleanup_analysis_spool(&path) {
-            ulog_warn!(
-                "[recording] rejected analysis cleanup failed path={} error={}",
-                path.display(),
-                error
-            );
-        }
-    }
-}
-
-fn checkpoint_analyses(
-    controls: &[(AudioTrackKind, AnalysisControl)],
-) -> Result<Vec<RecordTranscriptTrackOffset>, String> {
-    controls
-        .iter()
-        .map(|(track, control)| {
-            control
-                .checkpoint()
-                .map(|sample| RecordTranscriptTrackOffset {
-                    track: *track,
-                    sample,
-                })
-        })
-        .collect()
-}
-
 fn capture_sinks(
     archives: &[TrackArchiveHandle],
-    analyses: &[TrackAnalysisHandle],
 ) -> (CaptureSinks, Vec<(AudioTrackKind, CaptureTrackSink)>) {
     let mut sinks = CaptureSinks {
         microphone: None,
@@ -2391,11 +2001,7 @@ fn capture_sinks(
     };
     let mut source_sinks = Vec::new();
     for archive in archives {
-        let analysis = analyses
-            .iter()
-            .find(|analysis| analysis.track == archive.track)
-            .map(|analysis| analysis.sink.clone());
-        let sink = CaptureTrackSink::new(archive.sink.clone(), analysis);
+        let sink = CaptureTrackSink::new(archive.sink.clone());
         source_sinks.push((archive.track, sink.clone()));
         match archive.track {
             AudioTrackKind::Microphone => sinks.microphone = Some(sink),
@@ -2505,21 +2111,6 @@ async fn emit_recording_finish_analytics(
                 crate::record::RecordTimelineItem::Mark { .. } => (notes, marks + 1),
             })
     });
-    let covered_ms = record_store
-        .read_transcript_projection(&record_id)
-        .await
-        .ok()
-        .flatten()
-        .map_or(0, |transcript| transcript_covered_ms(&transcript.segments));
-    let finalizations = record_store
-        .read_live_segment_finalizations(&record_id)
-        .await
-        .unwrap_or_default();
-    let latency_buckets = record_store
-        .audio_workspace_path(&record_id)
-        .await
-        .ok()
-        .and_then(|workspace| recording_latency_buckets(&workspace, &record_id, &finalizations));
     record_analytics::emit(RecordAnalyticsMilestone::RecordingFinish {
         event_schema_version: 1,
         record_id,
@@ -2534,113 +2125,7 @@ async fn emit_recording_finish_analytics(
         note_count_bucket: record_analytics::small_count_bucket(note_count),
         mark_count_bucket: record_analytics::small_count_bucket(mark_count),
         audio_bytes_bucket: record_analytics::media_bytes_bucket(audio_bytes),
-        live_transcript_coverage: record_analytics::transcript_coverage_bucket(
-            covered_ms, media_ms,
-        ),
-        segment_latency_p50_bucket: latency_buckets.map(|value| value.0),
-        segment_latency_p95_bucket: latency_buckets.map(|value| value.1),
     });
-}
-
-fn transcript_covered_ms(segments: &[crate::record::RecordTranscriptSegment]) -> u64 {
-    let mut microphone = Vec::new();
-    let mut system = Vec::new();
-    for segment in segments {
-        match segment.track {
-            AudioTrackKind::Microphone => {
-                microphone.push((segment.start_sample, segment.end_sample))
-            }
-            AudioTrackKind::System => system.push((segment.start_sample, segment.end_sample)),
-            AudioTrackKind::Mixed => {}
-        }
-    }
-    let covered_samples = [microphone, system]
-        .into_iter()
-        .map(|mut intervals| {
-            intervals.sort_unstable();
-            let mut covered = 0_u64;
-            let mut current: Option<(u64, u64)> = None;
-            for (start, end) in intervals {
-                current = match current {
-                    None => Some((start, end)),
-                    Some((current_start, current_end)) if start <= current_end => {
-                        Some((current_start, current_end.max(end)))
-                    }
-                    Some((current_start, current_end)) => {
-                        covered = covered.saturating_add(current_end.saturating_sub(current_start));
-                        Some((start, end))
-                    }
-                };
-            }
-            if let Some((start, end)) = current {
-                covered = covered.saturating_add(end.saturating_sub(start));
-            }
-            covered
-        })
-        .max()
-        .unwrap_or(0);
-    covered_samples.saturating_mul(1_000) / 16_000
-}
-
-fn recording_latency_buckets(
-    workspace: &Path,
-    record_id: &str,
-    finalizations: &[crate::record::RecordSegmentFinalization],
-) -> Option<(
-    record_analytics::SegmentLatencyBucket,
-    record_analytics::SegmentLatencyBucket,
-)> {
-    if finalizations.is_empty() {
-        return None;
-    }
-    let lifecycle = LifecycleJournal::read_entries(workspace, record_id).ok()?;
-    let capture_started_at = lifecycle.iter().find_map(|entry| match &entry.event {
-        LifecycleEvent::CaptureStatusChanged { to, .. } if to == "recording" => {
-            Some(entry.wall_time_ms)
-        }
-        _ => None,
-    })?;
-    let pauses = lifecycle
-        .iter()
-        .filter_map(|entry| match entry.event {
-            LifecycleEvent::PauseEnded { paused_wall_ms, .. } => {
-                Some((entry.media_ms, paused_wall_ms))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut latencies = finalizations
-        .iter()
-        .map(|finalization| {
-            let prior_pause_ms = pauses
-                .iter()
-                .filter(|(media_ms, _)| *media_ms < finalization.media_ms)
-                .map(|(_, paused_ms)| *paused_ms)
-                .sum::<u64>();
-            let expected_wall_time = capture_started_at
-                .saturating_add(i64::try_from(finalization.media_ms).unwrap_or(i64::MAX))
-                .saturating_add(i64::try_from(prior_pause_ms).unwrap_or(i64::MAX));
-            u64::try_from(
-                finalization
-                    .wall_time_ms
-                    .saturating_sub(expected_wall_time)
-                    .max(0),
-            )
-            .unwrap_or(0)
-        })
-        .collect::<Vec<_>>();
-    latencies.sort_unstable();
-    let p50 = latencies[(latencies.len() - 1) / 2];
-    let p95_index = latencies
-        .len()
-        .saturating_mul(95)
-        .div_ceil(100)
-        .saturating_sub(1);
-    let p95 = latencies[p95_index.min(latencies.len() - 1)];
-    Some((
-        record_analytics::segment_latency_bucket(p50),
-        record_analytics::segment_latency_bucket(p95),
-    ))
 }
 
 fn ensure_disk_budget(path: &Path) -> Result<(), String> {
@@ -2764,67 +2249,6 @@ mod tests {
         assert!(audio_artifacts
             .iter()
             .all(|artifact| artifact.size_bytes > 0));
-    }
-
-    #[test]
-    fn transcript_latency_uses_media_time_and_completed_pauses() {
-        let root = tempdir().unwrap();
-        let record_id = "record-latency";
-        let mut journal = LifecycleJournal::open(root.path(), record_id).unwrap();
-        journal
-            .append(
-                1_000,
-                0,
-                LifecycleEvent::CaptureStatusChanged {
-                    from: "preparing".into(),
-                    to: "recording".into(),
-                    reason: "devices_opened".into(),
-                },
-            )
-            .unwrap();
-        journal
-            .append(
-                2_000,
-                1_000,
-                LifecycleEvent::PauseStarted {
-                    operation_id: "pause-1".into(),
-                },
-            )
-            .unwrap();
-        journal
-            .append(
-                5_000,
-                1_000,
-                LifecycleEvent::PauseEnded {
-                    operation_id: "resume-1".into(),
-                    paused_wall_ms: 3_000,
-                },
-            )
-            .unwrap();
-
-        let buckets = recording_latency_buckets(
-            root.path(),
-            record_id,
-            &[
-                crate::record::RecordSegmentFinalization {
-                    wall_time_ms: 2_500,
-                    media_ms: 1_000,
-                },
-                crate::record::RecordSegmentFinalization {
-                    wall_time_ms: 7_000,
-                    media_ms: 2_000,
-                },
-            ],
-        )
-        .unwrap();
-        assert_eq!(
-            buckets.0,
-            record_analytics::SegmentLatencyBucket::FiveHundredToOneThousandMilliseconds
-        );
-        assert_eq!(
-            buckets.1,
-            record_analytics::SegmentLatencyBucket::OneToTwoSeconds
-        );
     }
 
     struct FakeBackend;
@@ -2967,6 +2391,25 @@ mod tests {
         }
     }
 
+    async fn wait_for_captured_audio(manager: &RecordingManager) -> RecordingSnapshot {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let snapshot = manager.snapshot().await.expect("active test recording");
+                if !snapshot.source_activity.is_empty()
+                    && snapshot
+                        .source_activity
+                        .iter()
+                        .all(|source| source.level_percent > 0)
+                {
+                    return snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the synthetic backend must deliver audio on every selected track")
+    }
+
     #[tokio::test]
     async fn one_global_slot_pause_freeze_and_durable_stop() {
         let root = tempdir().unwrap();
@@ -2989,8 +2432,7 @@ mod tests {
         assert!(attached.attached_to_existing);
         assert_eq!(attached.snapshot.record_id, started.snapshot.record_id);
 
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        let activity = manager.snapshot().await.unwrap().source_activity;
+        let activity = wait_for_captured_audio(&manager).await.source_activity;
         assert_eq!(activity.len(), 2);
         assert!(activity.iter().all(|source| source.level_percent > 0));
         let paused = manager
@@ -3034,6 +2476,14 @@ mod tests {
             CaptureStatus::Ready
         );
         assert_audio_artifacts(&record, 2);
+        let workspace = store.audio_workspace_path(&record.id).await.unwrap();
+        for name in [
+            "analysis/microphone.pcm16",
+            "analysis/system.pcm16",
+            "transcript/revisions.jsonl",
+        ] {
+            assert!(!workspace.join(name).exists(), "capture produced {name}");
+        }
     }
 
     #[tokio::test]
@@ -3049,6 +2499,7 @@ mod tests {
             .await
             .unwrap();
 
+        wait_for_captured_audio(&manager).await;
         let first_timeline = store
             .add_note(RecordNoteCreateInput {
                 record_id: started.snapshot.record_id.clone(),
@@ -3111,6 +2562,7 @@ mod tests {
             .await
             .unwrap();
 
+        wait_for_captured_audio(&manager).await;
         let updated_record = store
             .update_audio_metadata(crate::record::AudioRecordMetadataUpdateInput {
                 id: started.snapshot.record_id.clone(),
@@ -3170,7 +2622,7 @@ mod tests {
             })
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(35)).await;
+        wait_for_captured_audio(&manager).await;
         let paused = manager
             .pause(RecordingCommandInput {
                 record_id: started.snapshot.record_id,
@@ -3346,75 +2798,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_boundary_failure_keeps_analysis_closed_after_recovery() {
-        let root = tempdir().unwrap();
-        let store = Arc::new(RecordStore::new(root.path().join("records"), None));
-        let backend = Arc::new(RecoveringBackend::new(0));
-        let manager = RecordingManager::with_backend(store.clone(), backend, false);
-        let started = manager
-            .start(RecordingStartInput {
-                operation_id: "start-live-boundary-failure".to_string(),
-                selection: CaptureSelection {
-                    microphone: true,
-                    system: false,
-                },
-            })
-            .await
-            .unwrap();
-        let workspace = store
-            .audio_workspace_path(&started.snapshot.record_id)
-            .await
-            .unwrap();
-        let analysis = TrackAnalysisHandle::start(
-            AudioTrackKind::Microphone,
-            workspace.join(analysis_spool_relative_path(AudioTrackKind::Microphone).unwrap()),
-            super::super::audio::SourceFormat {
-                sample_rate: 48_000,
-                channels: 1,
-            },
-        )
-        .unwrap();
-        {
-            let mut state = manager.state.lock().await;
-            let Some(RecordingSlot::Live(active)) = state.slot.as_mut() else {
-                panic!("recording should be live");
-            };
-            active.analyses.push(analysis);
-            active.live_transcription = true;
-            active.live_analysis_enabled = true;
-        }
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                let state = manager.state.lock().await;
-                if let Some(RecordingSlot::Live(active)) = state.slot.as_ref() {
-                    if active.session.is_some() && !active.live_analysis_enabled {
-                        assert_eq!(active.analyses[0].sink.push_f32(&[0.5; 480]), 0);
-                        return;
-                    }
-                }
-                drop(state);
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("failed live boundary should degrade analysis without losing archive capture");
-
-        let active = manager.snapshot().await.unwrap();
-        let stopped = manager
-            .stop(RecordingCommandInput {
-                record_id: active.record_id,
-                expected_revision: active.revision,
-                operation_id: "stop-live-boundary-failure".to_string(),
-            })
-            .await
-            .unwrap();
-        assert_eq!(stopped.capture_status, CaptureStatus::Ready);
-        let record = store.get(&stopped.record_id).await.unwrap();
-        assert_audio_artifacts(&record, 1);
-    }
-
-    #[tokio::test]
     async fn paused_capture_recovers_without_advancing_media_time() {
         let root = tempdir().unwrap();
         let store = Arc::new(RecordStore::new(root.path().join("records"), None));
@@ -3430,6 +2813,7 @@ mod tests {
             })
             .await
             .unwrap();
+        wait_for_captured_audio(&manager).await;
         let paused = manager
             .pause(RecordingCommandInput {
                 record_id: started.snapshot.record_id,
@@ -3621,8 +3005,11 @@ mod tests {
         .unwrap();
         archive.sink.push_f32(&vec![0.04; 96_000]);
         archive.finish().unwrap();
+        fs::create_dir_all(workspace.join("analysis")).unwrap();
         let analysis_spool = workspace.join("analysis/microphone.pcm16");
         std::fs::write(&analysis_spool, b"private-crash-spool").unwrap();
+        let unrelated = workspace.join("analysis/keep.txt");
+        fs::write(&unrelated, b"keep").unwrap();
         store
             .update_audio_capture(&record.id, CaptureStatus::Recording, 2_000, None)
             .await
@@ -3639,6 +3026,7 @@ mod tests {
         assert_audio_artifacts(&recovered, 1);
         assert!(recovered.audio.as_ref().unwrap().media_duration_ms >= 2_000);
         assert!(!analysis_spool.exists());
+        assert_eq!(fs::read(unrelated).unwrap(), b"keep");
         assert_eq!(
             recovered.audio.as_ref().unwrap().transcription_status,
             TranscriptionStatus::Unavailable,
@@ -3647,27 +3035,15 @@ mod tests {
 
         let accepted = store
             .create_audio(AudioRecordCreateInput {
-                title: "recover accepted live transcription".to_string(),
+                title: "recover interrupted local transcription".to_string(),
                 tracks: vec![AudioTrackKind::Microphone],
-                transcription_status: TranscriptionStatus::NotStarted,
+                transcription_status: TranscriptionStatus::Live,
             })
             .await
             .unwrap();
         let accepted_workspace = store.audio_workspace_path(&accepted.id).await.unwrap();
-        drop(
-            store
-                .begin_live_transcript(
-                    &accepted.id,
-                    crate::record::RecordSpeechProvenance {
-                        algorithm_revision: None,
-                        provider: "local".into(),
-                        model_pack_revision: "fixture-pack".into(),
-                        onnx_runtime_version: "1.28.0".into(),
-                    },
-                )
-                .await
-                .unwrap(),
-        );
+        let old_revision = accepted_workspace.join("transcript/revisions.jsonl");
+        fs::write(&old_revision, b"historical fixture").unwrap();
         let accepted_archive = TrackArchiveHandle::start(
             AudioTrackKind::Microphone,
             accepted_workspace.join(audio_track_relative_path(AudioTrackKind::Microphone)),
@@ -3679,6 +3055,7 @@ mod tests {
         .unwrap();
         accepted_archive.sink.push_f32(&vec![0.04; 48_000]);
         accepted_archive.finish().unwrap();
+        fs::create_dir_all(accepted_workspace.join("analysis")).unwrap();
         let accepted_spool = accepted_workspace.join("analysis/microphone.pcm16");
         std::fs::write(&accepted_spool, b"accepted-private-crash-spool").unwrap();
         store
@@ -3689,10 +3066,11 @@ mod tests {
         let accepted = store.get(&accepted.id).await.unwrap();
         assert_eq!(
             accepted.audio.as_ref().unwrap().transcription_status,
-            TranscriptionStatus::Recovering,
-            "the durable live journal is the exact auto-recovery admission marker"
+            TranscriptionStatus::Failed,
+            "an interrupted local transcription requires an explicit retry"
         );
         assert!(!accepted_spool.exists());
+        assert_eq!(fs::read(old_revision).unwrap(), b"historical fixture");
 
         let empty = store
             .create_audio(AudioRecordCreateInput {

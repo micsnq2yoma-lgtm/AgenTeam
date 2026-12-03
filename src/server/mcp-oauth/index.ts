@@ -30,6 +30,7 @@ import {
 import {
   clearServerToken,
   getServerState,
+  hydrateServerState,
   updateServerState,
   isDiscoveryCacheValid,
   setServerToken,
@@ -113,9 +114,15 @@ export async function probeOAuthRequirement(
 export async function authorizeServer(
   serverId: string,
   mcpUrl: string,
-  manualConfig?: ManualOAuthConfig,
+  requestedManualConfig?: ManualOAuthConfig,
 ): Promise<{ authUrl: string; waitForCompletion: Promise<boolean> }> {
   const state = getServerState(serverId);
+  // Reconnecting a server that was authorized with the user's own OAuth app
+  // (Google / Slack connectors): reuse the stored Client ID and the secret from
+  // the vault instead of asking again, and never fall into dynamic registration.
+  const manualConfig = requestedManualConfig?.clientId
+    ? requestedManualConfig
+    : (await hydrateServerState(serverId))?.manualConfig ?? requestedManualConfig;
 
   // Resolve discovery (from cache or fresh)
   let discovery = state?.discovery;
@@ -188,6 +195,7 @@ export async function authorizeServer(
     tokenEndpoint,
     scopes,
     callbackPort,
+    resource: discovery?.resource,
   }, async (token) => {
     await setServerToken(serverId, token);
   }, existingServer);
@@ -211,30 +219,42 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
   // cancel it before commit. The tombstone must be the final credential write.
   await cancelFlow(serverId);
 
-  const state = getServerState(serverId);
+  const state = await hydrateServerState(serverId);
   const token = state?.token;
   const discovery = state?.discovery;
 
-  // Best-effort server-side revocation (RFC 7009)
-  if (token?.accessToken && discovery?.tokenEndpoint) {
-    try {
-      // Derive revocation endpoint: replace /token with /revoke (common convention)
-      const tokenUrl = new URL(discovery.tokenEndpoint);
-      const revocationUrl = new URL(tokenUrl.href.replace(/\/token$/, '/revoke'));
-      await fetchWithGeneralProxy(revocationUrl.href, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          token: token.accessToken,
-          token_type_hint: 'access_token',
-        }).toString(),
-        signal: AbortSignal.timeout(5000),
-      });
-      console.log(`[mcp-oauth] Server-side revocation attempted for ${serverId}`);
-    } catch (err) {
-      // Server-side revocation is best-effort — local cleanup always happens
-      console.warn(`[mcp-oauth] Server-side revocation failed for ${serverId}:`, err);
+  // Best-effort server-side revocation (RFC 7009), only at the endpoint the
+  // authorization server advertises. Guessing (e.g. /token → /revoke) posted
+  // live tokens to the wrong URL for real servers (Notion revokes at /token,
+  // Todoist's token path is /access_token). Revoke the refresh token first:
+  // for most servers that ends the whole grant, not just the access token.
+  const revocationEndpoint = discovery?.revocationEndpoint;
+  if (token && revocationEndpoint) {
+    const clientId = state?.registration?.clientId ?? state?.manualConfig?.clientId;
+    const clientSecret = state?.registration?.clientSecret ?? state?.manualConfig?.clientSecret;
+    const targets: Array<[string, 'refresh_token' | 'access_token']> = [];
+    if (token.refreshToken) targets.push([token.refreshToken, 'refresh_token']);
+    if (token.accessToken) targets.push([token.accessToken, 'access_token']);
+    for (const [value, hint] of targets) {
+      try {
+        const body = new URLSearchParams({ token: value, token_type_hint: hint });
+        if (clientId) body.set('client_id', clientId);
+        if (clientSecret) body.set('client_secret', clientSecret);
+        const res = await fetchWithGeneralProxy(revocationEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+          signal: AbortSignal.timeout(5000),
+        });
+        try { await res.body?.cancel(); } catch { /* noop */ }
+        console.log(`[mcp-oauth] Server-side ${hint} revocation for ${serverId}: HTTP ${res.status}`);
+      } catch (err) {
+        // Best effort — local cleanup always happens below.
+        console.warn(`[mcp-oauth] Server-side ${hint} revocation failed for ${serverId}:`, err instanceof Error ? err.message : err);
+      }
     }
+  } else if (token) {
+    console.log(`[mcp-oauth] No revocation endpoint advertised for ${serverId}; clearing local credential only`);
   }
 
   await clearServerToken(serverId);
@@ -246,21 +266,22 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
  */
 export function getOAuthStatus(
   serverId: string,
-): { status: 'disconnected' | 'connecting' | 'connected' | 'expired'; expiresAt?: number; scope?: string } {
+): { status: 'disconnected' | 'connecting' | 'connected' | 'expired'; expiresAt?: number; scope?: string; hasManualConfig: boolean } {
+  const state = getServerState(serverId);
+  const hasManualConfig = Boolean(state?.manualConfig?.clientId);
   if (isFlowPending(serverId)) {
-    return { status: 'connecting' };
+    return { status: 'connecting', hasManualConfig };
   }
 
-  const state = getServerState(serverId);
   if (!state?.token) {
-    return { status: 'disconnected' };
+    return { status: 'disconnected', hasManualConfig };
   }
 
   if (state.token.expiresAt && state.token.expiresAt < Date.now()) {
-    return { status: 'expired', expiresAt: state.token.expiresAt, scope: state.token.scope };
+    return { status: 'expired', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
   }
 
-  return { status: 'connected', expiresAt: state.token.expiresAt, scope: state.token.scope };
+  return { status: 'connected', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
 }
 
 /**

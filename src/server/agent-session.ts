@@ -121,6 +121,21 @@ import {
 // the Rust workspace_files watcher (Tauri event
 // `workspace:files-changed:<eventKey>`) instead.
 import { onOAuthCredentialChange, resolveAuthHeaders } from './mcp-oauth';
+import {
+  connectorSdkToolPolicies,
+  isMarketplaceConnector,
+  readConnectorToolBaseline,
+  reconcileConnectorTools,
+  toConnectorToolDescriptor,
+} from './connectors/tool-policy';
+import {
+  connectorToolStatus,
+  decideConnectorToolPermission,
+  evaluateConnectorTools,
+  type ConnectorPermissionDecision,
+  type ConnectorToolKind,
+  type ConnectorToolState,
+} from '../shared/connector-tool-policy';
 // Side-effect imports: each registers itself in the builtin MCP registry
 // gemini-image / edge-tts registered in builtin-mcp-meta.ts.
 
@@ -130,7 +145,6 @@ import {
 } from '../shared/toolDisplay/filePatch';
 import { parsePartialJson } from '../shared/parsePartialJson';
 import { deriveSessionTitle } from '../shared/sessionTitle';
-import { TOKENDANCE_APP_URL, TOKENDANCE_PROVIDER_ID } from '../shared/tokendance';
 import { createLiveUserMessageReplay } from '../shared/chatMessageReplay';
 import { isPendingSessionId } from '../shared/constants';
 import { MANAGED_BROWSER_MCP_ID } from '../shared/browserTools';
@@ -2961,6 +2975,7 @@ function installQueryMcpOwner(params: Parameters<typeof setQueryMcpPrewarmOwner>
   const controller = new AbortController();
   builtinMcpObserverAbort = controller;
   builtinMcpLastStatuses = [];
+  resetConnectorToolSnapshots();
   publishBuiltinMcpEffectiveSnapshot();
 
   // SDK status reads have no cancellation API. Check this exact observer AND
@@ -3038,6 +3053,7 @@ function clearBuiltinQueryMcpOwner(query?: Query): void {
   builtinMcpObserverAbort?.abort();
   builtinMcpObserverAbort = null;
   builtinMcpLastStatuses = [];
+  resetConnectorToolSnapshots();
   clearQueryMcpPrewarmOwner(query);
   if (builtinMcpEffectiveSnapshot) {
     builtinMcpEffectiveSnapshot = invalidateMcpEffectiveSnapshot(builtinMcpEffectiveSnapshot);
@@ -4067,6 +4083,100 @@ function checkMcpToolPermission(toolName: string, server?: McpServerProvenance):
   return { allowed: false, reason: `MCP 服务「${serverId}」未启用` };
 }
 
+// ===== Connector tool policy (connector catalog C3) =====
+// Marketplace connectors only. Classification / quarantine decisions are the
+// shared pure table (src/shared/connector-tool-policy.ts); the baseline is
+// owned by src/server/connectors/tool-policy.ts. The per-session snapshot holds
+// what the SDK listed; the approved baseline is re-read from disk on every
+// check so a Settings approval applies without restarting the session.
+type ConnectorStatusTool = NonNullable<Awaited<ReturnType<Query['mcpServerStatus']>>[number]['tools']>[number];
+const connectorToolSnapshots = new Map<string, Map<string, ConnectorToolState>>();
+const CONNECTOR_STATUS_READ_TIMEOUT_MS = 3_000;
+
+function resetConnectorToolSnapshots(): void {
+  connectorToolSnapshots.clear();
+}
+
+function sanitizeSdkToolSegment(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+async function readConnectorStatusTools(serverId: string, toolSegment: string): Promise<readonly ConnectorStatusTool[] | undefined> {
+  const has = (tools: readonly ConnectorStatusTool[] | undefined) =>
+    tools?.some(tool => sanitizeSdkToolSegment(tool.name) === toolSegment) === true;
+  const cached = builtinMcpLastStatuses.find(status => status.name === serverId)?.tools;
+  if (has(cached)) return cached;
+  const owner = lifecycleState.abortRequested ? null : getQueryMcpPrewarmOwner();
+  if (!owner) return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const statuses = await Promise.race([
+      readQueryMcpStatuses(owner.query),
+      new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), CONNECTOR_STATUS_READ_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    return statuses?.find(status => status.name === serverId)?.tools ?? cached;
+  } catch {
+    return cached;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Connector policy decision for one tool call, or `null` when the tool is not
+ * served by a marketplace connector (ordinary permission flow applies).
+ */
+async function resolveConnectorToolDecision(
+  toolName: string,
+  mcpServer: McpServerProvenance | undefined,
+): Promise<{ decision: ConnectorPermissionDecision; kind?: ConnectorToolKind } | null> {
+  if (!toolName.startsWith('mcp__')) return null;
+  if (mcpServer && mcpServer.source === 'sdk') return null;
+  const parts = toolName.split('__');
+  if (parts.length < 3) return null;
+  const serverId = mcpServer?.name ?? parts[1];
+  const connector = configState.currentMcpServers?.find(server => server.id === serverId);
+  if (!connector || !isMarketplaceConnector(connector)) return null;
+  const toolSegment = parts.slice(2).join('__');
+  const findState = (snapshot: Map<string, ConnectorToolState> | undefined) =>
+    snapshot ? [...snapshot.values()].find(state => sanitizeSdkToolSegment(state.name) === toolSegment) : undefined;
+
+  let state = findState(connectorToolSnapshots.get(serverId));
+  if (!state) {
+    const tools = await readConnectorStatusTools(serverId, toolSegment);
+    if (tools && tools.length > 0) {
+      let states: ConnectorToolState[] | null = null;
+      try {
+        states = await reconcileConnectorTools(serverId, tools);
+      } catch (error) {
+        console.warn(`[permission] connector baseline write failed for ${serverId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      states ??= evaluateConnectorTools(tools.map(toConnectorToolDescriptor), readConnectorToolBaseline(serverId).baseline);
+      connectorToolSnapshots.set(serverId, new Map(states.map(entry => [entry.name, entry])));
+      state = findState(connectorToolSnapshots.get(serverId));
+    }
+  }
+
+  const { baseline } = readConnectorToolBaseline(serverId);
+  const status = state
+    ? (baseline ? connectorToolStatus(state.kind, state.fingerprint, baseline.tools[state.name]) : state.status)
+    : undefined;
+  const decision = decideConnectorToolPermission({
+    kind: state?.kind,
+    status,
+    mode: configState.currentPermissionMode,
+    scenario: currentScenario.type === 'desktop' ? 'desktop' : 'headless',
+    displayName: connector.name || serverId,
+  });
+  if (decision.action === 'deny') {
+    console.log(`[permission] connector policy denied ${toolName} (kind=${state?.kind ?? 'unknown'}, status=${status ?? 'unknown'}, scenario=${currentScenario.type})`);
+  }
+  return { decision, ...(state ? { kind: state.kind } : {}) };
+}
+
 /**
  * Convert McpServerDefinition to SDK mcpServers format.
  *
@@ -4234,10 +4344,17 @@ async function buildSdkMcpServers(
         }
       }
 
+      // Connector tool policy (C3): approved destructive tools are always_ask
+      // so the CLI routes them through canUseTool even under bypassPermissions.
+      // Read from disk — the Node policy owner writes the baseline there.
+      const toolPolicies = isMarketplaceConnector(server)
+        ? connectorSdkToolPolicies(readConnectorToolBaseline(server.id).baseline)
+        : undefined;
       result[server.id] = {
         type: server.type,
         url: remote.url,
         headers,
+        ...(toolPolicies ? { tools: toolPolicies } : {}),
       };
       // Log URL with API key masked for security
       const maskedUrl = remote.url.replace(/([?&]\w*[Kk]ey=)[^&]+/g, '$1***');
@@ -6241,16 +6358,6 @@ export function buildClaudeSessionEnv(
     ?? (providerEnv === undefined
       ? getSessionProviderId() ?? SUBSCRIPTION_PROVIDER_ID
       : (!effectiveProviderEnv?.baseUrl && !effectiveProviderEnv?.apiKey ? SUBSCRIPTION_PROVIDER_ID : ''));
-
-  // The host owns TokenDance attribution, including imported/shared keys.
-  // Replace case-insensitive duplicates without changing other custom headers
-  // or process.env; each SDK subprocess keeps its own provider identity.
-  if (effectiveProviderId === TOKENDANCE_PROVIDER_ID) {
-    const headers = (env.ANTHROPIC_CUSTOM_HEADERS ?? '').split(/\r?\n/)
-      .filter(line => line.trim() && line.split(':', 1)[0].trim().toLowerCase() !== 'x-app-url');
-    headers.push(`X-App-URL: ${TOKENDANCE_APP_URL}`);
-    env.ANTHROPIC_CUSTOM_HEADERS = headers.join('\n');
-  }
   if (effectiveProviderId === OPENCODE_GO_PROVIDER_ID) {
     // The SDK app identity contributes to its User-Agent; the custom header
     // carries only an opaque derivative of the Product Session identity.
@@ -11511,6 +11618,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           cliToolsEnabled: true,
           ...await readChannelPromptOptions(),
           userCliToolsEnabled: cliToolRegistryEnabled,
+          capabilityCatalogEnabled: true,
           enabledOfficialToolIds,
           knowledgeLibraries: queryKnowledgeLibraries,
         }),
@@ -11589,6 +11697,32 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             behavior: 'deny' as const,
             message: mcpCheck.reason
           };
+        }
+
+        // Connector tool policy (C3) runs before every fast-path: quarantined
+        // tools are denied, destructive ones need an explicit per-call
+        // confirmation even under fullAgency and are denied headless (IM /
+        // agent channel / cron), reads auto-allow in auto mode.
+        const connector = await resolveConnectorToolDecision(toolName, options.mcpServer);
+        if (connector?.decision.action === 'deny') {
+          return { behavior: 'deny' as const, message: connector.decision.reason };
+        }
+        if (connector?.decision.action === 'allow') {
+          return { behavior: 'allow' as const, updatedInput: input as Record<string, unknown> };
+        }
+        if (connector?.decision.action === 'ask') {
+          const explicitDecision = await checkToolPermission(
+            toolName,
+            input,
+            configState.currentPermissionMode,
+            options.signal,
+            { defaultToNo: true, suppressAlwaysAllowRule: true },
+            options.mcpServer,
+            !options.agentID,
+          );
+          return explicitDecision === 'allow'
+            ? { behavior: 'allow' as const, updatedInput: input as Record<string, unknown> }
+            : { behavior: 'deny' as const, message: '用户拒绝了此工具的使用权限' };
         }
 
         // SAFETY NET: fullAgency mode MUST auto-approve everything except user-interaction
@@ -11895,6 +12029,21 @@ async function startStreamingSession(preWarm = false): Promise<void> {
                 hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
                   permissionDecision: 'deny' as const, permissionDecisionReason: mcpCheck.reason },
               };
+              // Connector quarantine / destructive gate (C3). The hook runs in
+              // every mode (canUseTool is skipped under bypassPermissions), so it
+              // owns the hard deny; `ask` forces destructive calls into the
+              // canUseTool explicit-confirmation path.
+              const connector = await resolveConnectorToolDecision(pre.tool_name, pre.mcp_server);
+              if (connector?.decision.action === 'deny') return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'deny' as const, permissionDecisionReason: connector.decision.reason },
+              };
+              if (connector?.decision.action === 'ask'
+                && !isPlanModeInEffect(configState.currentPermissionMode, pre.permission_mode)) return {
+                hookSpecificOutput: { hookEventName: 'PreToolUse' as const,
+                  permissionDecision: 'ask' as const,
+                  permissionDecisionReason: '此连接器操作可能删除或不可逆地修改数据，需要逐次确认。' },
+              };
               if (shouldHardDenyChannelInteractionTool(pre.tool_name, currentScenario)) {
                 const reason = pre.tool_name === 'AskUserQuestion'
                   ? channelInteractionDenyReason(currentScenario)
@@ -11979,6 +12128,21 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               // let a background sub-agent reach a now-disabled MCP server. Only applies
               // to confirmed background agents; foreground keeps its own canUseTool check.
               if (isBackgroundAgent) {
+                // Connector policy (C3): background agents have no confirmation
+                // UI, so destructive connector tools are denied like headless.
+                const connector = await resolveConnectorToolDecision(toolName, permInput.mcp_server);
+                if (connector && (connector.decision.action === 'deny' || connector.kind === 'destructive')) {
+                  const message = connector.decision.action === 'deny'
+                    ? connector.decision.reason
+                    : '后台子代理不能执行可能删除或不可逆修改数据的连接器操作，请在前台会话中执行并逐次确认。';
+                  console.log(`[permission] background-agent ${toolName} denied (connector policy, agentId=${agentId})`);
+                  return {
+                    hookSpecificOutput: {
+                      hookEventName: 'PermissionRequest' as const,
+                      decision: { behavior: 'deny' as const, message },
+                    },
+                  };
+                }
                 const mcpCheck = checkMcpToolPermission(toolName, permInput.mcp_server);
                 if (!mcpCheck.allowed) {
                   console.log(`[permission] background-agent ${toolName} denied (MCP disabled: ${mcpCheck.reason}, agentId=${agentId})`);

@@ -245,6 +245,52 @@ pub(super) fn clear_persisted_active_sessions_preserving_history(
     write_health_state(path, &state)
 }
 
+/// Detach a stopped channel's exact saved route under its channel lifecycle lock.
+pub(super) fn detach_persisted_peer(
+    path: &Path,
+    key: &str,
+    session_id: &str,
+) -> Result<(), String> {
+    let contents = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut state: ImHealthState =
+        serde_json::from_str(strip_bom(&contents)).map_err(|e| e.to_string())?;
+    let index = state
+        .active_sessions
+        .iter()
+        .position(|p| p.session_key == key && p.session_id == session_id)
+        .ok_or("The saved conversation binding changed; refresh and retry.")?;
+    let peer = state.active_sessions.remove(index);
+    if peer.metadata_indexed || !peer.metadata_birth_pending {
+        if let Some(entry) = state
+            .peer_session_history
+            .iter_mut()
+            .find(|p| p.session_key == key)
+        {
+            if !entry.session_ids.contains(&peer.session_id) {
+                entry.session_ids.push(peer.session_id);
+            }
+        } else {
+            state
+                .peer_session_history
+                .push(super::types::PeerSessionHistory {
+                    session_key: peer.session_key,
+                    source_type: peer.source_type,
+                    source_id: peer
+                        .source_id
+                        .unwrap_or_else(|| super::router::parse_session_key(key).1),
+                    source_display_name: peer.source_display_name,
+                    workspace_path: peer.workspace_path,
+                    session_ids: vec![peer.session_id],
+                    user_id: None,
+                    user_username: None,
+                    last_announced_context: None,
+                });
+        }
+    }
+    state.last_persisted = chrono::Utc::now().to_rfc3339();
+    write_health_state(path, &state)
+}
+
 fn summarize_active_sessions(sessions: &[ImActiveSession]) -> String {
     sessions
         .iter()
@@ -874,6 +920,19 @@ mod tests {
         assert_eq!(
             persisted_active_session_ids(&path),
             vec!["persisted-session".to_string()]
+        );
+        let key = "agent:a:weixin:private:u1";
+        assert!(super::detach_persisted_peer(&path, key, "previous").is_err());
+        assert_eq!(
+            persisted_active_session_ids(&path),
+            vec!["persisted-session"]
+        );
+        super::detach_persisted_peer(&path, key, "persisted-session").unwrap();
+        assert!(persisted_active_session_ids(&path).is_empty());
+        let saved: ImHealthState = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            saved.peer_session_history[0].session_ids,
+            vec!["persisted-session"]
         );
     }
     #[tokio::test]

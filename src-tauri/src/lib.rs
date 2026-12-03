@@ -52,8 +52,7 @@ pub mod managed_codex;
 pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
-pub mod tokendance;
-pub use myagents_media_worker_protocol as media_worker_protocol;
+pub mod mcp_credentials;
 #[cfg(any(windows, test))]
 mod credential_permissions;
 pub mod memory_auto_update;
@@ -84,9 +83,6 @@ pub mod session_transcript;
 pub mod session_visibility;
 mod sidecar;
 pub mod notification_center;
-#[path = "../media-worker/src/model_pack_source.rs"]
-pub mod speech_model_pack;
-mod speech_model_pack_manager;
 pub mod speech_recognition;
 mod sse_proxy;
 pub mod system_binary;
@@ -539,10 +535,9 @@ pub fn run() {
             managed_codex::cmd_managed_codex_login_status,
             managed_codex::cmd_managed_codex_login,
             managed_codex::cmd_managed_codex_logout,
-            speech_recognition::cmd_speech_model_pack_status,
-            speech_recognition::cmd_speech_model_pack_install,
-            speech_recognition::cmd_speech_model_pack_remove,
             speech_recognition::cmd_speech_record_transcribe,
+            speech_recognition::cmd_speech_record_job,
+            speech_recognition::cmd_speech_record_cancel,
             grok_auth::cmd_grok_auth_status,
             grok_auth::cmd_grok_login_start,
             grok_auth::cmd_grok_login_status,
@@ -566,14 +561,6 @@ pub fn run() {
             cliproxy::cmd_cliproxy_retry_cleanup,
             cliproxy::cmd_cliproxy_models,
             cliproxy::cmd_cliproxy_check_update,
-            tokendance::cmd_tokendance_auth_open,
-            tokendance::cmd_tokendance_auth_status,
-            tokendance::cmd_tokendance_auth_close,
-            tokendance::cmd_tokendance_auth_retry_save,
-            tokendance::cmd_tokendance_balance,
-            tokendance::cmd_tokendance_payment,
-            tokendance::cmd_tokendance_prepare_payment_request,
-            tokendance::cmd_tokendance_cancel_payment_request,
             // Workspace template commands
             commands::cmd_create_workspace_from_template,
             commands::cmd_create_workspace_from_bundled_template,
@@ -625,6 +612,7 @@ pub fn run() {
             sidecar::session_lifecycle::cmd_get_session_generation,
             sidecar::session_lifecycle::cmd_upgrade_session_id,
             sidecar::session_lifecycle::cmd_session_has_persistent_owners,
+            sidecar::session_lifecycle::cmd_session_deletion_blocker,
             sidecar::session_lifecycle::cmd_delete_session_if_unowned,
             sidecar::session_lifecycle::cmd_release_tab_session,
             sidecar::runtime_identity::cmd_can_restore_session,
@@ -711,6 +699,7 @@ pub fn run() {
             // Session ↔ channel surface handover (PRD 0.2.14)
             sidecar::session_lifecycle::cmd_new_desktop_session,
             im::handover::cmd_handover_session_to_channel,
+            im::handover::cmd_detach_channel_session,
             // WeCom QR code commands (public API, not plugin gateway)
             commands::cmd_wecom_qr_generate,
             commands::cmd_wecom_qr_poll,
@@ -1608,34 +1597,6 @@ pub fn run() {
                                     );
                                 }
                             }
-                            match speech_recognition::SpeechRecognitionManager::initialize(
-                                data_dir,
-                                resource_dir,
-                                runtime_registry.clone(),
-                                compute_coordinator.clone(),
-                                record::get_record_store()
-                                    .expect("RecordStore initialized before Tauri setup")
-                                    .clone(),
-                            ) {
-                                Ok(manager) => {
-                                    if let Err(error) =
-                                        speech_recognition::set_global(manager.clone())
-                                    {
-                                        ulog_error!(
-                                            "[speech] Failed to register manager: {}",
-                                            error
-                                        );
-                                    } else {
-                                        app.manage(manager);
-                                    }
-                                }
-                                Err(error) => {
-                                    ulog_error!(
-                                        "[speech] Failed to initialize manager: {}",
-                                        error
-                                    );
-                                }
-                            }
                         }
                         None => {
                             ulog_error!(
@@ -1649,10 +1610,20 @@ pub fn run() {
                 }
             }
 
-            // Recovery runs after speech registration so a capture that had
-            // already admitted live transcription can enqueue its exact
-            // permanent-audio backfill. Historical recordings that never
-            // started transcription remain untouched.
+            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+                let store = record::get_record_store().expect("RecordStore initialized before Tauri setup").clone();
+                match speech_recognition::SpeechRecognitionManager::initialize(data_dir, store) {
+                    Ok(manager) => {
+                        if speech_recognition::set_global(manager.clone()).is_ok() {
+                            app.manage(manager);
+                        } else {
+                            ulog_error!("[speech] failed to register cloud job manager");
+                        }
+                    }
+                    Err(_) => ulog_error!("[speech] failed to restore private job metadata"),
+                }
+            }
+
             let recording_manager = app
                 .state::<recording::ManagedRecordingManager>()
                 .inner()
@@ -1932,9 +1903,6 @@ pub fn run() {
                         .start_background_verification(Arc::clone(compute_coordinator));
                 }
                 if let Some(manager) = document_processing::global() {
-                    manager.start_background_resource_validation();
-                }
-                if let Some(manager) = speech_recognition::global() {
                     manager.start_background_resource_validation();
                 }
             }

@@ -10,9 +10,11 @@
 import { join } from 'path';
 import {
   getOAuthConfigDir,
-  getServerState,
+  hydrateServerState,
   loadStateStore,
+  stateHasPlaintextSecrets,
   setServerTokenIfRevision,
+  storedTokenHasRefresh,
 } from './state-store';
 import type {
   McpOAuthState,
@@ -22,6 +24,9 @@ import type {
   OAuthTokenData,
   RefreshTokenOutcome,
 } from './types';
+
+/** Timing fields shared by persisted token metadata and hydrated tokens. */
+type TokenTiming = Pick<OAuthTokenData, 'expiresAt' | 'lifetimeMs' | 'tokenType'>;
 import { ensureDirSync } from '../utils/fs-utils';
 import { withFileLock } from '../utils/file-lock';
 import { fetchWithGeneralProxy } from '../utils/cancellation';
@@ -174,7 +179,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /** Derive a lead that cannot consume more than half of a short-lived token. */
-export function getRefreshLeadMs(token: OAuthTokenData, intent: Exclude<RefreshIntent, 'manual'>): number {
+export function getRefreshLeadMs(token: TokenTiming, intent: Exclude<RefreshIntent, 'manual'>): number {
   if (!token.lifetimeMs || token.lifetimeMs <= 0) {
     return intent === 'proactive'
       ? LEGACY_PROACTIVE_REFRESH_LEAD_MS
@@ -197,7 +202,7 @@ function tokenFromOutcome(outcome: RefreshTokenOutcome): OAuthTokenData | null {
 
 /** Whether an observed credential is usable for the caller that requested refresh. */
 function tokenIsFreshForIntent(
-  token: OAuthTokenData,
+  token: TokenTiming,
   intent: RefreshIntent,
   now = Date.now(),
 ): boolean {
@@ -267,7 +272,7 @@ async function refreshTokenInner(
 ): Promise<RefreshTokenOutcome> {
   const observedRevision = loadStateStore(true)[serverId]?.tokenRevision ?? 0;
   return await withRefreshLock(serverId, async () => {
-    const state = loadStateStore(true)[serverId];
+    const state = await hydrateServerState(serverId);
     if (!state?.token) {
       return { kind: 'not_refreshable', reason: 'missing_token' };
     }
@@ -309,6 +314,7 @@ async function refreshTokenInner(
     if (clientId) body.set('client_id', clientId);
     const clientSecret = state.registration?.clientSecret ?? state.manualConfig?.clientSecret;
     if (clientSecret) body.set('client_secret', clientSecret);
+    if (state.discovery?.resource) body.set('resource', state.discovery.resource);
 
     let response: Response;
     try {
@@ -365,7 +371,7 @@ async function refreshTokenInner(
       return { kind: 'failed', error: safeErrorMessage(error), http: 'success' };
     }
     if (tokenRevision === null) {
-      const latestState = loadStateStore(true)[serverId];
+      const latestState = await hydrateServerState(serverId);
       if (!latestState?.token) {
         return {
           kind: 'discarded_after_conflict',
@@ -394,7 +400,7 @@ async function refreshTokenInner(
 // ===== resolveAuthHeaders — the single token consumption entry point =====
 
 export async function resolveAuthHeaders(serverId: string): Promise<Record<string, string>> {
-  const state = getServerState(serverId);
+  const state = await hydrateServerState(serverId);
   if (!state?.token) return {};
 
   const token = state.token;
@@ -439,7 +445,7 @@ function nextSchedulerDelay(now = Date.now()): number {
   let earliestDeadline = Number.POSITIVE_INFINITY;
   for (const [serverId, state] of Object.entries(loadStateStore(true))) {
     const token = state.token;
-    if (!token?.refreshToken || token.expiresAt === undefined || !hasTokenEndpoint(state)) continue;
+    if (!token || !storedTokenHasRefresh(token) || token.expiresAt === undefined || !hasTokenEndpoint(state)) continue;
     const retryAt = proactiveRetryAt(serverId, state);
     earliestDeadline = Math.min(
       earliestDeadline,
@@ -469,10 +475,13 @@ async function runRefreshCycle(generation: number): Promise<void> {
   if (!schedulerStarted || generation !== schedulerGeneration) return;
 
   const now = Date.now();
-  const tasks: Promise<RefreshTokenOutcome>[] = [];
+  const tasks: Promise<unknown>[] = [];
   for (const [serverId, state] of Object.entries(loadStateStore(true))) {
+    // The Global owner moves pre-vault plaintext out of the state file as part
+    // of its scan; hydration migrates under the write lock. A refresh below
+    // hydrates (and so migrates) on its own.
     const token = state.token;
-    if (!token?.refreshToken || token.expiresAt === undefined || !hasTokenEndpoint(state)) continue;
+    if (!token || !storedTokenHasRefresh(token) || token.expiresAt === undefined || !hasTokenEndpoint(state)) continue;
     const refreshDeadline = token.expiresAt - getRefreshLeadMs(token, 'proactive');
     const retryAt = proactiveRetryAt(serverId, state);
     if (refreshDeadline <= now && (retryAt === undefined || retryAt <= now)) {
@@ -487,6 +496,8 @@ async function runRefreshCycle(generation: number): Promise<void> {
         }
         return outcome;
       }));
+    } else if (stateHasPlaintextSecrets(state)) {
+      tasks.push(hydrateServerState(serverId));
     }
   }
 

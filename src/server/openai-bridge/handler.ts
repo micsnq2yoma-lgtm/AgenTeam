@@ -27,7 +27,6 @@ import {
   getProxyForUrl as resolveGlobalProxyForUrl,
 } from '../proxy-state';
 import { isProviderReasoningEffortSupported } from '../../shared/reasoningEffort';
-import { TOKENDANCE_APP_URL, TOKENDANCE_PROVIDER_ID } from '../../shared/tokendance';
 import { resolveProviderPromptCacheCapabilities } from '../../shared/provider-prompt-cache';
 import { resolveBridgeModel } from './translate/model';
 import { opencodeGoHeaders } from '../opencode-go-request';
@@ -605,9 +604,6 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
             'Authorization': `Bearer ${bearer}`,
             // Use the bridge entry's provider owner, never a caller-supplied
             // header or a process-global "current provider".
-            ...(upstream.providerId === TOKENDANCE_PROVIDER_ID
-              ? { 'X-App-URL': TOKENDANCE_APP_URL }
-              : {}),
             ...opencodeGoHeaders(upstream.providerId, upstream.opencodeSessionId),
           },
           body: requestBody,

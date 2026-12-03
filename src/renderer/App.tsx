@@ -43,7 +43,7 @@ import {
   startBackgroundCompletionForDeletion,
   canRestoreSession,
   getUserSchedulerLifecycleSnapshot,
-  querySessionHasPersistentOwners,
+  querySessionDeletionBlocker,
   sessionHasPersistentOwners,
   setAppActiveCorrelation,
 } from '@/api/tauriClient';
@@ -4367,7 +4367,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
               tabWorkspaceController.replaceMany(plans);
             });
           },
-          hasPersistentOwners: querySessionHasPersistentOwners,
+          getDeletionBlocker: querySessionDeletionBlocker,
           handoffMountedSessionActivity: startBackgroundCompletionForDeletion,
           stopSseProxy,
           deletePersistedSession: (targetSessionId, releasableTabIds) =>

@@ -893,31 +893,28 @@ async fn shutdown_bot_instance_inner<R: Runtime>(
         bridge::unregister_bridge_sender(bot_id).await;
     }
 
+    // A project switch detaches the bindings. Release the exact Agent owners
+    // while their peer keys are still available, then persist the empty routes.
+    // An ordinary stop preserves the pre-release routes for restart.
     if project_switch_app.is_some() {
-        // Record peer_session_history before clearing active bindings so the
-        // source Agent retains history while no stale workspace bindings survive.
+        let mut router = instance.router.lock().await;
+        router
+            .release_bindings_preserving_history(sidecar_manager)
+            .await?;
+    }
+    let persisted =
+        health::persist_router_active_sessions(&instance.health, &instance.router, "shutdown")
+            .await;
+    if project_switch_app.is_some() {
+        persisted?;
+    } else {
         instance
             .router
             .lock()
             .await
-            .clear_active_bindings_preserving_history();
+            .release_all(sidecar_manager)
+            .await?;
     }
-
-    // Persist active sessions in health state before releasing Sidecars
-    let _ = health::persist_router_active_sessions(
-        &instance.health,
-        &instance.router,
-        "shutdown-before-release",
-    )
-    .await;
-
-    // Release all Sidecar sessions
-    instance
-        .router
-        .lock()
-        .await
-        .release_all(sidecar_manager)
-        .await?;
 
     // Final health state: mark as Stopped and persist
     instance.health.set_status(ImStatus::Stopped).await;
@@ -1313,13 +1310,17 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                 username.as_deref().unwrap_or("<no display name>")
             );
             health.set_bot_username(username).await;
-            health.set_status(ImStatus::Online).await;
+            let status = match adapter.as_ref() {
+                AnyAdapter::Bridge(bridge) => bridge.startup_status(),
+                _ => ImStatus::Online,
+            };
+            health.set_status(status.clone()).await;
             health.set_error(None).await;
             // Emit appropriate event based on whether this is an agent channel or legacy bot
             if agent_id.is_some() {
-                let _ = app_handle.emit("agent:status-changed", json!({ "event": "online" }));
+                let _ = app_handle.emit("agent:status-changed", json!({ "event": status }));
             } else {
-                let _ = app_handle.emit("im:status-changed", json!({ "event": "online" }));
+                let _ = app_handle.emit("im:status-changed", json!({ "event": status }));
             }
         }
         Err(e) => {
@@ -3359,7 +3360,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
     let status = ImBotStatus {
         bot_username: bot_username_for_url.clone(),
-        status: ImStatus::Online,
+        status: health.get_state().await.status,
         uptime_seconds: 0,
         last_message_at: None,
         active_sessions: Vec::new(),

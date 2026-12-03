@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { i18n } from '@/i18n';
 import { DEFAULT_CONFIG, PRESET_PROVIDERS, type Provider } from '@/config/types';
 import ModelManagementPanel from './ModelManagementPanel';
+import { OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@/hooks/useCloseLayer', () => ({ useCloseLayer: vi.fn() }));
@@ -196,8 +197,8 @@ describe('model discovery request lifecycle (#582)', () => {
     expect(screen.getByText('new-account-model')).toBeInTheDocument();
   });
 
-  it('does not tie the Token Dance public catalog to account credentials', async () => {
-    const provider = PRESET_PROVIDERS.find(p => p.id === 'tokendance')!;
+  it('does not tie a public model catalog to account credentials', async () => {
+    const provider = PRESET_PROVIDERS.find(p => p.id === OPENCODE_GO_PROVIDER_ID)!;
     const view = render(<LogHost provider={provider} />);
     view.rerender(<LogHost provider={provider} apiKey="different-account-key" />);
     expect(invoke).toHaveBeenCalledTimes(1);

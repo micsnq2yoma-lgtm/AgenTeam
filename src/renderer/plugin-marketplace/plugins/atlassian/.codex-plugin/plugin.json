@@ -1,0 +1,44 @@
+{
+  "name": "atlassian",
+  "version": "1.0.0",
+  "description": "Search and update Jira issues and Confluence pages through the Atlassian Rovo MCP server.",
+  "author": {
+    "name": "Atlassian",
+    "url": "https://www.atlassian.com/"
+  },
+  "homepage": "https://www.atlassian.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Jira & Confluence",
+    "shortDescription": "Work with Jira issues and Confluence pages",
+    "longDescription": "Search and update Jira issues and Confluence pages through the Atlassian Rovo MCP server.",
+    "developerName": "Atlassian",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://www.atlassian.com/",
+    "privacyPolicyURL": "https://www.atlassian.com/legal/privacy-policy",
+    "termsOfServiceURL": "https://www.atlassian.com/legal/cloud-terms-of-service",
+    "defaultPrompt": [
+      "Summarize the Jira issues assigned to me"
+    ],
+    "brandColor": "#0052CC",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "处理 Jira Issue 和 Confluence 页面",
+        "longDescription": "通过 Atlassian Rovo MCP 搜索和更新 Jira Issue 与 Confluence 页面。",
+        "defaultPrompt": [
+          "总结分配给我的 Jira Issue"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://support.atlassian.com/atlassian-rovo-mcp-server/"
+  }
+}

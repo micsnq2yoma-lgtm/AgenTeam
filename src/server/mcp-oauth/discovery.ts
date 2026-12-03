@@ -1,15 +1,22 @@
 /**
  * MCP OAuth Discovery
  *
- * Implements:
- * - RFC 9728: Protected Resource Metadata
- * - RFC 8414: Authorization Server Metadata
+ * Implements the MCP authorization spec's discovery order:
+ * - RFC 9728 Protected Resource Metadata (PRM), located by, in order:
+ *     1. the `resource_metadata` URL in the 401 `WWW-Authenticate` challenge
+ *        returned by the MCP endpoint itself;
+ *     2. `{origin}/.well-known/oauth-protected-resource{path}` (path-suffixed);
+ *     3. `{origin}/.well-known/oauth-protected-resource` (root).
+ * - RFC 8414 / OIDC Authorization Server Metadata for the PRM's issuer:
+ *     with an issuer path: `/.well-known/oauth-authorization-server{path}`,
+ *     `/.well-known/openid-configuration{path}`, `{issuer}/.well-known/openid-configuration`;
+ *     without a path: `/.well-known/oauth-authorization-server`,
+ *     `/.well-known/openid-configuration`.
  *
- * Two-step discovery:
- *   1. GET {mcpUrl}/.well-known/oauth-protected-resource → auth server URL
- *   2. GET {authServer}/.well-known/oauth-authorization-server → endpoints
+ * Fallback (pre-PRM servers): Authorization Server Metadata on the MCP origin.
  *
- * Fallback: If step 1 fails, try step 2 directly on mcpUrl.
+ * Real servers depend on each branch: Supabase publishes PRM only at the
+ * path-suffixed URL / challenge, Atlassian's issuer carries a path.
  */
 
 import type { OAuthServerMetadata, DiscoveryCache } from './types';
@@ -17,118 +24,182 @@ import { fetchWithGeneralProxy } from '../utils/cancellation';
 
 const TIMEOUT_MS = 10000;
 
-/**
- * Discover the OAuth authorization server for an MCP resource (RFC 9728).
- * Returns the auth server URL(s) or null if not a protected resource.
- */
-async function discoverProtectedResource(
-  mcpUrl: string,
-): Promise<{ authorizationServers: string[]; scopes?: string[] } | null> {
-  const url = new URL(mcpUrl);
-  const baseUrl = `${url.protocol}//${url.host}`;
-  const wellKnown = `${baseUrl}/.well-known/oauth-protected-resource`;
-
-  try {
-    const res = await fetchWithGeneralProxy(wellKnown, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) return null;
-
-    const data = await res.json() as {
-      resource?: string;
-      authorization_servers?: string[];
-      scopes_supported?: string[];
-    };
-
-    if (data.authorization_servers?.length) {
-      console.log(`[mcp-oauth] Protected Resource Metadata found: auth servers = ${data.authorization_servers.join(', ')}`);
-      return {
-        authorizationServers: data.authorization_servers,
-        scopes: data.scopes_supported,
-      };
-    }
-  } catch {
-    // Not available — not a fatal error
-  }
-
-  return null;
+interface ProtectedResourceMetadata {
+  resource?: string;
+  authorizationServers: string[];
+  scopes?: string[];
 }
 
 /**
- * Discover OAuth Authorization Server Metadata (RFC 8414).
- * Returns the full metadata including endpoints.
+ * Metadata URLs come from remote servers; only follow https (or loopback for
+ * local dev servers) so a hostile challenge cannot steer us at plain-http or
+ * link-local targets.
  */
-async function discoverAuthServerMetadata(
-  authServerUrl: string,
-): Promise<OAuthServerMetadata | null> {
-  const url = new URL(authServerUrl);
-  const baseUrl = `${url.protocol}//${url.host}`;
-  const wellKnown = `${baseUrl}/.well-known/oauth-authorization-server`;
-
+export function isFollowableMetadataUrl(raw: string): boolean {
+  let url: URL;
   try {
-    const res = await fetchWithGeneralProxy(wellKnown, {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false;
+  if (url.protocol === 'https:') {
+    return !/^169\.254\.|^\[?fe80:/i.test(url.hostname);
+  }
+  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+}
+
+/** Extract `resource_metadata` from a `WWW-Authenticate: Bearer ...` header. */
+export function parseResourceMetadataUrl(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const match = /resource_metadata\s*=\s*"([^"]+)"|resource_metadata\s*=\s*([^\s,]+)/i.exec(header);
+  const value = match?.[1] ?? match?.[2];
+  return value && isFollowableMetadataUrl(value) ? value : undefined;
+}
+
+/** Candidate PRM URLs for an MCP endpoint, most specific first, de-duplicated. */
+export function protectedResourceMetadataUrls(mcpUrl: string, challengeUrl?: string): string[] {
+  const url = new URL(mcpUrl);
+  const origin = `${url.protocol}//${url.host}`;
+  const path = url.pathname.replace(/\/+$/, '');
+  const candidates = [
+    challengeUrl,
+    path ? `${origin}/.well-known/oauth-protected-resource${path}` : undefined,
+    `${origin}/.well-known/oauth-protected-resource`,
+  ].filter((c): c is string => !!c);
+  return [...new Set(candidates)];
+}
+
+/** Candidate Authorization Server Metadata URLs for an issuer (MCP spec order). */
+export function authServerMetadataUrls(issuer: string): string[] {
+  const url = new URL(issuer);
+  const origin = `${url.protocol}//${url.host}`;
+  const path = url.pathname.replace(/\/+$/, '');
+  const candidates = path
+    ? [
+        `${origin}/.well-known/oauth-authorization-server${path}`,
+        `${origin}/.well-known/openid-configuration${path}`,
+        `${origin}${path}/.well-known/openid-configuration`,
+      ]
+    : [
+        `${origin}/.well-known/oauth-authorization-server`,
+        `${origin}/.well-known/openid-configuration`,
+      ];
+  return [...new Set(candidates)];
+}
+
+async function fetchJson(url: string): Promise<unknown> {
+  try {
+    const res = await fetchWithGeneralProxy(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
 
-    const metadata = await res.json() as OAuthServerMetadata;
-    if (metadata.authorization_endpoint && metadata.token_endpoint) {
-      console.log(`[mcp-oauth] Auth Server Metadata found at ${wellKnown}`);
+/**
+ * Ask the MCP endpoint for its auth challenge. An unauthenticated MCP request
+ * to a protected server returns 401 with `WWW-Authenticate`; any other
+ * outcome simply yields no hint.
+ */
+async function fetchChallengeMetadataUrl(mcpUrl: string): Promise<string | undefined> {
+  try {
+    const res = await fetchWithGeneralProxy(mcpUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 0,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'AgenTeam', version: '1' },
+        },
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // Never read a 2xx body here: an unprotected server would start a session.
+    try { await res.body?.cancel(); } catch { /* noop */ }
+    if (res.status !== 401) return undefined;
+    return parseResourceMetadataUrl(res.headers.get('www-authenticate'));
+  } catch {
+    return undefined;
+  }
+}
+
+async function discoverProtectedResource(mcpUrl: string): Promise<ProtectedResourceMetadata | null> {
+  const challengeUrl = await fetchChallengeMetadataUrl(mcpUrl);
+  for (const candidate of protectedResourceMetadataUrls(mcpUrl, challengeUrl)) {
+    const data = await fetchJson(candidate) as {
+      resource?: unknown;
+      authorization_servers?: unknown;
+      scopes_supported?: unknown;
+    } | null;
+    const servers = Array.isArray(data?.authorization_servers)
+      ? data.authorization_servers.filter((s): s is string => typeof s === 'string' && isFollowableMetadataUrl(s))
+      : [];
+    if (servers.length) {
+      console.log(`[mcp-oauth] Protected Resource Metadata found at ${candidate}: auth servers = ${servers.join(', ')}`);
+      return {
+        resource: typeof data?.resource === 'string' ? data.resource : undefined,
+        authorizationServers: servers,
+        scopes: Array.isArray(data?.scopes_supported)
+          ? data.scopes_supported.filter((s): s is string => typeof s === 'string')
+          : undefined,
+      };
+    }
+  }
+  return null;
+}
+
+async function discoverAuthServerMetadata(issuer: string): Promise<OAuthServerMetadata | null> {
+  for (const candidate of authServerMetadataUrls(issuer)) {
+    const metadata = await fetchJson(candidate) as OAuthServerMetadata | null;
+    if (metadata?.authorization_endpoint && metadata.token_endpoint) {
+      console.log(`[mcp-oauth] Auth Server Metadata found at ${candidate}`);
       return metadata;
     }
-  } catch {
-    // Not available
   }
-
   return null;
 }
 
 /**
  * Full OAuth discovery flow for an MCP server.
- *
- * 1. Try Protected Resource Metadata → get auth server URL
- * 2. Fetch Auth Server Metadata from that URL
- * 3. Fallback: try Auth Server Metadata directly on mcpUrl
- *
- * Returns null if the server does not require OAuth.
+ * Returns null if the server does not expose OAuth metadata.
  */
 export async function discoverOAuth(mcpUrl: string): Promise<DiscoveryCache | null> {
-  // Step 1: Protected Resource Metadata
   const prm = await discoverProtectedResource(mcpUrl);
-  const authServerUrl = prm?.authorizationServers?.[0];
+  const authServerUrl = prm?.authorizationServers[0];
 
-  // Step 2: Auth Server Metadata (prefer PRM-specified server, fallback to mcpUrl)
-  const targetUrl = authServerUrl || mcpUrl;
-  const metadata = await discoverAuthServerMetadata(targetUrl);
-
-  if (!metadata) {
-    // Last resort: try mcpUrl directly if we had an authServerUrl from PRM
-    if (authServerUrl) {
-      const fallback = await discoverAuthServerMetadata(mcpUrl);
-      if (fallback) {
-        return {
-          authServerUrl: mcpUrl,
-          authorizationEndpoint: fallback.authorization_endpoint,
-          tokenEndpoint: fallback.token_endpoint,
-          registrationEndpoint: fallback.registration_endpoint,
-          scopesSupported: prm?.scopes ?? fallback.scopes_supported,
-          discoveredAt: Date.now(),
-        };
-      }
-    }
-    return null;
+  // Pre-PRM servers (MCP spec 2025-03-26) serve metadata at the MCP origin root.
+  const mcpOrigin = new URL(mcpUrl).origin;
+  let issuer = authServerUrl ?? mcpUrl;
+  let metadata = await discoverAuthServerMetadata(authServerUrl ?? mcpOrigin);
+  if (!metadata && authServerUrl) {
+    metadata = await discoverAuthServerMetadata(mcpOrigin);
+    if (metadata) issuer = mcpUrl;
   }
+  if (!metadata) return null;
 
   return {
-    authServerUrl: authServerUrl || mcpUrl,
+    authServerUrl: issuer,
     authorizationEndpoint: metadata.authorization_endpoint,
     tokenEndpoint: metadata.token_endpoint,
     registrationEndpoint: metadata.registration_endpoint,
+    ...(metadata.revocation_endpoint && isFollowableMetadataUrl(metadata.revocation_endpoint)
+      ? { revocationEndpoint: metadata.revocation_endpoint }
+      : {}),
     scopesSupported: prm?.scopes ?? metadata.scopes_supported,
+    ...(prm?.resource ? { resource: prm.resource } : {}),
     discoveredAt: Date.now(),
   };
 }

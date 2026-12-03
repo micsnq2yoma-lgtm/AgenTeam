@@ -74,6 +74,118 @@ fn target_consumer_needs_cancel(
     session_changed || port_changed
 }
 
+/// Detach exactly the displayed conversation from its live or saved route. A later incoming message
+/// may establish a new conversation, while older transcripts remain available.
+#[tauri::command]
+pub async fn cmd_detach_channel_session<R: Runtime>(
+    app: AppHandle<R>,
+    agent_id: String,
+    channel_id: String,
+    session_key: String,
+    session_id: String,
+) -> Result<(), String> {
+    let agents = app.state::<ManagedAgents>();
+    let manager = app.state::<ManagedSidecarManager>();
+    let lifecycle = super::agent_channel_lifecycle_lock(&agent_id, &channel_id);
+    let channel_guard = lifecycle.lock().await;
+    let snapshot = {
+        let agents = agents.lock().await;
+        agents
+            .get(&agent_id)
+            .and_then(|a| a.channels.get(&channel_id))
+            .map(|ch| {
+                let bot = &ch.bot_instance;
+                (
+                    bot.peer_locks.clone(),
+                    bot.router.clone(),
+                    bot.health.clone(),
+                    bot.im_consumers.clone(),
+                )
+            })
+    };
+    let Some((peers, router, health, consumers)) = snapshot else {
+        let configured = super::read_agent_configs_from_disk()
+            .into_iter()
+            .any(|a| a.id == agent_id && a.channels.iter().any(|c| c.id == channel_id));
+        if !configured {
+            return Err("Channel removed; refresh and retry.".into());
+        }
+        health::detach_persisted_peer(
+            &health::agent_channel_health_path(&agent_id, &channel_id),
+            &session_key,
+            &session_id,
+        )?;
+        let _ = app.emit("agent:status-changed", ());
+        return Ok(());
+    };
+    drop(channel_guard);
+    let _peer = acquire_peer_operation_fence(&peers, &session_key).await;
+    let _channel = lifecycle
+        .try_lock()
+        .map_err(|_| "Channel is changing; retry.")?;
+    if !agents
+        .lock()
+        .await
+        .get(&agent_id)
+        .and_then(|a| a.channels.get(&channel_id))
+        .is_some_and(|ch| std::sync::Arc::ptr_eq(&ch.bot_instance.router, &router))
+    {
+        return Err("Channel restarted; refresh and retry.".into());
+    }
+    let replies = consumers
+        .lock()
+        .await
+        .get(&session_key)
+        .map(|h| h.reply_router.clone());
+    if let Some(replies) = replies {
+        if replies.lock().await.slot_count() > 0 {
+            return Err("Wait for the current channel reply before detaching.".into());
+        }
+    }
+    if !router
+        .lock()
+        .await
+        .get_peer_session(&session_key)
+        .is_some_and(|p| p.session_id == session_id)
+    {
+        return Err("The conversation binding changed; refresh and retry.".into());
+    }
+    let app_for_activity = app.clone();
+    let manager_for_activity = manager.inner().clone();
+    let id_for_activity = session_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::sidecar::start_background_completion(
+            &app_for_activity,
+            &manager_for_activity,
+            &id_for_activity,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let _projection = health.lock_active_sessions_projection().await;
+    let mut router = router.lock().await;
+    let mut prior = router.detach_peer(&session_key, &session_id)?;
+    let owner = SidecarOwner::Agent(session_key.clone());
+    if let Err(e) = release_session_sidecar(manager.inner(), &session_id, &owner).await {
+        router.upsert_peer_session(prior);
+        return Err(e);
+    }
+    if let Err(e) = health
+        .persist_active_sessions_snapshot(router.active_sessions(), router.peer_history())
+        .await
+    {
+        // Restore a dormant binding. Its old process lease has been released.
+        prior.sidecar_port = 0;
+        router.upsert_peer_session(prior);
+        return Err(e);
+    }
+    drop(router);
+    super::enqueue::retire_im_consumer(&consumers, manager.inner(), &session_key).await;
+    let _ = app.emit("agent:status-changed", ());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

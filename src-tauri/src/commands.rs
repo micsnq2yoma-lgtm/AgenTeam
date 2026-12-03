@@ -1129,7 +1129,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "85";
+const SYSTEM_SKILLS_VERSION: &str = "87";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1202,6 +1202,11 @@ const SYSTEM_SKILLS: &[&str] = &[
     "agenteam-user-profile",
     // v71: opt-in proactive reminders judged inside the heartbeat turn.
     "agenteam-proactive",
+    // v86: router for the optional external tool catalog. Its bundled
+    // catalog and vendored payloads must update with the app, and the
+    // install flow tracks the `agenteam capability` surface. Not required:
+    // disabling it only stops recommendations.
+    "agenteam-capability-finder",
     // v50: skill-creator promoted from utility → system skill. Its authoring
     // and evaluation workflow evolves with the bundled scripts, so existing
     // installs must receive updates instead of retaining the seed-once copy.
@@ -1705,7 +1710,9 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "85");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "87");
+        assert!(SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
+        assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(SYSTEM_SKILLS.contains(&"cuse"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"cuse"));
         assert!(SYSTEM_SKILLS.contains(&"agenteam-task-alignment"));
@@ -3386,12 +3393,6 @@ pub async fn cmd_fetch_provider_models(
         for (key, value) in headers {
             request = request.header(key, value);
         }
-    }
-
-    if provider_id == "tokendance" {
-        // Attribution is fixed by the native provider boundary; extra headers
-        // cannot change it, and no credentials are needed for the public list.
-        request = request.headers(crate::tokendance::attribution_headers());
     }
 
     let response = request.send().await.map_err(|e| {

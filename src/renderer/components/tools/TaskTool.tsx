@@ -9,6 +9,7 @@ import {
   isBackgroundSubagentTool,
   isSubagentCallRunning,
   isSubagentContainerRunning,
+  sanitizeSubagentCalls,
 } from '@/components/tools/subagentActivity';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
 import BashTool from '@/components/tools/BashTool';
@@ -496,11 +497,15 @@ const SubagentCallItem = memo(function SubagentCallItem({ call }: { call: Subage
     return call.inputJson ?? (call.input ? JSON.stringify(call.input, null, 2) : undefined);
   }, [call.inputJson, call.input]);
 
+  const safeName = typeof call.name === 'string' && call.name.trim().length > 0
+    ? call.name
+    : t('shell.toolChrome.labels.tool');
   const isCallRunning = isSubagentCallRunning(call);
-  const name = dshToolDisplayName(call.name);
+  const name = dshToolDisplayName(safeName) || safeName;
   const isFilePatchCall = name === 'Edit' || name === 'Write' || name === 'MultiEdit';
   const tool: ToolUseSimple = {
     ...call,
+    name: safeName,
     streamIndex: 0,
     parsedInput: call.parsedInput ?? (call.input as ToolUseSimple['parsedInput']),
   };
@@ -514,9 +519,9 @@ const SubagentCallItem = memo(function SubagentCallItem({ call }: { call: Subage
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex size-6 shrink-0 items-center justify-center rounded bg-[var(--accent-cool)]/10 text-[var(--accent-cool)]">
-            {getToolBadgeConfig(call.name).icon}
+            {getToolBadgeConfig(safeName).icon}
           </div>
-          <span className="min-w-0 truncate text-sm font-medium text-[var(--ink)]">{call.name}</span>
+          <span className="min-w-0 truncate text-sm font-medium text-[var(--ink)]">{safeName}</span>
         </div>
         {isCallRunning && (
           <div className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)]/10 px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
@@ -561,22 +566,37 @@ const SubagentCallItem = memo(function SubagentCallItem({ call }: { call: Subage
 // flow layout (cheap, fits naturally to content). For long traces we
 // virtualise via react-virtuoso so a Task with 500 subagent calls only
 // mounts the rows currently in view (~10) instead of all 500 at once.
-const TaskTraceList = memo(function TaskTraceList({ calls }: { calls: SubagentToolCall[] }) {
+const TaskTraceList = memo(function TaskTraceList({
+  calls,
+  omittedCount = 0,
+}: {
+  calls: SubagentToolCall[];
+  omittedCount?: number;
+}) {
   const { t } = useTranslation('chat');
+  const totalCount = calls.length + omittedCount;
   const itemContent = useCallback((index: number) => {
     const call = calls[index];
-    return <SubagentCallItem key={call.id} call={call} />;
+    return <SubagentCallItem key={call.id || `subagent-call-${index}`} call={call} />;
   }, [calls]);
 
   return (
     <div id="task-trace-content" className="pl-2 border-l-2 border-[var(--line)]">
       <div className="px-1 pb-2 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-        {t('shell.toolChrome.task.traceTitle', { count: calls.length })}
+        {t('shell.toolChrome.task.traceTitle', { count: totalCount })}
       </div>
-      {calls.length < TRACE_VIRTUALIZE_THRESHOLD ? (
+      {omittedCount > 0 && (
+        <div
+          data-subagent-omitted-notice="true"
+          className="mb-2 rounded-md border border-[var(--line-subtle)] bg-[var(--paper-inset)] px-2.5 py-1.5 text-xs text-[var(--ink-muted)]"
+        >
+          {t('shell.toolChrome.task.traceOmitted', { count: omittedCount })}
+        </div>
+      )}
+      {calls.length === 0 ? null : calls.length < TRACE_VIRTUALIZE_THRESHOLD ? (
         <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-          {calls.map(call => (
-            <SubagentCallItem key={call.id} call={call} />
+          {calls.map((call, index) => (
+            <SubagentCallItem key={call.id || `subagent-call-${index}`} call={call} />
           ))}
         </div>
       ) : (
@@ -701,11 +721,17 @@ export default function TaskTool({ tool }: TaskToolProps) {
       .join('\n\n');
   }, [parsedResult, tool.subagentLifecycle?.result]);
 
+  const { calls: sanitizedSubagentCalls, omittedCount: omittedSubagentCalls } = useMemo(
+    () => sanitizeSubagentCalls(tool),
+    [tool],
+  );
+
   if (!input) {
     return <div className="text-sm text-[var(--ink-muted)]">{t('shell.toolChrome.task.initializing')}</div>;
   }
 
-  const hasTrace = (tool.subagentCalls?.length ?? 0) > 0;
+  const totalTraceCount = sanitizedSubagentCalls.length + omittedSubagentCalls;
+  const hasTrace = totalTraceCount > 0;
 
   return (
     <div className="flex flex-col gap-3 text-sm select-none">
@@ -717,7 +743,7 @@ export default function TaskTool({ tool }: TaskToolProps) {
         {isRunning && effectiveStartTime ? (
           <TaskRunningStats
             startTime={effectiveStartTime}
-            stats={tool.taskStats ?? { toolCount: tool.subagentCalls?.length ?? 0, inputTokens: 0, outputTokens: 0 }}
+            stats={tool.taskStats ?? { toolCount: totalTraceCount, inputTokens: 0, outputTokens: 0 }}
             hasTrace={hasTrace}
             traceExpanded={traceExpanded}
             onToggleTrace={handleToggleTrace}
@@ -745,7 +771,7 @@ export default function TaskTool({ tool }: TaskToolProps) {
                 : lifecycleStatus === 'interrupted' ? 'stopped' : 'error',
               totalDurationMs: lifecycleDuration ?? undefined,
             }}
-            stats={tool.taskStats ?? { toolCount: tool.subagentCalls?.length ?? 0, inputTokens: 0, outputTokens: 0 }}
+            stats={tool.taskStats ?? { toolCount: totalTraceCount, inputTokens: 0, outputTokens: 0 }}
             hasTrace={hasTrace}
             traceExpanded={traceExpanded}
             onToggleTrace={handleToggleTrace}
@@ -754,10 +780,10 @@ export default function TaskTool({ tool }: TaskToolProps) {
           // PRD 0.2.27 — Codex collab cards have a nested trace but no JSON result
           // and may lack taskStartTime. Without this branch the trace toggle would
           // be unreachable. Synthesize a status-aware stats row so the toggle shows;
-          // toolCount falls back to subagentCalls length on history replay (no taskStats).
+          // toolCount falls back to subagentCalls total on history replay (no taskStats).
           <TaskCompletedStats
             result={{ status: isRunning ? 'pending' : (tool.isError ? 'error' : 'completed') }}
-            stats={tool.taskStats ?? { toolCount: tool.subagentCalls?.length ?? 0, inputTokens: 0, outputTokens: 0 }}
+            stats={tool.taskStats ?? { toolCount: totalTraceCount, inputTokens: 0, outputTokens: 0 }}
             hasTrace={hasTrace}
             traceExpanded={traceExpanded}
             onToggleTrace={handleToggleTrace}
@@ -767,7 +793,7 @@ export default function TaskTool({ tool }: TaskToolProps) {
 
       {/* Trace 内容 (展开时显示) */}
       {traceExpanded && hasTrace && (
-        <TaskTraceList calls={tool.subagentCalls!} />
+        <TaskTraceList calls={sanitizedSubagentCalls} omittedCount={omittedSubagentCalls} />
       )}
 
       {/* 2. 探索 Query / Prompt (第二块) */}
