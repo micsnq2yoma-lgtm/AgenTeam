@@ -6,7 +6,7 @@
 
 MyAgents 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供多 Tab 工作区；Rust/Tauri 拥有桌面生命周期、本地持久化与系统能力；Node.js Sidecar 通过 SessionEngine 接入 Claude Agent SDK 与外部 Agent Runtime。
 
-主要产品域包括对话与 Goal、Task 自动化、Agent Channel、Record/本地语音、文档转换、MCP/Skill/Plugin、内嵌终端与浏览器，以及 自建 AgentNet（跨设备网络）。
+主要产品域包括对话与 Goal、Task 自动化、Agent Channel、Record/云转写、文档转换、MCP/Skill/Plugin、内嵌终端与浏览器，以及 自建 AgentNet（跨设备网络）。
 
 ## 技术与进程边界
 
@@ -17,7 +17,7 @@ MyAgents 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供
 | 内置 Node.js v24 | Global/Session Sidecar、Plugin Bridge、MCP Server、CLI 与随 App 运行的 Node 工具 |
 | Claude Agent SDK / 外部 CLI Runtime | 具体模型会话和工具执行；只能经 SessionEngine 进入产品 Session |
 
-正常安装中的 MyAgents 自有 Node 服务使用随 App 发布的 Node.js v24，无需用户安装系统 Node。核心服务的资源缺失回退、CLI 的严格资源定位，以及用户工具的 PATH 优先级分别由对应启动入口决定，见 [Bundled Node](./tech_docs/bundled_node.md)。SDK native binary、Codex、Claude Code、CLIProxy、Document Worker 和 Media Worker 都是独立进程，不共享 Node 进程内状态。
+正常安装中的 MyAgents 自有 Node 服务使用随 App 发布的 Node.js v24，无需用户安装系统 Node。核心服务的资源缺失回退、CLI 的严格资源定位，以及用户工具的 PATH 优先级分别由对应启动入口决定，见 [Bundled Node](./tech_docs/bundled_node.md)。SDK native binary、Codex、Claude Code、CLIProxy、Document Worker 都是独立进程，不共享 Node 进程内状态。
 
 ## 全景架构
 
@@ -34,8 +34,8 @@ MyAgents 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供
 └──────────────┬───────────────────────┬───────────────────────┬───────────────┘
                │ HTTP/SSE proxy        │ Bridge local HTTP      │ private IPC
 ┌──────────────▼──────────────┐  ┌─────▼────────────────┐  ┌──▼───────────────┐
-│ Node.js Sidecars            │  │ Plugin Bridge       │  │ Document/Media  │
-│ Global × 1                  │  │ OpenClaw plugins    │  │ Workers         │
+│ Node.js Sidecars            │  │ Plugin Bridge       │  │ Document        │
+│ Global × 1                  │  │ OpenClaw plugins    │  │ Worker          │
 │ Session × active Session    │  │ independent process│  │ one workload    │
 └──────────────┬──────────────┘  └──────────────────────┘  └──────────────────┘
                │ SessionEngine facade
@@ -176,9 +176,9 @@ Task、Goal 与 Agent Channel 都复用 Product Session 和同一 Runtime queue�
 
 工作区文件 IO 属于 Rust/Tauri，不依赖 Sidecar。Runtime 产出的富媒体统一归一为 Tool Attachment 引用；用户附件、Tool Attachment 与 Record media 都通过受控资源协议投影给 WebView，二进制不进入普通控制面 JSON。
 
-DocumentProcessingManager 和 SpeechRecognitionManager 分别拥有全局队列、Worker generation、取消与结果发布；Document/Media Worker 只执行单次计算，不拥有队列、持久化或公开 artifact。共享 ONNX Runtime 与本地计算优先级由 Rust 应用级 owner 协调。
+DocumentProcessingManager 管理文档转换、OCR 的 Worker 与 ONNX Runtime。客户端云转写通过 Rust 账号服务访问团队 Hub，保存任务 ID 并轮询结果，Hub 管理识别服务与媒体解码。
 
-Record 的物理音轨与媒体时钟由 RecordingManager 持有；Media Worker 按来源处理回声、转录和人物证据。SpeechRecognitionManager 将 ASR、人物与后台标注匹配绑定为同一次处理，RecordStore 在锁内裁决最新人工事实并一次发布正文和人物。稳定人物属于当前 Record；模型编号、物理来源与真实身份不能互相替代，也不建立跨 Record 声纹库。
+RecordingManager 管理 Record 音轨与媒体时钟。RecordStore 在新转写完成后发布文稿和匿名说话人，历史文稿和人工归属仍可读取。
 
 详见 [Pit-of-Success](./tech_docs/pit_of_success.md)、[Tool Attachment](./tech_docs/tool_attachment_pipeline.md)、[文档转换](./tech_docs/document_processing.md) 和 [录音与语音识别](./tech_docs/recording_and_speech_recognition.md)。
 
@@ -214,7 +214,7 @@ AgenTeam 包含自建 AgentNet 的客户端。Node Sidecar 负责本机业务适
 | Skill 安装 | Node；受限 source snapshot、staging 与原子发布 | [Skill Marketplace](./guides/skill_marketplace.md) |
 | Tool Attachment | Node/Rust 数据面；统一 attachment wire、持久引用与安全读取 | [Tool Attachment](./tech_docs/tool_attachment_pipeline.md) |
 | Document Processing | Rust manager + 独立 Document Worker | [文档转换](./tech_docs/document_processing.md) |
-| Record / Speech | Rust RecordStore、RecordingManager、SpeechRecognitionManager + Media Worker | [录音与语音识别](./tech_docs/recording_and_speech_recognition.md) |
+| Record / Speech | Rust RecordStore、RecordingManager、云转写任务与 Hub 客户端 | [录音与语音识别](./tech_docs/recording_and_speech_recognition.md) |
 | Search | Rust SearchEngine；Session、Record 与工作区文件索引 | [搜索](./tech_docs/search_architecture.md) |
 | Knowledge Base | Rust `KnowledgeStore` 持有知识库、来源及元数据。Tauri 命令委托 Store，提交后广播供索引订阅。 | [知识库](./tech_docs/knowledge_base.md) |
 | Terminal / BrowserPanel | Rust native resource manager；绑定 exact Tab/resource generation | [DESIGN](./DESIGN.md)、[Pit-of-Success](./tech_docs/pit_of_success.md) |

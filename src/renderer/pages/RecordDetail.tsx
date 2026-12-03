@@ -42,12 +42,10 @@ import {
   type CloudRecordJob,
   recordTimeline,
   recordSpeechProjection,
-  recordTranscriptDelta,
   recordReassignSegmentSpeaker,
   recordRenameSpeaker,
   recordUpdateAudioMetadata,
   recordUpdateNote,
-  speechModelPackStatus,
 } from '@/api/recording';
 import { recordDelete, recordGet, recordSetArchived } from '@/api/taskCenter';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -66,10 +64,8 @@ import type {
   RecordingSnapshot,
   RecordTimelineItem,
   RecordTimelineProjection,
-  RecordTranscriptCursor,
   RecordTranscriptSegment,
   RecordSpeechProjection,
-  SpeechModelPackStatus,
 } from '@/../shared/types/record';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
@@ -77,7 +73,6 @@ import { useConfig } from '@/hooks/useConfig';
 import { hashPrivateIdentity, track } from '@/analytics';
 import { copyPlainText } from '@/utils/clipboard';
 import {
-  applyRecordTranscriptDelta,
   reconcileRecordSpeechProjection,
 } from '@/utils/recordTranscript';
 
@@ -189,26 +184,15 @@ function formatBytes(value: number): string {
 
 function transcriptionFailureHint(code?: string): string {
   switch (code) {
-    case 'SPEECH_WORKER_PROTOCOL_ERROR':
-      return 'records.transcriptFailedProtocolHint';
+    case 'SPEECH_LOCAL_ENGINE_REMOVED':
+      return 'records.localEngineRemoved';
     case 'SPEECH_CORRUPT_MEDIA':
     case 'SPEECH_UNSUPPORTED_CODEC':
       return 'records.transcriptFailedMediaHint';
     case 'SPEECH_PUBLISH_FAILED':
       return 'records.transcriptFailedPublishHint';
-    case 'SPEECH_WORKER_TIMEOUT':
     case 'SPEECH_DEADLINE_EXCEEDED':
       return 'records.transcriptFailedTimeoutHint';
-    case 'SPEECH_INFERENCE_FAILED':
-    case 'SPEECH_ASR_FAILED':
-    case 'SPEECH_ASR_OUTPUT_INVALID':
-    case 'SPEECH_VAD_FAILED':
-    case 'SPEECH_VAD_OUTPUT_INVALID':
-    case 'SPEECH_DIARIZATION_FAILED':
-    case 'SPEECH_MODEL_LOAD_FAILED':
-      return 'records.transcriptFailedInferenceHint';
-    case 'SPEECH_ASR_RESOURCE_LIMIT':
-      return 'records.transcriptFailedResourceHint';
     default:
       return 'records.transcriptFailedHint';
   }
@@ -276,9 +260,6 @@ export default function RecordDetail({
   const { transcript, diarization } = speechProjection;
   const [timeline, setTimeline] =
     useState<RecordTimelineProjection>(EMPTY_TIMELINE);
-  const [modelPack, setModelPack] = useState<SpeechModelPackStatus | null>(
-    null,
-  );
   const [noteDraft, setNoteDraft] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -339,11 +320,6 @@ export default function RecordDetail({
       : null,
   );
   const recordingChangeSequenceRef = useRef(0);
-  const transcriptPollEpochRef = useRef(0);
-  const transcriptCursorRef = useRef<RecordTranscriptCursor | undefined>(
-    undefined,
-  );
-  const transcriptDeltaQueueRef = useRef<Promise<void> | null>(null);
   const noteSubmitInFlightRef = useRef<Promise<boolean> | null>(null);
   const noteDraftRef = useRef('');
   const timelineScrollRef = useRef<HTMLDivElement>(null);
@@ -438,14 +414,12 @@ export default function RecordDetail({
         recordResult,
         speechResult,
         timelineResult,
-        modelResult,
       ] = await Promise.allSettled([
         recordGet(recordId),
         includeTranscript
           ? recordSpeechProjection(recordId)
           : Promise.resolve(undefined),
         recordTimeline(recordId),
-        speechModelPackStatus(),
       ]);
       if (refreshGenerationRef.current !== generation) return;
 
@@ -479,8 +453,6 @@ export default function RecordDetail({
       const projectionFailures: unknown[] = [];
       if (includeTranscript) {
         if (speechResult.status === 'fulfilled' && speechResult.value) {
-          transcriptPollEpochRef.current += 1;
-          transcriptCursorRef.current = undefined;
           const next = speechResult.value;
           setSpeechProjection((current) => reconcileRecordSpeechProjection(current, next));
           setSpeakerNameDrafts(Object.fromEntries((next.diarization?.speakers ?? [])
@@ -498,11 +470,6 @@ export default function RecordDetail({
       } else {
         projectionFailures.push(timelineResult.reason);
       }
-      if (modelResult.status === 'fulfilled') {
-        setModelPack(modelResult.value);
-      } else {
-        projectionFailures.push(modelResult.reason);
-      }
       setProjectionError(
         projectionFailures.length > 0
           ? projectionFailures[0] instanceof Error
@@ -519,40 +486,6 @@ export default function RecordDetail({
     void refresh();
     void requestSnapshot().catch(() => undefined);
   }, [refresh, requestSnapshot]);
-
-  const pullTranscriptDelta = useCallback(() => {
-    const epoch = transcriptPollEpochRef.current;
-    const previous = transcriptDeltaQueueRef.current ?? Promise.resolve();
-    const next = previous
-      .catch(() => undefined)
-      .then(async () => {
-        if (transcriptPollEpochRef.current !== epoch) return;
-        try {
-          const delta = await recordTranscriptDelta(
-            recordId,
-            transcriptCursorRef.current,
-          );
-          if (transcriptPollEpochRef.current !== epoch || !delta) return;
-          transcriptCursorRef.current = delta.cursor;
-          if (delta.state === 'recording_final' || delta.resetSnapshot?.state === 'recording_final') {
-            await refresh();
-          } else {
-            setSpeechProjection((current) => current.transcript?.state === 'recording_final' ? current : {
-              transcript: applyRecordTranscriptDelta(current.transcript, delta), diarization: null,
-            });
-          }
-        } catch {
-          // The 1.5 s recovery poll retries missed or failed notifications.
-        }
-      });
-    transcriptDeltaQueueRef.current = next;
-    void next.finally(() => {
-      if (transcriptDeltaQueueRef.current === next) {
-        transcriptDeltaQueueRef.current = null;
-      }
-    });
-    return next;
-  }, [recordId, refresh]);
 
   useEffect(() => {
     const next = initialRecordingSnapshot;
@@ -592,37 +525,19 @@ export default function RecordDetail({
       ({ payload }) => {
         if (payload.id !== recordId) return;
         if (payload.kind === 'transcript') {
-          void pullTranscriptDelta();
+          void refresh();
           return;
         }
-        // Notes and marks emit record:changed too. While capture is active,
-        // refresh metadata/timeline without resetting the incremental
-        // transcript cursor back to a full-journal read.
         void refresh(!snapshotRef.current);
       },
       controller.signal,
     );
     return () => controller.abort();
-  }, [applySnapshot, pullTranscriptDelta, recordId, refresh]);
+  }, [applySnapshot, recordId, refresh]);
 
   const isPaused = snapshot?.captureStatus === 'paused';
   const ownsCaptureSlot = ownsRecordingSlot(snapshot);
 
-  useEffect(() => {
-    if (!isActive || !ownsCaptureSlot) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      await pullTranscriptDelta();
-      if (!cancelled) timer = window.setTimeout(poll, 1_500);
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      transcriptPollEpochRef.current += 1;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [isActive, ownsCaptureSlot, pullTranscriptDelta]);
 
   const mediaDurationMs =
     snapshot?.mediaDurationMs ?? record?.audio?.mediaDurationMs ?? 0;
@@ -747,6 +662,13 @@ export default function RecordDetail({
       const next = await recordingStop(current);
       applySnapshot(next);
       await refresh();
+      if (next.captureStatus !== 'ready') return;
+      const account = await getHubAccountStatus().catch(() => null);
+      if (account?.state !== 'signedIn') {
+        toast.info(t('records.cloudSpeechLogin'));
+      } else if (config.cloudSpeechUploadConsent !== true) {
+        setSpeechConsentFor(recordId);
+      }
     } catch (error) {
       toast.error(
         t('records.controlFailed', {
@@ -756,7 +678,7 @@ export default function RecordDetail({
     } finally {
       setBusyAction(null);
     }
-  }, [applySnapshot, flushPendingNote, refresh, t, toast]);
+  }, [applySnapshot, config.cloudSpeechUploadConsent, flushPendingNote, recordId, refresh, t, toast]);
 
   const handleMark = useCallback(async () => {
     setBusyAction('mark');
@@ -1686,14 +1608,12 @@ export default function RecordDetail({
 
   const captureStatus = snapshot?.captureStatus ?? record?.audio?.captureStatus;
   const transcriptionStatus = record?.audio?.transcriptionStatus;
-  const liveTranscriptionFailed =
-    ownsCaptureSlot && transcriptionStatus === 'failed';
   const completedTranscriptionFailed =
     !ownsCaptureSlot && (transcriptionStatus === 'failed' || record?.audio?.diarizationStatus === 'failed');
   const diarizationStatus = record?.audio?.diarizationStatus;
   const processingSavedAudio = !ownsCaptureSlot && !completedTranscriptionFailed
     && (captureStatus === 'ready' || captureStatus === 'interrupted')
-    && (['queued', 'live', 'lagging', 'recovering', 'finalizing'].includes(transcriptionStatus ?? '')
+    && (['queued', 'finalizing'].includes(transcriptionStatus ?? '')
       || diarizationStatus === 'queued' || diarizationStatus === 'running');
   const savedProcessingLabel = processingSavedAudio
     ? diarizationStatus === 'running'
@@ -1722,9 +1642,6 @@ export default function RecordDetail({
               : processingSavedAudio || transcriptionStatus &&
                   [
                     'queued',
-                    'live',
-                    'lagging',
-                    'recovering',
                     'finalizing',
                   ].includes(transcriptionStatus)
                 ? t('records.processing')
@@ -2193,26 +2110,7 @@ export default function RecordDetail({
                 role="status"
                 aria-live="polite"
               >
-                {liveTranscriptionFailed
-                  ? t('records.transcriptLiveFailed')
-                  : savedProcessingLabel ?? (transcriptionStatus === 'lagging' ||
-                      transcript?.state === 'lagging'
-                    ? t('records.transcriptLagging')
-                    : transcriptionStatus === 'recovering' ||
-                        transcript?.state === 'recovering'
-                      ? t('records.transcriptRecovering')
-                      : ownsCaptureSlot
-                        ? t('records.transcriptLive')
-                        : transcriptionStatus &&
-                            [
-                              'queued',
-                              'live',
-                              'lagging',
-                              'recovering',
-                              'finalizing',
-                            ].includes(transcriptionStatus)
-                          ? t('records.transcriptPending')
-                          : null)}
+                {savedProcessingLabel}
               </span>
               <span ref={recordActionsAnchorRef} className="flex shrink-0">
                 <DropdownMenu
@@ -2259,14 +2157,6 @@ export default function RecordDetail({
               </button>
             </div>
           )}
-          {liveTranscriptionFailed && (
-            <div
-              role="status"
-              className="mb-3 rounded-[var(--radius-md)] bg-[var(--warning)]/10 px-3 py-2 text-sm text-[var(--ink-secondary)]"
-            >
-              {t('records.transcriptLiveFailedHint')}
-            </div>
-          )}
           {completedTranscriptionFailed && (
             <div
               role="status"
@@ -2274,7 +2164,7 @@ export default function RecordDetail({
             >
               <div className="min-w-0">
                 <span>
-                  {t(record?.transcriptionFailure?.stage === 'diarizing'
+                  {t(record?.transcriptionFailure?.code !== 'SPEECH_LOCAL_ENGINE_REMOVED' && record?.transcriptionFailure?.stage === 'diarizing'
                     ? 'records.diarizationFailedHint'
                     : transcriptionFailureHint(record?.transcriptionFailure?.code))}
                 </span>
@@ -2325,7 +2215,7 @@ export default function RecordDetail({
                 />
               )}
             </div>
-          ) : liveTranscriptionFailed ? null : showManualTranscription ? (
+          ) : showManualTranscription ? (
             <div className="flex min-h-48 flex-col items-center justify-center rounded-[var(--radius-lg)] bg-[var(--paper-inset)] p-6 text-center">
               <p className="text-sm text-[var(--ink-secondary)]">
                 {t('records.transcriptEmpty')}
@@ -2664,21 +2554,9 @@ export default function RecordDetail({
               system: true,
             }
           }
-          modelPackUsable={modelPack?.usable}
           busy={busyAction === 'sources'}
           onConfirm={handleSaveRecordingSources}
           onCancel={() => setShowSourceSettings(false)}
-          onOpenSpeechSettings={() => {
-            setShowSourceSettings(false);
-            window.dispatchEvent(
-              new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                detail: {
-                  section: 'mcp',
-                  officialToolId: 'speech-recognition',
-                },
-              }),
-            );
-          }}
         />
       )}
     </div>

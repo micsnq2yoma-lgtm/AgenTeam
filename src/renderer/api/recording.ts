@@ -18,10 +18,7 @@ import type {
   RecordTimelineDeleteInput,
   RecordTimelineProjection,
   RecordTextExportInput,
-  RecordTranscriptCursor,
-  RecordTranscriptDelta,
   RecordSpeechProjection,
-  SpeechModelPackStatus,
 } from '@/../shared/types/record';
 import { isTauriEnvironment } from '@/utils/browserMock';
 
@@ -102,13 +99,6 @@ export function recordSpeechProjection(
   revision?: number,
 ): Promise<RecordSpeechProjection> {
   return command('cmd_record_transcript', revision === undefined ? { id } : { id, revision });
-}
-
-export function recordTranscriptDelta(
-  id: string,
-  cursor?: RecordTranscriptCursor,
-): Promise<RecordTranscriptDelta | null> {
-  return command('cmd_record_transcript_delta', { id, cursor });
 }
 
 export function recordRenameSpeaker(
@@ -196,17 +186,8 @@ export async function recordCancelTranscription(recordId: string): Promise<void>
   await command('cmd_speech_record_cancel', { recordId });
 }
 
-export function speechModelPackStatus(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_status');
-}
 
-export function speechModelPackInstall(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_install');
-}
 
-export function speechModelPackRemove(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_remove');
-}
 
 export function recordMediaUrl(
   recordId: string,

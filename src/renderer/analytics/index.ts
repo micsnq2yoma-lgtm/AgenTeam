@@ -77,7 +77,6 @@ export type {
   RecordingRecoveryParams,
   SpeechProcessingFinishParams,
   RecordUseParams,
-  SpeechResourceMutationParams,
   SpeechAttachmentJobParams,
   AgentChannelMutationParams,
   AgentChannelToggleParams,

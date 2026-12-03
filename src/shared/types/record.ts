@@ -172,20 +172,6 @@ export interface RecordSpeechProjection {
   diarization: RecordDiarizationProjection | null;
 }
 
-export interface RecordTranscriptCursor {
-  journalBytes: number;
-  projectionRevision: number;
-}
-
-export interface RecordTranscriptDelta {
-  recordId: string;
-  projectionRevision: number;
-  state: string;
-  upserts: RecordTranscriptSegment[];
-  resetSnapshot?: RecordTranscriptSnapshot;
-  cursor: RecordTranscriptCursor;
-}
-
 export interface RecordSpeakerTurn {
   source?: RecordTranscriptSegment['track'];
   startSample: number;
@@ -329,28 +315,6 @@ export interface RecordTextExportInput {
 export interface RecordExportResult {
   destinationPath: string;
   bytes: number;
-}
-
-export type SpeechModelPackStatusKind =
-  | 'not_installed'
-  | 'checking'
-  | 'downloading'
-  | 'verifying'
-  | 'installing'
-  | 'removing'
-  | 'ready'
-  | 'update_available'
-  | 'error';
-
-export interface SpeechModelPackStatus {
-  status: SpeechModelPackStatusKind;
-  usable: boolean;
-  activeRevision?: string;
-  availableRevision: string;
-  downloadedBytes: number;
-  totalDownloadBytes: number;
-  installedModelBytes: number;
-  lastErrorCode?: string;
 }
 
 export type RecordArchiveFilter = 'active' | 'archived' | 'all';

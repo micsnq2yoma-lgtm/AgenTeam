@@ -12,12 +12,10 @@ import type { RecordingSourceSelection } from '@/../shared/types/record';
 interface Props {
   mode: 'start' | 'settings';
   initialSelection: RecordingSourceSelection;
-  modelPackUsable?: boolean;
   error?: string | null;
   busy?: boolean;
   onConfirm: (selection: RecordingSourceSelection) => void | Promise<void>;
   onCancel: () => void;
-  onOpenSpeechSettings: () => void;
 }
 
 function sourceErrorMessage(error: string, t: (key: string) => string): string {
@@ -42,12 +40,10 @@ function sourceErrorMessage(error: string, t: (key: string) => string): string {
 export default function RecordingSourceDialog({
   mode,
   initialSelection,
-  modelPackUsable,
   error,
   busy = false,
   onConfirm,
   onCancel,
-  onOpenSpeechSettings,
 }: Props) {
   const { t } = useTranslation('task');
   const [selection, setSelection] =
@@ -210,18 +206,6 @@ export default function RecordingSourceDialog({
             </p>
           )}
 
-          {modelPackUsable === false && (
-            <div className="rounded-[var(--radius-md)] bg-[var(--warning-bg)] px-3 py-2.5 text-xs leading-relaxed text-[var(--ink-secondary)]">
-              {t('records.recordingWithoutTranscript')}{' '}
-              <button
-                type="button"
-                onClick={onOpenSpeechSettings}
-                className="font-semibold text-[var(--accent-warm)] hover:underline"
-              >
-                {t('records.openSpeechTool')}
-              </button>
-            </div>
-          )}
 
           {error && (
             <div

@@ -131,8 +131,8 @@ For details:
 </myagents-cli-vision>`;
 
 const SECTION_SPEECH = `<myagents-cli-speech>
-AgenTeam can transcribe one audio or video attachment from the current
-Workspace with its local speech models. Use the required system skill
+AgenTeam can transcribe one supported audio attachment from the current
+Workspace through the team Hub after desktop sign-in and upload consent. Use the required system skill
 \`agenteam-speech-recognition\` when the user asks you to transcribe a local
 meeting, voice note, recording, or media attachment.
 

@@ -137,12 +137,6 @@ import {
   type ImageUnderstandingModelOption,
   type OfficialToolDefinition,
 } from '../../../shared/official-tools';
-import type { SpeechModelPackStatus } from '../../../shared/types/record';
-import {
-  speechModelPackInstall,
-  speechModelPackRemove,
-  speechModelPackStatus as readSpeechModelPackStatus,
-} from '@/api/recording';
 import { normalizeProxyScope } from '../../../shared/proxyScope';
 import type { ProxyScopeSettings } from '../../../shared/config-types';
 import { describeProxyScopeSummary } from './proxyScopePresentation';
@@ -866,9 +860,6 @@ export default function Settings({
   const [browserResourceStatus, setBrowserResourceStatus] =
     useState<BrowserResourceStatus | null>(null);
   const browserResourceOperationRef = useRef(false);
-  const [speechModelPackStatus, setSpeechModelPackStatus] =
-    useState<SpeechModelPackStatus | null>(null);
-  const speechModelPackOperationRef = useRef(false);
   const [showMcpForm, setShowMcpForm] = useState(false);
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
   // Dialog state for runtime not found
@@ -936,78 +927,6 @@ export default function Settings({
     toast,
   ]);
 
-  const refreshSpeechModelPackStatus = useCallback(async () => {
-    if (!isTauriEnvironment()) return;
-    try {
-      setSpeechModelPackStatus(await readSpeechModelPackStatus());
-    } catch (error) {
-      console.warn(
-        '[Settings] Failed to read speech model pack status:',
-        error,
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    if (mode !== 'capabilities' || !isTauriEnvironment()) return;
-    void refreshSpeechModelPackStatus();
-  }, [mode, refreshSpeechModelPackStatus]);
-
-  useEffect(() => {
-    if (
-      !speechModelPackStatus ||
-      ![
-        'checking',
-        'downloading',
-        'verifying',
-        'installing',
-        'removing',
-      ].includes(speechModelPackStatus.status)
-    )
-      return;
-    const interval = window.setInterval(() => {
-      void refreshSpeechModelPackStatus();
-    }, 500);
-    return () => window.clearInterval(interval);
-  }, [refreshSpeechModelPackStatus, speechModelPackStatus]);
-
-  const runSpeechModelPackInstall = useCallback(async () => {
-    if (!isTauriEnvironment() || speechModelPackOperationRef.current) return;
-    speechModelPackOperationRef.current = true;
-    setSpeechModelPackStatus((current) =>
-      current
-        ? { ...current, status: 'checking', lastErrorCode: undefined }
-        : current,
-    );
-    try {
-      setSpeechModelPackStatus(await speechModelPackInstall());
-    } catch (error) {
-      console.warn('[Settings] Speech model pack install failed:', error);
-      toast.error(tSettings('toolbox.speechResource.operationFailed'));
-      await refreshSpeechModelPackStatus();
-    } finally {
-      speechModelPackOperationRef.current = false;
-    }
-  }, [refreshSpeechModelPackStatus, tSettings, toast]);
-
-  const runSpeechModelPackRemove = useCallback(async () => {
-    if (!isTauriEnvironment() || speechModelPackOperationRef.current) return;
-    speechModelPackOperationRef.current = true;
-    setSpeechModelPackStatus((current) =>
-      current
-        ? { ...current, status: 'removing', lastErrorCode: undefined }
-        : current,
-    );
-    try {
-      setSpeechModelPackStatus(await speechModelPackRemove());
-    } catch (error) {
-      console.warn('[Settings] Speech model pack removal failed:', error);
-      toast.error(tSettings('toolbox.speechResource.removeFailed'));
-      await refreshSpeechModelPackStatus();
-    } finally {
-      speechModelPackOperationRef.current = false;
-    }
-  }, [refreshSpeechModelPackStatus, tSettings, toast]);
 
   // Whether any provider is available (for "AI 小助理安装" button)
   const showAiInstallButton = useMemo(
@@ -4960,7 +4879,6 @@ export default function Settings({
               [IMAGE_UNDERSTANDING_TOOL_ID]: visionToolNeedsConfig,
             }}
             browserResourceStatus={browserResourceStatus}
-            speechModelPackStatus={speechModelPackStatus}
             onAddMcp={() => {
               resetMcpForm();
               setShowMcpForm(true);
@@ -4972,12 +4890,6 @@ export default function Settings({
             onToggleOfficialTool={handleOfficialToolToggle}
             onInstallBrowserResource={() => {
               void runBrowserResourceInstall();
-            }}
-            onInstallSpeechModelPack={() => {
-              void runSpeechModelPackInstall();
-            }}
-            onRemoveSpeechModelPack={() => {
-              void runSpeechModelPackRemove();
             }}
           />
         )}
