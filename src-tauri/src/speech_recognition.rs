@@ -1091,14 +1091,25 @@ impl SpeechRecognitionManager {
         source_path: &str,
         output_root: Option<&str>,
     ) -> Result<SpeechJob, &'static str> {
+        let checkpoint = tauri::async_runtime::block_on(self.new_cloud_checkpoint())
+            .map_err(|code| cloud_attachment::admission_error(&code))?;
+        self.admit_cloud_attachment(initiator_session_id, workspace_identity, source_path, output_root, checkpoint)
+    }
+
+    fn admit_cloud_attachment(
+        self: &Arc<Self>,
+        initiator_session_id: &str,
+        workspace_identity: &Path,
+        source_path: &str,
+        output_root: Option<&str>,
+        checkpoint: cloud::CloudCheckpoint,
+    ) -> Result<SpeechJob, &'static str> {
         validate_session_id(initiator_session_id)?;
         let workspace_text = workspace_identity
             .to_str()
             .ok_or("SPEECH_PATH_ENCODING_UNSUPPORTED")?;
         let workspace =
             validate_workspace_root(workspace_text).map_err(|_| "SPEECH_WORKSPACE_UNSAFE")?;
-        let checkpoint = tauri::async_runtime::block_on(self.new_cloud_checkpoint())
-            .map_err(|code| cloud_attachment::admission_error(&code))?;
         let (source_path, source_file) =
             open_workspace_regular_file_no_follow(&workspace, source_path, "speech source")
                 .map_err(|_| "SPEECH_SOURCE_UNSAFE")?;
@@ -7975,6 +7986,52 @@ mod tests {
             ),
             Err("SPEECH_SOURCE_CHANGED".into())
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cloud_attachment_uploads_once_and_publishes_to_its_session_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let service = manager(&temp);
+        let hub = crate::hub_account::tests::Fixture::new().await;
+        let account = hub.signed_in().await;
+        let input = workspace.path().join("fixture.flac");
+        fs::write(&input, b"fLaCsynthetic").unwrap();
+        fs::write(service.root.parent().unwrap().join("config.json"), br#"{"cloudSpeechUploadConsent":true}"#).unwrap();
+        let checkpoint = cloud::CloudCheckpoint {
+            owner: account.speech_owner().await.unwrap(), key: Uuid::new_v4(), remote_id: None,
+            retry_at: None, cancel_requested: false,
+        };
+        let job = service.admit_cloud_attachment("caller", workspace.path(), "fixture.flac", None, checkpoint).unwrap();
+        // The original attachment may move after admission. Its pinned bytes remain authoritative.
+        fs::remove_file(input).unwrap();
+        let (claimed, generation) = service.claim_next_job(&job.job_id, 1).unwrap().unwrap();
+        service.run_cloud_with_account(&claimed, generation, &account).await;
+        assert_eq!(hub.speech_counts(), (1,0));
+        assert!(service.get_agent_job("other-session", &job.job_id).is_err());
+        drop(service);
+
+        let restored = manager(&temp);
+        {
+            let mut state = restored.state.lock().unwrap();
+            let checkpoint = state.jobs.get_mut(&job.job_id).unwrap().cloud.as_mut().unwrap();
+            assert!(checkpoint.remote_id.is_some());
+            checkpoint.retry_at = None;
+        }
+        let (claimed, generation) = restored.claim_next_job(&job.job_id, 1).unwrap().unwrap();
+        restored.run_cloud_with_account(&claimed, generation, &account).await;
+        let done = restored.get_agent_job("caller", &job.job_id).unwrap();
+        assert_eq!(done.state, SpeechJobState::Succeeded);
+        assert!(done.error.is_none());
+        assert!(done.metrics.is_none());
+        assert!(done.output.artifact_available);
+        assert_eq!(hub.speech_counts(), (1,0));
+        let json = fs::read(done.output.transcript_json_path.unwrap()).unwrap();
+        let transcript: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(transcript["provenance"]["provider"], "hub");
+        assert!(transcript["provenance"].get("modelPackRevision").is_none());
+        assert!(transcript["segments"].is_array());
+        assert!(!restored.root.join("private").join(&job.job_id).exists());
     }
 
     #[test]
