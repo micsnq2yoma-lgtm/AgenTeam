@@ -851,7 +851,9 @@ impl Drop for SensitiveLiveText {
 #[serde(rename_all = "camelCase")]
 pub struct RecordSpeechProvenance {
     pub provider: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_pack_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub onnx_runtime_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub algorithm_revision: Option<String>,
@@ -2102,6 +2104,9 @@ impl RecordStore {
         let diarization = if let Some(file) = history("diarization") {
             let result = read_owned_diarization_result(id, &stored.path, audio, file)?;
             let snapshot = history("overrides").ok_or("Missing historical speaker corrections")?;
+            if !SpeechProjectionKind::OverrideSnapshot.accepts_path(&snapshot.path) {
+                return Err("Historical speaker corrections path is invalid".into());
+            }
             let path = resolve_plain_record_artifact(&stored.path, Path::new(&snapshot.path))?;
             let bytes = read_bounded_regular_file(&path, DIARIZATION_OVERRIDES_MAX_BYTES)?;
             if bytes.len() as u64 != snapshot.size_bytes
@@ -3179,11 +3184,14 @@ fn read_record_directory_inner(
                     SpeechProjectionKind::Diarization => {
                         read_owned_diarization_result(&manifest.id, path, audio, artifact).is_ok()
                     }
+                    // Override snapshots are published only under a versioned history kind.
+                    SpeechProjectionKind::OverrideSnapshot => false,
                 });
             if !valid {
                 match kind {
                     SpeechProjectionKind::Transcript => stale_transcript = true,
                     SpeechProjectionKind::Diarization => stale_diarization = true,
+                    SpeechProjectionKind::OverrideSnapshot => {}
                 }
             }
             valid
@@ -3445,6 +3453,16 @@ fn validate_audio_discussion_document_artifact(
 }
 
 fn validate_speech_provenance(provenance: &RecordSpeechProvenance) -> Result<(), String> {
+    if provenance.provider == "hub" {
+        return if provenance.model_pack_revision.is_empty()
+            && provenance.onnx_runtime_version.is_empty()
+            && provenance.algorithm_revision.is_none()
+        {
+            Ok(())
+        } else {
+            Err("Cloud speech cannot declare a local runtime".into())
+        };
+    }
     if provenance
         .algorithm_revision
         .as_ref()
@@ -4399,20 +4417,20 @@ impl SpeechProjectionKind {
         }
     }
 
-    fn paths(self) -> (&'static str, &'static str, &'static str) {
+    fn paths(self) -> (Option<&'static str>, &'static str, &'static str) {
         match self {
             Self::Transcript => (
-                "transcript/snapshot.json",
+                Some("transcript/snapshot.json"),
                 "transcript/snapshot-",
                 "transcript/recording-final+json",
             ),
             Self::Diarization => (
-                "diarization/result.json",
+                Some("diarization/result.json"),
                 "diarization/result-",
                 "diarization/model-projection+json",
             ),
             Self::OverrideSnapshot => (
-                "diarization/unused-snapshot-path",
+                None,
                 "diarization/overrides-",
                 "diarization/override-snapshot+json",
             ),
@@ -4421,7 +4439,7 @@ impl SpeechProjectionKind {
 
     fn accepts_path(self, path: &str) -> bool {
         let (legacy, prefix, _) = self.paths();
-        path == legacy
+        Some(path) == legacy
             || path
                 .strip_prefix(prefix)
                 .and_then(|name| name.strip_suffix(".json"))
@@ -7086,9 +7104,20 @@ mod tests {
             }]
         );
         let restarted = store_at(temp.path());
-        let archived = restarted.read_speech_revision(&id, previous_revision).await.unwrap();
-        assert_eq!(archived.transcript.unwrap().processing_id.as_deref(), Some("processing-second"));
-        assert_eq!(archived.diarization.unwrap().speakers[0].custom_name.as_deref(), Some("Latest synthetic name"));
+        let archived = restarted
+            .read_speech_revision(&id, previous_revision)
+            .await
+            .unwrap();
+        assert_eq!(
+            archived.transcript.unwrap().processing_id.as_deref(),
+            Some("processing-second")
+        );
+        assert_eq!(
+            archived.diarization.unwrap().speakers[0]
+                .custom_name
+                .as_deref(),
+            Some("Latest synthetic name")
+        );
         assert_eq!(
             restarted
                 .read_diarization_projection(&id)
@@ -7097,6 +7126,59 @@ mod tests {
                 .unwrap(),
             projection
         );
+        let cloud = RecordSpeechProvenance {
+            provider: "hub".into(),
+            model_pack_revision: String::new(),
+            onnx_runtime_version: String::new(),
+            algorithm_revision: None,
+        };
+        let baseline = restarted.prepare_speech_processing(&id).await.unwrap();
+        restarted
+            .commit_speech_processing(
+                &baseline,
+                "cloud-exact",
+                segments(),
+                Some(turns(42)),
+                vec![],
+                cloud.clone(),
+            )
+            .await
+            .unwrap();
+        let matching = restarted
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            matching.speakers[0].custom_name.as_deref(),
+            Some("Latest synthetic name")
+        );
+        assert!(matching.conflicts.is_empty());
+
+        let baseline = restarted.prepare_speech_processing(&id).await.unwrap();
+        let mut competing = turns(42);
+        competing.extend(turns(43));
+        restarted
+            .commit_speech_processing(
+                &baseline,
+                "cloud-ambiguous",
+                segments(),
+                Some(competing),
+                vec![],
+                cloud,
+            )
+            .await
+            .unwrap();
+        let ambiguous = restarted
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(ambiguous
+            .speakers
+            .iter()
+            .all(|speaker| speaker.custom_name.is_none()));
+        assert_eq!(ambiguous.conflicts.len(), 1);
     }
 
     #[tokio::test]
@@ -7810,12 +7892,12 @@ mod tests {
                 let (id, root) = speech_projection_fixture(&store).await;
                 let (relative, kind) = if diarization {
                     (
-                        "diarization/result.json",
+                        Some("diarization/result.json"),
                         "diarization/model-projection+json",
                     )
                 } else {
                     (
-                        "transcript/snapshot.json",
+                        Some("transcript/snapshot.json"),
                         "transcript/recording-final+json",
                     )
                 };

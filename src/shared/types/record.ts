@@ -141,8 +141,8 @@ export interface RecordChange {
 export interface RecordSpeechProvenance {
   algorithmRevision?: string;
   provider: string;
-  modelPackRevision: string;
-  onnxRuntimeVersion: string;
+  modelPackRevision?: string;
+  onnxRuntimeVersion?: string;
 }
 
 export interface RecordTranscriptSegment {
