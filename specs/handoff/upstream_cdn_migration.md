@@ -9,7 +9,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 1. **全部改为自己托管**：服务器已由你配置好，路径结构**与上游不同**，以你的服务器为准。
 2. **用我们自己的密钥重签**：客户端内置的组件信任根从上游公钥换成我们自己的新公钥。上游公钥从客户端移除，不保留双信任根。
 3. **法律文档里的署名不改**（`LICENSE`、`NOTICE`、商业授权说明等里面出现的 MyAgents 一律保留）。
-4. **Cuse 不再由你迁移**（2026-12-03 用户决定）：改为镜像到 AgenTeam 仓库自己的 GitHub Release，由主线开发完成，见 [`myagents_removal/ASSESSMENT.md`](./myagents_removal/ASSESSMENT.md) §5。下表 D 行跳过。你的范围是 Managed Codex 运行时与 CLIProxy。
+4. **Cuse 仍在你的范围**（2026-12-03 用户最终决定：放自建下载服务器，撤销此前“镜像到 GitHub Release”的判断）。目标 feed 为 `https://download.agenteamhub.com/components/cuse/bundles`，沿用你的离线重定位 PR（只改清单四个 URL，ZIP 字节不变）。该 PR 与 main 有文档冲突：请 rebase 到最新 main，冲突处以你的版本为准，并保持“先合 L3、后合 L1”的顺序。
 5. **语音模型包和反馈二维码不迁移**：二维码路由已删除（`dev/remove-speech-qr` 分支）；本地语音引擎将整体移除、改由 Hub 转写，见 [`cloud_speech/PROPOSAL.md`](./cloud_speech/PROPOSAL.md)。下表和后文涉及语音的条目由那个任务一并删除，你**不要**迁移或重签它们；如果你先开工，跳过这些文件即可。
 
 **不在本次范围**：
@@ -65,7 +65,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 | A | Managed Codex 运行时 | 运行期下载 | `src-tauri/src/managed_codex.rs`：`RUNTIME_SETS_BASE_URL`、`DOWNLOAD_HOST`（26、28 行），清单 URL 拼法见 `manifest_url_for_platform`（约 212 行）；`src/shared/config-types.ts` 约 896 行的 `manifestBaseUrl` | 每平台 `manifest-v1.json` + `.sig`，制品自身另有 `.sig` | 用**新私钥重签**的每平台清单、签名和制品 |
 | B | CLIProxy | 运行期下载；构建期预置 | `src-tauri/src/cliproxy/manifest.rs`：远端清单 URL（12 行），制品 URL 的主机校验（约 150 行）；`scripts/prepare-cliproxy.mjs` 第 23 行要求制品 URL 精确匹配 | `manifest-v1.json` + `.sig`；**制品 URL 写在签名清单里** | 用新私钥重签的清单（里面的制品 URL 要指向新服务器）、制品 |
 | ~~C~~ | ~~语音模型包~~（不迁移，随本地引擎删除） | 运行期下载 | `src-tauri/src/speech_model_pack_manager.rs`：`MODEL_SETS_BASE_URL`、`MODEL_DOWNLOAD_HOST`（33–34 行）；`src-tauri/media-worker/src/model_pack_source.rs`：`valid_first_party_source_url`（约 703 行）硬编码 `models/speech/assets/sha256/{sha}/` 前缀 | 模型集 `manifest.json` + `.sig`；资产按 SHA256 内容寻址 | 重签的模型集清单；所有资产（文件名和 SHA256 不变） |
-| ~~D~~ | ~~Cuse Skill+CLI~~（改由主线镜像到 GitHub Release，不在你的范围） | 仅构建期 | `scripts/prepare-cuse-bundle.mjs`（`FEED`，第 10 行）；`scripts/cuse-release-lock.json` | 无签名，靠锁文件里的 size + SHA256 | 原样镜像 `cuse/bundles/releases/v0.4.8/` 下的清单与 ZIP（字节不变，锁里的 SHA256 才能对上） |
+| D | Cuse Skill+CLI（仍在你的范围，见开头第 4 条） | 仅构建期 | `scripts/prepare-cuse-bundle.mjs`（`FEED`，第 10 行）；`scripts/cuse-release-lock.json` | 无签名，靠锁文件里的 size + SHA256 | 原样镜像 `cuse/bundles/releases/v0.4.8/` 下的清单与 ZIP（字节不变，锁里的 SHA256 才能对上） |
 | ~~E~~ | ~~反馈二维码图片~~（已删除） | 运行期 | `src/server/routes/qr-code-asset.ts` 第 22 行；上传脚本 `upload_qr_code.sh` | 无 | 一张图片；或者下线这个功能（见 §6） |
 
 ### 3.1 需要随之修改的位置（非组件代码）
@@ -145,7 +145,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 
 ## 6. 需要你和用户确认的点
 
-- **Cuse（D）**：已移出你的范围，由主线镜像到 GitHub Release。
+- **Cuse（D）**：仍在你的范围；离线重定位方案见你的 PR，合并时清单与锁以该 PR 为准。
 - **路径布局**：如果新服务器的清单结构和上游不一样（不只是 URL 前缀不同，字段或文件名也变了），清单解析代码也要改。那就超出了"换主机"的范围，先停下来和用户讨论。
 
 ## 7. 交付
@@ -164,7 +164,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 把下面整段复制给负责下载服务器的协作者：
 
 ```text
-你负责把 AgenTeam 的可下载组件从上游 download.myagents.io 迁到我们自己的下载服务器，并把客户端的组件签名信任根换成我们自己的新密钥。服务器由你配置，你知道新域名和路径布局；用户已确认：全部自己托管、用自己的密钥重签、法律文档署名不改；Cuse 不在你的范围（主线改为镜像到自己的 GitHub Release），语音模型包和反馈二维码不迁移（二维码已删除，本地语音引擎由另一位协作者整体删除）。
+你负责把 AgenTeam 的可下载组件从上游 download.myagents.io 迁到我们自己的下载服务器，并把客户端的组件签名信任根换成我们自己的新密钥。服务器由你配置，你知道新域名和路径布局；用户已确认：全部自己托管、用自己的密钥重签、法律文档署名不改；Cuse 仍在你的范围（目标 feed 为 https://download.agenteamhub.com/components/cuse/bundles），语音模型包和反馈二维码不迁移（二维码已删除，本地语音引擎由另一位协作者整体删除）。
 
 先读（AgenTeam 仓库 main 分支）：
 1. 根目录 CLAUDE.md
@@ -172,7 +172,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 3. specs/tech_docs/managed_cliproxy.md、specs/tech_docs/cuse_bundle.md、src-tauri/src/resource_signature_core.rs
 
 要点：
-- 范围只有 Managed Codex 运行时、CLIProxy 两项；Cuse 改由主线镜像到 GitHub Release，语音模型包由另一个分支删除，这些文件都跳过。
+- 范围是 Managed Codex 运行时、CLIProxy、Cuse 三项；语音模型包由另一个分支删除，其文件都跳过。
 - 新组件密钥必须与应用更新（updater）密钥不同，有测试守着；打包脚本读的 TAURI_SIGNING_PRIVATE_KEY 名字容易与 CI 的 updater secret 混淆，按文档建议改名。
 - 私钥只留在你本地或发布环境 secret 里，绝不提交、不贴到任何对话或 issue；公钥可以提交。
 - 先在服务器发布重签后的清单和制品并本地验签，再改客户端；主机和信任根编译进二进制，不做成运行时可配置。

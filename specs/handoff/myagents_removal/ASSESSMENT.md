@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | 托管 Codex 运行时 | 运行时从 `download.myagents.io` 下载上游重打包、上游私钥签名的制品 | 能 | 改为直接下载 OpenAI 官方 npm 平台包，用写死在仓库里的 sha512 校验 | 是 |
 | CLIProxy | 随包基线已来自官方 GitHub Release；`download.myagents.io` 只用于线上组件更新 | 能 | 删除线上更新通道，随 App 发版升级 | 否 |
-| Cuse | 打包时从 `download.myagents.io` 下载最新版，构建失败即中断 | 能（Apache-2.0，可再分发） | 固定版本镜像到我们自己的 GitHub Release，锁文件写死 sha256 | 是 |
+| Cuse | 打包时从 `download.myagents.io` 下载最新版，构建失败即中断 | 能（Apache-2.0，可再分发） | 固定版本放到协作者自建的下载服务器（2026-12-03 改判，见 §5），锁文件写死 sha256 | 是 |
 | 语音模型包 | 运行时从 `download.myagents.io` 下载 | 已在计划中 | 随 `cloud_speech` S4 删除，无需单独处理 | 否 |
 | **TokenDance 归因（新发现）** | 每个请求带 `X-App-URL: https://myagents.io`，授权时 `app_url=https://myagents.io`、`key_name=MyAgents` | 能 | 已决定删除整个 Provider（见 §5），归因随之消失 | 否 |
 | 零散引用 | 日志过滤 `analytics.myagents.io`、atmer 模板 README 链接 `myagents.ai`、测试数据里的 myagents 域名 | 能 | 直接清理 | 否 |
@@ -132,7 +132,7 @@ TokenDance 是上游的合作模型服务商。我们发出的每个请求都声
 | 期 | 内容 | 依赖 |
 |---|---|---|
 | P0 | 删除 CLIProxy 线上更新通道；§1.7 零散清理；~~TokenDance 改标识~~（已改为删除 Provider，见 §5） | 无，可马上做 |
-| P1 | Codex 改为官方 npm + 锁文件哈希；Cuse 镜像到自己的 Release；删除 CSP 中的上游域名；作废 `upstream_cdn_migration.md` | 用户确认 §4-1、§4-2 |
+| P1 | Codex 改为官方 npm + 锁文件哈希；Cuse 随自建服务器发布；删除 CSP 中的上游域名；作废 `upstream_cdn_migration.md` | 用户确认 §4-1、§4-2 |
 | P2 | 第四类按类改名：crate → env / header（原子 + 双读）→ URL scheme（旧名保留为别名）→ 提示词标签（双认）→ localStorage（迁移）→ 函数 / 文件名 → 文档；每步一个提交；最后接入 §2.4 守卫 | S4 合并；用户确认 §4-4 |
 
 P2 规模估计：约 700 个文件、每步都要跑全量测试（含 Rust）。按类分 6–8 个提交，在一个分支里完成后整体合并。
@@ -151,7 +151,7 @@ P2 规模估计：约 700 个文件、每步都要跑全量测试（含 Rust）�
 |---|---|---|
 | 托管 Codex | **继续自建服务器**（不采用 npm 方案） | 保留在 [`upstream_cdn_migration.md`](../upstream_cdn_migration.md) 协作者范围内 |
 | CLIProxy | 既然自建服务器和组件签名密钥都会有，**一并留在协作者范围**，线上更新通道改指向自建服务器；不再单独删除 | 同上；§1.3 的"删除线上更新通道"作废 |
-| Cuse | **镜像到本仓库自己的 GitHub Release** | 从协作者范围移出，由我们实现（P1） |
+| Cuse | ~~镜像到 GitHub Release~~ → **改判：放自建下载服务器**（`https://download.agenteamhub.com/components/cuse/bundles`，2026-12-03 用户再次决定） | 回到协作者范围，沿用 PR #10 的离线重定位方案（只改清单四个 URL，ZIP 字节不变）；清理任务不再做 Cuse 镜像 |
 | 上游移植 | **不再移植上游，内部标识一次改完** | §2.3 的映射脚本不做；P2 在 S4 合并后执行，接入 §2.4 守卫 |
 | C2 | Rust 持有钥匙串 + 仅 Sidecar 可用的独立凭据通道 | 见 `specs/handoff/connector_catalog/PROPOSAL.md` §9 |
 | TokenDance | **B：删除 Provider** | 预设、授权、余额 / 充值与归因头整体删除；启动时清除旧用户 `config.json` 中的残留（含 API Key），见 `third_party_providers.md`「已下线的 Provider」。§2 改名不再需要为归因标识设例外 |
