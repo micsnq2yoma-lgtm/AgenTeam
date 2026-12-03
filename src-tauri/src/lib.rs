@@ -30,6 +30,7 @@ pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
 pub mod hub_account;
+mod mail_service;
 pub mod subscription_quota;
 pub mod i18n;
 pub mod im;
