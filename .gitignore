@@ -48,6 +48,8 @@ npm-debug.log*
 # Codex CLI
 .context/
 .agents/
+# Built-in plugin marketplace index (Codex layout) is source, not local Codex state.
+!src/renderer/plugin-marketplace/.agents/
 
 # Tauri / Rust
 src-tauri/target/
