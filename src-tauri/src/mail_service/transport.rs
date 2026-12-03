@@ -292,6 +292,7 @@ impl ImapTransport {
         let section =
             Section::HeaderFields(None, Vec1::try_from(fields).map_err(|_| protocol_error())?);
         let items = vec![
+            MessageDataItemName::Uid,
             MessageDataItemName::Flags,
             MessageDataItemName::BodyExt {
                 section: Some(section),
@@ -313,11 +314,15 @@ impl ImapTransport {
             )
             .map_err(|error| self.map_error(&error))?;
         let mut out = Vec::new();
-        for (uid, entries) in fetched.data {
+        // The map is keyed by the message *sequence number*, which differs from
+        // the UID on any real mailbox; the UID is carried inside each entry.
+        for (_sequence_number, entries) in fetched.data {
+            let mut uid: Option<NonZeroU32> = None;
             let mut unread = true;
             let mut header: &[u8] = &[];
             for entry in entries.as_ref() {
                 match entry {
+                    MessageDataItem::Uid(value) => uid = Some(*value),
                     MessageDataItem::Flags(flags) => {
                         unread = !flags
                             .iter()
@@ -329,6 +334,9 @@ impl ImapTransport {
                     _ => {}
                 }
             }
+            let Some(uid) = uid else {
+                continue;
+            };
             out.push(summary_from_header(uid.get(), header, unread));
         }
         // Newest first: higher UIDs arrived later.

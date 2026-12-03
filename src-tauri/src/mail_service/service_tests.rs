@@ -74,6 +74,39 @@ fn raw_messages() -> BTreeMap<u32, Vec<u8>> {
             .to_vec();
     big.extend(std::iter::repeat_n(b'x', 150_000));
     messages.insert(3, big);
+    // Real servers send this shape (seen on 163): an EMPTY text/plain part and
+    // the whole content in text/html.
+    messages.insert(
+        5,
+        concat!(
+            "From: News <news@example.invalid>
+",
+            "Subject: Newsletter
+",
+            "Message-ID: <news@example.invalid>
+",
+            "MIME-Version: 1.0
+",
+            "Content-Type: multipart/alternative; boundary=alt
+
+",
+            "--alt
+Content-Type: text/plain; charset=utf-8
+
+
+",
+            "--alt
+Content-Type: text/html; charset=utf-8
+
+",
+            "<html><body><p>Hello <b>world</b></p><p>Second line</p></body></html>
+",
+            "--alt--
+"
+        )
+        .as_bytes()
+        .to_vec(),
+    );
     messages.insert(
         4,
         b"From: a@example.invalid\r\nSubject: Re: Already\r\nMessage-ID: <re@example.invalid>\r\n\r\nbody\r\n".to_vec(),
@@ -333,6 +366,26 @@ fn reading_returns_untrusted_text_headers_and_a_sanitized_attachment_list() {
     assert_eq!(view.attachments[1].name, "report.csv");
     assert!(!view.attachments[1].executable);
     assert_eq!(view.attachments[1].content_type, "text/csv");
+}
+
+#[test]
+fn an_empty_plain_part_falls_back_to_the_html_text_instead_of_a_blank_message() {
+    let f = fixture();
+    let view = f.service.read("gmail-work", None, 5).unwrap();
+    assert!(
+        view.text.contains("Hello") && view.text.contains("world"),
+        "{:?}",
+        view.text
+    );
+    assert!(view.text.contains("Second line"));
+    assert!(
+        !view.text.contains('<'),
+        "markup must be stripped: {:?}",
+        view.text
+    );
+    // A real plain body still wins over the HTML part.
+    let plain = f.service.read("gmail-work", None, 1).unwrap();
+    assert!(plain.text.contains("Please pay."));
 }
 
 #[test]

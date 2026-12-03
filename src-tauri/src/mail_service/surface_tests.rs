@@ -25,6 +25,12 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Source text with LF line endings: a Windows checkout may use CRLF, and these
+/// tests locate block ends by line.
+fn read_source(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn without_whitespace(source: &str) -> String {
     source.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -79,7 +85,7 @@ fn the_verb_scan_catches_writes_even_across_formatted_line_breaks() {
 fn the_transport_only_calls_read_search_and_draft_verbs_on_the_imap_client() {
     // ImapClientStd also offers store, copy, move, delete, expunge, create,
     // rename and subscribe; the transport may call none of them.
-    let verbs = client_verbs(&fs::read_to_string(module_dir().join("transport.rs")).unwrap());
+    let verbs = client_verbs(&read_source(&module_dir().join("transport.rs")));
     for verb in &verbs {
         assert!(
             ALLOWED_CLIENT_VERBS.contains(&verb.as_str()),
@@ -110,7 +116,7 @@ fn no_mail_source_names_a_write_move_or_delete_protocol_type() {
         if name == "surface_tests.rs" || name == "transport_tests.rs" {
             continue;
         }
-        let source = fs::read_to_string(&file).unwrap();
+        let source = read_source(&file);
         for forbidden in [
             "ImapMessageStore",
             "ImapMessageCopy",
@@ -145,7 +151,7 @@ fn the_protocol_crate_is_private_to_the_transport() {
             found_owner |= name == "transport.rs";
             continue;
         }
-        let source = fs::read_to_string(&file).unwrap();
+        let source = read_source(&file);
         assert!(
             !source.contains(PROTOCOL_TOKEN),
             "protocol dependency escaped into {}",
@@ -186,7 +192,7 @@ fn the_manifest_declares_the_protocol_crate_once_unrenamed_and_no_mail_sender() 
 
 #[test]
 fn the_session_surface_is_exactly_search_fetch_and_append_draft() {
-    let source = fs::read_to_string(module_dir().join("transport.rs")).unwrap();
+    let source = read_source(&module_dir().join("transport.rs"));
     let start = source.find("pub trait ImapSession {").unwrap();
     let body = &source[start..source[start..].find("\n}\n").map(|i| start + i).unwrap()];
     let verbs: Vec<&str> = body
@@ -199,7 +205,7 @@ fn the_session_surface_is_exactly_search_fetch_and_append_draft() {
 
 #[test]
 fn the_service_exposes_only_the_account_list_and_the_four_mail_abilities() {
-    let source = fs::read_to_string(module_dir().join("service.rs")).unwrap();
+    let source = read_source(&module_dir().join("service.rs"));
     let start = source.find("impl MailService {").unwrap();
     let end = start
         + source[start..]

@@ -314,10 +314,7 @@ impl MailService {
         let mailbox = mailbox.unwrap_or(DEFAULT_MAILBOX);
         let (account, raw) = self.fetch(account, mailbox, uid, READ_MESSAGE_MAX_BYTES)?;
         let message = parse(&raw)?;
-        let mut text = message
-            .body_text(0)
-            .map(|t| t.into_owned())
-            .unwrap_or_default();
+        let mut text = readable_text(&message);
         let truncated = text.chars().count() > BODY_MAX_CHARS;
         if truncated {
             text = text.chars().take(BODY_MAX_CHARS).collect();
@@ -422,6 +419,25 @@ fn parse(raw: &[u8]) -> MailResult<Message<'_>> {
         MailErrorCode::ProtocolError,
         "the message could not be parsed",
     ))
+}
+
+/// The message as text. Many real messages (NetEase, newsletters) are
+/// `multipart/alternative` with an **empty** text/plain part and all content in
+/// the HTML part, so an empty plain part falls back to the HTML converted to
+/// text instead of reading back as a blank message.
+fn readable_text(message: &Message<'_>) -> String {
+    let plain = message
+        .body_text(0)
+        .map(|t| t.into_owned())
+        .unwrap_or_default();
+    if !plain.trim().is_empty() {
+        return plain;
+    }
+    (0..message.html_body_count())
+        .filter_map(|index| message.body_html(index))
+        .map(|html| mail_parser::decoders::html::html_to_text(&html))
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or_default()
 }
 
 fn io_error(_: std::io::Error) -> MailError {

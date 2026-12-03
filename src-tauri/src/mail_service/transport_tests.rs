@@ -58,6 +58,11 @@ fn allowed(command: &str) -> bool {
         || command.starts_with("LOGIN ")
 }
 
+/// A real server numbers messages 1..n in arrival order, independent of their
+/// UIDs. The mock does the same, so a UID mistaken for a sequence number (or the
+/// reverse) can no longer pass by coincidence.
+const SEQUENCE_OFFSET: u32 = 100;
+
 fn uids_in(command: &str) -> Vec<u32> {
     let set = command
         .trim_start_matches("UID FETCH ")
@@ -136,7 +141,8 @@ fn serve() -> Mock {
                     let flags = if *seen_flag { "\\Seen" } else { "" };
                     write!(
                         sock,
-                        "* {uid} FETCH (UID {uid} FLAGS ({flags}) BODY[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID REPLY-TO)] {{{}}}\r\n",
+                        "* {} FETCH (UID {uid} FLAGS ({flags}) BODY[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID REPLY-TO)] {{{}}}\r\n",
+                        uid + SEQUENCE_OFFSET,
                         header.len()
                     )
                     .unwrap();
@@ -148,7 +154,8 @@ fn serve() -> Mock {
                 if uid == 3 {
                     write!(
                         sock,
-                        "* 3 FETCH (UID 3 BODY[] {{{}}}\r\n",
+                        "* {} FETCH (UID 3 BODY[] {{{}}}\r\n",
+                        3 + SEQUENCE_OFFSET,
                         FULL_MESSAGE.len()
                     )
                     .unwrap();

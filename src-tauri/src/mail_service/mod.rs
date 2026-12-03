@@ -24,6 +24,8 @@ pub mod service;
 pub mod transport;
 pub mod vault;
 
+#[cfg(all(test, windows))]
+mod live_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
