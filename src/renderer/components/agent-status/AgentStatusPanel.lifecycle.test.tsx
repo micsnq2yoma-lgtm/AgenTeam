@@ -140,6 +140,42 @@ describe('AgentStatusPanel child lifecycle group', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('keeps children visible across parent text segments and a Tab remount', () => {
+    const childRow = { ...messageWithLifecycle('running'), turnId: 'research-turn' };
+    const finishedRow: Message = {
+      ...messageWithLifecycle('completed'), id: 'finished-row', turnId: 'research-turn',
+      content: [{ type: 'tool_use', tool: {
+        id: 'finished-child', name: 'CollabAgent', input: {}, streamIndex: 0,
+        subagentLifecycle: { status: 'completed', startedAt: 110, finishedAt: 200 },
+      } }],
+    };
+    const parentReply: Message = { id: 'parent-waiting', turnId: 'continuation-turn', role: 'assistant', timestamp: new Date(), content: 'Waiting for remaining research' };
+    panelHarness.messages = [childRow, finishedRow, parentReply];
+    panelHarness.streamingMessage = parentReply;
+    panelHarness.sessionState = 'running';
+    const props = { containerRef: createRef<HTMLElement>(), onJumpToTool: () => undefined };
+    const first = render(<AgentStatusPanel {...props} />);
+    act(() => vi.advanceTimersByTime(80));
+    expect(screen.getByText('1 个运行中')).toBeInTheDocument();
+    first.unmount();
+    // REST history has the authoritative lifecycle even without a streaming row.
+    panelHarness.streamingMessage = null;
+    render(<AgentStatusPanel {...props} />);
+    act(() => vi.advanceTimersByTime(80));
+    expect(screen.getByText('1 个运行中')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开 Agent 状态面板' }));
+    expect(screen.getByLabelText('已完成')).toBeInTheDocument();
+    const failedRow: Message = { ...childRow, content: [{ type: 'tool_use', tool: {
+      id: 'spawn-card', name: 'CollabAgent', input: {}, streamIndex: 0,
+      subagentLifecycle: { status: 'failed', startedAt: 100, finishedAt: 1200 },
+    } }] };
+    panelHarness.messages = [failedRow, finishedRow, parentReply];
+    panelHarness.sessionState = 'idle';
+    refreshPanel();
+    expect(screen.queryByText('1 个运行中')).not.toBeInTheDocument();
+    finishPresentation();
+  });
+
   it('cancels a pending fade when new activity arrives', () => {
     panelHarness.messages = [messageWithLifecycle('running')];
     panelHarness.streamingMessage = panelHarness.messages[0];

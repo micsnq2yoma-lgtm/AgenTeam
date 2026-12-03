@@ -14,6 +14,11 @@ const approvals = new Map();
 let model = 'model-a';
 let thought = 'high';
 let mode = 'accept-edits';
+let rejectMode = false;
+let live = false;
+let holdMode = false;
+let releaseMode;
+let question = false;
 const allowedThoughts = () => model === 'model-a' ? ['medium', 'high'] : ['low'];
 const select = (id, currentValue, values) => ({
   id, name:id, type:'select', currentValue,
@@ -28,9 +33,11 @@ let turn;
 lines.on('line', line => {
   const f = JSON.parse(line);
   const reply = result => send({id:f.id, result});
+  if (f.method === 'test/release_mode') { holdMode = false; releaseMode?.(); releaseMode = undefined; return; }
   if (f.method === 'initialize') return reply({protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]});
   if (f.method === 'session/set_config_option') {
     const {configId, value} = f.params;
+    if (rejectMode && configId === 'mode') return send({id:f.id,error:{code:-32602,message:'mode rejected'}});
     if (configId === 'mode' && ['auto','accept-edits','default','plan'].includes(value)) mode = value;
     else if (configId === 'model' && ['model-a','model-b'].includes(value)) {
       if (model !== value) {
@@ -39,13 +46,29 @@ lines.on('line', line => {
       }
     } else if (configId === 'thought_level' && allowedThoughts().includes(value)) thought = value;
     else return send({id:f.id,error:{code:-32602,message:'invalid config option'}});
+    if (holdMode) {
+      send({method:'session/update',params:{sessionId:'native',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'mode request received'}}}});
+      releaseMode = () => reply({configOptions:configOptions()});
+      return;
+    }
     return reply({configOptions:configOptions()});
   }
   if (f.method === 'session/new') return reply({sessionId:'native',configOptions:configOptions()});
   if (f.method === 'session/resume') return send({id:f.id,error:{code:-32602,message:'unknown session'}});
-  if (f.method === 'session/close') return reply({});
+  if (f.method === 'session/close') { releaseMode?.(); releaseMode = undefined; return reply({}); }
   if (f.method === 'session/prompt') {
     turn = f.id;
+    approvals.clear();
+    rejectMode = f.params.prompt[0].text === 'reject mode';
+    live = f.params.prompt[0].text === 'live permissions';
+    holdMode = f.params.prompt[0].text === 'hold mode';
+    question = f.params.prompt[0].text === 'question';
+    if (f.params.prompt[0].text === 'question') send({id:108,method:'elicitation/create',params:{sessionId:'native',mode:'form',message:'Choose an answer',requestedSchema:{type:'object',properties:{answer:{type:'string',title:'Answer'}},required:['answer']}}});
+    if (f.params.prompt[0].text === 'native mode change') {
+      mode = 'plan';
+      send({method:'session/update',params:{sessionId:'native',update:{sessionUpdate:'config_option_update',configOptions:configOptions()}}});
+      return reply({stopReason:'end_turn'});
+    }
     if (f.params.prompt[0].text === 'exit') return process.exit(2);
     if (f.params.prompt[0].text === 'usage') return reply({
       stopReason:'end_turn',
@@ -81,11 +104,15 @@ lines.on('line', line => {
       update({sessionUpdate:'tool_call_update',toolCallId:'cmd',status:'failed',content:[content('do not duplicate')]});
       return reply({stopReason:'end_turn'});
     }
-    if (f.params.prompt[0].text === 'exact permission choices') {
+    if (['exact permission choices', 'ambiguous permission'].includes(f.params.prompt[0].text)) {
       for (const id of [301,302]) send({id,method:'session/request_permission',params:{
         sessionId:'native',
         toolCall:{toolCallId:String(id),title:'Run synthetic command',kind:'execute',rawInput:{CommandLine:'printf '+ 'x'.repeat(1500)}},
         options:[
+          ...(f.params.prompt[0].text === 'ambiguous permission' ? [
+            {kind:'allow_once',optionId:'once-first-'+id,name:'Allow first'},
+            {kind:'allow_once',optionId:'once-second-'+id,name:'Allow second'},
+          ] : []),
           {kind:'allow_always',optionId:'workspace-'+id,name:'Always allow in this workspace'},
           {kind:'allow_always',optionId:'exact-'+id,name:'Always allow this command'},
           {kind:'reject_always',optionId:'reject-'+id,name:'Always deny this command'},
@@ -94,6 +121,8 @@ lines.on('line', line => {
       return;
     }
     for (const id of [101,102]) send({id,method:'session/request_permission',params:{sessionId:'native',toolCall:{toolCallId:String(id),title:'file '+id},options:[{kind:'allow_once',optionId:'a'+id,name:'Yes'},{kind:'reject_once',optionId:'d'+id,name:'No'}]}});
+  } else if (f.id === 103) {
+    send({id:turn,result:{stopReason:f.result.outcome.optionId === 'a103' ? 'end_turn' : 'refusal'}});
   } else if ([301,302].includes(f.id)) {
     approvals.set(f.id,f.result.outcome);
     if (approvals.size === 2) send({id:turn,result:{
@@ -103,6 +132,11 @@ lines.on('line', line => {
   } else if ([101,102].includes(f.id)) {
     approvals.set(f.id,f.result.outcome);
     if(approvals.size === 2) {
+      if (question) return;
+      if (live) {
+        send({id:103,method:'session/request_permission',params:{sessionId:'native',toolCall:{toolCallId:'103',title:'late'},options:[{kind:'allow_once',optionId:'a103',name:'Yes'}]}});
+        return;
+      }
       const ok = approvals.get(101).optionId === 'a101' && approvals.get(102).optionId === 'd102';
       const cancelled = [...approvals.values()].every(v => v.outcome === 'cancelled');
       send({id:turn,result:{stopReason: ok ? 'end_turn' : cancelled ? 'cancelled' : 'refusal'}});
@@ -178,10 +212,15 @@ it.each(["accept-edits", "auto", "dangerously-skip-permissions"])(
     processHandle = await runtime.startSession({ ...options, permissionMode: mode }, receive);
     const full = mode === "dangerously-skip-permissions";
     expect(spawn.mock.calls[0][0].includes("--dangerously-skip-permissions")).toBe(full);
-    expect(processHandle.requiresPermissionModeRestart("dangerously-skip-permissions")).toBe(!full);
+    expect(processHandle.requiresPermissionModeRestart("dangerously-skip-permissions")).toBe(false);
     expect(processHandle.requiresPermissionModeRestart("accept-edits")).toBe(full);
-    await expect(runtime.setPermissionMode(processHandle, full ? "auto" : "dangerously-skip-permissions")).rejects.toThrow(/重新启动/);
-    if (!full) await runtime.setPermissionMode(processHandle, "auto");
+    if (full) await expect(runtime.setPermissionMode(processHandle, "auto")).rejects.toThrow(/重新启动/);
+    else {
+      await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+      expect(processHandle.getEffectivePermissionMode()).toBe("dangerously-skip-permissions");
+      await runtime.setPermissionMode(processHandle, "auto");
+      expect(processHandle.getEffectivePermissionMode()).toBe("auto");
+    }
   },
 );
 
@@ -317,4 +356,112 @@ it("keeps the prompt usage delta independent from native context-window telemetr
     cacheCreationTokens: undefined, semantics: "delta",
   });
   expect(events.some((event) => event.kind === "context_update")).toBe(false);
+});
+
+it("re-evaluates pending and future native one-time approvals on a live full-access switch", async () => {
+  const { options, events, receive, spawn } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "live permissions");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete")?.status).toBe("completed");
+  expect(events.filter(e => e.kind === "interactive_request_resolved" && e.status === "applied")).toHaveLength(3);
+  expect(events.filter(e => e.kind === "permission_request")).toHaveLength(2);
+  expect(spawn).toHaveBeenCalledTimes(1);
+  await runtime.setPermissionMode(processHandle, "accept-edits");
+  await runtime.sendMessage(processHandle, "permissions");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(4);
+});
+
+it("retains native approval and effective mode when a live mode RPC is rejected", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "reject mode");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+  await expect(runtime.setPermissionMode(processHandle, "dangerously-skip-permissions")).rejects.toThrow(/set_config_option/);
+  expect(processHandle.getEffectivePermissionMode()).toBe("accept-edits");
+  expect(events.filter(e => e.kind === "interactive_request_resolved")).toHaveLength(0);
+});
+
+it.each(["exact permission choices", "ambiguous permission"])("does not guess a grant for %s", async prompt => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, prompt);
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  expect(events.filter(e => e.kind === "interactive_request_resolved")).toHaveLength(0);
+});
+
+it("serializes rapid live permission changes and rejects changes after close", async () => {
+  const { options, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await Promise.all([
+    runtime.setPermissionMode(processHandle, "dangerously-skip-permissions"),
+    runtime.setPermissionMode(processHandle, "accept-edits"),
+  ]);
+  expect(processHandle.getEffectivePermissionMode()).toBe("accept-edits");
+  await runtime.stopSession(processHandle);
+  await expect(runtime.setPermissionMode(processHandle, "dangerously-skip-permissions")).rejects.toThrow(/停止/);
+});
+
+it("reads a native mode notification back as the effective permission", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  await runtime.sendMessage(processHandle, "native mode change");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete")?.status).toBe("completed");
+  expect(processHandle.getEffectivePermissionMode()).toBe("plan");
+});
+
+it("does not auto-approve under a superseded full-access RPC", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "hold mode");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+  const full = runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  await expect.poll(() => events.some(e => e.kind === "text_delta" && e.text === "mode request received")).toBe(true);
+  const restricted = runtime.setPermissionMode(processHandle, "accept-edits");
+  await processHandle.writeLine(JSON.stringify({ jsonrpc: "2.0", method: "test/release_mode" }));
+  await Promise.all([full, restricted]);
+  expect(processHandle.getEffectivePermissionMode()).toBe("accept-edits");
+  expect(events.filter(e => e.kind === "interactive_request_resolved")).toHaveLength(0);
+});
+
+it("keeps a structured question pending when full access releases tool approvals", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "question");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(3);
+  const question = events.find(e => e.kind === "permission_request" && e.toolName === "AskUserQuestion");
+  expect(question?.kind).toBe("permission_request");
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  expect(events.filter(e => e.kind === "interactive_request_resolved")).toHaveLength(2);
+  if (question?.kind === "permission_request") {
+    expect(events.some(e => e.kind === "interactive_request_resolved" && e.requestId === question.requestId)).toBe(false);
+  }
+});
+
+it("does not grant a pending tool when a permission RPC returns during stop", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "hold mode");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+  const full = runtime.setPermissionMode(processHandle, "dangerously-skip-permissions").then(() => 'applied', () => 'rejected');
+  await expect.poll(() => events.some(e => e.kind === "text_delta" && e.text === "mode request received")).toBe(true);
+  await runtime.stopSession(processHandle);
+  expect(await full).toBe('rejected');
+  expect(events.some(e => e.kind === "interactive_request_resolved" && e.status === "applied")).toBe(false);
+  expect(processHandle.getEffectivePermissionMode()).toBe('accept-edits');
+});
+
+it("reports restrictive effective permissions when revoking live full access fails", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+  await runtime.sendMessage(processHandle, "reject mode");
+  await expect.poll(() => events.find(e => e.kind === "turn_complete")?.status).toBe("failed");
+  await expect(runtime.setPermissionMode(processHandle, "auto")).rejects.toThrow(/set_config_option/);
+  expect(processHandle.getEffectivePermissionMode()).toBe('accept-edits');
+  await runtime.sendMessage(processHandle, "permissions");
+  await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
 });

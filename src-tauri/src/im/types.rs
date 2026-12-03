@@ -942,7 +942,7 @@ fn default_mau_enabled() -> bool {
     true
 }
 fn default_mau_threshold() -> u32 {
-    3
+    1
 }
 fn default_mau_window_start() -> String {
     "21:00".to_string()
@@ -956,7 +956,7 @@ impl Default for MemoryAutoUpdateConfig {
         Self {
             enabled: true,
             interval_hours: 24,
-            query_threshold: 3,
+            query_threshold: default_mau_threshold(),
             update_window_start: "21:00".to_string(),
             update_window_end: "09:00".to_string(),
             update_window_timezone: None,
@@ -1915,10 +1915,39 @@ mod tests {
         let memory = MemoryAutoUpdateConfig::default();
         assert!(memory.enabled);
         assert_eq!(memory.interval_hours, 24);
-        assert_eq!(memory.query_threshold, 3);
+        assert_eq!(memory.query_threshold, 1);
         assert_eq!(memory.update_window_start, "21:00");
         assert_eq!(memory.update_window_end, "09:00");
         assert_eq!(memory.update_window_timezone, None);
+    }
+
+    #[test]
+    fn memory_auto_update_deserialization_defaults_only_missing_fields() {
+        let missing: MemoryAutoUpdateConfig = serde_json::from_value(serde_json::json!({
+            "enabled": true
+        }))
+        .unwrap();
+        assert_eq!(missing.query_threshold, 1);
+        assert_eq!(
+            missing.query_threshold,
+            MemoryAutoUpdateConfig::default().query_threshold
+        );
+        assert_eq!(missing.interval_hours, 24);
+
+        // A saved 3 may be an explicit choice: never migrate it to the new default.
+        for threshold in [1, 3, 9] {
+            let saved: MemoryAutoUpdateConfig = serde_json::from_value(serde_json::json!({
+                "queryThreshold": threshold,
+                "intervalHours": 48
+            }))
+            .unwrap();
+            assert_eq!(saved.query_threshold, threshold);
+            assert_eq!(saved.interval_hours, 48);
+            assert_eq!(
+                serde_json::to_value(saved).unwrap()["queryThreshold"],
+                threshold
+            );
+        }
     }
 
     #[test]

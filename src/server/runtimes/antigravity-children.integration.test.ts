@@ -216,7 +216,7 @@ it('does not associate an ambiguous call ID or enter a linked directory outside 
   ]);
 });
 
-it('keeps a three-child delegation alive until native reports and the unsolicited parent summary settle', async () => {
+it.each(['reports', 'stop', 'failure'] as const)('settles three-child delegation through %s with the correct lifecycle', async (ending) => {
   const parentSession = JSON.stringify(parent);
   const controlPath = join(fixture, 'parent-reply');
   const fakeAgy = `
@@ -300,6 +300,18 @@ it('keeps a three-child delegation alive until native reports and the unsolicite
     expect(events.some(event => event.kind === 'thinking_delta' && event.subAgent?.parentToolUseId === 'call_1'
       && event.text === 'Tracing this real child fixture.')).toBe(true);
     expect(worker.hasPendingBackgroundWork?.()).toBe(true);
+    if (ending !== 'reports') {
+      await runtime.stopSession(worker, ending);
+      expect(events.filter((event): event is Extract<UnifiedEvent, { kind: 'subagent_lifecycle' }> => event.kind === 'subagent_lifecycle' && event.status !== 'running')
+        .sort((a, b) => (a.parentToolUseId ?? '').localeCompare(b.parentToolUseId ?? '')))
+        .toEqual(['call_1', 'call_2', 'call_3'].map(parentToolUseId => expect.objectContaining({
+          parentToolUseId, status: ending === 'failure' ? 'failed' : 'interrupted',
+        })));
+      expect(worker.hasPendingBackgroundWork?.()).toBe(false);
+      worker = undefined;
+      return;
+    }
+
 
     await Promise.all([...nativeChildrenIds.map((id, index) => finishChild(id, index + 1)), readReportMarkers(nativeChildrenIds)]);
     parentReport(2, first);

@@ -232,12 +232,12 @@ export default function AgentMemoryUpdateSection({ agent, workspacePath, onAgent
                     <span className="text-xs text-[var(--ink-muted)]">{t('agentSettings.memory.thresholdPrefix')}</span>
                     <input
                       type="number"
-                      min={3}
+                      min={1}
                       max={50}
                       value={queryThreshold}
                       onChange={e => {
                         const v = parseInt(e.target.value, 10);
-                        if (v >= 3 && v <= 50) updateConfig({ queryThreshold: v });
+                        if (v >= 1 && v <= 50) updateConfig({ queryThreshold: v });
                       }}
                       className="w-14 rounded-md bg-[var(--paper-inset)] px-2 py-1 text-xs text-[var(--ink)] text-center border border-[var(--line)]"
                     />

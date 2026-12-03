@@ -173,6 +173,7 @@
     "expandAll": "展开全部"
   },
   "agentStatus": {
+    "runningCount": "{{count}} 个运行中",
     "expand": "展开 Agent 状态面板",
     "collapse": "收起 Agent 状态面板",
     "background": "后台",
