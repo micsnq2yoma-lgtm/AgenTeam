@@ -8,6 +8,7 @@ import {
   MarketplaceCatalogError,
   marketplaceMcpServerId,
   marketplaceText,
+  ownOAuthRedirectUri,
   parseMarketplacePlugin,
   toMcpServerDefinition,
 } from './catalog';
@@ -129,5 +130,36 @@ describe('parseMarketplacePlugin', () => {
     });
     expect(def.headers).toBeUndefined();
     expect(def.env).toBeUndefined();
+  });
+});
+
+describe('own OAuth app connectors (C4)', () => {
+  function withOwnApp(ownOAuthApp: unknown) {
+    const base = source('https://mcp.example.com/mcp');
+    return { ...base, manifest: { ...(base.manifest as object), 'x-agenteam': { ownOAuthApp } } };
+  }
+  const valid = { consoleURL: 'https://console.example.com/apps', callbackPort: 53682, clientSecretRequired: true, scopes: ['read'] };
+
+  it('parses the spec and derives the exact loopback redirect URI providers must register', () => {
+    const plugin = parseMarketplacePlugin(entry('demo'), withOwnApp(valid));
+    expect(plugin.ownOAuthApp).toEqual({ consoleUrl: valid.consoleURL, callbackPort: 53682, clientSecretRequired: true, scopes: ['read'] });
+    expect(ownOAuthRedirectUri(plugin.ownOAuthApp!)).toBe('http://127.0.0.1:53682/callback');
+  });
+
+  it('rejects unsafe or incomplete specs', () => {
+    expect(() => parseMarketplacePlugin(entry('demo'), withOwnApp({ ...valid, callbackPort: 80 }))).toThrow('callbackPort');
+    expect(() => parseMarketplacePlugin(entry('demo'), withOwnApp({ ...valid, scopes: [] }))).toThrow('scopes');
+    expect(() => parseMarketplacePlugin(entry('demo'), withOwnApp({ ...valid, consoleURL: 'http://x.example.com' }))).toThrow('https');
+  });
+
+  it('ships Slack and Google connectors that require the user to bring an OAuth app', () => {
+    const byName = new Map(BUILTIN_MARKETPLACE_PLUGINS.map(p => [p.name, p]));
+    for (const name of ['slack', 'google-gmail', 'google-drive', 'google-calendar']) {
+      const plugin = byName.get(name);
+      expect(plugin?.ownOAuthApp, name).toBeTruthy();
+      // Default scopes stay read-only: writes are opted into by the user.
+      expect(plugin!.ownOAuthApp!.scopes.some(s => /write|send|modify|delete|compose|chat:write/.test(s)), name).toBe(false);
+    }
+    expect(byName.get('notion')?.ownOAuthApp).toBeUndefined();
   });
 });

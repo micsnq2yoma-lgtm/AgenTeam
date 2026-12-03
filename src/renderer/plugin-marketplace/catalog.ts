@@ -31,6 +31,18 @@ import atlassianLogo from './plugins/atlassian/assets/logo.svg';
 import cloudflareManifest from './plugins/cloudflare/.codex-plugin/plugin.json';
 import cloudflareMcp from './plugins/cloudflare/.mcp.json';
 import cloudflareLogo from './plugins/cloudflare/assets/logo.svg';
+import googleCalendarManifest from './plugins/google-calendar/.codex-plugin/plugin.json';
+import googleCalendarMcp from './plugins/google-calendar/.mcp.json';
+import googleCalendarLogo from './plugins/google-calendar/assets/logo.svg';
+import googleDriveManifest from './plugins/google-drive/.codex-plugin/plugin.json';
+import googleDriveMcp from './plugins/google-drive/.mcp.json';
+import googleDriveLogo from './plugins/google-drive/assets/logo.svg';
+import googleGmailManifest from './plugins/google-gmail/.codex-plugin/plugin.json';
+import googleGmailMcp from './plugins/google-gmail/.mcp.json';
+import googleGmailLogo from './plugins/google-gmail/assets/logo.svg';
+import slackManifest from './plugins/slack/.codex-plugin/plugin.json';
+import slackMcp from './plugins/slack/.mcp.json';
+import slackLogo from './plugins/slack/assets/logo.svg';
 import linearManifest from './plugins/linear/.codex-plugin/plugin.json';
 import linearMcp from './plugins/linear/.mcp.json';
 import linearLogo from './plugins/linear/assets/logo.svg';
@@ -79,6 +91,40 @@ export interface MarketplacePlugin {
   installation: 'AVAILABLE' | 'NOT_AVAILABLE';
   authentication: 'ON_INSTALL' | 'ON_USE' | 'NONE';
   mcp: { key: string; type: 'http'; url: string };
+  /**
+   * Set when the provider offers no dynamic client registration (Google, Slack):
+   * the user creates their own OAuth app and enters its Client ID / Secret.
+   * See specs/handoff/connector_catalog/PROPOSAL.md §10.
+   */
+  ownOAuthApp?: OwnOAuthAppSpec;
+}
+
+export interface OwnOAuthAppSpec {
+  /** Provider console where the user creates the OAuth app. */
+  consoleUrl: string;
+  /** Loopback port the redirect URI is registered with (providers match it exactly). */
+  callbackPort: number;
+  clientSecretRequired: boolean;
+  /** Default, least-privilege scopes; the user may edit them in the wizard. */
+  scopes: string[];
+}
+
+export function ownOAuthRedirectUri(spec: Pick<OwnOAuthAppSpec, 'callbackPort'>): string {
+  return `http://127.0.0.1:${spec.callbackPort}/callback`;
+}
+
+function parseOwnOAuthApp(raw: unknown, where: string): OwnOAuthAppSpec | undefined {
+  if (raw === undefined) return undefined;
+  const o = asRecord(raw, `${where} ownOAuthApp`);
+  const consoleUrl = str(o, 'consoleURL', `${where} ownOAuthApp`);
+  assertSafeRemoteMcpUrl(consoleUrl, `${where} ownOAuthApp.consoleURL`);
+  const port = o.callbackPort;
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new MarketplaceCatalogError(`${where}: ownOAuthApp.callbackPort must be an integer in 1024-65535`);
+  }
+  const scopes = strList(o, 'scopes');
+  if (scopes.length === 0) throw new MarketplaceCatalogError(`${where}: ownOAuthApp.scopes must not be empty`);
+  return { consoleUrl, callbackPort: port, clientSecretRequired: o.clientSecretRequired !== false, scopes };
 }
 
 interface RawSource {
@@ -91,6 +137,10 @@ const RAW_SOURCES: Record<string, RawSource> = {
   airtable: { manifest: airtableManifest, mcp: airtableMcp, logoUrl: airtableLogo },
   atlassian: { manifest: atlassianManifest, mcp: atlassianMcp, logoUrl: atlassianLogo },
   cloudflare: { manifest: cloudflareManifest, mcp: cloudflareMcp, logoUrl: cloudflareLogo },
+  'google-calendar': { manifest: googleCalendarManifest, mcp: googleCalendarMcp, logoUrl: googleCalendarLogo },
+  'google-drive': { manifest: googleDriveManifest, mcp: googleDriveMcp, logoUrl: googleDriveLogo },
+  'google-gmail': { manifest: googleGmailManifest, mcp: googleGmailMcp, logoUrl: googleGmailLogo },
+  'slack': { manifest: slackManifest, mcp: slackMcp, logoUrl: slackLogo },
   linear: { manifest: linearManifest, mcp: linearMcp, logoUrl: linearLogo },
   miro: { manifest: miroManifest, mcp: miroMcp, logoUrl: miroLogo },
   notion: { manifest: notionManifest, mcp: notionMcp, logoUrl: notionLogo },
@@ -229,6 +279,7 @@ export function parseMarketplacePlugin(
     installation,
     authentication,
     mcp: { key: keys[0], type: 'http', url },
+    ownOAuthApp: parseOwnOAuthApp(extension.ownOAuthApp, where),
   };
 }
 

@@ -281,6 +281,12 @@ pub async fn start_management_api() -> Result<u16, String> {
             "/api/runtime/sdk-child/settle",
             post(sdk_child_settle_handler),
         )
+        .route("/api/credentials/mcp/get", post(mcp_credentials_get_handler))
+        .route("/api/credentials/mcp/put", post(mcp_credentials_put_handler))
+        .route(
+            "/api/credentials/mcp/delete",
+            post(mcp_credentials_delete_handler),
+        )
         .route(
             "/api/mcp/startup/acquire",
             post(mcp_startup_acquire_handler),
@@ -719,6 +725,107 @@ fn session_owner_business_error(body: &[u8]) -> Option<(String, String)> {
         .unwrap_or("Session owner rejected the read request")
         .to_string();
     Some((code, error))
+}
+
+// ===== MCP connector credential vault (connector catalog C2) =====
+// Only callers holding a live Sidecar credential capability (delivered on the
+// Sidecar's stdin, never via env) may touch secrets; the internal CLI token is
+// inherited by Agent child processes and is deliberately NOT accepted here.
+
+#[derive(Deserialize)]
+struct McpCredentialRequest {
+    key: String,
+    #[serde(default)]
+    secrets: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+fn mcp_credential_capability_ok(headers: &HeaderMap) -> bool {
+    headers
+        .get(crate::mcp_credentials::CAPABILITY_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(crate::mcp_credentials::is_valid_capability)
+}
+
+fn mcp_credential_response(
+    result: Result<serde_json::Value, &'static str>,
+) -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    let (status, body) = match result {
+        Ok(body) => (StatusCode::OK, body),
+        Err(code) => (
+            if code == "vault_unavailable" {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_REQUEST
+            },
+            serde_json::json!({"ok": false, "code": code}),
+        ),
+    };
+    let (headers, json) = no_store_json(body);
+    (status, headers, json)
+}
+
+fn mcp_credential_forbidden() -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    let (headers, json) = no_store_json(serde_json::json!({"ok": false, "code": "forbidden"}));
+    (StatusCode::FORBIDDEN, headers, json)
+}
+
+async fn run_mcp_credential_op<F>(op: F) -> Result<serde_json::Value, &'static str>
+where
+    F: FnOnce() -> Result<serde_json::Value, &'static str> + Send + 'static,
+{
+    // Keychain calls may block on an OS prompt; keep them off the async workers.
+    tokio::task::spawn_blocking(op)
+        .await
+        .unwrap_or(Err("vault_unavailable"))
+}
+
+async fn mcp_credentials_get_handler(
+    headers: HeaderMap,
+    Json(request): Json<McpCredentialRequest>,
+) -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    if !mcp_credential_capability_ok(&headers) {
+        return mcp_credential_forbidden();
+    }
+    mcp_credential_response(
+        run_mcp_credential_op(move || {
+            crate::mcp_credentials::get(&request.key)
+                .map(|secrets| serde_json::json!({"ok": true, "secrets": secrets}))
+        })
+        .await,
+    )
+}
+
+async fn mcp_credentials_put_handler(
+    headers: HeaderMap,
+    Json(request): Json<McpCredentialRequest>,
+) -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    if !mcp_credential_capability_ok(&headers) {
+        return mcp_credential_forbidden();
+    }
+    let Some(secrets) = request.secrets else {
+        return mcp_credential_response(Err("invalid_secret"));
+    };
+    mcp_credential_response(
+        run_mcp_credential_op(move || {
+            crate::mcp_credentials::put(&request.key, &secrets).map(|()| serde_json::json!({"ok": true}))
+        })
+        .await,
+    )
+}
+
+async fn mcp_credentials_delete_handler(
+    headers: HeaderMap,
+    Json(request): Json<McpCredentialRequest>,
+) -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    if !mcp_credential_capability_ok(&headers) {
+        return mcp_credential_forbidden();
+    }
+    mcp_credential_response(
+        run_mcp_credential_op(move || {
+            crate::mcp_credentials::delete(&request.key).map(|()| serde_json::json!({"ok": true}))
+        })
+        .await,
+    )
 }
 
 fn no_store_json(value: serde_json::Value) -> (HeaderMap, Json<serde_json::Value>) {

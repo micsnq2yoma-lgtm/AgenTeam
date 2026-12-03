@@ -2300,7 +2300,8 @@
         "Coding": "Coding",
         "Design": "Design",
         "Research": "Research",
-        "Other": "Other"
+        "Other": "Other",
+        "Communication": "Communication"
       },
       "tools": {
         "title": "Tools & permissions",
@@ -2322,6 +2323,31 @@
         "approveAll": "Allow all",
         "approved": "Allowed {{count}} tools",
         "approveFailed": "Could not allow tools. Try again later."
+      },
+      "ownApp": {
+        "title": "Connect {{name}}",
+        "why": "{{name}} has no one-click sign-in. Create your own OAuth app; the credentials stay in your device's keychain.",
+        "openConsole": "Open console",
+        "copy": "Copy",
+        "copied": "Copied",
+        "optional": "optional",
+        "scopes": "Scopes (one per line)",
+        "scopesHint": "Read-only by default. Add write scopes only when needed; write and delete tools are still confirmed.",
+        "storage": "The Client Secret is stored in the system keychain, never in a config file.",
+        "cancel": "Cancel",
+        "connect": "Save and authorize",
+        "steps": {
+          "slack": {
+            "create": "Create a Slack app (From scratch) in the workspace you want to connect.",
+            "redirect": "Under OAuth & Permissions → Redirect URLs add the address below, and enable MCP under Agents & AI Apps:",
+            "credentials": "Copy the Client ID and Client Secret from Basic Information and enter them below."
+          },
+          "google": {
+            "create": "Create a Google Cloud project, enable the matching API and MCP service, and configure the OAuth consent screen (for personal use keep it in Testing and add yourself as a test user).",
+            "redirect": "Create a \"Web application\" OAuth client and add the address below as an authorized redirect URI:",
+            "credentials": "Copy the client ID and client secret and enter them below."
+          }
+        }
       }
     }
   },

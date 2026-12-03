@@ -51,6 +51,7 @@ pub mod managed_codex;
 pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
+pub mod mcp_credentials;
 pub mod tokendance;
 pub use myagents_media_worker_protocol as media_worker_protocol;
 #[cfg(any(windows, test))]

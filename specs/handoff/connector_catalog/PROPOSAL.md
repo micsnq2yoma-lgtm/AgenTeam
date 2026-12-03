@@ -193,3 +193,56 @@ Hub **不持有任何人的 token**，符合 Hub 的原则。
 - 会话内的工具快照在首次调用该连接器时建立；会话进行中服务端再改工具，要到下个 Query 才会重新比对。
 - 只对内置 Runtime 生效，与 §6-4 一致。
 
+
+## 9. C2：连接器凭据由 Rust 持有（C2a 已实现）
+
+用户决定（2026-12-03）：凭据只放在系统钥匙串，由 Rust 持有；Node 通过一个只有 Sidecar 拿得到的独立凭据通道读写，复用管理 API。
+
+**Owner 与存储**
+
+- Rust `src-tauri/src/mcp_credentials.rs` 是 MCP 密钥的唯一持有者：钥匙串服务名 `AgenTeam.McpCredentials.v1`；钥匙串不可用时（例如无桌面会话的 Linux），回落到 Rust 独占的 0600 文件 `~/.agenteam/credentials/mcp_vault.json`。后端每个进程只探测一次。
+- 键为 `mcp-oauth:<serverId>`（以及预留的 `mcp-env:<id>`），值是不超过 64KB 的扁平字符串表；写入空表即删除。
+- Node `src/server/mcp-oauth/state-store.ts` 仍是 OAuth 状态的 owner，但 `mcp_oauth_state.json` 只保留元数据（过期时间、`hasRefreshToken`、revision、发现与注册信息）。`accessToken`、`refreshToken`、注册与手动配置的 `clientSecret` 都只在保险库里。
+- 写入顺序：在状态锁内先写保险库、再写文件 revision；吊销时先清文件（凭据立刻视为缺失）、再删保险库。保险库不可用时写入失败，绝不回落到明文。
+
+**凭据通道**
+
+- Rust 每次启动 Sidecar 时生成 64 位十六进制能力令牌，只保留其 sha256；令牌经 stdin 写给 Sidecar（环境变量 `AGENTEAM_CREDENTIAL_CAPABILITY_STDIN=1` 只作为“去读 stdin”的信号），写完即关闭管道。
+- Sidecar 在 `main()` 最开始读取并删除该信号，令牌只存在于内存，请求时放在 `X-AgenTeam-Credential-Capability` 头里，调用管理 API `/api/credentials/mcp/{get,put,delete}`。
+- 不接受内部 CLI 令牌：Agent 的子进程（Bash、CLI、MCP）会继承它，而能力令牌既不在环境变量里，也不会被子进程继承。
+- 没有管理端口的环境（单元 / 集成测试、无 Rust 壳的 `dev:server`）改用独立的 0600 文件 `mcp_oauth_secrets.json`；正式版永远走 Rust。
+
+**迁移**
+
+- 读取时迁移：`hydrateServerState()` 发现文件里还有明文就在写锁内移入保险库并清除明文。文件中残留的明文优先于保险库：当前写入方总会清除明文，所以明文只可能来自不认识保险库的旧版本，因此是最新值。
+- Global Sidecar 的刷新调度器每轮扫描时顺带迁移尚未被访问过的条目，所以升级后无需用户操作。
+
+**待做（C2b）**：把 `config.json` 里 `mcpServerEnv` 的 API Key 移到 `mcp-env:<id>`，并在构建 MCP 配置时注入。
+
+## 10. C4：自带 OAuth 应用的连接器（已实现）
+
+方案 A：Google 和 Slack 不提供动态客户端注册，一键授权又要求产品本身通过它们的应用审核，所以由用户在对方控制台创建 OAuth 应用，把 Client ID / Secret 填进 AgenTeam。复用现有的手动 OAuth 配置（`manualConfig`），Client Secret 经 C2 进入系统钥匙串。
+
+**已核实的服务端事实**（2026-12-03 直接请求各端点的 OAuth 元数据得到）
+
+| 连接器 | MCP 地址 | 授权服务器 | 备注 |
+|---|---|---|---|
+| Slack | `https://mcp.slack.com/mcp` | `slack.com/oauth/v2_user/authorize`、`slack.com/api/oauth.v2.user.access` | 机密客户端（`client_secret_post`），PKCE `S256`，无 `registration_endpoint` |
+| Gmail | `https://gmailmcp.googleapis.com/mcp/v1` | `accounts.google.com` | 受保护资源元数据在 `/.well-known/oauth-protected-resource/mcp/v1` |
+| Google Drive | `https://drivemcp.googleapis.com/mcp/v1` | 同上 | scope：`drive`、`drive.readonly`、`drive.file` |
+| Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | 同上 | |
+
+端点由现有 `discoverOAuth` 从这些元数据里自动发现，所以目录里不写授权 / token 地址，只写 MCP 地址、默认 scope 和回调端口。
+
+**目录与界面**
+
+- `plugin.json` 的 `x-agenteam.ownOAuthApp = { consoleURL, callbackPort, clientSecretRequired, scopes }`，由 `catalog.ts` 校验（https 控制台地址、1024–65535 端口、scope 非空）。
+- 回调地址固定为 `http://127.0.0.1:<callbackPort>/callback`（Slack、Google 都要求提前登记完全一致的地址）。Slack 用 53682，Google 三个共用 53683。
+- 首次连接弹出向导（`OwnOAuthAppDialog`）：分步说明、显示可复制的回调地址、填 Client ID / Secret、可编辑 scope。默认只读 scope，写入需要用户自己追加。
+- 凭据保存后，`/api/mcp/oauth/status` 返回 `hasManualConfig`，再次连接不再询问；`authorizeServer` 在没有传入凭据时用 `hydrateServerState` 取回已存的 Client ID 与钥匙串里的 secret。C3 的工具分级、删除类逐次确认对这些连接器同样生效。
+
+**未做 / 待核实**
+
+- **Microsoft 365 暂不提供**：实测 `mcp.svc.cloud.microsoft/admin` 是 Entra 管理员工具（登录授权指向 Microsoft Graph 的管理权限），不是 Outlook / Teams / OneDrive 的用户数据服务；没有找到可供第三方客户端使用的官方用户数据 MCP 端点。找到后按本节同样方式加一个条目即可。
+- Slack 是否接受 `http://127.0.0.1` 形式的 Redirect URL、以及 Google「Web 应用」客户端对回环地址的处理，没有真实账号无法验证；验收时请用测试工作区 / 测试项目走一遍（HANDOFF §5 表格里记录）。若 Slack 拒绝 http 回调，需要改成自签 https 或应用内回调页，那是新的通信模式，先和用户讨论。
+- Google 在「测试」状态下 refresh token 7 天过期，个人使用需要把同意屏幕发布为「生产」（自用无需审核，会显示未验证警告）。

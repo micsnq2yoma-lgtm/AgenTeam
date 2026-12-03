@@ -30,6 +30,7 @@ import {
 import {
   clearServerToken,
   getServerState,
+  hydrateServerState,
   updateServerState,
   isDiscoveryCacheValid,
   setServerToken,
@@ -113,9 +114,15 @@ export async function probeOAuthRequirement(
 export async function authorizeServer(
   serverId: string,
   mcpUrl: string,
-  manualConfig?: ManualOAuthConfig,
+  requestedManualConfig?: ManualOAuthConfig,
 ): Promise<{ authUrl: string; waitForCompletion: Promise<boolean> }> {
   const state = getServerState(serverId);
+  // Reconnecting a server that was authorized with the user's own OAuth app
+  // (Google / Slack connectors): reuse the stored Client ID and the secret from
+  // the vault instead of asking again, and never fall into dynamic registration.
+  const manualConfig = requestedManualConfig?.clientId
+    ? requestedManualConfig
+    : (await hydrateServerState(serverId))?.manualConfig ?? requestedManualConfig;
 
   // Resolve discovery (from cache or fresh)
   let discovery = state?.discovery;
@@ -212,7 +219,7 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
   // cancel it before commit. The tombstone must be the final credential write.
   await cancelFlow(serverId);
 
-  const state = getServerState(serverId);
+  const state = await hydrateServerState(serverId);
   const token = state?.token;
   const discovery = state?.discovery;
 
@@ -259,21 +266,22 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
  */
 export function getOAuthStatus(
   serverId: string,
-): { status: 'disconnected' | 'connecting' | 'connected' | 'expired'; expiresAt?: number; scope?: string } {
+): { status: 'disconnected' | 'connecting' | 'connected' | 'expired'; expiresAt?: number; scope?: string; hasManualConfig: boolean } {
+  const state = getServerState(serverId);
+  const hasManualConfig = Boolean(state?.manualConfig?.clientId);
   if (isFlowPending(serverId)) {
-    return { status: 'connecting' };
+    return { status: 'connecting', hasManualConfig };
   }
 
-  const state = getServerState(serverId);
   if (!state?.token) {
-    return { status: 'disconnected' };
+    return { status: 'disconnected', hasManualConfig };
   }
 
   if (state.token.expiresAt && state.token.expiresAt < Date.now()) {
-    return { status: 'expired', expiresAt: state.token.expiresAt, scope: state.token.scope };
+    return { status: 'expired', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
   }
 
-  return { status: 'connected', expiresAt: state.token.expiresAt, scope: state.token.scope };
+  return { status: 'connected', expiresAt: state.token.expiresAt, scope: state.token.scope, hasManualConfig };
 }
 
 /**

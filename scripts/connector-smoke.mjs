@@ -8,6 +8,12 @@
  *   2. runs `tools/list` (never calls a tool);
  *   3. prints tool names with their read/write annotations.
  *
+ * Tokens: the packaged app keeps them in the OS keychain (Rust owned, only the
+ * Sidecar can read them), so this script cannot see them there. It reads the
+ * development vault file `mcp_oauth_secrets.json` (used by `npm run dev:server`
+ * without the Rust shell) and pre-vault plaintext in `mcp_oauth_state.json`.
+ * In the packaged app, run the acceptance through a chat instead.
+ *
  * It never prints, logs or writes a token. It does not refresh tokens: an
  * expired one is reported so the tester reconnects in the app (which also
  * exercises the app's own refresh path).
@@ -48,6 +54,7 @@ function readJson(path) {
 }
 
 const oauthState = readJson(join(configDir, 'mcp_oauth_state.json')) ?? {};
+const devSecrets = readJson(join(configDir, 'mcp_oauth_secrets.json')) ?? {};
 const config = readJson(join(configDir, 'config.json')) ?? {};
 const servers = new Map(
   (Array.isArray(config.mcpServers) ? config.mcpServers : [])
@@ -65,7 +72,8 @@ function classify(tool) {
 
 async function check(name, server) {
   const state = oauthState[server.id];
-  const token = state?.token;
+  const accessToken = devSecrets[`mcp-oauth:${server.id}`]?.accessToken ?? state?.token?.accessToken;
+  const token = state?.token ? { ...state.token, accessToken } : undefined;
   if (!token?.accessToken) return { name, status: 'not-authorized' };
   if (token.expiresAt && token.expiresAt <= Date.now()) return { name, status: 'token-expired' };
 

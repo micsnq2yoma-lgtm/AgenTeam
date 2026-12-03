@@ -34,6 +34,7 @@ import {
 import {
   clearServerToken,
   getServerState,
+  hydrateServerState,
   resetStateStoreCacheForTests,
   saveStateStore,
   setServerToken,
@@ -343,7 +344,7 @@ describe('mcp oauth', () => {
         },
       },
     });
-    expect(getServerState('notion')?.token?.accessToken).toBe('old-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-access');
 
     writeExternalState({
       notion: {
@@ -564,6 +565,11 @@ describe('mcp oauth', () => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
 
+    // Settle the plaintext → vault migration first: the simulated external
+    // writer below does not take the state lock, so it must not race the
+    // scheduler's first scan writing the store.
+    await hydrateServerState('long');
+    await hydrateServerState('noExpiry');
     startTokenRefreshScheduler();
     writeExternalState({
       ...JSON.parse(readFileSync(stateFile(), 'utf-8')),
@@ -587,9 +593,9 @@ describe('mcp oauth', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(refreshCalls).toBe(1);
-    expect(getServerState('short')?.token?.accessToken).toBe('short-refreshed');
-    expect(getServerState('short')?.token?.refreshToken).toBe('short-rotated');
-    expect(getServerState('noExpiry')?.token?.accessToken).toBe('no-expiry-access');
+    expect((await hydrateServerState('short'))?.token?.accessToken).toBe('short-refreshed');
+    expect((await hydrateServerState('short'))?.token?.refreshToken).toBe('short-rotated');
+    expect((await hydrateServerState('noExpiry'))?.token?.accessToken).toBe('no-expiry-access');
   });
 
   test('bounded store rescans do not turn a failed token endpoint into a five-second request loop', async () => {
@@ -1072,7 +1078,7 @@ describe('mcp oauth', () => {
     resetStateStoreCacheForTests();
 
     expect(outcome.kind).toBe('failed');
-    expect(getServerState('notion')?.token?.accessToken).toBe('old-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-access');
     expect(readFileSync(stateFile(), 'utf-8')).not.toContain('unpersisted-access');
   });
 
@@ -1153,7 +1159,7 @@ describe('mcp oauth', () => {
       const outcome = await refreshToken('notion');
       expect(outcome).toEqual({ kind: 'failed', error: 'HTTP 500', http: 'failed' });
       expect(getServerState('notion')?.tokenRevision).toBe(7);
-      expect(getServerState('notion')?.token?.accessToken).toBe('old-secret-access');
+      expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('old-secret-access');
       expect(logs.join('\n')).not.toContain('old-secret-access');
       expect(logs.join('\n')).not.toContain('old-secret-refresh');
       expect(logs.join('\n')).not.toContain('server-error-including-secret-token-material');
@@ -1201,7 +1207,7 @@ describe('mcp oauth', () => {
 
     expect(outcome).toEqual({ kind: 'failed', error: expectedError, http: 'failed' });
     expect(getServerState('notion')?.tokenRevision).toBe(9);
-    expect(getServerState('notion')?.token?.accessToken).toBe('preserved-access');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('preserved-access');
   });
 
   test('not-refreshable outcomes identify the missing prerequisite without network I/O', async () => {
@@ -1274,7 +1280,7 @@ describe('mcp oauth', () => {
     const outcome = await refreshToken('notion');
 
     expect(outcome.kind).toBe('refreshed_by_self');
-    expect(getServerState('notion')?.token?.accessToken).toBe('fresh-after-stale-lock');
+    expect((await hydrateServerState('notion'))?.token?.accessToken).toBe('fresh-after-stale-lock');
   });
 
   test('cross-process refresh lock permits one HTTP refresh and followers observe it', async () => {
