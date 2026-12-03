@@ -11,7 +11,7 @@
 | [`skill_data_dir/HANDOFF.md`](./skill_data_dir/HANDOFF.md) | Skill 个人数据目录（更新不覆盖用户数据）：已交接给协作者，分支 `dev/skill-data-dir` |
 | [`im_project_switch/DISCUSSION.md`](./im_project_switch/DISCUSSION.md) | IM 切换项目与多项目通知：评估已存档，待用户决策，未开发 |
 | [`launcher-runtime-selection-design.md`](./launcher-runtime-selection-design.md) | 启动页运行时选择的设计说明；`Launcher.tsx` 与其测试引用 |
-| [`upstream_cdn_migration.md`](./upstream_cdn_migration.md) | 下载组件（Codex 运行时、CLIProxy；Cuse 已改为自镜像）从 `download.myagents.io` 迁到自有服务器并换用自有签名密钥；交给负责服务器配置的协作者，提示词见文末 §8；未开工 |
+| [`upstream_cdn_migration.md`](./upstream_cdn_migration.md) | 下载组件（Codex 运行时、CLIProxy、Cuse）从 `download.myagents.io` 迁到自有服务器并换用自有签名密钥；Cuse 离线准备子阶段本地与独立验收通过，正式 CI 待推送后验证，见 [交付报告](./upstream_cdn_migration/delivery.md)；服务器未建立、未发布或切换，整线未完成 |
 | [`myagents_removal/ASSESSMENT.md`](./myagents_removal/ASSESSMENT.md) | 彻底移除上游服务器依赖与内部标识的评估与用户决策（§5）：Codex / CLIProxy 继续自建，Cuse 随自建下载服务器发布（见 ASSESSMENT §5 改判），内部标识在 S4 后一次改完；TokenDance Provider 已删除 |
 | [`connector_catalog/PROPOSAL.md`](./connector_catalog/PROPOSAL.md) | 连接器目录（一键连接第三方服务），并入 Paperclip 代码级通读结论：§6 决策已定，§7 第一批内置插件市场已实现 |
 | [`connector_catalog/HANDOFF.md`](./connector_catalog/HANDOFF.md) | 插件市场 10 个连接器的真实账号验收步骤、验证记录与后续阶段（C2–C4）交接 |

@@ -38,7 +38,7 @@ L1 和 L3 都会改 AgenTeam 的这些文件，容易冲突：src-tauri/tauri.co
 - 每条线只改自己范围内的段落，不顺手"整理"别的部分。
 - L1 不改任何语音相关文件（它们会被 L3 删除）；L3 不改下载主机、签名信任根。
 - 先合并的那条线进 main 后，另一条线由你把最新 main 合进去、解决冲突、重跑 CI，再申请合并。
-- 合并顺序：Protocol 契约 → Hub（先部署）→ AgenTeam 的 dev/hub-speech；dev/self-hosted-downloads 独立，谁先就绪谁先申请。每一次合并、部署都需要用户明确授权。
+- 合并顺序：Protocol 契约 → Hub（先部署）→ AgenTeam 的 dev/hub-speech（L3，删除本地引擎）→ 下载迁移（L1）；L3 先合、L1 后合，避免共享签名根提前改变。Cuse 离线准备子阶段不等于 L1 整线完成。每一次合并、部署都需要用户明确授权。
 
 ## 四、密钥与隐私（所有子 Agent 都要遵守，写进你给它们的指令里）
 
