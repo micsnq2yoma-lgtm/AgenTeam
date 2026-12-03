@@ -228,7 +228,9 @@ pub struct SpeechJobMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct SpeechPipelineSnapshot {
     pub provider: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_pack_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub onnx_runtime_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub algorithm_revision: Option<String>,

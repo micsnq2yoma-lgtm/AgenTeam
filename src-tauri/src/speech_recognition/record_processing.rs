@@ -11,7 +11,9 @@ pub(super) struct RecordProcessingInput {
     pub processing_id: String,
     pub baseline: RecordSpeechBaseline,
     pub pipeline: SpeechPipelineSnapshot,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub runtime_sha256: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_manifest_sha256: String,
 }
 
