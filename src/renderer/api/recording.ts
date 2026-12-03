@@ -181,6 +181,21 @@ export function recordStartTranscription(recordId: string): Promise<void> {
   );
 }
 
+export interface CloudRecordJob {
+  state: string;
+  stage: string;
+  error?: { code: string } | null;
+  cloud?: { retryAt?: string | null } | null;
+}
+
+export function recordCloudJob(recordId: string): Promise<CloudRecordJob | null> {
+  return command('cmd_speech_record_job', { recordId });
+}
+
+export async function recordCancelTranscription(recordId: string): Promise<void> {
+  await command('cmd_speech_record_cancel', { recordId });
+}
+
 export function speechModelPackStatus(): Promise<SpeechModelPackStatus> {
   return command('cmd_speech_model_pack_status');
 }

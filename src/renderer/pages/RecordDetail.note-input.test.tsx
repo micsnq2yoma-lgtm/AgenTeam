@@ -16,6 +16,8 @@ import RecordDetail, { safeRecordExportBaseName } from './RecordDetail';
 
 const mocks = vi.hoisted(() => ({
   account: vi.fn(),
+  cloudJob: vi.fn(),
+  cancelJob: vi.fn(),
   consent: true,
   updateConfig: vi.fn(),
   toastInfo: vi.fn(),
@@ -56,6 +58,8 @@ vi.mock('@/api/recording', async (importOriginal) => {
     recordingStop: mocks.recordingStop,
     recordingSetSourceEnabled: mocks.recordingSetSourceEnabled,
     recordStartTranscription: mocks.recordStartTranscription,
+    recordCancelTranscription: mocks.cancelJob,
+    recordCloudJob: mocks.cloudJob,
     speechModelPackStatus: mocks.speechModelPackStatus,
   };
 });
@@ -219,6 +223,7 @@ describe('RecordDetail note input', () => {
     mocks.speechModelPackStatus.mockResolvedValue({ usable: true });
     mocks.recordStartTranscription.mockResolvedValue(undefined);
     mocks.account.mockResolvedValue({ state: 'signedIn' });
+    mocks.cloudJob.mockResolvedValue(null);
     mocks.consent = true;
     mocks.updateConfig.mockResolvedValue(undefined);
     mocks.copyPlainText.mockResolvedValue(undefined);
@@ -1380,7 +1385,7 @@ describe('RecordDetail note input', () => {
   });
 
   it.each([
-    { transcription: 'queued', diarization: 'queued', label: /等待本地转写|Waiting for local transcription/ },
+    { transcription: 'queued', diarization: 'queued', label: /等待转写|Waiting for transcription/ },
     { transcription: 'finalizing', diarization: 'queued', label: /正在整理完整文稿|Refining the full transcript/ },
     { transcription: 'finalizing', diarization: 'running', label: /正在识别说话人|Identifying speakers/ },
     { transcription: 'ready', diarization: 'running', label: /正在识别说话人|Identifying speakers/ },
@@ -1413,6 +1418,16 @@ describe('RecordDetail note input', () => {
     if (hasSegments) expect(screen.getByText('保留旧稿直到重跑成功')).toBeInTheDocument();
     fireEvent.click(await screen.findByTitle(/更多记录操作|More record actions/));
     expect(await screen.findByRole('button', { name: /重新转写|Transcribe again/ })).toBeDisabled();
+  });
+
+  it('shows the Hub quota retry time and lets the user cancel the deferred job', async () => {
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'queued' } });
+    mocks.cloudJob.mockResolvedValue({ state: 'queued', stage: 'copying', error: { code: 'quota_exceeded' }, cloud: { retryAt: '2030-01-02T12:00:00Z' } });
+    render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+    expect(await screen.findByText(/(Quota reached|额度已用完).*2030/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cancel transcription|取消转写/ }));
+    await waitFor(() => expect(mocks.cancelJob).toHaveBeenCalledWith(RECORD.id));
   });
 
   it.each(['signedOut', 'needsRelogin', 'decline', 'confirm', 'save failure'])(
