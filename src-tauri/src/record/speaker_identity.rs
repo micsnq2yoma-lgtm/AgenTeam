@@ -935,6 +935,7 @@ fn map_manual_scopes(
     baseline: &RecordSpeechBaseline,
     turns: &[RecordSpeakerTurn],
     scopes: &BTreeMap<u32, RecordPersonAnchor>,
+    exclusions: &[OriginalSpeechInterval],
 ) -> BTreeMap<u32, Vec<u32>> {
     let mut intervals = Vec::new();
     let mut invalid = BTreeSet::new();
@@ -949,7 +950,37 @@ fn map_manual_scopes(
             )
         });
         match (mapped, turn.global_speaker) {
-            (Some(span), label) => intervals.push((span, label)),
+            (Some(span), label) => {
+                let first = exclusions.partition_point(|e| {
+                    (e.source, e.end_sample) <= (span.source, span.start_sample)
+                });
+                let mut start = span.start_sample;
+                for exclusion in exclusions[first..]
+                    .iter()
+                    .take_while(|e| e.source == span.source && e.start_sample < span.end_sample)
+                {
+                    if start < exclusion.start_sample {
+                        intervals.push((
+                            OriginalSpeechInterval {
+                                start_sample: start,
+                                end_sample: exclusion.start_sample,
+                                ..span
+                            },
+                            label,
+                        ));
+                    }
+                    start = start.max(exclusion.end_sample);
+                }
+                if start < span.end_sample {
+                    intervals.push((
+                        OriginalSpeechInterval {
+                            start_sample: start,
+                            ..span
+                        },
+                        label,
+                    ));
+                }
+            }
             (None, Some(label)) => {
                 invalid.insert(label);
             }
@@ -1036,7 +1067,12 @@ fn bind_people(
         if !evidence.is_empty() {
             return Err("Cloud speech cannot supply acoustic evidence".into());
         }
-        proposed = map_manual_scopes(baseline, turns, &latest_scopes);
+        proposed = map_manual_scopes(
+            baseline,
+            turns,
+            &latest_scopes,
+            &assignment_exclusions(overrides, &baseline.audio_identity),
+        );
     }
     if evidence.len() > myagents_media_worker_protocol::record_identity::MAX_IDENTITY_PEOPLE {
         return Err("Record identity evidence exceeds the fixed limit".into());
