@@ -29,6 +29,8 @@ struct FakeHub {
     /// Protected endpoint rejects even a current token.
     reject_all: AtomicBool,
     speech_requests: AtomicU32,
+    speech_deletes: AtomicU32,
+    speech_failure: AtomicBool,
     speech_body_sizes: Mutex<Vec<usize>>,
     // Skills center
     catalog: Mutex<Vec<Value>>,
@@ -193,6 +195,9 @@ async fn speech_poll(
     if id == uuid::Uuid::nil().to_string() {
         return error(StatusCode::TOO_MANY_REQUESTS, "quota_exceeded");
     }
+    if hub.speech_failure.load(Ordering::SeqCst) {
+        return Json(json!({"job_id":id,"state":"failed","error":{"code":"transcription_failed","message":"failed"}})).into_response();
+    }
     Json(json!({"job_id":id, "state":"succeeded","segments":[]})).into_response()
 }
 
@@ -206,7 +211,17 @@ async fn start_hub() -> (String, Shared) {
         .route("/v1/me", get(me))
         .route("/v1/devices", get(devices))
         .route("/v1/speech/jobs", post(speech_upload))
-        .route("/v1/speech/jobs/{id}", get(speech_poll))
+        .route(
+            "/v1/speech/jobs/{id}",
+            get(speech_poll).delete(|State(hub): State<Shared>, h: HeaderMap| async move {
+                if authed(&hub, &h) {
+                    hub.speech_deletes.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::UNAUTHORIZED
+                }
+            }),
+        )
         .route("/v1/skills", get(catalog))
         .route("/v1/skills/{name}/versions/{version}/bundle", get(bundle))
         .route("/v1/devices/current/skills", axum::routing::put(report))
@@ -217,7 +232,7 @@ async fn start_hub() -> (String, Shared) {
     (format!("http://127.0.0.1:{}", addr.port()), hub)
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
     path: std::path::PathBuf,
     vault: Arc<MemoryVault>,
@@ -228,7 +243,16 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(crate) fn speech_counts(&self) -> (u32, u32) {
+        (
+            self.hub.speech_requests.load(Ordering::SeqCst),
+            self.hub.speech_deletes.load(Ordering::SeqCst),
+        )
+    }
+    pub(crate) fn fail_speech(&self) {
+        self.hub.speech_failure.store(true, Ordering::SeqCst);
+    }
+    pub(crate) async fn new() -> Self {
         let (base, hub) = start_hub().await;
         let dir = tempfile::tempdir().unwrap();
         Fixture {
@@ -258,7 +282,7 @@ impl Fixture {
         )
     }
 
-    async fn signed_in(&self) -> HubAccountManager {
+    pub(crate) async fn signed_in(&self) -> HubAccountManager {
         let m = self.manager();
         m.set_base_url(Some(&self.base)).await.unwrap();
         m.send_code(LoginKind::Email, "a@example.com")

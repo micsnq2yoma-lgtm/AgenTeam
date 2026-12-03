@@ -2919,7 +2919,11 @@ impl SpeechRecognitionManager {
             return Err("speech queue contains an ineligible job".to_string());
         }
         job.state = SpeechJobState::Running;
-        job.stage = SpeechJobStage::Validating;
+        job.stage = match &job.cloud {
+            Some(c) if c.remote_id.is_some() => SpeechJobStage::Transcribing,
+            Some(_) => SpeechJobStage::Copying,
+            None => SpeechJobStage::Validating,
+        };
         job.started_at = Some(now);
         job.updated_at = now;
         job.finished_at = None;
@@ -4525,6 +4529,23 @@ impl SpeechRecognitionManager {
                 .as_ref()
                 .is_some_and(|active| active == &(job_id.to_string(), generation))
             {
+                // A terminal manifest may fail to persist after the worker has
+                // returned. Requeue the durable intent so it can reconcile the
+                // immutable published Record or idempotent remote job.
+                if state
+                    .jobs
+                    .get(job_id)
+                    .is_some_and(|j| j.cloud.is_some() && j.state == SpeechJobState::Running)
+                {
+                    if let Some(job) = state.jobs.get_mut(job_id) {
+                        job.state = SpeechJobState::Queued;
+                        job.worker_generation = None;
+                        job.cloud.as_mut().expect("cloud dispatch").retry_at =
+                            Some(Utc::now() + chrono::Duration::seconds(5));
+                    }
+                    state.queue.push_back(job_id.to_string());
+                    self.wake.notify_one();
+                }
                 state.active_job = None;
             }
         }
@@ -6733,6 +6754,151 @@ mod tests {
             record_source_track(TrackKind::Mixed),
             Err("SPEECH_WORKER_PROTOCOL_ERROR")
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cloud_record_resumes_without_upload_retains_result_after_failure_and_deletes_cancelled_job(
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let service = manager(&temp);
+        let hub = crate::hub_account::tests::Fixture::new().await;
+        let account = hub.signed_in().await;
+        let owner = account.speech_owner().await.unwrap();
+        let record = service
+            .record_store
+            .create_audio(AudioRecordCreateInput {
+                title: "Fixture".into(),
+                tracks: vec![AudioTrackKind::Microphone],
+                transcription_status: TranscriptionStatus::Queued,
+            })
+            .await
+            .unwrap();
+        let dir = service
+            .record_store
+            .audio_workspace_path(&record.id)
+            .await
+            .unwrap();
+        crate::recording::write_signal_fixture(
+            &dir.join("audio/microphone.opus"),
+            1,
+            17,
+            0.2,
+            0.015,
+        );
+        service
+            .record_store
+            .finalize_audio_capture(
+                &record.id,
+                CaptureStatus::Ready,
+                1000,
+                vec![AudioTrackArtifactInput {
+                    track: AudioTrackKind::Microphone,
+                    relative_path: "audio/microphone.opus".into(),
+                    timeline: None,
+                    capture_time_error: None,
+                }],
+            )
+            .await
+            .unwrap();
+        fs::write(
+            service.root.parent().unwrap().join("config.json"),
+            br#"{"cloudSpeechUploadConsent":true}"#,
+        )
+        .unwrap();
+        async fn step(
+            service: &ManagedSpeechRecognition,
+            account: &crate::hub_account::HubAccountManager,
+            id: &str,
+        ) {
+            // Advance the persisted retry deadline instead of sleeping through backoff.
+            let generation = {
+                let mut state = service.state.lock().unwrap();
+                state
+                    .jobs
+                    .get_mut(id)
+                    .unwrap()
+                    .cloud
+                    .as_mut()
+                    .unwrap()
+                    .retry_at = None;
+                state.next_generation
+            };
+            let (job, generation) = service.claim_next_job(id, generation).unwrap().unwrap();
+            service
+                .run_cloud_with_account(&job, generation, account)
+                .await;
+            service.clear_active(id, generation);
+        }
+        let admit = |service: &ManagedSpeechRecognition| {
+            let service = service.clone();
+            let record = record.id.clone();
+            let owner = owner.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                service
+                    .admit_record_processing(
+                        &record,
+                        CloudCheckpoint {
+                            owner,
+                            key: Uuid::new_v4(),
+                            remote_id: None,
+                            retry_at: None,
+                            cancel_requested: false,
+                        },
+                    )
+                    .unwrap()
+                    .job_id
+            })
+        };
+        let first = admit(&service).await.unwrap();
+        step(&service, &account, &first).await;
+        assert_eq!(hub.speech_counts(), (1, 0));
+        drop(service);
+        let restored = manager(&temp);
+        step(&restored, &account, &first).await;
+        assert_eq!(hub.speech_counts(), (1, 0));
+        assert_eq!(
+            restored.state.lock().unwrap().jobs[&first].state,
+            SpeechJobState::Succeeded
+        );
+        let previous = restored
+            .record_store
+            .read_speech_projection(&record.id)
+            .await
+            .unwrap()
+            .transcript
+            .unwrap();
+        let failed = admit(&restored).await.unwrap();
+        hub.fail_speech();
+        step(&restored, &account, &failed).await;
+        step(&restored, &account, &failed).await;
+        assert_eq!(
+            restored.state.lock().unwrap().jobs[&failed].state,
+            SpeechJobState::Failed
+        );
+        assert_eq!(
+            restored
+                .record_store
+                .read_speech_projection(&record.id)
+                .await
+                .unwrap()
+                .transcript
+                .unwrap()
+                .projection_revision,
+            previous.projection_revision
+        );
+        let cancelled = admit(&restored).await.unwrap();
+        step(&restored, &account, &cancelled).await;
+        {
+            let mut state = restored.state.lock().unwrap();
+            let job = state.jobs[&cancelled].clone();
+            restored.request_cloud_cancel(&mut state, job).unwrap();
+        }
+        step(&restored, &account, &cancelled).await;
+        assert_eq!(
+            restored.state.lock().unwrap().jobs[&cancelled].state,
+            SpeechJobState::Cancelled
+        );
+        assert_eq!(hub.speech_counts(), (3, 1));
     }
 
     async fn staged_record_fixture(
