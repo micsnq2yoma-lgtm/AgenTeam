@@ -5691,9 +5691,9 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "Speech recognition requires an active AgenTeam Session with an authoritative Workspace.",
             "Run the command from the AgenTeam Session that should own the job.",
         ),
-        "SPEECH_RESOURCE_REQUIRED" | "SPEECH_MODEL_PACK_UNAVAILABLE" | "SPEECH_NATIVE_RUNTIME_UNAVAILABLE" => (
-            "The local speech recognition resources are not ready.",
-            "Open Skills & Tools > Tools, install or repair Speech Recognition resources, then retry the same command.",
+        "SPEECH_LOCAL_ENGINE_REMOVED" => (
+            "Local transcription has been removed.",
+            "Submit the saved audio again for cloud transcription.",
         ),
         "SPEECH_JOB_NOT_FOUND" => (
             "The speech job was not found for this Session.",

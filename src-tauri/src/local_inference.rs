@@ -462,21 +462,13 @@ enum RuntimeVerification {
 pub enum ComputeWorkloadKind {
     BackgroundResourceValidation,
     DocumentOcr,
-    AgentAttachmentAsr,
-    SpeechModelValidation,
-    RecordDiarization,
-    RecordBackfill,
-    RecordLive,
 }
 
 impl ComputeWorkloadKind {
     pub(crate) fn priority(self) -> u8 {
         match self {
             Self::BackgroundResourceValidation => 0,
-            Self::DocumentOcr | Self::AgentAttachmentAsr | Self::SpeechModelValidation => 1,
-            Self::RecordDiarization => 2,
-            Self::RecordBackfill => 3,
-            Self::RecordLive => 4,
+            Self::DocumentOcr => 1,
         }
     }
 
@@ -484,11 +476,6 @@ impl ComputeWorkloadKind {
         match self {
             Self::BackgroundResourceValidation => "background-resource-validation",
             Self::DocumentOcr => "document-ocr",
-            Self::AgentAttachmentAsr => "agent-attachment-asr",
-            Self::SpeechModelValidation => "speech-model-validation",
-            Self::RecordDiarization => "record-diarization",
-            Self::RecordBackfill => "record-backfill",
-            Self::RecordLive => "record-live",
         }
     }
 }
@@ -610,8 +597,7 @@ fn refresh_yield_request(state: &mut CoordinatorState) {
     let should_yield = state
         .waiters
         .values()
-        .any(|waiter| waiter.identity.kind == ComputeWorkloadKind::RecordLive)
-        && active.identity.kind != ComputeWorkloadKind::RecordLive;
+        .any(|waiter| waiter.identity.kind.priority() > active.identity.kind.priority());
     active
         .yield_requested
         .store(should_yield, Ordering::Release);
@@ -838,98 +824,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn higher_priority_waiter_requests_yield_and_runs_first() {
+    async fn document_admission_precedes_background_verification_and_clears_cancelled_yield() {
         let coordinator = LocalComputeCoordinator::new();
-        let document = coordinator
-            .acquire(workload(ComputeWorkloadKind::DocumentOcr, "document"))
-            .await;
-        let document_signal = document.yield_signal();
-        let mut attachment = Box::pin(coordinator.acquire(workload(
-            ComputeWorkloadKind::AgentAttachmentAsr,
-            "attachment",
-        )));
-        let mut live =
-            Box::pin(coordinator.acquire(workload(ComputeWorkloadKind::RecordLive, "record")));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(5), attachment.as_mut())
-                .await
-                .is_err()
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_millis(5), live.as_mut())
-                .await
-                .is_err()
-        );
-        assert!(document.should_yield());
-        assert!(document_signal.should_yield());
-        drop(document);
-
-        let live = tokio::time::timeout(Duration::from_secs(1), live.as_mut())
-            .await
-            .expect("live workload receives the released lease");
-        assert_eq!(live.identity().kind, ComputeWorkloadKind::RecordLive);
-        drop(live);
-        let attachment = tokio::time::timeout(Duration::from_secs(1), attachment.as_mut())
-            .await
-            .expect("attachment follows after the live workload");
-        assert_eq!(
-            attachment.identity().kind,
-            ComputeWorkloadKind::AgentAttachmentAsr
-        );
-    }
-
-    #[tokio::test]
-    async fn cancelled_waiter_is_removed_and_clears_spurious_yield() {
-        let coordinator = LocalComputeCoordinator::new();
-        let document = coordinator
-            .acquire(workload(ComputeWorkloadKind::DocumentOcr, "document"))
-            .await;
-        let mut live =
-            Box::pin(coordinator.acquire(workload(ComputeWorkloadKind::RecordLive, "record")));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(5), live.as_mut())
-                .await
-                .is_err()
-        );
-        assert!(document.should_yield());
-        drop(live);
-        assert!(!document.should_yield());
-        drop(document);
-
-        let next = tokio::time::timeout(
-            Duration::from_secs(1),
-            coordinator.acquire(workload(ComputeWorkloadKind::DocumentOcr, "next")),
-        )
-        .await
-        .expect("a dropped waiter cannot block the queue");
-        assert_eq!(next.identity().id, "next");
-    }
-
-    #[tokio::test]
-    async fn non_live_priority_only_changes_next_admission() {
-        let coordinator = LocalComputeCoordinator::new();
-        let attachment = coordinator
+        let verification = coordinator
             .acquire(workload(
-                ComputeWorkloadKind::AgentAttachmentAsr,
-                "attachment",
+                ComputeWorkloadKind::BackgroundResourceValidation,
+                "validate",
             ))
             .await;
-        let mut backfill = Box::pin(
-            coordinator.acquire(workload(ComputeWorkloadKind::RecordBackfill, "backfill")),
-        );
+        let mut first =
+            Box::pin(coordinator.acquire(workload(ComputeWorkloadKind::DocumentOcr, "first")));
         assert!(
-            tokio::time::timeout(Duration::from_millis(5), backfill.as_mut())
+            tokio::time::timeout(Duration::from_millis(5), first.as_mut())
                 .await
                 .is_err()
         );
-        assert!(!attachment.should_yield());
-        drop(attachment);
-        let backfill = tokio::time::timeout(Duration::from_secs(1), backfill.as_mut())
-            .await
-            .expect("higher non-live priority runs after the active workload finishes");
+        assert!(verification.should_yield());
+        drop(first);
+        assert!(!verification.should_yield());
+        let mut second =
+            Box::pin(coordinator.acquire(workload(ComputeWorkloadKind::DocumentOcr, "second")));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), second.as_mut())
+                .await
+                .is_err()
+        );
+        drop(verification);
         assert_eq!(
-            backfill.identity().kind,
-            ComputeWorkloadKind::RecordBackfill
+            tokio::time::timeout(Duration::from_secs(1), second)
+                .await
+                .unwrap()
+                .identity()
+                .id,
+            "second"
         );
     }
 }

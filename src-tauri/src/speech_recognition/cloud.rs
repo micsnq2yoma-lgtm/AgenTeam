@@ -581,7 +581,6 @@ impl SpeechRecognitionManager {
             &job.job_id,
             transcript,
             Some(turns),
-            vec![],
             RecordSpeechProvenance {
                 provider: "hub".into(),
                 model_pack_revision: String::new(),

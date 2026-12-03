@@ -52,7 +52,6 @@ pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
 pub mod mcp_credentials;
-pub use myagents_media_worker_protocol as media_worker_protocol;
 #[cfg(any(windows, test))]
 mod credential_permissions;
 pub mod memory_auto_update;
@@ -83,9 +82,6 @@ pub mod session_transcript;
 pub mod session_visibility;
 mod sidecar;
 pub mod notification_center;
-#[path = "../media-worker/src/model_pack_source.rs"]
-pub mod speech_model_pack;
-mod speech_model_pack_manager;
 pub mod speech_recognition;
 mod sse_proxy;
 pub mod system_binary;
@@ -538,9 +534,6 @@ pub fn run() {
             managed_codex::cmd_managed_codex_login_status,
             managed_codex::cmd_managed_codex_login,
             managed_codex::cmd_managed_codex_logout,
-            speech_recognition::cmd_speech_model_pack_status,
-            speech_recognition::cmd_speech_model_pack_install,
-            speech_recognition::cmd_speech_model_pack_remove,
             speech_recognition::cmd_speech_record_transcribe,
             speech_recognition::cmd_speech_record_job,
             speech_recognition::cmd_speech_record_cancel,
@@ -1603,34 +1596,6 @@ pub fn run() {
                                     );
                                 }
                             }
-                            match speech_recognition::SpeechRecognitionManager::initialize(
-                                data_dir,
-                                resource_dir,
-                                runtime_registry.clone(),
-                                compute_coordinator.clone(),
-                                record::get_record_store()
-                                    .expect("RecordStore initialized before Tauri setup")
-                                    .clone(),
-                            ) {
-                                Ok(manager) => {
-                                    if let Err(error) =
-                                        speech_recognition::set_global(manager.clone())
-                                    {
-                                        ulog_error!(
-                                            "[speech] Failed to register manager: {}",
-                                            error
-                                        );
-                                    } else {
-                                        app.manage(manager);
-                                    }
-                                }
-                                Err(error) => {
-                                    ulog_error!(
-                                        "[speech] Failed to initialize manager: {}",
-                                        error
-                                    );
-                                }
-                            }
                         }
                         None => {
                             ulog_error!(
@@ -1644,10 +1609,20 @@ pub fn run() {
                 }
             }
 
-            // Recovery runs after speech registration so a capture that had
-            // already admitted live transcription can enqueue its exact
-            // permanent-audio backfill. Historical recordings that never
-            // started transcription remain untouched.
+            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+                let store = record::get_record_store().expect("RecordStore initialized before Tauri setup").clone();
+                match speech_recognition::SpeechRecognitionManager::initialize(data_dir, store) {
+                    Ok(manager) => {
+                        if speech_recognition::set_global(manager.clone()).is_ok() {
+                            app.manage(manager);
+                        } else {
+                            ulog_error!("[speech] failed to register cloud job manager");
+                        }
+                    }
+                    Err(_) => ulog_error!("[speech] failed to restore private job metadata"),
+                }
+            }
+
             let recording_manager = app
                 .state::<recording::ManagedRecordingManager>()
                 .inner()
@@ -1927,9 +1902,6 @@ pub fn run() {
                         .start_background_verification(Arc::clone(compute_coordinator));
                 }
                 if let Some(manager) = document_processing::global() {
-                    manager.start_background_resource_validation();
-                }
-                if let Some(manager) = speech_recognition::global() {
                     manager.start_background_resource_validation();
                 }
             }

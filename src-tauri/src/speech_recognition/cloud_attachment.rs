@@ -173,21 +173,7 @@ impl SpeechRecognitionManager {
             return Err("SPEECH_OUTPUT_PATH_UNSAFE".into());
         }
         validate_agent_directory(&staging_dir, &staging_identity, &token)?;
-        let input =
-            open_regular_file_no_follow(&private_dir.join("source.media"), "private speech input")
-                .map_err(|_| "SPEECH_SOURCE_CHANGED")?;
-        let version =
-            agent_source_version(&input.metadata().map_err(|_| "SPEECH_SOURCE_READ_FAILED")?);
         let pending = PendingAgentJob {
-            // The queue owns cleanup after the terminal metadata commit. A
-            // superseded poll must leave its successor's input and staging intact.
-            cleanup_on_drop: false,
-            source: same_file::Handle::from_file(input).map_err(|_| "SPEECH_SOURCE_READ_FAILED")?,
-            source_version: version,
-            prepared_source: None,
-            private_identity: same_file::Handle::from_path(&private_dir)
-                .map_err(|_| "SPEECH_PRIVATE_STORAGE_UNAVAILABLE")?,
-            private_dir,
             staging_dir,
             staging_identity,
             staging_token: token,
@@ -209,9 +195,7 @@ impl SpeechRecognitionManager {
                 revision: 1,
             });
         }
-        let published =
-            self.publish_agent_success(job, generation, &provenance(), data, None, &pending);
-        // Windows keeps the private source pinned until its handle closes.
+        let published = self.publish_agent_success(job, generation, &provenance(), data, &pending);
         drop(pending);
         if self.state.lock().is_ok_and(|state| {
             state

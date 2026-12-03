@@ -41,28 +41,17 @@ pub const ANALYTICS_ERROR_CODES_V1: &[&str] = &[
     "RECORDING_START_FAILED",
     "RECORDING_SYSTEM_AUDIO_UNAVAILABLE",
     "RECORDING_TRACK_RECOVERY_PARTIAL",
-    "SPEECH_ANALYSIS_BOUNDARY_INVALID",
-    "SPEECH_ANALYSIS_SOURCE_INVALID",
-    "SPEECH_ANALYSIS_SOURCE_UNAVAILABLE",
-    "SPEECH_ASR_MODEL_LOAD_FAILED",
     "SPEECH_CANCELLED",
     "SPEECH_CORRUPT_MEDIA",
     "SPEECH_DEADLINE_EXCEEDED",
     "SPEECH_DEFAULT_AUDIO_TRACK_MISSING",
-    "SPEECH_DIARIZATION_MODEL_LOAD_FAILED",
-    "SPEECH_DIARIZATION_QUEUE_FAILED",
     "SPEECH_ENCRYPTED_MEDIA",
-    "SPEECH_INFERENCE_FAILED",
     "SPEECH_INTERRUPTED",
     "SPEECH_JOB_STORE_WRITE_FAILED",
+    "SPEECH_LOCAL_ENGINE_REMOVED",
     "SPEECH_MANAGER_SHUTTING_DOWN",
     "SPEECH_MANAGER_UNAVAILABLE",
     "SPEECH_MEDIA_LIMIT_EXCEEDED",
-    "SPEECH_MODEL_LOAD_FAILED",
-    "SPEECH_MODEL_LOAD_TIMEOUT",
-    "SPEECH_MODEL_PACK_REVISION_UNAVAILABLE",
-    "SPEECH_MODEL_PACK_UNAVAILABLE",
-    "SPEECH_NATIVE_RUNTIME_UNAVAILABLE",
     "SPEECH_NO_AUDIO_TRACK",
     "SPEECH_OUTPUT_COLLISION",
     "SPEECH_OUTPUT_PATH_UNSAFE",
@@ -74,36 +63,12 @@ pub const ANALYTICS_ERROR_CODES_V1: &[&str] = &[
     "SPEECH_QUEUE_FULL",
     "SPEECH_RECORD_AUDIO_UNAVAILABLE",
     "SPEECH_RECORD_UPDATE_FAILED",
-    "SPEECH_RESOURCE_ACTIVATION_DURABILITY_UNCONFIRMED",
-    "SPEECH_RESOURCE_ACTIVATION_FAILED",
-    "SPEECH_RESOURCE_ARCHIVE_INVALID",
-    "SPEECH_RESOURCE_BUSY",
-    "SPEECH_RESOURCE_CHANGED",
-    "SPEECH_RESOURCE_CORRUPT",
-    "SPEECH_RESOURCE_DOWNLOAD_INVALID",
-    "SPEECH_RESOURCE_INSTALL_INTERRUPTED",
-    "SPEECH_RESOURCE_LIMIT",
-    "SPEECH_RESOURCE_MANIFEST_INVALID",
-    "SPEECH_RESOURCE_NETWORK",
-    "SPEECH_RESOURCE_PACK_INVALID",
-    "SPEECH_RESOURCE_REMOVE_FAILED",
-    "SPEECH_RESOURCE_REQUIRED",
-    "SPEECH_RESOURCE_SIGNATURE_INVALID",
-    "SPEECH_RESOURCE_SOURCE_LOCK_INVALID",
-    "SPEECH_RESOURCE_STORE_WRITE_FAILED",
     "SPEECH_SESSION_REQUIRED",
     "SPEECH_SOURCE_CHANGED",
     "SPEECH_SOURCE_READ_FAILED",
     "SPEECH_SOURCE_UNAVAILABLE",
     "SPEECH_SOURCE_UNSAFE",
     "SPEECH_UNSUPPORTED_CODEC",
-    "SPEECH_VAD_MODEL_LOAD_FAILED",
-    "SPEECH_WORKER_CRASHED",
-    "SPEECH_WORKER_DISCONNECTED",
-    "SPEECH_WORKER_IO_ERROR",
-    "SPEECH_WORKER_PROTOCOL_ERROR",
-    "SPEECH_WORKER_START_FAILED",
-    "SPEECH_WORKER_TIMEOUT",
     "SPEECH_WORKLOAD_NOT_READY",
     "SPEECH_WORKSPACE_UNSAFE",
 ];
@@ -216,21 +181,6 @@ pub enum CaptureSources {
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum TranscriptionMode {
-    Unavailable,
-    Live,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SpeechResourceState {
-    Ready,
-    NotInstalled,
-    NativeUnavailable,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
 pub enum SystemAudioCapability {
     Available,
     Unavailable,
@@ -253,16 +203,6 @@ pub enum RecordUseOperation {
 #[serde(rename_all = "snake_case")]
 pub enum SpeechProcessingStage {
     Backfill,
-    Diarization,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SpeechResourceOperation {
-    Download,
-    Update,
-    Retry,
-    Remove,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -367,34 +307,6 @@ pub enum MediaBytesBucket {
     FourGigabytesOrMore,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-pub enum TranscriptCoverageBucket {
-    #[serde(rename = "none")]
-    None,
-    #[serde(rename = "lt_50")]
-    LessThanFiftyPercent,
-    #[serde(rename = "50_90")]
-    FiftyToNinetyPercent,
-    #[serde(rename = "90_99")]
-    NinetyToNinetyNinePercent,
-    #[serde(rename = "complete")]
-    Complete,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-pub enum SegmentLatencyBucket {
-    #[serde(rename = "lt_500ms")]
-    LessThanFiveHundredMilliseconds,
-    #[serde(rename = "500_1000ms")]
-    FiveHundredToOneThousandMilliseconds,
-    #[serde(rename = "1_2s")]
-    OneToTwoSeconds,
-    #[serde(rename = "2_5s")]
-    TwoToFiveSeconds,
-    #[serde(rename = "gte_5s")]
-    FiveSecondsOrMore,
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "event",
@@ -414,8 +326,7 @@ pub enum RecordAnalyticsMilestone {
         record_id: Option<String>,
         ok: bool,
         capture_sources: CaptureSources,
-        transcription_mode: TranscriptionMode,
-        resource_state: SpeechResourceState,
+
         system_audio_capability: SystemAudioCapability,
         error_code: Option<String>,
     },
@@ -429,9 +340,6 @@ pub enum RecordAnalyticsMilestone {
         note_count_bucket: SmallCountBucket,
         mark_count_bucket: SmallCountBucket,
         audio_bytes_bucket: MediaBytesBucket,
-        live_transcript_coverage: TranscriptCoverageBucket,
-        segment_latency_p50_bucket: Option<SegmentLatencyBucket>,
-        segment_latency_p95_bucket: Option<SegmentLatencyBucket>,
     },
     RecordingRecovery {
         event_schema_version: u8,
@@ -459,15 +367,6 @@ pub enum RecordAnalyticsMilestone {
         operation: RecordUseOperation,
         source: AnalyticsSource,
         surface: AnalyticsSurface,
-    },
-    SpeechResourceMutation {
-        event_schema_version: u8,
-        operation: SpeechResourceOperation,
-        outcome: AnalyticsOutcome,
-        pack_revision: String,
-        resource_bytes: u64,
-        duration_ms: u64,
-        error_code: Option<String>,
     },
     SpeechAttachmentJob {
         event_schema_version: u8,
@@ -520,7 +419,6 @@ fn sanitize_milestone_error_code(
         RecordAnalyticsMilestone::RecordingStartResult { error_code, .. }
         | RecordAnalyticsMilestone::RecordingRecovery { error_code, .. }
         | RecordAnalyticsMilestone::SpeechProcessingFinish { error_code, .. }
-        | RecordAnalyticsMilestone::SpeechResourceMutation { error_code, .. }
         | RecordAnalyticsMilestone::SpeechAttachmentJob { error_code, .. } => error_code,
         RecordAnalyticsMilestone::RecordCreate { .. }
         | RecordAnalyticsMilestone::RecordingFinish { .. }
@@ -644,29 +542,6 @@ pub fn media_bytes_bucket(bytes: u64) -> MediaBytesBucket {
     }
 }
 
-pub fn transcript_coverage_bucket(covered_ms: u64, media_ms: u64) -> TranscriptCoverageBucket {
-    if covered_ms == 0 || media_ms == 0 {
-        return TranscriptCoverageBucket::None;
-    }
-    let percent = covered_ms.saturating_mul(100) / media_ms;
-    match percent {
-        0..50 => TranscriptCoverageBucket::LessThanFiftyPercent,
-        50..90 => TranscriptCoverageBucket::FiftyToNinetyPercent,
-        90..100 => TranscriptCoverageBucket::NinetyToNinetyNinePercent,
-        _ => TranscriptCoverageBucket::Complete,
-    }
-}
-
-pub fn segment_latency_bucket(latency_ms: u64) -> SegmentLatencyBucket {
-    match latency_ms {
-        0..500 => SegmentLatencyBucket::LessThanFiveHundredMilliseconds,
-        500..1_000 => SegmentLatencyBucket::FiveHundredToOneThousandMilliseconds,
-        1_000..2_000 => SegmentLatencyBucket::OneToTwoSeconds,
-        2_000..5_000 => SegmentLatencyBucket::TwoToFiveSeconds,
-        _ => SegmentLatencyBucket::FiveSecondsOrMore,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,18 +565,6 @@ mod tests {
         assert_eq!(
             media_bytes_bucket(4 * 1024 * 1024 * 1024),
             MediaBytesBucket::FourGigabytesOrMore
-        );
-        assert_eq!(
-            transcript_coverage_bucket(99, 100),
-            TranscriptCoverageBucket::NinetyToNinetyNinePercent
-        );
-        assert_eq!(
-            transcript_coverage_bucket(100, 100),
-            TranscriptCoverageBucket::Complete
-        );
-        assert_eq!(
-            segment_latency_bucket(5_000),
-            SegmentLatencyBucket::FiveSecondsOrMore
         );
     }
 
@@ -752,8 +615,7 @@ mod tests {
                 record_id: None,
                 ok: false,
                 capture_sources: CaptureSources::Microphone,
-                transcription_mode: TranscriptionMode::Unavailable,
-                resource_state: SpeechResourceState::NotInstalled,
+
                 system_audio_capability: SystemAudioCapability::NotRequested,
                 error_code: Some("/Users/private/raw failure".into()),
             });
