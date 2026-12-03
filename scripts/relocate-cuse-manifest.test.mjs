@@ -9,12 +9,24 @@ import { fileURLToPath } from 'node:url';
 import { relocateCuseManifest, stageCuseRelocation } from './relocate-cuse-manifest.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const VERIFY_LOCAL = join(ROOT, 'specs/handoff/upstream_cdn_migration/acceptance/cuse-publication/verify-local.mjs');
 const SOURCE_FEED = 'https://download.myagents.io/cuse/bundles';
 const TARGET_FEED = 'https://downloads.example.test/components/cuse/bundles';
 const KINDS = ['mcp', 'skill'];
 const PLATFORMS = ['macos-universal', 'windows-x64'];
 const digest = bytes => ({ size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
 const encode = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+
+test('publication replay explains missing arguments and gives a fixed missing-file diagnostic', () => {
+  const noArgs = spawnSync(process.execPath, [VERIFY_LOCAL], { encoding: 'utf8' });
+  assert.equal(noArgs.status, 2);
+  assert.match(noArgs.stderr, /Usage: node verify-local\.mjs <publication-root>/);
+  assert.match(noArgs.stderr, /not included in Git/);
+  const missing = spawnSync(process.execPath, [VERIFY_LOCAL, join(ROOT, 'missing-publication-canary')], { encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /expected file, or the inventory is missing/);
+  assert.doesNotMatch(missing.stderr, /canary|node:|at verify/);
+});
 
 function fixture(mutate = () => {}) {
   const manifest = { packages: {}, schema_version: 1, source_commit: 'a'.repeat(40), version: '0.4.8' };

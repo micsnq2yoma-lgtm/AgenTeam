@@ -1,6 +1,13 @@
 # 交付：L1 Cuse v0.4.8 清单与本地制品准备
 
-## 最新 rebase 验收
+## C1、C2 远程审查修订
+
+- C1 已在 main `097d655eb49c63bb1f4496311f8f922991e1c84d` 上重新排列本线六个提交。重排时显式丢弃 `4fdeb6109`，权限发布等待逻辑只来自 main 的 `7b66b401f`。`git diff origin/main...HEAD -- src/server` 无输出，交接索引相对 main 只更新下载迁移一行。远端重排前记录的分支头为 `b4f3401275adb731d4ed3c2d957e1fe29ec00353`。
+- C2 要求手动提供本地发布目录，inventory 默认取仓库的公开固定版本。无参返回 2，打印用法并说明六文件发布目录须在本地准备。路径缺失、无效 JSON 和布局或摘要校验失败均返回 1，打印固定原因。异常值、文件名、内容和运行堆栈不会进入诊断。
+- `node --test scripts/relocate-cuse-manifest.test.mjs` 输出 `tests 66 / pass 66 / fail 0`。仅传已备妥的发布根目录实际回读 `files: 6, bytes: 21117633, result: PASS`，包括四个原 ZIP。服务器和生效锁切换均未验证。
+- 新提交的自动检查见 [PR #10 checks](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10/checks)。下节列出的结果属于此前基线。
+
+## 上一轮 rebase 验收
 
 审查提交为 `4fdeb61096dcdccde9a55a754f4389a7d1b7e181`，基于 main `872ba67ffbda9249326c2cfe0359d75a3fca6456`。main 已含相同的面板 lint 修正，rebase 自动剔除了重复提交。下载脚本和四份锁定 JSON 与上一轮审查一致，README 中新增的路由及 ASSESSMENT §5 保留。
 

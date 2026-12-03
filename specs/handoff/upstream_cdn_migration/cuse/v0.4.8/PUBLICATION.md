@@ -33,6 +33,8 @@ publication-root/
 node specs/handoff/upstream_cdn_migration/acceptance/cuse-publication/verify-local.mjs "<local-publication-root>" specs/handoff/upstream_cdn_migration/cuse/v0.4.8/publication-inventory.json
 ```
 
+省略第二项时使用本仓库的公开 inventory。未提供发布根目录时，工具会打印用法和本地六文件目录的来源并退出。
+
 核验器只读本地文件，不联网、不修复、不解包、不执行。它以源码固定的路径和摘要核对精确六文件集合，不能靠修改 inventory 让篡改文件通过。失败退出码非零；只有完整检查通过才表示读取当时符合锁定内容。
 
 核验器拒绝符号链接/junction，接受内容一致的普通硬链接。本次独立检查时六文件 `nlink` 均为 1。检查不是原子快照，不保证检查后或并发期间文件不被替换，也不是服务器安全沙箱；实际部署仍须使用上传者不可改写的 staging、单一推广步骤及部署前后验真。Windows 文件符号链接反向场景因创建返回 EPERM，记为未验证；目录 junction 反向场景已验证。
