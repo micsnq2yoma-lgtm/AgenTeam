@@ -5,7 +5,6 @@
 //! commits through this store.
 
 use chrono::{DateTime, Datelike, Utc};
-use myagents_media_worker_protocol::record_timeline::RecordTrackTimeline;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -23,11 +22,13 @@ use crate::durable_fs::{rename_directory_noreplace, sync_directory};
 use crate::durable_journal::{
     read_valid_prefix, read_valid_suffix, recover_and_read, DurableRecordJournal,
 };
+use self::timeline::RecordTrackTimeline;
 use crate::record_analytics::{self, AnalyticsSource, AnalyticsSurface, RecordUseOperation};
 use crate::utils::file_lock::{with_file_lock_blocking, FileLockError, FileLockOptions};
 use crate::{ulog_info, ulog_warn};
 
 mod speaker_identity;
+pub(crate) mod timeline;
 pub use speaker_identity::RecordInheritedAssignment;
 pub(crate) use speaker_identity::RecordSpeechBaseline;
 pub use speaker_identity::RecordSpeechSourceSnapshot;
@@ -1280,7 +1281,7 @@ impl RecordStore {
             artifacts: Vec::new(),
         };
         self.publish_and_insert(record, None, |staging| {
-            for directory in ["audio", "analysis", "transcript", "diarization"] {
+            for directory in ["audio", "transcript", "diarization"] {
                 let path = staging.join(directory);
                 fs::create_dir(&path)
                     .map_err(|error| format!("create audio Record directory: {error}"))?;
@@ -6889,9 +6890,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn processing_publishes_one_generation_and_migrates_latest_human_name_by_evidence() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
-        use myagents_media_worker_protocol::record_timeline::{CaptureTimeQuality, TrackTimeSpan};
+    async fn processing_publishes_one_generation_and_maps_only_an_exact_human_name_anchor() {
+        use crate::record::timeline::{CaptureTimeQuality, TrackTimeSpan};
         let temp = tempdir().unwrap();
         let store = store_at(temp.path());
         let (id, root) = speech_projection_fixture(&store).await;
@@ -6950,7 +6950,6 @@ mod tests {
                 "processing-first",
                 segments(),
                 Some(turns(0)),
-                vec![],
                 provenance.clone(),
             )
             .await
@@ -6976,19 +6975,6 @@ mod tests {
             })
             .await
             .unwrap();
-        let proof = PersonMatchEvidence {
-            person_id: 0,
-            model_labels: vec![9],
-            reference_samples: 32_000,
-            reference_covered_samples: 32_000,
-            candidate_samples: 32_000,
-            candidate_covered_samples: 32_000,
-            independent_clean_spans: 2,
-            maximum_voice_distance: 100_000,
-            nearest_alternative_distance: 500_000,
-            activity_conflict: false,
-            has_unresolved_activity: false,
-        };
         // A failed manifest switch must leave both old immutable artifacts readable.
         fs::rename(root.join("record.json"), root.join("record.backup")).unwrap();
         fs::create_dir(root.join("record.json")).unwrap();
@@ -6998,7 +6984,6 @@ mod tests {
                 "processing-second",
                 segments(),
                 Some(turns(9)),
-                vec![proof.clone()],
                 provenance.clone()
             )
             .await
@@ -7031,7 +7016,6 @@ mod tests {
                 "processing-second",
                 segments(),
                 Some(turns(9)),
-                vec![proof],
                 provenance.clone(),
             )
             .await
@@ -7060,7 +7044,6 @@ mod tests {
                 "processing-stale",
                 segments(),
                 Some(turns(9)),
-                vec![],
                 provenance.clone()
             )
             .await
@@ -7073,20 +7056,20 @@ mod tests {
                 "processing-incomplete",
                 segments(),
                 None,
-                vec![],
                 provenance.clone()
             )
             .await
             .is_err());
-        // Numerically matching model label 0 without proof gets a new person,
-        // never the historical name; the unresolved edit remains visible.
+        // The same numeric label with a changed original range has no matching
+        // human anchor. Keep the edit visible for reconfirmation.
+        let mut shifted = turns(0);
+        shifted[0].start_sample = 1;
         store
             .commit_speech_processing(
                 &next,
                 "processing-third",
                 segments(),
-                Some(turns(0)),
-                vec![],
+                Some(shifted),
                 provenance,
             )
             .await
@@ -7142,7 +7125,6 @@ mod tests {
                 "cloud-exact",
                 segments(),
                 Some(turns(42)),
-                vec![],
                 cloud.clone(),
             )
             .await
@@ -7167,7 +7149,6 @@ mod tests {
                 "cloud-ambiguous",
                 segments(),
                 Some(competing),
-                vec![],
                 cloud,
             )
             .await
@@ -7241,7 +7222,6 @@ mod tests {
                     prefix,
                     segments,
                     Some(turns),
-                    vec![],
                     cloud.clone(),
                 )
                 .await
@@ -7284,7 +7264,6 @@ mod tests {
 
     #[tokio::test]
     async fn partial_manual_reassignment_survives_reruns_without_reviving_superseded_scope() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
         let temp = tempdir().unwrap();
         let store = store_at(temp.path());
         let (id, _) = speech_projection_fixture(&store).await;
@@ -7382,41 +7361,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let evidence = |baseline: &RecordSpeechBaseline, turns: &[RecordSpeakerTurn]| {
-            baseline
-                .person_anchors
-                .iter()
-                .map(|(person, anchor)| {
-                    let reference_samples = anchor
-                        .intervals()
-                        .iter()
-                        .map(|i| i.end_sample - i.start_sample)
-                        .sum();
-                    let candidate_samples = turns
-                        .iter()
-                        .filter(|turn| turn.global_speaker == Some(*person))
-                        .map(|t| t.end_sample - t.start_sample)
-                        .sum();
-                    PersonMatchEvidence {
-                        person_id: *person,
-                        model_labels: if candidate_samples > 0 {
-                            vec![*person]
-                        } else {
-                            vec![]
-                        },
-                        reference_samples,
-                        reference_covered_samples: reference_samples,
-                        candidate_samples,
-                        candidate_covered_samples: candidate_samples,
-                        independent_clean_spans: 2,
-                        maximum_voice_distance: 100_000,
-                        nearest_alternative_distance: 500_000,
-                        activity_conflict: false,
-                        has_unresolved_activity: false,
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
         let baseline = store.prepare_speech_processing(&id).await.unwrap();
         store
             .commit_speech_processing(
@@ -7424,9 +7368,20 @@ mod tests {
                 "assignment-first",
                 segments("old", false),
                 Some(turns(0)),
-                vec![],
                 provenance.clone(),
             )
+            .await
+            .unwrap();
+        // This person has an explicit edit. Anonymous model labels on their
+        // own do not carry the same person ID into a later result.
+        store
+            .rename_speaker(RecordSpeakerRenameInput {
+                record_id: id.clone(),
+                speaker_id: 0,
+                name: "First participant".into(),
+                expected_override_revision: 0,
+                updated_at_wall_time: 1,
+            })
             .await
             .unwrap();
         store
@@ -7434,8 +7389,8 @@ mod tests {
                 record_id: id.clone(),
                 segment_id: "old-0".into(),
                 speaker_id: 1,
-                expected_override_revision: 0,
-                updated_at_wall_time: 1,
+                expected_override_revision: 1,
+                updated_at_wall_time: 2,
             })
             .await
             .unwrap();
@@ -7457,7 +7412,6 @@ mod tests {
                 "assignment-second",
                 segments("split", true),
                 Some(second_turns.clone()),
-                evidence(&baseline, &second_turns),
                 provenance.clone(),
             )
             .await
@@ -7477,8 +7431,8 @@ mod tests {
                 record_id: id.clone(),
                 segment_id: "split-1".into(),
                 speaker_id: 0,
-                expected_override_revision: 1,
-                updated_at_wall_time: 2,
+                expected_override_revision: 2,
+                updated_at_wall_time: 3,
             })
             .await
             .unwrap();
@@ -7490,15 +7444,14 @@ mod tests {
         assert_eq!(edited.segment_speaker_overrides.get("split-0"), Some(&1));
         assert_eq!(edited.segment_speaker_overrides.get("split-1"), Some(&0));
         // A late paragraph correction remains a scoped operation on the new text;
-        // it never redefines the acoustic identity of either participant.
+        // it does not alter other assignments.
         let third_turns = turns(2);
         store
             .commit_speech_processing(
                 &pending,
-                "assignment-stale-proof",
+                "assignment-newer-edit",
                 segments("third", true),
                 Some(third_turns.clone()),
-                evidence(&pending, &third_turns),
                 provenance.clone(),
             )
             .await
@@ -7531,7 +7484,6 @@ mod tests {
                 "assignment-fourth",
                 segments("fourth", true),
                 Some(third_turns.clone()),
-                evidence(&fresh, &third_turns),
                 provenance,
             )
             .await
@@ -7556,8 +7508,8 @@ mod tests {
                 record_id: id.clone(),
                 speaker_id: 0,
                 name: "Synthetic merge destination".into(),
-                expected_override_revision: 2,
-                updated_at_wall_time: 3,
+                expected_override_revision: 3,
+                updated_at_wall_time: 4,
             })
             .await
             .unwrap();
@@ -7566,8 +7518,8 @@ mod tests {
                 record_id: id.clone(),
                 source_speaker_id: 1,
                 target_speaker_id: 0,
-                expected_override_revision: 3,
-                updated_at_wall_time: 4,
+                expected_override_revision: 4,
+                updated_at_wall_time: 5,
             })
             .await
             .unwrap();
@@ -7617,7 +7569,6 @@ mod tests {
 
     #[tokio::test]
     async fn manual_merge_preserves_original_identities_before_and_during_reruns() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
         for merge_during_processing in [false, true] {
             let temp = tempdir().unwrap();
             let store = store_at(temp.path());
@@ -7662,7 +7613,6 @@ mod tests {
                     "merge-first",
                     segments(),
                     Some(turns([0, 1])),
-                    vec![],
                     provenance.clone(),
                 )
                 .await
@@ -7696,31 +7646,12 @@ mod tests {
             } else {
                 after_merge
             };
-            let proof = |person_id, model_labels, reference_samples| PersonMatchEvidence {
-                person_id,
-                model_labels,
-                reference_samples,
-                reference_covered_samples: reference_samples,
-                candidate_samples: reference_samples,
-                candidate_covered_samples: reference_samples,
-                independent_clean_spans: 2,
-                maximum_voice_distance: 100_000,
-                nearest_alternative_distance: 500_000,
-                activity_conflict: false,
-                has_unresolved_activity: false,
-            };
-            let evidence = if merge_during_processing {
-                vec![proof(0, vec![5], 32_000), proof(1, vec![9], 32_000)]
-            } else {
-                vec![proof(1, vec![5, 9], 64_000)]
-            };
             store
                 .commit_speech_processing(
                     &baseline,
                     "merge-second",
                     segments(),
                     Some(turns([5, 9])),
-                    evidence,
                     provenance.clone(),
                 )
                 .await
@@ -7762,7 +7693,6 @@ mod tests {
                     "merge-third",
                     segments(),
                     Some(turns([3, 8])),
-                    vec![proof(1, vec![3, 8], 64_000)],
                     provenance,
                 )
                 .await
@@ -7866,7 +7796,6 @@ mod tests {
                 "first-partial",
                 segments(),
                 None,
-                vec![],
                 provenance.clone(),
             )
             .await
@@ -7883,7 +7812,6 @@ mod tests {
                 "second-partial",
                 segments(),
                 None,
-                vec![],
                 provenance
             )
             .await

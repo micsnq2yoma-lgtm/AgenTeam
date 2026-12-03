@@ -1,7 +1,7 @@
 //! Record-local human facts and their original-audio anchors. No voice vectors
 //! or inferred names are persisted here. Automatic bindings live in the result.
 use super::*;
-use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
+const MAX_ANCHORED_PEOPLE: usize = 2_048;
 
 const MAX_PERSON_ANCHOR_INTERVALS: usize = 32_768;
 
@@ -112,7 +112,7 @@ pub(super) fn validate_anchor_shapes(overrides: &RecordSpeakerOverrides) -> Resu
         |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
     let valid_interval = |interval: &OriginalSpeechInterval| {
         interval.start_sample < interval.end_sample
-            && interval.end_sample <= myagents_media_worker_protocol::MAX_MEDIA_SAMPLES_PER_TRACK
+            && interval.end_sample <= super::timeline::MAX_MEDIA_SAMPLES_PER_TRACK
     };
     let ordered = |intervals: &[OriginalSpeechInterval]| {
         intervals.iter().all(&valid_interval)
@@ -124,8 +124,7 @@ pub(super) fn validate_anchor_shapes(overrides: &RecordSpeakerOverrides) -> Resu
     };
     if (overrides.schema_version == 1
         && (!overrides.person_anchors.is_empty() || !overrides.assignment_anchors.is_empty()))
-        || overrides.person_anchors.len()
-            > myagents_media_worker_protocol::record_identity::MAX_IDENTITY_PEOPLE
+        || overrides.person_anchors.len() > MAX_ANCHORED_PEOPLE
         || overrides
             .person_anchors
             .values()
@@ -141,8 +140,7 @@ pub(super) fn validate_anchor_shapes(overrides: &RecordSpeakerOverrides) -> Resu
             > MAX_PERSON_ANCHOR_INTERVALS
         || overrides.person_anchors.values().any(|anchor| {
             !valid_hash(&anchor.audio_identity)
-                || anchor.identity_scopes.len()
-                    > myagents_media_worker_protocol::record_identity::MAX_IDENTITY_PEOPLE
+                || anchor.identity_scopes.len() > MAX_ANCHORED_PEOPLE
                 || anchor
                     .identity_scopes
                     .iter()
@@ -578,22 +576,6 @@ pub(super) fn assignment_covers(
     overlap as u128 * 100 >= (current.end_sample - current.start_sample) as u128 * 98
 }
 
-fn latest_anchor_is_supported(anchor: &RecordPersonAnchor, verified: &RecordPersonAnchor) -> bool {
-    !anchor.has_unresolved_activity
-        && anchor.audio_identity == verified.audio_identity
-        && anchor.identity_scopes.iter().all(|scope| {
-            verified.identity_scopes.iter().any(|old_scope| {
-                scope.iter().all(|current| {
-                    old_scope.iter().any(|old| {
-                        old.source == current.source
-                            && old.start_sample <= current.start_sample
-                            && old.end_sample >= current.end_sample
-                    })
-                })
-            })
-        })
-}
-
 pub(super) fn bind_legacy_overrides(
     stored: &StoredRecord,
     model: Option<&RecordDiarizationResult>,
@@ -686,17 +668,12 @@ impl RecordStore {
             bind_legacy_overrides(stored, model.as_ref(), &mut overrides)?;
             write_speaker_overrides(stored, &overrides)?;
         }
-        let mut person_anchors = overrides.person_anchors.clone();
+        let person_anchors = overrides.person_anchors.clone();
         let mut next_person_id = model.as_ref().map_or(0, |model| model.next_person_id);
         if let Some(model) = &model {
             for person in model_speaker_ids(model) {
                 next_person_id =
                     next_person_id.max(person.checked_add(1).ok_or("Record person ID exhausted")?);
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    person_anchors.entry(person)
-                {
-                    entry.insert(anchor_for_person(stored, model, person)?);
-                }
             }
         }
         for person in person_anchors.keys() {
@@ -740,7 +717,6 @@ impl RecordStore {
         processing_id: &str,
         segments: Vec<RecordTranscriptSegment>,
         turns: Option<Vec<RecordSpeakerTurn>>,
-        evidence: Vec<PersonMatchEvidence>,
         provenance: RecordSpeechProvenance,
     ) -> Result<(), String> {
         let mut segments = SensitiveTranscriptInput(segments);
@@ -784,13 +760,7 @@ impl RecordStore {
             if turns.iter().any(|turn| turn.source.is_none()) {
                 return Err("New speaker observations require their source".into());
             }
-            let (person_bindings, next_person_id) = bind_people(
-                baseline,
-                &overrides,
-                &turns,
-                &evidence,
-                provenance.provider == "hub",
-            )?;
+            let (person_bindings, next_person_id) = bind_people(baseline, &overrides, &turns)?;
             let inherited_assignments =
                 inherit_assignments(&snapshot, &turns, &person_bindings, &overrides)?;
             Some(RecordDiarizationResult {
@@ -807,9 +777,6 @@ impl RecordStore {
                 inherited_assignments,
             })
         } else {
-            if !evidence.is_empty() {
-                return Err("Identity evidence without speaker results".into());
-            }
             None
         };
         let mut artifacts = Vec::new();
@@ -1061,89 +1028,19 @@ fn bind_people(
     baseline: &RecordSpeechBaseline,
     overrides: &RecordSpeakerOverrides,
     turns: &[RecordSpeakerTurn],
-    evidence: &[PersonMatchEvidence],
-    cloud: bool,
 ) -> Result<(BTreeMap<u32, u32>, u32), String> {
-    let labels = turns
-        .iter()
-        .filter_map(|turn| turn.global_speaker)
-        .collect::<BTreeSet<_>>();
-    let mut seen = BTreeSet::new();
-    let mut proposed: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    let mut accepted_anchors = BTreeMap::new();
-    let mut accepted_labels = BTreeMap::<u32, BTreeSet<u32>>::new();
     let latest_scopes = effective_anchor_scopes(
         overrides.person_anchors.clone(),
         overrides,
         &baseline.audio_identity,
-        !cloud,
+        false,
     )?;
-    if cloud {
-        if !evidence.is_empty() {
-            return Err("Cloud speech cannot supply acoustic evidence".into());
-        }
-        proposed = map_manual_scopes(
-            baseline,
-            turns,
-            &latest_scopes,
-            &assignment_exclusions(overrides, &baseline.audio_identity),
-        );
-    }
-    if evidence.len() > myagents_media_worker_protocol::record_identity::MAX_IDENTITY_PEOPLE {
-        return Err("Record identity evidence exceeds the fixed limit".into());
-    }
-    for proof in evidence {
-        if !proof.has_valid_shape()
-            || !seen.insert(proof.person_id)
-            || !baseline.person_anchors.contains_key(&proof.person_id)
-            || proof
-                .model_labels
-                .iter()
-                .any(|label| !labels.contains(label))
-        {
-            return Err("Record identity evidence is invalid".into());
-        }
-        let anchor = &baseline.person_anchors[&proof.person_id];
-        if proof.reference_samples
-            != anchor
-                .intervals()
-                .iter()
-                .map(|interval| interval.end_sample - interval.start_sample)
-                .sum::<u64>()
-        {
-            return Err("Record identity reference inventory mismatch".into());
-        }
-        if proof.is_accepted()
-            && !anchor.has_unresolved_activity
-            && anchor.audio_identity == baseline.audio_identity
-        {
-            accepted_anchors.insert(proof.person_id, anchor.clone());
-            let canonical = resolve_merged_speaker(proof.person_id, &overrides.merges)?;
-            accepted_labels
-                .entry(canonical)
-                .or_default()
-                .extend(proof.model_labels.iter().copied());
-        }
-    }
-    // A merge made during processing can reuse the independent proofs for
-    // its original identities. It does not need a new acoustic same-voice
-    // verdict. Every current human identity scope must still have support.
-    let verified_scopes =
-        effective_anchor_scopes(accepted_anchors, overrides, &baseline.audio_identity, true)?;
-    for (person, labels) in accepted_labels {
-        let Some(verified) = verified_scopes.get(&person) else {
-            continue;
-        };
-        if latest_scopes
-            .get(&person)
-            .is_some_and(|latest| !latest_anchor_is_supported(latest, verified))
-        {
-            continue;
-        }
-        for label in labels {
-            proposed.entry(label).or_default().push(person);
-        }
-    }
+    let proposed = map_manual_scopes(
+        baseline,
+        turns,
+        &latest_scopes,
+        &assignment_exclusions(overrides, &baseline.audio_identity),
+    );
     // An accepted proposal is still not authority to choose between two old
     // identities. Reject every competing relationship, including split siblings.
     let conflicted = proposed
