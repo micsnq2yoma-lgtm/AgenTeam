@@ -1,6 +1,6 @@
 # 交付：L1 Cuse v0.4.8 清单离线准备子阶段
 
-- 分支：`dev/cuse-manifest-relocation`；基线：`13f65266f6e619a0a934ffa08ddda075f2b0c7d4`。主 Agent 与独立 L4 已完成本地复核，本报告随候选提交供远程审查；正式 CI 链接在推送后补记。未合并或部署。
+- 分支：`dev/cuse-manifest-relocation`；基线：`13f65266f6e619a0a934ffa08ddda075f2b0c7d4`；实现提交：`bae10df61f050b4f87cff9b33eb3ddcbf498c551`。主 Agent 与独立 L4 已完成本地复核，实现提交的[正式 CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47084344977) 成功；[草稿 PR #10](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10) 供远程审查。未合并或部署。
 - 本阶段只准备 Cuse 清单 URL 重定位工具、来源 fixture、发布候选及测试/文档；旧 L1 工作树/分支与已关闭 PR 未恢复，没有混入 L3 或签名迁移。
 - 目标 feed 已获确认：`https://download.agenteamhub.com/components/cuse/bundles`。下载服务器尚未建立，公开站点未验证；DNS、服务器部署及客户端下载切换均未执行。
 - `scripts/prepare-cuse-bundle.mjs` 的 `FEED`、`scripts/cuse-release-lock.json` 生效锁和所有生产签名根保持原样。**L1 迁移整线未完成**；整体顺序仍为 **L3 先合（删除本地引擎），L1 后合（下载迁移）**，本子阶段不申请合并。
@@ -49,15 +49,15 @@ ZIP 行是清单身份的前后比较，**不是此阶段重新下载验证 ZIP 
 | `npm run lint` | 通过，exit 0；ESLint 通过，depcruise 0 errors / 17 no-orphans warnings；文档检查通过。未修改规则或 suppress |
 | `npm run test:build-scripts` | 未通过：362 项，308 通过、7 失败、47 条件跳过。失败范围见下文；没有禁用或修改测试以通过 |
 | L4 独立审查 | [子阶段通过](acceptance/cuse-relocation.md)：独立相关测试 78 通过 / 1 既有 macOS 条件跳过，typecheck / 无缓存 ESLint / deps / docs 通过；11 组对抗探针在暂存候选与干净隔离提交都通过 |
-| 正式 CI | 尚未运行，推送开发分支与 draft PR 后补入真实链接；不以本地通过冒充 CI |
+| 正式 CI（实现提交 `bae10df61`） | [47084344977](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47084344977) completed / success，无重跑。JS typecheck / lint / classification / build-scripts / unit / dom / integration 与四项 build smoke、Linux Rust 全库测试及 Clippy 红线、Windows cargo check 与原生 workspace / knowledge IO 作业均通过；macOS CLIProxy lifecycle 按现有条件跳过，不能记为 macOS 验证通过 |
 
-全量失败逐项记录：`browser-runtime-packaging.test.mjs` 将 Windows URL 路径解析为 `E:\E:\...` 后 ENOENT；`build-assets.test.mjs` 的成功路径 30 秒超时（子进程 status 为 null）；`build-resource-staging.test.mjs` 的 macOS restore arm64 / x86_64 均 Bash EOF，连同父项计三项失败；`document-processing-resource-cache.test.mjs` 两项分别为 prepared bundle 验证 false、runtime projection 为 null。以 `core.autocrlf=true` 独立导出的 HEAD 基线对同一组目标复跑，六项确定性失败同样出现；build-assets 在基线与候选单跑分别约 10.88 / 10.77 秒通过。完整套件超时原因未确认，单跑通过不能把原整套结果改写为通过。完整日志在本工作树 `.cuse-relocation-validation/`，不提交原始测试日志。
+全量失败逐项记录：`browser-runtime-packaging.test.mjs` 将 Windows URL 路径解析为 `E:\E:\...` 后 ENOENT；`build-assets.test.mjs` 的成功路径 30 秒超时（子进程 status 为 null）；`build-resource-staging.test.mjs` 的 macOS restore arm64 / x86_64 均 Bash EOF，连同父项计三项失败；`document-processing-resource-cache.test.mjs` 两项分别为 prepared bundle 验证 false、runtime projection 为 null。以 `core.autocrlf=true` 独立导出的 HEAD 基线对同一组目标复跑，六项确定性失败同样出现；build-assets 在基线与候选单跑分别约 10.88 / 10.77 秒通过。完整套件超时原因未确认，单跑通过不能把原整套结果改写为通过。原日志位于本工作树 `.cuse-relocation-validation/`，收尾后归档到主 Agent 工作区 `workspace/cuse-relocation-validation/`；不提交原始测试日志。
 
 独立 [probe 源码](acceptance/cuse-relocation.probe.mjs)可在含基线对象的干净检出重放：`node specs/handoff/upstream_cdn_migration/acceptance/cuse-relocation.probe.mjs --repo <checkout> --output <scratch-directory>`。原验收报告记录冻结的 14 文件指纹；随后仅补交付状态、收录验收源码与报告，重定位实现和四份 JSON 未改变。
 
 ## 整线 §5 尚未完成的项目
 
-- TS 全量 unit/dom/integration、Rust crate 测试和 Clippy：本子阶段未改对应产品代码，未运行，不能记为通过。
+- 上述正式 CI 覆盖通用测试与构建 smoke，不代表真实桌面安装、macOS 生命周期或新站点制品验收；Windows 本地完整 build-scripts 的失败记录仍保留，不能被 Linux CI 成功覆盖。
 - 公网资源与真实构建下载、Managed Codex / CLIProxy 桌面流程、旧签名拒绝与新生产信任根：未验证；没有生成密钥、重签 fixture、部署或访问服务器。
 - 新组件公钥 key id / A-B 根路径 / fixture 签名方案：本阶段不适用，生产信任根保持原样；Cuse 没有签名，依靠锁定完整性。
 
