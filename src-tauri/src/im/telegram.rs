@@ -600,6 +600,7 @@ impl TelegramAdapter {
             "commands": [
                 { "command": "new", "description": "开始新对话" },
                 { "command": "model", "description": "查看或切换 AI 模型" },
+                { "command": "project", "description": "查看或切换当前项目" },
                 { "command": "status", "description": "查看当前状态" },
                 { "command": "help", "description": "查看所有命令" }
             ]

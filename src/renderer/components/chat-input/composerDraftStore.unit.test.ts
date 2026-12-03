@@ -48,6 +48,14 @@ describe('composerDraftStore', () => {
     expect(getComposerDraft(LAUNCHER_DRAFT_KEY)).toBeUndefined();
   });
 
+  it('keeps an image-only draft and deletes only when text and images are both empty', () => {
+    const image = { id: 'img', file: new File([], 'a.png', { type: 'image/png' }), preview: 'data:image/png;base64,' };
+    setComposerDraft(LAUNCHER_DRAFT_KEY, { text: '', images: [image] });
+    expect(getComposerDraft(LAUNCHER_DRAFT_KEY)?.images).toEqual([image]);
+    setComposerDraft(LAUNCHER_DRAFT_KEY, { text: '', images: [] });
+    expect(getComposerDraft(LAUNCHER_DRAFT_KEY)).toBeUndefined();
+  });
+
   it('evicts the oldest entry when exceeding MAX_COMPOSER_DRAFTS and refreshes recency on overwrite', () => {
     for (let i = 0; i < MAX_COMPOSER_DRAFTS; i += 1) {
       setComposerDraft(`session:s-${i}`, { text: `draft-${i}` });

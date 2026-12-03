@@ -250,6 +250,7 @@ pub(super) fn admit(
         || (text.starts_with("BIND_") && msg.platform != ImPlatform::Telegram);
     let command = super::model_commands::management_command(text);
     let help = matches!(command, Some("/help" | "/start"));
+    let project_cmd = command == Some("/project");
     // Missing persisted mode has the same effective policy as explicit whitelist.
     match snapshot.access.access_mode.unwrap_or(AccessMode::Review) {
         AccessMode::Review => {
@@ -258,7 +259,8 @@ pub(super) fn admit(
             }
         }
         AccessMode::Open => {
-            let used = !help && !bind && (!group || (triggered && command.is_none()));
+            let used =
+                !help && !bind && !project_cmd && (!group || (triggered && command.is_none()));
             if used {
                 valid_id(&msg.sender_id)?;
                 if msg.platform == ImPlatform::Telegram && msg.sender_id.parse::<u64>().is_err() {
@@ -1008,5 +1010,42 @@ mod tests {
             json!({"accessMode":null})
         )
         .is_err());
+    }
+
+    #[test]
+    fn project_command_does_not_auto_promote_stranger_in_open_mode_and_stays_silent_in_group() {
+        // Open mode private /project from an unbound sender must NOT auto-register them as owner.
+        let mut open_channel = json!({"accessMode":"open", "allowedUsers":["owner-1"]});
+        let stranger = ImMessage {
+            sender_id: "stranger-2".into(),
+            ..message(ImPlatform::Feishu, false, "/project")
+        };
+        let decision = admit(&mut open_channel, &stranger, false, None)
+            .unwrap()
+            .expect("private /project reaches command dispatch to return owner-only message");
+        assert!(!decision.sender_is_owner);
+        assert_eq!(open_channel["allowedUsers"], json!(["owner-1"]));
+
+        // Bound owner still gets sender_is_owner = true.
+        let owner = ImMessage {
+            sender_id: "owner-1".into(),
+            ..message(ImPlatform::Feishu, false, "/project 2")
+        };
+        let decision = admit(&mut open_channel, &owner, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(decision.sender_is_owner);
+
+        // Group /project must not auto-register sender or approve group.
+        let mut group_open = json!({"accessMode":"open", "allowedUsers":[]});
+        let group_cmd = ImMessage {
+            is_mention: true,
+            ..message(ImPlatform::Feishu, true, "/project")
+        };
+        let decision = admit(&mut group_open, &group_cmd, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(!decision.sender_is_owner);
+        assert_eq!(group_open["allowedUsers"], json!([]));
     }
 }

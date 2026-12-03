@@ -163,6 +163,53 @@ describe('SimpleChatInput draft persistence', () => {
     );
   });
 
+  it('keeps unsent images and text across unmount and remount (tab switch)', () => {
+    const key = createSessionDraftKey('sess-images');
+    const image = { id: 'img-1', file: new File(['x'], 'shot.png', { type: 'image/png' }), preview: 'data:image/png;base64,eA==', source: 'inline_base64' as const, name: 'shot.png', mimeType: 'image/png', sizeBytes: 1 };
+    const first = renderComposer({ draftKey: key, workspacePath: '/mock/Mino' });
+    act(() => {
+      first.ref.current?.setValue('agenteamhub.com');
+      first.ref.current?.setImages([image]);
+    });
+    first.unmount();
+
+    const second = renderComposer({ draftKey: key, workspacePath: '/mock/Mino' });
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('agenteamhub.com');
+    expect(second.ref.current?.getImages()).toEqual([image]);
+  });
+
+  it('keeps an image-only draft and drops images restored under another workspace', () => {
+    const key = createSessionDraftKey('sess-image-only');
+    const image = { id: 'img-2', file: new File(['y'], 'only.png', { type: 'image/png' }), preview: 'data:image/png;base64,eQ==', source: 'inline_base64' as const };
+    const first = renderComposer({ draftKey: key, workspacePath: '/mock/Mino' });
+    act(() => { first.ref.current?.setImages([image]); });
+    first.unmount();
+    expect(getComposerDraft(key)?.images).toEqual([image]);
+
+    const sameWorkspace = renderComposer({ draftKey: key, workspacePath: '/mock/Mino' });
+    expect(sameWorkspace.ref.current?.getImages()).toEqual([image]);
+    sameWorkspace.unmount();
+
+    const otherWorkspace = renderComposer({ draftKey: key, workspacePath: '/mock/Beta' });
+    expect(otherWorkspace.ref.current?.getImages()).toEqual([]);
+  });
+
+  it('clears restored images once they are sent', async () => {
+    const key = createSessionDraftKey('sess-image-send');
+    const image = { id: 'img-3', file: new File(['z'], 'send.png', { type: 'image/png' }), preview: 'data:image/png;base64,eg==', source: 'inline_base64' as const };
+    const first = renderComposer({ draftKey: key, workspacePath: '/mock/Mino' });
+    act(() => { first.ref.current?.setValue('看图'); first.ref.current?.setImages([image]); });
+    first.unmount();
+
+    const onSend = vi.fn(() => true);
+    const second = renderComposer({ draftKey: key, workspacePath: '/mock/Mino', onSend });
+    await act(async () => { fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' }); });
+    expect(onSend).toHaveBeenCalledWith('看图', [image], undefined, undefined, expect.any(Function));
+    expect(second.ref.current?.getImages()).toEqual([]);
+    second.unmount();
+    expect(getComposerDraft(key)).toBeUndefined();
+  });
+
   it('keeps behavior unchanged when draftKey is omitted', () => {
     const first = renderComposer();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '临时内容' } });

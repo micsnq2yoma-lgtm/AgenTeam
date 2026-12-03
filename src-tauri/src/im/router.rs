@@ -353,6 +353,7 @@ impl SessionRouter {
                     user_username: None,
                     workspace_path: ps.workspace_path.display().to_string(),
                     session_ids: Vec::new(),
+                    last_announced_context: None,
                 }
             });
             if msg.source_type == ImSourceType::Private {
@@ -885,6 +886,7 @@ impl SessionRouter {
                     user_username: None,
                     workspace_path: peer.workspace_path.display().to_string(),
                     session_ids: Vec::new(),
+                    last_announced_context: None,
                 }
             });
             if peer.source_display_name.is_some() {
@@ -911,6 +913,50 @@ impl SessionRouter {
 
     pub fn knows_peer(&self, key: &str) -> bool {
         self.peer_sessions.contains_key(key) || self.peer_history.contains_key(key)
+    }
+
+    pub fn last_announced_context(
+        &self,
+        session_key: &str,
+    ) -> Option<super::types::AnnouncedReplyContext> {
+        self.peer_history
+            .get(session_key)
+            .and_then(|entry| entry.last_announced_context.clone())
+    }
+
+    pub fn set_last_announced_context(
+        &mut self,
+        session_key: &str,
+        context: super::types::AnnouncedReplyContext,
+    ) {
+        self.remember_current_peers();
+        if let Some(entry) = self.peer_history.get_mut(session_key) {
+            entry.last_announced_context = Some(context);
+            return;
+        }
+        let (source_type, source_id) = parse_session_key(session_key);
+        let workspace_path = self.default_workspace.display().to_string();
+        self.peer_history.insert(
+            session_key.to_string(),
+            super::types::PeerSessionHistory {
+                session_key: session_key.to_string(),
+                source_type,
+                source_id,
+                source_display_name: None,
+                user_id: None,
+                user_username: None,
+                workspace_path,
+                session_ids: Vec::new(),
+                last_announced_context: Some(context),
+            },
+        );
+    }
+
+    /// Clear all live peer bindings while preserving `peer_history` on the
+    /// source Agent side (used when a Channel switches to another Project).
+    pub fn clear_active_bindings_preserving_history(&mut self) {
+        self.remember_current_peers();
+        self.peer_sessions.clear();
     }
 
     /// Insert-or-replace a peer_session — used by handover to redirect a

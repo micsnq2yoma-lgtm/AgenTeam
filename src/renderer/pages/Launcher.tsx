@@ -804,8 +804,12 @@ export default function Launcher({
         setLauncherSelectedModel(model);
       }
       // Without a project-level effort, follow the newly chosen provider's default.
+      // Runtime-backed providers (Codex subscription) also honor their 自定义默认设置.
       const nextEffort = newProvider && isRuntimeBackedProvider(newProvider)
-        ? reasoningEffortAfterModelChange(launcherReasoningEffort, newProvider.models?.find(item => item.model === model))
+        ? reasoningEffortAfterModelChange(
+            resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId) ?? launcherReasoningEffort,
+            newProvider.models?.find(item => item.model === model),
+          )
         : selectedAgentReasoningEffort
           ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
           ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);

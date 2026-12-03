@@ -57,6 +57,10 @@ pub(crate) type PeerLocks = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
 pub(crate) struct ImConsumerHandle {
     pub(crate) retire_when_idle: event_consumer::CancelFlag,
     pub(crate) cancel: event_consumer::CancelFlag,
+    /// When true on channel shutdown (e.g. `/project` switch), detach this
+    /// consumer without cancelling the underlying Sidecar turn so accepted
+    /// work can finish under BackgroundCompletion in the source Session.
+    pub(crate) preserve_producer: event_consumer::CancelFlag,
     pub(crate) reply_router: reply_router::SharedReplyRouter,
     /// Sidecar port the consumer is currently bound to (used to detect Sidecar
     /// rotation — if the port changes, the old consumer must be cancelled

@@ -82,6 +82,8 @@ interface UseAttachmentHandlingParams {
   setShowPlusMenu: Dispatch<SetStateAction<boolean>>;
   notifyUnsupportedImageFallback: () => void;
   onWorkspaceRefresh?: () => void;
+  /** Unsent images restored from the composer draft when the input remounts. */
+  initialImages?: readonly ImageAttachment[];
 }
 
 export function useAttachmentHandling({
@@ -100,10 +102,11 @@ export function useAttachmentHandling({
   setShowPlusMenu,
   notifyUnsupportedImageFallback,
   onWorkspaceRefresh,
+  initialImages,
 }: UseAttachmentHandlingParams) {
   const { t } = useTranslation('chat');
-  const [images, setImageState] = useState<ImageAttachment[]>([]);
-  const imageCountRef = useRef(0);
+  const [images, setImageState] = useState<ImageAttachment[]>(() => (initialImages ? [...initialImages] : []));
+  const imageCountRef = useRef(initialImages?.length ?? 0);
   const mountedRef = useRef(true);
   const activeReadersRef = useRef<Set<FileReader>>(new Set());
   const workspaceIdentity = normalizeWorkspacePathIdentity(workspacePath ?? '');

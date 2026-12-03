@@ -3990,6 +3990,9 @@ export default function Settings({
 
   const renderManagedCodexDetailsDialog = () => {
     if (!managedCodexDetailsOpen) return null;
+    const managedCodexProvider = providers.find(
+      (provider) => provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID,
+    );
     const install = config.managedCodexRuntimeInstall;
     const auth = config.managedCodexAuth;
     const runtimeVersion =
@@ -4160,6 +4163,34 @@ export default function Settings({
                 </p>
               )}
             </section>
+
+            {/* 自定义默认设置: same config and fallback rules as every other provider. */}
+            {managedCodexProvider && (
+              <div className="border-t border-[var(--line-subtle)] pt-5">
+                <ProviderDefaultsSection
+                  provider={managedCodexProvider}
+                  isDefaultProvider={config.defaultProviderId === managedCodexProvider.id}
+                  defaultModel={config.providerPrimaryModels?.[managedCodexProvider.id] ?? managedCodexProvider.primaryModel}
+                  defaultEffort={config.providerDefaultReasoningEfforts?.[managedCodexProvider.id]}
+                  onDefaultProviderChange={(isDefault) => {
+                    void updateConfig({ defaultProviderId: isDefault ? managedCodexProvider.id : undefined })
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                  onDefaultModelChange={(model) => {
+                    void savePrimaryModel(managedCodexProvider.id, model)
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                  onDefaultEffortChange={(effort) => {
+                    void saveProviderDefaultReasoningEffort(managedCodexProvider.id, effort)
+                      .then(() => refreshConfig())
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
       </OverlayBackdrop>

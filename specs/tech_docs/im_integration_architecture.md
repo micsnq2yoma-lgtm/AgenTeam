@@ -179,15 +179,31 @@ Agent 默认设置变更只刷新新会话模板，并向所有已建立私聊 b
 
 旧完整快照原样使用。legacy 活跃实例仅由对应 Session owner freeze；离线数据无法证明完整配置时拒绝恢复并引导 `/new`，保留历史，不能拿当前默认制造旧 snapshot。Cloud registered Agent 的 live-follow 生命周期保持独立。
 
-### 4.4 私聊模型命令
+### 4.4 私聊管理与模型命令
 
-`/new`、`/model`、`/status`、`/help`、`/start` 为私聊管理命令；群聊识别后静默 terminal，不交给 AI、不写 binding。`/provider`、`/mode` 已移除，私聊仅返回迁移提示；平台注册菜单同步移除。凭据绑定与插件业务指令保留原准入边界。
+`/new`、`/model`、`/project`、`/status`、`/help`、`/start` 为私聊管理命令；群聊识别后静默 terminal，不交给 AI、不写 binding。`/provider`、`/mode` 已移除，私聊仅返回迁移提示；平台注册菜单同步移除，并新增 `project`。凭据绑定与插件业务指令保留原准入边界。
+
+`/status` 在私聊中输出当前项目名（来自渠道所属 Agent 对应的 `Project`）、对话标题（无标题或默认占位时显示短 ID）、Session 保存的模型，以及最近一轮运行时实际模型（仅当实际模型可读且与保存值不同、或保存值为“默认”时显示，取不到不猜测）；历史未固化配置的会话保留既有引导分支。
 
 `/model` 从 Node 读取桌面同源 Provider 顺序、启用/删除/自定义模型与 readiness，按供应商分组、模型连续编号，混入真实 Managed Codex catalog。本机 Claude Code/Codex CLI Session 仅显示该 CLI 的模型。无 Runtime 或权限选择菜单。
 
 每个 peer 只保存最后成功展示的临时菜单（Session id、execution observation、条目 identity）；数字绑定该菜单而非重新计算的顺序。选择前重查 availability，在 SessionStore writer 锁内 CAS 校验 observation 与当前 engine binding。兼容选择先写 snapshot，再经 SessionEngine apply；忙时下一轮生效。普通 Agent 随后在 fresh config 锁内写 Agent 默认，释放 peer fence 后触发 Rust 模板刷新；Team AI Agent 改走 session-only 入口并在 fence 内同步该私聊的 peer 专属配置，不写 Agent 默认，菜单、`/help` 与回复文案同步说明作用范围。分阶段失败明确返回已提交内容。
 
 不兼容条目标记“（会启用新会话）”，选择后创建完整 Session，并复用既有 handover 接管该私聊，不二次确认、不修改旧 snapshot、不自动重放未确认写入。`chat:session-config-changed` 仅携带 Session id；打开同一 Session 的 Tab 经自己的代理回读 metadata 更新模型展示。
+
+#### 渠道切换项目（`/project`，方案 A）
+
+`/project` 将**整个渠道（机器人）**从源项目 Agent 切换到另一个健康目标项目的 Agent，不做单聊天级跨项目绑定；`handover.rs` 的「会话工作区 == 渠道所属 Agent 工作区」约束保持不变。
+
+- **权限与入口**：仅机器人主人（`InputAdmission.sender_is_owner`）在私聊可用；私聊非主人回复“仅机器人主人可切换项目”（自由模式下未绑定用户发 `/project` 不自动登记为 owner）；群聊按现有规则静默 terminal。
+- **可选项目与菜单快照**：复用 `config_store.rs` 的归档、隐藏/内部、路径冲突与 Agent 归属冲突判定，且目标 Project 必须已拥有健康 Agent（不在 IM 中隐式创建）。目标 Agent 允许已有其它渠道（含同平台），但存在同渠道 ID 或同凭据渠道时拒绝。菜单按发送时刻做快照，执行前在锁内重读磁盘校验项目列表与当前归属，变化时拒绝并提示重新发送 `/project`。
+- **提交点与停旧启新顺序**：
+  1. 按稳定顺序获取源与目标 `{agentId, channelId}` lifecycle lock，重读磁盘校验归属与菜单快照；
+  2. 在 `with_config_lock` 内将 channel 配置条目从源 Agent 移至目标 Agent（此为**提交点**）：保留渠道 ID、凭据、access/allowedUsers、黑名单、群权限与 `messageDeliveryMode`，移除源侧 Team AI `peerProfiles`，清除指向该渠道的源 `lastActivePrivateTarget` / `lastActiveChannel`（目标不继承）；提交后发出 `im:bot-config-changed` 与 `agent:config-changed` 供桌面端刷新双方设置页；
+  3. 提交后先退出当前入站 loop，按标准 stop 顺序停止源渠道：清空源侧活跃 peer binding 并将 `peer_session_history` 保留在源 Agent 侧 `state.json`；尚在执行的已接纳 IM 请求先经既有 `BackgroundCompletion` 保活且不发 `/api/im/cancel`，在原 Session 正常结束；停止平台连接/Bridge 并释放全部 `Agent(sessionKey)` owner；
+  4. 清空目标侧残留的活跃 peer binding，走标准 start 路径在目标 Agent 启动渠道；目标侧各聊天下一条消息经 `team_ai::birth_for_peer` 正常新建 Session；
+  5. 启动成功后通过新实例回复切换结果；提交前失败保持配置原样不变并用旧实例回复原因；**提交后启动失败不自动回滚配置**（避免双写），记 warn 日志并提示用户在桌面端检查。
+- **关联能力边界**：源侧 Team AI `peerProfiles` 不迁移；Heartbeat、Task 通知目标与 Goal 若引用原渠道，按现有“渠道停止 / 归属变化”语义处理，不做特殊迁移。
 
 ## 5. ReplyRouter 与渠道投递
 
@@ -247,6 +263,12 @@ builtin/external各自在真实turn owner中capture完整text block，成功term
 钉钉显式文字走真正的单次 send_text_message，而非只负责开启流的 send_message_returning_id；现有钉钉适配器无二进制上传能力，mediaTypes 为空，混合请求在任何外发前明确拒绝。
 
 所有附件先经 workspace/tmp canonical 路径、类型和大小校验；当前会话顺序发送，遇失败或不确定结果停止。文字与附件同时发送时，平台有原生合并形式就合成一条消息，用户看到的是图文一体而不是先文字后图片：飞书在文字完整放得进一条、附件全是图片且都没有自带说明时，先上传全部图片，再发一条 post（文字段落后逐张附图）；Telegram 在第一个附件没有自带说明、文字不超过 1024 个 UTF-16 单位时，把文字作为该照片/文件的 caption（先按 Markdown 发送，解析被拒时以纯文本重发一次；被拒的请求不会产生消息）。合并的文字与附件共用同一条消息的回执。放不下、需要拆分或会改变内容顺序时保持原有逐条发送；钉钉不支持附件，Bridge 插件的 caption 能力未知，均不合并。判定规则为 `combined_attachment_count`。跨会话先由工作区 owner 导入副本，再交给目标 Session；不在入口直接外发。sent/failed/unknown/partial 保留逐项回执；工具结果不进入普通镜像，显式发送不改变 auto 轮次后续回答的行为。旧 send-media CLI 仅转发该 handler。能力与 Runtime 的生命周期见 [工具指南](sdk_custom_tools_guide.md#统一渠道消息工具)。
+
+### 5.4 私聊上下文标识行
+
+- **格式与呈现**：私聊在上下文变化后的首条可见 AI 回复开头注入一行 `📁 项目 · 💬 对话 · 🤖 模型`（由 Rust `ReplyRouter` 在投递边界组装，不让模型生成，也不写入 Session transcript）。原生飞书 Markdown 卡片（CardKit v2.0）将该标识行放入卡片 `header.title` 且正文不重复；飞书 Post 与其它平台置于文本首行。
+- **变化触发与持久化**：在既有 `PeerSessionHistory` 增加可选字段 `lastAnnouncedContext: Option<{ projectId, sessionId, model }>`（`#[serde(default)]` 兼容旧 `state.json`，不新建存储文件）。首次对话或当前 `(projectId, sessionId, model)` 与已记录值不一致（如 `/new`、`/model`、`/project`、桌面 handover、桌面修改 Session 模型）时，在下一条真正送达的可见回复带一次标识并随 `persist_router_active_sessions` 原子落盘；无变化不带。
+- **排除与路径覆盖**：仅私聊生效，群聊不加；`NO_REPLY` / `<NO_REPLY>`、空文本、失败（`error`）、停止（`cancelled`）和 `tool_only` 静默轮次不加也不更新记录。原生 adapter 与 OpenClaw Bridge（流式 partial 与 `finalPayloads`）两条路径同步覆盖；多请求合并为一个 turn 时，只有持有可见回复权的主请求加一次，其余空 `finalPayloads` 请求不加也不更新。
 
 ## 6. 权限与结构化提问
 
@@ -391,7 +413,8 @@ Channel credential、token、App Secret和provider env不得进入日志、analy
 | 路径 | 职责 |
 |---|---|
 | `src-tauri/src/im/agent_channel.rs` | Channel lifecycle与入站编排 |
-| `src-tauri/src/im/model_commands.rs` | 私聊模型菜单、选择、Session 创建与默认变更通知 |
+| `src-tauri/src/im/model_commands.rs` | 私聊模型菜单、选择、`/status`、Session 创建与默认变更通知 |
+| `src-tauri/src/im/project_commands.rs` | 私聊 `/project` 列表快照校验与整渠道跨项目切换编排 |
 | `src/server/routes/im-model-selection.ts` | 同源目录、兼容计划、Session CAS、Engine apply 与默认提交 |
 | `src-tauri/src/im/router.rs` | peer→Session binding与Sidecar owner |
 | `src-tauri/src/im/enqueue.rs` | Rust→Node admission |

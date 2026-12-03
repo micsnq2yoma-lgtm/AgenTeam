@@ -184,7 +184,26 @@ fn strip_bold_in_table_rows(text: &str) -> String {
 }
 
 /// Build a Card Kit v2.0 JSON structure with a single markdown element.
+/// When a private-chat context banner is prepended, render it in the card header
+/// and keep the card body clean.
 fn build_markdown_card(text: &str) -> Value {
+    if let Some((banner, body)) = super::reply_router::split_context_banner(text) {
+        let content = strip_bold_in_table_rows(body);
+        return json!({
+            "schema": "2.0",
+            "config": { "wide_screen_mode": true },
+            "header": {
+                "title": { "tag": "plain_text", "content": banner },
+                "template": "wathet"
+            },
+            "body": {
+                "elements": [{
+                    "tag": "markdown",
+                    "content": content,
+                }]
+            }
+        });
+    }
     let content = strip_bold_in_table_rows(text);
     json!({
         "schema": "2.0",
@@ -2689,6 +2708,34 @@ impl super::adapter::ImStreamAdapter for FeishuAdapter {
         let file_type = Self::ext_to_feishu_file_type(ext);
         let file_key = self.upload_file(data, filename, file_type).await?;
         self.send_file_message(chat_id, &file_key).await
+    }
+}
+
+#[cfg(test)]
+mod context_banner_card_tests {
+    use super::*;
+    use crate::im::reply_router::format_context_banner;
+
+    #[test]
+    fn feishu_markdown_card_puts_context_banner_in_header_without_duplicating_body() {
+        let banner = format_context_banner("AgenTeam", "重构登录", "claude-sonnet-4-6");
+        let text = format!("{banner}\n\n```rust\nfn main() {{}}\n```");
+        let card = build_markdown_card(&text);
+        assert_eq!(card["header"]["title"]["content"], banner);
+        assert_eq!(
+            card["body"]["elements"][0]["content"],
+            "```rust\nfn main() {}\n```"
+        );
+    }
+
+    #[test]
+    fn feishu_markdown_card_without_banner_has_no_header() {
+        let card = build_markdown_card("```rust\nfn main() {}\n```");
+        assert!(card.get("header").is_none());
+        assert_eq!(
+            card["body"]["elements"][0]["content"],
+            "```rust\nfn main() {}\n```"
+        );
     }
 }
 
