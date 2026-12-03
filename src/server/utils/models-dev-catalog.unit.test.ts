@@ -128,7 +128,7 @@ describe('parseModelsDevCatalog', () => {
 
   it('returns nothing for unbound providers and non-chat models', () => {
     expect(catalog.exact('my-custom-provider', 'deepseek-v4-pro')).toBeUndefined();
-    expect(catalog.exact('tokendance', 'deepseek-v4-pro')).toBeUndefined();
+    expect(catalog.exact('unbound-relay', 'deepseek-v4-pro')).toBeUndefined();
     expect(catalog.exact('codex-sub', 'gpt-image-x')).toBeUndefined();
     expect(catalog.fallback('gpt-image-x')).toBeUndefined();
   });

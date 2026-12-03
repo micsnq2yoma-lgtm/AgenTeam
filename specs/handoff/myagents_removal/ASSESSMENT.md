@@ -10,7 +10,7 @@
 | CLIProxy | 随包基线已来自官方 GitHub Release；`download.myagents.io` 只用于线上组件更新 | 能 | 删除线上更新通道，随 App 发版升级 | 否 |
 | Cuse | 打包时从 `download.myagents.io` 下载最新版，构建失败即中断 | 能（Apache-2.0，可再分发） | 固定版本镜像到我们自己的 GitHub Release，锁文件写死 sha256 | 是 |
 | 语音模型包 | 运行时从 `download.myagents.io` 下载 | 已在计划中 | 随 `cloud_speech` S4 删除，无需单独处理 | 否 |
-| **TokenDance 归因（新发现）** | 每个请求带 `X-App-URL: https://myagents.io`，授权时 `app_url=https://myagents.io`、`key_name=MyAgents` | 能 | 改成 AgenTeam 自己的标识，先用测试账号验证授权不受影响 | 是 |
+| **TokenDance 归因（新发现）** | 每个请求带 `X-App-URL: https://myagents.io`，授权时 `app_url=https://myagents.io`、`key_name=MyAgents` | 能 | 已决定删除整个 Provider（见 §5），归因随之消失 | 否 |
 | 零散引用 | 日志过滤 `analytics.myagents.io`、atmer 模板 README 链接 `myagents.ai`、测试数据里的 myagents 域名 | 能 | 直接清理 | 否 |
 | 内部标识（第四类） | 约 3,400 处、730 个文件 | 能，但不能到"零" | 按类分批机械改名 + 兼容读取 + CI 守卫；前提是先定好上游移植策略 | 是 |
 
@@ -64,6 +64,8 @@
 随 [`cloud_speech/tasks.md`](../cloud_speech/tasks.md) S4 整体删除（含 `media-worker`、模型包管理器、`publish_speech_model_set.sh`、`prepare-speech-model-mirror.mjs`）。这部分约占 `MYAGENTS_SPEECH_*` 等 150 处内部标识，也会一并消失。**第四类改名应排在 S4 合并之后**，避免和删除代码互相冲突。
 
 ### 1.6 TokenDance 归因（新发现）
+
+> 已决定：采用 B，删除 TokenDance Provider（见 §5）。以下为决策前的评估，保留作背景。
 
 TokenDance 是上游的合作模型服务商。我们发出的每个请求都声明自己是 MyAgents：
 
@@ -129,7 +131,7 @@ TokenDance 是上游的合作模型服务商。我们发出的每个请求都声
 
 | 期 | 内容 | 依赖 |
 |---|---|---|
-| P0 | 删除 CLIProxy 线上更新通道；§1.7 零散清理；TokenDance 改标识（先验证） | 无，可马上做 |
+| P0 | 删除 CLIProxy 线上更新通道；§1.7 零散清理；~~TokenDance 改标识~~（已改为删除 Provider，见 §5） | 无，可马上做 |
 | P1 | Codex 改为官方 npm + 锁文件哈希；Cuse 镜像到自己的 Release；删除 CSP 中的上游域名；作废 `upstream_cdn_migration.md` | 用户确认 §4-1、§4-2 |
 | P2 | 第四类按类改名：crate → env / header（原子 + 双读）→ URL scheme（旧名保留为别名）→ 提示词标签（双认）→ localStorage（迁移）→ 函数 / 文件名 → 文档；每步一个提交；最后接入 §2.4 守卫 | S4 合并；用户确认 §4-4 |
 
@@ -152,7 +154,7 @@ P2 规模估计：约 700 个文件、每步都要跑全量测试（含 Rust）�
 | Cuse | **镜像到本仓库自己的 GitHub Release** | 从协作者范围移出，由我们实现（P1） |
 | 上游移植 | **不再移植上游，内部标识一次改完** | §2.3 的映射脚本不做；P2 在 S4 合并后执行，接入 §2.4 守卫 |
 | C2 | Rust 持有钥匙串 + 仅 Sidecar 可用的独立凭据通道 | 见 `specs/handoff/connector_catalog/PROPOSAL.md` §9 |
-| TokenDance | 未决 | 待用户在 §1.6 的 A / B 中选择；A 需要先用测试账号验证 |
+| TokenDance | **B：删除 Provider** | 预设、授权、余额 / 充值与归因头整体删除；启动时清除旧用户 `config.json` 中的残留（含 API Key），见 `third_party_providers.md`「已下线的 Provider」。§2 改名不再需要为归因标识设例外 |
 
 P0 中的零散清理（§1.7）不依赖决策，可随时做。
 

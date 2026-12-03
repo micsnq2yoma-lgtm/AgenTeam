@@ -339,7 +339,7 @@ K9 新增 11 个仅面向桌面 UI 的 Tauri 命令（均不暴露到 Management
 
 原 K16（本地嵌入模型包 `KnowledgeModelPackManager`）与 K17（Document Worker `embed` 作业及 `ComputeWorkloadKind::KnowledgeEmbedding`）已退役，改为统一的在线嵌入模型路径（语音转写与共享 ONNX Runtime / OCR 保持不变）：
 
-- **配置与零填写发现**：`config.json` 中 `embeddingModel` 存储 `{ enabled, providerId, model, dimensions? }`，地址与 API Key 复用所选供应商。已登录 TokenDance 时直接通过运行时 `fetchProviderEmbeddingModels` 发现向量模型（默认推荐 `qwen-text-embedding-v4`，1024 维），也支持任意自定义 OpenAI 兼容供应商（强校验 `https://` 或回环 `http://`，禁止凭据 URL 与重定向）。
+- **配置与零填写发现**：`config.json` 中 `embeddingModel` 存储 `{ enabled, providerId, model, dimensions? }`，地址与 API Key 复用所选供应商。已配置 API Key 的供应商通过运行时 `fetchProviderEmbeddingModels` 发现向量模型，也支持任意自定义 OpenAI 兼容供应商（强校验 `https://` 或回环 `http://`，禁止凭据 URL 与重定向）。
 - **在线嵌入服务（`src-tauri/src/knowledge/online_embedding.rs`）**：`KnowledgeEmbeddingService` 每次调用实时读取磁盘配置，外部请求经 `proxy_config::build_client_with_proxy_for_provider`（回环走 `local_http`），429/5xx 指数退避（尊重 `Retry-After`），401/402/403/404 不重试，日志与错误严格脱敏（绝不输出 API Key、文本块或查询文本），浮点向量复用 `quantize_l2_int8` 量化为 int8。
 - **导入后置嵌入阶段（`src-tauri/src/knowledge/ingest/embedding_stage.rs`）**：由 `KnowledgeIngestManager` 持有队列与状态（`pending | embedding | ready | failed | skipped`），每批 ≤ 64 块 / ≤ 100k 字符、并发度 2；重启按 `(model_revision, chunk_content_hash)` 幂等续跑；切换模型/主机/维度按 `generation` 原子切换并清理旧版本目录；删资料/删库立即取消并移除向量。
 

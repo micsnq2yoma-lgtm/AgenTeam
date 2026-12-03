@@ -292,12 +292,40 @@ async fn retries_429_and_500_with_backoff_but_never_retries_401_and_redacts_secr
 }
 
 #[test]
-fn resolves_tokendance_preset_gateway_endpoint() {
+fn resolves_deepseek_preset_endpoint() {
     let dir = TempDir::new().unwrap();
     fs::write(
         dir.path().join("config.json"),
         serde_json::to_string(&json!({
-            "providerApiKeys": { "tokendance": "td-key-test" },
+            "providerApiKeys": { "deepseek": "ds-key-test" },
+            "embeddingModel": {
+                "enabled": true,
+                "providerId": "deepseek",
+                "model": "deepseek-embed",
+                "dimensions": 1024
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let svc = KnowledgeEmbeddingService::new(dir.path().to_path_buf());
+    let ep = svc.resolve_active_endpoint().unwrap();
+    assert_eq!(ep.provider_id, "deepseek");
+    assert_eq!(ep.base_url.as_str(), "https://api.deepseek.com/v1");
+    assert_eq!(ep.host, "api.deepseek.com");
+    assert_eq!(ep.model, "deepseek-embed");
+    assert_eq!(ep.dimensions, Some(1024));
+    assert_eq!(ep.api_key.as_deref(), Some("ds-key-test"));
+    assert!(!ep.is_loopback);
+}
+
+#[test]
+fn retired_tokendance_provider_no_longer_resolves_an_endpoint() {
+    let dir = TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "providerApiKeys": { "tokendance": "stale-key" },
             "embeddingModel": {
                 "enabled": true,
                 "providerId": "tokendance",
@@ -309,14 +337,7 @@ fn resolves_tokendance_preset_gateway_endpoint() {
     )
     .unwrap();
     let svc = KnowledgeEmbeddingService::new(dir.path().to_path_buf());
-    let ep = svc.resolve_active_endpoint().unwrap();
-    assert_eq!(ep.provider_id, "tokendance");
-    assert_eq!(ep.base_url.as_str(), "https://tokendance.space/gateway/v1");
-    assert_eq!(ep.host, "tokendance.space");
-    assert_eq!(ep.model, "qwen-text-embedding-v4");
-    assert_eq!(ep.dimensions, Some(1024));
-    assert_eq!(ep.api_key.as_deref(), Some("td-key-test"));
-    assert!(!ep.is_loopback);
+    assert!(svc.resolve_active_endpoint().is_err());
 }
 
 #[tokio::test]
