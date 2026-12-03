@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct SpeechOwner {
     pub base_url: String,
     pub user_id: String,

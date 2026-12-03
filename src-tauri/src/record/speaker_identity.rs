@@ -237,6 +237,21 @@ pub(super) fn original_interval_for_inventory(
     end: u64,
     source_aware_result: bool,
 ) -> Option<OriginalSpeechInterval> {
+    if source == AudioTrackKind::Mixed
+        && source_aware_result
+        && start < end
+        && source_artifact(artifacts, source).is_none()
+        && source_artifact(artifacts, AudioTrackKind::Microphone).is_some()
+        && source_artifact(artifacts, AudioTrackKind::System).is_some()
+    {
+        // The mixed signal has its own time domain. A human edit on this
+        // exact two-track inventory can match only another mixed interval.
+        return Some(OriginalSpeechInterval {
+            source,
+            start_sample: start,
+            end_sample: end,
+        });
+    }
     let artifact = source_artifact(artifacts, source)?;
     if artifact.capture_time_error.is_some() || start >= end {
         return None;

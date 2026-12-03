@@ -3731,9 +3731,12 @@ fn validate_speaker_turns(
     for turn in turns {
         if turn.start_sample >= turn.end_sample
             || turn.end_sample > max_sample
-            || turn
-                .source
-                .is_some_and(|source| !audio.tracks.contains(&source))
+            || turn.source.is_some_and(|source| {
+                !audio.tracks.contains(&source)
+                    && !(source == AudioTrackKind::Mixed
+                        && audio.tracks.contains(&AudioTrackKind::Microphone)
+                        && audio.tracks.contains(&AudioTrackKind::System))
+            })
         {
             return Err("diarization turn inventory is invalid".to_string());
         }
