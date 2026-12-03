@@ -16,6 +16,37 @@ use std::{
 #[cfg(windows)]
 mod live_support;
 
+#[cfg(all(test, windows))]
+#[test]
+fn netease_draft_mailbox_is_encoded_once_on_the_wire() {
+    use io_imap::{
+        codec::fragmentizer::Fragmentizer,
+        coroutine::{ImapCoroutine, ImapCoroutineState, ImapYield},
+        rfc3501::append::{ImapMessageAppend, ImapMessageAppendOptions},
+        types::flag::Flag,
+    };
+
+    let mut append = ImapMessageAppend::new(
+        Mailbox::try_from(live_support::provider("163").unwrap().drafts).unwrap(),
+        b"fixture".to_vec(),
+        ImapMessageAppendOptions {
+            flags: vec![Flag::Draft],
+            ..Default::default()
+        },
+    );
+    let mut fragments = Fragmentizer::new(1024);
+    assert!(matches!(
+        append.resume(&mut fragments, None),
+        ImapCoroutineState::Yielded(ImapYield::WantsTag)
+    ));
+    let ImapCoroutineState::Yielded(ImapYield::WantsWrite(header)) =
+        append.resume(&mut fragments, Some(b"A1"))
+    else {
+        panic!("expected APPEND command header");
+    };
+    assert_eq!(header, b"A1 APPEND &g0l6P3ux- (\\Draft) {7}\r\n");
+}
+
 #[cfg(test)]
 struct Socket(TcpStream);
 #[cfg(test)]
@@ -422,10 +453,41 @@ mod live {
             ),
         ])
         .map_err(|_| "invalid_search")?;
-        Ok(client
+        let ids = client
             .search(criteria, ImapMessageSearchOptions { uid: true })
             .map_err(|_| "uid_search_failed")?
-            .data)
+            .data;
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+        // NetEase 163 answers every SUBJECT search with an empty result, even for
+        // ASCII subjects. Fall back to UNSEEN and compare the exact subject locally
+        // through BODY.PEEK, which leaves the \Seen flag untouched.
+        let unseen = client
+            .search(
+                Vec1::from(SearchKey::Unseen),
+                ImapMessageSearchOptions { uid: true },
+            )
+            .map_err(|_| "uid_search_failed")?
+            .data;
+        if unseen.len() > 20 {
+            return Err("too_many_unread_for_local_subject_filter");
+        }
+        let mut hits = Vec::new();
+        for uid in unseen {
+            let mut source = LimitedBody::default();
+            client
+                .fetch_body_stream(uid, true, &mut source)
+                .map_err(|_| "peek_failed_or_message_too_large")?;
+            let matches = MessageParser::default()
+                .parse(&source.0)
+                .and_then(|m| m.subject().map(|s| s == subject))
+                .unwrap_or(false);
+            if matches {
+                hits.push(uid);
+            }
+        }
+        Ok(hits)
     }
 
     fn run(

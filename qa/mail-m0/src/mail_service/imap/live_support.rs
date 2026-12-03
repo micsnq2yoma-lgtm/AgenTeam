@@ -16,11 +16,13 @@ pub(super) struct Provider {
     pub(super) drafts: &'static str,
 }
 
-// IMAP wire names, not translated UI captions. No fallback to arbitrary folders.
+// Canonical Unicode mailbox names. io-imap encodes modified UTF-7 at the wire
+// boundary; passing a pre-encoded name would escape its '&' a second time.
+// No fallback to arbitrary folders.
 pub(super) fn provider(choice: &str) -> Outcome<Provider> {
     let (tag, host, drafts) = match choice {
         "gmail" => ("gmail", "imap.gmail.com", "[Gmail]/Drafts"),
-        "163" => ("163", "imap.163.com", "&g0l6P3ux-"),
+        "163" => ("163", "imap.163.com", "草稿箱"),
         "qq" => ("qq", "imap.qq.com", "Drafts"),
         _ => return Err("unsupported_provider"),
     };
