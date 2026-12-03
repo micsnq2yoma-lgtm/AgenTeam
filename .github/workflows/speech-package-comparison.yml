@@ -122,6 +122,7 @@ jobs:
 
   compare:
     needs: build
+    if: always() && needs.build.result != 'skipped'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -141,5 +142,9 @@ jobs:
               print("| Target | Main SHA | Candidate SHA | Main bytes | Candidate bytes | Change (bytes) |", file=summary)
               print("|---|---|---|---:|---:|---:|", file=summary)
               for target in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin"):
-                  base, head = (rows[target, rev] for rev in ("main", "candidate"))
-                  print(f"| {target} | {base['sha']} | {head['sha']} | {base['bytes']} | {head['bytes']} | {head['bytes'] - base['bytes']:+d} |", file=summary)
+                  base, head = (rows.get((target, rev), {}) for rev in ("main", "candidate"))
+                  change = "missing package evidence"
+                  if base and head:
+                      change = (f"{head['bytes'] - base['bytes']:+d}" if base['image'] == head['image']
+                                else "runner images differ")
+                  print(f"| {target} | {base.get('sha', '—')} | {head.get('sha', '—')} | {base.get('bytes', '—')} | {head.get('bytes', '—')} | {change} |", file=summary)
