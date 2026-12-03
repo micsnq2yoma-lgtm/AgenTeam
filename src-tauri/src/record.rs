@@ -7863,6 +7863,7 @@ mod tests {
                 SpeechProjectionKind::Transcript
             };
             let (legacy, _, kind) = projection_kind.paths();
+            let legacy = legacy.expect("transcript and diarization have legacy fixed paths");
             let mut record = store.get(&id).await.unwrap();
             let artifact = record
                 .artifacts
@@ -7892,12 +7893,12 @@ mod tests {
                 let (id, root) = speech_projection_fixture(&store).await;
                 let (relative, kind) = if diarization {
                     (
-                        Some("diarization/result.json"),
+                        "diarization/result.json",
                         "diarization/model-projection+json",
                     )
                 } else {
                     (
-                        Some("transcript/snapshot.json"),
+                        "transcript/snapshot.json",
                         "transcript/recording-final+json",
                     )
                 };
