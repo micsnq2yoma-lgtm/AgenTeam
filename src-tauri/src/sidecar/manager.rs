@@ -2311,16 +2311,26 @@ impl SidecarManager {
     /// Check if a session's Sidecar has an owner whose work remains bound to
     /// this session identity after a desktop Tab detaches.
     pub fn session_has_persistent_owners(&self, session_id: &str) -> bool {
-        self.session_owners(session_id).any(|owner| {
-            matches!(
-                owner,
-                SidecarOwner::Companion(_)
-                    | SidecarOwner::Task(_)
-                    | SidecarOwner::Goal(_)
-                    | SidecarOwner::BackgroundCompletion(_)
-                    | SidecarOwner::Agent(_)
-            )
-        })
+        self.session_deletion_blocker(session_id, None).is_some()
+    }
+
+    /// During preflight ignore Tabs. At commit only the named Tabs may release.
+    pub fn session_deletion_blocker(
+        &self,
+        session_id: &str,
+        releasable_tabs: Option<&std::collections::HashSet<String>>,
+    ) -> Option<&'static str> {
+        self.session_owners(session_id)
+            .find_map(|owner| match owner {
+                SidecarOwner::Tab(id) => releasable_tabs
+                    .filter(|ids| !ids.contains(id))
+                    .map(|_| "tab"),
+                SidecarOwner::Task(_) => Some("task"),
+                SidecarOwner::Goal(_) => Some("goal"),
+                SidecarOwner::BackgroundCompletion(_) => Some("active"),
+                SidecarOwner::Companion(_) => Some("companion"),
+                SidecarOwner::Agent(_) => Some("channel"),
+            })
     }
 
     /// Snapshot the Session identities protected by non-Tab Sidecar owners.
@@ -2364,19 +2374,6 @@ impl SidecarManager {
     ) -> bool {
         self.session_owners(session_id)
             .any(|owner| Some(owner) != excluded)
-    }
-
-    /// Whether deletion is blocked by any owner other than the exact mounted
-    /// Tabs that App has authorized this transaction to release.
-    pub fn session_has_unreleasable_owners(
-        &self,
-        session_id: &str,
-        releasable_tab_ids: &std::collections::HashSet<String>,
-    ) -> bool {
-        self.session_owners(session_id).any(|owner| match owner {
-            SidecarOwner::Tab(tab_id) => !releasable_tab_ids.contains(tab_id),
-            _ => true,
-        })
     }
 
     /// Main-window replacement needs the exact old Tab tokens, including a

@@ -1,3 +1,4 @@
+import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { selectUsableAgentWorkspaceRecords } from '../../../shared/agentWorkspaceIdentity';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
@@ -963,7 +964,9 @@ export default memo(function GlobalSidebar({
     try {
       const result = await deleteSession(target.id);
       if (result.deleted) toastRef.current.success(tLauncher('rightRail.deleted'));
-      else if (result.reason === 'in-use') toastRef.current.warning(tLauncher('rightRail.deleteBlockedByOwner'));
+      else if (isSessionOwnerBlocker(result.reason)) {
+                toastRef.current.warning(tLauncher(`common:sessionDeletion.${result.reason}`));
+            } else if (result.reason === 'in-use') toastRef.current.warning(tLauncher('rightRail.deleteBlockedByOwner'));
       else if (result.reason === 'transition-in-progress') toastRef.current.warning(tLauncher('rightRail.deleteTransitionInProgress'));
       else if (result.reason === 'activity-unavailable') toastRef.current.warning(tLauncher('rightRail.deleteActivityUnavailable'));
       else toastRef.current.error(tLauncher('rightRail.deleteFailedRetry'));

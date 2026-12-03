@@ -24,7 +24,7 @@ interface ChannelStatusData {
   channelId: string;
   channelType: string;
   name?: string;
-  status: 'online' | 'connecting' | 'error' | 'stopped';
+  status: 'online' | 'awaiting-qr' | 'connecting' | 'error' | 'stopped';
   botUsername?: string;
   uptimeSeconds: number;
   lastMessageAt?: string;

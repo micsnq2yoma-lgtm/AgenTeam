@@ -593,8 +593,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn clearing_peer_bindings_on_switch_preserves_source_history_in_memory_and_on_disk() {
+    #[tokio::test]
+    async fn clearing_peer_bindings_on_switch_preserves_source_history_in_memory_and_on_disk() {
         let mut router = SessionRouter::new_for_agent(PathBuf::from("/ws/a"), "agent-a".into());
         router.upsert_peer_session(types::PeerSession {
             session_key: "agent:agent-a:telegram:private:1001".into(),
@@ -611,7 +611,29 @@ mod tests {
             last_active: Instant::now(),
         });
         assert_eq!(router.active_sessions().len(), 1);
-        router.clear_active_bindings_preserving_history();
+        let manager = crate::sidecar::create_sidecar_manager();
+        let key = "agent:agent-a:telegram:private:1001";
+        {
+            let mut state = manager.lock().unwrap();
+            state.insert_test_ready_frontend_sidecar(
+                "sess-old-1",
+                32001,
+                crate::sidecar::SidecarOwner::Tab("tab".into()),
+            );
+            state.add_session_owner(
+                "sess-old-1",
+                crate::sidecar::SidecarOwner::Agent(key.into()),
+            );
+            assert!(state.session_has_persistent_owners("sess-old-1"));
+        }
+        router
+            .release_bindings_preserving_history(&manager)
+            .await
+            .unwrap();
+        assert!(!manager
+            .lock()
+            .unwrap()
+            .session_has_persistent_owners("sess-old-1"));
         assert!(router.active_sessions().is_empty());
         let history = router.peer_history();
         assert_eq!(history.len(), 1);

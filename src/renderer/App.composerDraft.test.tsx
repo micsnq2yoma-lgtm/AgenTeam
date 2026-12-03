@@ -65,7 +65,7 @@ const mocks = vi.hoisted(() => {
     hasSessionSidecar: vi.fn(async () => true),
     getSessionGeneration: vi.fn(async () => 1 as number | null),
     startBackgroundCompletion: vi.fn(async () => ({ started: false, sessionId: 'session' })),
-    querySessionHasPersistentOwners: vi.fn(async () => false),
+    querySessionDeletionBlocker: vi.fn(async () => null),
     sessionHasPersistentOwners: vi.fn(async () => false),
     sidebarProps: [] as Array<Record<string, unknown>>,
     latestChatTabProvider: null as {
@@ -131,7 +131,7 @@ vi.mock('@/api/tauriClient', () => ({
   updateGlobalServerUrl: vi.fn(),
   canRestoreSession: vi.fn(async () => true),
   getUserSchedulerLifecycleSnapshot: vi.fn(async () => ({ runningTaskCount: 0, deleteProtectedSessionIds: [] })),
-  querySessionHasPersistentOwners: mocks.querySessionHasPersistentOwners,
+  querySessionDeletionBlocker: mocks.querySessionDeletionBlocker,
   sessionHasPersistentOwners: mocks.sessionHasPersistentOwners,
 }));
 

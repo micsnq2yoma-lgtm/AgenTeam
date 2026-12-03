@@ -1,4 +1,12 @@
 {
+  "sessionDeletion": {
+    "channel": "请先解除该对话的聊天机器人绑定。",
+    "task": "请先完成或归档关联的自动化任务。",
+    "goal": "请先结束该对话的目标。",
+    "active": "对话正在回复，请等待完成后再删除。",
+    "companion": "悬浮助手正在使用该对话，请先关闭。",
+    "tab": "其他标签页正在使用该对话。"
+  },
   "knowledgeTable": {
     "truncatedHeader": "…（表头已截断：共 {{total}} 列，显示前 {{shown}} 列；完整表头见 {{ref}}）",
     "rowPart": "（第 {{row}} 行 · 第 {{part}}/{{total}} 段）",

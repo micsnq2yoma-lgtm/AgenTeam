@@ -133,6 +133,8 @@ impl std::fmt::Display for ImPlatform {
 #[serde(rename_all = "lowercase")]
 pub enum ImStatus {
     Online,
+    #[serde(rename = "awaiting-qr")]
+    AwaitingQr,
     Connecting,
     Error,
     Stopped,

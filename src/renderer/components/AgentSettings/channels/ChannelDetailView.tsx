@@ -1,3 +1,4 @@
+import { ChannelSessionBindings } from './ChannelSessionBindings';
 import { imPlatformCapabilities } from '../../../../shared/imPlatformCapabilities';
 // Channel detail view — adapted from ImBotDetail for Agent+Channel architecture.
 // Keeps: credentials, binding, groups, platform-specific options, start/stop, enable/disable.
@@ -27,6 +28,7 @@ import {
     channelHasCredentials,
     invokeStartAgentChannel,
     patchAgentChannelConfig,
+    completeChannelQrLogin,
     patchAgentChannelOpenClawConfig,
     removeAgentChannelConfig,
     startAndEnableAgentChannel,
@@ -320,6 +322,7 @@ export default function ChannelDetailView({
     channelRef.current = channel;
 
     // Poll bot status (skip while toggling to avoid overwriting optimistic update)
+    const statusRevision = useRef(0);
     const togglingRef = useRef(toggling);
     togglingRef.current = toggling;
 
@@ -328,10 +331,11 @@ export default function ChannelDetailView({
 
         const fetchStatus = async () => {
             if (togglingRef.current) return;
+            const revision = ++statusRevision.current;
             try {
                 const { invoke } = await import('@tauri-apps/api/core');
                 const status = await invoke<ChannelStatusData | null>('cmd_agent_channel_status', { agentId: agent.id, channelId });
-                if (isMountedRef.current && !togglingRef.current) {
+                if (isMountedRef.current && !togglingRef.current && revision === statusRevision.current) {
                     setBotStatus(status);
                     if (status?.botUsername) {
                         const ch = channelRef.current;
@@ -414,7 +418,7 @@ export default function ChannelDetailView({
 
         setToggling(true);
         try {
-            const isRunning = botStatusRef.current?.status === 'online' || botStatusRef.current?.status === 'connecting';
+            const isRunning = botStatusRef.current?.status === 'awaiting-qr' || botStatusRef.current?.status === 'online' || botStatusRef.current?.status === 'connecting';
 
             if (channelRef.current.enabled || isRunning) {
                 // Disable desired intent even after connection failure so the
@@ -479,7 +483,7 @@ export default function ChannelDetailView({
     }, [agent.id, channelId, onChanged, onBack, t]);
 
     // Derived values that depend on channel (safe with optional chaining before early return)
-    const isRunning = botStatus?.status === 'online' || botStatus?.status === 'connecting';
+    const isRunning = botStatus?.status === 'awaiting-qr' || botStatus?.status === 'online' || botStatus?.status === 'connecting';
     const shouldStop = Boolean(channel?.enabled) || isRunning;
     const isOpenClaw = channel ? isOpenClawPlatform(channel.type) : false;
     const promoted = isOpenClaw && channel ? findPromotedByPlatform(channel.type) : undefined;
@@ -615,18 +619,20 @@ export default function ChannelDetailView({
                     );
                     if (!isMountedRef.current || qrAbortRef.current) return;
                     if (waitResult.connected) {
+                        try {
+                            await invoke('cmd_plugin_restart_gateway', { agentId: agent.id, channelId, accountId: waitResult.accountId });
+                            await completeChannelQrLogin(agent.id, channelId, waitResult.accountId);
+                            await refreshConfig();
+                        } catch (error) {
+                            if (isMountedRef.current && !qrAbortRef.current) {
+                                setQrStatus('error');
+                                setQrMessage(String(error));
+                            }
+                            return;
+                        }
+                        if (!isMountedRef.current || qrAbortRef.current) return;
                         setQrStatus('connected');
                         setQrMessage(t('agentSettings.channelDetail.loginSuccess'));
-                        await invoke('cmd_plugin_restart_gateway', { agentId: agent.id, channelId: channel.id, accountId: waitResult.accountId });
-                        // Persist accountId so Bridge finds credentials on restart
-                        if (waitResult.accountId) {
-                            await patchAgentChannelOpenClawConfig(
-                                agent.id,
-                                channel.id,
-                                { type: 'set', key: 'accountId', value: waitResult.accountId },
-                            );
-                            await refreshConfig();
-                        }
                         toastRef.current.success(t('agentSettings.channelDetail.scanLoginSuccess'));
                         return;
                     }
@@ -653,7 +659,7 @@ export default function ChannelDetailView({
         } catch (err) {
             if (isMountedRef.current) { setQrStatus('error'); setQrMessage(t('agentSettings.channelDetail.detailQrFailed', { message: String(err) })); }
         }
-    }, [isRunning, agent.id, channel, promoted?.name, refreshConfig, t]);
+    }, [isRunning, agent.id, channel, channelId, promoted?.name, refreshConfig, t]);
 
     // Early return AFTER all hooks (rules-of-hooks compliance)
     if (!channel) {
@@ -683,11 +689,14 @@ export default function ChannelDetailView({
         : findPromotedByPlatform(channel.type)?.name || channel.type;
 
     // Status summary for header
-    const statusText = botStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
+    const setupIncomplete = channel.setupCompleted === false && botStatus?.status === 'online';
+    const statusText = setupIncomplete ? t('agentSettings.channelDetail.incomplete')
+        : botStatus?.status === 'awaiting-qr' ? t('agentSettings.channelDetail.awaitingQr')
+        : botStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
         : botStatus?.status === 'connecting' ? t('agentSettings.channelDetail.statusConnecting')
         : botStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
         : t('agentSettings.channelDetail.statusStopped');
-    const statusColor = botStatus?.status === 'online' ? 'var(--success)'
+    const statusColor = setupIncomplete ? 'var(--warning)' : botStatus?.status === 'online' ? 'var(--success)'
         : botStatus?.status === 'connecting' ? 'var(--warning)'
         : botStatus?.status === 'error' ? 'var(--error)'
         : 'var(--ink-subtle)';
@@ -702,6 +711,17 @@ export default function ChannelDetailView({
 
     return (
         <div className="space-y-6">
+            <ChannelSessionBindings peers={botStatus?.activeSessions} detach={async peer => {
+                try {
+                    const { invoke } = await import('@tauri-apps/api/core');
+                    await invoke('cmd_detach_channel_session', { agentId: agent.id, channelId, sessionKey: peer.sessionKey, sessionId: peer.sessionId });
+                    onChanged();
+                    ++statusRevision.current;
+                    setBotStatus(current => current && ({ ...current, activeSessions: current.activeSessions.filter(p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId) }));
+                } catch (error) {
+                    toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                }
+            }} />
             {/* Header: icon + name + status + start/stop */}
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -988,7 +1008,7 @@ export default function ChannelDetailView({
                                 <div className="flex flex-col items-center gap-3">
                                     {qrStatus === 'idle' && (() => {
                                         const savedAccountId = (channel.openclawPluginConfig as Record<string, unknown> | undefined)?.accountId as string | undefined;
-                                        if (savedAccountId) {
+                                        if (savedAccountId && !setupIncomplete && botStatus?.status === 'online') {
                                             return (
                                                 <>
                                                     <div className="flex items-center gap-2">

@@ -30,7 +30,9 @@ vi.mock('@/config/services/agentConfigService', () => ({
     onPersisted?.();
     return savedChannel.current;
   }),
+  removeAgentChannelConfig: vi.fn(async () => { savedChannel.current = undefined; }),
   invokeStartAgentChannel: vi.fn(),
+  completeChannelQrLogin: vi.fn().mockResolvedValue(undefined),
   patchAgentChannelOpenClawConfig: vi.fn().mockResolvedValue(undefined),
   mutateChannelAccess: vi.fn().mockResolvedValue(undefined),
 }));
@@ -174,6 +176,36 @@ describe('ChannelWizard Feishu credential provisioning', () => {
 });
 
 describe('ChannelWizard QR-bound WeChat', () => {
+  it('keeps the QR draft incomplete and discards it on overlay dismissal', async () => {
+    runtime.tauri = true;
+    savedChannel.current = undefined;
+    const dismissRef = { current: null as (() => void) | null };
+    const onDismiss = vi.fn();
+    const onComplete = vi.fn();
+    render(<ChannelWizard agent={agent} platform="openclaw:openclaw-weixin"
+      dismissRef={dismissRef} onDismiss={onDismiss} onComplete={onComplete} onCancel={vi.fn()} />);
+    await waitFor(() => expect(savedChannel.current).toMatchObject({ setupCompleted: false }));
+    dismissRef.current?.();
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
+    expect(savedChannel.current).toBeUndefined();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(runtime.invoke).not.toHaveBeenCalledWith('cmd_plugin_restart_gateway', expect.anything());
+  });
+  it('shows gateway failure after scanning and leaves the draft incomplete', async () => {
+    runtime.tauri = true;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
+    savedChannel.current = undefined;
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_list_openclaw_plugins') return [];
+      if (command === 'cmd_plugin_qr_login_start') return { ok: true, qrDataUrl: 'data:image/png;base64,AA==' };
+      if (command === 'cmd_plugin_qr_login_wait') return { ok: true, connected: true };
+      if (command === 'cmd_plugin_restart_gateway') throw new Error('fixture gateway failed');
+    });
+    render(<ChannelWizard agent={agent} platform="openclaw:weixin" onComplete={vi.fn()} onCancel={vi.fn()} />);
+    expect(await screen.findByText(/fixture gateway failed/, {}, { timeout: 6000 })).toBeVisible();
+    expect(savedChannel.current).toMatchObject({ setupCompleted: false });
+  });
+
   it.each(['openclaw:openclaw-weixin', 'openclaw:weixin'] as const)('finishes %s after scanning without modes or another user binding', async platform => {
     runtime.tauri = true;
     Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
@@ -194,6 +226,7 @@ describe('ChannelWizard QR-bound WeChat', () => {
     fireEvent.click(finish);
     await waitFor(() => expect(complete).toHaveBeenCalledOnce());
     expect(mutateChannelAccess).not.toHaveBeenCalled();
+    expect(savedChannel.current).toMatchObject({ setupCompleted: true });
     expect(savedChannel.current).not.toHaveProperty('accessMode');
   });
 });

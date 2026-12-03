@@ -135,7 +135,7 @@ describe('deleteSessionThroughAppOwner', () => {
             sessionId: 'target-session',
             getTabs: tabOwners.getTabs,
             terminateTabsForSession,
-            hasPersistentOwners: vi.fn(async () => false),
+            getDeletionBlocker: vi.fn(async () => null),
             handoffMountedSessionActivity: vi.fn(async () => ({
                 started: false,
                 sessionId: 'target-session',
@@ -157,15 +157,15 @@ describe('deleteSessionThroughAppOwner', () => {
             ],
         };
         const tabOwners = tabOwnerInput(tabsRef);
-        let finishOwnerCheck!: (value: boolean) => void;
-        const ownerCheck = new Promise<boolean>((resolve) => {
+        let finishOwnerCheck!: (value: 'channel' | null) => void;
+        const ownerCheck = new Promise<'channel' | null>((resolve) => {
             finishOwnerCheck = resolve;
         });
 
         const deletion = deleteSessionThroughAppOwner({
             sessionId: 'target-session',
             ...tabOwners,
-            hasPersistentOwners: vi.fn(() => ownerCheck),
+            getDeletionBlocker: vi.fn(() => ownerCheck),
             handoffMountedSessionActivity: vi.fn(async () => ({
                 started: false,
                 sessionId: 'target-session',
@@ -178,7 +178,7 @@ describe('deleteSessionThroughAppOwner', () => {
             tabsRef.current[0],
             chatTab('new-other-tab', 'new-other-session'),
         ];
-        finishOwnerCheck(false);
+        finishOwnerCheck(null);
 
         await expect(deletion).resolves.toEqual({ deleted: true });
         expect(tabsRef.current).toHaveLength(2);
@@ -195,7 +195,7 @@ describe('deleteSessionThroughAppOwner', () => {
             sessionId: 'target-session',
             getTabs: () => tabsRef.current,
             terminateTabsForSession,
-            hasPersistentOwners: vi.fn(async () => false),
+            getDeletionBlocker: vi.fn(async () => null),
             handoffMountedSessionActivity: vi.fn(async () => ({
                 started: false,
                 sessionId: 'target-session',
@@ -220,11 +220,11 @@ describe('deleteSessionThroughAppOwner', () => {
             sessionId: 'target-session',
             getTabs: () => [chatTab('tab-1', 'target-session')],
             terminateTabsForSession,
-            hasPersistentOwners: vi.fn(async () => true),
+            getDeletionBlocker: vi.fn(async () => 'channel' as const),
             handoffMountedSessionActivity: vi.fn(),
             stopSseProxy: vi.fn(),
             deletePersistedSession,
-        })).resolves.toEqual({ deleted: false, reason: 'in-use' });
+        })).resolves.toEqual({ deleted: false, reason: 'channel' });
 
         expect(terminateTabsForSession).not.toHaveBeenCalled();
         expect(deletePersistedSession).not.toHaveBeenCalled();
@@ -238,7 +238,7 @@ describe('deleteSessionThroughAppOwner', () => {
             sessionId: 'target-session',
             getTabs: () => [chatTab('tab-1', 'target-session')],
             terminateTabsForSession,
-            hasPersistentOwners: vi.fn(async () => false),
+            getDeletionBlocker: vi.fn(async () => null),
             handoffMountedSessionActivity: vi.fn(async () => {
                 throw new Error('activity unavailable');
             }),
@@ -258,14 +258,14 @@ describe('deleteSessionThroughAppOwner', () => {
             sessionId: 'target-session',
             getTabs: () => [chatTab('tab-1', 'target-session')],
             terminateTabsForSession,
-            hasPersistentOwners: vi.fn(async () => false),
+            getDeletionBlocker: vi.fn(async () => null),
             handoffMountedSessionActivity: vi.fn(async () => ({
                 started: true,
                 sessionId: 'target-session',
             })),
             stopSseProxy: vi.fn(),
             deletePersistedSession,
-        })).resolves.toEqual({ deleted: false, reason: 'in-use' });
+        })).resolves.toEqual({ deleted: false, reason: 'active' });
 
         expect(terminateTabsForSession).not.toHaveBeenCalled();
         expect(deletePersistedSession).not.toHaveBeenCalled();

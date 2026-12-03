@@ -616,6 +616,7 @@ pub fn run() {
             sidecar::session_lifecycle::cmd_get_session_generation,
             sidecar::session_lifecycle::cmd_upgrade_session_id,
             sidecar::session_lifecycle::cmd_session_has_persistent_owners,
+            sidecar::session_lifecycle::cmd_session_deletion_blocker,
             sidecar::session_lifecycle::cmd_delete_session_if_unowned,
             sidecar::session_lifecycle::cmd_release_tab_session,
             sidecar::runtime_identity::cmd_can_restore_session,
@@ -702,6 +703,7 @@ pub fn run() {
             // Session ↔ channel surface handover (PRD 0.2.14)
             sidecar::session_lifecycle::cmd_new_desktop_session,
             im::handover::cmd_handover_session_to_channel,
+            im::handover::cmd_detach_channel_session,
             // WeCom QR code commands (public API, not plugin gateway)
             commands::cmd_wecom_qr_generate,
             commands::cmd_wecom_qr_poll,

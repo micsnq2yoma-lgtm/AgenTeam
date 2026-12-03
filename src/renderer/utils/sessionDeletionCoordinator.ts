@@ -1,11 +1,11 @@
-import type { BackgroundCompletionResult, SessionDeleteResult } from '@/api/tauriClient';
+import type { BackgroundCompletionResult, SessionDeleteResult, SessionOwnerBlocker } from '@/api/tauriClient';
 import type { Tab } from '@/types/tab';
 
 interface SessionDeletionCoordinatorInput {
     sessionId: string;
     getTabs: () => readonly Tab[];
     terminateTabsForSession: (sessionId: string) => void;
-    hasPersistentOwners: (sessionId: string) => Promise<boolean>;
+    getDeletionBlocker: (sessionId: string) => Promise<SessionOwnerBlocker | null>;
     handoffMountedSessionActivity: (sessionId: string) => Promise<BackgroundCompletionResult>;
     stopSseProxy: (tabId: string) => Promise<unknown>;
     deletePersistedSession: (sessionId: string, releasableTabIds: readonly string[]) => Promise<SessionDeleteResult>;
@@ -101,7 +101,7 @@ export async function deleteSessionThroughAppOwner({
     sessionId,
     getTabs,
     terminateTabsForSession,
-    hasPersistentOwners,
+    getDeletionBlocker,
     handoffMountedSessionActivity,
     stopSseProxy,
     deletePersistedSession,
@@ -112,8 +112,9 @@ export async function deleteSessionThroughAppOwner({
     // Rust repeats the same predicate under the deletion lifecycle lock. This
     // preflight is only to preserve mounted Tabs when refusal is already known;
     // it never grants permission to mutate storage.
-    if (await hasPersistentOwners(sessionId)) {
-        return { deleted: false, reason: 'in-use' };
+    const blocker = await getDeletionBlocker(sessionId);
+    if (blocker) {
+        return { deleted: false, reason: blocker };
     }
 
     if (hasMountedTab) {
@@ -128,7 +129,7 @@ export async function deleteSessionThroughAppOwner({
             return { deleted: false, reason: 'activity-unavailable' };
         }
         if (activity.started) {
-            return { deleted: false, reason: 'in-use' };
+            return { deleted: false, reason: 'active' };
         }
     }
 
