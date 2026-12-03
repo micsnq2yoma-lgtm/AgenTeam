@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 assert.equal(process.argv.length, 5, 'Usage: node probe.mjs <fresh-output-directory> <input-directory> <repository-directory>');
 const input = path.resolve(process.argv[3]);
 const repo = path.resolve(process.argv[4]);
-const commit = 'd4558a66e8321208856ffb4655dc9a5868326f3f';
+const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
 const out = path.resolve(process.argv[2]);
 assert(out.startsWith(here + path.sep), 'Scratch must stay within L4 output directory');
 await mkdir(out); // refuses overwrite; never deletes an existing directory
@@ -23,8 +23,16 @@ const fixtures = {
   'cuse-release-lock.candidate.json': 'specs/handoff/upstream_cdn_migration/cuse/v0.4.8/cuse-release-lock.candidate.json',
 };
 const bytes = {};
+// Pin reviewed bytes directly so rebases and shallow checkouts preserve the evidence.
+const reviewedHashes = {
+  'manifest.original.json': '4ad1a28c33f31b5d7522b42f3593e582868733d3de49bd9f2a07d16fb17fd955',
+  'cuse-release-lock.original.json': '29a0ed4332df1ebbaba12764cc9e3ee2eb4767f83be4cee21b6aa65cb5eeb1d7',
+  'manifest.json': '3f288ef2aaae4a914b80cebbf0d548c5b95627ddd1184f4421fe5627d9ee522a',
+  'cuse-release-lock.candidate.json': '17647cb0fd6da5d004d8eb6a7de0b751f81d3f9189e194061851255928e32e11',
+};
 for (const [name, relative] of Object.entries(fixtures)) {
   bytes[name] = execFileSync('git', ['show', `${commit}:${relative}`], { cwd: repo, maxBuffer: 1_000_000 });
+  assert.equal(hash(bytes[name]), reviewedHashes[name], `Reviewed fixture changed: ${name}`);
   assert.deepEqual(await readFile(path.join(repo, relative)), bytes[name], `Repository drift: ${name}`);
   assert.deepEqual(await readFile(path.join(input, 'inputs', name)), bytes[name], `Input differs from fixed commit: ${name}`);
 }

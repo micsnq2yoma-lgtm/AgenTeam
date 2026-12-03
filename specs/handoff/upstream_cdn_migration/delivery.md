@@ -54,7 +54,7 @@
 
 全量失败逐项记录：`browser-runtime-packaging.test.mjs` 将 Windows URL 路径解析为 `E:\E:\...` 后 ENOENT；`build-assets.test.mjs` 的成功路径 30 秒超时（子进程 status 为 null）；`build-resource-staging.test.mjs` 的 macOS restore arm64 / x86_64 均 Bash EOF，连同父项计三项失败；`document-processing-resource-cache.test.mjs` 两项分别为 prepared bundle 验证 false、runtime projection 为 null。以 `core.autocrlf=true` 独立导出的 HEAD 基线对同一组目标复跑，六项确定性失败同样出现；build-assets 在基线与候选单跑分别约 10.88 / 10.77 秒通过。完整套件超时原因未确认，单跑通过不能把原整套结果改写为通过。原日志位于本工作树 `.cuse-relocation-validation/`，收尾后归档到主 Agent 工作区 `workspace/cuse-relocation-validation/`；不提交原始测试日志。
 
-独立 [probe 源码](acceptance/cuse-relocation.probe.mjs)可在含基线对象的干净检出重放：`node specs/handoff/upstream_cdn_migration/acceptance/cuse-relocation.probe.mjs --repo <checkout> --output <scratch-directory>`。原验收报告记录冻结的 14 文件指纹；随后仅补交付状态、收录验收源码与报告，重定位实现和四份 JSON 未改变。
+独立 [probe 源码](acceptance/cuse-relocation.probe.mjs)可在干净检出重放：`node specs/handoff/upstream_cdn_migration/acceptance/cuse-relocation.probe.mjs --repo <checkout> --output <scratch-directory>`。原验收报告记录冻结的 14 文件指纹；随后仅补交付状态、收录验收源码与报告，重定位实现和四份 JSON 未改变。
 
 ## 后续本地制品预检
 

@@ -46,6 +46,11 @@ const lock = JSON.parse(sourceLockBytes);
 const target = 'https://download.agenteamhub.com/components/cuse/bundles';
 const from = 'https://download.myagents.io/cuse/bundles';
 const REVIEWED_BASE = '13f65266f6e619a0a934ffa08ddda075f2b0c7d4';
+const reviewedBlobs = {
+  'scripts/cuse-release-lock.json': 'd90c5bfa75f47fab5e2a761c7ccb7743ac428afb',
+  'scripts/prepare-cuse-bundle.mjs': '141901ded810b95671cf4ffc203061fe6fc64cde',
+  'src-tauri/upstream-resources.pub': '95a1d4d950c45aab94c8e322d9cc7a0b917b6abd',
+};
 const subject = await import(pathToFileURL(path.join(ROOT, 'scripts/relocate-cuse-manifest.mjs')));
 const call = extra => subject.relocateCuseManifest({ manifestBytes: sourceBytes, sourceLockBytes, targetFeed: target, ...extra });
 const report = { node: process.version, reviewedBase: REVIEWED_BASE, currentHead: git('rev-parse', 'HEAD').toString().trim(), hashes: {}, workDirectory: RUN };
@@ -234,7 +239,7 @@ test('no active configuration, source fixture or Git index modification', () => 
   assert.deepEqual(protectedPaths.map(p => fs.readFileSync(path.join(ROOT, p))), protectedBefore);
   for (const p of protectedPaths) {
     assert.deepEqual(blob(p), git('cat-file', 'blob', `HEAD:${p}`));
-    assert.deepEqual(blob(p), git('cat-file', 'blob', `${REVIEWED_BASE}:${p}`));
+    assert.equal(git('rev-parse', `:${p}`).toString().trim(), reviewedBlobs[p]);
   }
   assert.deepEqual(fs.readFileSync(path.join(ROOT, pSource)), sourceBytes);
   assert.deepEqual(fs.readFileSync(path.join(ROOT, pSourceLock)), sourceLockBytes);
