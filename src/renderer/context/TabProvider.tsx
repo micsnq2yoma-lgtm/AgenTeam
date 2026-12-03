@@ -663,6 +663,7 @@ export function finalizeMessageSubagentProjection(
       changed = true;
     }
     const subagentCalls = tool.subagentCalls?.map((call) => {
+      if (!call || typeof call !== 'object') return call;
       const finalized = finalizeResidualSubagentCall(call, fallbackStatus);
       if (finalized !== call) changed = true;
       return finalized;

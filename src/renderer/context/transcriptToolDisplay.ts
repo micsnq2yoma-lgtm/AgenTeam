@@ -86,8 +86,8 @@ export function applyTranscriptToolDisplayEvent(message: Message, eventName: str
     let tool: ToolUseSimple = block.tool;
     if (parentId) {
         const calls = tool.subagentCalls;
-        if (!calls?.some(call => call.id === toolId)) return message;
-        tool = { ...tool, subagentCalls: calls.map(call => call.id === toolId ? updateTool(call, eventName, toolPayload) : call) };
+        if (!calls?.some(call => typeof call === 'object' && call !== null && call.id === toolId)) return message;
+        tool = { ...tool, subagentCalls: calls.map(call => typeof call === 'object' && call !== null && call.id === toolId ? updateTool(call, eventName, toolPayload) : call) };
     } else {
         tool = updateTool(tool, eventName, toolPayload);
         if (start && isSubagentContainerTool(tool.name)) {

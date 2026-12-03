@@ -126,6 +126,9 @@ export interface ToolUseSimple extends ToolUse {
   resultMeta?: ToolResultMeta;
   // Nested tool calls emitted by subagents (Task tool)
   subagentCalls?: SubagentToolCall[];
+  // Count of subagentCalls omitted by history/replay projection truncation.
+  // Stored out-of-band so `subagentCalls` strictly remains an object array.
+  subagentCallsOmittedCount?: number;
   // Runtime-neutral lifecycle for CollabAgent cards that own a real child turn.
   subagentLifecycle?: SubagentLifecycle;
   // Task tool specific: start time for duration calculation

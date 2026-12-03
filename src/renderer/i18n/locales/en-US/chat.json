@@ -924,6 +924,7 @@
         "backgroundFailed": "Background failed",
         "backgroundRunning": "Background running",
         "traceTitle": "Call trace ({{count}})",
+        "traceOmitted": "{{count}} earlier call(s) omitted from history preview (full trace is preserved in the local session file)",
         "output": "Output"
       },
       "grep": {
