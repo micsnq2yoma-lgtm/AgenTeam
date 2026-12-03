@@ -65,11 +65,13 @@
 
 ### 3.3 删除清单（实现时以 `rg` 为准）
 
+删除与零残留验收限定为**本地语音推理**。用户已确认允许保留历史兼容字段及其必要读取/校验、RecordStore 说话人投影与人工 override、Hub `diarization` 契约及云端映射；它们不是本地推理实现。宽搜索仍保留，逐项说明剩余命中的依据，具体标准见 [`tasks.md` AC-S4-1](./tasks.md#s4-客户端删除本地引擎与迁移agenteam同一分支)。不得借兼容之名保留模型加载、本地推理或降级执行路径；跨 revision 人工纠错继承仍须满足 AC-S3-3。
+
 - **Rust**：
   - `speech_model_pack_manager.rs`、`local_inference.rs` 中 speech 部分；
-  - `speech_recognition.rs` 里 worker generation / live ASR / diarization / model pack 的代码与命令（`cmd_speech_model_pack_*`）；
-  - `src-tauri/media-worker/`、`src-tauri/media-worker-protocol/` 整个 crate 及 workspace 条目；
-  - `management_api.rs`、`record_analytics.rs` 里相关字段。
+  - `speech_recognition.rs` 里 worker generation / live ASR / 本地 diarization / model pack 的执行代码与命令（`cmd_speech_model_pack_*`），保留必要历史兼容字段；
+  - `src-tauri/media-worker/`、`src-tauri/media-worker-protocol/` 整个 crate 及依赖接线；Record/Recording 所需的非推理纯类型先归置到既有 owner，不能保留对待删 crate 的依赖；
+  - `management_api.rs`、`record_analytics.rs` 里仅服务本地推理的字段。
 - **资源与脚本**：
   - `tauri.conf.json` 的 `speech-inference` 资源；
   - `scripts/prepare-native-inference.mjs` 的 speech 部分（注意 ONNX Runtime 与文档处理共用，**只删 speech 那一半**）；

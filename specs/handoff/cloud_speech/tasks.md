@@ -159,7 +159,7 @@ S3 和 S4 在同一个分支 `dev/hub-speech` 上完成、一起合并。main �
 
 按 PROPOSAL §3.3、§3.4 执行。
 
-1. 删除清单里的 Rust 模块、`media-worker` 两个 crate、资源、脚本、前端组件、i18n 文案。以 `rg -n -i "media.?worker|model.?pack|sherpa|speech-inference|RecordLiveAsr|diariz"` 复核。
+1. 删除清单里的本地语音推理 Rust 模块、`media-worker` 两个 crate、资源、脚本、前端组件、i18n 文案。保留宽搜索 `rg -n -i "media.?worker|model.?pack|sherpa|speech-inference|RecordLiveAsr|diariz"`，按下方 AC-S4-1 逐项判定命中用途，不以字面零命中为目标。
 2. `scripts/prepare-native-inference.mjs` 只删 speech 部分，**保留文档处理用的 ONNX Runtime**。改完构建一次文档处理资源，确认 OCR 仍然可用。
 3. 迁移：
    - 升级时未完成的本地 job 标记失败，原因写"本地识别已移除，请重新转写"；
@@ -177,7 +177,9 @@ S3 和 S4 在同一个分支 `dev/hub-speech` 上完成、一起合并。main �
 
 **验收**
 
-- **AC-S4-1**：`rg` 复核除迁移代码、历史交付报告和 CHANGELOG 外没有残留。
+用户已确认 S4 的“零残留”指**无本地语音推理残留**。以下保留项不属于本地推理残留：历史兼容字段及其必要读取/校验、RecordStore 说话人投影与人工 override、Hub `diarization` 契约及云端请求/结果映射。它们仍由既有 owner 管理；本次范围修订不改变 §0.3 的历史数据保留红线，也不改变 AC-S3-3 的跨 revision 人工纠错继承要求。
+
+- **AC-S4-1**：宽搜索与依赖/构建/打包入口核对确认，没有本地语音模型下载/安装/加载、sherpa 推理、本地说话人分离、实时 ASR、media-worker 执行或本地推理降级路径。允许保留上述三类非推理用途，以及必要迁移代码、历史交付报告和 CHANGELOG。交付报告须按文件与符号列出剩余命中的用途、保留依据和对应验证；不能整文件豁免或缩窄搜索来隐藏执行残留。历史字段不能重新触发本地执行，纯兼容类型需要从待删 crate 归置到既有 owner，不能因此保留 worker crate/推理资源依赖。数据可读性仍按 AC-S4-2 验证。
 - **AC-S4-2**：迁移测试覆盖：旧 job 变失败、模型包目录被删除且不误删其他目录、旧转写和 override 可读。
 - **AC-S4-3**：Windows、macOS 的 cargo check 与打包 CI 通过；安装包体积变化写进交付报告（对比 main 的同平台产物）。
 - **AC-S4-4**：文档处理（OCR）回归测试通过。
