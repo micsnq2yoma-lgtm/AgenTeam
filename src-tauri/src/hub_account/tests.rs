@@ -28,6 +28,11 @@ struct FakeHub {
     verify_error: Mutex<Option<(StatusCode, &'static str)>>,
     /// Protected endpoint rejects even a current token.
     reject_all: AtomicBool,
+    speech_requests: AtomicU32,
+    speech_deletes: AtomicU32,
+    speech_failure: AtomicBool,
+    speech_limited: AtomicBool,
+    speech_body_sizes: Mutex<Vec<usize>>,
     // Skills center
     catalog: Mutex<Vec<Value>>,
     bundles: Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
@@ -163,6 +168,42 @@ async fn report(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Value>
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn speech_upload(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    hub.speech_requests.fetch_add(1, Ordering::SeqCst);
+    hub.speech_body_sizes.lock().unwrap().push(body.len());
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"job_id": h["idempotency-key"].to_str().unwrap()})),
+    )
+        .into_response()
+}
+
+async fn speech_poll(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if hub.reject_all.load(Ordering::SeqCst) || !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if id == uuid::Uuid::nil().to_string() || hub.speech_limited.swap(false, Ordering::SeqCst) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {
+            "code": "quota_exceeded", "message": "synthetic-private-result-sentinel", "retry_after_seconds":42
+        }}))).into_response();
+    }
+    if hub.speech_failure.load(Ordering::SeqCst) {
+        return Json(json!({"job_id":id,"state":"failed","error":{"code":"transcription_failed","message":"failed"}})).into_response();
+    }
+    Json(json!({"job_id":id, "state":"succeeded","segments":[]})).into_response()
+}
+
 async fn start_hub() -> (String, Shared) {
     let hub = Shared::default();
     let app = Router::new()
@@ -172,6 +213,18 @@ async fn start_hub() -> (String, Shared) {
         .route("/v1/auth/logout", post(logout))
         .route("/v1/me", get(me))
         .route("/v1/devices", get(devices))
+        .route("/v1/speech/jobs", post(speech_upload))
+        .route(
+            "/v1/speech/jobs/{id}",
+            get(speech_poll).delete(|State(hub): State<Shared>, h: HeaderMap| async move {
+                if authed(&hub, &h) {
+                    hub.speech_deletes.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::UNAUTHORIZED
+                }
+            }),
+        )
         .route("/v1/skills", get(catalog))
         .route("/v1/skills/{name}/versions/{version}/bundle", get(bundle))
         .route("/v1/devices/current/skills", axum::routing::put(report))
@@ -182,7 +235,7 @@ async fn start_hub() -> (String, Shared) {
     (format!("http://127.0.0.1:{}", addr.port()), hub)
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
     path: std::path::PathBuf,
     vault: Arc<MemoryVault>,
@@ -193,7 +246,22 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(crate) fn speech_counts(&self) -> (u32, u32) {
+        (
+            self.hub.speech_requests.load(Ordering::SeqCst),
+            self.hub.speech_deletes.load(Ordering::SeqCst),
+        )
+    }
+    pub(crate) fn limit_speech_poll(&self) {
+        self.hub.speech_limited.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn reject_speech_tokens(&self, reject: bool) {
+        self.hub.reject_all.store(reject, Ordering::SeqCst);
+    }
+    pub(crate) fn fail_speech(&self) {
+        self.hub.speech_failure.store(true, Ordering::SeqCst);
+    }
+    pub(crate) async fn new() -> Self {
         let (base, hub) = start_hub().await;
         let dir = tempfile::tempdir().unwrap();
         Fixture {
@@ -223,7 +291,7 @@ impl Fixture {
         )
     }
 
-    async fn signed_in(&self) -> HubAccountManager {
+    pub(crate) async fn signed_in(&self) -> HubAccountManager {
         let m = self.manager();
         m.set_base_url(Some(&self.base)).await.unwrap();
         m.send_code(LoginKind::Email, "a@example.com")
@@ -854,4 +922,61 @@ mod skills_sync {
         );
         assert!(!text.contains("at_"), "no tokens in the record");
     }
+}
+
+#[tokio::test]
+async fn speech_upload_requires_consent_and_same_member_and_replays_the_body_after_refresh() {
+    let f = Fixture::new().await;
+    let manager = f.signed_in().await;
+    let owner = manager.speech_owner().await.unwrap();
+    let key = uuid::Uuid::new_v4();
+    let config = f._dir.path().join("config.json");
+    let file = f._dir.path().join("fixture.ogg");
+    let bytes = vec![1u8; 131_079];
+    std::fs::write(&file, &bytes).unwrap();
+    let upload = || manager.upload_speech(&owner, key, &file, "audio/ogg", true, &config);
+    assert_eq!(upload().await.unwrap_err().code, "speech_consent_required");
+    std::fs::write(&config, br#"{"cloudSpeechUploadConsent":true}"#).unwrap();
+    let mut wrong = owner.clone();
+    wrong.user_id.push('x');
+    assert!(manager
+        .upload_speech(&wrong, key, &file, "audio/ogg", true, &config)
+        .await
+        .is_err());
+    assert_eq!(f.hub.speech_requests.load(Ordering::SeqCst), 0);
+    *f.hub.access.lock().unwrap() = "rotated".into();
+    assert_eq!(upload().await.unwrap(), key);
+    assert_eq!(
+        *f.hub.speech_body_sizes.lock().unwrap(),
+        vec![bytes.len(), bytes.len()]
+    );
+    assert_eq!(f.hub.refresh_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        manager
+            .poll_speech(&owner, key)
+            .await
+            .unwrap()
+            .segments
+            .unwrap()
+            .len(),
+        0
+    );
+    let busy = manager
+        .poll_speech(&owner, uuid::Uuid::nil())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(busy.code, "quota_exceeded");
+    assert!(!busy
+        .to_string()
+        .contains("synthetic-private-result-sentinel"));
+    assert_eq!(busy.retry_after_seconds, Some(42));
+    f.hub.reject_all.store(true, Ordering::SeqCst);
+    assert_eq!(
+        manager.poll_speech(&owner, key).await.err().unwrap().code,
+        codes::NEEDS_RELOGIN
+    );
+    assert_eq!(manager.status().await.state, AccountState::NeedsRelogin);
+    assert!(upload().await.is_err());
+    assert_eq!(f.hub.speech_requests.load(Ordering::SeqCst), 2);
 }

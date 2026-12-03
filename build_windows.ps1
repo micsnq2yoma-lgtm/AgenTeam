@@ -371,7 +371,7 @@ try {
     Write-Host "[6/7] 构建 Tauri 应用 (Release)..." -ForegroundColor Blue
     Write-Host "  这可能需要几分钟，请耐心等待..." -ForegroundColor Yellow
 
-    Write-Host "  准备离线文档与语音推理资源..." -ForegroundColor Cyan
+    Write-Host "  准备离线文档处理资源..." -ForegroundColor Cyan
     & node "$ProjectDir\scripts\prepare-cuse-bundle.mjs" "x86_64-pc-windows-msvc" --locked
     if ($LASTEXITCODE -ne 0) { throw "Cuse Skill+CLI preparation failed" }
     & node "$ProjectDir\scripts\prepare-native-inference.mjs" "x86_64-pc-windows-msvc"

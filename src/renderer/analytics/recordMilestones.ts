@@ -10,7 +10,6 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     'recording_recovery',
     'speech_processing_finish',
     'record_use',
-    'speech_resource_mutation',
     'speech_attachment_job',
   ],
   recordKinds: ['text', 'audio'],
@@ -33,8 +32,6 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     'unknown',
   ],
   captureSources: ['none', 'microphone', 'system', 'microphone_system'],
-  transcriptionModes: ['unavailable', 'live'],
-  resourceStates: ['ready', 'not_installed', 'native_unavailable'],
   systemAudioCapabilities: ['available', 'unavailable', 'not_requested'],
   finishReasons: [
     'user_stop',
@@ -59,8 +56,7 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     'speaker_merge',
     'speaker_reassign',
   ],
-  processingStages: ['backfill', 'diarization'],
-  resourceOperations: ['download', 'update', 'retry', 'remove'],
+  processingStages: ['backfill'],
   attachmentOperations: ['submit', 'finish', 'cancel'],
   mediaKinds: [
     'wav',
@@ -95,8 +91,6 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     '1_4gb',
     'gte_4gb',
   ],
-  transcriptCoverageBuckets: ['none', 'lt_50', '50_90', '90_99', 'complete'],
-  segmentLatencyBuckets: ['lt_500ms', '500_1000ms', '1_2s', '2_5s', 'gte_5s'],
   errorCodes: [
     'RECORDING_DEVICE_CHANGED',
     'RECORDING_DISK_LOW',
@@ -112,28 +106,17 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     'RECORDING_START_FAILED',
     'RECORDING_SYSTEM_AUDIO_UNAVAILABLE',
     'RECORDING_TRACK_RECOVERY_PARTIAL',
-    'SPEECH_ANALYSIS_BOUNDARY_INVALID',
-    'SPEECH_ANALYSIS_SOURCE_INVALID',
-    'SPEECH_ANALYSIS_SOURCE_UNAVAILABLE',
-    'SPEECH_ASR_MODEL_LOAD_FAILED',
     'SPEECH_CANCELLED',
     'SPEECH_CORRUPT_MEDIA',
     'SPEECH_DEADLINE_EXCEEDED',
     'SPEECH_DEFAULT_AUDIO_TRACK_MISSING',
-    'SPEECH_DIARIZATION_MODEL_LOAD_FAILED',
-    'SPEECH_DIARIZATION_QUEUE_FAILED',
     'SPEECH_ENCRYPTED_MEDIA',
-    'SPEECH_INFERENCE_FAILED',
     'SPEECH_INTERRUPTED',
     'SPEECH_JOB_STORE_WRITE_FAILED',
+    'SPEECH_LOCAL_ENGINE_REMOVED',
     'SPEECH_MANAGER_SHUTTING_DOWN',
     'SPEECH_MANAGER_UNAVAILABLE',
     'SPEECH_MEDIA_LIMIT_EXCEEDED',
-    'SPEECH_MODEL_LOAD_FAILED',
-    'SPEECH_MODEL_LOAD_TIMEOUT',
-    'SPEECH_MODEL_PACK_REVISION_UNAVAILABLE',
-    'SPEECH_MODEL_PACK_UNAVAILABLE',
-    'SPEECH_NATIVE_RUNTIME_UNAVAILABLE',
     'SPEECH_NO_AUDIO_TRACK',
     'SPEECH_OUTPUT_COLLISION',
     'SPEECH_OUTPUT_PATH_UNSAFE',
@@ -145,36 +128,12 @@ export const RECORD_ANALYTICS_CONTRACT_V1 = {
     'SPEECH_QUEUE_FULL',
     'SPEECH_RECORD_AUDIO_UNAVAILABLE',
     'SPEECH_RECORD_UPDATE_FAILED',
-    'SPEECH_RESOURCE_ACTIVATION_DURABILITY_UNCONFIRMED',
-    'SPEECH_RESOURCE_ACTIVATION_FAILED',
-    'SPEECH_RESOURCE_ARCHIVE_INVALID',
-    'SPEECH_RESOURCE_BUSY',
-    'SPEECH_RESOURCE_CHANGED',
-    'SPEECH_RESOURCE_CORRUPT',
-    'SPEECH_RESOURCE_DOWNLOAD_INVALID',
-    'SPEECH_RESOURCE_INSTALL_INTERRUPTED',
-    'SPEECH_RESOURCE_LIMIT',
-    'SPEECH_RESOURCE_MANIFEST_INVALID',
-    'SPEECH_RESOURCE_NETWORK',
-    'SPEECH_RESOURCE_PACK_INVALID',
-    'SPEECH_RESOURCE_REMOVE_FAILED',
-    'SPEECH_RESOURCE_REQUIRED',
-    'SPEECH_RESOURCE_SIGNATURE_INVALID',
-    'SPEECH_RESOURCE_SOURCE_LOCK_INVALID',
-    'SPEECH_RESOURCE_STORE_WRITE_FAILED',
     'SPEECH_SESSION_REQUIRED',
     'SPEECH_SOURCE_CHANGED',
     'SPEECH_SOURCE_READ_FAILED',
     'SPEECH_SOURCE_UNAVAILABLE',
     'SPEECH_SOURCE_UNSAFE',
     'SPEECH_UNSUPPORTED_CODEC',
-    'SPEECH_VAD_MODEL_LOAD_FAILED',
-    'SPEECH_WORKER_CRASHED',
-    'SPEECH_WORKER_DISCONNECTED',
-    'SPEECH_WORKER_IO_ERROR',
-    'SPEECH_WORKER_PROTOCOL_ERROR',
-    'SPEECH_WORKER_START_FAILED',
-    'SPEECH_WORKER_TIMEOUT',
     'SPEECH_WORKLOAD_NOT_READY',
     'SPEECH_WORKSPACE_UNSAFE',
   ],
@@ -189,13 +148,10 @@ type AnalyticsOutcome = ContractValue<'outcomes'>;
 type AnalyticsSource = ContractValue<'sources'>;
 type AnalyticsSurface = ContractValue<'surfaces'>;
 type CaptureSources = ContractValue<'captureSources'>;
-type TranscriptionMode = ContractValue<'transcriptionModes'>;
-type ResourceState = ContractValue<'resourceStates'>;
 type SystemAudioCapability = ContractValue<'systemAudioCapabilities'>;
 type RecordingFinishReason = ContractValue<'finishReasons'>;
 type RecordUseOperation = ContractValue<'recordUseOperations'>;
 type ProcessingStage = ContractValue<'processingStages'>;
-type ResourceOperation = ContractValue<'resourceOperations'>;
 type AttachmentOperation = ContractValue<'attachmentOperations'>;
 type MediaKind = ContractValue<'mediaKinds'>;
 type MediaDurationBucket = ContractValue<'mediaDurationBuckets'>;
@@ -203,8 +159,6 @@ type SmallCountBucket = ContractValue<'smallCountBuckets'>;
 type SegmentCountBucket = ContractValue<'segmentCountBuckets'>;
 type SpeakerCountBucket = ContractValue<'speakerCountBuckets'>;
 type MediaBytesBucket = ContractValue<'mediaBytesBuckets'>;
-type TranscriptCoverageBucket = ContractValue<'transcriptCoverageBuckets'>;
-type SegmentLatencyBucket = ContractValue<'segmentLatencyBuckets'>;
 
 const ERROR_CODES_V1 = new Set<string>(RECORD_ANALYTICS_CONTRACT_V1.errorCodes);
 
@@ -225,8 +179,6 @@ export type RecordAnalyticsMilestone =
       recordId?: string;
       ok: boolean;
       captureSources: CaptureSources;
-      transcriptionMode: TranscriptionMode;
-      resourceState: ResourceState;
       systemAudioCapability: SystemAudioCapability;
       errorCode?: string;
     })
@@ -240,9 +192,6 @@ export type RecordAnalyticsMilestone =
       noteCountBucket: SmallCountBucket;
       markCountBucket: SmallCountBucket;
       audioBytesBucket: MediaBytesBucket;
-      liveTranscriptCoverage: TranscriptCoverageBucket;
-      segmentLatencyP50Bucket?: SegmentLatencyBucket;
-      segmentLatencyP95Bucket?: SegmentLatencyBucket;
     })
   | (MilestoneBase & {
       event: 'recording_recovery';
@@ -270,15 +219,6 @@ export type RecordAnalyticsMilestone =
       operation: RecordUseOperation;
       source: AnalyticsSource;
       surface: AnalyticsSurface;
-    })
-  | (MilestoneBase & {
-      event: 'speech_resource_mutation';
-      operation: ResourceOperation;
-      outcome: AnalyticsOutcome;
-      packRevision: string;
-      resourceBytes: number;
-      durationMs: number;
-      errorCode?: string;
     })
   | (MilestoneBase & {
       event: 'speech_attachment_job';
@@ -333,8 +273,6 @@ export async function forwardRecordAnalyticsMilestone(
           : undefined,
         ok: milestone.ok,
         capture_sources: milestone.captureSources,
-        transcription_mode: milestone.transcriptionMode,
-        resource_state: milestone.resourceState,
         system_audio_capability: milestone.systemAudioCapability,
         error_code: normalizedErrorCode(milestone.errorCode),
       });
@@ -350,9 +288,6 @@ export async function forwardRecordAnalyticsMilestone(
         note_count_bucket: milestone.noteCountBucket,
         mark_count_bucket: milestone.markCountBucket,
         audio_bytes_bucket: milestone.audioBytesBucket,
-        live_transcript_coverage: milestone.liveTranscriptCoverage,
-        segment_latency_p50_bucket: milestone.segmentLatencyP50Bucket,
-        segment_latency_p95_bucket: milestone.segmentLatencyP95Bucket,
       });
       return;
     case 'recording_recovery':
@@ -386,17 +321,6 @@ export async function forwardRecordAnalyticsMilestone(
         operation: milestone.operation,
         source: milestone.source,
         surface: milestone.surface,
-      });
-      return;
-    case 'speech_resource_mutation':
-      track('speech_resource_mutation', {
-        event_schema_version,
-        operation: milestone.operation,
-        outcome: milestone.outcome,
-        pack_revision: milestone.packRevision,
-        resource_bytes: milestone.resourceBytes,
-        duration_ms: milestone.durationMs,
-        error_code: normalizedErrorCode(milestone.errorCode),
       });
       return;
     case 'speech_attachment_job':

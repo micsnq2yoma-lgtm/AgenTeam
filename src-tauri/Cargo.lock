@@ -926,16 +926,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bzip2-rs"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "beeb59e7e4c811ab37cc73680c798c7a5da77fc9989c62b09138e31ee740f735"
-dependencies = [
- "crc32fast",
- "tinyvec",
-]
-
-[[package]]
 name = "cairo-rs"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4467,7 +4457,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "block2 0.6.2",
- "bzip2-rs",
  "chrono",
  "chrono-tz",
  "core-graphics 0.25.0",
@@ -4491,7 +4480,6 @@ dependencies = [
  "macos-accessibility-client",
  "minisign-verify",
  "myagents-agent-network-protocol",
- "myagents-media-worker-protocol",
  "nix 0.29.0",
  "notify-debouncer-full",
  "notify-rust",
@@ -4526,7 +4514,6 @@ dependencies = [
  "sysinfo",
  "tantivy",
  "tantivy-jieba",
- "tar",
  "tauri",
  "tauri-build",
  "tauri-nspanel",
@@ -4570,15 +4557,6 @@ dependencies = [
  "sha2",
  "tar",
  "uuid",
-]
-
-[[package]]
-name = "myagents-media-worker-protocol"
-version = "0.4.10"
-dependencies = [
- "serde",
- "serde_json",
- "zeroize",
 ]
 
 [[package]]

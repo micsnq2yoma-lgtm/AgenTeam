@@ -56,12 +56,9 @@ describe('Record analytics Rust/TypeScript contract', () => {
       recoveryOutcomes: 'RecordingRecoveryOutcome',
       surfaces: 'AnalyticsSurface',
       captureSources: 'CaptureSources',
-      transcriptionModes: 'TranscriptionMode',
-      resourceStates: 'SpeechResourceState',
       systemAudioCapabilities: 'SystemAudioCapability',
       finishReasons: 'RecordingFinishReason',
       processingStages: 'SpeechProcessingStage',
-      resourceOperations: 'SpeechResourceOperation',
       attachmentOperations: 'SpeechAttachmentOperation',
       mediaKinds: 'AnalyticsMediaKind',
       mediaDurationBuckets: 'MediaDurationBucket',
@@ -69,8 +66,6 @@ describe('Record analytics Rust/TypeScript contract', () => {
       segmentCountBuckets: 'SegmentCountBucket',
       speakerCountBuckets: 'SpeakerCountBucket',
       mediaBytesBuckets: 'MediaBytesBucket',
-      transcriptCoverageBuckets: 'TranscriptCoverageBucket',
-      segmentLatencyBuckets: 'SegmentLatencyBucket',
     } as const;
 
     for (const [typescriptKey, rustEnum] of Object.entries(enumMapping)) {

@@ -7,7 +7,6 @@ import { ThoughtPanel } from '@/components/task-center/ThoughtPanel';
 import { TaskListPanel } from '@/components/task-center/TaskListPanel';
 import RecordingSourceDialog from '@/components/task-center/RecordingSourceDialog';
 import { taskCenterAvailable } from '@/api/taskCenter';
-import { speechModelPackStatus } from '@/api/recording';
 import { track } from '@/analytics';
 import { CUSTOM_EVENTS } from '@/../shared/constants';
 import { useConfig } from '@/hooks/useConfig';
@@ -62,21 +61,9 @@ export default function TaskCenter({
   const [recordingRequestBusy, setRecordingRequestBusy] = useState(false);
   const [recordingSourceDialog, setRecordingSourceDialog] = useState<{
     initialSelection: RecordingSourceSelection;
-    modelPackUsable?: boolean;
     error?: string;
   } | null>(null);
 
-  const handleOpenSpeechSettings = useCallback(() => {
-    setRecordingSourceDialog(null);
-    window.dispatchEvent(
-      new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-        detail: {
-          section: 'mcp',
-          officialToolId: 'speech-recognition',
-        },
-      }),
-    );
-  }, []);
 
   const handleRequestRecording = useCallback(async () => {
     if (!onStartRecording) return;
@@ -98,13 +85,7 @@ export default function TaskCenter({
       }
       return;
     }
-    let modelPackUsable: boolean | undefined;
-    try {
-      modelPackUsable = (await speechModelPackStatus()).usable;
-    } catch {
-      // Resource status is advisory for start; capture remains available.
-    }
-    setRecordingSourceDialog({ initialSelection, modelPackUsable });
+    setRecordingSourceDialog({ initialSelection });
     setRecordingRequestBusy(false);
   }, [config.recordingSourceSelection, onStartRecording]);
 
@@ -223,12 +204,10 @@ export default function TaskCenter({
         <RecordingSourceDialog
           mode="start"
           initialSelection={recordingSourceDialog.initialSelection}
-          modelPackUsable={recordingSourceDialog.modelPackUsable}
           error={recordingSourceDialog.error}
           busy={recordingRequestBusy}
           onConfirm={handleRecordingSourceConfirm}
           onCancel={() => setRecordingSourceDialog(null)}
-          onOpenSpeechSettings={handleOpenSpeechSettings}
         />
       )}
       {/* Page title — v0.1.69 polish:

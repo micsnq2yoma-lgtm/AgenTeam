@@ -1,10 +1,10 @@
 //! Checksummed lifecycle journal for capture/device/recovery facts.
 
 use crate::durable_journal::DurableRecordJournal;
-use crate::record::AudioTrackKind;
-use myagents_media_worker_protocol::record_timeline::{
+use crate::record::timeline::{
     CaptureTimeQuality, RecordTrackTimeline, TrackTimeSpan, MAX_TRACK_TIME_SPANS,
 };
+use crate::record::AudioTrackKind;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

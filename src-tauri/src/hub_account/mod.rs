@@ -11,12 +11,12 @@ mod store;
 pub mod types;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-pub use manager::HubAccountManager;
+pub use manager::{speech, HubAccountManager};
 use skills::{HubSkills, HubSkillsState};
 use types::{codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind};
 
@@ -38,6 +38,7 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     let builder = reqwest::Client::builder();
     let http = crate::proxy_config::build_client_with_proxy(
         builder
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30)),
     )

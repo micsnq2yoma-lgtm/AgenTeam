@@ -1,8 +1,7 @@
 //! Callback-safe audio buffering and the one shared recording resampler.
 //!
-//! Capture callbacks only convert into a preallocated SPSC ring. Archive and
-//! analysis workers both use the same Rubato-backed adapter off the callback
-//! thread; domain modules remain responsible for persistence and lifecycle.
+//! Capture callbacks enqueue into a preallocated SPSC ring. The archive
+//! worker resamples off the callback thread.
 
 use ringbuf::{traits::*, HeapRb};
 use rubato::{
@@ -13,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 
 use super::timing::{CaptureTimePoint, CaptureTimeline};
-use myagents_media_worker_protocol::record_timeline::RecordTrackTimeline;
+use crate::record::timeline::RecordTrackTimeline;
 
 const RESAMPLER_CHUNK_FRAMES: usize = 1_024;
 const RESAMPLER_SINC_LENGTH: usize = 128;
@@ -94,11 +93,6 @@ impl RealtimeTrackSink {
 
     pub(super) fn push_f32_at(&self, samples: &[f32], time: Option<CaptureTimePoint>) -> u8 {
         self.push_converted(samples.iter().copied(), time)
-    }
-
-    #[cfg(test)]
-    pub fn push_i16(&self, samples: &[i16]) -> u8 {
-        self.push_i16_at(samples, None)
     }
 
     pub(super) fn push_i16_at(&self, samples: &[i16], time: Option<CaptureTimePoint>) -> u8 {
@@ -257,19 +251,10 @@ pub(super) struct RealtimeTrackReader {
 }
 
 impl RealtimeTrackReader {
-    pub fn close_resampler_epoch(&mut self, output_frames: u64) {
-        if let Ok(mut timeline) = self.timeline.lock() {
-            timeline.close_resampler_epoch(self.sample_rate, self.position, output_frames);
-        }
-    }
     /// Call only after the producer has stopped. Until then an unpublished
     /// callback cannot be treated as a missing tail.
     pub fn finish_input(&mut self) {
         self.finishing = true;
-    }
-
-    pub fn resume_input(&mut self) {
-        self.finishing = false;
     }
 
     pub fn is_empty(&self) -> bool {

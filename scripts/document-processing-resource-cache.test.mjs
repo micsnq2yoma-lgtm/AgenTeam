@@ -23,7 +23,6 @@ import {
   validatePreparedBundle,
   withResourcePrepareLock,
 } from "./document-processing-resource-cache.mjs";
-import { validateDocumentRuntimeDescriptor } from "./speech-inference-resource-cache.mjs";
 
 function scratch() {
   const root = mkdtempSync(join(tmpdir(), "myagents-document-cache-test-"));
@@ -272,26 +271,6 @@ test("exact-target prepared runtime ignores the opposite packaging projection", 
     documentRuntimeFromPreparedBundle(armProjection, x64Expected),
     null,
   );
-  assert.equal(
-    validateDocumentRuntimeDescriptor(x64Runtime, {
-      target: x64Expected.target,
-      platform: x64Expected.platform,
-      architecture: x64Expected.architecture,
-      upstreamRevision: "fixture-v1",
-    }).target,
-    x64Expected.target,
-  );
-  assert.throws(
-    () =>
-      validateDocumentRuntimeDescriptor(x64Runtime, {
-        target: armExpected.target,
-        platform: armExpected.platform,
-        architecture: armExpected.architecture,
-        upstreamRevision: "fixture-v1",
-      }),
-    /does not match speech target aarch64-apple-darwin/,
-  );
-
   const x64Projection = join(root, "x64-current-projection");
   const armPrepared = join(root, "prepared", "aarch64-apple-darwin");
   createPreparedBundle(x64Projection, x64Fingerprint, "x64");

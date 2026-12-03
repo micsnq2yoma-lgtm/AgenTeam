@@ -18,7 +18,6 @@ import {
   type OfficialToolDefinition,
   type OfficialToolId,
 } from '@/../shared/official-tools';
-import type { SpeechModelPackStatus } from '@/../shared/types/record';
 import {
   MANAGED_BROWSER_MCP_ID,
   STANDARD_PLAYWRIGHT_MCP_ID,
@@ -26,7 +25,6 @@ import {
   isBrowserResourceReady,
   type BrowserResourceStatus,
 } from '@/../shared/browserTools';
-import { SpeechModelResourceControls } from './SpeechModelResourceControls';
 
 interface ToolboxSectionProps {
   cliToolRegistryEnabled?: boolean;
@@ -39,7 +37,6 @@ interface ToolboxSectionProps {
   officialToolEnabling?: Record<string, boolean>;
   officialToolNeedsConfig?: Record<string, boolean>;
   browserResourceStatus?: BrowserResourceStatus | null;
-  speechModelPackStatus?: SpeechModelPackStatus | null;
   onAddMcp: () => void;
   onEditMcp: (server: McpServerDefinition) => void;
   onEditBuiltinMcp: (server: McpServerDefinition) => void;
@@ -50,8 +47,6 @@ interface ToolboxSectionProps {
     enabled: boolean,
   ) => void;
   onInstallBrowserResource?: () => void;
-  onInstallSpeechModelPack?: () => void;
-  onRemoveSpeechModelPack?: () => void;
 }
 
 export function ToolboxSection({
@@ -65,7 +60,6 @@ export function ToolboxSection({
   officialToolEnabling = {},
   officialToolNeedsConfig = {},
   browserResourceStatus,
-  speechModelPackStatus,
   onAddMcp,
   onEditMcp,
   onEditBuiltinMcp,
@@ -73,8 +67,6 @@ export function ToolboxSection({
   onEditOfficialTool,
   onToggleOfficialTool,
   onInstallBrowserResource,
-  onInstallSpeechModelPack,
-  onRemoveSpeechModelPack,
 }: ToolboxSectionProps) {
   const { t } = useTranslation('settings');
   const totalTools = mcpServers.length + officialTools.length;
@@ -194,13 +186,6 @@ export function ToolboxSection({
                   ? 'agenteam speech transcribe --file <path>'
                   : 'agenteam vision analyze --image <path>'}
               </p>
-              {isSpeechRecognition && (
-                <SpeechModelResourceControls
-                  status={speechModelPackStatus ?? null}
-                  onInstall={onInstallSpeechModelPack}
-                  onRemove={onRemoveSpeechModelPack}
-                />
-              )}
             </div>
           );
         })}

@@ -18,10 +18,7 @@ import type {
   RecordTimelineDeleteInput,
   RecordTimelineProjection,
   RecordTextExportInput,
-  RecordTranscriptCursor,
-  RecordTranscriptDelta,
   RecordSpeechProjection,
-  SpeechModelPackStatus,
 } from '@/../shared/types/record';
 import { isTauriEnvironment } from '@/utils/browserMock';
 
@@ -99,15 +96,9 @@ export function recordingStop(
 
 export function recordSpeechProjection(
   id: string,
+  revision?: number,
 ): Promise<RecordSpeechProjection> {
-  return command('cmd_record_transcript', { id });
-}
-
-export function recordTranscriptDelta(
-  id: string,
-  cursor?: RecordTranscriptCursor,
-): Promise<RecordTranscriptDelta | null> {
-  return command('cmd_record_transcript_delta', { id, cursor });
+  return command('cmd_record_transcript', revision === undefined ? { id } : { id, revision });
 }
 
 export function recordRenameSpeaker(
@@ -180,17 +171,23 @@ export function recordStartTranscription(recordId: string): Promise<void> {
   );
 }
 
-export function speechModelPackStatus(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_status');
+export interface CloudRecordJob {
+  state: string;
+  stage: string;
+  error?: { code: string } | null;
+  cloud?: { retryAt?: string | null } | null;
 }
 
-export function speechModelPackInstall(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_install');
+export function recordCloudJob(recordId: string): Promise<CloudRecordJob | null> {
+  return command('cmd_speech_record_job', { recordId });
 }
 
-export function speechModelPackRemove(): Promise<SpeechModelPackStatus> {
-  return command('cmd_speech_model_pack_remove');
+export async function recordCancelTranscription(recordId: string): Promise<void> {
+  await command('cmd_speech_record_cancel', { recordId });
 }
+
+
+
 
 export function recordMediaUrl(
   recordId: string,

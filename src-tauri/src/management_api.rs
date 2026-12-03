@@ -5625,7 +5625,7 @@ async fn speech_transcribe_handler(
     .await;
     match admission {
         Err(_) => no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE")),
-        Ok(Ok(job)) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(Ok(job)) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Ok(Err(code)) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5642,7 +5642,7 @@ async fn speech_status_handler(
         return no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE"));
     };
     match manager.get_agent_job(&caller.product_session_id, request.job_id.trim()) {
-        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Err(code) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5659,7 +5659,7 @@ async fn speech_cancel_handler(
         return no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE"));
     };
     match manager.cancel_agent_job(&caller.product_session_id, request.job_id.trim()) {
-        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Err(code) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5678,7 +5678,7 @@ async fn speech_list_handler(
     match manager.list_agent_jobs(&caller.product_session_id, request.limit.unwrap_or(20)) {
         Ok(items) => no_store_json(serde_json::json!({
             "ok": true,
-            "items": items,
+            "items": items.into_iter().map(|job| job.into_session_view()).collect::<Vec<_>>(),
             "retentionDays": crate::speech_recognition::SPEECH_HISTORY_RETENTION_DAYS,
         })),
         Err(code) => no_store_json(speech_error_value(code)),
@@ -5691,9 +5691,9 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "Speech recognition requires an active AgenTeam Session with an authoritative Workspace.",
             "Run the command from the AgenTeam Session that should own the job.",
         ),
-        "SPEECH_RESOURCE_REQUIRED" | "SPEECH_MODEL_PACK_UNAVAILABLE" | "SPEECH_NATIVE_RUNTIME_UNAVAILABLE" => (
-            "The local speech recognition resources are not ready.",
-            "Open Skills & Tools > Tools, install or repair Speech Recognition resources, then retry the same command.",
+        "SPEECH_LOCAL_ENGINE_REMOVED" => (
+            "Local transcription has been removed.",
+            "Submit the saved audio again for cloud transcription.",
         ),
         "SPEECH_JOB_NOT_FOUND" => (
             "The speech job was not found for this Session.",
@@ -5703,8 +5703,16 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "The speech job is already terminal and cannot be cancelled.",
             "Run `agenteam speech status <job-id>` to inspect its terminal result.",
         ),
+        "SPEECH_CONSENT_REQUIRED" => (
+            "Audio upload has not been confirmed.",
+            "Confirm cloud transcription in the desktop app before submitting the attachment.",
+        ),
+        "SPEECH_LOGIN_REQUIRED" => (
+            "Cloud transcription requires a team account.",
+            "Sign in under Settings > Team account and retry.",
+        ),
         "SPEECH_MEDIA_LIMIT_EXCEEDED" => (
-            "The media source is empty or exceeds the 4 GiB / 8 hour limits.",
+            "The media source is empty or exceeds the 200 MiB upload limit.",
             "Choose a smaller supported local media file and retry.",
         ),
         "SPEECH_NO_AUDIO_TRACK" => (
@@ -5712,8 +5720,8 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "Export the meeting with one supported audio track, then retry.",
         ),
         "SPEECH_ENCRYPTED_MEDIA" => (
-            "Encrypted media cannot be transcribed locally.",
-            "Export an unencrypted WAV, AIFF, MP3, FLAC, OGG/Vorbis, M4A, MP4, or MOV file and retry.",
+            "Encrypted media cannot be transcribed.",
+            "Export an unencrypted WAV, MP3, FLAC, Ogg Opus, audio-only M4A/MP4, or audio-only WebM file and retry.",
         ),
         "SPEECH_UNSUPPORTED_CODEC" => (
             "The probed media container and audio codec combination is not supported.",
@@ -5723,9 +5731,9 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "The media container or selected audio stream is damaged.",
             "Verify playback, re-export the file, and retry the new local copy.",
         ),
-        "SPEECH_DEADLINE_EXCEEDED" | "SPEECH_WORKER_TIMEOUT" => (
-            "Local speech processing stopped because the Worker exceeded its deadline or heartbeat window.",
-            "Retry once; if it repeats, re-export the media and inspect AgenTeam diagnostics.",
+        "SPEECH_DEADLINE_EXCEEDED" => (
+            "The transcription job exceeded its deadline.",
+            "Retry the transcription from the original recording.",
         ),
         "SPEECH_SOURCE_UNAVAILABLE" | "SPEECH_SOURCE_UNSAFE" | "SPEECH_SOURCE_PATH_INVALID" | "SPEECH_SOURCE_CHANGED" => (
             "The media source is missing, unsafe, outside the current Workspace, or changed during admission.",

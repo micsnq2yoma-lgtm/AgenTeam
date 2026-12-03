@@ -5,7 +5,6 @@
 //! commits through this store.
 
 use chrono::{DateTime, Datelike, Utc};
-use myagents_media_worker_protocol::record_timeline::RecordTrackTimeline;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -19,6 +18,7 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
+use self::timeline::RecordTrackTimeline;
 use crate::durable_fs::{rename_directory_noreplace, sync_directory};
 use crate::durable_journal::{
     read_valid_prefix, read_valid_suffix, recover_and_read, DurableRecordJournal,
@@ -28,6 +28,7 @@ use crate::utils::file_lock::{with_file_lock_blocking, FileLockError, FileLockOp
 use crate::{ulog_info, ulog_warn};
 
 mod speaker_identity;
+pub(crate) mod timeline;
 pub use speaker_identity::RecordInheritedAssignment;
 pub(crate) use speaker_identity::RecordSpeechBaseline;
 pub use speaker_identity::RecordSpeechSourceSnapshot;
@@ -481,12 +482,6 @@ pub struct RecordTranscriptSegment {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RecordSegmentFinalization {
-    pub wall_time_ms: i64,
-    pub media_ms: u64,
-}
-
 impl std::fmt::Debug for RecordTranscriptSegment {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -546,6 +541,7 @@ enum RecordTranscriptRevisionEvent {
     SessionFinished,
 }
 
+#[cfg(test)]
 pub(crate) struct RecordLiveTranscriptJournal {
     inner: DurableRecordJournal<RecordTranscriptRevisionEvent>,
     path: PathBuf,
@@ -555,6 +551,7 @@ pub(crate) struct RecordLiveTranscriptJournal {
     terminal: bool,
 }
 
+#[cfg(test)]
 impl RecordLiveTranscriptJournal {
     fn create(
         record_path: &Path,
@@ -736,32 +733,6 @@ impl RecordLiveTranscriptJournal {
         Ok(Some(segment))
     }
 
-    pub(crate) fn append_generation_failed(
-        &mut self,
-        generation: u64,
-        error_code: &str,
-    ) -> Result<(), String> {
-        if self.terminal || generation == 0 || !valid_speech_error_code(error_code) {
-            return Err("live transcript failure metadata is invalid".to_string());
-        }
-        self.ensure_append_budget()?;
-        self.inner.append(
-            now_ms(),
-            self.replay_offsets()
-                .iter()
-                .map(|offset| offset.sample)
-                .max()
-                .unwrap_or(0)
-                .saturating_mul(1_000)
-                / SPEECH_SAMPLE_RATE,
-            RecordTranscriptRevisionEvent::GenerationFailed {
-                generation,
-                error_code: error_code.to_string(),
-            },
-        )?;
-        Ok(())
-    }
-
     pub(crate) fn finish(&mut self) -> Result<(), String> {
         if self.terminal {
             return Ok(());
@@ -777,31 +748,6 @@ impl RecordLiveTranscriptJournal {
                 .saturating_mul(1_000)
                 / SPEECH_SAMPLE_RATE,
             RecordTranscriptRevisionEvent::SessionFinished,
-        )?;
-        self.terminal = true;
-        Ok(())
-    }
-
-    pub(crate) fn fail(&mut self, error_code: &str) -> Result<(), String> {
-        if self.terminal {
-            return Ok(());
-        }
-        if !valid_speech_error_code(error_code) {
-            return Err("live transcript terminal failure is invalid".to_string());
-        }
-        self.ensure_append_budget()?;
-        self.inner.append(
-            now_ms(),
-            self.replay_offsets()
-                .iter()
-                .map(|offset| offset.sample)
-                .max()
-                .unwrap_or(0)
-                .saturating_mul(1_000)
-                / SPEECH_SAMPLE_RATE,
-            RecordTranscriptRevisionEvent::SessionFailed {
-                error_code: error_code.to_string(),
-            },
         )?;
         self.terminal = true;
         Ok(())
@@ -833,11 +779,13 @@ impl RecordLiveTranscriptJournal {
     }
 }
 
+#[cfg(test)]
 struct SensitiveLiveText {
     text: String,
     language: Option<String>,
 }
 
+#[cfg(test)]
 impl Drop for SensitiveLiveText {
     fn drop(&mut self) {
         self.text.zeroize();
@@ -851,7 +799,9 @@ impl Drop for SensitiveLiveText {
 #[serde(rename_all = "camelCase")]
 pub struct RecordSpeechProvenance {
     pub provider: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_pack_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub onnx_runtime_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub algorithm_revision: Option<String>,
@@ -1218,10 +1168,6 @@ impl RecordStore {
         });
     }
 
-    pub(crate) fn notify_live_transcript_changed(&self, id: &str) {
-        self.emit_change(id, RecordChangeKind::Transcript);
-    }
-
     pub async fn create_text(&self, input: TextRecordCreateInput) -> Result<Record, String> {
         if input.content.trim().is_empty() {
             return Err("record content must not be empty".to_string());
@@ -1278,7 +1224,7 @@ impl RecordStore {
             artifacts: Vec::new(),
         };
         self.publish_and_insert(record, None, |staging| {
-            for directory in ["audio", "analysis", "transcript", "diarization"] {
+            for directory in ["audio", "transcript", "diarization"] {
                 let path = staging.join(directory);
                 fs::create_dir(&path)
                     .map_err(|error| format!("create audio Record directory: {error}"))?;
@@ -1571,6 +1517,7 @@ impl RecordStore {
         Ok(media)
     }
 
+    #[cfg(test)]
     pub(crate) async fn begin_live_transcript(
         &self,
         id: &str,
@@ -1725,52 +1672,6 @@ impl RecordStore {
                 projection_revision,
             },
         }))
-    }
-
-    pub(crate) async fn read_live_segment_finalizations(
-        &self,
-        id: &str,
-    ) -> Result<Vec<RecordSegmentFinalization>, String> {
-        let stored = self
-            .inner
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .ok_or_else(|| format!("Record not found: {id}"))?;
-        let path = stored.path.join("transcript/revisions.jsonl");
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(format!("inspect live transcript journal: {error}")),
-        };
-        if metadata.file_type().is_symlink()
-            || !metadata.is_file()
-            || metadata.len() > TRANSCRIPT_REVISION_MAX_BYTES
-        {
-            return Err("live transcript revision journal is invalid".to_string());
-        }
-        let entries = recover_and_read::<RecordTranscriptRevisionEvent>(
-            &path,
-            id,
-            TRANSCRIPT_REVISION_SCHEMA_VERSION,
-            TRANSCRIPT_REVISION_MAX_LINE_BYTES,
-        )?;
-        let mut finalizations = HashMap::<String, RecordSegmentFinalization>::new();
-        for entry in entries {
-            if let RecordTranscriptRevisionEvent::SegmentUpsert { segment } = entry.event {
-                finalizations.insert(
-                    segment.segment_id,
-                    RecordSegmentFinalization {
-                        wall_time_ms: entry.wall_time_ms,
-                        media_ms: entry.media_ms,
-                    },
-                );
-            }
-        }
-        let mut finalizations = finalizations.into_values().collect::<Vec<_>>();
-        finalizations.sort_by_key(|item| (item.media_ms, item.wall_time_ms));
-        Ok(finalizations)
     }
 
     pub async fn update_audio_processing_status(
@@ -2065,6 +1966,62 @@ impl RecordStore {
             .get(id)
             .ok_or_else(|| format!("Record not found: {id}"))?;
         read_speech_projection_for_stored(stored)
+    }
+
+    pub async fn read_speech_revision(
+        &self,
+        id: &str,
+        revision: u64,
+    ) -> Result<RecordSpeechProjection, String> {
+        let inner = self.inner.read().await;
+        let stored = inner.get(id).ok_or("Record not found")?;
+        let audio = stored.record.audio.as_ref().ok_or("Record is not audio")?;
+        let history = |suffix: &str| {
+            let kind = format!("speech/history/{revision}/{suffix}");
+            stored
+                .record
+                .artifacts
+                .iter()
+                .find(|file| file.kind == kind)
+        };
+        let Some(file) = history("transcript") else {
+            let current = read_speech_projection_for_stored(stored)?;
+            return if current
+                .transcript
+                .as_ref()
+                .is_some_and(|t| t.projection_revision == revision)
+            {
+                Ok(current)
+            } else {
+                Err("Record speech revision not found".into())
+            };
+        };
+        let transcript = read_owned_transcript_snapshot(id, &stored.path, audio, file)?;
+        if transcript.projection_revision != revision {
+            return Err("Record speech revision mismatch".into());
+        }
+        let diarization = if let Some(file) = history("diarization") {
+            let result = read_owned_diarization_result(id, &stored.path, audio, file)?;
+            let snapshot = history("overrides").ok_or("Missing historical speaker corrections")?;
+            if !SpeechProjectionKind::OverrideSnapshot.accepts_path(&snapshot.path) {
+                return Err("Historical speaker corrections path is invalid".into());
+            }
+            let path = resolve_plain_record_artifact(&stored.path, Path::new(&snapshot.path))?;
+            let bytes = read_bounded_regular_file(&path, DIARIZATION_OVERRIDES_MAX_BYTES)?;
+            if bytes.len() as u64 != snapshot.size_bytes
+                || format!("{:x}", Sha256::digest(&bytes)) != snapshot.sha256
+            {
+                return Err("Historical speaker corrections changed".into());
+            }
+            let overrides = parse_speaker_overrides(&bytes, id)?;
+            Some(project_diarization(result, overrides, Some(&transcript))?)
+        } else {
+            None
+        };
+        Ok(RecordSpeechProjection {
+            transcript: Some(transcript),
+            diarization,
+        })
     }
 
     pub async fn rename_speaker(
@@ -3126,11 +3083,14 @@ fn read_record_directory_inner(
                     SpeechProjectionKind::Diarization => {
                         read_owned_diarization_result(&manifest.id, path, audio, artifact).is_ok()
                     }
+                    // Override snapshots are published only under a versioned history kind.
+                    SpeechProjectionKind::OverrideSnapshot => false,
                 });
             if !valid {
                 match kind {
                     SpeechProjectionKind::Transcript => stale_transcript = true,
                     SpeechProjectionKind::Diarization => stale_diarization = true,
+                    SpeechProjectionKind::OverrideSnapshot => {}
                 }
             }
             valid
@@ -3255,6 +3215,9 @@ fn persist_existing_record(
     let manifest = RecordManifest::from_record(record, legacy_digest);
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| format!("serialize record.json: {error}"))?;
+    if bytes.len() as u64 > RECORD_MANIFEST_MAX_BYTES {
+        return Err("Record manifest exceeds the fixed size limit".into());
+    }
     write_atomic_replace(&path.join("record.json"), &bytes)
 }
 
@@ -3389,6 +3352,16 @@ fn validate_audio_discussion_document_artifact(
 }
 
 fn validate_speech_provenance(provenance: &RecordSpeechProvenance) -> Result<(), String> {
+    if provenance.provider == "hub" {
+        return if provenance.model_pack_revision.is_empty()
+            && provenance.onnx_runtime_version.is_empty()
+            && provenance.algorithm_revision.is_none()
+        {
+            Ok(())
+        } else {
+            Err("Cloud speech cannot declare a local runtime".into())
+        };
+    }
     if provenance
         .algorithm_revision
         .as_ref()
@@ -3657,9 +3630,12 @@ fn validate_speaker_turns(
     for turn in turns {
         if turn.start_sample >= turn.end_sample
             || turn.end_sample > max_sample
-            || turn
-                .source
-                .is_some_and(|source| !audio.tracks.contains(&source))
+            || turn.source.is_some_and(|source| {
+                !audio.tracks.contains(&source)
+                    && !(source == AudioTrackKind::Mixed
+                        && audio.tracks.contains(&AudioTrackKind::Microphone)
+                        && audio.tracks.contains(&AudioTrackKind::System))
+            })
         {
             return Err("diarization turn inventory is invalid".to_string());
         }
@@ -3819,9 +3795,13 @@ fn read_speaker_overrides(stored: &StoredRecord) -> Result<RecordSpeakerOverride
         return Err("Record speaker overrides are invalid".to_string());
     }
     let bytes = read_bounded_regular_file(&path, DIARIZATION_OVERRIDES_MAX_BYTES)?;
-    let overrides: RecordSpeakerOverrides = serde_json::from_slice(&bytes)
+    parse_speaker_overrides(&bytes, &stored.record.id)
+}
+
+fn parse_speaker_overrides(bytes: &[u8], id: &str) -> Result<RecordSpeakerOverrides, String> {
+    let overrides: RecordSpeakerOverrides = serde_json::from_slice(bytes)
         .map_err(|error| format!("parse speaker overrides: {error}"))?;
-    if !matches!(overrides.schema_version, 1 | 2) || overrides.record_id != stored.record.id {
+    if !matches!(overrides.schema_version, 1 | 2) || overrides.record_id != id {
         return Err("Record speaker override identity mismatch".to_string());
     }
     speaker_identity::validate_anchor_shapes(&overrides)?;
@@ -4071,7 +4051,21 @@ fn project_diarization(
             });
         }
     }
+    for source in overrides.merges.keys() {
+        // A fully mapped schema-3 merge already uses its canonical person.
+        // Keep the original source IDs in the historical overrides.
+        let mapped_merge = model.schema_version == 3
+            && resolve_merged_speaker(*source, &overrides.merges)
+                .is_ok_and(|canonical| speaker_ids.contains(&canonical));
+        if !speaker_ids.contains(source) && !mapped_merge {
+            conflicts.push(RecordSpeakerOverrideConflict {
+                kind: "merge".to_string(),
+                target_id: source.to_string(),
+            });
+        }
+    }
     let mut segment_speaker_overrides = BTreeMap::new();
+    let mut mapped_operations = BTreeSet::new();
     for (segment_id, speaker_id) in &overrides.reassignments {
         let resolved = resolve_merged_speaker(*speaker_id, &overrides.merges);
         let same_original_result = overrides.assignment_anchors.get(segment_id).map_or(
@@ -4148,13 +4142,12 @@ fn project_diarization(
             segment_speaker_overrides
                 .entry(segment_id.clone())
                 .or_insert(inherited_target);
+            mapped_operations.insert(inherited.original_segment_id.as_str());
         }
     }
-    if model.schema_version == 3 {
-        // Unmatched historical facts remain in the private override artifact;
-        // they never become a user-facing review queue or conflict counter.
-        conflicts.clear();
-    }
+    conflicts.retain(|conflict| {
+        conflict.kind != "reassign" || !mapped_operations.contains(conflict.target_id.as_str())
+    });
     conflicts.sort_by(|left, right| {
         left.kind
             .cmp(&right.kind)
@@ -4318,6 +4311,7 @@ fn replace_record_artifact(
 enum SpeechProjectionKind {
     Transcript,
     Diarization,
+    OverrideSnapshot,
 }
 
 impl SpeechProjectionKind {
@@ -4325,28 +4319,34 @@ impl SpeechProjectionKind {
         match artifact.kind.as_str() {
             "transcript/recording-final+json" => Some(Self::Transcript),
             "diarization/model-projection+json" => Some(Self::Diarization),
+            "diarization/override-snapshot+json" => Some(Self::OverrideSnapshot),
             _ => None,
         }
     }
 
-    fn paths(self) -> (&'static str, &'static str, &'static str) {
+    fn paths(self) -> (Option<&'static str>, &'static str, &'static str) {
         match self {
             Self::Transcript => (
-                "transcript/snapshot.json",
+                Some("transcript/snapshot.json"),
                 "transcript/snapshot-",
                 "transcript/recording-final+json",
             ),
             Self::Diarization => (
-                "diarization/result.json",
+                Some("diarization/result.json"),
                 "diarization/result-",
                 "diarization/model-projection+json",
+            ),
+            Self::OverrideSnapshot => (
+                None,
+                "diarization/overrides-",
+                "diarization/override-snapshot+json",
             ),
         }
     }
 
     fn accepts_path(self, path: &str) -> bool {
         let (legacy, prefix, _) = self.paths();
-        path == legacy
+        Some(path) == legacy
             || path
                 .strip_prefix(prefix)
                 .and_then(|name| name.strip_suffix(".json"))
@@ -5786,8 +5786,12 @@ pub async fn cmd_record_discussion_context(
 pub async fn cmd_record_transcript(
     state: tauri::State<'_, ManagedRecordStore>,
     id: String,
+    revision: Option<u64>,
 ) -> Result<RecordSpeechProjection, String> {
-    state.read_speech_projection(&id).await
+    match revision {
+        Some(revision) => state.read_speech_revision(&id, revision).await,
+        None => state.read_speech_projection(&id).await,
+    }
 }
 
 #[tauri::command]
@@ -6789,9 +6793,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn processing_publishes_one_generation_and_migrates_latest_human_name_by_evidence() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
-        use myagents_media_worker_protocol::record_timeline::{CaptureTimeQuality, TrackTimeSpan};
+    async fn processing_publishes_one_generation_and_maps_only_an_exact_human_name_anchor() {
+        use crate::record::timeline::{CaptureTimeQuality, TrackTimeSpan};
         let temp = tempdir().unwrap();
         let store = store_at(temp.path());
         let (id, root) = speech_projection_fixture(&store).await;
@@ -6850,7 +6853,6 @@ mod tests {
                 "processing-first",
                 segments(),
                 Some(turns(0)),
-                vec![],
                 provenance.clone(),
             )
             .await
@@ -6876,19 +6878,6 @@ mod tests {
             })
             .await
             .unwrap();
-        let proof = PersonMatchEvidence {
-            person_id: 0,
-            model_labels: vec![9],
-            reference_samples: 32_000,
-            reference_covered_samples: 32_000,
-            candidate_samples: 32_000,
-            candidate_covered_samples: 32_000,
-            independent_clean_spans: 2,
-            maximum_voice_distance: 100_000,
-            nearest_alternative_distance: 500_000,
-            activity_conflict: false,
-            has_unresolved_activity: false,
-        };
         // A failed manifest switch must leave both old immutable artifacts readable.
         fs::rename(root.join("record.json"), root.join("record.backup")).unwrap();
         fs::create_dir(root.join("record.json")).unwrap();
@@ -6898,7 +6887,6 @@ mod tests {
                 "processing-second",
                 segments(),
                 Some(turns(9)),
-                vec![proof.clone()],
                 provenance.clone()
             )
             .await
@@ -6931,7 +6919,6 @@ mod tests {
                 "processing-second",
                 segments(),
                 Some(turns(9)),
-                vec![proof],
                 provenance.clone(),
             )
             .await
@@ -6960,11 +6947,11 @@ mod tests {
                 "processing-stale",
                 segments(),
                 Some(turns(9)),
-                vec![],
                 provenance.clone()
             )
             .await
             .is_err());
+        let previous_revision = projection.projection_revision;
         let next = store.prepare_speech_processing(&id).await.unwrap();
         assert!(store
             .commit_speech_processing(
@@ -6972,20 +6959,20 @@ mod tests {
                 "processing-incomplete",
                 segments(),
                 None,
-                vec![],
                 provenance.clone()
             )
             .await
             .is_err());
-        // Numerically matching model label 0 without proof gets a new person,
-        // never the historical name; unmatched facts remain private.
+        // The same numeric label with a changed original range has no matching
+        // human anchor. Keep the edit visible for reconfirmation.
+        let mut shifted = turns(0);
+        shifted[0].start_sample = 1;
         store
             .commit_speech_processing(
                 &next,
                 "processing-third",
                 segments(),
-                Some(turns(0)),
-                vec![],
+                Some(shifted),
                 provenance,
             )
             .await
@@ -6998,8 +6985,28 @@ mod tests {
         assert_eq!(projection.speakers[0].speaker_id, 1);
         assert_eq!(projection.speakers[0].display_index, 0);
         assert_eq!(projection.speakers[0].custom_name, None);
-        assert!(projection.conflicts.is_empty());
+        assert_eq!(
+            projection.conflicts,
+            vec![RecordSpeakerOverrideConflict {
+                kind: "rename".into(),
+                target_id: "0".into(),
+            }]
+        );
         let restarted = store_at(temp.path());
+        let archived = restarted
+            .read_speech_revision(&id, previous_revision)
+            .await
+            .unwrap();
+        assert_eq!(
+            archived.transcript.unwrap().processing_id.as_deref(),
+            Some("processing-second")
+        );
+        assert_eq!(
+            archived.diarization.unwrap().speakers[0]
+                .custom_name
+                .as_deref(),
+            Some("Latest synthetic name")
+        );
         assert_eq!(
             restarted
                 .read_diarization_projection(&id)
@@ -7008,11 +7015,152 @@ mod tests {
                 .unwrap(),
             projection
         );
+        let cloud = RecordSpeechProvenance {
+            provider: "hub".into(),
+            model_pack_revision: String::new(),
+            onnx_runtime_version: String::new(),
+            algorithm_revision: None,
+        };
+        let baseline = restarted.prepare_speech_processing(&id).await.unwrap();
+        restarted
+            .commit_speech_processing(
+                &baseline,
+                "cloud-exact",
+                segments(),
+                Some(turns(42)),
+                cloud.clone(),
+            )
+            .await
+            .unwrap();
+        let matching = restarted
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            matching.speakers[0].custom_name.as_deref(),
+            Some("Latest synthetic name")
+        );
+        assert!(matching.conflicts.is_empty());
+
+        let baseline = restarted.prepare_speech_processing(&id).await.unwrap();
+        let mut competing = turns(42);
+        competing.extend(turns(43));
+        restarted
+            .commit_speech_processing(
+                &baseline,
+                "cloud-ambiguous",
+                segments(),
+                Some(competing),
+                cloud,
+            )
+            .await
+            .unwrap();
+        let ambiguous = restarted
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(ambiguous
+            .speakers
+            .iter()
+            .all(|speaker| speaker.custom_name.is_none()));
+        assert_eq!(ambiguous.conflicts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn cloud_name_and_reassignment_use_the_same_unedited_reference_scope() {
+        let temp = tempdir().unwrap();
+        let store = store_at(temp.path());
+        let (id, _) = speech_projection_fixture(&store).await;
+        let track = AudioTrackKind::Microphone;
+        store
+            .finalize_audio_capture(
+                &id,
+                CaptureStatus::Ready,
+                4000,
+                vec![AudioTrackArtifactInput {
+                    track,
+                    relative_path: audio_track_relative_path(track),
+                    capture_time_error: None,
+                    timeline: None,
+                }],
+            )
+            .await
+            .unwrap();
+        let cloud = RecordSpeechProvenance {
+            provider: "hub".into(),
+            model_pack_revision: String::new(),
+            onnx_runtime_version: String::new(),
+            algorithm_revision: None,
+        };
+        for (prefix, labels) in [("before", [0, 1]), ("after", [2, 3])] {
+            let ranges = [(0, 16000), (16000, 32000), (48000, 64000)];
+            let segments = ranges
+                .into_iter()
+                .enumerate()
+                .map(|(i, (start_sample, end_sample))| RecordTranscriptSegment {
+                    segment_id: format!("{prefix}-{i}"),
+                    track,
+                    start_sample,
+                    end_sample,
+                    text: "fixture".into(),
+                    language: None,
+                    revision: 1,
+                })
+                .collect();
+            let turns = [(0, 32000, labels[0]), (48000, 64000, labels[1])]
+                .into_iter()
+                .map(|(start_sample, end_sample, label)| RecordSpeakerTurn {
+                    source: Some(track),
+                    start_sample,
+                    end_sample,
+                    global_speaker: Some(label),
+                })
+                .collect();
+            let baseline = store.prepare_speech_processing(&id).await.unwrap();
+            store
+                .commit_speech_processing(&baseline, prefix, segments, Some(turns), cloud.clone())
+                .await
+                .unwrap();
+            if prefix == "before" {
+                store
+                    .rename_speaker(RecordSpeakerRenameInput {
+                        record_id: id.clone(),
+                        speaker_id: 0,
+                        name: "Manual name".into(),
+                        expected_override_revision: 0,
+                        updated_at_wall_time: 1,
+                    })
+                    .await
+                    .unwrap();
+                store
+                    .reassign_segment_speaker(RecordSegmentSpeakerReassignInput {
+                        record_id: id.clone(),
+                        segment_id: "before-1".into(),
+                        speaker_id: 1,
+                        expected_override_revision: 1,
+                        updated_at_wall_time: 2,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        let result = store
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.conflicts.is_empty());
+        assert_eq!(
+            result.speakers[0].custom_name.as_deref(),
+            Some("Manual name")
+        );
+        assert_eq!(result.segment_speaker_overrides.get("after-1"), Some(&1));
     }
 
     #[tokio::test]
     async fn partial_manual_reassignment_survives_reruns_without_reviving_superseded_scope() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
         let temp = tempdir().unwrap();
         let store = store_at(temp.path());
         let (id, _) = speech_projection_fixture(&store).await;
@@ -7110,41 +7258,6 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let evidence = |baseline: &RecordSpeechBaseline, turns: &[RecordSpeakerTurn]| {
-            baseline
-                .person_anchors
-                .iter()
-                .map(|(person, anchor)| {
-                    let reference_samples = anchor
-                        .intervals()
-                        .iter()
-                        .map(|i| i.end_sample - i.start_sample)
-                        .sum();
-                    let candidate_samples = turns
-                        .iter()
-                        .filter(|turn| turn.global_speaker == Some(*person))
-                        .map(|t| t.end_sample - t.start_sample)
-                        .sum();
-                    PersonMatchEvidence {
-                        person_id: *person,
-                        model_labels: if candidate_samples > 0 {
-                            vec![*person]
-                        } else {
-                            vec![]
-                        },
-                        reference_samples,
-                        reference_covered_samples: reference_samples,
-                        candidate_samples,
-                        candidate_covered_samples: candidate_samples,
-                        independent_clean_spans: 2,
-                        maximum_voice_distance: 100_000,
-                        nearest_alternative_distance: 500_000,
-                        activity_conflict: false,
-                        has_unresolved_activity: false,
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
         let baseline = store.prepare_speech_processing(&id).await.unwrap();
         store
             .commit_speech_processing(
@@ -7152,9 +7265,20 @@ mod tests {
                 "assignment-first",
                 segments("old", false),
                 Some(turns(0)),
-                vec![],
                 provenance.clone(),
             )
+            .await
+            .unwrap();
+        // This person has an explicit edit. Anonymous model labels on their
+        // own do not carry the same person ID into a later result.
+        store
+            .rename_speaker(RecordSpeakerRenameInput {
+                record_id: id.clone(),
+                speaker_id: 0,
+                name: "First participant".into(),
+                expected_override_revision: 0,
+                updated_at_wall_time: 1,
+            })
             .await
             .unwrap();
         store
@@ -7162,8 +7286,8 @@ mod tests {
                 record_id: id.clone(),
                 segment_id: "old-0".into(),
                 speaker_id: 1,
-                expected_override_revision: 0,
-                updated_at_wall_time: 1,
+                expected_override_revision: 1,
+                updated_at_wall_time: 2,
             })
             .await
             .unwrap();
@@ -7185,7 +7309,6 @@ mod tests {
                 "assignment-second",
                 segments("split", true),
                 Some(second_turns.clone()),
-                evidence(&baseline, &second_turns),
                 provenance.clone(),
             )
             .await
@@ -7205,8 +7328,8 @@ mod tests {
                 record_id: id.clone(),
                 segment_id: "split-1".into(),
                 speaker_id: 0,
-                expected_override_revision: 1,
-                updated_at_wall_time: 2,
+                expected_override_revision: 2,
+                updated_at_wall_time: 3,
             })
             .await
             .unwrap();
@@ -7218,15 +7341,14 @@ mod tests {
         assert_eq!(edited.segment_speaker_overrides.get("split-0"), Some(&1));
         assert_eq!(edited.segment_speaker_overrides.get("split-1"), Some(&0));
         // A late paragraph correction remains a scoped operation on the new text;
-        // it never redefines the acoustic identity of either participant.
+        // it does not alter other assignments.
         let third_turns = turns(2);
         store
             .commit_speech_processing(
                 &pending,
-                "assignment-stale-proof",
+                "assignment-newer-edit",
                 segments("third", true),
                 Some(third_turns.clone()),
-                evidence(&pending, &third_turns),
                 provenance.clone(),
             )
             .await
@@ -7259,7 +7381,6 @@ mod tests {
                 "assignment-fourth",
                 segments("fourth", true),
                 Some(third_turns.clone()),
-                evidence(&fresh, &third_turns),
                 provenance,
             )
             .await
@@ -7284,8 +7405,8 @@ mod tests {
                 record_id: id.clone(),
                 speaker_id: 0,
                 name: "Synthetic merge destination".into(),
-                expected_override_revision: 2,
-                updated_at_wall_time: 3,
+                expected_override_revision: 3,
+                updated_at_wall_time: 4,
             })
             .await
             .unwrap();
@@ -7294,8 +7415,8 @@ mod tests {
                 record_id: id.clone(),
                 source_speaker_id: 1,
                 target_speaker_id: 0,
-                expected_override_revision: 3,
-                updated_at_wall_time: 4,
+                expected_override_revision: 4,
+                updated_at_wall_time: 5,
             })
             .await
             .unwrap();
@@ -7345,7 +7466,6 @@ mod tests {
 
     #[tokio::test]
     async fn manual_merge_preserves_original_identities_before_and_during_reruns() {
-        use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
         for merge_during_processing in [false, true] {
             let temp = tempdir().unwrap();
             let store = store_at(temp.path());
@@ -7390,7 +7510,6 @@ mod tests {
                     "merge-first",
                     segments(),
                     Some(turns([0, 1])),
-                    vec![],
                     provenance.clone(),
                 )
                 .await
@@ -7424,31 +7543,12 @@ mod tests {
             } else {
                 after_merge
             };
-            let proof = |person_id, model_labels, reference_samples| PersonMatchEvidence {
-                person_id,
-                model_labels,
-                reference_samples,
-                reference_covered_samples: reference_samples,
-                candidate_samples: reference_samples,
-                candidate_covered_samples: reference_samples,
-                independent_clean_spans: 2,
-                maximum_voice_distance: 100_000,
-                nearest_alternative_distance: 500_000,
-                activity_conflict: false,
-                has_unresolved_activity: false,
-            };
-            let evidence = if merge_during_processing {
-                vec![proof(0, vec![5], 32_000), proof(1, vec![9], 32_000)]
-            } else {
-                vec![proof(1, vec![5, 9], 64_000)]
-            };
             store
                 .commit_speech_processing(
                     &baseline,
                     "merge-second",
                     segments(),
                     Some(turns([5, 9])),
-                    evidence,
                     provenance.clone(),
                 )
                 .await
@@ -7464,6 +7564,7 @@ mod tests {
                 projection.speakers[0].custom_name.as_deref(),
                 Some("Synthetic merged identity")
             );
+            assert!(projection.conflicts.is_empty());
             for attribution in projection.segment_speaker_attributions.values() {
                 assert_eq!(
                     *attribution,
@@ -7490,7 +7591,6 @@ mod tests {
                     "merge-third",
                     segments(),
                     Some(turns([3, 8])),
-                    vec![proof(1, vec![3, 8], 64_000)],
                     provenance,
                 )
                 .await
@@ -7506,6 +7606,19 @@ mod tests {
                 projection.speakers[0].custom_name.as_deref(),
                 Some("Latest synthetic merged name")
             );
+            // A stale merge elsewhere in a historical file must not hide the
+            // valid transcript and speakers when the user reopens the Record.
+            let stored = restarted.inner.read().await.get(&id).cloned().unwrap();
+            let mut overrides = read_speaker_overrides(&stored).unwrap();
+            overrides.merges.extend([(40, 41), (41, 40)]);
+            write_speaker_overrides(&stored, &overrides).unwrap();
+            let reopened = restarted
+                .read_diarization_projection(&id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reopened.speakers, projection.speakers);
+            assert_eq!(reopened.conflicts.len(), 2);
         }
     }
 
@@ -7594,7 +7707,6 @@ mod tests {
                 "first-partial",
                 segments(),
                 None,
-                vec![],
                 provenance.clone(),
             )
             .await
@@ -7606,14 +7718,7 @@ mod tests {
             .is_none());
         let next = store.prepare_speech_processing(&id).await.unwrap();
         assert!(store
-            .commit_speech_processing(
-                &next,
-                "second-partial",
-                segments(),
-                None,
-                vec![],
-                provenance
-            )
+            .commit_speech_processing(&next, "second-partial", segments(), None, provenance)
             .await
             .is_err());
         assert_eq!(
@@ -7692,6 +7797,7 @@ mod tests {
                 SpeechProjectionKind::Transcript
             };
             let (legacy, _, kind) = projection_kind.paths();
+            let legacy = legacy.expect("transcript and diarization have legacy fixed paths");
             let mut record = store.get(&id).await.unwrap();
             let artifact = record
                 .artifacts

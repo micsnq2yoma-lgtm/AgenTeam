@@ -37,6 +37,16 @@ def check_document_worker(node, repo, resource_root, env, scratch):
          str(resource_root)], env=env, cwd=scratch, timeout=90)
 
 
+def check_document_ocr(node, repo, resource_root, env, scratch):
+    sample = repo / 'scripts' / 'fixtures' / 'document-ocr' / 'invoice.png'
+    result = json.loads(run([str(node), str(repo / 'scripts' / 'document-worker-smoke.mjs'),
+                             str(sample), str(resource_root)], env=env, cwd=scratch, timeout=90))
+    terminal = result['terminal']['result']
+    if (terminal['detectedFormat'] != 'png' or terminal['metrics']['pagesOcr'] != 1
+            or result['documentPreview'].split() != ['INVOICE', '12345']):
+        raise ValueError('Packaged document Worker failed the raster OCR fixture')
+
+
 def checked_file(root, entry):
     path = root / entry['path']
     if not path.resolve().is_relative_to(root.resolve()) or path.is_symlink() or not path.is_file():
@@ -80,9 +90,7 @@ def check_executable_dependencies(path, env):
         raise ValueError(f'Unresolved runtime libraries: {path}\n{output}')
 
 
-def load_native_libraries(document_root, document, speech_root, speech):
-    # Published filenames differ from SONAMEs. Match native_bundle.rs: load exact
-    # manifest paths globally before consumers; bare ldd cannot model that order.
+def load_native_libraries(document_root, document):
     ort = ctypes.CDLL(str(document_root / document['files']['onnxRuntime']['path']),
                       mode=ctypes.RTLD_GLOBAL)
     ort.OrtGetApiBase.restype = ctypes.c_void_p
@@ -91,10 +99,7 @@ def load_native_libraries(document_root, document, speech_root, speech):
     pdfium = ctypes.CDLL(str(document_root / document['files']['pdfium']['path']))
     pdfium.FPDF_InitLibrary()
     pdfium.FPDF_DestroyLibrary()
-    sherpa = ctypes.CDLL(str(speech_root / speech['files']['sherpaOnnx']['path']),
-                         mode=ctypes.RTLD_GLOBAL)
-    adapter = ctypes.CDLL(str(speech_root / speech['files']['adapter']['path']))
-    return ort, pdfium, sherpa, adapter
+    return ort, pdfium
 
 
 def check_startup(app, env, scratch):
@@ -148,17 +153,13 @@ def main():
     args = parser.parse_args()
     root, app = args.resources.resolve(), args.app.resolve()
     repo = Path(__file__).resolve().parent.parent
+    if (root / 'speech-inference').exists():
+        raise ValueError('Package contains retired local speech inference resources')
     document_root = root / 'document-processing' / 'v1'
-    speech_root = root / 'speech-inference' / 'v1'
     document = check_manifest(document_root)
-    speech = check_manifest(speech_root)
-    for key in ('sha256', 'size', 'upstreamRevision'):
-        if speech['onnxRuntime'][key] != document['files']['onnxRuntime'][key]:
-            raise ValueError('Document and speech resources disagree about the shared ONNX Runtime')
     node = root / 'nodejs' / 'bin' / 'node'
     executables = [app, node, root / 'claude-agent-sdk' / 'claude',
-                   document_root / document['worker']['path'],
-                   speech_root / speech['files']['mediaWorker']['path']]
+                   document_root / document['worker']['path']]
     with tempfile.TemporaryDirectory(prefix='myagents-linux-smoke-') as directory:
         scratch = Path(directory)
         env = {key: value for key, value in os.environ.items()
@@ -199,8 +200,9 @@ def main():
         loader = root / 'tsx-runtime' / 'node_modules' / 'tsx' / 'dist' / 'esm' / 'index.mjs'
         run([str(node), '--import', str(loader), '-e', 'console.log("tsx ready")'], env=env, cwd=scratch)
         # Real shared-library loading catches dlopen dependencies which ldd(app) misses.
-        libraries = load_native_libraries(document_root, document, speech_root, speech)
+        libraries = load_native_libraries(document_root, document)
         check_document_worker(node, repo, document_root, env, scratch)
+        check_document_ocr(node, repo, document_root, env, scratch)
         if args.startup:
             check_startup(app, env, scratch)
         del libraries

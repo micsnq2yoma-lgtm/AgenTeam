@@ -225,7 +225,6 @@ export type EventName =
   | 'recording_recovery'
   | 'speech_processing_finish'
   | 'record_use'
-  | 'speech_resource_mutation'
   | 'speech_attachment_job'
   // 桌面悬浮球（PRD 0.2.35 §11.2 球生命周期事件）
   | 'floating_ball_toggle'
@@ -478,18 +477,6 @@ export type MediaBytesBucket =
   | '500mb_1gb'
   | '1_4gb'
   | 'gte_4gb';
-export type TranscriptCoverageBucket =
-  | 'none'
-  | 'lt_50'
-  | '50_90'
-  | '90_99'
-  | 'complete';
-export type SegmentLatencyBucket =
-  | 'lt_500ms'
-  | '500_1000ms'
-  | '1_2s'
-  | '2_5s'
-  | 'gte_5s';
 export type RecordingFinishReason =
   | 'user_stop'
   | 'app_exit'
@@ -515,8 +502,6 @@ export interface RecordingStartResultParams {
   record_hash?: string;
   ok: boolean;
   capture_sources: 'none' | 'microphone' | 'system' | 'microphone_system';
-  transcription_mode: 'unavailable' | 'live';
-  resource_state: 'ready' | 'not_installed' | 'native_unavailable';
   system_audio_capability: 'available' | 'unavailable' | 'not_requested';
   error_code?: string;
 }
@@ -531,9 +516,6 @@ export interface RecordingFinishParams {
   note_count_bucket: SmallCountBucket;
   mark_count_bucket: SmallCountBucket;
   audio_bytes_bucket: MediaBytesBucket;
-  live_transcript_coverage: TranscriptCoverageBucket;
-  segment_latency_p50_bucket?: SegmentLatencyBucket;
-  segment_latency_p95_bucket?: SegmentLatencyBucket;
 }
 
 export interface RecordingRecoveryParams {
@@ -546,7 +528,7 @@ export interface RecordingRecoveryParams {
 export interface SpeechProcessingFinishParams {
   event_schema_version: 1;
   record_hash?: string;
-  stage: 'backfill' | 'diarization';
+  stage: 'backfill';
   outcome: RecordAnalyticsOutcome;
   provider: string;
   model_revision: string;
@@ -557,15 +539,6 @@ export interface SpeechProcessingFinishParams {
   error_code?: string;
 }
 
-export interface SpeechResourceMutationParams {
-  event_schema_version: 1;
-  operation: 'download' | 'update' | 'retry' | 'remove';
-  outcome: Extract<RecordAnalyticsOutcome, 'success' | 'partial' | 'failed'>;
-  pack_revision: string;
-  resource_bytes: number;
-  duration_ms: number;
-  error_code?: string;
-}
 
 export interface SpeechAttachmentJobParams {
   event_schema_version: 1;

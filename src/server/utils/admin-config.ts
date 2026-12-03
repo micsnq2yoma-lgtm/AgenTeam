@@ -804,10 +804,7 @@ export function isImageUnderstandingToolCallable(
 function configuredOfficialToolSet(
   config: AdminAppConfig,
 ): Set<OfficialToolId> {
-  // Speech resource readiness is a runtime capability fact, not an
-  // authorization/configuration fact. Keep an authorized speech ID in the
-  // Session snapshot so the Admin boundary can return a precise
-  // SPEECH_RESOURCE_REQUIRED error when the local model pack is absent.
+  // Hub login and upload consent are checked when a speech job is admitted.
   const configured = new Set<OfficialToolId>([SPEECH_RECOGNITION_TOOL_ID]);
   if (isImageUnderstandingToolCallable(config)) {
     configured.add(IMAGE_UNDERSTANDING_TOOL_ID);

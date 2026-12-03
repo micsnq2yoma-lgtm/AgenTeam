@@ -1,6 +1,4 @@
 LICENSE text eol=lf
-src-tauri/media-worker/model-pack-source-lock.json text eol=lf
-src-tauri/media-worker/compatible-model-packs/*.json text eol=lf
 
 # Vendored crate provenance and the paired event patch verify exact archive bytes.
 vendor/tauri/** -text

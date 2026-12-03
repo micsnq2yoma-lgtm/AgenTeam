@@ -56,9 +56,7 @@ esac
   }
   put(join(root, 'src-tauri/resources/nodejs/bin/node'), '#!/bin/sh\nexit 0\n', true);
   put(join(root, 'node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude'), '#!/bin/sh\nexit 0\n', true);
-  for (const capability of ['document-processing', 'speech-inference']) {
-    put(join(root, 'src-tauri/resources', capability, 'v1/manifest.json'), '{}');
-  }
+  put(join(root, 'src-tauri/resources/document-processing/v1/manifest.json'), '{}');
   return {
     root,
     calls: () => { try { return readFileSync(log, 'utf8'); } catch { return ''; } },

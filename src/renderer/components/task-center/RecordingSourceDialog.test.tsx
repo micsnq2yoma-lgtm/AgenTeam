@@ -18,7 +18,6 @@ describe('RecordingSourceDialog', () => {
         initialSelection={{ microphone: true, system: true }}
         onConfirm={onConfirm}
         onCancel={vi.fn()}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
@@ -39,26 +38,6 @@ describe('RecordingSourceDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith({ microphone: true, system: false });
   });
 
-  it('keeps model installation optional and exposes the existing settings entry', async () => {
-    const user = userEvent.setup();
-    const onOpenSpeechSettings = vi.fn();
-    render(
-      <RecordingSourceDialog
-        mode="start"
-        initialSelection={{ microphone: true, system: true }}
-        modelPackUsable={false}
-        onConfirm={vi.fn()}
-        onCancel={vi.fn()}
-        onOpenSpeechSettings={onOpenSpeechSettings}
-      />,
-    );
-
-    expect(screen.getByText(/仍会完整保存音频/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '打开语音识别设置' }));
-    expect(onOpenSpeechSettings).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: '开始录音' })).toBeEnabled();
-  });
-
   it('shows only the system setting relevant to a macOS permission failure', () => {
     const platform = vi
       .spyOn(window.navigator, 'platform', 'get')
@@ -71,7 +50,6 @@ describe('RecordingSourceDialog', () => {
         error="RECORDING_SCREEN_PERMISSION_REQUIRED"
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
@@ -99,7 +77,6 @@ describe('RecordingSourceDialog', () => {
         error="RECORDING_MICROPHONE_PERMISSION_REQUIRED"
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
@@ -128,7 +105,6 @@ describe('RecordingSourceDialog', () => {
         error="RECORDING_MICROPHONE_PERMISSION_REQUIRED"
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
@@ -149,7 +125,6 @@ describe('RecordingSourceDialog', () => {
         initialSelection={{ microphone: true, system: false }}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
@@ -168,7 +143,6 @@ describe('RecordingSourceDialog', () => {
         initialSelection={{ microphone: true, system: true }}
         onConfirm={vi.fn()}
         onCancel={onCancel}
-        onOpenSpeechSettings={vi.fn()}
       />,
     );
 
