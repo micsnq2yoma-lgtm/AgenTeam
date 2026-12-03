@@ -2391,6 +2391,25 @@ mod tests {
         }
     }
 
+    async fn wait_for_captured_audio(manager: &RecordingManager) -> RecordingSnapshot {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let snapshot = manager.snapshot().await.expect("active test recording");
+                if !snapshot.source_activity.is_empty()
+                    && snapshot
+                        .source_activity
+                        .iter()
+                        .all(|source| source.level_percent > 0)
+                {
+                    return snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the synthetic backend must deliver audio on every selected track")
+    }
+
     #[tokio::test]
     async fn one_global_slot_pause_freeze_and_durable_stop() {
         let root = tempdir().unwrap();
@@ -2413,8 +2432,7 @@ mod tests {
         assert!(attached.attached_to_existing);
         assert_eq!(attached.snapshot.record_id, started.snapshot.record_id);
 
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        let activity = manager.snapshot().await.unwrap().source_activity;
+        let activity = wait_for_captured_audio(&manager).await.source_activity;
         assert_eq!(activity.len(), 2);
         assert!(activity.iter().all(|source| source.level_percent > 0));
         let paused = manager
@@ -2481,6 +2499,7 @@ mod tests {
             .await
             .unwrap();
 
+        wait_for_captured_audio(&manager).await;
         let first_timeline = store
             .add_note(RecordNoteCreateInput {
                 record_id: started.snapshot.record_id.clone(),
@@ -2543,6 +2562,7 @@ mod tests {
             .await
             .unwrap();
 
+        wait_for_captured_audio(&manager).await;
         let updated_record = store
             .update_audio_metadata(crate::record::AudioRecordMetadataUpdateInput {
                 id: started.snapshot.record_id.clone(),
@@ -2602,7 +2622,7 @@ mod tests {
             })
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(35)).await;
+        wait_for_captured_audio(&manager).await;
         let paused = manager
             .pause(RecordingCommandInput {
                 record_id: started.snapshot.record_id,
@@ -2793,6 +2813,7 @@ mod tests {
             })
             .await
             .unwrap();
+        wait_for_captured_audio(&manager).await;
         let paused = manager
             .pause(RecordingCommandInput {
                 record_id: started.snapshot.record_id,
