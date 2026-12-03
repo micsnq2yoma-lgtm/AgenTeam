@@ -12,11 +12,27 @@ Mac 和 Windows 的正式/开发构建脚本调用 `scripts/prepare-cuse-bundle.
 | x86_64-pc-windows-msvc | windows-x64 Skill ZIP |
 | Linux | 不携带 Cuse；清理该构建树残留的其它平台 Cuse staging |
 
-准备过程每次读取 `https://download.myagents.io/cuse/bundles/latest.json`，校验其指向的版本 manifest 的 SHA256/长度，选择 `packages.skill`。已安装的本地 staging 必须满足 metadata 的版本、source commit、平台、入口、完整文件清单、逐文件哈希与 Mac 执行权限；缺失或不匹配时，先复用 `src-tauri/resources/cuse-cache/downloads/` 中按 SHA256 寻址的原始 ZIP；缓存不存在或校验失败才下载。ZIP 校验通过、所有成员为安全普通文件、解包完整性通过后才替换 `bundled-skills/cuse/`。网络或校验失败终止构建，保留已有包，不以旧包冒充最新包。
+默认准备过程每次读取 `https://download.myagents.io/cuse/bundles/latest.json`；`--locked` 改用仓库 `scripts/cuse-release-lock.json` 中固定的版本和清单描述符，不读取 latest。两种策略都联网获取版本 manifest、校验 SHA256/长度并选择 `packages.skill`；不因联网失败切换策略。已安装的本地 staging 必须满足 metadata 的版本、source commit、平台、入口、完整文件清单、逐文件哈希与 Mac 执行权限；缺失或不匹配时，先复用 `src-tauri/resources/cuse-cache/downloads/` 中按 SHA256 寻址的原始 ZIP；缓存不存在或校验失败才下载。ZIP 校验通过、所有成员为安全普通文件、解包完整性通过后才替换 `bundled-skills/cuse/`。网络或校验失败终止构建，保留已有包，不以旧包冒充所选版本。
 
 `bundled-skills/cuse/` 是 ignored 的构建输入，由既有 Tauri `bundled-skills` resources 映射携带。不要手工提交二进制、从 MCP 包拼装 Skill 或修改上游 SKILL.md。整个目录包含 `SKILL.md`、`package.json`、`LICENSE`、`references/` 和 `scripts/cuse[.exe]`、Python 辅助脚本。Python 只用于可选编排，CLI 本身不依赖 Python/Node。
 
-低层直接使用 `tauri build/dev` 时，先运行 `npm run prepare:cuse -- <target>`；平台 build 脚本已包含这一步。此机制没有版本 pin、独立锁文件、运行时下载器或客户端自动升级 Cuse 的后台任务。每次准备输出实际版本、平台和 ZIP SHA256，便于追踪构建输入。
+低层直接使用 `tauri build/dev` 时，先运行 `npm run prepare:cuse -- <target>`（需要锁定版本时追加 `--locked`）；平台 build 脚本已包含准备步骤。当前 Windows 正式构建使用 `--locked`，仓库锁固定 v0.4.8；Windows 开发及 macOS 开发/正式入口跟随 latest；Linux 入口只清理 Cuse staging。此机制没有运行时下载器或客户端自动升级 Cuse 的后台任务。每次准备输出实际版本、平台和 ZIP SHA256，便于追踪构建输入。
+
+## v0.4.8 清单离线重定位
+
+发布准备使用 `scripts/relocate-cuse-manifest.mjs`，它不参与 prepare/dev/build 的下载流程。当前生效的 `FEED` 与锁仍指向上游；已确认目标 feed 为 `https://download.agenteamhub.com/components/cuse/bundles`，入库的[候选清单与锁](../handoff/upstream_cdn_migration/cuse/v0.4.8/)仅供发布前审阅。
+
+```sh
+node scripts/relocate-cuse-manifest.mjs --manifest scripts/fixtures/cuse-v0.4.8/manifest.original.json --source-lock scripts/fixtures/cuse-v0.4.8/cuse-release-lock.original.json --target-feed https://download.agenteamhub.com/components/cuse/bundles --output-dir <new-staging-directory>
+```
+
+输出目录必须不存在、父目录必须已存在；输出只有 `manifest.json` 和 `cuse-release-lock.candidate.json`。省略 `--source-lock` 时读取当前仓库锁；历史来源 fixture 保留原锁，方便将来切换生效锁后仍可重放。来源锁是人工审阅的完整性 authority，不能用自行计算的新锁“修复”来源不匹配。
+
+工具先检查原清单的大小、SHA256、v0.4.8 身份及已知 schema，只重写 `packages.mcp` / `packages.skill` 各两个平台共四个 URL。版本、source commit、所有 ZIP 文件名/大小/SHA256 保持不变；客户端仍只消费 Skill，不新增 MCP 安装。未知字段、非法描述符或与上游不精确匹配的来源 URL 均失败。目标 feed 只作为此次离线发布输入，必须是无 userinfo、端口、query/hash、编码、穿越或规范化歧义的 HTTPS 主机/路径；没有运行时主机配置，也不放宽 prepare 的 URL 校验。
+
+候选锁按序列化后并读回确认的 UTF-8 字节计算；来源 fixture 与候选 JSON 用 `.gitattributes` 的 `-text` 保留确切字节。验证失败不创建输出；普通写入/读回失败清理本次新建 staging，不覆盖既有目录。进程强杀仍可能留下不完整 staging，因此只有命令成功并复核摘要后才能交给发布步骤；不能把目录存在当作已发布。工具不联网、不读取或重新压缩 ZIP，不覆盖生效锁。
+
+迁移保持[先服务器后客户端](../handoff/upstream_cdn_migration.md#42-顺序先服务器后客户端)：先发布重定位清单、latest 指针及四个原样 ZIP，核对公开下载的原始字节，再单独切换静态 `FEED` 与生效锁。地址确定和离线候选生成不代表 DNS、服务器或客户端下载已经切换。
 
 ## Mac 签名与启动同步
 
@@ -38,11 +54,11 @@ Mac 提供 Cuse 的后台窗口定向输入；前台输入仍共享用户鼠标/
 
 ## 验证与故障定位
 
-- `node --test scripts/prepare-cuse-bundle.test.mjs scripts/build-resource-staging.test.mjs`：构建目标、完整性、补全、故障保留与接线。
+- `node --test scripts/prepare-cuse-bundle.test.mjs scripts/relocate-cuse-manifest.test.mjs scripts/build-resource-staging.test.mjs`：构建目标、完整性、补全、故障保留与接线，以及离线重定位、候选精确字节和失败无半成品。
 - Rust `cuse_skill::tests` / `system_skills_tests`：完整 payload、签名后的实际字节、同步、缺文件/权限、关闭配置不变。
 - `project-user-config-sync.unit.test.ts` 与 `codex-app-server-protocol.unit.test.ts`：全局关闭/重新启用与相对资源投影。
 - 对真实 staging CLI 执行 `--version`、`--help`、`readme`；Windows ZIP 可在 Mac 校验，但 Windows 原生执行需要 Windows。
 
-构建下载每次允许 5 分钟，临时网络错误、408/429/500/502/503/504 最多尝试三次，间隔 1 秒、2 秒。元数据仍每次联网核对最新版本；不缓存 latest 作为离线 authority。下载日志包含 URL、尝试次数和超时，永久 HTTP 错误与完整性失败直接报错；最后失败保留旧 staging，修复网络后重跑原平台脚本。用户端文件不完整时由下次启动从 App bundle 补全；若 App 自身缺包则需修复客户端构建，不能让 Agent 自行下载另一份 CLI。
+构建下载复用[公共下载策略](build_resource_preparation.md#下载时限重试与原始缓存)：单次请求含正文默认 30 分钟，临时网络错误、408/429/500/502/503/504 最多尝试五次（首次加四次重试）。默认策略仍每次联网核对 latest；锁定策略每次获取锁定清单，不缓存 latest 作为离线 authority。下载日志包含 URL、尝试次数和超时，永久 HTTP 错误与完整性失败直接报错；最后失败保留旧 staging，修复网络后重跑原平台脚本。用户端文件不完整时由下次启动从 App bundle 补全；若 App 自身缺包则需修复客户端构建，不能让 Agent 自行下载另一份 CLI。
 
 可选原生验收：准备并签名 Cuse 后，将 `AGENTEAM_CUSE_SMOKE_SOURCE` 指向完整 `cuse/` 目录，显式运行 ignored Rust 测试 `cuse_prepared_bundle_native_smoke`。它通过真实系统 Skill 同步 helper 安装到临时目录，再执行同包 CLI 的 version/help/readme，不触碰用户 Skill 或桌面输入。

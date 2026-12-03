@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "version": "0.4.8",
+  "manifest": {
+    "url": "https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/manifest.json",
+    "size": 1251,
+    "sha256": "3f288ef2aaae4a914b80cebbf0d548c5b95627ddd1184f4421fe5627d9ee522a"
+  }
+}
