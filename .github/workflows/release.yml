@@ -74,7 +74,7 @@ jobs:
           $exe = Get-Item -LiteralPath (Join-Path $target 'AgenTeam.exe')
           $expected = (Get-Content -Raw package.json | ConvertFrom-Json).version
           if ($package.VersionInfo.ProductName -ne 'AgenTeam' -or $package.VersionInfo.ProductVersion -ne $expected) { throw 'Unexpected installer identity' }
-          foreach ($resource in 'server-dist.js','nodejs/node.exe','cli','document-processing','speech-inference') {
+          foreach ($resource in 'server-dist.js','nodejs/node.exe','cli','document-processing') {
             if (!(Test-Path -LiteralPath (Join-Path $target $resource))) { throw "Missing installed resource $resource" }
           }
           $legalFiles = node scripts/verify-license-contract.mjs --list-legal-files

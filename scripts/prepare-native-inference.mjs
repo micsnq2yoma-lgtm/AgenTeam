@@ -43,26 +43,18 @@ export function parseNativeInferenceArgs(args, env = process.env) {
     offlineRequested,
     documentOffline:
       offlineRequested || env.AGENTEAM_DOCUMENT_RESOURCES_OFFLINE === '1',
-    speechOffline:
-      offlineRequested ||
-      env.AGENTEAM_NATIVE_RESOURCES_OFFLINE === '1' ||
-      env.AGENTEAM_DOCUMENT_RESOURCES_OFFLINE === '1',
   });
 }
 
 export async function orchestrateNativeInferencePreparation({
   options,
   prepareDocumentProcessing,
-  prepareSpeechInference,
   withLock = withResourcePrepareLock,
   resourceCacheRoot = cacheRoot,
 }) {
   return withLock(
     resourceCacheRoot,
-    async () => {
-      const documentResult = await prepareDocumentProcessing(options);
-      return prepareSpeechInference(options, documentResult);
-    },
+    () => prepareDocumentProcessing(options),
     {
       onWait: () =>
         console.log(
@@ -74,15 +66,10 @@ export async function orchestrateNativeInferencePreparation({
 
 export async function prepareNativeInference(args = process.argv.slice(2)) {
   const options = parseNativeInferenceArgs(args);
-  const [{ prepareDocumentProcessing }, { prepareSpeechInference }] =
-    await Promise.all([
-      import('./prepare-document-processing.mjs'),
-      import('./prepare-speech-inference.mjs'),
-    ]);
+  const { prepareDocumentProcessing } = await import('./prepare-document-processing.mjs');
   return orchestrateNativeInferencePreparation({
     options,
     prepareDocumentProcessing,
-    prepareSpeechInference,
   });
 }
 
