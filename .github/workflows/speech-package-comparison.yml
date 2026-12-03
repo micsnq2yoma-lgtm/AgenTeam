@@ -54,7 +54,7 @@ jobs:
       - name: Check Windows Rust with prepared resources
         if: runner.os == 'Windows'
         run: cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
-      - name: Build the unsigned macOS arm64 DMG
+      - name: Prepare macOS arm64 application resources
         if: runner.os == 'macOS'
         shell: bash
         env:
@@ -74,9 +74,17 @@ jobs:
           node scripts/prepare-cliproxy.mjs darwin-arm64
           npm run build:sharp-runtime -- darwin arm64
           npm run build:tsx-runtime -- darwin arm64
-          node scripts/prepare-native-inference.mjs "$target"
           node scripts/prepare-cuse-bundle.mjs "$target" --locked
-          cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target "$target"
+      - name: Check macOS Rust
+        if: runner.os == 'macOS'
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target aarch64-apple-darwin
+      - name: Build the unsigned macOS arm64 DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=aarch64-apple-darwin
+          node scripts/prepare-native-inference.mjs "$target"
           npm run tauri:build:prepared -- --target "$target" --no-sign --bundles dmg \
             --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
       - name: Measure the installer file and record its digest
