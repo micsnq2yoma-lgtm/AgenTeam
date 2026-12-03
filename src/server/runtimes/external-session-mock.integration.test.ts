@@ -88,6 +88,7 @@ type TurnScript =
 
 class FakeRuntimeProcess implements RuntimeProcess {
   requiresPermissionModeRestart?: RuntimeProcess['requiresPermissionModeRestart'];
+  getEffectivePermissionMode?: RuntimeProcess['getEffectivePermissionMode'];
   readonly pid = 4242;
   exited = false;
   loadedSkillNames: readonly string[] = [];
@@ -371,7 +372,8 @@ class FakeRuntime implements AgentRuntime {
     const process = new FakeRuntimeProcess();
     if (this.type === 'antigravity') {
       const full = options.permissionMode === 'dangerously-skip-permissions';
-      process.requiresPermissionModeRestart = mode => full !== (mode === 'dangerously-skip-permissions');
+      process.requiresPermissionModeRestart = mode => full && mode !== 'dangerously-skip-permissions';
+      process.getEffectivePermissionMode = () => this.effectivePermissionMode;
     }
     process.loadedSkillNames = (
       options.managedCodexExtensions?.skills ?? []
@@ -8906,15 +8908,66 @@ describe('external SessionEngine with fake runtime', () => {
       expect(harness.runtime.effectivePermissionMode).toBe(permissionMode);
     };
     await send('accept-edits');
-    const native = harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId;
-    expect(native).toMatch(/^fake-thread-/);
+    expect(harness.sessionStore.getSessionMetadata(sessionId)?.runtimeSessionId).toMatch(/^fake-thread-/);
     await send('auto');
     expect(harness.runtime.startSessionResumeIds).toEqual([undefined]);
     await harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'dangerously-skip-permissions' }, { source: 'desktop' });
     await send('dangerously-skip-permissions');
     // A per-turn selection alone must also revoke the old launch flag.
     await send('accept-edits');
-    expect(harness.runtime.startSessionResumeIds).toEqual([undefined, native, native]);
+    expect(harness.runtime.startSessionResumeIds).toEqual([undefined]);
+  });
+
+  it('applies an explicit live permission change while the ACP turn is still running', async () => {
+    const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'antigravity' });
+    const initial = await harness.engine.sendDesktopMessage({
+      ...desktopRequest('agy-live-access', join(harness.home, 'workspace'), 'first'), permissionMode: 'accept-edits',
+    });
+    await expect(initial.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
+    const change = await harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'dangerously-skip-permissions' }, { source: 'desktop' });
+    expect(change).toMatchObject({ success: true, status: 'applied' });
+    expect(harness.engine.getSessionConfigSnapshot().effectivePermissionMode).toBe('dangerously-skip-permissions');
+    expect(harness.runtime.startSessionResumeIds).toHaveLength(1);
+    const downgrade = await harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'accept-edits' }, { source: 'desktop' });
+    expect(downgrade.status).toBe('applied');
+    expect(harness.engine.getSessionConfigSnapshot().effectivePermissionMode).toBe('accept-edits');
+  });
+
+  it('retains newer mixed config admitted while a live permission RPC is pending', async () => {
+    const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'antigravity' });
+    const start = vi.spyOn(harness.runtime, 'startSession');
+    const initial = await harness.engine.sendDesktopMessage({
+      ...desktopRequest('agy-config-race', join(harness.home, 'workspace'), 'first'), permissionMode: 'accept-edits',
+    });
+    await expect(initial.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
+    let resolve!: () => void;
+    const gate = new Promise<void>(done => { resolve = done; });
+    const original = harness.runtime.setPermissionMode.bind(harness.runtime);
+    const setter = vi.spyOn(harness.runtime, 'setPermissionMode').mockImplementationOnce(async (process, mode) => {
+      await gate;
+      await original(process, mode);
+    });
+    const live = harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'dangerously-skip-permissions' }, { source: 'desktop' });
+    await vi.waitFor(() => expect(setter).toHaveBeenCalledOnce());
+    expect((await harness.externalSession.updateExternalRuntimeConfig({ model: 'model-b', permissionMode: 'auto' }, { source: 'desktop' })).status).toBe('queued');
+    resolve();
+    expect((await live).status).toBe('applied');
+    start.mock.calls[0][1]({ kind: 'turn_complete', status: 'completed' });
+    await vi.waitFor(() => expect(harness.runtime.effectivePermissionMode).toBe('auto'));
+  });
+
+  it('cancels a deferred native full-access downgrade when full access is reselected', async () => {
+    const harness = await createHarness([{ kind: 'success', text: 'first', completeDelayMs: 220 }], { runtimeType: 'antigravity' });
+    const initial = await harness.engine.sendDesktopMessage({
+      ...desktopRequest('agy-cancel-access', join(harness.home, 'workspace'), 'first'), permissionMode: 'dangerously-skip-permissions',
+    });
+    await expect(initial.dispatchAcceptance).resolves.toMatchObject({ accepted: true });
+    expect((await harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'auto' }, { source: 'desktop' })).status).toBe('queued');
+    expect(harness.engine.getSessionConfigSnapshot().effectivePermissionMode).toBe('dangerously-skip-permissions');
+    expect((await harness.externalSession.updateExternalRuntimeConfig({ permissionMode: 'dangerously-skip-permissions' }, { source: 'desktop' })).status).toBe('applied');
+    expect(await harness.engine.waitIdle(2000, 10)).toBe(true);
+    expect(harness.engine.getSessionConfigSnapshot().effectivePermissionMode).toBe('dangerously-skip-permissions');
+    expect(harness.runtime.startSessionResumeIds).toHaveLength(1);
   });
 
   it('finishes an in-flight full-access turn before applying a queued downgrade', async () => {
@@ -9079,3 +9132,95 @@ it.each(['bind', 'clear', 'Agent default changes before birth'] as const)(
     }
   },
 );
+
+
+describe('external watchdog terminal ownership', () => {
+  it.each([[false, false], [true, false], [false, true], [true, true]])('persists watchdog failure once across teardown and cold history (native exit=%s, continuation=%s)', async (emitTerminal, continuation) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const harness = await createHarness([{ kind: 'silent' }], {
+      runtimeType: 'antigravity',
+      emitInterruptedOnStop: emitTerminal,
+      emitSessionCompleteOnStop: emitTerminal,
+    });
+    const sessionId = 'watchdog-cold-history';
+    const onTerminal = vi.fn();
+    try {
+      const receipt = await harness.engine.sendDesktopMessage({
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'delegate research'),
+        queueId: 'watchdog-operation', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
+      });
+      await receipt.dispatchAcceptance;
+      for (const id of ['running-child', 'finished-child']) {
+        harness.runtime.emitForTest({ kind: 'tool_use_start', toolUseId: id, toolName: 'CollabAgent', input: { tool: 'spawnAgent' } });
+        harness.runtime.emitForTest({ kind: 'tool_use_stop', toolUseId: id });
+        harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: id, content: 'spawned' });
+        harness.runtime.emitForTest({ kind: 'subagent_lifecycle', parentToolUseId: id, status: 'running', observedAt: Date.now() });
+      }
+      harness.runtime.emitForTest({ kind: 'subagent_lifecycle', parentToolUseId: 'finished-child', status: 'completed', observedAt: Date.now(), result: 'Completed research report' });
+      harness.runtime.emitForTest({ kind: 'text_delta', text: 'Waiting for remaining child' });
+      harness.runtime.emitForTest({ kind: 'text_stop' });
+      if (continuation) {
+        harness.runtime.emitForTest({ kind: 'turn_complete', status: 'completed' });
+        await waitFor(() => onTerminal.mock.calls.length === 1, 'initial parent turn settlement');
+        harness.runtime.emitForTest({ kind: 'root_turn_admitted', origin: 'collaboration',
+          runtimeTurnId: 'native-continuation', clientOperationId: 'native-continuation' });
+        harness.runtime.emitForTest({ kind: 'text_delta', text: 'Waiting for remaining child in continuation' });
+        harness.runtime.emitForTest({ kind: 'text_stop' });
+        await waitFor(() => JSON.stringify(harness.externalSession.getExternalLiveSessionSnapshot(sessionId))
+          .includes('remaining child in continuation'), 'parent continuation admission');
+      }
+      expect(harness.engine.getLiveSessionState().isBusy).toBe(true);
+      const live = harness.externalSession.getExternalLiveSessionSnapshot(sessionId);
+      expect(JSON.stringify(live)).toContain('Completed research report');
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 31_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'watchdog settlement');
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(continuation
+      ? { status: 'complete' }
+      : { status: 'error', error: expect.stringContaining('10 minutes') }));
+    expect(harness.engine.getSessionCompletionTerminal()).toMatchObject({
+      status: 'error', turnId: continuation ? 'native-continuation' : 'watchdog-operation',
+    });
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-error')).toHaveLength(1);
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-stopped')).toHaveLength(0);
+    expect(broadcastEvents.filter(event => event.event === 'chat:subagent-status').map(event => event.data)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ parentToolUseId: 'running-child', lifecycle: expect.objectContaining({ status: 'failed' }) }),
+    ]));
+    // No mounted Tab or SSE subscriber is needed: retire the writer as on Sidecar release.
+    await harness.sessionStore.releaseSessionTranscriptForBinding(sessionId);
+    const restored = await harness.sessionStore.getSessionData(sessionId);
+    expect(restored?.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'assistant', completionState: 'partial', terminalStatus: 'error', content: expect.stringContaining('Waiting for remaining child') }),
+      expect.objectContaining({ messageKind: 'diagnostic', content: expect.stringContaining('10 minutes') }),
+    ]));
+    expect(JSON.stringify(restored)).toContain('Completed research report');
+    expect(restored?.messages.filter(message => message.messageKind === 'diagnostic')).toHaveLength(1);
+    expect(harness.externalSession.__isExternalWatchdogArmedForTests()).toBe(false);
+  });
+
+  it.each(['user', 'config-restart', 'conversation-mutation'] as const)('keeps %s teardown distinct from a failure', async (reason) => {
+    const harness = await createHarness([{ kind: 'silent' }], {
+      emitInterruptedOnStop: true, emitSessionCompleteOnStop: true,
+    });
+    const sessionId = `teardown-${reason}`;
+    const onTerminal = vi.fn();
+    const receipt = await harness.engine.sendDesktopMessage({
+      ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'partial work'),
+      queueId: `operation-${reason}`, onTerminal, turnBoundaryOnly: true,
+    });
+    await receipt.dispatchAcceptance;
+    harness.runtime.emitForTest({ kind: 'text_delta', text: 'Partial work' });
+    await expect(harness.externalSession.stopExternalSession({ reason })).resolves.toBe(true);
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'intentional stop settlement');
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'stopped' }));
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-error')).toHaveLength(0);
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-stopped')).toHaveLength(reason === 'user' ? 1 : 0);
+    await harness.sessionStore.releaseSessionTranscriptForBinding(sessionId);
+    const restored = await harness.sessionStore.getSessionData(sessionId);
+    expect(restored?.messages.some(message => message.messageKind === 'diagnostic')).toBe(false);
+    expect(restored?.messages).toEqual(expect.arrayContaining([expect.objectContaining({ terminalStatus: 'stopped' })]));
+  });
+});

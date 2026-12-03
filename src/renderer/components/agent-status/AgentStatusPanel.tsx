@@ -205,6 +205,9 @@ const AgentStatusBar = memo(function AgentStatusBar({ summary, expanded, onToggl
       {hasSubagents && (
         <span className="flex items-center gap-1.5 tabular-nums">
           Agents {summary.subagentTotal}
+          {summary.subagentRunning > 0 && summary.subagentRunning < summary.subagentTotal && (
+            <span>{t('agentStatus.runningCount', { count: summary.subagentRunning })}</span>
+          )}
           {summary.subagentRunning > 0 ? (
             <SubagentRunningIcon />
           ) : summary.subagentTerminalStatus === 'failed' ? (

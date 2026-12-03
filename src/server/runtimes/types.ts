@@ -130,6 +130,8 @@ export interface RuntimeProcess {
   hasPendingBackgroundWork?(): boolean;
   /** True when the next permission selection requires different subprocess launch flags. */
   requiresPermissionModeRestart?(mode: string | undefined): boolean;
+  /** Adapter-owned effective permission selection, including live host mediation. */
+  getEffectivePermissionMode?(): string;
   /** Optional adapter-owned identity for generation-scoped projections/callbacks. */
   readonly runtimeGeneration?: string;
   /** Runtime admission completed a durable mutation that changed Product transcript state. */

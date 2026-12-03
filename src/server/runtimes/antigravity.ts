@@ -201,6 +201,8 @@ type Pending = {
   decide?(decision: PermissionDecision): void;
   choose?(optionId: string): void;
   answer?(answers: AskUserQuestionAnswers | null): void;
+  /** Only an unambiguous native one-time tool grant is eligible. */
+  allowForFullAccess?(): void;
 };
 interface ModelState {
   currentModelId: string;
@@ -216,7 +218,12 @@ class AntigravitySession implements RuntimeProcess {
   defaultModel?: string;
   selectedModel?: string;
   private readonly defaultThoughtLevels = new Map<string, string>();
+  private permissionMode = "";
+  private requestedPermissionMode = "";
+  private permissionSelection = 0;
+  private permissionUpdate: Promise<void> = Promise.resolve();
   exited = false;
+  closing = false;
   initialized = false;
   earlyCommands?: {
     sessionId: string;
@@ -277,13 +284,15 @@ class AntigravitySession implements RuntimeProcess {
         params.update.title
       ) {
         this.emit({ kind: "runtime_title", title: params.update.title });
-      } else if (params.update.sessionUpdate === "config_option_update")
+      } else if (params.update.sessionUpdate === "config_option_update") {
         this.config = params.update.configOptions;
-      else this.receiveUpdate(params.update);
+        if (!this.skipPermissions && this.permissionMode === ANTIGRAVITY_FULL_ACCESS
+          && this.selectedOption("mode") !== "accept-edits") this.permissionMode = this.selectedOption("mode") ?? "";
+      } else this.receiveUpdate(params.update);
     });
     app.onRequest("session/request_permission", ({ params, signal }) => {
       if (
-        params.sessionId !== this.sessionId ||
+        this.closing || signal.aborted || params.sessionId !== this.sessionId ||
         !["desktop", "im", "agent-channel"].includes(this.scenario.type) ||
         (!this.active && !this.startContinuation())
       )
@@ -291,7 +300,10 @@ class AntigravitySession implements RuntimeProcess {
       return new Promise<RequestPermissionResponse>((resolve) => {
         const id = randomUUID();
         let inputRefId: string | undefined;
+        let settled = false;
         const finish = (response: RequestPermissionResponse) => {
+          if (settled) return;
+          settled = true;
           this.pending.delete(id);
           signal.removeEventListener("abort", expired);
           if (inputRefId) void releaseLargeValueRef(inputRefId);
@@ -326,8 +338,18 @@ class AntigravitySession implements RuntimeProcess {
             status: "cancelled",
           });
         };
-        this.pending.set(id, { cancel, decide, choose });
+        const onceOptions = permissionOptions.filter(option => option.kind === "allow_once");
+        const allowForFullAccess = onceOptions.length === 1 ? () => {
+          if (this.closing || signal.aborted || this.requestedPermissionMode !== ANTIGRAVITY_FULL_ACCESS || !this.pending.has(id)) return;
+          choose(onceOptions[0].optionId);
+          this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
+        } : undefined;
+        this.pending.set(id, { cancel, decide, choose, allowForFullAccess });
         signal.addEventListener("abort", expired, { once: true });
+        if (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS && allowForFullAccess) {
+          allowForFullAccess();
+          return;
+        }
         const tool = params.toolCall;
         const { toolName, input } = presentAntigravityTool(tool, this.mcpServerIds);
         void maybeSpill(JSON.stringify(input), {
@@ -450,7 +472,7 @@ class AntigravitySession implements RuntimeProcess {
     });
     void child.exited.then(() => {
       this.exited = true;
-      this.finishBackgroundWork();
+      this.finishBackgroundWork("failed");
       this.connection.close();
       this.cancelPending();
       if (this.initialized)
@@ -559,13 +581,22 @@ class AntigravitySession implements RuntimeProcess {
     this.childPoll = poll;
     poll.unref();
   }
-  finishBackgroundWork() {
+  finishBackgroundWork(status: "interrupted" | "failed" = "interrupted") {
+    if (this.childLaunches.size > 0) {
+      const children = [...this.childSnapshots.values()];
+      this.emit({ kind: "log", level: "info", message:
+        `Antigravity background teardown: status=${status} launched=${this.childLaunches.size}` +
+        ` observed=${children.length} running=${children.filter(child => child.status === "running").length}` +
+        ` reported=${children.filter(child => child.deliveredAt !== undefined).length}` +
+        ` awaitingParentAck=${children.filter(child => child.deliveredAt !== undefined && (!child.reportId || !this.acknowledgedChildReports.has(child.reportId))).length}` +
+        ` unmatchedParentReplies=${this.settledParentReplies.length} parentPlannerStep=${this.parentPlannerStep}` });
+    }
     if (this.childPoll) clearTimeout(this.childPoll);
     this.childPoll = undefined;
     for (const child of this.childSnapshots.values()) {
       if (child.status !== "running") continue;
       this.emit({ kind: "subagent_lifecycle", parentToolUseId: child.toolCallId,
-        status: "interrupted", observedAt: Date.now(), affectsRootActivity: false });
+        status, observedAt: Date.now(), affectsRootActivity: false });
     }
     this.childLaunches.clear();
     this.childSnapshots.clear();
@@ -846,8 +877,35 @@ class AntigravitySession implements RuntimeProcess {
     const model = this.selectedModel ?? this.getCurrentModel();
     return model ? this.defaultThoughtLevels.get(model) : undefined;
   }
+  getEffectivePermissionMode() {
+    return this.skipPermissions || (this.permissionMode === ANTIGRAVITY_FULL_ACCESS && this.requestedPermissionMode === ANTIGRAVITY_FULL_ACCESS)
+      ? ANTIGRAVITY_FULL_ACCESS
+      : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
+  }
   requiresPermissionModeRestart(mode: string | undefined) {
-    return this.skipPermissions !== (mode === ANTIGRAVITY_FULL_ACCESS);
+    // A launch-time bypass cannot be revoked over ACP. A normally launched
+    // process can mediate full access through exact native one-time grants.
+    return this.skipPermissions && mode !== ANTIGRAVITY_FULL_ACCESS;
+  }
+  setPermissionMode(mode = getDefaultRuntimePermissionMode("antigravity")) {
+    const selection = ++this.permissionSelection;
+    this.requestedPermissionMode = mode;
+    const update = this.permissionUpdate.catch(() => {}).then(async () => {
+      if (this.closing || this.exited || this.connection.signal.aborted) throw new Error("Antigravity CLI 正在停止");
+      if (this.requiresPermissionModeRestart(mode)) throw new Error("切换完全访问权限需要重新启动 Antigravity CLI");
+      if (!this.skipPermissions) {
+        await this.setOption("mode", mode === ANTIGRAVITY_FULL_ACCESS ? "accept-edits" : mode);
+      }
+      if (this.closing || this.exited || this.connection.signal.aborted) throw new Error("Antigravity CLI 已退出");
+      // A later user selection can supersede this RPC before its read-back.
+      // Never release a pending tool under an obsolete full-access request.
+      this.permissionMode = selection === this.permissionSelection ? mode : this.selectedOption("mode") ?? "";
+      if (selection === this.permissionSelection && mode === ANTIGRAVITY_FULL_ACCESS) {
+        for (const pending of this.pending.values()) pending.allowForFullAccess?.();
+      }
+    });
+    this.permissionUpdate = update;
+    return update;
   }
   async setOption(configId: string, value: string) {
     const result = await this.connection.agent
@@ -1168,9 +1226,7 @@ export class AntigravityRuntime implements AgentRuntime {
     }
   }
   async setPermissionMode(process: RuntimeProcess, mode?: string) {
-    const s = session(process);
-    if (s.requiresPermissionModeRestart(mode)) throw new Error("切换完全访问权限需要重新启动 Antigravity CLI");
-    if (!s.skipPermissions) await s.setOption("mode", mode || getDefaultRuntimePermissionMode("antigravity"));
+    await session(process).setPermissionMode(mode);
   }
   sendMessage(
     process: RuntimeProcess,
@@ -1211,8 +1267,11 @@ export class AntigravityRuntime implements AgentRuntime {
       s.cancelTurn();
     }
   }
-  async stopSession(process: RuntimeProcess) {
+  async stopSession(process: RuntimeProcess, reason: "stop" | "failure" = "stop") {
     const s = session(process);
+    s.closing = true;
+    // Classify children before cancel/close can race the process-exit callback.
+    s.finishBackgroundWork(reason === "failure" ? "failed" : "interrupted");
     try {
       await this.interruptTurn(s);
       if (s.sessionId && !s.connection.signal.aborted)
@@ -1224,7 +1283,6 @@ export class AntigravityRuntime implements AgentRuntime {
     } catch {
       /* Continue through process-tree cleanup if ACP is unavailable. */
     }
-    s.finishBackgroundWork();
     s.connection.close();
     if (s.pid <= 0) return;
     const result = await killWithEscalation(s, {

@@ -187,7 +187,7 @@ DSH 已于 2026-12-01 下线，接入代码已删除；旧会话的识别与回�
 
 每个使用中的 Session 由 adapter 启动一个 `agy acp --process-per-session`，通过 ACP stdio 直接通信。权限、原生工具执行和登录归 CLI 所有。Sidecar 通过 `session/new` 或 `session/resume` 传入 cwd、当前 MCP 和追加的场景指令，分别保留产品 ID 和原生 ID。原生会话可能先于产品首条消息建立，首次接纳必须把该 ID 和产品会话一并落盘。恢复失败保留原绑定和产品历史；已有历史但缺失绑定时仍可阅读，继续发送会收到明确错误。启动与恢复均重新下发显式模型、推理强度和权限模式。
 
-桌面权限菜单提供「请求批准」(`accept-edits`)、「帮我批准」(`auto`) 和「完全访问权限」(`--dangerously-skip-permissions`)。前两项通过 ACP 的 `mode` 更新。完全访问权限属于 CLI 启动参数，进入或退出时由 Session 在轮次边界替换进程，用同一个原生 Session ID 恢复。新交互会话默认请求批准，历史 `default` / `plan` 仍按保存值执行。未显式指定权限的后台任务沿用 `auto`。
+桌面权限菜单提供「请求批准」(`accept-edits`)、「帮我批准」(`auto`) 和「完全访问权限」(`--dangerously-skip-permissions`)。前两项通过 ACP 的 `mode` 更新。普通启动的进程允许当前轮即时切换完全访问权限：adapter 成功回读 `accept-edits` 后，对待处理和后续工具审批只选择唯一的原生 `allow_once`，不升级为永久规则、不回答结构化问答；收紧意图接纳时立即暂停 host 自动审批，原生 mode RPC 成功后采用回读模式；失败保留原生实际模式，不能显示虚假的完全访问权限。原本通过 `--dangerously-skip-permissions` 启动的进程不能在 ACP 内撤销启动权限，退出时仍在轮次边界替换进程并恢复同一原生 Session。权限 setter 串行执行，关闭中的 generation 不再批准。UI 从 Session config 的 adapter effective mode 回读实际权限，未应用选择与实际模式分开展示。新交互会话默认请求批准，历史 `default` / `plan` 仍按保存值执行。未显式指定权限的后台任务沿用 `auto`。
 
 | 产品交互 | Antigravity 行为 |
 |---|---|
@@ -233,6 +233,11 @@ Codex 产品输入的 `turn/start` 和 `turn/steer` 等待 matching response，�
 
 watchdog 监控已开始的 turn 以及尚未结束的发送 dispatch。消费事件、turn terminal 和 RPC response 可以乱序：主轮已完成但发送仍占用 `operation-queue` 的 `externalSendTail` 时，继续既有监控；dispatch 结束后收束。Session owner 复用自己的发送状态，不读取 adapter 的 RPC pending 表。清理完成后残留的 dispatch/进程不能再次结算已终结的 turn，也不能生成第二次完成/停止通知。普通排队和 idle/prewarm 不因此取得 watchdog。
 
+宿主 teardown 的“正在清理”标记只负责阻止原生 kill/exit 回调重复结算，不代表用户主动停止。停止 owner 必须保留发起原因：watchdog/内部失败结算 error，用户 Stop 结算 stopped，配置重启与对话 mutation 保持原有静默通知语义。原生父续答没有待结算的用户队列 observer，其失败/Stop 使用已接纳的 collaboration operation ID 更新同一个 Session completion 投影，不再次结算原用户轮，也不为每条正常报告增加通知。失败的产品 diagnostic 与部分回复分别持久化，回到历史后不依赖 SSE 订阅或系统 toast；V1 diagnostic 与 partial 共用一次 cursor append，V2 沿现有 content/writer 保存，不创建另一套失败状态。
+
+Antigravity 子代理的运行状态独立于最新父回复消息。状态面板从当前历史/live projection 的 lifecycle 派生活跃组与同轮终态兄弟，冷恢复不复活已终结组；混合组同时显示运行中数量。Runtime 停止必须将 failure 映射为 failed，将显式停止映射为 interrupted；已完成报告保持不变。清理日志记录 launched/observed/running/reported、待父确认数量与最后匹配父步骤，仅含结构化计数，不输出提示词或报告正文。
+
+
 Codex 自动标题先取得进程句柄，再调用 `sendMessage`，由标题自身的 30 秒业务期限与 `stopSession` 清理。迟到的启动只释放进程，不补发标题输入。共享 `initialTurn` 合同及 Codex 该兼容入口的有限等待保留；普通产品输入和标题不使用该入口。
 
 V1 保留 user append、成功 terminal/附件/finalization gate 内提交 assistant 的原行为。V2 在接纳和 native 内容事件中更新 canonical projection，后台持续保存；下一 turn 和同步 caller 只依赖执行结算，最新结果读 live projection。完整帧、retraction 和 Codex nativeText 按原产品目标确认；细节见 [`session_transcript_v2.md`](session_transcript_v2.md)。
@@ -253,7 +258,8 @@ Desktop/IM 的 `ManualTurnContract` 在编译期要求独立 `turnOwner` / `onTe
 
 model、permission、reasoning 与 capability changes 都先进入 source-aware config policy，再成为 operation：
 
-- active turn 保持其 admission snapshot；
+- active turn 保持其 admission snapshot；显式 Antigravity 单项权限选择例外，可经 adapter 当前轮应用并重评估普通工具审批；
+- live 权限选择在接纳时取代已有 config queue 的旧权限字段，不改变已接纳 message 的 snapshot，也不删除 RPC 等待期间新入队的配置；
 - config operation 在下一个 turn boundary 先于后续 message 应用；
 - IM sync 不覆盖 owned Session snapshot；
 - 需要 replacement 的变化只在 idle boundary 换代，当前 turn 不受影响；

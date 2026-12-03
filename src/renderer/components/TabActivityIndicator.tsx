@@ -26,8 +26,8 @@ export default function TabActivityIndicator({
                     data-tab-activity-indicator="generating"
                     aria-hidden="true"
                 >
-                    <span className="absolute inset-0 rounded-full bg-[var(--warning)]" />
-                    <span className="absolute inset-0 animate-[tab-dot-pulse_1.6s_cubic-bezier(.22,.61,.36,1)_infinite] rounded-full bg-[var(--warning)] motion-reduce:animate-none" />
+                    <span className="absolute inset-0 rounded-full bg-[var(--status-running)]" />
+                    <span className="absolute inset-0 animate-[tab-dot-pulse_1.6s_cubic-bezier(.22,.61,.36,1)_infinite] rounded-full bg-[var(--status-running)] motion-reduce:animate-none" />
                 </span>
                 <span className="sr-only">{t('tabs.generating')}</span>
             </>

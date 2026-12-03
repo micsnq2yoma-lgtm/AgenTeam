@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { MessageUsage, RuntimeTurnAnchor, SessionMessage } from '../../types/session';
 import {
   appendSessionMessages,
@@ -134,7 +135,7 @@ export function getLastExternalAssistantTextFromTranscript(): string {
     const timeline = [...product.writer.projection.messages.values()];
     const turnId = product.currentTurn?.id ?? timeline.at(-1)?.turnId;
     if (!turnId && timeline.at(-1)?.role === 'user') return '';
-    const messages = timeline.filter(message => message.role === 'assistant');
+    const messages = timeline.filter(message => message.role === 'assistant' && message.messageKind !== 'diagnostic');
     return messages.filter(message => turnId ? message.turnId === turnId : message.id === messages.at(-1)?.id)
       .map(message => typeof message.content === 'string' ? message.content : message.content
         .filter(block => block.type === 'text').map(block => typeof block.text === 'string' ? block.text : '').join(''))
@@ -143,7 +144,7 @@ export function getLastExternalAssistantTextFromTranscript(): string {
   for (let i = allSessionMessages.length - 1; i >= 0; i--) {
     const msg = allSessionMessages[i];
     if (msg.role === 'user') return '';
-    if (msg.role !== 'assistant') continue;
+    if (msg.role !== 'assistant' || msg.messageKind === 'diagnostic') continue;
     const content = msg.content ?? '';
     if (isContentBlockJson(content)) {
       try {
@@ -262,6 +263,8 @@ export interface ExternalAssistantTurnPersistInput {
   runtimeTurnAnchor?: RuntimeTurnAnchor;
   completionState?: 'partial';
   terminalStatus?: 'complete' | 'stopped' | 'error';
+  /** V1 companion row, committed in the same cursor append as the partial answer. */
+  legacyDiagnostic?: string;
 }
 
 export interface ExternalAssistantTurnPersistResult {
@@ -310,6 +313,13 @@ export async function appendAndPersistExternalAssistantTurn(
       terminalStatus: input.terminalStatus === 'complete' ? undefined : input.terminalStatus,
     });
     appendedAssistant = true;
+  }
+
+  if (input.legacyDiagnostic) {
+    allSessionMessages.push({
+      id: `diagnostic-${randomUUID()}`, role: 'assistant', content: input.legacyDiagnostic,
+      timestamp: new Date().toISOString(), messageKind: 'diagnostic',
+    });
   }
 
   if (allSessionMessages.length === 0 || !input.sessionId) {

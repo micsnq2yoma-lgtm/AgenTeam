@@ -8,7 +8,7 @@ export const REQUIRED_THEME_CSS_TOKENS = [
   '--accent-warm-muted', '--accent-warm-subtle-a0', '--accent-cool', '--accent-cool-hover', '--on-accent',
   '--heartbeat', '--heartbeat-bg', '--heartbeat-border',
   '--success', '--success-bg', '--on-success', '--error', '--error-bg', '--error-hover', '--error-subtle', '--on-error',
-  '--warning', '--warning-bg', '--on-warning', '--info', '--info-bg', '--on-info',
+  '--warning', '--warning-bg', '--on-warning', '--status-running', '--info', '--info-bg', '--on-info',
   '--media-control-bg', '--media-control-text', '--media-control-accent',
   '--media-stop-bg', '--media-stop-text',
   '--button-primary-bg', '--button-primary-bg-hover', '--button-primary-text',
