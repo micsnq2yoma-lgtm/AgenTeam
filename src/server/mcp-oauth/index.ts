@@ -30,6 +30,7 @@ import {
 import {
   clearServerToken,
   getServerState,
+  hydrateServerState,
   updateServerState,
   isDiscoveryCacheValid,
   setServerToken,
@@ -212,7 +213,7 @@ export async function revokeAuthorization(serverId: string): Promise<void> {
   // cancel it before commit. The tombstone must be the final credential write.
   await cancelFlow(serverId);
 
-  const state = getServerState(serverId);
+  const state = await hydrateServerState(serverId);
   const token = state?.token;
   const discovery = state?.discovery;
 

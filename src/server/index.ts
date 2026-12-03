@@ -545,6 +545,7 @@ import {
 import type { AgentConfig } from '../shared/types/agent';
 import type { SessionData, SessionMetadata } from './types/session';
 import { createConcreteProviderRoute, isConcreteProviderRoute, type ProviderRoute } from '../shared/providerRoute';
+import { initCredentialCapability } from './mcp-oauth/secret-vault';
 import { initLogger, getLoggerDiagnostics, withLogContext, setStdioBrokenProbe } from './logger';
 // `isStdioBroken` / `markStdioBroken` are defined above (in the crash-
 // diagnostics block) and consumed by `setStdioBrokenProbe` below to wire
@@ -2137,6 +2138,10 @@ async function main() {
   startupBeacon(
     `main() entered, pid=${process.pid}, platform=${process.platform}, argv=${process.argv.length} args`,
   );
+
+  // Rust writes the MCP credential capability to stdin at spawn; consume it
+  // before anything else can spawn a child that would inherit the pipe.
+  initCredentialCapability();
 
   const {
     agentDir,

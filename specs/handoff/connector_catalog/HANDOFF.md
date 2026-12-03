@@ -6,7 +6,7 @@
 
 - 插件市场：`src/renderer/plugin-marketplace/`（Codex 格式数据 + `catalog.ts`），界面 `src/renderer/components/PluginMarketplaceSection.tsx`。
 - OAuth 客户端：`src/server/mcp-oauth/`。说明见 `specs/tech_docs/plugin_loading.md` 的"内置插件市场"一节。
-- 验收脚本：`scripts/connector-smoke.mjs`。只读：只调用 `tools/list`，不调用任何工具，也不输出 token。
+- 验收脚本：`scripts/connector-smoke.mjs`。只读：只调用 `tools/list`，不调用任何工具，也不输出 token。C2 之后正式版的 token 在系统钥匙串里，脚本读不到；脚本只适用于 `npm run dev:server` 的开发环境（读 `mcp_oauth_secrets.json`）。正式版请在对话里让 Agent 调用连接器的只读工具完成验收。
 
 ## 1. 已经在开发环境里验证过的
 
@@ -82,7 +82,7 @@
 
 | 阶段 | 内容 | 注意 |
 |---|---|---|
-| C2 | 凭据迁入系统钥匙串，由 Rust 持有 | 需要新的跨进程读取路径（Node 注入授权头时向 Rust 取一次性结果），**动手前先和用户确认接口设计**。涉及 `mcp_oauth_state.json` 和 `config.json` 里 `mcpServerEnv` 的明文迁移 |
+| C2 | 凭据迁入系统钥匙串，由 Rust 持有 | **C2a 已实现**（PROPOSAL §9）：OAuth token 与 client secret 只在钥匙串里，状态文件只留元数据，升级时自动迁移。C2b（`mcpServerEnv` 里的 API Key）待做 |
 | C3 | 工具读 / 写 / 删除类分级、删除类逐次确认、工具变化隔离 | **已实现**（PROPOSAL §8）。验收时留意分级是否有误判：脚本的 `unknown` 在 App 里按"写"处理；名称含删除类动词的一律按删除类。误判多的话在 `x-agenteam` 里加覆盖表 |
 | C4 | Google Workspace、Microsoft 365、Slack 的"自带 OAuth 应用"向导 | 已定方案 A：用户在对方控制台建应用，填 Client ID / Secret；复用现有的手动 OAuth 配置 |
 | — | GitHub、Figma | 官方远程 MCP 不支持动态注册（Figma 只允许白名单客户端），继续用 MCP 页里的现有预设 |

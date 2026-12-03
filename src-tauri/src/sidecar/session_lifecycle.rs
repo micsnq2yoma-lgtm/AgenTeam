@@ -1460,6 +1460,9 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
+    // MCP credential capability (C2): replaces the null stdin with a pipe that
+    // carries a per-process capability, delivered right after spawn.
+    let credential_capability = crate::mcp_credentials::prepare_command(&mut cmd);
 
     // Spawn
     emit_perf_trace(
@@ -1483,6 +1486,8 @@ fn create_new_session_sidecar<'a, R: Runtime>(
         );
         format!("Failed to spawn sidecar: {}", e)
     })?;
+    crate::mcp_credentials::deliver_capability(&mut child, &credential_capability);
+    drop(credential_capability);
     emit_perf_trace(
         PerfTrace::new(PerfTraceName::SidecarBoot, "spawned")
             .duration_ms(elapsed_ms(boot_started))

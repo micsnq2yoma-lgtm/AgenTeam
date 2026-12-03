@@ -55,18 +55,41 @@ export interface ManualOAuthConfig {
   tokenUrl?: string;
 }
 
-/** Per-server OAuth state (persisted) */
+/**
+ * Token metadata as persisted in mcp_oauth_state.json. The access / refresh
+ * tokens live in the Rust-owned secret vault (C2); `accessToken` /
+ * `refreshToken` here only appear in legacy plaintext files and are migrated
+ * into the vault on first access.
+ */
+export type StoredOAuthToken = Omit<OAuthTokenData, 'accessToken' | 'refreshToken'> & {
+  hasRefreshToken?: boolean;
+  /** @deprecated legacy plaintext, migrated to the secret vault */
+  accessToken?: string;
+  /** @deprecated legacy plaintext, migrated to the secret vault */
+  refreshToken?: string;
+};
+
+/**
+ * Per-server OAuth state (persisted, non-secret). `registration.clientSecret`
+ * and `manualConfig.clientSecret` only appear in legacy files; current writes
+ * keep them in the secret vault. Use `hydrateServerState` to get secrets.
+ */
 export interface McpOAuthState {
   discovery?: DiscoveryCache;
   registration?: RegistrationData;
   manualConfig?: ManualOAuthConfig;
-  token?: OAuthTokenData;
+  token?: StoredOAuthToken;
   /** Monotonic, non-secret credential revision shared by all Sidecar processes. */
   tokenRevision?: number;
 }
 
 /** Full state store structure */
 export type McpOAuthStateStore = Record<string, McpOAuthState>;
+
+/** Per-server state with secrets resolved from the vault. */
+export interface HydratedOAuthState extends Omit<McpOAuthState, 'token'> {
+  token?: OAuthTokenData;
+}
 
 // ===== API Result Types =====
 
