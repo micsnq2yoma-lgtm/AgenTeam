@@ -2308,10 +2308,10 @@ mod tests {
         assert_eq!(bytes, b"audio");
 
         let (output_path, output) =
-            ensure_workspace_directory_no_follow(&ws, "myagents_files/speech").unwrap();
+            ensure_workspace_directory_no_follow(&ws, "agenteam_files/speech").unwrap();
         assert_eq!(
             output_path,
-            fs::canonicalize(ws.join("myagents_files/speech")).unwrap()
+            fs::canonicalize(ws.join("agenteam_files/speech")).unwrap()
         );
         assert!(output.metadata().unwrap().is_dir());
 

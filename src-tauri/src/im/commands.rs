@@ -1063,8 +1063,8 @@ pub async fn cmd_start_agent_channel(
 }
 
 #[allow(non_snake_case)]
-async fn start_agent_channel_with_lock_held(
-    app_handle: &AppHandle,
+pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
+    app_handle: &AppHandle<R>,
     agentState: &ManagedAgents,
     sidecarManager: &ManagedSidecarManager,
     agentId: String,

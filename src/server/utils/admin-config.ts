@@ -1995,7 +1995,12 @@ export function resolveWorkspaceConfig(
       ? sessionMeta?.model
       : (sessionMeta?.model ??
         (agentUsesRuntimeBackedProvider
-          ? (agent?.model as string | undefined)
+          ? ((agent?.model as string | undefined) ??
+            // Codex subscription births follow the provider's 自定义默认模型 like
+            // a desktop new task; absent it, the Runtime default applies.
+            (usesManagedCodexExecution
+              ? (config.providerPrimaryModels as Record<string, string> | undefined)?.[CODEX_SUBSCRIPTION_PROVIDER_ID]
+              : undefined))
           : agentRuntimeConfig?.model));
   let model = coerceModelForRuntime(rawModel, resolvedRuntime);
   if (
@@ -2036,7 +2041,9 @@ export function resolveWorkspaceConfig(
   const rawReasoningEffort = explicitReasoningEffort
     ?? (usesIntegratedProvider
       ? resolveProviderDefaultReasoningEffort(config.providerDefaultReasoningEfforts, providerId)
-      : undefined);
+      : usesManagedCodexExecution
+        ? resolveProviderDefaultReasoningEffort(config.providerDefaultReasoningEfforts, CODEX_SUBSCRIPTION_PROVIDER_ID)
+        : undefined);
   const reasoningEffort = usesIntegratedProvider
     ? rawReasoningEffort
     : coerceReasoningEffortSettingForRuntime(

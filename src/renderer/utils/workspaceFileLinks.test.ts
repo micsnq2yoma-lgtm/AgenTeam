@@ -177,8 +177,8 @@ describe('document reference base', () => {
 
 describe('resolveAgainstWorkspace', () => {
   it('joins a workspace-relative path to an absolute path', () => {
-    expect(resolveAgainstWorkspace('myagents_files/generated_audio/tts_x.mp3', WORKSPACE))
-      .toBe('/Users/zhihu/Documents/project/MyAgents/myagents_files/generated_audio/tts_x.mp3');
+    expect(resolveAgainstWorkspace('agenteam_files/generated_audio/tts_x.mp3', WORKSPACE))
+      .toBe('/Users/zhihu/Documents/project/MyAgents/agenteam_files/generated_audio/tts_x.mp3');
   });
 
   it('normalizes ./ and collapses redundant segments', () => {

@@ -440,8 +440,8 @@ Examples:
   agenteam mcp oauth discover notion-mcp
   agenteam mcp oauth start notion-mcp
   agenteam vision readme
-  agenteam vision analyze --image myagents_files/screenshot.png --prompt "Summarize the UI state"
-  agenteam speech transcribe --file myagents_files/meeting.m4a
+  agenteam vision analyze --image agenteam_files/screenshot.png --prompt "Summarize the UI state"
+  agenteam speech transcribe --file agenteam_files/meeting.m4a
   agenteam model list
   agenteam model set-key deepseek sk-xxx
   agenteam skill list

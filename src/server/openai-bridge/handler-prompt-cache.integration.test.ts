@@ -532,7 +532,7 @@ describe('OpenAI bridge Responses prompt_cache_key', () => {
       return input.find(item => item.type === 'function_call_output')?.output;
     });
     expect(new Set(outputs).size).toBe(1);
-    expect(readdirSync(join(workspace, 'myagents_files', 'temp'))).toHaveLength(1);
+    expect(readdirSync(join(workspace, 'agenteam_files', 'temp'))).toHaveLength(1);
   });
 
   it('redacts echoed requests after prompt_cache_key has been removed', async () => {

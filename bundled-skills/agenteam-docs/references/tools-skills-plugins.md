@@ -90,7 +90,7 @@ macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skil
 工具生成的图片、音频、PDF 等会用统一的附件形式展示，不需要用户为不同工具寻找不同入口。常见结果：
 
 - 媒体画廊直接出现在工具结果后
-- 产物保存到 Workspace 的 `myagents_files/<tool>/`
+- 产物保存到 Workspace 的 `agenteam_files/<tool>/`
 - 外部 Runtime 保存原始文件，再由当前 Session 安全引用
 
 附件可能先显示“处理中”，再异步更新为真实文件。大文件会保存为可引用文件，而不是把完整内容直接塞进 Session 历史。

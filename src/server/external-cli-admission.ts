@@ -72,7 +72,7 @@ export async function admitAdminRequest(
       response: {
         success: false,
         code: 'EXTERNAL_CLI_CAPABILITY_NOT_OPEN',
-        error: `The command route '${route}' is available only inside MyAgents.`,
+        error: `The command route '${route}' is available only inside AgenTeam.`,
         suggestion:
           'Use `agenteam --help` to list the public external commands.',
       },
@@ -88,7 +88,7 @@ export async function admitAdminRequest(
         code: 'EXTERNAL_CLI_TOKEN_REQUIRED',
         error: 'External CLI access requires AGENTEAM_API_TOKEN.',
         suggestion:
-          'Enable External Calls in MyAgents Settings and export the token.',
+          'Enable External Calls in AgenTeam Settings and export the token.',
       },
     };
   }
@@ -100,7 +100,7 @@ export async function admitAdminRequest(
       response: {
         success: false,
         code: 'EXTERNAL_CLI_HOST_NOT_READY',
-        error: 'The MyAgents Host identity is not ready.',
+        error: 'The AgenTeam Host identity is not ready.',
       },
     };
   }
@@ -114,7 +114,7 @@ export async function admitAdminRequest(
       response: {
         success: false,
         code: 'EXTERNAL_CLI_POLICY_UNAVAILABLE',
-        error: 'The MyAgents external access policy is unavailable.',
+        error: 'The AgenTeam external access policy is unavailable.',
       },
     };
   }
@@ -127,11 +127,11 @@ export async function admitAdminRequest(
         success: false,
         code: disabled ? 'EXTERNAL_CLI_DISABLED' : 'EXTERNAL_CLI_TOKEN_INVALID',
         error: disabled
-          ? 'MyAgents CLI external access is disabled.'
+          ? 'AgenTeam CLI external access is disabled.'
           : 'AGENTEAM_API_TOKEN is invalid or has been reset.',
         suggestion: disabled
-          ? 'Enable External Calls in MyAgents Settings.'
-          : 'Copy the current token from MyAgents Settings and retry.',
+          ? 'Enable External Calls in AgenTeam Settings.'
+          : 'Copy the current token from AgenTeam Settings and retry.',
       },
     };
   }

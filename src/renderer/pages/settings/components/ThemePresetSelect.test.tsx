@@ -51,7 +51,7 @@ describe('ThemePresetSelect', () => {
     const onPersistError = vi.fn();
     render(
       <ThemePresetSelect
-        value="myagents-default"
+        value="agenteam-default"
         onPersistTheme={vi.fn().mockRejectedValue(failure)}
         onPersistError={onPersistError}
       />,

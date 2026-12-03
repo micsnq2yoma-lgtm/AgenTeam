@@ -184,7 +184,26 @@ fn strip_bold_in_table_rows(text: &str) -> String {
 }
 
 /// Build a Card Kit v2.0 JSON structure with a single markdown element.
+/// When a private-chat context banner is prepended, render it in the card header
+/// and keep the card body clean.
 fn build_markdown_card(text: &str) -> Value {
+    if let Some((banner, body)) = super::reply_router::split_context_banner(text) {
+        let content = strip_bold_in_table_rows(body);
+        return json!({
+            "schema": "2.0",
+            "config": { "wide_screen_mode": true },
+            "header": {
+                "title": { "tag": "plain_text", "content": banner },
+                "template": "wathet"
+            },
+            "body": {
+                "elements": [{
+                    "tag": "markdown",
+                    "content": content,
+                }]
+            }
+        });
+    }
     let content = strip_bold_in_table_rows(text);
     json!({
         "schema": "2.0",
@@ -422,6 +441,19 @@ fn markdown_to_feishu_post(md: &str) -> Value {
             "content": paragraphs
         }
     })
+}
+
+/// Post content for text followed by uploaded images, each in its own paragraph.
+fn post_with_images(text: &str, image_keys: &[String]) -> Value {
+    let mut post = markdown_to_feishu_post(text);
+    if let Some(content) = post["zh_cn"]["content"].as_array_mut() {
+        content.extend(
+            image_keys
+                .iter()
+                .map(|key| json!([{"tag": "img", "image_key": key}])),
+        );
+    }
+    post
 }
 
 // ── Feishu Post → plain text converter (receive direction) ──
@@ -1006,6 +1038,30 @@ impl FeishuAdapter {
         );
         let response = self.api_call("POST", &url, Some(&json!({
             "receive_id":target.id,"msg_type":message_type,"content":serde_json::to_string(&content).map_err(|error| error.to_string())?
+        }))).await?;
+        Ok(response["data"]["message_id"].as_str().map(String::from))
+    }
+
+    /// Send text and images as ONE post message: the text paragraphs followed by
+    /// one image per paragraph. Every image is uploaded before the message is
+    /// sent, so an upload failure leaves nothing visible in the chat.
+    pub(crate) async fn send_post_with_images(
+        &self,
+        target: &super::channel_messaging::ChannelTarget,
+        text: &str,
+        images: Vec<(Vec<u8>, String)>,
+    ) -> Result<Option<String>, String> {
+        let mut keys = Vec::with_capacity(images.len());
+        for (data, filename) in images {
+            keys.push(self.upload_image(data, &filename).await?);
+        }
+        let content = post_with_images(text, &keys);
+        let url = format!(
+            "{}/im/v1/messages?receive_id_type={}",
+            FEISHU_API_BASE, target.id_type
+        );
+        let response = self.api_call("POST", &url, Some(&json!({
+            "receive_id":target.id,"msg_type":"post","content":serde_json::to_string(&content).map_err(|error| error.to_string())?
         }))).await?;
         Ok(response["data"]["message_id"].as_str().map(String::from))
     }
@@ -2652,5 +2708,52 @@ impl super::adapter::ImStreamAdapter for FeishuAdapter {
         let file_type = Self::ext_to_feishu_file_type(ext);
         let file_key = self.upload_file(data, filename, file_type).await?;
         self.send_file_message(chat_id, &file_key).await
+    }
+}
+
+#[cfg(test)]
+mod context_banner_card_tests {
+    use super::*;
+    use crate::im::reply_router::format_context_banner;
+
+    #[test]
+    fn feishu_markdown_card_puts_context_banner_in_header_without_duplicating_body() {
+        let banner = format_context_banner("AgenTeam", "重构登录", "claude-sonnet-4-6");
+        let text = format!("{banner}\n\n```rust\nfn main() {{}}\n```");
+        let card = build_markdown_card(&text);
+        assert_eq!(card["header"]["title"]["content"], banner);
+        assert_eq!(
+            card["body"]["elements"][0]["content"],
+            "```rust\nfn main() {}\n```"
+        );
+    }
+
+    #[test]
+    fn feishu_markdown_card_without_banner_has_no_header() {
+        let card = build_markdown_card("```rust\nfn main() {}\n```");
+        assert!(card.get("header").is_none());
+        assert_eq!(
+            card["body"]["elements"][0]["content"],
+            "```rust\nfn main() {}\n```"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_with_images_keeps_the_text_and_appends_each_image_in_order() {
+        let post = post_with_images(
+            "**Report** ready",
+            &["img_a".to_string(), "img_b".to_string()],
+        );
+        let content = post["zh_cn"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        let first_line = content[0].as_array().unwrap();
+        assert!(first_line.iter().any(|item| item["text"] == "Report"));
+        assert_eq!(content[1], json!([{"tag": "img", "image_key": "img_a"}]));
+        assert_eq!(content[2], json!([{"tag": "img", "image_key": "img_b"}]));
     }
 }

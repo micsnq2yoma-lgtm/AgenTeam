@@ -27,7 +27,7 @@ const stub = new Map(Object.entries({
 }));
 const entry = `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {i18n} from './i18n';import {ThemeRuntimeProvider} from './theme/ThemeRuntime';import GlobalSidebar from './components/global-sidebar/GlobalSidebar';import './index.css';await i18n.changeLanguage('zh-CN');
 const noop=()=>{};const yes=async()=>true;const tab={id:'launcher',view:'launcher',title:'Launcher'};window.audit={network:0,space:0};
-function Fixture(){const [appearanceMode,setAppearanceMode]=useState('light');const [themeId,setThemeId]=useState('myagents-light');window.audit.theme=setAppearanceMode;window.audit.themeId=setThemeId;window.audit.language=(l)=>i18n.changeLanguage(l);return <ThemeRuntimeProvider selection={{themeId,appearanceMode}}><div style={{display:'flex'}}><GlobalSidebar tabs={[tab]} activeTab={tab} activeWorkspacePath={null} teamSpaceAvailable onNewTab={noop} onOpenTaskCenter={noop} onCreateTask={noop} onOpenSpace={()=>window.audit.space++} onOpenAgentNetwork={()=>window.audit.network++} onOpenCapabilities={noop} onOpenSettings={noop} onOpenBugReport={noop} onOpenWorkspace={yes} onOpenSession={yes} onRenameSession={async()=>null} newAgentPanelOpen={false} onNewAgentPanelOpenChange={noop}/><main style={{flex:1,background:'var(--paper)',padding:32}}><p style={{color:'var(--ink-muted)'}}>MyAgents</p></main></div></ThemeRuntimeProvider>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
+function Fixture(){const [appearanceMode,setAppearanceMode]=useState('light');const [themeId,setThemeId]=useState('agenteam-light');window.audit.theme=setAppearanceMode;window.audit.themeId=setThemeId;window.audit.language=(l)=>i18n.changeLanguage(l);return <ThemeRuntimeProvider selection={{themeId,appearanceMode}}><div style={{display:'flex'}}><GlobalSidebar tabs={[tab]} activeTab={tab} activeWorkspacePath={null} teamSpaceAvailable onNewTab={noop} onOpenTaskCenter={noop} onCreateTask={noop} onOpenSpace={()=>window.audit.space++} onOpenAgentNetwork={()=>window.audit.network++} onOpenCapabilities={noop} onOpenSettings={noop} onOpenBugReport={noop} onOpenWorkspace={yes} onOpenSession={yes} onRenameSession={async()=>null} newAgentPanelOpen={false} onNewAgentPanelOpenChange={noop}/><main style={{flex:1,background:'var(--paper)',padding:32}}><p style={{color:'var(--ink-muted)'}}>MyAgents</p></main></div></ThemeRuntimeProvider>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
 
 const server = await createServer({
   configFile: resolve(repo, 'vite.config.ts'),
@@ -87,7 +87,7 @@ try {
     });
   }, selector);
 
-  for (const themeId of ['myagents-default', 'myagents-light', 'codex']) {
+  for (const themeId of ['agenteam-default', 'agenteam-light', 'codex']) {
     for (const language of ['zh-CN', 'en-US']) {
       for (const mode of ['light', 'dark']) {
         await page.evaluate(async ({ themeId, language, mode }) => {

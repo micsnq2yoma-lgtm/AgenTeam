@@ -48,7 +48,9 @@
       return;
     }
 
-    let themeId = 'myagents-light';
+    let themeId = 'agenteam-light';
+    // Theme IDs saved under the upstream product name (LEGACY_THEME_IDS in src/shared/theme.ts).
+    const legacyThemeIds = { 'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light' };
     let themeSelectionExplicit = false;
     const raw = localStorage.getItem(key);
 
@@ -59,12 +61,13 @@
           snapshot
           && (snapshot.version === 1 || snapshot.version === 2)
         ) {
-          const storedThemeId = typeof snapshot.themeId === 'string'
+          const rawThemeId = typeof snapshot.themeId === 'string'
             ? snapshot.themeId.trim()
             : '';
+          const storedThemeId = legacyThemeIds[rawThemeId] || rawThemeId;
           themeSelectionExplicit = snapshot.version === 2
             ? snapshot.themeSelectionExplicit === true && storedThemeId !== ''
-            : storedThemeId !== '' && storedThemeId !== 'myagents-default';
+            : storedThemeId !== '' && storedThemeId !== 'agenteam-default';
           if (themeSelectionExplicit) themeId = storedThemeId;
         }
       } catch {

@@ -12,6 +12,7 @@ import {
   REASONING_EFFORT_DESCRIPTIONS,
   reasoningEffortChoices,
 } from '@/../shared/reasoningEffort';
+import { isRuntimeBackedProvider } from '@/../shared/providerExecution';
 
 interface ProviderDefaultsSectionProps {
   provider: Provider;
@@ -35,15 +36,26 @@ export function ProviderDefaultsSection({
   const { t } = useTranslation('settings');
   const models = provider.models ?? [];
   const effort = defaultEffort ?? REASONING_EFFORT_DEFAULT;
+  // Runtime-backed providers (Codex subscription) run on their Runtime, so the
+  // choices are what the selected model reports, else the Runtime's vocabulary.
+  const runtimeBacked = isRuntimeBackedProvider(provider);
+  const catalogEfforts = runtimeBacked
+    ? models.find((model) => model.model === defaultModel)?.supportedReasoningEfforts
+        ?.map((option) => option.reasoningEffort)
+    : undefined;
   const effortChoices = [
     REASONING_EFFORT_DEFAULT,
-    ...(reasoningEffortChoices(
-      'builtin',
-      provider.apiProtocol,
-      provider.id,
-      defaultModel,
-      provider.config.baseUrl,
-    ) ?? []),
+    ...(catalogEfforts
+      ?? (runtimeBacked
+        ? reasoningEffortChoices('codex')
+        : reasoningEffortChoices(
+            'builtin',
+            provider.apiProtocol,
+            provider.id,
+            defaultModel,
+            provider.config.baseUrl,
+          ))
+      ?? []),
   ];
   const chip = (selected: boolean) =>
     `rounded-full border px-3 py-1 text-xs font-medium transition-colors ${

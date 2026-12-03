@@ -28,7 +28,7 @@ describe('pre-React Theme bootstrap', () => {
     localStorage.setItem('myagents:theme-bootstrap', '{');
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('myagents-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
     expect(document.documentElement).toHaveClass('dark');
     expect(document.documentElement.style.colorScheme).toBe('dark');
@@ -40,7 +40,7 @@ describe('pre-React Theme bootstrap', () => {
     });
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('myagents-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
   });
 
@@ -57,16 +57,29 @@ describe('pre-React Theme bootstrap', () => {
     expect(document.documentElement).not.toHaveClass('dark');
   });
 
+  it('maps a Theme ID saved under the upstream product name before the first paint', () => {
+    localStorage.setItem('myagents:theme-bootstrap', JSON.stringify({
+      version: 2,
+      themeId: 'myagents-light',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+    runBootstrap();
+
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.colorScheme).toBe('dark');
+  });
+
   it('uses the current product default when the snapshot is not an explicit choice', () => {
     localStorage.setItem('myagents:theme-bootstrap', JSON.stringify({
       version: 2,
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     }));
     runBootstrap();
 
-    expect(document.documentElement.dataset.themeId).toBe('myagents-light');
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
     expect(document.documentElement.dataset.colorScheme).toBe('light');
   });
 });

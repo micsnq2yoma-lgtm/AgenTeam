@@ -23,8 +23,10 @@ import { createPortal } from 'react-dom';
 import {
   ChartIcon,
   CheckIcon,
+  ArrowRightIcon,
   ChevronRightIcon,
   CopyIcon,
+  LinkIcon,
   DownloadIcon,
   GaugeIcon,
   LoaderIcon,
@@ -35,6 +37,7 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
+import { sessionMentionToken } from '../../shared/sessionMentions';
 
 import { updateSession, type SessionMetadata } from '@/api/sessionClient';
 import { handoverSessionToChannel } from '@/api/sessionHandoverClient';
@@ -102,6 +105,9 @@ export interface SessionMenuButtonProps {
      * The menu omits the row when this prop is undefined.
      */
     onShowContext?: () => void;
+    /** Start a new conversation in this workspace whose draft asks the assistant
+     * to read this one first (`@Session-id:`). Omitted for unsaved sessions. */
+    onContinueInNewConversation?: () => void;
     /** Caller persists the change and updates sessionMeta optimistically. */
     onFavoriteChanged?: (next: boolean, updated: SessionMetadata | null) => void;
     onSessionMetadataMutationStart: (sessionId: string, scope?: 'session' | 'global') => number;
@@ -127,6 +133,7 @@ export default function SessionMenuButton({
     onSessionMetadataMutationStart,
     onSessionMetadataChanged,
     onGlobalTagChange,
+    onContinueInNewConversation,
 }: SessionMenuButtonProps) {
     const { t } = useTranslation('chat');
     const toast = useToast();
@@ -184,6 +191,17 @@ export default function SessionMenuButton({
             toast.error(t('shell.sessionMenu.toasts.copyFailed'));
         }
     }, [sessionId, toast, t]);
+
+    const handleCopyReference = useCallback(async () => {
+        closeAll();
+        try {
+            await copyPlainText(sessionMentionToken(sessionId));
+            toast.success(t('shell.sessionMenu.toasts.referenceCopied'));
+        } catch (err) {
+            console.error('[SessionMenuButton] copy session reference failed:', err);
+            toast.error(t('shell.sessionMenu.toasts.copyFailed'));
+        }
+    }, [closeAll, sessionId, toast, t]);
 
     const handleToggleFavorite = useCallback(async () => {
         if (favoriteInFlight) return;
@@ -373,6 +391,18 @@ export default function SessionMenuButton({
                     onClick={canRename ? handleRename : undefined}
                     disabled={!canRename}
                     title={canRename ? undefined : t('shell.sessionMenu.renameDisabledTitle')}
+                />
+                {onContinueInNewConversation && (
+                    <MenuItem
+                        icon={<ArrowRightIcon className="h-3.5 w-3.5" />}
+                        label={t('shell.sessionMenu.continueInNew')}
+                        onClick={() => { closeAll(); onContinueInNewConversation(); }}
+                    />
+                )}
+                <MenuItem
+                    icon={<LinkIcon className="h-3.5 w-3.5" />}
+                    label={t('shell.sessionMenu.copyReference')}
+                    onClick={() => { void handleCopyReference(); }}
                 />
                 <MenuItem
                     icon={<StarIcon className="h-3.5 w-3.5" fill={favorite ? 'currentColor' : 'none'} />}

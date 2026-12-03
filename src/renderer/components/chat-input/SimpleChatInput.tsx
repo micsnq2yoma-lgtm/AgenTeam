@@ -1,4 +1,5 @@
 import { agentMentionToken, activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
+import { sessionMentionToken } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { RestrictedModelHint } from '@/components/EgressRestriction';
@@ -75,12 +76,15 @@ import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
 import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
+import SubscriptionQuotaIndicator, { SubscriptionQuotaNotice } from '../SubscriptionQuotaIndicator';
+import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
 import { useAttachmentHandling } from './hooks/useAttachmentHandling';
 import {
   deleteComposerDraft,
   getComposerDraft,
   setComposerDraft,
 } from './composerDraftStore';
+import { normalizeWorkspacePathIdentity } from '@/../shared/workspacePath';
 import { PermissionModeIcon, PermissionModeMenuContent } from '../PermissionModeMenu';
 
 // ===== Module-level pure helpers (extracted from render body) =====
@@ -232,6 +236,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 }, ref) {
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
+  // The subscription plan this session draws on (null for API-key and other providers).
+  const quotaProvider = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize
   // effect and the textarea `rows` / min/max style props. Keep as a single
   // derived constant so a later tweak (e.g. bump to 4) propagates everywhere
@@ -308,6 +314,16 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [primaryContext, setPrimaryContext] = useState<QueryMentionContext["primaryContext"]>(() =>
     externalValue === undefined && draftKey ? getComposerDraft(draftKey)?.primaryContext : undefined,
   );
+  // Unsent images survive tab/page switches with the draft. Images saved under a
+  // different workspace are dropped, matching Launcher's workspace-switch rule.
+  const [restoredImages] = useState<readonly ImageAttachment[] | undefined>(() => {
+    if (externalValue !== undefined || !draftKey) return undefined;
+    const saved = getComposerDraft(draftKey);
+    if (!saved?.images?.length) return undefined;
+    const savedWorkspace = normalizeWorkspacePathIdentity(saved.workspacePath ?? '');
+    const currentWorkspace = normalizeWorkspacePathIdentity(workspacePath ?? '');
+    return savedWorkspace === currentWorkspace ? saved.images : undefined;
+  });
 
   // Sync with external value when it changes (e.g., after send clears input)
   // NOTE: Intentionally only depend on externalValue - we only want to sync when
@@ -324,6 +340,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const agentMentionsRef = useRef(agentMentions);
   const primaryContextRef = useRef(primaryContext);
   const requiredSystemSkillRef = useRef(requiredSystemSkill);
+  const imagesRef = useRef<readonly ImageAttachment[]>(restoredImages ?? []);
   useLayoutEffect(() => {
     draftKeyRef.current = draftKey;
     workspacePathRef.current = workspacePath;
@@ -339,13 +356,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       const key = draftKeyRef.current;
       if (!key) return;
       const text = inputValueRef.current;
-      if (text.length === 0) {
+      const unsentImages = imagesRef.current;
+      if (text.length === 0 && unsentImages.length === 0) {
         deleteComposerDraft(key);
         return;
       }
       const activeMentions = activeAgentSnapshots(text, agentMentionsRef.current);
       setComposerDraft(key, {
         text,
+        ...(unsentImages.length > 0 ? { images: [...unsentImages] } : {}),
         ...(activeMentions.length > 0 ? { agentMentions: activeMentions } : {}),
         ...(primaryContextRef.current ? { primaryContext: primaryContextRef.current } : {}),
         ...(requiredSystemSkillRef.current ? { requiredSystemSkill: requiredSystemSkillRef.current } : {}),
@@ -587,16 +606,20 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [atPosition, setAtPosition] = useState<number | null>(null);
-  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath);
+  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath, sessionId);
   const chooseMention = (option: MentionOption) => {
-    if (option.kind !== 'agent' && option.kind !== 'thought') {
+    if (option.kind !== 'agent' && option.kind !== 'thought' && option.kind !== 'session') {
       mentionPicker.activateControl(option);
       return;
     }
     const text = inputValueRef.current;
     const end = textareaRef.current?.selectionStart ?? (atPosition ?? 0) + 1 + fileSearchQuery.length;
     if (atPosition === null || text[atPosition] !== '@' || end < atPosition + 1) return;
-    const token = option.kind === 'agent' ? agentMentionToken(option.value.agent.selector) : option.value.content;
+    const token = option.kind === 'agent'
+      ? agentMentionToken(option.value.agent.selector)
+      : option.kind === 'session'
+        ? sessionMentionToken(option.value.id)
+        : option.value.content;
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
     if (option.kind === 'agent') setAgentMentions(previous => [...previous.filter(item => item.agent.selector !== option.value.agent.selector), option.value]);
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);
@@ -834,7 +857,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     setShowPlusMenu,
     notifyUnsupportedImageFallback,
     onWorkspaceRefresh,
+    initialImages: restoredImages,
   });
+  useLayoutEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
 
   // Insert @references at cursor position or end of input
   // Uses inputValueRef for stable callback (avoids rebuilding on every input change)
@@ -932,13 +959,14 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     getQueryContext: () => ({ agentMentions: activeAgentSnapshots(inputValueRef.current, agentMentions), primaryContext, requiredSystemSkill }),
     getImages: () => [...images],
     clearWorkspaceBoundDraft: () => {
-      // Match `@<path>` tokens that target the workspace-managed `myagents_files/`
+      // Match `@<path>` tokens that target the workspace-managed `agenteam_files/`
+      // (or the legacy `myagents_files/`)
       // upload directory. Plain typed `@something` (not workspace-tied) survives.
       // Trailing whitespace after the token is also consumed (`\s*`) so a
-      // sequence like "@myagents_files/foo.pdf  " collapses fully — the
+      // sequence like "@agenteam_files/foo.pdf  " collapses fully — the
       // earlier `\s?` left a stray space behind in the multi-space case.
       const current = inputValueRef.current;
-      const pattern = /@myagents_files\/[^\s]+\s*/g;
+      const pattern = /@(?:agenteam_files|myagents_files)\/[^\s]+\s*/g;
       const stripped = current.replace(pattern, '');
       const strippedCount = (current.match(pattern) ?? []).length;
       if (strippedCount > 0) {
@@ -1388,6 +1416,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           override with `pointer-events-auto`. */}
       {!isLauncherMode && (
         <div className="pointer-events-none mb-2 flex w-full max-w-3xl items-end justify-end gap-2 empty:hidden">
+          {quotaProvider && (
+            <SubscriptionQuotaNotice
+              provider={quotaProvider}
+              onSwitchModel={() => {
+                if (showConfigLockedReason()) return;
+                setShowModelMenu(true);
+              }}
+            />
+          )}
           {agentStatusSlot}
           {queuedMessages.length > 0 && (
             <QueuedMessagesPanel
@@ -2135,6 +2172,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 dismissModelMenuLayer();
               }
             }}>
+              {/* 订阅额度（自取数，只显示本会话使用的订阅） */}
+              {quotaProvider && <SubscriptionQuotaIndicator provider={quotaProvider} />}
               {/* PRD 0.2.32 — context 用量指示器（自取数 slot，model 按钮左侧） */}
               {contextIndicator}
               {/* Model Dropdown with Provider Selector */}

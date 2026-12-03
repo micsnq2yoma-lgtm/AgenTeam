@@ -1,4 +1,7 @@
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
+import { readingFromClaudeRateLimit } from '../shared/subscriptionQuota';
+import { reportSubscriptionQuota } from './subscription-quota-reporter';
 import { sessionMessageToMessageWire } from './builtin-session/message-codec';
 import { projectMessagePage, type MessagePageRequest } from './session-transcript/message-page';
 import { captureChannelTurn, effectiveChannelDelivery, channelContextForInput, decorateChannelQuery, channelInputSource } from './session-core/channel-context';
@@ -52,13 +55,6 @@ import { isRejectedReloadAnchor, resolveEffectiveResumeAt } from './utils/rewind
 import { nativeResumeBoundaryRecoveryMessage } from '../shared/nativeResumeBoundary';
 import { attemptFileRewind, type FileRewindStatus } from './utils/rewind-file-result';
 import { summarizeSensitiveSdkMessage } from './utils/sdk-log-summary';
-import {
-  normalizeClaudeRateLimitInfo,
-  normalizeClaudeUsageResponse,
-  resolveExperimentalUsageMethod,
-  type SubscriptionQuotaRefreshOutcome,
-} from './usage/quota-normalize';
-import { reportQuotaReading } from './usage/usage-reporter';
 import { buildForkUuidRemap, remapStoredSdkUuids } from './utils/fork-remap';
 import { isBuiltinNativeUserRecord, resolveBuiltinUserAnchors } from './utils/builtin-user-anchors';
 import {
@@ -2482,29 +2478,6 @@ function resetTurnUsage(): void {
  * 标签语义；缺省 SDK 200K。**不**用 `ModelUsage.contextWindow` 覆盖 registry 命中的模型
  * （对 bridge 的第三方 builtin 模型只回 200K 默认，与 auto-compact 实际窗口失配）。
  */
-/**
- * User-initiated subscription quota refresh (Settings / chat quota strip
- * "刷新"). Calls the Claude SDK's EXPERIMENTAL usage method on the live Query
- * and reports the plan windows to the Rust quota store. Never runs in the
- * background and never shells out to `claude -p /usage`.
- */
-export async function refreshSubscriptionQuota(): Promise<SubscriptionQuotaRefreshOutcome> {
-  if (configState.currentProviderEnv) return 'unsupported';
-  const query = lifecycleState.query;
-  if (!query) return 'no-session';
-  const method = resolveExperimentalUsageMethod(query);
-  if (!method) return 'unsupported';
-  try {
-    const report = normalizeClaudeUsageResponse(await method({ skipBehaviors: true }));
-    if (!report) return 'unavailable';
-    reportQuotaReading(report);
-    return 'refreshed';
-  } catch (error) {
-    console.warn('[agent] subscription usage refresh failed:', error);
-    return 'unavailable';
-  }
-}
-
 async function broadcastBuiltinContextUsage(): Promise<void> {
   // **同步捕获** turn-末 state，再进入可能 await 的回落分支。`broadcastBuiltinContextUsage()`
   // 现在以 `void` 形式从 result 处理器 fire-and-forget；如果不抓快照，await 期间下一轮的
@@ -7651,7 +7624,7 @@ async function attachBuiltinMediaIfAny(
   }
   try {
     // workspace = agentDir → extracted images land in the unified
-    // `<workspace>/myagents_files/<tool-name>/` location (#293-followup).
+    // `<workspace>/agenteam_files/<tool-name>/` location (#293-followup).
     const ctx = { sessionId, toolUseId, workspace: agentDir };
     const attachments = [
       ...await buildBuiltinMediaAttachments(toolBlock.tool.name, contentStr, ctx),
@@ -9650,7 +9623,7 @@ export async function enqueueUserMessage(
     }
   } else if (hasImages && filteredImageCount > 0) {
     // Modality fallback (PRD prd_0.2.3_image_modality_file_fallback.md):
-    // model lacks image support → write the images into `<agentDir>/myagents_files/`
+    // model lacks image support → write the images into `<agentDir>/agenteam_files/`
     // and append `@<relative path>` to the user text so the model can choose
     // to Read them (or hand them to other tools). Mirrors the behaviour of
     // pasting non-image files in the Tab UI input. IM Bot path inherits this
@@ -9661,7 +9634,7 @@ export async function enqueueUserMessage(
     // still sees a non-empty user turn and the message isn't silently lost.
     let fallbackPaths: string[] = [];
     if (agentDir) {
-      const targetDir = join(agentDir, 'myagents_files');
+      const targetDir = join(agentDir, WORKSPACE_FILES_DIR);
       try {
         const written = await writeBase64FilesToAgentDir(
           resolvedImages!.map((img) => ({ name: img.name, content: img.data })),
@@ -9679,11 +9652,11 @@ export async function enqueueUserMessage(
       // Mirror the frontend non-image paste path (SimpleChatInput.tsx
       // /api/files/add-gitignore call): keep workspace-internal artifacts
       // out of git by default. PRD §6.4 explicitly calls for parity here.
-      ensureGitignorePattern(agentDir, 'myagents_files/');
+      ensureGitignorePattern(agentDir, WORKSPACE_FILES_GITIGNORE_PATTERN);
 
       const refs = fallbackPaths.map((p) => `@${p}`).join(' ');
       effectiveText = effectiveText ? `${effectiveText}\n\n${refs}` : refs;
-      console.log(`[agent] modality fallback: ${fallbackPaths.length} image(s) → myagents_files/ (model=${modelForFilter ?? '(unknown)'})`);
+      console.log(`[agent] modality fallback: ${fallbackPaths.length} image(s) → ${WORKSPACE_FILES_DIR}/ (model=${modelForFilter ?? '(unknown)'})`);
       broadcast('chat:attachments-fallback', {
         kind: 'image',
         count: fallbackPaths.length,
@@ -12460,10 +12433,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               ? new Date((rli.resetsAt as number) * 1000).toISOString()
               : 'n/a';
             console.log(`[agent][sdk] rate_limit: status=${rli.status} utilization=${pct}% type=${rli.rateLimitType} overage=${rli.isUsingOverage} threshold=${rli.surpassedThreshold} resets=${resets}`);
-            // Passive quota observation for the Anthropic subscription only
-            // (no providerEnv == SDK-native subscription auth).
-            if (!configState.currentProviderEnv) {
-              reportQuotaReading(normalizeClaudeRateLimitInfo(rli));
+            // The SDK sends this only for claude.ai subscription logins; a
+            // third-party provider env never draws on the Claude plan.
+            const providerId = configState.currentProviderEnv?.providerId;
+            if (!providerId || providerId === 'anthropic-sub') {
+              reportSubscriptionQuota([readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now())]);
             }
           }
         } else {

@@ -2809,7 +2809,7 @@ export const PRESET_MCP_SERVERS: McpServerDefinition[] = [
   {
     id: MANAGED_BROWSER_MCP_ID,
     name: '浏览器',
-    description: 'MyAgents 托管的 Chromium，支持多对话隔离与登录状态复用',
+    description: 'AgenTeam 托管的 Chromium，支持多对话隔离与登录状态复用',
     type: 'stdio',
     // Product-owned sentinel. Runtime adapters project only this preset to the
     // authenticated application Browser Host; it is never spawned as stdio.

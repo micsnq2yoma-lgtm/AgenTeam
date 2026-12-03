@@ -408,8 +408,6 @@ export interface SessionEngine {
   getStreamReplaySnapshot(options?: { includeHistory?: boolean }): SessionEngineStreamReplaySnapshot;
   getSessionConfigSnapshot(): SessionEngineConfigSnapshot;
   inspectRuntime?(runtime: RuntimeType): Promise<import('../../shared/types/runtime').RuntimeInspection | null>;
-  /** User-initiated subscription quota refresh; absent when the Runtime has no such source. */
-  refreshSubscriptionQuota?(): Promise<import('../usage/quota-normalize').SubscriptionQuotaRefreshOutcome>;
   getCurrentSessionContext(): SessionEngineCurrentContext;
   getSessionOrigin(sessionId: string): SessionOrigin | undefined;
   getCurrentTurnIdentity(): TurnIdentity | null;

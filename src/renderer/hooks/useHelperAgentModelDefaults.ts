@@ -2,7 +2,7 @@
 // picker and the helper Agent's persisted default model.
 //
 // The helper Agent is the AgentConfig bound to the `~/.agenteam/` workspace
-// (project marked `internal: true`, "MyAgents 诊断"). Like any other workspace
+// (project marked `internal: true`, "AgenTeam 诊断"). Like any other workspace
 // Agent, its `providerId` / `model` fields define the default picked when a
 // new helper session starts. This hook lets the overlay read those defaults
 // AND persist back into them when the user picks a different model — same

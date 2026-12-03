@@ -4,17 +4,6 @@ import type { UnifiedEvent } from './types';
 import { ClaudeCodeRuntime } from './claude-code';
 
 describe('Claude Code NDJSON log ownership', () => {
-  it('warns about rate limits only when the CLI reports rejected (allowed updates are not limits)', () => {
-    const runtime = new ClaudeCodeRuntime() as unknown as { parseLine(line: string): UnifiedEvent | null };
-    const frame = (status: string) => JSON.stringify({
-      type: 'rate_limit_event', uuid: 'u', session_id: 's',
-      rate_limit_info: { status, rateLimitType: 'five_hour', utilization: 0.4 },
-    });
-    expect(runtime.parseLine(frame('allowed'))).toBeNull();
-    expect(runtime.parseLine(frame('allowed_warning'))).toBeNull();
-    expect(runtime.parseLine(frame('rejected'))).toEqual({ kind: 'log', level: 'warn', message: 'Rate limited by API' });
-  });
-
   it('preserves local retraction and child supersedes before replacement content', () => {
     const runtime = new ClaudeCodeRuntime() as unknown as { parseLine(line: string): UnifiedEvent | UnifiedEvent[] | null };
     const parse = (frame: unknown) => runtime.parseLine(JSON.stringify(frame));

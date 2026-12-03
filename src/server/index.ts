@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIRS } from '../shared/workspaceFilesDir';
 import { createMemoryUpdateDispatchGuard } from './session-engine/memory-update-admission';
 import { logsExportZipName } from './logs-export';
 import { hasRecentSessionActivity } from './session-core/session-activity-policy';
@@ -4596,7 +4597,7 @@ async function main() {
             );
           }
 
-          // Security: allow reading from workspace/myagents_files/{generated_images,temp}/ or legacy paths
+          // Security: allow reading from workspace/{agenteam_files,myagents_files}/{generated_images,temp}/ or legacy paths
           const resolvedPath = resolve(imagePath);
           const legacyDir = join(homedir(), '.agenteam', 'generated');
           const legacyDirSep = legacyDir.endsWith(sep)
@@ -4605,8 +4606,10 @@ async function main() {
           // New unified paths + backward compat with myagents-generated/images/
           const allowedDirs = currentAgentDir
             ? [
-                join(currentAgentDir, 'myagents_files', 'generated_images'),
-                join(currentAgentDir, 'myagents_files', 'temp'),
+                ...WORKSPACE_FILES_DIRS.flatMap((dir) => [
+                  join(currentAgentDir, dir, 'generated_images'),
+                  join(currentAgentDir, dir, 'temp'),
+                ]),
                 join(currentAgentDir, 'myagents-generated', 'images'), // backward compat
               ]
             : [];
@@ -4670,7 +4673,7 @@ async function main() {
             );
           }
 
-          // Security: allow reading from workspace/myagents_files/generated_audio/ or legacy paths
+          // Security: allow reading from workspace/{agenteam_files,myagents_files}/generated_audio/ or legacy paths
           const resolvedPath = resolve(audioPath);
           const legacyAudioDir = join(
             homedir(),
@@ -4683,7 +4686,7 @@ async function main() {
           // New unified path + backward compat with myagents-generated/audio/
           const allowedAudioDirs = currentAgentDir
             ? [
-                join(currentAgentDir, 'myagents_files', 'generated_audio'),
+                ...WORKSPACE_FILES_DIRS.map((dir) => join(currentAgentDir, dir, 'generated_audio')),
                 join(currentAgentDir, 'myagents-generated', 'audio'), // backward compat
               ]
             : [];
@@ -6793,7 +6796,7 @@ async function main() {
             return jsonResponse(
               {
                 success: false,
-                error: `${folderName} is a required MyAgents system skill and cannot be disabled`,
+                error: `${folderName} is a required AgenTeam system skill and cannot be disabled`,
               },
               409,
             );
@@ -9493,13 +9496,6 @@ async function main() {
       // `configSnapshotAt` is ALWAYS stamped here at write time, not passed
       // through the wire — the marker reflects when the freeze committed,
       // not when Rust composed the payload.
-      // POST /api/session/quota-refresh — user-initiated subscription quota
-      // refresh through the active Runtime adapter (usage_and_quota.md).
-      if (pathname === '/api/session/quota-refresh' && request.method === 'POST') {
-        const outcome = await getSessionEngine().refreshSubscriptionQuota?.() ?? 'unsupported';
-        return jsonResponse({ success: true, outcome });
-      }
-
       if (pathname === '/api/session/freeze' && request.method === 'POST') {
         try {
           const raw = (await request.json()) as Record<string, unknown>;
@@ -11178,7 +11174,7 @@ description: >
             {
               success: false,
               code: 'INTERNAL_CALLER_REQUIRED',
-              error: 'Internal MyAgents caller identity is required.',
+              error: 'Internal AgenTeam caller identity is required.',
             },
             401,
           );

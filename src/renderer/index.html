@@ -10,7 +10,9 @@
     <script>
       (function () {
         var root = document.documentElement;
-        var themeId = 'myagents-light';
+        var themeId = 'agenteam-light';
+        // Theme IDs saved under the upstream product name (LEGACY_THEME_IDS in src/shared/theme.ts).
+        var legacyThemeIds = { 'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light' };
         var appearanceMode = 'system';
         function applySelection(id, mode) {
           var systemDark = false;
@@ -32,10 +34,11 @@
           if (raw) {
             var snapshot = JSON.parse(raw);
             if (snapshot && (snapshot.version === 1 || snapshot.version === 2)) {
-              var storedThemeId = typeof snapshot.themeId === 'string' ? snapshot.themeId.trim() : '';
+              var rawThemeId = typeof snapshot.themeId === 'string' ? snapshot.themeId.trim() : '';
+              var storedThemeId = legacyThemeIds[rawThemeId] || rawThemeId;
               var explicitTheme = snapshot.version === 2
                 ? snapshot.themeSelectionExplicit === true
-                : storedThemeId !== '' && storedThemeId !== 'myagents-default';
+                : storedThemeId !== '' && storedThemeId !== 'agenteam-default';
               if (explicitTheme && storedThemeId) themeId = storedThemeId;
               if (snapshot.appearanceMode === 'light' || snapshot.appearanceMode === 'dark' || snapshot.appearanceMode === 'system') {
                 appearanceMode = snapshot.appearanceMode;

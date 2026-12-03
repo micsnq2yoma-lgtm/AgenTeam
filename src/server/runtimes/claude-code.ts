@@ -6,6 +6,7 @@
 // System prompt: --append-system-prompt-file (file-based; inline would be silently truncated by cmd.exe on Windows)
 // Session: --session-id / --resume
 
+import { readingFromClaudeRateLimit } from '../../shared/subscriptionQuota';
 import { spawn, type Subprocess } from '../utils/subprocess';
 import { writeFileSync , existsSync, unlinkSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
@@ -18,8 +19,6 @@ import { ensureDirSync } from '../utils/fs-utils';
 import { ensureShellPath } from '../utils/shell';
 import { killWithEscalation } from './utils/kill-with-escalation';
 import { withLogContext } from '../logger-context';
-import { normalizeClaudeRateLimitInfo } from '../usage/quota-normalize';
-import { reportQuotaReading } from '../usage/usage-reporter';
 
 /**
  * Build CC CLI message content — string for text-only, array of content blocks for images+text.
@@ -856,15 +855,11 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       }
 
       case 'rate_limit_event': {
-        // The CLI emits this on EVERY quota change, including `allowed`
-        // (plain utilization updates). Only a `rejected` status is an actual
-        // rate limit worth a warning; every reading feeds the quota store.
-        const info = msg.rate_limit_info;
-        reportQuotaReading(normalizeClaudeRateLimitInfo(info));
-        const status = info && typeof info === 'object' ? (info as Record<string, unknown>).status : undefined;
-        return status === 'rejected'
-          ? { kind: 'log', level: 'warn', message: 'Rate limited by API' }
-          : null;
+        // Claude Code sends this on every quota change, not only when a
+        // request is refused; it is a reading for the quota panel, never a
+        // warning by itself.
+        const reading = readingFromClaudeRateLimit(msg.rate_limit_info, 'claude-code', Date.now());
+        return reading ? { kind: 'subscription_quota', readings: [reading] } : null;
       }
 
       default:

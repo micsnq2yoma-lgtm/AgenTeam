@@ -47,7 +47,7 @@ window.setOptions=value=>{options=value;render()};
 
 const compiler=await compile(await readFile(resolve(root,'src/renderer/index.css'),'utf8'),{base:resolve(root,'src/renderer'),onDependency(){}});
 const appCss=compiler.build(['overflow-x-auto','max-w-full','min-w-0','break-words','text-xs','italic','overflow-hidden','rounded-lg','border','border-[var(--line)]','bg-[var(--paper-elevated)]','shadow-xl']);
-const themeCss=await readFile(resolve(root,'src/renderer/theme/themes/myagents-default.css'),'utf8');
+const themeCss=await readFile(resolve(root,'src/renderer/theme/themes/agenteam-default.css'),'utf8');
 let mathCss=await readFile(resolve(root,'node_modules/katex/dist/katex.min.css'),'utf8');
 for(const font of new Set([...mathCss.matchAll(/url\((fonts\/[^)]+)\)/g)].map(match=>match[1]))) {
  const bytes=await readFile(resolve(root,'node_modules/katex/dist',font));

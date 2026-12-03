@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  normalizeClaudeRateLimitInfo,
-  normalizeClaudeUsageResponse,
-  normalizeCodexRateLimits,
-  resolveExperimentalUsageMethod,
-} from './quota-normalize';
 import { buildTurnModelUsage, successfulTurnUsageReport } from './usage-reporter';
 
 describe('successfulTurnUsageReport', () => {
@@ -53,72 +47,5 @@ describe('successfulTurnUsageReport', () => {
     const text = JSON.stringify(report);
     expect(Object.keys(report).sort()).toEqual(['completedAtMs', 'models', 'providerId', 'runtime', 'source', 'turnId']);
     expect(text).not.toMatch(/key|token"|secret|bearer|authorization/i);
-  });
-});
-
-describe('quota normalizers', () => {
-  it('maps a Claude rate_limit_event (fraction, unix seconds) to percent and ms', () => {
-    expect(normalizeClaudeRateLimitInfo({
-      status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.834, resetsAt: 1_764_633_600,
-      overageDisabledReason: 'out_of_credits',
-    })).toEqual({
-      providerId: 'anthropic-sub',
-      source: 'claude-rate-limit-event',
-      windows: [{ window: 'five_hour', utilization: 83.4, status: 'warning', resetsAtMs: 1_764_633_600_000 }],
-    });
-    expect(normalizeClaudeRateLimitInfo({ status: 'allowed' })).toBeNull();
-    expect(normalizeClaudeRateLimitInfo(null)).toBeNull();
-  });
-
-  it('maps the experimental usage response only when plan limits apply', () => {
-    expect(normalizeClaudeUsageResponse({ rate_limits_available: false, rate_limits: null })).toBeNull();
-    expect(normalizeClaudeUsageResponse({
-      subscription_type: 'max',
-      rate_limits_available: true,
-      rate_limits: {
-        five_hour: { utilization: 12, resets_at: '2026-12-01T12:00:00Z' },
-        seven_day: { utilization: 100, resets_at: null },
-        seven_day_opus: null,
-      },
-    })).toEqual({
-      providerId: 'anthropic-sub',
-      source: 'claude-usage-refresh',
-      planType: 'max',
-      windows: [
-        { window: 'five_hour', utilization: 12, resetsAtMs: Date.parse('2026-12-01T12:00:00Z') },
-        { window: 'seven_day', utilization: 100, status: 'rejected' },
-      ],
-    });
-  });
-
-  it('maps Codex 0.171.0 sparse rateLimits snapshots and drops account details', () => {
-    const report = normalizeCodexRateLimits({
-      rateLimits: {
-        limitId: 'codex',
-        planType: 'plus',
-        primary: { usedPercent: 85, windowDurationMins: 300, resetsAt: 1_764_633_600 },
-        secondary: { usedPercent: 10, windowDurationMins: 10_080 },
-        credits: { balance: '12.00', hasCredits: true, unlimited: false },
-      },
-    });
-    expect(report).toEqual({
-      providerId: 'codex-sub',
-      source: 'codex-rate-limits',
-      planType: 'plus',
-      windows: [
-        { window: 'five_hour', utilization: 85, status: 'warning', resetsAtMs: 1_764_633_600_000, windowMinutes: 300 },
-        { window: 'seven_day', utilization: 10, status: 'allowed', windowMinutes: 10_080 },
-      ],
-    });
-    expect(JSON.stringify(report)).not.toContain('balance');
-    expect(normalizeCodexRateLimits({ rateLimits: { primary: null } })).toBeNull();
-  });
-
-  it('finds the experimental usage method under its current or a renamed name', async () => {
-    const current = { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => 'v1' };
-    expect(await resolveExperimentalUsageMethod(current)?.()).toBe('v1');
-    class Renamed { usage() { return Promise.resolve('v2'); } }
-    expect(await resolveExperimentalUsageMethod(new Renamed())?.()).toBe('v2');
-    expect(resolveExperimentalUsageMethod({ getContextUsage: () => 1 })).toBeUndefined();
   });
 });

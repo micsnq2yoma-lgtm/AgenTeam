@@ -1,5 +1,5 @@
 /**
- * Host-side reporter into the Rust usage ledger / quota store
+ * Host-side reporter into the Rust usage ledger
  * (`src-tauri/src/usage_ledger.rs`) over the existing Management API.
  *
  * - Fire-and-forget, off the request path: a failed report is logged and
@@ -12,7 +12,6 @@
  */
 import { managementApi } from '../utils/management-api-client';
 import { currentSessionActivityToken } from '../session-engine/activity-reporter';
-import type { QuotaReport } from './quota-normalize';
 
 export interface ModelTokenUsage {
   model: string;
@@ -131,11 +130,6 @@ function post(path: string, body: Record<string, unknown>, label: string): void 
 export function reportTurnUsage(report: TurnUsageReport | null): void {
   if (!report || !report.turnId || report.models.length === 0) return;
   post('/api/usage/turn', { ...report }, 'turn usage');
-}
-
-export function reportQuotaReading(report: QuotaReport | null): void {
-  if (!report || report.windows.length === 0) return;
-  post('/api/usage/quota', { ...report }, 'quota');
 }
 
 /** Test-only: wait for queued reports. */

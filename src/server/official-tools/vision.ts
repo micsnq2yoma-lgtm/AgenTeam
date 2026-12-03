@@ -40,7 +40,7 @@ const DEFAULT_VISION_PROMPT = [
 ].join(' ');
 
 const SYSTEM_PROMPT = [
-  'You are MyAgents Vision Helper.',
+  'You are AgenTeam Vision Helper.',
   'Your job is to inspect the provided images and produce precise textual observations for another AI agent.',
   'Do not invent details. If something is unclear, say so.',
 ].join('\n');
@@ -98,11 +98,11 @@ export function getVisionToolReadme(): string {
 Usage:
   agenteam vision analyze --image <path> [--image <path> ...] [--prompt "..."] [--json]
   agenteam vision analyze --image <path> --prompt-file <workspace-relative-text-file>
-  agenteam vision analyze --image @myagents_files/screenshot.png --prompt "Read the error message"
+  agenteam vision analyze --image @agenteam_files/screenshot.png --prompt "Read the error message"
   agenteam vision readme
 
-The tool only accepts local image paths inside the current MyAgents workspace.
-Use @myagents_files/... paths when the conversation shows attached images as
+The tool only accepts local image paths inside the current AgenTeam workspace.
+Use @agenteam_files/... paths when the conversation shows attached images as
 workspace references. URLs are not supported.
 
 For long or quoted inspection instructions, write a text file inside the current
@@ -115,7 +115,7 @@ export async function analyzeImages(input: VisionAnalyzeInput): Promise<VisionAn
   const workspacePath = input.workspacePath?.trim();
   if (!workspacePath) {
     throw new VisionToolError('No current workspace is available for image path resolution.', 400, {
-      message: 'Run this command from an active MyAgents session with a workspace.',
+      message: 'Run this command from an active AgenTeam session with a workspace.',
     });
   }
   const enabledIds = getEffectiveOfficialToolIdsForSession(

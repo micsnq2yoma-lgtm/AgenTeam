@@ -30,6 +30,9 @@ impl Default for ThemeBootstrapSelection {
     }
 }
 
+/// Mirrors CANONICAL_THEME_ID / DEFAULT_THEME_ID in src/shared/theme.ts.
+const CANONICAL_THEME_ID: &str = "agenteam-default";
+const DEFAULT_THEME_ID: &str = "agenteam-light";
 fn normalize_theme_fields(config: &mut serde_json::Value) {
     let Some(object) = config.as_object_mut() else {
         return;
@@ -45,22 +48,29 @@ fn normalize_theme_fields(config: &mut serde_json::Value) {
         .filter(|value| matches!(*value, "system" | "light" | "dark"));
     let appearance_mode = current_mode.or(legacy_mode).unwrap_or("system").to_owned();
 
+    // IDs saved under the upstream product name map to their current IDs;
+    // keep in step with LEGACY_THEME_IDS in src/shared/theme.ts.
     let stored_theme_id = object
         .get("themeId")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
+        .map(|value| match value {
+            "myagents-default" => CANONICAL_THEME_ID,
+            "myagents-light" => DEFAULT_THEME_ID,
+            other => other,
+        })
         .map(str::to_owned);
     let theme_selection_explicit = stored_theme_id.as_ref().is_some_and(|theme_id| {
         object
             .get("themeSelectionExplicit")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(theme_id != "myagents-default")
+            .unwrap_or(theme_id != CANONICAL_THEME_ID)
     });
     let theme_id = if theme_selection_explicit {
-        stored_theme_id.unwrap_or_else(|| "myagents-light".to_owned())
+        stored_theme_id.unwrap_or_else(|| DEFAULT_THEME_ID.to_owned())
     } else {
-        "myagents-light".to_owned()
+        DEFAULT_THEME_ID.to_owned()
     };
 
     object.insert(
@@ -332,7 +342,7 @@ mod theme_tests {
         assert_eq!(
             config,
             json!({
-                "themeId": "myagents-light",
+                "themeId": "agenteam-light",
                 "themeSelectionExplicit": false,
                 "appearanceMode": "dark",
                 "other": 42
@@ -356,7 +366,7 @@ mod theme_tests {
         let mut invalid = json!({ "theme": "sepia", "themeId": "" });
         normalize_theme_fields(&mut invalid);
         assert_eq!(invalid["appearanceMode"], "system");
-        assert_eq!(invalid["themeId"], "myagents-light");
+        assert_eq!(invalid["themeId"], "agenteam-light");
         assert_eq!(invalid["themeSelectionExplicit"], false);
 
         let mut explicit_canonical = json!({
@@ -364,8 +374,23 @@ mod theme_tests {
             "themeSelectionExplicit": true
         });
         normalize_theme_fields(&mut explicit_canonical);
-        assert_eq!(explicit_canonical["themeId"], "myagents-default");
+        // A legacy explicit choice keeps the same Theme under its current ID.
+        assert_eq!(explicit_canonical["themeId"], "agenteam-default");
         assert_eq!(explicit_canonical["themeSelectionExplicit"], true);
+    }
+
+    #[test]
+    fn upstream_theme_ids_map_to_current_ids() {
+        let mut light = json!({ "themeId": "myagents-light", "themeSelectionExplicit": true });
+        normalize_theme_fields(&mut light);
+        assert_eq!(light["themeId"], "agenteam-light");
+        assert_eq!(light["themeSelectionExplicit"], true);
+
+        // An auto-materialized legacy canonical ID still means "follow the default".
+        let mut materialized = json!({ "themeId": "myagents-default" });
+        normalize_theme_fields(&mut materialized);
+        assert_eq!(materialized["themeId"], "agenteam-light");
+        assert_eq!(materialized["themeSelectionExplicit"], false);
     }
 
     #[test]

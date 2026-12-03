@@ -6,15 +6,15 @@ import { absolutelyThemeManifest } from './absolutely';
 import { codexThemeManifest } from './codex';
 import { defaultBlackThemeManifest } from './default-black';
 import { linearThemeManifest } from './linear';
-import { myAgentsLightThemeManifest } from './myagents-light';
-import { myAgentsDefaultTheme } from './myagents-default';
+import { agenTeamLightThemeManifest } from './agenteam-light';
+import { agenTeamDefaultTheme } from './agenteam-default';
 import { createPresetTheme } from './preset-theme';
 import { proofThemeManifest } from './proof';
 import { raycastThemeManifest } from './raycast';
 import { sageThemeManifest } from './sage';
 
 const manifests = [
-  myAgentsLightThemeManifest,
+  agenTeamLightThemeManifest,
   sageThemeManifest,
   absolutelyThemeManifest,
   linearThemeManifest,
@@ -50,30 +50,30 @@ describe('production-minified preset Theme Registry', () => {
         { loader: 'css', minify: true },
       );
       const registry = new ThemeRegistry(
-        [myAgentsDefaultTheme],
+        [agenTeamDefaultTheme],
         [
           {
             id: defaultBlackThemeManifest.id,
             create: () => ({
               ...defaultBlackThemeManifest,
               stylesheetText: defaultBlackStylesheetText,
-              hero: myAgentsDefaultTheme.hero,
-              schemes: myAgentsDefaultTheme.schemes,
+              hero: agenTeamDefaultTheme.hero,
+              schemes: agenTeamDefaultTheme.schemes,
             }),
           },
           ...factories,
         ],
         [
-          myAgentsLightThemeManifest.id,
-          myAgentsDefaultTheme.id,
+          agenTeamLightThemeManifest.id,
+          agenTeamDefaultTheme.id,
           defaultBlackThemeManifest.id,
           ...manifests.slice(1).map(manifest => manifest.id),
         ],
       );
 
       expect(registry.getProductionIds()).toEqual([
-        'myagents-light',
-        'myagents-default',
+        'agenteam-light',
+        'agenteam-default',
         'default-black',
         ...manifests.slice(1).map(manifest => manifest.id),
       ]);

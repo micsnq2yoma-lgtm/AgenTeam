@@ -204,7 +204,7 @@ fn job_spec(
 
 fn maintenance_prompt(skill_name: &str, workspace_path: &str) -> String {
     format!(
-        "Use the {} skill to maintain long-term memory for this workspace.\n\nWorkspace: `{}`\n\nConstraints:\n- Only inspect and edit memory-related files unless the skill explicitly requires a small supporting read.\n- If this workspace is a git repository, commit only the memory-related files changed by this run.\n- Do not push.\n- First understand this workspace's existing memory architecture and follow its file roles and paths. Create missing files when necessary for the work, consistent with that architecture; different naming or layering does not require the MyAgents default file set.",
+        "Use the {} skill to maintain long-term memory for this workspace.\n\nWorkspace: `{}`\n\nConstraints:\n- Only inspect and edit memory-related files unless the skill explicitly requires a small supporting read.\n- If this workspace is a git repository, commit only the memory-related files changed by this run.\n- Do not push.\n- First understand this workspace's existing memory architecture and follow its file roles and paths. Create missing files when necessary for the work, consistent with that architecture; different naming or layering does not require the AgenTeam default file set.",
         skill_name, workspace_path
     )
 }
@@ -500,7 +500,7 @@ async fn backfill_system_maintenance_session_markers(
     }
 
     let myagents_dir = crate::app_dirs::myagents_data_dir()
-        .ok_or_else(|| "无法定位 MyAgents 数据目录".to_string())?;
+        .ok_or_else(|| "无法定位 AgenTeam 数据目录".to_string())?;
     let sessions_path = myagents_dir.join("sessions.json");
     let tmp_path = myagents_dir.join("sessions.json.tmp");
     let lock_path = myagents_dir.join("sessions.lock");

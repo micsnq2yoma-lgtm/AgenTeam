@@ -5,6 +5,7 @@
 // SDK + zod loaded lazily inside createEdgeTtsServer() via dynamic import.
 // configureEdgeTts is a plain export that builtin-mcp-meta.ts references
 // via a lazy proxy — no eager SDK eval. No validate() (free service).
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../shared/workspaceFilesDir';
 import { existsSync , writeFileSync } from 'fs';
 import { ensureGitignorePattern } from '../utils/gitignore';
 import { join } from 'path';
@@ -70,11 +71,11 @@ export function clearEdgeTtsConfig(): void {
 function getGeneratedAudioDir(): string {
   const workspace = edgeTtsConfig?.workspace;
   const dir = workspace
-    ? join(workspace, 'myagents_files', 'generated_audio')
+    ? join(workspace, WORKSPACE_FILES_DIR, 'generated_audio')
     : join(homedir(), '.agenteam', 'generated_audio');
   if (!existsSync(dir)) {
     ensureDirSync(dir);
-    if (workspace) ensureGitignorePattern(workspace, 'myagents_files/');
+    if (workspace) ensureGitignorePattern(workspace, WORKSPACE_FILES_GITIGNORE_PATTERN);
   }
   return dir;
 }

@@ -103,6 +103,8 @@ where
     let cancel: event_consumer::CancelFlag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let retire_when_idle: event_consumer::CancelFlag =
         Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let preserve_producer: event_consumer::CancelFlag =
+        Arc::new(std::sync::atomic::AtomicBool::new(false));
     let reply_router = reply_router::shared_router(pending_approvals, pending_questions);
     reply_router.lock().await.set_lifecycle(
         Arc::clone(&cancel),
@@ -120,6 +122,7 @@ where
         event_consumer::ConsumerLifetime {
             cancel: Arc::clone(&cancel),
             retire_when_idle: Arc::clone(&retire_when_idle),
+            preserve_producer: Arc::clone(&preserve_producer),
             manager: sidecar_manager.clone(),
             generation: sidecar_generation,
         },
@@ -130,6 +133,7 @@ where
         ImConsumerHandle {
             retire_when_idle,
             cancel,
+            preserve_producer,
             reply_router: Arc::clone(&reply_router),
             sidecar_port,
             sidecar_session_id: sidecar_session_id.to_string(),

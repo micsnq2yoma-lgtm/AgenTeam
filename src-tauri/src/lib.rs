@@ -29,6 +29,8 @@ pub mod floating_ball;
 pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
+pub mod hub_account;
+pub mod subscription_quota;
 pub mod i18n;
 pub mod im;
 pub mod inbox;
@@ -148,7 +150,7 @@ enum NavDecision {
 }
 
 // Native startup surface only. The canonical values remain the Theme's
-// `--paper` tokens in myagents-default.css; the unit guard below fails if this
+// `--paper` tokens in agenteam-default.css; the unit guard below fails if this
 // platform projection drifts. Keeping the surface to one flat token avoids
 // duplicating the actual Theme palette or material system in Rust.
 const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
@@ -547,6 +549,15 @@ pub fn run() {
             grok_auth::cmd_grok_verify_account,
             grok_auth::cmd_grok_fetch_models,
             grok_auth::cmd_grok_logout,
+            hub_account::cmd_hub_account_status,
+            hub_account::cmd_hub_set_base_url,
+            hub_account::cmd_hub_send_code,
+            hub_account::cmd_hub_verify_code,
+            hub_account::cmd_hub_logout,
+            hub_account::cmd_hub_skills_state,
+            hub_account::cmd_hub_skills_sync,
+            hub_account::cmd_hub_skill_install,
+            subscription_quota::cmd_subscription_quota_state,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
             cliproxy::cmd_cliproxy_cancel,
@@ -591,7 +602,6 @@ pub fn run() {
             session_activity::cmd_session_activity_snapshot,
             session_activity::cmd_acknowledge_session_result,
             usage_ledger::cmd_usage_ledger_rows,
-            usage_ledger::cmd_usage_quota_snapshot,
             cron_task::commands::cmd_get_session_cron_task,
             session_goal::commands::cmd_create_session_goal,
             session_goal::commands::cmd_get_session_goal,
@@ -950,6 +960,9 @@ pub fn run() {
             // calls (extremely early startup) fall back to a synchronous
             // append protected by a mutex.
             logger::init_buffered_writer();
+            // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
+            // never blocks startup).
+            hub_account::start_background_skill_sync();
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut milestones = record_analytics::subscribe();
@@ -1529,8 +1542,8 @@ pub fn run() {
             }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
-            // Usage ledger + subscription quota store: the single persistence
-            // owner for token usage and quota readings (usage_ledger.rs).
+            // Usage ledger: the single persistence owner for per-turn token
+            // usage (usage_ledger.rs). Quota lives in subscription_quota.rs.
             if let Some(data_dir) = app_dirs::myagents_data_dir() {
                 let ledger = std::sync::Arc::new(usage_ledger::UsageLedger::open(
                     data_dir.join("usage"),
@@ -2164,7 +2177,7 @@ mod nav_guard_tests {
 
     #[test]
     fn native_bootstrap_surface_tracks_canonical_theme_paper_tokens() {
-        let css = include_str!("../../src/renderer/theme/themes/myagents-default.css");
+        let css = include_str!("../../src/renderer/theme/themes/agenteam-default.css");
 
         fn paper_color(css: &str, scheme: &str) -> Color {
             let selector = format!("html[data-color-scheme='{scheme}'],");
@@ -2205,7 +2218,7 @@ mod nav_guard_tests {
             "main",
         );
         assert!(script.contains("if (themeSelectionExplicit) themeId = storedThemeId"));
-        assert!(script.contains("let themeId = 'myagents-light'"));
+        assert!(script.contains("let themeId = 'agenteam-light'"));
         assert!(script.contains("appearanceMode: \"dark\""));
         assert!(!script.contains(THEME_BOOTSTRAP_APPEARANCE_MARKER));
         assert!(!script.contains(THEME_BOOTSTRAP_RUN_ID_MARKER));

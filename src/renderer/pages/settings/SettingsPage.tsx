@@ -205,6 +205,7 @@ import { SkillsAgentsSection } from './sections/SkillsAgentsSection';
 import { ProviderDefaultsSection } from './sections/ProviderDefaultsSection';
 import { ToolboxSection } from './sections/ToolboxSection';
 import { ExternalCliSettingsSection } from './sections/ExternalCliSettingsSection';
+import { HubAccountSection } from './sections/HubAccountSection';
 import codexModelSelectorOnboarding from '@/assets/onboarding/codex-model-selector.png';
 
 type ManagedCodexLoginStatus =
@@ -3989,6 +3990,9 @@ export default function Settings({
 
   const renderManagedCodexDetailsDialog = () => {
     if (!managedCodexDetailsOpen) return null;
+    const managedCodexProvider = providers.find(
+      (provider) => provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID,
+    );
     const install = config.managedCodexRuntimeInstall;
     const auth = config.managedCodexAuth;
     const runtimeVersion =
@@ -4159,6 +4163,34 @@ export default function Settings({
                 </p>
               )}
             </section>
+
+            {/* 自定义默认设置: same config and fallback rules as every other provider. */}
+            {managedCodexProvider && (
+              <div className="border-t border-[var(--line-subtle)] pt-5">
+                <ProviderDefaultsSection
+                  provider={managedCodexProvider}
+                  isDefaultProvider={config.defaultProviderId === managedCodexProvider.id}
+                  defaultModel={config.providerPrimaryModels?.[managedCodexProvider.id] ?? managedCodexProvider.primaryModel}
+                  defaultEffort={config.providerDefaultReasoningEfforts?.[managedCodexProvider.id]}
+                  onDefaultProviderChange={(isDefault) => {
+                    void updateConfig({ defaultProviderId: isDefault ? managedCodexProvider.id : undefined })
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                  onDefaultModelChange={(model) => {
+                    void savePrimaryModel(managedCodexProvider.id, model)
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                  onDefaultEffortChange={(effort) => {
+                    void saveProviderDefaultReasoningEffort(managedCodexProvider.id, effort)
+                      .then(() => refreshConfig())
+                      .then(() => toast.success(tSettings('providers.defaults.saved')))
+                      .catch(() => toast.error(tSettings('providers.defaults.saveFailed')));
+                  }}
+                />
+              </div>
+            )}
           </div>
         </div>
       </OverlayBackdrop>
@@ -4741,6 +4773,8 @@ export default function Settings({
 
         {activeSection === 'external-cli' && <ExternalCliSettingsSection />}
 
+        {mode === 'settings' && activeSection === 'hub-account' && <HubAccountSection />}
+
         {mode === 'settings' && activeSection === 'agent-network' && (
           <AgentNetworkSettingsSection isActive={isActive} />
         )}
@@ -4958,7 +4992,7 @@ export default function Settings({
 
         {/* Other sections use narrower layout */}
         <div
-          className={`mx-auto max-w-xl px-8 py-8 ${['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network'].includes(activeSection) ? 'hidden' : ''}`}
+          className={`mx-auto max-w-xl px-8 py-8 ${['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network', 'hub-account'].includes(activeSection) ? 'hidden' : ''}`}
         >
           {activeSection === 'shortcuts' && (
             <div className="space-y-6">

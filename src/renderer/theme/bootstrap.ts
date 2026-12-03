@@ -1,5 +1,6 @@
 import {
   CANONICAL_THEME_ID,
+  migrateLegacyThemeId,
   DEFAULT_APPEARANCE_MODE,
   DEFAULT_THEME_ID,
   normalizeAppearanceMode,
@@ -29,7 +30,7 @@ export function parseThemeBootstrapSnapshot(raw: string | null): ThemeBootstrapS
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (parsed.version !== 1 && parsed.version !== THEME_BOOTSTRAP_VERSION) return null;
     const storedThemeId = typeof parsed.themeId === 'string' && parsed.themeId.trim().length > 0
-      ? parsed.themeId.trim()
+      ? migrateLegacyThemeId(parsed.themeId.trim())
       : undefined;
     const themeSelectionExplicit = storedThemeId !== undefined && (
       parsed.version === THEME_BOOTSTRAP_VERSION

@@ -14,7 +14,9 @@ pub(super) struct ModelMenu {
 pub(super) fn management_command(text: &str) -> Option<&str> {
     let name = text.split_whitespace().next()?.split('@').next()?;
     match name {
-        "/new" | "/model" | "/provider" | "/mode" | "/status" | "/help" | "/start" => Some(name),
+        "/new" | "/model" | "/project" | "/provider" | "/mode" | "/status" | "/help" | "/start" => {
+            Some(name)
+        }
         _ => None,
     }
 }
@@ -358,9 +360,70 @@ mod tests {
     fn management_commands_are_exact_and_include_private_welcome() {
         assert_eq!(management_command("/model 2"), Some("/model"));
         assert_eq!(management_command("/new@my_bot"), Some("/new"));
+        assert_eq!(management_command("/project"), Some("/project"));
+        assert_eq!(management_command("/project 2"), Some("/project"));
+        assert_eq!(management_command("/project@my_bot 3"), Some("/project"));
+        assert_eq!(management_command("/projectXYZ"), None);
         assert_eq!(management_command("/modelXYZ"), None);
         assert_eq!(management_command("please /model 2"), None);
+        assert_eq!(management_command("please /project 2"), None);
         assert_eq!(management_command("/start"), Some("/start"));
+    }
+
+    #[test]
+    fn status_reply_formats_title_fallback_and_actual_model_variants() {
+        // 1. Named session + actual model matches saved model → no extra actual line.
+        let same_model = json!({
+            "configSnapshotAt": "2026-12-03T00:00:00Z",
+            "title": "重构登录流程",
+            "model": "claude-sonnet-4-6",
+            "lastContextUsage": { "model": "claude-sonnet-4-6" }
+        });
+        let text = format_status_reply(Some("AgenTeam"), "abcdef1234567890", &same_model);
+        assert_eq!(
+            text,
+            "📁 项目：AgenTeam\n💬 对话：重构登录流程\n🤖 模型：claude-sonnet-4-6\n发送 /model 调整模型，/new 开始新对话，/project 切换项目。"
+        );
+
+        // 2. Untitled ("New Chat") + actual model differs from saved model → short ID + actual line.
+        let diff_model = json!({
+            "configSnapshotAt": "2026-12-03T00:00:00Z",
+            "title": "New Chat",
+            "model": "gpt-5",
+            "runtimeUsageTotals": { "model": "gpt-5.2-codex" }
+        });
+        let text = format_status_reply(Some("Backend"), "12345678-aaaa-bbbb", &diff_model);
+        assert!(text.contains("📁 项目：Backend"));
+        assert!(text.contains("💬 对话：12345678"));
+        assert!(text.contains("🤖 模型：gpt-5\n   本轮实际：gpt-5.2-codex"));
+
+        // 3. Saved model missing ("默认") + actual model from assistant message usage → shows actual line.
+        let default_saved = json!({
+            "configSnapshotAt": "2026-12-03T00:00:00Z",
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "usage": { "model": "claude-opus-4-6" } }
+            ]
+        });
+        let text = format_status_reply(Some("Alpha"), "998877665544", &default_saved);
+        assert!(text.contains("💬 对话：99887766"));
+        assert!(text.contains("🤖 模型：默认\n   本轮实际：claude-opus-4-6"));
+
+        // 4. Actual model missing → never guess, no actual line.
+        let missing_actual = json!({
+            "configSnapshotAt": "2026-12-03T00:00:00Z",
+            "title": "调研任务",
+            "model": "claude-sonnet-4-6"
+        });
+        let text = format_status_reply(Some("Alpha"), "998877665544", &missing_actual);
+        assert!(!text.contains("本轮实际"));
+
+        // 5. Legacy session without configSnapshotAt preserves original guidance.
+        let legacy = json!({ "title": "旧对话", "model": "old-model" });
+        assert_eq!(
+            format_status_reply(Some("Alpha"), "legacy1234", &legacy),
+            "历史会话的执行配置尚未可靠固化，请发送 /new 开始新会话。历史记录会保留。"
+        );
     }
     fn peer(id: &str, source: ImSourceType) -> types::PeerSession {
         types::PeerSession {
@@ -375,7 +438,12 @@ mod tests {
             message_count: 1,
             metadata_birth_pending: false,
             metadata_indexed: true,
-            last_active: std::time::Instant::now() - std::time::Duration::from_secs(86400 * 300),
+            last_active: std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(86400 * 300))
+                .or_else(|| {
+                    std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3600))
+                })
+                .unwrap_or_else(std::time::Instant::now),
         }
     }
     fn defaults() -> ImConfig {
@@ -499,8 +567,11 @@ mod tests {
             crate::sidecar::SidecarOwner::Agent(peer.session_key.clone()),
         );
         let client = crate::local_http::json_client(Duration::from_secs(2));
-        let text = read_status(&client, &manager, &peer).await.unwrap();
+        let text = read_status(&client, &manager, &peer, Some("TestProject"))
+            .await
+            .unwrap();
         assert!(text.contains("session-model"));
+        assert!(text.contains("TestProject"));
         server.await.unwrap();
     }
 }
@@ -757,10 +828,136 @@ pub(super) async fn model_help_line(
     "按供应商查看当前会话可用模型"
 }
 
+pub(super) fn extract_session_title(snapshot: &serde_json::Value, session_id: &str) -> String {
+    if let Some(title) = snapshot["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("New Chat") && *t != "新对话")
+    {
+        return title.to_string();
+    }
+    session_id.chars().take(8).collect()
+}
+
+pub(super) fn extract_saved_model(snapshot: &serde_json::Value) -> Option<String> {
+    snapshot["model"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Extract the most recent runtime-reported actual model from `/sessions/<id>`
+/// without guessing when unavailable.
+pub(super) fn extract_actual_model(snapshot: &serde_json::Value) -> Option<String> {
+    for candidate in [
+        snapshot.pointer("/lastContextUsage/model"),
+        snapshot.pointer("/runtimeUsageTotals/model"),
+    ] {
+        if let Some(model) = candidate
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(model.to_string());
+        }
+    }
+    if let Some(messages) = snapshot.get("messages").and_then(serde_json::Value::as_array) {
+        for message in messages.iter().rev() {
+            if message.get("role").and_then(serde_json::Value::as_str) == Some("assistant") {
+                if let Some(model) = message
+                    .pointer("/usage/model")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(model.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolve the model label used for private-chat context banners and change
+/// tracking. Explicit Session saved model takes priority so desktop or `/model`
+/// edits trigger immediately without suffix oscillation; falls back to runtime
+/// actual model when saved model is default/unset.
+pub(super) fn resolve_banner_model(
+    snapshot: &serde_json::Value,
+    fallback_model: Option<&str>,
+) -> String {
+    if let Some(saved) = extract_saved_model(snapshot) {
+        return saved;
+    }
+    if let Some(actual) = extract_actual_model(snapshot) {
+        return actual;
+    }
+    if let Some(fallback) = fallback_model.map(str::trim).filter(|s| !s.is_empty()) {
+        return fallback.to_string();
+    }
+    "默认".to_string()
+}
+
+pub(super) fn format_status_reply(
+    project_name: Option<&str>,
+    session_id: &str,
+    snapshot: &serde_json::Value,
+) -> String {
+    if !snapshot["configSnapshotAt"].is_string() {
+        return "历史会话的执行配置尚未可靠固化，请发送 /new 开始新会话。历史记录会保留。".into();
+    }
+    let project_label = project_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("默认项目");
+    let conversation_label = extract_session_title(snapshot, session_id);
+    let saved_model = extract_saved_model(snapshot);
+    let saved_label = saved_model.as_deref().unwrap_or("默认");
+    let actual_model = extract_actual_model(snapshot);
+    let show_actual = match (&saved_model, &actual_model) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(saved), Some(actual)) => saved != actual,
+    };
+
+    let mut out = format!(
+        "📁 项目：{}\n💬 对话：{}\n🤖 模型：{}",
+        project_label, conversation_label, saved_label
+    );
+    if show_actual {
+        if let Some(actual) = actual_model {
+            out.push_str(&format!("\n   本轮实际：{}", actual));
+        }
+    }
+    out.push_str("\n发送 /model 调整模型，/new 开始新对话，/project 切换项目。");
+    out
+}
+
+pub(super) async fn fetch_session_snapshot_best_effort(
+    client: &Client,
+    port: u16,
+    session_id: &str,
+) -> Option<serde_json::Value> {
+    let url = format!("http://127.0.0.1:{port}/sessions/{session_id}?limit=1");
+    let resp = client
+        .get(url)
+        .timeout(std::time::Duration::from_millis(1500))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let value: serde_json::Value = resp.json().await.ok()?;
+    value.get("session").cloned()
+}
+
 pub(super) async fn read_status(
     client: &Client,
     manager: &ManagedSidecarManager,
     peer: &types::PeerSession,
+    project_name: Option<&str>,
 ) -> Result<String, String> {
     let active_port = manager
         .lock()
@@ -778,15 +975,9 @@ pub(super) async fn read_status(
         None,
     )
     .await?;
-    let snapshot = &value["session"];
-    if !snapshot["configSnapshotAt"].is_string() {
-        return Ok(
-            "历史会话的执行配置尚未可靠固化，请发送 /new 开始新会话。历史记录会保留。".into(),
-        );
-    }
-    Ok(format!(
-        "当前会话：{}\n当前模型：{}\n发送 /model 调整模型，或 /new 使用最新默认设置开始新会话。",
-        peer.session_id.chars().take(8).collect::<String>(),
-        snapshot["model"].as_str().unwrap_or("默认模型")
+    Ok(format_status_reply(
+        project_name,
+        &peer.session_id,
+        &value["session"],
     ))
 }

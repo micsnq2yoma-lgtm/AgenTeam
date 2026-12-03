@@ -24,6 +24,7 @@ vi.mock("@/api/taskCenter", () => ({
   thoughtListPage: mocks.thoughts,
   taskCenterAvailable: () => mocks.thoughtsAvailable,
 }));
+vi.mock("@/api/sessionClient", () => ({ getSessions: async () => [] }));
 vi.mock("@/features/agent-network/store", () => ({
   useAgentNetworkSnapshot: () => mocks.snapshot,
   useAgentNetworkDirectoryVersion:()=>JSON.stringify([mocks.snapshot.authGeneration,mocks.snapshot.principalId,mocks.snapshot.networkId]),
@@ -82,7 +83,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.clearAllMocks());
 describe("unified mention picker", () => {
-  it("offers Agents and thoughts only, never files", async () => {
+  it("offers Agents, thoughts and conversations, never files", async () => {
     const { result, rerender } = renderHook(
       ({ query }) => useMentionPicker(true, query, "/ws"),
       { initialProps: { query: "" } },
@@ -93,6 +94,7 @@ describe("unified mention picker", () => {
     expect(result.current.groups.map((group) => group.kind)).toEqual([
       "agent",
       "thought",
+      "session",
     ]);
     rerender({ query: "txt" });
     await waitFor(() =>
@@ -101,6 +103,7 @@ describe("unified mention picker", () => {
     expect(result.current.groups.map((group) => group.kind)).toEqual([
       "agent",
       "thought",
+      "session",
     ]);
   });
   it("reveals at most five more thoughts per click and preserves other groups", async () => {
@@ -215,7 +218,7 @@ describe("unified mention picker", () => {
     expect(result.current.selectedKey).toBe("thought:2.txt");
     expect(
       result.current.groups.map((group) => group.visibleCount > 5),
-    ).toEqual([false, true]);
+    ).toEqual([false, true, false]);
   });
 
   it.each(["lightning", "companion-star"])("uses one loading view, then renders the remote workspace icon %s", async (icon) => {
@@ -454,7 +457,7 @@ describe("unified mention picker", () => {
   it("keeps initial empty groups but shows one unified successful search miss", async () => {
     mocks.invoke.mockResolvedValue({ ...discovery, items: [] });
     const view = render(<PickerView query="" />);
-    await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(3));
     view.rerender(<PickerView query="missing" />);
     await waitFor(() => expect(screen.queryAllByRole("group")).toHaveLength(0));
     await waitFor(() =>

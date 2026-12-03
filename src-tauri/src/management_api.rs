@@ -96,7 +96,7 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
         Json(serde_json::json!({
             "ok": false,
             "code": "internal_caller_required",
-            "error": "Internal MyAgents caller identity is required",
+            "error": "Internal AgenTeam caller identity is required",
         })),
     )
         .into_response()
@@ -177,24 +177,6 @@ async fn usage_turn_handler(
     usage_report_response(result.map(|written| serde_json::json!({"ok": true, "written": written})))
 }
 
-/// Passive subscription quota reading (Session Sidecar → quota store).
-async fn usage_quota_handler(
-    headers: HeaderMap,
-    Json(report): Json<crate::usage_ledger::QuotaReport>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    let (Some(_session_id), Some(ledger)) =
-        (usage_reporter_session(&headers), crate::usage_ledger::global())
-    else {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
-    };
-    let ledger = Arc::clone(ledger);
-    let now = crate::usage_ledger::observation_now_ms();
-    let result = tauri::async_runtime::spawn_blocking(move || ledger.record_quota(report, now))
-        .await
-        .unwrap_or_else(|error| Err(crate::usage_ledger::ReportError::Io(error.to_string())));
-    usage_report_response(result.map(|alerts| serde_json::json!({"ok": true, "alerts": alerts.len()})))
-}
-
 // A bridge about to release a model request must check the current native
 // verdict. A successful check in an earlier generation may already be stale.
 #[derive(serde::Deserialize)]
@@ -254,6 +236,10 @@ pub async fn start_management_api() -> Result<u16, String> {
         .route("/api/app/config-changed", post(app_config_changed_handler))
         .route("/api/external-cli/admit", post(external_cli_admit_handler))
         .route("/api/session/text-page", post(session_text_page_handler))
+        .route(
+            "/api/subscription-quota/report",
+            post(subscription_quota_report_handler),
+        )
         .route(
             "/api/knowledge/validate-bindings",
             post(knowledge::validate_bindings),
@@ -434,15 +420,11 @@ pub async fn start_management_api() -> Result<u16, String> {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
-        // Usage ledger / subscription quota (usage_ledger.rs). Identity comes
+        // Usage ledger (usage_ledger.rs). Identity comes
         // from the Session activity credential, never from the payload.
         .route(
             "/api/usage/turn",
             post(usage_turn_handler).layer(DefaultBodyLimit::max(64 * 1024)),
-        )
-        .route(
-            "/api/usage/quota",
-            post(usage_quota_handler).layer(DefaultBodyLimit::max(16 * 1024)),
         )
         // Secret-bearing internal route. Identity is validated against the
         // live Session:Sidecar generation; responses are never cacheable.
@@ -545,6 +527,20 @@ enum SessionReadProjection {
 }
 
 const SESSION_OWNER_READ_ATTEMPTS: u8 = 2;
+
+#[derive(serde::Deserialize)]
+struct SubscriptionQuotaReport {
+    readings: Vec<crate::subscription_quota::QuotaReading>,
+}
+
+/// Session Sidecars report the quota windows a vendor event just told them
+/// about; the app-level store keeps the newest reading per window.
+async fn subscription_quota_report_handler(
+    Json(report): Json<SubscriptionQuotaReport>,
+) -> Json<serde_json::Value> {
+    crate::subscription_quota::record_and_publish(report.readings);
+    Json(serde_json::json!({"ok": true}))
+}
 
 async fn session_text_page_handler(
     Json(request): Json<SessionTextPageRequest>,
@@ -5482,7 +5478,7 @@ fn resolve_speech_caller(
             "ok": false,
             "code": "SPEECH_MANAGER_UNAVAILABLE",
             "error": "The Sidecar identity owner is unavailable.",
-            "suggestion": "Restart MyAgents and retry.",
+            "suggestion": "Restart AgenTeam and retry.",
         }));
     };
     sidecars
@@ -5585,8 +5581,8 @@ async fn speech_list_handler(
 fn speech_error_value(code: &str) -> serde_json::Value {
     let (error, suggestion) = match code {
         "SPEECH_SESSION_REQUIRED" => (
-            "Speech recognition requires an active MyAgents Session with an authoritative Workspace.",
-            "Run the command from the MyAgents Session that should own the job.",
+            "Speech recognition requires an active AgenTeam Session with an authoritative Workspace.",
+            "Run the command from the AgenTeam Session that should own the job.",
         ),
         "SPEECH_RESOURCE_REQUIRED" | "SPEECH_MODEL_PACK_UNAVAILABLE" | "SPEECH_NATIVE_RUNTIME_UNAVAILABLE" => (
             "The local speech recognition resources are not ready.",
@@ -5622,7 +5618,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_DEADLINE_EXCEEDED" | "SPEECH_WORKER_TIMEOUT" => (
             "Local speech processing stopped because the Worker exceeded its deadline or heartbeat window.",
-            "Retry once; if it repeats, re-export the media and inspect MyAgents diagnostics.",
+            "Retry once; if it repeats, re-export the media and inspect AgenTeam diagnostics.",
         ),
         "SPEECH_SOURCE_UNAVAILABLE" | "SPEECH_SOURCE_UNSAFE" | "SPEECH_SOURCE_PATH_INVALID" | "SPEECH_SOURCE_CHANGED" => (
             "The media source is missing, unsafe, outside the current Workspace, or changed during admission.",
@@ -5638,7 +5634,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_MANAGER_UNAVAILABLE" => (
             "The speech recognition manager is unavailable.",
-            "Restart MyAgents and retry.",
+            "Restart AgenTeam and retry.",
         ),
         _ => (
             "The speech recognition operation failed.",
@@ -5728,9 +5724,9 @@ fn document_manager_unavailable() -> Json<serde_json::Value> {
         "ok": false,
         "code": "DOCUMENT_MANAGER_UNAVAILABLE",
         "error": "The document manager is unavailable.",
-        "suggestion": "Restart MyAgents and retry.",
+        "suggestion": "Restart AgenTeam and retry.",
         "recoveryHint": {
-            "message": "Restart MyAgents and retry."
+            "message": "Restart AgenTeam and retry."
         }
     }))
 }
@@ -5832,14 +5828,7 @@ mod session_activity_tests {
             "source": "builtin-sdk-result", "models": [{"model": "m", "inputTokens": 1}],
         }))
         .unwrap();
-        let (status, _) = usage_turn_handler(headers.clone(), Json(report)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        let quota: crate::usage_ledger::QuotaReport = serde_json::from_value(serde_json::json!({
-            "providerId": "anthropic-sub", "source": "claude-rate-limit-event",
-            "windows": [{"window": "five_hour", "utilization": 10.0}],
-        }))
-        .unwrap();
-        let (status, _) = usage_quota_handler(headers, Json(quota)).await;
+        let (status, _) = usage_turn_handler(headers, Json(report)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 }

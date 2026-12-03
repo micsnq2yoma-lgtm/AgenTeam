@@ -168,7 +168,7 @@ module.exports = {
       name: 'theme-consumers-public-api-only',
       severity: 'error',
       comment:
-        'Renderer Theme consumers MUST NOT import Theme internals — binding to myagents-default, registry implementation, or private adapter files makes a future complete Theme require consumer edits and can create mixed palettes. Import only the public `@/theme` entry; files inside src/renderer/theme may compose their own package internals.',
+        'Renderer Theme consumers MUST NOT import Theme internals — binding to agenteam-default, registry implementation, or private adapter files makes a future complete Theme require consumer edits and can create mixed palettes. Import only the public `@/theme` entry; files inside src/renderer/theme may compose their own package internals.',
       from: {
         path: '^src/renderer/(?!theme/)',
         pathNot: ['\\.(?:test|spec)\\.[cm]?[jt]sx?$']

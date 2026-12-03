@@ -43,6 +43,27 @@ describe('ProviderDefaultsSection', () => {
     await i18n.changeLanguage('zh-CN');
   });
 
+  it('offers the Codex subscription model catalog efforts instead of builtin levels', () => {
+    const codex = {
+      ...provider,
+      id: 'codex-sub',
+      name: 'Codex (订阅)',
+      type: 'subscription',
+      execution: { kind: 'runtime-backed', runtime: 'codex', source: 'managed-provider' },
+      config: {},
+      models: [
+        { model: 'gpt-5.5', modelName: 'GPT-5.5', supportedReasoningEfforts: [
+          { reasoningEffort: 'low', description: '' }, { reasoningEffort: 'medium', description: '' }, { reasoningEffort: 'high', description: '' }, { reasoningEffort: 'xhigh', description: '' },
+        ] },
+      ],
+    } as unknown as Provider;
+    const props = renderSection({ provider: codex, defaultModel: 'gpt-5.5' });
+    expect(screen.getByRole('radio', { name: 'xhigh' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'max' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'xhigh' }));
+    expect(props.onDefaultEffortChange).toHaveBeenCalledWith('xhigh');
+  });
+
   it('shows the current defaults and reports each change', () => {
     const props = renderSection();
     expect(screen.getByText('自定义默认设置')).toBeInTheDocument();

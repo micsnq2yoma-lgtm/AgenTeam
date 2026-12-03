@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ThemeRegistry, ThemeRuntimeProvider } from '@/theme';
 import { syntheticTheme } from '@/theme/__tests__/syntheticTheme';
-import { myAgentsDefaultTheme } from '@/theme/themes/myagents-default';
+import { agenTeamDefaultTheme } from '@/theme/themes/agenteam-default';
 
 const monacoCapture = vi.hoisted(() => ({
   defineTheme: vi.fn(),
@@ -33,7 +33,7 @@ import MonacoEditor from './MonacoEditor';
 
 describe('MonacoEditor Theme adapter', () => {
   it('redefines and selects the new Theme without replacing the editor surface', () => {
-    const registry = new ThemeRegistry([myAgentsDefaultTheme, syntheticTheme]);
+    const registry = new ThemeRegistry([agenTeamDefaultTheme, syntheticTheme]);
     const view = render(
       <ThemeRuntimeProvider
         registry={registry}
@@ -73,13 +73,13 @@ describe('MonacoEditor Theme adapter', () => {
     view.rerender(
       <ThemeRuntimeProvider
         registry={registry}
-        selection={{ themeId: 'myagents-default', appearanceMode: 'light' }}
+        selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}
       >
         <MonacoEditor value="const x = 1" onChange={vi.fn()} language="typescript" />
       </ThemeRuntimeProvider>,
     );
 
     expect(view.getByTestId('monaco-editor')).toBe(editorSurface);
-    expect(monacoCapture.setTheme).toHaveBeenLastCalledWith('myagents-myagents-default-warm-light');
+    expect(monacoCapture.setTheme).toHaveBeenLastCalledWith('myagents-agenteam-default-warm-light');
   });
 });

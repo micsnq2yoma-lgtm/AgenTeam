@@ -314,7 +314,8 @@
       "goalMode": "Goal Mode",
       "sessionRequest": "Session request",
       "agentMentions": "Agent",
-      "providerHandoff": "Context kept"
+      "providerHandoff": "Context kept",
+      "sessionReferences": "Conversation"
     },
     "systemInfo": "System info",
     "expand": "Expand"
@@ -894,5 +895,48 @@
     "previewUnavailable": "No previewable original or content is available for this source.",
     "noExcerpt": "No excerpt available.",
     "resolveFailed": "Could not resolve knowledge base citation."
+  },
+  "subscriptionQuota": {
+    "title": "Subscription limits",
+    "provider": {
+      "claude": "Claude",
+      "codex": "Codex"
+    },
+    "window": {
+      "five_hour": "5-hour limit",
+      "seven_day": "weekly limit",
+      "seven_day_opus": "weekly · Opus",
+      "seven_day_sonnet": "weekly · Sonnet",
+      "seven_day_overage_included": "weekly (incl. extra)",
+      "overage": "extra usage",
+      "hours": "{{count}}-hour limit"
+    },
+    "windowShort": {
+      "five_hour": "5h",
+      "seven_day": "wk",
+      "seven_day_opus": "wk·Opus",
+      "seven_day_sonnet": "wk·Sonnet",
+      "seven_day_overage_included": "wk",
+      "overage": "extra",
+      "hours": "{{count}}h"
+    },
+    "resetsInMinutes": "resets in {{count}}m",
+    "resetsInHours": "resets in {{hours}}h {{minutes}}m",
+    "resetsInDays": "resets in {{count}}d",
+    "observedJustNow": "read just now",
+    "observedMinutes": "read {{count}}m ago",
+    "observedHours": "read {{count}}h ago",
+    "observedDays": "read {{count}}d ago",
+    "staleWindow": "reset, waiting for a new reading",
+    "staleShort": "reset",
+    "usedUp": "used up",
+    "unknownUse": "usage unknown",
+    "passiveNote": "Readings come from what the provider returns during conversations; AgenTeam never queries for them.",
+    "chipAria": "{{provider}} {{window}}: {{value}}. Show all subscription limits",
+    "noticePercent": "{{provider}} {{window}} is {{percent}} used; {{reset}}.",
+    "noticeNear": "{{provider}} {{window}} is nearly used up; {{reset}}.",
+    "noticeUsedUp": "{{provider}} {{window}} is used up; {{reset}}. You can switch to another model to continue.",
+    "switchModel": "Switch model",
+    "dismiss": "Dismiss limit notice"
   }
 }

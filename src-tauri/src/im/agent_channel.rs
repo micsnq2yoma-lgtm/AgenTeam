@@ -245,12 +245,53 @@ pub(crate) async fn stop_agent_channel_runtime(
 }
 
 /// Caller holds the exact Channel lifecycle lock, including durable intent.
-pub(super) async fn stop_agent_channel_with_lock_held(
-    app_handle: &AppHandle,
+pub(super) async fn stop_agent_channel_with_lock_held<R: Runtime>(
+    app_handle: &AppHandle<R>,
     agent_state: &ManagedAgents,
     sidecar_manager: &ManagedSidecarManager,
     agent_id: &str,
     channel_id: &str,
+) -> Result<bool, String> {
+    stop_agent_channel_with_lock_held_inner(
+        app_handle,
+        agent_state,
+        sidecar_manager,
+        agent_id,
+        channel_id,
+        false,
+    )
+    .await
+}
+
+/// Stop the source channel during `/project` switch: clears live peer bindings
+/// while preserving `peer_session_history` on the source Agent side, and hands
+/// already-admitted in-flight turns to `BackgroundCompletion` without cancelling
+/// them in the source Session.
+pub(super) async fn stop_agent_channel_for_project_switch_with_lock_held<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    agent_state: &ManagedAgents,
+    sidecar_manager: &ManagedSidecarManager,
+    agent_id: &str,
+    channel_id: &str,
+) -> Result<bool, String> {
+    stop_agent_channel_with_lock_held_inner(
+        app_handle,
+        agent_state,
+        sidecar_manager,
+        agent_id,
+        channel_id,
+        true,
+    )
+    .await
+}
+
+async fn stop_agent_channel_with_lock_held_inner<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    agent_state: &ManagedAgents,
+    sidecar_manager: &ManagedSidecarManager,
+    agent_id: &str,
+    channel_id: &str,
+    for_project_switch: bool,
 ) -> Result<bool, String> {
     let (bot_instance, heartbeat_handle) = {
         let mut agents_guard = agent_state.lock().await;
@@ -280,7 +321,17 @@ pub(super) async fn stop_agent_channel_with_lock_held(
 
     let stopped = bot_instance.is_some();
     if let Some(instance) = bot_instance {
-        shutdown_bot_instance(instance, sidecar_manager, channel_id).await?;
+        if for_project_switch {
+            shutdown_bot_instance_inner(
+                instance,
+                sidecar_manager,
+                channel_id,
+                Some(app_handle),
+            )
+            .await?;
+        } else {
+            shutdown_bot_instance(instance, sidecar_manager, channel_id).await?;
+        }
     } else {
         ulog_debug!(
             "[agent] Channel {} not found in agent {}",
@@ -437,6 +488,78 @@ fn uses_openclaw_reply_protocol(msg: &ImMessage) -> bool {
 /// renderer. Native/legacy messages keep their direct adapter path; an
 /// OpenClaw dispatcher request must not be left pending or silently switch
 /// renderers when Rust handles a command or admission decision without a turn.
+async fn resolve_project_identity(
+    agent_link: &SharedAgentLink,
+    workspace: &std::path::Path,
+) -> (String, String) {
+    let agent_id = agent_link.read().await.as_ref().map(|l| l.agent_id.clone());
+    if let Some(ref aid) = agent_id {
+        if let Some(info) = config_store::project_info_for_agent(aid) {
+            return (info.project_id, info.project_name);
+        }
+    }
+    let fallback_id = agent_id.unwrap_or_else(|| workspace.to_string_lossy().to_string());
+    let fallback_name = workspace
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("默认项目")
+        .to_string();
+    (fallback_id, fallback_name)
+}
+
+async fn attach_private_context_banner_if_needed(
+    source_type: &ImSourceType,
+    reply_router: &reply_router::SharedReplyRouter,
+    session_router: &Arc<Mutex<SessionRouter>>,
+    agent_link: &SharedAgentLink,
+    client: &Client,
+    port: u16,
+    session_key: &str,
+    session_id: &str,
+    request_id: &str,
+) {
+    if *source_type != ImSourceType::Private {
+        return;
+    }
+    let (last_announced, workspace) = {
+        let guard = session_router.lock().await;
+        (
+            guard.last_announced_context(session_key),
+            guard
+                .peer_session_workspace(session_key)
+                .unwrap_or_else(|| guard.default_workspace().clone()),
+        )
+    };
+    reply_router
+        .lock()
+        .await
+        .sync_last_announced_context(last_announced.clone());
+    let (project_id, project_name) = resolve_project_identity(agent_link, &workspace).await;
+    let snapshot = model_commands::fetch_session_snapshot_best_effort(client, port, session_id)
+        .await
+        .unwrap_or(serde_json::Value::Null);
+    let session_label = model_commands::extract_session_title(&snapshot, session_id);
+    let model_label = model_commands::resolve_banner_model(&snapshot, None);
+    let ctx = types::AnnouncedReplyContext {
+        project_id,
+        session_id: session_id.to_string(),
+        model: model_label.clone(),
+    };
+    if last_announced.as_ref() != Some(&ctx) {
+        let banner_text =
+            reply_router::format_context_banner(&project_name, &session_label, &model_label);
+        reply_router.lock().await.set_context_banner(
+            request_id,
+            reply_router::ReplyContextBanner {
+                text: banner_text,
+                context: ctx,
+            },
+        );
+    }
+}
+
 async fn send_immediate_reply<A: adapter::ImStreamAdapter>(
     adapter: &A,
     msg: &ImMessage,
@@ -649,6 +772,15 @@ pub(super) async fn shutdown_bot_instance(
     sidecar_manager: &ManagedSidecarManager,
     bot_id: &str,
 ) -> Result<(), String> {
+    shutdown_bot_instance_inner::<tauri::Wry>(instance, sidecar_manager, bot_id, None).await
+}
+
+async fn shutdown_bot_instance_inner<R: Runtime>(
+    instance: ImBotInstance,
+    sidecar_manager: &ManagedSidecarManager,
+    bot_id: &str,
+    project_switch_app: Option<&AppHandle<R>>,
+) -> Result<(), String> {
     ulog_info!("[im] Stopping bot instance {}...", bot_id);
 
     // Signal shutdown to all loops
@@ -702,12 +834,42 @@ pub(super) async fn shutdown_bot_instance(
     // Settle request-scoped dispatchers while the Bridge is still available.
     // Detach under the short registry lock; joining performs no platform I/O
     // while holding that lock. Network failure remains unknown delivery.
-    let handles: Vec<_> = instance
+    let drained_consumers: Vec<_> = instance
         .im_consumers
         .lock()
         .await
         .drain()
-        .map(|(_, handle)| {
+        .map(|(_, handle)| handle)
+        .collect();
+    if let Some(app_handle) = project_switch_app {
+        // Preserve already-admitted IM turns on the source Session via the
+        // existing BackgroundCompletion owner before detaching consumers and
+        // releasing Agent(sessionKey) owners.
+        let mut preserved_sessions = std::collections::HashSet::new();
+        for handle in &drained_consumers {
+            if handle.reply_router.lock().await.slot_count() > 0
+                && preserved_sessions.insert(handle.sidecar_session_id.clone())
+            {
+                if let Err(err) = crate::sidecar::start_headless_background_completion(
+                    app_handle,
+                    sidecar_manager,
+                    &handle.sidecar_session_id,
+                ) {
+                    ulog_warn!(
+                        "[im-project] BackgroundCompletion handoff failed for session {}: {}",
+                        handle.sidecar_session_id,
+                        err
+                    );
+                }
+            }
+            handle
+                .preserve_producer
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let handles: Vec<_> = drained_consumers
+        .into_iter()
+        .map(|handle| {
             handle
                 .cancel
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -729,6 +891,16 @@ pub(super) async fn shutdown_bot_instance(
         let mut bp = bp_mutex.lock().await;
         bp.kill().await?;
         bridge::unregister_bridge_sender(bot_id).await;
+    }
+
+    if project_switch_app.is_some() {
+        // Record peer_session_history before clearing active bindings so the
+        // source Agent retains history while no stale workspace bindings survive.
+        instance
+            .router
+            .lock()
+            .await
+            .clear_active_bindings_preserving_history();
     }
 
     // Persist active sessions in health state before releasing Sidecars
@@ -1642,6 +1814,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
         }
         let mut media_groups: HashMap<String, MediaGroupEntry> = HashMap::new();
         let mut model_menus: HashMap<String, model_commands::ModelMenu> = HashMap::new();
+        let mut project_menus: HashMap<String, project_commands::ProjectMenu> = HashMap::new();
         const MEDIA_GROUP_TIMEOUT: Duration = Duration::from_millis(500);
         const MEDIA_GROUP_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -1660,9 +1833,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             for attachment in &msg.attachments {
                 match attachment.attachment_type {
                     ImAttachmentType::File => {
-                        let target_dir = workspace_path.join("myagents_files");
+                        let target_dir = workspace_path.join(crate::workspace_files::WORKSPACE_FILES_DIR);
                         if let Err(e) = tokio::fs::create_dir_all(&target_dir).await {
-                            ulog_error!("[im] Failed to create myagents_files dir: {}", e);
+                            ulog_error!("[im] Failed to create {} dir: {}", crate::workspace_files::WORKSPACE_FILES_DIR, e);
                             continue;
                         }
                         let target_path = target_dir.join(&attachment.file_name);
@@ -1672,7 +1845,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             continue;
                         }
                         let relative = format!(
-                            "myagents_files/{}",
+                            "{}/{}",
+                            crate::workspace_files::WORKSPACE_FILES_DIR,
                             final_path.file_name().unwrap().to_string_lossy()
                         );
                         file_refs.push(format!("@{}", relative));
@@ -1852,7 +2026,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             if let Err(e) = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
-                                "❌ 绑定码无效或已过期，请在 MyAgents 设置中重新获取二维码。",
+                                "❌ 绑定码无效或已过期，请在 AgenTeam 设置中重新获取二维码。",
                             ).await {
                                 ulog_warn!("[im-cmd] send_message (bind invalid) failed: {}", e);
                             }
@@ -1876,11 +2050,12 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         if let Err(e) = send_immediate_reply(
                             adapter_for_reply.as_ref(),
                             &msg,
-                            "👋 你好！我是 MyAgents Bot。\n\n\
+                            "👋 你好！我是 AgenTeam Bot。\n\n\
                              可用命令：\n\
                              /help — 查看所有命令\n\
                              /new — 开始新对话\n\
                              /model — 查看和切换模型\n\
+                             /project — 查看和切换当前项目\n\
                              /status — 查看状态\n\n\
                              直接发消息即可开始对话。",
                         ).await {
@@ -1908,6 +2083,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                              /new — {new_line}\n\
                              /model — {model_line}\n\
                              /model <序号> — {select_line}\n\
+                             /project — 查看可切换项目列表\n\
+                             /project <序号> — 将此机器人切换到指定项目（仅主人）\n\
                              /status — 查看当前会话状态\n\
                              /help — 查看帮助"
                         );
@@ -1978,16 +2155,158 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                     if command == Some("/status") {
                         adapter_for_reply.ack_processing(&chat_id, &message_id).await;
-                        let (peer, client) = { let router = router_clone.lock().await; (router.peer_session_snapshot(&session_key), router.http_client().clone()) };
+                        let (peer, client, workspace) = {
+                            let router = router_clone.lock().await;
+                            (
+                                router.peer_session_snapshot(&session_key),
+                                router.http_client().clone(),
+                                router
+                                    .peer_session_workspace(&session_key)
+                                    .unwrap_or_else(|| router.default_workspace().clone()),
+                            )
+                        };
+                        let (_, project_name) =
+                            resolve_project_identity(&agent_link_for_loop, &workspace).await;
                         let reply = match peer {
-                            Some(peer) => model_commands::read_status(&client, &manager_clone, &peer).await.unwrap_or_else(|error| format!("无法读取当前会话状态：{error}")),
-                            None => "当前尚未建立会话。发送消息开始对话，或发送 /model 选择模型。".into(),
+                            Some(peer) => model_commands::read_status(
+                                &client,
+                                &manager_clone,
+                                &peer,
+                                Some(&project_name),
+                            )
+                            .await
+                            .unwrap_or_else(|error| format!("无法读取当前会话状态：{error}")),
+                            None => format!(
+                                "📁 项目：{}\n当前尚未建立会话。发送消息开始对话，或发送 /model 选择模型、/project 切换项目。",
+                                project_name
+                            ),
                         };
                         adapter_for_reply.ack_clear(&chat_id, &message_id).await;
                         if let Err(e) = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await {
                             ulog_warn!("[im-cmd] send_message (/status) failed: {}", e);
                         }
                         continue;
+                    }
+
+                    if command == Some("/project") {
+                        let is_owner = msg
+                            .access_admission
+                            .as_ref()
+                            .is_some_and(|admission| admission.sender_is_owner);
+                        if !is_owner {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                project_commands::OWNER_ONLY_ERROR,
+                            )
+                            .await;
+                            continue;
+                        }
+                        let link = agent_link_for_loop.read().await.clone();
+                        let Some(link) = link else {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "当前渠道未绑定 Agent，无法切换项目。",
+                            )
+                            .await;
+                            continue;
+                        };
+                        let arg = text
+                            .split_once(char::is_whitespace)
+                            .map(|(_, arg)| arg.trim())
+                            .unwrap_or("");
+                        if arg.is_empty() {
+                            match project_commands::build_project_menu(&link.agent_id, &link.channel_id) {
+                                Ok((menu, reply)) => {
+                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply)
+                                        .await
+                                        .is_ok()
+                                    {
+                                        project_menus.insert(session_key.clone(), menu);
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = send_immediate_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &msg,
+                                        &error,
+                                    )
+                                    .await;
+                                }
+                            }
+                            continue;
+                        }
+                        let Some(menu) = project_menus.remove(&session_key) else {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "请先发送 /project 查看列表，再按序号切换项目。",
+                            )
+                            .await;
+                            continue;
+                        };
+                        let target = match project_commands::resolve_project_menu_option(&menu, arg) {
+                            Ok(option) => option.clone(),
+                            Err(error) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &error,
+                                )
+                                .await;
+                                continue;
+                            }
+                        };
+                        if target.agent_id == link.agent_id {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                &format!("当前机器人已在项目「{}」中，无需切换。", target.project_name),
+                            )
+                            .await;
+                            continue;
+                        }
+                        let (commit_tx, commit_rx) =
+                            tokio::sync::oneshot::channel::<project_commands::SwitchCommitSignal>();
+                        let switch_req = project_commands::SwitchRequest {
+                            app: app_clone.clone(),
+                            sidecar_manager: manager_clone.clone(),
+                            menu,
+                            target,
+                            chat_id: chat_id.clone(),
+                            fallback_adapter: Arc::clone(&adapter_for_reply),
+                        };
+                        tauri::async_runtime::spawn(async move {
+                            project_commands::execute_project_switch(switch_req, commit_tx).await;
+                        });
+                        match commit_rx.await {
+                            Ok(project_commands::SwitchCommitSignal::Committed) => {
+                                // Settle OpenClaw request dispatcher before tearing down old Bridge,
+                                // then exit the inbound loop so stop can join process_handle cleanly.
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
+                                    .await;
+                                break;
+                            }
+                            Ok(project_commands::SwitchCommitSignal::PreCommitFailed(error)) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &error,
+                                )
+                                .await;
+                                continue;
+                            }
+                            Err(_) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    "项目切换未完成，请稍后重试。",
+                                )
+                                .await;
+                                continue;
+                            }
+                        }
                     }
 
                     if command == Some("/model") {
@@ -2406,7 +2725,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             let admitted_session_id = sidecar_session_id_initial.clone();
                             let source_type_cap = msg.source_type.clone();
                             let model_work_gate = Arc::clone(&task_model_work_gate);
-                            Arc::new(move |req_id: String, _outcome: reply_router::TerminalOutcome| {
+                            Arc::new(move |req_id: String, outcome: reply_router::TerminalOutcome| {
                                 let terminal_work_guard = model_work_gate.begin_handoff();
                                 let router = Arc::clone(&router);
                                 let app = app.clone();
@@ -2415,10 +2734,14 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 let session_key = session_key_cap.clone();
                                 let admitted_session_id = admitted_session_id.clone();
                                 let source_type = source_type_cap.clone();
+                                let announced_context = outcome.announced_context;
                                 tauri::async_runtime::spawn(async move {
                                     let _terminal_work_guard = terminal_work_guard;
                                     {
                                         let mut router_g = router.lock().await;
+                                        if let Some(ctx) = announced_context {
+                                            router_g.set_last_announced_context(&session_key, ctx);
+                                        }
                                         if !router_g.record_response_if_bound(
                                             &session_key,
                                             &admitted_session_id,
@@ -2569,6 +2892,18 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                                 reply_router_arc.lock().await.set_pending_delivery_mode(&buf_request_id,
                                     super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                                attach_private_context_banner_if_needed(
+                                    &buf_msg.source_type,
+                                    &reply_router_arc,
+                                    &task_router,
+                                    &task_agent_link,
+                                    &task_stream_client,
+                                    port,
+                                    &session_key,
+                                    &sidecar_session_id_initial,
+                                    &buf_request_id,
+                                )
+                                .await;
                                 let buf_metadata_birth_pending = task_router
                                     .lock()
                                     .await
@@ -2705,6 +3040,18 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                         reply_router_arc.lock().await.set_pending_delivery_mode(&request_id,
                             super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                        attach_private_context_banner_if_needed(
+                            &msg.source_type,
+                            &reply_router_arc,
+                            &task_router,
+                            &task_agent_link,
+                            &task_stream_client,
+                            port,
+                            &session_key,
+                            &sidecar_session_id_initial,
+                            &request_id,
+                        )
+                        .await;
                         // 7. POST /api/im/enqueue — sync ACK, ms-level. peer_lock drops at end
                         //    of spawn, so concurrent same-chat messages no longer wait on each
                         //    other through the entire turn.

@@ -55,7 +55,8 @@ const MAX_WORKER_ATTEMPTS: u32 = 3;
 const MAX_WORKER_STDERR_BYTES: u64 = 64 * 1024;
 const MAX_PENDING_JOBS: usize = 256;
 const MAX_AGENT_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const AGENT_OUTPUT_DIRECTORY: &str = "myagents_files/speech-transcriptions";
+/// Default output root under the workspace files folder (`workspace_files::WORKSPACE_FILES_DIR`).
+const AGENT_OUTPUT_DIRECTORY: &str = "agenteam_files/speech-transcriptions";
 const AGENT_STAGING_MARKER: &str = ".myagents-speech-owner";
 const AGENT_PRIVATE_STAGING_TOKEN: &str = ".staging-token";
 const AGENT_PUBLISH_INTENT: &str = "publish-intent.json";

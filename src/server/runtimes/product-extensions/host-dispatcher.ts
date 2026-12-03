@@ -156,7 +156,7 @@ async function mapMcpResult(
         type: 'text',
         text: 'inline' in spilled
           ? item.text
-          : `${spilled.preview}\n\n[完整结果已保存为 MyAgents ref: ${spilled.id}]`,
+          : `${spilled.preview}\n\n[完整结果已保存为 AgenTeam ref: ${spilled.id}]`,
       });
       continue;
     }
@@ -187,7 +187,7 @@ async function mapMcpResult(
         type: 'text',
         text: 'inline' in spilled
           ? resourceText
-          : `${spilled.preview}\n\n[完整结果已保存为 MyAgents ref: ${spilled.id}]`,
+          : `${spilled.preview}\n\n[完整结果已保存为 AgenTeam ref: ${spilled.id}]`,
       });
       continue;
     }

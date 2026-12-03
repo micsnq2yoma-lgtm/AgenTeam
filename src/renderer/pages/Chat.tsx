@@ -96,6 +96,7 @@ import {
   type SessionConfigPushMode,
 } from '@/utils/sessionConfigPushPolicy';
 import QueryNavigator from '@/components/chat/QueryNavigator';
+import ScrollToBottomButton from '@/components/chat/ScrollToBottomButton';
 import ChatSearchPanel from '@/components/ChatSearchPanel';
 import { useChatSearch, isHighlightApiSupported } from '@/hooks/useChatSearch';
 import { useBrowserResourceReady } from '@/hooks/useBrowserResourceReady';
@@ -198,6 +199,7 @@ import {
 import { BrowserPanelContext } from '@/context/BrowserPanelContext';
 import { BROWSER_BLANK_URL } from '@/components/browserConstants';
 import { CUSTOM_EVENTS, isPendingSessionId } from '../../shared/constants';
+import { sessionMentionToken } from '../../shared/sessionMentions';
 import { syncTeamAiPeerProfile } from '@/features/team-ai/client';
 import {
   applyBuiltinBrowserExecutionToolToggle,
@@ -2759,7 +2761,7 @@ export default function Chat({
     onFilesDropped: handleFileDrop,
   });
 
-  // Handle Tauri file drop on chat area (copy to myagents_files + insert reference)
+  // Handle Tauri file drop on chat area (copy to agenteam_files + insert reference)
   const handleTauriChatDrop = useCallback(
     async (paths: string[]) => {
       if (isDebugMode()) {
@@ -4178,6 +4180,7 @@ export default function Chat({
     onViewportAdmissionChanged,
     onItemsRendered,
     isViewportRecoveryFenced,
+    isAwayFromBottom,
     scrollToMessage,
     scrollToTool,
     captureAnchor,
@@ -6283,6 +6286,20 @@ export default function Chat({
     [onNewSession, resetSession],
   );
 
+  // Continue in a fresh conversation (same workspace, provider and runtime
+  // choices): the new composer is prefilled with an `@Session-id:` reference,
+  // so the assistant reads this conversation on demand. The user can edit the
+  // draft or change model before sending; nothing is sent automatically.
+  const handleContinueInNewConversation = useCallback(async () => {
+    const sourceSessionId = sessionIdRef.current;
+    if (!sourceSessionId || isPendingSessionId(sourceSessionId)) return;
+    const draft = t('shell.sessionMenu.continueDraft', {
+      token: sessionMentionToken(sourceSessionId),
+    });
+    await handleNewSession();
+    requestAnimationFrame(() => chatInputRef.current?.setValue(draft));
+  }, [handleNewSession, t]);
+
   return (
     <BrowserPanelContext.Provider value={browserPanelCtx}>
       {/*
@@ -6405,6 +6422,11 @@ export default function Chat({
                         onOpenRename={() =>
                           titleEditorRef.current?.openRename()
                         }
+                  onContinueInNewConversation={
+                    sessionId && !isPendingSessionId(sessionId)
+                      ? () => { void handleContinueInNewConversation(); }
+                      : undefined
+                  }
                   onFavoriteChanged={(_, updated) => {
                     if (updated) setSessionMeta(updated);
                   }}
@@ -6612,10 +6634,15 @@ export default function Chat({
                   lastUserMsg.deliveryStatus === 'failed' || currentRuntime !== 'antigravity'
                 );
                 return (
-                  <div className="relative z-10 flex-shrink-0 border-b border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-xs text-[var(--ink)]">
-                    <div className="mx-auto flex max-w-3xl items-start gap-2">
-                      <WarningIcon className="mt-0.5 h-4 w-4 flex-shrink-0 text-[var(--accent)]" />
-                      <div className="flex-1">
+                  <div
+                    data-chat-agent-error-banner
+                    className="relative z-10 flex-shrink-0 border-b border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-xs leading-5 text-[var(--ink)]"
+                  >
+                    <div className="mx-auto flex max-w-3xl items-start gap-3">
+                      <span className="flex h-5 flex-shrink-0 items-center">
+                        <WarningIcon className="h-4 w-4 text-[var(--accent)]" />
+                      </span>
+                      <div className="min-w-0 flex-1 break-words leading-5">
                         <span className="font-semibold text-[var(--ink)]">
                           {t('shell.agentError.title')}
                         </span>
@@ -6648,13 +6675,13 @@ export default function Chat({
                             </div>
                           )}
                       </div>
-                      <div className="flex flex-shrink-0 items-center gap-1.5">
+                      <div className="flex h-5 flex-shrink-0 items-center gap-1.5 whitespace-nowrap">
                         <button
                           type="button"
                                 onClick={() =>
                                   handleDiagnoseAgentError(agentError)
                                 }
-                          className="rounded p-0.5 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--accent)]"
+                          className="flex h-5 w-5 items-center justify-center rounded text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--accent)]"
                           title={t('shell.diagnostics.askHelper')}
                           aria-label={t('shell.diagnostics.askHelper')}
                         >
@@ -6664,17 +6691,18 @@ export default function Chat({
                           <button
                             type="button"
                             onClick={handleRetryLastUserMessage}
-                            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-warm-subtle)]"
+                            className="flex h-5 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs font-medium leading-5 text-[var(--accent)] transition-colors hover:bg-[var(--accent-warm-subtle)]"
                           >
-                            <UndoIcon className="h-3 w-3" />
+                            <UndoIcon className="h-3 w-3 flex-shrink-0" />
                             {t('shell.agentError.resend')}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setAgentError(null)}
-                          className="flex-shrink-0 rounded p-0.5 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink-muted)]"
+                          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink-muted)]"
                           title={t('shell.common.close')}
+                          aria-label={t('shell.common.close')}
                         >
                           <CloseIcon className="h-3.5 w-3.5" />
                         </button>
@@ -6691,15 +6719,19 @@ export default function Chat({
               onClose={() => setShowLogs(false)}
             />
 
-            {/* Query Navigator — floating right-side panel for quick session navigation */}
-            <QueryNavigator
-              messages={chatScrollModel.visibleHistory}
-              scrollContainerRef={
-                scrollerRef as React.RefObject<HTMLDivElement | null>
-              }
-              pauseAutoScroll={pauseAutoScroll}
-              onNavigateToQuery={handleNavigateToQuery}
-            />
+            {/* Query Navigator — floating left-edge tick rail for quick session navigation.
+                Isolated in its own @container wrapper so container-type: inline-size does not
+                establish a containing block for position:fixed descendants (e.g. SelectionCommentMenu). */}
+            <div className="@container/chat-content pointer-events-none absolute inset-0 z-30">
+              <QueryNavigator
+                messages={chatScrollModel.visibleHistory}
+                scrollContainerRef={
+                  scrollerRef as React.RefObject<HTMLDivElement | null>
+                }
+                pauseAutoScroll={pauseAutoScroll}
+                onNavigateToQuery={handleNavigateToQuery}
+              />
+            </div>
 
             {/* Message list with max-width */}
                 <MessageList
@@ -6809,6 +6841,22 @@ export default function Chat({
             <SelectionCommentMenu
               onQuote={handleQuoteSelection}
               onElaborate={handleElaborateSelection}
+            />
+
+            <ScrollToBottomButton
+              visible={
+                isAwayFromBottom &&
+                !showStartupOverlay &&
+                !isSessionLoading &&
+                chatScrollModel.data.length > 0
+              }
+              isStreaming={
+                isLoading ||
+                sessionState === 'running' ||
+                sessionState === 'starting'
+              }
+              bottomOffsetPx={inputOverlayHeight + 12}
+              onClick={() => scrollToBottom('smooth')}
             />
 
             {/* Floating input with integrated cron task components.

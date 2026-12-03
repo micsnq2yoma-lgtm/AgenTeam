@@ -672,7 +672,7 @@ describe('App project row new-task routing', () => {
     await waitFor(() => expect(latestSidebarProps().activeWorkspacePath).toBe(mocks.projectA.path));
 
     fireEvent.change(textarea, {
-      target: { value: '保留草稿 @myagents_files/spec.md 正文继续' },
+      target: { value: '保留草稿 @agenteam_files/spec.md 正文继续' },
     });
 
     fireEvent.click(screen.getByTestId('sidebar-project-b-new-task'));
@@ -712,7 +712,7 @@ describe('App project row new-task routing', () => {
 
     // Type a draft with a workspace-bound reference under project A.
     fireEvent.change(textarea, {
-      target: { value: '跨页恢复 @myagents_files/a.txt 正文保留' },
+      target: { value: '跨页恢复 @agenteam_files/a.txt 正文保留' },
     });
 
     // Leave Launcher for a Chat page (single-page shell unmounts Launcher and persists the draft with workspacePath A).

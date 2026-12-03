@@ -1,4 +1,4 @@
-//! Usage ledger and subscription quota store (single persistence owner).
+//! Usage ledger (single persistence owner for per-turn token usage).
 //!
 //! Facts owned here (see `specs/tech_docs/usage_and_quota.md`):
 //!
@@ -7,45 +7,39 @@
 //!   turn's completion). Token fields are `Option<u64>`: `None` means the
 //!   Runtime did not report the field, `Some(0)` means it explicitly reported
 //!   zero — the two are never conflated.
-//! - **Quota**: the last good reading per subscription Provider × window
-//!   (`~/.agenteam/usage/quota.json`). Rolling updates may be sparse; a
-//!   missing value never clears a previously observed one.
+//!
+//! Subscription quota is NOT stored here: `subscription_quota.rs` owns it.
 //!
 //! Writers: Session Sidecars report through the existing Management API
-//! (`POST /api/usage/turn`, `POST /api/usage/quota`) and authenticate with
+//! (`POST /api/usage/turn`) and authenticate with
 //! their Session activity credential; Rust resolves the Product Session from
 //! that credential, so a payload cannot choose its identity. Payloads are
 //! strict (`deny_unknown_fields`) and carry only ids and numbers — no
 //! credential can travel through them.
 //!
-//! Readers: the Renderer via `cmd_usage_ledger_rows` / `cmd_usage_quota_snapshot`
-//! and the `usage:ledger-changed` / `usage:quota-changed` / `usage:quota-alert`
-//! events. Prices are deliberately NOT stored: cost is derived at read time
+//! Readers: the Renderer via `cmd_usage_ledger_rows` and the
+//! `usage:ledger-changed` event. Prices are deliberately NOT stored: cost is derived at read time
 //! from the current catalog / user prices, so a missing price shows no cost.
 //!
 //! Disk IO never runs under the `SidecarManager` lock: handlers resolve the
 //! Session first, then call into this store, whose own file mutex only
-//! serialises appends and quota snapshots.
+//! serialises appends.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 const LEDGER_PREFIX: &str = "ledger-";
 const LEDGER_SUFFIX: &str = ".jsonl";
-const QUOTA_FILE: &str = "quota.json";
 /// Upper bound on rows returned by one Renderer query (≈ months of heavy use).
 const MAX_QUERY_ROWS: usize = 100_000;
 /// Upper bound on models per turn report.
 const MAX_MODELS_PER_TURN: usize = 32;
-/// Upper bound on windows per quota report.
-const MAX_WINDOWS_PER_REPORT: usize = 16;
 const MAX_ID_LEN: usize = 256;
 /// Reject a single ledger line above this size when reading (corrupt file).
 const MAX_LINE_BYTES: usize = 16 * 1024;
@@ -61,13 +55,6 @@ pub(crate) fn set_global(ledger: Arc<UsageLedger>) {
 
 pub(crate) fn global() -> Option<&'static Arc<UsageLedger>> {
     GLOBAL_LEDGER.get()
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
 }
 
 // ===== Wire types (Sidecar → Rust) =====
@@ -98,39 +85,6 @@ pub(crate) struct TurnUsageReport {
     pub completed_at_ms: u64,
     pub source: String,
     pub models: Vec<ModelTokenReport>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum QuotaStatus {
-    Allowed,
-    Warning,
-    Rejected,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct QuotaWindowReport {
-    pub window: String,
-    /// Percent used, 0–100.
-    #[serde(default)]
-    pub utilization: Option<f64>,
-    #[serde(default)]
-    pub status: Option<QuotaStatus>,
-    #[serde(default)]
-    pub resets_at_ms: Option<u64>,
-    #[serde(default)]
-    pub window_minutes: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct QuotaReport {
-    pub provider_id: String,
-    pub source: String,
-    #[serde(default)]
-    pub plan_type: Option<String>,
-    pub windows: Vec<QuotaWindowReport>,
 }
 
 // ===== Stored / projected types =====
@@ -165,70 +119,10 @@ impl UsageRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AlertLevel {
-    Warning,
-    Exhausted,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct QuotaWindow {
-    pub provider_id: String,
-    pub window: String,
-    #[serde(default)]
-    pub utilization: Option<f64>,
-    #[serde(default)]
-    pub status: Option<QuotaStatus>,
-    #[serde(default)]
-    pub resets_at_ms: Option<u64>,
-    #[serde(default)]
-    pub window_minutes: Option<u64>,
-    #[serde(default)]
-    pub plan_type: Option<String>,
-    pub source: String,
-    pub observed_at_ms: u64,
-    /// Highest alert already raised for the current reset period.
-    #[serde(default)]
-    pub alerted: Option<AlertLevel>,
-    /// The reset instant `alerted` belongs to; a new period re-arms alerts.
-    #[serde(default)]
-    pub alerted_resets_at_ms: Option<u64>,
-}
-
-/// Renderer projection: a reading whose reset instant has passed is stale —
-/// the window has rolled over since we last heard about it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct QuotaWindowView {
-    #[serde(flatten)]
-    pub window: QuotaWindow,
-    pub stale: bool,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LedgerChanged {
     completed_at_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QuotaChanged<'a> {
-    provider_id: &'a str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct QuotaAlert {
-    pub provider_id: String,
-    pub window: String,
-    pub level: AlertLevel,
-    #[serde(default)]
-    pub utilization: Option<f64>,
-    #[serde(default)]
-    pub resets_at_ms: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -272,31 +166,6 @@ fn validate_turn(report: &TurnUsageReport) -> Result<(), ReportError> {
         .all(valid_tokens)
         {
             return invalid("token counts out of range");
-        }
-    }
-    Ok(())
-}
-
-fn validate_quota(report: &QuotaReport) -> Result<(), ReportError> {
-    let invalid = |m: &str| Err(ReportError::Invalid(m.to_string()));
-    if !valid_id(&report.provider_id) || !valid_id(&report.source) {
-        return invalid("providerId and source must be short ids");
-    }
-    if report.plan_type.as_deref().is_some_and(|p| !valid_id(p)) {
-        return invalid("planType must be a short id");
-    }
-    if report.windows.is_empty() || report.windows.len() > MAX_WINDOWS_PER_REPORT {
-        return invalid("windows must contain 1..=16 entries");
-    }
-    for window in &report.windows {
-        if !valid_id(&window.window) {
-            return invalid("window must be a short id");
-        }
-        if window
-            .utilization
-            .is_some_and(|u| !u.is_finite() || !(0.0..=100.0).contains(&u))
-        {
-            return invalid("utilization must be a percentage 0..=100");
         }
     }
     Ok(())
@@ -357,38 +226,12 @@ fn read_ledger_file(path: &Path) -> Vec<UsageRow> {
     rows
 }
 
-fn read_quota_file(path: &Path) -> HashMap<String, QuotaWindow> {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return HashMap::new();
-    };
-    let windows: Vec<QuotaWindow> =
-        serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_default();
-    windows
-        .into_iter()
-        .map(|w| (quota_key(&w.provider_id, &w.window), w))
-        .collect()
-}
-
-fn quota_key(provider_id: &str, window: &str) -> String {
-    format!("{provider_id}\u{0}{window}")
-}
-
-fn alert_level_for(window: &QuotaWindow) -> Option<AlertLevel> {
-    match window.status {
-        Some(QuotaStatus::Rejected) => Some(AlertLevel::Exhausted),
-        Some(QuotaStatus::Warning) => Some(AlertLevel::Warning),
-        _ if window.utilization.is_some_and(|u| u >= 100.0) => Some(AlertLevel::Exhausted),
-        _ => None,
-    }
-}
-
 // ===== Store =====
 
 #[derive(Default)]
 struct LedgerState {
     /// Keys of rows already appended, per loaded month (dedupe on retry).
     seen: HashMap<String, HashSet<String>>,
-    quota: HashMap<String, QuotaWindow>,
 }
 
 pub(crate) struct UsageLedger {
@@ -401,12 +244,10 @@ pub(crate) struct UsageLedger {
 
 impl UsageLedger {
     pub(crate) fn open(dir: PathBuf) -> Self {
-        let quota = read_quota_file(&dir.join(QUOTA_FILE));
         Self {
             dir,
             state: Mutex::new(LedgerState {
                 seen: HashMap::new(),
-                quota,
             }),
             write_lock: Mutex::new(()),
             app: OnceLock::new(),
@@ -529,118 +370,6 @@ impl UsageLedger {
         Ok(fresh.len())
     }
 
-    /// Merge a quota reading. Returns the alerts raised by this reading
-    /// (each window alerts at most once per level and reset period).
-    pub(crate) fn record_quota(
-        &self,
-        report: QuotaReport,
-        now: u64,
-    ) -> Result<Vec<QuotaAlert>, ReportError> {
-        validate_quota(&report)?;
-        let _write = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut alerts = Vec::new();
-        let snapshot: Vec<QuotaWindow> = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            for incoming in report.windows {
-                // A reading with neither utilization nor status says nothing.
-                if incoming.utilization.is_none() && incoming.status.is_none() {
-                    continue;
-                }
-                let key = quota_key(&report.provider_id, &incoming.window);
-                let entry = state.quota.entry(key).or_insert_with(|| QuotaWindow {
-                    provider_id: report.provider_id.clone(),
-                    window: incoming.window.clone(),
-                    utilization: None,
-                    status: None,
-                    resets_at_ms: None,
-                    window_minutes: None,
-                    plan_type: None,
-                    source: report.source.clone(),
-                    observed_at_ms: now,
-                    alerted: None,
-                    alerted_resets_at_ms: None,
-                });
-                // Sparse merge: present values replace, absent ones persist.
-                if incoming.utilization.is_some() {
-                    entry.utilization = incoming.utilization;
-                }
-                if incoming.status.is_some() {
-                    entry.status = incoming.status;
-                }
-                if incoming.resets_at_ms.is_some() {
-                    entry.resets_at_ms = incoming.resets_at_ms;
-                }
-                if incoming.window_minutes.is_some() {
-                    entry.window_minutes = incoming.window_minutes;
-                }
-                if report.plan_type.is_some() {
-                    entry.plan_type = report.plan_type.clone();
-                }
-                entry.source = report.source.clone();
-                entry.observed_at_ms = now;
-
-                if entry.alerted_resets_at_ms != entry.resets_at_ms {
-                    entry.alerted = None;
-                }
-                if let Some(level) = alert_level_for(entry) {
-                    let escalates = match entry.alerted {
-                        None => true,
-                        Some(AlertLevel::Warning) => level == AlertLevel::Exhausted,
-                        Some(AlertLevel::Exhausted) => false,
-                    };
-                    if escalates {
-                        entry.alerted = Some(level);
-                        entry.alerted_resets_at_ms = entry.resets_at_ms;
-                        alerts.push(QuotaAlert {
-                            provider_id: entry.provider_id.clone(),
-                            window: entry.window.clone(),
-                            level,
-                            utilization: entry.utilization,
-                            resets_at_ms: entry.resets_at_ms,
-                        });
-                    }
-                }
-            }
-            let mut windows: Vec<QuotaWindow> = state.quota.values().cloned().collect();
-            windows.sort_by(|a, b| (&a.provider_id, &a.window).cmp(&(&b.provider_id, &b.window)));
-            windows
-        };
-        let json = serde_json::to_string(&snapshot).map_err(|e| ReportError::Io(e.to_string()))?;
-        crate::task::write_atomic_text(&self.dir.join(QUOTA_FILE), &json)
-            .map_err(ReportError::Io)?;
-
-        self.emit(
-            "usage:quota-changed",
-            QuotaChanged {
-                provider_id: &report.provider_id,
-            },
-        );
-        for alert in &alerts {
-            self.emit("usage:quota-alert", alert.clone());
-        }
-        Ok(alerts)
-    }
-
-    pub(crate) fn quota_snapshot(&self, now: u64) -> Vec<QuotaWindowView> {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut windows: Vec<QuotaWindowView> = state
-            .quota
-            .values()
-            .map(|w| QuotaWindowView {
-                stale: w.resets_at_ms.is_some_and(|reset| reset <= now),
-                window: w.clone(),
-            })
-            .collect();
-        windows.sort_by(|a, b| {
-            (&a.window.provider_id, &a.window.window)
-                .cmp(&(&b.window.provider_id, &b.window.window))
-        });
-        windows
-    }
-
     /// Rows whose completion falls in `[from_ms, to_ms]`, oldest first.
     pub(crate) fn rows_between(&self, from_ms: u64, to_ms: u64) -> Vec<UsageRow> {
         if from_ms > to_ms {
@@ -674,18 +403,6 @@ pub(crate) async fn cmd_usage_ledger_rows(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub(crate) fn cmd_usage_quota_snapshot(
-    ledger: State<'_, Arc<UsageLedger>>,
-) -> Vec<QuotaWindowView> {
-    ledger.quota_snapshot(now_ms())
-}
-
-/// Management API helper: current time source for quota observations.
-pub(crate) fn observation_now_ms() -> u64 {
-    now_ms()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -708,30 +425,6 @@ mod tests {
             output_tokens: Some(10),
             cache_read_tokens: cache_read,
             cache_write_tokens: None,
-        }
-    }
-
-    fn window(
-        name: &str,
-        utilization: Option<f64>,
-        status: Option<QuotaStatus>,
-        resets: Option<u64>,
-    ) -> QuotaWindowReport {
-        QuotaWindowReport {
-            window: name.into(),
-            utilization,
-            status,
-            resets_at_ms: resets,
-            window_minutes: None,
-        }
-    }
-
-    fn quota(windows: Vec<QuotaWindowReport>) -> QuotaReport {
-        QuotaReport {
-            provider_id: "anthropic-sub".into(),
-            source: "claude-rate-limit-event".into(),
-            plan_type: None,
-            windows,
         }
     }
 
@@ -821,98 +514,5 @@ mod tests {
         assert!(serde_json::from_str::<TurnUsageReport>(with_secret).is_err());
         let nested = r#"{"turnId":"t","runtime":"builtin","completedAtMs":1,"source":"x","models":[{"model":"m","authorization":"Bearer x"}]}"#;
         assert!(serde_json::from_str::<TurnUsageReport>(nested).is_err());
-        let quota_secret = r#"{"providerId":"anthropic-sub","source":"x","windows":[{"window":"five_hour"}],"token":"t"}"#;
-        assert!(serde_json::from_str::<QuotaReport>(quota_secret).is_err());
-    }
-
-    #[test]
-    fn quota_keeps_last_good_reading_merges_sparse_updates_and_marks_stale() {
-        let dir = tempfile::tempdir().unwrap();
-        let ledger = UsageLedger::open(dir.path().to_path_buf());
-        ledger
-            .record_quota(
-                quota(vec![window(
-                    "five_hour",
-                    Some(42.0),
-                    Some(QuotaStatus::Allowed),
-                    Some(10_000),
-                )]),
-                1_000,
-            )
-            .unwrap();
-        // Sparse update: status only — utilization and reset are kept.
-        ledger
-            .record_quota(
-                quota(vec![window(
-                    "five_hour",
-                    None,
-                    Some(QuotaStatus::Allowed),
-                    None,
-                )]),
-                2_000,
-            )
-            .unwrap();
-        // An empty reading says nothing and never clears the last good one.
-        ledger
-            .record_quota(quota(vec![window("five_hour", None, None, None)]), 3_000)
-            .unwrap();
-
-        let snapshot = ledger.quota_snapshot(5_000);
-        assert_eq!(snapshot.len(), 1);
-        assert_eq!(snapshot[0].window.utilization, Some(42.0));
-        assert_eq!(snapshot[0].window.resets_at_ms, Some(10_000));
-        assert_eq!(snapshot[0].window.observed_at_ms, 2_000);
-        assert!(!snapshot[0].stale);
-        // After the reset instant the reading is flagged stale, not dropped.
-        assert!(ledger.quota_snapshot(10_000)[0].stale);
-
-        // Persisted across restart.
-        let reopened = UsageLedger::open(dir.path().to_path_buf());
-        assert_eq!(
-            reopened.quota_snapshot(5_000)[0].window.utilization,
-            Some(42.0)
-        );
-
-        assert!(matches!(
-            ledger.record_quota(
-                quota(vec![window("five_hour", Some(140.0), None, None)]),
-                6_000
-            ),
-            Err(ReportError::Invalid(_))
-        ));
-    }
-
-    #[test]
-    fn quota_alerts_once_per_level_and_reset_period() {
-        let dir = tempfile::tempdir().unwrap();
-        let ledger = UsageLedger::open(dir.path().to_path_buf());
-        let warn = |resets| {
-            quota(vec![window(
-                "five_hour",
-                Some(85.0),
-                Some(QuotaStatus::Warning),
-                Some(resets),
-            )])
-        };
-        assert_eq!(ledger.record_quota(warn(10_000), 1).unwrap().len(), 1);
-        assert!(ledger.record_quota(warn(10_000), 2).unwrap().is_empty());
-        let rejected = ledger
-            .record_quota(
-                quota(vec![window(
-                    "five_hour",
-                    Some(100.0),
-                    Some(QuotaStatus::Rejected),
-                    Some(10_000),
-                )]),
-                3,
-            )
-            .unwrap();
-        assert_eq!(rejected.len(), 1);
-        assert_eq!(rejected[0].level, AlertLevel::Exhausted);
-        // Alert state survives restart: no repeat for the same period.
-        let reopened = UsageLedger::open(dir.path().to_path_buf());
-        assert!(reopened.record_quota(warn(10_000), 4).unwrap().is_empty());
-        // A new reset period re-arms the warning.
-        assert_eq!(reopened.record_quota(warn(20_000), 5).unwrap().len(), 1);
     }
 }

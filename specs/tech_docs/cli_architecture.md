@@ -513,7 +513,7 @@ Agent 使用说明由 required system Skill `/agenteam-anydoc` 渐进加载；`a
 
 #### `agenteam speech` Session-scoped 附件转录
 
-Speech 是官方稳定命令组，不属于 MCP，也不受用户 CLI 工具注册表开关控制。公开 surface 固定为 `transcribe/status/wait/cancel/list`；App backend 始终异步，`wait` 只是 CLI 对 status 的有界退避轮询。`transcribe --file` 只接受当前 authoritative Workspace 内的一份普通本地音视频文件；默认输出根为 `myagents_files/speech-transcriptions`，成功 artifact 由 App owner 原子发布。
+Speech 是官方稳定命令组，不属于 MCP，也不受用户 CLI 工具注册表开关控制。公开 surface 固定为 `transcribe/status/wait/cancel/list`；App backend 始终异步，`wait` 只是 CLI 对 status 的有界退避轮询。`transcribe --file` 只接受当前 authoritative Workspace 内的一份普通本地音视频文件；默认输出根为 `agenteam_files/speech-transcriptions`，成功 artifact 由 App owner 原子发布。
 
 调用链为 app bundle CLI → 当前 Session Sidecar `/api/admin/speech/*` → Rust Management API `/api/speech/*` → App-global `SpeechRecognitionManager`。CLI 请求体只包含文件、输出根、job ID 或 limit，不发布 `--sessionId`、`--workspacePath`、`--sidecarId` 等 scope 参数。Node 从 live `SessionEngine` 取得 Sidecar process identity；Rust 用 Management request header 的 process generation 解析 authoritative `sessionId + workspacePath`，并把它冻结到 job。status/cancel/list 必须使用同一 Session identity，不能枚举或操作其它 Session 的 job。
 

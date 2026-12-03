@@ -1,3 +1,4 @@
+import { readingsFromCodexRateLimits } from '../../shared/subscriptionQuota';
 import { parseAsyncQuestionSet } from '../../shared/asyncUserQuestions';
 // CodexRuntime — drives the Codex CLI as a subprocess via app-server (v0.1.60)
 //
@@ -80,8 +81,6 @@ import {
   projectManagedCodexMcpLaunchConfig,
 } from './managed-codex/extensions/mcp-launch-projection';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
-import { normalizeCodexRateLimits } from '../usage/quota-normalize';
-import { reportQuotaReading } from '../usage/usage-reporter';
 
 type CodexDecision = 'deny' | 'allow_once' | 'always_allow';
 type ManagedCodexMcpAdmissionOwner = {
@@ -2891,7 +2890,7 @@ const CODEX_STDERR_PATTERNS: StderrPattern[] = [
   { re: /not (signed in|logged in|authenticated)|authentication required|please sign in/i, level: 'error', prefix: 'Codex authentication required' },
   { re: /(401|403)\b.*?(unauthor|forbid)/i, level: 'error', prefix: 'Codex authorization rejected' },
   // Network / proxy diagnostics.
-  { re: /proxyconnect tcp: dial tcp 127\.[0-9.]+:\d+: connect: operation not permitted/i, level: 'error', prefix: 'Codex sandbox blocks MyAgents proxy' },
+  { re: /proxyconnect tcp: dial tcp 127\.[0-9.]+:\d+: connect: operation not permitted/i, level: 'error', prefix: 'Codex sandbox blocks AgenTeam proxy' },
   { re: /(connection (refused|reset)|tls handshake|dns (failure|resolve))/i, level: 'error', prefix: 'Codex network error' },
 ];
 
@@ -3219,7 +3218,7 @@ export function codexProxyProbeIssue(
   } : {
     code: 'codex_sandbox_blocks_myagents_proxy',
     severity: 'error',
-    title: 'Codex sandbox blocks the MyAgents proxy',
+    title: 'Codex sandbox blocks the AgenTeam proxy',
     message: `Codex could not connect to loopback proxy ${proxy.url}: ${proxy.error ?? 'unreachable'}`,
     hint: 'Check the proxy connection and the effective Codex network policy.',
   };
@@ -3302,7 +3301,7 @@ async function collectCodexDiagnostics(
         message: 'Codex reported no active auth method for this runtime session.',
         hint: runtimeSource === 'managed-provider'
           ? 'Open Settings → Model Providers → Codex (订阅), then log in again.'
-          : 'Run `codex login` in a terminal, then retry from MyAgents.',
+          : 'Run `codex login` in a terminal, then retry from AgenTeam.',
       });
     }
   } else if (authR[0] === 'unsupported') {
@@ -5900,11 +5899,6 @@ export class CodexRuntime implements AgentRuntime {
       case 'deprecationNotice':
       case 'configWarning':
       case 'skills/changed':
-      case 'account/rateLimits/updated':
-        // Passive quota observation (Codex 0.171.0 AccountRateLimitsUpdatedNotification).
-        reportQuotaReading(normalizeCodexRateLimits(p));
-        return null;
-
       case 'account/updated':
       case 'account/login/completed':
       case 'app/list/updated':
@@ -5914,6 +5908,12 @@ export class CodexRuntime implements AgentRuntime {
       case 'thread/unarchived':
         // Not relevant to our event stream — ignore
         return null;
+
+      case 'account/rateLimits/updated': {
+        // Account-level (not per thread): the ChatGPT plan's quota windows.
+        const readings = readingsFromCodexRateLimits(p, Date.now());
+        return readings.length > 0 ? { kind: 'subscription_quota', readings } : null;
+      }
 
       case 'turn/plan/updated':
         return mapCodexTurnPlanUpdatedNotification(p);
@@ -6220,11 +6220,11 @@ export class CodexRuntime implements AgentRuntime {
         break;
 
       case 'account/chatgptAuthTokens/refresh':
-        codexProc.rpc.respondError(rpcId, -32000, 'MyAgents does not refresh Codex ChatGPT tokens; run `codex login` in a terminal');
+        codexProc.rpc.respondError(rpcId, -32000, 'AgenTeam does not refresh Codex ChatGPT tokens; run `codex login` in a terminal');
         break;
 
       case 'attestation/generate':
-        codexProc.rpc.respondError(rpcId, -32000, 'MyAgents did not request Codex attestation');
+        codexProc.rpc.respondError(rpcId, -32000, 'AgenTeam did not request Codex attestation');
         break;
 
       case 'currentTime/read':

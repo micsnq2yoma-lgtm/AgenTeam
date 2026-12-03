@@ -34,6 +34,8 @@ export interface ChatScrollController {
   onViewportAdmissionChanged: (admitted: boolean, presentationGeneration: number) => void;
   onItemsRendered: () => void;
   isViewportRecoveryFenced: boolean;
+  /** True when the viewport has scrolled meaningfully away from the bottom. */
+  isAwayFromBottom: boolean;
   /** Returned predicate fences a caller's delayed range/tool refinement. */
   scrollToMessage: (messageId: string, options?: ScrollToMessageOptions) => (() => boolean) | undefined;
   scrollToTool: (toolId: string, hostMessageId?: string) => void;
@@ -76,6 +78,9 @@ interface TrustedViewportAnchor {
 }
 
 const MESSAGE_SCOPE_SELECTOR = '[data-chat-search-scope][data-message-id]';
+/** Minimum distance from the bottom before showing the scroll-to-bottom button.
+ * Avoids flickering from Virtuoso's 50px atBottomThreshold jitter during streaming. */
+const AWAY_FROM_BOTTOM_THRESHOLD_PX = 200;
 const DEFAULT_WINDOW_PRESENTATION: MainWindowPresentation = {
   surfaceAvailable: true,
   generation: 0,
@@ -182,6 +187,33 @@ export function useChatScrollController({
   const observedRow = useRef<HTMLElement | null>(null);
   const lastTrustedAnchorRef = useRef<TrustedViewportAnchor | null>(null);
   const [recoveryFenceId, setRecoveryFenceId] = useState<number | null>(null);
+  const atBottomRef = useRef(true);
+  const currentSessionId = sessionId ?? null;
+  const [awayState, setAwayState] = useState<{ sessionId: string | null; away: boolean }>({
+    sessionId: currentSessionId,
+    away: false,
+  });
+  const syncAwayFromBottom = useCallback((atBottom: boolean) => {
+    atBottomRef.current = atBottom;
+    let away = false;
+    if (!atBottom) {
+      const el = scrollerRef.current;
+      if (el && el.scrollHeight > el.clientHeight) {
+        const distanceFromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
+        away = distanceFromBottom >= AWAY_FROM_BOTTOM_THRESHOLD_PX;
+      }
+    }
+    const activeSessionId = sessionIdRef.current;
+    setAwayState(prev =>
+      prev.sessionId === activeSessionId && prev.away === away
+        ? prev
+        : { sessionId: activeSessionId, away },
+    );
+  }, [scrollerRef]);
+  useLayoutEffect(() => {
+    atBottomRef.current = true;
+  }, [currentSessionId]);
+  const isAwayFromBottom = awayState.sessionId === currentSessionId && awayState.away;
   const isCurrentViewportAdmitted = useCallback(() => (
     admittedPresentationGenerationRef.current === presentationGenerationRef.current
   ), []);
@@ -568,13 +600,17 @@ export function useChatScrollController({
 
   const onViewportScroll = useCallback(() => {
     rememberTrustedAnchor('viewport-scroll');
-  }, [rememberTrustedAnchor]);
+    if (!atBottomRef.current) {
+      syncAwayFromBottom(false);
+    }
+  }, [rememberTrustedAnchor, syncAwayFromBottom]);
 
   const handleViewportAtBottomChange = useCallback((atBottom: boolean) => {
     if (!isCurrentViewportAdmitted()) return;
     handleAtBottomChange(atBottom);
+    syncAwayFromBottom(atBottom);
     if (!atBottom) rememberTrustedAnchor('at-bottom-change');
-  }, [handleAtBottomChange, isCurrentViewportAdmitted, rememberTrustedAnchor]);
+  }, [handleAtBottomChange, isCurrentViewportAdmitted, rememberTrustedAnchor, syncAwayFromBottom]);
 
   const attachedScrollerRef = useRef<HTMLElement | null>(null);
   const attachScroller = useCallback((el: HTMLElement | Window | null) => {
@@ -621,6 +657,7 @@ export function useChatScrollController({
     onViewportAdmissionChanged,
     onItemsRendered,
     isViewportRecoveryFenced: recoveryFenceId !== null,
+    isAwayFromBottom,
     scrollToMessage,
     scrollToTool,
     captureAnchor,

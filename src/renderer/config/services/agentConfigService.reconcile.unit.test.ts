@@ -58,7 +58,7 @@ import { reconcilePersistedAgentWorkspaceIdentities } from './agentConfigService
 function initialConfig(): AppConfig {
   return {
     defaultPermissionMode: 'auto',
-    themeId: 'myagents-default',
+    themeId: 'agenteam-default',
     appearanceMode: 'system',
     minimizeToTray: true,
     showDevTools: false,

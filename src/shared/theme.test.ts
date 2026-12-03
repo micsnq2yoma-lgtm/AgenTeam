@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_APPEARANCE_MODE,
   DEFAULT_THEME_ID,
+  migrateLegacyThemeId,
   normalizeThemeConfigRecord,
+  normalizeThemeId,
   resolveColorScheme,
 } from './theme';
 
@@ -50,6 +52,22 @@ describe('Theme selection semantics', () => {
   });
 
   it('migrates the historical materialized canonical ID back to product-default tracking', () => {
+    expect(normalizeThemeConfigRecord({ themeId: 'agenteam-default' })).toMatchObject({
+      themeId: DEFAULT_THEME_ID,
+      themeSelectionExplicit: false,
+    });
+  });
+
+  it('maps Theme IDs saved under the upstream product name to their current IDs', () => {
+    expect(migrateLegacyThemeId('myagents-default')).toBe('agenteam-default');
+    expect(migrateLegacyThemeId('myagents-light')).toBe('agenteam-light');
+    expect(migrateLegacyThemeId('codex')).toBe('codex');
+    expect(normalizeThemeId(' myagents-light ')).toBe('agenteam-light');
+    expect(normalizeThemeConfigRecord({ themeId: 'myagents-light', themeSelectionExplicit: true })).toMatchObject({
+      themeId: 'agenteam-light',
+      themeSelectionExplicit: true,
+    });
+    // A legacy auto-materialized canonical ID still follows the product default.
     expect(normalizeThemeConfigRecord({ themeId: 'myagents-default' })).toMatchObject({
       themeId: DEFAULT_THEME_ID,
       themeSelectionExplicit: false,
@@ -58,10 +76,10 @@ describe('Theme selection semantics', () => {
 
   it('preserves an explicitly selected canonical Theme', () => {
     expect(normalizeThemeConfigRecord({
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       themeSelectionExplicit: true,
     })).toMatchObject({
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       themeSelectionExplicit: true,
     });
   });

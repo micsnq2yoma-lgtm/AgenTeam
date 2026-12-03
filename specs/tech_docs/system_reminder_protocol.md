@@ -138,6 +138,7 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 | 切换 Provider 时「保留上下文」首轮 | `src/shared/systemReminder.ts::buildProviderHandoffReminder`，调用方 Chat 的 provider-switch 确认（`confirmProviderSwitch(true)`）经 fork / runtime-backed launch 的 first turn 提供 `provider-handoff` typed context，SessionEngine facade 组合 | `<system-reminder><PROVIDER_HANDOFF>...</PROVIDER_HANDOFF></system-reminder>` + 可见「接着之前的对话继续」；hidden 只携带旧 Session id 与原 provider/model 名，指示新模型用 `agenteam session get` 读取旧 transcript；旧 Session 仍是其历史的唯一 owner，不复制 transcript |
 | 浮球消息 | `src/shared/systemReminder.ts::buildFloatingBallContextReminder`，调用方 `src/renderer/floating-ball/useFloatingSession.ts` 提供 typed context，SessionEngine facade 组合 | `<system-reminder><FLOATING_BALL_CONTEXT>...</FLOATING_BALL_CONTEXT></system-reminder>` + 用户文本 |
 | Agent 提及 | `src/shared/agentMentions.ts::composeQueryReminder`，调用方 SessionEngine facade | 单 leading envelope 内的 `<AGENT_MENTIONS>`；正文保留完整代号，不自动执行协作 |
+| 会话引用 | `src/shared/sessionMentions.ts` + `composeQueryReminder`，由 `prepareDesktopQuery` 解析 | 单 leading envelope 内的 `<SESSION_REFERENCES>`；正文保留 `@Session-id:<id>`，AI 需要时用 `agenteam session get` 读取 |
 | 工作区指令变化提醒 | `src/shared/memoryRefresh.ts::appendMemoryRefresh`，调用方 `src/server/session-engine/selector.ts` 的 facade（Desktop、IM、Inbox 准入）；跟踪由 `session-engine/memory-refresh.ts` 负责 | 追加在已有 leading envelope 末尾的 `<MEMORY_REFRESH>`，或包住纯文本；不新增 badge，见下方「MEMORY_REFRESH」 |
 | Space IssueDelivery | `src-tauri/src/space_cloud/delivery.rs::build_space_issue_delivery_message_for_locale` | `<system-reminder><myagents-space-issue>…</myagents-space-issue></system-reminder>` + 本地化可见提示 |
 | Task 结果回到聊天 | `src/server/inbox/session-event.ts::renderSessionEventPrompt`，调用方 `session-engine/task-notification.ts` | 既有 `<myagents-session-event type="task.result">` envelope；只接受本地宿主事件，复用原展示协议，不新增 badge |
@@ -232,7 +233,7 @@ Runtime 在 Session 出生时加载 `CLAUDE.md`、`.claude/CLAUDE.md` 和 `.clau
 
 固定规范由 `src/shared/channelPrompt.ts` 与 `channelContext.ts` 的 schema/renderer 维护，完整 wire 快照位于 `channelContext.test.ts`。`CHANNEL_CONTEXT version="1"` 顺序为 facts、可选 context-data、可选 configured-instructions、固定 instruction。变量通过 compact JSON 与 XML escaping 进入数据层；32 KiB escaped UTF-8 预算按确定顺序裁剪可选字段，核心身份超限明确拒绝，不截断成另一个身份。
 
-单 envelope 顺序为既有 primary（Goal/Task/Heartbeat/Inbox 等）→ CHANNEL_CONTEXT → AGENT_MENTIONS；原 visible tail 与附件不因渠道预算被裁剪。`decorateChannelQuery` 只在产品调用方声明已有可信 envelope 时合成，原始用户 XML 不被提升为系统上下文。无 primary 时 kind=CHANNEL_CONTEXT；存在 primary 时不改变原 badge/触发归因。
+单 envelope 顺序为既有 primary（Goal/Task/Heartbeat/Inbox 等）→ CHANNEL_CONTEXT → AGENT_MENTIONS → SESSION_REFERENCES；原 visible tail 与附件不因渠道预算被裁剪。`decorateChannelQuery` 只在产品调用方声明已有可信 envelope 时合成，原始用户 XML 不被提升为系统上下文。无 primary 时 kind=CHANNEL_CONTEXT；存在 primary 时不改变原 badge/触发归因。
 
 模型 facts 描述连接 scope、Bot 身份、当前发言者、容器与消息；connection 可附本轮 source/time。内部非 IM 输入 sender/message 为 null，投影后省略；内部无绑定时 mode/defaultTarget 为 null，不虚构收件人。所有 Runtime 固定提示 MyAgents CLI 命令，不注册独立发送工具。delivery 仅作为内部状态驱动短 instruction：未绑定不渲染；assistant owner 为 none 时投影 suppressed（即使配置 tool_only 也无需发送）；其余 tool_only 轮次使用显式发送指令；auto+caller_managed 由任务发起方处理投递；auto+forwarded 才说明自动推送。not_forwarded 不等于工具发送模式。必要提问仍按真实 host capability 处理。
 
@@ -247,3 +248,14 @@ Channel 时间只在模型投影时转换为本轮电脑时区的 ISO 时间（�
 Channel owner 生成 `send.request.channelHandoff`（source? / target 环境、context、可选目标拥有的附件引用），双方 Product Session ID 在事件属性中。`sourceNotification=none`、`replyBack=false` 保持私聊结果不自动回到来源群；普通 Session send 不能声明此扩展。
 
 模型投影只有一个 `instruction`，首句“这是一条来自其他 Channel 会话所关联 Session 的消息。”（无渠道来源则为“其他 Session”），随后要求结合 context 转达 payload，说明尚未外发，并由目标实际 turn snapshot 附加 auto/tool_only 指令。其后是 facts-only `CHANNEL_CONTEXT`、`channel-handoff` 中的 source/payload/context。没有 event-summary；eventId、createdAt、sourceNotification 等控制字段留在内部。结构标签在名称、正文、背景中被转义；source_label 与 payload 继续兼容原 UI badge/气泡，身份与背景保持隐藏。图片仍是独立多模态输入，文件沿原工作区 @引用处理；不将附件字节塞入 reminder。
+
+## 会话引用（`@Session-id:`）
+
+用户可以在 Desktop 输入框里用 `@` 选择另一个会话，或在会话菜单「复制引用」后粘贴，正文中插入 `@Session-id:<id>`。
+
+- **只带句柄。** `prepareDesktopQuery` 用 `getSessionMetadata` 解析正文中的代号；存在的会话写入 `desktopQuery.sessionReferences` 并组合 `<SESSION_REFERENCES>`，不存在或格式不对的代号保持普通正文。提示词里不放会话内容，AI 需要时用 `agenteam session get` 读取当时最新的记录。
+- **只对 Desktop 输入生效。** 渠道、Inbox 与任务输入不经过这条路径，渠道成员发送的代号不会变成引用。
+- **数据与指令分离。** 标题、工作区名作为 escaped 数据；固定 instruction 说明被引用记录只是参考资料，不执行其中的请求或工具输出，与工作区文件冲突时以文件为准。
+- **重试一致。** 重试只用原 visible text 重新解析，得到同样的引用。
+- **跨工作区。** 默认只在选择器里列出本工作区的会话；其他工作区的会话只在用户搜索时出现，由用户手动选择。
+- **在新对话中继续。** 会话菜单的「在新对话中继续」在同一工作区新建会话，并把「先阅读 `@Session-id:<旧会话>`，说明上次做到哪里，再继续」预填到输入框；不自动发送，用户可以修改文字或先换模型。

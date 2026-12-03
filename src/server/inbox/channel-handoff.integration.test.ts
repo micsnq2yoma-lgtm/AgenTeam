@@ -11,7 +11,7 @@ describe('Channel handoff attachment intake', () => {
     const workspace = await mkdtemp(join(tmpdir(), 'channel-handoff-'));
     try {
       const event = randomUUID();
-      const directory = join(workspace, 'myagents_files', 'channel-handoff', event);
+      const directory = join(workspace, 'agenteam_files', 'channel-handoff', event);
       await mkdir(directory, { recursive: true });
       const image = join(directory, 'image.png'), file = join(directory, 'report.pdf');
       await writeFile(image, Buffer.from('owned image'));
@@ -27,6 +27,21 @@ describe('Channel handoff attachment intake', () => {
       await symlink(outside, link);
       input.attachments![0].path = link;
       await expect(channelHandoffImages(input, workspace, event)).rejects.toThrow('outside its event directory');
+    } finally { await rm(workspace, { recursive: true, force: true }); }
+  });
+
+  it('still reads a handoff imported under the legacy myagents_files folder', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'channel-handoff-legacy-'));
+    try {
+      const event = randomUUID();
+      const directory = join(workspace, 'myagents_files', 'channel-handoff', event);
+      await mkdir(directory, { recursive: true });
+      const image = join(directory, 'image.png');
+      await writeFile(image, Buffer.from('legacy image'));
+      const input: ChannelHandoff = { target: { connection: { channelId: 'bot', platform: 'wecom' }, conversation: { id: 'u', idType: 'userid', kind: 'direct' } }, context: 'context', attachments: [
+        { path: image, name: 'image.png', mimeType: 'image/png', image: true },
+      ] };
+      expect(await channelHandoffImages(input, workspace, event)).toEqual([{ kind: 'inline_base64', name: 'image.png', mimeType: 'image/png', data: Buffer.from('legacy image').toString('base64') }]);
     } finally { await rm(workspace, { recursive: true, force: true }); }
   });
 });

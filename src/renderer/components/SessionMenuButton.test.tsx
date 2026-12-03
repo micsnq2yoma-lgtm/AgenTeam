@@ -137,6 +137,30 @@ describe('SessionMenuButton', () => {
     });
   });
 
+  it('copies an @Session-id reference that any composer can use', async () => {
+    renderMenu();
+
+    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '复制引用' }));
+
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(`@Session-id:${SESSION_ID}`);
+    });
+  });
+
+  it('offers to continue in a new conversation only when the caller supports it', () => {
+    const onContinueInNewConversation = vi.fn();
+    const { unmount } = renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    expect(screen.queryByRole('button', { name: '在新对话中继续' })).not.toBeInTheDocument();
+    unmount();
+
+    renderMenu({ onContinueInNewConversation });
+    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '在新对话中继续' }));
+    expect(onContinueInNewConversation).toHaveBeenCalledOnce();
+  });
+
   it('hands over to the selected peer session instead of only the channel', async () => {
     const privateTarget: BotChannelCandidate = {
       agentId: 'agent-1',

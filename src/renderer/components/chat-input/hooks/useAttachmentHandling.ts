@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../../../shared/workspaceFilesDir';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -81,6 +82,8 @@ interface UseAttachmentHandlingParams {
   setShowPlusMenu: Dispatch<SetStateAction<boolean>>;
   notifyUnsupportedImageFallback: () => void;
   onWorkspaceRefresh?: () => void;
+  /** Unsent images restored from the composer draft when the input remounts. */
+  initialImages?: readonly ImageAttachment[];
 }
 
 export function useAttachmentHandling({
@@ -99,10 +102,11 @@ export function useAttachmentHandling({
   setShowPlusMenu,
   notifyUnsupportedImageFallback,
   onWorkspaceRefresh,
+  initialImages,
 }: UseAttachmentHandlingParams) {
   const { t } = useTranslation('chat');
-  const [images, setImageState] = useState<ImageAttachment[]>([]);
-  const imageCountRef = useRef(0);
+  const [images, setImageState] = useState<ImageAttachment[]>(() => (initialImages ? [...initialImages] : []));
+  const imageCountRef = useRef(initialImages?.length ?? 0);
   const mountedRef = useRef(true);
   const activeReadersRef = useRef<Set<FileReader>>(new Set());
   const workspaceIdentity = normalizeWorkspacePathIdentity(workspacePath ?? '');
@@ -342,7 +346,7 @@ export function useAttachmentHandling({
 
         const result = await fileService.importBase64Files({
           files: base64Files,
-          targetDir: 'myagents_files',
+          targetDir: WORKSPACE_FILES_DIR,
         });
         if (!isImportScopeCurrent(importScope)) return;
 
@@ -351,7 +355,7 @@ export function useAttachmentHandling({
         }
 
         try {
-          await fileService.addGitignore({ pattern: 'myagents_files/' });
+          await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN });
         } catch {
           // Non-fatal, continue silently.
         }
@@ -472,7 +476,7 @@ export function useAttachmentHandling({
       try {
         const result = await fileService.copyPaths({
           sourcePaths: otherPaths,
-          targetDir: 'myagents_files',
+          targetDir: WORKSPACE_FILES_DIR,
           autoRename: true,
         });
         if (!isImportScopeCurrent(importScope)) return;
@@ -487,7 +491,7 @@ export function useAttachmentHandling({
         }
 
         try {
-          await fileService.addGitignore({ pattern: 'myagents_files/' });
+          await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN });
         } catch {
           // Non-fatal, continue silently.
         }

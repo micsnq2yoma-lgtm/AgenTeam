@@ -1,3 +1,4 @@
+import { LEGACY_WORKSPACE_FILES_DIR, WORKSPACE_FILES_DIR } from '../../shared/workspaceFilesDir';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { channelHandoffSchema, type ChannelHandoff } from '../../shared/channelHandoff';
@@ -49,7 +50,10 @@ export async function channelHandoffImages(handoff: ChannelHandoff, workspace: s
   channelHandoffSchema.parse(handoff);
   if (!handoff.attachments?.length) return [];
   if (!/^[\da-f-]{36}$/i.test(eventId)) throw new Error('Invalid Channel handoff event ID');
-  const root = await realpath(join(workspace, 'myagents_files', 'channel-handoff', eventId));
+  // Rust imports into agenteam_files/; a handoff imported before the rename
+  // still lives under the legacy folder.
+  const root = await realpath(join(workspace, WORKSPACE_FILES_DIR, 'channel-handoff', eventId))
+    .catch(() => realpath(join(workspace, LEGACY_WORKSPACE_FILES_DIR, 'channel-handoff', eventId)));
   const images: ImagePayload[] = [];
   for (const attachment of handoff.attachments) {
     const path = await realpath(attachment.path);
