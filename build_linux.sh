@@ -107,7 +107,7 @@ node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET"
 # Native preparation uses private staging permissions. A system-installed deb
 # is root-owned, so its resource manifests/models must be readable by app users.
 # Only normalize the published projections; the native caches remain private.
-chmod -R a+rX "${PROJECT_DIR}/src-tauri/resources/document-processing" \
+chmod -R a+rX "${PROJECT_DIR}/src-tauri/resources/document-processing"
 if [ "$MODE" = "prepare" ]; then
     # tauri dev does not invoke beforeBuildCommand: prepare its resource paths now.
     npm run build:server
