@@ -5,7 +5,7 @@
 - C1 已在 main `097d655eb49c63bb1f4496311f8f922991e1c84d` 上重新排列本线六个提交。重排时显式丢弃 `4fdeb6109`，权限发布等待逻辑只来自 main 的 `7b66b401f`。`git diff origin/main...HEAD -- src/server` 无输出，交接索引相对 main 只更新下载迁移一行。远端重排前记录的分支头为 `b4f3401275adb731d4ed3c2d957e1fe29ec00353`。
 - C2 要求手动提供本地发布目录，inventory 默认取仓库的公开固定版本。无参返回 2，打印用法并说明六文件发布目录须在本地准备。路径缺失、无效 JSON 和布局或摘要校验失败均返回 1，打印固定原因。异常值、文件名、内容和运行堆栈不会进入诊断。
 - `node --test scripts/relocate-cuse-manifest.test.mjs` 输出 `tests 66 / pass 66 / fail 0`。仅传已备妥的发布根目录实际回读 `files: 6, bytes: 21117633, result: PASS`，包括四个原 ZIP。服务器和生效锁切换均未验证。
-- 新提交的自动检查见 [PR #10 checks](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10/checks)。下节列出的结果属于此前基线。
+- 实现 `ef1f41e7782f00924b99e7c76a7ad978e4b8574c` 的[分支 CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47164420841)及 [PR CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47164431347) 均成功，三个启用作业通过，已有 macOS 条件作业跳过。另在只含该 HEAD 的深度 1 完整检出实跑重定位探针 11/11，发布树探针 11 项按预期拒绝、3 项按预期接受、1 项 Windows 文件符号链接因 EPERM 未验证。输入前后字节一致。[PR #10 checks](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10/checks)展示后续文档补记检查。
 
 ## 上一轮 rebase 验收
 
@@ -87,6 +87,13 @@
 这补足实际上游 ZIP 与本地目录的证据，不补足新站点 DNS/HTTPS/公开下载或客户端构建安装。核验源码属于一次性验收工具，不引入产品发布框架、网络服务或状态 owner；正式重定位工具和四份锁定 JSON 不变。本阶段提交后 CI 结果直接记录在 [PR #10](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10)，不沿用前次成功冒充新提交成功。
 
 ## 整线 §5 尚未完成的项目
+
+| 组件或步骤 | 当前交付 | 仍需取得或验证 |
+| --- | --- | --- |
+| Cuse 0.4.8 | 候选清单、锁和四个原 ZIP 已在本地验真。目标为 `/components/cuse/bundles`。 | 授权部署后按顺序发布四个 ZIP、清单和 latest，实际公开 GET 六文件并复算摘要。随后才可修改 FEED 和生效锁、执行目标平台 prepare 与安装验证。 |
+| Managed Codex runtime | 部署草案给出候选 `/components/codex/runtime-sets/`。客户端仍使用原来源。 | 确认发布根和签名材料后，准备平台制品及签名清单，发布并以新组件公钥验真；另行切换运行时 URL／主机约束，验证全新目录安装、修复和启动。 |
+| CLIProxy | 部署草案给出候选 `/components/cliproxy/`。仓库内嵌清单、签名和已发布客户端仍使用原信任关系。 | 确认发布根、平台制品及递增的 policyRevision；用新组件密钥签生产清单，更新仓库内嵌清单和独立测试签名，核对公开制品后验证 prepare、安装、启动与回退规则。 |
+| 组件签名与下载站点 | Cuse 依赖固定摘要，另外两类组件须校验签名。尚未配置生产组件密钥或下载站点。 | 密钥仅通过受控发布环境提供；组件签名须独立于 updater。另获授权配置 DNS/TLS、隔离静态站点并发布已审制品。完成服务端字节和签名验收后切换客户端单一组件公钥，验证新签名接受、旧签名拒绝。 |
 
 - 上述正式 CI 覆盖通用测试与构建 smoke，不代表真实桌面安装、macOS 生命周期或新站点制品验收；Windows 本地完整 build-scripts 的失败记录仍保留，不能被 Linux CI 成功覆盖。
 - 公网资源与真实构建下载、Managed Codex / CLIProxy 桌面流程、旧签名拒绝与新生产信任根：未验证；没有生成密钥、重签 fixture、部署或访问服务器。
