@@ -24,7 +24,16 @@ export interface DiscoveryCache {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
+  /** RFC 7009 endpoint advertised by the authorization server, if any. */
+  revocationEndpoint?: string;
   scopesSupported?: string[];
+  /**
+   * Canonical resource identifier from Protected Resource Metadata. Sent as
+   * the RFC 8707 `resource` parameter on authorization, token and refresh
+   * requests (required by the MCP authorization spec). Absent on caches
+   * written before this field existed or when the server publishes no PRM.
+   */
+  resource?: string;
   discoveredAt: number;
 }
 
@@ -99,6 +108,7 @@ export interface OAuthServerMetadata {
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint?: string;
+  revocation_endpoint?: string;
   scopes_supported?: string[];
   response_types_supported?: string[];
   code_challenge_methods_supported?: string[];
@@ -119,6 +129,8 @@ export interface AuthorizationConfig {
   tokenEndpoint: string;
   scopes?: string[];
   callbackPort?: number;
+  /** RFC 8707 resource indicator (see DiscoveryCache.resource). */
+  resource?: string;
 }
 
 /** Dynamic client registration response (RFC 7591) */

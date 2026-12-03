@@ -309,6 +309,7 @@ async function refreshTokenInner(
     if (clientId) body.set('client_id', clientId);
     const clientSecret = state.registration?.clientSecret ?? state.manualConfig?.clientSecret;
     if (clientSecret) body.set('client_secret', clientSecret);
+    if (state.discovery?.resource) body.set('resource', state.discovery.resource);
 
     let response: Response;
     try {

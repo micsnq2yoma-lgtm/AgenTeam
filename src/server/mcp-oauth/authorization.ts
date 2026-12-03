@@ -83,6 +83,7 @@ async function exchangeCodeForToken(
   clientSecret: string | undefined,
   codeVerifier: string,
   redirectUri: string,
+  resource?: string,
 ): Promise<OAuthTokenData> {
   // Security: only allow https token endpoints (prevent credential leak over plain HTTP)
   // Exception: localhost for local dev servers
@@ -99,6 +100,9 @@ async function exchangeCodeForToken(
   });
   if (clientSecret) {
     body.set('client_secret', clientSecret);
+  }
+  if (resource) {
+    body.set('resource', resource);
   }
 
   const response = await fetchWithGeneralProxy(tokenUrl, {
@@ -302,6 +306,7 @@ export async function startAuthorizationFlow(
                 config.clientSecret,
                 pkce.codeVerifier,
                 redirectUri,
+                config.resource,
               );
               if (pendingFlows.get(serverId) !== flow) {
                 res.writeHead(409, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -381,6 +386,9 @@ export async function startAuthorizationFlow(
   });
   if (config.scopes?.length) {
     params.set('scope', config.scopes.join(' '));
+  }
+  if (config.resource) {
+    params.set('resource', config.resource);
   }
 
   const authUrl = `${config.authorizationEndpoint}?${params.toString()}`;
