@@ -6,12 +6,16 @@ import { ToastProvider } from '@/components/Toast';
 import { i18n } from '@/i18n';
 
 const mocks = vi.hoisted(() => ({
+  updateConfig: vi.fn(),
   invoke: vi.fn(),
   listener: undefined as undefined | ((event: { payload: unknown }) => void),
   listenWithCleanup: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({ config: { cloudSpeechUploadConsent: true }, updateConfig: mocks.updateConfig }),
+}));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: mocks.listenWithCleanup }));
 
 import { HubAccountSection } from './HubAccountSection';
@@ -48,6 +52,14 @@ describe('HubAccountSection', () => {
       return { unlisten: vi.fn(), isRegistered: () => true };
     });
     await i18n.changeLanguage('zh-CN');
+  });
+
+  it('revokes upload permission without changing the team account', async () => {
+    mocks.invoke.mockResolvedValue(signedOut);
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: '撤回云转写音频上传授权' }));
+    expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: false });
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_hub_logout');
   });
 
   it('asks for the Hub address first and saves it through Rust', async () => {
