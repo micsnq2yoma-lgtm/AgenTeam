@@ -3100,7 +3100,7 @@ EXAMPLES
 
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
-  speech: `agenteam speech — Transcribe one local audio/video attachment
+  speech: `agenteam speech — Transcribe one Workspace audio attachment through team Hub
 
 Commands:
   transcribe --file <input>  Submit one Session-scoped ASR job
@@ -3114,10 +3114,10 @@ Run agenteam speech <command> --help for the exact contract.`,
   'speech/transcribe': `agenteam speech transcribe --file <input> — Submit one attachment transcription
 
 WHEN TO CALL
-  Convert one supported local audio/video attachment into an ASR transcript. This command does not create a Record or perform diarization.
+  Convert one supported Workspace audio attachment into an ASR transcript. This command does not create a Record or perform diarization.
 
 EFFECT
-  Creates an app-owned asynchronous job bound to the exact calling Session and its authoritative Workspace.
+  After sign-in and upload consent, sends the original audio to team Hub for cloud recognition. The app owns the asynchronous job, bound to the calling Session and Workspace.
 
 OPTIONS
   --file <input>           Required exactly once; local Workspace file
@@ -3129,7 +3129,7 @@ IDENTITY / PATH SAFETY
   Caller scope is injected by AgenTeam and cannot be overridden. Links, special files, directories, and URLs are rejected. The source and output must remain inside the authoritative Workspace.
 
 FIXED LIMITS
-  One file, at most 4 GiB and 8 hours. Supported containers/codecs are probed from file content. Runtime deadline is max(30 minutes, twice the media duration).
+  One audio file up to 200 MiB. Accepted containers are Ogg Opus, MP3, audio-only M4A/MP4, WAV, audio-only WebM and FLAC. Hub validates the audio streams and decoded duration.
 
 ASYNC / EXIT
   Without --wait, acceptance exits 0 immediately. With --wait, success exits 0; failed/cancelled/interrupted exits 1. Ctrl-C exits 130 without cancelling.
@@ -3138,7 +3138,7 @@ OUTPUT
   <output-root>/<job-id>/transcript.md and transcript.json, published together only after the exact job generation succeeds.
 
 ERROR RECOVERY
-  Follow the returned code and suggestion. Missing local models return SPEECH_RESOURCE_REQUIRED; Global CLI returns SPEECH_SESSION_REQUIRED.`,
+  Follow the returned code and suggestion. Sign in to your team account and confirm audio upload in the desktop app. Global CLI returns SPEECH_SESSION_REQUIRED.`,
   'speech/status': `agenteam speech status <job-id> — Inspect one transcription job
 
 WHEN TO CALL

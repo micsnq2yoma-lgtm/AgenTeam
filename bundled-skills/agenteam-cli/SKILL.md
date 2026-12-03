@@ -59,7 +59,7 @@ AgenTeam 内置 AnyDoc 本地文档转 Markdown/OCR 能力。先运行 `agenteam
 
 ### 本地附件语音识别
 
-AgenTeam 能把当前 Workspace 内的单个本地音频或视频附件提交给 App-owned 离线异步转写任务。先运行 `agenteam speech --help`；需要完整 Session 隔离、输入格式与任务生命周期说明时加载 `/agenteam-speech-recognition`。Session 与 Workspace 由产品自动绑定，不自行传参。
+AgenTeam 能把当前 Workspace 内的单个音频附件提交给 App 管理的云转写任务。用户先在桌面端登录并确认上传原文件到团队 Hub。先运行 `agenteam speech --help`；需要完整 Session 隔离、输入格式与任务生命周期说明时加载 `/agenteam-speech-recognition`。Session 与 Workspace 由产品自动绑定，不自行传参。
 
 ### 知识库
 
