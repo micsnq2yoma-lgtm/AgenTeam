@@ -12,9 +12,10 @@
 | [`im_project_switch/DISCUSSION.md`](./im_project_switch/DISCUSSION.md) | IM 切换项目与多项目通知：评估已存档，待用户决策，未开发 |
 | [`launcher-runtime-selection-design.md`](./launcher-runtime-selection-design.md) | 启动页运行时选择的设计说明；`Launcher.tsx` 与其测试引用 |
 | [`upstream_cdn_migration.md`](./upstream_cdn_migration.md) | 下载组件（Codex 运行时、CLIProxy；Cuse 已改为自镜像）从 `download.myagents.io` 迁到自有服务器并换用自有签名密钥；交给负责服务器配置的协作者，提示词见文末 §8；未开工 |
-| [`myagents_removal/ASSESSMENT.md`](./myagents_removal/ASSESSMENT.md) | 彻底移除上游服务器依赖与内部标识的评估与用户决策（§5）：Codex / CLIProxy 继续自建，Cuse 镜像到自己的 Release，内部标识在 S4 后一次改完；TokenDance Provider 已删除 |
+| [`myagents_removal/ASSESSMENT.md`](./myagents_removal/ASSESSMENT.md) | 彻底移除上游服务器依赖与内部标识的评估与用户决策（§5）：Codex / CLIProxy 继续自建，Cuse 随自建下载服务器发布（见 ASSESSMENT §5 改判），内部标识在 S4 后一次改完；TokenDance Provider 已删除 |
 | [`connector_catalog/PROPOSAL.md`](./connector_catalog/PROPOSAL.md) | 连接器目录（一键连接第三方服务），并入 Paperclip 代码级通读结论：§6 决策已定，§7 第一批内置插件市场已实现 |
 | [`connector_catalog/HANDOFF.md`](./connector_catalog/HANDOFF.md) | 插件市场 10 个连接器的真实账号验收步骤、验证记录与后续阶段（C2–C4）交接 |
+| [`cloud_speech/L2_media_decision.md`](./cloud_speech/L2_media_decision.md) | Hub 转写媒体阶段的用户决策：一次解码到临时 WAV 再按样本位置切块，替代持续解码方案；含两个新上限与追加验收 |
 | [`PARALLEL_KICKOFF.md`](./PARALLEL_KICKOFF.md) | 同一协作者用多 Agent 并行推进下载迁移与 Hub 云端转写的合并提示词 |
 | [`cloud_speech/`](./cloud_speech/) | 移除本地语音引擎、改由 Hub 统一云端转写（取消实时转写）：方案已定（`PROPOSAL.md`），任务 S1–S5 见 `tasks.md`，协作者提示词见 `PROMPTS.md`；未开工 |
 | [`assistant_profile/`](./assistant_profile/) | 仅保留被规范引用的三份：`proposal.md`、`desktop-task-result-design.md`（`specs/tech_docs/assistant_profile.md`、`task_center.md` 引用）、`acceptance/A5.md`（未验证项记录） |
