@@ -84,6 +84,7 @@ import {
   getComposerDraft,
   setComposerDraft,
 } from './composerDraftStore';
+import { normalizeWorkspacePathIdentity } from '@/../shared/workspacePath';
 import { PermissionModeIcon, PermissionModeMenuContent } from '../PermissionModeMenu';
 
 // ===== Module-level pure helpers (extracted from render body) =====
@@ -313,6 +314,16 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [primaryContext, setPrimaryContext] = useState<QueryMentionContext["primaryContext"]>(() =>
     externalValue === undefined && draftKey ? getComposerDraft(draftKey)?.primaryContext : undefined,
   );
+  // Unsent images survive tab/page switches with the draft. Images saved under a
+  // different workspace are dropped, matching Launcher's workspace-switch rule.
+  const [restoredImages] = useState<readonly ImageAttachment[] | undefined>(() => {
+    if (externalValue !== undefined || !draftKey) return undefined;
+    const saved = getComposerDraft(draftKey);
+    if (!saved?.images?.length) return undefined;
+    const savedWorkspace = normalizeWorkspacePathIdentity(saved.workspacePath ?? '');
+    const currentWorkspace = normalizeWorkspacePathIdentity(workspacePath ?? '');
+    return savedWorkspace === currentWorkspace ? saved.images : undefined;
+  });
 
   // Sync with external value when it changes (e.g., after send clears input)
   // NOTE: Intentionally only depend on externalValue - we only want to sync when
@@ -329,6 +340,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const agentMentionsRef = useRef(agentMentions);
   const primaryContextRef = useRef(primaryContext);
   const requiredSystemSkillRef = useRef(requiredSystemSkill);
+  const imagesRef = useRef<readonly ImageAttachment[]>(restoredImages ?? []);
   useLayoutEffect(() => {
     draftKeyRef.current = draftKey;
     workspacePathRef.current = workspacePath;
@@ -344,13 +356,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       const key = draftKeyRef.current;
       if (!key) return;
       const text = inputValueRef.current;
-      if (text.length === 0) {
+      const unsentImages = imagesRef.current;
+      if (text.length === 0 && unsentImages.length === 0) {
         deleteComposerDraft(key);
         return;
       }
       const activeMentions = activeAgentSnapshots(text, agentMentionsRef.current);
       setComposerDraft(key, {
         text,
+        ...(unsentImages.length > 0 ? { images: [...unsentImages] } : {}),
         ...(activeMentions.length > 0 ? { agentMentions: activeMentions } : {}),
         ...(primaryContextRef.current ? { primaryContext: primaryContextRef.current } : {}),
         ...(requiredSystemSkillRef.current ? { requiredSystemSkill: requiredSystemSkillRef.current } : {}),
@@ -843,7 +857,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     setShowPlusMenu,
     notifyUnsupportedImageFallback,
     onWorkspaceRefresh,
+    initialImages: restoredImages,
   });
+  useLayoutEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
 
   // Insert @references at cursor position or end of input
   // Uses inputValueRef for stable callback (avoids rebuilding on every input change)
