@@ -49,6 +49,7 @@ use zeroize::Zeroize;
 mod cloud;
 use cloud::CloudCheckpoint;
 mod record_processing;
+mod cloud_attachment;
 use record_processing::{RecordAsrCandidate, RecordProcessingInput};
 
 const JOB_SCHEMA_VERSION: u32 = 1;
@@ -1064,7 +1065,6 @@ impl SpeechRecognitionManager {
                 elapsed_ms(admission_started),
             ),
             Err(code) => {
-                let capability = self.capability_snapshot();
                 record_analytics::emit(RecordAnalyticsMilestone::SpeechAttachmentJob {
                     event_schema_version: 1,
                     job_id: None,
@@ -1074,8 +1074,8 @@ impl SpeechRecognitionManager {
                     outcome: AnalyticsOutcome::Rejected,
                     file_bytes_bucket: None,
                     media_duration_bucket: None,
-                    provider: Some("local".to_string()),
-                    model_revision: capability.model_pack_revision,
+                    provider: Some("hub".to_string()),
+                    model_revision: None,
                     duration_ms: elapsed_ms(admission_started),
                     error_code: Some((*code).to_string()),
                 });
@@ -1097,18 +1097,17 @@ impl SpeechRecognitionManager {
             .ok_or("SPEECH_PATH_ENCODING_UNSUPPORTED")?;
         let workspace =
             validate_workspace_root(workspace_text).map_err(|_| "SPEECH_WORKSPACE_UNSAFE")?;
-        let resources = self
-            .execution_resources()
-            .map_err(|_| "SPEECH_RESOURCE_REQUIRED")?;
+        let checkpoint = tauri::async_runtime::block_on(self.new_cloud_checkpoint())
+            .map_err(|code| cloud_attachment::admission_error(&code))?;
         let (source_path, source_file) =
             open_workspace_regular_file_no_follow(&workspace, source_path, "speech source")
                 .map_err(|_| "SPEECH_SOURCE_UNSAFE")?;
         let metadata = source_file.metadata().map_err(|_| "SPEECH_SOURCE_UNSAFE")?;
-        if metadata.len() == 0 || metadata.len() > MAX_AGENT_SOURCE_BYTES {
+        if metadata.len() == 0 || metadata.len() > cloud_attachment::MAX_BYTES {
             return Err("SPEECH_MEDIA_LIMIT_EXCEEDED");
         }
         let source_version = agent_source_version(&metadata);
-        let source =
+        let mut source =
             same_file::Handle::from_file(source_file).map_err(|_| "SPEECH_SOURCE_UNSAFE")?;
 
         let default_output = workspace.join(AGENT_OUTPUT_DIRECTORY);
@@ -1120,11 +1119,11 @@ impl SpeechRecognitionManager {
         let (output_root, output_directory) =
             ensure_workspace_directory_no_follow(&workspace, output_text)
                 .map_err(|_| "SPEECH_OUTPUT_PATH_UNSAFE")?;
-        let output_root_identity = same_file::Handle::from_file(output_directory)
+        let _output_root_identity = same_file::Handle::from_file(output_directory)
             .map_err(|_| "SPEECH_OUTPUT_PATH_UNSAFE")?;
 
         let mut admission = self.reserve_agent_admission()?;
-        let probe = self.probe_agent_source(&source_path, &resources)?;
+        let mime = cloud_attachment::identify(source.as_file_mut())?;
         if !same_file::Handle::from_path(&source_path).is_ok_and(|current| current == source)
             || agent_source_version(
                 &source
@@ -1134,18 +1133,6 @@ impl SpeechRecognitionManager {
             ) != source_version
         {
             return Err("SPEECH_SOURCE_CHANGED");
-        }
-
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "SPEECH_MANAGER_UNAVAILABLE")?;
-        admission.release_locked(&mut state);
-        if !state.accepting {
-            return Err("SPEECH_MANAGER_SHUTTING_DOWN");
-        }
-        if state.queue.len() + usize::from(state.active_job.is_some()) >= MAX_PENDING_JOBS {
-            return Err("SPEECH_QUEUE_FULL");
         }
 
         let job_id = new_job_id();
@@ -1161,7 +1148,7 @@ impl SpeechRecognitionManager {
             crate::ulog_warn!("[speech] failed to create private job input: {}", error);
             return Err("SPEECH_PRIVATE_STORAGE_UNAVAILABLE");
         }
-        let private_identity = match same_file::Handle::from_path(&private_dir) {
+        let _private_identity = match same_file::Handle::from_path(&private_dir) {
             Ok(identity) => identity,
             Err(_) => {
                 let _ = fs::remove_dir_all(&private_dir);
@@ -1169,7 +1156,7 @@ impl SpeechRecognitionManager {
                 return Err("SPEECH_PRIVATE_STORAGE_UNAVAILABLE");
             }
         };
-        let staging_identity = match same_file::Handle::from_path(&staging_dir) {
+        let _staging_identity = match same_file::Handle::from_path(&staging_dir) {
             Ok(identity) => identity,
             Err(_) => {
                 let _ = fs::remove_dir_all(&private_dir);
@@ -1186,12 +1173,23 @@ impl SpeechRecognitionManager {
             return Err("SPEECH_PRIVATE_STORAGE_UNAVAILABLE");
         }
 
+        let snapshot = private_dir.join("source.media");
+        let prepared = copy_agent_source(source.as_file_mut(), &snapshot, metadata.len(), &source_version, || Ok(()));
+        let hash = match prepared {
+            Ok(hash) if crate::durable_fs::sync_directory(&private_dir).is_ok() => hash,
+            result => {
+                cleanup_agent_owned_directory(&staging_dir, &staging_token);
+                cleanup_agent_private_directory(&self.root, &private_dir);
+                return Err(result.err().as_deref().map(cloud_attachment::admission_error).unwrap_or("SPEECH_PRIVATE_STORAGE_UNAVAILABLE"));
+            }
+        };
         let now = Utc::now();
         let job = SpeechJob {
             cloud: None,
             processing_id: None,
             record_baseline: None,
             record_asr_candidate: None,
+            cloud: Some(checkpoint),
             schema_version: JOB_SCHEMA_VERSION,
             job_id: job_id.clone(),
             kind: SpeechJobKind::AgentAttachmentAsr,
@@ -1204,11 +1202,11 @@ impl SpeechRecognitionManager {
             source: SpeechJobSource {
                 path: source_path.to_string_lossy().into_owned(),
                 size_bytes: metadata.len(),
-                sha256: None,
-                media_kind: Some(probe.media_kind),
-                codec: Some(probe.codec),
-                duration_ms: probe.duration_ms,
-                used_default_track: Some(probe.used_default_track),
+                sha256: Some(hash),
+                media_kind: Some(mime.into()),
+                codec: None,
+                duration_ms: None,
+                used_default_track: None,
             },
             output: SpeechJobOutput {
                 root_directory: Some(output_root.to_string_lossy().into_owned()),
@@ -1227,7 +1225,7 @@ impl SpeechRecognitionManager {
                 ),
                 artifact_available: false,
             },
-            pipeline: pipeline_from_provenance(&resources.provenance),
+            pipeline: pipeline_from_provenance(&cloud_attachment::provenance()),
             created_at: now,
             updated_at: now,
             started_at: None,
@@ -1237,25 +1235,27 @@ impl SpeechRecognitionManager {
             error: None,
             metrics: None,
         };
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "SPEECH_MANAGER_UNAVAILABLE")?;
+        admission.release_locked(&mut state);
+        if !state.accepting {
+            cleanup_agent_owned_directory(&staging_dir, &staging_token);
+            cleanup_agent_private_directory(&self.root, &private_dir);
+            return Err("SPEECH_MANAGER_SHUTTING_DOWN");
+        }
+        if state.queue.len() + usize::from(state.active_job.is_some()) >= MAX_PENDING_JOBS {
+            cleanup_agent_owned_directory(&staging_dir, &staging_token);
+            cleanup_agent_private_directory(&self.root, &private_dir);
+            return Err("SPEECH_QUEUE_FULL");
+        }
+
         if persist_job(&self.root, &job).is_err() {
             let _ = fs::remove_dir_all(&private_dir);
             let _ = fs::remove_dir_all(&staging_dir);
             return Err("SPEECH_JOB_STORE_WRITE_FAILED");
         }
-        state.pending_agent.insert(
-            job_id.clone(),
-            PendingAgentJob {
-                source,
-                source_version,
-                prepared_source: None,
-                private_dir,
-                private_identity,
-                staging_dir,
-                staging_identity,
-                staging_token,
-                output_root_identity,
-            },
-        );
         state.queue.push_back(job_id.clone());
         state.jobs.insert(job_id, job.clone());
         drop(state);
@@ -3551,7 +3551,7 @@ impl SpeechRecognitionManager {
             return false;
         };
         let now = Utc::now();
-        terminal_job.state = if used_default_track {
+        terminal_job.state = if used_default_track || publishing_job.pipeline.provider == "hub" {
             SpeechJobState::Succeeded
         } else {
             SpeechJobState::SucceededWithWarnings
@@ -5758,6 +5758,21 @@ fn recover_agent_publish_intents(root: &Path, jobs: &mut HashMap<String, SpeechJ
             continue;
         };
 
+        if job.cloud.is_some() && !job.state.is_terminal() {
+            // Publication may have crashed before or after the directory rename.
+            // Restore the token-owned staging directory before polling the saved ID.
+            if let Ok(identity) = same_file::Handle::from_path(destination) {
+                let _ = rollback_agent_publish(destination, &staging, &identity, token);
+            }
+            if agent_directory_has_token(&staging, token) {
+                for name in ["transcript.md", "transcript.json"] {
+                    let _ = fs::remove_file(staging.join(name));
+                }
+                let _ = clear_agent_publish_intent(root, &job.job_id);
+            }
+            continue;
+        }
+
         if matches!(
             job.state,
             SpeechJobState::Succeeded | SpeechJobState::SucceededWithWarnings
@@ -6228,10 +6243,13 @@ struct AgentTranscriptArtifactSegment<'a> {
 #[serde(rename_all = "camelCase")]
 struct AgentTranscriptProvenance<'a> {
     provider: &'a str,
-    model_pack_revision: &'a str,
-    onnx_runtime_version: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_pack_revision: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    onnx_runtime_version: Option<&'a str>,
     media_kind: &'a str,
-    codec: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codec: Option<&'a str>,
 }
 
 fn write_agent_artifacts(
@@ -6257,18 +6275,14 @@ fn write_agent_artifacts(
         segments,
         provenance: AgentTranscriptProvenance {
             provider: &provenance.provider,
-            model_pack_revision: &provenance.model_pack_revision,
-            onnx_runtime_version: &provenance.onnx_runtime_version,
+            model_pack_revision: (!provenance.model_pack_revision.is_empty()).then_some(provenance.model_pack_revision.as_str()),
+            onnx_runtime_version: (!provenance.onnx_runtime_version.is_empty()).then_some(provenance.onnx_runtime_version.as_str()),
             media_kind: job
                 .source
                 .media_kind
                 .as_deref()
                 .ok_or("SPEECH_WORKER_PROTOCOL_ERROR")?,
-            codec: job
-                .source
-                .codec
-                .as_deref()
-                .ok_or("SPEECH_WORKER_PROTOCOL_ERROR")?,
+            codec: job.source.codec.as_deref(),
         },
     };
     let json = serde_json::to_vec_pretty(&artifact).map_err(|_| "SPEECH_PUBLISH_FAILED")?;
