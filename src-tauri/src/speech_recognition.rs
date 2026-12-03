@@ -48,8 +48,8 @@ use zeroize::Zeroize;
 
 mod cloud;
 use cloud::CloudCheckpoint;
-mod record_processing;
 mod cloud_attachment;
+mod record_processing;
 use record_processing::{RecordAsrCandidate, RecordProcessingInput};
 
 const JOB_SCHEMA_VERSION: u32 = 1;
@@ -1174,18 +1174,27 @@ impl SpeechRecognitionManager {
         }
 
         let snapshot = private_dir.join("source.media");
-        let prepared = copy_agent_source(source.as_file_mut(), &snapshot, metadata.len(), &source_version, || Ok(()));
+        let prepared = copy_agent_source(
+            source.as_file_mut(),
+            &snapshot,
+            metadata.len(),
+            &source_version,
+            || Ok(()),
+        );
         let hash = match prepared {
             Ok(hash) if crate::durable_fs::sync_directory(&private_dir).is_ok() => hash,
             result => {
                 cleanup_agent_owned_directory(&staging_dir, &staging_token);
                 cleanup_agent_private_directory(&self.root, &private_dir);
-                return Err(result.err().as_deref().map(cloud_attachment::admission_error).unwrap_or("SPEECH_PRIVATE_STORAGE_UNAVAILABLE"));
+                return Err(result
+                    .err()
+                    .as_deref()
+                    .map(cloud_attachment::admission_error)
+                    .unwrap_or("SPEECH_PRIVATE_STORAGE_UNAVAILABLE"));
             }
         };
         let now = Utc::now();
         let job = SpeechJob {
-            cloud: None,
             processing_id: None,
             record_baseline: None,
             record_asr_candidate: None,
@@ -2497,6 +2506,9 @@ impl SpeechRecognitionManager {
             .filter(|job| job.origin.agent_session_id() == Some(session_id))
             .cloned()
             .ok_or("SPEECH_JOB_NOT_FOUND")?;
+        if snapshot.cloud.is_some() {
+            return self.request_cloud_cancel(&mut state, snapshot);
+        }
         match snapshot.state {
             SpeechJobState::Queued => {
                 let mut job = snapshot;
@@ -3463,6 +3475,13 @@ impl SpeechRecognitionManager {
         };
         if !exact_running_generation(&state, &source_job.job_id, generation)
             || validate_agent_publish_paths(&publication_job, pending).is_err()
+        {
+            return false;
+        }
+        if state.jobs[&source_job.job_id]
+            .cloud
+            .as_ref()
+            .is_some_and(|cp| cp.cancel_requested)
         {
             return false;
         }
@@ -6275,8 +6294,10 @@ fn write_agent_artifacts(
         segments,
         provenance: AgentTranscriptProvenance {
             provider: &provenance.provider,
-            model_pack_revision: (!provenance.model_pack_revision.is_empty()).then_some(provenance.model_pack_revision.as_str()),
-            onnx_runtime_version: (!provenance.onnx_runtime_version.is_empty()).then_some(provenance.onnx_runtime_version.as_str()),
+            model_pack_revision: (!provenance.model_pack_revision.is_empty())
+                .then_some(provenance.model_pack_revision.as_str()),
+            onnx_runtime_version: (!provenance.onnx_runtime_version.is_empty())
+                .then_some(provenance.onnx_runtime_version.as_str()),
             media_kind: job
                 .source
                 .media_kind
@@ -6483,8 +6504,54 @@ pub fn cmd_speech_model_pack_remove(
 pub async fn cmd_speech_record_transcribe(
     manager: tauri::State<'_, ManagedSpeechRecognition>,
     record_id: String,
-) -> Result<SpeechJob, String> {
-    manager.inner().submit_record_backfill(&record_id).await
+) -> Result<(), String> {
+    manager
+        .inner()
+        .submit_record_backfill(&record_id)
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+pub fn cmd_speech_record_job(
+    manager: tauri::State<'_, ManagedSpeechRecognition>,
+    record_id: String,
+) -> Option<serde_json::Value> {
+    let state = manager.state.lock().ok()?;
+    state
+        .jobs
+        .values()
+        .filter(|j| {
+            j.cloud.is_some()
+                && matches!(&j.origin,SpeechJobOrigin::Record{record_id:id} if id==&record_id)
+        })
+        .max_by_key(|j| j.created_at)
+        .map(cloud::record_status)
+}
+
+#[tauri::command]
+pub fn cmd_speech_record_cancel(
+    manager: tauri::State<'_, ManagedSpeechRecognition>,
+    record_id: String,
+) -> Result<(), String> {
+    let mut state = manager
+        .state
+        .lock()
+        .map_err(|_| "SPEECH_MANAGER_UNAVAILABLE")?;
+    let job = state
+        .jobs
+        .values()
+        .find(|j| {
+            j.cloud.is_some()
+                && !j.state.is_terminal()
+                && matches!(&j.origin,SpeechJobOrigin::Record{record_id:id} if id==&record_id)
+        })
+        .cloned()
+        .ok_or("SPEECH_JOB_NOT_FOUND")?;
+    manager
+        .request_cloud_cancel(&mut state, job)
+        .map(|_| ())
+        .map_err(str::to_owned)
 }
 
 #[cfg(test)]
