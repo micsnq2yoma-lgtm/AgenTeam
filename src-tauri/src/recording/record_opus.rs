@@ -128,10 +128,6 @@ impl std::fmt::Debug for RecordOpusDecoder {
 }
 
 impl RecordOpusDecoder {
-    pub fn channels(&self) -> usize {
-        self.channels
-    }
-
     pub fn open(path: &Path) -> Result<Self, RecordOpusError> {
         let file = open_source(path)?;
         let mut packets = BoundedOggPackets::new(BufReader::with_capacity(64 * 1024, file));
@@ -416,10 +412,6 @@ impl RecordOpusMixer {
             channels: 1,
             samples,
         }))
-    }
-
-    pub fn stream_positions(&self) -> impl Iterator<Item = u64> + '_ {
-        self.tracks.iter().map(|track| track.emitted_samples)
     }
 
     pub fn summary(&self) -> Option<RecordOpusMixSummary> {

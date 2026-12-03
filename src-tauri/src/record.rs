@@ -18,11 +18,11 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
+use self::timeline::RecordTrackTimeline;
 use crate::durable_fs::{rename_directory_noreplace, sync_directory};
 use crate::durable_journal::{
     read_valid_prefix, read_valid_suffix, recover_and_read, DurableRecordJournal,
 };
-use self::timeline::RecordTrackTimeline;
 use crate::record_analytics::{self, AnalyticsSource, AnalyticsSurface, RecordUseOperation};
 use crate::utils::file_lock::{with_file_lock_blocking, FileLockError, FileLockOptions};
 use crate::{ulog_info, ulog_warn};
@@ -482,12 +482,6 @@ pub struct RecordTranscriptSegment {
     pub revision: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RecordSegmentFinalization {
-    pub wall_time_ms: i64,
-    pub media_ms: u64,
-}
-
 impl std::fmt::Debug for RecordTranscriptSegment {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -547,6 +541,7 @@ enum RecordTranscriptRevisionEvent {
     SessionFinished,
 }
 
+#[cfg(test)]
 pub(crate) struct RecordLiveTranscriptJournal {
     inner: DurableRecordJournal<RecordTranscriptRevisionEvent>,
     path: PathBuf,
@@ -556,6 +551,7 @@ pub(crate) struct RecordLiveTranscriptJournal {
     terminal: bool,
 }
 
+#[cfg(test)]
 impl RecordLiveTranscriptJournal {
     fn create(
         record_path: &Path,
@@ -737,32 +733,6 @@ impl RecordLiveTranscriptJournal {
         Ok(Some(segment))
     }
 
-    pub(crate) fn append_generation_failed(
-        &mut self,
-        generation: u64,
-        error_code: &str,
-    ) -> Result<(), String> {
-        if self.terminal || generation == 0 || !valid_speech_error_code(error_code) {
-            return Err("live transcript failure metadata is invalid".to_string());
-        }
-        self.ensure_append_budget()?;
-        self.inner.append(
-            now_ms(),
-            self.replay_offsets()
-                .iter()
-                .map(|offset| offset.sample)
-                .max()
-                .unwrap_or(0)
-                .saturating_mul(1_000)
-                / SPEECH_SAMPLE_RATE,
-            RecordTranscriptRevisionEvent::GenerationFailed {
-                generation,
-                error_code: error_code.to_string(),
-            },
-        )?;
-        Ok(())
-    }
-
     pub(crate) fn finish(&mut self) -> Result<(), String> {
         if self.terminal {
             return Ok(());
@@ -778,31 +748,6 @@ impl RecordLiveTranscriptJournal {
                 .saturating_mul(1_000)
                 / SPEECH_SAMPLE_RATE,
             RecordTranscriptRevisionEvent::SessionFinished,
-        )?;
-        self.terminal = true;
-        Ok(())
-    }
-
-    pub(crate) fn fail(&mut self, error_code: &str) -> Result<(), String> {
-        if self.terminal {
-            return Ok(());
-        }
-        if !valid_speech_error_code(error_code) {
-            return Err("live transcript terminal failure is invalid".to_string());
-        }
-        self.ensure_append_budget()?;
-        self.inner.append(
-            now_ms(),
-            self.replay_offsets()
-                .iter()
-                .map(|offset| offset.sample)
-                .max()
-                .unwrap_or(0)
-                .saturating_mul(1_000)
-                / SPEECH_SAMPLE_RATE,
-            RecordTranscriptRevisionEvent::SessionFailed {
-                error_code: error_code.to_string(),
-            },
         )?;
         self.terminal = true;
         Ok(())
@@ -834,11 +779,13 @@ impl RecordLiveTranscriptJournal {
     }
 }
 
+#[cfg(test)]
 struct SensitiveLiveText {
     text: String,
     language: Option<String>,
 }
 
+#[cfg(test)]
 impl Drop for SensitiveLiveText {
     fn drop(&mut self) {
         self.text.zeroize();
@@ -1221,10 +1168,6 @@ impl RecordStore {
         });
     }
 
-    pub(crate) fn notify_live_transcript_changed(&self, id: &str) {
-        self.emit_change(id, RecordChangeKind::Transcript);
-    }
-
     pub async fn create_text(&self, input: TextRecordCreateInput) -> Result<Record, String> {
         if input.content.trim().is_empty() {
             return Err("record content must not be empty".to_string());
@@ -1574,6 +1517,7 @@ impl RecordStore {
         Ok(media)
     }
 
+    #[cfg(test)]
     pub(crate) async fn begin_live_transcript(
         &self,
         id: &str,
@@ -1728,52 +1672,6 @@ impl RecordStore {
                 projection_revision,
             },
         }))
-    }
-
-    pub(crate) async fn read_live_segment_finalizations(
-        &self,
-        id: &str,
-    ) -> Result<Vec<RecordSegmentFinalization>, String> {
-        let stored = self
-            .inner
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .ok_or_else(|| format!("Record not found: {id}"))?;
-        let path = stored.path.join("transcript/revisions.jsonl");
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(format!("inspect live transcript journal: {error}")),
-        };
-        if metadata.file_type().is_symlink()
-            || !metadata.is_file()
-            || metadata.len() > TRANSCRIPT_REVISION_MAX_BYTES
-        {
-            return Err("live transcript revision journal is invalid".to_string());
-        }
-        let entries = recover_and_read::<RecordTranscriptRevisionEvent>(
-            &path,
-            id,
-            TRANSCRIPT_REVISION_SCHEMA_VERSION,
-            TRANSCRIPT_REVISION_MAX_LINE_BYTES,
-        )?;
-        let mut finalizations = HashMap::<String, RecordSegmentFinalization>::new();
-        for entry in entries {
-            if let RecordTranscriptRevisionEvent::SegmentUpsert { segment } = entry.event {
-                finalizations.insert(
-                    segment.segment_id,
-                    RecordSegmentFinalization {
-                        wall_time_ms: entry.wall_time_ms,
-                        media_ms: entry.media_ms,
-                    },
-                );
-            }
-        }
-        let mut finalizations = finalizations.into_values().collect::<Vec<_>>();
-        finalizations.sort_by_key(|item| (item.media_ms, item.wall_time_ms));
-        Ok(finalizations)
     }
 
     pub async fn update_audio_processing_status(
@@ -4154,7 +4052,11 @@ fn project_diarization(
         }
     }
     for source in overrides.merges.keys() {
-        if !speaker_ids.contains(source) {
+        // A fully mapped schema-3 merge already uses its canonical person.
+        // Keep the original source IDs in the historical overrides.
+        let mapped_merge = model.schema_version == 3
+            && speaker_ids.contains(&resolve_merged_speaker(*source, &overrides.merges)?);
+        if !speaker_ids.contains(source) && !mapped_merge {
             conflicts.push(RecordSpeakerOverrideConflict {
                 kind: "merge".to_string(),
                 target_id: source.to_string(),
@@ -7217,13 +7119,7 @@ mod tests {
                 .collect();
             let baseline = store.prepare_speech_processing(&id).await.unwrap();
             store
-                .commit_speech_processing(
-                    &baseline,
-                    prefix,
-                    segments,
-                    Some(turns),
-                    cloud.clone(),
-                )
+                .commit_speech_processing(&baseline, prefix, segments, Some(turns), cloud.clone())
                 .await
                 .unwrap();
             if prefix == "before" {
@@ -7667,6 +7563,7 @@ mod tests {
                 projection.speakers[0].custom_name.as_deref(),
                 Some("Synthetic merged identity")
             );
+            assert!(projection.conflicts.is_empty());
             for attribution in projection.segment_speaker_attributions.values() {
                 assert_eq!(
                     *attribution,
@@ -7807,13 +7704,7 @@ mod tests {
             .is_none());
         let next = store.prepare_speech_processing(&id).await.unwrap();
         assert!(store
-            .commit_speech_processing(
-                &next,
-                "second-partial",
-                segments(),
-                None,
-                provenance
-            )
+            .commit_speech_processing(&next, "second-partial", segments(), None, provenance)
             .await
             .is_err());
         assert_eq!(

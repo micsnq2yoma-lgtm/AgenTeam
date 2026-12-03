@@ -95,11 +95,6 @@ impl RealtimeTrackSink {
         self.push_converted(samples.iter().copied(), time)
     }
 
-    #[cfg(test)]
-    pub fn push_i16(&self, samples: &[i16]) -> u8 {
-        self.push_i16_at(samples, None)
-    }
-
     pub(super) fn push_i16_at(&self, samples: &[i16], time: Option<CaptureTimePoint>) -> u8 {
         self.push_converted(
             samples

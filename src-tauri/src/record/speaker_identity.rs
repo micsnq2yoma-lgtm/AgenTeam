@@ -423,16 +423,11 @@ fn effective_anchor_scopes(
     anchors: BTreeMap<u32, RecordPersonAnchor>,
     overrides: &RecordSpeakerOverrides,
     identity: &str,
-    combine_merges: bool,
 ) -> Result<BTreeMap<u32, RecordPersonAnchor>, String> {
     let exclusions = assignment_exclusions(overrides, identity);
     let mut grouped = BTreeMap::<u32, RecordPersonAnchor>::new();
     for (person, anchor) in anchors {
-        let canonical = if combine_merges {
-            resolve_merged_speaker(person, &overrides.merges)?
-        } else {
-            person
-        };
+        let canonical = resolve_merged_speaker(person, &overrides.merges)?;
         let target = grouped
             .entry(canonical)
             .or_insert_with(|| RecordPersonAnchor {
@@ -631,15 +626,6 @@ impl RecordStore {
         })))
     }
 
-    pub(crate) async fn validate_speech_processing_input(
-        &self,
-        baseline: &RecordSpeechBaseline,
-    ) -> Result<(), String> {
-        let inner = self.inner.read().await;
-        let stored = inner.get(&baseline.record_id).ok_or("Record not found")?;
-        validate_baseline(stored, baseline)
-    }
-
     pub(crate) async fn prepare_speech_processing(
         &self,
         id: &str,
@@ -693,8 +679,7 @@ impl RecordStore {
             return Err("Record audio is unavailable".into());
         }
         let identity = audio_identity(&audio_artifacts)?;
-        let canonical_anchors =
-            effective_anchor_scopes(person_anchors, &overrides, &identity, true)?;
+        let canonical_anchors = effective_anchor_scopes(person_anchors, &overrides, &identity)?;
         Ok(RecordSpeechBaseline {
             record_id: id.into(),
             audio_identity: identity.clone(),
@@ -1033,7 +1018,6 @@ fn bind_people(
         overrides.person_anchors.clone(),
         overrides,
         &baseline.audio_identity,
-        false,
     )?;
     let proposed = map_manual_scopes(
         baseline,
