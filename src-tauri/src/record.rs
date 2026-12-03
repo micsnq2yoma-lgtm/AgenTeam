@@ -7182,6 +7182,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cloud_name_and_reassignment_use_the_same_unedited_reference_scope() {
+        let temp = tempdir().unwrap();
+        let store = store_at(temp.path());
+        let (id, _) = speech_projection_fixture(&store).await;
+        let track = AudioTrackKind::Microphone;
+        store
+            .finalize_audio_capture(
+                &id,
+                CaptureStatus::Ready,
+                4000,
+                vec![AudioTrackArtifactInput {
+                    track,
+                    relative_path: audio_track_relative_path(track),
+                    capture_time_error: None,
+                    timeline: None,
+                }],
+            )
+            .await
+            .unwrap();
+        let cloud = RecordSpeechProvenance {
+            provider: "hub".into(),
+            model_pack_revision: String::new(),
+            onnx_runtime_version: String::new(),
+            algorithm_revision: None,
+        };
+        for (prefix, labels) in [("before", [0, 1]), ("after", [2, 3])] {
+            let ranges = [(0, 16000), (16000, 32000), (48000, 64000)];
+            let segments = ranges
+                .into_iter()
+                .enumerate()
+                .map(|(i, (start_sample, end_sample))| RecordTranscriptSegment {
+                    segment_id: format!("{prefix}-{i}"),
+                    track,
+                    start_sample,
+                    end_sample,
+                    text: "fixture".into(),
+                    language: None,
+                    revision: 1,
+                })
+                .collect();
+            let turns = [(0, 32000, labels[0]), (48000, 64000, labels[1])]
+                .into_iter()
+                .map(|(start_sample, end_sample, label)| RecordSpeakerTurn {
+                    source: Some(track),
+                    start_sample,
+                    end_sample,
+                    global_speaker: Some(label),
+                })
+                .collect();
+            let baseline = store.prepare_speech_processing(&id).await.unwrap();
+            store
+                .commit_speech_processing(
+                    &baseline,
+                    prefix,
+                    segments,
+                    Some(turns),
+                    vec![],
+                    cloud.clone(),
+                )
+                .await
+                .unwrap();
+            if prefix == "before" {
+                store
+                    .rename_speaker(RecordSpeakerRenameInput {
+                        record_id: id.clone(),
+                        speaker_id: 0,
+                        name: "Manual name".into(),
+                        expected_override_revision: 0,
+                        updated_at_wall_time: 1,
+                    })
+                    .await
+                    .unwrap();
+                store
+                    .reassign_segment_speaker(RecordSegmentSpeakerReassignInput {
+                        record_id: id.clone(),
+                        segment_id: "before-1".into(),
+                        speaker_id: 1,
+                        expected_override_revision: 1,
+                        updated_at_wall_time: 2,
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        let result = store
+            .read_diarization_projection(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.conflicts.is_empty());
+        assert_eq!(
+            result.speakers[0].custom_name.as_deref(),
+            Some("Manual name")
+        );
+        assert_eq!(result.segment_speaker_overrides.get("after-1"), Some(&1));
+    }
+
+    #[tokio::test]
     async fn partial_manual_reassignment_survives_reruns_without_reviving_superseded_scope() {
         use myagents_media_worker_protocol::record_identity::PersonMatchEvidence;
         let temp = tempdir().unwrap();
