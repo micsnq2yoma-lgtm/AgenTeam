@@ -52,6 +52,13 @@ import { isRejectedReloadAnchor, resolveEffectiveResumeAt } from './utils/rewind
 import { nativeResumeBoundaryRecoveryMessage } from '../shared/nativeResumeBoundary';
 import { attemptFileRewind, type FileRewindStatus } from './utils/rewind-file-result';
 import { summarizeSensitiveSdkMessage } from './utils/sdk-log-summary';
+import {
+  normalizeClaudeRateLimitInfo,
+  normalizeClaudeUsageResponse,
+  resolveExperimentalUsageMethod,
+  type SubscriptionQuotaRefreshOutcome,
+} from './usage/quota-normalize';
+import { reportQuotaReading } from './usage/usage-reporter';
 import { buildForkUuidRemap, remapStoredSdkUuids } from './utils/fork-remap';
 import { isBuiltinNativeUserRecord, resolveBuiltinUserAnchors } from './utils/builtin-user-anchors';
 import {
@@ -2475,6 +2482,29 @@ function resetTurnUsage(): void {
  * 标签语义；缺省 SDK 200K。**不**用 `ModelUsage.contextWindow` 覆盖 registry 命中的模型
  * （对 bridge 的第三方 builtin 模型只回 200K 默认，与 auto-compact 实际窗口失配）。
  */
+/**
+ * User-initiated subscription quota refresh (Settings / chat quota strip
+ * "刷新"). Calls the Claude SDK's EXPERIMENTAL usage method on the live Query
+ * and reports the plan windows to the Rust quota store. Never runs in the
+ * background and never shells out to `claude -p /usage`.
+ */
+export async function refreshSubscriptionQuota(): Promise<SubscriptionQuotaRefreshOutcome> {
+  if (configState.currentProviderEnv) return 'unsupported';
+  const query = lifecycleState.query;
+  if (!query) return 'no-session';
+  const method = resolveExperimentalUsageMethod(query);
+  if (!method) return 'unsupported';
+  try {
+    const report = normalizeClaudeUsageResponse(await method({ skipBehaviors: true }));
+    if (!report) return 'unavailable';
+    reportQuotaReading(report);
+    return 'refreshed';
+  } catch (error) {
+    console.warn('[agent] subscription usage refresh failed:', error);
+    return 'unavailable';
+  }
+}
+
 async function broadcastBuiltinContextUsage(): Promise<void> {
   // **同步捕获** turn-末 state，再进入可能 await 的回落分支。`broadcastBuiltinContextUsage()`
   // 现在以 `void` 形式从 result 处理器 fire-and-forget；如果不抓快照，await 期间下一轮的
@@ -12430,6 +12460,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               ? new Date((rli.resetsAt as number) * 1000).toISOString()
               : 'n/a';
             console.log(`[agent][sdk] rate_limit: status=${rli.status} utilization=${pct}% type=${rli.rateLimitType} overage=${rli.isUsingOverage} threshold=${rli.surpassedThreshold} resets=${resets}`);
+            // Passive quota observation for the Anthropic subscription only
+            // (no providerEnv == SDK-native subscription auth).
+            if (!configState.currentProviderEnv) {
+              reportQuotaReading(normalizeClaudeRateLimitInfo(rli));
+            }
           }
         } else {
           // Compact summary for other types (assistant, user, system/session_state_changed, etc.)

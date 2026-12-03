@@ -80,6 +80,8 @@ import {
   projectManagedCodexMcpLaunchConfig,
 } from './managed-codex/extensions/mcp-launch-projection';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import { normalizeCodexRateLimits } from '../usage/quota-normalize';
+import { reportQuotaReading } from '../usage/usage-reporter';
 
 type CodexDecision = 'deny' | 'allow_once' | 'always_allow';
 type ManagedCodexMcpAdmissionOwner = {
@@ -5898,8 +5900,12 @@ export class CodexRuntime implements AgentRuntime {
       case 'deprecationNotice':
       case 'configWarning':
       case 'skills/changed':
-      case 'account/updated':
       case 'account/rateLimits/updated':
+        // Passive quota observation (Codex 0.171.0 AccountRateLimitsUpdatedNotification).
+        reportQuotaReading(normalizeCodexRateLimits(p));
+        return null;
+
+      case 'account/updated':
       case 'account/login/completed':
       case 'app/list/updated':
       case 'item/mcpToolCall/progress':

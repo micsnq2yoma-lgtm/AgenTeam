@@ -74,6 +74,7 @@ pub mod runtime_launch_guard;
 pub mod search;
 pub mod session_goal;
 mod session_activity;
+mod usage_ledger;
 pub mod session_metadata;
 pub mod session_tags;
 pub mod session_transcript;
@@ -589,6 +590,8 @@ pub fn run() {
             session_metadata::cmd_list_session_metadata,
             session_activity::cmd_session_activity_snapshot,
             session_activity::cmd_acknowledge_session_result,
+            usage_ledger::cmd_usage_ledger_rows,
+            usage_ledger::cmd_usage_quota_snapshot,
             cron_task::commands::cmd_get_session_cron_task,
             session_goal::commands::cmd_create_session_goal,
             session_goal::commands::cmd_get_session_goal,
@@ -1526,6 +1529,16 @@ pub fn run() {
             }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
+            // Usage ledger + subscription quota store: the single persistence
+            // owner for token usage and quota readings (usage_ledger.rs).
+            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+                let ledger = std::sync::Arc::new(usage_ledger::UsageLedger::open(
+                    data_dir.join("usage"),
+                ));
+                ledger.set_app_handle(app.handle().clone());
+                usage_ledger::set_global(std::sync::Arc::clone(&ledger));
+                app.manage(ledger);
+            }
             management_api::set_sidecar_state(sidecar_state_for_management);
 
             // The Desktop App owns one global document queue and at most one

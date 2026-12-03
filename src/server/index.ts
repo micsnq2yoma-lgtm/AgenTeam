@@ -9493,6 +9493,13 @@ async function main() {
       // `configSnapshotAt` is ALWAYS stamped here at write time, not passed
       // through the wire — the marker reflects when the freeze committed,
       // not when Rust composed the payload.
+      // POST /api/session/quota-refresh — user-initiated subscription quota
+      // refresh through the active Runtime adapter (usage_and_quota.md).
+      if (pathname === '/api/session/quota-refresh' && request.method === 'POST') {
+        const outcome = await getSessionEngine().refreshSubscriptionQuota?.() ?? 'unsupported';
+        return jsonResponse({ success: true, outcome });
+      }
+
       if (pathname === '/api/session/freeze' && request.method === 'POST') {
         try {
           const raw = (await request.json()) as Record<string, unknown>;

@@ -1,5 +1,5 @@
 import { broadcast } from "../sse";
-import { applySessionModelSelection } from '../agent-session';
+import { applySessionModelSelection, refreshSubscriptionQuota as refreshBuiltinSubscriptionQuota } from '../agent-session';
 import { questionAnswersAsText } from '../../shared/types/askUserQuestion';
 import { retryDesktopRequest } from './retry';
 import { randomUUID } from 'node:crypto';
@@ -399,6 +399,10 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
     getSessionCompletionTerminal() {
       return getBuiltinSessionCompletionTerminal();
+    },
+
+    refreshSubscriptionQuota() {
+      return refreshBuiltinSubscriptionQuota();
     },
 
     hasQueuedTurnOwnedBy(owner) {

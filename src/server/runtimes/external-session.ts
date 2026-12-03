@@ -546,6 +546,7 @@ import {
   appendExternalTurnInboxMeta,
   snapshotExternalTurnReplyState,
 } from './external-session/interactive';
+import { reportTurnUsage, successfulTurnUsageReport } from '../usage/usage-reporter';
 import type {
   ExternalConfigApplyResult,
   ExternalConfigSource,
@@ -8536,6 +8537,18 @@ async function persistTurnResult(
     // coerce empty to null here. Analytics tolerates null and groups those as
     // "pre-session" (negligible volume — only first turn before any id lands).
     const analyticsScenario = lifecycleScenarioForOrigin;
+    // Usage ledger: the adapter's real success (not idle) with this turn's
+    // settled usage; fields the Runtime did not report stay absent.
+    reportTurnUsage(successfulTurnUsageReport({
+      succeeded: turnSucceededAtTerminal && !persistFailed,
+      completedAt,
+      turnId: completionTerminal?.turnId,
+      runtime: runtimeType,
+      providerId: providerAnalytics.provider_id,
+      source: 'external-turn',
+      usage: usageData,
+      fallbackModel: turnModel,
+    }));
     if (turnSucceededAtTerminal && !persistFailed) {
       trackServer('ai_turn_complete', {
         source: turnAnalyticsSource,
