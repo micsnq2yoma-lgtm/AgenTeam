@@ -233,10 +233,15 @@ export function ensureLockedGitCheckout(source, repository, commit) {
 
   let actualCommit = readGitHead(source);
   if (actualCommit !== commit) {
-    execFileSync('git', ['fetch', '--depth', '1', 'origin', commit], {
-      cwd: source,
-      stdio: 'inherit',
-    });
+    // The fetch location is only where bytes come from; the locked commit id
+    // is the trust anchor. fsckObjects makes Git re-hash and validate every
+    // received object, so a source that cannot produce the exact locked tree
+    // fails here instead of being built.
+    execFileSync(
+      'git',
+      ['-c', 'transfer.fsckObjects=true', 'fetch', '--depth', '1', 'origin', commit],
+      { cwd: source, stdio: 'inherit' },
+    );
     execFileSync('git', ['checkout', '--detach', '--force', commit], {
       cwd: source,
       stdio: 'inherit',
@@ -248,6 +253,27 @@ export function ensureLockedGitCheckout(source, repository, commit) {
   if (actualCommit !== commit)
     throw new Error(`ONNX Runtime source mismatch: ${actualCommit}`);
   return actualCommit;
+}
+
+// Submodule URLs come from the locked commit's own .gitmodules (their
+// original upstream addresses) and each checkout must equal the gitlink
+// recorded in that commit. `git submodule status` prefixes "-" (missing),
+// "+" (different commit) or "U" (conflict); any of those rejects the tree.
+export function assertLockedSubmodules(source) {
+  // Read raw output: the status prefix is a leading space, so it must not be
+  // trimmed like other Git reads.
+  const status = execFileSync('git', ['submodule', 'status', '--recursive'], {
+    cwd: source,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const mismatched = status
+    .split('\n')
+    .filter((line) => line.length > 0 && line[0] !== ' ');
+  if (mismatched.length > 0)
+    throw new Error(
+      `ONNX Runtime submodules do not match the locked commit:\n${mismatched.join('\n')}`,
+    );
 }
 
 function prepareMacOrtSourceBuild(entry) {
@@ -266,7 +292,7 @@ function prepareMacOrtSourceBuild(entry) {
   }
   ensureLockedGitCheckout(
     source,
-    entry.sourceBuild.repository,
+    entry.sourceBuild.fetchRepository ?? entry.sourceBuild.repository,
     entry.sourceBuild.commit,
   );
   execFileSync('git', ['submodule', 'sync', '--recursive'], {
@@ -275,9 +301,20 @@ function prepareMacOrtSourceBuild(entry) {
   });
   execFileSync(
     'git',
-    ['submodule', 'update', '--init', '--recursive', '--depth', '1'],
+    [
+      '-c',
+      'transfer.fsckObjects=true',
+      'submodule',
+      'update',
+      '--init',
+      '--recursive',
+      '--force',
+      '--depth',
+      '1',
+    ],
     { cwd: source, stdio: 'inherit' },
   );
+  assertLockedSubmodules(source);
   execFileSync(
     './build.sh',
     [

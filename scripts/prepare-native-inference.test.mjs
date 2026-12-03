@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { ensureLockedGitCheckout } from './prepare-document-processing.mjs';
+import {
+  assertLockedSubmodules,
+  ensureLockedGitCheckout,
+} from './prepare-document-processing.mjs';
 import {
   orchestrateNativeInferencePreparation,
   parseNativeInferenceArgs,
@@ -140,4 +143,71 @@ test('managed ORT source cache recovers interrupted Git states without refetchin
   ensureLockedGitCheckout(cache, upstreamBare, lockedCommit);
   assert.equal(git(cache, ['rev-parse', '--verify', 'HEAD']), lockedCommit);
   assert.equal(git(cache, ['remote', 'get-url', 'origin']), upstreamBare);
+});
+
+test('an alternative ORT fetch source is accepted only when it serves the exact locked commit', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-ort-mirror-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const upstreamWork = join(root, 'upstream-work');
+  mkdirSync(upstreamWork);
+  git(upstreamWork, ['init', '-q']);
+  writeFileSync(join(upstreamWork, 'source.txt'), 'locked\n');
+  git(upstreamWork, ['add', 'source.txt']);
+  commit(upstreamWork, 'locked source');
+  const lockedCommit = git(upstreamWork, ['rev-parse', 'HEAD']);
+
+  // A mirror that carries the locked history plus unrelated later commits.
+  const mirror = join(root, 'mirror.git');
+  git(root, ['clone', '--quiet', '--bare', upstreamWork, mirror]);
+  // A source that never had the locked commit (e.g. a rewritten fork).
+  const unrelatedWork = join(root, 'unrelated-work');
+  mkdirSync(unrelatedWork);
+  git(unrelatedWork, ['init', '-q']);
+  writeFileSync(join(unrelatedWork, 'source.txt'), 'locked\n');
+  git(unrelatedWork, ['add', 'source.txt']);
+  commit(unrelatedWork, 'same bytes, different commit');
+  const unrelated = join(root, 'unrelated.git');
+  git(root, ['clone', '--quiet', '--bare', unrelatedWork, unrelated]);
+
+  const rejected = join(root, 'rejected-cache');
+  assert.throws(() => ensureLockedGitCheckout(rejected, unrelated, lockedCommit));
+  assert.throws(
+    () => git(rejected, ['rev-parse', '--verify', 'HEAD']),
+    'a failed fetch must not leave a checkout that a later run could reuse',
+  );
+
+  const cache = join(root, 'cache');
+  ensureLockedGitCheckout(cache, mirror, lockedCommit);
+  assert.equal(git(cache, ['rev-parse', '--verify', 'HEAD']), lockedCommit);
+  assert.equal(git(cache, ['status', '--porcelain']), '');
+});
+
+test('ORT submodules must match the gitlinks recorded in the locked commit', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-ort-submodule-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const allowFile = ['-c', 'protocol.file.allow=always'];
+
+  const subWork = join(root, 'sub-work');
+  mkdirSync(subWork);
+  git(subWork, ['init', '-q']);
+  writeFileSync(join(subWork, 'dep.txt'), 'pinned\n');
+  git(subWork, ['add', 'dep.txt']);
+  commit(subWork, 'pinned dependency');
+
+  const superWork = join(root, 'super');
+  mkdirSync(superWork);
+  git(superWork, ['init', '-q']);
+  git(superWork, [...allowFile, 'submodule', 'add', '-q', subWork, 'external/dep']);
+  commit(superWork, 'add pinned dependency');
+  assert.doesNotThrow(() => assertLockedSubmodules(superWork));
+
+  const checkout = join(superWork, 'external', 'dep');
+  writeFileSync(join(checkout, 'dep.txt'), 'drifted\n');
+  git(checkout, ['add', 'dep.txt']);
+  commit(checkout, 'drifted dependency');
+  assert.throws(() => assertLockedSubmodules(superWork), /do not match the locked commit/);
+
+  git(superWork, ['submodule', 'deinit', '-q', '--force', 'external/dep']);
+  assert.throws(() => assertLockedSubmodules(superWork), /do not match the locked commit/);
 });
