@@ -542,6 +542,8 @@ pub fn run() {
             speech_recognition::cmd_speech_model_pack_install,
             speech_recognition::cmd_speech_model_pack_remove,
             speech_recognition::cmd_speech_record_transcribe,
+            speech_recognition::cmd_speech_record_job,
+            speech_recognition::cmd_speech_record_cancel,
             grok_auth::cmd_grok_auth_status,
             grok_auth::cmd_grok_login_start,
             grok_auth::cmd_grok_login_status,
