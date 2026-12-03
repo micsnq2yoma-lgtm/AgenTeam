@@ -1129,7 +1129,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "86";
+const SYSTEM_SKILLS_VERSION: &str = "87";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1710,7 +1710,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "86");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "87");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(SYSTEM_SKILLS.contains(&"cuse"));

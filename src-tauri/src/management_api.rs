@@ -5703,8 +5703,16 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "The speech job is already terminal and cannot be cancelled.",
             "Run `agenteam speech status <job-id>` to inspect its terminal result.",
         ),
+        "SPEECH_CONSENT_REQUIRED" => (
+            "Audio upload has not been confirmed.",
+            "Confirm cloud transcription in the desktop app before submitting the attachment.",
+        ),
+        "SPEECH_LOGIN_REQUIRED" => (
+            "Cloud transcription requires a team account.",
+            "Sign in under Settings > Team account and retry.",
+        ),
         "SPEECH_MEDIA_LIMIT_EXCEEDED" => (
-            "The media source is empty or exceeds the 4 GiB / 8 hour limits.",
+            "The media source is empty or exceeds the 200 MiB upload limit.",
             "Choose a smaller supported local media file and retry.",
         ),
         "SPEECH_NO_AUDIO_TRACK" => (
@@ -5712,8 +5720,8 @@ fn speech_error_value(code: &str) -> serde_json::Value {
             "Export the meeting with one supported audio track, then retry.",
         ),
         "SPEECH_ENCRYPTED_MEDIA" => (
-            "Encrypted media cannot be transcribed locally.",
-            "Export an unencrypted WAV, AIFF, MP3, FLAC, OGG/Vorbis, M4A, MP4, or MOV file and retry.",
+            "Encrypted media cannot be transcribed.",
+            "Export an unencrypted WAV, MP3, FLAC, Ogg Opus, audio-only M4A/MP4, or audio-only WebM file and retry.",
         ),
         "SPEECH_UNSUPPORTED_CODEC" => (
             "The probed media container and audio codec combination is not supported.",

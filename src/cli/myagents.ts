@@ -391,7 +391,7 @@ Usage: agenteam <command> [options]
 
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
-  speech    Transcribe one local audio/video attachment with local models
+  speech    Transcribe one Workspace audio attachment through team Hub
   kb        Search, read, import and organize Session knowledge
   mcp       Manage MCP tool servers
   vision    Official image-understanding CLI tool
@@ -3880,7 +3880,7 @@ function buildSpeechRequestBody(
       return exitAgentCliError(flags, {
         code: 'SPEECH_FILE_COUNT_INVALID',
         error: 'speech transcribe requires exactly one --file <input>.',
-        suggestion: 'Choose one local audio/video attachment in the current Workspace.',
+        suggestion: 'Choose one supported audio file in the current Workspace.',
         suggestedCommand: 'agenteam speech transcribe --help',
       });
     }
