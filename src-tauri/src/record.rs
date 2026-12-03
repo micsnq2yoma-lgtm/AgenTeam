@@ -4055,7 +4055,8 @@ fn project_diarization(
         // A fully mapped schema-3 merge already uses its canonical person.
         // Keep the original source IDs in the historical overrides.
         let mapped_merge = model.schema_version == 3
-            && speaker_ids.contains(&resolve_merged_speaker(*source, &overrides.merges)?);
+            && resolve_merged_speaker(*source, &overrides.merges)
+                .is_ok_and(|canonical| speaker_ids.contains(&canonical));
         if !speaker_ids.contains(source) && !mapped_merge {
             conflicts.push(RecordSpeakerOverrideConflict {
                 kind: "merge".to_string(),
@@ -7605,6 +7606,19 @@ mod tests {
                 projection.speakers[0].custom_name.as_deref(),
                 Some("Latest synthetic merged name")
             );
+            // A stale merge elsewhere in a historical file must not hide the
+            // valid transcript and speakers when the user reopens the Record.
+            let stored = restarted.inner.read().await.get(&id).cloned().unwrap();
+            let mut overrides = read_speaker_overrides(&stored).unwrap();
+            overrides.merges.extend([(40, 41), (41, 40)]);
+            write_speaker_overrides(&stored, &overrides).unwrap();
+            let reopened = restarted
+                .read_diarization_projection(&id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reopened.speakers, projection.speakers);
+            assert_eq!(reopened.conflicts.len(), 2);
         }
     }
 
