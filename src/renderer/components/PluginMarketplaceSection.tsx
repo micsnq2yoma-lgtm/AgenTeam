@@ -22,6 +22,7 @@ import { apiFetch, apiGetJson, apiPostJson } from '@/api/apiFetch';
 import type { ConnectorToolBaseline, ConnectorToolKind } from '../../shared/connector-tool-policy';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
+import OwnOAuthAppDialog, { type OwnOAuthAppCredentials } from '@/components/OwnOAuthAppDialog';
 import { useToast } from '@/components/Toast';
 import { deleteCustomMcpServer, installMarketplaceMcpServer } from '@/config/services/mcpService';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -42,6 +43,8 @@ const OAUTH_POLL_TIMEOUT_MS = 5 * 60 * 1000;
 interface OAuthStatusResponse {
   success: boolean;
   status?: string;
+  /** The user's own OAuth app credentials are already stored (C4 connectors). */
+  hasManualConfig?: boolean;
 }
 
 export default function PluginMarketplaceSection() {
@@ -83,11 +86,15 @@ export default function PluginMarketplaceSection() {
   }, []);
   useEffect(() => stopPolling, [stopPolling]);
 
+  const [ownAppSaved, setOwnAppSaved] = useState<Record<string, boolean>>({});
+  const [ownAppDialog, setOwnAppDialog] = useState<MarketplacePlugin | null>(null);
+
   const fetchStatus = useCallback(async (serverId: string): Promise<boolean> => {
     try {
       const resp = await apiGetJson<OAuthStatusResponse>(
         `/api/mcp/oauth/status/${encodeURIComponent(serverId)}`,
       );
+      if (resp.success) setOwnAppSaved(prev => (prev[serverId] === !!resp.hasManualConfig ? prev : { ...prev, [serverId]: !!resp.hasManualConfig }));
       return resp.success && resp.status === 'connected';
     } catch {
       return false;
@@ -114,14 +121,14 @@ export default function PluginMarketplaceSection() {
     return oauthConnected[id] ? 'connected' : 'needs-auth';
   }, [installedIds, connecting, oauthConnected]);
 
-  const startOAuth = useCallback(async (plugin: MarketplacePlugin) => {
+  const startOAuth = useCallback(async (plugin: MarketplacePlugin, own?: OwnOAuthAppCredentials) => {
     const serverId = marketplaceMcpServerId(plugin.name);
     stopPolling();
     setConnecting(serverId);
     try {
       const result = await apiPostJson<{ success: boolean; authUrl?: string; error?: string }>(
         '/api/mcp/oauth/start',
-        { serverId, serverUrl: plugin.mcp.url },
+        { serverId, serverUrl: plugin.mcp.url, ...(own ?? {}) },
       );
       if (!result.success || !result.authUrl) {
         throw new Error(result.error || t('plugins.marketplace.errors.oauthStart'));
@@ -148,6 +155,16 @@ export default function PluginMarketplaceSection() {
     }
   }, [fetchStatus, stopPolling, t]);
 
+  // Connectors that need the user's own OAuth app ask for it once; afterwards
+  // the Sidecar reuses the stored Client ID and keychain secret.
+  const connect = useCallback((plugin: MarketplacePlugin) => {
+    if (plugin.ownOAuthApp && !ownAppSaved[marketplaceMcpServerId(plugin.name)]) {
+      setOwnAppDialog(plugin);
+      return;
+    }
+    void startOAuth(plugin);
+  }, [ownAppSaved, startOAuth]);
+
   const install = useCallback(async (plugin: MarketplacePlugin) => {
     if (plugin.installation === 'NOT_AVAILABLE') return;
     const serverId = marketplaceMcpServerId(plugin.name);
@@ -163,9 +180,9 @@ export default function PluginMarketplaceSection() {
       setBusy(null);
     }
     if (plugin.authentication === 'ON_INSTALL') {
-      await startOAuth(plugin);
+      connect(plugin);
     }
-  }, [i18n.language, refreshConfig, startOAuth, t]);
+  }, [connect, i18n.language, refreshConfig, t]);
 
   const uninstall = useCallback(async (plugin: MarketplacePlugin) => {
     const serverId = marketplaceMcpServerId(plugin.name);
@@ -244,7 +261,7 @@ export default function PluginMarketplaceSection() {
             pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
             onOpen={() => setDetail(plugin)}
             onInstall={() => void install(plugin)}
-            onConnect={() => void startOAuth(plugin)}
+            onConnect={() => connect(plugin)}
           />
         ))}
       </div>
@@ -259,8 +276,22 @@ export default function PluginMarketplaceSection() {
           onApproveTools={names => void approveTools(marketplaceMcpServerId(detail.name), names)}
           onClose={() => setDetail(null)}
           onInstall={() => void install(detail)}
-          onConnect={() => void startOAuth(detail)}
+          onConnect={() => connect(detail)}
           onUninstall={() => setConfirmRemove(detail)}
+        />
+      )}
+
+      {ownAppDialog && (
+        <OwnOAuthAppDialog
+          plugin={ownAppDialog}
+          busy={connecting === marketplaceMcpServerId(ownAppDialog.name)}
+          onClose={() => setOwnAppDialog(null)}
+          onOpenLink={url => { void import('@/utils/openExternal').then(m => m.openExternal(url)); }}
+          onSubmit={credentials => {
+            const target = ownAppDialog;
+            setOwnAppDialog(null);
+            void startOAuth(target, credentials);
+          }}
         />
       )}
 

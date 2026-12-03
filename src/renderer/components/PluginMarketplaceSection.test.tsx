@@ -99,6 +99,55 @@ describe('PluginMarketplaceSection', () => {
     await waitFor(() => expect(within(screen.getByTestId('marketplace-card-sentry')).getByText('Connected')).toBeTruthy());
   });
 
+  it('asks for the user\'s own OAuth app on first connect and sends it as manual OAuth config', async () => {
+    const user = userEvent.setup();
+    mocks.servers = [
+      { id: 'plugin-slack', name: 'Slack', type: 'http', url: 'https://mcp.slack.com/mcp', isBuiltin: false, marketplacePlugin: 'slack' },
+    ];
+    render(<PluginMarketplaceSection />);
+    await user.click(within(screen.getByTestId('marketplace-card-slack')).getByRole('button', { name: /connect/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /connect slack/i });
+    expect(within(dialog).getByText('http://127.0.0.1:53682/callback')).toBeTruthy();
+    expect(mocks.post).not.toHaveBeenCalled();
+    const submit = within(dialog).getByRole('button', { name: /save and authorize/i });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+
+    await user.type(within(dialog).getByLabelText('Client ID'), 'my-client-id');
+    await user.type(within(dialog).getByLabelText(/Client Secret/), 'my-secret');
+    await user.click(submit);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+    const [url, body] = mocks.post.mock.calls[0] as [string, Record<string, unknown>];
+    expect(url).toBe('/api/mcp/oauth/start');
+    expect(body).toMatchObject({
+      serverId: 'plugin-slack',
+      serverUrl: 'https://mcp.slack.com/mcp',
+      clientId: 'my-client-id',
+      clientSecret: 'my-secret',
+      callbackPort: 53682,
+    });
+    expect(body.scopes).toContain('channels:read');
+  });
+
+  it('reconnects without asking again once the user\'s OAuth app is stored', async () => {
+    const user = userEvent.setup();
+    mocks.servers = [
+      { id: 'plugin-slack', name: 'Slack', type: 'http', url: 'https://mcp.slack.com/mcp', isBuiltin: false, marketplacePlugin: 'slack' },
+    ];
+    mocks.get.mockResolvedValue({ success: true, status: 'expired', hasManualConfig: true });
+    render(<PluginMarketplaceSection />);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await user.click(within(screen.getByTestId('marketplace-card-slack')).getByRole('button', { name: /connect/i }));
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/mcp/oauth/start', {
+      serverId: 'plugin-slack',
+      serverUrl: 'https://mcp.slack.com/mcp',
+    }));
+    expect(screen.queryByRole('dialog', { name: /connect slack/i })).toBeNull();
+  });
+
   it('revokes the token before removing the server, and keeps it if revoke fails', async () => {
     const user = userEvent.setup();
     mocks.servers = [

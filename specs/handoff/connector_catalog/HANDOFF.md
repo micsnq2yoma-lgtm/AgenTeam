@@ -84,7 +84,7 @@
 |---|---|---|
 | C2 | 凭据迁入系统钥匙串，由 Rust 持有 | **C2a 已实现**（PROPOSAL §9）：OAuth token 与 client secret 只在钥匙串里，状态文件只留元数据，升级时自动迁移。C2b（`mcpServerEnv` 里的 API Key）待做 |
 | C3 | 工具读 / 写 / 删除类分级、删除类逐次确认、工具变化隔离 | **已实现**（PROPOSAL §8）。验收时留意分级是否有误判：脚本的 `unknown` 在 App 里按"写"处理；名称含删除类动词的一律按删除类。误判多的话在 `x-agenteam` 里加覆盖表 |
-| C4 | Google Workspace、Microsoft 365、Slack 的"自带 OAuth 应用"向导 | 已定方案 A：用户在对方控制台建应用，填 Client ID / Secret；复用现有的手动 OAuth 配置 |
+| C4 | Google Workspace、Microsoft 365、Slack 的"自带 OAuth 应用"向导 | **Slack、Gmail、Drive、Calendar 已实现**（PROPOSAL §10）；Microsoft 365 找不到可用的用户数据 MCP 端点，暂缺。需要真实账号验收回调地址（Slack http 回环、Google Web 客户端） |
 | — | GitHub、Figma | 官方远程 MCP 不支持动态注册（Figma 只允许白名单客户端），继续用 MCP 页里的现有预设 |
 | — | 外部 Runtime（Claude Code / Codex） | 第一阶段不支持；需要单独讨论本地 MCP 代理 |
 

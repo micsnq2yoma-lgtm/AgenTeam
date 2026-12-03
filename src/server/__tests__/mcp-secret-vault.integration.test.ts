@@ -23,6 +23,8 @@ import {
   setServerToken,
   updateServerState,
 } from '../mcp-oauth/state-store';
+import { authorizeServer, getOAuthStatus } from '../mcp-oauth';
+import { cancelFlow } from '../mcp-oauth/authorization';
 import { _resetProxyStateForTests } from '../proxy-state';
 import { INTERNAL_CLI_TOKEN_ENV, INTERNAL_CLI_TOKEN_HEADER } from '../../shared/externalCliCapabilities';
 
@@ -220,5 +222,41 @@ describe('OAuth state store with a secret vault', () => {
     });
     expect(hydrated?.token?.refreshToken).toBe('legacy-refresh');
     expect(hydrated?.registration?.clientSecret).toBe('kept-client');
+  });
+});
+
+describe('connectors authorized with the user\'s own OAuth app (C4)', () => {
+  const discovery = {
+    authServerUrl: 'https://auth.example.com',
+    authorizationEndpoint: 'https://auth.example.com/authorize',
+    tokenEndpoint: 'https://auth.example.com/token',
+    discoveredAt: Date.now(),
+  };
+  let vault: MemoryVault;
+  beforeEach(() => {
+    vault = new MemoryVault();
+    setSecretVaultForTests(vault);
+  });
+  afterEach(async () => { await cancelFlow('plugin-slack'); });
+
+  test('reconnect reuses the stored Client ID and keychain secret without asking again', async () => {
+    await updateServerState('plugin-slack', {
+      discovery,
+      manualConfig: { clientId: 'my-client', clientSecret: 'my-secret', scopes: ['channels:read'], callbackPort: 0 },
+    });
+    expect(stateText()).not.toContain('my-secret');
+    expect(getOAuthStatus('plugin-slack')).toMatchObject({ status: 'disconnected', hasManualConfig: true });
+
+    const { authUrl } = await authorizeServer('plugin-slack', 'https://mcp.slack.com/mcp');
+    const url = new URL(authUrl);
+    expect(url.searchParams.get('client_id')).toBe('my-client');
+    expect(url.searchParams.get('scope')).toBe('channels:read');
+  });
+
+  test('without a stored app and without dynamic registration the user is asked for credentials', async () => {
+    await updateServerState('plugin-slack', { discovery });
+    expect(getOAuthStatus('plugin-slack').hasManualConfig).toBe(false);
+    await expect(authorizeServer('plugin-slack', 'https://mcp.slack.com/mcp'))
+      .rejects.toThrow(/manually|Client ID/i);
   });
 });

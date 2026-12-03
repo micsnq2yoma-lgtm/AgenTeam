@@ -1,0 +1,58 @@
+{
+  "name": "slack",
+  "version": "1.0.0",
+  "description": "Search and read Slack messages, channels and files.",
+  "author": {
+    "name": "Slack Technologies, LLC",
+    "url": "https://slack.com/"
+  },
+  "homepage": "https://slack.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Slack",
+    "shortDescription": "Search and read Slack messages, channels and files",
+    "longDescription": "Search messages and files, read channel history and look up people in your Slack workspace. Requires a Slack app you create yourself.",
+    "developerName": "Slack Technologies, LLC",
+    "category": "Communication",
+    "capabilities": [],
+    "websiteURL": "https://slack.com/",
+    "privacyPolicyURL": "https://slack.com/trust/privacy/privacy-policy",
+    "termsOfServiceURL": "https://slack.com/terms-of-service",
+    "defaultPrompt": [
+      "Summarize what was discussed in Slack about this task"
+    ],
+    "brandColor": "#4A154B",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "搜索和读取 Slack 消息、频道和文件",
+        "longDescription": "搜索消息和文件、读取频道历史、查找同事。需要你自己在 Slack 创建一个应用。",
+        "defaultPrompt": [
+          "总结 Slack 里关于这个任务的讨论"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://docs.slack.dev/ai/slack-mcp-server/",
+    "ownOAuthApp": {
+      "consoleURL": "https://api.slack.com/apps",
+      "callbackPort": 53682,
+      "clientSecretRequired": true,
+      "scopes": [
+        "channels:read",
+        "channels:history",
+        "groups:read",
+        "groups:history",
+        "search:read.public",
+        "search:read.users",
+        "users:read"
+      ]
+    }
+  }
+}

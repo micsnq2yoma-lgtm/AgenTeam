@@ -1,0 +1,52 @@
+{
+  "name": "google-calendar",
+  "version": "1.0.0",
+  "description": "Read your Google Calendar.",
+  "author": {
+    "name": "Google LLC",
+    "url": "https://calendar.google.com/"
+  },
+  "homepage": "https://calendar.google.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Google Calendar",
+    "shortDescription": "Read your Google Calendar",
+    "longDescription": "Read events and free/busy time in your Google Calendar. Requires a Google Cloud OAuth client you create yourself.",
+    "developerName": "Google LLC",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://calendar.google.com/",
+    "privacyPolicyURL": "https://policies.google.com/privacy",
+    "termsOfServiceURL": "https://policies.google.com/terms",
+    "defaultPrompt": [
+      "What is on my calendar this week?"
+    ],
+    "brandColor": "#4285F4",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "读取 Google 日历",
+        "longDescription": "读取日历里的日程和空闲时间。需要你自己在 Google Cloud 创建 OAuth 客户端。",
+        "defaultPrompt": [
+          "我这周的日程有哪些？"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.google.com/workspace",
+    "ownOAuthApp": {
+      "consoleURL": "https://console.cloud.google.com/apis/credentials",
+      "callbackPort": 53683,
+      "clientSecretRequired": true,
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.readonly"
+      ]
+    }
+  }
+}

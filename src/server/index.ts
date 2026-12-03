@@ -6023,6 +6023,7 @@ async function main() {
               result.status === 'connected' || result.status === 'expired',
             expiresAt: result.expiresAt,
             scope: result.scope,
+            hasManualConfig: result.hasManualConfig,
           });
         } catch (error) {
           console.error('[api/mcp/oauth/status] Error:', error);

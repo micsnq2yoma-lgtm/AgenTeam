@@ -2300,7 +2300,8 @@
         "Coding": "开发",
         "Design": "设计",
         "Research": "搜索与研究",
-        "Other": "其他"
+        "Other": "其他",
+        "Communication": "沟通"
       },
       "tools": {
         "title": "工具与权限",
@@ -2322,6 +2323,31 @@
         "approveAll": "全部允许",
         "approved": "已允许 {{count}} 个工具",
         "approveFailed": "确认失败，请稍后重试"
+      },
+      "ownApp": {
+        "title": "连接 {{name}}",
+        "why": "{{name}} 不提供一键授权，需要你自己创建一个 OAuth 应用，凭据只保存在你本机的系统钥匙串里。",
+        "openConsole": "打开控制台",
+        "copy": "复制",
+        "copied": "已复制",
+        "optional": "可选",
+        "scopes": "权限范围（每行一个）",
+        "scopesHint": "默认只读。需要写入时再添加对应权限，写入和删除类工具仍会逐次确认。",
+        "storage": "Client Secret 保存在系统钥匙串，不会写入配置文件。",
+        "cancel": "取消",
+        "connect": "保存并授权",
+        "steps": {
+          "slack": {
+            "create": "在 Slack 创建应用（From scratch），选择要连接的工作区。",
+            "redirect": "在 OAuth & Permissions → Redirect URLs 添加下面的地址，并在 Agents & AI Apps 中启用 MCP：",
+            "credentials": "在 Basic Information 复制 Client ID 和 Client Secret，填在下面。"
+          },
+          "google": {
+            "create": "在 Google Cloud 创建项目，启用对应的 API 与 MCP 服务，配置 OAuth 同意屏幕（自用可保持测试状态并把自己加为测试用户）。",
+            "redirect": "创建「Web 应用」类型的 OAuth 客户端，在已获授权的重定向 URI 添加下面的地址：",
+            "credentials": "复制客户端 ID 和客户端密钥，填在下面。"
+          }
+        }
       }
     }
   },
