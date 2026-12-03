@@ -100,12 +100,27 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 
 **仍未验证**：限制模式真正开启、出口不对时被拒绝（测试里 `HostEgress` 只覆盖"未配置限制时放行"）；QQ 的网页端核对和异地登录验证；Gmail 全部；读信不改已读状态（需要一封未读测试信）。
 
+## Gmail OAuth（切片 5，持有人 2026-12-03 裁决走测试模式）
+
+`oauth.rs`，只对 Gmail 开放，凭据与令牌都只进钥匙串。
+
+- **客户端**：用户自己注册的 Google「桌面应用」OAuth 客户端。`client_id` 写在 `config.json` 的 `mailOAuthClients`，`client_secret` 进钥匙串（键 `oauth-client:gmail`），`Debug` 打印脱敏。产品不内置任何客户端。
+- **授权**：本机回环重定向（`127.0.0.1` 随机端口）+ PKCE S256 + `state`；范围 `https://mail.google.com/`，`access_type=offline`、`prompt=consent`。监听只接受 `state` 正确的 `/` 请求，其它路径、错误 `state`、伪造的拒绝都被忽略且不会结束等待；成功页不回显任何参数。授权码与令牌从不经过渲染进程，渲染进程只拿到授权 URL。
+- **出口**：开始授权前先过 `admit_session()`，限制模式下出口不对就不监听、不发 URL。
+- **令牌维护**（`OAuthTokens`）：访问令牌剩余不足 5 分钟才刷新；一次只允许一个刷新（并发操作只花一次刷新令牌）；Google 刷新时不返回新刷新令牌则保留旧的；刷新失败（被撤销、客户端未配置）归为 `credential_invalid`，不改动已存的密钥。测试模式下刷新令牌约 7 天过期，需要重新授权。
+- **认证**：`transport.rs` 的 `Credential::AccessToken` 走 XOAUTH2（`auth_xoauth2`），OAuth 账号绝不回退到密码 `LOGIN`。
+- **错误**：令牌端点的响应体从不进入错误文本。
+
+结构性守卫相应放行两项且仅此两项：IMAP 客户端动词 `auth_xoauth2`（认证，不读写邮件）与 `MailService::with_oauth`（构造器，不是邮件能力）。
+
+测试：`oauth_tests.rs` 覆盖 RFC 7636 参考向量、授权 URL 参数、回环监听的各种干扰请求、本机 HTTP 服务器上的真实 `HttpTokenEndpoint`（含错误码映射）、令牌复用与刷新与并发、客户端存储、完整授权流程（含伪造重定向、缺少刷新令牌）；`transport_tests.rs` 增加 XOAUTH2 成功/被拒两项。**未对真实 Google 验证。**
+
 ## 未实现（后续切片）
 
-1. **Gmail OAuth（测试模式，持有人 2026-12-03 裁决）**：XOAUTH2 认证、本机回环授权、PKCE、令牌只进钥匙串、刷新与过期处理。`ImapSessions` 现在对 OAuth 账号返回 `credential_invalid`。
+1. **Gmail OAuth 真实 Google 联调**：代码与测试已完成（见下节），但没有对真实 Google 跑过。需要持有人在 Google Cloud 创建「桌面应用」类型的 OAuth 客户端（测试模式，把自己的账号加为测试用户），再把 client id / secret 填进设置页。
 2. **补完真机验证**：Gmail（需要重新生成应用专用密码）、QQ 的附件与草稿、限制模式开启时的拒绝、一封未读邮件上验证读信不改已读状态；QQ 与 Gmail 的网页端核对、QQ 是否触发异地验证。
 3. **Management API `/api/mail/*`（只登记四个动作）、设置页账号管理、`agenteam mail` 命令组、系统技能 `agenteam-mail`**。这些属于新的通信面，进入前先和用户确认方案。
 
 ## 测试
 
-- `cargo test --lib mail_service`：49 项可自动运行 + 1 项实机测试（含 19 项服务层测试、2 项出口测试、3 条路径的真机回归）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。
+- `cargo test --lib mail_service`：70 项可自动运行 + 1 项实机测试（含 19 项服务层测试、2 项出口测试、3 条路径的真机回归）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。

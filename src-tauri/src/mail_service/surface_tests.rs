@@ -51,9 +51,10 @@ fn client_verbs(source: &str) -> Vec<String> {
     verbs
 }
 
-const ALLOWED_CLIENT_VERBS: [&str; 10] = [
+const ALLOWED_CLIENT_VERBS: [&str; 11] = [
     "id",
     "login",
+    "auth_xoauth2",
     "examine",
     "search",
     "fetch",
@@ -229,7 +230,8 @@ fn the_service_exposes_only_the_account_list_and_the_four_mail_abilities() {
             "new",
             "read",
             "save_attachment",
-            "search"
+            "search",
+            "with_oauth"
         ],
         "a new public MailService method is a new ability and needs a design review"
     );

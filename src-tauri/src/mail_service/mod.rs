@@ -19,6 +19,7 @@
 pub mod account;
 pub mod egress;
 pub mod error;
+pub mod oauth;
 pub mod provider;
 pub mod service;
 pub mod transport;
@@ -26,6 +27,8 @@ pub mod vault;
 
 #[cfg(all(test, windows))]
 mod live_tests;
+#[cfg(test)]
+mod oauth_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

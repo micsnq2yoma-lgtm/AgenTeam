@@ -196,36 +196,35 @@ impl Write for LimitedBody {
 
 impl ImapTransport {
     /// Open a TLS session to `host:port`, announce AgenTeam when the provider
-    /// needs it, and log in with a password / authorization code. The gate is
-    /// consulted before name resolution and before every socket operation.
-    pub fn connect_password(
+    /// needs it, and authenticate. The gate is consulted before name resolution
+    /// and before every socket operation.
+    pub fn connect(
         host: &str,
         port: u16,
         login: &str,
-        password: &str,
+        credential: Credential<'_>,
         announce_id: bool,
         options: TransportOptions,
         gate: Arc<Admission>,
     ) -> MailResult<Self> {
         let mut client = tls_client(host, port, &gate)?;
-        if announce_id {
-            client.id(client_id()).map_err(|_| {
-                if gate.refused() {
-                    blocked_error()
-                } else {
-                    unreachable_error()
-                }
-            })?;
-        }
-        gate.check().map_err(|_| blocked_error())?;
-        client
-            .login(login, password, Default::default())
-            .map_err(|error| login_error(&error.to_string(), &gate))?;
+        authenticate(&mut client, login, credential, announce_id, &gate)?;
         Ok(Self {
             client,
             gate,
             options,
         })
+    }
+
+    /// Authenticate an already connected client (loopback tests).
+    #[cfg(test)]
+    pub(super) fn authenticate_for_test(
+        client: &mut ImapClientStd,
+        login: &str,
+        credential: Credential<'_>,
+        gate: &Arc<Admission>,
+    ) -> MailResult<()> {
+        authenticate(client, login, credential, false, gate)
     }
 
     /// Build a session over an already authenticated stream (loopback tests).
@@ -434,6 +433,47 @@ impl ImapSession for ImapTransport {
             )
             .map(|_| ())
             .map_err(|error| self.map_error(&error))
+    }
+}
+
+/// What proves the account's identity to the server. Borrowed, so the secret is
+/// never copied out of the vault's zeroizing storage by this module.
+#[derive(Clone, Copy)]
+pub enum Credential<'a> {
+    /// App password or client authorization code (IMAP LOGIN).
+    Password(&'a str),
+    /// OAuth 2.0 access token (SASL XOAUTH2).
+    AccessToken(&'a str),
+}
+
+/// Announce AgenTeam when the provider needs it, then authenticate. Failures map
+/// to codes only; the server's text can echo the login name.
+fn authenticate(
+    client: &mut ImapClientStd,
+    login: &str,
+    credential: Credential<'_>,
+    announce_id: bool,
+    gate: &Arc<Admission>,
+) -> MailResult<()> {
+    if announce_id {
+        client.id(client_id()).map_err(|_| {
+            if gate.refused() {
+                blocked_error()
+            } else {
+                unreachable_error()
+            }
+        })?;
+    }
+    gate.check().map_err(|_| blocked_error())?;
+    match credential {
+        Credential::Password(password) => client
+            .login(login, password, Default::default())
+            .map(|_| ())
+            .map_err(|error| login_error(&error.to_string(), gate)),
+        Credential::AccessToken(token) => client
+            .auth_xoauth2(login, token, Default::default())
+            .map(|_| ())
+            .map_err(|error| login_error(&error.to_string(), gate)),
     }
 }
 

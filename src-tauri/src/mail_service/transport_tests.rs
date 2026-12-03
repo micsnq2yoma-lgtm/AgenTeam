@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use base64::Engine as _;
 use io_imap::client::{ImapClient, ImapClientStd};
 
 use super::error::MailErrorCode;
 use super::transport::{
-    Admission, GatedStream, ImapSession, ImapTransport, SearchQuery, TransportOptions,
+    Admission, Credential, GatedStream, ImapSession, ImapTransport, SearchQuery, TransportOptions,
 };
 
 const HEADERS: [(u32, &str, &str, &str, bool); 3] = [
@@ -43,6 +44,8 @@ const HEADERS: [(u32, &str, &str, &str, bool); 3] = [
     ),
 ];
 const FULL_MESSAGE: &[u8] = b"From: Billing <billing@example.invalid>\r\nMessage-ID: <m3@example.invalid>\r\nSubject: Invoice reminder\r\n\r\nPlease pay.\r\n";
+/// The SASL XOAUTH2 initial response the mock accepts (Google's documented form).
+const XOAUTH2_EXPECTED: &str = "user=me@gmail.example\x01auth=Bearer good-token\x01\x01";
 const DRAFT: &[u8] = b"To: billing@example.invalid\r\nSubject: Re: Invoice reminder\r\n\r\nOn it.";
 
 /// Commands the mock will answer. Anything else is a test failure.
@@ -56,6 +59,7 @@ fn allowed(command: &str) -> bool {
         || command.starts_with("APPEND Drafts (\\Draft) {")
         || command == "LOGOUT"
         || command.starts_with("LOGIN ")
+        || command.starts_with("AUTHENTICATE XOAUTH2")
 }
 
 /// A real server numbers messages 1..n in arrival order, independent of their
@@ -122,7 +126,25 @@ fn serve() -> Mock {
                 allowed(command),
                 "command outside the mock policy: {command}"
             );
-            if command.starts_with("UID SEARCH") {
+            if command.starts_with("AUTHENTICATE XOAUTH2") {
+                // Initial response inline (SASL-IR) or after a continuation.
+                let encoded = match command.split_whitespace().nth(2) {
+                    Some(inline) => inline.to_string(),
+                    None => {
+                        sock.write_all(b"+ \r\n").unwrap();
+                        let mut reply = String::new();
+                        reader.read_line(&mut reply).unwrap();
+                        reply.trim_end().to_string()
+                    }
+                };
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .unwrap();
+                if decoded != XOAUTH2_EXPECTED.as_bytes() {
+                    write!(sock, "{tag} NO [AUTHENTICATIONFAILED] rejected\r\n").unwrap();
+                    continue;
+                }
+            } else if command.starts_with("UID SEARCH") {
                 let mut hits: Vec<u32> = HEADERS
                     .iter()
                     .filter(|h| !command.contains("UNSEEN") || !h.4)
@@ -379,5 +401,66 @@ fn mailbox_names_and_search_text_are_validated_before_the_wire() {
     }
     assert_eq!(mock.commands().len(), 1, "only LOGIN was sent");
     transport.logout();
+    mock.finish();
+}
+
+fn bare_client(mock: &Mock, gate: &Arc<Admission>) -> ImapClientStd {
+    let socket = TcpStream::connect(mock.addr).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut client = ImapClientStd::new(GatedStream {
+        stream: socket,
+        gate: gate.clone(),
+    });
+    client.greeting().unwrap();
+    client
+}
+
+#[test]
+fn xoauth2_sends_the_bearer_token_in_google_s_format_and_nothing_else() {
+    let mock = serve();
+    let gate = open_gate();
+    let mut client = bare_client(&mock, &gate);
+    ImapTransport::authenticate_for_test(
+        &mut client,
+        "me@gmail.example",
+        Credential::AccessToken("good-token"),
+        &gate,
+    )
+    .unwrap();
+    let transport = ImapTransport::over(
+        client,
+        gate,
+        TransportOptions {
+            server_side_filters: true,
+        },
+    );
+    transport.logout();
+    let commands = mock.finish();
+    assert!(
+        commands[0].starts_with("AUTHENTICATE XOAUTH2"),
+        "{commands:?}"
+    );
+    assert!(
+        commands.iter().all(|c| !c.starts_with("LOGIN")),
+        "an OAuth account must never fall back to a password LOGIN: {commands:?}"
+    );
+}
+
+#[test]
+fn a_rejected_access_token_is_an_auth_failure() {
+    let mock = serve();
+    let gate = open_gate();
+    let mut client = bare_client(&mock, &gate);
+    let error = ImapTransport::authenticate_for_test(
+        &mut client,
+        "me@gmail.example",
+        Credential::AccessToken("expired-token"),
+        &gate,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, MailErrorCode::AuthFailed);
+    drop(client);
     mock.finish();
 }

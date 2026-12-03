@@ -230,6 +230,20 @@ impl MailAccountStore {
         .map_err(|e| code_from_lock_error(&e))
     }
 
+    /// Replace an account's stored credential (an OAuth refresh keeps the same
+    /// account). The new secret must fit the account's sign-in method.
+    pub fn update_secret(&self, account: &MailAccount, secret: &MailSecret) -> MailResult<()> {
+        if !secret_matches_auth(secret, account.auth) {
+            return Err(MailError::new(
+                MailErrorCode::InvalidAccount,
+                "the credential does not match the account's sign-in method",
+            ));
+        }
+        self.vault
+            .save(&account.id, secret)
+            .map_err(|_| keychain_error())
+    }
+
     /// Credential for an account. Callers must hold it only for the duration of
     /// one connection and never log it.
     pub fn secret(&self, account: &MailAccount) -> MailResult<MailSecret> {

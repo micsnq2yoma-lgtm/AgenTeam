@@ -18,9 +18,11 @@ use sha2::{Digest, Sha256};
 use super::account::{MailAccount, MailAccountStore};
 use super::egress::MailEgress;
 use super::error::{MailError, MailErrorCode, MailResult};
+use super::oauth::OAuthTokens;
 use super::provider::AuthKind;
 use super::transport::{
-    Admission, ImapSession, ImapTransport, MessageSummary, SearchQuery, TransportOptions,
+    Admission, Credential, ImapSession, ImapTransport, MessageSummary, SearchQuery,
+    TransportOptions,
 };
 use super::vault::MailSecret;
 
@@ -75,19 +77,28 @@ impl ImapSessions {
 impl SessionFactory for ImapSessions {
     fn open(&self, account: &MailAccount, secret: &MailSecret) -> MailResult<Box<dyn ImapSession>> {
         let spec = account.provider.spec();
-        let MailSecret::Password { value } = secret else {
-            // OAuth sign-in arrives in a later slice.
-            return Err(MailError::new(
-                MailErrorCode::CredentialInvalid,
-                "this sign-in method is not available yet",
-            ));
+        let credential = match secret {
+            MailSecret::Password { value } => Credential::Password(value),
+            MailSecret::OAuth {
+                access_token: Some(token),
+                ..
+            } => Credential::AccessToken(token),
+            // The service refreshes an OAuth account's access token before it
+            // asks for a session; reaching here without one means the
+            // authorization is gone.
+            MailSecret::OAuth { .. } => {
+                return Err(MailError::new(
+                    MailErrorCode::CredentialInvalid,
+                    "the account must be authorized again",
+                ))
+            }
         };
         let gate = self.gate();
-        let transport = ImapTransport::connect_password(
+        let transport = ImapTransport::connect(
             spec.host,
             spec.port,
             &account.address,
-            value,
+            credential,
             spec.requires_id_before_login,
             TransportOptions {
                 server_side_filters: !spec.subject_search_unreliable,
@@ -206,6 +217,8 @@ pub struct MailService {
     store: Arc<MailAccountStore>,
     sessions: Arc<dyn SessionFactory>,
     egress: Arc<dyn MailEgress>,
+    /// Present when Gmail OAuth accounts are supported.
+    oauth: Option<Arc<OAuthTokens>>,
     now_ms: fn() -> i64,
 }
 
@@ -223,8 +236,15 @@ impl MailService {
             store,
             sessions,
             egress,
+            oauth: None,
             now_ms: system_now_ms,
         }
+    }
+
+    /// Enable OAuth accounts: their access token is renewed before each session.
+    pub fn with_oauth(mut self, oauth: Arc<OAuthTokens>) -> Self {
+        self.oauth = Some(oauth);
+        self
     }
 
     #[cfg(test)]
@@ -251,7 +271,17 @@ impl MailService {
         // Restricted mode: refuse before the credential is read, the host is
         // resolved or a socket is opened.
         self.egress.admit_session()?;
-        let secret = self.store.secret(account)?;
+        let secret = match account.auth {
+            AuthKind::OAuth => self
+                .oauth
+                .as_ref()
+                .ok_or(MailError::new(
+                    MailErrorCode::CredentialInvalid,
+                    "OAuth accounts are not enabled",
+                ))?
+                .fresh_secret(account)?,
+            AuthKind::Password => self.store.secret(account)?,
+        };
         debug_assert!(matches!(
             (&secret, account.auth),
             (MailSecret::Password { .. }, AuthKind::Password)
