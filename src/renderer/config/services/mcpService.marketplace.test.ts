@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/api/apiFetch', () => ({ apiPostJson: vi.fn() }));
 
 import type { AppConfig, McpServerDefinition } from '../types';
-import { applyMarketplaceMcpInstallToConfig } from './mcpService';
+import { applyMarketplaceMcpInstallToConfig, preserveMcpOwnedFields } from './mcpService';
 
 const def: McpServerDefinition = {
   id: 'plugin-notion',
@@ -37,5 +37,32 @@ describe('applyMarketplaceMcpInstallToConfig', () => {
   it('rejects definitions carrying headers or env', () => {
     expect(() => applyMarketplaceMcpInstallToConfig({} as AppConfig, { ...def, headers: { Authorization: 'x' } })).toThrow();
     expect(() => applyMarketplaceMcpInstallToConfig({} as AppConfig, { ...def, env: { K: 'v' } })).toThrow();
+  });
+});
+
+describe('preserveMcpOwnedFields', () => {
+  const baseline = {
+    version: 1 as const,
+    tools: { search: { fingerprint: 'f', kind: 'read' as const } },
+    establishedAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:00:00.000Z',
+  };
+  const stored: McpServerDefinition = { ...def, toolBaseline: baseline };
+
+  it('keeps the connector baseline across a reinstall of the same endpoint', () => {
+    const next = applyMarketplaceMcpInstallToConfig({ mcpServers: [stored] } as AppConfig, def);
+    expect(next.mcpServers?.[0].toolBaseline).toEqual(baseline);
+  });
+
+  it('keeps the marketplace origin when an edit dialog drops it, but resets the baseline on a new URL', () => {
+    const edited = preserveMcpOwnedFields(stored, { ...def, marketplacePlugin: undefined, url: 'https://other.example.com/mcp' });
+    expect(edited.marketplacePlugin).toBe('notion');
+    expect(edited.toolBaseline).toBeUndefined();
+  });
+
+  it('never accepts a baseline from the incoming definition', () => {
+    expect(preserveMcpOwnedFields(undefined, { ...def, toolBaseline: baseline }).toolBaseline).toBeUndefined();
+    expect(preserveMcpOwnedFields({ ...def, marketplacePlugin: undefined }, { ...def, toolBaseline: baseline }).toolBaseline)
+      .toBeUndefined();
   });
 });

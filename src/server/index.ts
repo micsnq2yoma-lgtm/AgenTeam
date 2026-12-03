@@ -6051,6 +6051,32 @@ async function main() {
         }
       }
 
+      // POST /api/mcp/connector-tools/approve - approve quarantined connector tools (C3)
+      // Each approval names the fingerprint the user saw in Settings; a tool
+      // that changed again since then stays quarantined.
+      if (pathname === '/api/mcp/connector-tools/approve' && request.method === 'POST') {
+        try {
+          const payload = (await request.json().catch(() => null)) as {
+            serverId?: unknown;
+            tools?: unknown;
+          } | null;
+          const serverId = typeof payload?.serverId === 'string' ? payload.serverId : '';
+          const tools = Array.isArray(payload?.tools)
+            ? payload.tools.filter((t): t is { name: string; fingerprint: string } =>
+              typeof t?.name === 'string' && typeof t?.fingerprint === 'string')
+            : [];
+          if (!serverId || tools.length === 0) {
+            return jsonResponse({ success: false, error: 'serverId and tools are required' }, 400);
+          }
+          const { approvePendingConnectorTools } = await import('./connectors/tool-policy');
+          const approved = await approvePendingConnectorTools(serverId, tools);
+          return jsonResponse({ success: true, approved });
+        } catch (error) {
+          console.error('[api/mcp/connector-tools/approve] Error:', error);
+          return jsonResponse({ success: false, error: String(error) }, 500);
+        }
+      }
+
       // ============= END MCP OAuth API =============
 
       // ============= END MCP API =============
