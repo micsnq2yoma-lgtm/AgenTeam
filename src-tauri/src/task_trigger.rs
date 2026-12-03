@@ -577,7 +577,7 @@ fn resolve_executable<R: Runtime>(
     let lower = trimmed.to_ascii_lowercase();
     if lower == "node" || lower == "node.exe" {
         return crate::sidecar::find_node_executable_pub(app_handle)
-            .ok_or_else(|| "MyAgents bundled Node.js v24 was not found".to_string());
+            .ok_or_else(|| "AgenTeam bundled Node.js v24 was not found".to_string());
     }
     let path = PathBuf::from(trimmed);
     if path.is_absolute() {

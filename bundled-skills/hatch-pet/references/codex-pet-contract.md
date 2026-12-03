@@ -16,7 +16,7 @@ The webview animation uses CSS background positions from the fixed row and colum
 Place files under:
 
 ```text
-${AGENTEAM_HOME:-$HOME/.myagents}/pets/<pet-name>/
+${AGENTEAM_HOME:-$HOME/.agenteam}/pets/<pet-name>/
 ├── pet.json
 └── spritesheet.webp
 ```
@@ -32,4 +32,4 @@ Manifest shape:
 }
 ```
 
-AgenTeam loads custom pets from the folder name under `${AGENTEAM_HOME:-$HOME/.myagents}/pets/`. Codex-compatible consumers can use the same package shape under `${CODEX_HOME:-$HOME/.codex}/pets/`.
+AgenTeam loads custom pets from the folder name under `${AGENTEAM_HOME:-$HOME/.agenteam}/pets/`. Codex-compatible consumers can use the same package shape under `${CODEX_HOME:-$HOME/.codex}/pets/`.

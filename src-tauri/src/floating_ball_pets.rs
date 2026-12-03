@@ -79,7 +79,7 @@ struct ValidPetManifest {
 fn pets_dir() -> Result<PathBuf, String> {
     crate::app_dirs::myagents_data_dir()
         .map(|dir| dir.join("pets"))
-        .ok_or_else(|| "无法定位 ~/.myagents 目录".to_string())
+        .ok_or_else(|| "无法定位 ~/.agenteam 目录".to_string())
 }
 
 fn codex_pets_dir() -> Option<PathBuf> {

@@ -96,7 +96,7 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
         Json(serde_json::json!({
             "ok": false,
             "code": "internal_caller_required",
-            "error": "Internal MyAgents caller identity is required",
+            "error": "Internal AgenTeam caller identity is required",
         })),
     )
         .into_response()
@@ -5423,7 +5423,7 @@ fn resolve_speech_caller(
             "ok": false,
             "code": "SPEECH_MANAGER_UNAVAILABLE",
             "error": "The Sidecar identity owner is unavailable.",
-            "suggestion": "Restart MyAgents and retry.",
+            "suggestion": "Restart AgenTeam and retry.",
         }));
     };
     sidecars
@@ -5526,8 +5526,8 @@ async fn speech_list_handler(
 fn speech_error_value(code: &str) -> serde_json::Value {
     let (error, suggestion) = match code {
         "SPEECH_SESSION_REQUIRED" => (
-            "Speech recognition requires an active MyAgents Session with an authoritative Workspace.",
-            "Run the command from the MyAgents Session that should own the job.",
+            "Speech recognition requires an active AgenTeam Session with an authoritative Workspace.",
+            "Run the command from the AgenTeam Session that should own the job.",
         ),
         "SPEECH_RESOURCE_REQUIRED" | "SPEECH_MODEL_PACK_UNAVAILABLE" | "SPEECH_NATIVE_RUNTIME_UNAVAILABLE" => (
             "The local speech recognition resources are not ready.",
@@ -5563,7 +5563,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_DEADLINE_EXCEEDED" | "SPEECH_WORKER_TIMEOUT" => (
             "Local speech processing stopped because the Worker exceeded its deadline or heartbeat window.",
-            "Retry once; if it repeats, re-export the media and inspect MyAgents diagnostics.",
+            "Retry once; if it repeats, re-export the media and inspect AgenTeam diagnostics.",
         ),
         "SPEECH_SOURCE_UNAVAILABLE" | "SPEECH_SOURCE_UNSAFE" | "SPEECH_SOURCE_PATH_INVALID" | "SPEECH_SOURCE_CHANGED" => (
             "The media source is missing, unsafe, outside the current Workspace, or changed during admission.",
@@ -5579,7 +5579,7 @@ fn speech_error_value(code: &str) -> serde_json::Value {
         ),
         "SPEECH_MANAGER_UNAVAILABLE" => (
             "The speech recognition manager is unavailable.",
-            "Restart MyAgents and retry.",
+            "Restart AgenTeam and retry.",
         ),
         _ => (
             "The speech recognition operation failed.",
@@ -5669,9 +5669,9 @@ fn document_manager_unavailable() -> Json<serde_json::Value> {
         "ok": false,
         "code": "DOCUMENT_MANAGER_UNAVAILABLE",
         "error": "The document manager is unavailable.",
-        "suggestion": "Restart MyAgents and retry.",
+        "suggestion": "Restart AgenTeam and retry.",
         "recoveryHint": {
-            "message": "Restart MyAgents and retry."
+            "message": "Restart AgenTeam and retry."
         }
     }))
 }

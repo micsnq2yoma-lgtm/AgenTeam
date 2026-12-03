@@ -263,13 +263,13 @@ async fn callback(
         let Some(flow) = state.as_mut().filter(|f| f.view.id == context.id) else {
             return (
                 StatusCode::GONE,
-                Html("Authorization is no longer active. Return to MyAgents."),
+                Html("Authorization is no longer active. Return to AgenTeam."),
             );
         };
         let Some(accepted_verifier) = flow.accept_callback(Instant::now()) else {
             return (
                 StatusCode::GONE,
-                Html("Authorization is no longer active. Return to MyAgents."),
+                Html("Authorization is no longer active. Return to AgenTeam."),
             );
         };
         verifier = accepted_verifier;
@@ -307,7 +307,7 @@ async fn callback(
         }
         save_key(context.app, context.id).await;
     });
-    (StatusCode::OK, Html("<!doctype html><meta charset=utf-8><title>MyAgents</title><p>授权已接收，请返回 MyAgents 查看连接结果。<br>Authorization received. Return to MyAgents to finish connecting.</p>"))
+    (StatusCode::OK, Html("<!doctype html><meta charset=utf-8><title>AgenTeam</title><p>授权已接收，请返回 AgenTeam 查看连接结果。<br>Authorization received. Return to AgenTeam to finish connecting.</p>"))
 }
 
 fn persist_key(

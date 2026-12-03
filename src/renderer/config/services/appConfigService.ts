@@ -415,8 +415,12 @@ export async function ensureBundledWorkspace(): Promise<boolean> {
 
 // ============= Self-Awareness Workspace (Bug Report) =============
 
+const SELF_AWARENESS_PROJECT_NAME = 'AgenTeam 诊断';
+/** Name the diagnostics workspace was registered under before the rebrand. */
+const LEGACY_SELF_AWARENESS_PROJECT_NAME = 'MyAgents 诊断';
+
 /**
- * Ensure ~/.myagents is registered as an internal project. Called on-demand when user triggers bug report.
+ * Ensure ~/.agenteam is registered as an internal project. Called on-demand when user triggers bug report.
  *
  * Accepts ConfigProvider's wrapped actions (addProject/patchProject) so that both disk AND React state
  * are updated. Calling projectService directly would only write to disk, leaving ConfigProvider stale.
@@ -433,10 +437,11 @@ export async function ensureSelfAwarenessWorkspace(
         if (!project) {
             project = await addProject(dir);
         }
-        if (project && !project.internal) {
-            await patchProject(project.id, { internal: true, name: 'MyAgents 诊断' });
+        // Also renames the workspace registered under the upstream product name.
+        if (project && (!project.internal || project.name === LEGACY_SELF_AWARENESS_PROJECT_NAME)) {
+            await patchProject(project.id, { internal: true, name: SELF_AWARENESS_PROJECT_NAME });
             // patchProject updates both disk and React state; use the patched fields locally
-            project = { ...project, internal: true, name: 'MyAgents 诊断' };
+            project = { ...project, internal: true, name: SELF_AWARENESS_PROJECT_NAME };
         }
         return project ?? null;
     } catch (err) {

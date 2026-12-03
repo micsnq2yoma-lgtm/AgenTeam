@@ -1106,7 +1106,7 @@ async fn persist_provider_projection() -> Result<(), GrokAuthError> {
         let data_dir = crate::app_dirs::myagents_data_dir().ok_or_else(|| {
             GrokAuthError::new(
                 GrokAuthErrorCode::Internal,
-                "Cannot determine MyAgents data directory",
+                "Cannot determine AgenTeam data directory",
             )
         })?;
         let config_path = data_dir.join("config.json");

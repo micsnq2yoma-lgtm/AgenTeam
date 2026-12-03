@@ -153,7 +153,7 @@ pub fn acquire_lock() -> LockAcquireResult {
                         LockAcquireResult::CrashRecovery
                     } else if is_myagents_process(old_pid) {
                         ulog_warn!(
-                            "[app-lock] Killing stale MyAgents instance (PID {}) before acquiring lock",
+                            "[app-lock] Killing stale AgenTeam instance (PID {}) before acquiring lock",
                             old_pid
                         );
                         kill_pid(old_pid);
