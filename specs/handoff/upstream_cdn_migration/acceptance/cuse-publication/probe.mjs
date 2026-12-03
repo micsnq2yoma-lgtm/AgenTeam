@@ -86,7 +86,10 @@ async function inspectTree(root) {
   }
   await walk(root);
   const sort = rows => rows.sort((a,b) => a.path.localeCompare(b.path));
-  assert.deepEqual(sort(seen.map(({links, ...row})=>row)), sort([...expected]));
+  assert.deepEqual(
+    sort(seen.map(({ path, size, sha256 }) => ({ path, size, sha256 }))),
+    sort([...expected]),
+  );
   return seen;
 }
 const before = await inspectTree(originalRoot);
