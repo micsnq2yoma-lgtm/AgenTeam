@@ -122,7 +122,9 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 
 启动优先使用可用的较新随包组件，已有账号与新账号遵循相同的随包升级规则。线上先下载了同一随包版本时也按其锁定版本和提交识别。随后启动在线检查；之后每 15 分钟检查一次。正常只升级更高组件版本，或采纳同一产物更高 compatibility revision，不因新的 App 安装包带了旧组件就强制降级。更新先下载与校验，等待消费者 drain 后启动新进程，健康后提交 current。失败按既有规则回退；账号文件不兼容或已撤销的旧组件不能作为回退。GC 只处理组件目录，并保留 current/previous/pending 引用的文件。
 
-签名信任根复用 `resource_signature_core.rs` 和 Tauri updater 公钥。网络失败保留本机可信组件；404 记为 `update_unpublished`，传输失败记为 `update_network`。已失败 artifact/App/SDK/revision 的自动安装或启动不会无限重复；这些字段标识失败尝试的环境，不是精确版本准入。正常进程崩溃恢复另有次数上限，不重放任务。
+签名校验复用 `resource_signature_core.rs`，组件信任根当前来自 `src-tauri/upstream-resources.pub`，与 `tauri.conf.json` 的 Tauri updater 公钥独立。`component_and_desktop_updates_use_separate_publishers` 测试约束两者不得相同；组件发布不能使用应用更新私钥。自有下载迁移会替换组件信任根，当前文件名不代表新密钥已部署，进度见[迁移交付记录](../handoff/upstream_cdn_migration/delivery.md)。
+
+网络失败保留本机可信组件；404 记为 `update_unpublished`，传输失败记为 `update_network`。已失败 artifact/App/SDK/revision 的自动安装或启动不会无限重复；这些字段标识失败尝试的环境，不是精确版本准入。正常进程崩溃恢复另有次数上限，不重放任务。
 
 ## 普通 MyAgents 发版
 
@@ -189,7 +191,7 @@ node scripts/package-cliproxy-component.mjs artifact --source-lock /tmp/cliproxy
 }
 ```
 
-上例是假设凭据兼容已验证的新门槛；不要直接覆盖实际 controls。环境需提供既有 `TAURI_SIGNING_PRIVATE_KEY`（以及需要时的密码），安装 `minisign`。密钥不写进源码、命令参数或日志。
+上例是假设凭据兼容已验证的新门槛；不要直接覆盖实际 controls。当前打包脚本仍从 `TAURI_SIGNING_PRIVATE_KEY`（以及需要时的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）读取**组件**私钥，安装 `minisign`。变量名与应用更新流程同名不代表可以复用其 updater secret；组件私钥必须匹配独立组件公钥。迁移计划将组件变量改为 `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY` / `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD`，在脚本变更前不能把新变量名当成已支持的接口。密钥只由本机环境或发布环境 secret 注入，不写进源码、命令参数或日志。
 
 ```sh
 node scripts/package-cliproxy-component.mjs manifest --source-lock /tmp/cliproxy-update/source.json --approval /tmp/cliproxy-update/approval.json --records /tmp/cliproxy-update/records --base /tmp/cliproxy-update/previous --out /tmp/cliproxy-update/distribution
