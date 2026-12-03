@@ -14,7 +14,7 @@ use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
 
 const OPUS_CLOCK_RATE: u64 = 48_000;
-const OUTPUT_SAMPLE_RATE: u64 = crate::protocol::SAMPLE_RATE as u64;
+const OUTPUT_SAMPLE_RATE: u64 = 16_000;
 const MAX_RECORD_DURATION_SECONDS: u64 = 8 * 60 * 60;
 const MAX_RECORD_SAMPLES_48K: u64 = MAX_RECORD_DURATION_SECONDS * OPUS_CLOCK_RATE;
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024 - 1;
@@ -253,7 +253,7 @@ impl RecordOpusDecoder {
             let mut samples =
                 self.scratch[start_frame * self.channels..end_frame * self.channels].to_vec();
             self.scratch.as_mut_slice().zeroize();
-            crate::audio_samples::normalize_pcm(&mut samples)
+            super::audio_samples::normalize_pcm(&mut samples)
                 .map_err(|()| RecordOpusError::DecodeFailed)?;
             let start_sample = self.output_samples_16k;
             self.output_samples_16k = self
