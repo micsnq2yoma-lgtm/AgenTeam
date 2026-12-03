@@ -2,6 +2,11 @@
 
 pub(crate) mod analysis;
 mod archive;
+mod audio_samples;
+mod opus_writer;
+mod record_opus;
+mod upload;
+pub(crate) use upload::{prepare_record_upload, PreparedRecordUpload};
 pub(crate) mod audio;
 mod capture;
 mod lifecycle;
