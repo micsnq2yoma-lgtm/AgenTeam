@@ -9,6 +9,8 @@
 | [`knowledge_base/`](./knowledge_base/) | 知识库：K0–K21 已合并；开发与验收由知识库协作者负责，见 [`HANDOFF.md`](./knowledge_base/HANDOFF.md)。M3–M5 阶段验收待执行 |
 | [`im_project_switch/DISCUSSION.md`](./im_project_switch/DISCUSSION.md) | IM 切换项目与多项目通知：评估已存档，待用户决策，未开发 |
 | [`launcher-runtime-selection-design.md`](./launcher-runtime-selection-design.md) | 启动页运行时选择的设计说明；`Launcher.tsx` 与其测试引用 |
+| [`upstream_cdn_migration.md`](./upstream_cdn_migration.md) | 下载组件（Codex 运行时、CLIProxy、Cuse）从 `download.myagents.io` 迁到自有服务器并换用自有签名密钥；交给负责服务器配置的协作者，提示词见文末 §8；未开工 |
+| [`cloud_speech/`](./cloud_speech/) | 移除本地语音引擎、改由 Hub 统一云端转写（取消实时转写）：方案已定（`PROPOSAL.md`），任务 S1–S5 见 `tasks.md`，协作者提示词见 `PROMPTS.md`；未开工 |
 | [`assistant_profile/`](./assistant_profile/) | 仅保留被规范引用的三份：`proposal.md`、`desktop-task-result-design.md`（`specs/tech_docs/assistant_profile.md`、`task_center.md` 引用）、`acceptance/A5.md`（未验证项记录） |
 
 邮件助手计划见分支 `docs/mail-assistant-plan` 的 `mail_assistant/PLAN.md`（Issue #5），合并后放在本目录。
