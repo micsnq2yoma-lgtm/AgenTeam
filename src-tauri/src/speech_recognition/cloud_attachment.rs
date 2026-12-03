@@ -179,6 +179,9 @@ impl SpeechRecognitionManager {
         let version =
             agent_source_version(&input.metadata().map_err(|_| "SPEECH_SOURCE_READ_FAILED")?);
         let pending = PendingAgentJob {
+            // The queue owns cleanup after the terminal metadata commit. A
+            // superseded poll must leave its successor's input and staging intact.
+            cleanup_on_drop: false,
             source: same_file::Handle::from_file(input).map_err(|_| "SPEECH_SOURCE_READ_FAILED")?,
             source_version: version,
             prepared_source: None,
@@ -206,7 +209,19 @@ impl SpeechRecognitionManager {
                 revision: 1,
             });
         }
-        if self.publish_agent_success(job, generation, &provenance(), data, None, &pending) {
+        let published =
+            self.publish_agent_success(job, generation, &provenance(), data, None, &pending);
+        // Windows keeps the private source pinned until its handle closes.
+        drop(pending);
+        if self.state.lock().is_ok_and(|state| {
+            state
+                .jobs
+                .get(&job.job_id)
+                .is_some_and(|current| current.state.is_terminal())
+        }) {
+            self.cleanup_cloud_attachment(job);
+        }
+        if published {
             Ok(())
         } else {
             Err("SPEECH_PUBLISH_FAILED".into())
