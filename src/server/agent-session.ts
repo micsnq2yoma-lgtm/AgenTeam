@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
 import { readingFromClaudeRateLimit } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
@@ -7623,7 +7624,7 @@ async function attachBuiltinMediaIfAny(
   }
   try {
     // workspace = agentDir → extracted images land in the unified
-    // `<workspace>/myagents_files/<tool-name>/` location (#293-followup).
+    // `<workspace>/agenteam_files/<tool-name>/` location (#293-followup).
     const ctx = { sessionId, toolUseId, workspace: agentDir };
     const attachments = [
       ...await buildBuiltinMediaAttachments(toolBlock.tool.name, contentStr, ctx),
@@ -9622,7 +9623,7 @@ export async function enqueueUserMessage(
     }
   } else if (hasImages && filteredImageCount > 0) {
     // Modality fallback (PRD prd_0.2.3_image_modality_file_fallback.md):
-    // model lacks image support → write the images into `<agentDir>/myagents_files/`
+    // model lacks image support → write the images into `<agentDir>/agenteam_files/`
     // and append `@<relative path>` to the user text so the model can choose
     // to Read them (or hand them to other tools). Mirrors the behaviour of
     // pasting non-image files in the Tab UI input. IM Bot path inherits this
@@ -9633,7 +9634,7 @@ export async function enqueueUserMessage(
     // still sees a non-empty user turn and the message isn't silently lost.
     let fallbackPaths: string[] = [];
     if (agentDir) {
-      const targetDir = join(agentDir, 'myagents_files');
+      const targetDir = join(agentDir, WORKSPACE_FILES_DIR);
       try {
         const written = await writeBase64FilesToAgentDir(
           resolvedImages!.map((img) => ({ name: img.name, content: img.data })),
@@ -9651,11 +9652,11 @@ export async function enqueueUserMessage(
       // Mirror the frontend non-image paste path (SimpleChatInput.tsx
       // /api/files/add-gitignore call): keep workspace-internal artifacts
       // out of git by default. PRD §6.4 explicitly calls for parity here.
-      ensureGitignorePattern(agentDir, 'myagents_files/');
+      ensureGitignorePattern(agentDir, WORKSPACE_FILES_GITIGNORE_PATTERN);
 
       const refs = fallbackPaths.map((p) => `@${p}`).join(' ');
       effectiveText = effectiveText ? `${effectiveText}\n\n${refs}` : refs;
-      console.log(`[agent] modality fallback: ${fallbackPaths.length} image(s) → myagents_files/ (model=${modelForFilter ?? '(unknown)'})`);
+      console.log(`[agent] modality fallback: ${fallbackPaths.length} image(s) → ${WORKSPACE_FILES_DIR}/ (model=${modelForFilter ?? '(unknown)'})`);
       broadcast('chat:attachments-fallback', {
         kind: 'image',
         count: fallbackPaths.length,

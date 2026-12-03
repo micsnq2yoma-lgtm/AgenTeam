@@ -3100,7 +3100,7 @@ EFFECT
 
 OPTIONS
   --file <input>           Required exactly once; local Workspace file
-  --output <directory>     Optional Workspace output root; default is myagents_files/speech-transcriptions
+  --output <directory>     Optional Workspace output root; default is agenteam_files/speech-transcriptions
   --wait                   Poll this same job until terminal
   --json                   Emit one machine-readable JSON document
 
@@ -3322,7 +3322,7 @@ Options for 'analyze':
 
 Examples:
   agenteam vision readme
-  agenteam vision analyze --image @myagents_files/screenshot.png --prompt-file inspect.txt
+  agenteam vision analyze --image @agenteam_files/screenshot.png --prompt-file inspect.txt
 
 Use --prompt-file for user-provided, multiline, quoted, or shell-sensitive text.
 The configured image-understanding model is selected in Settings -> Toolbox.`,

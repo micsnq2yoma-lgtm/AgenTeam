@@ -120,7 +120,7 @@ Quick use:
   agenteam vision analyze --image <path> [--image <path> ...] [--prompt 'short request']
   agenteam vision analyze --image <path> --prompt-file <workspace-relative-text-file> [--json]
 
-Use workspace-local paths only, especially \`@myagents_files/...\` attachment
+Use workspace-local paths only, especially \`@agenteam_files/...\` attachment
 references. Prefer \`--prompt-file\` for user-provided, multiline, quoted, or
 shell-sensitive instructions.
 

@@ -98,11 +98,11 @@ export function getVisionToolReadme(): string {
 Usage:
   agenteam vision analyze --image <path> [--image <path> ...] [--prompt "..."] [--json]
   agenteam vision analyze --image <path> --prompt-file <workspace-relative-text-file>
-  agenteam vision analyze --image @myagents_files/screenshot.png --prompt "Read the error message"
+  agenteam vision analyze --image @agenteam_files/screenshot.png --prompt "Read the error message"
   agenteam vision readme
 
 The tool only accepts local image paths inside the current AgenTeam workspace.
-Use @myagents_files/... paths when the conversation shows attached images as
+Use @agenteam_files/... paths when the conversation shows attached images as
 workspace references. URLs are not supported.
 
 For long or quoted inspection instructions, write a text file inside the current

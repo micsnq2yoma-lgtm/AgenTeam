@@ -22,6 +22,16 @@
 //! Phase E after DirectoryPanel migrates too. ESLint enforcement covers the
 //! transition.
 
+
+/// Workspace folder for files AgenTeam writes on the user's behalf (tool and
+/// model outputs, dropped files, IM attachments, conversions, handoff copies).
+/// New files always go here; see `src/shared/workspaceFilesDir.ts`.
+pub const WORKSPACE_FILES_DIR: &str = "agenteam_files";
+/// The upstream name. Existing workspaces keep it untouched and read-only
+/// compatibility checks accept it; nothing is written there any more.
+#[allow(dead_code)]
+pub const LEGACY_WORKSPACE_FILES_DIR: &str = "myagents_files";
+
 pub mod attachment_export;
 pub mod check_paths;
 pub mod claude_md;

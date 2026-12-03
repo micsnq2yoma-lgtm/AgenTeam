@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIRS } from '../shared/workspaceFilesDir';
 import { createMemoryUpdateDispatchGuard } from './session-engine/memory-update-admission';
 import { logsExportZipName } from './logs-export';
 import { hasRecentSessionActivity } from './session-core/session-activity-policy';
@@ -4592,7 +4593,7 @@ async function main() {
             );
           }
 
-          // Security: allow reading from workspace/myagents_files/{generated_images,temp}/ or legacy paths
+          // Security: allow reading from workspace/{agenteam_files,myagents_files}/{generated_images,temp}/ or legacy paths
           const resolvedPath = resolve(imagePath);
           const legacyDir = join(homedir(), '.agenteam', 'generated');
           const legacyDirSep = legacyDir.endsWith(sep)
@@ -4601,8 +4602,10 @@ async function main() {
           // New unified paths + backward compat with myagents-generated/images/
           const allowedDirs = currentAgentDir
             ? [
-                join(currentAgentDir, 'myagents_files', 'generated_images'),
-                join(currentAgentDir, 'myagents_files', 'temp'),
+                ...WORKSPACE_FILES_DIRS.flatMap((dir) => [
+                  join(currentAgentDir, dir, 'generated_images'),
+                  join(currentAgentDir, dir, 'temp'),
+                ]),
                 join(currentAgentDir, 'myagents-generated', 'images'), // backward compat
               ]
             : [];
@@ -4666,7 +4669,7 @@ async function main() {
             );
           }
 
-          // Security: allow reading from workspace/myagents_files/generated_audio/ or legacy paths
+          // Security: allow reading from workspace/{agenteam_files,myagents_files}/generated_audio/ or legacy paths
           const resolvedPath = resolve(audioPath);
           const legacyAudioDir = join(
             homedir(),
@@ -4679,7 +4682,7 @@ async function main() {
           // New unified path + backward compat with myagents-generated/audio/
           const allowedAudioDirs = currentAgentDir
             ? [
-                join(currentAgentDir, 'myagents_files', 'generated_audio'),
+                ...WORKSPACE_FILES_DIRS.map((dir) => join(currentAgentDir, dir, 'generated_audio')),
                 join(currentAgentDir, 'myagents-generated', 'audio'), // backward compat
               ]
             : [];

@@ -132,7 +132,7 @@ agenteam tool env <name> delete KEY      # 删
 agenteam vision readme
 agenteam vision analyze --image <path> [--image <path> ...] [--prompt "what to inspect"]
 agenteam vision analyze --image <path> --prompt-file <workspace-relative-text-file>
-agenteam vision analyze --image @myagents_files/screenshot.png --prompt "Extract the error text and UI state"
+agenteam vision analyze --image @agenteam_files/screenshot.png --prompt "Extract the error text and UI state"
 ```
 
 **约束：**

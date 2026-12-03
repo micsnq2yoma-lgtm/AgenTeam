@@ -407,7 +407,7 @@ async fn import_attachments(
     let imported = crate::workspace_files::files_b64::cmd_workspace_import_files_b64(
         workspace.to_string_lossy().into(),
         files,
-        Some(format!("myagents_files/channel-handoff/{event}")),
+        Some(format!("{}/channel-handoff/{event}", crate::workspace_files::WORKSPACE_FILES_DIR)),
     )
     .await;
     let imported = match imported {
@@ -449,7 +449,7 @@ async fn finish_delivery(
 async fn discard_import(workspace: &std::path::Path, event: &str) {
     if let Err(error) = crate::workspace_files::delete::cmd_workspace_delete(
         workspace.to_string_lossy().into(),
-        format!("myagents_files/channel-handoff/{event}"),
+        format!("{}/channel-handoff/{event}", crate::workspace_files::WORKSPACE_FILES_DIR),
         Some(true),
     )
     .await

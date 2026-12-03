@@ -2520,7 +2520,7 @@ fn resolve_output_root(
                     )
                 })?;
             Path::new(workspace)
-                .join("myagents_files")
+                .join(crate::workspace_files::WORKSPACE_FILES_DIR)
                 .join("document-conversions")
                 .to_string_lossy()
                 .into_owned()

@@ -1751,7 +1751,7 @@ describe('agenteam CLI parseArgs', () => {
       'goal',
       'create',
       '--objective-file',
-      'myagents_files/objective.txt',
+      'agenteam_files/objective.txt',
       '--deadline',
       '2026-07-22T09:00:00+08:00',
       '--max-executions',
@@ -1761,7 +1761,7 @@ describe('agenteam CLI parseArgs', () => {
     ])).toMatchObject({
       positional: ['goal', 'create'],
       flags: {
-        objectiveFile: 'myagents_files/objective.txt',
+        objectiveFile: 'agenteam_files/objective.txt',
         deadline: '2026-07-22T09:00:00+08:00',
         maxExecutions: '5',
         aiCanExit: 'false',

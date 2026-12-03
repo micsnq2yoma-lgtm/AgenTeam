@@ -300,7 +300,8 @@ describe('BrandSection draft restoration & send guards', () => {
 
   it('C3: strips workspace-bound references and shows toast when selectedProject loads asynchronously to a different workspace', () => {
     setComposerDraft(LAUNCHER_DRAFT_KEY, {
-      text: '打算找个人 @myagents_files/spec.pdf 看看',
+      // The legacy folder name from workspaces created before the rename is stripped too.
+      text: '打算找个人 @agenteam_files/spec.pdf @myagents_files/old.pdf 看看',
       workspacePath: minoProject.path,
     });
 
@@ -320,7 +321,7 @@ describe('BrandSection draft restoration & send guards', () => {
     );
 
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
-      '打算找个人 @myagents_files/spec.pdf 看看',
+      '打算找个人 @agenteam_files/spec.pdf @myagents_files/old.pdf 看看',
     );
     expect(mocks.toast.info).not.toHaveBeenCalled();
 
@@ -347,7 +348,7 @@ describe('BrandSection draft restoration & send guards', () => {
 
   it('keeps workspace-bound references intact when restoring into the same workspace', () => {
     setComposerDraft(LAUNCHER_DRAFT_KEY, {
-      text: '打算找个人 @myagents_files/spec.pdf',
+      text: '打算找个人 @agenteam_files/spec.pdf',
       workspacePath: minoProject.path,
     });
 
@@ -366,7 +367,7 @@ describe('BrandSection draft restoration & send guards', () => {
     );
 
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
-      '打算找个人 @myagents_files/spec.pdf',
+      '打算找个人 @agenteam_files/spec.pdf',
     );
     expect(mocks.toast.info).not.toHaveBeenCalled();
   });

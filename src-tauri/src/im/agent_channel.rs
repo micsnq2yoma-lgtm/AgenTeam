@@ -1660,9 +1660,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             for attachment in &msg.attachments {
                 match attachment.attachment_type {
                     ImAttachmentType::File => {
-                        let target_dir = workspace_path.join("myagents_files");
+                        let target_dir = workspace_path.join(crate::workspace_files::WORKSPACE_FILES_DIR);
                         if let Err(e) = tokio::fs::create_dir_all(&target_dir).await {
-                            ulog_error!("[im] Failed to create myagents_files dir: {}", e);
+                            ulog_error!("[im] Failed to create {} dir: {}", crate::workspace_files::WORKSPACE_FILES_DIR, e);
                             continue;
                         }
                         let target_path = target_dir.join(&attachment.file_name);
@@ -1672,7 +1672,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             continue;
                         }
                         let relative = format!(
-                            "myagents_files/{}",
+                            "{}/{}",
+                            crate::workspace_files::WORKSPACE_FILES_DIR,
                             final_path.file_name().unwrap().to_string_lossy()
                         );
                         file_refs.push(format!("@{}", relative));

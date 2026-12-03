@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../shared/workspaceFilesDir';
 import AsyncQuestionCard, { AsyncQuestionComposerTarget } from '@/components/AsyncQuestionCard';
 import { AsyncQuestionContext, type AsyncQuestionActions } from '@/context/AsyncQuestionContext';
 import { sameAsyncQuestionReply, type AsyncQuestionReply } from '../../shared/asyncUserQuestions';
@@ -865,12 +866,12 @@ export default function CompanionWindow() {
             );
             const result = await fileService.importBase64Files({
                 files: base64Files,
-                targetDir: 'myagents_files',
+                targetDir: WORKSPACE_FILES_DIR,
             });
             if (!result.success || !result.files || result.files.length === 0) {
                 throw new Error('upload failed');
             }
-            await fileService.addGitignore({ pattern: 'myagents_files/' }).catch(() => undefined);
+            await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN }).catch(() => undefined);
             insertReferencePaths(result.files);
             toast.success(t('floatingBall.toasts.filesAdded', { count: result.files.length }));
         } catch (err) {
@@ -890,13 +891,13 @@ export default function CompanionWindow() {
         try {
             const result = await fileService.copyPaths({
                 sourcePaths: paths,
-                targetDir: 'myagents_files',
+                targetDir: WORKSPACE_FILES_DIR,
                 autoRename: true,
             });
             if (!result.success || !result.copiedFiles || result.copiedFiles.length === 0) {
                 throw new Error('copy failed');
             }
-            await fileService.addGitignore({ pattern: 'myagents_files/' }).catch(() => undefined);
+            await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN }).catch(() => undefined);
             insertReferencePaths(result.copiedFiles.map((file) => file.targetPath));
             toast.success(t('floatingBall.toasts.filesAdded', { count: result.copiedFiles.length }));
             if (result.errors?.length) {
@@ -1183,13 +1184,13 @@ export default function CompanionWindow() {
                 const fileName = `screenshot-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
                 const result = await fileService.importBase64Files({
                     files: [{ name: fileName, content: data }],
-                    targetDir: 'myagents_files',
+                    targetDir: WORKSPACE_FILES_DIR,
                 });
                 if (!result.success || !result.files?.length) {
                     toast.error(t('floatingBall.toasts.screenshotSaveFailed'));
                     return;
                 }
-                await fileService.addGitignore({ pattern: 'myagents_files/' }).catch(() => undefined);
+                await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN }).catch(() => undefined);
                 insertReferencePaths(result.files);
             }
             track('floating_ball_summon', { kind: 'screenshot' });

@@ -6,6 +6,7 @@
 // import. configure/validate are plain exports that builtin-mcp-meta.ts
 // pulls in on-demand via a proxy load(), so they never force SDK eval
 // either. See builtin-mcp-meta.ts for registration.
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../shared/workspaceFilesDir';
 import { existsSync , writeFileSync, readFileSync, statSync } from 'fs';
 import { promises as fsp } from 'fs';
 import { join } from 'path';
@@ -68,11 +69,11 @@ export function clearGeminiImageConfig(): void {
 function getGeneratedDir(): string {
   const workspace = geminiImageConfig?.workspace;
   const dir = workspace
-    ? join(workspace, 'myagents_files', 'generated_images')
+    ? join(workspace, WORKSPACE_FILES_DIR, 'generated_images')
     : join(homedir(), '.agenteam', 'generated');
   if (!existsSync(dir)) {
     ensureDirSync(dir);
-    if (workspace) ensureGitignorePattern(workspace, 'myagents_files/');
+    if (workspace) ensureGitignorePattern(workspace, WORKSPACE_FILES_GITIGNORE_PATTERN);
   }
   return dir;
 }

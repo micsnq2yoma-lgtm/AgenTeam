@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../../../../shared/workspaceFilesDir';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -342,7 +343,7 @@ export function useAttachmentHandling({
 
         const result = await fileService.importBase64Files({
           files: base64Files,
-          targetDir: 'myagents_files',
+          targetDir: WORKSPACE_FILES_DIR,
         });
         if (!isImportScopeCurrent(importScope)) return;
 
@@ -351,7 +352,7 @@ export function useAttachmentHandling({
         }
 
         try {
-          await fileService.addGitignore({ pattern: 'myagents_files/' });
+          await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN });
         } catch {
           // Non-fatal, continue silently.
         }
@@ -472,7 +473,7 @@ export function useAttachmentHandling({
       try {
         const result = await fileService.copyPaths({
           sourcePaths: otherPaths,
-          targetDir: 'myagents_files',
+          targetDir: WORKSPACE_FILES_DIR,
           autoRename: true,
         });
         if (!isImportScopeCurrent(importScope)) return;
@@ -487,7 +488,7 @@ export function useAttachmentHandling({
         }
 
         try {
-          await fileService.addGitignore({ pattern: 'myagents_files/' });
+          await fileService.addGitignore({ pattern: WORKSPACE_FILES_GITIGNORE_PATTERN });
         } catch {
           // Non-fatal, continue silently.
         }

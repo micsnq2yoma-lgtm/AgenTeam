@@ -1010,7 +1010,7 @@
     "currentChatFallback": "此任务",
     "dropZone": {
       "message": "松手将文件加入项目",
-      "subtitle": "非图片文件将复制到 myagents_files 并自动引用"
+      "subtitle": "非图片文件将复制到 agenteam_files 并自动引用"
     },
     "boot": {
       "loading": "AI 启动中",

@@ -45,7 +45,9 @@ Sidecar 只拥有本 Session 的 attachment registry。跨 Session 或跨 Sideca
 - `externalPath`：通过路径策略校验后登记原文件，不复制字节。
 - `url`：通过受控 HTTPS 下载写入 trusted root。
 
-Builtin tool result 还会从结构化 image block、data URL、file ref 和受支持的工具结果文本中提取媒体。可交付原件写入工作区 `myagents_files/<tool>/`；trusted-root 副本用于稳定渲染和 Sidecar restart 后恢复。没有工作区的执行使用 App-owned generated root。
+工作区文件夹名由 `src/shared/workspaceFilesDir.ts`（Rust：`workspace_files::WORKSPACE_FILES_DIR`）统一定义。新文件一律写入 `agenteam_files/`；改名前创建的工作区保留原来的 `myagents_files/`，不搬动、不再写入，旧会话里的引用照常可读，按文件夹名做判断的地方（Sidecar 生成文件读取白名单、跨会话转交导入目录、输入框的工作区引用清理）两个名字都认。
+
+Builtin tool result 还会从结构化 image block、data URL、file ref 和受支持的工具结果文本中提取媒体。可交付原件写入工作区 `agenteam_files/<tool>/`；trusted-root 副本用于稳定渲染和 Sidecar restart 后恢复。没有工作区的执行使用 App-owned generated root。
 
 Builtin SDK 同时提供模型侧 `tool_result.content` 和辅助 `tool_use_result`。后者也可能含 Read 的 image/PDF 字节，不能在提取前者后再原样序列化辅助结果。`extractSdkToolResultRenderParts()` 在分发到主 Agent / sub-agent 前统一转换两种表示：保留可解析的结构化结果、移除明确媒体字段中的内联字节，并延续 `_meta` envelope 的显示隔离。辅助结果中的普通 Read/Bash/search 文本不得套用未知块的 base64 猜测规则，否则 `data:` 开头的 YAML 或长字母序列会被误删。SDK 0.3.243+ PDF 分页图片从 `tool_result.content` 提取；完整 PDF 文档块只保留脱敏文本，不额外创建卡片。已持久化的历史结果不在此入口重写。
 
@@ -178,6 +180,6 @@ Settings TTS 试听由设置弹窗自身持有，`useTtsPreview` 只是其局部
 
 ## Channel 交接的输入附件
 
-发送 CLI 的附件是输入文件，不是工具生成的 `ToolAttachment`。跨会话入口先读取并校验全批次，再由 Rust workspace IO 导入目标工作区 `myagents_files/channel-handoff/<eventId>/`。Inbox 只携带宿主生成的路径、名字、MIME、image、caption；拒绝投递时由 workspace IO 清理，ACK 不明时保留，成功后沿普通工作区文件生命周期保留。
+发送 CLI 的附件是输入文件，不是工具生成的 `ToolAttachment`。跨会话入口先读取并校验全批次，再由 Rust workspace IO 导入目标工作区 `agenteam_files/channel-handoff/<eventId>/`。Inbox 只携带宿主生成的路径、名字、MIME、image、caption；拒绝投递时由 workspace IO 清理，ACK 不明时保留，成功后沿普通工作区文件生命周期保留。
 
 目标校验引用属于本事件目录；图片通过 SessionEngine 的既有 ImagePayload 输入，builtin/DSH/外部 adapter 都使用原 per-Session 附件持久化；文件用原 @工作区引用进入 payload/transcript，模型可读取或交给同一 CLI 发送。来源临时文件删除不影响目标副本；没有跨 Session ToolAttachment ref 或提示词内 base64。

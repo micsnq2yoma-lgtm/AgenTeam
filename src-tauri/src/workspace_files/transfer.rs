@@ -482,16 +482,16 @@ mod tests {
         let res = cmd_workspace_copy_paths(
             ws.to_string_lossy().to_string(),
             vec![src_file.to_string_lossy().to_string()],
-            "myagents_files".to_string(),
+            "agenteam_files".to_string(),
             None,
         )
         .await
         .unwrap();
 
         assert_eq!(res.copied_files.len(), 1);
-        assert_eq!(res.copied_files[0].target_path, "myagents_files/foo.txt");
+        assert_eq!(res.copied_files[0].target_path, "agenteam_files/foo.txt");
         assert_eq!(
-            fs::read(ws.join("myagents_files").join("foo.txt")).unwrap(),
+            fs::read(ws.join("agenteam_files").join("foo.txt")).unwrap(),
             b"abc"
         );
         let _ = fs::remove_dir_all(&ws);

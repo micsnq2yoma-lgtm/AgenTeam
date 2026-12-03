@@ -26,7 +26,7 @@ agenteam speech cancel <job-id> [--json]
 agenteam speech list [--limit <1..100>] [--json]
 ```
 
-`transcribe` 每次必须且只能接收一个当前 Workspace 内的本地普通文件。`--output` 是 Workspace 内的输出根目录；省略时使用 `myagents_files/speech-transcriptions/`。命令不创建 Record、不运行说话人区分，也不生成纪要或待办。
+`transcribe` 每次必须且只能接收一个当前 Workspace 内的本地普通文件。`--output` 是 Workspace 内的输出根目录；省略时使用 `agenteam_files/speech-transcriptions/`。命令不创建 Record、不运行说话人区分，也不生成纪要或待办。
 
 任务默认提交后立即返回 job ID。只有当前工作必须拿到文字稿时才用 `--wait` 或独立 `wait`。Ctrl-C 只停止等待，不取消 App 持有的 job；需要停止任务时显式调用 `cancel`。
 

@@ -319,8 +319,8 @@ export default memo(function BrandSection({
   }, []);
 
   // PRD 0.2.7 D3: switching workspaces in the launcher invalidates any
-  // workspace-bound draft state — `@myagents_files/...` references point to
-  // files in the previous workspace's `myagents_files/`, `images[]`
+  // workspace-bound draft state — `@agenteam_files/...` references point to
+  // files in the previous workspace's `agenteam_files/`, `images[]`
   // captured via Tauri drag-drop / copyPaths similarly belong to the prior
   // tree, and a staged cron task that referenced those files would now
   // execute against an inconsistent prompt. Strip them silently and surface

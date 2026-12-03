@@ -1010,7 +1010,7 @@
     "currentChatFallback": "This task",
     "dropZone": {
       "message": "Release to add files to the project",
-      "subtitle": "Non-image files will be copied to myagents_files and referenced automatically."
+      "subtitle": "Non-image files will be copied to agenteam_files and referenced automatically."
     },
     "boot": {
       "loading": "Starting AI",

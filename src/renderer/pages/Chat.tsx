@@ -2761,7 +2761,7 @@ export default function Chat({
     onFilesDropped: handleFileDrop,
   });
 
-  // Handle Tauri file drop on chat area (copy to myagents_files + insert reference)
+  // Handle Tauri file drop on chat area (copy to agenteam_files + insert reference)
   const handleTauriChatDrop = useCallback(
     async (paths: string[]) => {
       if (isDebugMode()) {
