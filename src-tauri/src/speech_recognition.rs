@@ -46,6 +46,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 use zeroize::Zeroize;
 
+mod cloud;
+use cloud::CloudCheckpoint;
 mod record_processing;
 use record_processing::{RecordAsrCandidate, RecordProcessingInput};
 
@@ -275,6 +277,8 @@ pub struct SpeechCandidateReference {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeechJob {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cloud: Option<CloudCheckpoint>,
     pub schema_version: u32,
     pub job_id: String,
     pub kind: SpeechJobKind,
@@ -1184,6 +1188,7 @@ impl SpeechRecognitionManager {
 
         let now = Utc::now();
         let job = SpeechJob {
+            cloud: None,
             processing_id: None,
             record_baseline: None,
             record_asr_candidate: None,
@@ -1263,12 +1268,18 @@ impl SpeechRecognitionManager {
         record_id: &str,
     ) -> Result<SpeechJob, String> {
         validate_job_id(record_id).map_err(str::to_string)?;
+        if let Some(existing) = self.state.lock().map_err(|_| "SPEECH_MANAGER_UNAVAILABLE")?
+            .jobs.values().find(|job| !job.state.is_terminal() && job.kind == SpeechJobKind::RecordBackfillAsr
+                && matches!(&job.origin, SpeechJobOrigin::Record {record_id: id} if id == record_id)).cloned() {
+            return Ok(existing);
+        }
+        let checkpoint = self.new_cloud_checkpoint().await?;
         let manager = Arc::clone(self);
         let record_id = record_id.to_owned();
         // Admission takes the same Manager -> Store lock order as publication.
         // Disk snapshots run off the async UI executor, inside that boundary.
         let job = tauri::async_runtime::spawn_blocking(move || {
-            manager.admit_record_processing(&record_id)
+            manager.admit_record_processing(&record_id, checkpoint)
         })
         .await
         .map_err(|_| "SPEECH_MANAGER_UNAVAILABLE".to_string())??;
@@ -1276,7 +1287,11 @@ impl SpeechRecognitionManager {
         Ok(job)
     }
 
-    fn admit_record_processing(&self, record_id: &str) -> Result<SpeechJob, String> {
+    fn admit_record_processing(
+        &self,
+        record_id: &str,
+        checkpoint: CloudCheckpoint,
+    ) -> Result<SpeechJob, String> {
         let mut state = self
             .state
             .lock()
@@ -1291,7 +1306,6 @@ impl SpeechRecognitionManager {
         if state.queue.len() + state.agent_admission_reservations >= MAX_PENDING_JOBS {
             return Err("SPEECH_QUEUE_FULL".into());
         }
-        let resources = self.execution_resources().map_err(str::to_string)?;
         let baseline =
             tauri::async_runtime::block_on(self.record_store.prepare_speech_processing(record_id))
                 .map_err(|_| "SPEECH_RECORD_AUDIO_UNAVAILABLE".to_string())?;
@@ -1301,22 +1315,20 @@ impl SpeechRecognitionManager {
             .try_fold(0_u64, |sum, artifact| sum.checked_add(artifact.size_bytes))
             .filter(|size| *size > 0)
             .ok_or("SPEECH_RECORD_AUDIO_UNAVAILABLE")?;
-        let runtime = self
-            .runtime_registry
-            .identity(InferenceRuntimeKind::OnnxCpu)
-            .map_err(|_| "SPEECH_NATIVE_RUNTIME_UNAVAILABLE")?;
         let processing_id = new_job_id();
-        let pipeline = pipeline_from_provenance(&resources.provenance);
+        let pipeline = SpeechPipelineSnapshot {
+            provider: "hub".into(),
+            model_pack_revision: String::new(),
+            onnx_runtime_version: String::new(),
+            algorithm_revision: None,
+        };
         let source_identity = baseline.audio_identity.clone();
         let input = RecordProcessingInput {
             processing_id: processing_id.clone(),
             baseline,
             pipeline: pipeline.clone(),
-            runtime_sha256: runtime.sha256().into(),
-            model_manifest_sha256: record_processing::small_file_sha256(
-                &resources.model_pack_manifest_path,
-            )
-            .map_err(str::to_string)?,
+            runtime_sha256: String::new(),
+            model_manifest_sha256: String::new(),
         };
         let reference = record_processing::write_candidate(
             &self.root,
@@ -1327,6 +1339,7 @@ impl SpeechRecognitionManager {
         .map_err(str::to_string)?;
         let now = Utc::now();
         let mut job = SpeechJob {
+            cloud: Some(checkpoint),
             processing_id: Some(processing_id.clone()),
             record_baseline: Some(reference),
             record_asr_candidate: None,
@@ -2622,7 +2635,15 @@ impl SpeechRecognitionManager {
         for job in snapshots {
             persist_job(&self.root, &job)?;
         }
-        for pending in pending_agent.into_values() {
+        for (id, pending) in pending_agent {
+            if self
+                .state
+                .lock()
+                .ok()
+                .is_some_and(|s| s.jobs.get(&id).is_some_and(|j| j.cloud.is_some()))
+            {
+                continue;
+            }
             cleanup_pending_agent(&pending);
         }
         self.wake.notify_waiters();
@@ -2702,7 +2723,7 @@ impl SpeechRecognitionManager {
         }
         self.wake.notify_one();
         loop {
-            self.wake.notified().await;
+            tokio::select! { _ = self.wake.notified() => {}, _ = self.next_cloud_wakeup() => {} }
             loop {
                 let next = match self.peek_next_job() {
                     Ok(next) => next,
@@ -2714,6 +2735,17 @@ impl SpeechRecognitionManager {
                 let Some((candidate, generation_hint)) = next else {
                     break;
                 };
+                if candidate.cloud.is_some() {
+                    match self.claim_next_job(&candidate.job_id, generation_hint) {
+                        Ok(Some((job, generation))) => {
+                            self.run_cloud_job(&job, generation).await;
+                            self.clear_active(&job.job_id, generation);
+                        }
+                        Ok(None) => continue,
+                        Err(_) => break,
+                    }
+                    continue;
+                }
                 let compute = ComputeWorkloadIdentity {
                     kind: compute_kind(candidate.kind),
                     id: candidate.job_id.clone(),
@@ -2809,6 +2841,7 @@ impl SpeechRecognitionManager {
             .iter()
             .enumerate()
             .filter_map(|(index, job_id)| state.jobs.get(job_id).map(|job| (index, job)))
+            .filter(|(_, job)| cloud::eligible(job))
             .max_by(|(left_index, left), (right_index, right)| {
                 compute_kind(left.kind)
                     .priority()
@@ -2849,6 +2882,7 @@ impl SpeechRecognitionManager {
             .iter()
             .enumerate()
             .filter_map(|(index, job_id)| state.jobs.get(job_id).map(|job| (index, job_id, job)))
+            .filter(|(_, _, job)| cloud::eligible(job))
             .max_by(|(left_index, _, left), (right_index, _, right)| {
                 compute_kind(left.kind)
                     .priority()
@@ -5465,6 +5499,7 @@ fn enqueue_diarization_locked(
     }
     let now = Utc::now();
     let job = SpeechJob {
+        cloud: None,
         schema_version: JOB_SCHEMA_VERSION,
         job_id,
         kind: SpeechJobKind::RecordDiarization,
@@ -5658,7 +5693,10 @@ fn settle_for_process_boundary(job: &mut SpeechJob, now: DateTime<Utc>) {
     job.updated_at = now;
     job.worker_generation = None;
     job.started_at = None;
-    if job.kind.is_agent() {
+    if job.cloud.is_some() {
+        job.state = SpeechJobState::Queued;
+        job.finished_at = None;
+    } else if job.kind.is_agent() {
         job.state = SpeechJobState::Interrupted;
         job.finished_at = Some(now);
         job.error = Some(SpeechJobError {
@@ -5680,7 +5718,9 @@ fn settle_for_process_boundary(job: &mut SpeechJob, now: DateTime<Utc>) {
 fn recovered_record_queue(jobs: &HashMap<String, SpeechJob>) -> VecDeque<String> {
     let mut queued = jobs
         .values()
-        .filter(|job| !job.kind.is_agent() && job.state == SpeechJobState::Queued)
+        .filter(|job| {
+            (!job.kind.is_agent() || job.cloud.is_some()) && job.state == SpeechJobState::Queued
+        })
         .collect::<Vec<_>>();
     queued.sort_by(|left, right| left.created_at.cmp(&right.created_at));
     queued.iter().map(|job| job.job_id.clone()).collect()
@@ -6467,6 +6507,7 @@ mod tests {
         created_at: DateTime<Utc>,
     ) -> SpeechJob {
         SpeechJob {
+            cloud: None,
             processing_id: None,
             record_baseline: None,
             record_asr_candidate: None,
@@ -6547,10 +6588,14 @@ mod tests {
     async fn text_record_delete_preflight_does_not_project_audio_processing() {
         let root = tempfile::tempdir().unwrap();
         let manager = manager(&root);
-        let record = manager.record_store.create_text(crate::record::TextRecordCreateInput {
-            content: "Text Record delete regression".to_string(),
-            images: Vec::new(),
-        }).await.unwrap();
+        let record = manager
+            .record_store
+            .create_text(crate::record::TextRecordCreateInput {
+                content: "Text Record delete regression".to_string(),
+                images: Vec::new(),
+            })
+            .await
+            .unwrap();
         manager.cancel_record_processing(&record.id).await.unwrap();
         let retained = manager.record_store.get(&record.id).await.unwrap();
         assert_eq!(retained.kind, RecordKind::Text);
