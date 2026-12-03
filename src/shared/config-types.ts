@@ -3,6 +3,7 @@
 import { TOKENDANCE_MODELS, TOKENDANCE_MODEL_LIST_URL, TOKENDANCE_PROVIDER_ID, type ModelProtocol } from './tokendance';
 import { OPENCODE_GO_BASE_URL, OPENCODE_GO_MODEL_LIST_URL, OPENCODE_GO_MODELS, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 
+import { DEFAULT_MEMORY_AUTO_UPDATE_CONFIG } from './types/im';
 import type {
   HeartbeatConfig,
   MemoryAutoUpdateConfig,
@@ -802,14 +803,7 @@ export const PRESET_TEMPLATES: WorkspaceTemplate[] = [
           timezone: 'Asia/Shanghai',
         },
       },
-      memoryAutoUpdate: {
-        enabled: true,
-        intervalHours: 24,
-        queryThreshold: 3,
-        updateWindowStart: '21:00',
-        updateWindowEnd: '09:00',
-        updateWindowTimezone: undefined,
-      },
+      memoryAutoUpdate: { ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG },
       memoryEvolution: {
         enabled: true,
       },
@@ -1092,10 +1086,12 @@ export interface AppConfig {
   /** 启动页「团队」像素办公室的皮肤（设置 → 团队形象）。缺省视同 'office'；
    *  未知值（旧版本/手改配置）同样回落到 'office'，见 normalizeTeamOfficeSkin。 */
   teamOfficeSkin?: TeamOfficeSkinId;
-  /** 开发者：定期从 LiteLLM (GitHub) 拉取 model_prices_and_context_window.json，
-   *  作为模型 contextLength/maxOutputTokens 的最低优先级兜底数据源。缺省视同 true。
-   *  抓取在 Rust 侧（启动条件检查 + 24h interval，ETag/If-None-Match 增量）。 */
-  liteLLMModelDataRefresh?: boolean;
+  /** 开发者：定期拉取 models.dev（api.json）与 LiteLLM 模型目录，作为模型元数据
+   *  （显示名、上下文/输入/输出上限、模态、价格）的兜底数据源，只补空缺。缺省视同 true。
+   *  抓取在 Rust 侧 `model_catalog_cache.rs`（启动条件检查 + 24h interval，
+   *  ETag/If-None-Match 增量）。旧键 `liteLLMModelDataRefresh` 由
+   *  `migrateModelCatalogRefreshField` 在加载时迁移；Rust 在新键缺失时仍读取旧键。 */
+  modelCatalogRefresh?: boolean;
   /** 开发者：传给 Claude Agent SDK `settings.cleanupPeriodDays` 的本地 transcript 保留天数。
    *  缺省视同 365，最小 1。 */
   claudeTranscriptCleanupPeriodDays?: number;
@@ -3009,7 +3005,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   floatingBallEnabled: false,
   floatingBallHoverPeekEnabled: true,
   teamOfficeSkin: 'office',
-  liteLLMModelDataRefresh: true, // 默认开启 LiteLLM 模型数据兜底刷新（开发者可关）
+  modelCatalogRefresh: true, // 默认开启模型目录（models.dev + LiteLLM）兜底刷新（开发者可关）
   claudeTranscriptCleanupPeriodDays:
     DEFAULT_CLAUDE_TRANSCRIPT_CLEANUP_PERIOD_DAYS,
   autoStart: false, // 默认不开启开机启动

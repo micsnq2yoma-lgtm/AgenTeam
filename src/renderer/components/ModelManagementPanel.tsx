@@ -42,6 +42,7 @@ import {
   formatTokenCount,
   supportsModelDiscovery,
   synthesizeModalitiesFromDiscovered,
+  sortDiscoveredByReleaseDate,
   isTokenDanceConversationModel,
   type DiscoveredModel,
 } from '@/config/services/modelDiscoveryService';
@@ -521,10 +522,11 @@ export default function ModelManagementPanel({
       list = list.filter(m =>
         m.id.toLowerCase().includes(q) ||
         m.displayName?.toLowerCase().includes(q) ||
+        m.catalog?.displayName?.toLowerCase().includes(q) ||
         m.ownedBy?.toLowerCase().includes(q)
       );
     }
-    return list;
+    return sortDiscoveredByReleaseDate(list);
   }, [discoveredModels, activeModelIds, search]);
 
   const allAdded = discoveredModels.length > 0 && discoveredModels.every(m => activeModelIds.has(m.id));
@@ -1145,23 +1147,48 @@ const DiscoveredModelRow = React.memo(function DiscoveredModelRow({
   const { t } = useTranslation('settings');
   const rowRef = useRef<HTMLDivElement | null>(null);
   const handleAdd = useCallback(() => onAdd(model), [onAdd, model]);
-  const displayName = model.displayName && model.displayName !== model.id ? model.displayName : null;
+  // Provider-reported values win; the models.dev catalog only fills gaps for
+  // display (it is not persisted, see DiscoveredModel.catalog).
+  const catalog = model.catalog;
+  const rawName = model.displayName ?? catalog?.displayName;
+  const displayName = rawName && rawName !== model.id ? rawName : null;
   const title = displayName ?? model.id;
   const subtitle = displayName ? model.id : null;
 
   // Synthesize modalities via the shared helper so this preview row stays in
   // sync with `toModelEntity` (the persisted form). Returns undefined when
-  // discovery exposed no flags either way — the badge component then renders
-  // nothing, matching how an unknown / future-modality model would appear.
-  const discoveredModalities = synthesizeModalitiesFromDiscovered(model);
+  // discovery exposed no flags either way — the catalog's list (what the
+  // runtime will infer) is shown instead; with neither, the badge component
+  // renders nothing, matching how an unknown / future-modality model appears.
+  const providerModalities = synthesizeModalitiesFromDiscovered(model);
+  const discoveredModalities = providerModalities ?? catalog?.inputModalities;
+  const contextLength = model.contextLength ?? catalog?.contextLength;
+  const usesCatalog = Boolean(catalog) && (
+    (!model.displayName && Boolean(catalog?.displayName))
+    || (!providerModalities && Boolean(catalog?.inputModalities))
+    || (!model.contextLength && Boolean(catalog?.contextLength))
+  );
 
   return (
     <div ref={rowRef} className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-[var(--hover-bg)]">
       {/* Model info — same style as ActiveModelRow */}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" title={usesCatalog ? t('providers.models.catalogHint') : undefined}>
         <span className="text-sm font-medium text-[var(--ink)]">{title}</span>
         {subtitle && (
           <span className="ml-2 font-mono text-xs text-[var(--ink-subtle)]">{subtitle}</span>
+        )}
+        {catalog?.deprecated && (
+          <span
+            className="ml-2 rounded-full bg-[var(--warning-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--warning)]"
+            title={t('providers.models.deprecatedHint')}
+          >
+            {t('providers.models.deprecated')}
+          </span>
+        )}
+        {catalog?.releaseDate && (
+          <span className="ml-2 text-xs text-[var(--ink-subtle)]">
+            {t('providers.models.releasedAt', { date: catalog.releaseDate })}
+          </span>
         )}
       </div>
 
@@ -1169,9 +1196,9 @@ const DiscoveredModelRow = React.memo(function DiscoveredModelRow({
       <ModalityBadges modalities={discoveredModalities} className="flex-shrink-0" />
 
       {/* Metadata */}
-      {model.contextLength ? (
+      {contextLength ? (
         <span className="flex-shrink-0 text-xs text-[var(--ink-subtle)]">
-          {formatTokenCount(model.contextLength)}
+          {formatTokenCount(contextLength)}
         </span>
       ) : null}
 

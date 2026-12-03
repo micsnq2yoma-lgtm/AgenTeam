@@ -6,6 +6,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { apiPostJson } from '@/api/apiFetch';
 import type { Provider, ModelEntity, ModelCategory } from '../types';
 import { parseSupportedProtocols, TOKENDANCE_PROVIDER_ID, type ModelProtocol } from '../../../shared/tokendance';
 import { OPENCODE_GO_PROVIDER_ID } from '../../../shared/opencode-go';
@@ -22,8 +23,46 @@ export interface DiscoveredModel {
   supportsImage?: boolean;
   supportsVideo?: boolean;
   supportsReasoning?: boolean;
+  /**
+   * Complete input-modality list when the discovery API publishes one
+   * (`input_modalities` / `architecture.input_modalities`). Preferred over the
+   * boolean flags above, which can only approximate it.
+   */
+  inputModalities?: string[];
   status?: string;
   supportedProtocols?: ModelProtocol[];
+  /**
+   * models.dev catalog metadata (display only). Never persisted as provider
+   * capability: a cross-provider fallback must not become a declared value.
+   */
+  catalog?: DiscoveredModelCatalogInfo;
+}
+
+/** USD per one million tokens (mirrors server `ModelPricing`). */
+export interface CatalogModelPricing {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  tiers?: Array<{ aboveInputTokens: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number }>;
+  source: 'modelsdev' | 'custom';
+}
+
+/** Wire shape of `POST /api/admin/model/catalog` entries (server `ModelsDevLookup`). */
+export interface DiscoveredModelCatalogInfo {
+  match: 'exact' | 'fallback';
+  displayName?: string;
+  releaseDate?: string;
+  reasoning?: boolean;
+  reasoningEfforts?: string[];
+  inputModalities?: string[];
+  contextLength?: number;
+  maxInputTokens?: number;
+  maxOutputTokens?: number;
+  /** Exact matches only. Informational: deprecated models stay listed. */
+  deprecated?: boolean;
+  /** Exact matches only. */
+  pricing?: CatalogModelPricing;
 }
 
 // ============= Fetching =============
@@ -189,6 +228,7 @@ function mapRawToDiscovered(m: Record<string, unknown>): DiscoveredModel {
     supportsImage,
     supportsVideo,
     supportsReasoning,
+    inputModalities: readModalityList(inputMods) ?? readModalityList(archInputMods),
     status: asStringOrUndef(m.status),
     supportedProtocols: parseSupportedProtocols(m.supported_protocols),
   };
@@ -216,6 +256,16 @@ function toBoolOrUndef(v: unknown): boolean | undefined {
   return undefined;
 }
 
+/** A published modality list (lowercased, deduplicated); empty / invalid → undefined. */
+function readModalityList(value: unknown[] | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const kinds = new Set<string>();
+  for (const item of value) {
+    if (typeof item === 'string' && item.length > 0 && item.length <= 16) kinds.add(item.toLowerCase());
+  }
+  return kinds.size > 0 ? [...kinds] : undefined;
+}
+
 /** Safely cast to number or undefined */
 function asNumberOrUndef(v: unknown): number | undefined {
   return typeof v === 'number' && v > 0 ? v : undefined;
@@ -237,6 +287,8 @@ function asNumberOrUndef(v: unknown): number | undefined {
  * (preview UI) so they can't drift.
  */
 export function synthesizeModalitiesFromDiscovered(d: DiscoveredModel): string[] | undefined {
+  // A complete published list is authoritative over the boolean approximation.
+  if (d.inputModalities) return d.inputModalities;
   // No capability information at all → leave undefined (optimistic).
   if (d.supportsImage === undefined && d.supportsVideo === undefined) {
     return undefined;
@@ -251,7 +303,9 @@ export function synthesizeModalitiesFromDiscovered(d: DiscoveredModel): string[]
 export function toModelEntity(d: DiscoveredModel, provider: Provider): ModelEntity {
   return {
     model: d.id,
-    modelName: d.displayName ?? d.id,
+    // The catalog name is cosmetic and user-editable, so it may seed the entry;
+    // catalog capabilities are deliberately NOT persisted (see `catalog`).
+    modelName: d.displayName ?? d.catalog?.displayName ?? d.id,
     modelSeries: provider.vendor.toLowerCase(),
     contextLength: d.contextLength,
     maxOutputTokens: d.maxOutputTokens,
@@ -296,6 +350,54 @@ export function enrichExistingModelsFromDiscovery(
     };
   });
   return changed ? enriched : existing;
+}
+
+// ============= Catalog enrichment =============
+
+/**
+ * Attach models.dev metadata to a discovery result via the Global Sidecar
+ * (`model/catalog` reads the Rust-maintained cache; no network). Best effort:
+ * any failure returns the discovery result unchanged.
+ */
+export async function attachCatalogInfo(
+  providerId: string,
+  models: DiscoveredModel[],
+): Promise<DiscoveredModel[]> {
+  if (models.length === 0) return models;
+  let entries: Record<string, DiscoveredModelCatalogInfo> | undefined;
+  try {
+    const response = await apiPostJson<{
+      success?: boolean;
+      data?: { entries?: Record<string, DiscoveredModelCatalogInfo> };
+    }>('/api/admin/model/catalog', { providerId, models: models.map(model => model.id) });
+    entries = response?.success ? response.data?.entries : undefined;
+  } catch {
+    return models;
+  }
+  if (!entries || typeof entries !== 'object') return models;
+  const lookup = entries;
+  return models.map(model => {
+    const catalog = Object.prototype.hasOwnProperty.call(lookup, model.id) ? lookup[model.id] : undefined;
+    return catalog && typeof catalog === 'object' ? { ...model, catalog } : model;
+  });
+}
+
+/**
+ * Newest release first; models without a catalog release date keep their
+ * discovery order after the dated ones (stable sort).
+ */
+export function sortDiscoveredByReleaseDate(models: DiscoveredModel[]): DiscoveredModel[] {
+  return models
+    .map((model, index) => ({ model, index }))
+    .sort((a, b) => {
+      const left = a.model.catalog?.releaseDate;
+      const right = b.model.catalog?.releaseDate;
+      if (left && right && left !== right) return left < right ? 1 : -1;
+      if (left && !right) return -1;
+      if (!left && right) return 1;
+      return a.index - b.index;
+    })
+    .map(entry => entry.model);
 }
 
 // ============= Helpers =============

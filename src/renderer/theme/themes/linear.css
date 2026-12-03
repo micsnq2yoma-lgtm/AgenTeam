@@ -55,6 +55,7 @@ html[data-theme-id='linear'][data-color-scheme='light'] {
   --warning: #8a550c;
   --warning-bg: #f8e8c8;
   --on-warning: #ffffff;
+  --status-running: #fea914;
   --info: #456f8c;
   --info-bg: #e1ebf3;
   --on-info: #ffffff;
@@ -177,6 +178,7 @@ html[data-theme-id='linear'][data-color-scheme='dark'] {
   --warning: #d9a347;
   --warning-bg: rgb(217 163 71 / 0.16);
   --on-warning: #0f0f11;
+  --status-running: #fea914;
   --info: #62a7a0;
   --info-bg: rgb(98 167 160 / 0.16);
   --on-info: #0f0f11;

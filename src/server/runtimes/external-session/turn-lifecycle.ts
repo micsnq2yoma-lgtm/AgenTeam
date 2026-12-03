@@ -11,7 +11,7 @@ import type {
   TurnTerminalObserver,
 } from '../../session-core/turn-queue';
 import type { SessionActivityTurnFacts } from '../../session-core/session-activity-policy';
-import { UNKNOWN_SESSION_ORIGIN } from '../../../shared/session-origin';
+import { UNKNOWN_SESSION_ORIGIN, type SessionOrigin } from '../../../shared/session-origin';
 import type {
   SessionCompletionStatus,
   SessionCompletionTerminal,
@@ -325,15 +325,22 @@ export function recordExternalSessionCompletionTerminal(params: {
   sessionId: string;
   workspacePath: string;
   status: SessionCompletionStatus;
+  fallbackOrigin?: SessionOrigin;
 }): SessionCompletionTerminal | null {
   const binding = currentTurnBinding;
-  if (!binding || !params.sessionId || !params.workspacePath) return null;
+  // Native parent continuations have no pending user/Task queue observer.
+  // Their failure/Stop still replaces the Session's previous completion result;
+  // do not settle the already completed user turn again or notify on each report.
+  const continuationId = params.status !== 'complete' && currentRuntimeTurnAnchor?.origin === 'collaboration'
+    ? currentRuntimeTurnAnchor.clientOperationId : undefined;
+  const turnId = binding?.queueId ?? continuationId;
+  if (!turnId || !params.sessionId || !params.workspacePath) return null;
   lastSessionCompletionTerminal = {
     sessionId: params.sessionId,
     workspacePath: params.workspacePath,
-    turnId: binding.queueId,
-    ...(binding.owner ? { turnOwner: binding.owner } : {}),
-    origin: currentTurnActivityFacts?.origin ?? UNKNOWN_SESSION_ORIGIN,
+    turnId,
+    ...(binding?.owner ? { turnOwner: binding.owner } : {}),
+    origin: currentTurnActivityFacts?.origin ?? params.fallbackOrigin ?? UNKNOWN_SESSION_ORIGIN,
     status: params.status,
   };
   return lastSessionCompletionTerminal;

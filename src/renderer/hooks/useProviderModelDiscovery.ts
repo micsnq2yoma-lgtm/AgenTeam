@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '@/config/types';
 import { TOKENDANCE_PROVIDER_ID } from '../../shared/tokendance';
 import { OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
-import { fetchProviderModels, type DiscoveredModel } from '@/config/services/modelDiscoveryService';
+import {
+  attachCatalogInfo,
+  fetchProviderModels,
+  type DiscoveredModel,
+} from '@/config/services/modelDiscoveryService';
 
 interface DiscoveryOptions {
   provider: Provider;
@@ -62,9 +66,12 @@ export function useProviderModelDiscovery({
       let flight = pending.current;
       if (flight?.request !== request) {
         const action = latest.current.discoveryAction;
-        const promise = (async () => action
-          ? action()
-          : fetchProviderModels(request.provider, request.apiKey))();
+        // Catalog metadata rides on the same flight so effect replay reuses it;
+        // it is display-only and never changes the discovery identity.
+        const promise = (async () => attachCatalogInfo(
+          request.provider.id,
+          await (action ? action() : fetchProviderModels(request.provider, request.apiKey)),
+        ))();
         flight = { request, promise };
         pending.current = flight;
         const settled = () => {

@@ -15,7 +15,7 @@ let activeCapabilityRevision: string | null = null;
 let isRunning = false;
 let startingPromise: Promise<void> | null = null;
 let startingSessionId: string | null = null;
-let userRequestedExternalStop = false;
+let externalStopInProgress = false;
 
 let lastSessionId = '';
 let lastWorkspacePath = '';
@@ -40,7 +40,7 @@ export function resetExternalLifecycleState(): void {
   isRunning = false;
   startingPromise = null;
   startingSessionId = null;
-  userRequestedExternalStop = false;
+  externalStopInProgress = false;
   lastRuntimeSessionId = '';
   lastAnalyticsSource = 'desktop';
   lastAnalyticsOrigin = null;
@@ -287,16 +287,16 @@ export function clearExternalPrewarmingSession(): void {
   }
 }
 
-export function markExternalUserRequestedStop(): void {
-  userRequestedExternalStop = true;
+export function markExternalStopInProgress(): void {
+  externalStopInProgress = true;
 }
 
-export function getExternalUserRequestedStop(): boolean {
-  return userRequestedExternalStop;
+export function getExternalStopInProgress(): boolean {
+  return externalStopInProgress;
 }
 
-export function resetExternalUserRequestedStop(): void {
-  userRequestedExternalStop = false;
+export function resetExternalStopInProgress(): void {
+  externalStopInProgress = false;
 }
 
 export function buildExternalSystemInitPayload(input: {

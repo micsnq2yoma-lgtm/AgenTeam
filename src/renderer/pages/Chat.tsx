@@ -1,3 +1,4 @@
+import { useEffectivePermissionMode } from '../hooks/useEffectivePermissionMode';
 import { perfMark } from '@/utils/perfMark';
 import { shouldResetEffortForProtocol } from '@/utils/reasoningEffortClamp';
 import { useChatWorkspaceLayout } from '@/hooks/useChatWorkspaceLayout';
@@ -4742,6 +4743,11 @@ export default function Chat({
     ? permissionMode
     : effectivePermissionMode;
 
+  const livePermissionMode = useEffectivePermissionMode(
+    currentRuntime === 'antigravity' && Boolean(sessionId) && !isPendingSessionId(sessionId), sessionId, inputChromePermissionMode,
+    isLoading, apiGet,
+  );
+
   const {
     target: questionTarget,
     capture: captureQuestionDraft,
@@ -6928,6 +6934,7 @@ export default function Chat({
               onReasoningEffortChange={handleReasoningEffortChange}
               contextIndicator={contextIndicatorSlot}
               permissionMode={inputChromePermissionMode}
+                effectivePermissionMode={livePermissionMode}
               onPermissionModeChange={handleInputPermissionModeChange}
               apiKeys={apiKeys}
               providerVerifyStatus={providerVerifyStatus}

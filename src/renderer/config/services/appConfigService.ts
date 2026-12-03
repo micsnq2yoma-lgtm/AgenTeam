@@ -121,6 +121,29 @@ export function migrateImBotConfig(config: AppConfig): AppConfig {
     return config;
 }
 
+// ============= liteLLMModelDataRefresh → modelCatalogRefresh Migration =============
+//
+// The refresh toggle used to gate only the LiteLLM download; it now gates the
+// whole model catalog cache (models.dev + LiteLLM, `model_catalog_cache.rs`).
+// Mirror an explicit legacy opt-out into the new key so the rename does not
+// silently re-enable network fetches. Must run BEFORE the DEFAULT_CONFIG merge
+// (which supplies `modelCatalogRefresh: true` and would mask the legacy value).
+//
+// Stateless and idempotent (no `_done` latch): `atomicModifyConfig` re-loads
+// the not-yet-healed disk shape inside its lock, and a latch would let that
+// second load skip the mirror and persist the default. IN-MEMORY ONLY for the
+// same reason as migrateOsNotificationsField; the disk heals on the next real
+// config write, and the Rust reader honours the legacy key until then.
+export function migrateModelCatalogRefreshField(config: AppConfig): AppConfig {
+    const raw = config as unknown as Record<string, unknown>;
+    const legacy = raw['liteLLMModelDataRefresh'];
+    if (typeof legacy === 'boolean' && typeof raw['modelCatalogRefresh'] !== 'boolean') {
+        raw['modelCatalogRefresh'] = legacy;
+    }
+    delete raw['liteLLMModelDataRefresh'];
+    return config;
+}
+
 function normalizeDeveloperSettings(config: AppConfig): AppConfig {
     config.uiLanguage = normalizeUiLanguage(config.uiLanguage);
     config.markdownReadingSize = normalizeMarkdownReadingSize(config.markdownReadingSize);
@@ -198,6 +221,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         const loaded = mockLoadConfig();
         if (Object.keys(loaded).length > 0) {
             migrateUiLanguageField(loaded);
+            migrateModelCatalogRefreshField(loaded);
         }
         const migrated = normalizeThemeConfigRecord(
             loaded as unknown as Record<string, unknown>,
@@ -213,6 +237,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         const loaded = await safeLoadJson<AppConfig>(configPath, isValidAppConfig);
         if (loaded) {
             migrateUiLanguageField(loaded);
+            migrateModelCatalogRefreshField(loaded);
             // Run the cronNotifications migration BEFORE the dynamicDefault
             // merge — once the default supplies `osNotifications: true`, the
             // legacy field is masked and we can no longer distinguish "user

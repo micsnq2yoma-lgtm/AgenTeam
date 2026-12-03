@@ -13,6 +13,7 @@ import {
   clearExternalSessionMessages,
   getExternalSessionMessagesSnapshot,
   getExternalTranscriptSessionId,
+  getLastExternalAssistantTextFromTranscript,
   persistExternalUserMessageAppend,
   pushExternalSessionMessage,
   removeAndPersistExternalSessionMessage,
@@ -146,6 +147,21 @@ describe('external transcript persistence owner', () => {
         runtimeTurnAnchor: expect.objectContaining({ turnId: 'turn-1' }),
       })],
     );
+  });
+
+  it('commits a legacy failure diagnostic with the partial answer in one cursor append', async () => {
+    setExternalSessionMessages('session-a', [message('user-root')], cursor(1));
+    await appendAndPersistExternalAssistantTurn({
+      sessionId: 'session-a', content: 'Partial research', usage: null,
+      toolCount: 0, contextUsage: null, completionState: 'partial', terminalStatus: 'error',
+      legacyDiagnostic: 'Error: External runtime timed out (no activity for 10 minutes)',
+    });
+    expect(appendSessionMessages).toHaveBeenCalledExactlyOnceWith('session-a', cursor(1), [
+      expect.objectContaining({ content: 'Partial research', terminalStatus: 'error' }),
+      expect.objectContaining({ messageKind: 'diagnostic', content: expect.stringContaining('10 minutes') }),
+    ]);
+    expect(getExternalSessionMessagesSnapshot().at(-1)?.runtimeTurnAnchor).toBeUndefined();
+    expect(getLastExternalAssistantTextFromTranscript()).toBe('Partial research');
   });
 
   it('keeps transcript success when only metadata projection fails', async () => {

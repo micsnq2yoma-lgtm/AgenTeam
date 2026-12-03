@@ -25,6 +25,7 @@ const representativeVisualTokens = [
   '--success',
   '--error',
   '--warning',
+  '--status-running',
   '--theme-radius-xl',
   '--theme-shadow-sm',
 ] as const;

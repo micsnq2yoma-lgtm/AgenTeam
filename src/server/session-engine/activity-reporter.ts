@@ -12,6 +12,17 @@ let activityToken = process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
 // MCP server or command launched by an Agent.
 delete process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
 
+/**
+ * The Session activity credential currently bound to this Sidecar, for other
+ * host-side reporters (usage ledger) that must let Rust resolve the Product
+ * Session instead of naming it in the payload. Undefined in Global Sidecars.
+ * During a rebind the old credential still resolves to the source Session in
+ * Rust until the rebind commits, which is the Session that owned the turn.
+ */
+export function currentSessionActivityToken(): string | undefined {
+  return activityToken;
+}
+
 const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|message-error)|(?:permission|ask-user-question|enter-plan-mode|exit-plan-mode):(?:request|expired))$/;
 
 export function createSessionActivityReporter(

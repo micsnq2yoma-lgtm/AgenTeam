@@ -440,6 +440,29 @@ impl SidecarManager {
         false
     }
 
+    /// Resolve the Product Session a Session activity credential currently
+    /// speaks for: the bound Session for the current token, or the rebind
+    /// target for a pending replacement token. Used by reporters (usage
+    /// ledger) that must not let a payload choose its Session identity.
+    pub(crate) fn session_for_activity_token(&self, token: &uuid::Uuid) -> Option<String> {
+        let matches = |other: &uuid::Uuid| {
+            crate::external_cli::constant_time_eq(other.as_bytes(), token.as_bytes())
+        };
+        for (id, sidecar) in &self.sidecars {
+            if !sidecar.dispatch_gate.is_accepting() {
+                continue;
+            }
+            let binding = &sidecar.activity_binding;
+            if matches(&binding.token) {
+                return self.sidecar_generations.contains_key(id).then(|| id.clone());
+            }
+            if let Some(next) = binding.replacement.as_ref().filter(|next| matches(&next.token)) {
+                return Some(next.target.clone());
+            }
+        }
+        None
+    }
+
     pub(super) fn reserve_activity_rebind(
         &mut self,
         source: &str,

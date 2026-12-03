@@ -1096,7 +1096,7 @@ async fn execute_http_request(
             err
         })?
     } else {
-        // External host — same proxy-aware path as the updater / LiteLLM cache.
+        // External host — same proxy-aware path as the updater / model catalog cache.
         // The bare builder needs an explicit clippy allow per call site so the
         // localhost no_proxy trap stays banned everywhere else.
         #[allow(clippy::disallowed_methods)]

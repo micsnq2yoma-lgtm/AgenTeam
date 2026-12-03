@@ -68,6 +68,7 @@ import {
   buildImErrorPayload,
 } from '../utils/im-terminal-payload';
 import { formatTextPreviewForLog } from '../utils/log-summary';
+import { reportTurnUsage, successfulTurnUsageReport } from '../usage/usage-reporter';
 
 export type BuiltinTurnTraceSnapshot = {
   turnId: string;
@@ -840,6 +841,18 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       const capturedCompletionTerminal = recordCompletionTerminal(
         isAbortResult ? 'stopped' : terminalError ? 'error' : 'complete',
       );
+      // Usage ledger: only the SDK result's real success classification
+      // records a row (stopped / error / empty results never do).
+      reportTurnUsage(successfulTurnUsageReport({
+        succeeded: terminalDisposition === 'complete' && !isAbortResult && !terminalError,
+        completedAt,
+        turnId: capturedCompletionTerminal?.turnId,
+        runtime: 'builtin',
+        providerId: providerAnalytics.provider_id,
+        source: 'builtin-sdk-result',
+        usage: finalTurnUsage,
+        fallbackModel: deps.getCurrentModel(),
+      }));
       forceSurfaced = completeTurn(
         durationMs,
         terminalError,
