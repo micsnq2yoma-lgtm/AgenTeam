@@ -273,6 +273,8 @@ Rust 按 `(sidecar key, generation)` 把控制请求和 SSE 代理到当前进�
 
 历史 Tab 以 REST 读取历史和当前状态，再按 revision 接收 SSE 增量。SSE 建连只发送状态/live row 与 snapshot revision，不全量重放冷历史；新会话首次实时输出保持即时，后续连接发现基线缺口时同样使用既有分页 REST restore。与已有基线一致的重连无需重读，idle 时的版本缺口也不能等下一条增量才发现；详见 [V2 transcript](./session_transcript_v2.md)。不能把断线期间缺失的 SSE 当成历史不存在。
 
+候补消息的 authority 仍是当前 Runtime queue，Tab 只展示 `queuedMessages` 快照。REST 恢复必须先清理旧交互投影，再恢复同一快照的候补列表与待处理交互，最后重放较新的 SSE；清理不能放在候补恢复之后，否则切回会话或缺口恢复会把仍在后端排队的消息隐藏。另一会话或权威空队列仍应清空旧列表，不能用保留本地缓存代替恢复。
+
 SSE transport 断开不代表用户取消，也不拥有 abort 权限。turn 继续执行并持久化；只有显式 Stop、Session lifecycle 命令、Runtime terminal 或 Sidecar termination 能改变执行状态。
 
 会改变当前 Session snapshot、队列边界或阻塞式交互 UI 的事件必须携带 `sessionId`，并通过 `sessionScopedEventGuards.ts` 与当前 Tab identity 比较。pending→real 等已被 lifecycle authority 确认的 identity upgrade 可以沿用 transport；普通 real→real 历史导航必须 new/jump/revive 到目标 Tab，不能把旧连接标签当业务 authority。

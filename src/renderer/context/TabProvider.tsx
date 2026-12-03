@@ -6583,6 +6583,9 @@ export default function TabProvider({
           setCurrentSessionId(targetSessionId);
         }
 
+        // Clear the old interaction projection before adopting this snapshot:
+        // cleanup also empties the queue and must not erase restored messages.
+        clearInteractiveState();
         setIsLoading(isLiveActive);
         setQueuedMessages(
           (response.session.queuedMessages ?? []).map((q) => ({
@@ -6594,7 +6597,6 @@ export default function TabProvider({
         );
         setSessionState(liveSessionState);
 
-        clearInteractiveState();
         for (const pending of response.session.pendingInteractiveRequests ??
           []) {
           applySseEvent(pending.type, pending.data);
