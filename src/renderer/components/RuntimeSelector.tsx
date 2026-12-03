@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { Popover } from '@/components/ui/Popover';
 import Tip from '@/components/Tip';
 import { RUNTIME_PRESENTATION } from '@/components/runtimePresentation';
-import { RestrictedModelHint } from '@/components/EgressRestriction';
 import RuntimeIcon from '@/components/RuntimeIcon';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { openExternal } from '@/utils/openExternal';
@@ -198,7 +197,6 @@ export default memo(function RuntimeSelector({
             </button>
           )}
         </div>
-        <RestrictedModelHint />
         {availableOptions.map((opt, index) => {
           const detection = detections[opt.type];
           const installed = opt.type === 'builtin' || (detection?.installed && detection.reason !== 'protocol-mismatch' && IMPLEMENTED_RUNTIMES.has(opt.type));

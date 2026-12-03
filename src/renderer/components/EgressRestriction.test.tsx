@@ -99,4 +99,21 @@ describe('egress restriction window admission', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save and check' }));
     expect((await screen.findByRole('alert')).textContent).toContain('single public IPv4 or IPv6');
   });
+
+  it('shows the model verification hint only inside the settings card and not on the lock recovery view', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const hintText = '限制模式下，官方 API 密钥会逐次请求核验出口；订阅、外部 CLI 和第三方服务在每轮对话开始前核验出口。出口变化后 AgenTeam 会立即锁定并停止模型进程。';
+
+    let status: typeof mismatched | typeof matched = mismatched;
+    native.invoke.mockImplementation(async () => status);
+    render(<EgressRestrictionGate>Workspace<EgressRestrictionSettings /></EgressRestrictionGate>);
+
+    await screen.findByRole('heading', { name: 'AgenTeam 已锁定' });
+    expect(screen.queryByText(hintText)).toBeNull();
+
+    status = matched;
+    await act(async () => native.changed?.());
+    await screen.findByText('Workspace');
+    expect(screen.getAllByText(hintText)).toHaveLength(1);
+  });
 });

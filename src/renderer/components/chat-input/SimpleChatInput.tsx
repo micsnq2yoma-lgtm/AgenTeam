@@ -2,7 +2,6 @@ import { agentMentionToken, activeAgentSnapshots, type AgentMentionSnapshot, typ
 import { sessionMentionToken } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
-import { RestrictedModelHint } from '@/components/EgressRestriction';
 import {
   AlertIcon,
   SlashCommandIcon,
@@ -2190,7 +2189,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 className="flex min-h-[min(332px,var(--popover-available-height,100dvh))] w-[292px] max-w-[calc(100vw-16px)] flex-col [&>[data-model-list]]:grow"
                 closeOnEscape={!showEffortSubmenu}
               >
-                <RestrictedModelHint />
                 {isExternalRuntime && runtimeModels ? (
                   <div ref={modelListRef} data-model-list className="relative min-h-0 overflow-y-auto py-1">
                     <div className="px-3 pb-0.5 pt-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]/60">
