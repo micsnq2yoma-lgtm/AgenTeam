@@ -157,3 +157,24 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
   - fixture 采用了 §4.3 的哪种方案；
   - CI 链接和 §5 每一项的结果。
 - 私钥、R2 / 服务器凭据、`.env` 一律不进仓库，提交前用 `git diff --cached` 检查一遍。
+
+## 8. 协作者提示词
+
+把下面整段复制给负责下载服务器的协作者：
+
+```text
+你负责把 AgenTeam 的可下载组件从上游 download.myagents.io 迁到我们自己的下载服务器，并把客户端的组件签名信任根换成我们自己的新密钥。服务器由你配置，你知道新域名和路径布局；用户已确认：全部自己托管、用自己的密钥重签、法律文档署名不改；语音模型包和反馈二维码不迁移（二维码已删除，本地语音引擎由另一位协作者整体删除）。
+
+先读（AgenTeam 仓库 main 分支）：
+1. 根目录 CLAUDE.md
+2. specs/handoff/upstream_cdn_migration.md 全文（范围、签名陷阱 §2、组件清单 §3、推荐做法 §4、验证 §5、交付 §7）
+3. specs/tech_docs/managed_cliproxy.md、specs/tech_docs/cuse_bundle.md、src-tauri/src/resource_signature_core.rs
+
+要点：
+- 范围只有 Managed Codex 运行时、CLIProxy、Cuse（构建期）三项；涉及语音模型包的文件跳过，它们会被另一个分支删除。
+- 新组件密钥必须与应用更新（updater）密钥不同，有测试守着；打包脚本读的 TAURI_SIGNING_PRIVATE_KEY 名字容易与 CI 的 updater secret 混淆，按文档建议改名。
+- 私钥只留在你本地或发布环境 secret 里，绝不提交、不贴到任何对话或 issue；公钥可以提交。
+- 先在服务器发布重签后的清单和制品并本地验签，再改客户端；主机和信任根编译进二进制，不做成运行时可配置。
+- 从最新 main 开分支 dev/self-hosted-downloads；显式列文件提交，禁止 git add -A / git add . / git add -f；Conventional Commits，subject 加上非空的 why body；不跳过或禁用测试；合并需要用户明确授权。
+- 交付报告写到 specs/handoff/upstream_cdn_migration/delivery.md：新主机与根路径、新公钥 key id（不是私钥）、fixture 方案、CI 链接、§5 每项结果，未验证的写"未验证"。
+```
