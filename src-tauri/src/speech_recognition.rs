@@ -3446,7 +3446,7 @@ impl SpeechRecognitionManager {
         generation: u64,
         provenance: &RecordSpeechProvenance,
         transcripts: SensitiveTranscriptSegments,
-        metrics: WorkerMetrics,
+        metrics: impl Into<Option<WorkerMetrics>>,
         pending: &PendingAgentJob,
     ) -> bool {
         let publication_job = self.state.lock().ok().and_then(|state| {
@@ -3548,18 +3548,18 @@ impl SpeechRecognitionManager {
             );
             return false;
         }
-        let job_metrics = SpeechJobMetrics {
+        let job_metrics = metrics.into().map(|metrics| SpeechJobMetrics {
             source_samples: metrics.source_samples,
             segments: metrics.segments,
             speakers: 0,
             elapsed_ms: metrics.elapsed_ms,
             peak_working_bytes: metrics.peak_working_bytes,
-        };
+        });
         let used_default_track = state
             .jobs
             .get(&source_job.job_id)
             .and_then(|job| job.source.used_default_track)
-            .unwrap_or(false);
+            .unwrap_or(publishing_job.pipeline.provider == "hub");
         let Some(mut terminal_job) = state.jobs.get(&source_job.job_id).cloned() else {
             let _ = rollback_agent_publish(
                 &destination,
@@ -3570,7 +3570,7 @@ impl SpeechRecognitionManager {
             return false;
         };
         let now = Utc::now();
-        terminal_job.state = if used_default_track || publishing_job.pipeline.provider == "hub" {
+        terminal_job.state = if used_default_track {
             SpeechJobState::Succeeded
         } else {
             SpeechJobState::SucceededWithWarnings
@@ -3582,7 +3582,7 @@ impl SpeechRecognitionManager {
             code: "SPEECH_DEFAULT_AUDIO_TRACK_MISSING".into(),
             retryable: false,
         });
-        terminal_job.metrics = Some(job_metrics);
+        terminal_job.metrics = job_metrics;
         terminal_job.output.artifact_available = true;
         if persist_job_resolving_unknown(&self.root, &terminal_job).is_err() {
             if rollback_agent_publish(

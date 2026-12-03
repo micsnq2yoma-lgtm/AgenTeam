@@ -206,18 +206,7 @@ impl SpeechRecognitionManager {
                 revision: 1,
             });
         }
-        let metrics = WorkerMetrics {
-            source_samples: data.0.iter().map(|r| r.end_sample).max().unwrap_or(0),
-            segments: data
-                .0
-                .len()
-                .try_into()
-                .map_err(|_| "transcription_failed")?,
-            speakers: 0,
-            elapsed_ms: 0,
-            peak_working_bytes: None,
-        };
-        if self.publish_agent_success(job, generation, &provenance(), data, metrics, &pending) {
+        if self.publish_agent_success(job, generation, &provenance(), data, None, &pending) {
             Ok(())
         } else {
             Err("SPEECH_PUBLISH_FAILED".into())
