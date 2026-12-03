@@ -1,6 +1,5 @@
 //! App-global recording authority.
 
-pub(crate) mod analysis;
 mod archive;
 mod audio_samples;
 mod opus_writer;

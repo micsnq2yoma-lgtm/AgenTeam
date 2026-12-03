@@ -1,9 +1,9 @@
 //! Platform capture adapters behind one RecordingManager-owned contract.
 
 use super::timing::CaptureTimePoint;
+use crate::record::timeline::CaptureTimeQuality;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, SupportedStreamConfig};
-use myagents_media_worker_protocol::record_timeline::CaptureTimeQuality;
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -105,9 +105,7 @@ pub struct CaptureSinks {
     pub system: Option<CaptureTrackSink>,
 }
 
-/// Lightweight UI projection of the latest capture-buffer peak. The archive
-/// and analysis sinks remain authoritative for audio; this meter only exposes
-/// whether an admitted source is currently producing samples.
+/// Lightweight UI projection of the latest capture-buffer peak.
 #[derive(Clone, Default)]
 pub(crate) struct CaptureActivity {
     level_percent: Arc<AtomicU8>,
@@ -123,13 +121,10 @@ impl CaptureActivity {
     }
 }
 
-/// The capture callback has one bounded fan-out point. Archive delivery is
-/// always attempted first because the durable recording remains authoritative;
-/// live analysis may fail independently without degrading the archive.
+/// Delivers each capture callback to the bounded archive ring.
 #[derive(Clone)]
 pub struct CaptureTrackSink {
     archive: RealtimeTrackSink,
-    analysis: Option<RealtimeTrackSink>,
     activity: CaptureActivity,
     enabled: Arc<AtomicBool>,
     clock: Arc<Mutex<CaptureClockEpoch>>,
@@ -143,10 +138,9 @@ struct CaptureClockEpoch {
 }
 
 impl CaptureTrackSink {
-    pub fn new(archive: RealtimeTrackSink, analysis: Option<RealtimeTrackSink>) -> Self {
+    pub fn new(archive: RealtimeTrackSink) -> Self {
         Self {
             archive,
-            analysis,
             activity: CaptureActivity::default(),
             enabled: Arc::new(AtomicBool::new(true)),
             clock: Arc::new(Mutex::new(CaptureClockEpoch::default())),
@@ -155,8 +149,7 @@ impl CaptureTrackSink {
 
     pub(crate) fn timeline(
         &self,
-    ) -> Result<Option<myagents_media_worker_protocol::record_timeline::RecordTrackTimeline>, String>
-    {
+    ) -> Result<Option<crate::record::timeline::RecordTrackTimeline>, String> {
         self.archive.capture_timeline()
     }
 
@@ -232,8 +225,7 @@ impl CaptureTrackSink {
     }
 
     fn push_f32_captured(&self, samples: &[f32], captured: Option<Instant>) {
-        // Hold the existing epoch owner across both deliveries. Pause cannot
-        // split one physical callback between archive and analysis generations.
+        // Keep the epoch pinned until the entire callback reaches the archive.
         let channels = usize::from(self.archive.source_format().channels);
         let Some((_epoch, time, skipped)) = self.capture_time(captured, samples.len() / channels)
         else {
@@ -250,27 +242,14 @@ impl CaptureTrackSink {
                     time
                 }),
             );
-            if let Some(analysis) = self.analysis.as_ref() {
-                analysis.push_silence_at(
-                    samples.len(),
-                    time.map(|mut time| {
-                        time.quality = CaptureTimeQuality::Gap;
-                        time
-                    }),
-                );
-            }
             return;
         }
         self.activity
             .set_level_percent(self.archive.push_f32_at(samples, time));
-        if let Some(analysis) = self.analysis.as_ref() {
-            let _ = analysis.push_f32_at(samples, time);
-        }
     }
 
     fn push_i16_captured(&self, samples: &[i16], captured: Option<Instant>) {
-        // Hold the existing epoch owner across both deliveries. Pause cannot
-        // split one physical callback between archive and analysis generations.
+        // Keep the epoch pinned until the entire callback reaches the archive.
         let channels = usize::from(self.archive.source_format().channels);
         let Some((_epoch, time, skipped)) = self.capture_time(captured, samples.len() / channels)
         else {
@@ -287,27 +266,14 @@ impl CaptureTrackSink {
                     time
                 }),
             );
-            if let Some(analysis) = self.analysis.as_ref() {
-                analysis.push_silence_at(
-                    samples.len(),
-                    time.map(|mut time| {
-                        time.quality = CaptureTimeQuality::Gap;
-                        time
-                    }),
-                );
-            }
             return;
         }
         self.activity
             .set_level_percent(self.archive.push_i16_at(samples, time));
-        if let Some(analysis) = self.analysis.as_ref() {
-            let _ = analysis.push_i16_at(samples, time);
-        }
     }
 
     fn push_i32_captured(&self, samples: &[i32], captured: Option<Instant>) {
-        // Hold the existing epoch owner across both deliveries. Pause cannot
-        // split one physical callback between archive and analysis generations.
+        // Keep the epoch pinned until the entire callback reaches the archive.
         let channels = usize::from(self.archive.source_format().channels);
         let Some((_epoch, time, skipped)) = self.capture_time(captured, samples.len() / channels)
         else {
@@ -324,27 +290,14 @@ impl CaptureTrackSink {
                     time
                 }),
             );
-            if let Some(analysis) = self.analysis.as_ref() {
-                analysis.push_silence_at(
-                    samples.len(),
-                    time.map(|mut time| {
-                        time.quality = CaptureTimeQuality::Gap;
-                        time
-                    }),
-                );
-            }
             return;
         }
         self.activity
             .set_level_percent(self.archive.push_i32_at(samples, time));
-        if let Some(analysis) = self.analysis.as_ref() {
-            let _ = analysis.push_i32_at(samples, time);
-        }
     }
 
     fn push_i8_captured(&self, samples: &[i8], captured: Option<Instant>) {
-        // Hold the existing epoch owner across both deliveries. Pause cannot
-        // split one physical callback between archive and analysis generations.
+        // Keep the epoch pinned until the entire callback reaches the archive.
         let channels = usize::from(self.archive.source_format().channels);
         let Some((_epoch, time, skipped)) = self.capture_time(captured, samples.len() / channels)
         else {
@@ -361,28 +314,15 @@ impl CaptureTrackSink {
                     time
                 }),
             );
-            if let Some(analysis) = self.analysis.as_ref() {
-                analysis.push_silence_at(
-                    samples.len(),
-                    time.map(|mut time| {
-                        time.quality = CaptureTimeQuality::Gap;
-                        time
-                    }),
-                );
-            }
             return;
         }
         self.activity
             .set_level_percent(self.archive.push_i8_at(samples, time));
-        if let Some(analysis) = self.analysis.as_ref() {
-            let _ = analysis.push_i8_at(samples, time);
-        }
     }
 
     #[cfg(target_os = "macos")]
     fn push_planar_f32_captured(&self, planes: &[&[f32]], captured: Option<Instant>) {
-        // Hold the existing epoch owner across both deliveries. Pause cannot
-        // split one physical callback between archive and analysis generations.
+        // Keep the epoch pinned until the entire callback reaches the archive.
         let channels = usize::from(self.archive.source_format().channels);
         if planes.len() != channels {
             return;
@@ -409,22 +349,10 @@ impl CaptureTrackSink {
                     time
                 }),
             );
-            if let Some(analysis) = self.analysis.as_ref() {
-                analysis.push_silence_at(
-                    sample_count,
-                    time.map(|mut time| {
-                        time.quality = CaptureTimeQuality::Gap;
-                        time
-                    }),
-                );
-            }
             return;
         }
         self.activity
             .set_level_percent(self.archive.push_planar_f32_at(planes, time));
-        if let Some(analysis) = self.analysis.as_ref() {
-            let _ = analysis.push_planar_f32_at(planes, time);
-        }
     }
 }
 
@@ -790,8 +718,7 @@ mod capture_sink_tests {
             channels: 2,
         };
         let mut archive = create_realtime_ring(format, 1).unwrap();
-        let mut analysis = create_realtime_ring(format, 1).unwrap();
-        let sink = CaptureTrackSink::new(archive.sink.clone(), Some(analysis.sink.clone()));
+        let sink = CaptureTrackSink::new(archive.sink.clone());
         let resumed = Instant::now();
         sink.set_media_epoch(None, 2_000);
         sink.push_f32_captured(&[0.9; 8], Some(resumed));
@@ -803,17 +730,15 @@ mod capture_sink_tests {
             &[0.7, 0.7, 0.6, 0.6, 0.5, 0.4, 0.3, 0.2],
             Some(resumed - Duration::from_micros(125)),
         );
-        for consumer in [&mut archive.consumer, &mut analysis.consumer] {
-            let mut actual = [0.0; 32];
-            let count = consumer.pop_slice(&mut actual);
-            assert_eq!(&actual[..count], &[0.5, 0.4, 0.3, 0.2]);
-        }
+        let mut actual = [0.0; 32];
+        let count = archive.consumer.pop_slice(&mut actual);
+        assert_eq!(&actual[..count], &[0.5, 0.4, 0.3, 0.2]);
         let timeline = sink.timeline().unwrap().unwrap();
         assert_eq!(timeline.spans[0].record_start, 32_000);
         assert_eq!(timeline.spans[0].source_end, 2);
         assert_eq!(
             timeline.spans[0].quality,
-            myagents_media_worker_protocol::record_timeline::CaptureTimeQuality::Clock
+            crate::record::timeline::CaptureTimeQuality::Clock
         );
     }
 
@@ -824,8 +749,7 @@ mod capture_sink_tests {
             channels: 1,
         };
         let mut archive = create_realtime_ring(format, 1).unwrap();
-        let analysis = create_realtime_ring(format, 1).unwrap();
-        let sink = CaptureTrackSink::new(archive.sink.clone(), Some(analysis.sink));
+        let sink = CaptureTrackSink::new(archive.sink.clone());
         sink.set_media_epoch(Some(std::time::Instant::now()), 0);
 
         sink.push_f32(&[0.5; 4]);

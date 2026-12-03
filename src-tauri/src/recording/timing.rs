@@ -1,6 +1,6 @@
 //! Capture-owned observations, compressed off the realtime callback thread.
 
-use myagents_media_worker_protocol::record_timeline::{
+use crate::record::timeline::{
     CaptureTimeQuality, RecordTrackTimeline, TrackTimeSpan, MAX_TRACK_TIME_SPANS,
 };
 
@@ -16,7 +16,6 @@ pub(super) struct CaptureTimeline {
     spans: Vec<TrackTimeSpan>,
     epoch: Option<u64>,
     error: Option<&'static str>,
-    source_offset: i64,
 }
 
 impl CaptureTimeline {
@@ -34,16 +33,8 @@ impl CaptureTimeline {
         // Ceil gives an available prefix until resampler/Opus flush fixes its
         // exact final length. It never extrapolates beyond a capture observation.
         let scale = |value: u64| ((value as u128 * 16_000).div_ceil(sample_rate as u128)) as u64;
-        let Some(start) = scale(source_start).checked_add_signed(self.source_offset) else {
-            self.error = Some("RECORDING_CAPTURE_TIME_INVALID");
-            return;
-        };
-        let Some(end) =
-            scale(source_start.saturating_add(frames)).checked_add_signed(self.source_offset)
-        else {
-            self.error = Some("RECORDING_CAPTURE_TIME_INVALID");
-            return;
-        };
+        let start = scale(source_start);
+        let end = scale(source_start.saturating_add(frames));
         if start == end {
             return;
         }
@@ -85,7 +76,7 @@ impl CaptureTimeline {
             }
         }
         let record_end = record_start.saturating_add(end - start);
-        if record_end > myagents_media_worker_protocol::MAX_MEDIA_SAMPLES_PER_TRACK {
+        if record_end > crate::record::timeline::MAX_MEDIA_SAMPLES_PER_TRACK {
             self.error = Some("RECORDING_CAPTURE_TIME_LIMIT");
             return;
         }
@@ -128,39 +119,6 @@ impl CaptureTimeline {
             return Err("RECORDING_CAPTURE_TIME_INVALID");
         }
         Ok(Some(timeline))
-    }
-
-    /// A pause flush rounds the actual analysis output independently from the
-    /// continuous archive resampler. Carry that exact output frontier into the
-    /// next epoch instead of accumulating a one-sample coordinate error.
-    pub fn close_resampler_epoch(
-        &mut self,
-        sample_rate: u32,
-        native_frames: u64,
-        output_frames: u64,
-    ) {
-        if self.error.is_some() {
-            return;
-        }
-        while self
-            .spans
-            .last()
-            .is_some_and(|span| span.source_start >= output_frames)
-        {
-            self.spans.pop();
-        }
-        if let Some(last) = self.spans.last_mut() {
-            if output_frames < last.source_end {
-                let length = last.source_end - last.source_start;
-                let retained = output_frames - last.source_start;
-                last.record_end = last.record_start
-                    + ((last.record_end - last.record_start) as u128 * retained as u128
-                        / length as u128) as u64;
-            }
-            last.source_end = output_frames;
-        }
-        let unrounded_frames = (native_frames as u128 * 16_000).div_ceil(sample_rate as u128);
-        self.source_offset = output_frames as i64 - unrounded_frames as i64;
     }
 }
 
@@ -218,25 +176,6 @@ mod tests {
         assert!(!timeline.map_interval(0, 640).unwrap().reliable);
         assert_eq!(timeline.prefix(520).unwrap().source_samples(), 520);
         assert!(timeline.prefix(641).is_none());
-    }
-
-    #[test]
-    fn pause_flush_rounding_does_not_accumulate_analysis_coordinate_errors() {
-        let mut capture = CaptureTimeline::default();
-        for epoch in 0..10 {
-            capture.observe(
-                44_100,
-                epoch * 1_001,
-                1_001,
-                clock(epoch * 363, epoch),
-                false,
-            );
-            capture.close_resampler_epoch(44_100, (epoch + 1) * 1_001, (epoch + 1) * 363);
-        }
-        let timeline = capture.snapshot().unwrap().unwrap();
-        assert_eq!(timeline.source_samples(), 3_630);
-        assert_eq!(timeline.spans.len(), 10);
-        assert_eq!(timeline.spans[9].source_start, 3_267);
     }
 
     #[test]
