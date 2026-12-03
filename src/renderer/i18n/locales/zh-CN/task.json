@@ -77,6 +77,11 @@
     "deleteAudioConfirmMessage": "将永久删除选中的 {{count}} 条记录，包括其中每份语音记录的音频、转写、笔记和重点标记，操作不可恢复。"
   },
   "records": {
+    "cloudSpeechLogin": "登录团队账号后可转写",
+    "cloudSpeechConsentTitle": "允许上传音频以转写？",
+    "cloudSpeechConsentMessage": "音频将上传到团队 Hub，由 Hub 调用云端语音识别。任务结束后 Hub 会删除音频。你可以在设置的「团队账号」中撤回授权。",
+    "cloudSpeechConsentConfirm": "允许上传并转写",
+    "cloudSpeechStartFailed": "无法启动云转写，请重试。",
     "title": "记录",
     "searchPlaceholder": "搜索记录…",
     "kind": {

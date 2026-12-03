@@ -2347,6 +2347,10 @@
     }
   },
   "hubAccount": {
+    "allowSpeechConsent": "Allow audio uploads for cloud transcription",
+    "revokeSpeechConsent": "Withdraw permission to upload audio for transcription",
+    "speechConsentRevoked": "Audio upload permission withdrawn",
+    "speechConsentSaveFailed": "Could not save your permission setting. Please try again.",
     "intro": "Sign in to your team's AgenTeam Hub to install required team skills automatically and receive updates. Model API keys, mail credentials and other secrets stay on this computer.",
     "urlLabel": "Hub address",
     "urlHint": "Ask your team admin, e.g. https://hub.example.com.",

@@ -16,6 +16,8 @@ import {
 import { listenWithCleanup } from '@/utils/tauriListen';
 
 import { HubSkillsPanel } from './HubSkillsPanel';
+import { useConfig } from '@/hooks/useConfig';
+import ConfirmDialog from '@/components/ConfirmDialog';
 
 const KNOWN_ERRORS = new Set([
   'invalid_code',
@@ -39,6 +41,20 @@ const KNOWN_ERRORS = new Set([
 export function HubAccountSection() {
   const { t } = useTranslation('settings');
   const toast = useToast();
+  const { config, updateConfig } = useConfig();
+  const [confirmSpeech, setConfirmSpeech] = useState(false);
+  const setSpeechConsent = async (allowed: boolean) => {
+    setBusy(true);
+    try {
+      await updateConfig({ cloudSpeechUploadConsent: allowed });
+      setConfirmSpeech(false);
+      if (!allowed) toast.success(t('hubAccount.speechConsentRevoked'));
+    } catch {
+      toast.error(t('hubAccount.speechConsentSaveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
   const [status, setStatus] = useState<HubAccountStatus | null>(null);
   const [urlDraft, setUrlDraft] = useState('');
   const [kind, setKind] = useState<HubLoginKind>('email');
@@ -266,6 +282,25 @@ export function HubAccountSection() {
             </div>
           )}
         </section>
+      )}
+      {(config.cloudSpeechUploadConsent || status?.state === 'signedIn') && (
+        <section className="mt-6">
+          <button type="button" className="text-sm underline" disabled={busy}
+            onClick={() => config.cloudSpeechUploadConsent ? void setSpeechConsent(false) : setConfirmSpeech(true)}>
+            {t(config.cloudSpeechUploadConsent ? 'hubAccount.revokeSpeechConsent' : 'hubAccount.allowSpeechConsent')}
+          </button>
+        </section>
+      )}
+      {confirmSpeech && status?.state === 'signedIn' && (
+        <ConfirmDialog
+          title={t('task:records.cloudSpeechConsentTitle')}
+          message={t('task:records.cloudSpeechConsentMessage')}
+          confirmText={t('hubAccount.allowSpeechConsent')}
+          loading={busy}
+          disableEnterShortcut
+          onCancel={() => setConfirmSpeech(false)}
+          onConfirm={() => void setSpeechConsent(true)}
+        />
       )}
     </div>
   );

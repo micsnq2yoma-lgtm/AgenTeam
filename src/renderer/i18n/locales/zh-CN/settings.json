@@ -2347,6 +2347,10 @@
     }
   },
   "hubAccount": {
+    "allowSpeechConsent": "允许云转写上传音频",
+    "revokeSpeechConsent": "撤回云转写音频上传授权",
+    "speechConsentRevoked": "已撤回音频上传授权",
+    "speechConsentSaveFailed": "无法保存授权设置，请重试。",
     "intro": "登录团队的 AgenTeam Hub 后，可以自动安装团队必装的技能并接收更新。模型 API、邮箱等密钥仍只保存在本机。",
     "urlLabel": "Hub 地址",
     "urlHint": "向团队管理员索取，例如 https://hub.example.com。",
