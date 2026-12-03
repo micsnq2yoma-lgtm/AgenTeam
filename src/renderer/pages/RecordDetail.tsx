@@ -37,6 +37,9 @@ import {
   recordingSnapshot,
   recordingStop,
   recordStartTranscription,
+  recordCancelTranscription,
+  recordCloudJob,
+  type CloudRecordJob,
   recordTimeline,
   recordSpeechProjection,
   recordTranscriptDelta,
@@ -91,6 +94,51 @@ interface Props {
   ) => () => void;
   onTitleChange?: (title: string) => void;
   onDeleted?: () => void;
+}
+
+function CloudJobProgress({ recordId }: { recordId: string }) {
+  const { t, i18n } = useTranslation('task');
+  const toast = useToast();
+  const [job, setJob] = useState<CloudRecordJob | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await recordCloudJob(recordId);
+        if (!disposed) setJob(next);
+      } catch {
+        // The durable job survives a temporarily unavailable status query.
+      }
+      if (!disposed) timer = setTimeout(() => void poll(), 2500);
+    };
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [recordId]);
+  if (!job?.cloud || !['queued', 'running', 'cancelling'].includes(job.state)) return null;
+
+  const code = job.error?.code;
+  let label = t('records.cloudQueued');
+  if (job.state === 'cancelling' || cancelling) label = t('records.cloudCancelling');
+  else if (code === 'quota_exceeded') {
+    const retry = Date.parse(job.cloud.retryAt ?? '');
+    label = Number.isFinite(retry)
+      ? t('records.cloudQuotaRetry', { time: new Date(retry).toLocaleString(i18n.language) })
+      : t('records.cloudQuota');
+  } else if (code === 'needs_relogin' || code === 'signed_out') label = t('records.cloudSpeechLogin');
+  else if (code) label = t('records.cloudWaiting');
+  else if (job.stage === 'copying') label = t('records.cloudUploading');
+  else if (job.stage === 'transcribing') label = t('records.cloudRecognizing');
+
+  return <div className="mb-3 flex items-center gap-3 text-sm">
+    <span role="status">{label}</span>
+    <button type="button" disabled={cancelling || job.state === 'cancelling'} className="underline" onClick={async () => {
+      setCancelling(true);
+      try { await recordCancelTranscription(recordId); }
+      catch { setCancelling(false); toast.error(t('records.cloudCancelFailed')); }
+    }}>{t('records.cloudCancel')}</button>
+  </div>;
 }
 
 const EMPTY_TIMELINE: RecordTimelineProjection = {
@@ -2184,6 +2232,9 @@ export default function RecordDetail({
               />
             </div>
           </div>
+          {processingSavedAudio && (
+            <CloudJobProgress key={recordId} recordId={recordId} />
+          )}
           {processingSavedAudio && (
             <p className="mb-3 text-xs text-[var(--ink-muted)]">
               {t('records.transcriptSavedHint')}
