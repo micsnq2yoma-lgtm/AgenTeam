@@ -79,7 +79,9 @@ windows-x64: locked manifest verified; old URL accepted; synthetic new host reje
 - 三份改动文档另用现有 `checkLocalDocLinks` 检查：通过，覆盖默认 verifier 不扫描的本报告。
 - `git diff --check`：通过，无空白错误。
 - 首次文档检查因新工作树未安装依赖而报 `ERR_MODULE_NOT_FOUND: unified`。核对本树与现有 `main-merge` 的 `package-lock.json` SHA256 均为 `13cfeef24b295e11729e7b306bf68b5ebcdd49e9b6b7c02a058a725c93b9a067` 后，在本树建立 `node_modules` junction，只读复用现成依赖并重跑成功；未运行安装、补丁或写入共享依赖的命令。
-- 正式 CI：未运行；本次仅本地提交，主 Agent 审查推送后补充链接。不得视作整条迁移 CI 通过。
+- 正式 CI：文档提交 `211278b6cd1f5f3be23c3c95eb9ea6518b9e1ec4` 已推送并启动 [Test 47052762273](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47052762273)。此处记录启动证据，不宣称正式 CI 通过；后续报告提交的运行见[本分支 Test 列表](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/workflows/test.yml?query=branch%3Adev%2Fself-hosted-downloads)。整线迁移验收仍未完成。
+- 独立 L4 已复核固定提交 `211278b6cd1f5f3be23c3c95eb9ea6518b9e1ec4`，结论为文档阶段通过、无须退回。复跑文档与三文件链接检查、原离线探针，并对两平台执行不同主机/根路径/零 size/无效摘要共 8 个反向用例，全部符合当前严格拒绝语义；不代表新服务器或新信任根验收通过。
+- L4 使用 Node 24.16.0 与显式 npm 11.19.0 验证；L1 原 `npm.cmd` 经 prefix 选择全局 npm，事后回读为 12.2.3。直接调用系统目录 npm CLI 11.13.0 会被 devEngines 拒绝，两次成功检查均未绕过版本要求。
 
 检查尾部输出：
 
