@@ -246,4 +246,20 @@ describe('AgentStatusPanel child lifecycle group', () => {
     act(() => vi.advanceTimersByTime(100));
     expect(screen.queryByText('Agents 1')).not.toBeInTheDocument();
   });
+
+  it('uses the orange-yellow status-running token for the running Agents pill dot', () => {
+    panelHarness.messages = [messageWithLifecycle('running')];
+    panelHarness.streamingMessage = panelHarness.messages[0];
+    panelHarness.sessionState = 'running';
+
+    const { container } = render(
+      <AgentStatusPanel containerRef={createRef<HTMLElement>()} onJumpToTool={() => undefined} />,
+    );
+    act(() => vi.advanceTimersByTime(40));
+    act(() => vi.advanceTimersByTime(40));
+
+    const runningDot = container.querySelector('[data-subagent-running-dot="true"]');
+    expect(runningDot).not.toBeNull();
+    expect(runningDot?.querySelectorAll('.bg-\\[var\\(--status-running\\)\\]')).toHaveLength(2);
+  });
 });

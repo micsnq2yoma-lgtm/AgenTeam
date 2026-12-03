@@ -353,14 +353,29 @@ const ProcessRow = memo(function ProcessRow({
                  *  Task/Agent so each parallel task's indicator reflects its
                  *  own truth — same predicate TaskTool.tsx uses for its
                  *  internal "执行中" badge. */}
-                <div className={`flex size-1.5 shrink-0 rounded-full ${isBlockActive
-                    ? 'bg-[var(--success)] animate-pulse'
-                    : block.isFailed || isToolError
-                        ? 'bg-[var(--error)]'
-                        : block.isStopped || isToolStopped
-                            ? 'bg-[var(--warning)]'
-                            : 'bg-[var(--ink-muted)]/40'
-                    }`} />
+                <div
+                    data-process-status-dot={
+                        isBlockActive
+                            ? 'running'
+                            : block.isFailed || isToolError
+                                ? 'error'
+                                : block.isStopped || isToolStopped
+                                    ? 'stopped'
+                                    : isThinking
+                                        ? 'completed'
+                                        : 'neutral'
+                    }
+                    className={`flex size-1.5 shrink-0 rounded-full ${isBlockActive
+                        ? 'bg-[var(--status-running)] animate-pulse'
+                        : block.isFailed || isToolError
+                            ? 'bg-[var(--error)]'
+                            : block.isStopped || isToolStopped
+                                ? 'bg-[var(--warning)]'
+                                : isThinking
+                                    ? 'bg-[var(--success)]'
+                                    : 'bg-[var(--ink-muted)]/40'
+                        }`}
+                />
 
                 {/* Icon - fixed size container */}
                 <div className={`flex size-4 shrink-0 items-center justify-center text-[var(--ink-muted)] [&>svg]:size-4`}>
