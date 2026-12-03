@@ -8469,6 +8469,69 @@ describe('external SessionEngine with fake runtime', () => {
     await waitFor(() => harness.runtime.sentMessages.includes('Inbox'), 'Inbox dispatch after native terminal');
     await harness.engine.waitIdle(2_000, 10);
   });
+  it.each([
+    ['v1', 'cold'], ['v1', 'warm'], ['v1', 'spawn'],
+    ['v2', 'cold'], ['v2', 'warm'], ['v2', 'spawn'],
+  ] as const)('persists one Inbox admission failure without false success (%s/%s)', async (format, phase) => {
+    const harness = await createHarness([{ kind: 'success', text: 'Explicit retry completed' }]);
+    const sessionId = `inbox-admission-failure-${format}-${phase}`;
+    const workspacePath = join(harness.home, 'workspace');
+    if (format === 'v1') {
+      await harness.sessionStore.saveSessionMetadata({
+        id: sessionId, agentDir: workspacePath, title: 'Existing conversation',
+        createdAt: 't', lastActiveAt: 't', runtime: 'codex', runtimeSource: 'system-cli',
+        runtimeSessionId: 'native-existing',
+      });
+      await harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' });
+    }
+    if (phase === 'warm') {
+      await harness.externalSession.prewarmExternalSession({ sessionId, workspacePath, scenario: { type: 'desktop' } });
+    }
+    const delivery = vi.spyOn(await import('../inbox/watch-deliver'), 'deliverSessionWatchEvents').mockResolvedValue(undefined);
+    const failure = 'Unable to verify chatgpt.com egress; model request was not sent';
+    if (phase === 'spawn') {
+      vi.spyOn(harness.runtime, 'startSession').mockRejectedValueOnce(new Error(failure));
+    } else {
+      // RuntimeFactory rejects at this boundary before calling the native turn RPC.
+      vi.spyOn(harness.runtime, 'sendMessage').mockRejectedValueOnce(new Error(failure));
+    }
+    vi.spyOn(harness.runtime, 'stopSession').mockImplementation(async process => {
+      // Codex can exit cleanly after a rejected dispatch. Exit code 0 is not a successful turn.
+      harness.runtime.emitForTest({ kind: 'session_complete', subtype: 'success', result: '' });
+      process.kill();
+    });
+    const receipt = await harness.engine.enqueueInboxMessage({
+      text: 'Forwarded work', sessionId, workspacePath,
+      inboxMeta: { fromSessionId: 'requester', fromLabel: 'Requester', replyBack: true,
+        originalMessageId: 'forwarded-request', originalSnippet: 'Forwarded work' },
+    });
+    expect(receipt.queued).toBe(true);
+    await receipt.dispatchAcceptance;
+    expect(await harness.engine.waitIdle(2_000, 10)).toBe(true);
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(1));
+    expect(delivery).toHaveBeenCalledWith(sessionId,
+      expect.objectContaining({ terminalStatus: 'error', error: expect.objectContaining({ message: failure }) }),
+      [expect.objectContaining({ originalMessageId: 'forwarded-request' })]);
+    expect(harness.runtime.sentMessages).toEqual([]);
+    expect(harness.engine.getSessionCompletionTerminal()).toMatchObject({ status: 'error' });
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-complete')).toHaveLength(0);
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-stopped')).toHaveLength(0);
+    expect(broadcastEvents.filter(event => event.event === 'chat:message-error')).toHaveLength(1);
+    await harness.sessionStore.releaseSessionTranscriptForBinding(sessionId);
+    const restored = await harness.sessionStore.getSessionData(sessionId);
+    const diagnostics = restored?.messages.filter(message => message.messageKind === 'diagnostic');
+    expect(diagnostics).toEqual([expect.objectContaining({ content: expect.stringContaining(failure) })]);
+    expect(harness.externalSession.__isExternalWatchdogArmedForTests()).toBe(false);
+    // An explicit later request can run, with no automatic replay or stale Inbox reply.
+    harness.externalSession.__resetExternalSessionForTests();
+    await harness.externalSession.restoreExternalSessionState(sessionId, workspacePath, { type: 'desktop' });
+    const retry = await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'Explicit retry'));
+    await retry.dispatchAcceptance;
+    expect(await harness.engine.waitIdle(2_000, 10)).toBe(true);
+    expect(harness.runtime.sentMessages).toEqual(['Explicit retry']);
+    expect(delivery.mock.calls.filter(call => call[2]?.some(meta => meta.originalMessageId === 'forwarded-request'))).toHaveLength(1);
+  });
+
   it.each(['codex'] as const)('injects %s Inbox ahead of a manual query waiting for the next turn, preserving all reply identities', async runtimeType => {
     const harness = await createHarness([
       { kind: 'success', text: 'shared A result', completeDelayMs: 600 },
