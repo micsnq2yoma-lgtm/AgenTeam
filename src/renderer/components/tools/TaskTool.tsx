@@ -721,14 +721,15 @@ export default function TaskTool({ tool }: TaskToolProps) {
       .join('\n\n');
   }, [parsedResult, tool.subagentLifecycle?.result]);
 
-  if (!input) {
-    return <div className="text-sm text-[var(--ink-muted)]">{t('shell.toolChrome.task.initializing')}</div>;
-  }
-
   const { calls: sanitizedSubagentCalls, omittedCount: omittedSubagentCalls } = useMemo(
     () => sanitizeSubagentCalls(tool),
     [tool],
   );
+
+  if (!input) {
+    return <div className="text-sm text-[var(--ink-muted)]">{t('shell.toolChrome.task.initializing')}</div>;
+  }
+
   const totalTraceCount = sanitizedSubagentCalls.length + omittedSubagentCalls;
   const hasTrace = totalTraceCount > 0;
 
