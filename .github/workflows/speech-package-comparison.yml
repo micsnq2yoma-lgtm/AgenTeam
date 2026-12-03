@@ -1,0 +1,135 @@
+name: Cloud speech desktop package comparison
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/speech-package-comparison.yml'
+      - 'build_windows.ps1'
+      - 'build_macos.sh'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'scripts/**'
+      - 'package*.json'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-package-comparison-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.pull_request.number == 11 && github.head_ref == 'dev/hub-speech' && github.event.pull_request.head.repo.full_name == github.repository
+    name: ${{ matrix.runner }} · ${{ matrix.revision }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, macos-15]
+        revision: [main, candidate]
+    env:
+      REVISION: ${{ matrix.revision }}
+      SOURCE_SHA: ${{ matrix.revision == 'main' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+      CARGO_INCREMENTAL: '0'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the Windows x64 candidate installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./build_windows.ps1 -Candidate -SkipPortable
+      - name: Check Windows Rust with prepared resources
+        if: runner.os == 'Windows'
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+      - name: Build the unsigned macOS arm64 DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          target=aarch64-apple-darwin
+          ./scripts/ensure_rust_toolchain.sh "$target"
+          node scripts/prepare-native-inference.mjs "$target" --check-prerequisites
+          ./scripts/download_nodejs.sh --target arm64
+          npm ci --no-audit --no-fund
+          ./scripts/ensure_claude_sdk_package.sh arm64
+          mkdir -p src-tauri/resources/claude-agent-sdk
+          install -m 755 node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude src-tauri/resources/claude-agent-sdk/claude
+          npm run build:assets
+          node scripts/prepare-cliproxy.mjs darwin-arm64
+          npm run build:sharp-runtime -- darwin arm64
+          npm run build:tsx-runtime -- darwin arm64
+          node scripts/prepare-native-inference.mjs "$target"
+          node scripts/prepare-cuse-bundle.mjs "$target" --locked
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target "$target"
+          npm run tauri:build:prepared -- --target "$target" --no-sign --bundles dmg \
+            --config '{"build":{"beforeBuildCommand":null},"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Measure the installer file and record its digest
+        shell: python
+        run: |
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          windows = os.environ["RUNNER_OS"] == "Windows"
+          triple = "x86_64-pc-windows-msvc" if windows else "aarch64-apple-darwin"
+          bundle = Path("src-tauri/target") / triple / "release/bundle"
+          installer, = bundle.glob("nsis/*-setup.exe" if windows else "dmg/*.dmg")
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert sha == os.environ["SOURCE_SHA"]
+          with installer.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          record = dict(target=triple, sha=sha, file=installer.name,
+                        bytes=installer.stat().st_size, sha256=digest,
+                        revision=os.environ["REVISION"], image=os.environ["ImageVersion"])
+          Path("package-evidence.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+          print(json.dumps(record))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-package-evidence-${{ matrix.runner }}-${{ matrix.revision }}
+          path: package-evidence.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-package-${{ matrix.runner }}-${{ matrix.revision }}
+          path: |
+            src-tauri/target/*/release/bundle/nsis/*-setup.exe
+            src-tauri/target/*/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: speech-package-evidence-*
+          path: evidence
+      - name: Report same-platform differences in bytes
+        shell: python
+        run: |
+          import json, os
+          from pathlib import Path
+          rows = {}
+          for path in Path("evidence").glob("*/package-evidence.json"):
+              record = json.loads(path.read_text(encoding="utf-8"))
+              rows[record["target"], record["revision"]] = record
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("| Target | Main SHA | Candidate SHA | Main bytes | Candidate bytes | Change (bytes) |", file=summary)
+              print("|---|---|---|---:|---:|---:|", file=summary)
+              for target in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin"):
+                  base, head = (rows[target, rev] for rev in ("main", "candidate"))
+                  print(f"| {target} | {base['sha']} | {head['sha']} | {base['bytes']} | {head['bytes']} | {head['bytes'] - base['bytes']:+d} |", file=summary)
