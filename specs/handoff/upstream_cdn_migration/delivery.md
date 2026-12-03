@@ -1,5 +1,15 @@
 # 交付：L1 Cuse v0.4.8 清单与本地制品准备
 
+## 最新 rebase 验收
+
+审查提交为 `4fdeb61096dcdccde9a55a754f4389a7d1b7e181`，基于 main `872ba67ffbda9249326c2cfe0359d75a3fca6456`。main 已含相同的面板 lint 修正，rebase 自动剔除了重复提交。下载脚本和四份锁定 JSON 与上一轮审查一致，README 中新增的路由及 ASSESSMENT §5 保留。
+
+重定位测试 65/65。只含该提交的深度 1 检出重放了 11/11 个重定位探针。真实制品树 15 个场景中，11 项按预期拒绝、3 项按预期接受，Windows 文件符号链接场景因 EPERM 未验证。
+
+上一轮 CI 在集成测试发现 5 个失败，本地在新基线上全部复现。测试立即读取异步权限请求时还能看到空队列。修正只等待相应请求实际出现，保留原有权限决定、重放、撤销和来源检查。修后 3 个用例首次通过，另 2 个在共享的模拟会话启动阶段超时，单独重跑均通过。该提交的两轮正式检查均成功。每轮的 Windows cargo check、typecheck/lint/tests/build smoke、cargo test/clippy 三项通过；macOS CLIProxy 生命周期作业按条件跳过。见[分支 CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47136560054)及[PR CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47136570893)。
+
+## 首轮验收记录
+
 - 分支：`dev/cuse-manifest-relocation`；基线：`13f65266f6e619a0a934ffa08ddda075f2b0c7d4`；实现提交：`bae10df61f050b4f87cff9b33eb3ddcbf498c551`。主 Agent 与独立 L4 已完成本地复核，实现提交的[正式 CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47084344977) 成功；[草稿 PR #10](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10) 供远程审查。未合并或部署。
 - 离线清单阶段准备 URL 重定位工具、来源 fixture、发布候选及测试/文档；后续本地制品阶段取得四个原 ZIP，核验实际字节并准备六文件目录。旧 L1 工作树/分支与已关闭 PR 未恢复，没有混入 L3 或签名迁移。
 - 目标 feed 已获确认：`https://download.agenteamhub.com/components/cuse/bundles`。下载服务器尚未建立，公开站点未验证；DNS、服务器部署及客户端下载切换均未执行。
