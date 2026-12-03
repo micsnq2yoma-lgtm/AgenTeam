@@ -6,6 +6,7 @@
 //! durable job and publication authority.
 
 pub mod attachment_audio;
+#[path = "../../src/recording/audio_samples.rs"]
 mod audio_samples;
 pub mod diarization;
 pub mod model_pack_source;
@@ -13,6 +14,7 @@ pub mod native_adapter;
 pub mod native_bundle;
 pub mod record_aec;
 pub mod record_live;
+#[path = "../../src/recording/record_opus.rs"]
 pub mod record_opus;
 pub mod record_preprocessing;
 pub mod record_resampler;
