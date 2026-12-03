@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2022, macos-15]
+        runner: [windows-2022, macos-26]
         revision: [main, candidate]
     env:
       REVISION: ${{ matrix.revision }}
@@ -62,6 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
           target=aarch64-apple-darwin
           ./scripts/ensure_rust_toolchain.sh "$target"
           node scripts/prepare-native-inference.mjs "$target" --check-prerequisites
