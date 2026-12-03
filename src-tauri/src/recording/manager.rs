@@ -649,17 +649,12 @@ impl RecordingManager {
                 manager.capability_snapshot().resource_status == SpeechResourceStatus::Ready
             })
             .cloned();
-        let initial_transcription_status = if speech.is_some() {
-            TranscriptionStatus::NotStarted
-        } else {
-            TranscriptionStatus::Unavailable
-        };
         let mut record = self
             .record_store
             .create_audio(AudioRecordCreateInput {
                 title,
                 tracks,
-                transcription_status: initial_transcription_status,
+                transcription_status: TranscriptionStatus::NotStarted,
             })
             .await?;
         record_analytics::emit_record_create(
@@ -1665,8 +1660,8 @@ impl RecordingManager {
                 error
             );
         }
-        if active.live_transcription {
-            if let Some(speech) = speech_recognition::global() {
+        if let Some(speech) = speech_recognition::global() {
+            if active.live_transcription {
                 if let Err(error) =
                     speech.finish_record_live(&active.record_id, settled.analysis_offsets.clone())
                 {
@@ -1676,39 +1671,30 @@ impl RecordingManager {
                         error
                     );
                 }
-                if has_usable_archives {
-                    if let Err(error) = speech.submit_record_backfill(&active.record_id).await {
-                        ulog_warn!(
-                            "[recording] final transcript backfill admission failed recordId={} error={}",
-                            active.record_id,
-                            error
-                        );
-                        if let Ok(failed) = self
-                            .record_store
-                            .update_audio_processing_status(
-                                &active.record_id,
-                                Some(TranscriptionStatus::Failed),
-                                None,
-                            )
-                            .await
-                        {
-                            terminal_record = failed;
-                        }
+            }
+            let status = if has_usable_archives {
+                match speech.submit_record_backfill(&active.record_id).await {
+                    Ok(_) => None,
+                    Err(code)
+                        if matches!(code.as_str(), "speech_consent_required" | "needs_relogin") =>
+                    {
+                        Some(TranscriptionStatus::NotStarted)
                     }
-                } else if let Ok(failed) = self
-                    .record_store
-                    .update_audio_processing_status(
-                        &active.record_id,
-                        Some(TranscriptionStatus::Failed),
-                        None,
-                    )
-                    .await
+                    Err(_) => Some(TranscriptionStatus::Failed),
+                }
+            } else {
+                Some(TranscriptionStatus::Failed)
+            };
+            if let Some(status) = status {
+                if self.record_store
+                    .update_audio_processing_status(&active.record_id, Some(status), None)
+                    .await.is_err()
                 {
-                    terminal_record = failed;
+                    ulog_warn!("[recording] could not project cloud admission status recordId={}", active.record_id);
                 }
-                if let Some(latest) = self.record_store.get(&active.record_id).await {
-                    terminal_record = latest;
-                }
+            }
+            if let Some(latest) = self.record_store.get(&active.record_id).await {
+                terminal_record = latest;
             }
         }
         let terminal_snapshot = RecordingSnapshot {
