@@ -5625,7 +5625,7 @@ async fn speech_transcribe_handler(
     .await;
     match admission {
         Err(_) => no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE")),
-        Ok(Ok(job)) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(Ok(job)) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Ok(Err(code)) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5642,7 +5642,7 @@ async fn speech_status_handler(
         return no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE"));
     };
     match manager.get_agent_job(&caller.product_session_id, request.job_id.trim()) {
-        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Err(code) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5659,7 +5659,7 @@ async fn speech_cancel_handler(
         return no_store_json(speech_error_value("SPEECH_MANAGER_UNAVAILABLE"));
     };
     match manager.cancel_agent_job(&caller.product_session_id, request.job_id.trim()) {
-        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job })),
+        Ok(job) => no_store_json(serde_json::json!({ "ok": true, "job": job.into_session_view() })),
         Err(code) => no_store_json(speech_error_value(code)),
     }
 }
@@ -5678,7 +5678,7 @@ async fn speech_list_handler(
     match manager.list_agent_jobs(&caller.product_session_id, request.limit.unwrap_or(20)) {
         Ok(items) => no_store_json(serde_json::json!({
             "ok": true,
-            "items": items,
+            "items": items.into_iter().map(|job| job.into_session_view()).collect::<Vec<_>>(),
             "retentionDays": crate::speech_recognition::SPEECH_HISTORY_RETENTION_DAYS,
         })),
         Err(code) => no_store_json(speech_error_value(code)),

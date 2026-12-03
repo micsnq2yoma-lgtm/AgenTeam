@@ -6882,6 +6882,11 @@ mod tests {
                 job.cloud.as_ref().unwrap().retry_at.unwrap() >= before + Duration::seconds(42)
             );
             assert!(!cloud::eligible(job));
+            let view = job.clone().into_session_view();
+            assert_eq!(
+                view["cloud"],
+                serde_json::json!({"retryAt":job.cloud.as_ref().unwrap().retry_at})
+            );
         }
         hub.reject_speech_tokens(true);
         step(&restored, &account, &first).await;

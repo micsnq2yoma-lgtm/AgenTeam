@@ -36,6 +36,22 @@ pub(super) fn eligible(job: &SpeechJob) -> bool {
         .is_none_or(|t| t <= Utc::now())
 }
 
+impl SpeechJob {
+    /// Session clients need the retry schedule, while the owner and replay keys
+    /// are private to the durable job and the authenticated HTTP transport.
+    pub(crate) fn into_session_view(mut self) -> serde_json::Value {
+        let checkpoint = self.cloud.take();
+        if !self.state.is_terminal() && checkpoint.as_ref().is_some_and(|c| c.cancel_requested) {
+            self.state = SpeechJobState::Cancelling;
+        }
+        let mut view = serde_json::json!(self);
+        if let Some(checkpoint) = checkpoint {
+            view["cloud"] = serde_json::json!({"retryAt": checkpoint.retry_at});
+        }
+        view
+    }
+}
+
 impl SpeechRecognitionManager {
     pub(super) fn request_cloud_cancel(
         &self,
