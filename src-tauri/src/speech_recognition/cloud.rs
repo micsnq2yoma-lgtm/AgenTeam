@@ -18,6 +18,17 @@ pub(super) struct CloudCheckpoint {
     pub cancel_requested: bool,
 }
 
+pub(super) fn record_status(job: &SpeechJob) -> serde_json::Value {
+    let checkpoint = job.cloud.as_ref();
+    let state = if !job.state.is_terminal() && checkpoint.is_some_and(|c| c.cancel_requested) {
+        SpeechJobState::Cancelling
+    } else {
+        job.state
+    };
+    serde_json::json!({"state":state,"stage":job.stage,"error":job.error.as_ref().map(|e|serde_json::json!({"code":e.code})),
+        "cloud":{"retryAt":checkpoint.and_then(|c|c.retry_at)}})
+}
+
 pub(super) fn eligible(job: &SpeechJob) -> bool {
     job.cloud
         .as_ref()
@@ -26,6 +37,28 @@ pub(super) fn eligible(job: &SpeechJob) -> bool {
 }
 
 impl SpeechRecognitionManager {
+    pub(super) fn request_cloud_cancel(
+        &self,
+        state: &mut ManagerState,
+        mut job: SpeechJob,
+    ) -> Result<SpeechJob, &'static str> {
+        if job.state == SpeechJobState::Cancelled {
+            return Ok(job);
+        }
+        if job.state.is_terminal() {
+            return Err("SPEECH_JOB_NOT_CANCELLABLE");
+        }
+        let cp = job.cloud.as_mut().ok_or("SPEECH_JOB_NOT_CANCELLABLE")?;
+        cp.cancel_requested = true;
+        cp.retry_at = None;
+        job.updated_at = Utc::now();
+        persist_job_resolving_unknown(&self.root, &job)
+            .map_err(|_| "SPEECH_JOB_STORE_WRITE_FAILED")?;
+        state.jobs.insert(job.job_id.clone(), job.clone());
+        self.wake.notify_one();
+        Ok(job)
+    }
+
     fn consent_config(&self) -> Result<PathBuf, String> {
         self.root
             .parent()
@@ -127,7 +160,7 @@ impl SpeechRecognitionManager {
         }
         let mut next = state.jobs[&job.job_id].clone();
         if next.cloud.as_ref().is_some_and(|c| c.cancel_requested)
-            && status != SpeechJobState::Cancelled
+            && status == SpeechJobState::Failed
         {
             drop(state);
             let _ = self.cloud_defer(job, generation, None, 0, None);
@@ -149,6 +182,11 @@ impl SpeechRecognitionManager {
         state.jobs.insert(next.job_id.clone(), next.clone());
         drop(state);
         emit_speech_terminal(&next);
+        if next.kind.is_agent() {
+            self.cleanup_cloud_attachment(&next);
+        } else {
+            record_processing::cleanup_record_private(&self.root, &next.job_id);
+        }
         if let SpeechJobOrigin::Record { record_id } = &job.origin {
             if status != SpeechJobState::Succeeded {
                 let store = self.record_store.clone();
@@ -167,7 +205,6 @@ impl SpeechRecognitionManager {
     }
 
     pub(super) async fn run_cloud_job(self: &Arc<Self>, job: &SpeechJob, generation: u64) {
-        let checkpoint = job.cloud.as_ref().expect("cloud dispatch");
         let account = match tauri::async_runtime::spawn_blocking(hub_account::manager).await {
             Ok(Ok(a)) => a,
             _ => {
@@ -176,6 +213,31 @@ impl SpeechRecognitionManager {
                 return;
             }
         };
+        self.run_cloud_with_account(job, generation, &account).await;
+    }
+
+    pub(super) async fn run_cloud_with_account(
+        self: &Arc<Self>,
+        job: &SpeechJob,
+        generation: u64,
+        account: &hub_account::HubAccountManager,
+    ) {
+        let checkpoint = job.cloud.as_ref().expect("cloud dispatch");
+        // The Record manifest can be durable before the local job completion
+        // record. Recover it even after Hub's result retention expires.
+        if let SpeechJobOrigin::Record { record_id } = &job.origin {
+            if self
+                .record_store
+                .speech_processing_outcome(record_id, &job.job_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                self.cloud_terminal(job, generation, SpeechJobState::Succeeded, None);
+                return;
+            }
+        }
         if checkpoint.cancel_requested {
             if let Some(id) = checkpoint.remote_id {
                 if let Err(e) = account.delete_speech(&checkpoint.owner, id).await {
@@ -222,7 +284,13 @@ impl SpeechRecognitionManager {
                         let _ = tauri::async_runtime::spawn_blocking(move || {
                             let result = segments
                                 .ok_or_else(|| "transcription_failed".to_string())
-                                .and_then(|s| manager.publish_cloud_record(&job, generation, s));
+                                .and_then(|s| {
+                                    if job.kind.is_agent() {
+                                        manager.commit_cloud_attachment(&job, generation, s)
+                                    } else {
+                                        manager.publish_cloud_record(&job, generation, s)
+                                    }
+                                });
                             match result {
                                 Ok(()) => manager.cloud_terminal(
                                     &job,
@@ -243,6 +311,44 @@ impl SpeechRecognitionManager {
                     }
                 },
                 Err(e) => Err(e),
+            }
+        } else if job.kind.is_agent() {
+            match self.cloud_attachment_upload(job).await {
+                Ok((path, mime))
+                    if self.job_can_execute(&job.job_id, generation)
+                        && !self.cloud_cancelled(&job.job_id) =>
+                {
+                    let Ok(config) = self.consent_config() else {
+                        self.cloud_terminal(
+                            job,
+                            generation,
+                            SpeechJobState::Failed,
+                            Some("SPEECH_CONFIG_UNAVAILABLE"),
+                        );
+                        return;
+                    };
+                    account
+                        .upload_speech(
+                            &checkpoint.owner,
+                            checkpoint.key,
+                            &path,
+                            mime,
+                            false,
+                            &config,
+                        )
+                        .await
+                        .map(|id| {
+                            let _ = self.cloud_defer(job, generation, Some(id), 1, None);
+                        })
+                }
+                Err(code) => {
+                    self.cloud_terminal(job, generation, SpeechJobState::Failed, Some(&code));
+                    Ok(())
+                }
+                _ => {
+                    let _ = self.cloud_defer(job, generation, None, 0, None);
+                    Ok(())
+                }
             }
         } else {
             let manager = self.clone();
@@ -359,6 +465,17 @@ impl SpeechRecognitionManager {
         }
         let scratch = self.root.join("private").join(&job.job_id).join("upload");
         ensure_private_directory(&scratch)?;
+        // This job owns this directory and at most one preparation is active.
+        // A terminated process may have left an incomplete mix here.
+        for entry in fs::read_dir(&scratch).map_err(|_| "SPEECH_PRIVATE_STORAGE_UNAVAILABLE")? {
+            let entry = entry.map_err(|_| "SPEECH_PRIVATE_STORAGE_UNAVAILABLE")?;
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "ogg")
+                && entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                fs::remove_file(path).map_err(|_| "SPEECH_PRIVATE_STORAGE_UNAVAILABLE")?;
+            }
+        }
         let refs = paths.iter().map(|p| p.as_path()).collect::<Vec<_>>();
         crate::recording::prepare_record_upload(&refs, &scratch, intent, cancel)
             .map_err(|_| "SPEECH_RECORD_AUDIO_UNAVAILABLE".into())
