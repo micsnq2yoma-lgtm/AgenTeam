@@ -145,11 +145,11 @@ Config/workspace写入沿现有owner的 lock、disk reread/merge、temp write、
 
 不能把所有权限错误都重试，也不能在失败后继续刷新UI为成功。
 
-## Recording、Document 与 Media Worker
+## 录音采集与 Document Worker
 
 Windows microphone/system audio使用 cpal WASAPI；system audio从默认输出设备取得loopback config，不依赖ffmpeg、PowerShell、浏览器capture或虚拟声卡。Recording admission冻结exact device ID，设备变化返回 `RECORDING_DEVICE_CHANGED`，不静默切换。
 
-Document/Media Worker及native inference artifact由resource lock和target manifest拥有：
+Document Worker 和 OCR 原生资源由资源锁与目标平台清单管理。
 
 - executable通过 `spawn_tree()` 进入Job Object；
 - DLL/model只从manifest的绝对resource path加载；

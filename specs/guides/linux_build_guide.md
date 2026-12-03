@@ -28,7 +28,7 @@ setup / build 分工、业务构建去重与缓存失效规则见 [构建资源�
 
 Linux setup 会通过 apt 安装构建依赖，普通用户需要 sudo 权限。系统包清单由 `build_linux.sh` 的 `SYSTEM_PACKAGES` 维护，包含 GTK/WebKitGTK、托盘、OpenSSL、PipeWire、ALSA、xdo、CMake、Clang/libclang 等，不在文档和 CI 复制另一份易漂移的清单。
 
-CMake 必须满足 native prepare owner 的 **3.28+** 要求。setup 在下载大资源和 npm 安装前检查原生工具。完成后资源包括 Node/npm、Claude SDK native binary、sharp、tsx、Sidecar/Bridge/CLI/Playwright 控制代码、Document/Media Worker、OCR/ORT/PDFium 和语音 native adapter。项目 native resource cache 按 target/fingerprint 复用。
+setup 在下载大资源和安装 npm 依赖前检查目标构建工具。完成后本地资源包括 Node/npm、Claude SDK、sharp、tsx、Sidecar、Bridge、CLI、Playwright 控制代码、文档 Worker、OCR 模型、ONNX Runtime 和 PDFium。原生文档资源缓存按目标平台与构建指纹复用。
 
 ## 开发版
 
@@ -94,7 +94,7 @@ Document Worker 正向冒烟使用受支持的 CSV 离线样本；HTML 不属于
 
 - 在干净 Ubuntu 24.04 x64 桌面完成 setup → dev build → 启动；中文输入、窗口、文件选择与附件预览正常。
 - 在另一套没有系统 Node 的桌面安装 deb，完成 Agent 对话/工具调用、退出和恢复。
-- PDF/OCR 实际处理及语音模型安装/转录成功；验证 Native Worker 在安装路径加载。
+- 验证安装路径中的文档 Worker 可执行 PDF 转换和 OCR。录音云转写通过单独的 Hub 测试环境验收。
 - 麦克风录音与回放正常。Linux capture 明确使用 PipeWire host；系统声音只接受可用 default sink monitor。无 monitor 时允许明确提示后 microphone-only，不能把安装了音频库当成已验证系统声音。
 - 在 Wayland/X11 的实际目标桌面检查快捷键、托盘、协议链接和媒体播放。
 - 覆盖安装新版后会话/配置/工作区保留，卸载无残留运行进程。

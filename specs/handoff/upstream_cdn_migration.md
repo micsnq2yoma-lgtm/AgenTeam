@@ -10,7 +10,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 2. **用我们自己的密钥重签**：客户端内置的组件信任根从上游公钥换成我们自己的新公钥。上游公钥从客户端移除，不保留双信任根。
 3. **法律文档里的署名不改**（`LICENSE`、`NOTICE`、商业授权说明等里面出现的 MyAgents 一律保留）。
 4. **Cuse 仍在你的范围**（2026-12-03 用户最终决定：放自建下载服务器，撤销此前“镜像到 GitHub Release”的判断）。目标 feed 为 `https://download.agenteamhub.com/components/cuse/bundles`，沿用你的离线重定位 PR（只改清单四个 URL，ZIP 字节不变）。该 PR 与 main 有文档冲突：请 rebase 到最新 main，冲突处以你的版本为准，并保持“先合 L3、后合 L1”的顺序。
-5. **语音模型包和反馈二维码不迁移**：二维码路由已删除（`dev/remove-speech-qr` 分支）；本地语音引擎将整体移除、改由 Hub 转写，见 [`cloud_speech/PROPOSAL.md`](./cloud_speech/PROPOSAL.md)。下表和后文涉及语音的条目由那个任务一并删除，你**不要**迁移或重签它们；如果你先开工，跳过这些文件即可。
+5. **语音模型包和反馈二维码不迁移**。客户端云转写分支已移除本地语音模型的下载和发布入口，录音由 Hub 转写。见[云转写方案](./cloud_speech/PROPOSAL.md)。二维码路由已删除。
 
 **不在本次范围**：
 - 应用自动更新：它已经走 GitHub Releases（`tauri.conf.json` 的 `plugins.updater`），用的是另一把 updater 密钥，不动。
@@ -35,7 +35,6 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 - **签名端**：打包脚本统一从环境变量 `TAURI_SIGNING_PRIVATE_KEY`（可选 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）读私钥，用 `npx tauri signer sign` 签名：
   - `scripts/package-managed-codex-runtime.mjs`（约 335 行）
   - `scripts/package-cliproxy-component.mjs`（`signManifest`，约 128 行）
-  - `scripts/package-speech-model-set.mjs`（约 84 行）
 - **两把密钥必须不同**。有两条测试守着这一点：
   - `resource_signature_core.rs` 的 `component_and_desktop_updates_use_separate_publishers` 断言组件公钥 ≠ `tauri.conf.json` 的 updater 公钥；
   - `scripts/agenteam-release.test.mjs` 断言安装包签名不能用组件公钥通过。
@@ -52,11 +51,10 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 2. 用新公钥文件替换信任根。建议同时改个中性的名字：
    - 文件 `src-tauri/upstream-resources.pub` → `src-tauri/component-resources.pub`；
    - 常量 `MYAGENTS_MINISIGN_PUBKEY` → `COMPONENT_MINISIGN_PUBKEY`；
-   - 同步改引用它的地方：`scripts/publish-cliproxy-component.mjs` 的 `verifyManifestSignature`、`publish_speech_model_set.sh` 的 `RESOURCE_KEY`、`scripts/agenteam-release.test.mjs`、`scripts/package-speech-model-set.test.mjs`。
-3. 建议把三个打包脚本读取的环境变量改名为 `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY` / `..._PASSWORD`，从根上避免 2.2 的混淆。
+   - 同步更新 `scripts/publish-cliproxy-component.mjs` 的 `verifyManifestSignature` 与 `scripts/agenteam-release.test.mjs`。
+3. 建议把相关打包脚本读取的环境变量改名为 `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY` / `..._PASSWORD`，从根上避免 2.2 的混淆。
    - 脚本内部把它转交给 `tauri signer` 时，仍按现有写法写到临时文件或临时环境变量，用完删除。
    - 继续保证脚本不打印私钥。
-4. `src-tauri/media-worker/model-pack-source-lock.json` 的 `signaturePolicy.trustRoot` 现在是 `"app-updater"`（名不副实），`package-speech-model-set.mjs` 第 55 行校验这个字面值。建议一起改成 `"component-resources"`，两边同步。
 
 ## 3. 需要迁移的组件清单
 
@@ -64,7 +62,6 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 |---|---|---|---|---|---|
 | A | Managed Codex 运行时 | 运行期下载 | `src-tauri/src/managed_codex.rs`：`RUNTIME_SETS_BASE_URL`、`DOWNLOAD_HOST`（26、28 行），清单 URL 拼法见 `manifest_url_for_platform`（约 212 行）；`src/shared/config-types.ts` 约 896 行的 `manifestBaseUrl` | 每平台 `manifest-v1.json` + `.sig`，制品自身另有 `.sig` | 用**新私钥重签**的每平台清单、签名和制品 |
 | B | CLIProxy | 运行期下载；构建期预置 | `src-tauri/src/cliproxy/manifest.rs`：远端清单 URL（12 行），制品 URL 的主机校验（约 150 行）；`scripts/prepare-cliproxy.mjs` 第 23 行要求制品 URL 精确匹配 | `manifest-v1.json` + `.sig`；**制品 URL 写在签名清单里** | 用新私钥重签的清单（里面的制品 URL 要指向新服务器）、制品 |
-| ~~C~~ | ~~语音模型包~~（不迁移，随本地引擎删除） | 运行期下载 | `src-tauri/src/speech_model_pack_manager.rs`：`MODEL_SETS_BASE_URL`、`MODEL_DOWNLOAD_HOST`（33–34 行）；`src-tauri/media-worker/src/model_pack_source.rs`：`valid_first_party_source_url`（约 703 行）硬编码 `models/speech/assets/sha256/{sha}/` 前缀 | 模型集 `manifest.json` + `.sig`；资产按 SHA256 内容寻址 | 重签的模型集清单；所有资产（文件名和 SHA256 不变） |
 | D | Cuse Skill+CLI（仍在你的范围，见开头第 4 条） | 仅构建期 | `scripts/prepare-cuse-bundle.mjs`（`FEED`，第 10 行）；`scripts/cuse-release-lock.json` | 无签名，靠锁文件里的 size + SHA256 | 原样镜像 `cuse/bundles/releases/v0.4.8/` 下的清单与 ZIP（字节不变，锁里的 SHA256 才能对上） |
 | ~~E~~ | ~~反馈二维码图片~~（已删除） | 运行期 | `src/server/routes/qr-code-asset.ts` 第 22 行；上传脚本 `upload_qr_code.sh` | 无 | 一张图片；或者下线这个功能（见 §6） |
 
@@ -74,17 +71,14 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
   - 改完确认 Renderer 实际还需不需要直连这个主机；只有 Rust 下载的组件不需要进 CSP。
 - **发布脚本**：
   - `publish_managed_codex_runtime.sh` / `.ps1`：`R2_BUCKET="myagents-releases"`、`DOWNLOAD_BASE_URL`。
-  - `publish_speech_model_set.sh`、`scripts/publish-cliproxy-component.mjs`。
+  - `scripts/publish-cliproxy-component.mjs`。
   - 这些脚本现在按 Cloudflare R2 + rclone 写。你的服务器若不是 R2，按实际的上传方式改。凭据只从环境变量或 `.env` 读，不进仓库。
-- **来源锁 / 兼容包里写死的 URL**：
-  - `src-tauri/media-worker/model-pack-source-lock.json`（7 处）
-  - `src-tauri/media-worker/compatible-model-packs/local-standard-speech-v2.json`（7 处）
 - **仓库内置的已签名清单**：`.github/cliproxy/manifest-v1.json` + `.sig`。
   - `manifest.rs` 约 365 行在测试中 `include_str!` 校验它；`package-cliproxy-component.mjs` 的 stage 也用它。
   - 换 URL 和信任根后，**必须用新私钥重新生成并签名**。
 - **测试与 fixture**：
   - `src-tauri/src/cliproxy/fixtures/internal-manifest.json` + `.sig`（`manager.rs` 约 2503 行、`component.rs` 约 697 行使用）；
-  - `scripts/*.test.mjs`、`config-types.test.ts`、`managed_codex.rs` / `speech_model_pack_manager.rs` / `manifest.rs` / `model_pack_source.rs` 的单元测试中的 URL 字面值。
+  - `scripts/*.test.mjs`、`config-types.test.ts`、`managed_codex.rs` / `manifest.rs` 的单元测试中的 URL 字面值。
 - **文档**：
   - `specs/tech_docs/managed_cliproxy.md`、`recording_and_speech_recognition.md`、`cuse_bundle.md`、`specs/guides/build_troubleshooting.md`；
   - `specs/handoff/knowledge_base/delivery/K16.md` 是历史交付报告，不改。
@@ -164,7 +158,7 @@ AgenTeam 目前有几类组件仍从上游 MyAgents 的 `https://download.myagen
 把下面整段复制给负责下载服务器的协作者：
 
 ```text
-你负责把 AgenTeam 的可下载组件从上游 download.myagents.io 迁到我们自己的下载服务器，并把客户端的组件签名信任根换成我们自己的新密钥。服务器由你配置，你知道新域名和路径布局；用户已确认：全部自己托管、用自己的密钥重签、法律文档署名不改；Cuse 仍在你的范围（目标 feed 为 https://download.agenteamhub.com/components/cuse/bundles），语音模型包和反馈二维码不迁移（二维码已删除，本地语音引擎由另一位协作者整体删除）。
+你负责把 AgenTeam 的可下载组件从上游 download.myagents.io 迁到我们自己的下载服务器，并把客户端的组件签名信任根换成我们自己的新密钥。服务器由你配置，你知道新域名和路径布局；用户已确认：全部自己托管、用自己的密钥重签、法律文档署名不改；Cuse 仍在你的范围（目标 feed 为 https://download.agenteamhub.com/components/cuse/bundles），语音模型包和反馈二维码不迁移（二维码已删除，本地语音引擎由云转写分支移除）。
 
 先读（AgenTeam 仓库 main 分支）：
 1. 根目录 CLAUDE.md

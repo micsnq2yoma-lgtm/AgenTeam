@@ -82,7 +82,6 @@ queued/running/cancelling --App restart/shutdown--> interrupted
 - App shutdown 先关闭 admission，把所有非终态持久化为 `interrupted`，释放 queued handle，随后发送 cancel 并给 retained Worker tree 10 秒 cooperative settlement；force-stop 后最多再等 10 秒。Worker 已发合法 terminal 时允许最多 30 秒自然退出，terminal 后挂起也必须由同一 `ChildTree` deadline 收敛。
 - Worker crash 不自动重试；当前 job 失败为 `DOCUMENT_WORKER_CRASHED`，用户显式重试会创建新 ID。
 - 结构化解析、native PDF 文本提取和渲染不占本地推理名额。Worker 只有在确认图片或具体 PDF 页需要 PP-OCR 时才发送 exact-generation `ocr_lease_requested`；Manager 从 App-global `LocalComputeCoordinator` 取得 `DocumentOcr` lease 后才回复 `grant_ocr_lease`，Worker 在此之前不能加载 OCR session 或执行 tensor inference。
-- Record live ASR 到达时，lease 的只读 yield signal 立即触发 exact OCR Worker generation cancel；15 秒仍未退出才 force-stop，并最多再等 10 秒。Document job 保持原 ID，authenticated staging 中的未发布内容被清空，已完成的私有快照和首次读取时的 SHA-256 随同一 job 回到 FIFO。恢复时验证快照并将其交给下一代 Worker。首次复制成功即释放原件句柄，期间原文件可被改写或替换；该过程不写 failed terminal、不发布 partial artifact。非 live workload 只影响下一次 admission，不抢占已运行 OCR。用户 cancel / App shutdown 与 yield 竞态时仍由 Document Manager 当前状态裁决，用户 cancel 优先。
 
 ## 私有 framed protocol
 
@@ -90,7 +89,7 @@ Manager 与 Worker 使用 4-byte big-endian payload length + UTF-8 JSON；单 fr
 
 每帧都有 `protocolVersion`，所有响应都有 `jobId` 与 `workerGeneration`。Manager 只接受 exact identity 和固定 stage；`current/total/unit` 要么同时存在且是有效真实单位，要么全部省略，不传假百分比。旧 generation、畸形 JSON、空/超限 frame、截断 prefix/payload、ready 前 progress、重复 ready、重复终态、终态后消息或字段 shape 错误都返回 `DOCUMENT_WORKER_PROTOCOL_ERROR`；Worker 未给合法终态即退出才返回 `DOCUMENT_WORKER_CRASHED`。clean EOF 只有在一个 prefix byte 都没读到时成立。
 
-密码不进入 Worker argv、环境变量、job store、日志或 recovery command。它只出现在 CLI argv（用户已接受其 shell history/process-list 风险）、Sidecar/Rust 请求内存和 start frame；Rust secret wrapper Drop zeroize，发送与接收 JSON buffer 写完/解析完立即 zeroize。Manager 只在当前 admitted job 内存中保留一份 secret 到 terminal，以便 OCR 被 live ASR 抢占时重启同一 job 而不再次询问用户；job 结束、取消或失败时随 `PendingJob` Drop 清零。恢复命令只使用 `<password>` 占位符。
+密码不进入 Worker argv、环境变量、job store、日志或 recovery command。它只出现在 CLI argv（用户已接受其 shell history/process-list 风险）、Sidecar/Rust 请求内存和 start frame；Rust secret wrapper Drop zeroize，发送与接收 JSON buffer 写完/解析完立即 zeroize。Manager 只在当前 admitted job 内存中保留一份 secret 到 terminal；job 结束、取消或失败时随 `PendingJob` Drop 清零。恢复命令只使用 `<password>` 占位符。
 
 ## 转换 pipeline
 
@@ -151,13 +150,13 @@ AnyDoc 自身 package entry、展开与 asset hard cap 继续生效。上限不�
 
 ## 随包资源与构建
 
-权威供应链锁为 `src-tauri/document-worker/resource-lock.json`，App 原生推理资源的唯一顶层 prepare owner 为 `scripts/prepare-native-inference.mjs`。`setup.sh`、`setup_windows.ps1`、macOS/Windows dev build、三平台 release build 与 `npm run tauri:dev` 都只能调用该 owner，不得各自实现下载、展开、Worker 构建或签名逻辑。顶层 owner 在同一把仓库级锁下依次调用 document 与 speech capability preparer；`prepare-document-processing.mjs`、`prepare-speech-inference.mjs` 是内部能力构建器，不是新的 build 入口。二者通过 `document-processing-resource-cache.mjs` 共用 content-addressed 下载和 App-owned ORT authority。
+权威供应链锁为 `src-tauri/document-worker/resource-lock.json`，App 原生推理资源的唯一顶层 prepare owner 为 `scripts/prepare-native-inference.mjs`。`setup.sh`、`setup_windows.ps1`、macOS/Windows dev build、三平台 release build 与 `npm run tauri:dev` 都只能调用该 owner，不得各自实现下载、展开、Worker 构建或签名逻辑。顶层入口在仓库锁内调用 `prepare-document-processing.mjs`，使用 `document-processing-resource-cache.mjs` 校验并复用已下载的文档资源。
 
 prepare owner 把生命周期分成三层：
 
 - `src-tauri/resources/document-processing-cache/downloads/` 是按锁定 digest 内容寻址的原始下载缓存；每次命中仍校验 regular file、size 与 SHA，损坏文件不得命中。旧版 `src-tauri/target/document-processing-cache` 中的有效原始文件仅作为一次性迁移源。
-- `.../prepared/<target>/<build-fingerprint>/` 与 `.../prepared-speech/<target>/<build-fingerprint>/` 是 document/speech 各自完整的已验证 bundle 缓存。fingerprint 覆盖 App 版本、target、resource lock、prepare/helper 源码、对应 Worker/adapter 源码与 Cargo lock、固定 Rust toolchain identity 和签名 identity/配置；只有这些输入完全相同时才能复用，因此版本发布或任一构建输入变化都会生成新 bundle，完全相同版本的 warm build 才不重复下载、展开、Worker build 或签名。
-- `src-tauri/resources/document-processing/v1` 与 `src-tauri/resources/speech-inference/v1` 只是当前 Tauri build 要快照的 capability 投影，不是缓存 authority。顶层 owner 只解析一次 target，并在仓库级跨进程锁内让 document builder 先返回 exact prepared bundle 的 immutable ORT descriptor；speech builder 直接消费该 descriptor，不读取 document projection。两个 capability 各自使用 work/staging，完整校验 manifest 与 artifact 后原子切换自己的投影；speech 失败会中止顶层命令和随后的 Tauri build，但保留已验证 document cache。speech manifest 记录同一 ORT 的 revision、size 与 hash，不复制 ORT；其 Worker、sherpa adapter、sherpa C API 与 legal inventory 的 target-specific 安装增量硬上限为 80 MiB。
+- `.../prepared/<target>/<build-fingerprint>/` 是完整的已验证文档资源缓存。fingerprint 覆盖 App 版本、target、resource lock、prepare/helper 源码、对应 Worker 源码与 Cargo lock、固定 Rust toolchain identity 和签名 identity/配置；只有这些输入完全相同时才能复用，因此版本发布或任一构建输入变化都会生成新 bundle，完全相同版本的 warm build 才不重复下载、展开、Worker build 或签名。
+- `src-tauri/resources/document-processing/v1` 是供 Tauri 打包的当前目标投影。构建器在私有 staging 目录内核对清单、原生库、Worker、OCR 模型和法律文件，校验成功后原子切换投影。
 
 持久缓存不入 Git，也不在 `npm run clean`/Cargo `target` 生命周期内；这是刻意的 repo-local derived cache，不读取用户级模型 cache，也不会随 App 打包。可用 `--offline` 验证全离线路径，缓存缺项时 fail closed；`--force` 只用于显式重建当前 fingerprint。构建 Worker 使用 `cargo build --locked --release --target ...`。macOS 有 signing identity 时先 codesign native 文件和 Worker；Windows 同时提供 `WINDOWS_SIGNTOOL_PATH` 与 `WINDOWS_CERTIFICATE_SHA1` 时先做 Authenticode 签名与验证。manifest 最后按签名后的实际 bytes 生成，并记录 fingerprint、每个 artifact 的来源及 signing kind/identity。
 
@@ -169,13 +168,13 @@ prepare owner 把生命周期分成三层：
 - `x86_64-unknown-linux-gnu`
 - `aarch64-unknown-linux-gnu`
 
-ONNX Runtime 官方 1.28 macOS arm64 archive 的最低系统版本是 macOS 14，且没有 macOS x64 binary；MyAgents 最低支持 macOS 13，因此两个 macOS target 都从精确 commit `da9b5e364c465de65c49d91e696cd6485270757f`、固定 recipe 与 deployment target 13.0 构建 shared library，其余 target 使用锁定官方 archive。该源码路径由 prepare owner 在 cache miss 后、任何资源网络/源码 mutation 前统一检查 Git、Python 3.10+、CMake 3.28+ 与 Apple Clang；Python 下限来自锁定 recipe 的 mandatory driver syntax 与 shared-library CMake `find_package`，不能沿用其执行顺序之后才运行的陈旧 3.8 自检。setup 与各平台 build 都在固定 Rust toolchain 就绪后、各自首个耗时下载/安装/清理/编译动作前调用同一 `--check-prerequisites` 只读预检，不复制工具规则。preflight 只以 exact target prepared cache 决定是否需要工具，不读取当前投影；已有对应 fingerprint 的有效 prepared bundle 时不要求源码工具，prepare owner 也不自动安装原生构建工具。PDFium 全部使用 `chromium/7999` 锁定 archive。安装资源同时包含 AnyDoc/Paddle/ORT/PDFium license 与 PDFium 第三方 license tree；顶层 `THIRD_PARTY_NOTICES.md` 保留组件分类。speech 使用锁定 sherpa-onnx/codec 源码及其 legal tree，构建时只从上游 archive 展开根 `CMakeLists.txt`、`LICENSE`、`cmake/` 与 `sherpa-onnx/`，显式关闭 CoreML 和 C API examples，并通过要求 CMake 3.28+ 的 App-owned native adapter 链接上述同一 CPU ORT。
+ONNX Runtime 官方 1.28 macOS arm64 archive 的最低系统版本是 macOS 14，且没有 macOS x64 binary；MyAgents 最低支持 macOS 13，因此两个 macOS target 都从精确 commit `da9b5e364c465de65c49d91e696cd6485270757f`、固定 recipe 与 deployment target 13.0 构建 shared library，其余 target 使用锁定官方 archive。该源码路径由 prepare owner 在 cache miss 后、任何资源网络/源码 mutation 前统一检查 Git、Python 3.10+、CMake 3.28+ 与 Apple Clang；Python 下限来自锁定 recipe 的 mandatory driver syntax 与 shared-library CMake `find_package`，不能沿用其执行顺序之后才运行的陈旧 3.8 自检。setup 与各平台 build 都在固定 Rust toolchain 就绪后、各自首个耗时下载/安装/清理/编译动作前调用同一 `--check-prerequisites` 只读预检，不复制工具规则。preflight 只以 exact target prepared cache 决定是否需要工具，不读取当前投影；已有对应 fingerprint 的有效 prepared bundle 时不要求源码工具，prepare owner 也不自动安装原生构建工具。PDFium 全部使用 `chromium/7999` 锁定 archive。安装资源同时包含 AnyDoc/Paddle/ORT/PDFium license 与 PDFium 第三方 license tree；顶层 `THIRD_PARTY_NOTICES.md` 保留组件分类。
 
 macOS ORT source cache 是可中断状态机：仅存在 `.git` 不代表已有可用 checkout。prepare owner 必须校准锁定 repository 的 `origin`，把 unborn/missing/wrong `HEAD` 视为 cache miss 并 fetch + detached checkout 锁定 commit；只有验证到该 commit 的 `HEAD` 才能直接复用。该恢复只适用于 App 管理的 derived source cache，不得推广到用户仓库。
 
-App 启动同步路径只解析 manifest，并校验 target/pipeline、路径、regular-file、size 与 Worker 可执行位，不读取 ORT、PDFium、OCR 模型或字典的完整正文。App ready 后先等 10 秒安静窗口，再由最低优先级 `BackgroundResourceValidation` lease 分块校验：共享 ORT 只由 `LocalInferenceRuntimeRegistry` 校验一次，Document Manager 校验 Worker/PDFium/OCR 模型/字典；Record live 到来时 chunk-level yield，稍后重新等待安静窗口再试。后台失败会阻止新的对应 admission，但不阻止 MyAgents UI 启动；Worker 启动后仍再次完整校验它实际要加载的五个资源并 fail closed。运行时不得下载、访问 Hugging Face 或使用用户 cache。
+App 启动同步路径只解析 manifest，并校验 target/pipeline、路径、regular-file、size 与 Worker 可执行位，不读取 ORT、PDFium、OCR 模型或字典的完整正文。App ready 后执行后台深度校验。Worker 启动时重新验证实际加载的五个资源。
 
-speech 的用户可移除模型权重不属于本节的 build cache，也不进入 Tauri resource projection。它们由 `SpeechModelPackManager` 在首次显式安装及后续已授权维护时写入 App data 下的版本目录；安装前仍复用本节同一 App-owned ORT identity，但下载/签名、模型最小加载、`active.json` 切换与 busy removal 由 speech domain owner 裁决。两者只共享受信任 runtime 和 compute lease，不共享 job store 或模型 activation authority。详见 [`recording_and_speech_recognition.md`](./recording_and_speech_recognition.md)。
+录音归档后由云转写任务管理器向 Hub 提交音频。相关入口与同意设置见[录音与语音转写](./recording_and_speech_recognition.md)。
 
 ## Skill 与 help 防漂移
 

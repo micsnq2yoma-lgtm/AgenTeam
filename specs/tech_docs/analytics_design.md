@@ -276,10 +276,7 @@ recovery receipts are not lost; the buffer is bounded and non-persistent.
 
 `speech_processing_finish` covers terminal Record backfill and diarization.
 `speech_attachment_job` covers accepted submit and terminal finish/cancel for
-Session-scoped Agent jobs. `speech_resource_mutation` covers explicit
-download/update/retry/remove results. All three reuse the same Rust owners and
-existing Renderer analytics transport; Worker stdout, UI buttons, and CLI
-formatting never infer success.
+Session-scoped Agent jobs. Both events use Rust job outcomes and the existing Renderer analytics transport.
 
 Floating ball:
 

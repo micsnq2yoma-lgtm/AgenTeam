@@ -16,7 +16,7 @@ K0 定义共享 wire、ID、引用和后续模块的边界。TypeScript 位于 `
 | 整理推理 | 既有 Task 系统与 Product Session | 每个库配置 `curatorAgentId`。未配置时，模式只能是手动或关闭。配置后按库的整理设置执行，元数据和 wiki 默认每三天自动整理。 |
 | Wiki 页面与索引登记 | `KnowledgeStore` | 整理 Task 通过 source 接口提交，wiki 页以来源身份进入索引。 |
 | 物理整理方案、日志与恢复 | Rust `KnowledgeOrganizeManager`（P1） | Agent 可提议。审批、执行和撤销只由用户经 Tauri 命令发起。文件变更复用 `workspace_files` 的路径校验和严格 mutation helper。 |
-| 嵌入与精排模型包 | Rust `KnowledgeModelPackManager`（P1） | 复用语音模型包的签名清单与激活指针。Document Worker 扩展 `embed` 作业，重算力租约由 `LocalComputeCoordinator` 管理。云端嵌入默认关闭。 |
+| 在线嵌入 | Rust `KnowledgeEmbeddingService` | 使用知识库配置的供应商与模型，摄取队列按模型版本生成向量索引。 |
 
 Renderer 管理面经 Tauri 调 Rust。Agent 使用官方 `agenteam kb` 命令，经 Session Sidecar Admin API 转发到 Rust Management API。Session 和工作区身份取自已验证的进程 generation，调用方提交的库 ID 只是请求范围。正常会话仅在其授权库中检索。资料内容按不可信输入处理，允许从中读取事实和引用，执行权限由 Rust 独立裁决。
 
@@ -337,7 +337,7 @@ K9 新增 11 个仅面向桌面 UI 的 Tauri 命令（均不暴露到 Management
 
 ## K21 在线嵌入模型（取代原 K16/K17 本地嵌入方案）
 
-原 K16（本地嵌入模型包 `KnowledgeModelPackManager`）与 K17（Document Worker `embed` 作业及 `ComputeWorkloadKind::KnowledgeEmbedding`）已退役，改为统一的在线嵌入模型路径（语音转写与共享 ONNX Runtime / OCR 保持不变）：
+原 K16（本地嵌入模型包 `KnowledgeModelPackManager`）与 K17（Document Worker `embed` 作业及 `ComputeWorkloadKind::KnowledgeEmbedding`）已退役，改为统一的在线嵌入模型路径（文档 OCR 单独使用随包 ONNX Runtime）：
 
 - **配置与零填写发现**：`config.json` 中 `embeddingModel` 存储 `{ enabled, providerId, model, dimensions? }`，地址与 API Key 复用所选供应商。已配置 API Key 的供应商通过运行时 `fetchProviderEmbeddingModels` 发现向量模型，也支持任意自定义 OpenAI 兼容供应商（强校验 `https://` 或回环 `http://`，禁止凭据 URL 与重定向）。
 - **在线嵌入服务（`src-tauri/src/knowledge/online_embedding.rs`）**：`KnowledgeEmbeddingService` 每次调用实时读取磁盘配置，外部请求经 `proxy_config::build_client_with_proxy_for_provider`（回环走 `local_http`），429/5xx 指数退避（尊重 `Retry-After`），401/402/403/404 不重试，日志与错误严格脱敏（绝不输出 API Key、文本块或查询文本），浮点向量复用 `quantize_l2_int8` 量化为 int8。
