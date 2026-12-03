@@ -21,6 +21,7 @@ import { useToastOptional } from '@/components/Toast';
 import WidgetRenderer from '@/components/tools/WidgetRenderer';
 import { parseWidgetTags, hasWidgetTags } from '@/components/tools/widgetTagParser';
 import Tip from '@/components/Tip';
+import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
 import { TurnFileEditSummary } from '@/components/TurnFileEditSummary';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
@@ -569,8 +570,8 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
     if (block.type === 'tool_use') {
       // Local tools can predate the explicit loading bit, so retain the legacy
       // result fallback for history compatibility.
-      const subagentRunning = block.tool?.subagentCalls?.some((call) => call.isLoading);
-      return Boolean(block.tool?.isLoading) || Boolean(subagentRunning) || !block.tool?.result;
+      const subagentRunning = hasRunningSubagentCall(block.tool);
+      return Boolean(block.tool?.isLoading) || subagentRunning || !block.tool?.result;
     }
     return false;
   });
@@ -656,6 +657,7 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
                 <Fragment key={`group-${index}`}>
                   <BlockGroup
                     blocks={item}
+                    messageId={message.id}
                     isLatestActiveSection={isLatestActiveSection}
                     isStreaming={isAssistantStreaming}
                   />

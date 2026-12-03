@@ -1,3 +1,4 @@
+import { sanitizeSubagentCalls } from '@/components/tools/subagentActivity';
 import type {
   ContentBlock,
   SubagentToolCall,
@@ -74,7 +75,7 @@ export function deriveTurnFileEdits(
       continue;
     }
     collectCompletedTool(block.tool, workspacePath, edits);
-    for (const nested of block.tool.subagentCalls ?? []) {
+    for (const nested of sanitizeSubagentCalls(block.tool).calls) {
       collectCompletedTool(nested, workspacePath, edits);
     }
   }

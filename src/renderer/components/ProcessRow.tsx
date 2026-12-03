@@ -222,7 +222,7 @@ const ProcessRow = memo(function ProcessRow({
         (isThinking && block.thinking && block.thinking.length > 0) ||
         (isTool && block.tool && (block.tool.inputJson || Object.keys(block.tool.parsedInput ?? block.tool.input ?? {}).length > 0
             || block.tool.result !== undefined || block.tool.isLoading || isToolError || isToolStopped
-            || block.tool.subagentCalls?.length || processAttachments.length > 0));
+            || block.tool.subagentCalls?.length || (block.tool.subagentCallsOmittedCount ?? 0) > 0 || processAttachments.length > 0));
 
     // 派生展开状态（无 useEffect，避免无限循环）
     // thinking 与 tool 块都默认折叠，只由用户手动点击展开。

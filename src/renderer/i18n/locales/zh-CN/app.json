@@ -170,7 +170,9 @@
     "quote": "引用"
   },
   "blockGroup": {
-    "expandAll": "展开全部"
+    "expandAll": "展开全部",
+    "renderError": "该过程卡片渲染异常，其余内容不受影响。",
+    "retry": "重试"
   },
   "agentStatus": {
     "runningCount": "{{count}} 个运行中",
