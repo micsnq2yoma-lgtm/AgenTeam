@@ -351,6 +351,7 @@ struct ManagerState {
 }
 
 struct PendingAgentJob {
+    cleanup_on_drop: bool,
     source: same_file::Handle,
     source_version: AgentSourceVersion,
     prepared_source: Option<(PathBuf, String)>,
@@ -374,7 +375,9 @@ struct AgentPublishIntent {
 
 impl Drop for PendingAgentJob {
     fn drop(&mut self) {
-        cleanup_pending_agent(self);
+        if self.cleanup_on_drop {
+            cleanup_pending_agent(self);
+        }
     }
 }
 
@@ -3604,6 +3607,7 @@ impl SpeechRecognitionManager {
             retryable: false,
         });
         terminal_job.metrics = job_metrics;
+        terminal_job.worker_generation = None;
         terminal_job.output.artifact_available = true;
         if persist_job_resolving_unknown(&self.root, &terminal_job).is_err() {
             if rollback_agent_publish(
@@ -8173,6 +8177,7 @@ mod tests {
         let source_version = agent_source_version(&source_file.metadata().unwrap());
         let source = same_file::Handle::from_file(source_file).unwrap();
         let pending = PendingAgentJob {
+            cleanup_on_drop: true,
             source,
             source_version,
             prepared_source: None,

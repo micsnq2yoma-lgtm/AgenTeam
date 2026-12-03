@@ -802,8 +802,23 @@ pub fn ensure_workspace_directory_no_follow(
 ) -> WfResult<(PathBuf, fs::File)> {
     let canonical_root = fs::canonicalize(workspace_root)
         .map_err(|e| format!("Failed to resolve workspace path: {}", e))?;
-    let lexical = if Path::new(requested).is_absolute() {
-        PathBuf::from(requested)
+    let requested_path = Path::new(requested);
+    let lexical = if requested_path.is_absolute() {
+        // Windows canonicalization adds a verbatim prefix, while the CLI and
+        // validate_workspace_root use ordinary absolute paths. Compare like
+        // forms, then walk the original canonical root with directory handles.
+        let requested = crate::commands::normalize_security_path(requested_path.to_path_buf());
+        let root = crate::commands::normalize_security_path(canonical_root.clone());
+        let relative = requested
+            .strip_prefix(root)
+            .map_err(|_| "Output path escapes the current workspace".to_string())?;
+        if relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err("Unsafe output path component".to_string());
+        }
+        canonical_root.join(relative)
     } else {
         resolve_inside_workspace(&canonical_root, requested)?
     };
