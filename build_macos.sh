@@ -482,7 +482,7 @@ for TARGET in "${BUILD_TARGETS[@]}"; do
         exit 1
     fi
 
-    echo -e "  ${CYAN}准备离线文档与语音推理资源 (${TARGET})...${NC}"
+    echo -e "  ${CYAN}准备离线文档处理资源 (${TARGET})...${NC}"
     node "${PROJECT_DIR}/scripts/prepare-native-inference.mjs" "$TARGET"
     node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET"
     codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "${PROJECT_DIR}/bundled-skills/cuse/scripts/cuse"
