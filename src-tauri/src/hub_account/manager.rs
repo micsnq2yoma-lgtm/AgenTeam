@@ -9,6 +9,9 @@
 //!   concurrent callers wait and then reuse the rotated pair, and a logout or URL
 //!   change can never be overwritten by a refresh that finishes late.
 
+#[path = "speech.rs"]
+pub mod speech;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 

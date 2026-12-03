@@ -37,6 +37,9 @@ import {
   recordingSnapshot,
   recordingStop,
   recordStartTranscription,
+  recordCancelTranscription,
+  recordCloudJob,
+  type CloudRecordJob,
   recordTimeline,
   recordSpeechProjection,
   recordTranscriptDelta,
@@ -48,6 +51,7 @@ import {
 } from '@/api/recording';
 import { recordDelete, recordGet, recordSetArchived } from '@/api/taskCenter';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import { getHubAccountStatus } from '@/config/services/hubAccountService';
 import RecordingSourceDialog from '@/components/task-center/RecordingSourceDialog';
 import { RecordWorkspacePicker } from '@/components/task-center/RecordWorkspacePicker';
 import { useToast } from '@/components/Toast';
@@ -90,6 +94,51 @@ interface Props {
   ) => () => void;
   onTitleChange?: (title: string) => void;
   onDeleted?: () => void;
+}
+
+function CloudJobProgress({ recordId }: { recordId: string }) {
+  const { t, i18n } = useTranslation('task');
+  const toast = useToast();
+  const [job, setJob] = useState<CloudRecordJob | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await recordCloudJob(recordId);
+        if (!disposed) setJob(next);
+      } catch {
+        // The durable job survives a temporarily unavailable status query.
+      }
+      if (!disposed) timer = setTimeout(() => void poll(), 2500);
+    };
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [recordId]);
+  if (!job?.cloud || !['queued', 'running', 'cancelling'].includes(job.state)) return null;
+
+  const code = job.error?.code;
+  let label = t('records.cloudQueued');
+  if (job.state === 'cancelling' || cancelling) label = t('records.cloudCancelling');
+  else if (code === 'quota_exceeded') {
+    const retry = Date.parse(job.cloud.retryAt ?? '');
+    label = Number.isFinite(retry)
+      ? t('records.cloudQuotaRetry', { time: new Date(retry).toLocaleString(i18n.language) })
+      : t('records.cloudQuota');
+  } else if (code === 'needs_relogin' || code === 'signed_out') label = t('records.cloudSpeechLogin');
+  else if (code) label = t('records.cloudWaiting');
+  else if (job.stage === 'copying') label = t('records.cloudUploading');
+  else if (job.stage === 'transcribing') label = t('records.cloudRecognizing');
+
+  return <div className="mb-3 flex items-center gap-3 text-sm">
+    <span role="status">{label}</span>
+    <button type="button" disabled={cancelling || job.state === 'cancelling'} className="underline" onClick={async () => {
+      setCancelling(true);
+      try { await recordCancelTranscription(recordId); }
+      catch { setCancelling(false); toast.error(t('records.cloudCancelFailed')); }
+    }}>{t('records.cloudCancel')}</button>
+  </div>;
 }
 
 const EMPTY_TIMELINE: RecordTimelineProjection = {
@@ -250,6 +299,7 @@ export default function RecordDetail({
     Record<number, string>
   >({});
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [speechConsentFor, setSpeechConsentFor] = useState<string | null>(null);
   const [showSourceSettings, setShowSourceSettings] = useState(false);
   const [showWorkspacePicker, setShowWorkspacePicker] = useState(false);
   const [copiedSegmentId, setCopiedSegmentId] = useState<string | null>(null);
@@ -797,21 +847,32 @@ export default function RecordDetail({
     [editingNoteId, recordId, t, toast],
   );
 
-  const handleStartTranscription = useCallback(async () => {
+  const handleStartTranscription = useCallback(async (confirmUpload = false) => {
     setBusyAction('transcribe');
     try {
+      if ((await getHubAccountStatus()).state !== 'signedIn') {
+        setSpeechConsentFor(null);
+        toast.info(t('records.cloudSpeechLogin'));
+        window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
+          detail: { section: 'hub-account' },
+        }));
+        return;
+      }
+      if (confirmUpload) {
+        await updateConfig({ cloudSpeechUploadConsent: true });
+        setSpeechConsentFor(null);
+      } else if (config.cloudSpeechUploadConsent !== true) {
+        setSpeechConsentFor(recordId);
+        return;
+      }
       await recordStartTranscription(recordId);
       await refresh();
-    } catch (error) {
-      toast.error(
-        t('records.controlFailed', {
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
+    } catch {
+      toast.error(t('records.cloudSpeechStartFailed'));
     } finally {
       setBusyAction(null);
     }
-  }, [recordId, refresh, t, toast]);
+  }, [config.cloudSpeechUploadConsent, recordId, refresh, t, toast, updateConfig]);
 
   const queueMetadataSave = useCallback(
     (title: string, tags: string[]) => {
@@ -1689,7 +1750,7 @@ export default function RecordDetail({
     !transcript &&
     !ownsCaptureSlot &&
     !processingSavedAudio &&
-    (transcriptionStatus === 'not_started' || modelPack?.usable === true);
+    !completedTranscriptionFailed;
   const canDiscuss =
     !ownsCaptureSlot &&
     ['ready', 'interrupted'].includes(captureStatus ?? '') &&
@@ -1714,7 +1775,7 @@ export default function RecordDetail({
               icon: <UndoIcon className="h-3.5 w-3.5" />,
               label: t('records.rerunTranscription'),
               onClick: () => void handleStartTranscription(),
-              disabled: !modelPack?.usable || transcriptionStatus !== 'ready'
+              disabled: transcriptionStatus !== 'ready'
                 || record?.audio?.diarizationStatus === 'queued'
                 || record?.audio?.diarizationStatus === 'running',
             }]
@@ -1774,7 +1835,6 @@ export default function RecordDetail({
       canDiscuss,
       completedTranscriptionFailed,
       handleStartTranscription,
-      modelPack?.usable,
       transcript,
       transcriptionStatus,
       handleArchive,
@@ -2173,6 +2233,9 @@ export default function RecordDetail({
             </div>
           </div>
           {processingSavedAudio && (
+            <CloudJobProgress key={recordId} recordId={recordId} />
+          )}
+          {processingSavedAudio && (
             <p className="mb-3 text-xs text-[var(--ink-muted)]">
               {t('records.transcriptSavedHint')}
             </p>
@@ -2228,26 +2291,11 @@ export default function RecordDetail({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  if (modelPack?.usable) {
-                    void handleStartTranscription();
-                    return;
-                  }
-                  window.dispatchEvent(
-                    new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                      detail: {
-                        section: 'mcp',
-                        officialToolId: 'speech-recognition',
-                      },
-                    }),
-                  );
-                }}
+                onClick={() => void handleStartTranscription()}
                 disabled={busyAction !== null}
                 className="shrink-0 font-semibold text-[var(--accent-warm)] hover:underline disabled:opacity-50"
               >
-                {modelPack?.usable
-                  ? t('records.retryTranscription')
-                  : t('records.openSpeechTool')}
+                {t('records.retryTranscription')}
               </button>
             </div>
           )}
@@ -2291,28 +2339,6 @@ export default function RecordDetail({
                 {busyAction === 'transcribe'
                   ? t('records.startingTranscription')
                   : t('records.startTranscription')}
-              </button>
-            </div>
-          ) : transcriptionStatus === 'unavailable' ? (
-            <div className="flex min-h-48 flex-col items-center justify-center rounded-[var(--radius-lg)] bg-[var(--paper-inset)] p-6 text-center">
-              <p className="max-w-sm text-sm text-[var(--ink-secondary)]">
-                {t('records.resourceRequired')}
-              </p>
-              <button
-                type="button"
-                onClick={() =>
-                  window.dispatchEvent(
-                    new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                      detail: {
-                        section: 'mcp',
-                        officialToolId: 'speech-recognition',
-                      },
-                    }),
-                  )
-                }
-                className="mt-3 text-sm font-medium text-[var(--accent-warm)] hover:underline"
-              >
-                {t('records.openSpeechTool')}
               </button>
             </div>
           ) : (
@@ -2607,6 +2633,17 @@ export default function RecordDetail({
           )}
         </aside>
       </main>
+      {speechConsentFor === recordId && (
+        <ConfirmDialog
+          title={t('records.cloudSpeechConsentTitle')}
+          message={t('records.cloudSpeechConsentMessage')}
+          confirmText={t('records.cloudSpeechConsentConfirm')}
+          disableEnterShortcut
+          loading={busyAction === 'transcribe'}
+          onConfirm={() => void handleStartTranscription(true)}
+          onCancel={() => setSpeechConsentFor(null)}
+        />
+      )}
       {showDeleteConfirm && (
         <ConfirmDialog
           title={t('records.deleteConfirmTitle')}

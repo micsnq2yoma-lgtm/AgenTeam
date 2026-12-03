@@ -990,6 +990,8 @@ export interface EmbeddingModelConfig {
 }
 
 export interface AppConfig {
+  /** Explicit, revocable permission to upload audio to the team Hub. */
+  cloudSpeechUploadConsent?: boolean;
   // Default settings for new projects
   defaultProviderId?: string;
   defaultModelSelection?: { providerId: string; model: string };
