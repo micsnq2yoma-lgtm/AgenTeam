@@ -658,8 +658,14 @@ function findProviderImageModel(
       explicitSupport === undefined
         ? lookupModelModalitySupport(model, 'image')
         : undefined;
-    const inferred =
-      fallback?.status === 'supported' && fallback.source === 'litellm';
+    // Catalog evidence (models.dev cross-provider match or LiteLLM) can only
+    // upgrade an unknown offering to "inferred"; it never excludes one.
+    const inferredSource =
+      fallback?.status === 'supported' &&
+      (fallback.source === 'litellm' || fallback.source === 'modelsdev')
+        ? fallback.source
+        : undefined;
+    const inferred = inferredSource !== undefined;
     return {
       model,
       modelName:
@@ -676,9 +682,7 @@ function findProviderImageModel(
       capabilitySource:
         explicitSupport === true
           ? declaredSource
-          : inferred
-            ? 'litellm'
-            : undefined,
+          : inferredSource,
     };
   }
   return null;
@@ -687,7 +691,8 @@ function findProviderImageModel(
 /**
  * Canonical image-helper picker data. The provider offering is authoritative:
  * explicit text-only rows are excluded, explicit image rows are declared,
- * and missing metadata remains selectable. LiteLLM can upgrade that unknown
+ * and missing metadata remains selectable. The model catalogs (models.dev /
+ * LiteLLM) can upgrade that unknown
  * state to a positive inference, but its negative/absent data never vetoes a
  * provider offering that the user may explicitly confirm.
  */

@@ -37,7 +37,7 @@ pub mod inbox;
 pub mod knowledge;
 mod keyed_lifecycle;
 pub mod legacy_upgrade;
-mod litellm_cache;
+mod model_catalog_cache;
 pub mod local_http;
 pub mod local_inference;
 pub mod logger;
@@ -76,6 +76,7 @@ pub mod runtime_launch_guard;
 pub mod search;
 pub mod session_goal;
 mod session_activity;
+mod usage_ledger;
 pub mod session_metadata;
 pub mod session_tags;
 pub mod session_transcript;
@@ -600,6 +601,7 @@ pub fn run() {
             session_metadata::cmd_list_session_metadata,
             session_activity::cmd_session_activity_snapshot,
             session_activity::cmd_acknowledge_session_result,
+            usage_ledger::cmd_usage_ledger_rows,
             cron_task::commands::cmd_get_session_cron_task,
             session_goal::commands::cmd_create_session_goal,
             session_goal::commands::cmd_get_session_goal,
@@ -1540,6 +1542,16 @@ pub fn run() {
             }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
+            // Usage ledger: the single persistence owner for per-turn token
+            // usage (usage_ledger.rs). Quota lives in subscription_quota.rs.
+            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+                let ledger = std::sync::Arc::new(usage_ledger::UsageLedger::open(
+                    data_dir.join("usage"),
+                ));
+                ledger.set_app_handle(app.handle().clone());
+                usage_ledger::set_global(std::sync::Arc::clone(&ledger));
+                app.manage(ledger);
+            }
             management_api::set_sidecar_state(sidecar_state_for_management);
 
             // The Desktop App owns one global document queue and at most one
@@ -1842,14 +1854,15 @@ pub fn run() {
             });
             ulog_info!("[App] Background update task spawned successfully");
 
-            // LiteLLM model-data cache: startup conditional check + 24h interval
-            // (gated by config.liteLLMModelDataRefresh, default on). Single owner
-            // lives in the Tauri process; the sidecar reads the cached file. See
-            // litellm_cache.rs.
+            // Model catalog cache (models.dev + LiteLLM): startup conditional
+            // check + 24h interval (gated by config.modelCatalogRefresh, legacy
+            // liteLLMModelDataRefresh, default on). Single owner lives in the
+            // Tauri process; the sidecar reads the cached files. See
+            // model_catalog_cache.rs.
             tauri::async_runtime::spawn(async move {
-                litellm_cache::start_periodic_refresh().await;
+                model_catalog_cache::start_periodic_refresh().await;
             });
-            ulog_info!("[App] LiteLLM model-data refresh task spawned");
+            ulog_info!("[App] Model catalog refresh task spawned");
 
             Ok(())
         })

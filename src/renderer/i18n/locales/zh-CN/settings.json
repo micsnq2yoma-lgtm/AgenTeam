@@ -701,6 +701,10 @@
       "saving": "保存中…",
       "save": "保存",
       "add": "添加",
+      "deprecated": "已弃用",
+      "deprecatedHint": "models.dev 将该模型标记为已弃用；仍可添加和使用，但供应商可能随时下线。",
+      "releasedAt": "发布于 {{date}}",
+      "catalogHint": "名称、模态或上下文来自 models.dev 模型目录（仅供参考，添加后以供应商和你的设置为准）",
       "modality": {
         "text": "文本",
         "image": "图片",
@@ -1931,17 +1935,17 @@
     "dialogs": {
       "vision": {
         "title": "图片理解设置",
-        "description": "选择一个已配置的模型作为读图驱动；缺少模态信息时可由 LiteLLM 推断或由你确认",
+        "description": "选择一个已配置的模型作为读图驱动；缺少模态信息时可由模型目录（models.dev / LiteLLM）推断或由你确认",
         "model": "图片理解模型",
         "selectModel": "选择模型",
         "noImageModels": "暂无可用图片模型",
         "noImageModelsWarning": "请先在模型供应商中配置 API Key，并添加一个可接收图片输入的模型。",
         "loadingModels": "正在读取可用模型…",
         "loadModelsFailed": "暂时无法读取模型能力，请稍后重试。",
-        "inferredBadge": "LiteLLM 推断",
+        "inferredBadge": "模型目录推断",
         "confirmBadge": "待确认",
-        "inferredHint": "该模型的图片能力来自 LiteLLM 数据兜底。",
-        "confirmUnknownWarning": "该模型没有声明图片能力，LiteLLM 也没有可靠结论；保存即表示你确认它支持图片输入。"
+        "inferredHint": "该模型的图片能力来自模型目录（models.dev / LiteLLM）的跨供应商推断。",
+        "confirmUnknownWarning": "该模型没有声明图片能力，模型目录也没有可靠结论；保存即表示你确认它支持图片输入。"
       },
       "builtinMcp": {
         "title": "{{name}} 设置",
@@ -2373,8 +2377,8 @@
       "backgroundAgentPermissionSuffix": "启动的后台 Agent 没有权限弹窗。「继承已授权」只放行你已点过「始终允许」的工具，其余拒绝并提示；「全自动」允许后台 Agent 使用所有非交互工具（权限更宽，请谨慎）。",
       "backgroundAgentPermissionInherit": "继承已授权",
       "backgroundAgentPermissionFullAgency": "全自动",
-      "liteLlmRefreshTitle": "模型数据自动更新（LiteLLM）",
-      "liteLlmRefreshDescription": "定期从 GitHub 拉取 LiteLLM 模型库，作为模型上下文长度的兜底数据源（启动检查 + 每日增量，未改动几乎不耗流量）。",
+      "modelCatalogRefreshTitle": "模型目录自动更新（models.dev / LiteLLM）",
+      "modelCatalogRefreshDescription": "定期拉取 models.dev 与 LiteLLM 模型目录，补全模型的显示名、上下文与输出上限、输入模态和 API 价格（只补空缺，不覆盖你或供应商填写的值；启动检查 + 每日增量，未改动几乎不耗流量）。",
       "claudeTranscriptRetentionTitle": "Claude 会话保留天数",
       "claudeTranscriptRetentionDescription": "写入 Claude Agent SDK 的 cleanupPeriodDays，用于控制本地 transcript 自动清理周期。",
       "daysUnit": "天",

@@ -1496,6 +1496,10 @@ async function routeAdminApi(
 
   // Model commands
   if (route === 'model/list') return api.handleModelList();
+  if (route === 'model/catalog')
+    return api.handleModelCatalog(
+      payload as Parameters<typeof api.handleModelCatalog>[0],
+    );
   if (route === 'model/add')
     return api.handleModelAdd(
       payload as Parameters<typeof api.handleModelAdd>[0],

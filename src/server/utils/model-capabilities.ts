@@ -11,17 +11,38 @@
  * Fix: inject env `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<N>` so SDK caps its
  * effective window estimate via `Math.min(contextWindow, N)` (autoCompact.ts:40-46).
  *
- * Data sources (in **disk-first override order** — first wins):
+ * Data sources (in **disk-first override order** — first wins, PER FIELD):
  *   1. `~/.agenteam/providers/*.json` — user-defined custom providers.
  *   2. `~/.agenteam/config.json::presetCustomModels[providerId][]` — models
  *      discovered/added by the user via the UI on preset providers.
- *   3. `PRESET_PROVIDERS` (bundled in `renderer/config/types.ts`) — fallback.
- *   4. `~/.agenteam/cache/litellm_model_prices.json` — LiteLLM community data,
- *      fetched by the Rust side on a 24h cadence. LOWEST priority in the flat,
- *      provider-unknown registry. A provider-scoped lookup only reaches this
- *      fallback when the active provider has no corresponding model row; a
- *      provider-owned row with a missing field stays unknown until discovery
- *      or explicit configuration fills it (#516).
+ *   3. `PRESET_PROVIDERS` (bundled in `shared/config-types.ts`) — fallback.
+ *   4. `~/.agenteam/cache/models_dev_api.json` — models.dev community catalog
+ *      (`models-dev-catalog.ts`), fetched by the Rust side
+ *      (`model_catalog_cache.rs`) on a 24h cadence. Two match kinds:
+ *        - exact: the active Provider is bound to a models.dev provider
+ *          (`shared/model-catalog-providers.ts`) and that listing has the
+ *          model. Provider-scoped lookups use it to fill gaps in the
+ *          provider's own row, and it is the ONLY catalog source of prices
+ *          (`lookupModelPricing`).
+ *        - fallback: the provider-stripped id across all models.dev providers.
+ *          Capabilities only, never prices; its modality evidence never vetoes
+ *          an attachment (cross-provider inference, like LiteLLM).
+ *   5. `~/.agenteam/cache/litellm_model_prices.json` — LiteLLM community data,
+ *      fetched by the same Rust cache. LOWEST priority in the flat,
+ *      provider-unknown registry. Kept alongside models.dev for one release;
+ *      it will be removed separately.
+ *
+ * A provider-scoped lookup reaches the cross-provider fallbacks (models.dev
+ * fallback, LiteLLM) only when the active provider has no corresponding model
+ * row; a provider-owned row with a missing field is filled only by that
+ * provider's exact models.dev listing, otherwise it stays unknown until
+ * discovery or explicit configuration fills it (#516).
+ *
+ * The catalogs never decide which models a Provider offers, never override a
+ * value the user or provider declared, and never enable protocol capabilities.
+ * models.dev `limit.input` is kept apart from the context window as
+ * `maxInputTokens`; `effectiveContextWindow` lets it tighten a catalog or
+ * preset window but never a user / provider declared one.
  *
  * Rationale for the order: it mirrors the `findProvider`-style disk-first
  * precedence elsewhere in admin-config. If a user pins a corrected
@@ -71,8 +92,15 @@ import { stripModelSuffix } from '../../shared/contextUsage';
 // the Sidecar bundle — is moot now that the file lives in shared/
 // where it has zero transitive deps by construction.
 import { PRESET_PROVIDERS, mergePresetModelWithCustomEntry, type PresetModelEntry } from '../../shared/config-types';
+import {
+  EMPTY_MODELS_DEV_CATALOG,
+  parseModelsDevCatalog,
+  type ModelPricing,
+  type ModelsDevCatalog,
+  type ModelsDevLookup,
+} from './models-dev-catalog';
 
-export type ModelCapabilitySource = 'preset' | 'custom' | 'discovered' | 'litellm';
+export type ModelCapabilitySource = 'preset' | 'custom' | 'discovered' | 'modelsdev' | 'litellm';
 
 /** Modality kinds we recognize. Mirrors OpenAI / OpenRouter convention. */
 export type ModalityKind = 'text' | 'image' | 'video' | 'audio';
@@ -81,10 +109,20 @@ type NonTextModalityKind = Exclude<ModalityKind, 'text'>;
 export interface ModelModalitySupportEvidence {
   supported: boolean;
   source: ModelCapabilitySource;
+  /**
+   * True when inferred from another provider's listing (models.dev fallback
+   * match). Like LiteLLM, such evidence may upgrade an unknown to
+   * "supported" but never vetoes the active provider's offering.
+   */
+  crossProvider?: boolean;
 }
 
 export interface ModelCapability {
   contextLength?: number;
+  /** Which source supplied `contextLength` (per-field merge keeps it apart from `source`). */
+  contextLengthSource?: ModelCapabilitySource;
+  /** Prompt cap when tighter than the context window (models.dev `limit.input`). */
+  maxInputTokens?: number;
   maxOutputTokens?: number;
   /**
    * Input modalities the model accepts. Currently consumed by the
@@ -127,6 +165,10 @@ const MAX_LITELLM_FILE_BYTES = 24 * 1024 * 1024;
 // `1024-x-1024/.../bedrock/...`) whose token fields are NOT chat context — those
 // MUST be filtered out or they poison the registry.
 const LITELLM_LLM_MODES = new Set(['chat', 'completion', 'responses']);
+// models.dev catalog maintained by the same Rust cache (`model_catalog_cache.rs`).
+// ~6.7MB at the end of 2026; the Rust side caps downloads at 48MB.
+const MODELS_DEV_CACHE_REL = ['.agenteam', 'cache', 'models_dev_api.json'] as const;
+const MAX_MODELS_DEV_FILE_BYTES = 48 * 1024 * 1024;
 
 /** Coerce a JSON-ish numeric field to a finite positive integer, or null. */
 function coercePositiveFinite(v: unknown): number | undefined {
@@ -219,6 +261,7 @@ function readCapability(entry: unknown, source: ModelCapabilitySource): ModelCap
   if (!ctx && !out && !mods) return null;
   return {
     contextLength: ctx,
+    ...(ctx ? { contextLengthSource: source } : {}),
     maxOutputTokens: out,
     inputModalities: mods,
     inputModalitySupport: mods ? completeModalityEvidence(mods, source) : undefined,
@@ -245,26 +288,84 @@ function mergeCapabilityInto(
   modelId: string,
   cap: ModelCapability,
 ): void {
-  const existing = map.get(modelId);
-  if (!existing) {
-    map.set(modelId, cap);
-    return;
-  }
+  map.set(modelId, mergeCapability(map.get(modelId), cap));
+}
+
+/** Pure per-field first-wins merge: `existing` has priority over `cap`. */
+function mergeCapability(existing: ModelCapability | undefined, cap: ModelCapability): ModelCapability {
+  if (!existing) return cap;
   const inputModalitySupport = Object.fromEntries(
     NON_TEXT_MODALITY_KINDS.flatMap(kind => {
       const evidence = existing.inputModalitySupport?.[kind] ?? cap.inputModalitySupport?.[kind];
       return evidence ? [[kind, evidence]] : [];
     }),
   ) as ModelCapability['inputModalitySupport'];
-  map.set(modelId, {
+  const contextLengthSource = existing.contextLength !== undefined
+    ? existing.contextLengthSource ?? existing.source
+    : cap.contextLength !== undefined ? cap.contextLengthSource ?? cap.source : undefined;
+  const maxInputTokens = existing.maxInputTokens ?? cap.maxInputTokens;
+  return {
     contextLength: existing.contextLength ?? cap.contextLength,
+    ...(contextLengthSource ? { contextLengthSource } : {}),
+    ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
     maxOutputTokens: existing.maxOutputTokens ?? cap.maxOutputTokens,
     inputModalities: existing.inputModalities ?? cap.inputModalities,
     inputModalitySupport: Object.keys(inputModalitySupport ?? {}).length > 0
       ? inputModalitySupport
       : undefined,
     source: existing.source, // keep the highest-priority source's label
-  });
+  };
+}
+
+/** Per-field merge of optional capabilities in priority order (first wins). */
+function mergeCapabilities(...caps: Array<ModelCapability | undefined>): ModelCapability | undefined {
+  let merged: ModelCapability | undefined;
+  for (const cap of caps) {
+    if (cap) merged = mergeCapability(merged, cap);
+  }
+  return merged;
+}
+
+/**
+ * The window the SDK may actually fill with prompt tokens. models.dev's
+ * `limit.input` is a hard prompt cap that can be tighter than the advertised
+ * window (e.g. 272K input in a 400K window); it tightens a preset / catalog
+ * window, but a window the user or the provider's own discovery declared stays
+ * authoritative (users pin windows deliberately, e.g. behind proxies).
+ */
+export function effectiveContextWindow(cap: ModelCapability | undefined): number | undefined {
+  if (!cap) return undefined;
+  const { contextLength, maxInputTokens } = cap;
+  if (!contextLength) return maxInputTokens;
+  if (!maxInputTokens || maxInputTokens >= contextLength) return contextLength;
+  const source = cap.contextLengthSource ?? cap.source;
+  return source === 'custom' || source === 'discovered' ? contextLength : maxInputTokens;
+}
+
+/** Project a models.dev match onto the capability shape. */
+function capabilityFromModelsDev(entry: ModelsDevLookup | undefined): ModelCapability | undefined {
+  if (!entry) return undefined;
+  const crossProvider = entry.match === 'fallback';
+  const mods = entry.inputModalities;
+  if (!entry.contextLength && !entry.maxInputTokens && !entry.maxOutputTokens && !mods) return undefined;
+  return {
+    ...(entry.contextLength ? { contextLength: entry.contextLength, contextLengthSource: 'modelsdev' as const } : {}),
+    ...(entry.maxInputTokens ? { maxInputTokens: entry.maxInputTokens } : {}),
+    ...(entry.maxOutputTokens ? { maxOutputTokens: entry.maxOutputTokens } : {}),
+    ...(mods
+      ? {
+        inputModalities: mods,
+        inputModalitySupport: Object.fromEntries(
+          NON_TEXT_MODALITY_KINDS.map(kind => [kind, {
+            supported: mods.includes(kind),
+            source: 'modelsdev' as const,
+            ...(crossProvider ? { crossProvider: true } : {}),
+          }]),
+        ) as ModelCapability['inputModalitySupport'],
+      }
+      : {}),
+    source: 'modelsdev',
+  };
 }
 
 function ingestProviderList(
@@ -509,6 +610,55 @@ function loadLiteLLMCatalogFromDisk(home: string): Map<string, ModelCapability> 
   }
 }
 
+/** Load + parse the Rust-maintained models.dev cache file. */
+function loadModelsDevCatalogFromDisk(home: string): ModelsDevCatalog {
+  const filePath = resolve(home, ...MODELS_DEV_CACHE_REL);
+  if (!existsSync(filePath)) return EMPTY_MODELS_DEV_CATALOG;
+  try {
+    const stat = statSync(filePath);
+    if (stat.size > MAX_MODELS_DEV_FILE_BYTES) {
+      console.warn(`[model-caps] skip oversize models.dev cache ${filePath} (${stat.size} bytes > ${MAX_MODELS_DEV_FILE_BYTES})`);
+      return EMPTY_MODELS_DEV_CATALOG;
+    }
+    return parseModelsDevCatalog(JSON.parse(stripBom(readFileSync(filePath, 'utf-8'))) as unknown);
+  } catch (err) {
+    console.warn('[model-caps] failed to read models.dev cache:', (err as Error)?.message ?? err);
+    return EMPTY_MODELS_DEV_CATALOG;
+  }
+}
+
+/**
+ * Flat (provider-unknown) registry: the user / discovered / preset rows plus
+ * the two catalogs, merged per field on demand in priority order
+ * custom > discovered > preset > models.dev (fallback match) > LiteLLM.
+ */
+interface CapabilityRegistry {
+  get(bareModelId: string): ModelCapability | undefined;
+  modelsDev: ModelsDevCatalog;
+}
+
+function createRegistry(
+  owned: Map<string, ModelCapability>,
+  modelsDev: ModelsDevCatalog,
+  litellm: Map<string, ModelCapability>,
+): CapabilityRegistry {
+  const resolved = new Map<string, ModelCapability | null>();
+  return {
+    modelsDev,
+    get(bare) {
+      const cached = resolved.get(bare);
+      if (cached !== undefined) return cached ?? undefined;
+      const cap = mergeCapabilities(
+        owned.get(bare),
+        capabilityFromModelsDev(modelsDev.fallback(bare)),
+        litellm.get(bare),
+      );
+      resolved.set(bare, cap ?? null);
+      return cap;
+    },
+  };
+}
+
 /**
  * Mtime-keyed cache for `buildRegistry()`.
  *
@@ -529,10 +679,11 @@ function loadLiteLLMCatalogFromDisk(home: string): Map<string, ModelCapability> 
  * original design comment.
  */
 interface RegistryCacheEntry {
-  map: Map<string, ModelCapability>;
+  registry: CapabilityRegistry;
   providersDirMtimeMs: number;     // -1 when dir absent
   configMtimeMs: number;           // -1 when file absent
   litellmFileMtimeMs: number;      // -1 when file absent; bumps when Rust writes new data (not on 304)
+  modelsDevFileMtimeMs: number;    // same contract as the LiteLLM file
   homeAtBuild: string | null;      // re-keyed on home change (test isolation)
 }
 let registryCache: RegistryCacheEntry | null = null;
@@ -545,7 +696,7 @@ function statMtimeMs(path: string): number {
   }
 }
 
-function buildRegistry(): Map<string, ModelCapability> {
+function buildRegistry(): CapabilityRegistry {
   const home = getHomeDirOrNull();
 
   const providersDir = home ? resolve(home, '.agenteam', 'providers') : '';
@@ -554,15 +705,18 @@ function buildRegistry(): Map<string, ModelCapability> {
   const providersDirMtimeMs = providersDir ? statMtimeMs(providersDir) : -1;
   const configMtimeMs = configPath ? statMtimeMs(configPath) : -1;
   const litellmFileMtimeMs = litellmPath ? statMtimeMs(litellmPath) : -1;
+  const modelsDevPath = home ? resolve(home, ...MODELS_DEV_CACHE_REL) : '';
+  const modelsDevFileMtimeMs = modelsDevPath ? statMtimeMs(modelsDevPath) : -1;
 
   if (
     registryCache &&
     registryCache.homeAtBuild === home &&
     registryCache.providersDirMtimeMs === providersDirMtimeMs &&
     registryCache.configMtimeMs === configMtimeMs &&
-    registryCache.litellmFileMtimeMs === litellmFileMtimeMs
+    registryCache.litellmFileMtimeMs === litellmFileMtimeMs &&
+    registryCache.modelsDevFileMtimeMs === modelsDevFileMtimeMs
   ) {
-    return registryCache.map;
+    return registryCache.registry;
   }
 
   const map = new Map<string, ModelCapability>();
@@ -597,22 +751,30 @@ function buildRegistry(): Map<string, ModelCapability> {
   //    discovery has filled the same modelId.
   ingestProviderList(PRESET_PROVIDERS, map, 'preset');
 
-  // 4) LiteLLM cached catalog (Rust-maintained ~/.agenteam/cache/) — LOWEST
-  //    priority. first-wins means it only fills models that custom/discovered/
-  //    preset never defined; our hand-curated presets (e.g. MiniMax 200K, which
-  //    corrects LiteLLM's wrong 1M) always win. Absent until the first fetch.
+  // 4) models.dev (fallback match) and 5) LiteLLM cached catalogs
+  //    (Rust-maintained ~/.agenteam/cache/) — merged per field on lookup, so
+  //    they only fill gaps the higher sources left: our hand-curated presets
+  //    (e.g. MiniMax 200K, which corrects LiteLLM's wrong 1M) always win, and a
+  //    higher source's incomplete (contextLength-less) entry no longer shadows
+  //    a catalog window (#338). Both are absent until the first fetch.
+  const litellm = new Map<string, ModelCapability>();
   if (home) {
     for (const [mid, cap] of loadLiteLLMCatalogFromDisk(home)) {
-      // Lowest priority: per-field merge only fills gaps the higher sources
-      // left (so a preset's hand-curated window still wins), and no longer
-      // skips a model entirely just because a higher source registered an
-      // incomplete (contextLength-less) entry for it (#338).
-      mergeCapabilityInto(map, stripModelSuffix(mid) ?? mid, cap);
+      mergeCapabilityInto(litellm, stripModelSuffix(mid) ?? mid, cap);
     }
   }
+  const modelsDev = home ? loadModelsDevCatalogFromDisk(home) : EMPTY_MODELS_DEV_CATALOG;
 
-  registryCache = { map, providersDirMtimeMs, configMtimeMs, litellmFileMtimeMs, homeAtBuild: home };
-  return map;
+  const registry = createRegistry(map, modelsDev, litellm);
+  registryCache = {
+    registry,
+    providersDirMtimeMs,
+    configMtimeMs,
+    litellmFileMtimeMs,
+    modelsDevFileMtimeMs,
+    homeAtBuild: home,
+  };
+  return registry;
 }
 
 /**
@@ -632,7 +794,7 @@ export function __resetModelCapabilityCacheForTests(): void {
 export function lookupModelContextLength(modelId: string | undefined | null): number | undefined {
   const bare = stripModelSuffix(modelId); // registry is bare-keyed (#338)
   if (!bare) return undefined;
-  return buildRegistry().get(bare)?.contextLength;
+  return effectiveContextWindow(buildRegistry().get(bare));
 }
 
 /**
@@ -667,7 +829,7 @@ export function snapshotProviderModelContextLengths(
   providerId: string | undefined | null,
 ): ModelContextLengthSnapshot {
   const capabilities = snapshotProviderModelCapabilities(modelIds, providerId);
-  return new Map(Array.from(capabilities, ([model, capability]) => [model, capability?.contextLength]));
+  return new Map(Array.from(capabilities, ([model, capability]) => [model, effectiveContextWindow(capability)]));
 }
 
 function snapshotProviderModelCapabilities(
@@ -712,9 +874,14 @@ function snapshotProviderModelCapabilities(
   const flatRegistry = buildRegistry();
   for (const bare of bareModelIds) {
     const providerOwnsModel = providerListContainsModel(providerCandidates, bare);
+    // The provider's own models.dev listing is provider-scoped evidence, so it
+    // may fill gaps in a provider-owned row; cross-provider fallbacks may not.
+    const exact = capabilityFromModelsDev(flatRegistry.modelsDev.exact(providerId, bare));
     snapshot.set(
       bare,
-      providerOwnsModel ? providerMap.get(bare) : flatRegistry.get(bare),
+      providerOwnsModel
+        ? mergeCapabilities(providerMap.get(bare), exact)
+        : mergeCapabilities(exact, flatRegistry.get(bare)),
     );
   }
   return snapshot;
@@ -735,9 +902,43 @@ export function lookupModelCapability(modelId: string | undefined | null): Model
   return buildRegistry().get(bare);
 }
 
+/**
+ * Catalog price for one (Provider, model): models.dev EXACT match only. A
+ * fallback match never prices a turn — aggregators and relays charge their
+ * own prices. Returns undefined when unknown; callers must then show no cost
+ * rather than $0.
+ */
+export function lookupModelPricing(
+  providerId: string | undefined | null,
+  modelId: string | undefined | null,
+): ModelPricing | undefined {
+  return buildRegistry().modelsDev.exact(providerId, modelId)?.pricing;
+}
+
+/**
+ * Catalog metadata for Renderer enrichment (discovery list display name,
+ * modalities, limits, release-date ordering, deprecation hint, reasoning
+ * levels, price). Exact match first, otherwise the capability-only fallback.
+ * Purely informational: callers keep provider / user values authoritative.
+ */
+export function lookupModelCatalogEntries(
+  providerId: string | undefined | null,
+  modelIds: Iterable<string>,
+): Record<string, ModelsDevLookup> {
+  const catalog = buildRegistry().modelsDev;
+  const out: Record<string, ModelsDevLookup> = {};
+  for (const modelId of modelIds) {
+    const entry = catalog.exact(providerId, modelId) ?? catalog.fallback(modelId);
+    if (entry) out[modelId] = entry;
+  }
+  return out;
+}
+
 export interface ModelModalitySupport {
   status: 'supported' | 'unsupported' | 'unknown';
   source?: ModelCapabilitySource;
+  /** Inferred from another provider's catalog listing; never a veto. */
+  crossProvider?: boolean;
 }
 
 /**
@@ -760,6 +961,7 @@ export function lookupModelModalitySupport(
     return {
       status: evidence.supported ? 'supported' : 'unsupported',
       source: evidence.source,
+      ...(evidence.crossProvider ? { crossProvider: true } : {}),
     };
   }
   if (cap?.inputModalities) {
@@ -909,8 +1111,11 @@ export function modelSupportsModality(
   providerId?: string | null,
 ): boolean {
   const evidence = lookupModelModalitySupport(modelId, kind, providerId);
-  // LiteLLM is a provider-unknown fallback. A negative row must not veto the
-  // active provider's same-named offering; only provider-owned declarations
-  // are authoritative enough to reject an attachment.
-  return evidence.status !== 'unsupported' || evidence.source === 'litellm';
+  // LiteLLM and models.dev fallback matches are provider-unknown inferences. A
+  // negative row must not veto the active provider's same-named offering;
+  // only provider-owned declarations (including the provider's own exact
+  // models.dev listing) are authoritative enough to reject an attachment.
+  return evidence.status !== 'unsupported'
+    || evidence.source === 'litellm'
+    || evidence.crossProvider === true;
 }

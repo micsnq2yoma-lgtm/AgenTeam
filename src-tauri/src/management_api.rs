@@ -128,6 +128,55 @@ async fn session_activity_handler(
     (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})))
 }
 
+/// Resolve the reporting Session from its activity credential. The lookup
+/// takes the SidecarManager lock briefly; no disk IO happens under it.
+fn usage_reporter_session(headers: &HeaderMap) -> Option<String> {
+    let token = headers
+        .get("x-myagents-session-activity-token")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| uuid::Uuid::parse_str(value).ok())?;
+    get_sidecar_state()?
+        .lock()
+        .ok()?
+        .session_for_activity_token(&token)
+}
+
+fn usage_report_response(
+    result: Result<serde_json::Value, crate::usage_ledger::ReportError>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match result {
+        Ok(body) => (StatusCode::OK, Json(body)),
+        Err(crate::usage_ledger::ReportError::Invalid(error)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"ok": false, "error": error})),
+        ),
+        Err(crate::usage_ledger::ReportError::Io(error)) => {
+            ulog_warn!("[usage-ledger] write failed: {}", error);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"ok": false, "error": "usage store write failed"})),
+            )
+        }
+    }
+}
+
+/// One successful turn's token usage (Session Sidecar → usage ledger).
+async fn usage_turn_handler(
+    headers: HeaderMap,
+    Json(report): Json<crate::usage_ledger::TurnUsageReport>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (Some(session_id), Some(ledger)) =
+        (usage_reporter_session(&headers), crate::usage_ledger::global())
+    else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
+    };
+    let ledger = Arc::clone(ledger);
+    let result = tauri::async_runtime::spawn_blocking(move || ledger.record_turn(&session_id, report))
+        .await
+        .unwrap_or_else(|error| Err(crate::usage_ledger::ReportError::Io(error.to_string())));
+    usage_report_response(result.map(|written| serde_json::json!({"ok": true, "written": written})))
+}
+
 // A bridge about to release a model request must check the current native
 // verdict. A successful check in an earlier generation may already be stale.
 #[derive(serde::Deserialize)]
@@ -371,6 +420,12 @@ pub async fn start_management_api() -> Result<u16, String> {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
+        // Usage ledger (usage_ledger.rs). Identity comes
+        // from the Session activity credential, never from the payload.
+        .route(
+            "/api/usage/turn",
+            post(usage_turn_handler).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         // Secret-bearing internal route. Identity is validated against the
         // live Session:Sidecar generation; responses are never cacheable.
         .route("/api/grok/bearer", post(grok_bearer_handler))
@@ -5748,6 +5803,32 @@ mod session_activity_tests {
             headers,
             Json(SessionActivityRequest { activity: crate::session_activity::ActivityReport::Running }),
         ).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn usage_payloads_cannot_choose_session_identity() {
+        let mut turn = serde_json::json!({
+            "turnId": "t", "runtime": "builtin", "completedAtMs": 1,
+            "source": "builtin-sdk-result", "models": [{"model": "m"}],
+        });
+        turn["sessionId"] = serde_json::json!("other");
+        assert!(serde_json::from_value::<crate::usage_ledger::TurnUsageReport>(turn).is_err());
+    }
+
+    #[tokio::test]
+    async fn usage_reports_require_a_session_activity_credential() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer external-test-token"),
+        );
+        let report: crate::usage_ledger::TurnUsageReport = serde_json::from_value(serde_json::json!({
+            "turnId": "t", "runtime": "builtin", "completedAtMs": 1,
+            "source": "builtin-sdk-result", "models": [{"model": "m", "inputTokens": 1}],
+        }))
+        .unwrap();
+        let (status, _) = usage_turn_handler(headers, Json(report)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 }
