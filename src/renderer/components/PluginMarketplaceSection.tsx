@@ -33,7 +33,7 @@ import {
   type MarketplacePlugin,
 } from '@/plugin-marketplace/catalog';
 
-type ConnectionState = 'not-installed' | 'needs-auth' | 'connecting' | 'connected';
+type ConnectionState = 'unavailable' | 'not-installed' | 'needs-auth' | 'connecting' | 'connected';
 
 const OAUTH_POLL_MS = 2000;
 const OAUTH_POLL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -96,7 +96,9 @@ export default function PluginMarketplaceSection() {
 
   const stateOf = useCallback((plugin: MarketplacePlugin): ConnectionState => {
     const id = marketplaceMcpServerId(plugin.name);
-    if (!installedIds.has(id)) return 'not-installed';
+    // An installed entry stays manageable (connect / remove) even if the
+    // catalog later marks it unavailable; only new installs are blocked.
+    if (!installedIds.has(id)) return plugin.installation === 'NOT_AVAILABLE' ? 'unavailable' : 'not-installed';
     if (connecting === id) return 'connecting';
     return oauthConnected[id] ? 'connected' : 'needs-auth';
   }, [installedIds, connecting, oauthConnected]);
@@ -136,6 +138,7 @@ export default function PluginMarketplaceSection() {
   }, [fetchStatus, stopPolling, t]);
 
   const install = useCallback(async (plugin: MarketplacePlugin) => {
+    if (plugin.installation === 'NOT_AVAILABLE') return;
     const serverId = marketplaceMcpServerId(plugin.name);
     setBusy(serverId);
     try {
@@ -269,6 +272,13 @@ function ActionButton({
       <span className={`${base} text-[var(--ink-muted)]`}>
         <LoaderIcon className="h-3.5 w-3.5 animate-spin" />
         {state === 'connecting' ? t('plugins.marketplace.state.connecting') : t('plugins.marketplace.state.working')}
+      </span>
+    );
+  }
+  if (state === 'unavailable') {
+    return (
+      <span className={`${base} text-[var(--ink-muted)]`}>
+        {t('plugins.marketplace.state.unavailable')}
       </span>
     );
   }
@@ -435,13 +445,15 @@ function MarketplaceDetailDialog({
         )}
 
         <p className="mt-4 text-xs leading-relaxed text-[var(--ink-muted)]">
-          {state === 'not-installed'
-            ? t('plugins.marketplace.detail.installHint')
-            : t('plugins.marketplace.detail.enableHint')}
+          {state === 'unavailable'
+            ? t('plugins.marketplace.detail.unavailableHint')
+            : state === 'not-installed'
+              ? t('plugins.marketplace.detail.installHint')
+              : t('plugins.marketplace.detail.enableHint')}
         </p>
 
         <div className="mt-5 flex items-center justify-between gap-3">
-          {state !== 'not-installed' ? (
+          {state !== 'not-installed' && state !== 'unavailable' ? (
             <button
               type="button"
               onClick={onUninstall}

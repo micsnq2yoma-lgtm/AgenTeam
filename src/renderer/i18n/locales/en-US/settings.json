@@ -2260,7 +2260,8 @@
       "state": {
         "connected": "Connected",
         "connecting": "Waiting for authorization…",
-        "working": "Working…"
+        "working": "Working…",
+        "unavailable": "Coming soon"
       },
       "toasts": {
         "installed": "Installed {{name}}",
@@ -2290,7 +2291,8 @@
         "auth": "Authorization",
         "oauth": "OAuth (sign in through your browser)",
         "installHint": "Installing opens your browser to authorize. Works with the built-in runtime only for now.",
-        "enableHint": "Installed. Turn it on for a workspace in Agent settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now."
+        "enableHint": "Installed. Turn it on for a workspace in Agent settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now.",
+        "unavailableHint": "This connector is still being verified and can't be installed yet."
       },
       "categories": {
         "Productivity": "Productivity",

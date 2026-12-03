@@ -31,6 +31,15 @@ vi.mock('@/config/services/mcpService', () => ({
   installMarketplaceMcpServer: (...args: unknown[]) => mocks.install(...args),
   deleteCustomMcpServer: (...args: unknown[]) => mocks.remove(...args),
 }));
+vi.mock('@/plugin-marketplace/catalog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/plugin-marketplace/catalog')>();
+  return {
+    ...actual,
+    // Mark one entry unavailable to cover the "coming soon" state.
+    BUILTIN_MARKETPLACE_PLUGINS: actual.BUILTIN_MARKETPLACE_PLUGINS.map(p =>
+      p.name === 'miro' ? { ...p, installation: 'NOT_AVAILABLE' as const } : p),
+  };
+});
 vi.mock('@/utils/openExternal', () => ({
   openExternal: (...args: unknown[]) => mocks.openExternal(...args),
 }));
@@ -111,5 +120,17 @@ describe('PluginMarketplaceSection', () => {
     const [url, init] = mocks.fetch.mock.calls[1] as [string, RequestInit];
     expect(url).toBe('/api/mcp/oauth/token');
     expect(init.method).toBe('DELETE');
+  });
+
+  it('shows an unavailable connector as coming soon without an install action', async () => {
+    const user = userEvent.setup();
+    render(<PluginMarketplaceSection />);
+    const card = screen.getByTestId('marketplace-card-miro');
+    expect(within(card).getByText('Coming soon')).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: /install/i })).toBeNull();
+    await user.click(card);
+    expect(screen.getByText(/still being verified/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /disconnect and remove/i })).toBeNull();
+    expect(mocks.install).not.toHaveBeenCalled();
   });
 });

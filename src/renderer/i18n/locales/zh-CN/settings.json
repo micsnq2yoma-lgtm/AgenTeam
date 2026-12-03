@@ -2260,7 +2260,8 @@
       "state": {
         "connected": "已连接",
         "connecting": "等待授权…",
-        "working": "处理中…"
+        "working": "处理中…",
+        "unavailable": "即将支持"
       },
       "toasts": {
         "installed": "已安装 {{name}}",
@@ -2290,7 +2291,8 @@
         "auth": "授权方式",
         "oauth": "OAuth（在浏览器中登录授权）",
         "installHint": "安装后会打开浏览器完成授权。目前只对内置 Runtime 生效。",
-        "enableHint": "已安装。在 Agent 设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。"
+        "enableHint": "已安装。在 Agent 设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。",
+        "unavailableHint": "这个连接器还在验证中，暂时不能安装。"
       },
       "categories": {
         "Productivity": "效率",
