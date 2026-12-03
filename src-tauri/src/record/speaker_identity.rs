@@ -40,7 +40,7 @@ impl RecordSpeechSourceSnapshot {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct OriginalSpeechInterval {
     pub source: AudioTrackKind,
@@ -410,11 +410,16 @@ fn effective_anchor_scopes(
     anchors: BTreeMap<u32, RecordPersonAnchor>,
     overrides: &RecordSpeakerOverrides,
     identity: &str,
+    combine_merges: bool,
 ) -> Result<BTreeMap<u32, RecordPersonAnchor>, String> {
     let exclusions = assignment_exclusions(overrides, identity);
     let mut grouped = BTreeMap::<u32, RecordPersonAnchor>::new();
     for (person, anchor) in anchors {
-        let canonical = resolve_merged_speaker(person, &overrides.merges)?;
+        let canonical = if combine_merges {
+            resolve_merged_speaker(person, &overrides.merges)?
+        } else {
+            person
+        };
         let target = grouped
             .entry(canonical)
             .or_insert_with(|| RecordPersonAnchor {
@@ -696,7 +701,8 @@ impl RecordStore {
             return Err("Record audio is unavailable".into());
         }
         let identity = audio_identity(&audio_artifacts)?;
-        let canonical_anchors = effective_anchor_scopes(person_anchors, &overrides, &identity)?;
+        let canonical_anchors =
+            effective_anchor_scopes(person_anchors, &overrides, &identity, true)?;
         Ok(RecordSpeechBaseline {
             record_id: id.into(),
             audio_identity: identity.clone(),
@@ -763,8 +769,13 @@ impl RecordStore {
             if turns.iter().any(|turn| turn.source.is_none()) {
                 return Err("New speaker observations require their source".into());
             }
-            let (person_bindings, next_person_id) =
-                bind_people(baseline, &overrides, &turns, &evidence)?;
+            let (person_bindings, next_person_id) = bind_people(
+                baseline,
+                &overrides,
+                &turns,
+                &evidence,
+                provenance.provider == "hub",
+            )?;
             let inherited_assignments =
                 inherit_assignments(&snapshot, &turns, &person_bindings, &overrides)?;
             Some(RecordDiarizationResult {
@@ -918,11 +929,94 @@ pub(super) fn validate_baseline(
     Ok(())
 }
 
+// Only an explicit edit on the same immutable audio may cross revisions. Match
+// its complete time scope to an unambiguous label, never the label value.
+fn map_manual_scopes(
+    baseline: &RecordSpeechBaseline,
+    turns: &[RecordSpeakerTurn],
+    scopes: &BTreeMap<u32, RecordPersonAnchor>,
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut intervals = Vec::new();
+    let mut invalid = BTreeSet::new();
+    for turn in turns {
+        let mapped = turn.source.and_then(|source| {
+            original_interval_for_inventory(
+                &baseline.audio_artifacts,
+                source,
+                turn.start_sample,
+                turn.end_sample,
+                true,
+            )
+        });
+        match (mapped, turn.global_speaker) {
+            (Some(span), label) => intervals.push((span, label)),
+            (None, Some(label)) => {
+                invalid.insert(label);
+            }
+            (None, None) => return BTreeMap::new(),
+        }
+    }
+    intervals.sort_unstable();
+    let mut group_start = 0;
+    let mut per_label = BTreeMap::<u32, Vec<OriginalSpeechInterval>>::new();
+    while group_start < intervals.len() {
+        let (first, first_label) = &intervals[group_start];
+        let mut end = first.end_sample;
+        let mut next = group_start + 1;
+        let mut ambiguous = false;
+        while let Some((span, label)) = intervals.get(next) {
+            if span.source != first.source || span.start_sample >= end {
+                break;
+            }
+            ambiguous |= label != first_label;
+            end = end.max(span.end_sample);
+            next += 1;
+        }
+        for (span, label) in &intervals[group_start..next] {
+            if let Some(label) = label {
+                if ambiguous {
+                    invalid.insert(*label);
+                }
+                per_label.entry(*label).or_default().push(span.clone());
+            }
+        }
+        group_start = next;
+    }
+    let scope_to_label: BTreeMap<_, _> = per_label
+        .into_iter()
+        .filter(|(label, _)| !invalid.contains(label))
+        .map(|(label, spans)| (merge_original_intervals(spans), label))
+        .collect();
+    let mut result = BTreeMap::<u32, Vec<u32>>::new();
+    for (person, anchor) in scopes {
+        if anchor.has_unresolved_activity || anchor.identity_scopes.is_empty() {
+            continue;
+        }
+        // Every part of a merge must still be identifiable.
+        let labels = if let Some(label) = scope_to_label.get(&anchor.intervals()) {
+            Some(vec![*label])
+        } else {
+            anchor
+                .identity_scopes
+                .iter()
+                .map(|scope| scope_to_label.get(scope).copied())
+                .collect::<Option<Vec<_>>>()
+        };
+        if let Some(labels) = labels {
+            for label in labels {
+                result.entry(label).or_default().push(*person);
+            }
+        }
+    }
+    result
+}
+
 fn bind_people(
     baseline: &RecordSpeechBaseline,
     overrides: &RecordSpeakerOverrides,
     turns: &[RecordSpeakerTurn],
     evidence: &[PersonMatchEvidence],
+    cloud: bool,
 ) -> Result<(BTreeMap<u32, u32>, u32), String> {
     let labels = turns
         .iter()
@@ -936,7 +1030,14 @@ fn bind_people(
         overrides.person_anchors.clone(),
         overrides,
         &baseline.audio_identity,
+        !cloud,
     )?;
+    if cloud {
+        if !evidence.is_empty() {
+            return Err("Cloud speech cannot supply acoustic evidence".into());
+        }
+        proposed = map_manual_scopes(baseline, turns, &latest_scopes);
+    }
     if evidence.len() > myagents_media_worker_protocol::record_identity::MAX_IDENTITY_PEOPLE {
         return Err("Record identity evidence exceeds the fixed limit".into());
     }
@@ -977,7 +1078,7 @@ fn bind_people(
     // its original identities. It does not need a new acoustic same-voice
     // verdict. Every current human identity scope must still have support.
     let verified_scopes =
-        effective_anchor_scopes(accepted_anchors, overrides, &baseline.audio_identity)?;
+        effective_anchor_scopes(accepted_anchors, overrides, &baseline.audio_identity, true)?;
     for (person, labels) in accepted_labels {
         let Some(verified) = verified_scopes.get(&person) else {
             continue;
