@@ -4206,6 +4206,7 @@ async function _doStartExternalSession(options: {
     cliToolsEnabled: true,
     ...await readChannelPromptOptions(),
     userCliToolsEnabled: isCliToolRegistryEnabled(),
+    capabilityCatalogEnabled: true,
     enabledOfficialToolIds,
   } as const;
   const sessionPromptOptions = async () => ({

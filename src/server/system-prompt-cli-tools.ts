@@ -25,6 +25,7 @@
 
 import type { InteractionScenario } from './system-prompt';
 import { getUserToolsPromptSection } from './utils/cli-tools-registry';
+import { getCapabilityCatalogPromptSection } from './capabilities/catalog-service';
 import {
   IMAGE_UNDERSTANDING_TOOL_ID,
   SPEECH_RECOGNITION_TOOL_ID,
@@ -265,7 +266,11 @@ export function buildSessionInboxSection(_scenario: InteractionScenario): string
  */
 export function buildCliToolsAppend(
   scenario: InteractionScenario,
-  options?: { includeUserTools?: boolean; enabledOfficialToolIds?: readonly OfficialToolId[] },
+  options?: {
+    includeUserTools?: boolean;
+    includeCapabilityCatalog?: boolean;
+    enabledOfficialToolIds?: readonly OfficialToolId[];
+  },
 ): string {
   const parts: string[] = [];
 
@@ -310,6 +315,18 @@ export function buildCliToolsAppend(
     const userTools = getUserToolsPromptSection();
     if (userTools) {
       parts.push(userTools);
+    }
+  }
+
+  // Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md) —
+  // optional external tools that are not installed yet. Only where a user is
+  // present to confirm an install: desktop and private conversations, never
+  // headless Task runs or group chats. Independent of the user tool registry's
+  // experimental gate. Like every prompt section it is fixed per session.
+  if (options?.includeCapabilityCatalog && (scenario.type === 'desktop' || isPrivateUserChannel)) {
+    const catalogSection = getCapabilityCatalogPromptSection();
+    if (catalogSection) {
+      parts.push(catalogSection);
     }
   }
 

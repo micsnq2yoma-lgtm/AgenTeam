@@ -20,6 +20,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "mcp/oauth/start": ["callbackPort","clientId","clientSecret","id","scopes"],
   "mcp/oauth/status": ["callbackPort","clientId","clientSecret","id","scopes"],
   "mcp/oauth/revoke": ["callbackPort","clientId","clientSecret","id","scopes"],
+  "capability/list": ["all"],
   "tool/add": ["dir"],
   "tool/remove": ["purge"],
   "tool/env": ["env"],

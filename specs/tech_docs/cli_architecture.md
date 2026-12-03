@@ -525,6 +525,10 @@ Speech 是官方稳定命令组，不属于 MCP，也不受用户 CLI 工具注�
 
 Rust 通过 process generation 取得会话和工作区，并用会话已持久化的知识库快照限制范围。导入和元数据写入由知识库与 Task authority 裁决。文件参数按当前工作区解析，逐段拒绝链接，读取游标绑到会话、原文版本及页或标题。参数、范围和持久化规则见 [知识库技术文档](./knowledge_base.md#k5-management-api-与-cli)。
 
+### 能力目录命令
+
+`agenteam capability` 推荐与安装目录中的可选外部工具，安装复用现有 Skill / MCP 入口，不受 CLI 工具注册表实验门控影响。见 [`capability_catalog.md`](./capability_catalog.md)。
+
 ### CLI 工具注册表实验门控
 
 用户注册 CLI 工具注册表（`agenteam tool ...`、设置页「工具箱 / CLI 工具」、`tool-creator` skill、用户工具 prompt 注入）受 `config.cliToolRegistryEnabled` 控制。该开关位于「设置 → 关于&反馈 → 实验室」，默认关闭，且不能通过通用 `agenteam config set cliToolRegistryEnabled ...` 修改，避免 AI 自行绕过人类可见的实验开关。
