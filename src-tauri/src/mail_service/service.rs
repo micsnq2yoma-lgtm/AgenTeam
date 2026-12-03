@@ -16,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::account::{MailAccount, MailAccountStore};
+use super::egress::MailEgress;
 use super::error::{MailError, MailErrorCode, MailResult};
 use super::provider::AuthKind;
 use super::transport::{
@@ -52,14 +53,22 @@ pub trait SessionFactory: Send + Sync {
 }
 
 /// The real thing: TLS to the provider's fixed host, announcing AgenTeam where
-/// the provider needs it, every socket operation gated by `admitted`.
+/// the provider needs it, every socket operation gated by the same egress the
+/// service consulted before reading the credential.
 pub struct ImapSessions {
-    admitted: Arc<dyn Fn() -> bool + Send + Sync>,
+    egress: Arc<dyn MailEgress>,
 }
 
 impl ImapSessions {
-    pub fn new(admitted: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
-        Self { admitted }
+    pub fn new(egress: Arc<dyn MailEgress>) -> Self {
+        Self { egress }
+    }
+
+    /// One admission gate per session: it asks the egress before every socket
+    /// operation and latches on the first refusal.
+    pub(super) fn gate(&self) -> Arc<Admission> {
+        let egress = self.egress.clone();
+        Admission::new(move || egress.admitted())
     }
 }
 
@@ -73,8 +82,7 @@ impl SessionFactory for ImapSessions {
                 "this sign-in method is not available yet",
             ));
         };
-        let admitted = self.admitted.clone();
-        let gate = Admission::new(move || admitted());
+        let gate = self.gate();
         let transport = ImapTransport::connect_password(
             spec.host,
             spec.port,
@@ -197,6 +205,7 @@ pub fn wrap_untrusted(account: &str, label: &str, content: &str) -> String {
 pub struct MailService {
     store: Arc<MailAccountStore>,
     sessions: Arc<dyn SessionFactory>,
+    egress: Arc<dyn MailEgress>,
     now_ms: fn() -> i64,
 }
 
@@ -205,10 +214,15 @@ fn system_now_ms() -> i64 {
 }
 
 impl MailService {
-    pub fn new(store: Arc<MailAccountStore>, sessions: Arc<dyn SessionFactory>) -> Self {
+    pub fn new(
+        store: Arc<MailAccountStore>,
+        sessions: Arc<dyn SessionFactory>,
+        egress: Arc<dyn MailEgress>,
+    ) -> Self {
         Self {
             store,
             sessions,
+            egress,
             now_ms: system_now_ms,
         }
     }
@@ -234,6 +248,9 @@ impl MailService {
     }
 
     fn open(&self, account: &MailAccount) -> MailResult<Box<dyn ImapSession>> {
+        // Restricted mode: refuse before the credential is read, the host is
+        // resolved or a socket is opened.
+        self.egress.admit_session()?;
         let secret = self.store.secret(account)?;
         debug_assert!(matches!(
             (&secret, account.auth),

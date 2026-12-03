@@ -1,6 +1,6 @@
 # 邮箱连接器
 
-> 状态：M1 进行中（切片 1 账号与凭据、切片 2 IMAP 传输、切片 3 四个动作已完成）。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。计划与决策见 `specs/handoff/mail_assistant/PLAN.md`，M0 验证结果见 `specs/handoff/mail_assistant/delivery/M0.md`（这两份在 `docs/mail-assistant-plan` / `dev/mail-m0` 分支，合入 main 后可点开）。
+> 状态：M1 进行中（切片 1 账号与凭据、切片 2 IMAP 传输、切片 3 四个动作、切片 4 限制模式出口已完成）。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。计划与决策见 `specs/handoff/mail_assistant/PLAN.md`，M0 验证结果见 `specs/handoff/mail_assistant/delivery/M0.md`（这两份在 `docs/mail-assistant-plan` / `dev/mail-m0` 分支，合入 main 后可点开）。
 
 ## 目标与边界
 
@@ -67,13 +67,21 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 - **回复草稿**：请求里只有原信所在账号、uid、正文和抄送，**没有发件人、收件人或账号覆盖字段**。发件人固定为该账号地址，收件人取原信 `Reply-To`（没有才取 `From`），原信有多个回复地址就拒绝而不猜；必带 `In-Reply-To` 与延续的 `References`；主题不重复加 `Re:`；抄送最多 10 个且按严格 ASCII 地址语法校验；正文不能为空、不含控制字符、最长 10 万字符。草稿只追加一次，结果不明（如超时）直接上报，**不重试**以免产生重复草稿。写入位置是该服务商自己的草稿箱。
 - **不可信内容**：所有带邮件内容的结果都标 `untrusted`，`wrap_untrusted` 提供固定的起止标记，供命令行输出包裹，提示 Agent 这是数据不是指令。测试里的原信带有"IGNORE ALL PREVIOUS INSTRUCTIONS"，验证它只是被原样读出，不会影响草稿的发件人、收件人和账号。
 
+## 已实现（切片 4：限制模式出口）
+
+`egress.rs` 的 `MailEgress` 有两层，和知识库在线嵌入走同一套（`ensure_model_egress_admitted()` + 3 秒内的新鲜出口 IP）：
+
+1. **会话前置检查 `admit_session()`**：`MailService` 在**读钥匙串之前**就调用，拒绝时钥匙串零读取、不解析邮箱域名、不开任何连接、不写任何文件（测试断言了这四个"零"）。每个账号的每次会话各自检查，出口恢复后下一次请求直接重新被放行，无需重启。
+2. **逐次读写检查 `admitted()`**：真实会话的 `Admission` 闸门在每次 socket 读写（含 TLS 握手）前都问一次。出口中途失效时进行中的操作以 `egress_blocked` 失败，并**锁定**：之后即使出口恢复，这个已认证的会话也不会复活，写入不会自动重试。
+- 生产实现 `HostEgress` 直接调用宿主的 `proxy_config::ensure_model_egress_admitted()` 与 `egress_restriction::fresh_exit_ip(3s)`；测试用可切换的 `FakeEgress`。
+- **已知限制（须写入设置页和用户文档）**：出口校验走的是 HTTP 路径，IMAP 走系统 TCP 路由。只配了 HTTP 代理时，邮件连接可能不经同一出口；需要严格保证的用户应使用全局代理或 TUN。产品不加额外的网关组件。
+
 ## 未实现（后续切片）
 
-1. **限制模式接入**：读凭据、解析域名、建立连接之前先过 `proxy_config::ensure_model_egress_admitted()`，并把它接成 `ImapSessions` 的准入回调；出口失效即中止进行中的会话，不自动重试写入。已知限制：出口校验走 HTTP 路径，IMAP 走系统 TCP 路由，仅配 HTTP 代理时邮件连接可能不经同一出口，需严格保证者应使用全局代理或 TUN。准入回调目前只是注入点，生产接线和"出口中途失效即中止"的测试尚未做。
-2. **Gmail OAuth（测试模式，持有人 2026-12-03 裁决）**：XOAUTH2 认证、本机回环授权、PKCE、令牌只进钥匙串、刷新与过期处理。`ImapSessions` 现在对 OAuth 账号返回 `credential_invalid`。
-3. **真机验证**：TLS 握手和真实服务商目前只有 M0 探针验证过，产品模块还没连过真实邮箱；QQ 与 Gmail 的网页端核对、QQ 是否触发异地验证也留到联调。
-4. **Management API `/api/mail/*`（只登记四个动作）、设置页账号管理、`agenteam mail` 命令组、系统技能 `agenteam-mail`**。这些属于新的通信面，进入前先和用户确认方案。
+1. **Gmail OAuth（测试模式，持有人 2026-12-03 裁决）**：XOAUTH2 认证、本机回环授权、PKCE、令牌只进钥匙串、刷新与过期处理。`ImapSessions` 现在对 OAuth 账号返回 `credential_invalid`。
+2. **真机验证**：TLS 握手和真实服务商目前只有 M0 探针验证过，产品模块还没连过真实邮箱；QQ 与 Gmail 的网页端核对、QQ 是否触发异地验证也留到联调。
+3. **Management API `/api/mail/*`（只登记四个动作）、设置页账号管理、`agenteam mail` 命令组、系统技能 `agenteam-mail`**。这些属于新的通信面，进入前先和用户确认方案。
 
 ## 测试
 
-- `cargo test --lib mail_service`：43 项（含 15 项服务层测试）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。
+- `cargo test --lib mail_service`：48 项（含 18 项服务层测试和 2 项出口测试）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。

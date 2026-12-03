@@ -17,6 +17,7 @@
 #![allow(dead_code)]
 
 pub mod account;
+pub mod egress;
 pub mod error;
 pub mod provider;
 pub mod service;

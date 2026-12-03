@@ -1,19 +1,22 @@
 //! Service-layer tests against an in-memory mail server.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mail_parser::MessageParser;
 use sha2::{Digest, Sha256};
 
 use super::account::{MailAccount, MailAccountStore};
+use super::egress::FakeEgress;
 use super::error::{MailError, MailErrorCode, MailResult};
 use super::provider::{AuthKind, Provider};
 use super::service::{
-    sanitize_file_name, wrap_untrusted, DraftRequest, MailService, SearchRequest, SessionFactory,
+    sanitize_file_name, wrap_untrusted, DraftRequest, ImapSessions, MailService, SearchRequest,
+    SessionFactory,
 };
 use super::transport::{ImapSession, MessageSummary, SearchQuery};
-use super::vault::{MailSecret, MemoryVault};
+use super::vault::{MailSecret, MailVault, MemoryVault, VaultUnavailable};
 
 const NOW_MS: i64 = 1_764_806_400_000; // 2025-12-04 00:00:00 UTC
 const PASSWORD: &str = "pw-super-secret-9";
@@ -159,19 +162,44 @@ impl ImapSession for FakeSession {
     }
 }
 
+/// Counts credential reads, to prove a refused egress never touched the keychain.
+struct CountingVault {
+    inner: MemoryVault,
+    loads: Arc<AtomicUsize>,
+}
+
+impl MailVault for CountingVault {
+    fn load(&self, id: &str) -> Result<Option<MailSecret>, VaultUnavailable> {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        self.inner.load(id)
+    }
+    fn save(&self, id: &str, secret: &MailSecret) -> Result<(), VaultUnavailable> {
+        self.inner.save(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), VaultUnavailable> {
+        self.inner.delete(id)
+    }
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     service: MailService,
     shared: Arc<Mutex<Shared>>,
     root: std::path::PathBuf,
     store: Arc<MailAccountStore>,
+    egress: Arc<FakeEgress>,
+    loads: Arc<AtomicUsize>,
 }
 
 fn fixture_with(fail_accounts: &[&str], fail_append: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
+    let loads = Arc::new(AtomicUsize::new(0));
     let store = Arc::new(MailAccountStore::new(
         dir.path().join("config.json"),
-        Arc::new(MemoryVault::default()),
+        Arc::new(CountingVault {
+            inner: MemoryVault::default(),
+            loads: loads.clone(),
+        }),
     ));
     let secret = MailSecret::Password {
         value: PASSWORD.into(),
@@ -192,11 +220,14 @@ fn fixture_with(fail_accounts: &[&str], fail_append: bool) -> Fixture {
         fail_append,
     });
     let root = dir.path().join("workspace").join("mail-attachments");
+    let egress = Arc::new(FakeEgress::open());
     Fixture {
-        service: MailService::new(store.clone(), factory).with_clock(now),
+        service: MailService::new(store.clone(), factory, egress.clone()).with_clock(now),
         shared,
         root,
         store,
+        egress,
+        loads,
         _dir: dir,
     }
 }
@@ -555,4 +586,82 @@ fn the_service_has_no_way_to_name_another_sender_or_account_for_a_draft() {
         cc,
     } = request;
     let _ = (account, mailbox, uid, body, cc);
+}
+
+#[test]
+fn a_refused_egress_stops_every_ability_before_the_keychain_or_any_connection() {
+    let f = fixture();
+    f.egress.allow_session.store(false, Ordering::SeqCst);
+
+    // Search reports the refusal per account instead of hiding it.
+    let results = f.service.search(&SearchRequest::default()).unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(
+        |r| r.error.as_ref().unwrap().code == MailErrorCode::EgressBlocked && r.messages.is_empty()
+    ));
+    for code in [
+        f.service.read("gmail-work", None, 1).unwrap_err().code,
+        f.service
+            .save_attachment("gmail-work", None, 1, 0, &f.root)
+            .unwrap_err()
+            .code,
+        f.service.draft_reply(&draft_request(1)).unwrap_err().code,
+    ] {
+        assert_eq!(code, MailErrorCode::EgressBlocked);
+    }
+    assert_eq!(
+        f.loads.load(Ordering::SeqCst),
+        0,
+        "the credential was read despite the refusal"
+    );
+    let shared = f.shared.lock().unwrap();
+    assert!(
+        shared.opened_with.is_empty(),
+        "a connection was attempted despite the refusal"
+    );
+    assert!(shared.searches.is_empty() && shared.appended.is_empty());
+    assert!(!f.root.exists(), "nothing may be written to disk");
+}
+
+#[test]
+fn each_session_is_admitted_on_its_own_and_recovery_needs_no_restart() {
+    let f = fixture();
+    f.service.search(&SearchRequest::default()).unwrap();
+    assert_eq!(
+        f.egress.session_checks.load(Ordering::SeqCst),
+        3,
+        "one admission per account session"
+    );
+    assert_eq!(f.loads.load(Ordering::SeqCst), 3);
+
+    f.egress.allow_session.store(false, Ordering::SeqCst);
+    assert_eq!(
+        f.service.read("gmail-work", None, 1).unwrap_err().code,
+        MailErrorCode::EgressBlocked
+    );
+    f.egress.allow_session.store(true, Ordering::SeqCst);
+    assert!(
+        f.service.read("gmail-work", None, 1).is_ok(),
+        "a new request after recovery is admitted afresh"
+    );
+}
+
+#[test]
+fn the_real_session_gate_follows_the_egress_and_stays_refused_once_it_refuses() {
+    let egress = Arc::new(FakeEgress::open());
+    let sessions = ImapSessions::new(egress.clone());
+    let gate = sessions.gate();
+    assert!(gate.check().is_ok());
+
+    egress.allow_traffic.store(false, Ordering::SeqCst);
+    assert!(
+        gate.check().is_err(),
+        "the exit stopped being admitted mid-session"
+    );
+    // The owner re-admitting the exit must not revive this authenticated session.
+    egress.allow_traffic.store(true, Ordering::SeqCst);
+    assert!(gate.check().is_err());
+    assert!(gate.refused());
+    // A new session gets a new gate and is admitted again.
+    assert!(sessions.gate().check().is_ok());
 }
