@@ -1,0 +1,44 @@
+{
+  "name": "airtable",
+  "version": "1.0.0",
+  "description": "List bases and tables, search records, and create or update records in Airtable.",
+  "author": {
+    "name": "Formagrid, Inc.",
+    "url": "https://www.airtable.com/"
+  },
+  "homepage": "https://www.airtable.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Airtable",
+    "shortDescription": "Read and update Airtable bases",
+    "longDescription": "List bases and tables, search records, and create or update records in Airtable.",
+    "developerName": "Formagrid, Inc.",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://www.airtable.com/",
+    "privacyPolicyURL": "https://www.airtable.com/company/privacy",
+    "termsOfServiceURL": "https://www.airtable.com/company/tos",
+    "defaultPrompt": [
+      "Find the Airtable records that need follow-up this week"
+    ],
+    "brandColor": "#FCB400",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "读取和更新 Airtable 数据表",
+        "longDescription": "列出 Base 和表格、搜索记录，在 Airtable 里新建或更新记录。",
+        "defaultPrompt": [
+          "找出本周需要跟进的 Airtable 记录"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://support.airtable.com/docs/using-the-airtable-mcp-server"
+  }
+}

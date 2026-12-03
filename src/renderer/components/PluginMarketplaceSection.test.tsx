@@ -1,0 +1,115 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { i18n } from '@/i18n';
+import type { McpServerDefinition } from '../../shared/config-types';
+import PluginMarketplaceSection from './PluginMarketplaceSection';
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  fetch: vi.fn(),
+  install: vi.fn(),
+  remove: vi.fn(),
+  refresh: vi.fn(),
+  openExternal: vi.fn(),
+  servers: [] as McpServerDefinition[],
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('@/api/apiFetch', () => ({
+  apiGetJson: (...args: unknown[]) => mocks.get(...args),
+  apiPostJson: (...args: unknown[]) => mocks.post(...args),
+  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
+}));
+vi.mock('@/components/Toast', () => ({ useToast: () => mocks.toast }));
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({ config: { mcpServers: mocks.servers }, refreshConfig: mocks.refresh }),
+}));
+vi.mock('@/config/services/mcpService', () => ({
+  installMarketplaceMcpServer: (...args: unknown[]) => mocks.install(...args),
+  deleteCustomMcpServer: (...args: unknown[]) => mocks.remove(...args),
+}));
+vi.mock('@/utils/openExternal', () => ({
+  openExternal: (...args: unknown[]) => mocks.openExternal(...args),
+}));
+
+describe('PluginMarketplaceSection', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en-US');
+    for (const fn of [mocks.get, mocks.post, mocks.fetch, mocks.install, mocks.remove, mocks.refresh, mocks.openExternal, mocks.toast.success, mocks.toast.error]) {
+      fn.mockReset();
+    }
+    mocks.servers = [];
+    mocks.get.mockResolvedValue({ success: true, status: 'disconnected' });
+    mocks.post.mockResolvedValue({ success: true, authUrl: 'https://auth.example.com/authorize' });
+  });
+
+  it('lists every built-in connector with an install action', () => {
+    render(<PluginMarketplaceSection />);
+    const card = screen.getByTestId('marketplace-card-notion');
+    expect(within(card).getByText('Notion')).toBeTruthy();
+    expect(within(card).getByRole('button', { name: /install/i })).toBeTruthy();
+    expect(screen.getByTestId('marketplace-card-linear')).toBeTruthy();
+  });
+
+  it('installs as a header-free http MCP and starts OAuth on install', async () => {
+    const user = userEvent.setup();
+    mocks.install.mockResolvedValue(undefined);
+    render(<PluginMarketplaceSection />);
+    await user.click(within(screen.getByTestId('marketplace-card-linear')).getByRole('button', { name: /install/i }));
+
+    await waitFor(() => expect(mocks.install).toHaveBeenCalledTimes(1));
+    const def = mocks.install.mock.calls[0][0] as McpServerDefinition;
+    expect(def).toMatchObject({
+      id: 'plugin-linear',
+      type: 'http',
+      url: 'https://mcp.linear.app/mcp',
+      marketplacePlugin: 'linear',
+    });
+    expect(def.headers).toBeUndefined();
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/mcp/oauth/start', {
+      serverId: 'plugin-linear',
+      serverUrl: 'https://mcp.linear.app/mcp',
+    }));
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://auth.example.com/authorize');
+  });
+
+  it('shows connect for an installed but unauthorized connector, connected once authorized', async () => {
+    mocks.servers = [
+      { id: 'plugin-notion', name: 'Notion', type: 'http', url: 'https://mcp.notion.com/mcp', isBuiltin: false, marketplacePlugin: 'notion' },
+      { id: 'plugin-sentry', name: 'Sentry', type: 'http', url: 'https://mcp.sentry.dev/mcp', isBuiltin: false, marketplacePlugin: 'sentry' },
+    ];
+    mocks.get.mockImplementation(async (url: string) => ({
+      success: true,
+      status: url.endsWith('plugin-sentry') ? 'connected' : 'disconnected',
+    }));
+    render(<PluginMarketplaceSection />);
+    expect(within(screen.getByTestId('marketplace-card-notion')).getByRole('button', { name: /connect/i })).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByTestId('marketplace-card-sentry')).getByText('Connected')).toBeTruthy());
+  });
+
+  it('revokes the token before removing the server, and keeps it if revoke fails', async () => {
+    const user = userEvent.setup();
+    mocks.servers = [
+      { id: 'plugin-notion', name: 'Notion', type: 'http', url: 'https://mcp.notion.com/mcp', isBuiltin: false, marketplacePlugin: 'notion' },
+    ];
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500 });
+    render(<PluginMarketplaceSection />);
+
+    await user.click(screen.getByTestId('marketplace-card-notion'));
+    await user.click(screen.getByRole('button', { name: /disconnect and remove/i }));
+    await user.click(screen.getByRole('button', { name: /^remove$/i }));
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
+    expect(mocks.remove).not.toHaveBeenCalled();
+
+    mocks.fetch.mockResolvedValueOnce({ ok: true, status: 200 });
+    await user.click(screen.getByRole('button', { name: /disconnect and remove/i }));
+    await user.click(screen.getByRole('button', { name: /^remove$/i }));
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('plugin-notion'));
+    const [url, init] = mocks.fetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('/api/mcp/oauth/token');
+    expect(init.method).toBe('DELETE');
+  });
+});

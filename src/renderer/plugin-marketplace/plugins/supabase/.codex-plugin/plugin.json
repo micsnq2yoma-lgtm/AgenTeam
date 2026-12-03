@@ -1,0 +1,44 @@
+{
+  "name": "supabase",
+  "version": "1.0.0",
+  "description": "Inspect Supabase projects, run SQL, manage tables, migrations and edge functions.",
+  "author": {
+    "name": "Supabase, Inc.",
+    "url": "https://supabase.com/"
+  },
+  "homepage": "https://supabase.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Supabase",
+    "shortDescription": "Manage Supabase projects and databases",
+    "longDescription": "Inspect Supabase projects, run SQL, manage tables, migrations and edge functions.",
+    "developerName": "Supabase, Inc.",
+    "category": "Coding",
+    "capabilities": [],
+    "websiteURL": "https://supabase.com/",
+    "privacyPolicyURL": "https://supabase.com/privacy",
+    "termsOfServiceURL": "https://supabase.com/terms",
+    "defaultPrompt": [
+      "Show the tables in my Supabase project and their row counts"
+    ],
+    "brandColor": "#3ECF8E",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "管理 Supabase 项目和数据库",
+        "longDescription": "查看 Supabase 项目、执行 SQL，管理表、迁移和 Edge Functions。",
+        "defaultPrompt": [
+          "列出我的 Supabase 项目里的表及行数"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://supabase.com/docs/guides/getting-started/mcp"
+  }
+}

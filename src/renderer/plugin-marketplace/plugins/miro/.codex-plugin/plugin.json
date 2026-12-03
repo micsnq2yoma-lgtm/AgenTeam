@@ -1,0 +1,44 @@
+{
+  "name": "miro",
+  "version": "1.0.0",
+  "description": "Read board content and create sticky notes, shapes and diagrams on Miro boards.",
+  "author": {
+    "name": "Miro",
+    "url": "https://miro.com/"
+  },
+  "homepage": "https://miro.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Miro",
+    "shortDescription": "Read and create content on Miro boards",
+    "longDescription": "Read board content and create sticky notes, shapes and diagrams on Miro boards.",
+    "developerName": "Miro",
+    "category": "Design",
+    "capabilities": [],
+    "websiteURL": "https://miro.com/",
+    "privacyPolicyURL": "https://miro.com/legal/privacy-policy/",
+    "termsOfServiceURL": "https://miro.com/legal/terms-of-service/",
+    "defaultPrompt": [
+      "Summarize the ideas on my latest Miro board"
+    ],
+    "brandColor": "#FFD02F",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "读取和编辑 Miro 白板",
+        "longDescription": "读取白板内容，在 Miro 白板上创建便签、图形和图表。",
+        "defaultPrompt": [
+          "总结我最近一块 Miro 白板上的想法"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.miro.com/docs/miro-mcp"
+  }
+}

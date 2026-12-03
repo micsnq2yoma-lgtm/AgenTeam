@@ -2247,6 +2247,58 @@
         "done": "✓ 安装完成",
         "failed": "✗ 安装失败"
       }
+    },
+    "marketplace": {
+      "title": "插件市场",
+      "count": "内置 {{count}} 个",
+      "description": "一键连接常用的第三方服务。安装后在浏览器里完成授权，凭据只保存在本机；之后在 Agent 设置或对话输入框的工具菜单里为需要的工作区开启。",
+      "actions": {
+        "install": "安装",
+        "connect": "连接",
+        "uninstall": "断开并移除"
+      },
+      "state": {
+        "connected": "已连接",
+        "connecting": "等待授权…",
+        "working": "处理中…"
+      },
+      "toasts": {
+        "installed": "已安装 {{name}}",
+        "oauthOpened": "已在浏览器打开 {{name}} 授权页面",
+        "connected": "{{name}} 已连接",
+        "removed": "已移除 {{name}}"
+      },
+      "errors": {
+        "install": "安装失败",
+        "oauthStart": "无法开始授权",
+        "revoke": "撤销授权失败，请稍后重试",
+        "uninstall": "移除失败"
+      },
+      "uninstall": {
+        "title": "移除 {{name}}？",
+        "message": "会删除本机保存的授权，并从所有工作区移除这个连接。之后可以重新安装。",
+        "confirm": "移除"
+      },
+      "detail": {
+        "website": "官网",
+        "docs": "文档",
+        "privacy": "隐私政策",
+        "terms": "服务条款",
+        "close": "关闭",
+        "tryAsking": "可以这样问",
+        "server": "服务地址",
+        "auth": "授权方式",
+        "oauth": "OAuth（在浏览器中登录授权）",
+        "installHint": "安装后会打开浏览器完成授权。目前只对内置 Runtime 生效。",
+        "enableHint": "已安装。在 Agent 设置或对话输入框的工具菜单里为工作区开启后，Agent 才能使用它。目前只对内置 Runtime 生效。"
+      },
+      "categories": {
+        "Productivity": "效率",
+        "Coding": "开发",
+        "Design": "设计",
+        "Research": "搜索与研究",
+        "Other": "其他"
+      }
     }
   },
   "helper": {

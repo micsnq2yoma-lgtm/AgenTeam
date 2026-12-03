@@ -2247,6 +2247,58 @@
         "done": "✓ Install complete",
         "failed": "✗ Install failed"
       }
+    },
+    "marketplace": {
+      "title": "Plugin marketplace",
+      "count": "{{count}} built in",
+      "description": "Connect common third-party services in one click. Authorize in your browser after installing; credentials stay on this device. Then turn the connection on for the workspaces that need it in Agent settings or the chat input tools menu.",
+      "actions": {
+        "install": "Install",
+        "connect": "Connect",
+        "uninstall": "Disconnect and remove"
+      },
+      "state": {
+        "connected": "Connected",
+        "connecting": "Waiting for authorization…",
+        "working": "Working…"
+      },
+      "toasts": {
+        "installed": "Installed {{name}}",
+        "oauthOpened": "Opened the {{name}} authorization page in your browser",
+        "connected": "{{name}} connected",
+        "removed": "Removed {{name}}"
+      },
+      "errors": {
+        "install": "Install failed",
+        "oauthStart": "Could not start authorization",
+        "revoke": "Could not revoke authorization. Try again later.",
+        "uninstall": "Remove failed"
+      },
+      "uninstall": {
+        "title": "Remove {{name}}?",
+        "message": "This deletes the authorization saved on this device and removes the connection from every workspace. You can install it again later.",
+        "confirm": "Remove"
+      },
+      "detail": {
+        "website": "Website",
+        "docs": "Docs",
+        "privacy": "Privacy policy",
+        "terms": "Terms of service",
+        "close": "Close",
+        "tryAsking": "Try asking",
+        "server": "Server",
+        "auth": "Authorization",
+        "oauth": "OAuth (sign in through your browser)",
+        "installHint": "Installing opens your browser to authorize. Works with the built-in runtime only for now.",
+        "enableHint": "Installed. Turn it on for a workspace in Agent settings or the chat input tools menu before an agent can use it. Works with the built-in runtime only for now."
+      },
+      "categories": {
+        "Productivity": "Productivity",
+        "Coding": "Coding",
+        "Design": "Design",
+        "Research": "Research",
+        "Other": "Other"
+      }
     }
   },
   "helper": {

@@ -165,6 +165,41 @@ export async function addCustomMcpServer(server: McpServerDefinition): Promise<v
     console.log('[configService] Custom MCP server added:', server.id);
 }
 
+/**
+ * Install a built-in marketplace connector: upsert its remote MCP definition
+ * and make it globally available in ONE locked config write, so a crash can't
+ * leave a server that exists but is invisible (or enabled but missing).
+ * Workspaces still opt in per project/agent — global availability is not
+ * per-workspace enablement.
+ */
+export function applyMarketplaceMcpInstallToConfig(
+    config: AppConfig,
+    server: McpServerDefinition,
+): AppConfig {
+    if (!server.marketplacePlugin || server.type !== 'http' || server.headers || server.env) {
+        throw new Error(`Invalid marketplace MCP definition: ${server.id}`);
+    }
+    const customServers = [...(Array.isArray(config.mcpServers) ? config.mcpServers : [])];
+    const existingIndex = customServers.findIndex(s => s.id === server.id);
+    if (existingIndex >= 0 && !customServers[existingIndex].marketplacePlugin) {
+        // Never silently replace a server the user configured by hand.
+        throw new Error(`MCP ID "${server.id}" is already used by a custom server`);
+    }
+    if (existingIndex >= 0) customServers[existingIndex] = server;
+    else customServers.push(server);
+    const enabled = new Set(Array.isArray(config.mcpEnabledServers) ? config.mcpEnabledServers : []);
+    enabled.add(server.id);
+    return { ...config, mcpServers: customServers, mcpEnabledServers: [...enabled] };
+}
+
+export async function installMarketplaceMcpServer(server: McpServerDefinition): Promise<void> {
+    if (isReservedBuiltinBrowserMcpId(server.id)) {
+        throw new Error(`MCP ID "${server.id}" is reserved by a built-in Browser tool`);
+    }
+    await atomicModifyConfig(c => applyMarketplaceMcpInstallToConfig(c, server));
+    console.log('[configService] Marketplace MCP server installed:', server.id);
+}
+
 export async function deleteCustomMcpServer(serverId: string): Promise<void> {
     const result = await apiPostJson<{ success: boolean; error?: string }>('/api/admin/mcp/remove', { id: serverId });
     if (!result.success) {

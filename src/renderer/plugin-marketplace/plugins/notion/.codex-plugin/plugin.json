@@ -1,0 +1,44 @@
+{
+  "name": "notion",
+  "version": "1.0.0",
+  "description": "Search pages and databases, read content, and create or update pages in your Notion workspace.",
+  "author": {
+    "name": "Notion Labs, Inc.",
+    "url": "https://www.notion.com/"
+  },
+  "homepage": "https://www.notion.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Notion",
+    "shortDescription": "Search and edit your Notion workspace",
+    "longDescription": "Search pages and databases, read content, and create or update pages in your Notion workspace.",
+    "developerName": "Notion Labs, Inc.",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://www.notion.com/",
+    "privacyPolicyURL": "https://www.notion.com/notion/privacy",
+    "termsOfServiceURL": "https://www.notion.com/notion/terms",
+    "defaultPrompt": [
+      "Find the Notion pages related to this task and summarize them"
+    ],
+    "brandColor": "#000000",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "搜索和编辑 Notion 工作区",
+        "longDescription": "搜索页面和数据库、读取内容，在 Notion 工作区里新建或更新页面。",
+        "defaultPrompt": [
+          "找到和这个任务相关的 Notion 页面并总结"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.notion.com/docs/mcp"
+  }
+}

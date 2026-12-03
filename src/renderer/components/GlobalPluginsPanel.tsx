@@ -39,6 +39,7 @@ import { apiGetJson, apiPostJson } from '@/api/apiFetch';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
+import PluginMarketplaceSection from '@/components/PluginMarketplaceSection';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { formatAbsoluteDateTime } from '@/i18n/format';
 import type {
@@ -268,12 +269,13 @@ export default function GlobalPluginsPanel({
           <span className="ml-2 text-sm">{t('plugins.loading')}</span>
         </div>
       ) : plugins.length === 0 ? (
-        <div className="rounded-xl bg-[var(--paper-elevated)] py-16 text-center">
-          <PluginIcon className="mx-auto h-10 w-10 text-[var(--ink-subtle)]" />
-          <p className="mt-3 text-base font-medium text-[var(--ink)]">{t('plugins.emptyTitle')}</p>
-          <p className="mt-1 text-sm text-[var(--ink-muted)]">
-            {t('plugins.emptyDescription')}
-          </p>
+        // Compact: the built-in marketplace below is the primary call to action.
+        <div className="flex items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-4 py-3">
+          <PluginIcon className="h-5 w-5 shrink-0 text-[var(--ink-subtle)]" />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[var(--ink)]">{t('plugins.emptyTitle')}</p>
+            <p className="text-sm text-[var(--ink-muted)]">{t('plugins.emptyDescription')}</p>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3">
@@ -287,6 +289,8 @@ export default function GlobalPluginsPanel({
           ))}
         </div>
       )}
+
+      <PluginMarketplaceSection />
     </div>
   );
 

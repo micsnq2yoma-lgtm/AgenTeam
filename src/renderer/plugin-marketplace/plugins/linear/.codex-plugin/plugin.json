@@ -1,0 +1,44 @@
+{
+  "name": "linear",
+  "version": "1.0.0",
+  "description": "Search, create and update Linear issues, projects and comments.",
+  "author": {
+    "name": "Linear Orbit, Inc.",
+    "url": "https://linear.app/"
+  },
+  "homepage": "https://linear.app/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Linear",
+    "shortDescription": "Plan and track issues and projects",
+    "longDescription": "Search, create and update Linear issues, projects and comments.",
+    "developerName": "Linear Orbit, Inc.",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://linear.app/",
+    "privacyPolicyURL": "https://linear.app/privacy",
+    "termsOfServiceURL": "https://linear.app/terms",
+    "defaultPrompt": [
+      "List my open Linear issues and suggest what to work on next"
+    ],
+    "brandColor": "#5E6AD2",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "规划和跟踪 Issue 与项目",
+        "longDescription": "搜索、新建和更新 Linear 的 Issue、项目和评论。",
+        "defaultPrompt": [
+          "列出我在 Linear 上未完成的 Issue，并建议下一步做什么"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://linear.app/docs/mcp"
+  }
+}

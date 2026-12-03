@@ -2744,6 +2744,12 @@ export interface McpServerDefinition {
   websiteUrl?: string; // Website for API key registration
   configHint?: string; // Help text shown in settings dialog (e.g., "去官网注册获取 API Key")
   /**
+   * Set when this custom server was installed from the built-in plugin
+   * marketplace (value = marketplace plugin name). Display/ownership metadata
+   * only: the server is an ordinary custom http MCP for every runtime path.
+   */
+  marketplacePlugin?: string;
+  /**
    * Platforms this preset supports. Undefined = all platforms.
    * Values match `process.platform` / `NodeJS.Platform`
    * (`'darwin' | 'win32' | 'linux'`). Presets with a set platforms list are

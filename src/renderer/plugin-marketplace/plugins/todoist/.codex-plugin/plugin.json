@@ -1,0 +1,44 @@
+{
+  "name": "todoist",
+  "version": "1.0.0",
+  "description": "Read, add, complete and reschedule tasks and projects in Todoist.",
+  "author": {
+    "name": "Doist",
+    "url": "https://www.todoist.com/"
+  },
+  "homepage": "https://www.todoist.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Todoist",
+    "shortDescription": "Manage your Todoist tasks",
+    "longDescription": "Read, add, complete and reschedule tasks and projects in Todoist.",
+    "developerName": "Doist",
+    "category": "Productivity",
+    "capabilities": [],
+    "websiteURL": "https://www.todoist.com/",
+    "privacyPolicyURL": "https://doist.com/privacy",
+    "termsOfServiceURL": "https://doist.com/terms-of-service",
+    "defaultPrompt": [
+      "What is on my Todoist list for today?"
+    ],
+    "brandColor": "#E44332",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "管理 Todoist 待办",
+        "longDescription": "读取、新增、完成和改期 Todoist 里的任务与项目。",
+        "defaultPrompt": [
+          "我今天在 Todoist 上有哪些待办？"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developer.todoist.com/"
+  }
+}

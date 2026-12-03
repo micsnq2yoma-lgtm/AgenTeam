@@ -1,0 +1,44 @@
+{
+  "name": "sentry",
+  "version": "1.0.0",
+  "description": "Look up Sentry issues, events and stack traces to diagnose production errors.",
+  "author": {
+    "name": "Functional Software, Inc.",
+    "url": "https://sentry.io/"
+  },
+  "homepage": "https://sentry.io/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Sentry",
+    "shortDescription": "Investigate errors and performance issues",
+    "longDescription": "Look up Sentry issues, events and stack traces to diagnose production errors.",
+    "developerName": "Functional Software, Inc.",
+    "category": "Coding",
+    "capabilities": [],
+    "websiteURL": "https://sentry.io/",
+    "privacyPolicyURL": "https://sentry.io/privacy/",
+    "termsOfServiceURL": "https://sentry.io/terms/",
+    "defaultPrompt": [
+      "Show the most frequent unresolved Sentry errors this week"
+    ],
+    "brandColor": "#362D59",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "排查线上错误和性能问题",
+        "longDescription": "查询 Sentry 的 Issue、事件和堆栈，定位线上错误。",
+        "defaultPrompt": [
+          "列出本周出现最多、尚未解决的 Sentry 错误"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://docs.sentry.io/product/sentry-mcp/"
+  }
+}

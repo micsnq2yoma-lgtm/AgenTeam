@@ -1,0 +1,44 @@
+{
+  "name": "cloudflare",
+  "version": "1.0.0",
+  "description": "Query and manage Cloudflare accounts, Workers, DNS records and other resources through the official Cloudflare API MCP server.",
+  "author": {
+    "name": "Cloudflare, Inc.",
+    "url": "https://www.cloudflare.com/"
+  },
+  "homepage": "https://www.cloudflare.com/",
+  "keywords": [
+    "connector",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Cloudflare",
+    "shortDescription": "Manage Workers, DNS and other Cloudflare resources",
+    "longDescription": "Query and manage Cloudflare accounts, Workers, DNS records and other resources through the official Cloudflare API MCP server.",
+    "developerName": "Cloudflare, Inc.",
+    "category": "Coding",
+    "capabilities": [],
+    "websiteURL": "https://www.cloudflare.com/",
+    "privacyPolicyURL": "https://www.cloudflare.com/privacypolicy/",
+    "termsOfServiceURL": "https://www.cloudflare.com/website-terms/",
+    "defaultPrompt": [
+      "List my Cloudflare Workers and their latest deployments"
+    ],
+    "brandColor": "#F38020",
+    "logo": "./assets/logo.svg",
+    "screenshots": [],
+    "localizations": {
+      "zh-CN": {
+        "shortDescription": "管理 Workers、DNS 等 Cloudflare 资源",
+        "longDescription": "通过 Cloudflare 官方 API MCP 查询和管理账号、Workers、DNS 记录等资源。",
+        "defaultPrompt": [
+          "列出我的 Cloudflare Workers 及最近一次部署"
+        ]
+      }
+    }
+  },
+  "x-agenteam": {
+    "docsURL": "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+  }
+}

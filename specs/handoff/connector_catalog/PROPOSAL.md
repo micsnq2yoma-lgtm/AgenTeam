@@ -1,6 +1,6 @@
 # 方案：连接器目录（一键连接第三方服务）
 
-> 2026-12-03 草案，待用户确认 §6 的决策点。本文合并了对 Paperclip 开源仓库的代码级通读结论（`paperclipai/paperclip`，读取时的提交为 `4363be6`，MIT 许可）。
+> 2026-12-03：用户已按推荐确认 §6 的 1–4 项；第 5 项（Hub 团队策略）暂不做。第一批内置插件市场已按 §7 实现。本文合并了对 Paperclip 开源仓库的代码级通读结论（`paperclipai/paperclip`，读取时的提交为 `4363be6`，MIT 许可）。
 
 ## 1. 目标
 
@@ -130,10 +130,44 @@ Hub **不持有任何人的 token**，符合 Hub 的原则。
 
 每个阶段的验收沿用 Paperclip 的模板：连接、配置、授权、执行、撤销、审计，再加越权测试。具体用例在拆任务时写进 `tasks.md`。
 
-## 6. 需要你决定的
+## 6. 已定决策
 
-1. **凭据由谁持有。** 推荐 **Rust 持有**：钥匙串读写已在 Rust 的 Hub 账号模块里实现，Node 在注入授权头时通过现有的管理接口取一次性结果，这是新的跨进程读取路径。备选是 Node 直接读写钥匙串，不需要新路径，但 Node 要多一个原生依赖。
-2. **第一批上线范围。** 推荐 10–15 个经过实测的条目：Notion、Linear、Sentry、Cloudflare、Jira/Confluence、Supabase、Airtable、Todoist、Miro、Tavily，加上现有预设（GitHub、飞书、高德、Figma）。
+1. **凭据由 Rust 持有**（系统钥匙串，与 Hub 账号一致）。属于 C2，需要新的跨进程读取路径，实现前单独评审接口；在此之前沿用 `mcp-oauth` 的本地 0600 文件。
+2. **第一批上线范围**：Notion、Linear、Sentry、Cloudflare、Jira/Confluence、Supabase、Airtable、Todoist、Miro、Tavily，另保留现有预设（GitHub、飞书、高德、Figma）。
 3. **Google / Microsoft / Slack 先走方案 A**（用户自带 OAuth 应用），暂不申请审核。
-4. **第一阶段只支持内置 Runtime**，外部 Runtime 后续单独讨论。
-5. **是否要 Hub 团队连接器策略**（C5），还是先不做。
+4. **第一阶段只支持内置 Runtime**。
+5. **Hub 团队连接器策略（C5）暂不做。**
+
+## 7. 第一批实现：内置插件市场（C1 的第一刀）
+
+用户要求把连接器放进"设置 → 技能与工具 → 插件"，格式参考 Codex。
+
+### 7.1 数据（Codex 插件格式）
+
+位于 `src/renderer/plugin-marketplace/`：
+
+- `.agents/plugins/marketplace.json`：市场索引，字段与 Codex 一致（`source.local`、`policy.installation`、`policy.authentication: ON_INSTALL`、`category`）。
+- `plugins/<name>/.codex-plugin/plugin.json`：清单与 `interface` 展示信息（名称、简介、开发者、分类、官网 / 隐私 / 条款链接、示例提问、品牌色、logo）。
+  - 本地化放在 `interface.localizations["zh-CN"]`，文档链接放在 `x-agenteam.docsURL`，这两项是我们的扩展。
+- `plugins/<name>/.mcp.json`：一个 `type: http` 的远程 MCP 地址，不允许 headers / env / 凭据。
+- `plugins/<name>/assets/logo.*`：来自 Lobe Icons（MIT，经 Paperclip 取得），许可随包放在 `legal/LOBE-ICONS-LICENSE.txt`。
+
+文案由我们自己撰写，没有复制 Codex 或 Paperclip 的描述。`catalog.ts` 显式导入这些文件并逐条校验：只允许 https、URL 不带凭据 / 查询参数、清单名与索引一致。测试会检查磁盘目录、索引和导入列表三者一致。
+
+### 7.2 安装为什么不写插件目录
+
+内置 SDK 会自己连接插件 `.mcp.json` 里的服务，但**不会替插件里的远程 MCP 走 OAuth 授权**（`sdk.d.ts` 只暴露 `needs-auth` 状态），而 AgenTeam 的 `mcp-oauth` 只给 AgenTeam 自己配置的 MCP 注入授权头。所以第一批纯连接器插件安装时：
+
+1. 把远程 MCP 写成一个普通的自定义 http MCP（id `plugin-<name>`，带 `marketplacePlugin` 标记），并在同一次加锁写盘里设为全局可用；手工配置过的同 id 服务不会被覆盖。
+2. 立即调用现有的 `/api/mcp/oauth/start`（DCR + PKCE），在浏览器里授权。
+3. 各工作区 / Agent 仍需在现有 MCP 菜单里单独开启（默认拒绝）。
+4. 移除时先撤销 OAuth token，成功后再走现有的 MCP 删除级联；撤销失败则保留条目，方便重试。
+
+没有新的进程、通信方式或状态 owner：配置仍由 config.json 的写入路径负责，授权仍由 `mcp-oauth` 负责。以后带 skills 的插件，再把 skills 部分交给现有的 Plugin Store 安装。
+
+### 7.3 尚未完成
+
+- **十个连接器都没有实测授权流程**：开发环境不能访问外网，也不能代登录用户账号。按 §4.1，需要逐个实测连接、列工具、调用、撤销；失败的条目改成 `installation: NOT_AVAILABLE` 或修正地址。
+- 凭据仍在 `~/.agenteam/mcp_oauth_state.json`（0600，明文），等 C2 迁入钥匙串。
+- 工具读 / 写分级（C3）、外部 Runtime 支持都还没有做。
+- GitHub（官方远程 MCP 不支持动态注册）和 Figma（只允许白名单客户端）的 OAuth 不能直接一键授权，继续用现有预设（PAT / 本地）。
