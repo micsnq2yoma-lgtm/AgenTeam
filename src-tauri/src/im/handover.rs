@@ -785,23 +785,7 @@ pub(super) async fn handover_session_to_channel<R: Runtime>(
     ulog_info!("[handover] step1 channel resolved");
 
     let req_workspace = PathBuf::from(&workspacePath);
-    // #320 family: use the canonical workspace-path identity (drive-letter case
-    // fold + trailing-slash trim), not a separator-only fold — a Windows agent
-    // workspace `C:\Users\...` vs request `c:/users/.../` must still match.
-    if crate::cron_task::normalize_path(&agent_workspace)
-        != crate::cron_task::normalize_path(&req_workspace.to_string_lossy())
-    {
-        ulog_warn!(
-            "[handover] workspace mismatch: agent={} request={}",
-            agent_workspace,
-            req_workspace.display()
-        );
-        return Err(format!(
-            "Workspace mismatch: agent workspace = {}, session workspace = {}",
-            agent_workspace,
-            req_workspace.display(),
-        ));
-    }
+    check_handover_workspace_match(&agent_workspace, &req_workspace)?;
 
     // ----- 2. Pick the chat to take over. The desktop UI now passes an
     // explicit peer `sessionKey`, so a Feishu bot with both private and group
@@ -1244,3 +1228,43 @@ pub async fn cmd_handover_session_to_channel<R: Runtime>(
 // AnyAdapter::send_message is on `ImAdapter` — pull the trait into scope so
 // `adapter.send_message(...)` resolves on `Arc<AnyAdapter>` in §6 above.
 use super::adapter::ImAdapter;
+
+/// Plan A preserves the workspace isolation invariant: handover must reject any
+/// Session whose workspace does not match the Channel's current Agent workspace.
+pub(super) fn check_handover_workspace_match(
+    agent_workspace: &str,
+    req_workspace: &std::path::Path,
+) -> Result<(), String> {
+    // #320 family: use the canonical workspace-path identity (drive-letter case
+    // fold + trailing-slash trim), not a separator-only fold — a Windows agent
+    // workspace `C:\Users\...` vs request `c:/users/.../` must still match.
+    if crate::cron_task::normalize_path(agent_workspace)
+        != crate::cron_task::normalize_path(&req_workspace.to_string_lossy())
+    {
+        ulog_warn!(
+            "[handover] workspace mismatch: agent={} request={}",
+            agent_workspace,
+            req_workspace.display()
+        );
+        return Err(format!(
+            "Workspace mismatch: agent workspace = {}, session workspace = {}",
+            agent_workspace,
+            req_workspace.display(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod workspace_constraint_tests {
+    use super::*;
+
+    #[test]
+    fn handover_rejects_old_project_session_after_channel_switches_to_new_project() {
+        let old_session_workspace = PathBuf::from("/workspaces/project-a");
+        let err = check_handover_workspace_match("/workspaces/project-b", &old_session_workspace)
+            .unwrap_err();
+        assert!(err.starts_with("Workspace mismatch:"));
+        assert!(check_handover_workspace_match("/workspaces/project-b/", PathBuf::from("/workspaces/project-b").as_path()).is_ok());
+    }
+}

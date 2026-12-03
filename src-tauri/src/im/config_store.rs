@@ -90,18 +90,76 @@ struct ArchivedAgentWorkspaces {
     paths: std::collections::HashSet<String>,
 }
 
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PartialProjectEntry {
-    id: Option<String>,
-    agent_id: Option<String>,
-    path: Option<String>,
-    archived_at: Option<String>,
+pub(super) struct PartialProjectEntry {
+    pub(super) id: Option<String>,
     #[serde(default)]
-    purpose: Option<String>,
+    pub(super) name: Option<String>,
+    #[serde(default)]
+    pub(super) display_name: Option<String>,
+    pub(super) agent_id: Option<String>,
+    pub(super) path: Option<String>,
+    pub(super) archived_at: Option<String>,
+    #[serde(default)]
+    pub(super) hidden: Option<bool>,
+    #[serde(default)]
+    pub(super) internal: Option<bool>,
+    #[serde(default)]
+    pub(super) purpose: Option<String>,
 }
 
-fn read_projects_for_agent_projection() -> Vec<PartialProjectEntry> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SwitchableProjectInfo {
+    pub project_id: String,
+    pub project_name: String,
+    pub agent_id: String,
+    pub workspace_path: String,
+}
+
+pub(super) fn project_display_name(project: &PartialProjectEntry) -> String {
+    if let Some(name) = project
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return name.to_string();
+    }
+    if let Some(name) = project
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return name.to_string();
+    }
+    if let Some(path) = project
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(leaf) = std::path::Path::new(path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return leaf.to_string();
+        }
+        return path.to_string();
+    }
+    project
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("未命名项目")
+        .to_string()
+}
+
+pub(super) fn read_projects_for_agent_projection() -> Vec<PartialProjectEntry> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
@@ -129,6 +187,392 @@ pub(crate) fn project_id_for_agent(agent_id: &str) -> Option<String> {
         .filter(|id| !id.is_empty());
     let project_id = matches.next()?;
     matches.next().is_none().then_some(project_id)
+}
+
+pub(super) fn project_info_for_agent_in(
+    projects: &[PartialProjectEntry],
+    agent_id: &str,
+) -> Option<SwitchableProjectInfo> {
+    let mut matches = projects
+        .iter()
+        .filter(|project| project.agent_id.as_deref() == Some(agent_id));
+    let project = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let project_id = project
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let workspace_path = project
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    Some(SwitchableProjectInfo {
+        project_id,
+        project_name: project_display_name(project),
+        agent_id: agent_id.to_string(),
+        workspace_path,
+    })
+}
+
+pub(super) fn project_info_for_agent(agent_id: &str) -> Option<SwitchableProjectInfo> {
+    project_info_for_agent_in(&read_projects_for_agent_projection(), agent_id)
+}
+
+/// List Projects eligible for IM `/project` switching, reusing the same
+/// archive, duplicate-path, and Agent claim-conflict rules as workspace
+/// projection. Hidden/archived projects still participate in conflict
+/// detection per architecture §2.1, then are excluded from selectable targets.
+pub(super) fn list_switchable_projects_with(
+    projects: &[PartialProjectEntry],
+    config: &serde_json::Value,
+) -> Vec<SwitchableProjectInfo> {
+    let mut claims = std::collections::HashMap::<String, Vec<usize>>::new();
+    let mut projects_by_path = std::collections::HashMap::<String, Option<usize>>::new();
+    let mut conflicted_project_indices = std::collections::HashSet::<usize>::new();
+
+    for (index, project) in projects.iter().enumerate() {
+        if let Some(agent_id) = project
+            .agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            claims.entry(agent_id.to_string()).or_default().push(index);
+        }
+        if let Some(path) = project
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            let identity = crate::cron_task::normalize_path(path);
+            if let Some(existing) = projects_by_path.get(&identity) {
+                if let Some(existing_index) = existing {
+                    conflicted_project_indices.insert(*existing_index);
+                }
+                conflicted_project_indices.insert(index);
+                projects_by_path.insert(identity, None);
+            } else {
+                projects_by_path.insert(identity, Some(index));
+            }
+        }
+    }
+
+    // Track healthy, non-duplicate Agent entries from config.json.
+    let mut agent_counts = std::collections::HashMap::<String, usize>::new();
+    let mut healthy_agents = std::collections::HashSet::<String>::new();
+    for agent_val in config
+        .get("agents")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = agent_val
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            *agent_counts.entry(id.to_string()).or_insert(0) += 1;
+            if serde_json::from_value::<types::AgentConfigRust>(agent_val.clone()).is_ok() {
+                healthy_agents.insert(id.to_string());
+            }
+        }
+    }
+
+    let mut result = Vec::new();
+    let mut seen_project_ids = std::collections::HashSet::<String>::new();
+    for (index, project) in projects.iter().enumerate() {
+        if project.hidden == Some(true) || project.internal == Some(true) {
+            continue;
+        }
+        if project
+            .archived_at
+            .as_deref()
+            .is_some_and(|ts| !ts.trim().is_empty())
+        {
+            continue;
+        }
+        if conflicted_project_indices.contains(&index) {
+            continue;
+        }
+        let Some(project_id) = project
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if !seen_project_ids.insert(project_id.to_string()) {
+            continue;
+        }
+        let Some(workspace_path) = project
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        else {
+            continue;
+        };
+        let Some(agent_id) = project
+            .agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if claims.get(agent_id).is_none_or(|c| c.len() != 1) {
+            continue;
+        }
+        if agent_counts.get(agent_id) != Some(&1) || !healthy_agents.contains(agent_id) {
+            continue;
+        }
+        result.push(SwitchableProjectInfo {
+            project_id: project_id.to_string(),
+            project_name: project_display_name(project),
+            agent_id: agent_id.to_string(),
+            workspace_path: workspace_path.to_string(),
+        });
+    }
+    result
+}
+
+pub(super) fn list_switchable_projects_from_disk() -> Result<Vec<SwitchableProjectInfo>, String> {
+    let home = dirs::home_dir().ok_or("Home directory unavailable")?;
+    let config = crate::config_io::read_config_json(&home.join(".agenteam").join("config.json"))?;
+    let projects = read_projects_for_agent_projection();
+    Ok(list_switchable_projects_with(&projects, &config))
+}
+
+pub(super) fn channel_owner_agent_in_value(
+    config: &serde_json::Value,
+    channel_id: &str,
+) -> Option<String> {
+    for agent in config
+        .get("agents")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(agent_id) = agent.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let has_channel = agent
+            .get("channels")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|channels| {
+                channels
+                    .iter()
+                    .any(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
+            });
+        if has_channel {
+            return Some(agent_id.to_string());
+        }
+    }
+    None
+}
+
+fn non_empty_str_field<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn channel_platform_tag(channel: &serde_json::Value) -> Option<&str> {
+    non_empty_str_field(channel, "type").or_else(|| non_empty_str_field(channel, "platform"))
+}
+
+/// Detect whether two channels carry the same platform credentials so switching
+/// never produces duplicate competing connections under one Agent.
+pub(super) fn channels_share_credentials(
+    a: &serde_json::Value,
+    b: &serde_json::Value,
+) -> bool {
+    let (Some(pa), Some(pb)) = (channel_platform_tag(a), channel_platform_tag(b)) else {
+        return false;
+    };
+    if pa != pb {
+        return false;
+    }
+    match pa {
+        "telegram" => {
+            matches!(
+                (
+                    non_empty_str_field(a, "botToken"),
+                    non_empty_str_field(b, "botToken")
+                ),
+                (Some(ta), Some(tb)) if ta == tb
+            )
+        }
+        "feishu" => {
+            matches!(
+                (
+                    non_empty_str_field(a, "feishuAppId"),
+                    non_empty_str_field(b, "feishuAppId")
+                ),
+                (Some(fa), Some(fb)) if fa == fb
+            )
+        }
+        "dingtalk" => {
+            matches!(
+                (
+                    non_empty_str_field(a, "dingtalkClientId"),
+                    non_empty_str_field(b, "dingtalkClientId")
+                ),
+                (Some(da), Some(db)) if da == db
+            )
+        }
+        other if other.starts_with("openclaw:") => {
+            let plugin_a = non_empty_str_field(a, "openclawPluginId");
+            let plugin_b = non_empty_str_field(b, "openclawPluginId");
+            if plugin_a.is_some() && plugin_b.is_some() && plugin_a != plugin_b {
+                return false;
+            }
+            let cfg_a = a.get("openclawPluginConfig").and_then(serde_json::Value::as_object);
+            let cfg_b = b.get("openclawPluginConfig").and_then(serde_json::Value::as_object);
+            match (cfg_a, cfg_b) {
+                (Some(oa), Some(ob)) if !oa.is_empty() && !ob.is_empty() => {
+                    if oa == ob {
+                        return true;
+                    }
+                    const CRED_KEYS: &[&str] = &[
+                        "appId",
+                        "botId",
+                        "token",
+                        "botToken",
+                        "corpId",
+                        "clientId",
+                        "accountId",
+                    ];
+                    CRED_KEYS.iter().any(|key| {
+                        matches!(
+                            (
+                                oa.get(*key).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()),
+                                ob.get(*key).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+                            ),
+                            (Some(va), Some(vb)) if va == vb
+                        )
+                    })
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Atomically move a channel entry from `source_agent_id` to `target_agent_id`
+/// inside an already-locked `config.json` document.
+///
+/// Preserves channel ID, credentials, access/allowedUsers, groupPermissions,
+/// and messageDeliveryMode verbatim; drops source-scoped `peerProfiles` and
+/// clears source `lastActivePrivateTarget` / `lastActiveChannel` if they point
+/// at the moved channel.
+pub(super) fn move_channel_between_agents_in_value(
+    config: &mut serde_json::Value,
+    source_agent_id: &str,
+    target_agent_id: &str,
+    channel_id: &str,
+) -> Result<(), String> {
+    if source_agent_id == target_agent_id {
+        return Err("目标项目与当前项目相同，无需切换。".into());
+    }
+    let agents = config
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| "配置中未找到 Agent 列表".to_string())?;
+
+    let source_idx = agents
+        .iter()
+        .position(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(source_agent_id))
+        .ok_or_else(|| "源项目对应的 Agent 不存在".to_string())?;
+    let target_idx = agents
+        .iter()
+        .position(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(target_agent_id))
+        .ok_or_else(|| "目标项目对应的 Agent 不存在".to_string())?;
+
+    let channel_entry = agents[source_idx]
+        .get("channels")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|channels| {
+            channels
+                .iter()
+                .find(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
+                .cloned()
+        })
+        .ok_or_else(|| "项目列表已变化，请重新发送 /project".to_string())?;
+
+    if let Some(target_channels) = agents[target_idx]
+        .get("channels")
+        .and_then(serde_json::Value::as_array)
+    {
+        for existing in target_channels {
+            if existing.get("id").and_then(serde_json::Value::as_str) == Some(channel_id) {
+                return Err("目标项目已存在同一渠道 ID，无法切换。".into());
+            }
+            if channels_share_credentials(existing, &channel_entry) {
+                return Err("目标项目已绑定相同凭据的机器人渠道，无法切换。".into());
+            }
+        }
+    }
+
+    // Remove from source agent
+    if let Some(source_channels) = agents[source_idx]
+        .get_mut("channels")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        source_channels.retain(|ch| ch.get("id").and_then(serde_json::Value::as_str) != Some(channel_id));
+    }
+
+    // Clear source lastActivePrivateTarget / lastActiveChannel if referencing this channel
+    if let Some(source_obj) = agents[source_idx].as_object_mut() {
+        let clears_private_target = source_obj
+            .get("lastActivePrivateTarget")
+            .and_then(|v| v.get("channelId"))
+            .and_then(serde_json::Value::as_str)
+            == Some(channel_id);
+        if clears_private_target {
+            source_obj.remove("lastActivePrivateTarget");
+        }
+        let clears_active_channel = source_obj.get("lastActiveChannel").is_some_and(|v| {
+            v.get("channelId").and_then(serde_json::Value::as_str) == Some(channel_id)
+                || v.as_str() == Some(channel_id)
+        });
+        if clears_active_channel {
+            source_obj.remove("lastActiveChannel");
+        }
+    }
+
+    // Drop source-scoped Team AI peerProfiles; keep all channel transport/access/delivery config
+    let mut moved_channel = channel_entry;
+    if let Some(obj) = moved_channel.as_object_mut() {
+        obj.remove("peerProfiles");
+    }
+
+    // Append to target agent (do not copy lastActivePrivateTarget)
+    let target_obj = agents[target_idx]
+        .as_object_mut()
+        .ok_or_else(|| "目标 Agent 配置无效".to_string())?;
+    let target_channels = target_obj
+        .entry("channels")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    let target_arr = target_channels
+        .as_array_mut()
+        .ok_or_else(|| "目标 Agent 的 channels 配置无效".to_string())?;
+    target_arr.push(moved_channel);
+
+    Ok(())
 }
 
 /// Team AI is a Project usage classification; an ambiguous Agent claim is not Team AI.
@@ -900,6 +1344,7 @@ mod workspace_projection_tests {
                 path: project["path"].as_str().map(str::to_owned),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             })
             .collect::<Vec<_>>();
         let projected = project_agent_workspaces_with(&fixture, &projects, agents_from(&fixture));
@@ -963,6 +1408,7 @@ mod workspace_projection_tests {
             path: Some("/repo/current".to_string()),
             archived_at: None,
             purpose: None,
+            ..Default::default()
         }];
 
         let projected = project_agent_workspaces_with(&value, &projects, agents_from(&value));
@@ -990,6 +1436,7 @@ mod workspace_projection_tests {
                 path: Some("/repo/a".to_string()),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             },
             PartialProjectEntry {
                 id: None,
@@ -997,6 +1444,7 @@ mod workspace_projection_tests {
                 path: Some("/repo/b".to_string()),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             },
         ];
 
@@ -1023,6 +1471,7 @@ mod workspace_projection_tests {
                 path: Some("C:\\Repo".to_string()),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             },
             PartialProjectEntry {
                 id: None,
@@ -1030,6 +1479,7 @@ mod workspace_projection_tests {
                 path: Some("c:/repo/".to_string()),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             },
             PartialProjectEntry {
                 id: None,
@@ -1037,6 +1487,7 @@ mod workspace_projection_tests {
                 path: Some("/repo/healthy".to_string()),
                 archived_at: None,
                 purpose: None,
+                ..Default::default()
             },
         ];
 
@@ -1058,6 +1509,7 @@ mod workspace_projection_tests {
             path: Some("/repo/new".to_string()),
             archived_at: None,
             purpose: None,
+            ..Default::default()
         }];
 
         let projected = project_agent_workspaces_with(&value, &projects, agents_from(&value));

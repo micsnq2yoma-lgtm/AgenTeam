@@ -51,6 +51,7 @@ pub type CancelFlag = Arc<AtomicBool>;
 pub(super) struct ConsumerLifetime {
     pub cancel: CancelFlag,
     pub retire_when_idle: CancelFlag,
+    pub preserve_producer: CancelFlag,
     pub manager: crate::sidecar::ManagedSidecarManager,
     pub generation: u64,
 }
@@ -72,6 +73,7 @@ where
         let ConsumerLifetime {
             cancel,
             retire_when_idle,
+            preserve_producer,
             manager,
             generation,
         } = lifetime;
@@ -235,16 +237,18 @@ where
             } => {}
         }
         cancel.store(true, Ordering::SeqCst);
+        let keep_producer_running = preserve_producer.load(Ordering::SeqCst);
         let mut pending = router.lock().await.take_for_shutdown();
         for request_id in pending.request_ids() {
             // A live producer must receive explicit cancellation on Channel or
-            // consumer shutdown. An SSE transport error never enters this path.
+            // consumer shutdown — except when the channel is switching projects
+            // and accepted work is intentionally handed over to BackgroundCompletion.
             let producer_live = manager
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .is_live(&session_label, generation);
             let observed_terminal = pending.producer_terminal(&request_id).cloned();
-            if producer_live && observed_terminal.is_none() {
+            if producer_live && observed_terminal.is_none() && !keep_producer_running {
                 let _ = client
                     .post(format!("http://127.0.0.1:{sidecar_port}/api/im/cancel"))
                     .timeout(Duration::from_secs(2))
@@ -256,15 +260,27 @@ where
             }
             // Terminal admission is bounded; a dead bridge cannot retain an
             // execution lease forever. Timeout means unknown delivery, not sent.
-            let replay_terminal =
-                observed_terminal.is_none() || pending.uses_idempotent_terminal(&request_id);
+            let idempotent = pending.uses_idempotent_terminal(&request_id);
+            let replay_terminal = if keep_producer_running && observed_terminal.is_none() {
+                idempotent
+            } else {
+                observed_terminal.is_none() || idempotent
+            };
             let terminal = observed_terminal.unwrap_or_else(|| {
-                serde_json::json!({
-                    "requestId": request_id, "type": "error",
-                    "data": {"finalPayloads": [{"text": if producer_live {
-                        "回复连接已中断，已请求停止本轮执行；请在桌面确认状态后重试。"
-                    } else { "会话执行已中断，请重新发送。" }, "isError": true}]}
-                })
+                if keep_producer_running {
+                    serde_json::json!({
+                        "requestId": request_id,
+                        "type": "complete",
+                        "data": {"finalPayloads": []}
+                    })
+                } else {
+                    serde_json::json!({
+                        "requestId": request_id, "type": "error",
+                        "data": {"finalPayloads": [{"text": if producer_live {
+                            "回复连接已中断，已请求停止本轮执行；请在桌面确认状态后重试。"
+                        } else { "会话执行已中断，请重新发送。" }, "isError": true}]}
+                    })
+                }
             });
             // Native platform I/O has no idempotent terminal contract. If it
             // was interrupted, keep the execution result and do not replay it.
@@ -297,6 +313,7 @@ where
                     TerminalOutcome {
                         session_id: None,
                         silent: false,
+                        announced_context: None,
                     },
                 )
             }));
@@ -493,6 +510,7 @@ mod tests {
                         super::super::ImConsumerHandle {
                             retire_when_idle: Arc::new(AtomicBool::new(false)),
                             cancel: Arc::new(AtomicBool::new(false)),
+                            preserve_producer: Arc::new(AtomicBool::new(false)),
                             reply_router: router.clone(),
                             sidecar_port: 0,
                             sidecar_session_id: "fixture".into(),
