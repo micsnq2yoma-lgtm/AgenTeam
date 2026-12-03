@@ -1,7 +1,7 @@
-# 交付：L1 Cuse v0.4.8 清单离线准备子阶段
+# 交付：L1 Cuse v0.4.8 清单与本地制品准备
 
 - 分支：`dev/cuse-manifest-relocation`；基线：`13f65266f6e619a0a934ffa08ddda075f2b0c7d4`；实现提交：`bae10df61f050b4f87cff9b33eb3ddcbf498c551`。主 Agent 与独立 L4 已完成本地复核，实现提交的[正式 CI](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47084344977) 成功；[草稿 PR #10](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10) 供远程审查。未合并或部署。
-- 本阶段只准备 Cuse 清单 URL 重定位工具、来源 fixture、发布候选及测试/文档；旧 L1 工作树/分支与已关闭 PR 未恢复，没有混入 L3 或签名迁移。
+- 离线清单阶段准备 URL 重定位工具、来源 fixture、发布候选及测试/文档；后续本地制品阶段取得四个原 ZIP，核验实际字节并准备六文件目录。旧 L1 工作树/分支与已关闭 PR 未恢复，没有混入 L3 或签名迁移。
 - 目标 feed 已获确认：`https://download.agenteamhub.com/components/cuse/bundles`。下载服务器尚未建立，公开站点未验证；DNS、服务器部署及客户端下载切换均未执行。
 - `scripts/prepare-cuse-bundle.mjs` 的 `FEED`、`scripts/cuse-release-lock.json` 生效锁和所有生产签名根保持原样。**L1 迁移整线未完成**；整体顺序仍为 **L3 先合（删除本地引擎），L1 后合（下载迁移）**，本子阶段不申请合并。
 
@@ -31,7 +31,7 @@
 | skill / macos-universal ZIP | 7503129 | `1bfd3f22a189eac9a85902f9d9c4b835c4a10273a7a89d9a0cc26fd108967af8` |
 | skill / windows-x64 ZIP | 3096545 | `a0725b4d0505f3b5495a0ae7226429ae8dee4a3b76ae24ff18e3dc16c056ffd0` |
 
-ZIP 行是清单身份的前后比较，**不是此阶段重新下载验证 ZIP 的证据**。候选清单 URL 为 `https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/manifest.json`；ZIP 路径保持 `releases/v0.4.8/cuse-{mcp|skill}-v0.4.8-{platform}.zip`。
+离线清单阶段的 ZIP 行只证明清单身份前后不变；后续本地制品预检已取得四个原 ZIP 并独立复算实际字节，结果同上，详见下节。这仍不是新站点公开下载验证。候选清单 URL 为 `https://download.agenteamhub.com/components/cuse/bundles/releases/v0.4.8/manifest.json`；ZIP 路径保持 `releases/v0.4.8/cuse-{mcp|skill}-v0.4.8-{platform}.zip`。
 
 工作树实测：真实来源重放与入库候选逐字节一致；`git -c core.autocrlf=true hash-object --path=...` 与 `git hash-object --no-filters ...` 对四份 JSON 均一致。显式暂存后另用 `git cat-file blob :<path>` 读取 index，并以 `git -c core.autocrlf=true checkout-index --prefix=<隔离目录>/` 导出；四份 JSON 的工作树、index、export 字节完全一致，两份 manifest 均与各自锁中 size/SHA256 匹配。`git diff HEAD -- scripts/prepare-cuse-bundle.mjs scripts/cuse-release-lock.json` 为空。
 
@@ -50,10 +50,24 @@ ZIP 行是清单身份的前后比较，**不是此阶段重新下载验证 ZIP 
 | `npm run test:build-scripts` | 未通过：362 项，308 通过、7 失败、47 条件跳过。失败范围见下文；没有禁用或修改测试以通过 |
 | L4 独立审查 | [子阶段通过](acceptance/cuse-relocation.md)：独立相关测试 78 通过 / 1 既有 macOS 条件跳过，typecheck / 无缓存 ESLint / deps / docs 通过；11 组对抗探针在暂存候选与干净隔离提交都通过 |
 | 正式 CI（实现提交 `bae10df61`） | [47084344977](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47084344977) completed / success，无重跑。JS typecheck / lint / classification / build-scripts / unit / dom / integration 与四项 build smoke、Linux Rust 全库测试及 Clippy 红线、Windows cargo check 与原生 workspace / knowledge IO 作业均通过；macOS CLIProxy lifecycle 按现有条件跳过，不能记为 macOS 验证通过 |
+| 正式 CI（报告提交 `d4558a66e`） | [47086812633](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47086812633) completed / success，无重跑；三个启用作业成功，macOS 条件作业跳过。该提交只更新三份 Markdown，不能用它替代后续制品验收证据 |
 
 全量失败逐项记录：`browser-runtime-packaging.test.mjs` 将 Windows URL 路径解析为 `E:\E:\...` 后 ENOENT；`build-assets.test.mjs` 的成功路径 30 秒超时（子进程 status 为 null）；`build-resource-staging.test.mjs` 的 macOS restore arm64 / x86_64 均 Bash EOF，连同父项计三项失败；`document-processing-resource-cache.test.mjs` 两项分别为 prepared bundle 验证 false、runtime projection 为 null。以 `core.autocrlf=true` 独立导出的 HEAD 基线对同一组目标复跑，六项确定性失败同样出现；build-assets 在基线与候选单跑分别约 10.88 / 10.77 秒通过。完整套件超时原因未确认，单跑通过不能把原整套结果改写为通过。原日志位于本工作树 `.cuse-relocation-validation/`，收尾后归档到主 Agent 工作区 `workspace/cuse-relocation-validation/`；不提交原始测试日志。
 
 独立 [probe 源码](acceptance/cuse-relocation.probe.mjs)可在含基线对象的干净检出重放：`node specs/handoff/upstream_cdn_migration/acceptance/cuse-relocation.probe.mjs --repo <checkout> --output <scratch-directory>`。原验收报告记录冻结的 14 文件指纹；随后仅补交付状态、收录验收源码与报告，重定位实现和四份 JSON 未改变。
+
+## 后续本地制品预检
+
+`cuse_artifacts_prepare` 在独立 scratch 取得四个精确上游 URL 的 ZIP，禁止跳转和内容编码变换，限制实际字节并复算完整 SHA256。四个 ZIP 合计 21,116,113 字节；加上原字节候选清单与作为 latest 的候选锁，本地公开目录恰好六文件、21,117,633 字节。ZIP 未解包、执行或重新打包，没有上传新站点。
+
+`cuse_artifacts_l4` 独立从固定 Git 对象读取原锁/原清单/候选，自行计算下载文件和发布副本摘要，核验只有四个 URL 变化，六文件布局与目标 URL 一致。[最终 L4 报告](acceptance/cuse-publication.md)通过；最初“无链接”的宽泛措辞已退回原实现者澄清，L4 回读后关闭 P2，无未关闭 P0/P1/P2。核验器接受等字节普通硬链接，不提供抗并发换件/TOCTOU 或服务器安全沙箱保障。
+
+- 独立 15 场景及主 Agent 收录后的重放：11 项反向拒绝、3 项预期接受；文件符号链接创建因 EPERM，1 项未验证。目录/root junction 反向场景通过，原制品与 inventory 未变。
+- 主 Agent 再次用收录的只读核验器检查本地六文件，退出 0；独立复算 SHA256 与原锁定描述符一致。
+- [发布布局、重放命令与边界](cuse/v0.4.8/PUBLICATION.md)、[公开 inventory](cuse/v0.4.8/publication-inventory.json)、[只读核验器](acceptance/cuse-publication/verify-local.mjs)、[独立探针](acceptance/cuse-publication/probe.mjs)随本分支供远程审查。二进制、原始下载日志和生成的探针目录不提交。
+- 本机交付根为主 Agent 工作区 `workspace/cuse-publication-preflight/`，独立证据在 `workspace/cuse-publication-preflight-l4/`，主审重放在 `workspace/cuse-publication-final-replay/`。发布目录是第一个目录下的 `publication-root/`，其余文件不能混入静态站点。
+
+这补足实际上游 ZIP 与本地目录的证据，不补足新站点 DNS/HTTPS/公开下载或客户端构建安装。核验源码属于一次性验收工具，不引入产品发布框架、网络服务或状态 owner；正式重定位工具和四份锁定 JSON 不变。本阶段提交后 CI 结果直接记录在 [PR #10](https://github.com/micsnq2yoma-lgtm/AgenTeam/pull/10)，不沿用前次成功冒充新提交成功。
 
 ## 整线 §5 尚未完成的项目
 
