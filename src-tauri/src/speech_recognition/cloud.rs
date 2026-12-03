@@ -13,7 +13,7 @@ pub(super) struct CloudCheckpoint {
     pub key: Uuid,
     pub remote_id: Option<Uuid>,
     #[serde(default)]
-    retry_at: Option<DateTime<Utc>>,
+    pub(super) retry_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub cancel_requested: bool,
 }
@@ -138,7 +138,17 @@ impl SpeechRecognitionManager {
             code: value.into(),
             retryable: true,
         });
-        persist_job_resolving_unknown(&self.root, &next)?;
+        let persisted = persist_job_resolving_unknown(&self.root, &next);
+        if persisted.is_err() {
+            next.error = Some(SpeechJobError {
+                code: "SPEECH_JOB_STORE_WRITE_FAILED".into(),
+                retryable: true,
+            });
+            next.cloud.as_mut().expect("cloud dispatch").retry_at =
+                Some(Utc::now() + chrono::Duration::seconds(5));
+        }
+        // Keep an accepted remote id usable in this process even after a disk
+        // error. An older persisted upload intent can be replayed idempotently.
         state.jobs.insert(next.job_id.clone(), next);
         state.queue.push_back(job.job_id.clone());
         self.wake.notify_one();
@@ -146,7 +156,7 @@ impl SpeechRecognitionManager {
     }
 
     fn cloud_terminal(
-        &self,
+        self: &Arc<Self>,
         job: &SpeechJob,
         generation: u64,
         status: SpeechJobState,
@@ -189,16 +199,23 @@ impl SpeechRecognitionManager {
         }
         if let SpeechJobOrigin::Record { record_id } = &job.origin {
             if status != SpeechJobState::Succeeded {
-                let store = self.record_store.clone();
+                let manager = self.clone();
                 let id = record_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = store
-                        .update_audio_processing_status(
+                let completed = next.job_id.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let Ok(state) = manager.state.lock() else {
+                        return;
+                    };
+                    // A late failure notification must not mark a newer attempt failed.
+                    if state.jobs.values().filter(|j|matches!(&j.origin,SpeechJobOrigin::Record {record_id} if record_id==&id))
+                        .max_by_key(|j|j.created_at).is_none_or(|j|j.job_id!=completed) {return;}
+                    let _ = tauri::async_runtime::block_on(
+                        manager.record_store.update_audio_processing_status(
                             &id,
                             Some(TranscriptionStatus::Failed),
                             Some(DiarizationStatus::Failed),
-                        )
-                        .await;
+                        ),
+                    );
                 });
             }
         }

@@ -5,6 +5,8 @@ mod archive;
 mod audio_samples;
 mod opus_writer;
 mod record_opus;
+#[cfg(test)]
+pub(crate) use record_opus::tests::write_signal_fixture;
 mod upload;
 pub(crate) use upload::{prepare_record_upload, PreparedRecordUpload};
 pub(crate) mod audio;
