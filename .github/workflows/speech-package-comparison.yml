@@ -57,6 +57,8 @@ jobs:
       - name: Build the unsigned macOS arm64 DMG
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
