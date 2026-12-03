@@ -2261,7 +2261,8 @@
         "connected": "Connected",
         "connecting": "Waiting for authorization…",
         "working": "Working…",
-        "unavailable": "Coming soon"
+        "unavailable": "Coming soon",
+        "pendingTools": "{{count}} to review"
       },
       "toasts": {
         "installed": "Installed {{name}}",
@@ -2300,6 +2301,27 @@
         "Design": "Design",
         "Research": "Research",
         "Other": "Other"
+      },
+      "tools": {
+        "title": "Tools & permissions",
+        "summary": "Read {{read}} · Write {{write}} · Destructive {{destructive}}",
+        "notListed": "Tools appear here after this connector is first used in a chat.",
+        "policy": "Read tools run directly in Auto mode; write tools follow the current permission mode; destructive tools ask every time (Full Agency included) and never run in IM, agent channels, scheduled tasks or background sub-agents.",
+        "pendingTitle": "{{count}} tools need review",
+        "pendingHint": "These tools appeared after you connected, or their definition changed. The agent cannot call them until you allow them.",
+        "reason": {
+          "new": "New",
+          "changed": "Changed"
+        },
+        "kind": {
+          "read": "Read",
+          "write": "Write",
+          "destructive": "Destructive"
+        },
+        "approve": "Allow",
+        "approveAll": "Allow all",
+        "approved": "Allowed {{count}} tools",
+        "approveFailed": "Could not allow tools. Try again later."
       }
     }
   },

@@ -148,6 +148,27 @@ export async function toggleMcpServerEnabled(
     console.log('[configService] MCP server toggled:', serverId, enabled);
 }
 
+/**
+ * Fields on a stored MCP entry that the edited/installed definition must not
+ * drop: the marketplace origin (keeps the connector tool policy applying) and
+ * the connector tool baseline, which only the Node policy owner writes. The
+ * baseline is kept only while the endpoint is unchanged — a different URL is a
+ * different tool set and starts over with trust on first use.
+ */
+export function preserveMcpOwnedFields(
+    existing: McpServerDefinition | undefined,
+    next: McpServerDefinition,
+): McpServerDefinition {
+    const { toolBaseline: _ignored, ...incoming } = next;
+    void _ignored;
+    if (!existing?.marketplacePlugin) return incoming;
+    return {
+        ...incoming,
+        marketplacePlugin: incoming.marketplacePlugin ?? existing.marketplacePlugin,
+        ...(existing.toolBaseline && existing.url === incoming.url ? { toolBaseline: existing.toolBaseline } : {}),
+    };
+}
+
 export async function addCustomMcpServer(server: McpServerDefinition): Promise<void> {
     if (isReservedBuiltinBrowserMcpId(server.id)) {
         throw new Error(`MCP ID "${server.id}" is reserved by a built-in Browser tool`);
@@ -156,9 +177,9 @@ export async function addCustomMcpServer(server: McpServerDefinition): Promise<v
         const customServers = [...(Array.isArray(c.mcpServers) ? c.mcpServers : [])];
         const existingIndex = customServers.findIndex(s => s.id === server.id);
         if (existingIndex >= 0) {
-            customServers[existingIndex] = server;
+            customServers[existingIndex] = preserveMcpOwnedFields(customServers[existingIndex], server);
         } else {
-            customServers.push(server);
+            customServers.push(preserveMcpOwnedFields(undefined, server));
         }
         return { ...c, mcpServers: customServers };
     });
@@ -185,8 +206,8 @@ export function applyMarketplaceMcpInstallToConfig(
         // Never silently replace a server the user configured by hand.
         throw new Error(`MCP ID "${server.id}" is already used by a custom server`);
     }
-    if (existingIndex >= 0) customServers[existingIndex] = server;
-    else customServers.push(server);
+    if (existingIndex >= 0) customServers[existingIndex] = preserveMcpOwnedFields(customServers[existingIndex], server);
+    else customServers.push(preserveMcpOwnedFields(undefined, server));
     const enabled = new Set(Array.isArray(config.mcpEnabledServers) ? config.mcpEnabledServers : []);
     enabled.add(server.id);
     return { ...config, mcpServers: customServers, mcpEnabledServers: [...enabled] };

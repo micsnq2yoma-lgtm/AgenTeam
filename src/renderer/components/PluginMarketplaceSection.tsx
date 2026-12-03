@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { apiFetch, apiGetJson, apiPostJson } from '@/api/apiFetch';
+import type { ConnectorToolBaseline, ConnectorToolKind } from '../../shared/connector-tool-policy';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useToast } from '@/components/Toast';
@@ -56,6 +57,16 @@ export default function PluginMarketplaceSection() {
       if (server.marketplacePlugin) ids.add(server.id);
     }
     return ids;
+  }, [config.mcpServers]);
+
+  // Connector tool baselines are written by the Node policy owner; Settings
+  // only reads them from config and asks the sidecar to approve pending tools.
+  const baselines = useMemo(() => {
+    const map: Record<string, ConnectorToolBaseline | undefined> = {};
+    for (const server of config.mcpServers ?? []) {
+      if (server.marketplacePlugin) map[server.id] = server.toolBaseline;
+    }
+    return map;
   }, [config.mcpServers]);
 
   const [oauthConnected, setOauthConnected] = useState<Record<string, boolean>>({});
@@ -189,6 +200,26 @@ export default function PluginMarketplaceSection() {
     }
   }, [connecting, refreshConfig, stopPolling, t]);
 
+  const approveTools = useCallback(async (serverId: string, names: readonly string[]) => {
+    const pending = baselines[serverId]?.pending ?? {};
+    const tools = names.flatMap(name => pending[name] ? [{ name, fingerprint: pending[name].fingerprint }] : []);
+    if (tools.length === 0) return;
+    setBusy(serverId);
+    try {
+      const result = await apiPostJson<{ success: boolean; approved?: string[]; error?: string }>(
+        '/api/mcp/connector-tools/approve',
+        { serverId, tools },
+      );
+      if (!result.success) throw new Error(result.error ?? 'approve failed');
+      await refreshConfig();
+      toastRef.current.success(t('plugins.marketplace.tools.approved', { count: result.approved?.length ?? 0 }));
+    } catch {
+      toastRef.current.error(t('plugins.marketplace.tools.approveFailed'));
+    } finally {
+      setBusy(null);
+    }
+  }, [baselines, refreshConfig, t]);
+
   return (
     <section className="space-y-3" aria-labelledby="plugin-marketplace-title">
       <div className="flex items-baseline justify-between gap-4">
@@ -210,6 +241,7 @@ export default function PluginMarketplaceSection() {
             language={i18n.language}
             state={stateOf(plugin)}
             busy={busy === marketplaceMcpServerId(plugin.name)}
+            pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
             onOpen={() => setDetail(plugin)}
             onInstall={() => void install(plugin)}
             onConnect={() => void startOAuth(plugin)}
@@ -223,6 +255,8 @@ export default function PluginMarketplaceSection() {
           language={i18n.language}
           state={stateOf(detail)}
           busy={busy === marketplaceMcpServerId(detail.name)}
+          baseline={installedIds.has(marketplaceMcpServerId(detail.name)) ? baselines[marketplaceMcpServerId(detail.name)] : undefined}
+          onApproveTools={names => void approveTools(marketplaceMcpServerId(detail.name), names)}
           onClose={() => setDetail(null)}
           onInstall={() => void install(detail)}
           onConnect={() => void startOAuth(detail)}
@@ -310,6 +344,7 @@ function MarketplaceCard({
   language,
   state,
   busy,
+  pendingTools,
   onOpen,
   onInstall,
   onConnect,
@@ -318,10 +353,12 @@ function MarketplaceCard({
   language: string;
   state: ConnectionState;
   busy: boolean;
+  pendingTools: number;
   onOpen: () => void;
   onInstall: () => void;
   onConnect: () => void;
 }) {
+  const { t } = useTranslation('settings');
   const text = marketplaceText(plugin, language);
   return (
     <div
@@ -335,7 +372,13 @@ function MarketplaceCard({
       <PluginLogo plugin={plugin} size="sm" />
       <div className="min-w-0 flex-1">
         <h4 className="truncate text-sm font-semibold text-[var(--ink)]">{plugin.displayName}</h4>
-        <p className="truncate text-sm text-[var(--ink-muted)]">{text.shortDescription}</p>
+        {pendingTools > 0 ? (
+          <p className="truncate text-sm text-[var(--warning)]">
+            {t('plugins.marketplace.state.pendingTools', { count: pendingTools })}
+          </p>
+        ) : (
+          <p className="truncate text-sm text-[var(--ink-muted)]">{text.shortDescription}</p>
+        )}
       </div>
       <ActionButton state={state} busy={busy} onInstall={onInstall} onConnect={onConnect} />
     </div>
@@ -347,6 +390,8 @@ function MarketplaceDetailDialog({
   language,
   state,
   busy,
+  baseline,
+  onApproveTools,
   onClose,
   onInstall,
   onConnect,
@@ -356,6 +401,8 @@ function MarketplaceDetailDialog({
   language: string;
   state: ConnectionState;
   busy: boolean;
+  baseline: ConnectorToolBaseline | undefined;
+  onApproveTools: (names: readonly string[]) => void;
   onClose: () => void;
   onInstall: () => void;
   onConnect: () => void;
@@ -382,7 +429,7 @@ function MarketplaceDetailDialog({
         role="dialog"
         aria-modal="true"
         aria-label={plugin.displayName}
-        className="w-[520px] max-w-[calc(100vw-32px)] rounded-2xl bg-[var(--paper)] p-6 shadow-xl"
+        className="max-h-[calc(100vh-64px)] w-[520px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-2xl bg-[var(--paper)] p-6 shadow-xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start gap-4">
@@ -444,6 +491,10 @@ function MarketplaceDetailDialog({
           </div>
         )}
 
+        {state !== 'not-installed' && state !== 'unavailable' && (
+          <ConnectorToolsPanel baseline={baseline} busy={busy} onApprove={onApproveTools} />
+        )}
+
         <p className="mt-4 text-xs leading-relaxed text-[var(--ink-muted)]">
           {state === 'unavailable'
             ? t('plugins.marketplace.detail.unavailableHint')
@@ -470,5 +521,107 @@ function MarketplaceDetailDialog({
     </OverlayBackdrop>
   ,
     document.body,
+  );
+}
+
+const KIND_ORDER: readonly ConnectorToolKind[] = ['destructive', 'write', 'read'];
+const KIND_CHIP: Record<ConnectorToolKind, string> = {
+  read: 'bg-[var(--paper-inset)] text-[var(--ink-muted)]',
+  write: 'bg-[var(--paper-inset)] text-[var(--ink-secondary)]',
+  destructive: 'bg-[var(--error-bg)] text-[var(--error)]',
+};
+
+function ToolKindChip({ kind }: { kind: ConnectorToolKind }) {
+  const { t } = useTranslation('settings');
+  return (
+    <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${KIND_CHIP[kind]}`}>
+      {t(`plugins.marketplace.tools.kind.${kind}`)}
+    </span>
+  );
+}
+
+function ConnectorToolsPanel({
+  baseline,
+  busy,
+  onApprove,
+}: {
+  baseline: ConnectorToolBaseline | undefined;
+  busy: boolean;
+  onApprove: (names: readonly string[]) => void;
+}) {
+  const { t } = useTranslation('settings');
+  const pending = Object.entries(baseline?.pending ?? {});
+  const approved = Object.entries(baseline?.tools ?? {})
+    .sort(([a, x], [b, y]) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind) || a.localeCompare(b));
+  const count = (kind: ConnectorToolKind) => approved.filter(([, entry]) => entry.kind === kind).length;
+
+  return (
+    <div className="mt-4 space-y-2" data-testid="connector-tools">
+      <p className="text-xs font-medium text-[var(--ink-muted)]">{t('plugins.marketplace.tools.title')}</p>
+      {pending.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-[var(--warning)] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium text-[var(--ink)]">
+              {t('plugins.marketplace.tools.pendingTitle', { count: pending.length })}
+            </p>
+            {pending.length > 1 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onApprove(pending.map(([name]) => name))}
+                className="rounded-lg px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--paper-inset)] disabled:opacity-50"
+              >
+                {t('plugins.marketplace.tools.approveAll')}
+              </button>
+            )}
+          </div>
+          <p className="text-xs leading-relaxed text-[var(--ink-muted)]">{t('plugins.marketplace.tools.pendingHint')}</p>
+          <ul className="space-y-1.5">
+            {pending.map(([name, entry]) => (
+              <li key={name} className="flex items-start gap-2">
+                <ToolKindChip kind={entry.kind} />
+                <div className="min-w-0 flex-1">
+                  <p className="break-all font-mono text-xs leading-5 text-[var(--ink)]">
+                    {name}
+                    <span className="ml-1.5 font-sans text-[var(--ink-muted)]">
+                      {t(`plugins.marketplace.tools.reason.${entry.reason}`)}
+                    </span>
+                  </p>
+                  {entry.description && (
+                    <p className="line-clamp-2 text-xs text-[var(--ink-muted)]">{entry.description}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onApprove([name])}
+                  className="shrink-0 rounded-lg bg-[var(--paper-inset)] px-2 py-1 text-xs text-[var(--ink)] hover:bg-[var(--line)] disabled:opacity-50"
+                >
+                  {t('plugins.marketplace.tools.approve')}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {approved.length === 0 ? (
+        <p className="text-xs text-[var(--ink-muted)]">{t('plugins.marketplace.tools.notListed')}</p>
+      ) : (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-[var(--ink-secondary)]">
+            {t('plugins.marketplace.tools.summary', { read: count('read'), write: count('write'), destructive: count('destructive') })}
+          </summary>
+          <ul className="mt-2 space-y-1">
+            {approved.map(([name, entry]) => (
+              <li key={name} className="flex items-center gap-2">
+                <ToolKindChip kind={entry.kind} />
+                <span className="truncate font-mono text-xs text-[var(--ink-secondary)]" title={entry.description}>{name}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="text-xs leading-relaxed text-[var(--ink-muted)]">{t('plugins.marketplace.tools.policy')}</p>
+    </div>
   );
 }

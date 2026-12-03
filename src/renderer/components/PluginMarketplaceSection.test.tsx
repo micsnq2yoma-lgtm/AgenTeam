@@ -133,4 +133,38 @@ describe('PluginMarketplaceSection', () => {
     expect(screen.queryByRole('button', { name: /disconnect and remove/i })).toBeNull();
     expect(mocks.install).not.toHaveBeenCalled();
   });
+
+  it('shows pending connector tools and approves them with the fingerprint shown', async () => {
+    const user = userEvent.setup();
+    mocks.servers = [{
+      id: 'plugin-notion', name: 'Notion', type: 'http', url: 'https://mcp.notion.com/mcp', isBuiltin: false, marketplacePlugin: 'notion',
+      toolBaseline: {
+        version: 1,
+        establishedAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-04T00:00:00.000Z',
+        tools: {
+          search: { fingerprint: 's', kind: 'read' },
+          delete_block: { fingerprint: 'd', kind: 'destructive' },
+        },
+        pending: {
+          move_page: { fingerprint: 'm1', kind: 'write', reason: 'new', detectedAt: '2026-12-04T00:00:00.000Z', description: 'Move a page' },
+        },
+      },
+    }];
+    mocks.post.mockResolvedValue({ success: true, approved: ['move_page'] });
+    render(<PluginMarketplaceSection />);
+
+    const card = screen.getByTestId('marketplace-card-notion');
+    expect(within(card).getByText('1 to review')).toBeTruthy();
+    await user.click(card);
+    const panel = screen.getByTestId('connector-tools');
+    expect(within(panel).getByText('Read 1 · Write 0 · Destructive 1')).toBeTruthy();
+    expect(within(panel).getByText('Move a page')).toBeTruthy();
+    await user.click(within(panel).getByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/mcp/connector-tools/approve', {
+      serverId: 'plugin-notion',
+      tools: [{ name: 'move_page', fingerprint: 'm1' }],
+    }));
+    expect(mocks.refresh).toHaveBeenCalled();
+  });
 });

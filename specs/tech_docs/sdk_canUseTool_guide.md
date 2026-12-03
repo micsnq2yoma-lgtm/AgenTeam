@@ -70,6 +70,17 @@ AskUserQuestion、EnterPlanMode、ExitPlanMode 等需要原生 UI 的工具，�
 
 无法确认 background identity 时 passthrough，让 SDK 保持默认拒绝方向；不能猜测为前台或自动放行。
 
+### 插件市场连接器（工具分级与隔离）
+
+只作用于带 `marketplacePlugin` 标记的 MCP（插件市场安装的连接器），用户手工配置的 MCP 不受影响。
+
+- 决策表：`src/shared/connector-tool-policy.ts`（pure）。工具按"最严格者胜"分为读 / 写 / 删除类：名称含 delete / remove / drop / purge / revoke / archive 等动词一律为删除类，即使服务端声明 `readOnlyHint`；没有声明只读的工具按写处理。
+- 基线 owner：`src/server/connectors/tool-policy.ts`，唯一写入 `McpServerDefinition.toolBaseline`，且总在 config 锁内。工具元数据取自 SDK 的 `mcpServerStatus()`（与模型看到的一致，不额外发请求）；指纹覆盖名称、描述、annotations（SDK 不暴露 input schema）。
+- 首次列出工具即建立基线（TOFU）。之后新增或定义变化的写 / 删除类工具进入 `pending`，在 设置 → 插件 → 插件市场 的详情里逐个"允许"之前一律拒绝；批准请求带上用户看到的指纹，期间又变化的仍保持隔离。新出现的读工具直接记入基线。
+- 执行位置：`PreToolUse` 负责隔离拒绝和删除类的 `ask`（所有模式都会运行）；`canUseTool` 在所有 fast-path（包括 fullAgency）**之前**裁决：删除类走 `checkToolPermission(..., { defaultToNo: true, suppressAlwaysAllowRule: true })`，读工具在 `auto` 模式直接放行，写工具沿用原流程。已在基线中的删除类工具还会在 http 配置里带 SDK `tools: [{ permission_policy: 'always_ask' }]`，保证 bypassPermissions 下 CLI 仍会询问。
+- 没有确认界面的场景（IM、Agent 渠道、定时任务、后台子代理）：删除类直接拒绝；写工具按原有 fast-path 放行。
+- 每次检查都从磁盘重新读基线，Settings 里的批准无需重启会话即生效；会话内的工具快照随 Query owner 重置。
+
 ## 用户确认 lifecycle
 
 SDK `canUseTool.mcpServer` 与 hook `mcp_server` 是工具服务来源的事实。只有 `source: sdk` 且处于当前 Query 已安装集合的 context-injected MCP 才能走应用内置信任入口；同名 plugin/project/dynamic 或缺失来源不能继承。MCP Session grant 按工具名、server 原名和 source 隔离；enablement 仍由原 MCP policy 裁决。PreToolUse 在 bypass 下同样阻止禁用服务和冒用保留名。

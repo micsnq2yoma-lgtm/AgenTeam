@@ -2261,7 +2261,8 @@
         "connected": "已连接",
         "connecting": "等待授权…",
         "working": "处理中…",
-        "unavailable": "即将支持"
+        "unavailable": "即将支持",
+        "pendingTools": "{{count}} 个工具待确认"
       },
       "toasts": {
         "installed": "已安装 {{name}}",
@@ -2300,6 +2301,27 @@
         "Design": "设计",
         "Research": "搜索与研究",
         "Other": "其他"
+      },
+      "tools": {
+        "title": "工具与权限",
+        "summary": "读取 {{read}} · 写入 {{write}} · 删除类 {{destructive}}",
+        "notListed": "首次在对话中使用这个连接器后，这里会列出它提供的工具。",
+        "policy": "读取类工具在「自动」模式下直接执行；写入类按当前权限模式确认；删除类每次都要你确认（包括完全代理模式），IM、Agent 渠道、定时任务和后台子代理里不会执行。",
+        "pendingTitle": "{{count}} 个工具待确认",
+        "pendingHint": "这些工具是连接后新出现的，或者定义有变化。确认前 Agent 无法调用它们。",
+        "reason": {
+          "new": "新增",
+          "changed": "已变化"
+        },
+        "kind": {
+          "read": "读取",
+          "write": "写入",
+          "destructive": "删除类"
+        },
+        "approve": "允许",
+        "approveAll": "全部允许",
+        "approved": "已允许 {{count}} 个工具",
+        "approveFailed": "确认失败，请稍后重试"
       }
     }
   },

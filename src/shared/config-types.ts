@@ -14,6 +14,7 @@ import type {
   RuntimeSource,
   RuntimeType,
 } from './types/runtime';
+import type { ConnectorToolBaseline } from './connector-tool-policy';
 import type { SupportedLocale, UiLanguage } from './i18n';
 import type { OfficialToolId, OfficialToolSettings } from './official-tools';
 import type { SubscriptionVerifyFailureKind } from './subscription';
@@ -2749,6 +2750,13 @@ export interface McpServerDefinition {
    * only: the server is an ordinary custom http MCP for every runtime path.
    */
   marketplacePlugin?: string;
+  /**
+   * Approved tool set of a marketplace connector (trust on first use, then
+   * new/changed non-read tools are quarantined until approved). Written only by
+   * the Node connector tool-policy owner under the config lock; see
+   * `src/shared/connector-tool-policy.ts`.
+   */
+  toolBaseline?: ConnectorToolBaseline;
   /**
    * Platforms this preset supports. Undefined = all platforms.
    * Values match `process.platform` / `NodeJS.Platform`
