@@ -3,7 +3,6 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   GripIcon,
-  PinIcon,
   CloseIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
@@ -27,7 +26,6 @@ import { CSS } from '@dnd-kit/utilities';
 
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { normalizeProviderOrder, type Provider } from '@/config/types';
-import { TOKENDANCE_PROVIDER_ID } from '../../shared/tokendance';
 
 interface ProviderEnableOrderDialogProps {
     providers: Provider[];
@@ -44,12 +42,11 @@ interface ProviderOrderRowProps {
     index: number;
     isLast: boolean;
     enabled: boolean;
-    fixed?: boolean;
     onMove: (providerId: string, direction: -1 | 1) => void;
     onToggle: (providerId: string, enabled: boolean) => void;
 }
 
-function ProviderOrderRow({ provider, index, isLast, enabled, fixed = false, onMove, onToggle }: ProviderOrderRowProps) {
+function ProviderOrderRow({ provider, index, isLast, enabled, onMove, onToggle }: ProviderOrderRowProps) {
     const { t } = useTranslation('settings');
     const {
         attributes,
@@ -58,7 +55,7 @@ function ProviderOrderRow({ provider, index, isLast, enabled, fixed = false, onM
         transform,
         transition,
         isDragging,
-    } = useSortable({ id: provider.id, disabled: fixed });
+    } = useSortable({ id: provider.id });
 
     const style: React.CSSProperties = {
         transform: CSS.Transform.toString(transform),
@@ -72,45 +69,36 @@ function ProviderOrderRow({ provider, index, isLast, enabled, fixed = false, onM
             style={style}
             className={`flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-3 transition-shadow ${isDragging ? 'relative z-10 shadow-lg ring-1 ring-[var(--focus-border)]' : ''} ${enabled ? '' : 'opacity-60'}`}
         >
-            {fixed ? (
-                <div className="flex w-[106px] shrink-0 items-center gap-2 px-1.5 text-xs text-[var(--ink-muted)]">
-                    <PinIcon className="h-4 w-4" />
-                    <span>{t('providers.order.fixedFirst')}</span>
-                </div>
-            ) : (
-                <>
-                    <button
-                        type="button"
-                        {...attributes}
-                        {...listeners}
-                        className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] active:cursor-grabbing"
-                        title={t('providers.order.drag')}
-                        aria-label={t('providers.order.dragProvider', { name: provider.name })}
-                    >
-                        <GripIcon className="h-4 w-4" />
-                    </button>
-                    <div className="flex w-16 shrink-0 items-center gap-1">
-                        <button
-                            type="button"
-                            onClick={() => onMove(provider.id, -1)}
-                            disabled={index === 0}
-                            className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-35"
-                            title={t('providers.order.moveUp')}
-                        >
-                            <ArrowUpIcon className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => onMove(provider.id, 1)}
-                            disabled={isLast}
-                            className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-35"
-                            title={t('providers.order.moveDown')}
-                        >
-                            <ArrowDownIcon className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
-                </>
-            )}
+            <button
+                type="button"
+                {...attributes}
+                {...listeners}
+                className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] active:cursor-grabbing"
+                title={t('providers.order.drag')}
+                aria-label={t('providers.order.dragProvider', { name: provider.name })}
+            >
+                <GripIcon className="h-4 w-4" />
+            </button>
+            <div className="flex w-16 shrink-0 items-center gap-1">
+                <button
+                    type="button"
+                    onClick={() => onMove(provider.id, -1)}
+                    disabled={index === 0}
+                    className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-35"
+                    title={t('providers.order.moveUp')}
+                >
+                    <ArrowUpIcon className="h-3.5 w-3.5" />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => onMove(provider.id, 1)}
+                    disabled={isLast}
+                    className="rounded-md p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-35"
+                    title={t('providers.order.moveDown')}
+                >
+                    <ArrowDownIcon className="h-3.5 w-3.5" />
+                </button>
+            </div>
             <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
                     <p className="truncate text-sm font-medium text-[var(--ink)]">{provider.name}</p>
@@ -158,8 +146,7 @@ export default function ProviderEnableOrderDialog({
             .map(id => byId.get(id))
             .filter((provider): provider is Provider => Boolean(provider));
     }, [providers, providerOrderDraft]);
-    const fixedProvider = providerRows.find(provider => provider.id === TOKENDANCE_PROVIDER_ID);
-    const sortableProviders = providerRows.filter(provider => provider.id !== TOKENDANCE_PROVIDER_ID);
+    const sortableProviders = providerRows;
     const sortableIds = sortableProviders.map(provider => provider.id);
 
     const disabledSet = useMemo(
@@ -180,8 +167,7 @@ export default function ProviderEnableOrderDialog({
 
     const moveProvider = useCallback((providerId: string, direction: -1 | 1) => {
         onProviderOrderDraftChange((current) => {
-            const normalized = normalizeProviderOrder(providers.map(provider => provider.id), current)
-                .filter(id => id !== TOKENDANCE_PROVIDER_ID);
+            const normalized = normalizeProviderOrder(providers.map(provider => provider.id), current);
             const index = normalized.indexOf(providerId);
             const nextIndex = index + direction;
             if (index < 0 || nextIndex < 0 || nextIndex >= normalized.length) return normalized;
@@ -196,8 +182,7 @@ export default function ProviderEnableOrderDialog({
         if (!over || active.id === over.id) return;
 
         onProviderOrderDraftChange((current) => {
-            const normalized = normalizeProviderOrder(providers.map(provider => provider.id), current)
-                .filter(id => id !== TOKENDANCE_PROVIDER_ID);
+            const normalized = normalizeProviderOrder(providers.map(provider => provider.id), current);
             const oldIndex = normalized.indexOf(String(active.id));
             const newIndex = normalized.indexOf(String(over.id));
             if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return normalized;
@@ -262,19 +247,6 @@ export default function ProviderEnableOrderDialog({
                         collisionDetection={closestCenter}
                         onDragEnd={handleDragEnd}
                     >
-                        {fixedProvider && (
-                            <div className="mb-2">
-                                <ProviderOrderRow
-                                    provider={fixedProvider}
-                                    index={0}
-                                    isLast
-                                    fixed
-                                    enabled={!disabledSet.has(fixedProvider.id)}
-                                    onMove={moveProvider}
-                                    onToggle={toggleProviderEnabled}
-                                />
-                            </div>
-                        )}
                         <SortableContext
                             items={sortableIds}
                             strategy={verticalListSortingStrategy}

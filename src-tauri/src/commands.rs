@@ -3388,12 +3388,6 @@ pub async fn cmd_fetch_provider_models(
         }
     }
 
-    if provider_id == "tokendance" {
-        // Attribution is fixed by the native provider boundary; extra headers
-        // cannot change it, and no credentials are needed for the public list.
-        request = request.headers(crate::tokendance::attribution_headers());
-    }
-
     let response = request.send().await.map_err(|e| {
         ulog_error!("[model-discovery] Network error for {}: {}", url, e);
         format!("Network error: {}", e)

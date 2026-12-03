@@ -52,7 +52,6 @@ pub mod management_api;
 mod mcp_selection;
 pub mod mcp_startup_admission;
 pub mod mcp_credentials;
-pub mod tokendance;
 pub use myagents_media_worker_protocol as media_worker_protocol;
 #[cfg(any(windows, test))]
 mod credential_permissions;
@@ -566,14 +565,6 @@ pub fn run() {
             cliproxy::cmd_cliproxy_retry_cleanup,
             cliproxy::cmd_cliproxy_models,
             cliproxy::cmd_cliproxy_check_update,
-            tokendance::cmd_tokendance_auth_open,
-            tokendance::cmd_tokendance_auth_status,
-            tokendance::cmd_tokendance_auth_close,
-            tokendance::cmd_tokendance_auth_retry_save,
-            tokendance::cmd_tokendance_balance,
-            tokendance::cmd_tokendance_payment,
-            tokendance::cmd_tokendance_prepare_payment_request,
-            tokendance::cmd_tokendance_cancel_payment_request,
             // Workspace template commands
             commands::cmd_create_workspace_from_template,
             commands::cmd_create_workspace_from_bundled_template,

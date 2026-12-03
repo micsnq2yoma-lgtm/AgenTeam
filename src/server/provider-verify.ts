@@ -21,7 +21,6 @@ import { assertRestrictedProvider, modelSdkSettingSources, usesSdkModelBridge } 
 import { admitModelTurn, builtinTurnNeedsAdmission, modelEgressHostsForProvider } from './model-turn-admission';
 import { SUBSCRIPTION_PROVIDER_ID } from '../shared/config-types';
 import type { Provider } from '../shared/config-types';
-import { TOKENDANCE_PROVIDER_ID } from '../shared/tokendance';
 import { OPENCODE_GO_PROVIDER_ID } from '../shared/opencode-go';
 import { resolveProviderForModel } from '../shared/provider-model-routing';
 import { findEffectiveProvider, loadConfig as loadProviderConfig } from './utils/admin-config';
@@ -434,7 +433,7 @@ export async function verifyProviderViaSdk(
   if (providerId === 'antigravity-sub') {
     return { success: false, error: '请通过 Antigravity 订阅账号卡片检查连接' };
   }
-  if (providerId === TOKENDANCE_PROVIDER_ID || providerId === OPENCODE_GO_PROVIDER_ID) {
+  if (providerId === OPENCODE_GO_PROVIDER_ID) {
     try {
       const config = loadProviderConfig();
       const registered = findEffectiveProvider(providerId, config) as unknown as Provider | null;

@@ -1,6 +1,6 @@
 // Provider and permission configuration types
 
-import { TOKENDANCE_MODELS, TOKENDANCE_MODEL_LIST_URL, TOKENDANCE_PROVIDER_ID, type ModelProtocol } from './tokendance';
+import type { ModelProtocol } from './model-protocol';
 import { OPENCODE_GO_BASE_URL, OPENCODE_GO_MODEL_LIST_URL, OPENCODE_GO_MODELS, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 
 import { DEFAULT_MEMORY_AUTO_UPDATE_CONFIG } from './types/im';
@@ -289,11 +289,10 @@ const MISSING_PROVIDER_INSERT_AFTER: Record<string, string> = {
 
 /**
  * Default card order when the user has never saved one (Settings → 模型设置):
- * Token Dance, then each vendor's subscription next to its API, then the rest
+ * each vendor's subscription next to its API, then the rest
  * in preset order. Saved orders keep the insertion rules below for new ids.
  */
 const DEFAULT_PROVIDER_ORDER: readonly string[] = [
-  TOKENDANCE_PROVIDER_ID,
   SUBSCRIPTION_PROVIDER_ID,
   'anthropic-api',
   CODEX_SUBSCRIPTION_PROVIDER_ID,
@@ -318,9 +317,9 @@ export function normalizeProviderOrder(
       .map(({ id }) => id);
   }
   const known = new Set(providerIds);
-  // Token Dance has a fixed display position; user order starts after it.
-  const ordered: string[] = known.has(TOKENDANCE_PROVIDER_ID) ? [TOKENDANCE_PROVIDER_ID] : [];
-  const seen = new Set(ordered);
+  // Unknown ids (for example a retired provider) are dropped here.
+  const ordered: string[] = [];
+  const seen = new Set<string>();
 
   for (const id of providerOrder ?? []) {
     if (!known.has(id) || seen.has(id)) continue;
@@ -1694,27 +1693,6 @@ export function applyManagedCodexProviderReadiness(
 }
 
 export const PRESET_PROVIDERS: Provider[] = [
-  {
-    id: TOKENDANCE_PROVIDER_ID,
-    name: '词元跳动 Token Dance',
-    subtitle: '一键注册使用各类模型，最低折扣至50%',
-    vendor: 'TokenDance',
-    cloudProvider: '官方',
-    type: 'api',
-    primaryModel: 'deepseek-v4-pro-0813',
-    isBuiltin: true,
-    modelRouting: 'per-model',
-    modelProtocolBaseUrls: {
-      'anthropic:messages': 'https://tokendance.space/gateway',
-      'openai:responses': 'https://tokendance.space/gateway/v1',
-      'openai:chat-completions': 'https://tokendance.space/gateway/v1',
-    },
-    config: { baseUrl: 'https://tokendance.space/gateway' },
-    authType: 'api_key',
-    websiteUrl: 'https://tokendance.space',
-    modelListUrl: TOKENDANCE_MODEL_LIST_URL,
-    models: TOKENDANCE_MODELS,
-  },
   {
     id: 'anthropic-sub',
     name: 'Anthropic (订阅)',

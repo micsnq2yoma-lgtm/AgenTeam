@@ -74,7 +74,7 @@ describe('Agent function settings', () => {
   });
 
   it('shows full default model names and saves or clears the provider and model together', async () => {
-    const providerName = '词元跳动 Token Dance';
+    const providerName = '示例供应商 Example Provider';
     const modelName = 'DeepSeek-LongContext-Experimental-Model-With-A-Long-Identifier';
     const fullLabel = `${providerName} · ${modelName}`;
     vi.mocked(useAvailableProviders).mockReturnValue([{
