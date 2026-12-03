@@ -258,6 +258,10 @@ impl SpeechRecognitionManager {
                 jobs.sort_by_key(|job| if job.kind == SpeechJobKind::RecordBackfillAsr { 0 } else { 1 });
                 let mut processing_ids = Vec::new();
                 for mut job in jobs {
+                    if job.cloud.is_some() {
+                        manager.request_cloud_cancel(&mut state,job).map_err(str::to_string)?;
+                        continue;
+                    }
                     job.state = SpeechJobState::Cancelled;
                     job.error = Some(SpeechJobError { code: "SPEECH_CANCELLED".into(), retryable: false });
                     job.finished_at = Some(Utc::now()); job.updated_at = Utc::now();

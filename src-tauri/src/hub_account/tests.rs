@@ -31,6 +31,7 @@ struct FakeHub {
     speech_requests: AtomicU32,
     speech_deletes: AtomicU32,
     speech_failure: AtomicBool,
+    speech_limited: AtomicBool,
     speech_body_sizes: Mutex<Vec<usize>>,
     // Skills center
     catalog: Mutex<Vec<Value>>,
@@ -192,7 +193,7 @@ async fn speech_poll(
     if hub.reject_all.load(Ordering::SeqCst) || !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
-    if id == uuid::Uuid::nil().to_string() {
+    if id == uuid::Uuid::nil().to_string() || hub.speech_limited.swap(false, Ordering::SeqCst) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {
             "code": "quota_exceeded", "message": "synthetic-private-result-sentinel", "retry_after_seconds":42
         }}))).into_response();
@@ -250,6 +251,12 @@ impl Fixture {
             self.hub.speech_requests.load(Ordering::SeqCst),
             self.hub.speech_deletes.load(Ordering::SeqCst),
         )
+    }
+    pub(crate) fn limit_speech_poll(&self) {
+        self.hub.speech_limited.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn reject_speech_tokens(&self, reject: bool) {
+        self.hub.reject_all.store(reject, Ordering::SeqCst);
     }
     pub(crate) fn fail_speech(&self) {
         self.hub.speech_failure.store(true, Ordering::SeqCst);
