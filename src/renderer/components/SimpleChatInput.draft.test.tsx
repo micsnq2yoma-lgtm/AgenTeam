@@ -244,7 +244,7 @@ describe('SimpleChatInput draft persistence', () => {
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '原地切换草稿' } });
     view.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'myagents-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
         <SimpleChatInput
           isLoading={false}
           onSend={vi.fn()}
@@ -327,7 +327,7 @@ describe('BrandSection draft restoration & send guards', () => {
 
     // Config finishes loading and resolves to Beta (different from saved Mino).
     view.rerender(
-      <ThemeRuntimeProvider selection={{ themeId: 'myagents-default', appearanceMode: 'light' }}>
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
         <BrandSection
           projects={[minoProject, betaProject]}
           selectedProject={betaProject}

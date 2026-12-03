@@ -32,6 +32,21 @@ describe('Theme bootstrap snapshot', () => {
     });
   });
 
+  it('maps a Theme ID saved under the upstream product name', () => {
+    expect(parseThemeBootstrapSnapshot(JSON.stringify({
+      version: 2,
+      themeId: 'myagents-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+    }))).toMatchObject({ themeId: 'agenteam-light', themeSelectionExplicit: true });
+    // Version 1 snapshots treated the canonical ID as "not chosen"; the legacy spelling too.
+    expect(parseThemeBootstrapSnapshot(JSON.stringify({
+      version: 1,
+      themeId: 'myagents-default',
+      appearanceMode: 'light',
+    }))).toMatchObject({ themeId: 'agenteam-light', themeSelectionExplicit: false });
+  });
+
   it('rejects malformed JSON and stale versions', () => {
     expect(parseThemeBootstrapSnapshot('{')).toBeNull();
     expect(parseThemeBootstrapSnapshot(JSON.stringify({ version: 0 }))).toBeNull();
@@ -40,12 +55,12 @@ describe('Theme bootstrap snapshot', () => {
   it('re-resolves an implicit snapshot against the current product default', () => {
     expect(parseThemeBootstrapSnapshot(JSON.stringify({
       version: 2,
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     }))).toEqual({
       version: 2,
-      themeId: 'myagents-light',
+      themeId: 'agenteam-light',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     });
@@ -54,7 +69,7 @@ describe('Theme bootstrap snapshot', () => {
   it('uses the one-release legacy appearance key only when no current snapshot exists', () => {
     const legacy = memoryStorage({ [LEGACY_THEME_BOOTSTRAP_KEY]: 'dark' });
     expect(readThemeBootstrapSelection(legacy)).toEqual({
-      themeId: 'myagents-light',
+      themeId: 'agenteam-light',
       appearanceMode: 'dark',
       themeSelectionExplicit: false,
     });
@@ -73,14 +88,14 @@ describe('Theme bootstrap snapshot', () => {
   it('writes explicit selection state and removes the legacy key', () => {
     const storage = memoryStorage({ [LEGACY_THEME_BOOTSTRAP_KEY]: 'light' });
     writeThemeBootstrapSnapshot(storage, {
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       appearanceMode: 'system',
       themeSelectionExplicit: true,
     });
 
     expect(JSON.parse(storage.values.get(THEME_BOOTSTRAP_KEY) ?? '{}')).toEqual({
       version: 2,
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       appearanceMode: 'system',
       themeSelectionExplicit: true,
     });

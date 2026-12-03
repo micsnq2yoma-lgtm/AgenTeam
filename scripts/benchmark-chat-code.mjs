@@ -15,7 +15,7 @@ const bundle = await build({
     const containers = [false,true].map(() => document.body.appendChild(document.createElement('div')));
     const roots = containers.map(container => createRoot(container));
     window.codeNode = streaming => containers[Number(streaming)].querySelector('pre');
-    const selection = {themeId:'myagents-default',appearanceMode:'light'};
+    const selection = {themeId:'agenteam-default',appearanceMode:'light'};
     window.renderCode = (code, streaming, target=streaming, language='typescript', appearanceMode='light') => flushSync(() => roots[Number(target)].render(
       <ThemeRuntimeProvider selection={{...selection,appearanceMode}}><CodeBlock streaming={streaming} language={language}>{code}</CodeBlock></ThemeRuntimeProvider>
     ));

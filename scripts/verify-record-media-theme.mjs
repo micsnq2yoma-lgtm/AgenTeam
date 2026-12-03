@@ -53,7 +53,7 @@ import './index.css';
 await i18n.changeLanguage('zh-CN');
 window.captureMode='recording';
 function Fixture(){
- const [selection,setSelection]=useState({themeId:'myagents-light',appearanceMode:'dark'});
+ const [selection,setSelection]=useState({themeId:'agenteam-light',appearanceMode:'dark'});
  const [generation,setGeneration]=useState(0);
  window.audit={themes:themeRegistry.getProductionIds(),set:(themeId,appearanceMode,mode)=>{
   window.captureMode=mode;setSelection({themeId,appearanceMode});setGeneration(x=>x+1);
@@ -243,7 +243,7 @@ try {
           );
         }
         results.push({ theme, scheme, mode, ...result });
-        if (theme === "myagents-light")
+        if (theme === "agenteam-light")
           await page.screenshot({
             path: resolve(output, `${scheme}-${mode}.png`),
           });
@@ -254,11 +254,11 @@ try {
   // produce zero output while repeated seeks kept the progress moving.
   await page.evaluate(() => {
     window.mediaTimelines = true;
-    window.audit.set("myagents-light", "dark", "ready");
+    window.audit.set("agenteam-light", "dark", "ready");
   });
   await page.waitForFunction(
     () =>
-      document.documentElement.dataset.themeId === "myagents-light" &&
+      document.documentElement.dataset.themeId === "agenteam-light" &&
       document.querySelectorAll("audio").length === 2,
   );
   await page
@@ -395,7 +395,7 @@ try {
     await page.evaluate((size) => {
       window.focusFixtureCount = size;
       window.mediaTimelines = false;
-      window.audit.set("myagents-light", "dark", "ready");
+      window.audit.set("agenteam-light", "dark", "ready");
     }, count);
     const text = page.getByRole("button", { name: "转写定位 0", exact: true });
     await text.waitFor();

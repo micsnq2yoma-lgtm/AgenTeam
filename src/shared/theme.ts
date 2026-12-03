@@ -10,10 +10,25 @@
  * Renderer-owned structural fallback. This package is always registered and
  * statically protects the pre-React frame when a requested package is invalid.
  */
-export const CANONICAL_THEME_ID = 'myagents-default';
+export const CANONICAL_THEME_ID = 'agenteam-default';
 
 /** Product default for users who have never explicitly selected a Theme. */
-export const DEFAULT_THEME_ID = 'myagents-light';
+export const DEFAULT_THEME_ID = 'agenteam-light';
+
+/**
+ * Theme IDs saved under the upstream product name. Every reader (this module,
+ * Rust `config_io`, the native and HTML bootstrap scripts) maps them on read,
+ * so existing selections keep working and the next config write heals disk.
+ */
+export const LEGACY_THEME_IDS: Readonly<Record<string, ThemeId>> = {
+  'myagents-default': 'agenteam-default',
+  'myagents-light': 'agenteam-light',
+};
+
+/** Current ID for a stored Theme ID; unknown IDs pass through unchanged. */
+export function migrateLegacyThemeId(themeId: ThemeId): ThemeId {
+  return LEGACY_THEME_IDS[themeId] ?? themeId;
+}
 export const DEFAULT_APPEARANCE_MODE = 'system';
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -38,7 +53,7 @@ export function normalizeAppearanceMode(value: unknown): AppearanceMode {
 
 export function normalizeThemeId(value: unknown): ThemeId {
   return typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
+    ? migrateLegacyThemeId(value.trim())
     : DEFAULT_THEME_ID;
 }
 
@@ -74,7 +89,7 @@ export function normalizeThemeConfigRecord<T extends object>(value: T): T & Them
     : normalizeAppearanceMode(record.theme);
 
   const storedThemeId = typeof record.themeId === 'string' && record.themeId.trim().length > 0
-    ? record.themeId.trim()
+    ? migrateLegacyThemeId(record.themeId.trim())
     : undefined;
   const themeSelectionExplicit = storedThemeId !== undefined && (
     record.themeSelectionExplicit === true

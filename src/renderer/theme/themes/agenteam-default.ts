@@ -1,5 +1,5 @@
-import './myagents-default.css';
-import stylesheetText from './myagents-default.css?inline';
+import './agenteam-default.css';
+import stylesheetText from './agenteam-default.css?inline';
 import { brandSlogans, productName } from '../../assets/brand/brand';
 import { createPrismStyle } from '../prism-style';
 import type { ThemeDefinition, ThemeSchemeDefinition } from '../types';
@@ -214,8 +214,8 @@ const noHeroBackground = {
   mask: null,
 } as const;
 
-export const myAgentsDefaultTheme: ThemeDefinition = {
-  id: 'myagents-default',
+export const agenTeamDefaultTheme: ThemeDefinition = {
+  id: 'agenteam-default',
   displayName: 'AgenTeam Classic',
   description: 'AgenTeam warm paper / warm night visual language',
   stylesheetText,

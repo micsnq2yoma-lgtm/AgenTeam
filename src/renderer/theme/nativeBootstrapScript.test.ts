@@ -49,7 +49,7 @@ describe('native Theme bootstrap script', () => {
 
     expect(readSnapshot(storage)).toEqual({
       version: 2,
-      themeId: 'myagents-light',
+      themeId: 'agenteam-light',
       appearanceMode: 'dark',
       themeSelectionExplicit: false,
     });
@@ -73,6 +73,20 @@ describe('native Theme bootstrap script', () => {
     });
   });
 
+  it('maps a Theme ID saved under the upstream product name to its current ID', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(BOOTSTRAP_KEY, JSON.stringify({
+      version: 2,
+      themeId: 'myagents-default',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+    }));
+
+    executeScript(storage, 'light');
+
+    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
+  });
+
   it('repairs a corrupt snapshot instead of skipping appearance alignment', () => {
     const storage = new MemoryStorage();
     storage.setItem(BOOTSTRAP_KEY, '{corrupt');
@@ -82,7 +96,7 @@ describe('native Theme bootstrap script', () => {
 
     expect(readSnapshot(storage)).toEqual({
       version: 2,
-      themeId: 'myagents-light',
+      themeId: 'agenteam-light',
       appearanceMode: 'dark',
       themeSelectionExplicit: false,
     });
@@ -93,7 +107,7 @@ describe('native Theme bootstrap script', () => {
     const storage = new MemoryStorage();
     storage.setItem(BOOTSTRAP_KEY, JSON.stringify({
       version: 2,
-      themeId: 'myagents-default',
+      themeId: 'agenteam-default',
       appearanceMode: 'light',
       themeSelectionExplicit: false,
     }));
@@ -102,7 +116,7 @@ describe('native Theme bootstrap script', () => {
 
     expect(readSnapshot(storage)).toEqual({
       version: 2,
-      themeId: 'myagents-light',
+      themeId: 'agenteam-light',
       appearanceMode: 'system',
       themeSelectionExplicit: false,
     });

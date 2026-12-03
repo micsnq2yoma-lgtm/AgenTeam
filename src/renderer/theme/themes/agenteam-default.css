@@ -5,7 +5,7 @@
    unknown Theme ID. The registered Theme root is kept in the same selector
    list so registry validation reads the exact source that the browser uses. */
 :root,
-html[data-theme-id='myagents-default'] {
+html[data-theme-id='agenteam-default'] {
   /* Windows CJK families precede the single trailing generic. */
   --font-latin: 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI';
   --font-chinese: 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB';
@@ -31,7 +31,7 @@ html[data-theme-id='myagents-default'] {
    not-yet-registered Theme ID. A registered Theme's two-attribute selector
    has higher specificity and replaces the whole visual package atomically. */
 html[data-color-scheme='light'],
-html[data-theme-id='myagents-default'][data-color-scheme='light'] {
+html[data-theme-id='agenteam-default'][data-color-scheme='light'] {
   --ink: #1c1612;
   --ink-secondary: #2e2825;
   --ink-muted: #6f6156;
@@ -160,7 +160,7 @@ html[data-theme-id='myagents-default'][data-color-scheme='light'] {
 }
 
 html[data-color-scheme='dark'],
-html[data-theme-id='myagents-default'][data-color-scheme='dark'] {
+html[data-theme-id='agenteam-default'][data-color-scheme='dark'] {
   --ink: #e4dcd4;
   --ink-secondary: #cfc5ba;
   --ink-muted: #968a7e;
@@ -289,7 +289,7 @@ html[data-theme-id='myagents-default'][data-color-scheme='dark'] {
 }
 
 .theme-product-wordmark,
-html[data-theme-id='myagents-default'] .theme-product-wordmark {
+html[data-theme-id='agenteam-default'] .theme-product-wordmark {
   font-family: var(--font-display);
   letter-spacing: 0.02em;
   color: var(--ink);
@@ -300,14 +300,14 @@ html[data-theme-id='myagents-default'] .theme-product-wordmark {
 }
 
 .theme-launcher-hero-title,
-html[data-theme-id='myagents-default'] .theme-launcher-hero-title {
+html[data-theme-id='agenteam-default'] .theme-launcher-hero-title {
   margin-bottom: 0.5rem;
   font-size: 2.5rem;
   font-weight: 250;
 }
 
 .theme-launcher-hero-slogan,
-html[data-theme-id='myagents-default'] .theme-launcher-hero-slogan {
+html[data-theme-id='agenteam-default'] .theme-launcher-hero-slogan {
   font-family: var(--font-body);
   font-size: 15px;
   font-weight: 300;
@@ -318,7 +318,7 @@ html[data-theme-id='myagents-default'] .theme-launcher-hero-slogan {
 
 @media (min-width: 768px) {
   .theme-launcher-hero-title,
-  html[data-theme-id='myagents-default'] .theme-launcher-hero-title { font-size: 3.5rem; }
+  html[data-theme-id='agenteam-default'] .theme-launcher-hero-title { font-size: 3.5rem; }
   .theme-launcher-hero-slogan,
-  html[data-theme-id='myagents-default'] .theme-launcher-hero-slogan { font-size: 17px; }
+  html[data-theme-id='agenteam-default'] .theme-launcher-hero-slogan { font-size: 17px; }
 }

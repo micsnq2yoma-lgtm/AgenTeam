@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { myAgentsDefaultTheme } from './themes/myagents-default';
+import { agenTeamDefaultTheme } from './themes/agenteam-default';
 import { ThemeRegistry, themeRegistry, validateThemeDefinition } from './registry';
 import {
   collectContractBlocks,
@@ -40,8 +40,8 @@ function presetTokens(
 
 describe('ThemeRegistry', () => {
   const productionThemeIds = [
-    'myagents-light',
-    'myagents-default',
+    'agenteam-light',
+    'agenteam-default',
     'default-black',
     'sage',
     'absolutely',
@@ -68,7 +68,7 @@ describe('ThemeRegistry', () => {
   });
 
   it('resolves an omitted preference to the current product default', () => {
-    expect(themeRegistry.resolve(undefined, 'light', false).themeId).toBe('myagents-light');
+    expect(themeRegistry.resolve(undefined, 'light', false).themeId).toBe('agenteam-light');
   });
 
   it('registers every production Theme on WebViews without color-mix support', () => {
@@ -94,9 +94,9 @@ describe('ThemeRegistry', () => {
       expect(swatches.light, `${themeId}.light`).toMatch(/^#/);
       expect(swatches.dark, `${themeId}.dark`).toMatch(/^#/);
     }
-    expect(themeRegistry.getPreviewSwatches('myagents-default').light).toBe('#c26d3a');
+    expect(themeRegistry.getPreviewSwatches('agenteam-default').light).toBe('#c26d3a');
     expect(themeRegistry.getPreviewSwatches('default-black').light).toBe('#111111');
-    expect(themeRegistry.getPreviewSwatches('myagents-light').light).toBe('#111111');
+    expect(themeRegistry.getPreviewSwatches('agenteam-light').light).toBe('#111111');
   });
 
   it('keeps Theme and Appearance orthogonal for every production package', () => {
@@ -135,7 +135,7 @@ describe('ThemeRegistry', () => {
 
   it('derives optional Widget geometry and material from the same host Theme tokens', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions().filter(
-      candidate => candidate.id !== 'myagents-default' && candidate.id !== 'default-black',
+      candidate => candidate.id !== 'agenteam-default' && candidate.id !== 'default-black',
     )) {
       for (const scheme of ['light', 'dark'] as const) {
         const tokens = presetTokens(definition, scheme);
@@ -150,7 +150,7 @@ describe('ThemeRegistry', () => {
   });
 
   it('projects every adapter and Hero slot from a complete synthetic Theme', () => {
-    const registry = new ThemeRegistry([myAgentsDefaultTheme, syntheticTheme]);
+    const registry = new ThemeRegistry([agenTeamDefaultTheme, syntheticTheme]);
     const light = registry.resolve(SYNTHETIC_THEME_ID, 'light', true);
     const dark = registry.resolve(SYNTHETIC_THEME_ID, 'dark', false);
 
@@ -167,7 +167,7 @@ describe('ThemeRegistry', () => {
   });
 
   it('rejects duplicate IDs and incomplete Theme packages', () => {
-    expect(() => new ThemeRegistry([myAgentsDefaultTheme, myAgentsDefaultTheme])).toThrow('Duplicate Theme ID');
+    expect(() => new ThemeRegistry([agenTeamDefaultTheme, agenTeamDefaultTheme])).toThrow('Duplicate Theme ID');
 
     const missingToken = {
       ...syntheticTheme,
@@ -344,32 +344,32 @@ describe('ThemeRegistry', () => {
     expect(() => validateThemeDefinition(optionalHeroFallback)).toThrow('reserved for the canonical paired fallback');
 
     const standaloneCanonicalFallback = {
-      ...myAgentsDefaultTheme,
-      stylesheetText: `${myAgentsDefaultTheme.stylesheetText}\n:root { --paper: red; }`,
+      ...agenTeamDefaultTheme,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText}\n:root { --paper: red; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(standaloneCanonicalFallback)).toThrow('reserved for the canonical paired fallback');
 
     const lateCanonicalOverride = {
-      ...myAgentsDefaultTheme,
-      stylesheetText: `${myAgentsDefaultTheme.stylesheetText}\nhtml[data-theme-id='myagents-default'][data-color-scheme='light'] { --ink: initial; }`,
+      ...agenTeamDefaultTheme,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText}\nhtml[data-theme-id='agenteam-default'][data-color-scheme='light'] { --ink: initial; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(lateCanonicalOverride)).toThrow('unsupported or unscoped selector');
 
     const escapedCanonicalOverride = {
-      ...myAgentsDefaultTheme,
-      stylesheetText: `${myAgentsDefaultTheme.stylesheetText}\nhtml[data-theme-id='myagents-def\\61ult'][data-color-scheme='light'] { --ink: initial; }`,
+      ...agenTeamDefaultTheme,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText}\nhtml[data-theme-id='myagents-def\\61ult'][data-color-scheme='light'] { --ink: initial; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(escapedCanonicalOverride)).toThrow('unsupported or unscoped selector');
 
     const splitCanonicalGlobalFallback = {
-      ...myAgentsDefaultTheme,
-      stylesheetText: `${myAgentsDefaultTheme.stylesheetText.replace(/\s*--font-body\s*:[^;]+;/, '')}\nhtml[data-theme-id='myagents-default'] { --font-body: system-ui, sans-serif; }`,
+      ...agenTeamDefaultTheme,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText.replace(/\s*--font-body\s*:[^;]+;/, '')}\nhtml[data-theme-id='agenteam-default'] { --font-body: system-ui, sans-serif; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(splitCanonicalGlobalFallback)).toThrow('unsupported or unscoped selector');
 
     const splitCanonicalSchemeFallback = {
-      ...myAgentsDefaultTheme,
-      stylesheetText: `${myAgentsDefaultTheme.stylesheetText.replace(/\s*--ink\s*:[^;]+;/, '')}\nhtml[data-theme-id='myagents-default'][data-color-scheme='light'] { --ink: #1c1612; }`,
+      ...agenTeamDefaultTheme,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText.replace(/\s*--ink\s*:[^;]+;/, '')}\nhtml[data-theme-id='agenteam-default'][data-color-scheme='light'] { --ink: #1c1612; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(splitCanonicalSchemeFallback)).toThrow('unsupported or unscoped selector');
 
@@ -587,16 +587,16 @@ describe('ThemeRegistry', () => {
 
   it('falls back as one complete default Theme and diagnoses an unknown ID once', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const registry = new ThemeRegistry([myAgentsDefaultTheme, syntheticTheme]);
+    const registry = new ThemeRegistry([agenTeamDefaultTheme, syntheticTheme]);
 
     const first = registry.resolve('missing-theme', 'dark', false);
     const second = registry.resolve('missing-theme', 'light', false);
 
     expect(first.requestedThemeId).toBe('missing-theme');
-    expect(first.themeId).toBe('myagents-default');
-    expect(first.definition).toBe(myAgentsDefaultTheme);
-    expect(first.adapters).toBe(myAgentsDefaultTheme.schemes.dark);
-    expect(second.adapters).toBe(myAgentsDefaultTheme.schemes.light);
+    expect(first.themeId).toBe('agenteam-default');
+    expect(first.definition).toBe(agenTeamDefaultTheme);
+    expect(first.adapters).toBe(agenTeamDefaultTheme.schemes.dark);
+    expect(second.adapters).toBe(agenTeamDefaultTheme.schemes.light);
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -607,10 +607,10 @@ describe('ThemeRegistry', () => {
       stylesheetText: syntheticTheme.stylesheetText.replace(/\s*--ink\s*:[^;]+;/, ''),
     } as ThemeDefinition;
 
-    const registry = new ThemeRegistry([myAgentsDefaultTheme, invalidTheme]);
+    const registry = new ThemeRegistry([agenTeamDefaultTheme, invalidTheme]);
 
-    expect(registry.getProductionIds()).toEqual(['myagents-default']);
-    expect(registry.resolve(invalidTheme.id, 'dark', false).themeId).toBe('myagents-default');
+    expect(registry.getProductionIds()).toEqual(['agenteam-default']);
+    expect(registry.resolve(invalidTheme.id, 'dark', false).themeId).toBe('agenteam-default');
     expect(warn).toHaveBeenCalled();
   });
 
@@ -618,7 +618,7 @@ describe('ThemeRegistry', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const validAfterFailure = renamedSyntheticTheme('synthetic-after-construction-failure');
     const registry = new ThemeRegistry(
-      [myAgentsDefaultTheme],
+      [agenTeamDefaultTheme],
       [
         {
           id: 'broken-construction',
@@ -629,10 +629,10 @@ describe('ThemeRegistry', () => {
     );
 
     expect(registry.getProductionIds()).toEqual([
-      'myagents-default',
+      'agenteam-default',
       validAfterFailure.id,
     ]);
-    expect(registry.resolve('broken-construction', 'light', false).themeId).toBe('myagents-default');
+    expect(registry.resolve('broken-construction', 'light', false).themeId).toBe('agenteam-default');
     expect(warn).toHaveBeenCalledWith(
       '[theme] Rejected invalid Theme package "broken-construction":',
       expect.any(Error),
@@ -668,15 +668,15 @@ describe('ThemeRegistry', () => {
     corrupt(invalid);
 
     const registry = new ThemeRegistry(
-      [myAgentsDefaultTheme],
+      [agenTeamDefaultTheme],
       [
         { id: invalid.id, create: () => invalid },
         { id: validAfterFailure.id, create: () => validAfterFailure },
       ],
     );
 
-    expect(registry.getProductionIds()).toEqual(['myagents-default', validAfterFailure.id]);
-    expect(registry.resolve(invalid.id, 'dark', false).themeId).toBe('myagents-default');
+    expect(registry.getProductionIds()).toEqual(['agenteam-default', validAfterFailure.id]);
+    expect(registry.resolve(invalid.id, 'dark', false).themeId).toBe('agenteam-default');
     expect(warn).toHaveBeenCalled();
   });
 });

@@ -149,7 +149,7 @@ enum NavDecision {
 }
 
 // Native startup surface only. The canonical values remain the Theme's
-// `--paper` tokens in myagents-default.css; the unit guard below fails if this
+// `--paper` tokens in agenteam-default.css; the unit guard below fails if this
 // platform projection drifts. Keeping the surface to one flat token avoids
 // duplicating the actual Theme palette or material system in Rust.
 const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
@@ -2164,7 +2164,7 @@ mod nav_guard_tests {
 
     #[test]
     fn native_bootstrap_surface_tracks_canonical_theme_paper_tokens() {
-        let css = include_str!("../../src/renderer/theme/themes/myagents-default.css");
+        let css = include_str!("../../src/renderer/theme/themes/agenteam-default.css");
 
         fn paper_color(css: &str, scheme: &str) -> Color {
             let selector = format!("html[data-color-scheme='{scheme}'],");
@@ -2205,7 +2205,7 @@ mod nav_guard_tests {
             "main",
         );
         assert!(script.contains("if (themeSelectionExplicit) themeId = storedThemeId"));
-        assert!(script.contains("let themeId = 'myagents-light'"));
+        assert!(script.contains("let themeId = 'agenteam-light'"));
         assert!(script.contains("appearanceMode: \"dark\""));
         assert!(!script.contains(THEME_BOOTSTRAP_APPEARANCE_MARKER));
         assert!(!script.contains(THEME_BOOTSTRAP_RUN_ID_MARKER));

@@ -1,5 +1,5 @@
 /* MyAgents Light: Claude surfaces with neutral-black light primary actions. */
-html[data-theme-id='myagents-light'] {
+html[data-theme-id='agenteam-light'] {
   --font-body: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
   --font-display: Inter, 'SF Pro Text', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', sans-serif;
   --font-code: ui-monospace, 'SF Mono', 'Cascadia Code', 'Consolas', 'Monaco', 'Fira Code', 'PingFang SC', 'Microsoft YaHei', 'Microsoft YaHei UI', 'Hiragino Sans GB', monospace;
@@ -15,7 +15,7 @@ html[data-theme-id='myagents-light'] {
   --duration-slow: 300ms;
 }
 
-html[data-theme-id='myagents-light'][data-color-scheme='light'] {
+html[data-theme-id='agenteam-light'][data-color-scheme='light'] {
   --ink: #2d2d2b;
   --ink-secondary: #46453f;
   --ink-muted: #716e67;
@@ -137,7 +137,7 @@ html[data-theme-id='myagents-light'][data-color-scheme='light'] {
   --theme-body-texture-blend: multiply;
 }
 
-html[data-theme-id='myagents-light'][data-color-scheme='dark'] {
+html[data-theme-id='agenteam-light'][data-color-scheme='dark'] {
   --ink: #f9f9f7;
   --ink-secondary: #dedcd7;
   --ink-muted: #aaa69e;
@@ -259,7 +259,7 @@ html[data-theme-id='myagents-light'][data-color-scheme='dark'] {
   --theme-body-texture-blend: screen;
 }
 
-html[data-theme-id='myagents-light'] .theme-product-wordmark {
+html[data-theme-id='agenteam-light'] .theme-product-wordmark {
   font-family: var(--font-display);
   letter-spacing: 0.015em;
   color: var(--ink);
@@ -269,13 +269,13 @@ html[data-theme-id='myagents-light'] .theme-product-wordmark {
   background-clip: text;
 }
 
-html[data-theme-id='myagents-light'] .theme-launcher-hero-title {
+html[data-theme-id='agenteam-light'] .theme-launcher-hero-title {
   margin-bottom: 0.5rem;
   font-size: 2.5rem;
   font-weight: 300;
 }
 
-html[data-theme-id='myagents-light'] .theme-launcher-hero-slogan {
+html[data-theme-id='agenteam-light'] .theme-launcher-hero-slogan {
   font-family: var(--font-body);
   font-size: 15px;
   font-weight: 350;
@@ -285,6 +285,6 @@ html[data-theme-id='myagents-light'] .theme-launcher-hero-slogan {
 }
 
 @media (min-width: 768px) {
-  html[data-theme-id='myagents-light'] .theme-launcher-hero-title { font-size: 3.5rem; }
-  html[data-theme-id='myagents-light'] .theme-launcher-hero-slogan { font-size: 17px; }
+  html[data-theme-id='agenteam-light'] .theme-launcher-hero-title { font-size: 3.5rem; }
+  html[data-theme-id='agenteam-light'] .theme-launcher-hero-slogan { font-size: 17px; }
 }
