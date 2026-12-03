@@ -125,6 +125,12 @@ export interface SystemPromptOptions {
    * an experimental feature gate.
    */
   userCliToolsEnabled?: boolean;
+  /**
+   * Include the capability catalog section (optional external tools the user
+   * can install on request). Production session paths set it; tests and
+   * callers that must not read the user's install state leave it unset.
+   */
+  capabilityCatalogEnabled?: boolean;
   /** Effective MyAgents official CLI tools enabled for this session. */
   enabledOfficialToolIds?: readonly OfficialToolId[];
   knowledgeLibraries?: readonly SessionKnowledgeLibrary[];
@@ -193,6 +199,7 @@ function buildProductSessionPrompt(scenario: InteractionScenario, options?: Syst
   if (options?.cliToolsEnabled) {
     const cliTools = buildCliToolsAppend(scenario, {
       includeUserTools: options.userCliToolsEnabled === true,
+      includeCapabilityCatalog: options.capabilityCatalogEnabled === true,
       enabledOfficialToolIds: options.enabledOfficialToolIds,
     });
     if (cliTools) parts.push(cliTools);

@@ -296,3 +296,29 @@ export function getPackageManagerPath(): {
     type: 'npm' as const,
   };
 }
+
+/**
+ * Resolve bundled-skills directory.
+ * - Production (macOS): Contents/Resources/bundled-skills/
+ * - Production (Windows): <install-dir>/bundled-skills/
+ * - Development: <project-root>/bundled-skills/
+ */
+export function resolveBundledSkillsDir(): string | null {
+  const scriptDir = getScriptDir();
+
+  // Production: bundled-skills is alongside server-dist.js in Resources
+  const prodPath = resolve(scriptDir, 'bundled-skills');
+  if (existsSync(prodPath)) return prodPath;
+
+  // Development: bundled-skills is at project root
+  // In dev, scriptDir is something like <project>/src/server/utils
+  // Walk up to find bundled-skills at project root
+  let dir = scriptDir;
+  for (let i = 0; i < 5; i++) {
+    const devPath = resolve(dir, 'bundled-skills');
+    if (existsSync(devPath)) return devPath;
+    dir = dirname(dir);
+  }
+
+  return null;
+}

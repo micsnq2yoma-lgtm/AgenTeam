@@ -495,7 +495,7 @@ import {
 import { installSkillDataRootEnv } from './session-core/skill-data-env';
 import type { ProviderEnv } from './provider-types';
 import { getHomeDirOrNull } from './utils/platform';
-import { getScriptDir } from './utils/runtime';
+import { resolveBundledSkillsDir } from './utils/runtime';
 import {
   createSession,
   publishSessionForHandoff,
@@ -991,31 +991,6 @@ function bumpSkillsGeneration(): void {
  */
 // Phase E (PRD 0.2.7): the old generation-cached fast path remains removed.
 
-/**
- * Resolve bundled-skills directory.
- * - Production (macOS): Contents/Resources/bundled-skills/
- * - Production (Windows): <install-dir>/bundled-skills/
- * - Development: <project-root>/bundled-skills/
- */
-function resolveBundledSkillsDir(): string | null {
-  const scriptDir = getScriptDir();
-
-  // Production: bundled-skills is alongside server-dist.js in Resources
-  const prodPath = resolve(scriptDir, 'bundled-skills');
-  if (existsSync(prodPath)) return prodPath;
-
-  // Development: bundled-skills is at project root
-  // In dev, scriptDir is something like <project>/src/server/utils
-  // Walk up to find bundled-skills at project root
-  let dir = scriptDir;
-  for (let i = 0; i < 5; i++) {
-    const devPath = resolve(dir, 'bundled-skills');
-    if (existsSync(devPath)) return devPath;
-    dir = dirname(dir);
-  }
-
-  return null;
-}
 
 /**
  * System skills — owned by the app, version-gated by the Rust side
@@ -1067,6 +1042,8 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-user-profile',
   // v71: opt-in proactive reminders run from the heartbeat turn.
   'agenteam-proactive',
+  // v86: router for the optional external tool catalog (bundled data + payloads).
+  'agenteam-capability-finder',
   // v50: skill-creator promoted from utility → system skill so its bundled
   // workflow and evaluation scripts update existing installations.
   'skill-creator',
@@ -1422,6 +1399,20 @@ async function routeAdminApi(
     return await api.handleMcpOAuthRevoke(
       payload as Parameters<typeof api.handleMcpOAuthRevoke>[0],
     );
+
+  // Capability catalog (specs/handoff/capability_catalog/PROPOSAL.md)
+  if (route === 'capability/list')
+    return await api.handleCapabilityList(payload as Parameters<typeof api.handleCapabilityList>[0]);
+  if (route === 'capability/show')
+    return await api.handleCapabilityShow(payload as Parameters<typeof api.handleCapabilityShow>[0]);
+  if (route === 'capability/check')
+    return await api.handleCapabilityCheck(payload as Parameters<typeof api.handleCapabilityCheck>[0]);
+  if (route === 'capability/install')
+    return await api.handleCapabilityInstall(payload as Parameters<typeof api.handleCapabilityInstall>[0]);
+  if (route === 'capability/dismiss')
+    return await api.handleCapabilityDismiss(payload as Parameters<typeof api.handleCapabilityDismiss>[0], true);
+  if (route === 'capability/undismiss')
+    return await api.handleCapabilityDismiss(payload as Parameters<typeof api.handleCapabilityDismiss>[0], false);
 
   // CLI tool registry commands (PRD 0.2.36)
   if (route === 'tool/list') return api.handleToolList();

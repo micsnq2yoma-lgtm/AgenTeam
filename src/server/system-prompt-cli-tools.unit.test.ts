@@ -4,11 +4,24 @@ import type { InteractionScenario } from './system-prompt';
 vi.mock('./utils/cli-tools-registry', () => ({
   getUserToolsPromptSection: () => '<myagents-user-tools>registered</myagents-user-tools>',
 }));
+vi.mock('./capabilities/catalog-service', () => ({
+  getCapabilityCatalogPromptSection: () => '<agenteam-capability-catalog>catalog</agenteam-capability-catalog>',
+}));
 
 const { buildCliToolsAppend, buildSessionInboxSection } = await import('./system-prompt-cli-tools');
 const { IMAGE_UNDERSTANDING_TOOL_ID, SPEECH_RECOGNITION_TOOL_ID } = await import('../shared/official-tools');
 
 describe('buildCliToolsAppend', () => {
+  it('offers the capability catalog only where a user can confirm an install', () => {
+    const marker = '<agenteam-capability-catalog>';
+    const on = { includeCapabilityCatalog: true };
+    expect(buildCliToolsAppend({ type: 'desktop' }, on)).toContain(marker);
+    expect(buildCliToolsAppend({ type: 'im', platform: 'telegram', sourceType: 'private' } as InteractionScenario, on)).toContain(marker);
+    expect(buildCliToolsAppend({ type: 'im', platform: 'telegram', sourceType: 'group' } as InteractionScenario, on)).not.toContain(marker);
+    expect(buildCliToolsAppend({ type: 'cron', taskId: 't', intervalMinutes: 5, aiCanExit: false } as InteractionScenario, on)).not.toContain(marker);
+    expect(buildCliToolsAppend({ type: 'desktop' })).not.toContain(marker);
+  });
+
   it('discovers local capabilities and local/network collaboration without conflating Task or permission scope', () => {
     const text = buildSessionInboxSection({ type: 'desktop' });
     for (const command of [

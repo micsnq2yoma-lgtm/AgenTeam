@@ -11618,6 +11618,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           cliToolsEnabled: true,
           ...await readChannelPromptOptions(),
           userCliToolsEnabled: cliToolRegistryEnabled,
+          capabilityCatalogEnabled: true,
           enabledOfficialToolIds,
           knowledgeLibraries: queryKnowledgeLibraries,
         }),
