@@ -193,7 +193,9 @@ async fn speech_poll(
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
     if id == uuid::Uuid::nil().to_string() {
-        return error(StatusCode::TOO_MANY_REQUESTS, "quota_exceeded");
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {
+            "code": "quota_exceeded", "message": "synthetic-private-result-sentinel", "retry_after_seconds":42
+        }}))).into_response();
     }
     if hub.speech_failure.load(Ordering::SeqCst) {
         return Json(json!({"job_id":id,"state":"failed","error":{"code":"transcription_failed","message":"failed"}})).into_response();
@@ -958,6 +960,9 @@ async fn speech_upload_requires_consent_and_same_member_and_replays_the_body_aft
         .err()
         .unwrap();
     assert_eq!(busy.code, "quota_exceeded");
+    assert!(!busy
+        .to_string()
+        .contains("synthetic-private-result-sentinel"));
     assert_eq!(busy.retry_after_seconds, Some(42));
     f.hub.reject_all.store(true, Ordering::SeqCst);
     assert_eq!(
