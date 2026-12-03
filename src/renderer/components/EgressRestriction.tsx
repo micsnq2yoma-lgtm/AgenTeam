@@ -23,16 +23,10 @@ export function useEgressRestrictionEnabled() {
   return useContext(RestrictionContext)?.status.enabled === true;
 }
 
-export function RestrictedModelHint() {
-  const enabled = useEgressRestrictionEnabled();
-  const { t } = useTranslation('settings');
-  return enabled && <p className="px-3 py-2 text-xs text-[var(--ink-muted)]">{t('proxy.restriction.modelHint')}</p>;
-}
-
 export function EgressRestrictionSettings() {
   const { t } = useTranslation('settings');
   const controls = useContext(RestrictionContext);
-  if (controls) return <RestrictionForm key={controls.status.expectedIp} {...controls} />;
+  if (controls) return <RestrictionForm key={controls.status.expectedIp} {...controls} showModelHint />;
   return (
     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
       <h3 className="text-sm font-medium text-[var(--ink)]">{t('proxy.restriction.title')}</h3>
@@ -41,7 +35,7 @@ export function EgressRestrictionSettings() {
   );
 }
 
-function RestrictionForm({ status, save, recheck }: RestrictionControls) {
+function RestrictionForm({ status, save, recheck, showModelHint = false }: RestrictionControls & { showModelHint?: boolean }) {
   const { t } = useTranslation('settings');
   const inputId = useId();
   const explanationId = useId();
@@ -88,7 +82,7 @@ function RestrictionForm({ status, save, recheck }: RestrictionControls) {
         <div>
           <h3 className="text-sm font-medium text-[var(--ink)]">{t('proxy.restriction.title')}</h3>
           <p id={explanationId} className="mt-1 text-xs text-[var(--ink-muted)]">{t('proxy.restriction.description')}</p>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">{t('proxy.restriction.modelHint')}</p>
+          {showModelHint && <p className="mt-1 text-xs text-[var(--ink-muted)]">{t('proxy.restriction.modelHint')}</p>}
         </div>
         <button type="button" role="switch" aria-checked={status.enabled} aria-label={t('proxy.restriction.title')}
           aria-describedby={explanationId} disabled={pending}
