@@ -2067,6 +2067,59 @@ impl RecordStore {
         read_speech_projection_for_stored(stored)
     }
 
+    pub async fn read_speech_revision(
+        &self,
+        id: &str,
+        revision: u64,
+    ) -> Result<RecordSpeechProjection, String> {
+        let inner = self.inner.read().await;
+        let stored = inner.get(id).ok_or("Record not found")?;
+        let audio = stored.record.audio.as_ref().ok_or("Record is not audio")?;
+        let history = |suffix: &str| {
+            let kind = format!("speech/history/{revision}/{suffix}");
+            stored
+                .record
+                .artifacts
+                .iter()
+                .find(|file| file.kind == kind)
+        };
+        let Some(file) = history("transcript") else {
+            let current = read_speech_projection_for_stored(stored)?;
+            return if current
+                .transcript
+                .as_ref()
+                .is_some_and(|t| t.projection_revision == revision)
+            {
+                Ok(current)
+            } else {
+                Err("Record speech revision not found".into())
+            };
+        };
+        let transcript = read_owned_transcript_snapshot(id, &stored.path, audio, file)?;
+        if transcript.projection_revision != revision {
+            return Err("Record speech revision mismatch".into());
+        }
+        let diarization = if let Some(file) = history("diarization") {
+            let result = read_owned_diarization_result(id, &stored.path, audio, file)?;
+            let snapshot = history("overrides").ok_or("Missing historical speaker corrections")?;
+            let path = resolve_plain_record_artifact(&stored.path, Path::new(&snapshot.path))?;
+            let bytes = read_bounded_regular_file(&path, DIARIZATION_OVERRIDES_MAX_BYTES)?;
+            if bytes.len() as u64 != snapshot.size_bytes
+                || format!("{:x}", Sha256::digest(&bytes)) != snapshot.sha256
+            {
+                return Err("Historical speaker corrections changed".into());
+            }
+            let overrides = parse_speaker_overrides(&bytes, id)?;
+            Some(project_diarization(result, overrides, Some(&transcript))?)
+        } else {
+            None
+        };
+        Ok(RecordSpeechProjection {
+            transcript: Some(transcript),
+            diarization,
+        })
+    }
+
     pub async fn rename_speaker(
         &self,
         input: RecordSpeakerRenameInput,
@@ -3255,6 +3308,9 @@ fn persist_existing_record(
     let manifest = RecordManifest::from_record(record, legacy_digest);
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| format!("serialize record.json: {error}"))?;
+    if bytes.len() as u64 > RECORD_MANIFEST_MAX_BYTES {
+        return Err("Record manifest exceeds the fixed size limit".into());
+    }
     write_atomic_replace(&path.join("record.json"), &bytes)
 }
 
@@ -3819,9 +3875,13 @@ fn read_speaker_overrides(stored: &StoredRecord) -> Result<RecordSpeakerOverride
         return Err("Record speaker overrides are invalid".to_string());
     }
     let bytes = read_bounded_regular_file(&path, DIARIZATION_OVERRIDES_MAX_BYTES)?;
-    let overrides: RecordSpeakerOverrides = serde_json::from_slice(&bytes)
+    parse_speaker_overrides(&bytes, &stored.record.id)
+}
+
+fn parse_speaker_overrides(bytes: &[u8], id: &str) -> Result<RecordSpeakerOverrides, String> {
+    let overrides: RecordSpeakerOverrides = serde_json::from_slice(bytes)
         .map_err(|error| format!("parse speaker overrides: {error}"))?;
-    if !matches!(overrides.schema_version, 1 | 2) || overrides.record_id != stored.record.id {
+    if !matches!(overrides.schema_version, 1 | 2) || overrides.record_id != id {
         return Err("Record speaker override identity mismatch".to_string());
     }
     speaker_identity::validate_anchor_shapes(&overrides)?;
@@ -4071,7 +4131,16 @@ fn project_diarization(
             });
         }
     }
+    for source in overrides.merges.keys() {
+        if !speaker_ids.contains(source) {
+            conflicts.push(RecordSpeakerOverrideConflict {
+                kind: "merge".to_string(),
+                target_id: source.to_string(),
+            });
+        }
+    }
     let mut segment_speaker_overrides = BTreeMap::new();
+    let mut mapped_operations = BTreeSet::new();
     for (segment_id, speaker_id) in &overrides.reassignments {
         let resolved = resolve_merged_speaker(*speaker_id, &overrides.merges);
         let same_original_result = overrides.assignment_anchors.get(segment_id).map_or(
@@ -4148,13 +4217,12 @@ fn project_diarization(
             segment_speaker_overrides
                 .entry(segment_id.clone())
                 .or_insert(inherited_target);
+            mapped_operations.insert(inherited.original_segment_id.as_str());
         }
     }
-    if model.schema_version == 3 {
-        // Unmatched historical facts remain in the private override artifact;
-        // they never become a user-facing review queue or conflict counter.
-        conflicts.clear();
-    }
+    conflicts.retain(|conflict| {
+        conflict.kind != "reassign" || !mapped_operations.contains(conflict.target_id.as_str())
+    });
     conflicts.sort_by(|left, right| {
         left.kind
             .cmp(&right.kind)
@@ -4318,6 +4386,7 @@ fn replace_record_artifact(
 enum SpeechProjectionKind {
     Transcript,
     Diarization,
+    OverrideSnapshot,
 }
 
 impl SpeechProjectionKind {
@@ -4325,6 +4394,7 @@ impl SpeechProjectionKind {
         match artifact.kind.as_str() {
             "transcript/recording-final+json" => Some(Self::Transcript),
             "diarization/model-projection+json" => Some(Self::Diarization),
+            "diarization/override-snapshot+json" => Some(Self::OverrideSnapshot),
             _ => None,
         }
     }
@@ -4340,6 +4410,11 @@ impl SpeechProjectionKind {
                 "diarization/result.json",
                 "diarization/result-",
                 "diarization/model-projection+json",
+            ),
+            Self::OverrideSnapshot => (
+                "diarization/unused-snapshot-path",
+                "diarization/overrides-",
+                "diarization/override-snapshot+json",
             ),
         }
     }
@@ -5786,8 +5861,12 @@ pub async fn cmd_record_discussion_context(
 pub async fn cmd_record_transcript(
     state: tauri::State<'_, ManagedRecordStore>,
     id: String,
+    revision: Option<u64>,
 ) -> Result<RecordSpeechProjection, String> {
-    state.read_speech_projection(&id).await
+    match revision {
+        Some(revision) => state.read_speech_revision(&id, revision).await,
+        None => state.read_speech_projection(&id).await,
+    }
 }
 
 #[tauri::command]
@@ -6965,6 +7044,7 @@ mod tests {
             )
             .await
             .is_err());
+        let previous_revision = projection.projection_revision;
         let next = store.prepare_speech_processing(&id).await.unwrap();
         assert!(store
             .commit_speech_processing(
@@ -6978,7 +7058,7 @@ mod tests {
             .await
             .is_err());
         // Numerically matching model label 0 without proof gets a new person,
-        // never the historical name; unmatched facts remain private.
+        // never the historical name; the unresolved edit remains visible.
         store
             .commit_speech_processing(
                 &next,
@@ -6998,8 +7078,17 @@ mod tests {
         assert_eq!(projection.speakers[0].speaker_id, 1);
         assert_eq!(projection.speakers[0].display_index, 0);
         assert_eq!(projection.speakers[0].custom_name, None);
-        assert!(projection.conflicts.is_empty());
+        assert_eq!(
+            projection.conflicts,
+            vec![RecordSpeakerOverrideConflict {
+                kind: "rename".into(),
+                target_id: "0".into(),
+            }]
+        );
         let restarted = store_at(temp.path());
+        let archived = restarted.read_speech_revision(&id, previous_revision).await.unwrap();
+        assert_eq!(archived.transcript.unwrap().processing_id.as_deref(), Some("processing-second"));
+        assert_eq!(archived.diarization.unwrap().speakers[0].custom_name.as_deref(), Some("Latest synthetic name"));
         assert_eq!(
             restarted
                 .read_diarization_projection(&id)

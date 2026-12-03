@@ -810,13 +810,18 @@ impl RecordStore {
             }
         }
         let mut updated = stored.record.clone();
+        let archived =
+            match archive_previous_projection(&stored, &mut updated, baseline, &overrides, audio) {
+                Ok(archived) => archived,
+                Err(error) => {
+                    for file in &artifacts {
+                        remove_owned_speech_projection(&stored.path, file);
+                    }
+                    return Err(error);
+                }
+            };
         for artifact in &artifacts {
             replace_record_artifact(&mut updated.artifacts, artifact.clone(), &artifact.kind);
-        }
-        if artifacts.len() == 1 {
-            updated
-                .artifacts
-                .retain(|artifact| artifact.kind != "diarization/model-projection+json");
         }
         let audio = updated.audio.as_mut().ok_or("Record is not audio")?;
         audio.transcription_status = TranscriptionStatus::Ready;
@@ -827,6 +832,7 @@ impl RecordStore {
         };
         updated.updated_at = now_ms();
         updated.revision = revision;
+        artifacts.extend(archived);
         publish_speech_projections(&stored, &updated, &artifacts)?;
         updated = refresh_audio_discussion_document_best_effort(&stored, updated);
         inner.insert(
@@ -839,6 +845,44 @@ impl RecordStore {
         self.emit_change(&baseline.record_id, RecordChangeKind::Upsert);
         Ok(())
     }
+}
+
+fn archive_previous_projection(
+    stored: &StoredRecord,
+    updated: &mut Record,
+    baseline: &RecordSpeechBaseline,
+    overrides: &RecordSpeakerOverrides,
+    audio: &AudioRecordSummary,
+) -> Result<Option<RecordArtifact>, String> {
+    // The old immutable files stay owned by the same Record manifest.
+    // Freeze the human edits alongside them before switching the current pointers.
+    let Some(previous) = &baseline.transcript_artifact else {
+        return Ok(None);
+    };
+    let old = read_owned_transcript_snapshot(&stored.record.id, &stored.path, audio, previous)?;
+    let prefix = format!("speech/history/{}/", old.projection_revision);
+    let snapshot =
+        serde_json::to_vec(&overrides).map_err(|_| "Serialize historical speaker overrides")?;
+    let snapshot_artifact = write_speech_projection(
+        &stored.path,
+        SpeechProjectionKind::OverrideSnapshot,
+        &snapshot,
+    )?;
+    let mut historical = snapshot_artifact.clone();
+    historical.kind = format!("{prefix}overrides");
+    updated.artifacts.push(historical);
+    for entry in &mut updated.artifacts {
+        if entry.path == previous.path {
+            entry.kind = format!("{prefix}transcript");
+        } else if baseline
+            .diarization_artifact
+            .as_ref()
+            .is_some_and(|a| a.path == entry.path)
+        {
+            entry.kind = format!("{prefix}diarization");
+        }
+    }
+    Ok(Some(snapshot_artifact))
 }
 
 pub(super) fn validate_baseline(

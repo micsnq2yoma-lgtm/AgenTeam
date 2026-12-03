@@ -2360,9 +2360,9 @@ export default function RecordDetail({
             )}
 
             {!ownsCaptureSlot &&
-              ((diarization && activeSpeakers.length > 0) || record?.audio) && (
+              (diarization || record?.audio) && (
                 <div className="max-h-[45%] shrink-0 overflow-y-auto px-4">
-                  {diarization && activeSpeakers.length > 0 && (
+                  {diarization && (activeSpeakers.length > 0 || diarization.conflicts.length > 0) && (
                     <div className="border-t border-[var(--line-subtle)] py-4">
                       <h2 className="mb-1 text-sm font-semibold">
                         {t('records.speakerCorrection')}
