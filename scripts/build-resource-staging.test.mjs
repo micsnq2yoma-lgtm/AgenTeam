@@ -48,10 +48,6 @@ const nativeResourceScript = readFileSync(
   resolve(repoRoot, 'scripts/prepare-native-inference.mjs'),
   'utf8',
 );
-const speechResourceScript = readFileSync(
-  resolve(repoRoot, 'scripts/prepare-speech-inference.mjs'),
-  'utf8',
-);
 const syncVersionScript = readFileSync(
   resolve(repoRoot, 'scripts/sync-version.js'),
   'utf8',
@@ -612,7 +608,8 @@ test('every setup, dev, and release entry point delegates native resources to on
     /^node scripts\/prepare-cliproxy\.mjs && npm run prepare:native-inference && tauri dev$/,
   );
   assert.match(nativeResourceScript, /prepare-document-processing\.mjs/);
-  assert.match(nativeResourceScript, /prepare-speech-inference\.mjs/);
+  assert.equal(Object.hasOwn(tauriConfig.bundle.resources, '../src-tauri/resources/speech-inference'), false);
+  assert.equal(Object.hasOwn(documentResourceLock, 'speechInference'), false);
 });
 
 test('document processing locks all release targets and publishes only verified reusable resources', () => {
@@ -710,72 +707,6 @@ test('document processing locks all release targets and publishes only verified 
   );
 });
 
-test('speech inference builds a signed exact native inventory around the shared ORT', () => {
-  const speech = documentResourceLock.speechInference;
-  assert.equal(speech.adapterAbiVersion, 2);
-  assert.equal(speech.sherpaOnnxVersion, '1.13.6');
-  assert.match(speech.sherpaOnnxCommit, /^[0-9a-f]{40}$/);
-  assert.equal(speech.onnxRuntimeVersion, '1.28.0');
-  assert.equal(speech.opus2Version, '0.4.0');
-  assert.equal(speech.libopusSysVersion, '0.3.3');
-  assert.equal(speech.numTraitsVersion, '0.2.19');
-  assert.equal(speech.sonoraVersion, '0.2.0');
-  assert.equal(speech.rubatoVersion, '0.16.2');
-  assert.equal(speech.nativeIncrementHardLimitBytes, 80 * 1024 * 1024);
-  assert.match(speech.source.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(
-    speech.source.archiveRoot,
-    `sherpa-onnx-${speech.sherpaOnnxCommit}`,
-  );
-  assert.deepEqual(speech.dependencies.map(({ id }) => id).sort(), [
-    'eigen',
-    'hclust-cpp',
-    'kaldi-decoder',
-    'kaldi-native-fbank',
-    'kaldifst',
-    'kissfft',
-    'nlohmann-json',
-    'openfst',
-    'simple-sentencepiece',
-  ]);
-  for (const dependency of speech.dependencies) {
-    assert.match(dependency.sha256, /^[0-9a-f]{64}$/);
-    assert.ok(dependency.size > 0);
-    assert.ok(dependency.license);
-    assert.ok(dependency.upstreamRevision);
-  }
-
-  assert.match(speechResourceScript, /acquireLockedResource/);
-  assert.match(speechResourceScript, /validateDocumentRuntimeDescriptor/);
-  assert.match(speechResourceScript, /extractSherpaBuildSource/);
-  assert.match(speechResourceScript, /nativeIncrementHardLimitBytes/);
-  assert.match(speechResourceScript, /SHERPA_ONNXRUNTIME_LIB_DIR/);
-  assert.match(speechResourceScript, /SHERPA_ONNX_BUILD_C_API_EXAMPLES=OFF/);
-  assert.match(
-    speechResourceScript,
-    /CMAKE_CXX_FLAGS_INIT=-DSHERPA_ONNX_DISABLE_COREML=1/,
-  );
-  assert.doesNotMatch(speechResourceScript, /-DCMAKE_CXX_FLAGS=/);
-  assert.match(
-    speechResourceScript,
-    /if \(targetLock\.platform === 'windows'\) \{\s+patchHclustWindowsFenvPragma\(hclustIncludeRoot\);/,
-  );
-  assert.ok(
-    speechResourceScript.indexOf('patchHclustWindowsFenvPragma(hclustIncludeRoot)') <
-      speechResourceScript.indexOf("'--build'"),
-  );
-  assert.match(speechResourceScript, /--target[\s\S]*sherpa-onnx-c-api/);
-  assert.match(speechResourceScript, /signNativeFiles/);
-  assert.doesNotMatch(
-    speechResourceScript,
-    /stageRoot[\s\S]{0,200}onnxruntime\.(?:dll|dylib|so)/i,
-  );
-  assert.equal(
-    tauriConfig.bundle.resources['../src-tauri/resources/speech-inference'],
-    'speech-inference',
-  );
-});
-
 test('Cuse uses the complete Skill bundle while retired MCP sidecar stays absent', () => {
   const tauri = JSON.parse(readFileSync(resolve(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8'));
   assert.ok(!(tauri.bundle.externalBin ?? []).some(binary => binary.includes('cuse')));
@@ -809,8 +740,6 @@ test('setup, local builds and CI share signed CLIProxy preparation without a pub
     assert.match(text, /scripts[\\/]prepare-cliproxy\.mjs/, name);
     assert.doesNotMatch(text, /package-cliproxy-component\.mjs["']? stage|cliproxy-cache[\\/]distribution/, name);
   }
-  assert.match(speechResourceScript, /-DBUILD_TESTING=\$\{speechNativeTestPlan\(target\)\.buildTesting\}/);
-  assert.match(speechResourceScript, /runSpeechNativeTests\(\{ target, buildDir: adapterBuild/);
 });
 
 

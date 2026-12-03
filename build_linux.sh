@@ -108,7 +108,6 @@ node "${PROJECT_DIR}/scripts/prepare-cuse-bundle.mjs" "$TARGET"
 # is root-owned, so its resource manifests/models must be readable by app users.
 # Only normalize the published projections; the native caches remain private.
 chmod -R a+rX "${PROJECT_DIR}/src-tauri/resources/document-processing" \
-    "${PROJECT_DIR}/src-tauri/resources/speech-inference"
 if [ "$MODE" = "prepare" ]; then
     # tauri dev does not invoke beforeBuildCommand: prepare its resource paths now.
     npm run build:server

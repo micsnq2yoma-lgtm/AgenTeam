@@ -1,13 +1,14 @@
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 spec = importlib.util.spec_from_file_location('smoke', Path(__file__).with_name('linux-package-smoke.py'))
 smoke = importlib.util.module_from_spec(spec)
@@ -86,6 +87,20 @@ class InstalledResourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Invalid manifest'):
                 smoke.checked_file(root, entry)
 
+    def test_ocr_smoke_requires_the_recognized_raster_page_and_text(self):
+        result = {'terminal': {'result': {'detectedFormat': 'png', 'metrics': {'pagesOcr': 1}}},
+                  'documentPreview': 'INVOICE\n12345'}
+        args = (Path('/node'), Path('/repo'), Path('/resources'), {}, Path('/scratch'))
+        with patch.object(smoke, 'run', return_value=json.dumps(result)) as run:
+            smoke.check_document_ocr(*args)
+            self.assertEqual(Path(run.call_args.args[0][2]).name, 'invoice.png')
+        for pages, text in [(0, 'INVOICE 12345'), (1, 'unrecognized')]:
+            result['terminal']['result']['metrics']['pagesOcr'] = pages
+            result['documentPreview'] = text
+            with patch.object(smoke, 'run', return_value=json.dumps(result)), \
+                    self.assertRaisesRegex(ValueError, 'raster OCR'):
+                smoke.check_document_ocr(*args)
+
     def test_wrong_elf_target_fails_before_external_command(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'worker'
@@ -99,23 +114,17 @@ class InstalledResourceTests(unittest.TestCase):
     def test_renamed_native_libraries_load_in_dependency_order(self):
         document = {'files': {'onnxRuntime': {'path': 'native/onnxruntime.so'},
                               'pdfium': {'path': 'native/pdfium.so'}}}
-        speech = {'files': {'sherpaOnnx': {'path': 'native/sherpa-onnx-c-api.so'},
-                            'adapter': {'path': 'native/myagents-speech-adapter.so'}}}
-        calls = []
-
-        def load(path, mode=None):
-            if path.endswith('/sherpa-onnx-c-api.so'):
-                self.assertIn(('/document/native/onnxruntime.so', smoke.ctypes.RTLD_GLOBAL), calls)
-            if path.endswith('/myagents-speech-adapter.so'):
-                self.assertIn(('/speech/native/sherpa-onnx-c-api.so', smoke.ctypes.RTLD_GLOBAL), calls)
-            calls.append((path, mode))
-            return MagicMock()
-
-        with patch.object(smoke.ctypes, 'CDLL', side_effect=load), patch.object(
-                smoke.subprocess, 'run', side_effect=AssertionError('bare ldd cannot resolve renamed SONAMEs')):
-            libraries = smoke.load_native_libraries(Path('/document'), document, Path('/speech'), speech)
-        self.assertEqual(len(libraries), 4)
-        self.assertEqual(len(calls), 4)
+        ort, pdfium = MagicMock(), MagicMock()
+        root = Path('/document')
+        with patch.object(smoke.ctypes, 'CDLL', side_effect=[ort, pdfium]) as load:
+            self.assertEqual(smoke.load_native_libraries(root, document), (ort, pdfium))
+        self.assertEqual(load.call_args_list, [
+            call(str(root / 'native/onnxruntime.so'), mode=smoke.ctypes.RTLD_GLOBAL),
+            call(str(root / 'native/pdfium.so')),
+        ])
+        ort.OrtGetApiBase.assert_called_once_with()
+        pdfium.FPDF_InitLibrary.assert_called_once_with()
+        pdfium.FPDF_DestroyLibrary.assert_called_once_with()
 
 
 if __name__ == '__main__':

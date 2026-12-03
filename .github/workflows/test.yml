@@ -95,7 +95,6 @@ jobs:
           mkdir -p src-tauri/resources/sharp-runtime
           mkdir -p src-tauri/resources/tsx-runtime
           mkdir -p src-tauri/resources/nodejs
-          mkdir -p src-tauri/resources/speech-inference
           mkdir -p src-tauri/resources/playwright-control/@playwright/mcp
           mkdir -p src-tauri/resources/playwright-control/playwright
           mkdir -p src-tauri/resources/playwright-control/playwright-core
@@ -285,8 +284,6 @@ jobs:
           node scripts/prepare-cliproxy.mjs win32-x64
       - name: Verify Windows bootstrap download retry and publication
         run: node --test scripts/node-runtime.test.mjs
-      - name: Verify selective Sherpa source extraction on Windows
-        run: node --test scripts/sherpa-source-extraction.test.mjs
       - uses: dtolnay/rust-toolchain@1.92.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -299,7 +296,6 @@ jobs:
             'src-tauri/resources/sharp-runtime',
             'src-tauri/resources/tsx-runtime',
             'src-tauri/resources/nodejs',
-            'src-tauri/resources/speech-inference',
             'src-tauri/resources/cli',
             'src-tauri/resources/playwright-control/@playwright/mcp',
             'src-tauri/resources/playwright-control/playwright',
@@ -421,9 +417,9 @@ jobs:
           node scripts/prepare-cliproxy.mjs
       - name: Prepare non-executed Tauri resource paths
         run: |
-          mkdir -p src-tauri/resources/{claude-agent-sdk,sharp-runtime,tsx-runtime,nodejs,speech-inference,cli,document-processing}
+          mkdir -p src-tauri/resources/{claude-agent-sdk,sharp-runtime,tsx-runtime,nodejs,cli,document-processing}
           mkdir -p src-tauri/resources/playwright-control/{@playwright/mcp,playwright,playwright-core}
-          for directory in claude-agent-sdk sharp-runtime tsx-runtime nodejs speech-inference cli document-processing playwright-control/@playwright/mcp playwright-control/playwright playwright-control/playwright-core; do
+          for directory in claude-agent-sdk sharp-runtime tsx-runtime nodejs cli document-processing playwright-control/@playwright/mcp playwright-control/playwright playwright-control/playwright-core; do
             touch "src-tauri/resources/$directory/.ci-placeholder"
           done
           touch src-tauri/resources/server-dist.js src-tauri/resources/plugin-bridge-dist.mjs
