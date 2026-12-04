@@ -48,7 +48,7 @@ function uuidFromHex(
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), "myagents-refs-"));
+  scratch = mkdtempSync(join(tmpdir(), "agenteam-refs-"));
   process.env.AGENTEAM_REFS_DIR = scratch;
   idSequence = 0;
   randomUUIDMock.mockReset();

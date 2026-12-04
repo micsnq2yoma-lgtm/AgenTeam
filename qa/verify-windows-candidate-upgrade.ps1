@@ -49,6 +49,6 @@ $claude = Join-Path $target 'claude-agent-sdk/claude.exe'
 if ((Get-FileHash -LiteralPath $claude).Hash -ne $env:EXPECTED_SDK_SHA256) { throw 'Installed SDK differs from build staging' }
 & $claude --version
 if ($LASTEXITCODE -ne 0) { throw 'Installed SDK failed to start' }
-& (Join-Path $target 'nodejs/node.exe') (Join-Path $target 'cli/myagents.cjs') --help
+& (Join-Path $target 'nodejs/node.exe') (Join-Path $target 'cli/agenteam.cjs') --help
 if ($LASTEXITCODE -ne 0) { throw 'Installed AgenTeam CLI failed to start' }
 Write-Host "Verified $baseline to $version, saved skill and packaged executables."

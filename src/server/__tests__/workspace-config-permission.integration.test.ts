@@ -49,7 +49,7 @@ function customApiProvider(id: string, model: string, baseUrl: string): Record<s
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-workspace-perm-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-workspace-perm-'));
   mkdirSync(join(scratch, '.agenteam'), { recursive: true });
   prevHome = process.env.HOME;
   prevUserProfile = process.env.USERPROFILE;

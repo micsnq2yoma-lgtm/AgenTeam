@@ -14,7 +14,7 @@ import { channelMessageSchema } from '../shared/channelMessage';
  *   AGENTEAM_API_TOKEN — token for public calls from an ordinary local process
  *
  * No shebang here. `npm run build:cli` (esbuild) injects `#!/usr/bin/env node`
- * through `--banner:js` so the *built* `myagents.cjs` artifact is what carries
+ * through `--banner:js` so the *built* `agenteam.cjs` artifact is what carries
  * the shebang. A leftover `#!/usr/bin/env bun` on this source file used to
  * stack with the banner and produced a TWO-shebang artifact (issue #107):
  * bun parses the first line as shebang, the second line `#!/usr/bin/env node`
@@ -1703,7 +1703,7 @@ function printRuntimeDiagnose(data: Record<string, unknown>): void {
   console.log(`  ALL_PROXY:   ${proxy.all ?? '(unset)'}`);
   console.log(`  NO_PROXY:    ${proxy.no ?? '(unset)'}`);
   console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'myagents'}`);
-  console.log(`  AGENTEAM_PROXY_INJECTED: ${env.myagentsProxyInjected ? 'yes' : 'no'}`);
+  console.log(`  AGENTEAM_PROXY_INJECTED: ${env.agenteamProxyInjected ? 'yes' : 'no'}`);
   const sandbox = env.codexSandbox as Record<string, unknown> | undefined;
   if (sandbox) {
     console.log(`  Codex sandbox detected: ${sandbox.detected ? 'yes' : 'no'}`);

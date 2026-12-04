@@ -1337,7 +1337,7 @@ export async function handleModelVerify(payload: {
           error: `Provider '${id}' is authenticated by its external runtime, not by an AgenTeam API key.`,
           recoveryHint: {
             message:
-              'Open Settings → Model Providers → Codex (订阅), then complete the MyAgents-managed login there.',
+              'Open Settings → Model Providers → Codex (订阅), then complete the AgenTeam-managed login there.',
           },
         };
       }
@@ -4070,7 +4070,7 @@ Related:
 
   'task/reset-checkpoint': taskLeafHelp({
     usage:
-      'agenteam task reset-checkpoint <taskId> — Clear MyAgents-managed Detector checkpoint',
+      'agenteam task reset-checkpoint <taskId> — Clear AgenTeam-managed Detector checkpoint',
     when: 'Only when the persisted cursor must intentionally restart from null.',
     effect:
       'Clears the platform checkpoint and advances its revision; preserves check history and script-owned state.',
@@ -6330,7 +6330,7 @@ export async function handleRecordDelete(payload: { id: string }): Promise<Admin
 //
 // These handlers expose Pattern 1 (context-injected) MCP tools to the `agenteam`
 // CLI so the AI running on external runtimes (Claude Code / Codex)
-// can reach MyAgents-specific capabilities through plain shell tool calls
+// can reach AgenTeam-specific capabilities through plain shell tool calls
 // instead of a Claude-Agent-SDK-only MCP protocol. See prd_0.1.67.
 //
 // Authorization model: Sidecar is session-scoped (1 Sidecar = 1 session), so
@@ -7580,7 +7580,7 @@ async function raceWithTimeout<T>(
 }
 
 /**
- * List every runtime MyAgents knows about with its install status.
+ * List every runtime AgenTeam knows about with its install status.
  *
  * Detection is best-effort and actually gated at `RUNTIME_DETECT_TIMEOUT_MS`
  * per runtime — each runtime's `detect()` spawns `<cli> --version`, and a

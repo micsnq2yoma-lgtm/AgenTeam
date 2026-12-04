@@ -45,11 +45,11 @@ describe('MonacoEditor Theme adapter', () => {
     const editorSurface = view.getByTestId('monaco-editor');
 
     expect(monacoCapture.defineTheme).toHaveBeenCalledWith(
-      'myagents-synthetic-test-theme-synthetic-light-monaco',
+      'agenteam-synthetic-test-theme-synthetic-light-monaco',
       syntheticTheme.schemes.light.monaco.data,
     );
     expect(monacoCapture.setTheme).toHaveBeenLastCalledWith(
-      'myagents-synthetic-test-theme-synthetic-light-monaco',
+      'agenteam-synthetic-test-theme-synthetic-light-monaco',
     );
 
     view.rerender(
@@ -63,11 +63,11 @@ describe('MonacoEditor Theme adapter', () => {
 
     expect(view.getByTestId('monaco-editor')).toBe(editorSurface);
     expect(monacoCapture.defineTheme).toHaveBeenCalledWith(
-      'myagents-synthetic-test-theme-synthetic-dark-monaco',
+      'agenteam-synthetic-test-theme-synthetic-dark-monaco',
       syntheticTheme.schemes.dark.monaco.data,
     );
     expect(monacoCapture.setTheme).toHaveBeenLastCalledWith(
-      'myagents-synthetic-test-theme-synthetic-dark-monaco',
+      'agenteam-synthetic-test-theme-synthetic-dark-monaco',
     );
 
     view.rerender(
@@ -80,6 +80,6 @@ describe('MonacoEditor Theme adapter', () => {
     );
 
     expect(view.getByTestId('monaco-editor')).toBe(editorSurface);
-    expect(monacoCapture.setTheme).toHaveBeenLastCalledWith('myagents-agenteam-default-warm-light');
+    expect(monacoCapture.setTheme).toHaveBeenLastCalledWith('agenteam-agenteam-default-warm-light');
   });
 });

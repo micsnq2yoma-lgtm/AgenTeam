@@ -27,7 +27,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 const { TEST_LOGS_ROOT, TEST_LOGS_DIR } = vi.hoisted(() => {
   // Use only globals available pre-import: `process` + a unique suffix.
   const root = `${process.env.TMPDIR ?? '/tmp'}`.replace(/\/+$/, '')
-    + `/myagents-unified-log-test-${process.pid}-${Date.now()}`;
+    + `/agenteam-unified-log-test-${process.pid}-${Date.now()}`;
   return { TEST_LOGS_ROOT: root, TEST_LOGS_DIR: `${root}/logs` };
 });
 

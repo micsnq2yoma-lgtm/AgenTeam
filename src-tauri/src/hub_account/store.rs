@@ -47,7 +47,7 @@ impl Default for AccountFile {
 }
 
 pub fn default_file_path() -> Option<PathBuf> {
-    crate::app_dirs::myagents_data_dir().map(|d| d.join("hub").join("account.json"))
+    crate::app_dirs::agenteam_data_dir().map(|d| d.join("hub").join("account.json"))
 }
 
 /// Missing or unreadable file means "not configured"; a corrupt file is not

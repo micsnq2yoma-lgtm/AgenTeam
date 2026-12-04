@@ -15,7 +15,7 @@ function put(path, content, executable = false) {
   if (executable) chmodSync(path, 0o755);
 }
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-node-runtime-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-node-runtime-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts'));
   for (const name of ['node-runtime.json', 'download_nodejs.sh', 'download_nodejs.ps1', 'download-build-file.ps1']) {
@@ -128,9 +128,9 @@ for (const scenario of ['empty', 'valid-cache', 'wrong-npm', 'missing-npx', 'old
     if (!['empty', 'bad-download'].includes(scenario)) {
       const tree = scenario === 'stale-staging' ? staging : cache;
       unixTree(tree, ['wrong-npm', 'stale-staging'].includes(scenario) ? '12.0.2' : versions.npm);
-      put(join(tree, '.myagents-nodejs-version'), scenario === 'old-node' ? '24.14.0' : versions.node);
-      put(join(tree, '.myagents-nodejs-platform'), 'darwin');
-      put(join(tree, '.myagents-nodejs-arch'), scenario === 'wrong-arch' ? 'x64' : 'arm64');
+      put(join(tree, '.agenteam-nodejs-version'), scenario === 'old-node' ? '24.14.0' : versions.node);
+      put(join(tree, '.agenteam-nodejs-platform'), 'darwin');
+      put(join(tree, '.agenteam-nodejs-arch'), scenario === 'wrong-arch' ? 'x64' : 'arm64');
       if (scenario === 'missing-npx') rmSync(join(tree, 'lib/node_modules/npm/bin/npx-cli.js'));
     }
     if (scenario === 'cross-target') {

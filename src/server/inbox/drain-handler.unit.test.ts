@@ -30,8 +30,8 @@ describe('handleInboxDrain scenario routing', () => {
     };
     const message: PendingInboxMessage = {
       messageId: 'msg-space',
-      fromSessionId: 'myagents-space',
-      fromLabel: 'MyAgents Space',
+      fromSessionId: 'agenteam-space',
+      fromLabel: 'AgenTeam Space',
       toSessionId: 'session-space',
       text: '<system-reminder>\n<agenteam-space-issue>\nSpace issue delivery\n</agenteam-space-issue>\n</system-reminder>\nVisible Space issue',
       replyBack: false,
@@ -40,8 +40,8 @@ describe('handleInboxDrain scenario routing', () => {
         version: 2,
         type: 'space.issue_delivery',
         eventId: 'msg-space',
-        sourceSessionId: 'myagents-space',
-        sourceLabel: 'MyAgents Space',
+        sourceSessionId: 'agenteam-space',
+        sourceLabel: 'AgenTeam Space',
         targetSessionId: 'session-space',
         createdAt: '2026-06-30T00:00:00.000Z',
         deliveryId: 'delivery-1',
@@ -92,8 +92,8 @@ describe('handleInboxDrain scenario routing', () => {
     const injector = vi.fn<InboxInjector>(async () => ({ queued: false }));
     const malformed = {
       messageId: 'msg-malformed-space',
-      fromSessionId: 'myagents-space',
-      fromLabel: 'MyAgents Space',
+      fromSessionId: 'agenteam-space',
+      fromLabel: 'AgenTeam Space',
       toSessionId: 'session-space',
       text: '<system-reminder>delivery</system-reminder>',
       replyBack: false,

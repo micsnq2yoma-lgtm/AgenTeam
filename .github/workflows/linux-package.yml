@@ -67,7 +67,7 @@ jobs:
           ./build_linux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: myagents-ubuntu-24.04-amd64
+          name: agenteam-ubuntu-24.04-amd64
           path: src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
           if-no-files-found: error
           compression-level: 0
@@ -91,7 +91,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: myagents-ubuntu-24.04-amd64
+          name: agenteam-ubuntu-24.04-amd64
           path: installer
       - name: Install and check the installed package as a normal user
         shell: bash

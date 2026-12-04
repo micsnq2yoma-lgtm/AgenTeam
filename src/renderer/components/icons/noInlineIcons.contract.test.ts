@@ -27,7 +27,7 @@ function collect(dir: string): string[] {
 }
 
 describe('renderer icon sources', () => {
-  it('draws UI glyphs only through the MyAgents icon sets', () => {
+  it('draws UI glyphs only through the AgenTeam icon sets', () => {
     const offenders = collect(RENDERER)
       .map((path) => relative(RENDERER, path).replaceAll('\\', '/'))
       .filter((path) => !ALLOWED.has(path))

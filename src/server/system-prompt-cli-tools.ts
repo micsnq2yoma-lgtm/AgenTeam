@@ -1,14 +1,14 @@
 /**
  * CLI-backed capability hints injected into the system prompt.
  *
- * Each section teaches the AI about a MyAgents-specific capability surfaced
+ * Each section teaches the AI about a AgenTeam-specific capability surfaced
  * through the `agenteam` CLI rather than as an MCP tool. The brief lives here;
  * the AI fetches full docs on demand via each command's discovery surface
  * (`agenteam <topic> readme` where available, otherwise `agenteam <topic> --help`).
  *
  * Two scopes
  * ----------
- * - `buildCliToolsAppend(scenario)` — MyAgents-CLI capability hints
+ * - `buildCliToolsAppend(scenario)` — AgenTeam-CLI capability hints
  *   (Task automation, Task self-exit, Goal Mode, IM media send, Record capture). Universal
  *   across runtimes (builtin Claude Agent SDK + Codex / Claude Code
  *   CLI) since v0.2.11 dropped the corresponding in-process MCP servers

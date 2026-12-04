@@ -8,7 +8,7 @@ describe('external CLI shell discovery', () => {
   beforeEach(() => {
     vi.resetModules();
     shell.execFile.mockReset();
-    vi.stubEnv('HOME', '/myagents-test-no-home');
+    vi.stubEnv('HOME', '/agenteam-test-no-home');
     vi.stubEnv('PATH', '/inherited/bin:/usr/bin');
   });
   afterEach(() => vi.unstubAllEnvs());

@@ -53,7 +53,7 @@ describe('effective MCP observer owns every asynchronous completion', () => {
     resetLifecycleForTest();
     resetQueueForTest();
     resetConfigForTest();
-    await initializeAgent('/tmp/myagents-mcp-effective-observer', null, undefined, { preWarmDisabled: true });
+    await initializeAgent('/tmp/agenteam-mcp-effective-observer', null, undefined, { preWarmDisabled: true });
     setCurrentMcpServers([{ id: 'playwright', name: 'Browser', isBuiltin: false, type: 'http', url: 'https://example.invalid/mcp' }]);
     vi.useFakeTimers();
   });

@@ -35,7 +35,7 @@ const row: SessionMessage = {
 };
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), 'myagents-partial-append-'));
+  testHome = mkdtempSync(join(tmpdir(), 'agenteam-partial-append-'));
   originalHome = process.env.HOME;
   process.env.HOME = testHome;
   vi.resetModules();

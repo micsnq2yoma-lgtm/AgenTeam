@@ -6,7 +6,7 @@
 
 ## Ground truth
 
-- MyAgents 用统一 `ToolAttachment[]` 管线跨 Runtime 渲染媒体，不应依赖某个工具的专用 React 卡片。
+- AgenTeam 用统一 `ToolAttachment[]` 管线跨 Runtime 渲染媒体，不应依赖某个工具的专用 React 卡片。
 - Sidecar 归档路径形如 `~/.agenteam/generated/tool-attachments/<sessionId>/<turnId>/`；中间 namespace 在部分来源中会使用 toolUseId。报告时以实际路径和事件字段为准，不臆造二者相等。
 - 部分工具把稳定产物写到 `<workspace>/myagents_files/<tool>/`；外部 Runtime 也可能先返回原始 `savedPath`，再由当前 Session 安全归档/引用。
 - 流程可能先发 placeholder，再通过 `chat:tool-attachment-update` 以 `(toolUseId, pendingId)` 替换成真实 attachment。

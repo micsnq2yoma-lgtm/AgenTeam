@@ -39,7 +39,7 @@ import { buildMcpStdioLaunchConfig } from './utils/mcp-command';
 import { McpTemplateResolutionError, resolveRemoteMcpTransportConfig } from './session-core/mcp-template-resolution';
 import { getCrossPlatformEnv } from './utils/platform';
 import { ensureDirSync } from './utils/fs-utils';
-import { getMyAgentsNpmGlobalBinDir, getMyAgentsNpmGlobalPrefix, scrubMyAgentsNpmPrefixEnv } from './utils/npm-prefix-env';
+import { getAgenTeamNpmGlobalBinDir, getAgenTeamNpmGlobalPrefix, scrubAgenTeamNpmPrefixEnv } from './utils/npm-prefix-env';
 import { buildSessionExecutablePath } from './utils/session-executable-path';
 import {
   applyContextWindowSuffixForContextLength,
@@ -579,7 +579,7 @@ const isDebugMode = process.env.DEBUG === '1' || process.env.NODE_ENV === 'devel
 const SUPPRESS_PER_TOKEN_LOG_BROADCAST = true;
 
 /**
- * MyAgents-reserved MCP server ids — names used by context-injected builtins
+ * AgenTeam-reserved MCP server ids — names used by context-injected builtins
  * that are managed by the sidecar, not user-toggleable. User MCPs configured
  * with these ids are silently dropped at SDK build time so they cannot
  * (a) overwrite the legitimate builtin in `result[server.id]`, or
@@ -3150,7 +3150,7 @@ export function getSessionEnabledPluginIds(): readonly string[] | null {
 }
 
 /**
- * Per-Tab override for MyAgents official CLI tools. This only changes the
+ * Per-Tab override for AgenTeam official CLI tools. This only changes the
  * next session/pre-warm system prompt; the current SDK subprocess cannot have
  * its system prompt mutated in place.
  */
@@ -3175,7 +3175,7 @@ export function getSessionEnabledOfficialToolIds(): readonly OfficialToolId[] | 
 
 /**
  * Hot-reload proxy configuration into the current process environment and
- * restart the builtin SDK only when the current provider's effective MyAgents
+ * restart the builtin SDK only when the current provider's effective AgenTeam
  * proxy state changed. Scope-only edits can matter even when the proxy URL is
  * unchanged; unrelated provider scope edits should not churn this session.
  */
@@ -3971,7 +3971,7 @@ export function getAgents(): Record<string, AgentDefinition> | null {
 }
 
 /**
- * Predicate for each MyAgents-reserved context-injected builtin MCP id.
+ * Predicate for each AgenTeam-reserved context-injected builtin MCP id.
  * Returns true when the corresponding sidecar context is set, mirroring the
  * inclusion conditions in `buildSdkMcpServers()` Pattern 1.
  *
@@ -4229,12 +4229,12 @@ async function buildSdkMcpServers(
       console.warn(`[agent] MCP "${s.id}" skipped: conflicts with SDK reserved name. Rename to avoid this.`);
       return false;
     }
-    // Reserve MyAgents context-injected builtin ids: a user MCP with the same id
+    // Reserve AgenTeam context-injected builtin ids: a user MCP with the same id
     // would otherwise overwrite the builtin in result[id] and inherit its
     // auto-trust in canUseTool — see issue #148.
     if ((AGENTEAM_CONTEXT_INJECTED_MCP_IDS as readonly string[]).includes(normalized)) {
       failures[s.id] = 'MCP_CONFIG_INVALID';
-      console.warn(`[agent] MCP "${s.id}" skipped: id is reserved by MyAgents (context-injected builtin). Rename to avoid this.`);
+      console.warn(`[agent] MCP "${s.id}" skipped: id is reserved by AgenTeam (context-injected builtin). Rename to avoid this.`);
       return false;
     }
     return true;
@@ -6162,7 +6162,7 @@ function sealCcAuthEnv(env: NodeJS.ProcessEnv): void {
 const WINDOWS_UTF8_BASH_ENV_SENTINEL = 'AGENTEAM_WINDOWS_UTF8';
 const WINDOWS_UTF8_BASH_ENV_FILENAME = 'windows-utf8-bash-env.sh';
 const WINDOWS_UTF8_BASH_ENV_CONTENT = [
-  '# MyAgents-managed Bash prelude for Windows SDK tool output.',
+  '# AgenTeam-managed Bash prelude for Windows SDK tool output.',
   `if [ -n "\${AGENTEAM_ORIGINAL_BASH_ENV:-}" ] && [ "\${AGENTEAM_ORIGINAL_BASH_ENV}" != "\${BASH_ENV:-}" ] && [ -r "\${AGENTEAM_ORIGINAL_BASH_ENV}" ]; then`,
   '  . "${AGENTEAM_ORIGINAL_BASH_ENV}"',
   'fi',
@@ -6265,8 +6265,8 @@ export function buildClaudeSessionEnv(
   const isDebug = process.env.DEBUG === '1' || process.env.NODE_ENV === 'development';
   const isWindows = process.platform === 'win32';
   const executablePath = buildSessionExecutablePath();
-  const myAgentsNpmGlobalPrefix = getMyAgentsNpmGlobalPrefix(home);
-  const myAgentsNpmGlobalBinDir = getMyAgentsNpmGlobalBinDir(home);
+  const agenTeamNpmGlobalPrefix = getAgenTeamNpmGlobalPrefix(home);
+  const agenTeamNpmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home);
 
   // Windows directory env vars — hoisted for reuse across essentialPaths + git-bash detection
   const winProgramFiles = isWindows ? (process.env.PROGRAMFILES || 'C:\\Program Files') : '';
@@ -6294,7 +6294,7 @@ export function buildClaudeSessionEnv(
   // (effective window - 13K), which is 967K for a 1M model and can exceed a
   // provider's safe input limit once its completion budget is included (#508).
   // Pinning the value also prevents a shell/project launch environment from
-  // silently changing MyAgents' session policy.
+  // silently changing AgenTeam's session policy.
   env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(BUILTIN_AUTO_COMPACT_PERCENT);
 
   // Expose the managed npm prefix for command-local use only. Do NOT set
@@ -6303,24 +6303,24 @@ export function buildClaudeSessionEnv(
   // warning before every Bash/zsh tool run. Skills that need a predictable
   // global install target should use:
   //   npm_config_prefix="$AGENTEAM_NPM_GLOBAL_PREFIX" npm install -g <pkg>
-  if (myAgentsNpmGlobalPrefix) {
-    env.AGENTEAM_NPM_GLOBAL_PREFIX = myAgentsNpmGlobalPrefix;
-    if (myAgentsNpmGlobalBinDir) {
-      env.AGENTEAM_NPM_GLOBAL_BIN = myAgentsNpmGlobalBinDir;
+  if (agenTeamNpmGlobalPrefix) {
+    env.AGENTEAM_NPM_GLOBAL_PREFIX = agenTeamNpmGlobalPrefix;
+    if (agenTeamNpmGlobalBinDir) {
+      env.AGENTEAM_NPM_GLOBAL_BIN = agenTeamNpmGlobalBinDir;
     }
-    scrubMyAgentsNpmPrefixEnv(env, myAgentsNpmGlobalPrefix);
+    scrubAgenTeamNpmPrefixEnv(env, agenTeamNpmGlobalPrefix);
   }
   // Disable SDK nonessential traffic (Statsig telemetry, Sentry error reporting, surveys).
-  // MyAgents manages its own telemetry; these external connections add startup latency
+  // AgenTeam manages its own telemetry; these external connections add startup latency
   // and can timeout in restricted network environments (e.g. China).
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
   // Disable SDK built-in cron tools (CronCreate/CronDelete/CronList).
-  // MyAgents has its own persistent scheduled Task system (im-cron compatibility
+  // AgenTeam has its own persistent scheduled Task system (im-cron compatibility
   // tool → Rust TaskStore/TaskSchedulerController) with IM delivery and wall-clock scheduling.
   // The SDK's cron is session-scoped/in-memory, would conflict and confuse users.
   env.CLAUDE_CODE_DISABLE_CRON = '1';
   // Disable SDK auto-loading of claude.ai proxy MCP servers.
-  // MyAgents manages MCP servers through its own UI (buildSdkMcpServers).
+  // AgenTeam manages MCP servers through its own UI (buildSdkMcpServers).
   // SDK auto-loaded servers use "claude.ai <DisplayName>" format (sanitized to "claude_ai_<Name>"),
   // which mismatches our config IDs → checkMcpToolPermission blocks the tools.
   // See: https://github.com/hAcKlyc/MyAgents/issues/73
@@ -6369,7 +6369,7 @@ export function buildClaudeSessionEnv(
     env.ANTHROPIC_CUSTOM_HEADERS = headers.join('\n');
   }
 
-  // Declare MyAgents as the inference-routing host for non-subscription
+  // Declare AgenTeam as the inference-routing host for non-subscription
   // providers. This tells CC's `managedEnv` layer (see claude-code
   // src/utils/managedEnv.ts withoutHostManagedProviderVars) to strip the
   // provider-routing vars (ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY /
@@ -6377,7 +6377,7 @@ export function buildClaudeSessionEnv(
   // etc.) out of settings-sourced env before they're applied.
   //
   // Effect: external tools like cc-switch / Claude Code Router that write those
-  // vars into user settings cannot silently redirect MyAgents requests to a
+  // vars into user settings cannot silently redirect AgenTeam requests to a
   // third-party endpoint. `settingSources: ['project']` already excludes
   // settings.json from the merged-settings path, but getGlobalConfig().env
   // (~/.claude.json) is merged unconditionally — this flag closes that hole.
@@ -6451,7 +6451,7 @@ export function buildClaudeSessionEnv(
   });
 
   if (!effectiveProviderId) {
-    console.warn('[env] Provider-owned SDK env missing providerId; MyAgents proxy will not be injected for this subprocess');
+    console.warn('[env] Provider-owned SDK env missing providerId; AgenTeam proxy will not be injected for this subprocess');
   }
   applyProviderProxyPolicyToEnv(env, effectiveProviderId);
 
@@ -8354,7 +8354,7 @@ export async function initializeAgent(
     await activateSessionTranscript(initialSessionId);
 
     // Metadata alone is not enough to resume the Claude Agent SDK. POST /sessions
-    // creates MyAgents metadata before the SDK has ever persisted a transcript,
+    // creates AgenTeam metadata before the SDK has ever persisted a transcript,
     // so `query({ resume })` would fail with "No conversation found". If
     // sdkSessionId is missing, only recover the rare crash-before-metadata-update
     // case when the SDK transcript probe finds real persisted transcriptState.messages.
@@ -10940,7 +10940,7 @@ async function resolveBuiltinForkSource(source: SessionMetadata, visited = new S
 }
 
 /**
- * Exact MyAgents Record CLI forms that may bypass a second desktop approval.
+ * Exact AgenTeam Record CLI forms that may bypass a second desktop approval.
  * This stays Record-specific: it is a safety policy for one bounded product
  * surface, not a general shell parser or command allowlist framework.
  */
@@ -11533,24 +11533,24 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       skills: [...new Set(enabledSkillAllowlist)].sort(),
       settings: {
         cleanupPeriodDays: claudeTranscriptCleanupPeriodDays,
-        // MyAgents does not expose Anthropic feedback submission. Keep the
+        // AgenTeam does not expose Anthropic feedback submission. Keep the
         // upstream draft feature off explicitly instead of inheriting a CLI
         // default that may change in a patch release.
         feedbackDrafts: 'off' as const,
         plansDirectory: getSessionPlansDirectorySetting(sessionId),
-        // MyAgents owns provider routing and outbound-network policy. Without
+        // AgenTeam owns provider routing and outbound-network policy. Without
         // this, Claude Code's WebFetch tool sends the target hostname to
         // api.anthropic.com for a domain-safety preflight even when inference
         // is routed through a user-selected third-party provider.
         skipWebFetchPreflight: true,
         // The Artifact tool (SDK 0.3.16x+) publishes HTML/MD to claude.ai —
-        // an outward data flow MyAgents has not product-decided to expose.
+        // an outward data flow AgenTeam has not product-decided to expose.
         // Keep the tool surface frozen; revisit as its own feature if wanted.
         disableArtifact: true,
         // Claude Code's native bundled skills can duplicate identities owned by
-        // MyAgents' effective Skill inventory (for example skill-creator).
+        // AgenTeam's effective Skill inventory (for example skill-creator).
         // Disabling them removes duplicate listings and per-turn context cost;
-        // MyAgents-owned Skills still load through <cwd>/.claude/skills, which
+        // AgenTeam-owned Skills still load through <cwd>/.claude/skills, which
         // this flag does not touch. Built-in slash commands remain typable
         // (programmatic /compact is unaffected); they are only hidden from the model.
         disableBundledSkills: true,
@@ -11583,7 +11583,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         // `[claude-code:unrecognized_model]` is an informational client-side
         // signal: the CLI's local registry doesn't know the model name, so it
         // warns that its auto-compact fallback window applies. Expected for
-        // every third-party provider model (glm/deepseek/...); MyAgents owns
+        // every third-party provider model (glm/deepseek/...); AgenTeam owns
         // the real ceiling via CLAUDE_CODE_AUTO_COMPACT_WINDOW + the [1m]
         // launch suffix (#335/#516), and the paired tengu_api_unrecognized_model
         // telemetry event is already dropped locally by
@@ -11638,7 +11638,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       // `plugins: [{ type: 'local', path }]`; it then scans each path for
       // .claude-plugin/plugin.json and wires up the contained
       // skills / agents / hooks / .mcp.json / .lsp.json automatically.
-      // MyAgents only hands it the enabled set — getEnabledPluginSdkConfigs
+      // AgenTeam only hands it the enabled set — getEnabledPluginSdkConfigs
       // already filters to entries that exist on disk as valid plugin roots.
       // Field omitted entirely when no plugins are enabled so empty-array
       // noise doesn't show up in SDK debug output.
@@ -11742,7 +11742,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
 
         // Trust SDK provenance for active context-injected MCPs: skip user confirmation
         // entirely. These MCPs are injected by sidecar context (cron task / IM
-        // bot / bridge plugin) and are MyAgents-managed, not third-party. In IM
+        // bot / bridge plugin) and are AgenTeam-managed, not third-party. In IM
         // sessions there is no UI to confirm against anyway, so blocking on
         // confirmation would deadlock the call. The reserved id list in
         // AGENTEAM_CONTEXT_INJECTED_MCP_IDS guarantees no user MCP can take
@@ -11757,7 +11757,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         }
 
         // Auto-allow read-only `agenteam` CLI Bash invocations. After the v0.2.11
-        // cron / im-cron / im-media → CLI migration, the AI reaches MyAgents'
+        // cron / im-cron / im-media → CLI migration, the AI reaches AgenTeam'
         // own scheduling / IM / widget surface through `agenteam <group> …`
         // instead of MCP tools. Read-only forms (no quoted arg, no shell-injection
         // surface) are auto-allowed so the AI doesn't burn a permission prompt
@@ -12306,7 +12306,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     // in `this.initialization
     // = this.initialize()` — calling `initializationResult()` here just awaits
     // the existing promise. Verified empirically with DEBUG_CLAUDE_AGENT_SDK=1:
-    // resolved at +337ms in a clean repro; in MyAgents production with project
+    // resolved at +337ms in a clean repro; in AgenTeam production with project
     // settings + playwright MCP the same handshake completes in ~3-5s.
     //
     // We use `lifecycleState.sdkControlReady` as the gate for the "AI 启动中" UI hint
@@ -12411,7 +12411,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     let streamEventTokenTotal = 0;
     // Same aggregation for `system subtype=thinking_tokens` (SDK 0.3.220+):
     // a live estimate frame per streamed thinking chunk (SDKThinkingTokensMessage,
-    // meant for spinner UIs — MyAgents renders thinking via chat:thinking-chunk
+    // meant for spinner UIs — AgenTeam renders thinking via chat:thinking-chunk
     // from stream_event instead, so these frames have no functional consumer).
     // Unsynchronized they were ~37k unified-log lines/day + one full-JSON
     // appendLogLine (session file + chat:log SSE) per frame.

@@ -24,14 +24,14 @@ use std::time::Duration;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
-use crate::app_dirs::myagents_data_dir;
+use crate::app_dirs::agenteam_data_dir;
 use crate::record::{AudioTrackKind, ManagedRecordStore, ResolvedRecordMedia};
 use crate::sidecar::ManagedSidecarManager;
 
 const RECORD_MEDIA_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 
 fn attachments_root() -> Option<PathBuf> {
-    myagents_data_dir().map(|d| d.join("attachments"))
+    agenteam_data_dir().map(|d| d.join("attachments"))
 }
 
 fn mime_from_ext(path: &Path) -> &'static str {

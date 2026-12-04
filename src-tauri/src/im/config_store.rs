@@ -1832,7 +1832,7 @@ mod agent_monitor_tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "myagents-im-{}-{}-{}",
+            "agenteam-im-{}-{}-{}",
             name,
             std::process::id(),
             unique

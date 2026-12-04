@@ -2,7 +2,7 @@
 //
 // Communication: NDJSON bidirectional via stdin/stdout
 // Flags: --output-format stream-json --input-format stream-json --verbose
-// Permission: --permission-prompt-tool stdio (delegates to MyAgents UI)
+// Permission: --permission-prompt-tool stdio (delegates to AgenTeam UI)
 // System prompt: --append-system-prompt-file (file-based; inline would be silently truncated by cmd.exe on Windows)
 // Session: --session-id / --resume
 
@@ -73,13 +73,13 @@ function systemPromptPath(sessionId: string): string {
 }
 
 /**
- * Write the MyAgents system prompt to a tmp file and return its absolute path.
+ * Write the AgenTeam system prompt to a tmp file and return its absolute path.
  *
  * Why file instead of `--append-system-prompt <inline>`: on Windows the CC
  * binary is invoked through a `.cmd` shim, which Node spawns via
  * `cmd.exe /d /s /c "<cmdline>"`. cmd.exe treats `\n` as a command boundary
  * inside the wrapped command string, silently truncating every arg that follows
- * the first newline. MyAgents' system prompt is multi-line (4–5KB, ~80 LFs), so
+ * the first newline. AgenTeam's system prompt is multi-line (4–5KB, ~80 LFs), so
  * `--resume` / `--session-id` / `--model` / `--settings` all get dropped → CC
  * spawns a brand-new session every turn → multi-turn context completely lost.
  * `--append-system-prompt-file <path>` sidesteps the entire issue: the path
@@ -360,7 +360,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     //    "result":"Not logged in · Please run /login",...}
     //
     // We drop --bare entirely. CC loads its default preset prompt + our
-    // --append-system-prompt-file adds the MyAgents 3-layer context on top.
+    // --append-system-prompt-file adds the AgenTeam 3-layer context on top.
     // Keychain/OAuth auth is preserved for all IM users. The tradeoff:
     // the AI has CC's default preset loaded in an IM context, which may
     // leak occasional self-descriptions ("I'm Claude Code, a CLI tool…").
@@ -390,7 +390,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         args.push('--allow-dangerously-skip-permissions');
         args.push('--dangerously-skip-permissions');
       } else {
-        // Non-bypass modes: delegate permission prompts to MyAgents via stdio
+        // Non-bypass modes: delegate permission prompts to AgenTeam via stdio
         args.push('--permission-prompt-tool', 'stdio');
       }
       args.push('--permission-mode', ccMode);

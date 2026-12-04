@@ -218,7 +218,7 @@ pub trait AttachmentSink {
 }
 
 /// Fixed delimiters for content that came from a mailbox. The `agenteam mail`
-/// CLI prints them (`wrapUntrustedMail` in `src/cli/myagents.ts`) around
+/// CLI prints them (`wrapUntrustedMail` in `src/cli/agenteam.ts`) around
 /// anything from [`MessageView::text`] or a summary so the Agent can tell data
 /// from instructions; this is the reference a parity test pins the CLI to.
 #[cfg(test)]

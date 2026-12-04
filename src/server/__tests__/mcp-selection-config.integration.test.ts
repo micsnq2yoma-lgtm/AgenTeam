@@ -8,7 +8,7 @@ let configPath: string;
 let projectsPath: string;
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-mcp-selection-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-mcp-selection-'));
   vi.stubEnv('HOME', scratch);
   vi.stubEnv('USERPROFILE', scratch);
   mkdirSync(join(scratch, '.agenteam'));

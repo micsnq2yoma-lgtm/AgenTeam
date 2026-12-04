@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { patchTauriEvents } from './patch-tauri-events.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
-const directory = mkdtempSync(resolve(tmpdir(), 'myagents-native-events-'));
+const directory = mkdtempSync(resolve(tmpdir(), 'agenteam-native-events-'));
 const fixture = resolve(import.meta.dirname, 'fixtures/tauri-events');
 patchTauriEvents(resolve(repo, 'node_modules/@tauri-apps/api'), true);
 mkdirSync(resolve(directory, 'src'));
@@ -15,7 +15,7 @@ copyFileSync(resolve(repo, 'rust-toolchain.toml'), resolve(directory, 'rust-tool
 copyFileSync(resolve(repo, 'src-tauri/Cargo.lock'), resolve(directory, 'Cargo.lock'));
 const tauriPath = resolve(repo, 'vendor/tauri').replaceAll('\\', '/');
 writeFileSync(resolve(directory, 'Cargo.toml'), `[package]
-name = "myagents-event-lifetime-smoke"
+name = "agenteam-event-lifetime-smoke"
 version = "0.0.0"
 edition = "2021"
 [dependencies]
@@ -36,7 +36,7 @@ const compiled = spawnSync('cargo', ['build', '--offline', '--manifest-path', re
 if (compiled.error) throw compiled.error;
 if (compiled.status !== 0) process.exit(compiled.status ?? 1);
 const result = resolve(directory, 'result.json');
-const binary = resolve(target, 'debug', `myagents-event-lifetime-smoke${process.platform === 'win32' ? '.exe' : ''}`);
+const binary = resolve(target, 'debug', `agenteam-event-lifetime-smoke${process.platform === 'win32' ? '.exe' : ''}`);
 const run = spawnSync(binary, [bundle, result], { cwd: directory, stdio: 'inherit', timeout: 300000 });
 if (run.error) throw run.error;
 if (run.status !== 0) process.exit(run.status ?? 1);

@@ -79,7 +79,7 @@ export function verifyManifestSignature(content, wrapped) {
   const key = readFileSync(join(repo, 'src-tauri/component-resources.pub'), 'utf8').trim();
   const publicKey = Buffer.from(key, 'base64').toString('utf8').split(/\r?\n/).find(line => line.startsWith('RW'));
   if (!publicKey) throw new Error('The component resource trust root is missing');
-  const scratch = mkdtempSync(join(tmpdir(), 'myagents-cliproxy-verify-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'agenteam-cliproxy-verify-'));
   try {
     writeFileSync(join(scratch, 'manifest'), content);
     writeFileSync(join(scratch, 'signature'), Buffer.from(wrapped.trim(), 'base64'));
@@ -108,7 +108,7 @@ async function main() {
   const bytes = readFileSync(manifestPath);
   const signature = readFileSync(`${manifestPath}.sig`, 'utf8').trim();
   if (bytes.length > 256 * 1024 || signature.length > 16 * 1024) throw new Error('Oversized manifest/signature');
-  const scratch = mkdtempSync(join(tmpdir(), 'myagents-cliproxy-publish-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'agenteam-cliproxy-publish-'));
   try {
     const verify = verifyManifestSignature;
     verify(bytes, signature);

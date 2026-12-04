@@ -60,9 +60,9 @@ function codexDynamicToolName(serverId: string, toolName: string): string {
   const safeServer = serverId.replace(/[^A-Za-z0-9_-]/g, '_');
   const safeTool = toolName.replace(/[^A-Za-z0-9_-]/g, '_');
   // Codex reserves `mcp` and `mcp__*` for MCP tools that it owns natively.
-  // These tools are proxied by MyAgents through `thread/start.dynamicTools`,
+  // These tools are proxied by AgenTeam through `thread/start.dynamicTools`,
   // so their wire identity must live in a separate namespace.
-  return `myagents__mcp__${safeServer}__${safeTool}`;
+  return `agenteam__mcp__${safeServer}__${safeTool}`;
 }
 
 // A cached SDK server has one transport. Replacement candidates lease that
@@ -78,7 +78,7 @@ async function releaseConnection(connection: ConnectedServer): Promise<void> {
 async function openConnection(serverId: string, config: InProcessMcpServer, ownership: { count: number }): Promise<ConnectedServer> {
   await serverReleaseByInstance.get(config.instance);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: `myagents-managed-codex-${serverId}`, version: '0.4.6' });
+  const client = new Client({ name: `agenteam-managed-codex-${serverId}`, version: '0.4.6' });
   const connection = { ownership, client, server: config.instance, clientTransport, serverTransport };
   let acquired = false;
   try {

@@ -241,7 +241,7 @@ impl DevicePrivateKey {
         params.distinguished_name = rcgen::DistinguishedName::new();
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, "MyAgents Device");
+            .push(rcgen::DnType::CommonName, "AgenTeam Device");
         params
             .serialize_request(&pair)
             .and_then(|csr| csr.pem())

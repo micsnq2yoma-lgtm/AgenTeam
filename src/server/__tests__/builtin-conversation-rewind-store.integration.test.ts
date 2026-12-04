@@ -14,7 +14,7 @@ let originalUserProfile: string | undefined;
 let store: SessionStoreModule;
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), 'myagents-builtin-rewind-store-'));
+  testHome = mkdtempSync(join(tmpdir(), 'agenteam-builtin-rewind-store-'));
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = testHome;

@@ -149,7 +149,7 @@ const runtime = new AntigravityRuntime();
 let directory: string;
 let processHandle: Awaited<ReturnType<typeof runtime.startSession>> | undefined;
 async function setup() {
-  directory = await mkdtemp(join(tmpdir(), "MyAgents 测试 "));
+  directory = await mkdtemp(join(tmpdir(), "AgenTeam 测试 "));
   const spawn = vi
     .spyOn(subprocess, "spawn")
     .mockImplementation((_argv, options) =>

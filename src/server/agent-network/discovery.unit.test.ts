@@ -164,7 +164,7 @@ it("keeps equal remote Agent names distinct across networks and retains healthy 
         },
         {
           connectionId: "official",
-          networkName: "MyAgents",
+          networkName: "AgenTeam",
           complete: false,
           networkStatus: "error",
           context: null,

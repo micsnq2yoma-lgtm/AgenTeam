@@ -122,7 +122,7 @@ export function normalizeRuntime(value: string | null | undefined): RuntimeType 
  * Returns `true` for ambiguous / unknown values. Callers use this only to drop
  * values that are obviously from another runtime family, e.g. `claude-*` on
  * Codex or `gemini-*` on Claude Code. Unknown future model ids are allowed
- * through so a new runtime release does not require a MyAgents release first.
+ * through so a new runtime release does not require a AgenTeam release first.
  */
 function modelHasFamily(model: string, families: readonly string[]): boolean {
   return families.some((family) => {
@@ -335,7 +335,7 @@ export interface RuntimePermissionMode {
 /**
  * Proxy policy for external-runtime subprocess env (issue #194).
  *
- * - `myagents` (default) uses the system CLI's selection in app proxy settings.
+ * - `agenteam` (default) uses the system CLI's selection in app proxy settings.
  * - `terminal` uses the proxy variables exported by the user's interactive shell.
  */
 export type RuntimeProxyPolicy = 'myagents' | 'terminal';
@@ -852,7 +852,7 @@ export interface RuntimeEffectiveEnv {
   /** First few PATH entries for visibility (full PATH would be too noisy). */
   pathHead?: string[];
   /** True when AGENTEAM_PROXY_INJECTED=1 reached the runtime. */
-  myagentsProxyInjected?: boolean;
+  agenteamProxyInjected?: boolean;
   /** Codex-only sandbox probe used to diagnose loopback proxy/network blocks. */
   codexSandbox?: {
     detected?: boolean;
@@ -885,7 +885,7 @@ export interface RuntimeDiagnostics {
   apps?: RuntimeAppInfo[];
   status: RuntimeDiagnosticsStatus;
   issues?: RuntimeDiagnosticIssue[];
-  /** MyAgents product-extension projection consumed by this Runtime process. */
+  /** AgenTeam product-extension projection consumed by this Runtime process. */
   extensions?: RuntimeExtensionDiagnostics;
   /** Runtime-owned permission state, excluding rule targets and identities. */
   permissions?: RuntimePermissionDiagnostics;

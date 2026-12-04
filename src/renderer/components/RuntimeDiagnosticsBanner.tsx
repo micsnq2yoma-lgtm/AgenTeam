@@ -281,7 +281,7 @@ export default function RuntimeDiagnosticsBanner({
                   <div>NO_PROXY:    {diagnostics.effectiveEnv.proxy?.no ?? '(unset)'}</div>
                   <div>proxyPolicy: {diagnostics.effectiveEnv.proxyPolicy ?? 'myagents'}</div>
                   <div>
-                    AGENTEAM_PROXY_INJECTED: {diagnostics.effectiveEnv.myagentsProxyInjected
+                    AGENTEAM_PROXY_INJECTED: {diagnostics.effectiveEnv.agenteamProxyInjected
                       ? t('shell.runtimeDiagnostics.yes')
                       : t('shell.runtimeDiagnostics.no')}
                   </div>

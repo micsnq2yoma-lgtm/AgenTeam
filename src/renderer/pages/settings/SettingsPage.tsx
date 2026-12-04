@@ -983,7 +983,7 @@ export default function Settings({
     {},
   );
 
-  // Official MyAgents CLI tools shown in the same Toolbox list as MCP.
+  // Official AgenTeam CLI tools shown in the same Toolbox list as MCP.
   const [officialToolEnabling, setOfficialToolEnabling] = useState<
     Record<string, boolean>
   >({});

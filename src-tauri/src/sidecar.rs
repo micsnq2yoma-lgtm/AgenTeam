@@ -255,7 +255,10 @@ const PORT_RANGE: u16 = 500;
 pub const GLOBAL_SIDECAR_ID: &str = "__global__";
 // Process identification marker (used to identify our sidecar processes)
 // This marker is added to all sidecar commands for reliable process identification
-const SIDECAR_MARKER: &str = "--myagents-sidecar";
+const SIDECAR_MARKER: &str = "--agenteam-sidecar";
+// Marker written by releases before the rename. Update cleanup still matches it
+// so a sidecar left behind by the previous build cannot hold the install open.
+const LEGACY_SIDECAR_MARKER: &str = "--myagents-sidecar";
 const SESSION_DELETE_AUTHORITY_ENV: &str = "AGENTEAM_SESSION_DELETE_AUTHORITY";
 const SESSION_DELETE_AUTHORITY_HEADER: &str = "X-AgenTeam-Session-Delete-Authority";
 

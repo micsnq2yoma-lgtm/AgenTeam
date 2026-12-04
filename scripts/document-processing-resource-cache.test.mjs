@@ -25,7 +25,7 @@ import {
 } from "./document-processing-resource-cache.mjs";
 
 function scratch() {
-  const root = mkdtempSync(join(tmpdir(), "myagents-document-cache-test-"));
+  const root = mkdtempSync(join(tmpdir(), "agenteam-document-cache-test-"));
   test.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }

@@ -1,5 +1,5 @@
 /**
- * Unified system prompt assembly for MyAgents.
+ * Unified system prompt assembly for AgenTeam.
  *
  * Three-layer prompt architecture:
  *   L1 — Base identity (always included)
@@ -131,7 +131,7 @@ export interface SystemPromptOptions {
    * callers that must not read the user's install state leave it unset.
    */
   capabilityCatalogEnabled?: boolean;
-  /** Effective MyAgents official CLI tools enabled for this session. */
+  /** Effective AgenTeam official CLI tools enabled for this session. */
   enabledOfficialToolIds?: readonly OfficialToolId[];
   knowledgeLibraries?: readonly SessionKnowledgeLibrary[];
 }

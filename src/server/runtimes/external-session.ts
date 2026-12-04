@@ -1267,7 +1267,7 @@ function applySnapshotToExternalSendContext(
       snapshot.reasoningEffort === '' ? 'default' : snapshot.reasoningEffort,
   };
 }
-// Pre-warm can create a runtime thread before MyAgents has a durable
+// Pre-warm can create a runtime thread before AgenTeam has a durable
 // sessions.json entry. Keep that narrow "birth" state explicit so the first
 // real user turn may materialize metadata, while missing metadata for ordinary
 // resume/delete races still fails closed.
@@ -3897,7 +3897,7 @@ export async function handleExternalProxyConfigChange(
   await setProcessProxyConfig(proxySettings);
   const newKey = currentSessionProxyKey();
   if (oldKey === null || newKey === null) {
-    return { success: true, skipped: 'proxy-not-owned-by-myagents' };
+    return { success: true, skipped: 'proxy-not-owned-by-agenteam' };
   }
   if (oldKey === newKey) {
     return { success: true, skipped: 'unchanged' };
@@ -4107,7 +4107,7 @@ export async function startExternalSession(options: {
   analyticsOrigin?: SessionOrigin;
   birthOrigin?: SessionOrigin;
   resumeSessionId?: string;
-  /** Issue #194 — per-agent env policy (proxy: myagents/terminal/direct). */
+  /** Issue #194 — per-agent env policy (proxy: agenteam/terminal/direct). */
   envPolicy?: import('../../shared/types/runtime').RuntimeEnvPolicy;
   /** IM-router birth marker; allows first-turn metadata materialization. */
   metadataBirthPending?: boolean;
@@ -4185,11 +4185,11 @@ async function _doStartExternalSession(options: {
     options.envPolicy ?? (await resolveAgentEnvPolicy(options.workspacePath));
   activeExternalEnvPolicy = resolvedEnvPolicy;
 
-  // Build system prompt using MyAgents' three-layer architecture.
+  // Build system prompt using AgenTeam's three-layer architecture.
   // Pass the current runtime so L1 identity text reports the correct CLI
   // (e.g. "OpenAI Codex CLI" instead of the builtin default).
   //
-  // cliToolsEnabled: true — teach the AI about `agenteam cron …` / `myagents
+  // cliToolsEnabled: true — teach the AI about `agenteam cron …` / `agenteam
   // im send-media` / `agenteam im wake|channels` via a progressive-disclosure
   // appendix. v0.2.11+ also enables this on the builtin path (agent-session.ts)
   // because the corresponding in-process MCP servers (`cron-tools`, `im-cron`,
@@ -4969,7 +4969,7 @@ async function _doStartExternalSession(options: {
  * Rationale:
  *   - Each external runtime has its own modality contract (Codex blocks
  *     images, CC CLI accepts images).
- *   - External runtime models aren't in MyAgents' PRESET_PROVIDERS registry,
+ *   - External runtime models aren't in AgenTeam's PRESET_PROVIDERS registry,
  *     so `lookupModelCapability` would return undefined → optimistic
  *     default-allow → effectively no filter, just runtime overhead.
  *   - The frontend toast in `SimpleChatInput` is gated behind
@@ -5622,7 +5622,7 @@ async function dispatchExternalMessageOperation(
   // Case 2: Previous process exited — resume (CC -p mode multi-turn)
   const activeProcess = getExternalActiveProcess();
   if (!activeProcess || activeProcess.exited) {
-    // CC supports custom session IDs (--session-id) — resume with our MyAgents session ID.
+    // CC supports custom session IDs (--session-id) — resume with our AgenTeam session ID.
     // Codex doesn't support custom IDs — resume with Codex's own threadId (lastRuntimeSessionId).
     const runtimeType = getCurrentRuntimeType();
     const lifecycleSessionId = getExternalLifecycleSessionId();

@@ -243,7 +243,7 @@ fn store() -> Option<&'static dyn SecretStore> {
                 crate::ulog_info!("[mcp-credentials] using OS keychain");
                 return Some(Box::new(OsKeychain));
             }
-            let path = crate::app_dirs::myagents_data_dir()?.join("credentials").join("mcp_vault.json");
+            let path = crate::app_dirs::agenteam_data_dir()?.join("credentials").join("mcp_vault.json");
             crate::ulog_warn!("[mcp-credentials] OS keychain unavailable; using 0600 file vault");
             Some(Box::new(FileStore::new(path)))
         })

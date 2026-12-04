@@ -1,13 +1,13 @@
 ---
 name: support
 description: >-
-  MyAgents 本地问题诊断、恢复与反馈升级流程。用户描述报错、崩溃、无响应、配置后仍不可用、状态或结果不符合预期、
+  AgenTeam 本地问题诊断、恢复与反馈升级流程。用户描述报错、崩溃、无响应、配置后仍不可用、状态或结果不符合预期、
   Task/Goal/Channel/Provider/Runtime/MCP/Plugin/附件/Agent 网络等功能异常，或者前端“助理诊断/问题反馈”注入诊断上下文时使用。
   先用 `/agenteam-docs` 确认正确产品预期，再以本地状态、CLI、日志和必要 probe 分类、修复、验证；确认产品缺陷或功能建议后，
   在用户确认下形成并提交脱敏 Issue。普通“是什么/怎么用/入口在哪”不使用本 skill，直接使用 `/agenteam-docs`。
 ---
 
-# MyAgents Support
+# AgenTeam Support
 
 Support 的职责是解释“为什么实际行为没有符合正确预期”，并把问题推进到恢复或可执行的产品反馈。它不拥有产品百科；产品行为基线来自 `/agenteam-docs`，当前实例状态来自 CLI/UI，发生过程来自本地证据。
 
@@ -37,7 +37,7 @@ Support 的职责是解释“为什么实际行为没有符合正确预期”，
 
 只收集与问题有关的最小现场：
 
-- MyAgents 版本、OS、问题发生时间窗口
+- AgenTeam 版本、OS、问题发生时间窗口
 - 触发入口：Chat、Launcher、悬浮窗、Task、Goal、IM、Agent 网络等；跨设备时记录双方版本与设备
 - Workspace、Session ID、Task/Goal/Issue ID（如适用）
 - Provider、Model、Runtime、`runtimeSource`（如适用）
@@ -59,7 +59,7 @@ rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-
 
 | 主诉 | 读取 |
 |---|---|
-| DSH/Codex/Claude Code 不工作、终端能用但 MyAgents 不行、runtime/model/permission 异常 | `references/runtime.md` |
+| DSH/Codex/Claude Code 不工作、终端能用但 AgenTeam 不行、runtime/model/permission 异常 | `references/runtime.md` |
 | 跨设备 Agent 发现/调用/回传失败、@ Agent 不完整、Session state/watch/取消观察异常 | `references/agent-network.md` |
 | Provider 登录/验证/模型失败，MCP 启动、OAuth、握手或工具列表异常 | `references/provider-mcp.md` |
 | Telegram/钉钉/飞书/微信/QQ Agent 不在线、不收发消息，OpenClaw Plugin 异常 | `references/agent-channel-plugin.md` |
@@ -155,7 +155,7 @@ rg -n "ERROR|WARN|auth error|401|403|429|terminal_reason|AppErrorBoundary|extern
 ...
 
 ## 环境与影响范围
-- MyAgents version / OS：...
+- AgenTeam version / OS：...
 - 入口 / Workspace / Runtime：...
 - 影响一个对象还是全部对象：...
 

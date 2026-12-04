@@ -2,7 +2,7 @@
 //
 // 由 Rust 端 `cmd_inbox_deliver` 在 push pending_inbox_messages 后调用,把同样
 // 的 message payload 直接 POST 过来。Drain handler 取出 messages → 包裹
-// MyAgents Session Event Protocol v1 prompt → 调用 enqueueUserMessage /
+// AgenTeam Session Event Protocol v1 prompt → 调用 enqueueUserMessage /
 // sendExternalMessage 注入。
 //
 // 关键设计:

@@ -35,7 +35,7 @@ use crate::sidecar::{
 };
 use crate::{ulog_error, ulog_info, ulog_warn};
 
-const NETWORK_PROBE_USER_AGENT: &str = "MyAgents-Network-Probe/1.0";
+const NETWORK_PROBE_USER_AGENT: &str = "AgenTeam-Network-Probe/1.0";
 const PROXY_CONNECTIVITY_TEST_URL: &str = "https://www.google.com/generate_204";
 
 // ============= Legacy Commands (for backward compatibility) =============
@@ -1058,7 +1058,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
         .path()
         .resource_dir()
         .map_err(|e| format!("Resource dir: {}", e))?;
-    let src = res.join("bundled-agents").join("myagents_helper");
+    let src = res.join("bundled-agents").join("agenteam_helper");
     if !src.exists() {
         return Err(format!("Admin agent not found: {:?}", src));
     }
@@ -1154,8 +1154,8 @@ const SYSTEM_SKILLS: &[&str] = &[
     // v52: agenteam-cli documents physical local directory/.zip/.skill
     // installs and the CLI-owned explicit-relative cwd boundary.
     // v9: agenteam-cli promoted from helper-bundled skill (was at
-    // bundled-agents/myagents_helper/.claude/skills/self-config/) to a
-    // global system skill. Every AI session inside MyAgents — Chat / IM Bot
+    // bundled-agents/agenteam_helper/.claude/skills/self-config/) to a
+    // global system skill. Every AI session inside AgenTeam — Chat / IM Bot
     // / Cron / Helper — should be able to drive the product's own
     // capabilities (cron, task center, MCP, Provider, channels, plugins,
     // skills, Cloud Space, widgets) through the CLI. SKILL.md changes track CLI surface
@@ -1177,7 +1177,7 @@ const SYSTEM_SKILLS: &[&str] = &[
     // Detector protocol remains a progressive reference, not a competing
     // Sensor product entry.
     "agenteam-task-automation",
-    // v35: product-use knowledge shared by every MyAgents session. It owns
+    // v35: product-use knowledge shared by every AgenTeam session. It owns
     // stable user-facing concepts, feature relationships, prerequisites and
     // expected behaviour; live state/actions stay in agenteam-cli and the
     // helper-local support skill owns diagnosis.
@@ -1189,7 +1189,7 @@ const SYSTEM_SKILLS: &[&str] = &[
     // contract must track the registry's server-side validation (800-char
     // description cap, reserved names) in lockstep.
     "tool-creator",
-    // v33: MyAgents memory maintenance skills. These are managed flow
+    // v33: AgenTeam memory maintenance skills. These are managed flow
     // targets, so their bundled contracts must stay in lockstep with the
     // hidden scheduler, injected-turn prompt, and rule-substrate templates.
     "agenteam-memory-update",
@@ -1223,13 +1223,13 @@ const SYSTEM_SKILLS: &[&str] = &[
 ];
 
 /// Product-owned system skills whose former independent workflow must not
-/// survive an upgrade. These directories were force-overwritten by MyAgents,
+/// survive an upgrade. These directories were force-overwritten by AgenTeam,
 /// so removing the exact retired names cannot delete a user-owned skill.
 const RETIRED_SYSTEM_SKILLS: &[&str] = &[
     "myagents-sensor",
     "task-alignment",
     "task-implement",
-    // v67: the nine system skills shipped up to v0.6.8 as myagents-* were renamed
+    // v67: the nine system skills shipped up to v0.6.8 as agenteam-* were renamed
     // agenteam-*. Their old directories were force-overwritten by this app, so
     // removing the exact names cannot delete a user-owned skill.
     "myagents-cli",
@@ -1285,8 +1285,8 @@ fn ensure_system_skills_installation_current() -> Result<(), String> {
     ensure_system_skills_installation_current_at(&home.join(".agenteam"))
 }
 
-fn ensure_system_skills_installation_current_at(myagents_dir: &Path) -> Result<(), String> {
-    let version_path = myagents_dir.join(".system-skills-version");
+fn ensure_system_skills_installation_current_at(agenteam_dir: &Path) -> Result<(), String> {
+    let version_path = agenteam_dir.join(".system-skills-version");
     let installed_version = fs::read_to_string(&version_path).map_err(|e| {
         format!(
             "system skills are not ready: failed to read {}: {}",
@@ -1302,7 +1302,7 @@ fn ensure_system_skills_installation_current_at(myagents_dir: &Path) -> Result<(
         ));
     }
 
-    let skills_dir = myagents_dir.join("skills");
+    let skills_dir = agenteam_dir.join("skills");
     if !all_installed_system_skills_complete(&skills_dir) {
         return Err(format!(
             "system skills are not ready: one or more required SKILL.md files are missing under {}",
@@ -1320,8 +1320,8 @@ fn ensure_system_skills_installation_current_at(myagents_dir: &Path) -> Result<(
 
 fn sync_system_skills_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<bool, String> {
     let home = dirs::home_dir().ok_or("Home dir not found")?;
-    let myagents_dir = home.join(".agenteam");
-    let skills_dir = myagents_dir.join("skills");
+    let agenteam_dir = home.join(".agenteam");
+    let skills_dir = agenteam_dir.join("skills");
 
     let res = app_handle
         .path()
@@ -1346,7 +1346,7 @@ fn sync_system_skills_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<b
     // or incomplete install re-runs the (now non-destructive) sync regardless of
     // whether the version happened to be bumped. Healthy installs still
     // early-return after the cheap per-skill SKILL.md stat.
-    let ver_file = myagents_dir.join(".system-skills-version");
+    let ver_file = agenteam_dir.join(".system-skills-version");
     if ver_file.exists() {
         let ver = fs::read_to_string(&ver_file).unwrap_or_default();
         if ver.trim() == SYSTEM_SKILLS_VERSION
@@ -1853,7 +1853,7 @@ mod system_skills_tests {
     }
 
     #[test]
-    fn renamed_system_skills_replace_their_myagents_directories_on_upgrade() {
+    fn renamed_system_skills_replace_their_agenteam_directories_on_upgrade() {
         let renamed = [
             "cli",
             "anydoc",
@@ -1894,7 +1894,7 @@ mod system_skills_tests {
     }
 
     #[test]
-    fn myagents_authored_bundle_frontmatter_uses_standard_metadata_map() {
+    fn agenteam_authored_bundle_frontmatter_uses_standard_metadata_map() {
         for (name, content) in [
             (
                 "download-anything",
@@ -1964,11 +1964,11 @@ mod system_skills_tests {
     #[test]
     fn helper_routes_product_knowledge_diagnosis_and_tool_install() {
         assert_eq!(ADMIN_AGENT_VERSION, "32");
-        let helper = include_str!("../../bundled-agents/myagents_helper/CLAUDE.md");
+        let helper = include_str!("../../bundled-agents/agenteam_helper/CLAUDE.md");
         let support =
-            include_str!("../../bundled-agents/myagents_helper/.claude/skills/support/SKILL.md");
+            include_str!("../../bundled-agents/agenteam_helper/.claude/skills/support/SKILL.md");
         let tool_install = include_str!(
-            "../../bundled-agents/myagents_helper/.claude/skills/tool-install/SKILL.md"
+            "../../bundled-agents/agenteam_helper/.claude/skills/tool-install/SKILL.md"
         );
         assert!(helper.contains("`/agenteam-docs`"));
         assert!(helper.contains("`/agenteam-cli`"));
@@ -2023,13 +2023,13 @@ mod system_skills_tests {
 
         assert_reference_closure("bundled-skills/agenteam-docs");
         assert_reference_closure("bundled-skills/agenteam-task-automation");
-        assert_reference_closure("bundled-agents/myagents_helper/.claude/skills/support");
+        assert_reference_closure("bundled-agents/agenteam_helper/.claude/skills/support");
 
         let redactor_cli = include_str!(
-            "../../bundled-agents/myagents_helper/.claude/skills/support/scripts/redact-log-output.mjs"
+            "../../bundled-agents/agenteam_helper/.claude/skills/support/scripts/redact-log-output.mjs"
         );
         let redactor_core = include_str!(
-            "../../bundled-agents/myagents_helper/.claude/skills/support/scripts/redact-log-core.mjs"
+            "../../bundled-agents/agenteam_helper/.claude/skills/support/scripts/redact-log-core.mjs"
         );
         assert!(redactor_cli.contains("./redact-log-core.mjs"));
         assert!(redactor_cli.contains("runCli().catch"));
@@ -2106,8 +2106,8 @@ mod system_skills_tests {
     #[test]
     fn sync_readiness_requires_current_version_and_complete_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
-        let myagents_dir = tmp.path();
-        let skills_dir = myagents_dir.join("skills");
+        let agenteam_dir = tmp.path();
+        let skills_dir = agenteam_dir.join("skills");
         for name in SYSTEM_SKILLS {
             let dir = skills_dir.join(name);
             fs::create_dir_all(&dir).unwrap();
@@ -2118,23 +2118,23 @@ mod system_skills_tests {
         }
 
         fs::write(
-            myagents_dir.join(".system-skills-version"),
+            agenteam_dir.join(".system-skills-version"),
             SYSTEM_SKILLS_VERSION,
         )
         .unwrap();
-        ensure_system_skills_installation_current_at(myagents_dir)
+        ensure_system_skills_installation_current_at(agenteam_dir)
             .expect("current complete snapshot is ready");
 
-        fs::write(myagents_dir.join(".system-skills-version"), "32").unwrap();
-        assert!(ensure_system_skills_installation_current_at(myagents_dir).is_err());
+        fs::write(agenteam_dir.join(".system-skills-version"), "32").unwrap();
+        assert!(ensure_system_skills_installation_current_at(agenteam_dir).is_err());
 
         fs::write(
-            myagents_dir.join(".system-skills-version"),
+            agenteam_dir.join(".system-skills-version"),
             SYSTEM_SKILLS_VERSION,
         )
         .unwrap();
         fs::remove_file(skills_dir.join("agenteam-memory-update").join("SKILL.md")).unwrap();
-        assert!(ensure_system_skills_installation_current_at(myagents_dir).is_err());
+        assert!(ensure_system_skills_installation_current_at(agenteam_dir).is_err());
     }
 
     #[test]

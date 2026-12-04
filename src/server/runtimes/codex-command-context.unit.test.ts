@@ -49,7 +49,7 @@ describe('codex command context', () => {
   });
 
   it('keeps system-cli on PATH resolution semantics', async () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-cli-selection-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-cli-selection-'));
     const selected = join(tempHome, 'selected');
     const fallback = join(tempHome, 'fallback');
     mkdirSync(selected);
@@ -96,7 +96,7 @@ describe('codex command context', () => {
       return;
     }
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
     vi.stubEnv('OPENAI_API_KEY', 'must-not-leak');
@@ -148,7 +148,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 
@@ -172,7 +172,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 
@@ -198,7 +198,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 
@@ -221,7 +221,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 
@@ -245,7 +245,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 
@@ -265,7 +265,7 @@ describe('codex command context', () => {
     const platform = platformKey();
     if (!platform) return;
 
-    tempHome = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+    tempHome = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
     vi.stubEnv('HOME', tempHome);
     vi.stubEnv('USERPROFILE', tempHome);
 

@@ -16,7 +16,7 @@ import {
 const roots: string[] = [];
 
 function makeRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-plan-files-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-plan-files-'));
   roots.push(root);
   return root;
 }

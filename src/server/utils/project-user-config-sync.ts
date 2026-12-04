@@ -15,10 +15,10 @@ import {
 const AGENTEAM_USER_DIR = '.agenteam';
 
 /**
- * Get the MyAgents user directory path.
+ * Get the AgenTeam user directory path.
  * All user configs (MCP, providers, projects, etc.) are stored here.
  */
-export function getMyAgentsUserDir(): string {
+export function getAgenTeamUserDir(): string {
   const { home, temp } = getCrossPlatformEnv();
   const homeDir = home || temp;
   return join(homeDir, AGENTEAM_USER_DIR);
@@ -116,7 +116,7 @@ export function trySyncProjectUserConfigFiles(
  * Sync user-level skills and commands into a project's .claude/ as symlinks.
  *
  * This is the shared disk bridge used by builtin Claude SDK sessions and
- * external runtimes that want to consume the same MyAgents-managed project
+ * external runtimes that want to consume the same AgenTeam-managed project
  * protocol. It only mutates symlinks that point back into ~/.myagents and
  * never overwrites real project skill/command entries.
  */
@@ -124,12 +124,12 @@ export function syncProjectUserConfigFiles(
   projectDir: string,
   options: ProjectUserConfigSyncOptions = {},
 ): ProjectUserConfigSyncResult {
-  const myagentsDir = getMyAgentsUserDir();
+  const agenteamDir = getAgenTeamUserDir();
   const isWin = process.platform === 'win32';
   let changed = false;
   const unavailableSkillNames = new Set<string>();
 
-  const userSkillsDir = join(myagentsDir, 'skills');
+  const userSkillsDir = join(agenteamDir, 'skills');
   const projectSkillsDir = join(projectDir, '.claude', 'skills');
   const cliToolRegistryEnabled = options.cliToolRegistryEnabled ?? isCliToolRegistryEnabled(loadAdminConfig());
   const globalSkillInventory = options.globalSkillInventory
@@ -223,7 +223,7 @@ export function syncProjectUserConfigFiles(
     }
   }
 
-  const userCommandsDir = join(myagentsDir, 'commands');
+  const userCommandsDir = join(agenteamDir, 'commands');
   const projectCommandsDir = join(projectDir, '.claude', 'commands');
 
   if (existsSync(userCommandsDir)) {

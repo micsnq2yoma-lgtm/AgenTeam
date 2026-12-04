@@ -30,9 +30,9 @@ function git(cwd, args) {
 function commit(cwd, message) {
   git(cwd, [
     '-c',
-    'user.name=MyAgents Test',
+    'user.name=AgenTeam Test',
     '-c',
-    'user.email=myagents-test@example.invalid',
+    'user.email=agenteam-test@example.invalid',
     '-c',
     'commit.gpgsign=false',
     'commit',
@@ -106,7 +106,7 @@ test('native inference arguments define one target and reject conflicting prefli
 });
 
 test('managed ORT source cache recovers interrupted Git states without refetching a locked HEAD', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-ort-source-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-ort-source-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const upstreamWork = join(root, 'upstream-work');

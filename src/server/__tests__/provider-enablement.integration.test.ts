@@ -8,7 +8,7 @@ let prevHome: string | undefined;
 let prevUserProfile: string | undefined;
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-provider-enable-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-provider-enable-'));
   const configDir = join(scratch, '.agenteam');
   const providersDir = join(configDir, 'providers');
   mkdirSync(providersDir, { recursive: true });

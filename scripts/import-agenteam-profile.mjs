@@ -10,7 +10,7 @@ export async function importProfile(home) {
     if (error.code !== 'ENOENT') throw error;
   });
   if (existing) throw new Error('AgenTeam already has a profile. Import before first launch.');
-  if (!(await lstat(source)).isDirectory()) throw new Error('Expected a MyAgents profile directory.');
+  if (!(await lstat(source)).isDirectory()) throw new Error('Expected a AgenTeam profile directory.');
   const allowed = new Set(['commands', 'skills', 'templates']);
   const entries = (await readdir(source, { withFileTypes: true })).filter(entry => allowed.has(entry.name) && entry.isDirectory());
   if (!entries.length) throw new Error('No portable commands, skills or templates found.');

@@ -688,7 +688,7 @@ async function createHarness(
   } = {},
 ): Promise<Harness> {
   vi.resetModules();
-  const home = mkdtempSync(join(tmpdir(), 'myagents-external-mock-'));
+  const home = mkdtempSync(join(tmpdir(), 'agenteam-external-mock-'));
   mkdirSync(join(home, '.agenteam'), { recursive: true });
   for (const name of REQUIRED_SYSTEM_SKILLS) {
     const skillDir = join(home, '.agenteam', 'skills', name);
@@ -819,7 +819,7 @@ async function createHarness(
           >();
         const descriptors = [
           {
-            name: 'myagents__mcp__test__stable_tool',
+            name: 'agenteam__mcp__test__stable_tool',
             description: 'Stable historical Host tool',
             inputSchema: {
               type: 'object',
@@ -7167,7 +7167,7 @@ describe('external SessionEngine with fake runtime', () => {
     await waitFor(() => harness.runtime.sentMessages.length === 1, 'first admission');
     const prompt = nativeStart.mock.calls[0]?.[0].systemPromptAppend;
     expect(prompt).toContain('桌面查看或输入不改变渠道绑定与发送模式');
-    expect(prompt).not.toContain('用户正通过 MyAgents 桌面客户端与你对话');
+    expect(prompt).not.toContain('用户正通过 AgenTeam 桌面客户端与你对话');
     expect(prompt).not.toContain('<agenteam-generative-ui');
     await harness.engine.sendDesktopMessage(desktopRequest(sessionId, workspacePath, 'second'));
     await waitFor(() => harness.runtime.steeredMessages.length === 1 && broadcastEvents.some(item => item.event === 'queue:added' && (item.data as {deliveryMode?:string}).deliveryMode === 'turn'), 'rejected steer queued');
@@ -8821,7 +8821,7 @@ describe('external SessionEngine with fake runtime', () => {
         await harness.externalSession.handleExternalProxyConfigChange({
           enabled: true, host: '127.0.0.1', port: 17868, scope: { mode: 'all' },
         });
-      expect(result).toEqual({ success: true, skipped: 'proxy-not-owned-by-myagents' });
+      expect(result).toEqual({ success: true, skipped: 'proxy-not-owned-by-agenteam' });
       expect(harness.externalSession.hasExternalRuntimeProcess()).toBe(true);
     },
   );

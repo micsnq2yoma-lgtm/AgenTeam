@@ -832,7 +832,7 @@ fn run_command_blocking(
 
 /// Build the deliberately small Detector environment. Detector scripts run as
 /// the desktop user, but they are not Provider/Session subprocesses and must
-/// never inherit API keys, MyAgents control ports, or arbitrary launch-shell
+/// never inherit API keys, AgenTeam control ports, or arbitrary launch-shell
 /// variables. Generic proxy/certificate variables remain part of the local
 /// command baseline; the canonical proxy helper applies the configured policy
 /// after this allowlist is installed.

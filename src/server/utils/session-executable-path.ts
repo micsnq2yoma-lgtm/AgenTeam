@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { getMyAgentsNpmGlobalBinDir } from './npm-prefix-env';
+import { getAgenTeamNpmGlobalBinDir } from './npm-prefix-env';
 import { getCrossPlatformEnv } from './platform';
 import { getBundledNodeDir, getSystemNodeDirs } from './runtime';
 
@@ -40,7 +40,7 @@ export function buildSessionExecutablePath(
   }
   if (bundledNodeDir) essentialPaths.push(bundledNodeDir);
 
-  const npmGlobalBinDir = getMyAgentsNpmGlobalBinDir(home);
+  const npmGlobalBinDir = getAgenTeamNpmGlobalBinDir(home);
   if (npmGlobalBinDir) essentialPaths.push(npmGlobalBinDir);
 
   if (isWindows) {

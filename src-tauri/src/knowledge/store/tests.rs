@@ -203,7 +203,7 @@ fn knowledge_failed_atomic_replacement_keeps_previous_bytes() {
     let staging_paths: Vec<_> = (0..100)
         .map(|nonce| {
             path.join(format!(
-                ".kb.json.myagents-{}-{nonce}.tmp",
+                ".kb.json.agenteam-{}-{nonce}.tmp",
                 std::process::id()
             ))
         })

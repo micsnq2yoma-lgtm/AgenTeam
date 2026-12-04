@@ -29,7 +29,7 @@ function writeConfig(config: Record<string, unknown>): void {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-im-provider-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-im-provider-'));
   const configDir = join(scratch, '.agenteam');
   mkdirSync(configDir, { recursive: true });
   prevHome = process.env.HOME;

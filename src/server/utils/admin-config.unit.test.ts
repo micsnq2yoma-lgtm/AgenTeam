@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe('server MCP catalogue merge', () => {
   it('uses Agent defaults rather than a divergent Project mirror for new and legacy execution', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-mcp-default-owner-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-mcp-default-owner-'));
     scratchDirs.push(scratch);
     const configDir = join(scratch, '.agenteam');
     mkdirSync(configDir);
@@ -78,7 +78,7 @@ describe('server MCP catalogue merge', () => {
   });
 
   it('resolves owned Session IDs against current definitions and global enablement', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-admin-config-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-admin-config-'));
     scratchDirs.push(scratch);
     const configDir = join(scratch, '.agenteam');
     mkdirSync(configDir, { recursive: true });

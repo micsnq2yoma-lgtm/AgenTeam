@@ -13,8 +13,8 @@ const execFileAsync = promisify(execFile);
 const repoRoot = resolve(import.meta.dirname, '..');
 
 test('built CLI keeps internal surfaces and the public external contract', async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'myagents-cli-contract-'));
-  const outfile = join(scratch, 'myagents.cjs');
+  const scratch = await mkdtemp(join(tmpdir(), 'agenteam-cli-contract-'));
+  const outfile = join(scratch, 'agenteam.cjs');
   const requests = [];
   const scopedServers = [];
   const server = createServer((request, response) => {
@@ -58,7 +58,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
   try {
     await build({
       absWorkingDir: repoRoot,
-      entryPoints: ['src/cli/myagents.ts'],
+      entryPoints: ['src/cli/agenteam.ts'],
       outfile,
       bundle: true,
       platform: 'node',

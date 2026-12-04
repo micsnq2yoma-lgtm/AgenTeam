@@ -59,7 +59,7 @@ pub(crate) struct NetworkRegistry {
     mutation: tokio::sync::Mutex<()>,
 }
 fn config_path() -> Result<std::path::PathBuf, NetworkError> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|d| d.join("config.json"))
         .ok_or_else(|| NetworkError::new("NETWORK_CONFIG_UNAVAILABLE"))
 }

@@ -486,7 +486,7 @@ fn untrusted_content_is_wrapped_in_fixed_delimiters() {
 /// keep its template byte-identical to the reference above.
 #[test]
 fn the_cli_prints_the_same_untrusted_delimiters() {
-    let cli = include_str!("../../../src/cli/myagents.ts");
+    let cli = include_str!("../../../src/cli/agenteam.ts");
     let reference = wrap_untrusted("@@account@@", "@@label@@", "@@content@@");
     let template = reference
         .replace("@@account@@", "${account}")
@@ -495,7 +495,7 @@ fn the_cli_prints_the_same_untrusted_delimiters() {
         .replace('\n', "\\n");
     assert!(
         cli.contains(&format!("`{template}`")),
-        "wrapUntrustedMail in src/cli/myagents.ts drifted from wrap_untrusted"
+        "wrapUntrustedMail in src/cli/agenteam.ts drifted from wrap_untrusted"
     );
 }
 

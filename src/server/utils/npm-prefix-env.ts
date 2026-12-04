@@ -10,7 +10,7 @@ function isWindowsPlatform(platform = process.platform): boolean {
   return platform === 'win32';
 }
 
-export function getMyAgentsNpmGlobalPrefix(
+export function getAgenTeamNpmGlobalPrefix(
   home: string,
   platform = process.platform,
 ): string | null {
@@ -20,11 +20,11 @@ export function getMyAgentsNpmGlobalPrefix(
     : `${home}/.agenteam/npm-global`;
 }
 
-export function getMyAgentsNpmGlobalBinDir(
+export function getAgenTeamNpmGlobalBinDir(
   home: string,
   platform = process.platform,
 ): string | null {
-  const prefix = getMyAgentsNpmGlobalPrefix(home, platform);
+  const prefix = getAgenTeamNpmGlobalPrefix(home, platform);
   if (!prefix) return null;
   // npm on Windows puts command shims under prefix root, not prefix/bin.
   return isWindowsPlatform(platform) ? prefix : `${prefix}/bin`;
@@ -42,16 +42,16 @@ function samePath(a: string, b: string, platform = process.platform): boolean {
   return normalizeForCompare(a, platform) === normalizeForCompare(b, platform);
 }
 
-export function scrubMyAgentsNpmPrefixEnv(
+export function scrubAgenTeamNpmPrefixEnv(
   env: NodeJS.ProcessEnv,
-  myAgentsPrefix: string | null,
+  agenTeamPrefix: string | null,
   platform = process.platform,
 ): void {
-  if (!myAgentsPrefix) return;
+  if (!agenTeamPrefix) return;
 
   for (const key of NPM_PREFIX_ENV_KEYS) {
     const value = env[key];
-    if (value && samePath(value, myAgentsPrefix, platform)) {
+    if (value && samePath(value, agenTeamPrefix, platform)) {
       delete env[key];
     }
   }

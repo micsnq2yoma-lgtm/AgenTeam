@@ -26,7 +26,7 @@ pub fn make_test_workspace(scope: &str) -> PathBuf {
         .or_else(|| dirs::home_dir().map(|h| h.join(".cache")))
         .expect("no home dir for test scratch space");
     let dir = root
-        .join("myagents-tests")
+        .join("agenteam-tests")
         .join(format!("{}_{}_{}", scope, std::process::id(), n));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");

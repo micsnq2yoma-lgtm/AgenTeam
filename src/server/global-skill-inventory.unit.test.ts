@@ -25,7 +25,7 @@ function skill(name: string): string {
 }
 
 function makeSkillsRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-skill-integrity-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-skill-integrity-'));
   roots.push(root);
   const skillsRoot = join(root, 'skills');
   for (const name of REQUIRED_SYSTEM_SKILLS) {

@@ -201,7 +201,7 @@ fn required_artifact() -> Option<OfficialBrowserArtifact> {
 }
 
 fn runtime_root() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|path| path.join("runtimes").join("browser"))
         .ok_or_else(|| "[browser-resource] Cannot determine AgenTeam data directory".to_string())
 }

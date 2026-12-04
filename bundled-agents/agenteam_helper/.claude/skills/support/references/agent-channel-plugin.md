@@ -31,7 +31,7 @@ rg -n "\\[telegram\\]|\\[dingtalk\\]|\\[feishu\\]|\\[im\\]|\\[bridge\\]|OpenClaw
 - 社区插件安装失败：看 `[bridge] npm install` 的 stderr，通常是网络、proxy、registry、包名或平台 native 依赖。
 - Bridge 进程启动失败：查 health check、entry 解析、OpenClaw SDK shim compat、缺失 `plugin-sdk/*` 子路径。
 - QR 登录失败：查 `/qr-login-start` / `/qr-login-wait` 相关日志和插件是否声明 supportsQrLogin。
-- 登录成功但消息不进 MyAgents：查 Bridge message route 到 Rust 的日志，再查 Agent Channel 是否 enabled。
+- 登录成功但消息不进 AgenTeam：查 Bridge message route 到 Rust 的日志，再查 Agent Channel 是否 enabled。
 - IM 收到消息但 AI 不回：跨到 `session-sidecar.md`、`provider-mcp.md`，因为可能是 AI runtime/provider 失败。
 - AI 已完成但消息回错 peer/Channel 或没有媒体：保留 Agent、Channel、peer、Session 与 attachment 证据，查结果投递而不是重跑模型。
 

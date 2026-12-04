@@ -12,7 +12,7 @@ const installed = resolve(root, 'node_modules/@tauri-apps/api');
 const repair = JSON.parse(readFileSync(resolve(import.meta.dirname, 'patches/tauri-events.json'), 'utf8'));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 function fixture(run) {
-  const directory = mkdtempSync(resolve(tmpdir(), 'myagents-tauri-patch-'));
+  const directory = mkdtempSync(resolve(tmpdir(), 'agenteam-tauri-patch-'));
   try {
     writeFileSync(resolve(directory, 'package.json'), JSON.stringify({ name: '@tauri-apps/api', version: repair.apiVersion }));
     for (const [name, patch] of Object.entries(repair.files)) {
@@ -46,7 +46,7 @@ test('vendored Rust change is restricted to its documented event generator', () 
   }
 });
 test('old Windows CRLF checkout is restored only when every source byte is verified', () => {
-  const directory = mkdtempSync(resolve(tmpdir(), 'myagents-tauri-vendor-'));
+  const directory = mkdtempSync(resolve(tmpdir(), 'agenteam-tauri-vendor-'));
   try {
     const upstream = JSON.parse(readFileSync(resolve(root, 'vendor/tauri/UPSTREAM_FILES.json'), 'utf8'));
     for (const name of Object.keys(upstream)) {
@@ -72,7 +72,7 @@ test('old Windows CRLF checkout is restored only when every source byte is verif
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 test('Windows Git checkout preserves every vendored upstream byte', () => {
-  const directory = mkdtempSync(resolve(tmpdir(), 'myagents-tauri-checkout-'));
+  const directory = mkdtempSync(resolve(tmpdir(), 'agenteam-tauri-checkout-'));
   try {
     const repository = resolve(directory, 'repo');
     const checkout = resolve(directory, 'checkout');

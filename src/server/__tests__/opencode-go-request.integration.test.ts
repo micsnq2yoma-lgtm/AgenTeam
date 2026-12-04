@@ -7,7 +7,7 @@ import { createBridgeHandler } from '../openai-bridge/handler';
 import { opencodeGoConversationId, OPENCODE_GO_USER_AGENT } from '../opencode-go-request';
 import { probeAnthropicProviderDirect } from '../provider-probe';
 
-const scratch = vi.hoisted(() => ({ directory: `/tmp/myagents-go-request-${process.pid}-${Date.now()}` }));
+const scratch = vi.hoisted(() => ({ directory: `/tmp/agenteam-go-request-${process.pid}-${Date.now()}` }));
 vi.mock('../utils/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('../utils/platform')>()),
   getHomeDirOrNull: () => scratch.directory,

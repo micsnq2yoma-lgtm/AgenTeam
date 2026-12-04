@@ -33,7 +33,7 @@ import { runLogRetentionSweep } from '../log-retention';
 let scratch: string;
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-log-retention-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-log-retention-'));
 });
 
 afterEach(() => {

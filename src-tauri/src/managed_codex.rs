@@ -219,7 +219,7 @@ fn manifest_signature_url_for_platform(platform: &str) -> String {
 }
 
 fn data_dir() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "[managed-codex] Cannot determine ~/.agenteam directory".to_string())
 }
 

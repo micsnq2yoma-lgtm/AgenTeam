@@ -324,7 +324,7 @@ fn save_record(path: &Path, record: &RecordFile) -> std::io::Result<()> {
 }
 
 pub fn default_record_path() -> Option<PathBuf> {
-    crate::app_dirs::myagents_data_dir().map(|d| d.join("hub").join("skills.json"))
+    crate::app_dirs::agenteam_data_dir().map(|d| d.join("hub").join("skills.json"))
 }
 
 // ------------------------------------------------------------------ sync

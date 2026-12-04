@@ -11,7 +11,7 @@ import {
   toWorkspaceRelativePath,
 } from './workspaceFileLinks';
 
-const WORKSPACE = '/Users/zhihu/Documents/project/MyAgents';
+const WORKSPACE = '/Users/zhihu/Documents/project/AgenTeam';
 
 describe('toWorkspaceRelativePath — total on missing input (restore-old-session crash)', () => {
   // A file-tool chip can pass an undefined `file_path` (partial/streaming or a
@@ -57,7 +57,7 @@ describe('resolveWorkspaceFileLinkTarget', () => {
 
   it('supports file URLs and percent-encoded spaces', () => {
     expect(resolveWorkspaceFileLinkTarget(
-      'file:///Users/zhihu/Documents/project/MyAgents/docs/My%20Note.md:7',
+      'file:///Users/zhihu/Documents/project/AgenTeam/docs/My%20Note.md:7',
       WORKSPACE,
     )).toEqual({
       path: 'docs/My Note.md',
@@ -178,7 +178,7 @@ describe('document reference base', () => {
 describe('resolveAgainstWorkspace', () => {
   it('joins a workspace-relative path to an absolute path', () => {
     expect(resolveAgainstWorkspace('agenteam_files/generated_audio/tts_x.mp3', WORKSPACE))
-      .toBe('/Users/zhihu/Documents/project/MyAgents/agenteam_files/generated_audio/tts_x.mp3');
+      .toBe('/Users/zhihu/Documents/project/AgenTeam/agenteam_files/generated_audio/tts_x.mp3');
   });
 
   it('normalizes ./ and collapses redundant segments', () => {
@@ -263,7 +263,7 @@ describe('resolveFileActionTarget', () => {
 
   it('supports file URLs, encoded spaces and line suffixes through the shared resolver', () => {
     expect(resolveFileActionTarget(
-      'file:///Users/zhihu/Documents/project/MyAgents/docs/My%20Note.md:7',
+      'file:///Users/zhihu/Documents/project/AgenTeam/docs/My%20Note.md:7',
       WORKSPACE,
     )).toEqual({
       scope: 'workspace',
@@ -271,7 +271,7 @@ describe('resolveFileActionTarget', () => {
       initialLineNumber: 7,
     });
     expect(resolveFileActionTarget(
-      'file:///Users/zhihu/Documents/project/MyAgents/docs/Issue%231.md',
+      'file:///Users/zhihu/Documents/project/AgenTeam/docs/Issue%231.md',
       WORKSPACE,
     )).toEqual({
       scope: 'workspace',

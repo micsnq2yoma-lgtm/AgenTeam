@@ -65,8 +65,8 @@ src-tauri/resources/server-dist.js.map
 src-tauri/resources/plugin-bridge-dist.mjs
 src-tauri/resources/plugin-bridge-dist.mjs.map
 src-tauri/resources/claude-agent-sdk
-src-tauri/resources/cli/myagents.js
-src-tauri/resources/cli/myagents.cjs
+src-tauri/resources/cli/agenteam.js
+src-tauri/resources/cli/agenteam.cjs
 src-tauri/resources/cli/myagents.cmd
 src-tauri/resources/sharp-runtime
 src-tauri/resources/document-processing/*

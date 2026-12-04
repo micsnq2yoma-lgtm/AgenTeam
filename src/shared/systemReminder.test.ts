@@ -172,7 +172,7 @@ describe('systemReminder', () => {
     const raw = [
       '<system-reminder>',
       '<CRON_TASK>',
-      'You are running inside a MyAgents scheduled task execution.',
+      'You are running inside a AgenTeam scheduled task execution.',
       'cronTaskId: cron_123',
       '</CRON_TASK>',
       '</system-reminder>',
@@ -195,14 +195,14 @@ describe('systemReminder', () => {
       '</agenteam-space-event>',
       `</${SPACE_ISSUE_CONTEXT_TAG}>`,
       '</system-reminder>',
-      'MyAgents Space 已投递一个 Issue 通知，Registered Agent 开始处理。',
+      'AgenTeam Space 已投递一个 Issue 通知，Registered Agent 开始处理。',
     ].join('\n');
 
     const parsed = parseLeadingSystemReminder(raw);
     expect(parsed.kind).toBe(SPACE_ISSUE_CONTEXT_TAG);
     expect(parsed.body).toContain('<issue-instruction>hidden instructions</issue-instruction>');
-    expect(parsed.visibleText).toBe('MyAgents Space 已投递一个 Issue 通知，Registered Agent 开始处理。');
-    expect(stripLeadingSystemReminder(raw)).toBe('MyAgents Space 已投递一个 Issue 通知，Registered Agent 开始处理。');
+    expect(parsed.visibleText).toBe('AgenTeam Space 已投递一个 Issue 通知，Registered Agent 开始处理。');
+    expect(stripLeadingSystemReminder(raw)).toBe('AgenTeam Space 已投递一个 Issue 通知，Registered Agent 开始处理。');
   });
 
   it('treats a pure floating-ball context reminder as non-visible text', () => {

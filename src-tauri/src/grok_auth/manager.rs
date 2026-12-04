@@ -1103,7 +1103,7 @@ fn failed_verification(
 #[cfg(not(test))]
 async fn persist_provider_projection() -> Result<(), GrokAuthError> {
     tauri::async_runtime::spawn_blocking(move || {
-        let data_dir = crate::app_dirs::myagents_data_dir().ok_or_else(|| {
+        let data_dir = crate::app_dirs::agenteam_data_dir().ok_or_else(|| {
             GrokAuthError::new(
                 GrokAuthErrorCode::Internal,
                 "Cannot determine AgenTeam data directory",

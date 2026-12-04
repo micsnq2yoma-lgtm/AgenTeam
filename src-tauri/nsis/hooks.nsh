@@ -1,5 +1,5 @@
-; MyAgents NSIS Installer Hooks
-; - PREINSTALL: Kill all MyAgents processes before file replacement
+; AgenTeam NSIS Installer Hooks
+; - PREINSTALL: Kill all AgenTeam processes before file replacement
 ;   Prevents file-lock failures when updating node.exe / claude.exe / etc.
 ;   Replace the complete app-owned Node distribution, not just its current files.
 
@@ -9,14 +9,14 @@
 ; Do not defer deletion until reboot: that would expose a mixed runtime now and
 ; could delete files from the freshly installed runtime on the next reboot.
 !macro _AGENTEAM_REMOVE_NODE_RUNTIME
-  IfFileExists "$INSTDIR\nodejs" 0 myagents_node_runtime_removed
+  IfFileExists "$INSTDIR\nodejs" 0 agenteam_node_runtime_removed
   DetailPrint "Removing the previous bundled Node.js runtime..."
   ClearErrors
   RMDir /r "$INSTDIR\nodejs"
-  IfErrors 0 myagents_node_runtime_removed
+  IfErrors 0 agenteam_node_runtime_removed
     SetErrorLevel 2
     Abort "Unable to remove the bundled Node.js runtime. Close processes using this installation and run the installer again."
-  myagents_node_runtime_removed:
+  agenteam_node_runtime_removed:
 !macroend
 
 ; Stop processes backed by binaries inside this installation.
@@ -43,7 +43,7 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; Kill all MyAgents processes before uninstall (same file-lock issue as update)
+  ; Kill all AgenTeam processes before uninstall (same file-lock issue as update)
   !insertmacro _AGENTEAM_KILL_PROCESSES
   !insertmacro _AGENTEAM_REMOVE_NODE_RUNTIME
 

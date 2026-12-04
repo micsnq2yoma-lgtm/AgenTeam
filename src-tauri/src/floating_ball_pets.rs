@@ -77,7 +77,7 @@ struct ValidPetManifest {
 }
 
 fn pets_dir() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("pets"))
         .ok_or_else(|| "无法定位 ~/.agenteam 目录".to_string())
 }
@@ -892,7 +892,7 @@ fn build_external_http_client(timeout_secs: u64) -> Result<reqwest::Client, Stri
                 attempt.error("Petdex redirect target is not allowed")
             }
         }))
-        .user_agent(format!("MyAgents/{}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("AgenTeam/{}", env!("CARGO_PKG_VERSION")));
     crate::proxy_config::build_client_with_proxy(builder)
 }
 

@@ -1,5 +1,5 @@
 ﻿#!/usr/bin/env pwsh
-# MyAgents Windows Dev 构建脚本
+# AgenTeam Windows Dev 构建脚本
 # 构建带 DevTools 的调试版本，启动时自动打开控制台
 # 默认只构建可直接运行的 Debug exe（不打安装包，便于快速测试）
 # 如需验证安装器，可传入 -BundleNsis 构建 Debug NSIS 安装包。
@@ -40,7 +40,7 @@ function Write-ColorOutput {
 
 Write-Host ""
 Write-ColorOutput "╔═══════════════════════════════════════════════════════╗" "Cyan"
-Write-ColorOutput "║  🤖 MyAgents Windows Dev 构建                         ║" "Cyan"
+Write-ColorOutput "║  🤖 AgenTeam Windows Dev 构建                         ║" "Cyan"
 Write-ColorOutput "║  ⚠ DevTools 启用 + $BUILD_MODE_LABEL                 ║" "Cyan"
 Write-ColorOutput "╚═══════════════════════════════════════════════════════╝" "Cyan"
 Write-Host ""
@@ -97,24 +97,24 @@ if ($LASTEXITCODE -ne 0) {
 Write-ColorOutput "✓ 原生推理构建依赖检查完成" "Green"
 Write-Host ""
 
-# 只结束此 Debug 输出启动的旧进程，避免影响已安装的 MyAgents。
+# 只结束此 Debug 输出启动的旧进程，避免影响已安装的 AgenTeam。
 Write-ColorOutput "[准备] 检查旧 Debug 进程..." "Blue"
 
 $debugExecutablePath = Join-Path $PROJECT_DIR "src-tauri/target/x86_64-pc-windows-msvc/debug/agenteam-desktop.exe"
-$appProcesses = Get-Process -Name "MyAgents" -ErrorAction SilentlyContinue | Where-Object {
+$appProcesses = Get-Process -Name "AgenTeam" -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and [string]::Equals($_.Path, $debugExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
 if ($appProcesses) {
     $appProcesses | Stop-Process -Force -ErrorAction SilentlyContinue
-    Write-Host "  清理了 $($appProcesses.Count) 个 MyAgents 进程" -ForegroundColor Gray
+    Write-Host "  清理了 $($appProcesses.Count) 个 AgenTeam 进程" -ForegroundColor Gray
 }
 
 # 验证进程清理完成（最多等待 2 秒）
 $maxWait = 20  # 20 * 100ms = 2s
 $waited = 0
 while ($waited -lt $maxWait) {
-    $remainingApp = @(Get-Process -Name "MyAgents" -ErrorAction SilentlyContinue | Where-Object {
+    $remainingApp = @(Get-Process -Name "AgenTeam" -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and [string]::Equals($_.Path, $debugExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)
     })
     if (-not $remainingApp) {
@@ -160,7 +160,7 @@ foreach ($dir in $dirsToClean) {
 Use-BundledNodeBuildTools -ProjectDir $PROJECT_DIR
 
 # 创建占位符资源目录（满足 Tauri bundle 阶段的资源校验）。
-# server-dist.js / plugin-bridge-dist.mjs / cli/myagents.cjs 在下面的
+# server-dist.js / plugin-bridge-dist.mjs / cli/agenteam.cjs 在下面的
 # [2/3] 步骤显式生成；Tauri build 阶段会禁掉 beforeBuildCommand，避免重复打包。
 #   - claude-agent-sdk/ : SDK native binary 占位目录
 #   - sharp-runtime/ : sharp 在 dev 走 walk-up 加载，目录只是 bundler 的资源指针
@@ -265,7 +265,7 @@ Write-ColorOutput "[3/3] 构建 Tauri 应用 ($BUILD_MODE_LABEL)..." "Blue"
 
 Write-ColorOutput "这可能需要几分钟..." "Yellow"
 
-$fastConfig = Join-Path $env:TEMP "myagents-tauri-dev-fast-$PID.json"
+$fastConfig = Join-Path $env:TEMP "agenteam-tauri-dev-fast-$PID.json"
 $fastConfigJson = @'
 {
   "build": {

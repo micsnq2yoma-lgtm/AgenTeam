@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::app_dirs::myagents_data_dir;
+use crate::app_dirs::agenteam_data_dir;
 
 use super::path_safety::{sanitize_filename, validate_external_read_path};
 
@@ -144,7 +144,7 @@ async fn prepare_one_user_image_attachment(
         ));
     }
 
-    let Some(data_dir) = myagents_data_dir() else {
+    let Some(data_dir) = agenteam_data_dir() else {
         return Err(make_err(
             "storage_unavailable",
             "AgenTeam data directory is unavailable".to_string(),

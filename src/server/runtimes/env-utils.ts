@@ -60,7 +60,7 @@ function which(command: string, pathStr: string): string | null {
  * which missed Windows paths like %APPDATA%\npm → "Executable not found". See: #70
  *
  * Workspace proxy policy:
- *  - `myagents` (default): apply this system CLI's proxy scope to its environment.
+ *  - `agenteam` (default): apply this system CLI's proxy scope to its environment.
  *  - `terminal`: replace the inherited proxy vars with whatever the user's
  *    interactive shell exports (detected during shell.ts warmup). If warmup
  *    found nothing, all proxy vars are stripped — that's terminal parity for
@@ -111,7 +111,7 @@ export function augmentedProcessEnv(
  * via this disk source — without it, a malformed `proxy: 'inherit'` typo would
  * propagate to the diagnostic surface as if it were valid, and the user has no
  * way to discover the misconfiguration. `augmentedProcessEnv` itself does
- * defense-in-depth (unknown → `myagents`), so behaviour stays safe, but the
+ * defense-in-depth (unknown → `agenteam`), so behaviour stays safe, but the
  * visible mismatch is confusing.
  *
  * Best-effort: any error reading config is swallowed and returns `undefined`,
@@ -139,7 +139,7 @@ export async function resolveAgentEnvPolicy(
       // Covers legacy `'direct'` from 0.2.16 dev (removed before release) and
       // any other malformed value (`'inherit'` typo, `true` from wrong UI
       // wire). Silent fallback to the safe default — UI will re-render
-      // showing `'MyAgents 代理'` selected and user can pick `'terminal'` if
+      // showing `'AgenTeam 代理'` selected and user can pick `'terminal'` if
       // they previously relied on stripping proxy.
       console.warn(
         `[env-utils] Ignoring unsupported envPolicy.proxy=${JSON.stringify(proxyRaw)} for ${workspacePath} — defaulting to 'myagents'`,

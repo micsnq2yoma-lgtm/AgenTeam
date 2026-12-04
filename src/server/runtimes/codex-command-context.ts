@@ -71,13 +71,13 @@ const MANAGED_SAFE_ENV_KEYS = [
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   'NODE_EXTRA_CA_CERTS',
-  // Non-secret MyAgents control-plane env. Managed Codex still gets an
+  // Non-secret AgenTeam control-plane env. Managed Codex still gets an
   // isolated CODEX_HOME and no provider auth env, but its shell tool must be
-  // able to run the MyAgents CLI just like builtin/external runtime shells.
+  // able to run the AgenTeam CLI just like builtin/external runtime shells.
   'AGENTEAM_PORT',
   'AGENTEAM_MANAGEMENT_PORT',
   'AGENTEAM_VERSION',
-  // App-lifecycle capability used only to distinguish MyAgents-owned CLI
+  // App-lifecycle capability used only to distinguish AgenTeam-owned CLI
   // calls from ordinary local processes. It is intentionally separate from
   // provider auth and the persistent external API token.
   INTERNAL_CLI_TOKEN_ENV,
@@ -132,7 +132,7 @@ export function getManagedCodexHome(): string {
   return join(homedir(), '.agenteam', 'codex');
 }
 
-function getMyAgentsCliExecutablePath(): string {
+function getAgenTeamCliExecutablePath(): string {
   return join(homedir(), '.agenteam', 'bin', process.platform === 'win32' ? 'agenteam.cmd' : 'agenteam');
 }
 
@@ -145,7 +145,7 @@ function codexPrefixRule(pattern: string[]): string {
 }
 
 export function buildManagedCodexRulesContent(): string {
-  const cliPath = getMyAgentsCliExecutablePath();
+  const cliPath = getAgenTeamCliExecutablePath();
   const patterns: string[][] = [
     ['agenteam'],
     ['agenteam.cmd'],
@@ -172,7 +172,7 @@ export function ensureManagedCodexRules(): void {
   const rulesDir = join(getManagedCodexHome(), 'rules');
   ensureDirSync(rulesDir);
   // Rules written before the CLI was renamed still allow the retired
-  // `myagents` command; drop them so only the current command is trusted.
+  // `agenteam` command; drop them so only the current command is trusted.
   rmSync(join(rulesDir, 'myagents.rules'), { force: true });
   const rulesPath = join(rulesDir, 'agenteam.rules');
   const content = buildManagedCodexRulesContent();

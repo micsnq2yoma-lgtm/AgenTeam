@@ -83,7 +83,7 @@ pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 }
 
 fn config_path() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("config.json"))
         .ok_or_else(|| "AgenTeam data directory is unavailable".to_string())
 }
@@ -94,7 +94,7 @@ fn launcher_path() -> String {
     } else {
         crate::cli::CLI_COMMAND_NAME.to_string()
     };
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("bin").join(&file_name))
         .unwrap_or_else(|| PathBuf::from(&file_name))
         .to_string_lossy()
@@ -108,7 +108,7 @@ fn external_cli_skill_path_at(data_dir: &Path) -> PathBuf {
 }
 
 fn external_cli_skill_path() -> String {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| external_cli_skill_path_at(&dir))
         .unwrap_or_else(|| PathBuf::from(EXTERNAL_CLI_SKILL_DIR).join(EXTERNAL_CLI_SKILL_FILE))
         .to_string_lossy()
@@ -120,7 +120,7 @@ fn external_cli_skill_path() -> String {
 /// This intentionally writes outside `~/.agenteam/skills`: the file is a
 /// handoff document referenced by Settings, not an installed/injected skill.
 pub(crate) fn ensure_external_cli_skill() -> Result<bool, String> {
-    let data_dir = crate::app_dirs::myagents_data_dir()
+    let data_dir = crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "AgenTeam data directory is unavailable".to_string())?;
     let _guard = EXTERNAL_CLI_SKILL_SYNC_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -135,7 +135,7 @@ pub(crate) fn ensure_external_cli_skill() -> Result<bool, String> {
 const LEGACY_EXTERNAL_CLI_SKILL_DIR: &str = "external-myagents-cli";
 
 /// Best-effort removal of the guide projected by older releases so external
-/// AIs are never pointed at stale `myagents` instructions. Only the guide file
+/// AIs are never pointed at stale `agenteam` instructions. Only the guide file
 /// is deleted; the directory is removed only when nothing else is left in it,
 /// and link-like directories are never followed.
 fn retire_legacy_external_cli_guide(data_dir: &Path) {

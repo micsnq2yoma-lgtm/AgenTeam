@@ -22,7 +22,7 @@ function readJson<T>(path: string): T {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-win-path-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-win-path-'));
   mkdirSync(join(scratch, '.agenteam'), { recursive: true });
   prevHome = process.env.HOME;
   prevUserProfile = process.env.USERPROFILE;

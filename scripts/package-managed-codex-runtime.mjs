@@ -337,7 +337,7 @@ function signFile(filePath, allowUnsigned, label) {
   if (!key) {
     throw new Error(`AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required to sign Managed Codex ${label}`);
   }
-  const keyPath = join(tmpdir(), `myagents-managed-codex-key-${randomUUID()}`);
+  const keyPath = join(tmpdir(), `agenteam-managed-codex-key-${randomUUID()}`);
   writeFileSync(keyPath, key);
   chmodSync(keyPath, 0o600);
   try {
@@ -595,7 +595,7 @@ function prepareMacHelperSigning(platform, packageDir, allowUnsigned) {
     helperSigningByPath.set(relativePath, expectedSigning);
     preparations.push({
       relativePath,
-      action: identity === '-' ? 'added-local-ad-hoc-signature' : 'added-myagents-developer-id-signature',
+      action: identity === '-' ? 'added-local-ad-hoc-signature' : 'added-agenteam-developer-id-signature',
       teamId: verification.teamId,
       signingIdentity: verification.signingIdentity,
     });
@@ -675,7 +675,7 @@ function main() {
   const runtimeSetOutDir = join(args.outDir, 'sets', args.runtimeSet);
   rmSync(runtimeSetOutDir, { recursive: true, force: true });
 
-  const tmpRoot = mkdtempSync(join(tmpdir(), 'myagents-managed-codex-'));
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'agenteam-managed-codex-'));
   try {
     for (const platform of args.platforms) {
       const platformOutDir = join(runtimeSetOutDir, platform);

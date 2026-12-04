@@ -1023,7 +1023,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   // automation; command Detector protocol is progressively disclosed inside.
   'agenteam-task-automation',
   // v35: stable product-use knowledge and expected-behaviour contract for
-  // every MyAgents session. Live operations remain in agenteam-cli.
+  // every AgenTeam session. Live operations remain in agenteam-cli.
   'agenteam-docs',
   // v18: tool-creator — meta-skill for the CLI tool registry (PRD 0.2.36).
   // Teaches AI to author standards-compliant Agent-CLI tools and register
@@ -1448,7 +1448,7 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleToolEnv>[0],
     );
 
-  // Official MyAgents CLI tools
+  // Official AgenTeam CLI tools
   if (route === 'anydoc/convert')
     return await api.handleAnydocConvert(
       payload as Parameters<typeof api.handleAnydocConvert>[0],
@@ -1886,7 +1886,7 @@ async function routeAdminApi(
     // message }` object overwrote the string. CLI printResult then rendered
     // `Error: [object Object]`. Put the spread first and let explicit fields
     // win; also surface `code` at top level so the granular exit-code branch
-    // in cli/myagents.ts:1627-1633 can read it without destructuring the
+    // in cli/agenteam.ts:1627-1633 can read it without destructuring the
     // nested error object.
     return result.status >= 200 && result.status < 300
       ? {
@@ -2642,7 +2642,7 @@ async function main() {
       //
       // Security: the registry only holds paths registered by saveToolAttachment, which
       // pre-validated them via validateExternalReadPathNode (system/credential blacklist).
-      // The trusted-root fallback is by construction inside the MyAgents-owned tree.
+      // The trusted-root fallback is by construction inside the AgenTeam-owned tree.
       if (
         pathname.startsWith('/api/attachment/tool/') &&
         request.method === 'GET'
@@ -6541,7 +6541,7 @@ async function main() {
 
       // GET /api/project-capabilities - authoritative candidate + effective set
       // for the current workspace. Unlike the legacy per-directory endpoints,
-      // this resolves MyAgents-managed symlinks back to their global origin,
+      // this resolves AgenTeam-managed symlinks back to their global origin,
       // applies project-over-global winner semantics, and keeps disabled cards.
       if (
         pathname === '/api/project-capabilities' &&
@@ -6887,7 +6887,7 @@ async function main() {
         }
       }
 
-      // POST /api/skill/sync-from-claude - Sync skills from Claude Code to MyAgents
+      // POST /api/skill/sync-from-claude - Sync skills from Claude Code to AgenTeam
       // NOTE: This route MUST be before /api/skill/:name to avoid being captured by the wildcard
       if (
         pathname === '/api/skill/sync-from-claude' &&
@@ -9006,8 +9006,8 @@ async function main() {
             return jsonResponse({ canSync: false, count: 0, folders: [] });
           }
 
-          const myagentsAgents = scanAgents(userAgentsBaseDir, 'user');
-          const myagentsSet = new Set(myagentsAgents.map((a) => a.folderName));
+          const agenteamAgents = scanAgents(userAgentsBaseDir, 'user');
+          const agenteamSet = new Set(agenteamAgents.map((a) => a.folderName));
 
           // folderName is the canonical agent identity (e.g. "code-reviewer"
           // for flat, "team/reviewer" for nested, "novels" for folder). The
@@ -9016,10 +9016,10 @@ async function main() {
           // name is trusted across the request boundary.
           const allFolders = claudeAgents.map((a) => a.folderName);
           const newFolders = claudeAgents
-            .filter((a) => !myagentsSet.has(a.folderName))
+            .filter((a) => !agenteamSet.has(a.folderName))
             .map((a) => a.folderName);
           const conflictFolders = claudeAgents
-            .filter((a) => myagentsSet.has(a.folderName))
+            .filter((a) => agenteamSet.has(a.folderName))
             .map((a) => a.folderName);
 
           return jsonResponse({
@@ -9043,7 +9043,7 @@ async function main() {
         }
       }
 
-      // POST /api/agent/sync-from-claude - Sync agents from Claude Code to MyAgents
+      // POST /api/agent/sync-from-claude - Sync agents from Claude Code to AgenTeam
       // NOTE: Must be before /api/agent/:name to avoid wildcard capture
       // Supports conflict handling: mode = 'skip' (default) | 'overwrite'
       //

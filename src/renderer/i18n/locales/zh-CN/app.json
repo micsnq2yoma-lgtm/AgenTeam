@@ -330,7 +330,7 @@
     "copyFailed": "复制失败",
     "reference": "引用",
     "openContainingFolder": "打开所在文件夹",
-    "openMyAgentsPreview": "打开 AgenTeam 预览",
+    "openAgenTeamPreview": "打开 AgenTeam 预览",
     "preview": "预览",
     "open": "打开",
     "revealInTree": "在文件目录中展示",

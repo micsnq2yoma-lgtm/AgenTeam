@@ -66,7 +66,7 @@ fn public_ip(literal: &str) -> Option<IpAddr> {
 }
 
 fn config_path() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("config.json"))
         .ok_or_else(|| "egress_config_unavailable".into())
 }

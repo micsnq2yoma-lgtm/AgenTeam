@@ -23,7 +23,7 @@ pub struct MailApp {
 pub fn global() -> Option<&'static MailApp> {
     static APP: OnceLock<Option<MailApp>> = OnceLock::new();
     APP.get_or_init(|| {
-        let config = crate::app_dirs::myagents_data_dir()?.join("config.json");
+        let config = crate::app_dirs::agenteam_data_dir()?.join("config.json");
         let vault = Arc::new(OsKeychainVault);
         let store = Arc::new(MailAccountStore::new(config.clone(), vault.clone()));
         let clients = Arc::new(OAuthClientStore::new(config, vault));

@@ -2248,7 +2248,7 @@
     "teamAiPanelTitle": "Team AI 面板",
     "teamAiPanelDescription": "在侧栏「更多」中显示 Team AI 管理面板入口。关闭只隐藏入口，已有 Agent 和 Channel 继续运行。",
     "cliRegistryTitle": "CLI 工具注册表",
-    "cliRegistryDescription": "允许 AI 创建并注册命令行小工具，并在工具箱中管理；开启后新会话可自动发现已启用工具。MCP 与 myagents 内置 CLI 能力不受影响。",
+    "cliRegistryDescription": "允许 AI 创建并注册命令行小工具，并在工具箱中管理；开启后新会话可自动发现已启用工具。MCP 与 agenteam 内置 CLI 能力不受影响。",
     "desktopPetTitle": "桌面宠物",
     "desktopPetDescription": "在「团队形象」页显示桌面宠物设置。悬浮球是否显示由该处的「启用」开关控制。",
     "desktopPetEnabled": "已显示桌面宠物设置",

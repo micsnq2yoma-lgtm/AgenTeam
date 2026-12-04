@@ -199,7 +199,7 @@ pub fn network_interrupted(
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
 fn record_path() -> Option<PathBuf> {
-    crate::app_dirs::myagents_data_dir().map(|dir| dir.join(RECORD_FILE))
+    crate::app_dirs::agenteam_data_dir().map(|dir| dir.join(RECORD_FILE))
 }
 
 fn read_record(path: &Path) -> Option<InterruptedWork> {

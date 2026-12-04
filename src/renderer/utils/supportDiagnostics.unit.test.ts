@@ -56,7 +56,7 @@ const runtimeDiagnostics: RuntimeDiagnostics = {
     },
     proxyPolicy: 'myagents',
     pathHead: ['/usr/local/bin', '/usr/bin', '/bin'],
-    myagentsProxyInjected: true,
+    agenteamProxyInjected: true,
     codexSandbox: {
       detected: true,
       networkDisabled: false,

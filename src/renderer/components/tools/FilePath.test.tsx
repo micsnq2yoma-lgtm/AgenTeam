@@ -56,7 +56,7 @@ import { FileActionProvider } from '@/context/FileActionContext';
 import EditTool from './EditTool';
 import { FilePath } from './utils';
 
-const WORKSPACE = '/Users/zhihu/Documents/project/MyAgents';
+const WORKSPACE = '/Users/zhihu/Documents/project/AgenTeam';
 // File-tool cards carry ABSOLUTE file_path values (what the chip displays),
 // but the existence check + menu actions must run against the WORKSPACE-RELATIVE
 // form — the backend resolver rejects absolute paths. These pairs lock that

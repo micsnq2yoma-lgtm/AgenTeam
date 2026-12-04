@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { materializeProviderRouteEnv, type AdminAppConfig } from '../utils/admin-config';
 import { providerEnvEqual } from '../builtin-session/config';
 
-const scratch = vi.hoisted(() => ({ home: `/tmp/myagents-go-route-${process.pid}-${Date.now()}` }));
+const scratch = vi.hoisted(() => ({ home: `/tmp/agenteam-go-route-${process.pid}-${Date.now()}` }));
 vi.mock('../utils/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('../utils/platform')>()),
   getHomeDirOrNull: () => scratch.home,

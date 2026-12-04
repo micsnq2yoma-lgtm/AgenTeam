@@ -67,7 +67,7 @@ async function appendAll(sessionId: string, messages: ReturnType<typeof msg>[]) 
 }
 
 beforeAll(async () => {
-    home = mkdtempSync(join(tmpdir(), 'myagents-336-'));
+    home = mkdtempSync(join(tmpdir(), 'agenteam-336-'));
     originalHome = process.env.HOME;
     process.env.HOME = home;
     vi.resetModules();

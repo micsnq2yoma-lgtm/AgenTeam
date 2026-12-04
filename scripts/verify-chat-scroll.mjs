@@ -13,7 +13,7 @@ import { patchReactVirtuoso } from './patch-react-virtuoso.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 patchReactVirtuoso(resolve(repo, 'node_modules/react-virtuoso'), true);
-const output = await mkdtemp(resolve(tmpdir(), 'myagents-scroll-verification-'));
+const output = await mkdtemp(resolve(tmpdir(), 'agenteam-scroll-verification-'));
 const engine = process.argv[2] ?? 'webkit';
 const readingOnly = process.argv.includes('--reading-only');
 const ownershipOnly = process.argv.includes('--ownership-only');

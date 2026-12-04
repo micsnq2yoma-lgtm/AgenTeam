@@ -20,7 +20,7 @@ function put(path, source) {
   writeFileSync(path, source);
 }
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-node-install-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-node-install-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }

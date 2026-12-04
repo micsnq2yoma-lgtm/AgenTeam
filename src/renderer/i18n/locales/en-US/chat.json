@@ -300,7 +300,7 @@
     "watchingAppWindow": "小 T · Watching {{appName}} — {{windowTitle}}",
     "chrome": {
       "openPetSettings": "Open Desktop Pet settings",
-      "openInMyAgents": "Open in AgenTeam (continue in a new tab)",
+      "openInAgenTeam": "Open in AgenTeam (continue in a new tab)",
       "closeEsc": "Close (Esc)"
     },
     "connecting": "Connecting to {{workspace}}...",

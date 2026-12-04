@@ -125,7 +125,7 @@ describe('injected-turn cancellation before user persistence', () => {
       cursor: storeMocks.cursor,
     });
     resetQueueForTest();
-    await initializeAgent('/tmp/myagents-mcp-readiness-cancel', null, undefined, {
+    await initializeAgent('/tmp/agenteam-mcp-readiness-cancel', null, undefined, {
       preWarmDisabled: true,
     });
   });

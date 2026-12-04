@@ -12,7 +12,7 @@ const config = JSON.parse(read('src-tauri/tauri.conf.json'));
 
 for (const fail of [false, true]) {
   test(`shared asset entry executes each bundle once and ${fail ? 'stops on failure' : 'completes'}`, t => {
-    const root = mkdtempSync(join(tmpdir(), 'myagents-assets-test-'));
+    const root = mkdtempSync(join(tmpdir(), 'agenteam-assets-test-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     writeFileSync(join(root, 'record.cjs'), `require('node:fs').appendFileSync('calls',process.argv[2]+'\\n'); if(process.argv[2]==='bridge' && ${fail})process.exit(1);`);
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {
@@ -69,7 +69,7 @@ test('development builds preserve Cargo source freshness and executable reuse', 
   for (const file of ['build_dev.sh', 'build_dev_win.ps1', 'build_dev_linux.sh', 'build_linux.sh']) {
     const source = read(file).replace(/^\s*#.*$/gm, '');
     assert.doesNotMatch(source, /\btouch\b[^\n]*\.rs|\.LastWriteTime\s*=/, file);
-    assert.doesNotMatch(source, /rm\s+-f[^\n]*\/debug\/(?:app|myagents)["\s]|\$oldExe/, file);
+    assert.doesNotMatch(source, /rm\s+-f[^\n]*\/debug\/(?:app|agenteam)["\s]|\$oldExe/, file);
   }
 });
 

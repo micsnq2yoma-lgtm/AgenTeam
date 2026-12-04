@@ -93,7 +93,7 @@ export async function downloadBlob(fileName: string, blob: Blob): Promise<string
     a.click();
     // Defer the revoke: `a.click()` initiates the download asynchronously, and
     // revoking in the same tick can race the engine's blob fetch → intermittent
-    // 0-byte downloads (notably in WKWebView, which is MyAgents' runtime).
+    // 0-byte downloads (notably in WKWebView, which is AgenTeam's runtime).
     setTimeout(() => URL.revokeObjectURL(url), 0);
 
     try {

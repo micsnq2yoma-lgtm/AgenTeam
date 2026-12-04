@@ -259,7 +259,7 @@ fn notification_state_path(data_dir: &Path) -> PathBuf {
 }
 
 fn state_path() -> PathBuf {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|path| notification_state_path(&path))
         .unwrap_or_else(|| PathBuf::from(STATE_FILE))
 }

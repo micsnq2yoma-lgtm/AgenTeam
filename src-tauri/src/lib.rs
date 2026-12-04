@@ -1,4 +1,4 @@
-// MyAgents Tauri Application
+// AgenTeam Tauri Application
 // Main entry point with sidecar lifecycle management
 
 mod agent_network;
@@ -281,7 +281,7 @@ pub fn run() {
     {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let log_dir = app_dirs::myagents_data_dir()
+            let log_dir = app_dirs::agenteam_data_dir()
                 .map(|d| d.join("logs"))
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
             let _ = std::fs::create_dir_all(&log_dir);
@@ -364,7 +364,7 @@ pub fn run() {
     // RecordStore is the sole authority for both canonical Records and the
     // legacy Thought compatibility surface. Its startup adapter migrates old
     // Thought files before the in-memory snapshot becomes visible.
-    let data_dir = app_dirs::myagents_data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let data_dir = app_dirs::agenteam_data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
     let record_state: record::ManagedRecordStore = Arc::new(record::RecordStore::new(
         data_dir.join("records"),
         Some(data_dir.join("thoughts")),
@@ -1131,7 +1131,7 @@ pub fn run() {
             // Order: must be BEFORE macos_arrow_filter::install_arrow_key_filter
             // because the filter looks up the WryWebView ObjC class which is
             // only registered after the first webview is constructed.
-            let theme_bootstrap_selection = app_dirs::myagents_data_dir()
+            let theme_bootstrap_selection = app_dirs::agenteam_data_dir()
                 .map(|dir| config_io::read_theme_bootstrap_selection(&dir.join("config.json")))
                 .unwrap_or_default();
             let preferred_native_theme = match theme_bootstrap_selection.appearance_mode.as_str() {
@@ -1355,7 +1355,7 @@ pub fn run() {
                 let build_mode = if cfg!(debug_assertions) { "debug" } else { "release" };
                 let os = std::env::consts::OS;
                 let arch = std::env::consts::ARCH;
-                let data_dir = app_dirs::myagents_data_dir();
+                let data_dir = app_dirs::agenteam_data_dir();
                 let dir_str = data_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "?".into());
 
                 // Read config.json for counts (best-effort)
@@ -1547,14 +1547,14 @@ pub fn run() {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .session_activity
                 .clone();
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 activity_registry.load_from_disk(data_dir.join("session_activity_results.json"));
             }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
             // Usage ledger: the single persistence owner for per-turn token
             // usage (usage_ledger.rs). Quota lives in subscription_quota.rs.
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let ledger = std::sync::Arc::new(usage_ledger::UsageLedger::open(
                     data_dir.join("usage"),
                 ));
@@ -1590,7 +1590,7 @@ pub fn run() {
                     } else {
                         app.manage(runtime_registry.clone());
                     }
-                    match app_dirs::myagents_data_dir() {
+                    match app_dirs::agenteam_data_dir() {
                         Some(data_dir) => {
                             match document_processing::DocumentProcessingManager::initialize(
                                 data_dir.clone(),
@@ -1630,7 +1630,7 @@ pub fn run() {
                 }
             }
 
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let store = record::get_record_store().expect("RecordStore initialized before Tauri setup").clone();
                 match speech_recognition::SpeechRecognitionManager::initialize(data_dir, store) {
                     Ok(manager) => {
@@ -1673,7 +1673,7 @@ pub fn run() {
             session_metadata::spawn_session_metadata_watcher(app.handle().clone());
 
             // Register KnowledgeStore before Task startup reconciles managed curators.
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let store = Arc::new(knowledge::store::KnowledgeStore::new(data_dir.clone()));
                 let vector_index = Arc::new(knowledge::vector_index::KnowledgeVectorIndex::new(
                     data_dir.clone(),

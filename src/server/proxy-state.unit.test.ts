@@ -160,7 +160,7 @@ describe('proxy-state provider scope', () => {
     expect(proxyState.getProxyForUrl('https://example.com/page')).toBe(
       generalUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
-    expect(proxyState.getMyAgentsProxyForGeneralUrl('https://space.example.com/v1')).toBe(
+    expect(proxyState.getAgenTeamProxyForGeneralUrl('https://space.example.com/v1')).toBe(
       generalUsesApp ? 'http://agenteam.proxy:7890' : undefined,
     );
 

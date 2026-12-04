@@ -19,6 +19,9 @@ export const LEGACY_STORAGE_KEY_RENAMES: ReadonlyArray<readonly [legacy: string,
   ['myagents:lastProjectDir', 'agenteam:lastProjectDir'],
   ['myagents:chat-scroll-debug', 'agenteam:chat-scroll-debug'],
   ['myagents:perf', 'agenteam:perf'],
+  // Identity values: moving them keeps the Hub device and analytics hashes stable.
+  ['myagents_device_id', 'agenteam_device_id'],
+  ['myagents_analytics_pepper', 'agenteam_analytics_pepper'],
   // Browser development mode only.
   ['myagents:config', 'agenteam:config'],
   ['myagents:projects', 'agenteam:projects'],

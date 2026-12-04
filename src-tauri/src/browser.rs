@@ -62,8 +62,8 @@ const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53
 ///    An iframe is used so the trigger doesn't replace the visible page.
 const BROWSER_INIT_SCRIPT: &str = r#"
 (function() {
-  if (window.__myagentsBrowserShimInstalled) return;
-  window.__myagentsBrowserShimInstalled = true;
+  if (window.__agenteamBrowserShimInstalled) return;
+  window.__agenteamBrowserShimInstalled = true;
 
   // 1. Route window.open() to current page (no multi-tab support).
   var origOpen = window.open;

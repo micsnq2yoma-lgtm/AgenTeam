@@ -38,7 +38,7 @@ use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 // bot using the same plugin spawns).
 //
 // In-process async mutex per `plugin_dir` is enough because:
-//   - Tauri single-instance plugin prevents cross-process MyAgents.
+//   - Tauri single-instance plugin prevents cross-process AgenTeam.
 //   - We only need to serialize *our own* mutations of `plugin_dir`.
 //
 // Keyed by canonicalised plugin_dir path so lexically-different paths
@@ -1602,7 +1602,7 @@ mod tests {
     #[test]
     fn openclaw_bridge_state_env_scopes_runtime_files_under_channel_dir() {
         let base = std::env::temp_dir()
-            .join("myagents-test")
+            .join("agenteam-test")
             .join(".agenteam")
             .join("agents")
             .join("agent-1")
@@ -1816,7 +1816,7 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
     }
     cmd.arg(bridge_script.to_string_lossy().as_ref())
         // Same updater-discovery marker as regular sidecars.
-        .arg("--myagents-sidecar")
+        .arg("--agenteam-sidecar")
         .arg("--plugin-dir")
         .arg(plugin_dir)
         .arg("--port")
@@ -1827,7 +1827,7 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
         .arg(bot_id)
         // Pass config via env var to avoid leaking secrets in `ps` process listing
         .env("BRIDGE_PLUGIN_CONFIG", &config_json)
-        // Keep plugin runtime state per MyAgents channel. QR-login plugins such
+        // Keep plugin runtime state per AgenTeam channel. QR-login plugins such
         // as Weixin include local tokens from this state when asking the
         // platform for a QR code; falling back to ~/.openclaw makes separate
         // workspaces look like the same OpenClaw instance.
@@ -1957,7 +1957,7 @@ pub async fn spawn_plugin_bridge<R: tauri::Runtime>(
     Ok(BridgeProcess { child, port })
 }
 
-/// Apply MyAgents proxy policy to a child `Command`.
+/// Apply AgenTeam proxy policy to a child `Command`.
 /// Delegates to the centralized `proxy_config::apply_to_subprocess()` (pit-of-success).
 fn apply_proxy_env(cmd: &mut std::process::Command) {
     crate::proxy_config::apply_to_subprocess(cmd);

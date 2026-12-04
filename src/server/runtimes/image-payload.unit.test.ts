@@ -16,7 +16,7 @@ import type { ImagePayload } from './types';
 
 describe('image payload attachment refs', () => {
   beforeEach(() => {
-    storeMock.root = mkdtempSync(join(tmpdir(), 'myagents-image-payload-'));
+    storeMock.root = mkdtempSync(join(tmpdir(), 'agenteam-image-payload-'));
     mkdirSync(storeMock.root, { recursive: true });
   });
 

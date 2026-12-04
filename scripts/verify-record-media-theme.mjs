@@ -8,7 +8,7 @@ import { createServer, normalizePath } from "vite";
 import { chromium, webkit } from "playwright";
 
 const repo = resolve(import.meta.dirname, "..");
-const output = await mkdtemp(resolve(tmpdir(), "myagents-record-theme-"));
+const output = await mkdtemp(resolve(tmpdir(), "agenteam-record-theme-"));
 const engine = process.argv[2] ?? "webkit";
 assert.ok(["webkit", "chrome"].includes(engine));
 const entryId = normalizePath(resolve(repo, "src/renderer/__record_theme.tsx"));

@@ -6,7 +6,7 @@ if (Number.isFinite(startupDelayMs) && startupDelayMs > 0) {
   await new Promise(resolve => setTimeout(resolve, startupDelayMs));
 }
 
-const server = new McpServer({ name: 'myagents-delayed-readiness-fixture', version: '1.0.0' });
+const server = new McpServer({ name: 'agenteam-delayed-readiness-fixture', version: '1.0.0' });
 server.registerTool(
   'delayed_echo',
   { description: 'Return the exact delayed MCP readiness fixture marker.' },

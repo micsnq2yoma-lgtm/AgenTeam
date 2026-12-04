@@ -2989,7 +2989,7 @@ fn resource_error(code: &str) -> DocumentServiceError {
 fn default_pipeline(onnx_runtime_version: &str) -> DocumentPipeline {
     DocumentPipeline {
         version: PIPELINE_VERSION.into(),
-        anydoc_version: Some("0.1.9+myagents-assets.1".into()),
+        anydoc_version: Some("0.1.9+agenteam-assets.1".into()),
         pdf_inspector_version: Some("1.14.2".into()),
         ocr_model_id: Some(
             "PaddlePaddle/PP-OCRv6_small_det_onnx + PP-OCRv6_small_rec_onnx".into(),

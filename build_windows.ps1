@@ -335,7 +335,7 @@ try {
     $env:NODE_OPTIONS = "--max-old-space-size=4096"
     & npm run build:assets
     if ($LASTEXITCODE -ne 0) { throw "前端和运行时资源构建失败" }
-    $buildAssetsConfig = Join-Path ([System.IO.Path]::GetTempPath()) "myagents-assets-$PID.json"
+    $buildAssetsConfig = Join-Path ([System.IO.Path]::GetTempPath()) "agenteam-assets-$PID.json"
     $invocationConfig = '{"build":{"beforeBuildCommand":null}}' | ConvertFrom-Json
     if ($Candidate) {
         $invocationConfig | Add-Member -NotePropertyName bundle -NotePropertyValue @{ createUpdaterArtifacts = $false }
@@ -430,7 +430,7 @@ try {
             Write-Host "  OK - 便携版 ZIP: $zipName" -ForegroundColor Green
         }
         else {
-            Write-Host "  警告: 未找到 myagents.exe，跳过便携版创建" -ForegroundColor Yellow
+            Write-Host "  警告: 未找到 agenteam.exe，跳过便携版创建" -ForegroundColor Yellow
         }
         Write-Host ""
     }

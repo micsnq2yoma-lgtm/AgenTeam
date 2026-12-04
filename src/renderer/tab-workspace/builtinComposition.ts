@@ -14,7 +14,7 @@ import { taskCenterTabModule } from '@/features/task-center/tabModule';
 import { recordTabModule } from '@/features/record/tabModule';
 import type { RecordTabCloseReason } from '@/features/record/useRecordTabLifecycle';
 
-/** The single composition root for the builtin MyAgents edition. */
+/** The single composition root for the builtin AgenTeam edition. */
 export const builtinTabModules = defineTabModules<Tab>()({
   launcher: launcherTabModule,
   chat: chatTabModule,

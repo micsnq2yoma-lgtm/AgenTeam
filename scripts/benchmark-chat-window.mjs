@@ -10,7 +10,7 @@ import { webkit, chromium } from 'playwright';
 const repo = process.env.CHAT_BENCH_REPO ?? resolve(import.meta.dirname, '..');
 const root = resolve(repo, 'src/renderer');
 const reuse = process.env.CHAT_BENCH_BUILD;
-const output = reuse ?? await mkdtemp(resolve(tmpdir(), 'myagents-chat-window-'));
+const output = reuse ?? await mkdtemp(resolve(tmpdir(), 'agenteam-chat-window-'));
 const engine = process.argv[2] ?? 'webkit';
 const pageId = resolve(root, '__chat_benchmark.html');
 const entryId = resolve(root, '__chat_benchmark.tsx');
