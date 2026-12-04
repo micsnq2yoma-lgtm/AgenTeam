@@ -1479,6 +1479,11 @@ async function routeAdminApi(
     return await api.handleSpeechList(
       payload as Parameters<typeof api.handleSpeechList>[0],
     );
+  if (route.startsWith('mail/')) {
+    const command = route.slice('mail/'.length);
+    if ((api.MAIL_COMMANDS as readonly string[]).includes(command))
+      return await api.handleMail(command as Parameters<typeof api.handleMail>[0], payload as Record<string, unknown>);
+  }
   if (route === 'vision/readme') return await api.handleVisionReadme();
   if (route === 'vision/models') return api.handleVisionModels();
   if (route === 'vision/analyze')

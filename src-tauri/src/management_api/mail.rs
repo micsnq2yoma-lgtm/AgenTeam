@@ -49,6 +49,7 @@ const MAX_CONCURRENT: usize = 2;
 const QUEUE_WAIT: Duration = Duration::from_secs(30);
 const MAX_TERMS: usize = 10;
 const MAX_TERM_CHARS: usize = 100;
+const MAX_LIMIT: usize = 100;
 
 fn service() -> Option<&'static MailService> {
     static SERVICE: OnceLock<Option<MailService>> = OnceLock::new();
@@ -287,6 +288,12 @@ pub(super) async fn search(
     let terms = body.terms.unwrap_or_default();
     if let Err(value) = validate_terms(&terms) {
         return no_store_json(value);
+    }
+    if body
+        .limit
+        .is_some_and(|limit| !(1..=MAX_LIMIT).contains(&limit))
+    {
+        return no_store_json(invalid("limit must be from 1 to 100"));
     }
     let request = SearchRequest {
         account: body.account,

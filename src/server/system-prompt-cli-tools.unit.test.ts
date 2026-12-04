@@ -9,7 +9,7 @@ vi.mock('./capabilities/catalog-service', () => ({
 }));
 
 const { buildCliToolsAppend, buildSessionInboxSection } = await import('./system-prompt-cli-tools');
-const { IMAGE_UNDERSTANDING_TOOL_ID, SPEECH_RECOGNITION_TOOL_ID } = await import('../shared/official-tools');
+const { IMAGE_UNDERSTANDING_TOOL_ID, MAIL_TOOL_ID, SPEECH_RECOGNITION_TOOL_ID } = await import('../shared/official-tools');
 
 describe('buildCliToolsAppend', () => {
   it('offers the capability catalog only where a user can confirm an install', () => {
@@ -174,5 +174,22 @@ describe('buildCliToolsAppend', () => {
     expect(text).toContain('agenteam speech --help');
     expect(text).toContain('automatically binds');
     expect(text).not.toContain('agenteam speech transcribe --file');
+  });
+
+  it('advertises mail only to desktop Sessions that enabled it', () => {
+    const desktop = buildCliToolsAppend(
+      { type: 'desktop' },
+      { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
+    );
+    expect(desktop).toContain('<myagents-cli-mail>');
+    expect(desktop).toContain('agenteam-mail');
+    expect(desktop).toContain('never sends');
+
+    expect(buildCliToolsAppend({ type: 'desktop' }, { includeUserTools: false, enabledOfficialToolIds: [] }))
+      .not.toContain('<myagents-cli-mail>');
+    expect(buildCliToolsAppend(
+      { type: 'cron', taskId: 't', intervalMinutes: 60, aiCanExit: false } as never,
+      { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
+    )).not.toContain('<myagents-cli-mail>');
   });
 });
