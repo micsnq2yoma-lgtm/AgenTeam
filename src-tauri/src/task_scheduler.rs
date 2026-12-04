@@ -576,11 +576,18 @@ impl TaskSchedulerController {
         }
     }
 
-    pub async fn shutdown_for_egress_restriction(&self) -> Result<(), String> {
+    /// Stop and settle every interrupted execution. Returns the Tasks whose
+    /// interrupted firing `network_resume` replays after the network recovers
+    /// (see `settle_interrupted_firing`); a retry after a partial failure
+    /// returns only the newly settled ones.
+    pub async fn shutdown_for_egress_restriction(
+        &self,
+    ) -> Result<Vec<(String, EgressReplay)>, String> {
         self.capture_egress_interruptions().await;
         let mut interrupted = self.interrupted_by_egress.lock().await;
         let ids: Vec<_> = interrupted.keys().cloned().collect();
         let mut failures = Vec::new();
+        let mut replay = Vec::new();
         for id in ids {
             let control = acquire_task_control(&id).await;
             let Some((queue_id, scheduled_at)) = interrupted.get(&id) else {
@@ -591,18 +598,21 @@ impl TaskSchedulerController {
                 continue;
             }
             if let Some(store) = crate::task::get_task_store() {
-                if let Err(error) =
-                    settle_interrupted_firing(store, &id, queue_id, *scheduled_at, &control).await
+                match settle_interrupted_firing(store, &id, queue_id, *scheduled_at, &control).await
                 {
-                    failures.push(error);
-                    continue;
+                    Ok(Some(how)) => replay.push((id.clone(), how)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        failures.push(error);
+                        continue;
+                    }
                 }
             }
             interrupted.remove(&id);
         }
         self.abort_timers().await;
         if failures.is_empty() {
-            Ok(())
+            Ok(replay)
         } else {
             Err(failures.join("; "))
         }
@@ -3177,17 +3187,38 @@ async fn block_task_with_control_held(
         .map(|_| ())
 }
 
+/// How `network_resume` replays a firing a restricted-mode lock interrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EgressReplay {
+    /// Recurring: run once now; the next regular slot stays on plan.
+    RunNow,
+    /// Once: re-dispatch from Blocked (a restart blocks a fired one-shot).
+    Rerun,
+}
+
+/// Settle a firing a restricted-mode lock interrupted, so it runs again once
+/// the network recovers:
+/// - Scheduled stays Running with its dispatch time unchanged; the restarted
+///   scheduler finds it due and fires it again by itself.
+/// - Once is blocked (TaskStore would block it at restart anyway) and is
+///   re-dispatched by `network_resume`.
+/// - Recurring records the check and is run once by `network_resume`.
+///
+/// A command Detector's activation event is consumed and never replayed: the
+/// Detector decides again on its next check.
 async fn settle_interrupted_firing(
     store: &crate::task::TaskStore,
     id: &str,
     queue_id: &str,
     scheduled_at: Option<i64>,
     control: &TaskControlGuard,
-) -> Result<(), String> {
+) -> Result<Option<EgressReplay>, String> {
     let Some(task) = store.get(id).await else {
-        return Ok(());
+        return Ok(None);
     };
-    if task.effective_trigger().is_command() {
+    let command = task.effective_trigger().is_command();
+    if command {
         if let Some(event) = store
             .read_trigger_state(id)
             .await?
@@ -3197,26 +3228,29 @@ async fn settle_interrupted_firing(
             store.settle_pending_activation(id, &event.event.id).await?;
         }
     }
-    if let Some(at) = scheduled_at.filter(|_| task.status == TaskStatus::Running) {
-        match task.execution_mode {
-            TaskExecutionMode::Recurring => {
-                store
-                    .record_scheduled_check_at_if_status(id, TaskStatus::Running, at)
-                    .await?;
-            }
-            TaskExecutionMode::Scheduled | TaskExecutionMode::Once => {
-                block_task_with_control_held(
-                    store,
-                    &task,
-                    "网络限制中断了本次执行，可手动重新运行".to_string(),
-                    control,
-                )
+    let Some(at) = scheduled_at.filter(|_| task.status == TaskStatus::Running) else {
+        // A manual run-now is observational; the user starts it again.
+        return Ok(None);
+    };
+    match task.execution_mode {
+        TaskExecutionMode::Recurring => {
+            store
+                .record_scheduled_check_at_if_status(id, TaskStatus::Running, at)
                 .await?;
-            }
-            TaskExecutionMode::Loop => {}
+            Ok((!command).then_some(EgressReplay::RunNow))
         }
+        TaskExecutionMode::Once => {
+            block_task_with_control_held(
+                store,
+                &task,
+                "网络限制中断了本次执行，网络恢复后自动重新运行".to_string(),
+                control,
+            )
+            .await?;
+            Ok((!command).then_some(EgressReplay::Rerun))
+        }
+        TaskExecutionMode::Scheduled | TaskExecutionMode::Loop => Ok(None),
     }
-    Ok(())
 }
 
 fn end_condition_reached(task: &Task) -> bool {
@@ -3617,23 +3651,79 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn egress_shutdown_consumes_only_the_interrupted_timer_firing() {
-        for (mode, scheduled_at, expected) in [
-            (TaskExecutionMode::Scheduled, Some(50), TaskStatus::Blocked),
-            (TaskExecutionMode::Scheduled, None, TaskStatus::Running),
-            (TaskExecutionMode::Recurring, Some(50), TaskStatus::Running),
-            (TaskExecutionMode::Recurring, None, TaskStatus::Running),
+    async fn egress_shutdown_keeps_the_interrupted_firing_for_replay() {
+        use EgressReplay::{Rerun, RunNow};
+        for (mode, scheduled_at, replay, status) in [
+            (
+                TaskExecutionMode::Scheduled,
+                Some(50),
+                None,
+                TaskStatus::Running,
+            ),
+            (
+                TaskExecutionMode::Scheduled,
+                None,
+                None,
+                TaskStatus::Running,
+            ),
+            (
+                TaskExecutionMode::Once,
+                Some(50),
+                Some(Rerun),
+                TaskStatus::Blocked,
+            ),
+            (
+                TaskExecutionMode::Recurring,
+                Some(50),
+                Some(RunNow),
+                TaskStatus::Running,
+            ),
+            // A manual run-now is not replayed.
+            (
+                TaskExecutionMode::Recurring,
+                None,
+                None,
+                TaskStatus::Running,
+            ),
         ] {
             let mut task = matrix_task(mode);
             task.last_scheduled_at = Some(10);
+            if mode == TaskExecutionMode::Scheduled {
+                task.dispatch_at = Some(50);
+            }
             let (dir, store) = store_with_task(&task);
             let control = acquire_task_control(&task.id).await;
-            settle_interrupted_firing(&store, &task.id, "interrupted", scheduled_at, &control)
-                .await
-                .unwrap();
+            if store.get(&task.id).await.unwrap().status != TaskStatus::Running {
+                // Loading blocks a Running one-shot (restart rule); this lock
+                // happened while it ran, after the App had started.
+                for status in [TaskStatus::Todo, TaskStatus::Running] {
+                    store
+                        .update_status_with_task_control_held(
+                            TaskUpdateStatusInput {
+                                id: task.id.clone(),
+                                status,
+                                message: None,
+                                actor: TransitionActor::System,
+                                source: Some(TransitionSource::Scheduler),
+                            },
+                            &control,
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+            let replayed =
+                settle_interrupted_firing(&store, &task.id, "interrupted", scheduled_at, &control)
+                    .await
+                    .unwrap();
+            assert_eq!(replayed, replay, "{mode:?}");
             let reopened = crate::task::TaskStore::new(dir.path().join("data"));
             let persisted = reopened.get(&task.id).await.unwrap();
-            assert_eq!(persisted.status, expected);
+            assert_eq!(persisted.status, status, "{mode:?}");
+            if status == TaskStatus::Running {
+                // The restarted scheduler keeps (Scheduled: re-fires) the plan.
+                assert!(next_execution_at(&persisted).unwrap().is_some());
+            }
             assert_eq!(persisted.execution_count, 0);
             let anchor = if mode == TaskExecutionMode::Recurring {
                 scheduled_at.unwrap_or(10)

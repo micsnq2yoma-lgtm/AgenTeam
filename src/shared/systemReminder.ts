@@ -9,6 +9,9 @@ export const SESSION_EVENT_TAG = 'myagents-session-event';
 export const TASK_DISCUSSION_TAG = 'TASK_DISCUSSION';
 export const TASK_COMMENT_TAG = 'TASK_COMMENT';
 export const PROVIDER_HANDOFF_TAG = 'PROVIDER_HANDOFF';
+export const NETWORK_RESUME_TAG = 'NETWORK_RESUME';
+/** Visible part of an automatic continuation after a network interruption. */
+export const NETWORK_RESUME_VISIBLE_MESSAGE = '（网络已恢复，自动继续上一轮未完成的工作）';
 
 export interface ParsedLeadingSystemReminder {
   hasReminder: boolean;
@@ -298,6 +301,25 @@ export function buildProviderHandoffReminder(input: ProviderHandoffReminderInput
   }
   lines.push(`</${PROVIDER_HANDOFF_TAG}>`, SYSTEM_REMINDER_CLOSE, input.visibleUserMessage);
   return lines.join('\n');
+}
+
+/**
+ * One automatic continuation of a desktop turn the network cut off, sent
+ * either after a restricted-mode restart (Rust `network_resume`) or when the
+ * Sidecar saw the network come back. The visible line tells the user why the
+ * conversation moved on its own.
+ */
+export function buildNetworkResumeReminder(): string {
+  return [
+    SYSTEM_REMINDER_OPEN,
+    `<${NETWORK_RESUME_TAG}>`,
+    'The previous turn of this conversation was cut off by a network interruption before it finished. The network is back and AgenTeam sent this message automatically; the user did not type it.',
+    'Continue that unfinished work from where it stopped. First check what was already done (files written, commands run, tool results in the history) so no step with side effects runs twice.',
+    'Do not start unrelated work. If the interrupted step cannot be continued safely, tell the user what is left instead.',
+    `</${NETWORK_RESUME_TAG}>`,
+    SYSTEM_REMINDER_CLOSE,
+    NETWORK_RESUME_VISIBLE_MESSAGE,
+  ].join('\n');
 }
 
 /** Build the direct, non-nested wire prompt for a local Task comment query. */

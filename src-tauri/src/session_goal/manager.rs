@@ -322,7 +322,9 @@ impl SessionGoalManager {
 
     /// Persist the pause before process exit. Normal startup automatically
     /// resumes Active goals, including the interval between two native turns.
-    pub async fn pause_active_for_egress_shutdown(&self) -> Result<(), String> {
+    /// Returns the Goals it paused; `network_resume` resumes exactly those once
+    /// the App is back in full mode, never a Goal the user paused.
+    pub async fn pause_active_for_egress_shutdown(&self) -> Result<Vec<String>, String> {
         let mut state = self.state.write().await;
         let current = state.ready_mut().map_err(|error| error.to_string())?;
         let mut next = current.clone();
@@ -339,17 +341,17 @@ impl SessionGoalManager {
             paused.push(goal.id.clone());
         }
         if paused.is_empty() {
-            return Ok(());
+            return Ok(paused);
         }
         store::persist(&self.storage_path, &next)
             .await
             .map_err(|error| error.to_string())?;
         *current = next;
         drop(state);
-        for id in paused {
-            self.cancel_continuation(&id).await;
+        for id in &paused {
+            self.cancel_continuation(id).await;
         }
-        Ok(())
+        Ok(paused)
     }
 
     pub async fn pause_goal_and_stop(
@@ -2314,7 +2316,10 @@ mod tests {
             .create_goal_waiting_for_turn(config("waiting", "work"))
             .await
             .unwrap();
-        manager.pause_active_for_egress_shutdown().await.unwrap();
+        assert_eq!(
+            manager.pause_active_for_egress_shutdown().await.unwrap(),
+            vec![active.id.clone()]
+        );
         let restored = SessionGoalManager::with_storage_path(path);
         let paused = restored.get(&active.id).await.unwrap().unwrap();
         assert_eq!(paused.status, GoalStatus::Paused);

@@ -1637,9 +1637,8 @@ pub struct SessionSidecar {
     /// when pending/reset/handover flows rekey the logical Session.
     pub management_id: String,
     pub(crate) activity_binding: SessionActivityBinding,
-    /// Workspace path for this session
-    /// Reserved for future use (e.g., workspace-aware operations)
-    #[allow(dead_code)]
+    /// Workspace path for this session (network-interruption resume reopens
+    /// the Session in it).
     pub workspace_path: PathBuf,
     /// Lifecycle state: Starting → Healthy → Dead
     pub state: SidecarState,

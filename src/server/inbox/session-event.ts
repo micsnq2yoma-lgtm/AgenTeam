@@ -14,7 +14,8 @@ export type SessionEventType =
   | 'space.issue_delivery'
   | 'task.comment'
   | 'task.result'
-  | 'network.return_unavailable';
+  | 'network.return_unavailable'
+  | 'network.resume';
 
 export type SourceNotification = 'auto' | 'none';
 export type SessionEventStatus = 'ok' | 'error';
@@ -134,8 +135,18 @@ export interface NetworkReturnUnavailableEvent extends SessionEventBase {
   payload: string;
 }
 
-export type SessionEvent = TaskResultEvent | NetworkReturnUnavailableEvent | SendRequestEvent | SendResultEvent | WatchEvent | SpaceIssueDeliveryEvent | TaskCommentEvent;
-type RenderableSessionEvent = Exclude<SessionEvent, SpaceIssueDeliveryEvent | TaskCommentEvent>;
+/**
+ * Local App event: continue a desktop turn a restricted-mode lock interrupted.
+ * Rendered by `buildNetworkResumeReminder`, never from payload text.
+ */
+export interface NetworkResumeEvent extends SessionEventBase {
+  type: 'network.resume';
+  targetSessionId: string;
+  reason: 'restricted_mode_restart';
+}
+
+export type SessionEvent = TaskResultEvent | NetworkReturnUnavailableEvent | NetworkResumeEvent | SendRequestEvent | SendResultEvent | WatchEvent | SpaceIssueDeliveryEvent | TaskCommentEvent;
+type RenderableSessionEvent = Exclude<SessionEvent, SpaceIssueDeliveryEvent | TaskCommentEvent | NetworkResumeEvent>;
 
 const HTML_ESCAPE_MAP: Record<string, string> = {
   '<': '&lt;',
@@ -190,7 +201,7 @@ function attr(name: string, value: string | number | undefined | null): string |
 }
 
 function assertRenderableSessionEvent(event: SessionEvent): asserts event is RenderableSessionEvent {
-  if (event.type === 'space.issue_delivery' || event.type === 'task.comment') {
+  if (event.type === 'space.issue_delivery' || event.type === 'task.comment' || event.type === 'network.resume') {
     throw new Error(`${event.type} prompts must bypass renderSessionEventPrompt`);
   }
 }
