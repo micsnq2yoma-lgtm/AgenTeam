@@ -159,6 +159,43 @@ pub(crate) fn interrupted_sessions(
     work
 }
 
+/// A turn of a live Session ended with a network error (reported by its
+/// Sidecar). Desktop: the Sidecar may wait for the network and continue once.
+/// Channel: notify the user now, never continue. Automation: its owner's own
+/// failure handling applies.
+pub fn network_interrupted(
+    app: Option<&AppHandle>,
+    sidecars: &crate::sidecar::ManagedSidecarManager,
+    session_id: &str,
+) -> InterruptedWorkKind {
+    let found = sidecars
+        .lock()
+        .ok()
+        .and_then(|manager| manager.session_owners_and_workspace(session_id));
+    let Some((owners, workspace)) = found else {
+        return InterruptedWorkKind::Automation;
+    };
+    let kind = classify(
+        owners.iter(),
+        crate::session_visibility::session_born_on_desktop(session_id),
+    );
+    if kind == InterruptedWorkKind::Channel {
+        if let Some(app) = app {
+            crate::notification::show_with_navigation_target(
+                app,
+                "对话因网络中断未完成",
+                "一个 IM / Agent 网络对话的这一轮因网络中断失败，没有自动继续。网络恢复后请在对应渠道重新发送。",
+                crate::notification::NotificationNavigation::for_session(
+                    None,
+                    session_id.to_string(),
+                    workspace.to_string_lossy().into_owned(),
+                ),
+            );
+        }
+    }
+    kind
+}
+
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
 fn record_path() -> Option<PathBuf> {

@@ -1321,7 +1321,7 @@ function getTranscriptPresentation(): TranscriptPresentation | undefined {
 }
 
 function broadcast(event: string, data: unknown): void {
-  notifySessionActivityTransition(event);
+  notifySessionActivityTransition(event, data);
   // Results are recorded from the full native content before asynchronous spill;
   // the SSE preview must never replace that canonical value.
   if (!/^chat:(?:subagent-)?tool-result-(?:start|complete)$/.test(event)) {

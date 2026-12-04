@@ -4,6 +4,7 @@ import { managementApi } from '../utils/management-api-client';
 import { projectSessionActivity } from './observation';
 import { memoryRefreshTracker } from './memory-refresh';
 import type { SessionEngine } from './types';
+import { createProductionNetworkResume, messageErrorText } from './network-resume';
 
 type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletionStatus;
 
@@ -94,9 +95,12 @@ function installActivityReporter(
   sampleActivity();
 }
 
+let observeNetworkTurn: ((errorText: string | null) => void) | undefined;
+
 export function startSessionActivityReporting(getEngine: () => SessionEngine): void {
   if (!activityToken) return;
   getReportingEngine = getEngine;
+  observeNetworkTurn = createProductionNetworkResume(getEngine);
   installActivityReporter(getEngine, activityToken);
 }
 
@@ -142,7 +146,11 @@ export function beginSessionActivityRebind(
 const TURN_END_EVENTS = /^chat:message-(?:complete|stopped|error)$/;
 
 /** The adapters feed their existing lifecycle edges into one reporter. */
-export function notifySessionActivityTransition(event?: string): void {
+export function notifySessionActivityTransition(event?: string, data?: unknown): void {
   if (event !== undefined && TURN_END_EVENTS.test(event)) memoryRefreshTracker.absorbTurnWrites();
+  // A turn that ended in a network error may be continued once the network is
+  // back; any other terminal resets that allowance.
+  if (event === 'chat:message-error') observeNetworkTurn?.(messageErrorText(data));
+  else if (event === 'chat:message-complete') observeNetworkTurn?.(null);
   if (event === undefined || TRANSITION_EVENTS.test(event)) sampleActivity?.();
 }

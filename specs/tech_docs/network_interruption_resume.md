@@ -43,6 +43,18 @@
 
 **续跑内容**：Node 的 Inbox drain 把 `network.resume` 渲染为 `buildNetworkResumeReminder()`：隐藏的 `NETWORK_RESUME` 提醒要求模型先核对已完成的步骤（已写文件、已执行命令、工具结果）再继续，避免有副作用的步骤执行两次；可见部分是一行固定文字，让用户知道这一轮是自动发起的。事件只接受 `kind=event`、无回推、目标即投递会话。
 
+## B：没开限制模式，轮次以网络错误结束
+
+SDK 自己的重试用完后，这一轮以 `chat:message-error` 结束。两个适配器的 `broadcast` 经 `notifySessionActivityTransition(event, data)` 把它交给 `session-engine/network-resume.ts`：
+
+1. 错误文本匹配网络故障（ECONNRESET、fetch failed、Connection error 等）才处理；带 HTTP 状态码的（429、401、5xx）是服务商已经应答，不算网络故障。
+2. 向 Rust `POST /api/session/network-interrupted`（凭据识别会话）询问：Rust 用同一个 `classify` 判定。`desktop` 才继续；`channel`（IM、Agent 网络）由 Rust 立即发通知、返回不续跑；Task/Goal 沿用自己的失败处理。
+3. 每 15 秒经用户代理设置探测一次可达性（任何 HTTP 应答都算恢复），最长等 30 分钟。
+4. 恢复后发一次 `network.resume`（与 A 相同的提示）。等待期间只要会话忙了、又产生了新的终态或换了会话（例如用户自己发了消息），这次续跑作废。
+5. 每段中断只续跑一次：只有一轮以非网络故障结束（完成或其它错误）才重置，网络一直不通不会反复发送。
+
+取消方式：在等待期间发送任何消息即可；目前没有单独的"等待网络"状态展示或取消按钮。
+
 ## 已知限制
 
 - 续跑是"请模型从中断处继续"，不是重放原请求；模型可能需要重新执行未完成的工具调用。
