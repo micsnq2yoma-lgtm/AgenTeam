@@ -16,7 +16,7 @@ Windows normalization处理盘符大小写、`/` / `\` 和 trailing separator；
 ### 文件系统、URL 与 archive
 
 - Node filesystem path ↔ `file://` 使用 `pathToFileURL` / `fileURLToPath`；
-- app内 attachment/resource使用 `myagents-resource` protocol helper；
+- app内 attachment/resource使用 `agenteam-resource` protocol helper；
 - ZIP、manifest和installed metadata中的 relative key用 `/`，不是 OS separator；
 - Rust `PathBuf` 交给 Node、npm、URL或child process前走现有 `normalize_external_path`，剥离 `\\?\`；
 - 不存在的 write target走 workspace lexical resolver；已存在 source才可依赖 canonical identity；
@@ -109,7 +109,7 @@ Windows production document origin、IPC和custom resource URL与macOS不同：
 
 - Tauri IPC通过 `http://ipc.localhost` 的 Fetch，需要同时被 `default-src` / `connect-src` 允许；
 - `fetch-src` 不是标准 CSP directive，不能代替 `connect-src`；
-- loopback `connect-src` 供登记的 `/refs`、`/attachment` 大载荷 fetch 使用，普通控制面仍经 Rust；工具/用户 attachment subresource 走 `myagents-resource` origin；
+- loopback `connect-src` 供登记的 `/refs`、`/attachment` 大载荷 fetch 使用，普通控制面仍经 Rust；工具/用户 attachment subresource 走 `agenteam-resource` origin；
 - `srcdoc` widget继承 top-level CSP，已登记外部库在 render时替换为bundled inline source；
 - `webview_policy.rs` 为所有共享 data directory的 WebView统一选择 Windows Fluent Overlay scrollbar。
 

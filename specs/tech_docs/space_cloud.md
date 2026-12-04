@@ -55,7 +55,7 @@ debug/test 可以通过 `AGENTEAM_SPACE_MOCK_DATA=true` 使用 Rust owner 的 de
 
 ### 3.1 官方工具市集入口
 
-技能与工具页的本地横幅通过 App 的 `CapabilitiesRenderBinding.onOpenToolMarket` 发出 `space.tools` AppRoute，固定目标为 `DEFAULT_SPACE_ID`（`official`）。对应外部深链为 `myagents://open/v1/spaces/official/tools`；TS 与 Rust parser 共用测试样例，外部入口继续使用现有 Rust AppRouteQueue。
+技能与工具页的本地横幅通过 App 的 `CapabilitiesRenderBinding.onOpenToolMarket` 发出 `space.tools` AppRoute，固定目标为 `DEFAULT_SPACE_ID`（`official`）。对应外部深链为 `agenteam://open/v1/spaces/official/tools`；TS 与 Rust parser 共用测试样例，外部入口继续使用现有 Rust AppRouteQueue。
 
 `official` 是 Cloud API 保留的官方空间别名，不是资源的实际 slug。`spaceStore` 的统一匹配同时接受精确 id/slug，以及 `official` 对 Cloud 返回 `spaceKind: official` 的资源；当前空间、列表目标与 bootstrap 到达校验共用该判断。实际官方 slug（通常为 `agenteam`）和 opaque id 仍由 Cloud 拥有，不能硬编码或从名称推断；旧缓存缺少 kind 时通过现有 bootstrap 刷新确认。
 
@@ -69,10 +69,10 @@ App 复用协作空间单实例 Tab，并持有导航 generation；Space 等待 
 
 | URL | 路由与行为 |
 |---|---|
-| `myagents://open/v1/spaces` | `space.home`：等同左侧「Space 协作空间」入口，打开/聚焦单实例 Tab，保留当前 Space、页面和详情；新 Tab 走正常恢复/登录。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/issues` | `space.issues`：切换目标 Space，清除旧资源详情、Goal 与搜索，显示 Issue 列表。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/issues/<issueId>` | `space.issue`：切换目标 Space 并打开 exact Issue Drawer；Issue ID 来自服务端，不使用展示编号。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/tools` | `space.tools`：切换目标 Space 并显示工具列表。 |
+| `agenteam://open/v1/spaces` | `space.home`：等同左侧「Space 协作空间」入口，打开/聚焦单实例 Tab，保留当前 Space、页面和详情；新 Tab 走正常恢复/登录。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/issues` | `space.issues`：切换目标 Space，清除旧资源详情、Goal 与搜索，显示 Issue 列表。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/issues/<issueId>` | `space.issue`：切换目标 Space 并打开 exact Issue Drawer；Issue ID 来自服务端，不使用展示编号。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/tools` | `space.tools`：切换目标 Space 并显示工具列表。 |
 
 官方社区导航推荐 `.../spaces/official/issues`；`official` 由 `spaceStore` 映射至 Cloud 的 `spaceKind: official`，不假定实际 slug。CLI 提交使用 `space list` 返回的 canonical slug（当前社区为 `agenteam`）。
 

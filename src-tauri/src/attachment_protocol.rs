@@ -1,19 +1,21 @@
-// Custom `myagents-resource://` URI scheme for binary attachment delivery.
+// Custom `agenteam-resource://` URI scheme for binary attachment delivery.
 //
 // Regular user attachments are served directly from the app data directory.
 // Tool attachments are proxied to the session sidecar because the sidecar owns
 // the external-attachment registry and path validation logic.
 //
 // URL forms:
-//   macOS / Linux: myagents-resource://attachment/<sessionId>/<filename.ext>
-//   Windows:       http://myagents-resource.localhost/attachment/<sessionId>/<filename.ext>
-//   macOS / Linux: myagents-resource://tool-attachment/<sessionId>/<turnId>/<filename.ext>
-//   Windows:       http://myagents-resource.localhost/tool-attachment/<sessionId>/<turnId>/<filename.ext>
-//   macOS / Linux: myagents-resource://record-media/<recordId>/<track>.opus
-//   Windows:       http://myagents-resource.localhost/record-media/<recordId>/<track>.opus
+//   macOS / Linux: agenteam-resource://attachment/<sessionId>/<filename.ext>
+//   Windows:       http://agenteam-resource.localhost/attachment/<sessionId>/<filename.ext>
+//   macOS / Linux: agenteam-resource://tool-attachment/<sessionId>/<turnId>/<filename.ext>
+//   Windows:       http://agenteam-resource.localhost/tool-attachment/<sessionId>/<turnId>/<filename.ext>
+//   macOS / Linux: agenteam-resource://record-media/<recordId>/<track>.opus
+//   Windows:       http://agenteam-resource.localhost/record-media/<recordId>/<track>.opus
 //
-// The old `myagents://attachment` and `myagents://tool-attachment` forms are
-// accepted only by the separately registered WebView compatibility handler.
+// The pre-rename `myagents-resource://` scheme and the older
+// `myagents://attachment` / `myagents://tool-attachment` forms stay registered
+// in `lib.rs` as permanent aliases of this handler, so URLs stored in old
+// transcripts keep loading. OS deep links never reach this handler.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -453,20 +455,20 @@ mod tests {
 
     #[test]
     fn extract_macos_form() {
-        let r = extract_relative_path("myagents-resource://attachment/abc/file.png").unwrap();
+        let r = extract_relative_path("agenteam-resource://attachment/abc/file.png").unwrap();
         assert_eq!(r, "abc/file.png");
     }
 
     #[test]
     fn extract_windows_form() {
-        let r = extract_relative_path("http://myagents-resource.localhost/attachment/abc/file.png")
+        let r = extract_relative_path("http://agenteam-resource.localhost/attachment/abc/file.png")
             .unwrap();
         assert_eq!(r, "abc/file.png");
     }
 
     #[test]
     fn strips_query_string() {
-        let r = extract_relative_path("myagents-resource://attachment/abc/file.png?v=1").unwrap();
+        let r = extract_relative_path("agenteam-resource://attachment/abc/file.png?v=1").unwrap();
         assert_eq!(r, "abc/file.png");
     }
 
@@ -477,20 +479,20 @@ mod tests {
 
     #[test]
     fn rejects_non_attachment_uri() {
-        assert!(extract_relative_path("myagents-resource://other/foo").is_none());
+        assert!(extract_relative_path("agenteam-resource://other/foo").is_none());
     }
 
     #[test]
     fn regular_attachment_rejects_tool_attachment_uri() {
         assert!(
-            extract_relative_path("myagents-resource://tool-attachment/s/t/file.png").is_none()
+            extract_relative_path("agenteam-resource://tool-attachment/s/t/file.png").is_none()
         );
     }
 
     #[test]
     fn extracts_tool_macos_form() {
         let r =
-            extract_tool_attachment_segments("myagents-resource://tool-attachment/s/t/file.png")
+            extract_tool_attachment_segments("agenteam-resource://tool-attachment/s/t/file.png")
                 .unwrap();
         assert_eq!(
             r,
@@ -502,18 +504,18 @@ mod tests {
     fn extracts_record_media_on_macos_and_windows() {
         assert_eq!(
             extract_record_media_segments(
-                "myagents-resource://record-media/record-1/microphone.opus"
+                "agenteam-resource://record-media/record-1/microphone.opus"
             ),
             Some(("record-1".to_string(), AudioTrackKind::Microphone))
         );
         assert_eq!(
             extract_record_media_segments(
-                "http://myagents-resource.localhost/record-media/record-1/system.opus?v=2"
+                "http://agenteam-resource.localhost/record-media/record-1/system.opus?v=2"
             ),
             Some(("record-1".to_string(), AudioTrackKind::System))
         );
         assert!(extract_record_media_segments(
-            "myagents-resource://record-media/record-1/../system.opus"
+            "agenteam-resource://record-media/record-1/../system.opus"
         )
         .is_none());
     }
@@ -557,7 +559,7 @@ mod tests {
         file.sync_all().unwrap();
 
         let request = Request::builder()
-            .uri("myagents-resource://record-media/record-1/microphone.opus")
+            .uri("agenteam-resource://record-media/record-1/microphone.opus")
             .header("Range", "bytes=0-9")
             .body(Vec::new())
             .unwrap();
@@ -567,7 +569,7 @@ mod tests {
         assert_eq!(response.headers()["Content-Range"], "bytes 0-9/100");
 
         let request = Request::builder()
-            .uri("myagents-resource://record-media/record-1/microphone.opus")
+            .uri("agenteam-resource://record-media/record-1/microphone.opus")
             .header("Range", "bytes=-4")
             .body(Vec::new())
             .unwrap();
@@ -576,7 +578,7 @@ mod tests {
 
         let request = Request::builder()
             .method("HEAD")
-            .uri("myagents-resource://record-media/record-1/microphone.opus")
+            .uri("agenteam-resource://record-media/record-1/microphone.opus")
             .body(Vec::new())
             .unwrap();
         let response = build_record_media_response(&request, test_media(path.clone(), 100));
@@ -586,7 +588,7 @@ mod tests {
 
         for range in ["bytes=100-", "bytes=0-1,4-5"] {
             let request = Request::builder()
-                .uri("myagents-resource://record-media/record-1/microphone.opus")
+                .uri("agenteam-resource://record-media/record-1/microphone.opus")
                 .header("Range", range)
                 .body(Vec::new())
                 .unwrap();
@@ -597,7 +599,7 @@ mod tests {
 
         std::fs::remove_file(&path).unwrap();
         let request = Request::builder()
-            .uri("myagents-resource://record-media/record-1/microphone.opus")
+            .uri("agenteam-resource://record-media/record-1/microphone.opus")
             .body(Vec::new())
             .unwrap();
         let response = build_record_media_response(&request, test_media(path, 100));
@@ -607,7 +609,7 @@ mod tests {
     #[test]
     fn extracts_tool_windows_form() {
         let r = extract_tool_attachment_segments(
-            "http://myagents-resource.localhost/tool-attachment/s/t/file.png",
+            "http://agenteam-resource.localhost/tool-attachment/s/t/file.png",
         )
         .unwrap();
         assert_eq!(
@@ -619,11 +621,11 @@ mod tests {
     #[test]
     fn tool_attachment_rejects_unsafe_segment() {
         assert!(extract_tool_attachment_segments(
-            "myagents-resource://tool-attachment/s/%2e%2e/file.png",
+            "agenteam-resource://tool-attachment/s/%2e%2e/file.png",
         )
         .is_none());
         assert!(extract_tool_attachment_segments(
-            "myagents-resource://tool-attachment/s/t/bad%5Cname.png",
+            "agenteam-resource://tool-attachment/s/t/bad%5Cname.png",
         )
         .is_none());
     }
@@ -640,6 +642,15 @@ mod tests {
         );
         assert_eq!(
             extract_relative_path("http://myagents.localhost/attachment/abc/file.png").as_deref(),
+            Some("abc/file.png")
+        );
+        assert_eq!(
+            extract_relative_path("myagents-resource://attachment/abc/file.png").as_deref(),
+            Some("abc/file.png")
+        );
+        assert_eq!(
+            extract_relative_path("http://myagents-resource.localhost/attachment/abc/file.png")
+                .as_deref(),
             Some("abc/file.png")
         );
     }

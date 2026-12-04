@@ -113,11 +113,11 @@ Attachment endpoint 先解析并验证 Session/Turn/filename，再查询 registr
 
 Renderer 通过 `resolveTauriToolAttachmentUrl()` 把相对 `refPath` 映射为：
 
-- macOS/Linux：`myagents-resource://tool-attachment/<session>/<turn>/<file>`
-- Windows/WebView2：`http://myagents-resource.localhost/tool-attachment/<session>/<turn>/<file>`
+- macOS/Linux：`agenteam-resource://tool-attachment/<session>/<turn>/<file>`
+- Windows/WebView2：`http://agenteam-resource.localhost/tool-attachment/<session>/<turn>/<file>`
 - Browser development：保持 `/api/attachment/tool/...`，由开发代理处理
 
-`myagents://attachment` 与 `myagents://tool-attachment` 只在历史内容规范化边界兼容；新内容不得生成旧 scheme。资源 URL 解析不是 AppRoute 解析，二者不能共用入口。
+改名前的 `myagents-resource://`（含 Windows 的 `http://myagents-resource.localhost`）与更早的 `myagents://attachment`、`myagents://tool-attachment` 在 Rust 中长期注册为同一 handler 的别名，Renderer 的 `canonicalizeAppResourceUrl()` 只在历史内容规范化边界把它们改写为当前形式；新内容不得生成旧 scheme。资源 URL 解析不是 AppRoute 解析，二者不能共用入口。
 
 ## 展示契约
 

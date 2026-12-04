@@ -2716,7 +2716,7 @@ async function main() {
       }
 
       // Browser dev-mode fallback for attachment files.
-      // Production uses the Tauri `myagents-resource://attachment/<path>` custom protocol
+      // Production uses the Tauri `agenteam-resource://attachment/<path>` custom protocol
       // (`src-tauri/src/attachment_protocol.rs`) which serves bytes directly
       // through WebKit without round-tripping JSON. In dev (vite + browser) the
       // custom scheme isn't registered, so this route serves the same bytes
@@ -4018,7 +4018,7 @@ async function main() {
           session.messages.slice(idx + 1),
         );
         // Same metadata-only shape as GET /sessions/:id (P0) — previews are
-        // resolved via the myagents:// custom protocol on the client.
+        // resolved via the agenteam-resource:// custom protocol on the client.
         return jsonResponse({ success: true, fromIndex: idx, messages: tail });
       }
 

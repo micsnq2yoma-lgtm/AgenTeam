@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { resolveAppResourceUrl } from '@/utils/appResourceProtocol';
 
 import type {
   AudioRecordMetadataUpdateInput,
@@ -193,8 +194,5 @@ export function recordMediaUrl(
   recordId: string,
   track: 'microphone' | 'system' | 'mixed',
 ): string {
-  const path = `record-media/${encodeURIComponent(recordId)}/${track}.opus`;
-  return navigator.platform.toLowerCase().includes('win')
-    ? `http://myagents-resource.localhost/${path}`
-    : `myagents-resource://${path}`;
+  return resolveAppResourceUrl(`/record-media/${encodeURIComponent(recordId)}/${track}.opus`);
 }

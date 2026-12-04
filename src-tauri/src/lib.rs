@@ -198,10 +198,16 @@ fn classify_navigation(url: &Url) -> NavDecision {
     // Tauri-internal schemes: always allow.
     // - tauri / ipc: Tauri 2.x core IPC bridges
     // - asset: tauri-plugin-fs asset serving
-    // - myagents-resource / myagents-internal: app's custom protocols
+    // - agenteam-resource / agenteam-internal: app's custom protocols
+    // - myagents-resource: permanent alias for stored pre-rename resource URLs
     if matches!(
         scheme,
-        "tauri" | "ipc" | "asset" | "myagents-resource" | "myagents-internal"
+        "tauri"
+            | "ipc"
+            | "asset"
+            | "agenteam-resource"
+            | "agenteam-internal"
+            | "myagents-resource"
     ) {
         return NavDecision::Allow;
     }
@@ -400,9 +406,11 @@ pub fn run() {
                 macos_edit_menu::dispatch_history(app, command);
             }
         })
+        .register_asynchronous_uri_scheme_protocol("agenteam-resource", attachment_protocol::handle)
+        // Permanent WebView-only aliases for URLs stored before the rename
+        // (`myagents-resource`) and before that (`myagents`). OS deep links are
+        // parsed by app_route and reject these authorities.
         .register_asynchronous_uri_scheme_protocol("myagents-resource", attachment_protocol::handle)
-        // Historical WebView-only compatibility. OS deep links are parsed by
-        // app_route and reject these authorities.
         .register_asynchronous_uri_scheme_protocol("myagents", attachment_protocol::handle)
         .plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
@@ -2120,6 +2128,15 @@ mod nav_guard_tests {
         assert_eq!(decide("tauri://localhost/"), NavDecision::Allow);
         assert_eq!(decide("asset://localhost/x"), NavDecision::Allow);
         assert_eq!(decide("ipc://localhost/"), NavDecision::Allow);
+        assert_eq!(
+            decide("agenteam-resource://attachment/x/y"),
+            NavDecision::Allow
+        );
+        assert_eq!(
+            decide("agenteam-internal://open-external/?url=x"),
+            NavDecision::Allow
+        );
+        // Stored pre-rename resource URLs keep loading.
         assert_eq!(
             decide("myagents-resource://attachment/x/y"),
             NavDecision::Allow
