@@ -100,7 +100,7 @@ let observeNetworkTurn: ((errorText: string | null) => void) | undefined;
 export function startSessionActivityReporting(getEngine: () => SessionEngine): void {
   if (!activityToken) return;
   getReportingEngine = getEngine;
-  observeNetworkTurn = createProductionNetworkResume(getEngine);
+  observeNetworkTurn = createProductionNetworkResume(getEngine, currentSessionActivityToken);
   installActivityReporter(getEngine, activityToken);
 }
 
