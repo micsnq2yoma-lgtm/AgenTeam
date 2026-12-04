@@ -12,14 +12,47 @@ use super::egress::FakeEgress;
 use super::error::{MailError, MailErrorCode, MailResult};
 use super::provider::{AuthKind, Provider};
 use super::service::{
-    sanitize_file_name, wrap_untrusted, DraftRequest, ImapSessions, MailService, SearchRequest,
-    SessionFactory,
+    io_error, sanitize_file_name, wrap_untrusted, AttachmentSink, DraftRequest, ImapSessions,
+    MailService, SearchRequest, SessionFactory,
 };
-use super::transport::{ImapSession, MessageSummary, SearchQuery};
+use super::transport::{
+    choose_drafts_mailbox, FetchedMessage, ImapSession, MessageSummary, SearchPage, SearchQuery,
+};
 use super::vault::{MailSecret, MailVault, MemoryVault, VaultUnavailable};
 
 const NOW_MS: i64 = 1_764_806_400_000; // 2025-12-04 00:00:00 UTC
 const PASSWORD: &str = "pw-super-secret-9";
+/// The numbering the fake mailbox uses; a request carrying another value
+/// models a mailbox renumbered since the caller's search.
+const UID_VALIDITY: u32 = 1_700_000_001;
+
+/// Plain directory sink for tests (production uses the no-follow workspace
+/// writer). Same contract: exclusive create, `None` when the name is taken.
+struct DirectorySink(std::path::PathBuf);
+
+impl AttachmentSink for DirectorySink {
+    fn create_new(
+        &self,
+        relative: &std::path::Path,
+        contents: &[u8],
+    ) -> MailResult<Option<std::path::PathBuf>> {
+        use std::io::Write as _;
+        let path = self.0.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(contents).map_err(io_error)?;
+                Ok(Some(path))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(error) => Err(io_error(error)),
+        }
+    }
+}
 
 fn now() -> i64 {
     NOW_MS
@@ -119,6 +152,9 @@ struct Shared {
     searches: Vec<(String, String, SearchQuery, usize)>,
     appended: Vec<(String, String, Vec<u8>)>,
     opened_with: Vec<(String, bool)>,
+    /// `(name, marked \Drafts)` rows the fake LIST returns; `None` lists only
+    /// the provider's documented drafts folder, unmarked.
+    listing: Option<Vec<(String, bool)>>,
 }
 
 struct FakeFactory {
@@ -161,24 +197,50 @@ impl ImapSession for FakeSession {
         mailbox: &str,
         query: &SearchQuery,
         limit: usize,
-    ) -> MailResult<Vec<MessageSummary>> {
+    ) -> MailResult<SearchPage> {
         self.shared.lock().unwrap().searches.push((
             self.address.clone(),
             mailbox.into(),
             query.clone(),
             limit,
         ));
-        Ok(vec![summary(1, &format!("from {}", self.address))])
+        Ok(SearchPage {
+            uid_validity: Some(UID_VALIDITY),
+            messages: vec![summary(1, &format!("from {}", self.address))],
+        })
     }
 
-    fn fetch_message(&mut self, _: &str, uid: u32, max_bytes: usize) -> MailResult<Vec<u8>> {
+    fn fetch_message(
+        &mut self,
+        _: &str,
+        uid: u32,
+        expected_uid_validity: Option<u32>,
+        max_bytes: usize,
+    ) -> MailResult<FetchedMessage> {
+        if expected_uid_validity.is_some_and(|v| v != UID_VALIDITY) {
+            return Err(MailError::new(MailErrorCode::MessageNotFound, "renumbered"));
+        }
         let raw = raw_messages()
             .remove(&uid)
             .ok_or(MailError::new(MailErrorCode::MessageNotFound, "no message"))?;
         if raw.len() > max_bytes {
             return Err(MailError::new(MailErrorCode::TooLarge, "too large"));
         }
-        Ok(raw)
+        Ok(FetchedMessage {
+            uid_validity: Some(UID_VALIDITY),
+            raw,
+        })
+    }
+
+    fn drafts_mailbox(&mut self, fallback: &str) -> MailResult<String> {
+        let rows = self
+            .shared
+            .lock()
+            .unwrap()
+            .listing
+            .clone()
+            .unwrap_or_else(|| vec![("INBOX".into(), false), (fallback.into(), false)]);
+        choose_drafts_mailbox(&rows, fallback)
     }
 
     fn append_draft(&mut self, mailbox: &str, message: &[u8]) -> MailResult<()> {
@@ -269,6 +331,12 @@ fn fixture() -> Fixture {
     fixture_with(&[], false)
 }
 
+impl Fixture {
+    fn sink(&self) -> DirectorySink {
+        DirectorySink(self.root.clone())
+    }
+}
+
 #[test]
 fn accounts_are_listed_without_any_credential() {
     let f = fixture();
@@ -346,7 +414,7 @@ fn a_named_account_narrows_the_search_and_a_failing_account_does_not_hide_the_re
 #[test]
 fn reading_returns_untrusted_text_headers_and_a_sanitized_attachment_list() {
     let f = fixture();
-    let view = f.service.read("gmail-work", None, 1).unwrap();
+    let view = f.service.read("gmail-work", None, 1, None).unwrap();
     assert!(view.untrusted);
     assert_eq!(view.subject, "Invoice 42");
     assert!(view.from.contains("attacker@example.invalid"));
@@ -371,7 +439,7 @@ fn reading_returns_untrusted_text_headers_and_a_sanitized_attachment_list() {
 #[test]
 fn an_empty_plain_part_falls_back_to_the_html_text_instead_of_a_blank_message() {
     let f = fixture();
-    let view = f.service.read("gmail-work", None, 5).unwrap();
+    let view = f.service.read("gmail-work", None, 5, None).unwrap();
     assert!(
         view.text.contains("Hello") && view.text.contains("world"),
         "{:?}",
@@ -384,18 +452,24 @@ fn an_empty_plain_part_falls_back_to_the_html_text_instead_of_a_blank_message() 
         view.text
     );
     // A real plain body still wins over the HTML part.
-    let plain = f.service.read("gmail-work", None, 1).unwrap();
+    let plain = f.service.read("gmail-work", None, 1, None).unwrap();
     assert!(plain.text.contains("Please pay."));
 }
 
 #[test]
 fn long_bodies_are_truncated_and_missing_messages_are_reported() {
     let f = fixture();
-    let view = f.service.read("gmail-work", Some("INBOX"), 3).unwrap();
+    let view = f
+        .service
+        .read("gmail-work", Some("INBOX"), 3, None)
+        .unwrap();
     assert!(view.truncated);
     assert_eq!(view.text.chars().count(), 100_000);
     assert_eq!(
-        f.service.read("gmail-work", None, 99).unwrap_err().code,
+        f.service
+            .read("gmail-work", None, 99, None)
+            .unwrap_err()
+            .code,
         MailErrorCode::MessageNotFound
     );
 }
@@ -413,12 +487,22 @@ fn attachments_are_saved_inside_the_account_and_day_directory_and_never_overwrit
     let f = fixture();
     let first = f
         .service
-        .save_attachment("gmail-work", None, 1, 0, &f.root)
+        .save_attachment("gmail-work", None, 1, None, 0, &f.sink())
         .unwrap();
     assert!(first.path.starts_with(&f.root), "{:?}", first.path);
     assert_eq!(
         first.path,
-        f.root.join("gmail-work").join("20251204").join("evil.exe")
+        f.root
+            .join("gmail-work")
+            .join(
+                // The folder is the local date of saving.
+                chrono::DateTime::from_timestamp_millis(NOW_MS)
+                    .unwrap()
+                    .with_timezone(&chrono::Local)
+                    .format("%Y%m%d")
+                    .to_string()
+            )
+            .join("evil.exe")
     );
     assert_eq!(std::fs::read(&first.path).unwrap(), b"file");
     assert!(first.executable && first.untrusted);
@@ -430,14 +514,14 @@ fn attachments_are_saved_inside_the_account_and_day_directory_and_never_overwrit
     // A second save must not clobber the first.
     let second = f
         .service
-        .save_attachment("gmail-work", None, 1, 0, &f.root)
+        .save_attachment("gmail-work", None, 1, None, 0, &f.sink())
         .unwrap();
     assert_eq!(second.name, "evil-2.exe");
     assert_ne!(first.path, second.path);
     assert!(first.path.exists() && second.path.exists());
     assert_eq!(
         f.service
-            .save_attachment("gmail-work", None, 1, 7, &f.root)
+            .save_attachment("gmail-work", None, 1, None, 7, &f.sink())
             .unwrap_err()
             .code,
         MailErrorCode::MessageNotFound
@@ -475,6 +559,7 @@ fn draft_request(uid: u32) -> DraftRequest {
         account: "gmail-work".into(),
         mailbox: None,
         uid,
+        uid_validity: Some(UID_VALIDITY),
         body: "Thanks, paying today.".into(),
         cc: vec![],
     }
@@ -628,6 +713,7 @@ fn the_service_has_no_way_to_name_another_sender_or_account_for_a_draft() {
         account: "gmail-work".into(),
         mailbox: Some("INBOX".into()),
         uid: 1,
+        uid_validity: Some(UID_VALIDITY),
         body: "x".into(),
         cc: vec![],
     };
@@ -635,10 +721,11 @@ fn the_service_has_no_way_to_name_another_sender_or_account_for_a_draft() {
         account,
         mailbox,
         uid,
+        uid_validity,
         body,
         cc,
     } = request;
-    let _ = (account, mailbox, uid, body, cc);
+    let _ = (account, mailbox, uid, uid_validity, body, cc);
 }
 
 #[test]
@@ -653,9 +740,12 @@ fn a_refused_egress_stops_every_ability_before_the_keychain_or_any_connection() 
         |r| r.error.as_ref().unwrap().code == MailErrorCode::EgressBlocked && r.messages.is_empty()
     ));
     for code in [
-        f.service.read("gmail-work", None, 1).unwrap_err().code,
         f.service
-            .save_attachment("gmail-work", None, 1, 0, &f.root)
+            .read("gmail-work", None, 1, None)
+            .unwrap_err()
+            .code,
+        f.service
+            .save_attachment("gmail-work", None, 1, None, 0, &f.sink())
             .unwrap_err()
             .code,
         f.service.draft_reply(&draft_request(1)).unwrap_err().code,
@@ -689,12 +779,15 @@ fn each_session_is_admitted_on_its_own_and_recovery_needs_no_restart() {
 
     f.egress.allow_session.store(false, Ordering::SeqCst);
     assert_eq!(
-        f.service.read("gmail-work", None, 1).unwrap_err().code,
+        f.service
+            .read("gmail-work", None, 1, None)
+            .unwrap_err()
+            .code,
         MailErrorCode::EgressBlocked
     );
     f.egress.allow_session.store(true, Ordering::SeqCst);
     assert!(
-        f.service.read("gmail-work", None, 1).is_ok(),
+        f.service.read("gmail-work", None, 1, None).is_ok(),
         "a new request after recovery is admitted afresh"
     );
 }
@@ -717,4 +810,94 @@ fn the_real_session_gate_follows_the_egress_and_stays_refused_once_it_refuses() 
     assert!(gate.refused());
     // A new session gets a new gate and is admitted again.
     assert!(sessions.gate().check().is_ok());
+}
+
+#[test]
+fn search_and_read_report_the_mailbox_numbering_so_later_calls_can_check_it() {
+    let f = fixture();
+    let results = f.service.search(&SearchRequest::default()).unwrap();
+    assert!(results
+        .iter()
+        .all(|r| r.mailbox == "INBOX" && r.uid_validity == Some(UID_VALIDITY)));
+    let view = f.service.read("gmail-work", None, 1, None).unwrap();
+    assert_eq!(view.uid_validity, Some(UID_VALIDITY));
+    assert_eq!(
+        f.service
+            .read("gmail-work", None, 1, Some(UID_VALIDITY + 1))
+            .unwrap_err()
+            .code,
+        MailErrorCode::MessageNotFound,
+        "a renumbered mailbox must not serve another message under the old uid"
+    );
+}
+
+#[test]
+fn a_draft_needs_the_numbering_and_is_refused_when_the_mailbox_was_renumbered() {
+    let f = fixture();
+    let mut missing = draft_request(1);
+    missing.uid_validity = None;
+    assert_eq!(
+        f.service.draft_reply(&missing).unwrap_err().code,
+        MailErrorCode::InvalidRequest
+    );
+    let mut stale = draft_request(1);
+    stale.uid_validity = Some(UID_VALIDITY + 1);
+    assert_eq!(
+        f.service.draft_reply(&stale).unwrap_err().code,
+        MailErrorCode::MessageNotFound
+    );
+    assert!(
+        f.shared.lock().unwrap().appended.is_empty(),
+        "no draft may be written for a message that is no longer the one read"
+    );
+}
+
+#[test]
+fn the_drafts_folder_is_the_one_the_server_marks_not_a_hard_coded_name() {
+    let f = fixture();
+    // A German-language Gmail account: the documented name does not exist.
+    f.shared.lock().unwrap().listing = Some(vec![
+        ("INBOX".into(), false),
+        ("[Google Mail]/Entw\u{fc}rfe".into(), true),
+        ("[Google Mail]/Gesendet".into(), false),
+    ]);
+    let receipt = f.service.draft_reply(&draft_request(1)).unwrap();
+    assert_eq!(receipt.drafts_mailbox, "[Google Mail]/Entw\u{fc}rfe");
+    assert_eq!(
+        f.shared.lock().unwrap().appended[0].1,
+        "[Google Mail]/Entw\u{fc}rfe"
+    );
+
+    // Neither a marked folder nor the documented one: refuse, never create.
+    f.shared.lock().unwrap().listing = Some(vec![("INBOX".into(), false)]);
+    assert_eq!(
+        f.service.draft_reply(&draft_request(1)).unwrap_err().code,
+        MailErrorCode::DraftsMailboxNotFound
+    );
+    assert_eq!(f.shared.lock().unwrap().appended.len(), 1);
+}
+
+#[test]
+fn drafts_folder_selection_prefers_one_marked_folder_and_refuses_ambiguity() {
+    let rows = |r: &[(&str, bool)]| -> Vec<(String, bool)> {
+        r.iter().map(|(n, d)| (n.to_string(), *d)).collect()
+    };
+    assert_eq!(
+        choose_drafts_mailbox(&rows(&[("Drafts", false), ("Mine", true)]), "Drafts").unwrap(),
+        "Mine"
+    );
+    assert_eq!(
+        choose_drafts_mailbox(&rows(&[("INBOX", false), ("Drafts", false)]), "Drafts").unwrap(),
+        "Drafts"
+    );
+    for listing in [
+        rows(&[("A", true), ("B", true)]),
+        rows(&[("INBOX", false)]),
+        rows(&[]),
+    ] {
+        assert_eq!(
+            choose_drafts_mailbox(&listing, "Drafts").unwrap_err().code,
+            MailErrorCode::DraftsMailboxNotFound
+        );
+    }
 }

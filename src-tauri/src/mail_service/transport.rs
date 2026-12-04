@@ -3,8 +3,8 @@
 //! `io_imap::client::ImapClientStd` can STORE, COPY, MOVE, DELETE and EXPUNGE.
 //! The rest of the product never sees that client: it sees [`ImapSession`],
 //! which has exactly three verbs - read-only search (with message summaries),
-//! fetch one whole message, append one draft. This module must never call any
-//! other IMAP verb; `surface_tests` enforces that on the source and on the
+//! fetch one whole message, find the drafts folder (read-only `LIST`), append
+//! one draft. This module must never call any other IMAP verb; `surface_tests` enforces that on the source and on the
 //! wire, and the dependency boundary test keeps `io_imap` out of every other
 //! file.
 //!
@@ -30,8 +30,8 @@ use io_imap::types::datetime::NaiveDate;
 use io_imap::types::fetch::{
     MacroOrMessageDataItemNames, MessageDataItem, MessageDataItemName, Section,
 };
-use io_imap::types::flag::{Flag, FlagFetch};
-use io_imap::types::mailbox::Mailbox;
+use io_imap::types::flag::{Flag, FlagFetch, FlagNameAttribute};
+use io_imap::types::mailbox::{ListMailbox, Mailbox};
 use io_imap::types::search::SearchKey;
 use io_imap::types::sequence::SequenceSet;
 use mail_parser::MessageParser;
@@ -59,6 +59,22 @@ pub struct MessageSummary {
     pub unread: bool,
 }
 
+/// One search over one mailbox. `uid_validity` identifies the numbering the
+/// UIDs belong to: a server that rebuilds a mailbox changes it, and a UID from
+/// the old numbering may then name a different message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPage {
+    pub uid_validity: Option<u32>,
+    pub messages: Vec<MessageSummary>,
+}
+
+/// One whole raw message and the numbering it was fetched under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedMessage {
+    pub uid_validity: Option<u32>,
+    pub raw: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchQuery {
     pub unseen_only: bool,
@@ -75,9 +91,20 @@ pub trait ImapSession {
         mailbox: &str,
         query: &SearchQuery,
         limit: usize,
-    ) -> MailResult<Vec<MessageSummary>>;
-    /// The whole raw message, or `TooLarge` when it exceeds `max_bytes`.
-    fn fetch_message(&mut self, mailbox: &str, uid: u32, max_bytes: usize) -> MailResult<Vec<u8>>;
+    ) -> MailResult<SearchPage>;
+    /// The whole raw message, or `TooLarge` when it exceeds `max_bytes`. When
+    /// `expected_uid_validity` is given and the mailbox has been renumbered
+    /// since, the UID no longer names the same message: `MessageNotFound`.
+    fn fetch_message(
+        &mut self,
+        mailbox: &str,
+        uid: u32,
+        expected_uid_validity: Option<u32>,
+        max_bytes: usize,
+    ) -> MailResult<FetchedMessage>;
+    /// The drafts folder: the mailbox the server marks `\Drafts` (RFC 6154),
+    /// else `fallback` when the server lists it. Never creates a mailbox.
+    fn drafts_mailbox(&mut self, fallback: &str) -> MailResult<String>;
     /// Append `message` to `mailbox` flagged as a draft. Never retried here.
     fn append_draft(&mut self, mailbox: &str, message: &[u8]) -> MailResult<()>;
 }
@@ -271,12 +298,13 @@ impl ImapTransport {
         }
     }
 
-    fn examine(&mut self, mailbox: &str) -> MailResult<()> {
+    /// Open `mailbox` read-only and return its UIDVALIDITY.
+    fn examine(&mut self, mailbox: &str) -> MailResult<Option<u32>> {
         let mailbox = mailbox_name(mailbox)?;
         self.gate.check().map_err(|_| blocked_error())?;
         self.client
             .examine(mailbox, Default::default())
-            .map(|_| ())
+            .map(|output| output.data.uid_validity.map(NonZeroU32::get))
             .map_err(|error| self.map_error(&error))
     }
 
@@ -350,9 +378,9 @@ impl ImapSession for ImapTransport {
         mailbox: &str,
         query: &SearchQuery,
         limit: usize,
-    ) -> MailResult<Vec<MessageSummary>> {
+    ) -> MailResult<SearchPage> {
         let limit = limit.clamp(1, MAX_SEARCH_LIMIT);
-        self.examine(mailbox)?;
+        let uid_validity = self.examine(mailbox)?;
 
         let server_side = self.options.server_side_filters;
         let mut criteria: Vec<SearchKey<'static>> = Vec::new();
@@ -393,15 +421,27 @@ impl ImapSession for ImapTransport {
             summaries.retain(|summary| matches_locally(summary, query));
         }
         summaries.truncate(limit);
-        Ok(summaries)
+        Ok(SearchPage {
+            uid_validity,
+            messages: summaries,
+        })
     }
 
-    fn fetch_message(&mut self, mailbox: &str, uid: u32, max_bytes: usize) -> MailResult<Vec<u8>> {
+    fn fetch_message(
+        &mut self,
+        mailbox: &str,
+        uid: u32,
+        expected_uid_validity: Option<u32>,
+        max_bytes: usize,
+    ) -> MailResult<FetchedMessage> {
         let uid = NonZeroU32::new(uid).ok_or(MailError::new(
             MailErrorCode::InvalidRequest,
             "uid must be positive",
         ))?;
-        self.examine(mailbox)?;
+        let uid_validity = self.examine(mailbox)?;
+        if expected_uid_validity.is_some() && expected_uid_validity != uid_validity {
+            return Err(renumbered_error());
+        }
         self.gate.check().map_err(|_| blocked_error())?;
         let mut sink = LimitedBody {
             data: Vec::new(),
@@ -416,7 +456,30 @@ impl ImapSession for ImapTransport {
                 "no message with that id",
             ));
         }
-        Ok(sink.data)
+        Ok(FetchedMessage {
+            uid_validity,
+            raw: sink.data,
+        })
+    }
+
+    fn drafts_mailbox(&mut self, fallback: &str) -> MailResult<String> {
+        let reference = Mailbox::try_from("").map_err(|_| protocol_error())?;
+        let pattern = ListMailbox::try_from("*").map_err(|_| protocol_error())?;
+        self.gate.check().map_err(|_| blocked_error())?;
+        let listing = self
+            .client
+            .list(reference, pattern)
+            .map_err(|error| self.map_error(&error))?
+            .data;
+        let names: Vec<(String, bool)> = listing
+            .iter()
+            .filter_map(|(mailbox, _, attributes)| {
+                let name = mailbox_text(mailbox)?;
+                let drafts = attributes.iter().any(is_drafts_attribute);
+                Some((name, drafts))
+            })
+            .collect();
+        choose_drafts_mailbox(&names, fallback)
     }
 
     fn append_draft(&mut self, mailbox: &str, message: &[u8]) -> MailResult<()> {
@@ -610,6 +673,49 @@ fn mailbox_name(name: &str) -> MailResult<Mailbox<'static>> {
     }
     Mailbox::try_from(name.to_string())
         .map_err(|_| MailError::new(MailErrorCode::InvalidRequest, "invalid mailbox name"))
+}
+
+fn mailbox_text(mailbox: &Mailbox<'_>) -> Option<String> {
+    match mailbox {
+        Mailbox::Inbox => Some("INBOX".into()),
+        Mailbox::Other(other) => String::from_utf8(other.inner().as_ref().to_vec()).ok(),
+    }
+}
+
+fn is_drafts_attribute(attribute: &FlagNameAttribute<'_>) -> bool {
+    attribute.to_string().eq_ignore_ascii_case("\\Drafts")
+}
+
+/// Pick the drafts folder from `(name, marked \Drafts)` rows. A single marked
+/// folder wins; otherwise the provider's documented name, but only when the
+/// server actually lists it. Two marked folders are ambiguous and refused
+/// rather than guessed.
+pub(super) fn choose_drafts_mailbox(rows: &[(String, bool)], fallback: &str) -> MailResult<String> {
+    let marked: Vec<&String> = rows.iter().filter(|(_, d)| *d).map(|(n, _)| n).collect();
+    match marked.as_slice() {
+        [only] => return Ok((*only).clone()),
+        [] => {}
+        _ => {
+            return Err(MailError::new(
+                MailErrorCode::DraftsMailboxNotFound,
+                "the server marks more than one drafts folder",
+            ))
+        }
+    }
+    rows.iter()
+        .find(|(name, _)| name == fallback)
+        .map(|(name, _)| name.clone())
+        .ok_or(MailError::new(
+            MailErrorCode::DraftsMailboxNotFound,
+            "the account has no drafts folder",
+        ))
+}
+
+fn renumbered_error() -> MailError {
+    MailError::new(
+        MailErrorCode::MessageNotFound,
+        "the mailbox was renumbered since the search; search again",
+    )
 }
 
 fn naive_date(ms: i64) -> Option<NaiveDate> {

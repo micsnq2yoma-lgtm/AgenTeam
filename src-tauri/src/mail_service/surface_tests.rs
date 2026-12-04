@@ -51,11 +51,14 @@ fn client_verbs(source: &str) -> Vec<String> {
     verbs
 }
 
-const ALLOWED_CLIENT_VERBS: [&str; 11] = [
+/// `list` is read-only: it names the folders and their RFC 6154 markers so a
+/// draft lands in the folder the server marks as drafts.
+const ALLOWED_CLIENT_VERBS: [&str; 12] = [
     "id",
     "login",
     "auth_xoauth2",
     "examine",
+    "list",
     "search",
     "fetch",
     "fetch_body_stream",
@@ -192,7 +195,7 @@ fn the_manifest_declares_the_protocol_crate_once_unrenamed_and_no_mail_sender() 
 }
 
 #[test]
-fn the_session_surface_is_exactly_search_fetch_and_append_draft() {
+fn the_session_surface_is_exactly_search_fetch_find_drafts_and_append_draft() {
     let source = read_source(&module_dir().join("transport.rs"));
     let start = source.find("pub trait ImapSession {").unwrap();
     let body = &source[start..source[start..].find("\n}\n").map(|i| start + i).unwrap()];
@@ -201,7 +204,10 @@ fn the_session_surface_is_exactly_search_fetch_and_append_draft() {
         .filter_map(|line| line.trim_start().strip_prefix("fn "))
         .map(|rest| rest.split(['(', '<']).next().unwrap())
         .collect();
-    assert_eq!(verbs, vec!["search", "fetch_message", "append_draft"]);
+    assert_eq!(
+        verbs,
+        vec!["search", "fetch_message", "drafts_mailbox", "append_draft"]
+    );
 }
 
 #[test]

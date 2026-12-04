@@ -32,8 +32,12 @@ pub enum MailErrorCode {
     AccountExists,
     InvalidAccount,
     InvalidRequest,
-    /// The mailbox has no message matching the request.
+    /// The mailbox has no message matching the request, or it was renumbered
+    /// (UIDVALIDITY changed) since the caller's search.
     MessageNotFound,
+    /// The account has no drafts folder the connector can identify. The
+    /// connector never creates one.
+    DraftsMailboxNotFound,
     /// A message or attachment exceeds the configured size limit.
     TooLarge,
     /// The server answered in a way this connector does not understand.
@@ -57,6 +61,7 @@ impl MailErrorCode {
             Self::InvalidAccount => "invalid_account",
             Self::InvalidRequest => "invalid_request",
             Self::MessageNotFound => "message_not_found",
+            Self::DraftsMailboxNotFound => "drafts_mailbox_not_found",
             Self::TooLarge => "too_large",
             Self::ProtocolError => "protocol_error",
             Self::Internal => "internal",

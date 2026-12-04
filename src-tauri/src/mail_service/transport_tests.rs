@@ -46,6 +46,7 @@ const HEADERS: [(u32, &str, &str, &str, bool); 3] = [
 const FULL_MESSAGE: &[u8] = b"From: Billing <billing@example.invalid>\r\nMessage-ID: <m3@example.invalid>\r\nSubject: Invoice reminder\r\n\r\nPlease pay.\r\n";
 /// The SASL XOAUTH2 initial response the mock accepts (Google's documented form).
 const XOAUTH2_EXPECTED: &str = "user=me@gmail.example\x01auth=Bearer good-token\x01\x01";
+const UID_VALIDITY: u32 = 7;
 const DRAFT: &[u8] = b"To: billing@example.invalid\r\nSubject: Re: Invoice reminder\r\n\r\nOn it.";
 
 /// Commands the mock will answer. Anything else is a test failure.
@@ -54,6 +55,7 @@ fn allowed(command: &str) -> bool {
     let peek_stripped = command.replace("BODY.PEEK[", "");
     let reads_peek_only = !peek_stripped.contains("BODY[") && !peek_stripped.contains("RFC822");
     command == "EXAMINE INBOX"
+        || command == "LIST \"\" \"*\""
         || command.starts_with("UID SEARCH ")
         || (command.starts_with("UID FETCH ") && command.contains("BODY.PEEK[") && reads_peek_only)
         || command.starts_with("APPEND Drafts (\\Draft) {")
@@ -191,6 +193,15 @@ fn serve() -> Mock {
                 assert_eq!(data, DRAFT);
                 let mut end = [0; 2];
                 reader.read_exact(&mut end).unwrap();
+            } else if command.starts_with("EXAMINE") {
+                write!(sock, "* OK [UIDVALIDITY {UID_VALIDITY}] numbering\r\n").unwrap();
+            } else if command.starts_with("LIST") {
+                sock.write_all(b"* LIST (\\HasNoChildren) \"/\" INBOX\r\n")
+                    .unwrap();
+                sock.write_all(b"* LIST (\\HasNoChildren \\Drafts) \"/\" \"Entw&APw-rfe\"\r\n")
+                    .unwrap();
+                sock.write_all(b"* LIST (\\HasNoChildren) \"/\" Drafts\r\n")
+                    .unwrap();
             } else if command == "LOGOUT" {
                 sock.write_all(b"* BYE done\r\n").unwrap();
             }
@@ -236,6 +247,8 @@ fn search_returns_newest_first_summaries_with_unread_state() {
     let found = transport
         .search("INBOX", &SearchQuery::default(), 10)
         .unwrap();
+    assert_eq!(found.uid_validity, Some(UID_VALIDITY));
+    let found = found.messages;
     let uids: Vec<u32> = found.iter().map(|s| s.uid).collect();
     assert_eq!(uids, vec![3, 2, 1]);
     assert_eq!(found[0].subject, "Invoice reminder");
@@ -260,7 +273,7 @@ fn unseen_only_and_the_limit_are_honoured() {
         unseen_only: true,
         ..Default::default()
     };
-    let found = transport.search("INBOX", &query, 1).unwrap();
+    let found = transport.search("INBOX", &query, 1).unwrap().messages;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].uid, 3);
     transport.logout();
@@ -275,7 +288,7 @@ fn when_the_server_cannot_filter_terms_and_dates_are_matched_locally() {
         terms: vec!["INVOICE".into()],
         ..Default::default()
     };
-    let found = transport.search("INBOX", &query, 10).unwrap();
+    let found = transport.search("INBOX", &query, 10).unwrap().messages;
     let uids: Vec<u32> = found.iter().map(|s| s.uid).collect();
     assert_eq!(
         uids,
@@ -293,7 +306,8 @@ fn when_the_server_cannot_filter_terms_and_dates_are_matched_locally() {
             },
             10,
         )
-        .unwrap();
+        .unwrap()
+        .messages;
     assert!(none.is_empty());
     transport.logout();
     let commands = mock.finish();
@@ -310,9 +324,18 @@ fn when_the_server_cannot_filter_terms_and_dates_are_matched_locally() {
 fn a_whole_message_is_fetched_with_peek_and_oversize_is_refused() {
     let mock = serve();
     let mut transport = session(&mock, open_gate(), true);
-    let message = transport.fetch_message("INBOX", 3, 4096).unwrap();
-    assert_eq!(message, FULL_MESSAGE);
-    let error = transport.fetch_message("INBOX", 3, 16).unwrap_err();
+    let message = transport.fetch_message("INBOX", 3, None, 4096).unwrap();
+    assert_eq!(message.raw, FULL_MESSAGE);
+    assert_eq!(message.uid_validity, Some(UID_VALIDITY));
+    let same = transport
+        .fetch_message("INBOX", 3, Some(UID_VALIDITY), 4096)
+        .unwrap();
+    assert_eq!(same.raw, FULL_MESSAGE);
+    let renumbered = transport
+        .fetch_message("INBOX", 3, Some(UID_VALIDITY + 1), 4096)
+        .unwrap_err();
+    assert_eq!(renumbered.code, MailErrorCode::MessageNotFound);
+    let error = transport.fetch_message("INBOX", 3, None, 16).unwrap_err();
     assert_eq!(error.code, MailErrorCode::TooLarge);
     transport.logout();
     let commands = mock.finish();
@@ -329,10 +352,15 @@ fn a_whole_message_is_fetched_with_peek_and_oversize_is_refused() {
 fn a_missing_message_is_reported_not_returned_empty() {
     let mock = serve();
     let mut transport = session(&mock, open_gate(), true);
-    let error = transport.fetch_message("INBOX", 99, 4096).unwrap_err();
+    let error = transport
+        .fetch_message("INBOX", 99, None, 4096)
+        .unwrap_err();
     assert_eq!(error.code, MailErrorCode::MessageNotFound);
     assert_eq!(
-        transport.fetch_message("INBOX", 0, 4096).unwrap_err().code,
+        transport
+            .fetch_message("INBOX", 0, None, 4096)
+            .unwrap_err()
+            .code,
         MailErrorCode::InvalidRequest
     );
     transport.logout();
@@ -463,4 +491,23 @@ fn a_rejected_access_token_is_an_auth_failure() {
     assert_eq!(error.code, MailErrorCode::AuthFailed);
     drop(client);
     mock.finish();
+}
+
+#[test]
+fn the_drafts_folder_comes_from_the_server_s_drafts_marker_with_a_read_only_list() {
+    let mock = serve();
+    let mut transport = session(&mock, open_gate(), true);
+    // The marked folder wins over the documented name, decoded from modified
+    // UTF-7 to the canonical Unicode name the append path expects.
+    assert_eq!(transport.drafts_mailbox("Drafts").unwrap(), "Entw\u{fc}rfe");
+    transport.logout();
+    let commands = mock.finish();
+    assert!(
+        commands.iter().any(|c| c == "LIST \"\" \"*\""),
+        "{commands:?}"
+    );
+    assert!(
+        commands.iter().all(|c| !c.starts_with("CREATE")),
+        "a drafts folder is never created"
+    );
 }

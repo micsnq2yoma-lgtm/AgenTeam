@@ -5,8 +5,6 @@
 //! at the Agent. Every view that carries content is marked `untrusted`, and
 //! [`wrap_untrusted`] gives callers the fixed delimiters to put around it.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +19,7 @@ use super::error::{MailError, MailErrorCode, MailResult};
 use super::oauth::OAuthTokens;
 use super::provider::AuthKind;
 use super::transport::{
-    Admission, Credential, ImapSession, ImapTransport, MessageSummary, SearchQuery,
+    Admission, Credential, FetchedMessage, ImapSession, ImapTransport, MessageSummary, SearchQuery,
     TransportOptions,
 };
 use super::vault::MailSecret;
@@ -134,6 +132,10 @@ pub struct SearchRequest {
 #[serde(rename_all = "camelCase")]
 pub struct AccountSearch {
     pub account: String,
+    pub mailbox: String,
+    /// The numbering the UIDs belong to; pass it back to read, fetch an
+    /// attachment or draft a reply so a renumbered mailbox is detected.
+    pub uid_validity: Option<u32>,
     pub messages: Vec<MessageSummary>,
     pub error: Option<MailError>,
     pub untrusted: bool,
@@ -156,6 +158,7 @@ pub struct MessageView {
     pub account: String,
     pub mailbox: String,
     pub uid: u32,
+    pub uid_validity: Option<u32>,
     pub subject: String,
     pub from: String,
     pub reply_to: Option<String>,
@@ -198,8 +201,20 @@ pub struct DraftRequest {
     pub account: String,
     pub mailbox: Option<String>,
     pub uid: u32,
+    /// Required: a reply must go to the message the caller read, not to
+    /// whatever the UID names after the mailbox was renumbered.
+    pub uid_validity: Option<u32>,
     pub body: String,
     pub cc: Vec<String>,
+}
+
+/// Where saved attachments are written. Production writes beneath the caller's
+/// workspace with the no-follow workspace writer, so a planted symlink under
+/// the attachment folder cannot redirect a write outside the workspace.
+pub trait AttachmentSink {
+    /// Create `relative` (`<account>/<yyyymmdd>/<name>`) exclusively with
+    /// `contents`. `Ok(None)` means the name is taken; the caller tries another.
+    fn create_new(&self, relative: &Path, contents: &[u8]) -> MailResult<Option<PathBuf>>;
 }
 
 /// Fixed delimiters for content that came from a mailbox. Callers print these
@@ -310,14 +325,18 @@ impl MailService {
                 .open(&account)
                 .and_then(|mut session| session.search(mailbox, &query, limit));
             out.push(match result {
-                Ok(messages) => AccountSearch {
+                Ok(page) => AccountSearch {
                     account: account.name,
-                    messages,
+                    mailbox: mailbox.to_string(),
+                    uid_validity: page.uid_validity,
+                    messages: page.messages,
                     error: None,
                     untrusted: true,
                 },
                 Err(error) => AccountSearch {
                     account: account.name,
+                    mailbox: mailbox.to_string(),
+                    uid_validity: None,
                     messages: Vec::new(),
                     error: Some(error),
                     untrusted: true,
@@ -332,18 +351,26 @@ impl MailService {
         account: &str,
         mailbox: &str,
         uid: u32,
+        uid_validity: Option<u32>,
         max_bytes: usize,
-    ) -> MailResult<(MailAccount, Vec<u8>)> {
+    ) -> MailResult<(MailAccount, FetchedMessage)> {
         let account = self.store.select(Some(account))?.remove(0);
         let mut session = self.open(&account)?;
-        let raw = session.fetch_message(mailbox, uid, max_bytes)?;
-        Ok((account, raw))
+        let fetched = session.fetch_message(mailbox, uid, uid_validity, max_bytes)?;
+        Ok((account, fetched))
     }
 
-    pub fn read(&self, account: &str, mailbox: Option<&str>, uid: u32) -> MailResult<MessageView> {
+    pub fn read(
+        &self,
+        account: &str,
+        mailbox: Option<&str>,
+        uid: u32,
+        uid_validity: Option<u32>,
+    ) -> MailResult<MessageView> {
         let mailbox = mailbox.unwrap_or(DEFAULT_MAILBOX);
-        let (account, raw) = self.fetch(account, mailbox, uid, READ_MESSAGE_MAX_BYTES)?;
-        let message = parse(&raw)?;
+        let (account, fetched) =
+            self.fetch(account, mailbox, uid, uid_validity, READ_MESSAGE_MAX_BYTES)?;
+        let message = parse(&fetched.raw)?;
         let mut text = readable_text(&message);
         let truncated = text.chars().count() > BODY_MAX_CHARS;
         if truncated {
@@ -353,6 +380,7 @@ impl MailService {
             account: account.name,
             mailbox: mailbox.to_string(),
             uid,
+            uid_validity: fetched.uid_validity,
             subject: single_line(message.subject().unwrap_or("")),
             from: first_address(message.from()),
             reply_to: message.reply_to().map(|a| first_address(Some(a))),
@@ -367,20 +395,28 @@ impl MailService {
         })
     }
 
-    /// Save attachment `index` of a message under
-    /// `<root>/<account>/<yyyymmdd>/<sanitized name>`. Never overwrites, never
-    /// leaves `root`, never opens the file.
+    /// Save attachment `index` of a message as
+    /// `<account>/<yyyymmdd>/<sanitized name>` in `sink`. Never overwrites
+    /// (a taken name gets `-2`, `-3`...), never opens the file. The date is the
+    /// local date of saving.
     pub fn save_attachment(
         &self,
         account: &str,
         mailbox: Option<&str>,
         uid: u32,
+        uid_validity: Option<u32>,
         index: usize,
-        root: &Path,
+        sink: &dyn AttachmentSink,
     ) -> MailResult<SavedAttachment> {
         let mailbox = mailbox.unwrap_or(DEFAULT_MAILBOX);
-        let (account, raw) = self.fetch(account, mailbox, uid, ATTACHMENT_MESSAGE_MAX_BYTES)?;
-        let message = parse(&raw)?;
+        let (account, fetched) = self.fetch(
+            account,
+            mailbox,
+            uid,
+            uid_validity,
+            ATTACHMENT_MESSAGE_MAX_BYTES,
+        )?;
+        let message = parse(&fetched.raw)?;
         let part = message.attachments().nth(index).ok_or(MailError::new(
             MailErrorCode::MessageNotFound,
             "the message has no attachment with that index",
@@ -394,11 +430,10 @@ impl MailService {
         }
         let name = sanitize_file_name(part.attachment_name(), index);
         let day = chrono::DateTime::from_timestamp_millis((self.now_ms)())
-            .map(|t| t.format("%Y%m%d").to_string())
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y%m%d").to_string())
             .unwrap_or_else(|| "undated".into());
-        let dir = root.join(&account.name).join(day);
-        fs::create_dir_all(&dir).map_err(io_error)?;
-        let (path, final_name) = create_unique(&dir, &name, contents)?;
+        let dir = Path::new(&account.name).join(day);
+        let (path, final_name) = create_unique(sink, &dir, &name, contents)?;
         Ok(SavedAttachment {
             account: account.name,
             path,
@@ -418,22 +453,29 @@ impl MailService {
     pub fn draft_reply(&self, request: &DraftRequest) -> MailResult<DraftReceipt> {
         validate_draft_body(&request.body)?;
         let cc = validate_cc(&request.cc)?;
+        let uid_validity = request
+            .uid_validity
+            .ok_or(invalid("uidValidity from the search or read is required"))?;
         let mailbox = request.mailbox.as_deref().unwrap_or(DEFAULT_MAILBOX);
-        let (account, raw) = self.fetch(
+        let (account, fetched) = self.fetch(
             &request.account,
             mailbox,
             request.uid,
+            Some(uid_validity),
             READ_MESSAGE_MAX_BYTES,
         )?;
-        let original = parse(&raw)?;
+        let original = parse(&fetched.raw)?;
         let composed = compose_reply(&original, &account.address, &request.body, &cc)?;
-        let drafts = account.provider.spec().drafts_mailbox;
+        let mut session = self.open(&account)?;
+        // The folder the server marks \Drafts; the provider's documented name
+        // only when the server lists it. Never a created folder.
+        let drafts = session.drafts_mailbox(account.provider.spec().drafts_mailbox)?;
         // Append is attempted once: a draft with an unknown outcome is surfaced,
         // never retried into a duplicate.
-        self.open(&account)?.append_draft(drafts, &composed.bytes)?;
+        session.append_draft(&drafts, &composed.bytes)?;
         Ok(DraftReceipt {
             account: account.name,
-            drafts_mailbox: drafts.to_string(),
+            drafts_mailbox: drafts,
             subject: composed.subject,
             to: composed.to,
             cc,
@@ -470,7 +512,7 @@ fn readable_text(message: &Message<'_>) -> String {
         .unwrap_or_default()
 }
 
-fn io_error(_: std::io::Error) -> MailError {
+pub(super) fn io_error(_: std::io::Error) -> MailError {
     MailError::new(
         MailErrorCode::Internal,
         "the attachment could not be written",
@@ -582,7 +624,12 @@ pub fn sanitize_file_name(raw: Option<&str>, index: usize) -> String {
 
 /// Write `contents` to a new file, appending `-2`, `-3`... on collision. Uses
 /// `create_new`, so a concurrent writer can never be overwritten.
-fn create_unique(dir: &Path, name: &str, contents: &[u8]) -> MailResult<(PathBuf, String)> {
+fn create_unique(
+    sink: &dyn AttachmentSink,
+    dir: &Path,
+    name: &str,
+    contents: &[u8],
+) -> MailResult<(PathBuf, String)> {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem.to_string(), format!(".{ext}")),
         _ => (name.to_string(), String::new()),
@@ -593,15 +640,8 @@ fn create_unique(dir: &Path, name: &str, contents: &[u8]) -> MailResult<(PathBuf
         } else {
             format!("{stem}-{attempt}{ext}")
         };
-        let path = dir.join(&candidate);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                file.write_all(contents).map_err(io_error)?;
-                file.flush().map_err(io_error)?;
-                return Ok((path, candidate));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(io_error(error)),
+        if let Some(path) = sink.create_new(&dir.join(&candidate), contents)? {
+            return Ok((path, candidate));
         }
     }
     Err(MailError::new(
