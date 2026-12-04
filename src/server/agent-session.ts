@@ -1585,7 +1585,7 @@ function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined 
 }
 
 function broadcast(event: string, data: unknown): void {
-  notifySessionActivityTransition(event);
+  notifySessionActivityTransition(event, data);
   // The native tool mutator already confirmed the full result. A preview or
   // later attachment-only update must not replace that canonical body.
   if (!/^chat:(?:subagent-)?tool-result-(?:start|complete)$/.test(event)) getBuiltinTranscriptPresentation()?.record(event, data);

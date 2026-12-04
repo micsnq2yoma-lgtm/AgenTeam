@@ -2431,6 +2431,22 @@ impl SidecarManager {
             )
     }
 
+    /// Owners and workspace of a Session's live or recovering Sidecar, for
+    /// `network_resume` to classify work interrupted by the network.
+    pub(crate) fn session_owners_and_workspace(
+        &self,
+        session_id: &str,
+    ) -> Option<(Vec<SidecarOwner>, std::path::PathBuf)> {
+        let sidecar = self
+            .sidecars
+            .get(session_id)
+            .or_else(|| self.recovering_sidecars.get(session_id).map(|r| &**r))?;
+        Some((
+            self.session_owners(session_id).cloned().collect(),
+            sidecar.workspace_path.clone(),
+        ))
+    }
+
     pub(crate) fn session_has_exact_owner(&self, session_id: &str, owner: &SidecarOwner) -> bool {
         self.session_owners(session_id)
             .any(|candidate| candidate == owner)

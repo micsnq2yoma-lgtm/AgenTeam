@@ -58,6 +58,7 @@ mod credential_permissions;
 pub mod memory_auto_update;
 pub mod memory_evolution;
 mod network_diagnostics;
+pub mod network_resume;
 pub mod notification;
 pub mod notification_badge;
 pub mod perf_trace;
@@ -1736,7 +1737,10 @@ pub fn run() {
                 // become Task authority before timers rebuild, and Goal recovery
                 // starts only after the shared control plane/timers are ready.
                 cron_task::initialize_cron_manager(automation_app_handle.clone()).await;
-                session_goal::initialize_session_goal_manager(automation_app_handle).await;
+                session_goal::initialize_session_goal_manager(automation_app_handle.clone()).await;
+                // After Task and Goal startup recovery: continue what a
+                // restricted-mode lock interrupted before this restart.
+                network_resume::resume_after_restart(automation_app_handle).await;
             });
             ulog_info!("[App] Automation control-plane initialization scheduled");
 

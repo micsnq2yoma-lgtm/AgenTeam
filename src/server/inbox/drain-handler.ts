@@ -20,7 +20,7 @@ import type { PendingInboxMessage, DrainResponse, InboxTurnMeta } from './types'
 import type { SessionEvent } from './session-event';
 import type { DispatchGuard } from '../session-core/turn-queue';
 import type { InboxAdmissionResult } from '../session-engine/types';
-import { buildTaskCommentReminder } from '../../shared/systemReminder';
+import { buildNetworkResumeReminder, buildTaskCommentReminder } from '../../shared/systemReminder';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
 
 function nowIsoFromMessage(msg: PendingInboxMessage): string {
@@ -72,6 +72,13 @@ export function buildSessionEventPrompt(msg: PendingInboxMessage): string {
       replyContext: msg.sessionEvent.replyContext,
       visibleUserMessage: msg.text,
     });
+  }
+  if (msg.sessionEvent?.type === 'network.resume') {
+    if (msg.kind !== 'event' || msg.replyBack || msg.networkReturn
+      || msg.toSessionId !== msg.sessionEvent.targetSessionId) {
+      throw new Error('Invalid network resume transport identity');
+    }
+    return buildNetworkResumeReminder();
   }
   if (msg.sessionEvent) {
     return renderSessionEventPrompt(msg.sessionEvent);

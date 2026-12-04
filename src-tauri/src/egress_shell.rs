@@ -50,6 +50,16 @@ async fn retire_business_work(app: &tauri::AppHandle) {
         .state::<crate::sidecar::ManagedSidecarManager>()
         .inner()
         .clone();
+    // Read which conversations were mid-turn before any Sidecar stops:
+    // retiring a process clears its activity.
+    let activity = app
+        .state::<std::sync::Arc<crate::session_activity::SessionActivityRegistry>>()
+        .snapshot();
+    let mut interrupted = crate::network_resume::interrupted_sessions(
+        &activity,
+        &sidecars,
+        crate::session_visibility::session_born_on_desktop,
+    );
     let retire_sidecars = tauri::async_runtime::spawn_blocking(move || {
         crate::sidecar::begin_app_exit_shutdown()?;
         crate::sidecar::stop_all_sidecars(&sidecars, "egress-restriction")
@@ -66,6 +76,12 @@ async fn retire_business_work(app: &tauri::AppHandle) {
             scheduler.shutdown_for_egress_restriction(),
             recording.stop_for_app_exit(),
         );
+        if let Ok(paused) = &goals {
+            interrupted.goals.extend(paused.iter().cloned());
+        }
+        if let Ok(replay) = &tasks {
+            interrupted.tasks.extend(replay.iter().cloned());
+        }
         if goals.is_ok() && tasks.is_ok() && capture.is_ok() {
             break;
         }
@@ -77,6 +93,8 @@ async fn retire_business_work(app: &tauri::AppHandle) {
         );
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
+    interrupted.captured_at_ms = chrono::Utc::now().timestamp_millis();
+    crate::network_resume::save(interrupted);
     // The ordinary exit path also drains all process owners before relaunch.
     let retired = retire_sidecars
         .await

@@ -291,6 +291,8 @@ Task、Goal、Agent Channel、Memory、Heartbeat 等领域使用自己的通知/
 
 ### 6.5 App 级会话活动
 
+网络中断后的自动续跑读取这里的运行状态，规则见 [网络中断后的续跑](network_interruption_resume.md)。
+
 `SessionActivityRegistry` 是与 SidecarManager 同层的 Rust managed state。SessionEngine 在 Runtime 生命周期与人工请求变化时读取 adapter 的 live snapshot 和真实 terminal，使用现有 Node → Rust Management API 的 `POST /api/session/activity` 顺序上报。上报失败记录日志，执行流程继续。Desktop、IM、定时任务、Goal 和 Companion 共用这条路径。
 
 SidecarManager 为当前进程的逻辑会话绑定分配专用凭据，Runtime 子进程不继承。Rust 在生命周期锁内从凭据解析 Product Session 与 generation，并更新 Registry。请求体只传活动状态。Sidecar 退役清除该 generation 的运行类状态。pending 槽转为同一会话的正式 ID 时沿用凭据并迁移活动。

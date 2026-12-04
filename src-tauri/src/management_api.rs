@@ -129,6 +129,25 @@ async fn session_activity_handler(
     (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})))
 }
 
+/// `network_resume` decides; Channel conversations get a notification here.
+async fn session_network_interrupted_handler(
+    headers: HeaderMap,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (Some(session_id), Some(manager)) = (usage_reporter_session(&headers), get_sidecar_state())
+    else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
+    };
+    let kind = crate::network_resume::network_interrupted(
+        crate::logger::get_app_handle(),
+        manager,
+        &session_id,
+    );
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"ok": true, "kind": kind})),
+    )
+}
+
 /// Resolve the reporting Session from its activity credential. The lookup
 /// takes the SidecarManager lock briefly; no disk IO happens under it.
 fn usage_reporter_session(headers: &HeaderMap) -> Option<String> {
@@ -449,6 +468,12 @@ pub async fn start_management_api() -> Result<u16, String> {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
+        // A desktop turn ended with a network error: may the Sidecar wait for
+        // the network and continue it? Identity from the activity credential.
+        .route(
+            "/api/session/network-interrupted",
+            post(session_network_interrupted_handler),
+        )
         // Usage ledger (usage_ledger.rs). Identity comes
         // from the Session activity credential, never from the payload.
         .route(
