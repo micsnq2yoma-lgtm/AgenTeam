@@ -35,7 +35,7 @@
 | CLIProxy prepare | `node scripts/prepare-cliproxy.mjs win32-x64` 从新主机下载 8.0.79 制品并通过构建期签名/摘要校验 |
 | 本地 JS | 改动涉及的 node 测试 23/23、vitest 70/70；Cuse 相关 80 项 79 通过、1 项 macOS 条件跳过；`test:classification` 通过 |
 | 正式 CI | [47249651214](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47249651214)（`e60c03cc0`）success：cargo test（含新增信任根、迁移、主机测试）与 clippy 红线、typecheck/lint/tests/build smoke、Windows cargo check 通过；macOS CLIProxy lifecycle 按条件跳过，不记为 macOS 通过。首轮 [47247965123](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47247965123) 因上述 `:443` 断言失败 1 项（1806 通过） |
-| 桌面手动 | 待验证（见下） |
+| 桌面手动 | 未验证。`agtest` 账户隔离安装与启动通过（与 0.7.7 共存、独立数据目录，日志 `[cliproxy] component update phase=ready target=8.0.79`）；UI 内启用 Managed Codex / CLIProxy 未完成，因委派会话运行在隐藏窗口站桌面无法操作，详见 cloud_speech/delivery/S5.md |
 
 ### 升级迁移（偏离交接的补充）
 
@@ -43,7 +43,7 @@
 
 ### 未验证
 
-- 全新数据目录下安装/修复 Managed Codex、CLIProxy 首次启用与更新、旧状态迁移的真实桌面流程（待另一 Windows 账户实测）。
+- 全新数据目录下安装/修复 Managed Codex、CLIProxy 首次启用与更新、旧状态迁移的真实桌面流程：用户将按 `workspace/s5-speech/desktop-verification-checklist.md` 自行验收。
 - macOS 任何平台流程（无 Mac 环境；CI macOS 作业条件跳过）。
 - 已发布的旧客户端继续从 `download.myagents.io` 下载，属预期，未做兼容处理。
 
