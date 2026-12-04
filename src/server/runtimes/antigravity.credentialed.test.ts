@@ -12,7 +12,7 @@ function decodeShellText(buffer: Buffer): string {
   return text.trim();
 }
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "runs a workspace file edit with full access and resumes under ordinary approvals",
   async () => {
     const runtime = new AntigravityRuntime();
@@ -43,7 +43,7 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   150_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "approves once, cancels an approval and resumes native history across processes",
   async () => {
     const runtime = new AntigravityRuntime();
@@ -123,7 +123,7 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   280_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "injects one session-local MCP process and revokes it on resume",
   async () => {
     const { writeFile } = await import("node:fs/promises");
@@ -230,7 +230,7 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   210_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "asks a native question and scopes an authenticated HTTP tool to one of two sessions",
   async () => {
     const { createServer } = await import("node:http");

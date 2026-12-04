@@ -65,7 +65,7 @@ describe('effective MCP observer owns every asynchronous completion', () => {
 
   it('keeps a selected server visible when configuration fails before SDK installation', async () => {
     setCurrentMcpServers([{ id: 'broken', name: 'Broken', isBuiltin: false, type: 'http',
-      url: 'https://example.invalid/{{MYAGENTS_TEST_MISSING_MCP_ENV}}/mcp' }]);
+      url: 'https://example.invalid/{{AGENTEAM_TEST_MISSING_MCP_ENV}}/mcp' }]);
     await install(query(async () => []), 'before-build');
     expect(getBuiltinMcpEffectiveSnapshot()?.servers).toEqual([
       expect.objectContaining({ id: 'broken', desired: true, state: 'failed', errorCode: 'MCP_CONFIG_INVALID' }),

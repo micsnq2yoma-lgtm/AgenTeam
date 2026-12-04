@@ -231,7 +231,7 @@ tauri = { version = "=2.11.2", features = ["test"] }
 debug = "line-tables-only"
 incremental = true
 
-# Paired with the exact JS API repair; see vendor/tauri/MYAGENTS_PATCH.md.
+# Paired with the exact JS API repair; see vendor/tauri/AGENTEAM_PATCH.md.
 [patch.crates-io]
 tauri = { path = "../vendor/tauri" }
 # Native AppKit quit must reach the same cancellable ExitRequested owner.

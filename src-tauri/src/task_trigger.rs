@@ -1968,13 +1968,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn command_runner_excludes_parent_secrets_and_sets_utf8_baseline() {
-        const SENTINEL: &str = "MYAGENTS_DETECTOR_SECRET_SENTINEL";
+        const SENTINEL: &str = "AGENTEAM_DETECTOR_SECRET_SENTINEL";
         let previous = std::env::var_os(SENTINEL);
         std::env::set_var(SENTINEL, "must-not-leak");
         let app = tauri::test::mock_app();
         let dir = tempdir().unwrap();
         let script = concat!(
-            "if [ -z \"${MYAGENTS_DETECTOR_SECRET_SENTINEL+x}\" ] ",
+            "if [ -z \"${AGENTEAM_DETECTOR_SECRET_SENTINEL+x}\" ] ",
             "&& [ \"$PYTHONUTF8\" = 1 ] ",
             "&& [ \"$PYTHONIOENCODING\" = utf-8 ] ",
             "&& [ -n \"$PATH\" ]; then ",

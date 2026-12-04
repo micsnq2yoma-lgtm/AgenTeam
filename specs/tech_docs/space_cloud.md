@@ -25,14 +25,14 @@ Renderer 不持有 session/agent token，不直接访问 Cloud Worker。跨两�
 
 Space 是 build-time capability：
 
-- `src-tauri/build.rs` 只转发 `MYAGENTS_SPACE_*` 白名单；
+- `src-tauri/build.rs` 只转发 `AGENTEAM_SPACE_*` 白名单；
 - production origin 必须是无 credential、无 path/query/fragment 的 HTTPS origin；
 - release build 不携带 Dev origin；
 - `cmd_space_get_capability` 返回 Rust 当前可用的 baked origin，Renderer 还要叠加隐藏开发者开关 `config.teamSpaceDevGate !== false`；该开关默认开启，Rust Connector 使用相同的显式 false 才关闭语义。旧实验室字段 `teamSpaceEnabled` 不再读取，升级用户无需手动开启；显式开发者关闭继续由 config.json 持久化；
 - `config.spaceEnvironment` 只能在构建中已经烘焙的 production/dev origin 间选择；
 - 所有请求通过 `space_build_capability()` / `space_base_url()` 解析 origin，不能硬编码或让用户输入任意 URL。
 
-debug/test 可以通过 `MYAGENTS_SPACE_MOCK_DATA=true` 使用 Rust owner 的 deterministic mock。mock 不读取真实 Space session、不访问生产服务，也不能在 Renderer 建第二套假数据路径。
+debug/test 可以通过 `AGENTEAM_SPACE_MOCK_DATA=true` 使用 Rust owner 的 deterministic mock。mock 不读取真实 Space session、不访问生产服务，也不能在 Renderer 建第二套假数据路径。
 
 ## 3. Desktop 模块边界
 

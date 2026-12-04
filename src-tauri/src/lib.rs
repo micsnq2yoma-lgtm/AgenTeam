@@ -154,9 +154,9 @@ enum NavDecision {
 // duplicating the actual Theme palette or material system in Rust.
 const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
 const THEME_BOOTSTRAP_DARK_PAPER: Color = Color(26, 22, 20, 255);
-const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__MYAGENTS_APPEARANCE_MODE__";
-const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__MYAGENTS_BOOTSTRAP_RUN_ID__";
-const THEME_BOOTSTRAP_WINDOW_LABEL_MARKER: &str = "__MYAGENTS_WINDOW_LABEL__";
+const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__AGENTEAM_APPEARANCE_MODE__";
+const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__AGENTEAM_BOOTSTRAP_RUN_ID__";
+const THEME_BOOTSTRAP_WINDOW_LABEL_MARKER: &str = "__AGENTEAM_WINDOW_LABEL__";
 const THEME_BOOTSTRAP_SCRIPT_TEMPLATE: &str =
     include_str!("../../src/renderer/theme/native-bootstrap-script.js");
 
@@ -1905,7 +1905,7 @@ pub fn run() {
         .expect("error while building tauri application");
 
     // Native AppKit quit reaches ExitRequested through the paired Tao/runtime
-    // patch (vendor/tao/MYAGENTS_PATCH.md). LoopDestroyed/Exit is already final
+    // patch (vendor/tao/AGENTEAM_PATCH.md). LoopDestroyed/Exit is already final
     // and cannot provide confirmation or recording-finalization cancellation.
     app.run(move |_app_handle, event| {
         match event {

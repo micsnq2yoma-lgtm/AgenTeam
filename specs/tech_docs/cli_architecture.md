@@ -104,9 +104,9 @@ App 启动时生成进程生命周期内的内部 CLI capability，并自动注�
 设置页返回当前平台的 launcher、外部指南绝对路径与瞬时 `skillReady`，并生成一个“发送给其他 AI 的 Prompt”。页面展示使用 `<token>` 占位；只有用户主动点击复制且外部调用已开启、token 可用时，复制内容才即时注入真实 `AGENTEAM_API_TOKEN`。指南目录位于 `~/.myagents/skills` 之外，避免进入 global skill inventory 或投影到 Workspace。Rust 在 App 启动预检及设置 owner 命令中按内置字节幂等收敛该文件；内容过期会由当前 App 版本覆盖，父目录若是 symlink / Windows reparse point 则 fail closed。指南同步失败只令 `skillReady=false`，不阻断策略读取、关闭或 token 重置。
 - **显式覆盖**：Node CLI parser 最后解析 `--port`，所以命令行值高于 Rust 保留或补入的环境值
 
-Session-scoped CLI 对每个 Admin 请求附加 `x-myagents-session-id`；通用 Sidecar 入口通过
+Session-scoped CLI 对每个 Admin 请求附加 `x-agenteam-session-id`；通用 Sidecar 入口通过
 `SessionEngine.currentSessionContext()` 和共享 `cli-session-scope.ts` 校验，不按 Runtime 分支。
-Renderer 的日志关联使用独立的 `x-myagents-log-session-id`，不提供 CLI 执行身份；Global / Session 落点由 Rust owner 路由确定，不受当前活跃 Chat 的日志关联影响。
+Renderer 的日志关联使用独立的 `x-agenteam-log-session-id`，不提供 CLI 执行身份；Global / Session 落点由 Rust owner 路由确定，不受当前活跃 Chat 的日志关联影响。
 错误 Session/Global 落点在业务 handler 前拒绝，缺失/非法端口在 CLI 发 HTTP 前返回结构化
 scope 错误。普通无 Session 身份的外部 CLI 保留全局管理行为。顶层 `--version` 与 `version`
 进入同一路由，`--help` 仍可本地运行。构建后的 CLI fixture 覆盖两 Session 的 current/task/goal、

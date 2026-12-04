@@ -559,7 +559,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                   'Content-Type': 'application/json',
                   ...(process.env.AGENTEAM_INTERNAL_CLI_TOKEN
                     ? {
-                        'X-MyAgents-Internal-Cli-Token':
+                        'X-AgenTeam-Internal-Cli-Token':
                           process.env.AGENTEAM_INTERNAL_CLI_TOKEN,
                       }
                     : {}),
@@ -790,7 +790,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                   'Content-Type': 'application/json',
                   ...(process.env.AGENTEAM_INTERNAL_CLI_TOKEN
                     ? {
-                        'X-MyAgents-Internal-Cli-Token':
+                        'X-AgenTeam-Internal-Cli-Token':
                           process.env.AGENTEAM_INTERNAL_CLI_TOKEN,
                       }
                     : {}),

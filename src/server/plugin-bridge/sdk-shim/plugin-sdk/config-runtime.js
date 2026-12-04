@@ -11,7 +11,7 @@ function _w(fn) {
   if (!_warned.has(fn)) { _warned.add(fn); console.warn('[sdk-shim] openclaw/plugin-sdk/config-runtime.' + fn + '() not implemented in Bridge mode'); }
 }
 
-const CONFIG_GLOBAL_KEY = '__MYAGENTS_OPENCLAW_CONFIG__';
+const CONFIG_GLOBAL_KEY = '__AGENTEAM_OPENCLAW_CONFIG__';
 
 function _clone(value) {
   return JSON.parse(JSON.stringify(value));

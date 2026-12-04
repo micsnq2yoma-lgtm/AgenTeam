@@ -567,7 +567,7 @@ async function canShowInternalTopHelp(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-MyAgents-Internal-Cli-Token': token,
+        'X-AgenTeam-Internal-Cli-Token': token,
       },
       body: '{}',
       signal: AbortSignal.timeout(3_000),
@@ -601,7 +601,7 @@ export async function callApi(
       headers: {
         'Content-Type': 'application/json',
         ...(internalToken
-          ? { 'X-MyAgents-Internal-Cli-Token': internalToken }
+          ? { 'X-AgenTeam-Internal-Cli-Token': internalToken }
           : externalToken
             ? { Authorization: `Bearer ${externalToken}` }
             : {}),

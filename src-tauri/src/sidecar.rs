@@ -257,7 +257,7 @@ pub const GLOBAL_SIDECAR_ID: &str = "__global__";
 // This marker is added to all sidecar commands for reliable process identification
 const SIDECAR_MARKER: &str = "--myagents-sidecar";
 const SESSION_DELETE_AUTHORITY_ENV: &str = "AGENTEAM_SESSION_DELETE_AUTHORITY";
-const SESSION_DELETE_AUTHORITY_HEADER: &str = "X-MyAgents-Session-Delete-Authority";
+const SESSION_DELETE_AUTHORITY_HEADER: &str = "X-AgenTeam-Session-Delete-Authority";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidecarProcessRole {
@@ -302,7 +302,7 @@ fn append_sidecar_entrypoint_args(
     crate::process_cleanup::mark_startup_owned_process(cmd);
     cmd.env("AGENTEAM_APP_VERSION", env!("CARGO_PKG_VERSION"));
     cmd.env(
-        "MYAGENTS_APP_BUILD_MODE",
+        "AGENTEAM_APP_BUILD_MODE",
         if cfg!(debug_assertions) {
             "debug"
         } else {
@@ -451,7 +451,7 @@ mod sidecar_process_role_tests {
                 environment.get(std::ffi::OsStr::new("AGENTEAM_APP_VERSION")),
                 Some(&Some(std::ffi::OsStr::new(env!("CARGO_PKG_VERSION")))),
             );
-            assert!(environment.contains_key(std::ffi::OsStr::new("MYAGENTS_APP_BUILD_MODE")));
+            assert!(environment.contains_key(std::ffi::OsStr::new("AGENTEAM_APP_BUILD_MODE")));
         }
         let session_args: Vec<_> = session
             .get_args()

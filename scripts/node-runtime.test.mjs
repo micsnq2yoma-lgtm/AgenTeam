@@ -165,7 +165,7 @@ for (const scenario of ['empty', 'valid-cache', 'wrong-npm', 'missing-npx', 'old
 // Optional local PowerShell path allows running the Windows preparation logic
 // on macOS too. Network, archive extraction and robocopy are isolated fixtures;
 // this does not replace Windows OS / real long-path copying acceptance.
-const powershell = process.env.MYAGENTS_TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe' : 'pwsh');
+const powershell = process.env.AGENTEAM_TEST_PWSH || (process.platform === 'win32' ? 'powershell.exe' : 'pwsh');
 const hasPowershell = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
 for (const scenario of ['valid', 'wrong-npm', 'missing-npx', 'bad-download', 'copy-failure']) {
   test(`Windows preparation with isolated IO: ${scenario}`, { skip: !hasPowershell }, (t) => {

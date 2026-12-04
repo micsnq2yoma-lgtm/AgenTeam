@@ -114,7 +114,7 @@
 
 **Don't.** 不要直接使用 `std::process::Command::new()`；Sidecar / Plugin Bridge 也不能直接 `.spawn()`。启动恢复通过 `process_cleanup::kill_stale_startup_processes()` 验证数据目录和已退出的进程 owner。命令行和安装路径匹配仅用于更新器的残留进程检查。正常 shutdown 由持有 `ChildTree` 的 owner 终止进程。
 
-macOS 原生 Cmd+Q、应用菜单 Quit 和 Dock Quit 必须先投影为可取消的 `RunEvent::ExitRequested`，再复用 App 的确认、录音落盘和精确资源清理。当前 Tao / tauri-runtime-wry 的成对源码补丁见 [`vendor/tao/MYAGENTS_PATCH.md`](../../vendor/tao/MYAGENTS_PATCH.md)；上游 `applicationWillTerminate` / `RunEvent::Exit` 已处于不可取消阶段，不能作为补救清理入口。不要只替换 Quit 菜单，因为 Dock 等同根原生入口仍会绕过。`npm run test:native:quit` 用隔离 AppKit 实例覆盖请求、取消后重发、回调内请求、最后窗口与显式退出/重启码；强杀与 OS 强制终止不在正常退出保证内。
+macOS 原生 Cmd+Q、应用菜单 Quit 和 Dock Quit 必须先投影为可取消的 `RunEvent::ExitRequested`，再复用 App 的确认、录音落盘和精确资源清理。当前 Tao / tauri-runtime-wry 的成对源码补丁见 [`vendor/tao/AGENTEAM_PATCH.md`](../../vendor/tao/AGENTEAM_PATCH.md)；上游 `applicationWillTerminate` / `RunEvent::Exit` 已处于不可取消阶段，不能作为补救清理入口。不要只替换 Quit 菜单，因为 Dock 等同根原生入口仍会绕过。`npm run test:native:quit` 用隔离 AppKit 实例覆盖请求、取消后重发、回调内请求、最后窗口与显式退出/重启码；强杀与 OS 强制终止不在正常退出保证内。
 
 `agenteam-document-worker` 同样走 `process_cmd::new()` + `spawn_tree()`，但它是一 job 一进程的 App-owned 隔离边界，不属于 Sidecar。Manager 必须同时保留 `ChildTree`、stdin 和 active `(jobId, generation)`；4-byte big-endian length + JSON frame 上限 1 MiB，clean EOF 与截断 prefix/payload 必须分开处理，terminal identity 不匹配一律按协议失败。密码不进入 argv/env：只在 start frame 中出现，序列化/接收 buffer 写完即 zeroize。取消先发 exact generation frame，给 Worker 15 秒 cooperative settlement；App shutdown 使用 10 秒 cooperative settlement；超时后 force-stop retained tree，并最多再等 10 秒确认 exact tree 已退出。完整协议见 `document_processing.md`。
 
@@ -418,7 +418,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 
 **Surface.**
 - `withLogContext({ sessionId, tabId, turnId, runtime, requestId, ownerId }, fn)` (`src/server/logger-context.ts`) —— 进入 ALS frame
-- HTTP 中间件从 `X-MyAgents-Tab-Id` / `x-myagents-log-session-id` 头自动起 frame；Renderer 通用请求入口只补日志关联，不写 CLI 执行身份。CLI 日志沿用 `x-myagents-session-id` 回退，其 scope 准入独立校验
+- HTTP 中间件从 `X-AgenTeam-Tab-Id` / `x-agenteam-log-session-id` 头自动起 frame；Renderer 通用请求入口只补日志关联，不写 CLI 执行身份。CLI 日志沿用 `x-agenteam-session-id` 回退，其 scope 准入独立校验
 - SDK turn 用 module-level 的 ambient TLS（`Map<sessionId|ownerId, LogContext>`，**不是** singleton）—— 因为 persistent `messageGenerator` 会 yield 出 ALS frame
 - Runtime adapter 在事件处理路径外层包 `withLogContext({ runtime })`
 - `LogEntry` schema 增 6 个可选 correlation 字段；`console.*` capture 自动注入

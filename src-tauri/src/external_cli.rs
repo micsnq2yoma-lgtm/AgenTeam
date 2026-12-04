@@ -12,7 +12,7 @@ const EXTERNAL_CLI_SKILL_DIR: &str = "external-agenteam-cli";
 const EXTERNAL_CLI_SKILL_FILE: &str = "SKILL.md";
 const EXTERNAL_CLI_SKILL_CONTENT: &str =
     include_str!("../../bundled-guides/external-agenteam-cli/SKILL.md");
-pub const INTERNAL_TOKEN_HEADER: &str = "x-myagents-internal-cli-token";
+pub const INTERNAL_TOKEN_HEADER: &str = "x-agenteam-internal-cli-token";
 pub const INTERNAL_TOKEN_ENV: &str = "AGENTEAM_INTERNAL_CLI_TOKEN";
 
 static INTERNAL_TOKEN: OnceLock<String> = OnceLock::new();

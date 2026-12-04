@@ -16,7 +16,7 @@ export function managementRequestHeaders(): Record<string, string> {
     'Content-Type': 'application/json',
     ...(internalToken ? { [INTERNAL_CLI_TOKEN_HEADER]: internalToken } : {}),
     ...(SIDECAR_GENERATION
-      ? { 'X-MyAgents-Sidecar-Generation': SIDECAR_GENERATION }
+      ? { 'X-AgenTeam-Sidecar-Generation': SIDECAR_GENERATION }
       : {}),
   };
 }
@@ -44,7 +44,7 @@ export async function managementApi(
     headers: {
       ...managementRequestHeaders(),
       ...(requestOptions?.sessionActivityToken
-        ? { 'X-MyAgents-Session-Activity-Token': requestOptions.sessionActivityToken }
+        ? { 'X-AgenTeam-Session-Activity-Token': requestOptions.sessionActivityToken }
         : {}),
     },
   };

@@ -181,8 +181,8 @@ await build({
     // Compile-time version constant. Replaces `process.env.npm_package_version`
     // fallbacks across the codebase so `agenteam version` reports the real
     // shipped build instead of a stale hardcoded string in production.
-    __MYAGENTS_VERSION__: JSON.stringify(PKG_VERSION),
-    __MYAGENTS_BUILD_IDENTITY__: JSON.stringify(BUILD_IDENTITY),
+    __AGENTEAM_VERSION__: JSON.stringify(PKG_VERSION),
+    __AGENTEAM_BUILD_IDENTITY__: JSON.stringify(BUILD_IDENTITY),
   },
   // `postBuild` is our own hook — strip it before handing config to esbuild.
   ...(({ postBuild: _strip, ...rest }) => rest)(cfg),

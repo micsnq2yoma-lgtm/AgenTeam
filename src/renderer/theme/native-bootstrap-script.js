@@ -1,5 +1,5 @@
 (() => {
-  const windowLabel = __MYAGENTS_WINDOW_LABEL__;
+  const windowLabel = __AGENTEAM_WINDOW_LABEL__;
   const describeError = (value) => {
     try {
       if (value && typeof value === 'object') {
@@ -27,8 +27,8 @@
     }
   };
 
-  if (!globalThis.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__ && typeof globalThis.addEventListener === 'function') {
-    globalThis.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__ = true;
+  if (!globalThis.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__ && typeof globalThis.addEventListener === 'function') {
+    globalThis.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__ = true;
     globalThis.addEventListener('error', (event) => {
       const source = event.filename ? ` source=${event.filename}:${event.lineno}:${event.colno}` : '';
       report('renderer-uncaught-error', `${source} error=${describeError(event.error ?? event.message)}`);
@@ -42,7 +42,7 @@
   try {
     const key = 'myagents:theme-bootstrap';
     const runKey = 'myagents:theme-native-bootstrap-run';
-    const runId = __MYAGENTS_BOOTSTRAP_RUN_ID__;
+    const runId = __AGENTEAM_BOOTSTRAP_RUN_ID__;
     if (localStorage.getItem(runKey) === runId) {
       report('theme-native-bootstrap-skipped');
       return;
@@ -78,7 +78,7 @@
     localStorage.setItem(key, JSON.stringify({
       version: 2,
       themeId,
-      appearanceMode: __MYAGENTS_APPEARANCE_MODE__,
+      appearanceMode: __AGENTEAM_APPEARANCE_MODE__,
       themeSelectionExplicit,
     }));
     // initialization_script runs again on reload. Mark this native process

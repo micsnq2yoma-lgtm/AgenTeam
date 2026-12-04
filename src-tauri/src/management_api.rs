@@ -114,7 +114,7 @@ async fn session_activity_handler(
     Json(request): Json<SessionActivityRequest>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let token = headers
-        .get("x-myagents-session-activity-token")
+        .get("x-agenteam-session-activity-token")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| uuid::Uuid::parse_str(value).ok());
     let (Some(token), Some(manager)) = (token, get_sidecar_state()) else {
@@ -152,7 +152,7 @@ async fn session_network_interrupted_handler(
 /// takes the SidecarManager lock briefly; no disk IO happens under it.
 fn usage_reporter_session(headers: &HeaderMap) -> Option<String> {
     let token = headers
-        .get("x-myagents-session-activity-token")
+        .get("x-agenteam-session-activity-token")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| uuid::Uuid::parse_str(value).ok())?;
     get_sidecar_state()?
@@ -222,7 +222,7 @@ async fn model_egress_admission(Query(query): Query<ModelEgressAdmissionQuery>) 
 
 fn request_sidecar_generation(headers: &HeaderMap) -> Result<u64, Json<serde_json::Value>> {
     let generation = headers
-        .get("x-myagents-sidecar-generation")
+        .get("x-agenteam-sidecar-generation")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0);

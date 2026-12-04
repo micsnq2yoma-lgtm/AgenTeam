@@ -130,7 +130,7 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 
 setup、开发构建、macOS/Windows 正式构建、直接 `npm run tauri:dev` 与 CI 统一调用 `scripts/prepare-cliproxy.mjs [platform]`。默认读取仓库 `.github/cliproxy/` 的签名快照，按 source lock 下载 immutable ZIP，校验大小/SHA-256 后写入 `src-tauri/resources/cliproxy-cache/artifacts/<digest>.zip`，再投影到 `resources/cliproxy`。完整缓存可离线复用，损坏缓存重新获取；无需本机发布目录、私钥或 minisign。Rust build.rs 仍检查同一签名信任根、锁定的 source、平台、最低 App 版本、大小和摘要。
 
-只有明确设置 `MYAGENTS_CLIPROXY_DISTRIBUTION_DIR` 时才使用指定的本地签名清单及平台 ZIP；这是离线/组件发布验收入口，缺失或损坏直接报错，不自动改用网络资源。普通客户端构建不读取线上 latest 清单，不受组件线上策略后续变动影响。Linux 没有 CLIProxy 平台产物，遵从 Rust 的平台门槛，不下载该组件。
+只有明确设置 `AGENTEAM_CLIPROXY_DISTRIBUTION_DIR` 时才使用指定的本地签名清单及平台 ZIP；这是离线/组件发布验收入口，缺失或损坏直接报错，不自动改用网络资源。普通客户端构建不读取线上 latest 清单，不受组件线上策略后续变动影响。Linux 没有 CLIProxy 平台产物，遵从 Rust 的平台门槛，不下载该组件。
 
 支持目标缺少资源时构建失败。Windows 的 compile CI 和 macOS 组件测试从 `.github/cliproxy/` 的已签名快照获取 immutable 资源，不需要私钥。快照仅在随包组件或资源策略需要更新时调整，不跟随每次 App 升版。
 
@@ -211,7 +211,7 @@ node scripts/publish-cliproxy-component.mjs /tmp/cliproxy-update/distribution --
 如需更新随包基线，先确保 immutable ZIP 已在线发布，再更新 source lock，并把完整签名清单及签名复制到 `.github/cliproxy/`；普通 prepare/build 会自行下载对应产物。尚未发布的本地组件验收可以显式指定 distribution。只发布线上更新时不用改这些客户端构建输入。
 
 ```sh
-MYAGENTS_CLIPROXY_DISTRIBUTION_DIR=/path/to/distribution ./build_dev.sh --build-only
+AGENTEAM_CLIPROXY_DISTRIBUTION_DIR=/path/to/distribution ./build_dev.sh --build-only
 ```
 
 ## 验证与维护

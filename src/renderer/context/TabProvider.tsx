@@ -826,7 +826,7 @@ function tabCorrelationHeaders(
   sessionId?: string | null,
 ): Record<string, string> {
   return {
-    'X-MyAgents-Tab-Id': tabId,
+    'X-AgenTeam-Tab-Id': tabId,
     ...(sessionId ? { [LOG_SESSION_HEADER]: sessionId } : {}),
   };
 }
@@ -881,7 +881,7 @@ function createApiGetJson(
       {
         headers: {
           ...tabCorrelationHeaders(tabId, sessionId),
-          ...(opts?.historyTrace && { 'X-MyAgents-Request-Id': opts.historyTrace }),
+          ...(opts?.historyTrace && { 'X-AgenTeam-Request-Id': opts.historyTrace }),
         },
         signal: opts?.signal,
       },

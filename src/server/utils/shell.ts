@@ -297,8 +297,8 @@ export function warmupShellPath(): Promise<void> {
 
     warmupInFlight = new Promise<void>((resolve) => {
         const shell = process.env.SHELL || '/bin/zsh';
-        const pathMarker = `__MYAGENTS_PATH_${process.pid}__`;
-        const proxyMarker = `__MYAGENTS_PROXY_${process.pid}__`;
+        const pathMarker = `__AGENTEAM_PATH_${process.pid}__`;
+        const proxyMarker = `__AGENTEAM_PROXY_${process.pid}__`;
         // Compose one shell invocation that captures BOTH the user's PATH and
         // their proxy-related env vars (issue #194). Cheaper than two shell
         // spawns; each var emitted between dedicated markers so we can parse

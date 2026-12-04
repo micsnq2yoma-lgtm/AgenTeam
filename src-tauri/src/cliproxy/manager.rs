@@ -109,7 +109,7 @@ impl<R: tauri::Runtime> CliProxyManager<R> {
             &data,
             bundled,
             env!("CARGO_PKG_VERSION").to_owned(),
-            env!("MYAGENTS_CLAUDE_SDK_VERSION").to_owned(),
+            env!("AGENTEAM_CLAUDE_SDK_VERSION").to_owned(),
         )?;
         let sidecars = app
             .state::<crate::sidecar::ManagedSidecarManager>()

@@ -184,14 +184,14 @@ try {
         terminal,
         documentPreview: readFileSync(documentPath, 'utf8').slice(0, 500),
         keptOutput:
-          process.env.MYAGENTS_KEEP_SMOKE_OUTPUT === '1' ? scratch : undefined,
+          process.env.AGENTEAM_KEEP_SMOKE_OUTPUT === '1' ? scratch : undefined,
       },
       null,
       2,
     ),
   );
 } finally {
-  if (process.env.MYAGENTS_KEEP_SMOKE_OUTPUT !== '1') {
+  if (process.env.AGENTEAM_KEEP_SMOKE_OUTPUT !== '1') {
     rmSync(scratch, { recursive: true, force: true });
   }
 }

@@ -930,7 +930,7 @@ mod tests {
         let executable = executable_dir.join("MyAgents");
         fs::write(
             &executable,
-            "#!/bin/sh\nprintf 'arg=<%s>\\n' \"$@\"\nprintf 'cwd=<%s>\\n' \"$PWD\"\nprintf 'env=<%s>\\n' \"$MYAGENTS_TEST_ENV\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'stderr-line\\n' >&2\nexit 23\n",
+            "#!/bin/sh\nprintf 'arg=<%s>\\n' \"$@\"\nprintf 'cwd=<%s>\\n' \"$PWD\"\nprintf 'env=<%s>\\n' \"$AGENTEAM_TEST_ENV\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'stderr-line\\n' >&2\nexit 23\n",
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -949,7 +949,7 @@ mod tests {
         let mut child = Command::new(&launcher)
             .args(["", "space value", "你好", r"trailing\", "double\"quote"])
             .current_dir(&cwd)
-            .env("MYAGENTS_TEST_ENV", "环境 value")
+            .env("AGENTEAM_TEST_ENV", "环境 value")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

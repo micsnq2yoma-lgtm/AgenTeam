@@ -2350,17 +2350,17 @@ async function main() {
       // Pattern 6 (HTTP request boundary): each request runs inside an ALS
       // frame so any nested console.* call automatically gets correlation
       // fields injected. Renderer-side code (`tauriClient.ts`) attaches
-      // x-myagents-log-session-id / X-MyAgents-Tab-Id; the server generates a
-      // fresh requestId (or honours an inbound `X-MyAgents-Request-Id` from
+      // x-agenteam-log-session-id / X-AgenTeam-Tab-Id; the server generates a
+      // fresh requestId (or honours an inbound `X-AgenTeam-Request-Id` from
       // the Rust proxy if it pre-populated one).
       const incomingRequestId =
-        request.headers.get('x-myagents-request-id') ?? undefined;
+        request.headers.get('x-agenteam-request-id') ?? undefined;
       const requestId = incomingRequestId ?? randomUUIDv4Short();
       const sessionId =
         request.headers.get(LOG_SESSION_HEADER)
         ?? request.headers.get(CLI_SESSION_HEADER)
         ?? undefined;
-      const tabId = request.headers.get('x-myagents-tab-id') ?? undefined;
+      const tabId = request.headers.get('x-agenteam-tab-id') ?? undefined;
       return withLogContext({ requestId, sessionId, tabId }, () =>
         dispatchRequest(request),
       );
@@ -2484,7 +2484,7 @@ async function main() {
         const expectedGeneration =
           process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
-          .get('x-myagents-sidecar-generation')
+          .get('x-agenteam-sidecar-generation')
           ?.trim();
         if (!expectedGeneration || requestedGeneration !== expectedGeneration) {
           return jsonResponse(
@@ -2512,7 +2512,7 @@ async function main() {
         const expectedGeneration =
           process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
-          .get('x-myagents-sidecar-generation')
+          .get('x-agenteam-sidecar-generation')
           ?.trim();
         if (!expectedGeneration || requestedGeneration !== expectedGeneration) {
           return jsonResponse(
@@ -4074,7 +4074,7 @@ async function main() {
         }
         const expectedAuthority = process.env.AGENTEAM_SESSION_DELETE_AUTHORITY;
         const providedAuthority = request.headers.get(
-          'X-MyAgents-Session-Delete-Authority',
+          'X-AgenTeam-Session-Delete-Authority',
         );
         if (!expectedAuthority || providedAuthority !== expectedAuthority) {
           return jsonResponse(

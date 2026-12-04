@@ -21,8 +21,8 @@ use crate::{ulog_error, ulog_info, ulog_warn};
 mod windows_signature;
 
 const CODEX_PROVIDER_ID: &str = "codex-sub";
-pub(crate) const REQUIRED_VERSION: &str = env!("MYAGENTS_MANAGED_CODEX_VERSION");
-pub(crate) const REQUIRED_RUNTIME_SET: &str = env!("MYAGENTS_MANAGED_CODEX_RUNTIME_SET");
+pub(crate) const REQUIRED_VERSION: &str = env!("AGENTEAM_MANAGED_CODEX_VERSION");
+pub(crate) const REQUIRED_RUNTIME_SET: &str = env!("AGENTEAM_MANAGED_CODEX_RUNTIME_SET");
 use crate::first_party_downloads::{
     CODEX_PATH_PREFIX as DOWNLOAD_PATH_PREFIX, CODEX_RUNTIME_SETS_BASE_URL as RUNTIME_SETS_BASE_URL,
     DOWNLOAD_HOST,
