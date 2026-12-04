@@ -85,7 +85,30 @@ pub(crate) struct FrontendSidecarBinding {
 pub(crate) struct SessionProcessSource {
     pub(crate) product_session_id: String,
     pub(crate) workspace_path: PathBuf,
+    /// Some Tab or Companion holds the Sidecar (others may hold it too).
     pub(crate) interactive: bool,
+    /// Only desktop surfaces hold the Sidecar: see [`owners_are_attended_desktop`].
+    pub(crate) attended_desktop: bool,
+}
+
+/// True when every owner of a Sidecar is a desktop surface the user is looking
+/// at (a Tab or the Companion), plus the transient completion owner that only
+/// lets such a turn finish. Any IM/Agent, Task or Goal owner makes the process
+/// shared with unattended work, so capabilities that read private data (mail)
+/// refuse it even when a Tab also holds it. Commands run by a subagent inside
+/// an attended Session share its process and cannot be told apart here.
+pub(crate) fn owners_are_attended_desktop<'a>(
+    owners: impl IntoIterator<Item = &'a SidecarOwner>,
+) -> bool {
+    let mut has_surface = false;
+    for owner in owners {
+        match owner {
+            SidecarOwner::Tab(_) | SidecarOwner::Companion(_) => has_surface = true,
+            SidecarOwner::BackgroundCompletion(_) => {}
+            SidecarOwner::Task(_) | SidecarOwner::Goal(_) | SidecarOwner::Agent(_) => return false,
+        }
+    }
+    has_surface
 }
 
 impl FrontendSidecarBinding {
@@ -396,6 +419,7 @@ impl SidecarManager {
                 interactive: sidecar.owners.iter().any(|owner| {
                     matches!(owner, SidecarOwner::Tab(_) | SidecarOwner::Companion(_))
                 }),
+                attended_desktop: owners_are_attended_desktop(&sidecar.owners),
             })
     }
 
@@ -2960,6 +2984,34 @@ mod completion_claim_tests {
             assert!(manager.sidecars.is_empty());
             assert!(manager.recovering_sidecars.is_empty());
         }
+    }
+
+    #[test]
+    fn only_desktop_surfaces_make_a_sidecar_attended() {
+        use std::collections::HashSet;
+        let set = |owners: &[SidecarOwner]| owners.iter().cloned().collect::<HashSet<_>>();
+        let tab = SidecarOwner::Tab("t".into());
+        let companion = SidecarOwner::Companion("c".into());
+        let done = SidecarOwner::BackgroundCompletion("s".into());
+        assert!(owners_are_attended_desktop(&set(std::slice::from_ref(&tab))));
+        assert!(owners_are_attended_desktop(&set(std::slice::from_ref(&companion))));
+        assert!(owners_are_attended_desktop(&set(&[
+            tab.clone(),
+            done.clone()
+        ])));
+        for shared in [
+            SidecarOwner::Task("task".into()),
+            SidecarOwner::Goal("goal".into()),
+            SidecarOwner::Agent("agent:a:feishu:dm:1".into()),
+        ] {
+            assert!(!owners_are_attended_desktop(&set(&[shared.clone()])));
+            assert!(
+                !owners_are_attended_desktop(&set(&[tab.clone(), shared])),
+                "a Tab also holding the process does not make unattended work attended"
+            );
+        }
+        assert!(!owners_are_attended_desktop(&set(&[done])));
+        assert!(!owners_are_attended_desktop(&set(&[])));
     }
 }
 

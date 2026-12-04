@@ -112,6 +112,44 @@ fn is_managed_codex_runtime_backed_birth(session: &Value) -> bool {
                 == Some(CODEX_SUBSCRIPTION_PROVIDER_ID))
 }
 
+/// Whether a persisted Session was born on the desktop (not from an IM
+/// channel or an automation run such as cron or a Task). Capabilities that read
+/// private data use it together with the live owner check, because an IM or
+/// automation Session opened in a Tab is still driven by that external source.
+/// A Session not yet in `sessions.json` (first turn of a new chat) is judged by
+/// the owner check alone.
+pub(crate) fn session_born_on_desktop(session_id: &str) -> bool {
+    let Some(path) = dirs::home_dir().map(|home| home.join(".agenteam").join("sessions.json"))
+    else {
+        return false;
+    };
+    match fs::read_to_string(path) {
+        Ok(content) => session_born_on_desktop_from_json(session_id, &content),
+        Err(error) if error.kind() == ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn session_born_on_desktop_from_json(session_id: &str, content: &str) -> bool {
+    let Ok(sessions) = serde_json::from_str::<Value>(content.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    let Some(sessions) = sessions.as_array() else {
+        return false;
+    };
+    let Some(session) = sessions
+        .iter()
+        .find(|session| session.get("id").and_then(Value::as_str) == Some(session_id))
+    else {
+        return true;
+    };
+    let scheduled = session
+        .get("cronTaskId")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty());
+    !scheduled && is_desktop_or_unknown_origin(session)
+}
+
 fn is_desktop_or_unknown_origin(session: &Value) -> bool {
     let origin_kind = session
         .get("origin")
@@ -338,5 +376,32 @@ mod tests {
             }),
             temp.path(),
         ));
+    }
+
+    #[test]
+    fn only_desktop_born_sessions_admit_private_data_capabilities() {
+        let content = serde_json::json!([
+            {"id": "desk", "origin": {"kind": "desktop", "surface": "launcher_input"}},
+            {"id": "legacy", "source": "desktop"},
+            {"id": "im", "origin": {"kind": "agent-channel", "surface": "channel_message"}},
+            {"id": "im-legacy", "source": "telegram_private"},
+            {"id": "cron", "origin": {"kind": "automation", "surface": "cron"}},
+            {"id": "task", "origin": {"kind": "automation", "surface": "task"}},
+            {"id": "cron-id", "cronTaskId": "c-1"}
+        ])
+        .to_string();
+        assert!(session_born_on_desktop_from_json("desk", &content));
+        assert!(session_born_on_desktop_from_json("legacy", &content));
+        assert!(
+            session_born_on_desktop_from_json("not-yet-persisted", &content),
+            "a new chat is judged by its live owners"
+        );
+        for refused in ["im", "im-legacy", "cron", "task", "cron-id"] {
+            assert!(
+                !session_born_on_desktop_from_json(refused, &content),
+                "{refused}"
+            );
+        }
+        assert!(!session_born_on_desktop_from_json("desk", "not json"));
     }
 }
