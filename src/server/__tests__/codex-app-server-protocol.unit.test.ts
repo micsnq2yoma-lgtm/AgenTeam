@@ -627,7 +627,15 @@ describe('Codex app-server protocol helpers', () => {
       '-c',
       'cli_auth_credentials_store="file"',
       '-c',
-      'model_provider="myagents_managed_http"',
+      'model_provider="agenteam_managed_http"',
+      '-c',
+      'model_providers.agenteam_managed_http.name="OpenAI"',
+      '-c',
+      'model_providers.agenteam_managed_http.wire_api="responses"',
+      '-c',
+      'model_providers.agenteam_managed_http.requires_openai_auth=true',
+      '-c',
+      'model_providers.agenteam_managed_http.supports_websockets=false',
       '-c',
       'model_providers.myagents_managed_http.name="OpenAI"',
       '-c',
@@ -660,40 +668,45 @@ describe('Codex app-server protocol helpers', () => {
       codexEnv: {},
     });
 
-    expect(launch.modelProvider).toBe('myagents_managed_http');
-    expect(launch.args).toContain('model_provider="myagents_managed_http"');
-    expect(launch.args).toContain(
+    expect(launch.modelProvider).toBe('agenteam_managed_http');
+    expect(launch.args).toContain('model_provider="agenteam_managed_http"');
+    // Threads created before the rename restore this id on a model-less resume.
+    for (const legacy of [
       'model_providers.myagents_managed_http.name="OpenAI"',
-    );
-    expect(launch.args).toContain(
-      'model_providers.myagents_managed_http.wire_api="responses"',
-    );
-    expect(launch.args).toContain(
       'model_providers.myagents_managed_http.requires_openai_auth=true',
+    ]) expect(launch.args).toContain(legacy);
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.name="OpenAI"',
     );
     expect(launch.args).toContain(
-      'model_providers.myagents_managed_http.supports_websockets=false',
+      'model_providers.agenteam_managed_http.wire_api="responses"',
+    );
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.requires_openai_auth=true',
+    );
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.supports_websockets=false',
     );
   });
 
   it('keeps persisted provider identity for model-unknown legacy resumes', () => {
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         undefined,
         undefined,
       ),
-    ).toBe('myagents_managed_http');
+    ).toBe('agenteam_managed_http');
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         'thread-1',
         'gpt-5.6-sol',
       ),
-    ).toBe('myagents_managed_http');
+    ).toBe('agenteam_managed_http');
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         'thread-1',
         undefined,
       ),

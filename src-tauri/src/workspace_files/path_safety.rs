@@ -189,7 +189,15 @@ pub fn resolve_existing_inside_workspace(
     // Canonicalize the candidate. Failure means the path doesn't exist (or is
     // unreadable for permission reasons) — the caller would surface an error
     // either way, so collapse this branch into a uniform "not found".
-    let canonical = fs::canonicalize(&lexical).map_err(|_| "File not found".to_string())?;
+    let canonical = match fs::canonicalize(&lexical) {
+        Ok(canonical) => canonical,
+        // A reference written before `myagents_files/` was moved to
+        // `agenteam_files/` still names the old folder.
+        Err(_) => super::legacy_files_dir::moved_workspace_files_relative(relative)
+            .and_then(|moved| resolve_inside_workspace(workspace_root, &moved).ok())
+            .and_then(|moved| fs::canonicalize(moved).ok())
+            .ok_or_else(|| "File not found".to_string())?,
+    };
 
     if !canonical.starts_with(&canonical_root)
         && !is_trusted_managed_target(&canonical, &trusted_managed_roots())
@@ -2201,6 +2209,22 @@ mod tests {
         let resolved = resolve_existing_inside_workspace(&ws, "foo.txt").unwrap();
         // Both should canonicalize to the same path.
         assert_eq!(resolved, fs::canonicalize(ws.join("foo.txt")).unwrap());
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn resolve_existing_finds_a_moved_workspace_files_reference() {
+        let ws = make_tmp_workspace();
+        fs::create_dir_all(ws.join("agenteam_files/generated_images")).unwrap();
+        fs::write(ws.join("agenteam_files/generated_images/a.png"), "x").unwrap();
+        let resolved =
+            resolve_existing_inside_workspace(&ws, "myagents_files/generated_images/a.png")
+                .unwrap();
+        assert_eq!(
+            resolved,
+            fs::canonicalize(ws.join("agenteam_files/generated_images/a.png")).unwrap()
+        );
+        assert!(resolve_existing_inside_workspace(&ws, "myagents_files/missing.png").is_err());
         let _ = fs::remove_dir_all(&ws);
     }
 

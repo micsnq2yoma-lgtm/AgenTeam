@@ -1086,6 +1086,11 @@ pub fn run() {
             // deterministic launchers pointing back to this executable. A
             // failure must not brick the Desktop; Sidecar admission retries
             // this same reconciler and fails closed before any Agent starts.
+            // Workspaces created before the rename keep tool output in
+            // `myagents_files/`; move it once so new and old files live together.
+            tauri::async_runtime::spawn_blocking(
+                workspace_files::legacy_files_dir::move_legacy_files_dirs_in_known_workspaces,
+            );
             tauri::async_runtime::spawn_blocking(|| {
                 match cli::ensure_launcher() {
                     Ok(true) => ulog_info!("[cli] Reconciled HOME launchers"),

@@ -1,4 +1,4 @@
-import { WORKSPACE_FILES_DIRS } from '../shared/workspaceFilesDir';
+import { WORKSPACE_FILES_DIRS, movedWorkspaceFilesPath } from '../shared/workspaceFilesDir';
 import { createMemoryUpdateDispatchGuard } from './session-engine/memory-update-admission';
 import { logsExportZipName } from './logs-export';
 import { hasRecentSessionActivity } from './session-core/session-activity-policy';
@@ -4601,7 +4601,9 @@ async function main() {
           }
 
           // Security: allow reading from workspace/{agenteam_files,myagents_files}/{generated_images,temp}/ or legacy paths
-          const resolvedPath = resolve(imagePath);
+          const requestedImagePath = resolve(imagePath);
+          const movedImagePath = existsSync(requestedImagePath) ? undefined : movedWorkspaceFilesPath(requestedImagePath);
+          const resolvedPath = movedImagePath && existsSync(movedImagePath) ? movedImagePath : requestedImagePath;
           const legacyDir = join(homedir(), '.agenteam', 'generated');
           const legacyDirSep = legacyDir.endsWith(sep)
             ? legacyDir
@@ -4677,7 +4679,9 @@ async function main() {
           }
 
           // Security: allow reading from workspace/{agenteam_files,myagents_files}/generated_audio/ or legacy paths
-          const resolvedPath = resolve(audioPath);
+          const requestedAudioPath = resolve(audioPath);
+          const movedAudioPath = existsSync(requestedAudioPath) ? undefined : movedWorkspaceFilesPath(requestedAudioPath);
+          const resolvedPath = movedAudioPath && existsSync(movedAudioPath) ? movedAudioPath : requestedAudioPath;
           const legacyAudioDir = join(
             homedir(),
             '.agenteam',

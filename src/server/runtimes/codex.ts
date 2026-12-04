@@ -308,7 +308,14 @@ function summarizeCodexErrorForLog(error: unknown): string {
 
 const CODEX_PROJECT_DOC_FALLBACK_CONFIG = 'project_doc_fallback_filenames=["CLAUDE.md"]';
 const CODEX_FILE_AUTH_CONFIG = 'cli_auth_credentials_store="file"';
-const MANAGED_CODEX_HTTP_PROVIDER_ID = 'myagents_managed_http';
+const MANAGED_CODEX_HTTP_PROVIDER_ID = 'agenteam_managed_http';
+/**
+ * Provider id written into threads created before the rename. A resume without
+ * a model snapshot lets Codex restore the thread's own provider (see
+ * resolveCodexThreadModelProvider), so the old id stays declared with the same
+ * settings instead of rewriting Codex's thread files.
+ */
+const LEGACY_MANAGED_CODEX_HTTP_PROVIDER_ID = 'myagents_managed_http';
 export type CodexMcpStartupState = 'starting' | 'ready' | 'failed' | 'cancelled';
 
 export interface CodexMcpStartupStatusNotification {
@@ -866,10 +873,12 @@ export function buildCodexAppServerLaunchConfig(args: {
     codexArgs.push('-c', CODEX_FILE_AUTH_CONFIG);
     modelProvider = MANAGED_CODEX_HTTP_PROVIDER_ID;
     pushCodexConfigArg(codexArgs, 'model_provider', tomlString(modelProvider));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.name`, tomlString('OpenAI'));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.wire_api`, tomlString('responses'));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.requires_openai_auth`, 'true');
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.supports_websockets`, 'false');
+    for (const providerId of [MANAGED_CODEX_HTTP_PROVIDER_ID, LEGACY_MANAGED_CODEX_HTTP_PROVIDER_ID]) {
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.name`, tomlString('OpenAI'));
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.wire_api`, tomlString('responses'));
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.requires_openai_auth`, 'true');
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.supports_websockets`, 'false');
+    }
     const mcpConfig = buildManagedCodexMcpConfigArgs(args.mcpServers, args.codexEnv);
     codexArgs.push(...mcpConfig.args);
     mcpServerNames = mcpConfig.serverNames;
