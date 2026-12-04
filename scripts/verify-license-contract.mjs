@@ -60,7 +60,7 @@ requireEqual(
 );
 requireContains('Cargo package version', cargo, `version = "${expectedVersion}"`);
 requireContains('Cargo package license', cargo, `license = "${expectedLicense}"`);
-requireContains('Cargo.lock root package version', cargoLock, `name = "myagents"\nversion = "${expectedVersion}"`);
+requireContains('Cargo.lock root package version', cargoLock, `name = "agenteam-desktop"\nversion = "${expectedVersion}"`);
 requireContains('AGPL license text', license, 'GNU AFFERO GENERAL PUBLIC LICENSE');
 requireContains('AGPL version text', license, 'Version 3, 19 November 2007');
 requireEqual(

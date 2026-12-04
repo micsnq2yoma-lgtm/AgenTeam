@@ -5,7 +5,7 @@ use super::crypto::private_roots;
 use super::identity::{NetworkIdentity, PeerIdentity};
 use super::jwt::VerifiedPeer;
 use super::NetworkError;
-use myagents_agent_network_protocol::{budget, BusinessObject, DeviceScope};
+use agenteam_agent_network_protocol::{budget, BusinessObject, DeviceScope};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -531,7 +531,7 @@ mod tests {
     use super::*;
     #[test]
     fn concurrent_responses_wait_for_credit_without_retiring_the_pair() {
-        use myagents_agent_network_protocol::{decode_tls_frame, Outcome, RpcResponse};
+        use agenteam_agent_network_protocol::{decode_tls_frame, Outcome, RpcResponse};
         let (sender, mut receiver, send_sequence, mut receive_sequence) =
             super::super::channel::tests::ready_pair();
         let channel = sender.id.clone();
@@ -631,7 +631,7 @@ mod tests {
             .memory
             .reserve(budget("connectorBytes") - pairs.buffered_bytes())
             .unwrap();
-        let object = BusinessObject::Response(myagents_agent_network_protocol::RpcResponse {
+        let object = BusinessObject::Response(agenteam_agent_network_protocol::RpcResponse {
             version: 1,
             sender_sequence: 1,
             op_id: uuid::Uuid::new_v4().to_string(),

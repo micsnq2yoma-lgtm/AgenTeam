@@ -1,7 +1,7 @@
 //! Connection-scoped invocation/permit correlation. Execution and history stay
 //! with the original owners; this registry neither schedules nor replays work.
 use super::{calls::Control, policy::LocalPolicy, NetworkError};
-use myagents_agent_network_protocol::{
+use agenteam_agent_network_protocol::{
     budget, remote_deadline, BusinessError, ClientMessage, ConnectionScope, DeviceScope,
     Invocation, Outcome, RpcResponse, ServerMessage,
 };
@@ -119,8 +119,8 @@ impl Incoming {
         // owner. Reserve it while that cold preparation is still pending.
         let retained = if matches!(
             &invocation.operation,
-            myagents_agent_network_protocol::Operation::Start(_)
-                | myagents_agent_network_protocol::Operation::Send(_)
+            agenteam_agent_network_protocol::Operation::Start(_)
+                | agenteam_agent_network_protocol::Operation::Send(_)
         ) {
             encoded_len * 2
         } else {
@@ -406,7 +406,7 @@ pub(crate) fn error_outcome(error: NetworkError) -> Outcome {
 mod tests {
     use super::super::policy::MountPolicy;
     use super::*;
-    use myagents_agent_network_protocol::{AgentParams, Operation, VerifiedCaller};
+    use agenteam_agent_network_protocol::{AgentParams, Operation, VerifiedCaller};
     fn scope(device: &str) -> DeviceScope {
         DeviceScope {
             service_id: "00000000-0000-0000-0000-000000000001".into(),

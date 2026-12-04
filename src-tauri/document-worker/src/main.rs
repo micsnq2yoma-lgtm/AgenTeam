@@ -96,7 +96,7 @@ impl<W: io::Write> pipeline::PipelineEvents for PipelineReporter<'_, W> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("myagents-document-worker protocol failure: {error}");
+        eprintln!("agenteam-document-worker protocol failure: {error}");
         std::process::exit(2);
     }
 }

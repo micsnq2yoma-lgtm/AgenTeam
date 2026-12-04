@@ -456,9 +456,9 @@ impl DocumentProcessingManager {
             .map_err(|error| format!("Failed to protect document-processing store: {error}"))?;
         let resource_dir = resource_root.join("document-processing").join("v1");
         let worker_name = if cfg!(windows) {
-            "myagents-document-worker.exe"
+            "agenteam-document-worker.exe"
         } else {
-            "myagents-document-worker"
+            "agenteam-document-worker"
         };
         let worker_path = resource_dir.join(worker_name);
         let manifest_path = resource_dir.join("manifest.json");

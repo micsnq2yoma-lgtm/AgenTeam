@@ -100,7 +100,7 @@ Write-Host ""
 # 只结束此 Debug 输出启动的旧进程，避免影响已安装的 MyAgents。
 Write-ColorOutput "[准备] 检查旧 Debug 进程..." "Blue"
 
-$debugExecutablePath = Join-Path $PROJECT_DIR "src-tauri/target/x86_64-pc-windows-msvc/debug/myagents.exe"
+$debugExecutablePath = Join-Path $PROJECT_DIR "src-tauri/target/x86_64-pc-windows-msvc/debug/agenteam-desktop.exe"
 $appProcesses = Get-Process -Name "MyAgents" -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and [string]::Equals($_.Path, $debugExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)
 }
@@ -300,7 +300,7 @@ try {
 
 # 查找输出
 $DEBUG_DIR = Join-Path $PROJECT_DIR "src-tauri/target/x86_64-pc-windows-msvc/debug"
-$EXE_PATH = Join-Path $DEBUG_DIR "myagents.exe"
+$EXE_PATH = Join-Path $DEBUG_DIR "agenteam-desktop.exe"
 $BUNDLE_DIR = Join-Path $DEBUG_DIR "bundle/nsis"
 $SETUP_EXE = if ($BundleNsis) {
     Get-ChildItem -Path $BUNDLE_DIR -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1

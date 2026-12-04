@@ -2,7 +2,7 @@
 //! these revisions are preconditions for a fresh final permit, never permission.
 use super::transport::{NetworkRoute, NetworkTransport};
 use super::NetworkError;
-use myagents_agent_network_protocol::{budget, DeviceScope};
+use agenteam_agent_network_protocol::{budget, DeviceScope};
 use serde_json::Value;
 use std::collections::HashMap;
 

@@ -104,7 +104,7 @@ test("build fingerprint is deterministic and invalidates source or metadata chan
 
 function createPreparedBundle(root, fingerprint, architecture = "arm64") {
   const files = {
-    worker: "myagents-document-worker",
+    worker: "agenteam-document-worker",
     onnxRuntime: "native/onnxruntime.dylib",
     pdfium: "native/pdfium.dylib",
     detectorModel: "models/det.onnx",

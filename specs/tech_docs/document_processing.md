@@ -25,7 +25,7 @@ agenteam CLI bundle
   -> current Sidecar /api/admin/anydoc/*
   -> Rust loopback Management API /api/document/*
   -> App-global DocumentProcessingManager
-  -> one-job myagents-document-worker (ChildTree)
+  -> one-job agenteam-document-worker (ChildTree)
   -> AnyDoc / pdf-inspector / PDFium / PP-OCRv6 Small
 ```
 

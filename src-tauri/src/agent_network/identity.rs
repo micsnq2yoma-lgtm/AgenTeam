@@ -9,7 +9,7 @@ use super::crypto::{
 use super::jwt::{AccessClaims, AccountVerifier, VerifiedPeer};
 use super::NetworkError;
 use super::account::AccountOperation;
-use myagents_agent_network_protocol::{budget, IdentityState};
+use agenteam_agent_network_protocol::{budget, IdentityState};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, LazyLock};
@@ -130,7 +130,7 @@ impl NetworkIdentity {
                 None,
             )
             .await?;
-        myagents_agent_network_protocol::validate_identity_state(&value)
+        agenteam_agent_network_protocol::validate_identity_state(&value)
             .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;
         let state: IdentityState = serde_json::from_value(value)
             .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;
@@ -182,7 +182,7 @@ impl NetworkIdentity {
                 None,
             )
             .await?;
-        myagents_agent_network_protocol::validate_identity_state(&state_value)
+        agenteam_agent_network_protocol::validate_identity_state(&state_value)
             .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;
         let state: IdentityState = serde_json::from_value(state_value)
             .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;

@@ -273,7 +273,7 @@ pub async fn start_management_api() -> Result<u16, String> {
             "/api/agent-network/return",
             post(agent_network_return_handler)
                 .layer(DefaultBodyLimit::max(
-                    myagents_agent_network_protocol::budget("objectBytes"),
+                    agenteam_agent_network_protocol::budget("objectBytes"),
                 ))
                 .layer(middleware::from_fn(agent_network_body_budget)),
         )
@@ -289,7 +289,7 @@ pub async fn start_management_api() -> Result<u16, String> {
             "/api/agent-network/invoke",
             post(agent_network_invoke_handler)
                 .layer(DefaultBodyLimit::max(
-                    myagents_agent_network_protocol::budget("objectBytes"),
+                    agenteam_agent_network_protocol::budget("objectBytes"),
                 ))
                 .layer(middleware::from_fn(agent_network_body_budget)),
         )
@@ -1089,7 +1089,7 @@ async fn agent_network_body_budget(request: Request, next: Next) -> Response {
         let Some(size) = bytes.len().checked_add(chunk.len()) else {
             return failure("MESSAGE_TOO_LARGE");
         };
-        if size > myagents_agent_network_protocol::budget("objectBytes") {
+        if size > agenteam_agent_network_protocol::budget("objectBytes") {
             return failure("MESSAGE_TOO_LARGE");
         }
         if allocation.resize(size.saturating_mul(2)).is_err()

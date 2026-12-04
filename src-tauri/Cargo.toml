@@ -1,5 +1,5 @@
 [package]
-name = "myagents"
+name = "agenteam-desktop"
 version = "0.7.3"
 description = "AgenTeam — Focus Your Attention on Valuable Things."
 authors = ["AgenTeam contributors"]
@@ -33,7 +33,7 @@ serde = { version = "1.0", features = ["derive"] }
 url = "2"
 percent-encoding = "2"
 log = "0.4"
-myagents-agent-network-protocol = { path = "agent-network-protocol" }
+agenteam-agent-network-protocol = { path = "agent-network-protocol" }
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }
 rustls-pemfile = "2.2"
 rustls-platform-verifier = "=0.6.2"

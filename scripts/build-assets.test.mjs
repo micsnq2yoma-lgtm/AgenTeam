@@ -74,7 +74,7 @@ test('development builds preserve Cargo source freshness and executable reuse', 
 });
 
 test('Rust cleanup is explicit, scoped to local target, and supports Cargo dry-run', () => {
-  assert.equal(scripts['clean:rust:app'], 'cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target --profile dev -p myagents');
+  assert.equal(scripts['clean:rust:app'], 'cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target --profile dev -p agenteam-desktop');
   assert.equal(scripts['clean:rust'], 'cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target');
   for (const file of ['build_dev.sh', 'build_dev_win.ps1', 'build_dev_linux.sh', 'build_linux.sh']) {
     assert.doesNotMatch(read(file), /cargo clean|npm run clean:rust/);

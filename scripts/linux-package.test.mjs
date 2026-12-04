@@ -44,8 +44,8 @@ if [ "$1" = --version ]; then echo ${toolchain.npm}; fi
 case "$*" in
   *--debug*)
     mkdir -p src-tauri/target/x86_64-unknown-linux-gnu/debug
-    printf '#!/bin/sh\\necho app-started >> "$TEST_CALLS"\\n' > src-tauri/target/x86_64-unknown-linux-gnu/debug/myagents
-    chmod +x src-tauri/target/x86_64-unknown-linux-gnu/debug/myagents ;;
+    printf '#!/bin/sh\\necho app-started >> "$TEST_CALLS"\\n' > src-tauri/target/x86_64-unknown-linux-gnu/debug/agenteam-desktop
+    chmod +x src-tauri/target/x86_64-unknown-linux-gnu/debug/agenteam-desktop ;;
   *--bundles*)
     mkdir -p src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb
     touch src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/MyAgents_0.4.17_amd64.deb ;;

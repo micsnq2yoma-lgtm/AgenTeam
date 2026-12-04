@@ -90,7 +90,7 @@
     "publish:managed-codex": "./publish_managed_codex_runtime.sh",
     "publish:managed-codex:win": "powershell -ExecutionPolicy Bypass -File ./publish_managed_codex_runtime.ps1",
     "cache:rust": "node scripts/rust-build-cache.mjs",
-    "clean:rust:app": "cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target --profile dev -p myagents",
+    "clean:rust:app": "cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target --profile dev -p agenteam-desktop",
     "clean:rust": "cargo clean --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target",
     "clean": "rm -rf node_modules dist .turbo .eslintcache *.tsbuildinfo src-tauri/target",
     "version": "node scripts/sync-version.js && git add src-tauri/tauri.conf.json src-tauri/Cargo.toml",

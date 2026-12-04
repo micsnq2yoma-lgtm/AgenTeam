@@ -5,7 +5,7 @@ use super::NetworkError;
 use crate::network_diagnostics::{
     error_category, response_request_id, safe_request_id, RequestDiagnostic,
 };
-use myagents_agent_network_protocol::{budget, validate_metadata, MetadataKind};
+use agenteam_agent_network_protocol::{budget, validate_metadata, MetadataKind};
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde::Deserialize;
 use serde_json::Value;

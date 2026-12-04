@@ -614,8 +614,8 @@ export async function prepareDocumentProcessing(options) {
       { cwd: projectRoot, stdio: 'inherit' },
     );
     const workerName = target.includes('windows')
-      ? 'myagents-document-worker.exe'
-      : 'myagents-document-worker';
+      ? 'agenteam-document-worker.exe'
+      : 'agenteam-document-worker';
     const workerSource = join(
       workerRoot,
       'target',

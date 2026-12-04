@@ -1,7 +1,7 @@
 //! Source RPC correlation for one authenticated connection. This holds bounded
 //! in-flight requests, never an execution queue or a retry/outbox mechanism.
 use super::{pairs::Pairs, NetworkError};
-use myagents_agent_network_protocol::{
+use agenteam_agent_network_protocol::{
     budget, remote_deadline, AgentReference, BusinessObject, ClientMessage, ConnectionScope,
     DeviceScope, Invocation, Outcome, RpcResponse, SourceRequest, VerifiedCaller,
 };
@@ -374,11 +374,11 @@ impl Calls {
     }
     pub(crate) fn route_opened(
         &mut self,
-        message: &myagents_agent_network_protocol::ServerMessage,
+        message: &agenteam_agent_network_protocol::ServerMessage,
         local: &DeviceScope,
         scope: &ConnectionScope,
     ) -> Result<(), NetworkError> {
-        let myagents_agent_network_protocol::ServerMessage::RouteOpened {
+        let agenteam_agent_network_protocol::ServerMessage::RouteOpened {
             return_route_id,
             op_id,
             source,
@@ -628,8 +628,8 @@ mod tests {
     }
     fn decode_metadata(value: serde_json::Value) -> CallableAgent {
         // Exercise both transport schema validation and the actor's actual decode.
-        myagents_agent_network_protocol::validate_metadata(
-            myagents_agent_network_protocol::MetadataKind::CallableAgent,
+        agenteam_agent_network_protocol::validate_metadata(
+            agenteam_agent_network_protocol::MetadataKind::CallableAgent,
             &value,
         )
         .unwrap();
@@ -714,8 +714,8 @@ mod tests {
     fn callable_metadata_keeps_protocol_and_decode_strict() {
         let mut unknown_field = metadata_json();
         unknown_field["unexpected"] = json!(true);
-        assert!(myagents_agent_network_protocol::validate_metadata(
-            myagents_agent_network_protocol::MetadataKind::CallableAgent,
+        assert!(agenteam_agent_network_protocol::validate_metadata(
+            agenteam_agent_network_protocol::MetadataKind::CallableAgent,
             &unknown_field,
         )
         .is_err());
@@ -745,8 +745,8 @@ mod tests {
         ] {
             let mut value = metadata_json();
             value["icon"] = invalid_icon;
-            assert!(myagents_agent_network_protocol::validate_metadata(
-                myagents_agent_network_protocol::MetadataKind::CallableAgent,
+            assert!(agenteam_agent_network_protocol::validate_metadata(
+                agenteam_agent_network_protocol::MetadataKind::CallableAgent,
                 &value,
             )
             .is_err());
@@ -840,7 +840,7 @@ mod tests {
             request_id: request().request_id,
             sender_sequence: 2,
             outcome: Outcome::Error {
-                error: myagents_agent_network_protocol::BusinessError {
+                error: agenteam_agent_network_protocol::BusinessError {
                     code: "TARGET_OFFLINE".into(),
                     message: "Offline".into(),
                 },

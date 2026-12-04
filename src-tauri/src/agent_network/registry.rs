@@ -133,7 +133,7 @@ impl NetworkRegistry {
     }
     pub(crate) fn for_reference(
         &self,
-        reference: &myagents_agent_network_protocol::AgentReference,
+        reference: &agenteam_agent_network_protocol::AgentReference,
     ) -> Result<ManagedConnection, NetworkError> {
         let id = {
             self.stored
@@ -471,9 +471,9 @@ impl NetworkRegistry {
                     None,
                 )
                 .await?;
-            myagents_agent_network_protocol::validate_identity_state(&value)
+            agenteam_agent_network_protocol::validate_identity_state(&value)
                 .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;
-            let state: myagents_agent_network_protocol::IdentityState =
+            let state: agenteam_agent_network_protocol::IdentityState =
                 serde_json::from_value(value)
                     .map_err(|_| NetworkError::new("IDENTITY_STATE_INVALID"))?;
             let scope = super::crypto::KeyScope {
@@ -815,7 +815,7 @@ pub(crate) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myagents_agent_network_protocol::{AgentReference, SessionReference};
+    use agenteam_agent_network_protocol::{AgentReference, SessionReference};
 
     fn source_routing_fixture() -> (ManagedAgentNetwork, AgentReference) {
         let owner = NetworkRegistry::new();

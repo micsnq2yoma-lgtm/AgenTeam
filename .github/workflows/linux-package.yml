@@ -57,7 +57,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends python3 dbus-x11 xvfb xauth
           dbus-run-session -- xvfb-run -a python3 scripts/linux-package-smoke.py \
-            --app src-tauri/target/x86_64-unknown-linux-gnu/debug/myagents \
+            --app src-tauri/target/x86_64-unknown-linux-gnu/debug/agenteam-desktop \
             --resources src-tauri/target/x86_64-unknown-linux-gnu/debug \
             --startup
       - name: Build the Debian installer
@@ -105,6 +105,6 @@ jobs:
           resource_root=$(dirname "$(dpkg -L "$package_name" | grep '/server-dist.js$')")
           runuser -u package-test -- dbus-run-session -- xvfb-run -a \
             python3 "$GITHUB_WORKSPACE/scripts/linux-package-smoke.py" \
-            --app /usr/bin/myagents --resources "$resource_root" --startup
+            --app /usr/bin/agenteam-desktop --resources "$resource_root" --startup
           apt-get remove -y "$package_name"
-          test ! -e /usr/bin/myagents
+          test ! -e /usr/bin/agenteam-desktop

@@ -41,7 +41,7 @@ setup 在下载大资源和安装 npm 依赖前检查目标构建工具。完成
 可执行文件：
 
 ```text
-src-tauri/target/x86_64-unknown-linux-gnu/debug/myagents
+src-tauri/target/x86_64-unknown-linux-gnu/debug/agenteam-desktop
 ```
 
 开发版启用 debug 行为（包括禁止真实自动更新），使用本 checkout 的开发代码和资源；保留整个 checkout，不能把单独一个 debug 可执行文件当成可分发安装包。有桌面会话时脚本启动应用；无 `DISPLAY`/`WAYLAND_DISPLAY` 时仅打印启动路径，不把无桌面误判为编译失败。
@@ -68,7 +68,7 @@ Linux 的 Tauri 平台配置只生成 deb，关闭 updater artifacts，因此普
 sudo apt install ./MyAgents_<version>_amd64.deb
 ```
 
-文件名以实际输出为准。通过桌面菜单启动 MyAgents，或运行 `/usr/bin/myagents`。应用随包携带 Node/npm，用户无需安装系统 Node。若已投影 `~/.agenteam/bin/agenteam` CLI，裸 `agenteam` 可能指向 CLI；不要把 CLI 与桌面可执行文件混为一谈。
+文件名以实际输出为准。通过桌面菜单启动 MyAgents，或运行 `/usr/bin/agenteam-desktop`。应用随包携带 Node/npm，用户无需安装系统 Node。若已投影 `~/.agenteam/bin/agenteam` CLI，裸 `agenteam` 可能指向 CLI；不要把 CLI 与桌面可执行文件混为一谈。
 
 升级当前测试包采用同样的 `apt install ./新版.deb` 覆盖安装。尚未发布 Linux 更新清单，也未建立 APT 源；Rust 和 Renderer 均禁用 Linux 应用内更新检查、下载与安装，设置页提供发布页链接及手动升级说明。关闭 updater artifacts 本身不会禁用运行期更新。卸载用 `sudo apt remove myagents`，用户工作区与 `~/.myagents` 数据由用户保留/管理。
 
