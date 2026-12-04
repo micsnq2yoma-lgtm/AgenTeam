@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Provider } from '@/config/types';
-import { OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
 import {
   attachCatalogInfo,
   fetchProviderModels,
@@ -27,7 +26,7 @@ export function useProviderModelDiscovery({
   const { id, modelListUrl } = provider;
   const baseUrl = provider.config.baseUrl;
   const managed = discoveryAction !== undefined;
-  const credential = managed || id === OPENCODE_GO_PROVIDER_ID ? undefined : apiKey;
+  const credential = managed ? undefined : apiKey;
   const request = useMemo(() => ({
     provider: { id, modelListUrl, config: { baseUrl } },
     apiKey: credential,

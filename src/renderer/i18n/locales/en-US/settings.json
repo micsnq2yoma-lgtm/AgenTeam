@@ -539,7 +539,6 @@
       "protocol": "Request protocol",
       "protocolPlaceholder": "Choose a model protocol",
       "protocolRequired": "Choose a model protocol",
-      "protocolConflict": "This differs from OpenCode Go's official route. Review before saving.",
       "protocols": {
         "anthropic_messages": "Anthropic Messages",
         "openai_responses": "OpenAI Responses",

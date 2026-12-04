@@ -29,7 +29,6 @@ import {
 import { isProviderReasoningEffortSupported } from '../../shared/reasoningEffort';
 import { resolveProviderPromptCacheCapabilities } from '../../shared/provider-prompt-cache';
 import { resolveBridgeModel } from './translate/model';
-import { opencodeGoHeaders } from '../opencode-go-request';
 import { getRestrictedModelExpectedIp, verifyNativeModelAdmission } from '../egress-model-policy';
 import { fetchWithVerifiedModelEgress, isVerifiedModelEndpoint, ModelEgressError } from './verified-egress';
 
@@ -602,9 +601,6 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${bearer}`,
-            // Use the bridge entry's provider owner, never a caller-supplied
-            // header or a process-global "current provider".
-            ...opencodeGoHeaders(upstream.providerId, upstream.opencodeSessionId),
           },
           body: requestBody,
           signal: controller.signal,

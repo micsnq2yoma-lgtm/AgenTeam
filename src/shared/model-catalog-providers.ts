@@ -34,7 +34,6 @@ export const MODELS_DEV_PROVIDER_BINDINGS: Readonly<Record<string, ModelsDevProv
   'anthropic-api': { modelsDevProviderId: 'anthropic', billing: 'metered' },
   'codex-sub': { modelsDevProviderId: 'openai', billing: 'subscription' },
   'xai-sub': { modelsDevProviderId: 'xai', billing: 'subscription' },
-  'opencode-go': { modelsDevProviderId: 'opencode-go', billing: 'subscription' },
   deepseek: { modelsDevProviderId: 'deepseek', billing: 'metered' },
   moonshot: { modelsDevProviderId: 'moonshotai-cn', billing: 'metered' },
   'moonshot-coding': { modelsDevProviderId: 'moonshotai-cn', billing: 'subscription' },

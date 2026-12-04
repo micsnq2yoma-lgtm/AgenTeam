@@ -192,22 +192,20 @@ export async function generateTitle(
   rounds: TitleRound[],
   model: string,
   providerEnv?: ProviderEnv,
-  conversationId?: string,
 ): Promise<string | null> {
-  const requestConversationId = conversationId ?? randomUUID();
   // PRD #124: register a per-call bridge token if the title-gen provider is
   // OpenAI-protocol — the SDK subprocess routes to ITS upstream via a
   // dedicated /bridge/<token> path, fully isolated from the active session.
   // For Anthropic-direct / subscription title-gen, no token is needed.
   const bridge = usesSdkModelBridge(providerEnv)
-    ? startOneShotBridge(providerEnv, model, `title-gen:${providerEnv.baseUrl ?? 'anthropic'}`, undefined, requestConversationId)
+    ? startOneShotBridge(providerEnv, model, `title-gen:${providerEnv.baseUrl ?? 'anthropic'}`)
     : null;
   const controller = new AbortController();
   let prepared: PreparedProvider | undefined;
   try {
     prepared = await prepareProviderBinding({ providerEnv, model, controller });
     await prepared.beforeTurn();
-    return await generateTitleInner(rounds, model, prepared.providerEnv, bridge?.token, controller, prepared, requestConversationId);
+    return await generateTitleInner(rounds, model, prepared.providerEnv, bridge?.token, controller, prepared);
   } catch {
     return null;
   } finally {
@@ -224,7 +222,6 @@ async function generateTitleInner(
   bridgeToken?: string,
   controller = new AbortController(),
   prepared?: PreparedProvider,
-  conversationId?: string,
 ): Promise<string | null> {
   const startTime = Date.now();
   const sessionId = randomUUID();
@@ -241,7 +238,6 @@ async function generateTitleInner(
     const env = buildClaudeSessionEnv(providerEnv, model, {
       bridgeToken,
       providerId: providerEnv?.providerId ?? SUBSCRIPTION_PROVIDER_ID,
-      conversationId,
     });
     const launchModel = applyContextWindowSuffixForContextLength(
       model,

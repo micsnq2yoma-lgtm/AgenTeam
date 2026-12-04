@@ -27,7 +27,6 @@ import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 import { withAbortSignal } from './utils/cancellation';
 import type { ProviderEnv } from './provider-types';
 import { admitModelAccess } from './model-turn-admission';
-import { opencodeGoConversationId, opencodeGoHeaders } from './opencode-go-request';
 
 const PROBE_TIMEOUT_MS = 15000;
 const PROBE_BODY_MAX = 500;
@@ -329,9 +328,8 @@ export async function probeAnthropicProviderDirect(args: {
   model: string | undefined;
   getProxyForProviderUrl: (providerId: string, url: string) => string | undefined;
   signal?: AbortSignal;
-  conversationId?: string;
 }): Promise<ProbeOutcome> {
-  const { providerEnv, model, getProxyForProviderUrl, signal, conversationId } = args;
+  const { providerEnv, model, getProxyForProviderUrl, signal } = args;
   await admitModelAccess(signal);
   const baseUrl = providerEnv.baseUrl;
   if (!baseUrl) return { connectError: 'no baseUrl' };
@@ -350,7 +348,6 @@ export async function probeAnthropicProviderDirect(args: {
           method: 'POST',
           headers: {
             ...anthropicAuthHeaders(providerEnv.authType, providerEnv.apiKey ?? ''),
-            ...opencodeGoHeaders(providerEnv.providerId, opencodeGoConversationId(conversationId)),
           },
           body: JSON.stringify({
             model: model ?? 'probe',

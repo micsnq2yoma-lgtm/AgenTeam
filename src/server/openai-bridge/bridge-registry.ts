@@ -95,8 +95,6 @@ export interface UpstreamBridgeConfig {
    *  conversation cache routing. */
   cacheAffinity?: BridgeCacheAffinity;
   cacheCompatibility?: PromptCacheCompatibility;
-  /** Request identity for OpenCode Go; scoped to this bridge, never persisted. */
-  opencodeSessionId?: string;
 }
 
 interface Entry {

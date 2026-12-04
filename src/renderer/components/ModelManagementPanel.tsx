@@ -19,7 +19,6 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { MODEL_PROTOCOL_PRIORITY } from '../../shared/model-protocol';
-import { getOpenCodeGoOfficialProtocol, OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
 import { isPerModelProtocolProvider } from '../../shared/provider-model-routing';
 import type { ModelProtocol } from '../../shared/model-protocol';
 
@@ -170,7 +169,7 @@ export default function ModelManagementPanel({
   useCloseLayer(() => { onClose(); return true; }, 200);
 
   // ===== Discovery fetch =====
-  const canDiscover = discoveryAction !== undefined || ((!!apiKey || provider.id === OPENCODE_GO_PROVIDER_ID) && supportsModelDiscovery(provider));
+  const canDiscover = discoveryAction !== undefined || (!!apiKey && supportsModelDiscovery(provider));
 
   const bundledModelsById = useMemo(
     () => new Map(
@@ -395,7 +394,7 @@ export default function ModelManagementPanel({
       return;
     }
 
-    if (provider.id === OPENCODE_GO_PROVIDER_ID) {
+    if (isPerModelProtocolProvider(provider)) {
       await atomicModifyConfig(c => {
         const removed = c.presetRemovedModels?.[provider.id] ?? [];
         const next = {
@@ -824,12 +823,9 @@ const ModelSettingsEditor = function ModelSettingsEditor({
     () => initialModalitySelection(model.inputModalities),
   );
   const [modalitiesTouched, setModalitiesTouched] = useState(false);
-  const officialProtocol = provider.id === OPENCODE_GO_PROVIDER_ID
-    ? getOpenCodeGoOfficialProtocol(model.model) : undefined;
   const protocolLabel = (value: ModelProtocol) => t(`providers.models.protocols.${value.replace(':', '_')}`);
   const showProtocol = isPerModelProtocolProvider(provider);
-  const protocolLocked = Boolean(officialProtocol && !model.executionProtocol);
-  const initialProtocol = initialModel.executionProtocol ?? officialProtocol ??
+  const initialProtocol = initialModel.executionProtocol ??
     (initialModel.supportedProtocols?.length === 1 ? initialModel.supportedProtocols[0] : '');
   const [protocolDraft, setProtocolDraft] = useState<ModelProtocol | ''>(initialProtocol);
   const [saving, setSaving] = useState(false);
@@ -888,7 +884,7 @@ const ModelSettingsEditor = function ModelSettingsEditor({
       if (!editingExisting || modalitiesTouched) {
         patch.inputModalities = resolveModalitiesToSave(modalitiesTouched, initialModel.inputModalities, modalities);
       }
-      if (showProtocol && !protocolLocked && (!editingExisting || protocolDraft !== initialProtocol)) {
+      if (showProtocol && (!editingExisting || protocolDraft !== initialProtocol)) {
         patch.executionProtocol = protocolDraft || undefined;
       }
       await onSave(model.model, patch);
@@ -987,24 +983,15 @@ const ModelSettingsEditor = function ModelSettingsEditor({
             <label className="mb-1 block text-xs font-medium tracking-wide text-[var(--ink-muted)]">
               {t('providers.models.protocol')}
             </label>
-            {protocolLocked ? (
-              <p className="rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs text-[var(--ink)]">
-                {protocolLabel(officialProtocol!)}
-              </p>
-            ) : (
-              <CustomSelect
-                value={protocolDraft}
-                options={MODEL_PROTOCOL_PRIORITY.filter(value => provider.modelProtocolBaseUrls?.[value])
-                  .map(value => ({ value, label: protocolLabel(value) }))}
-                onChange={value => setProtocolDraft(value as ModelProtocol)}
-                placeholder={t('providers.models.protocolPlaceholder')}
-                ariaLabel={t('providers.models.protocol')}
-                className="w-full"
-              />
-            )}
-            {officialProtocol && model.executionProtocol && model.executionProtocol !== officialProtocol && (
-              <p className="mt-1 text-xs text-[var(--error)]">{t('providers.models.protocolConflict')}</p>
-            )}
+            <CustomSelect
+              value={protocolDraft}
+              options={MODEL_PROTOCOL_PRIORITY.filter(value => provider.modelProtocolBaseUrls?.[value])
+                .map(value => ({ value, label: protocolLabel(value) }))}
+              onChange={value => setProtocolDraft(value as ModelProtocol)}
+              placeholder={t('providers.models.protocolPlaceholder')}
+              ariaLabel={t('providers.models.protocol')}
+              className="w-full"
+            />
           </div>
         )}
 

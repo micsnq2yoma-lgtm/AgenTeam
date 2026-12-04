@@ -42,6 +42,20 @@ describe('purgeRetiredProviders', () => {
     expect(config.embeddingModel).toMatchObject({ providerId: 'deepseek' });
   });
 
+  it('removes the OpenCode Go key, models and order entry left by older versions', () => {
+    const config: Record<string, unknown> = {
+      providerApiKeys: { 'opencode-go': 'go-secret', deepseek: 'ds-key' },
+      presetCustomModels: { 'opencode-go': [{ model: 'future', executionProtocol: 'openai:responses' }] },
+      providerPrimaryModels: { 'opencode-go': 'minimax-m3' },
+      providerOrder: ['anthropic-sub', 'opencode-go', 'deepseek'],
+      defaultModelSelection: { providerId: 'opencode-go', model: 'minimax-m3' },
+    };
+    expect(purgeRetiredProviders(config)).toBe(true);
+    expect(JSON.stringify(config)).not.toContain('opencode-go');
+    expect(JSON.stringify(config)).not.toContain('go-secret');
+    expect(config.providerOrder).toEqual(['anthropic-sub', 'deepseek']);
+  });
+
   it('never lists a retired provider as a preset', () => {
     for (const id of RETIRED_PROVIDER_IDS) {
       expect(PRESET_PROVIDERS.some(provider => provider.id === id)).toBe(false);

@@ -43,16 +43,13 @@ describe('Chat provider-definition history boundary', () => {
     ['xai-sub', 'zhipu'],
     ['antigravity-sub', 'deepseek'],
     ['xai-sub', 'deepseek'],
-    ['antigravity-sub', 'opencode-go'],
-    ['xai-sub', 'opencode-go'],
     ['antigravity-sub', 'xai-sub'],
-    ['opencode-go', 'zhipu'],
   ])('allows portable history switches between %s and %s in both directions', (current, next) => {
     expect(canSwitch(current, next)).toBe(true);
     expect(canSwitch(next, current)).toBe(true);
   });
 
-  it.each(['antigravity-sub', 'xai-sub', 'opencode-go', 'zhipu'])
+  it.each(['antigravity-sub', 'xai-sub', 'zhipu'])
     ('keeps %s outside official Claude and Managed Codex history in both directions', (portable) => {
       for (const isolated of ['anthropic-sub', 'anthropic-api', 'codex-sub']) {
         expect(canSwitch(portable, isolated)).toBe(false);

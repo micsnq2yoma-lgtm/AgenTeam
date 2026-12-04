@@ -539,7 +539,6 @@
       "protocol": "请求协议",
       "protocolPlaceholder": "选择模型请求协议",
       "protocolRequired": "请选择模型请求协议",
-      "protocolConflict": "当前选择与 OpenCode Go 官网映射不同，请确认后保存",
       "protocols": {
         "anthropic_messages": "Anthropic Messages",
         "openai_responses": "OpenAI Responses",

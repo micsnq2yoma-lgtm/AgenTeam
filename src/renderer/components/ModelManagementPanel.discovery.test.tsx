@@ -5,7 +5,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { i18n } from '@/i18n';
 import { DEFAULT_CONFIG, PRESET_PROVIDERS, type Provider } from '@/config/types';
 import ModelManagementPanel from './ModelManagementPanel';
-import { OPENCODE_GO_PROVIDER_ID } from '../../shared/opencode-go';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@/hooks/useCloseLayer', () => ({ useCloseLayer: vi.fn() }));
@@ -195,19 +194,5 @@ describe('model discovery request lifecycle (#582)', () => {
     expect(screen.queryByText('Discovered Model')).not.toBeInTheDocument();
     await act(async () => requests[1].resolve({ data: [{ id: 'new-account-model' }] }));
     expect(screen.getByText('new-account-model')).toBeInTheDocument();
-  });
-
-  it('does not tie a public model catalog to account credentials', async () => {
-    const provider = PRESET_PROVIDERS.find(p => p.id === OPENCODE_GO_PROVIDER_ID)!;
-    const view = render(<LogHost provider={provider} />);
-    view.rerender(<LogHost provider={provider} apiKey="different-account-key" />);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('cmd_fetch_provider_models', expect.objectContaining({
-      authHeaderName: null, authHeaderValue: null,
-    }));
-    await act(async () => requests[0].resolve({ data: [{
-      id: 'public-chat', supported_protocols: ['openai:chat-completions'],
-    }] }));
-    expect(screen.getByText('public-chat')).toBeInTheDocument();
   });
 });
