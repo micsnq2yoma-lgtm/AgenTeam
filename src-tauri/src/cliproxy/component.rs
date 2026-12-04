@@ -75,6 +75,29 @@ pub(super) struct State {
     pub attempts: BTreeSet<String>,
 }
 
+impl State {
+    /// Drop records persisted before the component trust-root rotation.
+    /// Required context: specs/handoff/upstream_cdn_migration.md §2. Only
+    /// records naming the retired upstream key are removed; every other
+    /// signature failure still fails closed. Account directories are untouched.
+    fn retire_former_publisher_records(&mut self) -> bool {
+        let retired =
+            |approval: &SignedManifest| crate::resource_signature::names_retired_upstream_key(&approval.signature);
+        let mut changed = false;
+        if self.controls.as_ref().is_some_and(retired) {
+            self.controls = None;
+            changed = true;
+        }
+        for slot in [&mut self.current, &mut self.previous, &mut self.pending] {
+            if slot.as_ref().is_some_and(|installed| retired(&installed.approval)) {
+                *slot = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Update {
@@ -120,7 +143,11 @@ impl ComponentStore {
         sdk_version: String,
     ) -> Result<Self> {
         let state_path = data.join("providers/cliproxy/component-state.json");
-        let state = read_json::<State>(&state_path)?.unwrap_or_default();
+        let mut state = read_json::<State>(&state_path)?.unwrap_or_default();
+        if state.retire_former_publisher_records() {
+            // The bundled approval (same artifacts, new signer) replaces them.
+            write_json(&state_path, &state)?;
+        }
         if let Some(controls) = &state.controls {
             controls.verify()?;
         }
@@ -724,6 +751,53 @@ mod tests {
         let mut modified = signed_fixture();
         modified.json.push(' ');
         assert!(modified.verify().is_err());
+    }
+    #[test]
+    fn records_signed_by_the_retired_upstream_key_are_retired_once_at_load() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = SignedManifest {
+            json: include_str!("fixtures/upstream-signed-manifest.json").to_owned(),
+            signature: include_str!("fixtures/upstream-signed-manifest.json.sig").to_owned(),
+        };
+        assert!(legacy.verify().is_err(), "retired publisher must not be trusted");
+        let state_path = temp.path().join("providers/cliproxy/component-state.json");
+        let current = Installed {
+            min_app_version: "0.4.17".to_owned(),
+            approval: signed_fixture(),
+            source: "bundled".to_owned(),
+        };
+        let stale = Installed { approval: legacy.clone(), ..current.clone() };
+        write_json(&state_path, &State {
+            controls: Some(legacy),
+            current: Some(current),
+            previous: Some(stale),
+            attempts: BTreeSet::from(["kept".to_owned()]),
+            ..Default::default()
+        })
+        .unwrap();
+        let store = ComponentStore::new(
+            temp.path(),
+            temp.path().join("bundle"),
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .unwrap();
+        let saved = read_json::<State>(&store.state_path).unwrap().unwrap();
+        assert!(saved.controls.is_none() && saved.previous.is_none());
+        assert!(saved.current.is_some(), "records from the current signer stay");
+        assert!(saved.attempts.contains("kept"));
+
+        // Any other signature failure still fails closed.
+        let mut tampered = signed_fixture();
+        tampered.json.push(' ');
+        write_json(&state_path, &State { controls: Some(tampered), ..Default::default() }).unwrap();
+        assert!(ComponentStore::new(
+            temp.path(),
+            temp.path().join("bundle"),
+            "0.4.17".to_owned(),
+            "0.3.261".to_owned(),
+        )
+        .is_err());
     }
     #[tokio::test]
     async fn unpersisted_controls_close_admission_and_retry_the_known_record() {

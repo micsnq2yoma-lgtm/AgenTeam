@@ -51,7 +51,6 @@ if (Test-Path $resourcesDir) {
 - 覆盖的 CSP 缺少关键指令：
   - ❌ `asset:` 协议
   - ❌ `http://ipc.localhost` （Windows Tauri IPC 必需，由 `connect-src` 放行）
-  - ❌ `https://download.myagents.io`
 
 **修复**（commit a23cdf3）：
 - 移除错误的 CSP 覆盖逻辑
@@ -253,7 +252,7 @@ package，避免再次污染根 `node_modules`。
 {
   "app": {
     "security": {
-      "csp": "default-src 'self' ipc: tauri: asset: http://ipc.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: tauri: asset: http://ipc.localhost http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://download.myagents.io; img-src 'self' data: blob: asset: https://download.myagents.io;"
+      "csp": "default-src 'self' ipc: tauri: asset: http://ipc.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: tauri: asset: http://ipc.localhost http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob: asset: https:;"
     }
   }
 }
@@ -262,7 +261,8 @@ package，避免再次污染根 `node_modules`。
 **关键部分**：
 - `default-src`: 包含 `http://ipc.localhost`
 - `connect-src`: **必须**包含 `http://ipc.localhost`（Windows Tauri IPC 走 Fetch API，由 connect-src 放行），并含 localhost 和 WebSocket 支持
-- `img-src`: 支持 data URL 和 CDN 资源
+- `img-src`: 支持 data URL 和 HTTPS 图片
+- 组件下载（Managed Codex / CLIProxy）只由 Rust 发起，CSP 不放行下载站主机
 
 **验证 CSP 配置**：
 
@@ -272,7 +272,7 @@ $conf = Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json
 $csp = $conf.app.security.csp
 
 # 验证关键部分
-$requiredParts = @("http://ipc.localhost", "asset:", "connect-src", "https://download.myagents.io")
+$requiredParts = @("http://ipc.localhost", "asset:", "connect-src")
 foreach ($part in $requiredParts) {
     if ($csp -notlike "*$part*") {
         Write-Host "缺少: $part" -ForegroundColor Red

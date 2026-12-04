@@ -18,7 +18,7 @@
       },
       "artifacts": {
         "darwin-arm64": {
-          "url": "https://download.myagents.io/runtimes/cliproxy/8.0.79-darwin-arm64-d16b9ad8a081b65456245230b4415fac7115661614b282f91e15ba8eb7b40ce0.zip",
+          "url": "https://download.agenteamhub.com/components/cliproxy/8.0.79-darwin-arm64-d16b9ad8a081b65456245230b4415fac7115661614b282f91e15ba8eb7b40ce0.zip",
           "size": 24454186,
           "sha256": "d16b9ad8a081b65456245230b4415fac7115661614b282f91e15ba8eb7b40ce0",
           "sourceSha256": "3f807ccc49ea0c3fce7240fb5890904e6953fbe42d20cb16d0e326b1387085c8",
@@ -29,7 +29,7 @@
           "executable": "cli-proxy-api"
         },
         "darwin-x64": {
-          "url": "https://download.myagents.io/runtimes/cliproxy/8.0.79-darwin-x64-383ceafb99c0510fb9dd2bb7d476dfcdf15b8b8e08ccf6c67ffd951a7fd6b4c8.zip",
+          "url": "https://download.agenteamhub.com/components/cliproxy/8.0.79-darwin-x64-383ceafb99c0510fb9dd2bb7d476dfcdf15b8b8e08ccf6c67ffd951a7fd6b4c8.zip",
           "size": 27344566,
           "sha256": "383ceafb99c0510fb9dd2bb7d476dfcdf15b8b8e08ccf6c67ffd951a7fd6b4c8",
           "sourceSha256": "cc7fb3568ccb899afe09e7e32b2ab49c62b1fb21ef6c16f6aa2041db80b3dbcf",
@@ -40,7 +40,7 @@
           "executable": "cli-proxy-api"
         },
         "win32-x64": {
-          "url": "https://download.myagents.io/runtimes/cliproxy/8.0.79-win32-x64-1b00d36cd42eeee6f7ef5680b4a8603750f967b306623ead32035848e96f1a6f.zip",
+          "url": "https://download.agenteamhub.com/components/cliproxy/8.0.79-win32-x64-1b00d36cd42eeee6f7ef5680b4a8603750f967b306623ead32035848e96f1a6f.zip",
           "size": 27119681,
           "sha256": "1b00d36cd42eeee6f7ef5680b4a8603750f967b306623ead32035848e96f1a6f",
           "sourceSha256": "a0d39a942c295ae907ca0aee4f3274260ea4a1b986c10d9e4c649320eceddff7",

@@ -558,7 +558,7 @@ describe('Managed Codex provider readiness', () => {
     expect(MANAGED_CODEX_REQUIRED_RUNTIME.version).toBe(managedCodexRuntimeLock.version);
     expect(MANAGED_CODEX_REQUIRED_RUNTIME.runtimeSet).toBe(`codex-${managedCodexRuntimeLock.version}`);
     expect(MANAGED_CODEX_REQUIRED_RUNTIME.manifestBaseUrl).toBe(
-      `https://download.myagents.io/runtimes/codex/sets/codex-${managedCodexRuntimeLock.version}`,
+      `https://download.agenteamhub.com/components/codex/runtime-sets/codex-${managedCodexRuntimeLock.version}`,
     );
   });
 

@@ -8,6 +8,9 @@ vendor/tauri/** -text
 .github/cliproxy/manifest-v1.json.sig text eol=lf
 src-tauri/src/cliproxy/fixtures/internal-manifest.json text eol=lf
 src-tauri/src/cliproxy/fixtures/internal-manifest.json.sig text eol=lf
+src-tauri/src/cliproxy/fixtures/upstream-signed-manifest.json text eol=lf
+src-tauri/src/cliproxy/fixtures/upstream-signed-manifest.json.sig text eol=lf
+src-tauri/src/cliproxy/fixtures/component-test-key.pub text eol=lf
 
 # Cuse relocation locks cover exact manifest bytes, including on Windows.
 scripts/fixtures/cuse-v0.4.8/*.json -text

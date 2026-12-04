@@ -23,10 +23,11 @@ mod windows_signature;
 const CODEX_PROVIDER_ID: &str = "codex-sub";
 pub(crate) const REQUIRED_VERSION: &str = env!("MYAGENTS_MANAGED_CODEX_VERSION");
 pub(crate) const REQUIRED_RUNTIME_SET: &str = env!("MYAGENTS_MANAGED_CODEX_RUNTIME_SET");
-const RUNTIME_SETS_BASE_URL: &str = "https://download.myagents.io/runtimes/codex/sets";
+use crate::first_party_downloads::{
+    CODEX_PATH_PREFIX as DOWNLOAD_PATH_PREFIX, CODEX_RUNTIME_SETS_BASE_URL as RUNTIME_SETS_BASE_URL,
+    DOWNLOAD_HOST,
+};
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
-const DOWNLOAD_HOST: &str = "download.myagents.io";
-const DOWNLOAD_PATH_PREFIX: &str = "/runtimes/codex/";
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_MANIFEST_SIGNATURE_BYTES: u64 = 16 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -2333,7 +2334,7 @@ pub async fn cmd_managed_codex_download() -> Result<ManagedCodexStatus, String> 
                 // Honor the configured/provider network path first, but bound a
                 // large-artifact attempt so a degraded proxy cannot monopolize
                 // the entire App-launch retry. The direct fallback is restricted
-                // to the validated first-party download.myagents.io URL and the
+                // to the validated first-party download host URL and the
                 // payload is still size/hash/minisign/platform-signature checked.
                 let client = external_http_client(PREFERRED_DOWNLOAD_ATTEMPT_TIMEOUT)?;
                 let direct_client = direct_external_http_client(DIRECT_DOWNLOAD_ATTEMPT_TIMEOUT)?;
@@ -3241,27 +3242,40 @@ On a remote or headless machine? Use `codex login --device-auth` instead.";
     }
 
     #[test]
-    fn manifest_rejects_non_myagents_https_urls() {
-        let mut manifest = valid_manifest("darwin-arm64");
-        manifest.artifacts.get_mut("darwin-arm64").unwrap().url =
-            "https://example.com/runtimes/codex/codex.zip".to_string();
-        assert!(validate_manifest_for_platform(manifest, "darwin-arm64")
-            .unwrap_err()
-            .contains("download.myagents.io"));
+    fn manifest_rejects_urls_off_the_first_party_host() {
+        for url in [
+            "https://example.com/components/codex/codex.zip",
+            // The upstream host is no longer trusted by this client.
+            "https://download.myagents.io/runtimes/codex/sets/codex-0.0.0/darwin-arm64/artifacts/codex.zip",
+            "https://download.agenteamhub.com.evil.test/components/codex/codex.zip",
+        ] {
+            let mut manifest = valid_manifest("darwin-arm64");
+            manifest.artifacts.get_mut("darwin-arm64").unwrap().url = url.to_string();
+            assert!(validate_manifest_for_platform(manifest, "darwin-arm64")
+                .unwrap_err()
+                .contains(DOWNLOAD_HOST));
+        }
 
         let mut manifest = valid_manifest("darwin-arm64");
         manifest.artifacts.get_mut("darwin-arm64").unwrap().url =
-            "http://download.myagents.io/runtimes/codex/codex.zip".to_string();
+            "http://download.agenteamhub.com/components/codex/codex.zip".to_string();
         assert!(validate_manifest_for_platform(manifest, "darwin-arm64")
             .unwrap_err()
             .contains("HTTPS"));
 
         let mut manifest = valid_manifest("darwin-arm64");
-        manifest.artifacts.get_mut("darwin-arm64").unwrap().url =
-            "https://download.myagents.io/runtimes/codex/sets/other-runtime/darwin-arm64/artifacts/codex.zip".to_string();
+        manifest.artifacts.get_mut("darwin-arm64").unwrap().url = format!(
+            "{}/other-runtime/darwin-arm64/artifacts/codex.zip",
+            RUNTIME_SETS_BASE_URL
+        );
         assert!(validate_manifest_for_platform(manifest, "darwin-arm64")
             .unwrap_err()
             .contains("artifact URL"));
+
+        let mut manifest = valid_manifest("darwin-arm64");
+        manifest.artifacts.get_mut("darwin-arm64").unwrap().url =
+            "https://download.agenteamhub.com/components/cliproxy/codex.zip".to_string();
+        assert!(validate_manifest_for_platform(manifest, "darwin-arm64").is_err());
     }
 
     #[test]

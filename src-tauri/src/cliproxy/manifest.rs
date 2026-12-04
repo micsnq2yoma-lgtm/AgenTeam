@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::types::{Error, Result};
 
-pub(super) const MANIFEST_URL: &str =
-    "https://download.myagents.io/runtimes/cliproxy/manifest-v1.json";
+pub(super) use crate::first_party_downloads::CLIPROXY_MANIFEST_URL as MANIFEST_URL;
+use crate::first_party_downloads::{CLIPROXY_PATH_PREFIX, DOWNLOAD_HOST};
 pub(super) const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,7 +147,7 @@ pub(super) fn digest_valid(value: &str) -> bool {
 pub(super) fn download_url(raw: &str) -> Result<()> {
     let url = url::Url::parse(raw).map_err(|_| Error::contract())?;
     if url.scheme() != "https"
-        || url.host_str() != Some("download.myagents.io")
+        || url.host_str() != Some(DOWNLOAD_HOST)
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -155,7 +155,7 @@ pub(super) fn download_url(raw: &str) -> Result<()> {
         || url.fragment().is_some()
         || raw.contains('%')
         || raw.contains('\\')
-        || !url.path().starts_with("/runtimes/cliproxy/")
+        || !url.path().starts_with(CLIPROXY_PATH_PREFIX)
     {
         return Err(Error::new("artifact_url", "组件下载地址不受信任"));
     }
@@ -329,7 +329,7 @@ pub(super) mod tests {
                 "darwin-arm64".to_owned(),
                 Artifact {
                     url: format!(
-                        "https://download.myagents.io/runtimes/cliproxy/{version}/test.zip"
+                        "https://download.agenteamhub.com/components/cliproxy/{version}/test.zip"
                     ),
                     size: 10,
                     sha256: "b".repeat(64),
@@ -458,12 +458,22 @@ pub(super) mod tests {
         }
         assert!(safe_filename("CLIProxyAPI.exe"));
         assert!(download_url(MANIFEST_URL).is_ok());
-        assert!(
-            download_url("https://download.myagents.io.evil.test/runtimes/cliproxy/a.zip").is_err()
-        );
-        assert!(
-            download_url("https://download.myagents.io/runtimes/cliproxy/%2F..%2Fother/a.zip")
-                .is_err()
-        );
+        assert!(download_url(
+            "https://download.agenteamhub.com.evil.test/components/cliproxy/a.zip"
+        )
+        .is_err());
+        assert!(download_url(
+            "https://download.agenteamhub.com/components/cliproxy/%2F..%2Fother/a.zip"
+        )
+        .is_err());
+        // Previous upstream host, other component roots and ports are rejected.
+        for raw in [
+            "https://download.myagents.io/runtimes/cliproxy/a.zip",
+            "https://download.agenteamhub.com/components/codex/a.zip",
+            "https://download.agenteamhub.com:443/components/cliproxy/a.zip",
+            "http://download.agenteamhub.com/components/cliproxy/a.zip",
+        ] {
+            assert!(download_url(raw).is_err(), "{raw}");
+        }
     }
 }
