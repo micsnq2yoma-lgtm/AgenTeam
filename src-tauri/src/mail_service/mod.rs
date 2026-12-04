@@ -5,16 +5,15 @@
 //! executable able to send, delete or move mail exists for it to call, and no
 //! plaintext credential exists for it to read. See
 //! `specs/handoff/mail_assistant/PLAN.md` for the plan and
-//! `specs/handoff/mail_assistant/delivery/M1.md` for what is built so far.
+//! `specs/tech_docs/mail_connector.md` for what is built.
 //!
 //! Layers: [`account`] (metadata in `config.json`, secrets only in the OS
 //! keychain through [`vault`]) -> IMAP transport -> service actions ->
 //! Management API. Provider quirks proven in M0 are data in [`provider`].
 //!
-//! Slice status: the account/credential/error foundation is wired and tested;
-//! the transport, the four actions and the Management API are added in the
-//! following slices, hence the temporary `dead_code` allowance below.
-#![allow(dead_code)]
+//! Surfaces: [`app`] is the one process-wide wiring; the Agent reaches the
+//! four actions only through `management_api/mail.rs` (`agenteam mail`), and
+//! the user manages accounts only through [`commands`] (Settings).
 
 pub mod account;
 pub mod app;

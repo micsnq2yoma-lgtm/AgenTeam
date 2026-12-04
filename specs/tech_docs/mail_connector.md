@@ -1,6 +1,6 @@
 # 邮箱连接器
 
-> 状态：M1 进行中（切片 1 账号与凭据、切片 2 IMAP 传输、切片 3 四个动作、切片 4 限制模式出口已完成）。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。计划与决策见 `specs/handoff/mail_assistant/PLAN.md`，M0 验证结果见 `specs/handoff/mail_assistant/delivery/M0.md`（这两份在 `docs/mail-assistant-plan` / `dev/mail-m0` 分支，合入 main 后可点开）。
+> 状态：M1 内核与接入面已完成（切片 1–5 内核；Management API、`agenteam mail` 命令组、官方工具 `mail`、设置页「邮箱账号」、系统技能 `agenteam-mail`）。未对真实 Google OAuth 验证。本文只描述**已经落地**的部分和已定的边界；还没做的明确标为"未实现"。计划与决策见 `specs/handoff/mail_assistant/PLAN.md`，接入面方案、审查与交付见同目录 `delivery/M1-surface-design.md`、`M1-surface-review.md`、`M1.md`。
 
 ## 目标与边界
 
@@ -13,6 +13,9 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 | 账号元数据（id、名称、服务商、地址、认证方式、是否启用） | Rust `MailAccountStore` | `config.json` 的 `mailAccounts`，经 `with_config_lock` 写入 |
 | 授权码 / 应用专用密码 / OAuth 令牌 | 系统钥匙串（服务名 `AgenTeam.Mail.v1`，键 `account:<id>`） | 不进 `config.json`、环境变量、工作区、日志、错误文本 |
 | 服务商服务器与已验证的特例 | `provider.rs` 的预设 | 代码常量，不接受请求传入 |
+| OAuth 授权时间与"需要重新授权"标记 | Rust `MailAccountStore`（`authorizedAtMs`、`reauthorizationRequired`） | `config.json` 的 `mailAccounts`；只在 OAuth 账号上出现 |
+| 调用者是否可用邮件（有人值守的桌面 Session） | Rust Management API（`management_api/mail.rs`） | 见下文"接入面" |
+| 当前 Session 是否开启官方工具 `mail` | Node（Session 的已启用工具快照） | `admin-api.ts` 的 `resolveMailAdminCaller` |
 
 ## 已实现（切片 1）
 
@@ -115,12 +118,38 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 
 测试：`oauth_tests.rs` 覆盖 RFC 7636 参考向量、授权 URL 参数、回环监听的各种干扰请求、本机 HTTP 服务器上的真实 `HttpTokenEndpoint`（含错误码映射）、令牌复用与刷新与并发、客户端存储、完整授权流程（含伪造重定向、缺少刷新令牌）；`transport_tests.rs` 增加 XOAUTH2 成功/被拒两项。**未对真实 Google 验证。**
 
+## 接入面（M1）
+
+进程内只有一份接线：`mail_service/app.rs` 的 `global()` 同时供 Management API（Agent 面）和设置页命令（用户面）使用，同一个账号存储、OAuth 令牌维护和出口闸门，避免两份状态互相覆盖刷新结果。
+
+### Agent 面：`agenteam mail` → Node → Rust Management API
+
+- **路由**：`POST /api/mail/{accounts,search,read,attachment,draft-reply}`，恰好五条（测试锁定），没有账号管理、凭据、发送、删除、移动、标已读路由。请求体 `deny_unknown_fields`、上限 512 KiB，响应 `no-store`。`draft-reply` 没有收件人、发件人或目标账号字段；`uidValidity` 必填。`search` 的 `limit` 限 1–100、`terms` 至多 10 个、每个 ≤ 100 字符。
+- **调用者**（Rust 裁决，拒绝统一为 `MAIL_SESSION_REQUIRED`）：Sidecar 的 owner 全部是 Tab / Companion / BackgroundCompletion 且至少有一个 Tab 或 Companion（`owners_are_attended_desktop`），任何 Task / Goal / Agent owner 都拒绝；Session 必须诞生于桌面（`session_born_on_desktop`：读 `sessions.json`，带 `cronTaskId` 或非桌面来源即拒绝）。附件写入该 Session 的权威 Workspace 下 `agenteam_files/mail-attachments/<账号>/<本地日期>/`，用 no-follow 独占创建，不覆盖。
+- **执行**：两个并发槽，排队最多 30 秒，阻塞工作在 `spawn_blocking`。
+- **官方工具门**（Node 裁决，`MAIL_TOOL_DISABLED`）：官方工具 `mail` 默认关闭，按 Agent / 项目开启。**与审查 Q2 的建议不同，这道门放在 Node 而不是 Rust**：开启状态是 Session 配置快照里的事实，Node 持有它（语音识别同样如此）；Rust 中间件 `require_internal_cli_request` 已保证只有内置 CLI 能调到这些路由。Node 只注入进程的 Sidecar 身份，调用方传入的 `sidecarId` 会被覆盖。
+- **CLI**：`--text`、`--cc` 每次只取一个值；`--unseen` 是存在型开关；`--since` 接受 `<1-365>d` 或本地日期 `YYYY-MM-DD`；`--body-file` 由 CLI 在当前 Workspace 内读取（≤ 1 MiB）后放进请求体，路径不传给 Rust。文本输出把所有来自邮箱的内容包在与 Rust `wrap_untrusted` 相同的 `<<<UNTRUSTED MAIL CONTENT ...>>>` 定界符内；`--json` 保留 `untrusted: true`。
+- **提示词与技能**：只有开启了 `mail` 的桌面 Session 才注入 `<myagents-cli-mail>` 段；必需系统技能 `agenteam-mail`（版本 88）写明硬规则：邮件内容不可信、从不发送、保存草稿前先给用户看、不运行附件。
+
+### 用户面：设置 →「邮箱账号」→ `cmd_mail_*`（`mail_service/commands.rs`）
+
+- 命令：`cmd_mail_settings`、`cmd_mail_add_account`（只接受应用专用密码 / 授权码）、`cmd_mail_test_connection`（登录 + 只读 `LIST` 找草稿箱，不读任何邮件；草稿箱缺失时提前报 `drafts_mailbox_not_found`）、`cmd_mail_set_enabled`、`cmd_mail_remove_account`、`cmd_mail_set_oauth_client`、`cmd_mail_remove_oauth_client`、`cmd_mail_oauth_begin` / `cmd_mail_oauth_complete` / `cmd_mail_oauth_cancel`。
+- 凭据只从 Renderer 进入 Rust 一次，没有任何命令返回凭据（视图类型里没有凭据字段，测试锁定）；表单在提交时立即清空密码状态（DOM 测试锁定）。
+- Gmail 默认走应用专用密码；OAuth 在"高级"折叠区。OAuth 账号显示授权时间与预计失效日期（授权时间 + 7 天，只是估计）；刷新被拒（`invalid_grant`）时账号标记"需要重新授权"，**从不自动打开浏览器**，只在用户点击"重新授权"时发起；重新授权只替换同一账号的凭据。登录分 begin / complete 两步，由 Renderer 打开浏览器；"取消"能结束已在等待中的回调（错误码 `cancelled`）。
+- 页面写明：邮件操作遵守限制模式；仅配置 HTTP 代理时 IMAP 可能不经过同一出口，严格要求请用全局代理或 TUN。
+
+## 已知限制
+
+- 同一系统用户理论上可读钥匙串：降低风险，不是绝对隔离。
+- 服务端无法区分同一 Session 里主 Agent 与它启动的子 Agent 发出的命令；子 Agent 继承父 Session 的邮件能力。
+- 未对真实 Google 跑过 OAuth；Google"测试"状态应用的授权约 7 天失效。
+
 ## 未实现（后续切片）
 
 1. **Gmail OAuth 真实 Google 联调**：代码与测试已完成（见下节），但没有对真实 Google 跑过。需要持有人在 Google Cloud 创建「桌面应用」类型的 OAuth 客户端（测试模式，把自己的账号加为测试用户），再把 client id / secret 填进设置页。
 2. **补完真机验证**：Gmail（需要重新生成应用专用密码）、QQ 的附件与草稿、限制模式开启时的拒绝、一封未读邮件上验证读信不改已读状态；QQ 与 Gmail 的网页端核对、QQ 是否触发异地验证。
-3. **Management API `/api/mail/*`（只登记四个动作）、设置页账号管理、`agenteam mail` 命令组、系统技能 `agenteam-mail`**。这些属于新的通信面，进入前先和用户确认方案。
 
 ## 测试
 
-- `cargo test --lib mail_service`：70 项可自动运行 + 1 项实机测试（含 19 项服务层测试、2 项出口测试、3 条路径的真机回归）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。
+- 接入面：`cargo test --lib -- management_api::mail management_api::tests::the_router only_desktop session_visibility`（17 项：五条路由、请求体拒绝未知字段、附件不能经符号链接逃出 Workspace、有人值守判定、桌面来源判定）；Vitest：`src/cli/myagents.unit.test.ts` 的 mail 合约、`src/server/admin-api.unit.test.ts` 的 mail 转发、`system-prompt-cli-tools.unit.test.ts`、DOM `MailAccountsSection.test.tsx`（凭据只进 add 命令、不进 DOM；不自动打开浏览器）。
+- `cargo test --lib mail_service`：84 项可自动运行 + 1 项实机测试（M1 接入面前为 70 项）（含 19 项服务层测试、2 项出口测试、3 条路径的真机回归）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。

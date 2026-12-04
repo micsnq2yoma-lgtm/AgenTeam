@@ -12,7 +12,7 @@ import {
 } from './systemSkills';
 
 describe('required system skill contract', () => {
-  it('contains exactly the thirteen product-required global skills', () => {
+  it('contains exactly the fourteen product-required global skills', () => {
     expect(REQUIRED_SYSTEM_SKILLS).toEqual([
       'agenteam-task-alignment',
       'agenteam-memory-update',
@@ -21,6 +21,7 @@ describe('required system skill contract', () => {
       'agenteam-cli',
       'agenteam-anydoc',
       'agenteam-speech-recognition',
+      'agenteam-mail',
       'agenteam-task-automation',
       'agenteam-docs',
       'agenteam-knowledge',

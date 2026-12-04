@@ -1016,6 +1016,9 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-anydoc',
   // v54: progressive instructions for Session-scoped local attachment ASR.
   'agenteam-speech-recognition',
+  // v88: read-and-draft mail rules (untrusted content, never send). Required
+  // because the hard rules must travel with the opt-in Mail official tool.
+  'agenteam-mail',
   // v44: one Agent workflow for scheduled, future and conditional Task
   // automation; command Detector protocol is progressively disclosed inside.
   'agenteam-task-automation',

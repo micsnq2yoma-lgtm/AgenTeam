@@ -41,6 +41,7 @@ pub struct ProviderSpec {
 }
 
 impl Provider {
+    #[cfg(test)]
     pub const ALL: [Provider; 3] = [Provider::Gmail, Provider::Netease163, Provider::Qq];
 
     pub fn spec(self) -> ProviderSpec {

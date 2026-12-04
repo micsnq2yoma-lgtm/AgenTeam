@@ -340,6 +340,7 @@ impl LoopbackReceiver {
 
     /// Wait for the authorization code. Requests that are not the redirect
     /// (favicon, probes, a wrong `state`) are ignored and never end the wait.
+    #[cfg(test)]
     pub fn wait_for_code(self, expected_state: &str, timeout: Duration) -> MailResult<String> {
         self.wait_for_code_until(expected_state, timeout, &AtomicBool::new(false))
     }

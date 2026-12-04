@@ -268,6 +268,7 @@ impl ImapTransport {
         }
     }
 
+    #[cfg(test)]
     pub fn logout(mut self) {
         let _ = self.client.logout();
     }

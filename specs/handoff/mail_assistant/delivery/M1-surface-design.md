@@ -1,6 +1,6 @@
-# M1 接入面方案（待审查）：管理接口、命令行、官方工具、设置页、系统技能、Gmail OAuth
+# M1 接入面方案：管理接口、命令行、官方工具、设置页、系统技能、Gmail OAuth
 
-> 状态：**方案，未实现。** 审查通过后才动手。内核（切片 1–4）已在 `dev/mail-m1` 实现并有 48 个测试，见 `specs/tech_docs/mail_connector.md`。本文只讨论内核之上的"入口"。
+> 状态：**已审查（见 `M1-surface-review.md`）并已实现**，交付记录见 `M1.md`。Gmail OAuth 已实现，**未经真实 Google 验证**。与本方案的差异：官方工具门在 Node 而不是 Rust（理由见 `M1.md`）；连接测试用只读 `LIST` 找草稿箱而不是 `EXAMINE INBOX`。
 > 为什么要先审：这些入口新增了通信面（Management API 路由、CLI 命令组、Tauri 命令），按项目约定新增通信模式前必须先确认方案。
 
 ## 0. 请审查者重点回答
