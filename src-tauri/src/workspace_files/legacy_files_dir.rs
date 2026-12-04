@@ -94,13 +94,13 @@ pub fn moved_workspace_files_relative(relative: &str) -> Option<String> {
     if first != LEGACY_WORKSPACE_FILES_DIR {
         return None;
     }
-    let rest = components.as_path();
-    Some(
-        Path::new(WORKSPACE_FILES_DIR)
-            .join(rest)
-            .to_string_lossy()
-            .into_owned(),
-    )
+    // Rebuild component by component so the result uses one separator style
+    // (Windows `join` would otherwise mix `\\` with the caller's `/`).
+    let mut moved = std::path::PathBuf::from(WORKSPACE_FILES_DIR);
+    for component in components {
+        moved.push(component);
+    }
+    Some(moved.to_string_lossy().into_owned())
 }
 
 /// Startup sweep over every configured Agent workspace.
@@ -138,15 +138,25 @@ mod tests {
     fn renames_the_old_folder_when_the_new_one_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("myagents_files/generated_images")).unwrap();
-        fs::write(dir.path().join("myagents_files/generated_images/a.png"), b"a").unwrap();
+        fs::write(
+            dir.path().join("myagents_files/generated_images/a.png"),
+            b"a",
+        )
+        .unwrap();
 
-        assert_eq!(move_legacy_files_dir(dir.path()).unwrap(), MoveOutcome::Renamed);
+        assert_eq!(
+            move_legacy_files_dir(dir.path()).unwrap(),
+            MoveOutcome::Renamed
+        );
         assert!(!dir.path().join("myagents_files").exists());
         assert_eq!(
             fs::read(dir.path().join("agenteam_files/generated_images/a.png")).unwrap(),
             b"a"
         );
-        assert_eq!(move_legacy_files_dir(dir.path()).unwrap(), MoveOutcome::Nothing);
+        assert_eq!(
+            move_legacy_files_dir(dir.path()).unwrap(),
+            MoveOutcome::Nothing
+        );
     }
 
     #[test]
@@ -193,21 +203,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join("myagents_files")).unwrap();
-        assert_eq!(move_legacy_files_dir(dir.path()).unwrap(), MoveOutcome::Nothing);
+        assert_eq!(
+            move_legacy_files_dir(dir.path()).unwrap(),
+            MoveOutcome::Nothing
+        );
         assert!(!dir.path().join("agenteam_files").exists());
     }
 
     #[test]
     fn maps_old_relative_paths_to_the_new_folder() {
+        let moved =
+            |relative: &str| moved_workspace_files_relative(relative).map(std::path::PathBuf::from);
+        let expected = Path::new("agenteam_files")
+            .join("generated_images")
+            .join("a.png");
+        assert_eq!(
+            moved("myagents_files/generated_images/a.png"),
+            Some(expected.clone())
+        );
         assert_eq!(
             moved_workspace_files_relative("myagents_files/generated_images/a.png").as_deref(),
-            Some(Path::new("agenteam_files/generated_images/a.png").to_string_lossy().as_ref())
+            Some(expected.to_string_lossy().as_ref()),
+            "one separator style"
         );
         assert_eq!(
-            moved_workspace_files_relative("./myagents_files/x").as_deref(),
-            Some(Path::new("agenteam_files/x").to_string_lossy().as_ref())
+            moved("./myagents_files/x"),
+            Some(Path::new("agenteam_files").join("x"))
         );
-        assert_eq!(moved_workspace_files_relative("docs/myagents_files/x"), None);
+        assert_eq!(
+            moved_workspace_files_relative("docs/myagents_files/x"),
+            None
+        );
         assert_eq!(moved_workspace_files_relative("agenteam_files/x"), None);
     }
 }
