@@ -10,6 +10,30 @@ export type TranscriptContent = string | TranscriptBlock[];
 export type TranscriptMessage = Omit<SessionMessage, 'content'> & { content: TranscriptContent };
 export type TranscriptMessageDetails = Omit<TranscriptMessage, 'id' | 'role' | 'content' | 'timestamp'>;
 
+export type TranscriptTurnTerminalStatus = Exclude<TranscriptTurn['status'], 'running'>;
+
+/**
+ * Persisted, UI-safe description of why a turn ended. It belongs to the same
+ * turn row as `status`, so reopening a session after the Sidecar exits does not
+ * depend on the live `chat:agent-error` event or the in-memory lastAgentError.
+ * Never store raw provider response bodies, credentials, or user content here.
+ */
+export interface TranscriptTurnTerminalOutcome {
+  status: TranscriptTurnTerminalStatus;
+  /** Stable coarse reason, e.g. quota_exhausted / api_error / user_stop / runtime_exit. */
+  reason?: string;
+  /** Safe user-facing sentence. Quota outcomes also carry structured fields below. */
+  message?: string;
+  provider?: string;
+  runtime?: string;
+  /** HTTP status returned by the provider, when available. */
+  httpStatus?: number;
+  /** Vendor quota window key, e.g. five_hour or seven_day. */
+  quotaWindow?: string;
+  /** ISO instant the vendor said the quota window resets. Historical fact, not a promise. */
+  resetAt?: string;
+}
+
 export interface TranscriptTurn {
   id: string;
   rootUserMessageId?: string;
@@ -18,6 +42,8 @@ export interface TranscriptTurn {
   status: 'running' | 'complete' | 'stopped' | 'error' | 'interrupted';
   usage?: MessageUsage;
   durationMs?: number;
+  /** Optional terminal detail; absent on turns written before this contract. */
+  terminalOutcome?: TranscriptTurnTerminalOutcome;
 }
 
 export type TranscriptTextTarget = {

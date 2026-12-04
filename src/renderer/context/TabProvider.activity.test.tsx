@@ -985,6 +985,90 @@ describe('TabProvider session activity ownership', () => {
     }
   });
 
+  it('restores a persisted quota failure after reopening the session', async () => {
+    const sessionId = 'session-quota-restore';
+    const timestamp = new Date(0).toISOString();
+    tauriHarness.proxyFetch.mockImplementation(async () => new Response(JSON.stringify({
+      success: true,
+      session: {
+        id: sessionId,
+        agentDir: '/tmp/workspace',
+        runtime: 'builtin',
+        transcriptFormat: 2,
+        messages: [
+          { id: 'user-quota', role: 'user', content: 'go', timestamp },
+          { id: 'assistant-quota', role: 'assistant', content: 'partial output', timestamp, transcriptState: 'interrupted' },
+        ],
+        transcriptTurns: [{
+          id: 'user-quota',
+          rootUserMessageId: 'user-quota',
+          startedAt: timestamp,
+          status: 'error',
+          terminalOutcome: {
+            status: 'error',
+            reason: 'quota_exhausted',
+            provider: 'anthropic-sub',
+            runtime: 'builtin',
+            httpStatus: 429,
+            quotaWindow: 'five_hour',
+            resetAt: '2026-12-03T04:50:00.000Z',
+          },
+        }],
+        snapshotRevision: 10,
+        liveSessionState: 'idle',
+      },
+    })));
+
+    render(
+      <TabProvider tabId="quota-restore" agentDir="/tmp/workspace" sessionId={sessionId}
+        claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('agent-error').textContent).toMatch(/额度已用尽|quota is exhausted/i));
+    expect(screen.getByTestId('agent-error-user-message-id')).toHaveTextContent('user-quota');
+    // The partial output is preserved, not replaced by the banner.
+    expect(JSON.parse(screen.getByTestId('history-content').textContent!)).toEqual(['go', 'partial output']);
+  });
+
+  it('does not restore an older failure after a newer successful turn', async () => {
+    const sessionId = 'session-quota-cleared';
+    const timestamp = new Date(0).toISOString();
+    tauriHarness.proxyFetch.mockImplementation(async () => new Response(JSON.stringify({
+      success: true,
+      session: {
+        id: sessionId,
+        agentDir: '/tmp/workspace',
+        runtime: 'builtin',
+        transcriptFormat: 2,
+        messages: [
+          { id: 'user-old', role: 'user', content: 'old', timestamp },
+          { id: 'assistant-old', role: 'assistant', content: 'old answer', timestamp },
+          { id: 'user-new', role: 'user', content: 'new', timestamp },
+          { id: 'assistant-new', role: 'assistant', content: 'new answer', timestamp },
+        ],
+        transcriptTurns: [
+          {
+            id: 'user-old', rootUserMessageId: 'user-old', startedAt: timestamp, status: 'error',
+            terminalOutcome: { status: 'error', reason: 'quota_exhausted', quotaWindow: 'five_hour' },
+          },
+          { id: 'user-new', rootUserMessageId: 'user-new', startedAt: timestamp, status: 'complete' },
+        ],
+        snapshotRevision: 10,
+        liveSessionState: 'idle',
+      },
+    })));
+
+    render(
+      <TabProvider tabId="quota-cleared" agentDir="/tmp/workspace" sessionId={sessionId}
+        claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>,
+    );
+
+    await waitFor(() => expect(JSON.parse(screen.getByTestId('history-content').textContent!)).toEqual([
+      'old', 'old answer', 'new', 'new answer',
+    ]));
+    expect(screen.getByTestId('agent-error')).toBeEmptyDOMElement();
+  });
+
   it.each(['echo-first', 'canonical-first'] as const)('keeps local attachment previews with %s V2 admission', async order => {
     const sessionId = 'pending-v2-preview';
     let tab!: ReturnType<typeof useTabState>;

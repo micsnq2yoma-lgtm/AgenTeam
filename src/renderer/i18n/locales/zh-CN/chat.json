@@ -1026,7 +1026,14 @@
       "title": "AI 调用失败：",
       "imageTooLargePrefix": "工具截图超过模型处理限制，",
       "rewindAction": "点击时间回溯到之前",
-      "resend": "重新发送"
+      "resend": "重新发送",
+      "previousFailureNoDetail": "上一轮异常结束，详细原因未保存。",
+      "runtimeEnded": "AI 运行进程已结束，本轮未完成。",
+      "quotaExhausted": "Claude {{window}}额度已用尽，本轮未完成。",
+      "quotaExhaustedWithReset": "Claude {{window}}额度已用尽，本轮未完成。服务端返回的重置时间为 {{time}}（本地时间）。",
+      "quotaWindowFiveHour": "5 小时",
+      "quotaWindowWeekly": "每周",
+      "quotaWindowCurrent": "当前"
     },
     "diagnostics": {
       "askHelper": "助理诊断"

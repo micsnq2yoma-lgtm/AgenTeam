@@ -18,6 +18,8 @@ import {
   type TransientProviderTextRetryDecision,
 } from '../session-core/turn-result-policy';
 import { decideInFlightActionOnResult } from '../utils/inflight-terminal';
+import { buildTerminalOutcome } from './terminal-outcome';
+import type { TranscriptTurnTerminalOutcome } from '../../shared/sessionTranscript';
 import type { ProviderEnv } from '../provider-types';
 import type { InFlightMetadata, TurnProviderAnalytics } from './types';
 import {
@@ -28,6 +30,7 @@ import {
   getCurrentTurnAnalyticsOrigin,
   getCurrentTurnCompactResult,
   getCurrentTurnProviderAnalytics,
+  getCurrentTurnRejectedRateLimit,
   getCurrentTurnStartTime,
   getCurrentTurnToolCount,
   getCurrentTurnUsage,
@@ -185,6 +188,7 @@ export type BuiltinTurnLifecycle = {
     afterPersist?: () => void,
     terminalKind?: 'complete' | 'cancelled',
     completedAt?: string,
+    terminalOutcome?: TranscriptTurnTerminalOutcome,
   ) => boolean;
   stopTurn: () => SessionCompletionTerminal | null;
   failTurn: (error: string, localizedError?: string) => SessionCompletionTerminal | null;
@@ -245,6 +249,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     afterPersist?: () => void,
     terminalKind: 'complete' | 'cancelled' = 'complete',
     completedAt = terminalKind === 'complete' && !terminalError ? new Date().toISOString() : undefined,
+    transcriptOutcome?: TranscriptTurnTerminalOutcome,
   ): boolean => {
     deps.setStreamingMessage(false);
     const turnStartTime = getCurrentTurnStartTime();
@@ -254,7 +259,11 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     if (product) {
       stampTurnUsageOnPendingAssistant({ usage: getCurrentTurnUsage(),
         toolCount: getCurrentTurnToolCount(), durationMs: settledDurationMs });
-      product.finishTurn(terminalKind === 'cancelled' ? 'stopped' : (terminalError ? 'error' : 'complete'), { completedAt });
+      product.finishTurn(
+        terminalKind === 'cancelled' ? 'stopped' : (terminalError ? 'error' : 'complete'),
+        { completedAt },
+        transcriptOutcome,
+      );
     }
     let confirmedQueueTurnKeepStreaming = false;
     let surfaceNextInput: (() => void) | undefined;
@@ -398,7 +407,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     const product = getBuiltinProductContent();
     if (product) {
       stampTurnUsageOnPendingAssistant({ usage: getCurrentTurnUsage(), toolCount: getCurrentTurnToolCount() });
-      product.finishTurn('stopped');
+      product.finishTurn('stopped', {}, buildTerminalOutcome({ status: 'stopped', userStopped: true, runtime: 'builtin' }));
     }
     const terminalOutcome = snapshotCurrentTurnTerminalOutcome('stopped', {
       error: 'Execution stopped',
@@ -470,7 +479,16 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     }
     stampTurnUsageOnPendingAssistant({ usage: getCurrentTurnUsage(), toolCount: getCurrentTurnToolCount() });
     if (product) {
-      product.finishTurn('error');
+      const providerEnv = deps.getProviderEnv();
+      product.finishTurn('error', {}, buildTerminalOutcome({
+        status: 'error',
+        error,
+        userFacingError: localizedError ?? error,
+        provider: providerEnv
+          ? (providerEnv.providerId ?? providerEnv.providerName ?? 'custom')
+          : 'anthropic-sub',
+        runtime: 'builtin',
+      }));
     }
     lastTurnEndPersist = deps.persistTranscript(undefined, activityAt);
     void lastTurnEndPersist.catch(err => console.error('[agent] persistMessagesToStorage failed:', err));
@@ -671,6 +689,25 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     const apiErrorStatus = 'api_error_status' in resultMessage
       ? resultMessage.api_error_status ?? null
       : null;
+    const providerEnv = deps.getProviderEnv();
+    const formattedApiError = formatApiErrorDetail({ status: apiErrorStatus, rawMessage: resultErrorText });
+    // Build the persisted outcome at the same boundary as the live banner so
+    // both surfaces describe one result. Quota outcomes carry the vendor's
+    // window and reset instant; the live banner uses that same sentence.
+    const terminalFailureOutcome = isTerminalFailure
+      ? buildTerminalOutcome({
+          status: 'error',
+          error: resultErrorText,
+          userFacingError: nativeResumeError ?? formattedApiError,
+          terminalReason: resultMessage.terminal_reason,
+          apiErrorStatus,
+          rateLimit: getCurrentTurnRejectedRateLimit(),
+          provider: providerEnv
+            ? (providerEnv.providerId ?? providerEnv.providerName ?? 'custom')
+            : 'anthropic-sub',
+          runtime: 'builtin',
+        })
+      : undefined;
     // `error_during_execution` 是 SDKResultError 里唯一表示真实执行错误的 subtype；
     // `error_max_turns` / `error_max_budget_usd` / `error_max_structured_output_retries`
     // 是策略上限（max_turns / budget / structured_output），应走 terminal_reason banner
@@ -686,7 +723,9 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     // 且无工具」场景，多轮 / 多工具中途失败的 429 / 5xx 会被静默丢进日志。
     if (isTerminalFailure && !isAbortResult && hasProviderErrorDetail) {
       const formatted = nativeResumeError
-        ?? formatApiErrorDetail({ status: apiErrorStatus, rawMessage: resultErrorText });
+        ?? (terminalFailureOutcome?.reason === 'quota_exhausted' && terminalFailureOutcome.message
+          ? terminalFailureOutcome.message
+          : formattedApiError);
       console.warn('[agent] SDK terminal error surfaced as agent-error:', formatted, 'raw=', resultErrorText);
       deps.setLastAgentError(formatted);
       deps.broadcast('chat:agent-error', { message: formatted });
@@ -782,6 +821,9 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       );
     } else {
       const completedAt = !isAbortResult && !terminalError ? new Date().toISOString() : undefined;
+      const terminalOutcome = isAbortResult
+        ? buildTerminalOutcome({ status: 'stopped', userStopped: true, runtime: 'builtin' })
+        : terminalFailureOutcome;
       const completionEvent = {
         completed_at: completedAt,
         model: finalTurnUsage.model,
@@ -884,6 +926,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
         },
         isAbortResult ? 'cancelled' : 'complete',
         completedAt,
+        terminalOutcome,
       );
 
       if (terminalDisposition === 'complete' && !isAbortResult
