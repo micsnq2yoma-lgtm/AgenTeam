@@ -4,7 +4,7 @@
 use super::crypto::{InnerTls, TlsIdentity};
 use super::jwt::VerifiedPeer;
 use super::NetworkError;
-use myagents_agent_network_protocol::{
+use agenteam_agent_network_protocol::{
     encode_object, encode_tls_frame, BusinessObject, ChannelHello, DeviceScope, ObjectDecoder,
     ReceiveSequence,
 };
@@ -222,7 +222,7 @@ impl Channel {
         self.decoder.buffered_bytes() + self.tls.buffered_bytes()
     }
 }
-fn protocol_error(error: myagents_agent_network_protocol::ProtocolError) -> NetworkError {
+fn protocol_error(error: agenteam_agent_network_protocol::ProtocolError) -> NetworkError {
     NetworkError::cloud(error.0, 400)
 }
 
@@ -230,7 +230,7 @@ fn protocol_error(error: myagents_agent_network_protocol::ProtocolError) -> Netw
 pub(crate) mod tests {
     use super::super::crypto::{certificate_fingerprint, tests::Fixture};
     use super::*;
-    use myagents_agent_network_protocol::{decode_tls_frame, PeerBinding};
+    use agenteam_agent_network_protocol::{decode_tls_frame, PeerBinding};
     pub(crate) fn ready_pair() -> (Channel, Channel, PairSequences, PairSequences) {
         let fixture = Fixture::new();
         let scope = |n| DeviceScope {

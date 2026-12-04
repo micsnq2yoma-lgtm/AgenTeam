@@ -1,4 +1,4 @@
-// System tray implementation for MyAgents
+// System tray implementation for AgenTeam
 // Provides minimize-to-tray functionality and right-click menu
 
 use serde::{Deserialize, Serialize};
@@ -473,12 +473,12 @@ struct PartialAppConfig {
 /// Check if minimize to tray is enabled
 /// Reads from ~/.agenteam/config.json, defaults to false if not configured.
 ///
-/// Uses the project-canonical `app_dirs::myagents_data_dir()` helper rather
+/// Uses the project-canonical `app_dirs::agenteam_data_dir()` helper rather
 /// than raw `dirs::home_dir()` — that way any future dev/prod data-dir
 /// isolation flows through automatically.
 #[allow(dead_code)]
 pub fn should_minimize_to_tray() -> bool {
-    if let Some(dir) = crate::app_dirs::myagents_data_dir() {
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
         let config_path = dir.join("config.json");
 
         if let Ok(content) = fs::read_to_string(&config_path) {

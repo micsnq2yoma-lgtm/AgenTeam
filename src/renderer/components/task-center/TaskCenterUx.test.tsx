@@ -184,7 +184,7 @@ describe('Task Center UX refinements', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    window.localStorage.setItem('myagents:task-center:view', 'list');
+    window.localStorage.setItem('agenteam:task-center:view', 'list');
     taskApiMocks.taskGetRunStats.mockResolvedValue({ executionCount: 0 });
     taskApiMocks.taskList.mockResolvedValue([]);
     taskApiMocks.getSessions.mockResolvedValue([]);
@@ -201,7 +201,7 @@ describe('Task Center UX refinements', () => {
   });
 
   it('defaults the task panel to list view when no preference is stored', async () => {
-    window.localStorage.removeItem('myagents:task-center:view');
+    window.localStorage.removeItem('agenteam:task-center:view');
 
     render(<TaskListPanel onCreateTask={vi.fn()} />);
 
@@ -218,7 +218,7 @@ describe('Task Center UX refinements', () => {
   });
 
   it('keeps an explicit card preference and persists a later list choice', async () => {
-    window.localStorage.setItem('myagents:task-center:view', 'card');
+    window.localStorage.setItem('agenteam:task-center:view', 'card');
 
     render(<TaskListPanel onCreateTask={vi.fn()} />);
 
@@ -231,7 +231,7 @@ describe('Task Center UX refinements', () => {
 
     fireEvent.click(screen.getByTitle(/列表视图|List view/));
 
-    expect(window.localStorage.getItem('myagents:task-center:view')).toBe(
+    expect(window.localStorage.getItem('agenteam:task-center:view')).toBe(
       'list',
     );
     expect(screen.getByTitle(/列表视图|List view/)).toHaveAttribute(
@@ -601,7 +601,7 @@ describe('Task Center UX refinements', () => {
     expect(screen.queryByText('简短描述')).not.toBeInTheDocument();
     expect(screen.queryByText('标签')).not.toBeInTheDocument();
     expect(
-      screen.queryByPlaceholderText('以逗号分隔，例如 MyAgents, 维护'),
+      screen.queryByPlaceholderText('以逗号分隔，例如 AgenTeam, 维护'),
     ).not.toBeInTheDocument();
     expect(screen.getByText('任务需求 Task.md')).toBeInTheDocument();
     expect(

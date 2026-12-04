@@ -268,7 +268,7 @@ export const CODEX_INITIALIZE_CAPABILITIES = Object.freeze({
 
 export function buildCodexInitializeParams(experimentalApi = false): Record<string, unknown> {
   return {
-    clientInfo: { name: 'MyAgents', title: null, version: process.env.AGENTEAM_VERSION || '0.1.60' },
+    clientInfo: { name: 'AgenTeam', title: null, version: process.env.AGENTEAM_VERSION || '0.1.60' },
     capabilities: experimentalApi
       ? { ...CODEX_INITIALIZE_CAPABILITIES, experimentalApi: true }
       : CODEX_INITIALIZE_CAPABILITIES,
@@ -308,7 +308,14 @@ function summarizeCodexErrorForLog(error: unknown): string {
 
 const CODEX_PROJECT_DOC_FALLBACK_CONFIG = 'project_doc_fallback_filenames=["CLAUDE.md"]';
 const CODEX_FILE_AUTH_CONFIG = 'cli_auth_credentials_store="file"';
-const MANAGED_CODEX_HTTP_PROVIDER_ID = 'myagents_managed_http';
+const MANAGED_CODEX_HTTP_PROVIDER_ID = 'agenteam_managed_http';
+/**
+ * Provider id written into threads created before the rename. A resume without
+ * a model snapshot lets Codex restore the thread's own provider (see
+ * resolveCodexThreadModelProvider), so the old id stays declared with the same
+ * settings instead of rewriting Codex's thread files.
+ */
+const LEGACY_MANAGED_CODEX_HTTP_PROVIDER_ID = 'myagents_managed_http';
 export type CodexMcpStartupState = 'starting' | 'ready' | 'failed' | 'cancelled';
 
 export interface CodexMcpStartupStatusNotification {
@@ -396,7 +403,7 @@ export interface CodexMcpStartupResult {
 }
 
 /**
- * Runtime-native startup barrier for the MCP servers MyAgents injected into a
+ * Runtime-native startup barrier for the MCP servers AgenTeam injected into a
  * managed Codex process. Unknown Codex-owned servers are intentionally ignored:
  * this owner can only wait on configuration it owns.
  */
@@ -585,7 +592,7 @@ export function materializeManagedCodexExtensions(
   }
   let root: string;
   try {
-    root = mkdtempSync(join(tmpdir(), 'myagents-codex-extensions-'));
+    root = mkdtempSync(join(tmpdir(), 'agenteam-codex-extensions-'));
   } catch (error) {
     console.warn(
       '[codex] managed extension materialization unavailable; continuing without projected Agents and Skills:',
@@ -866,10 +873,12 @@ export function buildCodexAppServerLaunchConfig(args: {
     codexArgs.push('-c', CODEX_FILE_AUTH_CONFIG);
     modelProvider = MANAGED_CODEX_HTTP_PROVIDER_ID;
     pushCodexConfigArg(codexArgs, 'model_provider', tomlString(modelProvider));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.name`, tomlString('OpenAI'));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.wire_api`, tomlString('responses'));
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.requires_openai_auth`, 'true');
-    pushCodexConfigArg(codexArgs, `model_providers.${modelProvider}.supports_websockets`, 'false');
+    for (const providerId of [MANAGED_CODEX_HTTP_PROVIDER_ID, LEGACY_MANAGED_CODEX_HTTP_PROVIDER_ID]) {
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.name`, tomlString('OpenAI'));
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.wire_api`, tomlString('responses'));
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.requires_openai_auth`, 'true');
+      pushCodexConfigArg(codexArgs, `model_providers.${providerId}.supports_websockets`, 'false');
+    }
     const mcpConfig = buildManagedCodexMcpConfigArgs(args.mcpServers, args.codexEnv);
     codexArgs.push(...mcpConfig.args);
     mcpServerNames = mcpConfig.serverNames;
@@ -888,7 +897,7 @@ export function resolveCodexThreadModelProvider(
   if (!resumeSessionId || model?.trim()) return launchModelProvider;
 
   // A legacy thread can carry a different persisted model/provider pair. When
-  // MyAgents has no authoritative model snapshot, let Codex restore that pair
+  // AgenTeam has no authoritative model snapshot, let Codex restore that pair
   // together instead of overriding only its provider and resetting the model.
   return undefined;
 }
@@ -1637,7 +1646,7 @@ export function resolveTopLevelSpawnCard(
 }
 
 /**
- * Notification methods that drive the MAIN MyAgents session and carry a
+ * Notification methods that drive the MAIN AgenTeam session and carry a
  * top-level `threadId`. When such an event comes from a spawned sub-agent
  * thread it must be ignored (see the guard in parseNotification). Two reasons a
  * method belongs here:
@@ -2754,9 +2763,9 @@ class CodexProcess implements RuntimeProcess {
   reasoningEffort = '';
   models: RuntimeModelInfo[] = [];
 
-  /** MyAgents sessionId (from SessionStartOptions). Used as the attachment scope key
+  /** AgenTeam sessionId (from SessionStartOptions). Used as the attachment scope key
    *  so refPath /api/attachment/tool/<sessionId>/<turnId>/<file> stays consistent
-   *  across runtime resumes within the same MyAgents session. */
+   *  across runtime resumes within the same AgenTeam session. */
   sessionId = '';
   // True when the startSession catch-handler killed the process itself (stale
   // resume, init failure, etc.). Suppresses the synthetic "Codex process
@@ -3079,7 +3088,7 @@ function sanitizeProxyUrl(url: string | undefined): string | undefined {
 function buildEffectiveEnvSnapshot(
   env: Record<string, string | undefined>,
   cwd: string,
-  proxyPolicy: RuntimeProxyPolicy = 'myagents',
+  proxyPolicy: RuntimeProxyPolicy = 'agenteam',
 ): RuntimeEffectiveEnv {
   const path = env.PATH || env.Path || '';
   const pathHead = path.split(process.platform === 'win32' ? ';' : ':')
@@ -3094,11 +3103,11 @@ function buildEffectiveEnvSnapshot(
       no: env.NO_PROXY || env.no_proxy || undefined,
     },
     // Reflects the agent's runtimeConfig.envPolicy.proxy resolved at session
-    // start (issue #194). 'myagents' = MyAgents-configured proxy is injected;
+    // start (issue #194). 'agenteam' = AgenTeam-configured proxy is injected;
     // 'terminal' = inherited from user's interactive shell.
     proxyPolicy,
     pathHead,
-    myagentsProxyInjected: env.AGENTEAM_PROXY_INJECTED === '1',
+    agenteamProxyInjected: env.AGENTEAM_PROXY_INJECTED === '1',
     hasOpenaiApiKey: !!(env.OPENAI_API_KEY && env.OPENAI_API_KEY.length > 0),
     hasAnthropicApiKey: !!(env.ANTHROPIC_API_KEY && env.ANTHROPIC_API_KEY.length > 0),
     hasCodexHome: !!(env.CODEX_HOME && env.CODEX_HOME.length > 0),
@@ -3216,7 +3225,7 @@ export function codexProxyProbeIssue(
     title: 'Codex network access requires approval',
     message: 'The unapproved proxy probe was blocked by the network sandbox. Agent commands can request network approval.',
   } : {
-    code: 'codex_sandbox_blocks_myagents_proxy',
+    code: 'codex_sandbox_blocks_agenteam_proxy',
     severity: 'error',
     title: 'Codex sandbox blocks the AgenTeam proxy',
     message: `Codex could not connect to loopback proxy ${proxy.url}: ${proxy.error ?? 'unreachable'}`,
@@ -3234,7 +3243,7 @@ async function collectCodexDiagnostics(
    * declares this nullable. Earlier code passed `''`, which serde could reject.
    */
   threadId: string | null,
-  proxyPolicy: RuntimeProxyPolicy = 'myagents',
+  proxyPolicy: RuntimeProxyPolicy = 'agenteam',
   sandboxPolicy?: CodexSandboxPolicy,
   runtimeSource: import('../../shared/types/runtime').RuntimeSource = 'system-cli',
 ): Promise<RuntimeDiagnostics> {
@@ -3281,7 +3290,7 @@ async function collectCodexDiagnostics(
   // (apikey / chatgpt / chatgptAuthTokens / agentIdentity), so the user must
   // sign in. Earlier code derived requiresLogin from `requiresOpenaiAuth`
   // alone, which flagged every authed Codex user as needing login — surfacing
-  // a false-positive "需要登录 Codex" banner in MyAgents (cross-bugfix #1).
+  // a false-positive "需要登录 Codex" banner in AgenTeam (cross-bugfix #1).
   let auth: RuntimeAuthStatus | undefined;
   if (authR[0] === 'ok') {
     status.auth = 'ok';
@@ -3575,7 +3584,7 @@ export class CodexRuntime implements AgentRuntime {
    * snapshot reflects what production Codex would see. Pass `envPolicy` from
    * the same `agent.runtimeConfig.envPolicy` that the real session would
    * resolve — otherwise the diagnostic would silently report the legacy
-   * `myagents` proxy view even when the agent is set to `terminal`/`direct`
+   * `agenteam` proxy view even when the agent is set to `terminal`/`direct`
    * (Codex review #3 catch).
    */
   async runStandaloneDiagnostics(
@@ -3627,7 +3636,7 @@ export class CodexRuntime implements AgentRuntime {
         env,
         cwd,
         null,
-        envPolicy?.proxy ?? 'myagents',
+        envPolicy?.proxy ?? 'agenteam',
         // Without a thread, let command/exec inherit the native configuration.
         undefined,
         'system-cli',
@@ -4276,7 +4285,7 @@ export class CodexRuntime implements AgentRuntime {
         scheduleMcpToolCatalogRefresh();
       }
 
-      // MyAgents owns a 10s dispatch grace; Codex's native attempt remains
+      // AgenTeam owns a 10s dispatch grace; Codex's native attempt remains
       // alive under its independent 60s bound so a late-ready server can be
       // observed and used without replaying this turn.
       if (launchConfig.mcpServerNames.length > 0) {
@@ -4337,7 +4346,7 @@ export class CodexRuntime implements AgentRuntime {
             codexEnv,
             options.workspacePath,
             codexProc.threadId,
-            options.envPolicy?.proxy ?? 'myagents',
+            options.envPolicy?.proxy ?? 'agenteam',
             buildCodexSandboxPolicy(sandbox, options.workspacePath, codexProc.workspacePolicy),
             runtimeSource,
           );
@@ -5039,7 +5048,7 @@ export class CodexRuntime implements AgentRuntime {
     // PRD 0.2.27 — sub-agent threads run their OWN turns/lifecycle multiplexed
     // over this connection (verified live: a spawned child emits its own
     // turn/started + turn/completed with isMain=false, plus thread lifecycle).
-    // Those MUST NOT drive the MAIN MyAgents session: a child's turn/completed
+    // Those MUST NOT drive the MAIN AgenTeam session: a child's turn/completed
     // would otherwise finalize the user's turn early and resetTurnAccumulators()
     // mid-fan-out — wiping currentContentBlocks (the spawn card + its nested
     // calls) and breaking both turn integrity and the nesting itself.
@@ -5212,7 +5221,7 @@ export class CodexRuntime implements AgentRuntime {
       // Managed Codex 0.144.1 raw protocol item. The typed terminal activity
       // intentionally omits whether `interacted` came from send_message or
       // followup_task; retain only that one semantic bit, keyed by the shared
-      // call id, and keep the rest of the raw model payload out of MyAgents.
+      // call id, and keep the rest of the raw model payload out of AgenTeam.
       case 'rawResponseItem/completed': {
         const item = objectValue(p.item);
         if (item.type !== 'function_call') return null;

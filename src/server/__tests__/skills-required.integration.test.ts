@@ -95,7 +95,7 @@ function byFolder(skills: SkillItem[], folderName: string): SkillItem {
 
 describe('required system skill API contract', () => {
   it('projects ownership/required state, rejects required disables, and normalizes legacy config', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-required-skills-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-required-skills-'));
     const home = join(scratch, 'home');
     const workspace = join(realpathSync(scratch), 'workspace');
     const userSkills = join(home, '.agenteam', 'skills');

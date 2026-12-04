@@ -30,7 +30,7 @@ describe("installed channel protocol facts", () => {
     ).toBeNull();
     const result = normalizePluginMessage("weixin", {
       ...base,
-      MyAgentsSelfId: "bot@im.bot",
+      AgenTeamSelfId: "bot@im.bot",
     });
     expect(result.sourceMetadata).toMatchObject({
       selfId: "bot@im.bot",
@@ -144,7 +144,7 @@ describe("installed channel protocol facts", () => {
     });
     expect(
       normalizePluginMessage("openclaw-lark", {
-        MyAgentsSourceSentAt: 1792195200000,
+        AgenTeamSourceSentAt: 1792195200000,
       }).sourceMetadata.sentAt,
     ).toBe("2026-10-17T00:00:00.000Z");
   });

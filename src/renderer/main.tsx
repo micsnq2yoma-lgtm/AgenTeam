@@ -1,3 +1,5 @@
+// Must stay first: moves pre-rename localStorage keys before any module reads them.
+import './utils/legacyStorageMigration.boot';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';

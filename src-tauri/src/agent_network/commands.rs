@@ -2,7 +2,7 @@
 //! credentials; no request may choose an account origin or arbitrary HTTP route.
 use super::transport::NetworkRoute;
 use super::NetworkError;
-use myagents_agent_network_protocol::budget;
+use agenteam_agent_network_protocol::budget;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -188,9 +188,9 @@ impl MetadataRequest {
         };
         if let Some(value) = &value {
             let validation = if matches!(self, Self::RenameDevice { .. }) {
-                myagents_agent_network_protocol::validate_device_name_mutation(value)
+                agenteam_agent_network_protocol::validate_device_name_mutation(value)
             } else {
-                myagents_agent_network_protocol::validate_mutation(
+                agenteam_agent_network_protocol::validate_mutation(
                     matches!(self, Self::Membership { .. }),
                     value,
                 )

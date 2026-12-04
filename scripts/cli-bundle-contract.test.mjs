@@ -13,8 +13,8 @@ const execFileAsync = promisify(execFile);
 const repoRoot = resolve(import.meta.dirname, '..');
 
 test('built CLI keeps internal surfaces and the public external contract', async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'myagents-cli-contract-'));
-  const outfile = join(scratch, 'myagents.cjs');
+  const scratch = await mkdtemp(join(tmpdir(), 'agenteam-cli-contract-'));
+  const outfile = join(scratch, 'agenteam.cjs');
   const requests = [];
   const scopedServers = [];
   const server = createServer((request, response) => {
@@ -58,13 +58,13 @@ test('built CLI keeps internal surfaces and the public external contract', async
   try {
     await build({
       absWorkingDir: repoRoot,
-      entryPoints: ['src/cli/myagents.ts'],
+      entryPoints: ['src/cli/agenteam.ts'],
       outfile,
       bundle: true,
       platform: 'node',
       target: 'node22',
       format: 'cjs',
-      define: { __MYAGENTS_VERSION__: JSON.stringify('0.4.7-test') },
+      define: { __AGENTEAM_VERSION__: JSON.stringify('0.4.7-test') },
     });
     await new Promise((resolveListen, reject) => {
       server.once('error', reject);
@@ -281,7 +281,7 @@ test('built CLI keeps internal surfaces and the public external contract', async
     for (const sessionId of ['product-session-a', 'product-session-b']) {
       const scopedServer = createServer((request, response) => {
         request.resume();
-        scopedRequests.push({ sessionId, path: request.url, header: request.headers['x-myagents-session-id'] });
+        scopedRequests.push({ sessionId, path: request.url, header: request.headers['x-agenteam-session-id'] });
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ success: true, data: { sessionId } }));
       });

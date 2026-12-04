@@ -67,7 +67,7 @@ agenteam mcp test <mcp-id> --json
 
 判断要点：
 
-- `command not found`：核对 command 与实际子进程 PATH；MyAgents 自带 Node/npx 不代表所有用户 CLI 都存在。
+- `command not found`：核对 command 与实际子进程 PATH；AgenTeam 自带 Node/npx 不代表所有用户 CLI 都存在。
 - 远程 timeout：查 URL、传输类型、代理、证书和服务端可达性。
 - OAuth 过期：先用 status 证实，再经产品入口重新授权。
 - 配置刚改、当前正在执行的回合看不到：属于回合边界；下一条消息后仍缺失再查 fingerprint/restart/Runtime 路径。

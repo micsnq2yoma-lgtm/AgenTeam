@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe('server MCP catalogue merge', () => {
   it('uses Agent defaults rather than a divergent Project mirror for new and legacy execution', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-mcp-default-owner-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-mcp-default-owner-'));
     scratchDirs.push(scratch);
     const configDir = join(scratch, '.agenteam');
     mkdirSync(configDir);
@@ -52,7 +52,7 @@ describe('server MCP catalogue merge', () => {
       command: '__bundled_playwright_mcp__',
       args: ['--user-data-dir=/tmp/playwright-profile'],
     });
-    expect(servers.find((server) => server.id === 'myagents-browser')).toMatchObject({
+    expect(servers.find((server) => server.id === 'agenteam-browser')).toMatchObject({
       command: '__browser_host__',
       args: [],
     });
@@ -62,7 +62,7 @@ describe('server MCP catalogue merge', () => {
     const servers = getAllMcpServers({
       mcpServers: [
         { id: 'playwright', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
-        { id: 'myagents-browser', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
+        { id: 'agenteam-browser', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
       ],
       mcpEnabledServers: [],
     });
@@ -71,14 +71,14 @@ describe('server MCP catalogue merge', () => {
       command: '__bundled_playwright_mcp__',
       isBuiltin: true,
     });
-    expect(servers.find((server) => server.id === 'myagents-browser')).toMatchObject({
+    expect(servers.find((server) => server.id === 'agenteam-browser')).toMatchObject({
       command: '__browser_host__',
       isBuiltin: true,
     });
   });
 
   it('resolves owned Session IDs against current definitions and global enablement', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-admin-config-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-admin-config-'));
     scratchDirs.push(scratch);
     const configDir = join(scratch, '.agenteam');
     mkdirSync(configDir, { recursive: true });

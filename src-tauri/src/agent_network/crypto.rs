@@ -241,7 +241,7 @@ impl DevicePrivateKey {
         params.distinguished_name = rcgen::DistinguishedName::new();
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, "MyAgents Device");
+            .push(rcgen::DnType::CommonName, "AgenTeam Device");
         params
             .serialize_request(&pair)
             .and_then(|csr| csr.pem())
@@ -380,7 +380,7 @@ impl InnerTls {
             ServerName::try_from(expected_san).map_err(|_| CryptoError::InvalidCertificate)?;
         let mut connection = ClientConnection::new(Arc::new(config), name.clone())
             .map_err(|_| CryptoError::TlsFailure)?;
-        connection.set_buffer_limit(Some(myagents_agent_network_protocol::budget(
+        connection.set_buffer_limit(Some(agenteam_agent_network_protocol::budget(
             "receiveBytes",
         )));
         Ok(Self {
@@ -402,7 +402,7 @@ impl InnerTls {
             ServerName::try_from(expected_san).map_err(|_| CryptoError::InvalidCertificate)?;
         let mut connection = ServerConnection::new(Arc::new(identity.server_config(roots)?))
             .map_err(|_| CryptoError::TlsFailure)?;
-        connection.set_buffer_limit(Some(myagents_agent_network_protocol::budget(
+        connection.set_buffer_limit(Some(agenteam_agent_network_protocol::budget(
             "receiveBytes",
         )));
         Ok(Self {
@@ -428,7 +428,7 @@ impl InnerTls {
         result
     }
     fn feed_inner(&mut self, chunk: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        if chunk.len() > myagents_agent_network_protocol::budget("tlsChunkBytes") {
+        if chunk.len() > agenteam_agent_network_protocol::budget("tlsChunkBytes") {
             return Err(CryptoError::BufferLimit);
         }
         let mut cursor = Cursor::new(chunk);
@@ -472,7 +472,7 @@ impl InnerTls {
                         Ok(0) => break,
                         Ok(count) => {
                             if plaintext.len() + count
-                                > myagents_agent_network_protocol::budget("receiveBytes")
+                                > agenteam_agent_network_protocol::budget("receiveBytes")
                             {
                                 return Err(CryptoError::BufferLimit);
                             }
@@ -490,7 +490,7 @@ impl InnerTls {
         if !self.verified() {
             return Err(CryptoError::PeerMismatch);
         }
-        if bytes.len() > myagents_agent_network_protocol::budget("objectBytes") + 4 {
+        if bytes.len() > agenteam_agent_network_protocol::budget("objectBytes") + 4 {
             return Err(CryptoError::BufferLimit);
         }
         // Reserve a conservative upper bound including record overhead before
@@ -498,7 +498,7 @@ impl InnerTls {
         self.plaintext_reserved = self
             .plaintext_reserved
             .checked_add(bytes.len() + bytes.len().div_ceil(16_384) * 64)
-            .filter(|value| *value <= myagents_agent_network_protocol::budget("receiveBytes"))
+            .filter(|value| *value <= agenteam_agent_network_protocol::budget("receiveBytes"))
             .ok_or(CryptoError::BufferLimit)?;
         self.connection
             .writer()
@@ -508,7 +508,7 @@ impl InnerTls {
     pub fn buffered_bytes(&self) -> usize {
         self.plaintext_reserved
             + if self.connection.wants_write() {
-                myagents_agent_network_protocol::budget("channelQueueBytes")
+                agenteam_agent_network_protocol::budget("channelQueueBytes")
             } else {
                 0
             }
@@ -537,7 +537,7 @@ impl InnerTls {
         }
         let mut writer = BoundedWriter {
             bytes: Vec::new(),
-            limit: myagents_agent_network_protocol::budget("tlsChunkBytes"),
+            limit: agenteam_agent_network_protocol::budget("tlsChunkBytes"),
         };
         while self.connection.wants_write() && writer.bytes.len() < writer.limit {
             if self
@@ -565,7 +565,7 @@ impl InnerTls {
         let mut count = 0;
         while let Some(bytes) = self.drain_chunk()? {
             count += bytes.len();
-            if count > myagents_agent_network_protocol::budget("receiveBytes") {
+            if count > agenteam_agent_network_protocol::budget("receiveBytes") {
                 return Err(CryptoError::BufferLimit);
             }
             output.push(bytes);
@@ -652,7 +652,7 @@ pub(crate) mod tests {
         let (mut client, mut server) = fixture.peers();
         handshake(&mut client, &mut server).unwrap();
         let secret = b"private-query-and-full-response-metadata";
-        let mut object = vec![b' '; myagents_agent_network_protocol::budget("objectBytes")];
+        let mut object = vec![b' '; agenteam_agent_network_protocol::budget("objectBytes")];
         object[..secret.len()].copy_from_slice(secret);
         let mut framed = (object.len() as u32).to_be_bytes().to_vec();
         framed.extend_from_slice(&object);
@@ -898,7 +898,7 @@ pub(crate) mod tests {
     fn network_channel_requires_encrypted_scope_hello_and_preserves_pair_sequences() {
         use super::super::channel::{Channel, PairSequences};
         use super::super::jwt::VerifiedPeer;
-        use myagents_agent_network_protocol::{decode_tls_frame, DeviceScope, PeerBinding};
+        use agenteam_agent_network_protocol::{decode_tls_frame, DeviceScope, PeerBinding};
         let fixture = Fixture::new();
         let mut local = DeviceScope {
             service_id: uuid::Uuid::new_v4().to_string(),
@@ -985,7 +985,7 @@ pub(crate) mod tests {
         let ack = serde_json::json!({"version":1,"kind":"return-ack","opId":uuid::Uuid::new_v4().to_string(),
             "senderSequence":999,"returnRouteId":uuid::Uuid::new_v4().to_string(),"eventId":uuid::Uuid::new_v4().to_string(),"settlement":"delivered"});
         a.send(
-            myagents_agent_network_protocol::BusinessObject::parse(ack).unwrap(),
+            agenteam_agent_network_protocol::BusinessObject::parse(ack).unwrap(),
             &mut sa,
         )
         .unwrap();

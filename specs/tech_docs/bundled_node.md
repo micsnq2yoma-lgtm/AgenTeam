@@ -1,6 +1,6 @@
 # Bundled Node.js 运行时架构
 
-MyAgents 随应用提供单一 Node.js v24，用于 Sidecar、Plugin Bridge、MCP Server 和 `agenteam` CLI。用户不需要安装系统 Node 才能运行产品功能；内置 Node/npm 的精确组合以 `scripts/node-runtime.json` 为唯一构建权威，下载脚本和前端版本展示共同读取。
+AgenTeam 随应用提供单一 Node.js v24，用于 Sidecar、Plugin Bridge、MCP Server 和 `agenteam` CLI。用户不需要安装系统 Node 才能运行产品功能；内置 Node/npm 的精确组合以 `scripts/node-runtime.json` 为唯一构建权威，下载脚本和前端版本展示共同读取。
 
 开发与构建工具链由 `package.json#engines` / `devEngines` 定义最低版本：Node `>=24.14.0`、npm `>=11.15.0`，不要求与内置运行时相等。`.nvmrc` 只提供推荐安装版本；setup 的无依赖版本检查与 npm 的安装、构建检查通过回归测试保持一致。原生扩展仍须针对内置 Node 的 ABI 重建，不能用构建机版本替代运行时 identity。
 
@@ -26,11 +26,11 @@ Windows NSIS 在进程清理后、复制新资源前完整删除安装目录下�
 | macOS / Linux | `Resources/nodejs/bin/node` |
 | Windows | `resources/nodejs/node.exe` |
 
-构建产物还包含 `server-dist.js`、`plugin-bridge-dist.mjs` 和 `cli/myagents.cjs`。这些业务 bundle 与 Node 一起由当前安装目录拥有，不投影到用户 HOME。
+构建产物还包含 `server-dist.js`、`plugin-bridge-dist.mjs` 和 `cli/agenteam.cjs`。这些业务 bundle 与 Node 一起由当前安装目录拥有，不投影到用户 HOME。
 
 ## Claude Agent SDK native child
 
-Builtin Claude Agent SDK 自带 target-specific native executable；它是独立进程，不复用 MyAgents Node 的进程内状态。MyAgents 只通过 SDK transport 与它通信。
+Builtin Claude Agent SDK 自带 target-specific native executable；它是独立进程，不复用 AgenTeam Node 的进程内状态。AgenTeam 只通过 SDK transport 与它通信。
 
 构建脚本从已安装的 `@anthropic-ai/claude-agent-sdk-<triple>` package 复制对应 binary，macOS release 还必须 codesign。路径、package 版本和 artifact 大小以 lockfile、安装包与构建脚本为准。
 
@@ -42,18 +42,18 @@ Builtin Claude Agent SDK 自带 target-specific native executable；它是独立
 - executable identity 随更新或重装变化，旧 circuit 自动失效；
 - external runtime 不进入 builtin SDK circuit。
 
-Builtin `anthropic-sub` 的 OAuth credential 仍由 Claude Code native credential store 拥有。MyAgents 不用 `CLAUDE_CONFIG_DIR` 重定向它，也不接管 token 生命周期。
+Builtin `anthropic-sub` 的 OAuth credential 仍由 Claude Code native credential store 拥有。AgenTeam 不用 `CLAUDE_CONFIG_DIR` 重定向它，也不接管 token 生命周期。
 
 ## Runtime locator 与 PATH
 
 `src/server/utils/runtime.ts` 是 Node/npm/npx 定位入口。产品自身的可执行链与交互 shell 的 PATH 有意不同。
 
-### MyAgents-owned 入口
+### AgenTeam-owned 入口
 
 - Rust 启动 Sidecar 时优先使用安装目录中 bundled Node 的绝对路径：先查 resource root，再查 executable-relative layout，最后调用 `system_binary::find()` 查找 Node。最后一步虽注释为开发回退，代码没有仅 debug 生效的限制；不能宣称 Sidecar 生产环境绝不回退系统 Node。
 - Plugin Bridge 的安装、repair 和启动共用 `im/bridge.rs::find_bundled_node_npm()`，仅接受应用资源中的完整 Node/npm；缺失时明确报错，不回退系统发行包。仅该子进程的 PATH 前置内置 Node 目录。
-- `~/.agenteam/bin/{agenteam,agenteam.cmd}` 是 Rust 原子生成的薄启动器，只回到当前 MyAgents executable 并透明转发 argv。
-- `src-tauri/src/cli.rs` 从当前 executable 的受信 resource root 定位 Node 与 `myagents.cjs`；资源缺失或路径逃逸时 fail closed，不回退系统 Node 或 HOME 里的旧业务脚本。
+- `~/.agenteam/bin/{agenteam,agenteam.cmd}` 是 Rust 原子生成的薄启动器，只回到当前 AgenTeam executable 并透明转发 argv。
+- `src-tauri/src/cli.rs` 从当前 executable 的受信 resource root 定位 Node 与 `agenteam.cjs`；资源缺失或路径逃逸时 fail closed，不回退系统 Node 或 HOME 里的旧业务脚本。
 
 ### SDK shell
 
@@ -62,7 +62,7 @@ AI 的 Bash 工具需要尊重用户开发环境，因此 `buildClaudeSessionEnv
 1. `~/.agenteam/bin`，保证产品保留命令不被 shadow；
 2. 用户系统 Node 目录；
 3. bundled Node 目录；
-4. MyAgents-localized npm global bin；
+4. AgenTeam-localized npm global bin；
 5. inherited PATH。
 
 SDK shell 不设置全局 `npm_config_prefix` 等会干扰 nvm 的变量。需要固定 npm 安装目录时，在单条命令上显式设置。
@@ -74,7 +74,7 @@ SDK shell 不设置全局 `npm_config_prefix` 等会干扰 nvm 的变量。需�
 - Claude Code / Codex 等外部 Runtime 的进程环境走 `runtimes/env-utils.ts → getShellEnv()`，不是 `buildClaudeSessionEnv()`。macOS/Linux 的 PATH 顺序为用户交互登录 Shell 检测结果、inherited PATH、缺失的兜底目录；Windows 使用 inherited PATH，再追加兜底目录。保留用户目录顺序，去重时不按软件版本重排。Shell 发现失败时保留 inherited PATH 优先级。
 - 外部 Runtime 的检测、Codex 模型查询/诊断与会话启动，必须先等待 `ensureShellPath()` 完成首次发现，再从即将交给子进程的同一份 env 解析 CLI 绝对路径。发现异步执行且有五秒超时，不阻塞 Sidecar HTTP 启动。Rust `system_binary` 使用相同优先规则，CLI 版本探测也传入匹配的 PATH，使 npm shim 的 `env node` 使用同一用户环境。两端规则通过 `runtime-search-path.json` 共享案例验证。
 - 环境发现按当前进程生命周期缓存，默认对齐用户 Shell 启动配置；修改默认 Node/Shell 配置后重启应用重新发现。独立终端窗口中临时执行的 `fnm use`、alias/function 或项目切换 hook 不属于自动同步范围。CLI 内部 Shell 的最终环境由相应 Runtime 决定。应用自有 Node 仍使用资源定位入口，不参与外部 CLI 的选择。
-- MyAgents 自有 CC SessionStart forwarder 使用当前 Sidecar `process.execPath`，路径按 Bash 参数安全引用，并显式声明 hook shell。保留旧版 CC 的 command-hook 协议，不要求 2.1.139 才增加的 exec-form args；Windows 沿用产品的 Git Bash 依赖。它不改变外部 Runtime 的 AI Shell PATH。
+- AgenTeam 自有 CC SessionStart forwarder 使用当前 Sidecar `process.execPath`，路径按 Bash 参数安全引用，并显式声明 hook shell。保留旧版 CC 的 command-hook 协议，不要求 2.1.139 才增加的 exec-form args；Windows 沿用产品的 Git Bash 依赖。它不改变外部 Runtime 的 AI Shell PATH。
 - 应用内 PTY 终端由 `src-tauri/src/terminal.rs::inject_terminal_env()` 注入：`~/.agenteam/bin`、应用可执行资源目录、bundled Node、inherited PATH。因此它的初始优先级与内置 AI 的 Shell 不同；终端 Shell 加载用户配置后还可能重排。
 - `agenteam tool add` 注册的用户工具也不等同于官方 CLI：POSIX 启动器使用 `#!/usr/bin/env node`，随后沿用该 Node；Windows shim 优先使用写入时的 bundled Node 绝对路径，失效后才回退 PATH 上的 Node。
 
@@ -127,7 +127,7 @@ User-toggleable builtin MCP 通过 `src/server/tools/builtin-mcp-meta.ts` 登记
 正式构建必须：
 
 1. 为当前 target staging 正确的 Node、SDK native child 和业务 bundle；
-2. 用 CommonJS 语义发布 `cli/myagents.cjs`；
+2. 用 CommonJS 语义发布 `cli/agenteam.cjs`；
 3. 保持依赖 package-local 文件结构的 runtime package 为 external resource，不能错误地压进单文件 bundle；
 4. 检查 release resource 中没有跨架构或旧 target 残留；
 5. 让 Rust owner 对 resource path 做 no-follow / root containment 校验。

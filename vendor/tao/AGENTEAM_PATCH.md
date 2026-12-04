@@ -6,7 +6,7 @@ Published Tao **0.35.3**, with its included license. Archive SHA-256:
 macOS API maintenance described below (`src/platform/macos.rs` and files under
 `src/platform_impl/macos/`), and target gating for `src/window.rs::hit_test`.
 The upstream hashes remain unchanged for provenance.
-Pair with [tauri-runtime-wry 2.11.4](../tauri-runtime-wry/MYAGENTS_PATCH.md).
+Pair with [tauri-runtime-wry 2.11.4](../tauri-runtime-wry/AGENTEAM_PATCH.md).
 Cargo selects both local crates; the shared Cargo registry is never patched.
 
 ## Root cause and owner

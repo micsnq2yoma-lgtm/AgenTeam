@@ -255,7 +255,7 @@ async fn request_desktop_runtime_transition(
             "http://127.0.0.1:{port}/api/session/new-conversation"
         ))
         .header(
-            "x-myagents-session-activity-token",
+            "x-agenteam-session-activity-token",
             current_activity_token.to_string(),
         )
         .json(payload)
@@ -1782,7 +1782,7 @@ pub(crate) fn finish_session_owner_release(
                         .post(format!(
                             "http://127.0.0.1:{port}/api/browser/session/retire"
                         ))
-                        .header("x-myagents-sidecar-generation", generation.to_string())
+                        .header("x-agenteam-sidecar-generation", generation.to_string())
                         .json(&serde_json::json!({
                             "productSessionId": &drain.session_id,
                         }))

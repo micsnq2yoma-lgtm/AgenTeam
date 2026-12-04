@@ -785,7 +785,7 @@ export async function handleMcpTest(payload: {
           sessionScoped: true,
         },
         recoveryHint: {
-          recoveryCommand: 'agenteam mcp test myagents-browser',
+          recoveryCommand: `agenteam mcp test ${MANAGED_BROWSER_MCP_ID}`,
           message:
             'Run this check from an active AgenTeam Agent Session after the application Browser Host is ready.',
         },
@@ -1337,7 +1337,7 @@ export async function handleModelVerify(payload: {
           error: `Provider '${id}' is authenticated by its external runtime, not by an AgenTeam API key.`,
           recoveryHint: {
             message:
-              'Open Settings → Model Providers → Codex (订阅), then complete the MyAgents-managed login there.',
+              'Open Settings → Model Providers → Codex (订阅), then complete the AgenTeam-managed login there.',
           },
         };
       }
@@ -4070,7 +4070,7 @@ Related:
 
   'task/reset-checkpoint': taskLeafHelp({
     usage:
-      'agenteam task reset-checkpoint <taskId> — Clear MyAgents-managed Detector checkpoint',
+      'agenteam task reset-checkpoint <taskId> — Clear AgenTeam-managed Detector checkpoint',
     when: 'Only when the persisted cursor must intentionally restart from null.',
     effect:
       'Clears the platform checkpoint and advances its revision; preserves check history and script-owned state.',
@@ -4608,7 +4608,7 @@ Discover before choosing:
 
 start and send are asynchronous admission requests: success means the target
 accepted the request, not that work completed. By default the final target turn
-is pushed back as a <myagents-session-event type="send.result"> block. The target
+is pushed back as a <agenteam-session-event type="send.result"> block. The target
 runs with its own Agent/Session configuration and permissions.
 For scheduled or durable work with run tracking, use task readme instead.
 get reads visible transcript text; state reads the current three-state activity.
@@ -4801,7 +4801,7 @@ OPTIONS
   Prompt and then flags are rejected; use session send for new work.
 
 OUTPUT
-  Watch registration or a system-delivered <myagents-session-event> block.
+  Watch registration or a system-delivered <agenteam-session-event> block.
 
 IDENTITY / PERMISSIONS
   watch never changes target context, configuration, or permissions.
@@ -6330,7 +6330,7 @@ export async function handleRecordDelete(payload: { id: string }): Promise<Admin
 //
 // These handlers expose Pattern 1 (context-injected) MCP tools to the `agenteam`
 // CLI so the AI running on external runtimes (Claude Code / Codex)
-// can reach MyAgents-specific capabilities through plain shell tool calls
+// can reach AgenTeam-specific capabilities through plain shell tool calls
 // instead of a Claude-Agent-SDK-only MCP protocol. See prd_0.1.67.
 //
 // Authorization model: Sidecar is session-scoped (1 Sidecar = 1 session), so
@@ -7580,7 +7580,7 @@ async function raceWithTimeout<T>(
 }
 
 /**
- * List every runtime MyAgents knows about with its install status.
+ * List every runtime AgenTeam knows about with its install status.
  *
  * Detection is best-effort and actually gated at `RUNTIME_DETECT_TIMEOUT_MS`
  * per runtime — each runtime's `detect()` spawns `<cli> --version`, and a
@@ -7819,7 +7819,7 @@ export async function handleRuntimeDiagnose(payload: {
   // Funnel through the shared helper in `env-utils.ts` so this path validates
   // the `proxy` literal the same way `external-session.ts` does — without
   // shared validation, a malformed `envPolicy.proxy` on disk would silently
-  // appear as `'myagents'` in the diagnostic banner, hiding the misconfig.
+  // appear as `'agenteam'` in the diagnostic banner, hiding the misconfig.
   const { resolveAgentEnvPolicy } = await import('./runtimes/env-utils');
   const envPolicy = payload.workspacePath
     ? await resolveAgentEnvPolicy(payload.workspacePath)

@@ -1,4 +1,4 @@
-; English language file for MyAgents NSIS Installer
+; English language file for AgenTeam NSIS Installer
 ; Custom translations for reinstall page
 
 LangString addOrReinstall ${LANG_ENGLISH} "Reinstall"

@@ -1,6 +1,6 @@
 # 代理配置架构
 
-MyAgents 的代理不是一个 process-global 开关，而是按网络请求 owner 分流。本文定义 current scope、baseline 和 helper；Provider 的认证与模型路由见 [`third_party_providers.md`](third_party_providers.md)。
+AgenTeam 的代理不是一个 process-global 开关，而是按网络请求 owner 分流。本文定义 current scope、baseline 和 helper；Provider 的认证与模型路由见 [`third_party_providers.md`](third_party_providers.md)。
 
 ## 配置与 scope
 
@@ -56,7 +56,7 @@ config.json proxySettings
        |
        +-- general owner
        |     updater, resource/runtime downloads, model metadata,
-       |     generic MyAgents HTTP, Plugin Bridge
+       |     generic AgenTeam HTTP, Plugin Bridge
        |
        +-- system CLI owner(runtimeId)
        |     Claude Code CLI, Codex CLI, Antigravity CLI discovery and sessions
@@ -94,7 +94,7 @@ Renderer 与 Sidecar 的控制面、Rust 到 Sidecar、IPC 及内部 HTTP 必须
 
 `src/server/proxy-state.ts` 同时维护：
 
-1. immutable `inheritedProxySnapshot`：Rust / MyAgents overlay 之前的 proxy env；
+1. immutable `inheritedProxySnapshot`：Rust / AgenTeam overlay 之前的 proxy env；
 2. app-proxy overlay：当前应用代理 URL；SOCKS5 时是本地 bridge URL；
 3. `process.env`：当前 general owner 的有效 baseline。
 
@@ -134,10 +134,10 @@ Claude Code CLI、Codex CLI 和 Antigravity CLI 还可在 Agent 配置选择：
 
 | 值 | 语义 |
 | --- | --- |
-| `myagents` | 按该 CLI 的 `runtimeIds` 选择使用应用代理或 inherited baseline |
+| `agenteam` | 按该 CLI 的 `runtimeIds` 选择使用应用代理或 inherited baseline |
 | `terminal` | 移除 Sidecar proxy vars，再恢复 interactive shell warmup 检测到的 proxy env |
 
-`src/server/runtimes/env-utils.ts::resolveAgentEnvPolicy()` 是磁盘读取与字面量校验入口。未知值 fail-safe 到 `myagents` 并记录 warning；调用方不得裸 cast。`terminal` 没检测到 shell proxy 时形成无显式 proxy env，但仍可能通过 TUN/VPN 路由。
+`src/server/runtimes/env-utils.ts::resolveAgentEnvPolicy()` 是磁盘读取与字面量校验入口。未知值 fail-safe 到 `agenteam` 并记录 warning；调用方不得裸 cast。`terminal` 没检测到 shell proxy 时形成无显式 proxy env，但仍可能通过 TUN/VPN 路由。
 
 已打开的 PTY 拥有自己的出生 env，配置变化不会重写它；新 Terminal 使用新策略。
 
@@ -179,4 +179,4 @@ setup/build 的 30 分钟、最多五次尝试属于独立构建策略，见[构
 - config hot propagation、Channel replacement generation 和 PTY 不变；
 - raw ZIP DNS-pinned direct security exception。
 
-排查时读取 unified log 中的 `owner=general` / `owner=provider` 与 `path=myagents-proxy` / `path=inherited`，不要只观察 process env 的某一个变量。
+排查时读取 unified log 中的 `owner=general` / `owner=provider` 与 `path=agenteam-proxy` / `path=inherited`，不要只观察 process env 的某一个变量。

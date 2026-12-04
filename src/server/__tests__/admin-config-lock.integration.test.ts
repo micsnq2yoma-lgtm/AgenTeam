@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 
 describe("admin config lock", () => {
   it("serializes concurrent config.json mutations across processes", async () => {
-    const home = mkdtempSync(join(tmpdir(), "myagents-config-lock-"));
+    const home = mkdtempSync(join(tmpdir(), "agenteam-config-lock-"));
     const configDir = join(home, ".agenteam");
     const configPath = join(configDir, "config.json");
     const adminConfigUrl = pathToFileURL(
@@ -76,7 +76,7 @@ describe("admin config lock", () => {
   }, 10000);
 
   it("preserves agent-config-intent.lock identity on timeout", async () => {
-    const home = mkdtempSync(join(tmpdir(), "myagents-intent-lock-"));
+    const home = mkdtempSync(join(tmpdir(), "agenteam-intent-lock-"));
     const configDir = join(home, ".agenteam");
     const lockDir = join(configDir, "agent-config-intent.lock");
     const adminConfigUrl = pathToFileURL(

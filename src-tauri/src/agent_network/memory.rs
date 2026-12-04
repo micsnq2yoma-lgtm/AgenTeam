@@ -28,7 +28,7 @@ impl MemoryBudget {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 used.checked_add(bytes).filter(|next| {
-                    *next <= myagents_agent_network_protocol::budget("connectorBytes")
+                    *next <= agenteam_agent_network_protocol::budget("connectorBytes")
                 })
             })
             .map(|_| ())

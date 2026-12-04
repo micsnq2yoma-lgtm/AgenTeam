@@ -5,7 +5,7 @@ import { NpxMcpResolutionError, buildMcpStdioLaunchConfig } from '../../../utils
 
 const CODEX_MCP_NO_PROXY_VAL =
   'localhost,localhost.localdomain,127.0.0.1,127.0.0.0/8,::1';
-/** Native attempt bound, deliberately independent from MyAgents' 10s dispatch grace. */
+/** Native attempt bound, deliberately independent from AgenTeam's 10s dispatch grace. */
 export const MANAGED_CODEX_MCP_STARTUP_TIMEOUT_SEC = 60;
 const CODEX_MCP_PROXY_ENV_KEYS = [
   'HTTP_PROXY',

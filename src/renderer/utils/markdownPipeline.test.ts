@@ -39,7 +39,7 @@ describe('markdownPipeline sanitization', () => {
   it.each([
     'agenteam://open/v1/spaces',
     'agenteam://open/v1/spaces/official/issues',
-    'agenteam://open/v1/spaces/myagents/issues/iss_123',
+    'agenteam://open/v1/spaces/agenteam/issues/iss_123',
     'agenteam://open/v1/tasks/task_1/comments/comment-2?prompt=run',
     'agenteam://open/v1/spaces/a/issues/123#x',
     'myagents://attachment/session/file.png',

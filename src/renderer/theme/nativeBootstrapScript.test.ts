@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import scriptTemplate from './native-bootstrap-script.js?raw';
 
-const BOOTSTRAP_KEY = 'myagents:theme-bootstrap';
-const APPEARANCE_MARKER = '__MYAGENTS_APPEARANCE_MODE__';
-const RUN_ID_MARKER = '__MYAGENTS_BOOTSTRAP_RUN_ID__';
-const WINDOW_LABEL_MARKER = '__MYAGENTS_WINDOW_LABEL__';
+const BOOTSTRAP_KEY = 'agenteam:theme-bootstrap';
+const APPEARANCE_MARKER = '__AGENTEAM_APPEARANCE_MODE__';
+const RUN_ID_MARKER = '__AGENTEAM_BOOTSTRAP_RUN_ID__';
+const WINDOW_LABEL_MARKER = '__AGENTEAM_WINDOW_LABEL__';
 
 class MemoryStorage implements Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   private readonly values = new Map<string, string>();
@@ -87,6 +87,20 @@ describe('native Theme bootstrap script', () => {
     expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
   });
 
+  it('reads a snapshot stored under the pre-rename key and rewrites it under the current key', () => {
+    const storage = new MemoryStorage();
+    storage.setItem('myagents:theme-bootstrap', JSON.stringify({
+      version: 2,
+      themeId: 'agenteam-default',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+
+    executeScript(storage, 'dark');
+
+    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
+  });
+
   it('repairs a corrupt snapshot instead of skipping appearance alignment', () => {
     const storage = new MemoryStorage();
     storage.setItem(BOOTSTRAP_KEY, '{corrupt');
@@ -155,7 +169,7 @@ describe('native Theme bootstrap script', () => {
   it('reports pre-module stages and captures early errors without owning startup', async () => {
     const runtime = globalThis as unknown as {
       __TAURI_INTERNALS__?: { invoke: ReturnType<typeof vi.fn> };
-      __MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__?: boolean;
+      __AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__?: boolean;
       addEventListener?: (event: string, handler: (payload: Record<string, unknown>) => void) => void;
     };
     const previousInternals = runtime.__TAURI_INTERNALS__;
@@ -170,7 +184,7 @@ describe('native Theme bootstrap script', () => {
         event: string,
         handler: (payload: Record<string, unknown>) => void,
       ) => { listeners.set(event, handler); };
-      delete runtime.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__;
+      delete runtime.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__;
 
       executeScript(new MemoryStorage(), 'dark');
       listeners.get('error')?.({
@@ -201,7 +215,7 @@ describe('native Theme bootstrap script', () => {
     } finally {
       runtime.__TAURI_INTERNALS__ = previousInternals;
       runtime.addEventListener = previousAddEventListener;
-      delete runtime.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__;
+      delete runtime.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__;
     }
   });
 });

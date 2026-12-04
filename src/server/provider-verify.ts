@@ -21,8 +21,7 @@ import { assertRestrictedProvider, modelSdkSettingSources, usesSdkModelBridge } 
 import { admitModelTurn, builtinTurnNeedsAdmission, modelEgressHostsForProvider } from './model-turn-admission';
 import { SUBSCRIPTION_PROVIDER_ID } from '../shared/config-types';
 import type { Provider } from '../shared/config-types';
-import { OPENCODE_GO_PROVIDER_ID } from '../shared/opencode-go';
-import { resolveProviderForModel } from '../shared/provider-model-routing';
+import { isPerModelProtocolProvider, resolveProviderForModel } from '../shared/provider-model-routing';
 import { findEffectiveProvider, loadConfig as loadProviderConfig } from './utils/admin-config';
 import {
   classifySubscriptionVerifyFailureKind,
@@ -132,7 +131,7 @@ async function verifyViaSdk(
      * (fast-success case) doesn't outlive the call.
      */
     diagnostic?: (signal: AbortSignal) => Promise<ProbeOutcome | undefined>;
-    /** Managed subscription activation and OpenCode Go require SDK terminal success. */
+    /** Managed subscription activation and per-model routed providers require SDK terminal success. */
     requireTerminalResult?: boolean;
     controller?: AbortController;
   },
@@ -433,11 +432,14 @@ export async function verifyProviderViaSdk(
   if (providerId === 'antigravity-sub') {
     return { success: false, error: '请通过 Antigravity 订阅账号卡片检查连接' };
   }
-  if (providerId === OPENCODE_GO_PROVIDER_ID) {
-    try {
-      const config = loadProviderConfig();
-      const registered = findEffectiveProvider(providerId, config) as unknown as Provider | null;
-      if (!registered) return { success: false, error: `Provider '${providerId}' is unavailable.` };
+  // Built-in providers that route each model to its own protocol endpoint
+  // resolve the concrete route before the SDK probe.
+  let perModelRoute = false;
+  try {
+    const config = loadProviderConfig();
+    const registered = findEffectiveProvider(providerId, config) as unknown as Provider | null;
+    perModelRoute = !!registered && isPerModelProtocolProvider(registered);
+    if (registered && perModelRoute) {
       model ??= (config.providerPrimaryModels as Record<string, string> | undefined)?.[providerId] ?? registered.primaryModel;
       const effective = resolveProviderForModel(registered, model);
       baseUrl = effective.config.baseUrl!;
@@ -446,9 +448,11 @@ export async function verifyProviderViaSdk(
       upstreamFormat = effective.upstreamFormat;
       maxOutputTokens = effective.maxOutputTokens;
       maxOutputTokensParamName = effective.maxOutputTokensParamName;
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
+  } catch (error) {
+    // Only a per-model route depends on this lookup; other providers verify
+    // with the values the caller passed, as before.
+    if (perModelRoute) return { success: false, error: error instanceof Error ? error.message : String(error) };
   }
   console.log(`[provider/verify] Starting SDK verification for ${baseUrl}, model=${model ?? 'default'}, authType=${authType}, apiProtocol=${apiProtocol ?? 'anthropic'}, maxOutputTokens=${maxOutputTokens ?? 'none'}`);
   // PRD #124: register a per-call bridge token so the verify subprocess
@@ -476,7 +480,6 @@ export async function verifyProviderViaSdk(
   } catch (error) {
     return { success: false, error: (error as Error).message, retryable: false };
   }
-  const verificationConversationId = randomUUID();
   const startVerificationBridge: typeof startOneShotBridge = (env, bridgeModel, description) =>
     startOneShotBridge(
       env,
@@ -485,7 +488,6 @@ export async function verifyProviderViaSdk(
       managedVerification
         ? { purpose: 'verification', expectedLineage: managedVerification.expectedLineage }
         : { purpose: 'execution' },
-      verificationConversationId,
     );
   // Layer 1 (PRD 0.2.30) — OpenAI providers only: an AUTHORITATIVE probe through
   // the same one-shot bridge. It reads the bridge-translated upstream status and
@@ -530,7 +532,6 @@ export async function verifyProviderViaSdk(
     const env = buildClaudeSessionEnv(providerEnv, model, {
       bridgeToken: bridge?.token,
       providerId,
-      conversationId: verificationConversationId,
     });
     return await verifyViaSdk(env, {
       model,
@@ -557,8 +558,8 @@ export async function verifyProviderViaSdk(
       // authoritative pre-probe.
       diagnostic: bridge
         ? undefined
-        : (signal) => probeAnthropicProviderDirect({ providerEnv, model, getProxyForProviderUrl, signal, conversationId: verificationConversationId }),
-      requireTerminalResult: credentialSource?.kind === 'managed-oauth' || providerId === OPENCODE_GO_PROVIDER_ID,
+        : (signal) => probeAnthropicProviderDirect({ providerEnv, model, getProxyForProviderUrl, signal }),
+      requireTerminalResult: credentialSource?.kind === 'managed-oauth' || perModelRoute,
     });
   } finally {
     bridge?.release();
@@ -686,7 +687,7 @@ export async function verifySubscription(model?: string): Promise<SubscriptionVe
   // send `x-api-key: <third-party-key>` to api.anthropic.com → 403.
   //
   // OAuth credentials live in macOS Keychain (or `.credentials.json`), neither
-  // of which is gated by settingSources. MyAgents deliberately does not host
+  // of which is gated by settingSources. AgenTeam deliberately does not host
   // the OAuth lifecycle here: buildClaudeSessionEnv() skips
   // CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST for anthropic-sub, so the native
   // Claude Code runtime consumes the same local login state as `claude` CLI.

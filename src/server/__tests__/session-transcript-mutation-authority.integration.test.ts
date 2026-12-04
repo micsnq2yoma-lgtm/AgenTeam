@@ -31,7 +31,7 @@ function legacyTranscriptPath(sessionId: string): string {
 }
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), 'myagents-transcript-authority-'));
+  testHome = mkdtempSync(join(tmpdir(), 'agenteam-transcript-authority-'));
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = testHome;

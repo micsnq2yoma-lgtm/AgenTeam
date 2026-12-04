@@ -30,8 +30,8 @@ struct AppConfigGate {
 /// Read the user's disabled-skill list from `~/.agenteam/skills-config.json`.
 /// Returns an empty list if the file is missing, unreadable, or malformed —
 /// safe default lets the caller continue without disabling anything.
-pub fn read_disabled_list(myagents_root: &Path) -> Vec<String> {
-    let path = myagents_root.join("skills-config.json");
+pub fn read_disabled_list(agenteam_root: &Path) -> Vec<String> {
+    let path = agenteam_root.join("skills-config.json");
     if !path.is_file() {
         return Vec::new();
     }
@@ -49,7 +49,7 @@ pub fn read_disabled_list(myagents_root: &Path) -> Vec<String> {
 }
 
 /// Product-owned runtime contracts that must remain enabled across every
-/// MyAgents surface. Keep in sync with `src/shared/systemSkills.ts`.
+/// AgenTeam surface. Keep in sync with `src/shared/systemSkills.ts`.
 pub const REQUIRED_SYSTEM_SKILLS: &[&str] = &[
     "agenteam-task-alignment",
     "agenteam-memory-update",
@@ -74,8 +74,8 @@ pub fn is_required_system_skill(name: &str) -> bool {
 /// Read the experimental user-registered CLI tool registry gate from
 /// `~/.agenteam/config.json`. Omitted/malformed/unreadable means disabled,
 /// matching the TypeScript `isCliToolRegistryEnabled()` helper.
-pub fn read_cli_tool_registry_enabled(myagents_root: &Path) -> bool {
-    let path = myagents_root.join("config.json");
+pub fn read_cli_tool_registry_enabled(agenteam_root: &Path) -> bool {
+    let path = agenteam_root.join("config.json");
     if !path.is_file() {
         return false;
     }

@@ -218,7 +218,7 @@ fn checkpoint_global_owned_resources(targets: &[GlobalShutdownTarget]) {
         match client
             .post(url)
             .header(
-                "x-myagents-sidecar-generation",
+                "x-agenteam-sidecar-generation",
                 target.generation.to_string(),
             )
             .send()

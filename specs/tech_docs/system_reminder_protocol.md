@@ -16,12 +16,12 @@ Space IssueDelivery 在这层通用 envelope 内还有独立的 Registered Agent
 
 不适用场景：
 
-- 整个 Session 生命周期都稳定成立的 MyAgents 身份、场景与能力发现提示，走
+- 整个 Session 生命周期都稳定成立的 AgenTeam 身份、场景与能力发现提示，走
   [`system_prompt_architecture.md`](./system_prompt_architecture.md) 的产品级 system
   prompt append；Workspace 长期规则继续由 `CLAUDE.md` / rules / Runtime 原生项目指令
   拥有。
 - 普通跨 session send/watch 事件仍走 `session_architecture.md` 的
-  `<myagents-session-event>` 协议。协议整体位于隐藏 envelope 内；renderer 只对
+  `<agenteam-session-event>` 协议。协议整体位于隐藏 envelope 内；renderer 只对
   `send.request` 提取 `<payload>` 与 `source_label` 形成用户可见气泡，自动
   `send.result` / watch / 本地 `network.return_unavailable` 事件继续保持隐藏。不得把内部 summary / session id 暴露到气泡。
 - 工具产物、图片、文件不要塞进 prompt 字符串，走 `tool_attachment_pipeline.md`
@@ -71,7 +71,7 @@ Space IssueDelivery 在这层通用 envelope 内还有独立的 Registered Agent
 因此 `turnCount` 可以统计所有持久 user turn，`humanQueryCount` 只统计真人输入，而 preview/search/detail 只展示 visible 内容；三者不应为了数值一致而复用同一个 classifier。
 
 Task（含 Cron 兼容入口）的当前结果通知通过既有 Inbox 的本地 `task.result` 事件进入目标
-Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope 携带 Task、delivery
+Session；`renderSessionEventPrompt` 使用 `agenteam-session-event` envelope 携带 Task、delivery
 及结果关联。Task 通知由 [TaskStore](task_center.md#task-通知策略与投递记录) 管理，目标 Session 接纳即记录交接成功，回复仍由目标按本轮渠道模式处理，
 不再经过 Heartbeat 待发队列或唤醒流程。普通 Heartbeat 保持原协议；`cron-event-relay`
 仅兼容旧 Heartbeat 请求中的 Cron 事件，不是当前 Task 通知入口。
@@ -93,7 +93,7 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 - 如果有 leading `<system-reminder>`，先解析 `kind` 和 `visibleText`。
 - `kind` 命中 `systemTagLabel()` 时，在用户气泡上显示对应 badge。
 - 当存在 `visibleText` 时，气泡正文只展示 `visibleText`。
-- `myagents-session-event type="send.request"` 是已有的可见请求例外：其 payload 虽位于 reminder 内，气泡与 CLI `session get` 共用 `parseSessionSendRequestDisplay` 提取请求正文；来源标签仅用于 badge，event-summary 与控制属性仍隐藏。有可见 tail 时优先 tail。自动 result/watch 等事件不享有该例外。
+- `agenteam-session-event type="send.request"` 是已有的可见请求例外：其 payload 虽位于 reminder 内，气泡与 CLI `session get` 共用 `parseSessionSendRequestDisplay` 提取请求正文；来源标签仅用于 badge，event-summary 与控制属性仍隐藏。有可见 tail 时优先 tail。自动 result/watch 等事件不享有该例外。
 - 当不存在 `visibleText`、可见 send.request payload 且没有附件时，整条 user bubble 不渲染；hidden payload
   不得走 raw fallback 泄漏到 UI。
 - 当不存在 `visibleText` 但有附件时，保留附件气泡和 badge，hidden payload 仍不展示。
@@ -107,7 +107,7 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 | `HEARTBEAT` | Heartbeat / 心跳感知 | 普通 heartbeat；保留旧 cron event payload 的兼容格式，当前 Task 通知不使用它 |
 | `CRON_TASK` | Cron task / 定时任务 | Cron task 执行 prompt |
 | `FLOATING_BALL_CONTEXT` | Floating context / 浮球上下文 | 浮球消息上下文注入 |
-| `myagents-space-issue` | Space issue | Agent 提及 | `src/shared/agentMentions.ts::composeQueryReminder`，调用方 SessionEngine facade | 单 leading envelope 内的 `<AGENT_MENTIONS>`；正文保留完整代号，不自动执行协作 |
+| `agenteam-space-issue` | Space issue | Agent 提及 | `src/shared/agentMentions.ts::composeQueryReminder`，调用方 SessionEngine facade | 单 leading envelope 内的 `<AGENT_MENTIONS>`；正文保留完整代号，不自动执行协作 |
 | Space IssueDelivery |
 | `GOAL_CONTINUATION` | 目标模式 | Goal 自动续跑 / Goal 第一轮启动 |
 | `GOAL_CONTEXT` | 目标模式 | Goal 运行中用户普通 query 的 hidden context |
@@ -140,17 +140,17 @@ Session；`renderSessionEventPrompt` 使用 `myagents-session-event` envelope �
 | Agent 提及 | `src/shared/agentMentions.ts::composeQueryReminder`，调用方 SessionEngine facade | 单 leading envelope 内的 `<AGENT_MENTIONS>`；正文保留完整代号，不自动执行协作 |
 | 会话引用 | `src/shared/sessionMentions.ts` + `composeQueryReminder`，由 `prepareDesktopQuery` 解析 | 单 leading envelope 内的 `<SESSION_REFERENCES>`；正文保留 `@Session-id:<id>`，AI 需要时用 `agenteam session get` 读取 |
 | 工作区指令变化提醒 | `src/shared/memoryRefresh.ts::appendMemoryRefresh`，调用方 `src/server/session-engine/selector.ts` 的 facade（Desktop、IM、Inbox 准入）；跟踪由 `session-engine/memory-refresh.ts` 负责 | 追加在已有 leading envelope 末尾的 `<MEMORY_REFRESH>`，或包住纯文本；不新增 badge，见下方「MEMORY_REFRESH」 |
-| Space IssueDelivery | `src-tauri/src/space_cloud/delivery.rs::build_space_issue_delivery_message_for_locale` | `<system-reminder><myagents-space-issue>…</myagents-space-issue></system-reminder>` + 本地化可见提示 |
-| Task 结果回到聊天 | `src/server/inbox/session-event.ts::renderSessionEventPrompt`，调用方 `session-engine/task-notification.ts` | 既有 `<myagents-session-event type="task.result">` envelope；只接受本地宿主事件，复用原展示协议，不新增 badge |
+| Space IssueDelivery | `src-tauri/src/space_cloud/delivery.rs::build_space_issue_delivery_message_for_locale` | `<system-reminder><agenteam-space-issue>…</agenteam-space-issue></system-reminder>` + 本地化可见提示 |
+| Task 结果回到聊天 | `src/server/inbox/session-event.ts::renderSessionEventPrompt`，调用方 `session-engine/task-notification.ts` | 既有 `<agenteam-session-event type="task.result">` envelope；只接受本地宿主事件，复用原展示协议，不新增 badge |
 | 旧 heartbeat cron payload 兼容 | `src/server/utils/cron-event-relay.ts::buildCronEventRelayMessage` | `<system-reminder><HEARTBEAT>...</HEARTBEAT></system-reminder>` + `[System]收到来自系统投送的信息`；当前 TaskStore 通知不调用此路径 |
 
 command Trigger 命中时仍使用 `CRON_TASK` 这一兼容 tag；builder 在 hidden payload 中追加规范化 `<activation-event>`，只包含 event id/kind/time、reason code 与 untrusted handoff。Detector checkpoint、stderr、命令路径和 harness error 永不进入 Session。handoff 来自外部事实，必须被 XML escape 并明确作为不可信上下文；它不能覆盖 `task.md`、消息 role 或 Session/Runtime 配置。没有 Activation Event 的 always Task 保持原 reminder wire shape。
 
-`TASK_COMMENT` 与 `myagents-space-issue` 是相互独立的回复契约：前者只指向本地 `agenteam task comment`，后者继续指向 Cloud Issue 命令。即使两种 query 进入同一个 Attached Task Session，也不得根据 Task 类型改写来源 reminder、自动镜像或双写。
+`TASK_COMMENT` 与 `agenteam-space-issue` 是相互独立的回复契约：前者只指向本地 `agenteam task comment`，后者继续指向 Cloud Issue 命令。即使两种 query 进入同一个 Attached Task Session，也不得根据 Task 类型改写来源 reminder、自动镜像或双写。
 
 相关但不是完整复用模板的入口：
 
-Space 的内部 trust boundary 不改变通用 reminder wire protocol：Cloud 提供权威 Registered Agent instruction/revision、transport 索引与轻量因果导航；Desktop 描述当前 CLI/workspace/Task 执行方法并组装 Prompt；Issue 用户文本必须有界 XML escape，不能伪造结构。Renderer 仍只消费外层 `myagents-space-issue` badge 与 reminder 后的 visible tail。Cloud 继续为受支持的旧 Desktop 提供版本化 projection；current Desktop builder 只生产当前结构。
+Space 的内部 trust boundary 不改变通用 reminder wire protocol：Cloud 提供权威 Registered Agent instruction/revision、transport 索引与轻量因果导航；Desktop 描述当前 CLI/workspace/Task 执行方法并组装 Prompt；Issue 用户文本必须有界 XML escape，不能伪造结构。Renderer 仍只消费外层 `agenteam-space-issue` badge 与 reminder 后的 visible tail。Cloud 继续为受支持的旧 Desktop 提供版本化 projection；current Desktop builder 只生产当前结构。
 
 - `src/server/index.ts` 普通 heartbeat：纯
   `<system-reminder><HEARTBEAT>...</HEARTBEAT></system-reminder>`，没有 visible tail；
@@ -235,7 +235,7 @@ Runtime 在 Session 出生时加载 `CLAUDE.md`、`.claude/CLAUDE.md` 和 `.clau
 
 单 envelope 顺序为既有 primary（Goal/Task/Heartbeat/Inbox 等）→ CHANNEL_CONTEXT → AGENT_MENTIONS → SESSION_REFERENCES；原 visible tail 与附件不因渠道预算被裁剪。`decorateChannelQuery` 只在产品调用方声明已有可信 envelope 时合成，原始用户 XML 不被提升为系统上下文。无 primary 时 kind=CHANNEL_CONTEXT；存在 primary 时不改变原 badge/触发归因。
 
-模型 facts 描述连接 scope、Bot 身份、当前发言者、容器与消息；connection 可附本轮 source/time。内部非 IM 输入 sender/message 为 null，投影后省略；内部无绑定时 mode/defaultTarget 为 null，不虚构收件人。所有 Runtime 固定提示 MyAgents CLI 命令，不注册独立发送工具。delivery 仅作为内部状态驱动短 instruction：未绑定不渲染；assistant owner 为 none 时投影 suppressed（即使配置 tool_only 也无需发送）；其余 tool_only 轮次使用显式发送指令；auto+caller_managed 由任务发起方处理投递；auto+forwarded 才说明自动推送。not_forwarded 不等于工具发送模式。必要提问仍按真实 host capability 处理。
+模型 facts 描述连接 scope、Bot 身份、当前发言者、容器与消息；connection 可附本轮 source/time。内部非 IM 输入 sender/message 为 null，投影后省略；内部无绑定时 mode/defaultTarget 为 null，不虚构收件人。所有 Runtime 固定提示 AgenTeam CLI 命令，不注册独立发送工具。delivery 仅作为内部状态驱动短 instruction：未绑定不渲染；assistant owner 为 none 时投影 suppressed（即使配置 tool_only 也无需发送）；其余 tool_only 轮次使用显式发送指令；auto+caller_managed 由任务发起方处理投递；auto+forwarded 才说明自动推送。not_forwarded 不等于工具发送模式。必要提问仍按真实 host capability 处理。
 
 渠道提示词只属于 Rust 确认当前实际绑定的 Session：固定 system 段与逐轮 `CHANNEL_CONTEXT` 都按精确绑定准入，不能用 Agent 的渠道能力列表或入口 scenario 代替绑定。桌面打开已绑定 Session 保留渠道语义；未绑定桌面即使所属 Agent 有渠道也不注入。mode 切换不修改固定 system 前缀，实际执行轮快照与下一轮生效策略不变。
 

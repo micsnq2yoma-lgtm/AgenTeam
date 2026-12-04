@@ -54,9 +54,9 @@ const runtimeDiagnostics: RuntimeDiagnostics = {
       https: 'https://token@secure-proxy.example:9443',
       no: 'localhost,127.0.0.1',
     },
-    proxyPolicy: 'myagents',
+    proxyPolicy: 'agenteam',
     pathHead: ['/usr/local/bin', '/usr/bin', '/bin'],
-    myagentsProxyInjected: true,
+    agenteamProxyInjected: true,
     codexSandbox: {
       detected: true,
       networkDisabled: false,

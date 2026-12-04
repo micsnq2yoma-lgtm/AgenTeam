@@ -79,7 +79,7 @@ function renderDropdown(
 describe('SessionHistoryDropdown row actions', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        window.localStorage.removeItem('myagents.chat.showAutomationHistorySessions');
+        window.localStorage.removeItem('agenteam.chat.showAutomationHistorySessions');
         mocks.getSessions.mockResolvedValue([SESSION]);
         mocks.getWorkspaceCronTasks.mockResolvedValue([]);
         mocks.getBackgroundSessions.mockResolvedValue([]);

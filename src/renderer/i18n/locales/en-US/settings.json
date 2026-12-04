@@ -539,7 +539,6 @@
       "protocol": "Request protocol",
       "protocolPlaceholder": "Choose a model protocol",
       "protocolRequired": "Choose a model protocol",
-      "protocolConflict": "This differs from OpenCode Go's official route. Review before saving.",
       "protocols": {
         "anthropic_messages": "Anthropic Messages",
         "openai_responses": "OpenAI Responses",
@@ -944,8 +943,8 @@
       "runtimeChanged": "Switched to {{label}}. New tabs will use it.",
       "antigravityNotice": "Sessions use the account signed in to agy on this computer. Set model and permission defaults for new sessions here. Use the chat composer to change the current session’s model, permissions and MCP servers.",
       "externalRuntimeNotice": "This Agent project now uses {{runtime}}. Conversations from AgenTeam or bound Channels will call the locally installed {{runtime}} directly, just like using it in a terminal. Provider settings, supported models, MCP tools, and permission rules are managed by {{runtime}} itself. Change them in that runtime's own settings.",
-      "proxyMyAgents": "AgenTeam proxy",
-      "proxyMyAgentsHint": "Follow the AgenTeam proxy settings for this runtime (default)",
+      "proxyAgenTeam": "AgenTeam proxy",
+      "proxyAgenTeamHint": "Follow the AgenTeam proxy settings for this runtime (default)",
       "proxyTerminal": "Follow terminal",
       "proxyTerminalHint": "Same as manually starting it in your computer's terminal, inheriting proxy variables exported by the shell",
       "defaultValue": "Default",

@@ -9,7 +9,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { apiPostJson } from '@/api/apiFetch';
 import type { Provider, ModelEntity, ModelCategory } from '../types';
 import { parseSupportedProtocols, type ModelProtocol } from '../../../shared/model-protocol';
-import { OPENCODE_GO_PROVIDER_ID } from '../../../shared/opencode-go';
 
 // ============= Types =============
 
@@ -77,8 +76,7 @@ export async function fetchProviderModels(
   provider: Pick<Provider, 'id' | 'config' | 'modelListUrl'>,
   apiKey: string | undefined,
 ): Promise<DiscoveredModel[]> {
-  const publicCatalog = provider.id === OPENCODE_GO_PROVIDER_ID;
-  if (!apiKey && !publicCatalog) throw new Error('API Key is required');
+  if (!apiKey) throw new Error('API Key is required');
   const url = resolveModelListUrl(provider);
   if (!url) throw new Error('No model list URL available for this provider');
 
@@ -88,8 +86,8 @@ export async function fetchProviderModels(
   const body = await invoke<unknown>('cmd_fetch_provider_models', {
     url: isAnthropicApi ? `${url}?limit=100` : url,
     providerId: provider.id,
-    authHeaderName: publicCatalog ? null : isAnthropicApi ? 'x-api-key' : 'Authorization',
-    authHeaderValue: publicCatalog ? null : isAnthropicApi ? apiKey : `Bearer ${apiKey}`,
+    authHeaderName: isAnthropicApi ? 'x-api-key' : 'Authorization',
+    authHeaderValue: isAnthropicApi ? apiKey : `Bearer ${apiKey}`,
     extraHeaders: isAnthropicApi ? { 'anthropic-version': '2023-06-01' } : null,
   });
 

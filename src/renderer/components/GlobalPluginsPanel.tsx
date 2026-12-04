@@ -13,7 +13,7 @@
  *     events here. Every user action therefore calls loadList() directly
  *     to refresh state — correct under all conditions including zero Chat
  *     tabs open and CLI-driven changes (handled by manual refresh).
- *   - The `myagents:plugins-changed` CustomEvent is still subscribed as a
+ *   - The `agenteam:plugins-changed` CustomEvent is still subscribed as a
  *     best-effort signal: if a Chat tab IS open and bridges the SSE event,
  *     we pick up that signal too. Belt and suspenders.
  *
@@ -126,8 +126,8 @@ export default function GlobalPluginsPanel({
   // Refresh on plugins:changed
   useEffect(() => {
     const onChanged = () => { loadList(); };
-    window.addEventListener('myagents:plugins-changed', onChanged);
-    return () => window.removeEventListener('myagents:plugins-changed', onChanged);
+    window.addEventListener('agenteam:plugins-changed', onChanged);
+    return () => window.removeEventListener('agenteam:plugins-changed', onChanged);
   }, [loadList]);
 
   // ----- detail load -------------------------------------------------------
@@ -709,8 +709,8 @@ function PluginInstallDialog({
       setPhase(detail.phase);
       setPhaseMsg(detail.message || detail.error || '');
     };
-    window.addEventListener('myagents:plugin-install-progress', onProgress);
-    return () => window.removeEventListener('myagents:plugin-install-progress', onProgress);
+    window.addEventListener('agenteam:plugin-install-progress', onProgress);
+    return () => window.removeEventListener('agenteam:plugin-install-progress', onProgress);
   }, []);
 
   // ───── Step 1: inspect ──────────────────────────────────────────────────

@@ -1230,7 +1230,7 @@ export default function CompanionWindow() {
         });
     }, [t, toast]);
 
-    const onOpenMyAgentsPreview = useCallback((path: string, options?: { displayPath?: string; initialLineNumber?: number }) => {
+    const onOpenAgenTeamPreview = useCallback((path: string, options?: { displayPath?: string; initialLineNumber?: number }) => {
         if (!session.sessionId || !session.workspacePath) return;
         track('floating_ball_expand', { kind: 'file_preview' });
         void (async () => {
@@ -1377,7 +1377,7 @@ export default function CompanionWindow() {
                 <button onClick={onOpenDesktopPetSettings} title={t('floatingBall.chrome.openPetSettings')}>
                     <SettingsIcon className="size-4" />
                 </button>
-                <button onClick={onExpand} title={t('floatingBall.chrome.openInMyAgents')}>
+                <button onClick={onExpand} title={t('floatingBall.chrome.openInAgenTeam')}>
                     <ArrowUpRightIcon />
                 </button>
                 <button onClick={hideSelf} title={t('floatingBall.chrome.closeEsc')}>
@@ -1392,7 +1392,7 @@ export default function CompanionWindow() {
                 onInsertReference={insertReferencePaths}
                 refreshTrigger={workspaceChangeSignal}
                 menuProfile="floatingBall"
-                onOpenMyAgentsPreview={onOpenMyAgentsPreview}
+                onOpenAgenTeamPreview={onOpenAgenTeamPreview}
             >
             <div className={`fbw-convo${isBootState ? ' boot-state' : ''}`} ref={convoRef} onScroll={onConvoScroll}>
                 {!session.ready && !session.error && (

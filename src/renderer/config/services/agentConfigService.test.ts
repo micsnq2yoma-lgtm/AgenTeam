@@ -229,10 +229,10 @@ describe('projectMemoryEvolutionTaskRuntimeForAgent', () => {
       model: 'claude-sonnet-4-6',
       permissionMode: 'auto',
       runtime: 'builtin',
-      runtimeConfig: { envPolicy: { proxy: 'myagents' } },
+      runtimeConfig: { envPolicy: { proxy: 'agenteam' } },
     })).toEqual({
       runtime: 'builtin',
-      runtimeConfig: { envPolicy: { proxy: 'myagents' } },
+      runtimeConfig: { envPolicy: { proxy: 'agenteam' } },
     });
   });
 

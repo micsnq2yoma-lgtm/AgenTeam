@@ -1,5 +1,4 @@
 import type { ModelEntity, Provider } from './config-types';
-import { getOpenCodeGoOfficialProtocol, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 import {
   MODEL_PROTOCOL_PRIORITY, parseSupportedProtocols,
   type ModelProtocol,
@@ -11,14 +10,11 @@ export function isPerModelProtocolProvider(provider: ModelRoutingProvider): bool
   return provider.isBuiltin === true && provider.modelRouting === 'per-model';
 }
 
-/** A unique route is required unless this provider explicitly defines a preference. */
+/** The user's explicit choice, else the model's only declared protocol. */
 export function resolveModelProtocol(provider: ModelRoutingProvider, model: ModelEntity): ModelProtocol | undefined {
   if (!isPerModelProtocolProvider(provider)) return undefined;
   const selected = model.executionProtocol;
   if (selected && MODEL_PROTOCOL_PRIORITY.includes(selected)) return selected;
-  const official = provider.id === OPENCODE_GO_PROVIDER_ID
-    ? getOpenCodeGoOfficialProtocol(model.model) : undefined;
-  if (official) return official;
   const available = parseSupportedProtocols(model.supportedProtocols);
   return available?.length === 1 ? available[0] : undefined;
 }

@@ -41,18 +41,19 @@ pub(super) const CHILD_CLEANUP_PATTERNS: &[crate::process_cleanup::ProcessPatter
     // MCP servers running under bundled Node.js (cmd.exe intermediates on
     // Windows can orphan these; the descendants-by-PPID walk inside
     // `process_cleanup` catches them regardless).
-    crate::process_cleanup::ProcessPattern::new("nodejs", "/myagents/nodejs/"),
+    crate::process_cleanup::ProcessPattern::new("nodejs", "/agenteam/nodejs/"),
 ];
 
 pub(super) const UPDATE_CLEANUP_PATTERNS: &[crate::process_cleanup::ProcessPattern] = &[
     // Sidecar processes can hold the installation open during replacement.
     crate::process_cleanup::ProcessPattern::new("sidecar", SIDECAR_MARKER),
+    crate::process_cleanup::ProcessPattern::new("sidecar", LEGACY_SIDECAR_MARKER),
     // SDK subprocess spawned by Claude Agent SDK.
     crate::process_cleanup::ProcessPattern::new("SDK", "claude-agent-sdk"),
     crate::process_cleanup::ProcessPattern::new("MCP", ".agenteam/mcp/"),
     crate::process_cleanup::ProcessPattern::new("MCP-ext", "@playwright/mcp"),
     crate::process_cleanup::ProcessPattern::new("MCP-ext", "@anthropic-ai/mcp"),
-    crate::process_cleanup::ProcessPattern::new("nodejs", "/myagents/nodejs/"),
+    crate::process_cleanup::ProcessPattern::new("nodejs", "/agenteam/nodejs/"),
 ];
 
 // ===== Startup cleanup synchronization =====

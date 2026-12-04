@@ -244,18 +244,18 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.forcedRail = false;
     const view = renderSidebar();
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'End' });
-    const saved = JSON.parse(localStorage.getItem('myagents.globalSidebar.v1')!);
+    const saved = JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!);
     expect(saved.expandedWidth).toBe(480);
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
     expect(screen.queryByRole('separator')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('myagents.globalSidebar.v1')!).expandedWidth).toBe(480);
+    expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
     expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '480');
     view.unmount();
     renderSidebar();
     expect(screen.getByRole('separator')).toHaveAttribute('aria-valuenow', '480');
     fireEvent.doubleClick(screen.getByRole('separator'));
-    expect(JSON.parse(localStorage.getItem('myagents.globalSidebar.v1')!).expandedWidth).toBe(256);
+    expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(256);
   });
 
   it('keeps the new width in memory and reports a failed save, then permits retry', () => {
@@ -267,7 +267,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(mocks.toast.warning).toHaveBeenCalledExactlyOnceWith(String(i18n.t('app:globalSidebar.resizeSaveFailed')));
     setItem.mockRestore();
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'End' });
-    expect(JSON.parse(localStorage.getItem('myagents.globalSidebar.v1')!).expandedWidth).toBe(480);
+    expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
   });
 
   it('positions the body notification portal from the committed width and closes it on a resize gesture', () => {

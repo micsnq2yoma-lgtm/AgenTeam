@@ -1525,20 +1525,20 @@ code {
   padding-right: 16px;
 }
 
-.monaco-editor-host .myagents-monaco-search-focus-line {
+.monaco-editor-host .agenteam-monaco-search-focus-line {
   background-color: var(--accent-warm-subtle) !important;
 }
 
 /* Monaco's find widget creates its own hover popovers for the Aa/ab/.* controls.
  * Those popovers can sit directly over the button and intercept clicks. The editor
- * wrapper renders a scoped MyAgents tooltip instead, so the built-in one is hidden
+ * wrapper renders a scoped AgenTeam tooltip instead, so the built-in one is hidden
  * only for Monaco instances mounted through this host.
  */
 .monaco-editor-host .monaco-hover {
   display: none !important;
 }
 
-.myagents-monaco-find-tooltip {
+.agenteam-monaco-find-tooltip {
   pointer-events: none;
   position: fixed;
   z-index: 330;

@@ -77,7 +77,7 @@ struct ValidPetManifest {
 }
 
 fn pets_dir() -> Result<PathBuf, String> {
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|dir| dir.join("pets"))
         .ok_or_else(|| "无法定位 ~/.agenteam 目录".to_string())
 }
@@ -644,7 +644,7 @@ fn import_pet_from_root(root: &Path) -> Result<FbPetEntry, String> {
     let dest = pets_root_canon.join(&manifest.id);
 
     if root_canon == dest {
-        return read_pet_entry(&dest, "myagents");
+        return read_pet_entry(&dest, "agenteam");
     }
 
     let tmp = pets_root_canon.join(format!(".import-{}-{}", manifest.id, uuid::Uuid::new_v4()));
@@ -693,7 +693,7 @@ fn import_pet_from_root(root: &Path) -> Result<FbPetEntry, String> {
     if had_existing {
         let _ = remove_path_if_exists(&backup);
     }
-    read_pet_entry(&dest, "myagents")
+    read_pet_entry(&dest, "agenteam")
 }
 
 fn list_pet_dirs(root: &Path, source: &str) -> Result<Vec<FbPetEntry>, String> {
@@ -729,7 +729,7 @@ fn list_pet_dirs(root: &Path, source: &str) -> Result<Vec<FbPetEntry>, String> {
 
 fn list_installed_pets_blocking() -> Result<Vec<FbPetEntry>, String> {
     let root = pets_dir()?;
-    list_pet_dirs(&root, "myagents")
+    list_pet_dirs(&root, "agenteam")
 }
 
 fn delete_installed_pet_blocking(id: String) -> Result<(), String> {
@@ -892,7 +892,7 @@ fn build_external_http_client(timeout_secs: u64) -> Result<reqwest::Client, Stri
                 attempt.error("Petdex redirect target is not allowed")
             }
         }))
-        .user_agent(format!("MyAgents/{}", env!("CARGO_PKG_VERSION")));
+        .user_agent(format!("AgenTeam/{}", env!("CARGO_PKG_VERSION")));
     crate::proxy_config::build_client_with_proxy(builder)
 }
 

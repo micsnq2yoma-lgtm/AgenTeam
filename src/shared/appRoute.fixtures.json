@@ -35,9 +35,9 @@
     "agenteam://open/v1/spaces/%6Ffficial/tools",
     "agenteam://open/v1/spaces",
     "agenteam://open/v1/spaces/official/issues",
-    "agenteam://open/v1/spaces/myagents/issues",
+    "agenteam://open/v1/spaces/agenteam/issues",
     "agenteam://open/v1/spaces/team-1/issues",
     "agenteam://open/v1/spaces/%6Ffficial/issues",
-    "agenteam://open/v1/spaces/myagents/issues/iss_123"
+    "agenteam://open/v1/spaces/agenteam/issues/iss_123"
   ]
 }

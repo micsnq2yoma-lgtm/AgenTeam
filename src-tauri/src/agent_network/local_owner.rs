@@ -2,7 +2,7 @@
 //! acquired from the real Global owner and retained through bounded decoding.
 use super::NetworkError;
 use crate::sidecar::ManagedSidecarManager;
-use myagents_agent_network_protocol::{budget, Invocation, Operation, Outcome, VerifiedCaller};
+use agenteam_agent_network_protocol::{budget, Invocation, Operation, Outcome, VerifiedCaller};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -202,7 +202,7 @@ pub(crate) fn start_outcome(outcome: crate::inbox::deliver::FreshSessionStartOut
     Outcome::Start { result }
 }
 pub(crate) fn send_outcome(
-    params: &myagents_agent_network_protocol::SendParams,
+    params: &agenteam_agent_network_protocol::SendParams,
     outcome: crate::inbox::deliver::DeliverOutcome,
 ) -> Outcome {
     use crate::inbox::deliver::DeliverOutcome;
@@ -264,7 +264,7 @@ pub(crate) async fn read(
     let mut response = json!({"version":1,"kind":"response","senderSequence":1,
         "opId":"00000000-0000-0000-0000-000000000001","requestId":"00000000-0000-0000-0000-000000000002","outcome":null});
     response["outcome"] = value;
-    myagents_agent_network_protocol::validate_business(&response)
+    agenteam_agent_network_protocol::validate_business(&response)
         .map_err(|_| NetworkError::new("TARGET_RECEIPT_INVALID"))?;
     let outcome: Outcome = serde_json::from_value(response["outcome"].take())
         .map_err(|_| NetworkError::new("TARGET_RECEIPT_INVALID"))?;
@@ -296,9 +296,9 @@ pub(crate) async fn deliver_return_unavailable(
     crate::ulog_info!(
         "[agent-network/return] stage=source_unavailable settlement={}",
         match settlement {
-            myagents_agent_network_protocol::ReturnSettlement::Delivered => "delivered",
-            myagents_agent_network_protocol::ReturnSettlement::Unconfirmed => "unconfirmed",
-            myagents_agent_network_protocol::ReturnSettlement::Dropped => "dropped",
+            agenteam_agent_network_protocol::ReturnSettlement::Delivered => "delivered",
+            agenteam_agent_network_protocol::ReturnSettlement::Unconfirmed => "unconfirmed",
+            agenteam_agent_network_protocol::ReturnSettlement::Dropped => "dropped",
         }
     );
 }
@@ -323,12 +323,12 @@ pub(crate) async fn deliver_return(
     manager: &ManagedSidecarManager,
     intent: super::returns::ReturnIntent,
     mut event: Value,
-) -> myagents_agent_network_protocol::ReturnSettlement {
+) -> agenteam_agent_network_protocol::ReturnSettlement {
     use crate::inbox::{
         deliver::DeliverOutcome,
         types::{InboxMessageKind, PendingInboxMessage},
     };
-    use myagents_agent_network_protocol::{GetParams, ReturnSettlement};
+    use agenteam_agent_network_protocol::{GetParams, ReturnSettlement};
     let operation = Operation::Get(GetParams {
         local_agent_id: intent.source_agent,
         local_session_id: intent.source_session.clone(),
@@ -340,7 +340,7 @@ pub(crate) async fn deliver_return(
     };
     if let Some(agent) = intent.target_agent.as_ref() {
         if let Some(session) = event["sourceSessionId"].as_str() {
-            let Ok(selector) = (myagents_agent_network_protocol::SessionReference {
+            let Ok(selector) = (agenteam_agent_network_protocol::SessionReference {
                 agent: agent.clone(),
                 local_session_id: session.into(),
             })
@@ -505,7 +505,7 @@ pub(crate) async fn watch<G: Fn() -> Result<(), String> + Send + 'static>(
         );
     };
     match request_owned(manager,Route::WatchProjection,json!({"localAgentId":params.local_agent_id,"localSessionId":params.local_session_id,
-        "sourceSessionId":source_session_id,"targetReference":myagents_agent_network_protocol::AgentReference {service_id:invocation.source.service_id.clone(),network_id:invocation.source.network_id.clone(),mount_id:invocation.target_mount_id.clone()}.encode().map_err(|_|NetworkError::new("INVALID_REFERENCE")).unwrap_or_default(),"result":result}),memory).await {
+        "sourceSessionId":source_session_id,"targetReference":agenteam_agent_network_protocol::AgentReference {service_id:invocation.source.service_id.clone(),network_id:invocation.source.network_id.clone(),mount_id:invocation.target_mount_id.clone()}.encode().map_err(|_|NetworkError::new("INVALID_REFERENCE")).unwrap_or_default(),"result":result}),memory).await {
         Ok((mut value,allocation))=> {
             let outcome:Result<Outcome,_>=serde_json::from_value(value["outcome"].take());
             (outcome.unwrap_or_else(|_|super::incoming::error_outcome(NetworkError::new("TARGET_RECEIPT_INVALID"))),Some(allocation))

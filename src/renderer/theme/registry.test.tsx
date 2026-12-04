@@ -357,7 +357,7 @@ describe('ThemeRegistry', () => {
 
     const escapedCanonicalOverride = {
       ...agenTeamDefaultTheme,
-      stylesheetText: `${agenTeamDefaultTheme.stylesheetText}\nhtml[data-theme-id='myagents-def\\61ult'][data-color-scheme='light'] { --ink: initial; }`,
+      stylesheetText: `${agenTeamDefaultTheme.stylesheetText}\nhtml[data-theme-id='agenteam-def\\61ult'][data-color-scheme='light'] { --ink: initial; }`,
     } as ThemeDefinition;
     expect(() => validateThemeDefinition(escapedCanonicalOverride)).toThrow('unsupported or unscoped selector');
 

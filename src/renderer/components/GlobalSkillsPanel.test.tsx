@@ -42,11 +42,11 @@ vi.mock('./CommandDetailPanel', async () => {
 
 const requiredSkill: SkillItem = {
   name: 'agenteam-cli',
-  description: 'MyAgents product operations',
+  description: 'AgenTeam product operations',
   scope: 'user',
   path: '/tmp/agenteam-cli/SKILL.md',
   folderName: 'agenteam-cli',
-  author: 'MyAgents',
+  author: 'AgenTeam',
   systemOwned: true,
   required: true,
   enabled: true,
@@ -98,7 +98,7 @@ describe('GlobalSkillsPanel required skill controls', () => {
     expect(screen.getAllByRole('switch')).toHaveLength(1);
 
     const typeIcon = requiredCard?.querySelector('[data-capability-type-icon="skill"]');
-    const author = screen.getByText('MyAgents');
+    const author = screen.getByText('AgenTeam');
     const systemStatus = screen.getByText('系统');
     expect(typeIcon?.nextElementSibling).toContainElement(requiredTitle);
     expect(requiredTitle.nextElementSibling).toBe(author);

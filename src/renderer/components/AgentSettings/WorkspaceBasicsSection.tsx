@@ -25,8 +25,8 @@ import WorkspaceIcon from '../launcher/WorkspaceIcon';
 import RuntimeSelector from '../RuntimeSelector';
 import { PermissionModeIcon, PermissionModeMenuContent, type PermissionModeMenuItem } from '../PermissionModeMenu';
 import { Popover } from '../ui/Popover';
-import type { RuntimeType, RuntimeConfig } from '../../../shared/types/runtime';
-import { ANTIGRAVITY_FULL_ACCESS, getDefaultRuntimePermissionMode, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
+import type { RuntimeType, RuntimeConfig, RuntimeProxyPolicy } from '../../../shared/types/runtime';
+import { ANTIGRAVITY_FULL_ACCESS, normalizeRuntimeProxyPolicy, getDefaultRuntimePermissionMode, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
 import { getDefaultNewSessionPermissionMode } from '../../../shared/runtimeBirthFields';
 import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
@@ -426,23 +426,23 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               Only relevant when the agent runs an external CLI (Codex / CC),
               so hidden for builtin. */}
           {usesExternalCliConfiguration && agent && (() => {
-            // Read current policy; default to 'myagents' for backwards compat.
+            // Read current policy; default to 'agenteam' for backwards compat.
             // runtimeConfig is on AgentConfig as a free-form record — keep the
             // narrow `as` cast so we don't expand its public schema unnecessarily.
             // Legacy disk values (the removed `'direct'` from 0.2.16 dev) fall
-            // through the literal narrowing and read as default `'myagents'`,
+            // through the literal narrowing and read as default `'agenteam'`,
             // matching the server-side `resolveAgentEnvPolicy` validator.
             const rc = (agent.runtimeConfig as Record<string, unknown> | undefined) ?? {};
             const rawPolicy = (rc.envPolicy as { proxy?: unknown } | undefined)?.proxy;
-            const proxyMode: 'myagents' | 'terminal' =
-              rawPolicy === 'terminal' ? 'terminal' : 'myagents';
+            const proxyMode: RuntimeProxyPolicy =
+              normalizeRuntimeProxyPolicy(rawPolicy) ?? 'agenteam';
 
-            const onSelect = (next: 'myagents' | 'terminal') => {
+            const onSelect = (next: RuntimeProxyPolicy) => {
               void patchAgentConfig(agent.id, { runtimeConfigPatch: { envPolicy: { proxy: next } } });
             };
 
             const radio = (
-              value: 'myagents' | 'terminal',
+              value: RuntimeProxyPolicy,
               label: string,
               hint: string,
             ) => (
@@ -473,7 +473,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               <div className="flex items-start gap-3">
                 <label className="w-16 shrink-0 pt-2 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.networkProxy')}</label>
                 <div className="flex-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {radio('myagents', t('agentSettings.basics.proxyMyAgents'), t('agentSettings.basics.proxyMyAgentsHint'))}
+                  {radio('agenteam', t('agentSettings.basics.proxyAgenTeam'), t('agentSettings.basics.proxyAgenTeamHint'))}
                   {radio('terminal', t('agentSettings.basics.proxyTerminal'), t('agentSettings.basics.proxyTerminalHint'))}
                 </div>
               </div>

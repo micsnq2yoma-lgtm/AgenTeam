@@ -57,7 +57,7 @@ describe('Codex app-server protocol helpers', () => {
   function tempWorkspace(): string {
     const dir = join(
       tmpdir(),
-      `myagents-codex-test-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      `agenteam-codex-test-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
     mkdirSync(dir, { recursive: true });
     tempRoots.push(dir);
@@ -252,7 +252,7 @@ describe('Codex app-server protocol helpers', () => {
         hostToolDispatcher: {
           descriptors: [
             {
-              name: 'myagents__mcp__local__write',
+              name: 'agenteam__mcp__local__write',
               description: 'Write',
               inputSchema: { type: 'object' },
             },
@@ -293,7 +293,7 @@ describe('Codex app-server protocol helpers', () => {
         threadId: 'thread-one',
         turnId: 'turn-one',
         callId: 'call-one',
-        tool: 'myagents__mcp__local__write',
+        tool: 'agenteam__mcp__local__write',
         arguments: { path: 'README.md' },
       },
       (event) => events.push(event),
@@ -304,7 +304,7 @@ describe('Codex app-server protocol helpers', () => {
       expect.objectContaining({
         kind: 'permission_request',
         requestId: '41',
-        toolName: 'myagents__mcp__local__write',
+        toolName: 'agenteam__mcp__local__write',
       }),
     ]);
     await runtime.respondPermission(
@@ -339,7 +339,7 @@ describe('Codex app-server protocol helpers', () => {
         hostToolDispatcher: {
           descriptors: [
             {
-              name: 'myagents__mcp__local__write',
+              name: 'agenteam__mcp__local__write',
               description: 'Write',
               inputSchema: {
                 type: 'object',
@@ -372,7 +372,7 @@ describe('Codex app-server protocol helpers', () => {
         threadId: 'thread-one',
         turnId: 'turn-one',
         callId: 'call-invalid',
-        tool: 'myagents__mcp__local__write',
+        tool: 'agenteam__mcp__local__write',
         arguments: { unexpected: true },
       },
       (event) => events.push(event),
@@ -627,7 +627,15 @@ describe('Codex app-server protocol helpers', () => {
       '-c',
       'cli_auth_credentials_store="file"',
       '-c',
-      'model_provider="myagents_managed_http"',
+      'model_provider="agenteam_managed_http"',
+      '-c',
+      'model_providers.agenteam_managed_http.name="OpenAI"',
+      '-c',
+      'model_providers.agenteam_managed_http.wire_api="responses"',
+      '-c',
+      'model_providers.agenteam_managed_http.requires_openai_auth=true',
+      '-c',
+      'model_providers.agenteam_managed_http.supports_websockets=false',
       '-c',
       'model_providers.myagents_managed_http.name="OpenAI"',
       '-c',
@@ -660,40 +668,45 @@ describe('Codex app-server protocol helpers', () => {
       codexEnv: {},
     });
 
-    expect(launch.modelProvider).toBe('myagents_managed_http');
-    expect(launch.args).toContain('model_provider="myagents_managed_http"');
-    expect(launch.args).toContain(
+    expect(launch.modelProvider).toBe('agenteam_managed_http');
+    expect(launch.args).toContain('model_provider="agenteam_managed_http"');
+    // Threads created before the rename restore this id on a model-less resume.
+    for (const legacy of [
       'model_providers.myagents_managed_http.name="OpenAI"',
-    );
-    expect(launch.args).toContain(
-      'model_providers.myagents_managed_http.wire_api="responses"',
-    );
-    expect(launch.args).toContain(
       'model_providers.myagents_managed_http.requires_openai_auth=true',
+    ]) expect(launch.args).toContain(legacy);
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.name="OpenAI"',
     );
     expect(launch.args).toContain(
-      'model_providers.myagents_managed_http.supports_websockets=false',
+      'model_providers.agenteam_managed_http.wire_api="responses"',
+    );
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.requires_openai_auth=true',
+    );
+    expect(launch.args).toContain(
+      'model_providers.agenteam_managed_http.supports_websockets=false',
     );
   });
 
   it('keeps persisted provider identity for model-unknown legacy resumes', () => {
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         undefined,
         undefined,
       ),
-    ).toBe('myagents_managed_http');
+    ).toBe('agenteam_managed_http');
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         'thread-1',
         'gpt-5.6-sol',
       ),
-    ).toBe('myagents_managed_http');
+    ).toBe('agenteam_managed_http');
     expect(
       resolveCodexThreadModelProvider(
-        'myagents_managed_http',
+        'agenteam_managed_http',
         'thread-1',
         undefined,
       ),
@@ -1942,7 +1955,7 @@ describe('Codex app-server protocol helpers', () => {
       ).parseNotification(codexProc, method, params, () => {});
 
     // During thread resume Codex can report its pre-turn idle snapshot after
-    // MyAgents has already accepted the query. It must not end that active turn.
+    // AgenTeam has already accepted the query. It must not end that active turn.
     expect(
       parseNotification('thread/status/changed', {
         threadId: 'thread-1',

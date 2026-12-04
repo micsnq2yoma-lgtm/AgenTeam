@@ -346,7 +346,7 @@ async fn dispatch(action: &str, headers: &HeaderMap, request: Value) -> StoreRes
         .try_state::<Arc<KnowledgeStore>>()
         .ok_or(KbStoreUnavailable)?;
     let store = Arc::clone(store.inner());
-    let data_dir = crate::app_dirs::myagents_data_dir().ok_or(KbStoreUnavailable)?;
+    let data_dir = crate::app_dirs::agenteam_data_dir().ok_or(KbStoreUnavailable)?;
     let session = caller.product_session_id.clone();
     let session_dir = data_dir.clone();
     let project_prompt = action == "prompt";

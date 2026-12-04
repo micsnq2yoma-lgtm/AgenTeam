@@ -168,7 +168,7 @@ async function postJson(baseUrl: string, path: string, body: unknown): Promise<R
 
 describe('Plugin Bridge request-scoped reply transport', () => {
   it.each([true, false])('recovers same-chat input after a failed empty terminal handoff (admission patch: %s)', async patchMatches => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-wecom-terminal-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-wecom-terminal-'));
     const eventsPath = join(scratch, 'events.ndjson');
     const pluginDir = join(scratch, 'openclaw-plugins', 'fixture-install');
     const packageDir = join(pluginDir, 'node_modules', '@fixture', 'wecom-terminal');
@@ -261,7 +261,7 @@ describe('Plugin Bridge request-scoped reply transport', () => {
   });
 
   it('ACKs slow partials, isolates same-chat requests, and preserves canonical finals', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'myagents-reply-transport-'));
+    const scratch = mkdtempSync(join(tmpdir(), 'agenteam-reply-transport-'));
     const eventsPath = join(scratch, 'events.ndjson');
     const releasePath = join(scratch, 'release');
     const pluginDir = join(scratch, 'openclaw-plugins', 'fixture-install');

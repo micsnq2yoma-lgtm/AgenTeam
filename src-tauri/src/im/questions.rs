@@ -164,14 +164,14 @@ mod tests {
         assert!(text.contains("使用哪种格式？"));
         assert!(text.contains("1. 中文 — 保留中文"));
         assert!(text.contains("2. English"));
-        let card = feishu_card(&payload, &ImSourceType::Private, "myagents_question:");
+        let card = feishu_card(&payload, &ImSourceType::Private, "agenteam_question:");
         let value = &card["elements"][1]["actions"][0]["value"];
         assert_eq!(value["rid"], "request");
         assert_eq!(value["answers"], json!({"format":"中文"}));
-        assert_eq!(value["action"], "myagents_question:answer");
+        assert_eq!(value["action"], "agenteam_question:answer");
         assert_eq!(
             card["elements"][3]["actions"][0]["value"]["action"],
-            "myagents_question:cancel"
+            "agenteam_question:cancel"
         );
     }
 }

@@ -1,8 +1,8 @@
-# MyAgents Cloud Space 架构
+# AgenTeam Cloud Space 架构
 
 > 历史文档。AgenTeam 已移除协作空间及 Issue 投递，下文记录上游原实现。
 
-> 本文只描述 Desktop 侧的 Cloud Space owner、身份、Connector、Session 注入与安全边界。Cloud API、D1/R2/KV、配额与运营逻辑以平级仓库 `../MyAgents_space/specs/ARCHITECTURE.md` 为准；逐字 IssueDelivery prompt 见 [`space_issue_delivery_protocol.md`](space_issue_delivery_protocol.md)。
+> 本文只描述 Desktop 侧的 Cloud Space owner、身份、Connector、Session 注入与安全边界。Cloud API、D1/R2/KV、配额与运营逻辑以平级仓库 `../AgenTeam_space/specs/ARCHITECTURE.md` 为准；逐字 IssueDelivery prompt 见 [`space_issue_delivery_protocol.md`](space_issue_delivery_protocol.md)。
 
 ## 1. 定位与权威边界
 
@@ -10,7 +10,7 @@ Cloud Space（中文入口“协作空间”，英文 Team Space）是 Desktop �
 
 | 事实 | Authority |
 |---|---|
-| Cloud 用户、Space、Issue、Goal、Skill、Tool、Registered Agent、Delivery、plan/quota | MyAgents Space Cloud API |
+| Cloud 用户、Space、Issue、Goal、Skill、Tool、Registered Agent、Delivery、plan/quota | AgenTeam Space Cloud API |
 | build capability 与 service origin | Rust build/runtime capability |
 | 用户 credential 与 redacted account cache | Rust `space_cloud` root facade |
 | 本地 device id | `src-tauri/src/device_identity.rs` |
@@ -25,14 +25,14 @@ Renderer 不持有 session/agent token，不直接访问 Cloud Worker。跨两�
 
 Space 是 build-time capability：
 
-- `src-tauri/build.rs` 只转发 `MYAGENTS_SPACE_*` 白名单；
+- `src-tauri/build.rs` 只转发 `AGENTEAM_SPACE_*` 白名单；
 - production origin 必须是无 credential、无 path/query/fragment 的 HTTPS origin；
 - release build 不携带 Dev origin；
 - `cmd_space_get_capability` 返回 Rust 当前可用的 baked origin，Renderer 还要叠加隐藏开发者开关 `config.teamSpaceDevGate !== false`；该开关默认开启，Rust Connector 使用相同的显式 false 才关闭语义。旧实验室字段 `teamSpaceEnabled` 不再读取，升级用户无需手动开启；显式开发者关闭继续由 config.json 持久化；
 - `config.spaceEnvironment` 只能在构建中已经烘焙的 production/dev origin 间选择；
 - 所有请求通过 `space_build_capability()` / `space_base_url()` 解析 origin，不能硬编码或让用户输入任意 URL。
 
-debug/test 可以通过 `MYAGENTS_SPACE_MOCK_DATA=true` 使用 Rust owner 的 deterministic mock。mock 不读取真实 Space session、不访问生产服务，也不能在 Renderer 建第二套假数据路径。
+debug/test 可以通过 `AGENTEAM_SPACE_MOCK_DATA=true` 使用 Rust owner 的 deterministic mock。mock 不读取真实 Space session、不访问生产服务，也不能在 Renderer 建第二套假数据路径。
 
 ## 3. Desktop 模块边界
 
@@ -55,7 +55,7 @@ debug/test 可以通过 `MYAGENTS_SPACE_MOCK_DATA=true` 使用 Rust owner 的 de
 
 ### 3.1 官方工具市集入口
 
-技能与工具页的本地横幅通过 App 的 `CapabilitiesRenderBinding.onOpenToolMarket` 发出 `space.tools` AppRoute，固定目标为 `DEFAULT_SPACE_ID`（`official`）。对应外部深链为 `myagents://open/v1/spaces/official/tools`；TS 与 Rust parser 共用测试样例，外部入口继续使用现有 Rust AppRouteQueue。
+技能与工具页的本地横幅通过 App 的 `CapabilitiesRenderBinding.onOpenToolMarket` 发出 `space.tools` AppRoute，固定目标为 `DEFAULT_SPACE_ID`（`official`）。对应外部深链为 `agenteam://open/v1/spaces/official/tools`；TS 与 Rust parser 共用测试样例，外部入口继续使用现有 Rust AppRouteQueue。
 
 `official` 是 Cloud API 保留的官方空间别名，不是资源的实际 slug。`spaceStore` 的统一匹配同时接受精确 id/slug，以及 `official` 对 Cloud 返回 `spaceKind: official` 的资源；当前空间、列表目标与 bootstrap 到达校验共用该判断。实际官方 slug（通常为 `agenteam`）和 opaque id 仍由 Cloud 拥有，不能硬编码或从名称推断；旧缓存缺少 kind 时通过现有 bootstrap 刷新确认。
 
@@ -69,10 +69,10 @@ App 复用协作空间单实例 Tab，并持有导航 generation；Space 等待 
 
 | URL | 路由与行为 |
 |---|---|
-| `myagents://open/v1/spaces` | `space.home`：等同左侧「Space 协作空间」入口，打开/聚焦单实例 Tab，保留当前 Space、页面和详情；新 Tab 走正常恢复/登录。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/issues` | `space.issues`：切换目标 Space，清除旧资源详情、Goal 与搜索，显示 Issue 列表。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/issues/<issueId>` | `space.issue`：切换目标 Space 并打开 exact Issue Drawer；Issue ID 来自服务端，不使用展示编号。 |
-| `myagents://open/v1/spaces/<spaceId或slug>/tools` | `space.tools`：切换目标 Space 并显示工具列表。 |
+| `agenteam://open/v1/spaces` | `space.home`：等同左侧「Space 协作空间」入口，打开/聚焦单实例 Tab，保留当前 Space、页面和详情；新 Tab 走正常恢复/登录。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/issues` | `space.issues`：切换目标 Space，清除旧资源详情、Goal 与搜索，显示 Issue 列表。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/issues/<issueId>` | `space.issue`：切换目标 Space 并打开 exact Issue Drawer；Issue ID 来自服务端，不使用展示编号。 |
+| `agenteam://open/v1/spaces/<spaceId或slug>/tools` | `space.tools`：切换目标 Space 并显示工具列表。 |
 
 官方社区导航推荐 `.../spaces/official/issues`；`official` 由 `spaceStore` 映射至 Cloud 的 `spaceKind: official`，不假定实际 slug。CLI 提交使用 `space list` 返回的 canonical slug（当前社区为 `agenteam`）。
 

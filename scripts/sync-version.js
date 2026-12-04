@@ -54,8 +54,8 @@ console.log('  ✓ src-tauri/document-worker/Cargo.toml');
 
 // Cargo --locked and the release verifier consume the root package entries too.
 for (const [directory, name] of [
-    ['src-tauri', 'myagents'],
-    ['src-tauri/document-worker', 'myagents-document-worker'],
+    ['src-tauri', 'agenteam-desktop'],
+    ['src-tauri/document-worker', 'agenteam-document-worker'],
 ]) {
     const path = join(rootDir, directory, 'Cargo.lock');
     const content = readFileSync(path, 'utf8');

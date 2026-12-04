@@ -7,7 +7,7 @@ import { REQUIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
 import type { EffectiveProjectCapabilitySnapshot } from '../../shared/projectCapabilities';
 import { resolveEffectiveProjectCapabilities } from '../project-capabilities';
 
-import { getMyAgentsUserDir, syncProjectUserConfigFiles, trySyncProjectUserConfigFiles } from './project-user-config-sync';
+import { getAgenTeamUserDir, syncProjectUserConfigFiles, trySyncProjectUserConfigFiles } from './project-user-config-sync';
 
 describe('project-user-config-sync', () => {
   const tempRoots: string[] = [];
@@ -23,7 +23,7 @@ describe('project-user-config-sync', () => {
   });
 
   function makeEnv(): { root: string; home: string; workspace: string } {
-    const root = join(tmpdir(), `myagents-project-sync-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const root = join(tmpdir(), `agenteam-project-sync-${Date.now()}-${Math.random().toString(16).slice(2)}`);
     const home = join(root, 'home');
     const temp = join(root, 'tmp');
     const workspace = join(root, 'workspace');
@@ -52,7 +52,7 @@ describe('project-user-config-sync', () => {
     writeFileSync(join(dir, `${name}.md`), `# ${name}\n`);
   }
 
-  it('links enabled MyAgents user skills into the project .claude/skills directory', () => {
+  it('links enabled AgenTeam user skills into the project .claude/skills directory', () => {
     const { home, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
 
@@ -61,7 +61,7 @@ describe('project-user-config-sync', () => {
     const linkPath = join(workspace, '.claude', 'skills', 'review-helper');
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
     expect(existsSync(join(linkPath, 'SKILL.md'))).toBe(true);
-    expect(getMyAgentsUserDir()).toBe(join(home, '.agenteam'));
+    expect(getAgenTeamUserDir()).toBe(join(home, '.agenteam'));
   });
 
   it('keeps the Cuse CLI and references together and preserves disable across content updates', () => {
@@ -246,7 +246,7 @@ describe('project-user-config-sync', () => {
     expect(readFileSync(join(linkPath, 'SKILL.md'), 'utf-8')).toContain('review-helper');
   });
 
-  itNonWindows('links MyAgents user commands into the project .claude/commands directory', () => {
+  itNonWindows('links AgenTeam user commands into the project .claude/commands directory', () => {
     const { home, workspace } = makeEnv();
     writeUserCommand(home, 'ship-it');
 

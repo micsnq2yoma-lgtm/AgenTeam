@@ -72,10 +72,10 @@ describe('buildClaudeSessionEnv npm prefix isolation', () => {
     vi.unstubAllEnvs();
   });
 
-  it('does not leak MyAgents npm prefix variables into the SDK shell env', () => {
+  it('does not leak AgenTeam npm prefix variables into the SDK shell env', () => {
     const home = process.platform === 'win32'
-      ? 'C:\\Users\\myagents-test'
-      : '/tmp/myagents-env-home';
+      ? 'C:\\Users\\agenteam-test'
+      : '/tmp/agenteam-env-home';
     const prefix = process.platform === 'win32'
       ? resolve(home, '.agenteam', 'npm-global')
       : `${home}/.agenteam/npm-global`;
@@ -141,7 +141,7 @@ describe('Windows SDK subprocess UTF-8 env', () => {
   });
 
   it('installs a Git Bash UTF-8 BASH_ENV prelude without touching an existing shell prefix', () => {
-    const home = mkdtempSync(resolve(tmpdir(), 'myagents-env-home-'));
+    const home = mkdtempSync(resolve(tmpdir(), 'agenteam-env-home-'));
     tempHomes.push(home);
     const env: NodeJS.ProcessEnv = {
       BASH_ENV: 'C:\\custom\\bash-env.sh',
@@ -160,7 +160,7 @@ describe('Windows SDK subprocess UTF-8 env', () => {
   });
 
   it('does not replace the BASH_ENV prelude when applied repeatedly', () => {
-    const home = mkdtempSync(resolve(tmpdir(), 'myagents-env-home-'));
+    const home = mkdtempSync(resolve(tmpdir(), 'agenteam-env-home-'));
     tempHomes.push(home);
     const env: NodeJS.ProcessEnv = {};
 
@@ -172,7 +172,7 @@ describe('Windows SDK subprocess UTF-8 env', () => {
   });
 
   it.each([undefined, '0'])('enables PowerShell alongside Git Bash and UTF-8 with inherited switch %s', (inheritedSwitch) => {
-    const home = mkdtempSync(resolve(tmpdir(), 'myagents-env-home-'));
+    const home = mkdtempSync(resolve(tmpdir(), 'agenteam-env-home-'));
     tempHomes.push(home);
     const inheritedGitBashPath = resolve(process.cwd(), 'package.json');
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
@@ -197,7 +197,7 @@ describe('Windows SDK subprocess UTF-8 env', () => {
   });
 
   it('keeps the BASH_ENV prelude when Git Bash falls back to SDK PATH lookup', () => {
-    const home = mkdtempSync(resolve(tmpdir(), 'myagents-env-home-'));
+    const home = mkdtempSync(resolve(tmpdir(), 'agenteam-env-home-'));
     tempHomes.push(home);
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.stubEnv('USERPROFILE', home);
@@ -212,7 +212,7 @@ describe('Windows SDK subprocess UTF-8 env', () => {
   });
 
   it.each(['darwin', 'linux'] as const)('does not opt into PowerShell on %s', (platform) => {
-    const home = mkdtempSync(resolve(tmpdir(), 'myagents-env-home-'));
+    const home = mkdtempSync(resolve(tmpdir(), 'agenteam-env-home-'));
     tempHomes.push(home);
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
     vi.stubEnv('HOME', home);
@@ -325,7 +325,7 @@ describe('Claude SDK context window env', () => {
 
   it('keeps Anthropic subscription 4.6 at 200K when another provider discovers the same model id as 1M (#444)', () => {
     const prevHome = process.env.HOME;
-    const tempHome = mkdtempSync(join(tmpdir(), 'myagents-env-home-'));
+    const tempHome = mkdtempSync(join(tmpdir(), 'agenteam-env-home-'));
     try {
       mkdirSync(join(tempHome, '.agenteam'), { recursive: true });
       writeFileSync(
@@ -360,7 +360,7 @@ describe('Claude SDK context window env', () => {
 
   it('uses only the active provider row for context and adopts its later discovery metadata (#516)', () => {
     const prevHome = process.env.HOME;
-    const tempHome = mkdtempSync(join(tmpdir(), 'myagents-env-home-'));
+    const tempHome = mkdtempSync(join(tmpdir(), 'agenteam-env-home-'));
     const providerDir = join(tempHome, '.agenteam', 'providers');
     const cacheDir = join(tempHome, '.agenteam', 'cache');
     const providerPath = join(providerDir, 'amd.json');

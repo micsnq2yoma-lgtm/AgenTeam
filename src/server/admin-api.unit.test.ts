@@ -175,7 +175,7 @@ function readJson(path: string): Record<string, unknown>[] {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-admin-api-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-admin-api-'));
   mkdirSync(join(scratch, '.agenteam'), { recursive: true });
   prevHome = process.env.HOME;
   prevUserProfile = process.env.USERPROFILE;
@@ -1084,13 +1084,13 @@ describe('admin-api goal', () => {
     const { handleGoalCreate } = await import('./admin-api');
     sessionEngineMocks.state.context = {
       sessionId: 'session-im-goal',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     };
     setImCronContext({
       botId: 'bot-feishu',
       chatId: 'chat-123',
       platform: 'feishu',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     });
     managementApiMocks.managementApi.mockResolvedValueOnce({
       ok: true,
@@ -1102,7 +1102,7 @@ describe('admin-api goal', () => {
     expect(result.success).toBe(true);
     expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/goal/create', 'POST', {
       sessionId: 'session-im-goal',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
       objective: 'Ship it',
     });
     clearImCronContext();
@@ -1112,7 +1112,7 @@ describe('admin-api goal', () => {
     const { handleGoalCreate } = await import('./admin-api');
     sessionEngineMocks.state.context = {
       sessionId: 'session-goal-with-limits',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     };
     managementApiMocks.managementApi.mockResolvedValueOnce({
       ok: true,
@@ -1129,7 +1129,7 @@ describe('admin-api goal', () => {
     expect(result.success).toBe(true);
     expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/goal/create', 'POST', {
       sessionId: 'session-goal-with-limits',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
       objective: 'Ship it',
       endConditions,
     });
@@ -1139,7 +1139,7 @@ describe('admin-api goal', () => {
     const { handleGoalUpdate } = await import('./admin-api');
     sessionEngineMocks.state.context = {
       sessionId: 'session-goal-turn',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     };
     sessionEngineMocks.state.turnIdentity = {
       queueId: 'queue-current',
@@ -1152,7 +1152,7 @@ describe('admin-api goal', () => {
     expect(result.success).toBe(true);
     expect(managementApiMocks.managementApi).toHaveBeenCalledWith('/api/goal/update', 'POST', {
       sessionId: 'session-goal-turn',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
       goalId: 'goal-1',
       queueId: 'queue-current',
       status: 'complete',
@@ -1164,7 +1164,7 @@ describe('admin-api goal', () => {
     const { handleGoalUpdate } = await import('./admin-api');
     sessionEngineMocks.state.context = {
       sessionId: 'session-stale-goal-turn',
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     };
 
     const result = await handleGoalUpdate({ status: 'complete', reason: 'stale completion' });
@@ -1187,7 +1187,7 @@ describe('admin-api cron create', () => {
     const payload = {
       name: 'Codex automation',
       message: 'Review the workspace',
-      workspacePath: '/tmp/myagents-cron-codex',
+      workspacePath: '/tmp/agenteam-cron-codex',
       intervalMinutes: 30,
       runtime: 'codex',
       runtimeConfig: { source: 'managed-provider', model: 'gpt-5.6-sol' },
@@ -1247,7 +1247,7 @@ describe('admin-api cron create', () => {
   });
 
   it('leaves execution routing unset when the caller did not request a Task override', async () => {
-    const workspacePath = '/tmp/myagents-managed-codex-workspace';
+    const workspacePath = '/tmp/agenteam-managed-codex-workspace';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       defaultProviderId: 'anthropic-sub',
       agents: [{
@@ -1292,7 +1292,7 @@ describe('admin-api cron create', () => {
     const result = await handleCronCreate({
       prompt: 'Keep going',
       schedule: { kind: 'loop' },
-      workspacePath: '/tmp/myagents-goal-workspace',
+      workspacePath: '/tmp/agenteam-goal-workspace',
     });
 
     expect(result.success).toBe(false);
@@ -1310,7 +1310,7 @@ describe('admin-api cron update', () => {
         task: {
           id: 'cron-codex',
           status: 'running',
-          workspacePath: '/tmp/myagents-cron-codex',
+          workspacePath: '/tmp/agenteam-cron-codex',
           runtime: 'codex',
           runtimeConfig: { source: 'managed-provider', model: 'old-model' },
         },
@@ -1340,7 +1340,7 @@ describe('admin-api cron update', () => {
 
 describe('admin-api accepted task attempt analytics', () => {
   it('uses the same semantic receipt path for Task create and get', async () => {
-    const workspacePath = '/tmp/myagents-task-receipt';
+    const workspacePath = '/tmp/agenteam-task-receipt';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{ id: 'agent-receipt', name: 'Receipt Agent', workspacePath }],
     });
@@ -1940,7 +1940,7 @@ describe('admin-api Task Agent experience', () => {
 
 describe('admin-api task runtime model identity', () => {
   it('treats an explicit Task providerId as builtin instead of inheriting an external Agent runtime', async () => {
-    const workspacePath = '/tmp/myagents-task-builtin-provider';
+    const workspacePath = '/tmp/agenteam-task-builtin-provider';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-external-default',
@@ -2017,7 +2017,7 @@ describe('admin-api task runtime model identity', () => {
         ok: true,
         task: {
           id: 'task-managed-update',
-          workspacePath: '/tmp/myagents-managed-task-update',
+          workspacePath: '/tmp/agenteam-managed-task-update',
           runtime: 'codex',
           runtimeConfig: { source: 'managed-provider', model: 'old-model' },
         },
@@ -2055,7 +2055,7 @@ describe('admin-api task runtime model identity', () => {
         ok: true,
         task: {
           id: 'task-clear-provider-switch',
-          workspacePath: '/tmp/myagents-clear-provider-switch',
+          workspacePath: '/tmp/agenteam-clear-provider-switch',
           runtime: 'builtin',
           providerId: 'anthropic',
           model: 'claude-sonnet-4-6',
@@ -2082,7 +2082,7 @@ describe('admin-api task runtime model identity', () => {
   });
 
   it('rejects inherited managed source when the workspace runtime is not Codex', async () => {
-    const workspacePath = '/tmp/myagents-claude-code-task-source';
+    const workspacePath = '/tmp/agenteam-claude-code-task-source';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-claude-code-task-source',
@@ -2108,7 +2108,7 @@ describe('admin-api task runtime model identity', () => {
   });
 
   it('validates clearRuntimeOverride against the inherited Agent identity', async () => {
-    const workspacePath = '/tmp/myagents-clear-runtime-override';
+    const workspacePath = '/tmp/agenteam-clear-runtime-override';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-clear-runtime-override',
@@ -2143,7 +2143,7 @@ describe('admin-api task runtime model identity', () => {
   });
 
   it('uses the managed Codex catalog when a managed Agent Task only overrides model', async () => {
-    const workspacePath = '/tmp/myagents-managed-task-model';
+    const workspacePath = '/tmp/agenteam-managed-task-model';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-managed-task-model',
@@ -2192,7 +2192,7 @@ describe('admin-api task runtime model identity', () => {
   });
 
   it('rejects system-only permission values for inherited managed Codex', async () => {
-    const workspacePath = '/tmp/myagents-managed-task-permission';
+    const workspacePath = '/tmp/agenteam-managed-task-permission';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-managed-task-permission',
@@ -2220,7 +2220,7 @@ describe('admin-api task runtime model identity', () => {
   });
 
   it('rejects inherited managed Codex when its runtime is not installed', async () => {
-    const workspacePath = '/tmp/myagents-managed-task-missing-runtime';
+    const workspacePath = '/tmp/agenteam-managed-task-missing-runtime';
     runtimeModelMocks.managedInstalled = false;
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
@@ -2305,7 +2305,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('stores managed Codex product permission without changing provider or model', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-managed-codex';
+    const workspacePath = '/tmp/agenteam-agent-set-managed-codex';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       agents: [{
         id: 'agent-managed-codex',
@@ -2378,7 +2378,7 @@ describe('admin-api agent set configuration intent', () => {
       agents: [{
         id: 'agent-runtime-dsh',
         name: 'DSH Intent',
-        workspacePath: '/tmp/myagents-agent-runtime-dsh',
+        workspacePath: '/tmp/agenteam-agent-runtime-dsh',
         runtime: 'codex',
         runtimePreference: { family: 'external', id: 'codex' },
       }],
@@ -2392,7 +2392,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('rejects an invalid permission mode without mutating either config store', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-invalid';
+    const workspacePath = '/tmp/agenteam-agent-set-invalid';
     const config = {
       agents: [{
         id: 'agent-invalid',
@@ -2430,7 +2430,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('rejects managed Codex full-auto instead of escalating it to no-restrictions', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-full-auto';
+    const workspacePath = '/tmp/agenteam-agent-set-full-auto';
     const config = {
       agents: [{
         id: 'agent-full-auto',
@@ -2466,7 +2466,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('rejects runtimeConfig permission values outside the selected system runtime vocabulary', async () => {
-    const workspacePath = '/tmp/myagents-agent-runtime-config-invalid';
+    const workspacePath = '/tmp/agenteam-agent-runtime-config-invalid';
     const config = {
       agents: [{
         id: 'agent-runtime-config-invalid',
@@ -2506,7 +2506,7 @@ describe('admin-api agent set configuration intent', () => {
       agents: [{
         id: 'agent-managed-runtime-config',
         name: 'Managed Runtime Config Guard',
-        workspacePath: '/tmp/myagents-agent-managed-runtime-config',
+        workspacePath: '/tmp/agenteam-agent-managed-runtime-config',
         providerId: 'codex-sub',
         model: 'gpt-5.6-sol',
         runtime: 'builtin',
@@ -2531,7 +2531,7 @@ describe('admin-api agent set configuration intent', () => {
     ['providerId', 'provider-that-does-not-exist', 'Unknown providerId'],
     ['model', 'claude-typo-does-not-exist', 'is not registered'],
   ])('rejects invalid %s before either store or live state changes', async (key, value, errorText) => {
-    const workspacePath = '/tmp/myagents-agent-set-invalid-provider-model';
+    const workspacePath = '/tmp/agenteam-agent-set-invalid-provider-model';
     const config = {
       providerVerifyStatus: {
         'anthropic-sub': { status: 'valid', verifiedAt: '2026-07-21T00:00:00.000Z' },
@@ -2575,7 +2575,7 @@ describe('admin-api agent set configuration intent', () => {
     removedModels,
     addCustomModel,
   ) => {
-    const workspacePath = `/tmp/myagents-agent-effective-model-${value}`;
+    const workspacePath = `/tmp/agenteam-agent-effective-model-${value}`;
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       providerVerifyStatus: {
         'anthropic-sub': { status: 'valid', verifiedAt: '2026-07-21T00:00:00.000Z' },
@@ -2623,7 +2623,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('rolls back the Agent write when the Project mirror cannot be saved', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-project-failure';
+    const workspacePath = '/tmp/agenteam-agent-set-project-failure';
     const config = {
       agents: [{
         id: 'agent-project-failure',
@@ -2662,7 +2662,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('serializes concurrent Agent intents so Agent and Project end on the same value', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-concurrent';
+    const workspacePath = '/tmp/agenteam-agent-set-concurrent';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       providerVerifyStatus: {
         'anthropic-sub': { status: 'valid', verifiedAt: '2026-07-21T00:00:00.000Z' },
@@ -2700,7 +2700,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('validates a delayed model intent against the provider committed before its lock turn', async () => {
-    const workspacePath = '/tmp/myagents-agent-set-validation-lock';
+    const workspacePath = '/tmp/agenteam-agent-set-validation-lock';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       providerVerifyStatus: {
         'anthropic-sub': { status: 'valid', verifiedAt: '2026-07-21T00:00:00.000Z' },
@@ -2763,7 +2763,7 @@ describe('admin-api agent set configuration intent', () => {
     ['providerId', 'anthropic-sub'],
     ['model', 'claude-opus-4-6'],
   ])('mirrors %s to the Project compatibility store and reloads the live Agent', async (key, value) => {
-    const workspacePath = '/tmp/myagents-agent-set-mirror';
+    const workspacePath = '/tmp/agenteam-agent-set-mirror';
     const initialProviderId = key === 'model' ? 'anthropic-sub' : 'codex-sub';
     const initialModel = key === 'model' ? 'claude-sonnet-4-6' : 'gpt-5.6-sol';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
@@ -2811,7 +2811,7 @@ describe('admin-api agent set configuration intent', () => {
     ['providerId', 'codex-sub'],
     ['model', 'gpt-5.6-sol'],
   ])('accepts managed Codex %s changes through the product provider catalog', async (key, value) => {
-    const workspacePath = `/tmp/myagents-agent-managed-${key}`;
+    const workspacePath = `/tmp/agenteam-agent-managed-${key}`;
     const settingProvider = key === 'providerId';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       managedCodexProviderDevGate: true,
@@ -2845,7 +2845,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('rejects an unverified subscription provider before mutating either store', async () => {
-    const workspacePath = '/tmp/myagents-agent-unverified-subscription';
+    const workspacePath = '/tmp/agenteam-agent-unverified-subscription';
     const config = {
       agents: [{
         id: 'agent-unverified-subscription',
@@ -2883,7 +2883,7 @@ describe('admin-api agent set configuration intent', () => {
   });
 
   it('shows the inherited DSH default after the CLI switches away from a managed model', async () => {
-    const workspacePath = '/tmp/myagents-inherit-dsh';
+    const workspacePath = '/tmp/agenteam-inherit-dsh';
     writeJson(join(scratch, '.agenteam', 'config.json'), {
       defaultIntegratedRuntime: 'dsh', providerApiKeys: { deepseek: 'fixture-key' },
       agents: [{ id: 'inherit', name: 'Inherited', workspacePath, providerId: 'codex-sub' }],
@@ -2904,7 +2904,7 @@ describe('admin-api agent set configuration intent', () => {
       agents: [{
         id: 'agent-managed-show',
         name: 'Managed Show',
-        workspacePath: '/tmp/myagents-agent-managed-show',
+        workspacePath: '/tmp/agenteam-agent-managed-show',
         providerId: 'codex-sub',
         model: 'gpt-5.6-sol',
         runtime: 'builtin',
@@ -2914,7 +2914,7 @@ describe('admin-api agent set configuration intent', () => {
     writeJson(join(scratch, '.agenteam', 'projects.json'), [{
       id: 'project-managed-show',
       name: 'Managed Show',
-      path: '/tmp/myagents-agent-managed-show',
+      path: '/tmp/agenteam-agent-managed-show',
       agentId: 'agent-managed-show',
     }]);
     const { handleAgentShow } = await import('./admin-api');
@@ -2936,7 +2936,7 @@ describe('admin-api agent set configuration intent', () => {
 
 describe('admin-api model add', () => {
   it.each(['separate', 'equals'])('carries documented options through CLI admission into a dry-run (%s)', async (spelling) => {
-    const { parseArgs, validateInternalCliInvocation, buildRequestBody } = await import('../cli/myagents');
+    const { parseArgs, validateInternalCliInvocation, buildRequestBody } = await import('../cli/agenteam');
     const { handleModelAdd } = await import('./admin-api');
     const options = [
       ['id', 'contract-provider'], ['name', 'Contract Provider'],
@@ -2970,7 +2970,7 @@ describe('admin-api model add', () => {
   });
 
   it.each(['models', 'model-names'])('does not consume --dry-run when --%s is missing its value', async (flag) => {
-    const { parseArgs, validateInternalCliInvocation, buildRequestBody } = await import('../cli/myagents');
+    const { parseArgs, validateInternalCliInvocation, buildRequestBody } = await import('../cli/agenteam');
     for (const missing of [[`--${flag}`, '--dry-run'], [`--${flag}=`, '--dry-run'], [`--${flag}`]]) {
       const parsed = parseArgs(['model', 'add', '--id', 'no-write', '--name', 'No write',
         '--base-url', 'https://example.invalid', '--models', 'A', ...missing]);
@@ -2986,7 +2986,7 @@ describe('admin-api model add', () => {
   });
 
   it('keeps the legacy Anthropic default and rejects flags with no effect', async () => {
-    const { parseArgs, validateInternalCliInvocation, validateDryRunSupport, buildRequestBody } = await import('../cli/myagents');
+    const { parseArgs, validateInternalCliInvocation, validateDryRunSupport, buildRequestBody } = await import('../cli/agenteam');
     const { handleModelAdd, handleConfigUnset } = await import('./admin-api');
     for (const flag of ['type', 'api-key']) {
       const parsed = parseArgs(['model', 'add', `--${flag}=unused`]);
@@ -3218,7 +3218,7 @@ describe('admin-api MCP add contract', () => {
     expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
   });
 
-  it.each(['playwright', 'myagents-browser'])('rejects the reserved built-in Browser id %s', async id => {
+  it.each(['playwright', 'agenteam-browser', 'myagents-browser'])('rejects the reserved built-in Browser id %s', async id => {
     const { handleMcpAdd } = await import('./admin-api');
 
     const result = await handleMcpAdd({
@@ -3338,7 +3338,7 @@ describe('admin-api MCP connectivity test', () => {
 
   it('diagnoses the managed Browser through its Session capability instead of spawning the sentinel', async () => {
     writeJson(join(scratch, '.agenteam', 'config.json'), {
-      mcpEnabledServers: ['myagents-browser'],
+      mcpEnabledServers: ['agenteam-browser'],
     });
     managementApiMocks.managementApi.mockResolvedValueOnce({
       ok: true,
@@ -3348,12 +3348,12 @@ describe('admin-api MCP connectivity test', () => {
     });
 
     const { handleMcpTest } = await import('./admin-api');
-    const result = await handleMcpTest({ id: 'myagents-browser' });
+    const result = await handleMcpTest({ id: 'agenteam-browser' });
 
     expect(result).toMatchObject({
       success: true,
       data: {
-        id: 'myagents-browser',
+        id: 'agenteam-browser',
         type: 'application-host',
         state: 'ready',
         sessionScoped: true,

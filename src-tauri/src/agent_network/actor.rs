@@ -16,12 +16,12 @@ use super::transport::{NetworkRoute, NetworkSocket, NetworkTransport};
 use super::NetworkError;
 use crate::sidecar::ManagedSidecarManager;
 use crate::ulog_warn;
-use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt, SinkExt, StreamExt};
-use myagents_agent_network_protocol::{
+use agenteam_agent_network_protocol::{
     budget, BusinessObject, CatalogSnapshot, ClientEnvelope, ClientMessage, ConnectionScope,
     DeviceScope, Outcome, PreviousConnection, ServerEnvelope, ServerMessage, SourceRequest,
     VerifiedCaller,
 };
+use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt, SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -272,7 +272,7 @@ impl AgentNetwork {
         target_session: String,
         reference: crate::inbox::types::NetworkReturnReference,
         event: Value,
-    ) -> Result<myagents_agent_network_protocol::ReturnSettlement, NetworkError> {
+    ) -> Result<agenteam_agent_network_protocol::ReturnSettlement, NetworkError> {
         // The App return owner accepts an existing terminal callback while the
         // transport reconnects. It still validates the original opaque route.
         let bytes = measure(&event)?.0;
@@ -301,7 +301,7 @@ impl AgentNetwork {
             .ok()
             .and_then(Result::ok)
             .unwrap_or(Ok(
-                myagents_agent_network_protocol::ReturnSettlement::Unconfirmed,
+                agenteam_agent_network_protocol::ReturnSettlement::Unconfirmed,
             ))
     }
     pub(crate) async fn watches(
@@ -375,7 +375,7 @@ impl AgentNetwork {
             return Err(NetworkError::new("CONNECTOR_NOT_READY"));
         }
         let deadline =
-            myagents_agent_network_protocol::remote_deadline(request.method(), "connector")
+            agenteam_agent_network_protocol::remote_deadline(request.method(), "connector")
                 .expect("closed operation");
         let admission = matches!(request.method(), "session.start" | "session.send");
         let details =
@@ -781,7 +781,7 @@ enum Work {
         op_id: String,
         return_route_id: String,
         event_id: String,
-        settlement: myagents_agent_network_protocol::ReturnSettlement,
+        settlement: agenteam_agent_network_protocol::ReturnSettlement,
         allocation: Option<Allocation>,
     },
     Metadata {
@@ -946,7 +946,7 @@ async fn connect(
                                     network_id: Some(local.network_id.clone()), device_name: local_policy.as_ref().map(|policy| policy.device_name.clone()), error: None, revision: 0, auth_generation: 0 });
                             }
                             ServerMessage::Changed { change, .. } => {
-                                if matches!(change, myagents_agent_network_protocol::ChangeScope::Settings | myagents_agent_network_protocol::ChangeScope::Catalog) {
+                                if matches!(change, agenteam_agent_network_protocol::ChangeScope::Settings | agenteam_agent_network_protocol::ChangeScope::Catalog) {
                                     local_policy = None; hydrate_dirty = true;
                                 }
                                 let snapshot = owner.snapshot(); owner.publish(app, generation, snapshot);
@@ -1026,7 +1026,7 @@ async fn connect(
                                 let execution=async move {
                                     let mut allocation = None;
                                     let outcome=if let Some(fresh)=prepared.fresh {
-                                        let reference=if matches!(&invocation.operation,myagents_agent_network_protocol::Operation::Start(p) if p.reply_back) {
+                                        let reference=if matches!(&invocation.operation,agenteam_agent_network_protocol::Operation::Start(p) if p.reply_back) {
                                             Some(crate::inbox::types::NetworkReturnReference {connection_id:Some(connection_id.clone()),op_id:uuid::Uuid::parse_str(&op_id).expect("validated op"),
                                                 return_route_id:uuid::Uuid::parse_str(return_route_id.as_deref().expect("validated permit")).expect("validated route")})
                                         } else {None};
@@ -1037,7 +1037,7 @@ async fn connect(
                                             if Instant::now()>=deadline {return Err("PERMIT_EXPIRED".into());}Ok(())
                                         }).await)
                                     } else if let Some(send)=prepared.send {
-                                        let myagents_agent_network_protocol::Operation::Send(params)=&invocation.operation else {unreachable!("prepared send operation")};
+                                        let agenteam_agent_network_protocol::Operation::Send(params)=&invocation.operation else {unreachable!("prepared send operation")};
                                         let reference=if params.reply_back {Some(crate::inbox::types::NetworkReturnReference {connection_id:Some(connection_id.clone()),op_id:uuid::Uuid::parse_str(&op_id).expect("validated op"),return_route_id:uuid::Uuid::parse_str(return_route_id.as_deref().expect("validated route")).expect("validated route")})}else{None};
                                         let guard_app=app.clone();
                                         local_owner::send_outcome(params,send.admit_network(&app,reference,move || {
@@ -1045,7 +1045,7 @@ async fn connect(
                                             if !connection_alive.load(Ordering::Acquire)||guard_app.state::<ManagedAgentNetwork>().current_generation(&connection_id)!=Some(generation) {return Err("ACCOUNT_BINDING_CHANGED".into());}
                                             if Instant::now()>=deadline {return Err("PERMIT_EXPIRED".into());}Ok(())
                                         }).await)
-                                    } else if matches!(&invocation.operation,myagents_agent_network_protocol::Operation::Watch(_)) {
+                                    } else if matches!(&invocation.operation,agenteam_agent_network_protocol::Operation::Watch(_)) {
                                         let guard_app=app.clone();
                                         let (outcome,reserved)=local_owner::watch(&app,&manager,&invocation,memory,connection_id.clone(),watch_alive.clone().expect("registered watch lifetime"),move || {
                                             account.ensure_current().map_err(|error|error.code)?;
@@ -1088,7 +1088,7 @@ async fn connect(
                         }
                     }
                     Some(Ok(Message::Binary(bytes))) => {
-                        let (channel_id, payload) = myagents_agent_network_protocol::decode_tls_frame(&bytes)
+                        let (channel_id, payload) = agenteam_agent_network_protocol::decode_tls_frame(&bytes)
                             .map_err(|_| NetworkError::new("TLS_FRAME_INVALID"))?;
                         match pairs.feed(&channel_id, payload) {
                             Ok((objects,_decoded_allocation)) => {
@@ -1121,7 +1121,7 @@ async fn connect(
                                                 Err(error) => {
                                                     // Reject this invocation without disconnecting other
                                                     // Agents or discarding already accepted return routes.
-                                                    let response=myagents_agent_network_protocol::RpcResponse {version:1,op_id,request_id,sender_sequence:1,outcome:error_outcome(error)};
+                                                    let response=agenteam_agent_network_protocol::RpcResponse {version:1,op_id,request_id,sender_sequence:1,outcome:error_outcome(error)};
                                                     let _=pairs.send(&channel_id,BusinessObject::Response(response));
                                                 },
                                             }
@@ -1134,9 +1134,9 @@ async fn connect(
                                                     let allocation = match owner.memory.reserve(measure(&event)?.0 * 3) {
                                                         Ok(allocation) => allocation,
                                                         Err(_) => {
-                                                            let settlement=myagents_agent_network_protocol::ReturnSettlement::Dropped;
+                                                            let settlement=agenteam_agent_network_protocol::ReturnSettlement::Dropped;
                                                             source_returns.finish(&event.op_id,&event_id,settlement.clone())?;
-                                                            let _=pairs.send(&channel_id,BusinessObject::Ack(myagents_agent_network_protocol::ReturnAck {version:1,sender_sequence:1,op_id:event.op_id,return_route_id:event.return_route_id,event_id,settlement}));
+                                                            let _=pairs.send(&channel_id,BusinessObject::Ack(agenteam_agent_network_protocol::ReturnAck {version:1,sender_sequence:1,op_id:event.op_id,return_route_id:event.return_route_id,event_id,settlement}));
                                                             continue;
                                                         }
                                                     };
@@ -1151,7 +1151,7 @@ async fn connect(
                                                         return_route_id:event.return_route_id,event_id,settlement:settlement.await,allocation:None } }.boxed());
                                                 },
                                                 ReturnAdmission::Pending=>{},
-                                                ReturnAdmission::Cached(settlement)=>{let _=pairs.send(&channel_id,BusinessObject::Ack(myagents_agent_network_protocol::ReturnAck {
+                                                ReturnAdmission::Cached(settlement)=>{let _=pairs.send(&channel_id,BusinessObject::Ack(agenteam_agent_network_protocol::ReturnAck {
                                                     version:1,op_id:event.op_id,sender_sequence:1,return_route_id:event.return_route_id,
                                                     event_id:event.event["eventId"].as_str().expect("validated event").into(),settlement}));},
                                             }
@@ -1186,7 +1186,7 @@ async fn connect(
                         if source_returns.finish(&op_id,&event_id,settlement.clone()).is_ok() {
                             // Commit the local receipt before ACK. A lost channel
                             // cannot inject a second Inbox event on rebind.
-                            let _=pairs.send(&channel_id,BusinessObject::Ack(myagents_agent_network_protocol::ReturnAck {
+                            let _=pairs.send(&channel_id,BusinessObject::Ack(agenteam_agent_network_protocol::ReturnAck {
                                 version:1,op_id,sender_sequence:1,return_route_id,event_id,settlement}));
                         }
                     },
@@ -1476,7 +1476,7 @@ fn catalog_work(
             };
             let value =
                 serde_json::to_value(snapshot).map_err(|_| NetworkError::new("CATALOG_INVALID"))?;
-            myagents_agent_network_protocol::validate_catalog(&value)
+            agenteam_agent_network_protocol::validate_catalog(&value)
                 .map_err(|_| NetworkError::new("CATALOG_INVALID"))?;
             let uploaded = transport
                 .json(NetworkRoute::Catalog, &token, Some(value))

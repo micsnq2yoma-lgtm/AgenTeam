@@ -40,7 +40,7 @@ function writeJson(path: string, value: unknown): void {
 describe('#513 — reset uses current MCP authority before pre-warm', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
-    scratch = mkdtempSync(join(tmpdir(), 'myagents-reset-mcp-'));
+    scratch = mkdtempSync(join(tmpdir(), 'agenteam-reset-mcp-'));
     workspacePath = join(scratch, 'workspace');
     mkdirSync(join(scratch, '.agenteam'), { recursive: true });
     mkdirSync(workspacePath, { recursive: true });

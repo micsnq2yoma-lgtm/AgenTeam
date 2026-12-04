@@ -120,7 +120,7 @@ pub(crate) fn locale_from_config(path: &std::path::Path) -> SupportedLocale {
 }
 
 pub fn current_ui_language() -> UiLanguage {
-    if let Some(dir) = crate::app_dirs::myagents_data_dir() {
+    if let Some(dir) = crate::app_dirs::agenteam_data_dir() {
         let value = read_ui_language_from(&dir.join("config.json"));
         ulog_debug!("[i18n] disk: uiLanguage={}", value.as_str());
         return value;
@@ -133,7 +133,7 @@ pub fn current_locale() -> SupportedLocale {
 }
 
 fn persist_to_disk(value: UiLanguage) -> Result<(), String> {
-    let dir = crate::app_dirs::myagents_data_dir()
+    let dir = crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "[i18n] cannot resolve data dir".to_string())?;
     let config_path = dir.join("config.json");
     crate::config_io::with_config_lock(&config_path, false, |cfg| {

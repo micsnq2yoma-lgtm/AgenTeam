@@ -6,7 +6,7 @@ use super::{
     NetworkError,
 };
 use crate::sidecar::ManagedSidecarManager;
-use myagents_agent_network_protocol::{SourceRequest, VerifiedCaller};
+use agenteam_agent_network_protocol::{SourceRequest, VerifiedCaller};
 use serde::Deserialize;
 use std::time::Instant;
 
@@ -166,7 +166,7 @@ pub(crate) async fn return_event(
     manager: &ManagedSidecarManager,
     generation: u64,
     input: super::returns::CallbackRequest,
-) -> Result<myagents_agent_network_protocol::ReturnSettlement, NetworkError> {
+) -> Result<agenteam_agent_network_protocol::ReturnSettlement, NetworkError> {
     let source = {
         let state = manager
             .lock()

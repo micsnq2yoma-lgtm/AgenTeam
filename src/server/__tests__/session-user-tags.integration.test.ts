@@ -31,7 +31,7 @@ function writeSessions(sessions: Array<Record<string, unknown>>): void {
 }
 
 beforeAll(async () => {
-  scratchHome = mkdtempSync(join(tmpdir(), 'myagents-session-tags-'));
+  scratchHome = mkdtempSync(join(tmpdir(), 'agenteam-session-tags-'));
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = scratchHome;

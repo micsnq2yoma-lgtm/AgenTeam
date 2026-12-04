@@ -10,7 +10,7 @@ const build = readFileSync(join(repo, 'build_macos.sh'), 'utf8');
 const unix = { skip: process.platform === 'win32' };
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'myagents notary '));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam notary '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const shimDir = join(root, 'scripts/macos-notary-tools');
   mkdirSync(shimDir, { recursive: true });
@@ -29,7 +29,7 @@ function fixture(t) {
 
 test('notarization disables acceleration without changing credentials, JSON output or wait', unix, t => {
   const { shimDir } = fixture(t);
-  const args = ['notarytool', 'submit', '/a path/MyAgents.zip', '--output-format', 'json', '--wait', '--key', '/key path/key.p8', '--key-id', 'test-key', '--issuer', 'test-issuer'];
+  const args = ['notarytool', 'submit', '/a path/AgenTeam.zip', '--output-format', 'json', '--wait', '--key', '/key path/key.p8', '--key-id', 'test-key', '--issuer', 'test-issuer'];
   const r = spawnSync(join(shimDir, 'xcrun'), args, { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), [...args, '--no-s3-acceleration']);
@@ -38,7 +38,7 @@ test('notarization disables acceleration without changing credentials, JSON outp
 
 test('other Apple tools and notarization queries keep their arguments and failure status', unix, t => {
   const { shimDir } = fixture(t);
-  for (const args of [['notarytool', 'log', 'submission'], ['notarytool', 'info', 'submission'], ['stapler', 'staple', '-v', 'MyAgents.app'], ['--find', 'clang'], []]) {
+  for (const args of [['notarytool', 'log', 'submission'], ['notarytool', 'info', 'submission'], ['stapler', 'staple', '-v', 'AgenTeam.app'], ['--find', 'clang'], []]) {
     const r = spawnSync(join(shimDir, 'xcrun'), args, { encoding: 'utf8', env: { ...process.env, TOOL_EXIT: '23' } });
     assert.equal(r.status, 23);
     assert.deepEqual(JSON.parse(r.stdout), args);

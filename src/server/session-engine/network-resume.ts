@@ -10,7 +10,6 @@
  */
 import { buildNetworkResumeReminder } from '../../shared/systemReminder';
 import { managementApi } from '../utils/management-api-client';
-import { currentSessionActivityToken } from './activity-reporter';
 import type { SessionEngine } from './types';
 
 const NETWORK_ERROR_PATTERNS = [
@@ -135,6 +134,9 @@ export function createNetworkResume(deps: NetworkResumeDeps): (errorText: string
 /** Production wiring for one adapter's `chat:message-error` broadcasts. */
 export function createProductionNetworkResume(
   engine: NetworkResumeDeps['engine'],
+  // Passed in by activity-reporter, which owns the token, so this module does
+  // not import its caller.
+  currentSessionActivityToken: () => string | undefined,
 ): (errorText: string | null) => void {
   return createNetworkResume({
     engine,

@@ -18,12 +18,12 @@ describe('owned Claude Code SessionStart forwarder', () => {
   });
 
   it('uses Git Bash compatible Windows paths without changing the interpreter', () => {
-    expect(buildSessionStartHookCommand('C:\\Users\\Name\\forwarder.cjs', 1234, 'C:\\Program Files\\MyAgents\\node.exe', 'win32'))
-      .toBe("'C:/Program Files/MyAgents/node.exe' 'C:/Users/Name/forwarder.cjs' 1234");
+    expect(buildSessionStartHookCommand('C:\\Users\\Name\\forwarder.cjs', 1234, 'C:\\Program Files\\AgenTeam\\node.exe', 'win32'))
+      .toBe("'C:/Program Files/AgenTeam/node.exe' 'C:/Users/Name/forwarder.cjs' 1234");
   });
 
   it.skipIf(process.platform === 'win32')('runs the actual shell command without PATH node or shell expansion', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'myagents-hook-'));
+    const root = mkdtempSync(join(tmpdir(), 'agenteam-hook-'));
     try {
       const node = join(root, "node with ' $ and `quotes`");
       const script = join(root, "forwarder ' $(exit 19) `exit 20`.cjs");

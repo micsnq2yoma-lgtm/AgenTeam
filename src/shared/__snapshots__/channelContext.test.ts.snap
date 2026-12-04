@@ -45,10 +45,10 @@ exports[`channel prompt contract > keeps the fixed system and instruction contra
   "CHANNEL_DELIVERY_CALLER_MANAGED": "本轮回复由任务发起方处理渠道投递，请正常完成任务，无需另行发送渠道消息。",
   "CHANNEL_DELIVERY_SUPPRESSED": "本轮输出不会发送到渠道；请完成当前任务，无需发送渠道消息。",
   "CHANNEL_DELIVERY_TOOL_ONLY": "当前处于工具发送模式，你输出的文本不会自动推送到当前用户所在 Channel 会话之中，你需要主动使用 CLI 工具 agenteam im send-message 发送信息",
-  "CHANNEL_MANAGED_CODEX_LIMITS": "<myagents-managed-codex-interaction-limits>
+  "CHANNEL_MANAGED_CODEX_LIMITS": "<agenteam-managed-codex-interaction-limits>
 此渠道 Session 禁用 request_user_input、AskUserQuestion 和 MCP elicitation/form。需要澄清时按本轮发送方式提问，发出后等待后续消息。
-</myagents-managed-codex-interaction-limits>",
-  "CHANNEL_PROMPT": "<myagents-channel>
+</agenteam-managed-codex-interaction-limits>",
+  "CHANNEL_PROMPT": "<agenteam-channel>
 ## 对话环境
 外部聊天渠道的不同会话由各自的 Session 承接。仅在 CHANNEL_CONTEXT 给出会话绑定时，你才处于该渠道环境；绑定不表示用户刚发来消息。桌面查看或输入不改变渠道绑定与发送模式。
 群聊旁听无需回应时，自动回复模式仅输出 <NO_REPLY>，工具发送模式不发送。
@@ -63,7 +63,7 @@ exports[`channel prompt contract > keeps the fixed system and instruction contra
 需要澄清时，按本轮发送方式用普通文本提问，结束本轮并等待用户后续消息；渠道提供可用的原生问答卡片时，也可使用结构化提问工具。密码、密钥等敏感信息通过安全配置入口提供，不在聊天中收集。
 
 需要追溯时，按来源会话信息查已有记忆，或用 agenteam session get 查看来源对话；用法见 agenteam session get --help。
-</myagents-channel>",
+</agenteam-channel>",
   "CHANNEL_SEND_DESCRIPTION": "向当前会话直接发送文本、图片或文件；向其他会话发送时，由目标 Session 接收背景并转达。用法见 agenteam im send-message --help。",
 }
 `;

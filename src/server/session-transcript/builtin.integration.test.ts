@@ -256,7 +256,7 @@ function fakeQuery(args: { prompt: AsyncIterable<unknown>; options: { sessionId?
 beforeEach(async () => {
   notificationReceipts = false;
   applyFlagSettings.mockReset().mockResolvedValue(undefined);
-  state.home = await mkdtemp(join(tmpdir(), 'myagents-builtin-v2-'));
+  state.home = await mkdtemp(join(tmpdir(), 'agenteam-builtin-v2-'));
   state.events.length = 0;
   state.failProductIo = false;
   state.publicationGate = null;

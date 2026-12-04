@@ -1,7 +1,6 @@
 // Provider and permission configuration types
 
 import type { ModelProtocol } from './model-protocol';
-import { OPENCODE_GO_BASE_URL, OPENCODE_GO_MODEL_LIST_URL, OPENCODE_GO_MODELS, OPENCODE_GO_PROVIDER_ID } from './opencode-go';
 
 import { DEFAULT_MEMORY_AUTO_UPDATE_CONFIG } from './types/im';
 import type {
@@ -299,7 +298,6 @@ const DEFAULT_PROVIDER_ORDER: readonly string[] = [
   'deepseek',
   XAI_SUBSCRIPTION_PROVIDER_ID,
   ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID,
-  OPENCODE_GO_PROVIDER_ID,
 ];
 
 export function normalizeProviderOrder(
@@ -330,8 +328,6 @@ export function normalizeProviderOrder(
   for (const id of providerIds) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const insertBeforeIndex = id === OPENCODE_GO_PROVIDER_ID
-      ? ordered.indexOf('anthropic-api') : -1;
     const insertAfter =
       id === XAI_SUBSCRIPTION_PROVIDER_ID
         ? ordered.includes(CODEX_SUBSCRIPTION_PROVIDER_ID)
@@ -339,9 +335,7 @@ export function normalizeProviderOrder(
           : SUBSCRIPTION_PROVIDER_ID
         : MISSING_PROVIDER_INSERT_AFTER[id];
     const insertAfterIndex = insertAfter ? ordered.indexOf(insertAfter) : -1;
-    if (insertBeforeIndex >= 0) {
-      ordered.splice(insertBeforeIndex, 0, id);
-    } else if (insertAfterIndex >= 0) {
+    if (insertAfterIndex >= 0) {
       ordered.splice(insertAfterIndex + 1, 0, id);
     } else {
       ordered.push(id);
@@ -602,7 +596,7 @@ export interface Project {
   /** PRD 0.2.17 — Claude plugins enabled for this workspace (subset of globally
    *  visible plugins). Mirrors mcpEnabledServers semantics exactly. */
   enabledPluginIds?: string[];
-  /** MyAgents official CLI tools enabled for this workspace. Separate from MCP ids. */
+  /** AgenTeam official CLI tools enabled for this workspace. Separate from MCP ids. */
   enabledOfficialToolIds?: OfficialToolId[];
   /** Internal projects (e.g. ~/.myagents diagnostic workspace) hidden from Launcher */
   internal?: boolean;
@@ -937,7 +931,7 @@ export type ProxyScopeMode = 'all' | 'custom';
 export interface ProxyScopeSettings {
   mode: ProxyScopeMode;
   /**
-   * Whether general network requests use the MyAgents app proxy.
+   * Whether general network requests use the AgenTeam app proxy.
    * Missing on legacy custom scopes means `true` for backward compatibility.
    */
   generalRequests?: boolean;
@@ -1177,7 +1171,7 @@ export interface AppConfig {
   cliToolEnv?: Record<string, Record<string, string>>;
 
   // ===== Official CLI Tools =====
-  // Global visibility gate for MyAgents-owned CLI tools (not user registry tools).
+  // Global visibility gate for AgenTeam-owned CLI tools (not user registry tools).
   enabledOfficialToolIds?: OfficialToolId[];
   officialToolSettings?: OfficialToolSettings;
 
@@ -1775,27 +1769,6 @@ export const PRESET_PROVIDERS: Provider[] = [
     apiProtocol: 'anthropic',
     config: {},
     models: [],
-  },
-  {
-    id: OPENCODE_GO_PROVIDER_ID,
-    name: 'OpenCode Go',
-    subtitle: '使用 OpenCode Go 订阅的 coding agent 模型额度',
-    vendor: 'OpenCode',
-    cloudProvider: '官方',
-    type: 'api',
-    primaryModel: 'minimax-m3',
-    isBuiltin: true,
-    modelRouting: 'per-model',
-    modelProtocolBaseUrls: {
-      'anthropic:messages': OPENCODE_GO_BASE_URL,
-      'openai:responses': `${OPENCODE_GO_BASE_URL}/v1`,
-      'openai:chat-completions': `${OPENCODE_GO_BASE_URL}/v1`,
-    },
-    config: { baseUrl: OPENCODE_GO_BASE_URL },
-    authType: 'api_key',
-    websiteUrl: 'https://opencode.ai/docs/go/',
-    modelListUrl: OPENCODE_GO_MODEL_LIST_URL,
-    models: OPENCODE_GO_MODELS,
   },
   {
     id: 'anthropic-api',

@@ -2372,6 +2372,14 @@ impl TaskStore {
                 changed = true;
             }
             changed |= notification::recover(task);
+            if let Some(next) = task
+                .mcp_enabled_servers
+                .as_deref()
+                .and_then(crate::mcp_selection::canonicalize_mcp_server_ids)
+            {
+                task.mcp_enabled_servers = Some(next);
+                changed = true;
+            }
             if task.promote_published_legacy_source() {
                 changed = true;
             }
@@ -4593,7 +4601,7 @@ impl TaskStore {
 ///   `Some([])`  → explicit no MCP
 ///   `Some([…])` → explicit override
 fn normalize_mcp_override(input: Option<Vec<String>>) -> Option<Vec<String>> {
-    input
+    input.map(|ids| crate::mcp_selection::canonicalize_mcp_server_ids(&ids).unwrap_or(ids))
 }
 
 fn now_ms() -> i64 {
@@ -4940,12 +4948,12 @@ fn task_docs_root() -> Result<PathBuf, String> {
             return Ok(p);
         }
     }
-    // Route through `app_dirs::myagents_data_dir()` so future dev/prod data
+    // Route through `app_dirs::agenteam_data_dir()` so future dev/prod data
     // isolation (see `app_dirs.rs` doc — e.g. `~/.myagents-dev/` for debug
     // builds) picks up this path automatically. Don't hardcode home dir.
-    crate::app_dirs::myagents_data_dir()
+    crate::app_dirs::agenteam_data_dir()
         .map(|d| d.join("tasks"))
-        .ok_or_else(|| "cannot resolve myagents data dir for task docs".to_string())
+        .ok_or_else(|| "cannot resolve agenteam data dir for task docs".to_string())
 }
 
 /// Crash-durable atomic text write: tmp write → sync_all → rename → cleanup
@@ -5353,7 +5361,7 @@ pub async fn cmd_task_prepare_discussion(
     source_record_id: Option<String>,
 ) -> Result<PreparedTaskDiscussion, String> {
     validate_safe_id(&discussion_id, "discussionId")?;
-    let root = crate::app_dirs::myagents_data_dir()
+    let root = crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "cannot resolve AgenTeam data dir".to_string())?
         .join("task-discussions");
     if fs::symlink_metadata(&root)
@@ -5509,7 +5517,7 @@ pub async fn cmd_task_save_discussion_input(
     discussion_id: String,
     input: TaskDiscussionInput,
 ) -> Result<(), String> {
-    let root = crate::app_dirs::myagents_data_dir()
+    let root = crate::app_dirs::agenteam_data_dir()
         .ok_or("cannot resolve AgenTeam data dir")?
         .join("task-discussions");
     tauri::async_runtime::spawn_blocking(move || {
@@ -5523,7 +5531,7 @@ pub async fn cmd_task_save_discussion_input(
 pub async fn cmd_task_read_discussion_input(
     discussion_id: String,
 ) -> Result<Option<TaskDiscussionInput>, String> {
-    let root = crate::app_dirs::myagents_data_dir()
+    let root = crate::app_dirs::agenteam_data_dir()
         .ok_or("cannot resolve AgenTeam data dir")?
         .join("task-discussions");
     tauri::async_runtime::spawn_blocking(move || {
@@ -5541,7 +5549,7 @@ const TASK_DISCUSSION_CANDIDATE_MAX_BYTES: u64 = 1024 * 1024;
 /// an invalid shape, symlink, oversized body, or stale/unreadable file fail
 /// closed instead of trusting the CLI's earlier snapshot.
 pub fn read_owned_discussion_candidate(raw_path: &str) -> Result<Option<String>, String> {
-    let root = crate::app_dirs::myagents_data_dir()
+    let root = crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "cannot resolve AgenTeam data dir".to_string())?
         .join("task-discussions");
     read_owned_discussion_candidate_under(&root, raw_path)
@@ -5873,7 +5881,7 @@ mod tests {
             name: "升级 openclaw lark 适配器".to_string(),
             executor: TaskExecutor::Agent,
             description: None,
-            workspace_id: "ws-myagents".to_string(),
+            workspace_id: "ws-agenteam".to_string(),
             workspace_path: ws.to_string_lossy().into_owned(),
             task_md_content: "跑通 v2.4".to_string(),
             execution_mode: TaskExecutionMode::Once,
@@ -5895,7 +5903,7 @@ mod tests {
             mcp_enabled_servers: None,
             managed_kind: None,
             source_record_id: Some("record-1".to_string()),
-            tags: vec!["MyAgents".to_string()],
+            tags: vec!["AgenTeam".to_string()],
             notification: None,
         }
     }
@@ -6842,8 +6850,8 @@ mod tests {
                 TaskCreateAttachedInput {
                     name: "Space Issue #123".to_string(),
                     executor: TaskExecutor::Agent,
-                    description: Some("MyAgents Space Issue iss_123".to_string()),
-                    workspace_id: "ws-myagents".to_string(),
+                    description: Some("AgenTeam Space Issue iss_123".to_string()),
+                    workspace_id: "ws-agenteam".to_string(),
                     workspace_path: ws.to_string_lossy().into_owned(),
                     task_md_content: "处理 Space Issue".to_string(),
                     current_session_id: "session-123".to_string(),
@@ -6940,7 +6948,7 @@ mod tests {
                     name: "Space Issue #deleted".to_string(),
                     executor: TaskExecutor::Agent,
                     description: None,
-                    workspace_id: "ws-myagents".to_string(),
+                    workspace_id: "ws-agenteam".to_string(),
                     workspace_path: ws.to_string_lossy().into_owned(),
                     task_md_content: "处理 Space Issue".to_string(),
                     current_session_id: "deleted-attached-session".to_string(),
@@ -7037,7 +7045,7 @@ mod tests {
                     name: "Space Issue #lifecycle".to_string(),
                     executor: TaskExecutor::Agent,
                     description: None,
-                    workspace_id: "ws-myagents".to_string(),
+                    workspace_id: "ws-agenteam".to_string(),
                     workspace_path: ws.to_string_lossy().into_owned(),
                     task_md_content: "处理 Space Issue".to_string(),
                     current_session_id: "attached-session-locked".to_string(),
@@ -7129,7 +7137,7 @@ mod tests {
                     name: "Space Issue #field-update".to_string(),
                     executor: TaskExecutor::Agent,
                     description: None,
-                    workspace_id: "ws-myagents".to_string(),
+                    workspace_id: "ws-agenteam".to_string(),
                     workspace_path: ws.to_string_lossy().into_owned(),
                     task_md_content: "处理 Space Issue".to_string(),
                     current_session_id: "attached-primary".to_string(),
@@ -7433,7 +7441,7 @@ mod tests {
         assert!(error.contains("must be updated together"));
         assert_eq!(
             store.get(&created.id).await.unwrap().workspace_id,
-            "ws-myagents"
+            "ws-agenteam"
         );
 
         let mut relative_path = empty_update_input(&created.id);
@@ -8060,6 +8068,14 @@ mod tests {
         assert_eq!(
             normalize_mcp_override(Some(vec!["tool-a".to_string()])),
             Some(vec!["tool-a".to_string()])
+        );
+        assert_eq!(
+            normalize_mcp_override(Some(vec![
+                "myagents-browser".to_string(),
+                "agenteam-browser".to_string(),
+                "tool-a".to_string(),
+            ])),
+            Some(vec!["agenteam-browser".to_string(), "tool-a".to_string()])
         );
     }
 

@@ -160,7 +160,7 @@ def main():
     node = root / 'nodejs' / 'bin' / 'node'
     executables = [app, node, root / 'claude-agent-sdk' / 'claude',
                    document_root / document['worker']['path']]
-    with tempfile.TemporaryDirectory(prefix='myagents-linux-smoke-') as directory:
+    with tempfile.TemporaryDirectory(prefix='agenteam-linux-smoke-') as directory:
         scratch = Path(directory)
         env = {key: value for key, value in os.environ.items()
                if key in ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY')}
@@ -185,7 +185,7 @@ def main():
         # The SDK package version and the native Claude Code version are distinct.
         if not re.search(r'\d+\.\d+\.\d+', run([str(executables[2]), '--version'], env=env, cwd=scratch)):
             raise ValueError('Bundled Claude executable did not report a version')
-        for script in ('server-dist.js', 'plugin-bridge-dist.mjs', 'cli/myagents.cjs'):
+        for script in ('server-dist.js', 'plugin-bridge-dist.mjs', 'cli/agenteam.cjs'):
             run([str(node), '--check', str(root / script)], env=env, cwd=scratch)
         run([str(node), '-e', '''
             const {createRequire} = require('node:module');

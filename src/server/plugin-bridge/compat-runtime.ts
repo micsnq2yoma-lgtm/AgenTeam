@@ -388,7 +388,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
       })(),
 
       // ===== Activity tracking =====
-      // No-op — MyAgents doesn't need OpenClaw activity tracking.
+      // No-op — AgenTeam doesn't need OpenClaw activity tracking.
       activity: {
         record(_event: Record<string, unknown>) {},
         get(_params: Record<string, unknown>) { return []; },
@@ -480,7 +480,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           // Before Rust admits a turn, no ordinary output is authorized.
           // The request's policy callback replaces this at actual admission;
           // setup failures must not trigger plugin finally/debug fallback sends.
-          ctx.MyAgentsDeliveryMode = 'tool_only';
+          ctx.AgenTeamDeliveryMode = 'tool_only';
           const normalized = await normalizeInbound(ctx, accountId);
           const text = normalized.text;
           const mediaAttachments = await extractMediaAttachments(ctx);
@@ -503,7 +503,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
 
           // Build protocol callbacks from the plugin's dispatcher and replyOptions
           const callbacks: PendingDispatchCallbacks = {
-            onDeliveryMode: mode => { ctx.MyAgentsDeliveryMode = mode; },
+            onDeliveryMode: mode => { ctx.AgenTeamDeliveryMode = mode; },
             onReplyStart: typeof replyOptions?.onReplyStart === 'function'
               ? replyOptions.onReplyStart.bind(replyOptions) as PendingDispatchCallbacks['onReplyStart']
               : undefined,
@@ -559,7 +559,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                   'Content-Type': 'application/json',
                   ...(process.env.AGENTEAM_INTERNAL_CLI_TOKEN
                     ? {
-                        'X-MyAgents-Internal-Cli-Token':
+                        'X-AgenTeam-Internal-Cli-Token':
                           process.env.AGENTEAM_INTERNAL_CLI_TOKEN,
                       }
                     : {}),
@@ -620,7 +620,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                 });
               if (idle !== true) result.deliveryOutcome = 'unknown';
             }
-            if (result.deliveryOutcome === 'unknown') ctx.MyAgentsDeliveryMode = 'tool_only';
+            if (result.deliveryOutcome === 'unknown') ctx.AgenTeamDeliveryMode = 'tool_only';
             let deliveryDiagnostics = 'queued={} failed={} cancelled={}';
             try {
               const deliveryCounts = (method: string) => (
@@ -709,7 +709,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           // Before Rust admits a turn, no ordinary output is authorized.
           // The request's policy callback replaces this at actual admission;
           // setup failures must not trigger plugin finally/debug fallback sends.
-          ctx.MyAgentsDeliveryMode = 'tool_only';
+          ctx.AgenTeamDeliveryMode = 'tool_only';
           const normalized = await normalizeInbound(ctx, String(ctx.AccountId || ctx.accountId || params.accountId || '') || undefined);
           const text = normalized.text;
           const senderId = normalized.senderId;
@@ -760,7 +760,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           let finalCount = 0;
           const completionPromise = requestId
             ? registerPendingDispatch(requestId, chatId, {
-              onDeliveryMode: mode => { ctx.MyAgentsDeliveryMode = mode; },
+              onDeliveryMode: mode => { ctx.AgenTeamDeliveryMode = mode; },
               onReplyStart: async () => {
                 await (replyOptions?.onAgentRunStart as (() => unknown) | undefined)?.();
                 await (replyOptions?.onAssistantMessageStart as (() => unknown) | undefined)?.();
@@ -790,7 +790,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
                   'Content-Type': 'application/json',
                   ...(process.env.AGENTEAM_INTERNAL_CLI_TOKEN
                     ? {
-                        'X-MyAgents-Internal-Cli-Token':
+                        'X-AgenTeam-Internal-Cli-Token':
                           process.env.AGENTEAM_INTERNAL_CLI_TOKEN,
                       }
                     : {}),
@@ -900,7 +900,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
         ) {
           // Sanitize subdir to prevent path traversal (strip '..', '/', '\')
           const safeSubdir = (subdir || '').replace(/\.\./g, '').replace(/[/\\]/g, '');
-          const dir = join(tmpdir(), 'myagents-media', safeSubdir);
+          const dir = join(tmpdir(), 'agenteam-media', safeSubdir);
           await ensureDir(dir);
           // Infer extension from originalFilename, then contentType
           let ext = '';
@@ -927,7 +927,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
       },
 
       // ===== Pairing (device binding) =====
-      // No-op — MyAgents uses its own allowedUsers mechanism via BIND codes.
+      // No-op — AgenTeam uses its own allowedUsers mechanism via BIND codes.
       pairing: {
         buildPairingReply: () => { console.log('[compat-timing] pairing.buildPairingReply called'); return ''; },
         readAllowFromStore: async () => [],
@@ -948,7 +948,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
       },
 
       // ===== Group policies =====
-      // MyAgents handles access control at Rust layer (group approval UI).
+      // AgenTeam handles access control at Rust layer (group approval UI).
       // Return allowed=true here so plugin-level gating doesn't block groups
       // before they reach the Rust layer for registration/approval.
       groups: {

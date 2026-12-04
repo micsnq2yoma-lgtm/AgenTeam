@@ -1,14 +1,14 @@
-# MyAgents 系统提示词架构
+# AgenTeam 系统提示词架构
 
 ## 文档职责
 
-本文记录 MyAgents 对话 Session 的系统上下文如何组成、由谁拥有、何时固化，以及
+本文记录 AgenTeam 对话 Session 的系统上下文如何组成、由谁拥有、何时固化，以及
 各内置与外部 Runtime 如何接收同一套
 产品指令。
 
 本文拥有以下内容：
 
-- MyAgents 产品级 system prompt append 的分层、场景选择和预设片段矩阵。
+- AgenTeam 产品级 system prompt append 的分层、场景选择和预设片段矩阵。
 - 工作区指令文件与产品级 Prompt 的边界。
 - 各 Runtime 的投送方式和 Session 生命周期语义。
 - CLI 能力提示、用户注册工具和真实 Tool/Skill surface 的边界。
@@ -34,7 +34,7 @@
 ```text
 Runtime 原生 base/preset
         +
-MyAgents 产品级 Prompt append
+AgenTeam 产品级 Prompt append
         +
 Workspace 指令（CLAUDE.md / rules / AGENTS.md）
         +
@@ -46,12 +46,12 @@ Workspace 指令（CLAUDE.md / rules / AGENTS.md）
 | 来源                   | Owner / 权威实现                                                             | 生命周期                                              | 典型内容                                                    |
 | ---------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------- |
 | Runtime 原生 Prompt    | 各 Runtime 及其 adapter                                                    | Runtime 进程或 thread 创建时                          | 工具协议、安全规则、Runtime 自身行为约定                    |
-| MyAgents 产品级 append | `src/server/system-prompt.ts`、`system-prompt-cli-tools.ts`                  | Session Query / external thread 创建或 replacement 时 | MyAgents 身份、入口场景、产品能力发现提示                   |
+| AgenTeam 产品级 append | `src/server/system-prompt.ts`、`system-prompt-cli-tools.ts`                  | Session Query / external thread 创建或 replacement 时 | AgenTeam 身份、入口场景、产品能力发现提示                   |
 | Workspace 指令         | Workspace 文件；加载兼容层为 `src/server/runtimes/workspace-instructions.ts` | Runtime 启动时读取，或由 Runtime 原生发现             | `CLAUDE.md`、`.claude/rules/*.md`、`AGENTS.md` |
 | 动态 Reminder          | 对应业务 owner + `src/shared/systemReminder.ts`                              | 每个需要补充上下文的 Turn                             | Goal、Task、浮球、群聊、Space、Heartbeat 等动态事实         |
 
 不要把四者都叫作“System Prompt”：`system-reminder` 在传输上仍是 user message，
-Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则使用
+Workspace 指令可能由 Runtime 原生加载，Codex 的 AgenTeam append 则使用
 `developerInstructions`。产品层的统一目标是语义一致，不是强迫所有 Runtime 使用同一
 协议字段。
 
@@ -66,7 +66,7 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 
 - `InteractionScenario`：当前 Session 的交互入口和场景。
 - `runtime`：用于生成准确的 Runtime 身份描述。
-- `cliToolsEnabled`：是否追加稳定的 MyAgents CLI 能力提示；当前 Builtin 和全部
+- `cliToolsEnabled`：是否追加稳定的 AgenTeam CLI 能力提示；当前 Builtin 和全部
   External Runtime 路径都传 `true`。
 - `userCliToolsEnabled`：是否读取用户 CLI 工具注册表，受实验开关控制。
 - `enabledOfficialToolIds`：当前 Session 实际启用的官方 CLI 工具。
@@ -110,27 +110,27 @@ Workspace 指令可能由 Runtime 原生加载，Codex 的 MyAgents append 则�
 
 | XML-like block                           | 主要内容                                                | 注入条件                                           |
 | ---------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
-| `myagents-identity`                      | 产品身份、准确 Runtime 名称、`~/.agenteam`、时间检查、后台进程生命周期 | 全部场景                                           |
-| `myagents-cron-task-instructions`        | Task ID、触发间隔、可选自结束说明                       | `cron`                                             |
-| `myagents-heartbeat-instructions`        | 如何处理周期 Heartbeat                                  | `im`、`agent-channel`                              |
-| `myagents-registered-agent-instructions` | Registered Agent 身份、Issue 行动边界与当前状态读取要求 | `registeredAgent`                                  |
-| `myagents-floating-ball-instructions`    | 小窗回复应简短、桌面相邻上下文                          | `desktop.surface === floating-ball`                |
-| `myagents-generative-ui`                 | Widget 触发规则及按需读取设计契约                       | 全部 `desktop`，包括浮球                           |
-| `myagents-session-events`                | Agent/Session identity、start/send/watch 协作方式       | 全部场景                                           |
-| `myagents-cli-task-automation`           | “以后再做”统一使用 Task Skill/CLI，不用 OS cron         | 全部场景                                           |
-| `myagents-cli-goal`                      | Goal Mode 只在用户明确要求时创建                        | `desktop`，以及私聊 `im` / `agent-channel`         |
-| `myagents-cli-task-exit`                 | 目标完成时用 CLI 提前结束 Task                          | `cron && aiCanExit`                                |
-| `myagents-channel` | `对话环境` / `消息发送` 两个子标题；渠道身份概念、auto/tool_only、当前直发与跨会话交接、CLI help 导航 | IM/Channel，或具有渠道发送能力的其他场景 |
-| `myagents-cli-record`                    | 仅在用户明确要求“记一下”时创建文字 Record               | `desktop`，以及私聊 `im` / `agent-channel`         |
-| `myagents-cli-vision`                    | 当前模型不能读图时调用图片理解 helper                   | Session 启用 image-understanding 官方工具          |
-| `myagents-user-tools`                    | 用户注册 CLI 工具的名称、description 与发现方法         | 实验开关开启且注册表存在 enabled 工具              |
+| `agenteam-identity`                      | 产品身份、准确 Runtime 名称、`~/.agenteam`、时间检查、后台进程生命周期 | 全部场景                                           |
+| `agenteam-cron-task-instructions`        | Task ID、触发间隔、可选自结束说明                       | `cron`                                             |
+| `agenteam-heartbeat-instructions`        | 如何处理周期 Heartbeat                                  | `im`、`agent-channel`                              |
+| `agenteam-registered-agent-instructions` | Registered Agent 身份、Issue 行动边界与当前状态读取要求 | `registeredAgent`                                  |
+| `agenteam-floating-ball-instructions`    | 小窗回复应简短、桌面相邻上下文                          | `desktop.surface === floating-ball`                |
+| `agenteam-generative-ui`                 | Widget 触发规则及按需读取设计契约                       | 全部 `desktop`，包括浮球                           |
+| `agenteam-session-events`                | Agent/Session identity、start/send/watch 协作方式       | 全部场景                                           |
+| `agenteam-cli-task-automation`           | “以后再做”统一使用 Task Skill/CLI，不用 OS cron         | 全部场景                                           |
+| `agenteam-cli-goal`                      | Goal Mode 只在用户明确要求时创建                        | `desktop`，以及私聊 `im` / `agent-channel`         |
+| `agenteam-cli-task-exit`                 | 目标完成时用 CLI 提前结束 Task                          | `cron && aiCanExit`                                |
+| `agenteam-channel` | `对话环境` / `消息发送` 两个子标题；渠道身份概念、auto/tool_only、当前直发与跨会话交接、CLI help 导航 | IM/Channel，或具有渠道发送能力的其他场景 |
+| `agenteam-cli-record`                    | 仅在用户明确要求“记一下”时创建文字 Record               | `desktop`，以及私聊 `im` / `agent-channel`         |
+| `agenteam-cli-vision`                    | 当前模型不能读图时调用图片理解 helper                   | Session 启用 image-understanding 官方工具          |
+| `agenteam-user-tools`                    | 用户注册 CLI 工具的名称、description 与发现方法         | 实验开关开启且注册表存在 enabled 工具              |
 
 `cron` 与 `registeredAgent` 使用 desktop-style shell I/O 的 channel block，但不因此成为
 桌面交互场景；它们不会获得 Widget、Record 或 Goal 的桌面能力提示。
 
 ### 渐进披露与工具边界
 
-System Prompt 的职责是让模型在正确场景“想起” MyAgents 能力，不是承载每项能力的
+System Prompt 的职责是让模型在正确场景“想起” AgenTeam 能力，不是承载每项能力的
 完整手册：
 
 1. 稳定产品能力只注入触发条件、关键边界和发现命令。
@@ -156,7 +156,7 @@ Prompt 中出现一个能力名称，不等于真实 Tool 已被注册或授权�
 ## Workspace 指令文件
 
 设置界面的“系统提示词”面板管理 `CLAUDE.md` 和 `.claude/rules/*.md`。这些文件属于
-具体 Workspace 的用户/项目指令，不是 `buildSystemPromptAppend()` 中的 MyAgents 产品
+具体 Workspace 的用户/项目指令，不是 `buildSystemPromptAppend()` 中的 AgenTeam 产品
 模板。
 
 不同 Runtime 使用各自最忠实的加载方式：
@@ -166,7 +166,7 @@ Prompt 中出现一个能力名称，不等于真实 Tool 已被注册或授权�
 | Builtin Claude Agent SDK | Claude Code preset + `systemPrompt.append`                  | `settingSources: ['project']` 原生读取项目配置；全局启用 Skill 先投影到项目目录                               |
 | Claude Code CLI          | 临时文件 + `--append-system-prompt-file`                    | Claude Code 原生发现 `CLAUDE.md` / rules                                                                      |
 | Antigravity CLI          | ACP 建立或恢复会话时传入 `_meta.antigravity.systemPrompt.append` | Host 将根目录的 `CLAUDE.md`、`.claude/CLAUDE.md` 和 `.claude/rules/` 下的规则与产品指令合并 |
-| Codex                    | `thread/start` / `thread/resume` 的 `developerInstructions` | Codex 原生发现 `AGENTS.md`，并将 `CLAUDE.md` 配为 fallback；MyAgents 另外把 `.claude/rules/*.md` 格式化后追加 |
+| Codex                    | `thread/start` / `thread/resume` 的 `developerInstructions` | Codex 原生发现 `AGENTS.md`，并将 `CLAUDE.md` 配为 fallback；AgenTeam 另外把 `.claude/rules/*.md` 格式化后追加 |
 
 External Runtime 的兼容读取拒绝 symlink，并限制递归深度、文件数量、单文件大小和总
 大小，避免 Workspace 文件把任意工作区外文件或无界内容注入模型上下文。
@@ -184,10 +184,10 @@ name/description。Codex/Claude 使用各自 native parser；`references/`、`sc
 `src/server/agent-session.ts` 在 Query 创建时使用：
 
 ```text
-systemPrompt = { type: preset, preset: claude_code, append: MyAgentsPrompt, snapshot: false }
+systemPrompt = { type: preset, preset: claude_code, append: AgenTeamPrompt, snapshot: false }
 ```
 
-因此 Claude preset 仍拥有底层工具约定，MyAgents 只追加产品身份、场景与能力提示。
+因此 Claude preset 仍拥有底层工具约定，AgenTeam 只追加产品身份、场景与能力提示。
 `currentScenario` 必须在 Query birth 前设置正确；persistent Query 创建后，普通状态变量
 变化不会原地重写其 system prompt。
 
@@ -291,7 +291,7 @@ badge、visible tail、标题、预览、搜索和测试 Checklist。
 新 adapter 必须说明：
 
 - 如何保留 Runtime 原生 base prompt；
-- 如何投送 MyAgents product append；
+- 如何投送 AgenTeam product append；
 - 如何发现或兼容 Workspace 指令；
 - Prompt 在 start/resume/replacement 中何时固化和清理；
 - 哪些差异是真实 Runtime capability 限制，不能靠 Prompt 假装支持。
@@ -316,7 +316,7 @@ badge、visible tail、标题、预览、搜索和测试 Checklist。
 
 ## Channel 固定提示与逐轮事实
 
-`channelPrompt.ts` 保存固定 S1 渠道身份原则、S2 统一发送能力、渠道澄清方式和 S3 Managed Codex 提问规则；`system-prompt.ts` 按场景/实际能力选入，禁止在稳定 system 段插入本轮 mode、sender、chat 或时间。原 `myagents-cli-im-media` 被统一发送能力取代；两种模式均有工具，区别由每轮 reminder 明示。Managed Codex 没有可用原生卡片时按本轮发送方式提出问题，不能无条件假定文本会回推。
+`channelPrompt.ts` 保存固定 S1 渠道身份原则、S2 统一发送能力、渠道澄清方式和 S3 Managed Codex 提问规则；`system-prompt.ts` 按场景/实际能力选入，禁止在稳定 system 段插入本轮 mode、sender、chat 或时间。原 `agenteam-cli-im-media` 被统一发送能力取代；两种模式均有工具，区别由每轮 reminder 明示。Managed Codex 没有可用原生卡片时按本轮发送方式提出问题，不能无条件假定文本会回推。
 
 每次实际 admission 经 `session-core/channel-context.ts` 捕获有效配置和调用入口，再用 shared renderer 合成；builtin 与 external/DSH 共用同一 schema/模板。DSH 沿既有 root/product-session 注入固定段，逐轮事实仍属于 User reminder。完整协议与快照见 [System Reminder](system_reminder_protocol.md#channel-context)。
 

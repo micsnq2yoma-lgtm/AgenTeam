@@ -25,16 +25,16 @@ describe('plugin install — register-in-place (#239)', () => {
   let savedUserProfile: string | undefined;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'myagents-plugin-inplace-'));
+    home = mkdtempSync(join(tmpdir(), 'agenteam-plugin-inplace-'));
     savedHome = process.env.HOME;
     savedUserProfile = process.env.USERPROFILE;
     // getHomeDirOrNull() reads HOME (unix) / USERPROFILE (win) at call time.
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    const myagents = join(home, '.agenteam');
-    mkdirSync(myagents, { recursive: true });
+    const agenteam = join(home, '.agenteam');
+    mkdirSync(agenteam, { recursive: true });
     // Seed an empty config so withConfigLock has a file to lock + rewrite.
-    writeFileSync(join(myagents, 'config.json'), JSON.stringify({}, null, 2), 'utf-8');
+    writeFileSync(join(agenteam, 'config.json'), JSON.stringify({}, null, 2), 'utf-8');
   });
 
   afterEach(() => {

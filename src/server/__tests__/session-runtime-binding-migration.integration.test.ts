@@ -18,14 +18,14 @@ let store: SessionStoreModule;
 let sessionsPath: string;
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), "myagents-runtime-binding-migration-"));
+  testHome = mkdtempSync(join(tmpdir(), "agenteam-runtime-binding-migration-"));
   previousHome = process.env.HOME;
   previousUserProfile = process.env.USERPROFILE;
   process.env.HOME = testHome;
   process.env.USERPROFILE = testHome;
-  const myAgentsDir = join(testHome, ".agenteam");
-  mkdirSync(myAgentsDir, { recursive: true });
-  sessionsPath = join(myAgentsDir, "sessions.json");
+  const agenTeamDir = join(testHome, ".agenteam");
+  mkdirSync(agenTeamDir, { recursive: true });
+  sessionsPath = join(agenTeamDir, "sessions.json");
   writeFileSync(
     sessionsPath,
     JSON.stringify([

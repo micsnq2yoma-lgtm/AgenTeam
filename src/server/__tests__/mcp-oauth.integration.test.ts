@@ -62,7 +62,7 @@ function writeExternalState(state: unknown): void {
 
 describe('mcp oauth', () => {
   beforeEach(() => {
-    configDir = mkdtempSync(join(tmpdir(), 'myagents-oauth-test-'));
+    configDir = mkdtempSync(join(tmpdir(), 'agenteam-oauth-test-'));
     process.env.AGENTEAM_CONFIG_DIR = configDir;
     resetStateStoreCacheForTests();
     globalThis.fetch = originalFetch;
@@ -70,7 +70,7 @@ describe('mcp oauth', () => {
       async (url, init) => globalThis.fetch(url, init as RequestInit),
     );
     // These tests own their transport through a per-case global fetch stub.
-    // Do not let the developer machine's persisted MyAgents proxy route the
+    // Do not let the developer machine's persisted AgenTeam proxy route the
     // request through an undici ProxyAgent and escape that deterministic stub.
     _resetProxyStateForTests(null, {});
   });

@@ -61,14 +61,14 @@ export function selectedProxyRuntimeIds(scope: ProxyScopeSettings): readonly str
   return scope.runtimeIds ?? (scope.generalRequests === false ? [] : EXTERNAL_RUNTIME_IDS);
 }
 
-export function shouldUseMyAgentsProxyForRuntime(
+export function shouldUseAgenTeamProxyForRuntime(
   settings: ProxySettings | null | undefined,
   runtime: ExternalRuntimeId,
 ): boolean {
   return !!settings?.enabled && selectedProxyRuntimeIds(normalizeProxyScope(settings.scope)).includes(runtime);
 }
 
-export function shouldUseMyAgentsProxyForGeneralRequests(
+export function shouldUseAgenTeamProxyForGeneralRequests(
   proxySettings: ProxySettings | null | undefined,
 ): boolean {
   if (!proxySettings?.enabled) return false;
@@ -76,7 +76,7 @@ export function shouldUseMyAgentsProxyForGeneralRequests(
   return scope.mode === 'all' || scope.generalRequests === true;
 }
 
-export function shouldUseMyAgentsProxyForProvider(
+export function shouldUseAgenTeamProxyForProvider(
   proxySettings: ProxySettings | null | undefined,
   providerId: string | null | undefined,
 ): boolean {
@@ -93,26 +93,26 @@ export function effectiveProxyScopeKey(
   providerId: string | null | undefined,
 ): string {
   const id = providerId?.trim();
-  if (!proxySettings?.enabled || !id) return 'myagents-proxy:none';
-  if (!shouldUseMyAgentsProxyForProvider(proxySettings, id)) {
-    return `myagents-proxy:disabled-for-provider:${id}`;
+  if (!proxySettings?.enabled || !id) return 'agenteam-proxy:none';
+  if (!shouldUseAgenTeamProxyForProvider(proxySettings, id)) {
+    return `agenteam-proxy:disabled-for-provider:${id}`;
   }
   const protocol = proxySettings.protocol || 'http';
   const host = proxySettings.host || '127.0.0.1';
   const port = proxySettings.port || 7890;
-  return `myagents-proxy:${id}:${protocol}://${host}:${port}`;
+  return `agenteam-proxy:${id}:${protocol}://${host}:${port}`;
 }
 
 export function effectiveGeneralProxyScopeKey(
   proxySettings: ProxySettings | null | undefined,
 ): string {
-  if (!shouldUseMyAgentsProxyForGeneralRequests(proxySettings)) {
-    return 'myagents-proxy:general:inherited';
+  if (!shouldUseAgenTeamProxyForGeneralRequests(proxySettings)) {
+    return 'agenteam-proxy:general:inherited';
   }
   const protocol = proxySettings?.protocol || 'http';
   const host = proxySettings?.host || '127.0.0.1';
   const port = proxySettings?.port || 7890;
-  return `myagents-proxy:general:${protocol}://${host}:${port}`;
+  return `agenteam-proxy:general:${protocol}://${host}:${port}`;
 }
 
 export function normalizeProxySettingsScope(proxySettings: ProxySettings): ProxySettings {

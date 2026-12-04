@@ -46,7 +46,7 @@ Renderer 的 `updateReady`、`preparing` 和启动对话框只是上述磁盘状
 
 ## Windows installer handoff
 
-Windows 安装前必须证明当前安装目录不再被 MyAgents 进程树占用：
+Windows 安装前必须证明当前安装目录不再被 AgenTeam 进程树占用：
 
 1. installer handoff 获取 update-quiesce exclusive permit；Sidecar、Plugin Bridge、IM Channel、Terminal、Browser 等创建入口使用 shared permit。exclusive permit 到手后不能再产生新进程。
 2. 按 owner 依次停止 IM、Agent/Sidecar、Terminal 和 Browser。Terminal kill 后必须 bounded wait。
@@ -54,7 +54,7 @@ Windows 安装前必须证明当前安装目录不再被 MyAgents 进程树占�
 4. 再次扫描残留 descendant，并对关键 executable / bundle 文件执行 Windows 独占打开 probe。
 5. 只有进程扫描和文件锁 probe 都通过，才调用 `Update::install(bytes)`。
 
-任何 owner 无法停止、残留进程、关键路径无法解析或文件仍被占用，都在 MyAgents UI 内 fail closed，并保留 pending package 供用户重试。不得把用户送进 NSIS 的 Abort/Retry/Ignore 分叉。
+任何 owner 无法停止、残留进程、关键路径无法解析或文件仍被占用，都在 AgenTeam UI 内 fail closed，并保留 pending package 供用户重试。不得把用户送进 NSIS 的 Abort/Retry/Ignore 分叉。
 
 verified-clean handoff 只证明进程与锁已释放，安装资源的完整替换仍由 NSIS 拥有。自动更新跳过旧版卸载，但 PREINSTALL 在复制资源前完整移除应用自有 `nodejs/`；PREUNINSTALL 同样清理该组件，避免新版本卸载清单遗漏旧依赖。删除失败停止安装，不混合新旧 npm，也不安排重启后删除新文件。手动覆盖升级与同版本重装复用这条路径，用户数据目录不受影响。
 

@@ -2,7 +2,7 @@ import { resolveDefaultWorkspaceProject } from '@/components/launcher/WorkspaceS
 import { RUNTIME_PRESENTATION, sessionRuntimePresentation } from '@/components/runtimePresentation';
 import { reasoningEffortAfterModelChange } from '../../shared/reasoningEffort';
 /**
- * Launcher - Main entry page for MyAgents
+ * Launcher - Main entry page for AgenTeam
  * Lightweight new-work page. Global navigation and workspace/session history
  * live in the App Shell sidebar; this page owns only launch composition.
  */

@@ -1,5 +1,15 @@
 export const STANDARD_PLAYWRIGHT_MCP_ID = 'playwright' as const;
-export const MANAGED_BROWSER_MCP_ID = 'myagents-browser' as const;
+export const MANAGED_BROWSER_MCP_ID = 'agenteam-browser' as const;
+/**
+ * The managed Browser id before the rename. Persisted selections are rewritten
+ * by `normalizeMcpSelection`; server definitions frozen in older Session
+ * snapshots may still carry it, so runtime checks use `isManagedBrowserMcpId`.
+ */
+export const LEGACY_MANAGED_BROWSER_MCP_ID = 'myagents-browser' as const;
+
+export function isManagedBrowserMcpId(serverId: string | undefined): boolean {
+  return serverId === MANAGED_BROWSER_MCP_ID || serverId === LEGACY_MANAGED_BROWSER_MCP_ID;
+}
 
 export const DEFAULT_STANDARD_PLAYWRIGHT_ARGS = ['--isolated'] as const;
 
@@ -46,7 +56,7 @@ export function standardPlaywrightProfileArgs(mode: StandardPlaywrightProfileMod
 
 /** These product-owned catalogue identities cannot be shadowed by custom MCPs. */
 export function isReservedBuiltinBrowserMcpId(serverId: string): boolean {
-  return serverId === STANDARD_PLAYWRIGHT_MCP_ID || serverId === MANAGED_BROWSER_MCP_ID;
+  return serverId === STANDARD_PLAYWRIGHT_MCP_ID || isManagedBrowserMcpId(serverId);
 }
 
 /**
@@ -58,7 +68,7 @@ export function hasUserEditableMcpSettings(serverId: string): boolean {
 }
 
 /**
- * The two MyAgents-owned browser entries intentionally expose overlapping
+ * The two AgenTeam-owned browser entries intentionally expose overlapping
  * browser_* tools. Keep a single execution selection (Session, Agent default,
  * Launcher, or Task override) mutually exclusive for these exact preset IDs:
  * selecting one removes the other; deselecting one never changes its peer.

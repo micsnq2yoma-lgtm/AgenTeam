@@ -77,6 +77,4 @@ export interface UpstreamConfig {
   };
   /** Compatibility state is captured from the exact registry generation. */
   cacheCompatibility?: PromptCacheCompatibility;
-  /** OpenCode Go request identity; provided by the bridge token owner. */
-  opencodeSessionId?: string;
 }

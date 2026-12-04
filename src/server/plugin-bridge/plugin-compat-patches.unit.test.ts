@@ -12,11 +12,11 @@ function context(dc) {
     expect(patched).not.toBeNull();
     const context = new Function(`${patched}; return context;`)();
     expect(context({ ctx: { createTime: 42, mentions: [{ isBot: true }] } })).toMatchObject({
-      Timestamp: 42, MyAgentsSourceSentAt: 42,
-      MyAgentsMentions: [{ isBot: true }], MyAgentsMentionsSelf: true,
+      Timestamp: 42, AgenTeamSourceSentAt: 42,
+      AgenTeamMentions: [{ isBot: true }], AgenTeamMentionsSelf: true,
     });
     expect(context({ ctx: {} })).toMatchObject({
-      MyAgentsSourceSentAt: null, MyAgentsMentions: [], MyAgentsMentionsSelf: false,
+      AgenTeamSourceSentAt: null, AgenTeamMentions: [], AgenTeamMentionsSelf: false,
     });
   });
 
@@ -33,7 +33,7 @@ function context(dc) {
     expect(patched).not.toBeNull();
     const context = new Function(`${patched}; return context;`)();
     expect(context('group', 'configured', {})).toEqual({
-      GroupSystemPrompt: 'group', MyAgentsConfiguredInstructions: 'configured', timestamp: null,
+      GroupSystemPrompt: 'group', AgenTeamConfiguredInstructions: 'configured', timestamp: null,
     });
     // Related edits remain a single operation if a required target disappears.
     expect(patchChannelLifecycleSource(source.replace('entry.timestamp', 'entry.sentAt'), 'larkDispatch')).toBeNull();

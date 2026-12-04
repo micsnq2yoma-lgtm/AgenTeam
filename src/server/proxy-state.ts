@@ -9,10 +9,10 @@ import {
   effectiveProxyScopeKey,
   normalizeProxyScope,
   PROXY_ENV_KEYS,
-  shouldUseMyAgentsProxyForGeneralRequests,
-  shouldUseMyAgentsProxyForProvider,
+  shouldUseAgenTeamProxyForGeneralRequests,
+  shouldUseAgenTeamProxyForProvider,
   selectedProxyRuntimeIds,
-  shouldUseMyAgentsProxyForRuntime,
+  shouldUseAgenTeamProxyForRuntime,
 } from '../shared/proxyScope';
 import {
   isSocksBridgeRunning,
@@ -40,7 +40,7 @@ let generalRequestDispatcher: { key: string; dispatcher: Dispatcher } | null = n
 
 /**
  * Select a direct or protocol-specific proxy child with the canonical
- * NO_PROXY matcher. MyAgents' localhost invariant includes the whole 127/8
+ * NO_PROXY matcher. AgenTeam's localhost invariant includes the whole 127/8
  * range, which Undici's conventional hostname matcher does not cover.
  */
 class GeneralRequestDispatcher extends Dispatcher {
@@ -203,7 +203,7 @@ function mergeNoProxyWithLocalhost(value: string | undefined): string {
 
 function applyGeneralProxyEnv(): void {
   if (
-    shouldUseMyAgentsProxyForGeneralRequests(currentProxySettings)
+    shouldUseAgenTeamProxyForGeneralRequests(currentProxySettings)
     && appProxyEnvSnapshot
   ) {
     copyProxyEnvVars(process.env, appProxyEnvSnapshot);
@@ -337,7 +337,7 @@ async function applyProcessProxyConfig(
       }
       const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
       commitProxyState(proxySettings, createAppProxyEnvSnapshot(bridgeUrl));
-      console.log(`[proxy-state] owner=general path=${shouldUseMyAgentsProxyForGeneralRequests(proxySettings) ? 'myagents-proxy' : 'inherited'} protocol=socks5-bridge`);
+      console.log(`[proxy-state] owner=general path=${shouldUseAgenTeamProxyForGeneralRequests(proxySettings) ? 'agenteam-proxy' : 'inherited'} protocol=socks5-bridge`);
       return;
     } catch (err) {
       if (generation !== proxyConfigGeneration) {
@@ -353,7 +353,7 @@ async function applyProcessProxyConfig(
     await stopSocksBridge().catch(() => { /* ignore */ });
   }
   commitProxyState(proxySettings, createAppProxyEnvSnapshot(proxyUrl));
-  console.log(`[proxy-state] owner=general path=${shouldUseMyAgentsProxyForGeneralRequests(proxySettings) ? 'myagents-proxy' : 'inherited'} protocol=${proxySettings.protocol || 'http'}`);
+  console.log(`[proxy-state] owner=general path=${shouldUseAgenTeamProxyForGeneralRequests(proxySettings) ? 'agenteam-proxy' : 'inherited'} protocol=${proxySettings.protocol || 'http'}`);
 }
 
 function commitProxyState(
@@ -377,7 +377,7 @@ function retireGeneralRequestDispatcher(): void {
 }
 
 function generalRequestEnvSnapshot(): Record<string, string | undefined> {
-  return shouldUseMyAgentsProxyForGeneralRequests(currentProxySettings)
+  return shouldUseAgenTeamProxyForGeneralRequests(currentProxySettings)
     ? (appProxyEnvSnapshot ?? {})
     : inheritedProxySnapshot;
 }
@@ -405,7 +405,7 @@ function envHttpProxyOptions(env: Record<string, string | undefined>): {
 }
 
 /**
- * Dispatcher for generic MyAgents-owned network requests. The selected source
+ * Dispatcher for generic AgenTeam-owned network requests. The selected source
  * is either the live app-proxy overlay or the immutable startup environment;
  * it never reinterprets the process env after Rust/Node have overlaid it.
  */
@@ -434,7 +434,7 @@ export async function initializeProxyStateFromCurrentSettings(options?: {
 }
 
 export function getRuntimeProxyEnvironment(runtime: ExternalRuntimeId, env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const useAppProxy = shouldUseMyAgentsProxyForRuntime(currentProxySettings, runtime);
+  const useAppProxy = shouldUseAgenTeamProxyForRuntime(currentProxySettings, runtime);
   copyProxyEnvVars(env, useAppProxy ? (appProxyEnvSnapshot ?? {}) : inheritedProxySnapshot);
   return env;
 }
@@ -443,13 +443,13 @@ export function applyProviderProxyPolicyToEnv(
   env: Record<string, string | undefined>,
   providerId: string,
 ): void {
-  const useAppProxy = shouldUseMyAgentsProxyForProvider(currentProxySettings, providerId);
+  const useAppProxy = shouldUseAgenTeamProxyForProvider(currentProxySettings, providerId);
   if (useAppProxy) {
     copyProxyEnvVars(env, appProxyEnvSnapshot ?? {});
   } else {
     copyProxyEnvVars(env, inheritedProxySnapshot);
   }
-  console.log(`[proxy-state] owner=provider provider=${providerId} path=${useAppProxy ? 'myagents-proxy' : 'inherited'}`);
+  console.log(`[proxy-state] owner=provider provider=${providerId} path=${useAppProxy ? 'agenteam-proxy' : 'inherited'}`);
 }
 
 /** Ephemeral Provider request policy for the DSH credential reverse response. */
@@ -458,14 +458,14 @@ export function getProviderRequestProxyPolicy(providerId: string): Readonly<{
   httpsProxy?: string;
   noProxy: string;
 }> {
-  const source = shouldUseMyAgentsProxyForProvider(currentProxySettings, providerId)
+  const source = shouldUseAgenTeamProxyForProvider(currentProxySettings, providerId)
     ? (appProxyEnvSnapshot ?? {})
     : inheritedProxySnapshot;
   return Object.freeze(envHttpProxyOptions(source));
 }
 
 export function getProxyForProviderUrl(providerId: string, url: string): string | undefined {
-  const source = shouldUseMyAgentsProxyForProvider(currentProxySettings, providerId)
+  const source = shouldUseAgenTeamProxyForProvider(currentProxySettings, providerId)
     ? (appProxyEnvSnapshot ?? {})
     : inheritedProxySnapshot;
   return proxyForUrlFromEnv(url, source);
@@ -477,12 +477,12 @@ export function getProxyForUrl(url: string): string | undefined {
 }
 
 /**
- * Resolve only the proxy explicitly configured by MyAgents for general
+ * Resolve only the proxy explicitly configured by AgenTeam for general
  * requests. Security-sensitive callers use this to distinguish the trusted
  * app overlay from the inherited baseline.
  */
-export function getMyAgentsProxyForGeneralUrl(url: string): string | undefined {
-  if (!shouldUseMyAgentsProxyForGeneralRequests(currentProxySettings)) return undefined;
+export function getAgenTeamProxyForGeneralUrl(url: string): string | undefined {
+  if (!shouldUseAgenTeamProxyForGeneralRequests(currentProxySettings)) return undefined;
   return proxyForUrlFromEnv(url, appProxyEnvSnapshot ?? {});
 }
 

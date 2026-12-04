@@ -64,7 +64,7 @@ async function loadProxyState() {
 const scopedProxySettings: ProxySettings = {
   enabled: true,
   protocol: 'http',
-  host: 'myagents.proxy',
+  host: 'agenteam.proxy',
   port: 7890,
   scope: { mode: 'custom', generalRequests: false, providerIds: ['included-provider'] },
 };
@@ -127,10 +127,10 @@ describe('proxy-state provider scope', () => {
       HTTPS_PROXY: 'http://system.proxy:8080',
       NO_PROXY: '.corp.local',
     });
-    process.env.HTTP_PROXY = 'http://myagents.proxy:7890';
-    process.env.HTTPS_PROXY = 'http://myagents.proxy:7890';
-    process.env.http_proxy = 'http://myagents.proxy:7890';
-    process.env.https_proxy = 'http://myagents.proxy:7890';
+    process.env.HTTP_PROXY = 'http://agenteam.proxy:7890';
+    process.env.HTTPS_PROXY = 'http://agenteam.proxy:7890';
+    process.env.http_proxy = 'http://agenteam.proxy:7890';
+    process.env.https_proxy = 'http://agenteam.proxy:7890';
     process.env.NO_PROXY = 'localhost,127.0.0.1';
     process.env.no_proxy = 'localhost,127.0.0.1';
 
@@ -145,32 +145,32 @@ describe('proxy-state provider scope', () => {
     });
 
     expect(process.env.HTTPS_PROXY).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
+      generalUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
     expect(process.env.HTTP_PROXY).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : undefined,
+      generalUsesApp ? 'http://agenteam.proxy:7890' : undefined,
     );
     expect(proxyState.getProxyForUrl('https://space.example.com/v1')).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
+      generalUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
     // WebFetch must follow the general owner's snapshot even if an unrelated
     // component changes process.env after proxy state was committed.
     process.env.HTTPS_PROXY = '';
     process.env.https_proxy = '';
     expect(proxyState.getProxyForUrl('https://example.com/page')).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
+      generalUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
-    expect(proxyState.getMyAgentsProxyForGeneralUrl('https://space.example.com/v1')).toBe(
-      generalUsesApp ? 'http://myagents.proxy:7890' : undefined,
+    expect(proxyState.getAgenTeamProxyForGeneralUrl('https://space.example.com/v1')).toBe(
+      generalUsesApp ? 'http://agenteam.proxy:7890' : undefined,
     );
 
     const providerEnv: Record<string, string | undefined> = {};
     proxyState.applyProviderProxyPolicyToEnv(providerEnv, providerId);
     expect(providerEnv.HTTPS_PROXY).toBe(
-      providerUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
+      providerUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
     expect(providerEnv.HTTP_PROXY).toBe(
-      providerUsesApp ? 'http://myagents.proxy:7890' : undefined,
+      providerUsesApp ? 'http://agenteam.proxy:7890' : undefined,
     );
     const requestPolicy = proxyState.getProviderRequestProxyPolicy(providerId);
     expect(requestPolicy.httpProxy).toBe(providerEnv.HTTP_PROXY);
@@ -182,7 +182,7 @@ describe('proxy-state provider scope', () => {
     expect(providerEnv.AGENTEAM_PROXY_INJECTED).toBeUndefined();
     expect(providerEnv.AGENTEAM_PROXY_INHERITED_ENV_JSON).toBeUndefined();
     expect(proxyState.getProxyForProviderUrl(providerId, 'https://api.example.com/v1')).toBe(
-      providerUsesApp ? 'http://myagents.proxy:7890' : 'http://system.proxy:8080',
+      providerUsesApp ? 'http://agenteam.proxy:7890' : 'http://system.proxy:8080',
     );
   });
 
@@ -212,12 +212,12 @@ describe('proxy-state provider scope', () => {
     await proxyState.setProcessProxyConfig({
       enabled: true,
       protocol,
-      host: 'myagents.proxy',
+      host: 'agenteam.proxy',
       port: 7890,
       scope: { mode: 'custom', generalRequests, providerIds: ['included-provider'] },
     });
 
-    const appUrl = `${protocol}://myagents.proxy:7890`;
+    const appUrl = `${protocol}://agenteam.proxy:7890`;
     const generalOptions = proxyState._getGeneralRequestProxyOptionsForTests();
     expect(generalOptions.httpProxy).toBe(
       generalUsesApp ? appUrl : 'http://system-http.proxy:8080',
@@ -347,7 +347,7 @@ describe('proxy-state provider scope', () => {
     const proxyState = await loadProxyState();
     await proxyState.setProcessProxyConfig({ ...scopedProxySettings, scope: { mode: 'all' } });
     const previous = proxyState.getGeneralProxyEnvironment();
-    expect(previous.https_proxy).toBe('http://myagents.proxy:7890');
+    expect(previous.https_proxy).toBe('http://agenteam.proxy:7890');
     expect(previous.ALL_PROXY).toBeUndefined();
 
     await proxyState.setProcessProxyConfig({ ...scopedProxySettings, enabled: false });
@@ -358,7 +358,7 @@ describe('proxy-state provider scope', () => {
     expect(current.NO_PROXY).toContain('.corp.local');
     expect(current.NO_PROXY).toContain('127.0.0.1');
     expect(current.NO_PROXY).toContain('::1');
-    expect(previous.https_proxy).toBe('http://myagents.proxy:7890');
+    expect(previous.https_proxy).toBe('http://agenteam.proxy:7890');
   });
 
   it('does not tear down a stable SOCKS bridge from a superseded transition', async () => {

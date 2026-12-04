@@ -53,7 +53,7 @@ describe('effective MCP observer owns every asynchronous completion', () => {
     resetLifecycleForTest();
     resetQueueForTest();
     resetConfigForTest();
-    await initializeAgent('/tmp/myagents-mcp-effective-observer', null, undefined, { preWarmDisabled: true });
+    await initializeAgent('/tmp/agenteam-mcp-effective-observer', null, undefined, { preWarmDisabled: true });
     setCurrentMcpServers([{ id: 'playwright', name: 'Browser', isBuiltin: false, type: 'http', url: 'https://example.invalid/mcp' }]);
     vi.useFakeTimers();
   });
@@ -65,7 +65,7 @@ describe('effective MCP observer owns every asynchronous completion', () => {
 
   it('keeps a selected server visible when configuration fails before SDK installation', async () => {
     setCurrentMcpServers([{ id: 'broken', name: 'Broken', isBuiltin: false, type: 'http',
-      url: 'https://example.invalid/{{MYAGENTS_TEST_MISSING_MCP_ENV}}/mcp' }]);
+      url: 'https://example.invalid/{{AGENTEAM_TEST_MISSING_MCP_ENV}}/mcp' }]);
     await install(query(async () => []), 'before-build');
     expect(getBuiltinMcpEffectiveSnapshot()?.servers).toEqual([
       expect.objectContaining({ id: 'broken', desired: true, state: 'failed', errorCode: 'MCP_CONFIG_INVALID' }),
@@ -203,12 +203,12 @@ describe('effective MCP observer owns every asynchronous completion', () => {
     browser.acquire.mockResolvedValueOnce(cap(10)); // Initial map.
     browser.acquire.mockResolvedValueOnce(cap(11)); // Observer recovery acquire.
     browser.acquire.mockImplementationOnce(() => staleBuild.promise); // Nested map build.
-    setCurrentMcpServers([{ id: 'myagents-browser', name: 'Browser', isBuiltin: true, type: 'stdio', command: '__browser_host__' }]);
-    await install(query(async () => [{ name: 'myagents-browser', status: 'failed' }]), 'browser-first');
+    setCurrentMcpServers([{ id: 'agenteam-browser', name: 'Browser', isBuiltin: true, type: 'stdio', command: '__browser_host__' }]);
+    await install(query(async () => [{ name: 'agenteam-browser', status: 'failed' }]), 'browser-first');
     expect(browser.acquire).toHaveBeenCalledTimes(3);
 
     browser.acquire.mockResolvedValue(cap(12));
-    const replacement = query(async () => [{ name: 'myagents-browser', status: 'connected' }]);
+    const replacement = query(async () => [{ name: 'agenteam-browser', status: 'connected' }]);
     await install(replacement, 'replacement');
     const current = getBuiltinMcpEffectiveSnapshot();
     staleBuild.resolve(cap(11));
@@ -224,8 +224,8 @@ describe('effective MCP observer owns every asynchronous completion', () => {
     const capability = deferred<unknown>();
     browser.acquire.mockResolvedValueOnce({ url: 'http://127.0.0.1:9000/mcp/playwright', token: 'a'.repeat(32), hostGeneration: 1 });
     browser.acquire.mockImplementationOnce(() => capability.promise);
-    setCurrentMcpServers([{ id: 'myagents-browser', name: 'Browser', isBuiltin: true, type: 'stdio', command: '__browser_host__' }]);
-    await install(query(async () => [{ name: 'myagents-browser', status: 'failed' }]), 'browser-first');
+    setCurrentMcpServers([{ id: 'agenteam-browser', name: 'Browser', isBuiltin: true, type: 'stdio', command: '__browser_host__' }]);
+    await install(query(async () => [{ name: 'agenteam-browser', status: 'failed' }]), 'browser-first');
     expect(browser.acquire).toHaveBeenCalledTimes(2);
     setCurrentMcpServers([{ id: 'playwright', name: 'Browser', isBuiltin: false, type: 'http', url: 'https://example.invalid/mcp' }]);
     const replacement = query(async () => ready);

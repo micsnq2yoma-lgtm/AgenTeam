@@ -1,4 +1,4 @@
-export const CLI_SESSION_HEADER = 'x-myagents-session-id';
+export const CLI_SESSION_HEADER = 'x-agenteam-session-id';
 
 export function isCliProductSessionId(value: string): boolean {
   return /^[A-Za-z0-9-]{1,99}$/u.test(value);

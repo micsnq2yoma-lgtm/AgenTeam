@@ -122,7 +122,7 @@ export function normalizeRuntime(value: string | null | undefined): RuntimeType 
  * Returns `true` for ambiguous / unknown values. Callers use this only to drop
  * values that are obviously from another runtime family, e.g. `claude-*` on
  * Codex or `gemini-*` on Claude Code. Unknown future model ids are allowed
- * through so a new runtime release does not require a MyAgents release first.
+ * through so a new runtime release does not require a AgenTeam release first.
  */
 function modelHasFamily(model: string, families: readonly string[]): boolean {
   return families.some((family) => {
@@ -335,10 +335,22 @@ export interface RuntimePermissionMode {
 /**
  * Proxy policy for external-runtime subprocess env (issue #194).
  *
- * - `myagents` (default) uses the system CLI's selection in app proxy settings.
+ * - `agenteam` (default) uses the system CLI's selection in app proxy settings.
  * - `terminal` uses the proxy variables exported by the user's interactive shell.
  */
-export type RuntimeProxyPolicy = 'myagents' | 'terminal';
+export type RuntimeProxyPolicy = 'agenteam' | 'terminal';
+
+/**
+ * Read a stored proxy policy. Configs written before the rename hold
+ * `'myagents'` for the default policy; it reads as `'agenteam'`. Anything else
+ * that is not a known value returns undefined so callers fall back to the
+ * default.
+ */
+export function normalizeRuntimeProxyPolicy(raw: unknown): RuntimeProxyPolicy | undefined {
+  if (raw === 'terminal' || raw === 'agenteam') return raw;
+  if (raw === 'myagents') return 'agenteam';
+  return undefined;
+}
 
 /**
  * Per-agent env policy for external-runtime subprocesses (issue #194).
@@ -353,7 +365,7 @@ export type RuntimeProxyPolicy = 'myagents' | 'terminal';
  * case (a user on TUN typically has no proxy var set in their shell, so
  * `terminal` mode = no proxy injected = same result). Disk values of
  * `'direct'` on existing installs fall through `resolveAgentEnvPolicy`'s
- * validator and default to `'myagents'`; users who relied on stripping
+ * validator and default to `'agenteam'`; users who relied on stripping
  * AgenTeam proxy can pick `terminal` from the UI.
  */
 export interface RuntimeEnvPolicy {
@@ -374,7 +386,7 @@ export interface RuntimeConfig {
   additionalArgs?: string[]; // Extra CLI arguments
   /**
    * Issue #194 — per-agent env policy. When omitted, runtime treats it as
-   * `{ proxy: 'myagents' }` (the legacy behaviour) for backwards compat.
+   * `{ proxy: 'agenteam' }` (the legacy behaviour) for backwards compat.
    */
   envPolicy?: RuntimeEnvPolicy;
 }
@@ -838,7 +850,7 @@ export interface RuntimePermissionDiagnostics {
  *  - sensitive vars surface only as `has<NAME>: boolean` presence checks.
  *
  * `proxyPolicy` is filled in Phase 2 when RuntimeEnvPolicy lands; today it's
- * always `'myagents'` (the legacy behaviour).
+ * always `'agenteam'` (the legacy behaviour).
  */
 export interface RuntimeEffectiveEnv {
   cwd: string;
@@ -852,7 +864,7 @@ export interface RuntimeEffectiveEnv {
   /** First few PATH entries for visibility (full PATH would be too noisy). */
   pathHead?: string[];
   /** True when AGENTEAM_PROXY_INJECTED=1 reached the runtime. */
-  myagentsProxyInjected?: boolean;
+  agenteamProxyInjected?: boolean;
   /** Codex-only sandbox probe used to diagnose loopback proxy/network blocks. */
   codexSandbox?: {
     detected?: boolean;
@@ -885,7 +897,7 @@ export interface RuntimeDiagnostics {
   apps?: RuntimeAppInfo[];
   status: RuntimeDiagnosticsStatus;
   issues?: RuntimeDiagnosticIssue[];
-  /** MyAgents product-extension projection consumed by this Runtime process. */
+  /** AgenTeam product-extension projection consumed by this Runtime process. */
   extensions?: RuntimeExtensionDiagnostics;
   /** Runtime-owned permission state, excluding rule targets and identities. */
   permissions?: RuntimePermissionDiagnostics;

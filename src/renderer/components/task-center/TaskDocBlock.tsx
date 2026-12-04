@@ -248,8 +248,8 @@ export function TaskDocBlock({
 
 export function compactTaskDocPath(path: string): string {
   const normalized = path.replace(/\\/g, '/');
-  const myAgentsRoot = '/.agenteam/';
-  const markerIndex = normalized.lastIndexOf(myAgentsRoot);
+  const agenTeamRoot = '/.agenteam/';
+  const markerIndex = normalized.lastIndexOf(agenTeamRoot);
   return markerIndex >= 0 ? `~${normalized.slice(markerIndex)}` : normalized;
 }
 

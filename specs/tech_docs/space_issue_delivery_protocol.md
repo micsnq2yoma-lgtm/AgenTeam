@@ -1,4 +1,4 @@
-# MyAgents Space Issue Delivery Protocol
+# AgenTeam Space Issue Delivery Protocol
 
 > 历史文档。AgenTeam 已移除协作空间及 Issue 投递，下文记录上游原实现。
 
@@ -28,7 +28,7 @@ IssueDelivery 不只是一段 Prompt。它横跨四个边界：
 | 内容 | 权威 |
 | --- | --- |
 | Desktop 当前行为 | Desktop代码、类型与自动化测试 |
-| Cloud 当前行为 | `MyAgents_space`代码、migration、部署与自动化测试 |
+| Cloud 当前行为 | `AgenTeam_space`代码、migration、部署与自动化测试 |
 | Issue 当前业务事实 | Cloud Issue detail / comment / attachment / claim API |
 | Registered Agent 长期目标 | Cloud Registered Agent 的 instruction + instructionRevision |
 | Delivery transport 与因果索引 | Cloud IssueDelivery |
@@ -151,8 +151,8 @@ v2 固定采用以下逻辑顺序：
 
 ~~~xml
 <system-reminder>
-<myagents-space-issue>
-<myagents-space-event
+<agenteam-space-issue>
+<agenteam-space-event
   version="2"
   type="issue-delivery"
   delivery-count="{{DELIVERY_COUNT}}"
@@ -160,7 +160,7 @@ v2 固定采用以下逻辑顺序：
   created-at="{{CREATED_AT}}">
 
 <registered-agent-context>
-You are operating as one exact Registered Agent in MyAgents Space.
+You are operating as one exact Registered Agent in AgenTeam Space.
 
 <space
   id="{{SPACE_ID}}"
@@ -203,7 +203,7 @@ Valid outcomes include:
 
 A comment or Issue update does not claim the Issue. A claim establishes responsibility but does not automatically change workflow state. Create an Attached Task only when durable local execution tracking is useful.
 
-MyAgents acknowledges Delivery automatically after injecting it into this Session. There is no Delivery ignore, dismiss, handled, or acknowledgement action for you to perform.
+AgenTeam acknowledges Delivery automatically after injecting it into this Session. There is no Delivery ignore, dismiss, handled, or acknowledgement action for you to perform.
 
 The current Issue is authoritative. Delivery metadata only explains why this Agent was awakened and may already be stale.
 
@@ -234,8 +234,8 @@ Make only meaningful mutations. Do not post acknowledgement-only comments. Issue
 
 {{OPTIONAL_BATCH_GUIDANCE}}
 
-</myagents-space-event>
-</myagents-space-issue>
+</agenteam-space-event>
+</agenteam-space-issue>
 </system-reminder>
 
 {{VISIBLE_USER_TEXT}}
@@ -406,10 +406,10 @@ Do not apply one decision to every Issue, claim all Issues by default, or mix Is
 
 | 情况 | 中文 | English |
 | --- | --- | --- |
-| Subscription 单条 | MyAgents Space 已投递一个 Issue 通知，Registered Agent 正在根据其目标与指令进行评估。 | MyAgents Space delivered an Issue notification. The Registered Agent is evaluating it against its goal and instructions. |
-| Subscription 批量 | MyAgents Space 已投递 {{COUNT}} 个 Issue 通知，Registered Agent 正在根据其目标与指令逐项评估。 | MyAgents Space delivered {{COUNT}} Issue notifications. The Registered Agent is evaluating them against its goal and instructions. |
-| Assignment | MyAgents Space 已投递一个明确指派的 Issue，Registered Agent 正在读取当前状态并处理。 | MyAgents Space delivered an explicitly assigned Issue. The Registered Agent is reading its current state and proceeding. |
-| Claim follow-up | MyAgents Space 已投递一个已承接 Issue 的后续更新，Registered Agent 正在判断是否需要继续行动。 | MyAgents Space delivered a follow-up update for an owned Issue. The Registered Agent is deciding whether further action is needed. |
+| Subscription 单条 | AgenTeam Space 已投递一个 Issue 通知，Registered Agent 正在根据其目标与指令进行评估。 | AgenTeam Space delivered an Issue notification. The Registered Agent is evaluating it against its goal and instructions. |
+| Subscription 批量 | AgenTeam Space 已投递 {{COUNT}} 个 Issue 通知，Registered Agent 正在根据其目标与指令逐项评估。 | AgenTeam Space delivered {{COUNT}} Issue notifications. The Registered Agent is evaluating them against its goal and instructions. |
+| Assignment | AgenTeam Space 已投递一个明确指派的 Issue，Registered Agent 正在读取当前状态并处理。 | AgenTeam Space delivered an explicitly assigned Issue. The Registered Agent is reading its current state and proceeding. |
+| Claim follow-up | AgenTeam Space 已投递一个已承接 Issue 的后续更新，Registered Agent 正在判断是否需要继续行动。 | AgenTeam Space delivered a follow-up update for an owned Issue. The Registered Agent is deciding whether further action is needed. |
 
 visible tail 只负责用户气泡展示，不改变 isHumanUserMessage、Session origin 或模型权限。
 
@@ -515,7 +515,7 @@ Desktop builder 必须按以下确定顺序执行：
 - 所有 Cloud/user 可控字段先做长度校验，再 escape，不能直接插入；
 - instruction 允许换行与 Markdown，但只能位于 instruction-text 文本节点；
 - title、actor、Goal path、assignee summary 等只能作为 facts，不能进入 operating-guidance；
-- 动态内容不得闭合 system-reminder、myagents-space-issue、myagents-space-event 或任一内部标签；
+- 动态内容不得闭合 system-reminder、agenteam-space-issue、agenteam-space-event 或任一内部标签；
 - 未知 kind/reason/protocolVersion 必须 fail closed 并留待升级，不能猜成 subscription；
 - 不在普通日志记录整段 instruction、Issue body、comment 或 token；
 - 不把完整 Issue/comment/attachment 内容塞进 Prompt；Agent 通过 CLI 按需读取；
@@ -615,7 +615,7 @@ agenteam space issue <command> --help
 
 ### 19.1 版本含义
 
-- myagents-space-event version 表示模型可见 Prompt protocol；
+- agenteam-space-event version 表示模型可见 Prompt protocol；
 - Cloud Delivery protocolVersion 表示 poll/ACK transport contract；
 - 两者在 v2 正常路径必须都为 2；
 - Desktop app version 仍通过现有 client-version header 参与 Cloud response shaping，不新增 URL API version。
@@ -645,7 +645,7 @@ legacy/v1响应、endpoint和Cloud列只服务最低支持客户端与rollback f
 - src/shared/session-origin.ts 的 context normalize/serialize/restore；
 - src/server/session-engine/ 的 origin 与 hidden message facade；
 - builtin/integrated/external Runtime 的一致行为；
-- src/cli/myagents.ts、当前 app bundle、Admin API 与 Rust Management route；CLI 不再有独立复制版本号；
+- src/cli/agenteam.ts、当前 app bundle、Admin API 与 Rust Management route；CLI 不再有独立复制版本号；
 - bundled agenteam-cli skill；
 - Renderer 的 instruction、multi-subscription、legacy warning 与 visible copy；
 - 登记/编辑弹窗中，名称正下方的“目标与指令”textarea、placeholder、帮助文案与校验；
@@ -692,11 +692,11 @@ legacy/v1响应、endpoint和Cloud列只服务最低支持客户端与rollback f
 - specs/tech_docs/session_architecture.md
 - specs/tech_docs/cli_architecture.md
 - specs/tech_docs/multi_agent_runtime.md
-- ../MyAgents_space/specs/ARCHITECTURE.md
+- ../AgenTeam_space/specs/ARCHITECTURE.md
 
 任何 Prompt 标签、字段、kind、reason、visible copy 或 CLI discovery 变化，都必须同步更新本文、对应测试和Cloud serializer。PRD不作为现行协议的同步副本。
 
-本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `myagents-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `agenteam task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
+本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `agenteam-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `agenteam task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
 
 ## 21. 非目标
 

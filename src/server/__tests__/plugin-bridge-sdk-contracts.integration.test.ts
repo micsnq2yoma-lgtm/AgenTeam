@@ -101,8 +101,8 @@ describe('SDK migration preserves Bridge owners and legacy entry points', () => 
     const result = await current.resolveChannelMessageIngress({
       channelId: 'sample', accountId: 'account',
       identity: { primary: { normalize: (value: string) => value, sensitivity: 'pii' } },
-      subject: { stableId: 'user-authorized-by-myagents' },
-      conversation: { kind: 'direct', id: 'user-authorized-by-myagents' },
+      subject: { stableId: 'user-authorized-by-agenteam' },
+      conversation: { kind: 'direct', id: 'user-authorized-by-agenteam' },
       event: { kind: 'message', authMode: 'inbound', mayPair: true },
       policy: { dmPolicy: 'pairing', groupPolicy: 'disabled' },
       readStoreAllowFrom,

@@ -21,7 +21,7 @@ describe('Codex native item and Host call lifetime', () => {
   let resolveDispatch: (result: ProductHostToolResult) => void;
   let rejectDispatch: (error: Error) => void;
   let dispatch: ReturnType<typeof vi.fn<(call: ProductHostToolCall) => Promise<ProductHostToolResult>>>;
-  const descriptor = { name: 'myagents__mcp__local__write', description: 'Write', inputSchema: { type: 'object' } };
+  const descriptor = { name: 'agenteam__mcp__local__write', description: 'Write', inputSchema: { type: 'object' } };
   const result: ProductHostToolResult = { success: true, contentItems: [{ type: 'text', text: 'done' }] };
 
   beforeEach(async () => {

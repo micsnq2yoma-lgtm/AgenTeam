@@ -7,7 +7,7 @@ import { createGuardedSdkQuery } from './sdk-child-launch-guard';
 const scratchDirs: string[] = [];
 
 function executableFixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'myagents-sdk-child-'));
+  const dir = mkdtempSync(join(tmpdir(), 'agenteam-sdk-child-'));
   scratchDirs.push(dir);
   const path = join(dir, 'claude');
   writeFileSync(path, 'fixture');

@@ -54,7 +54,7 @@ async function createSeededSession(): Promise<{ id: string; transcript: string }
 }
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), 'myagents-issue-522-bootstrap-'));
+  testHome = mkdtempSync(join(tmpdir(), 'agenteam-issue-522-bootstrap-'));
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = testHome;

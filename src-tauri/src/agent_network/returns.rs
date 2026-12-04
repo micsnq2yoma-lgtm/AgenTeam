@@ -2,13 +2,13 @@
 //! references survive the admission receipt. Negotiated terminal recovery is
 //! bounded in App memory; original operations are never replayed.
 use super::NetworkError;
+use agenteam_agent_network_protocol::{
+    budget, DeviceScope, Outcome, ReturnEvent, ReturnSettlement, ServerMessage, SourceOperation,
+    SourceRequest, VerifiedCaller,
+};
 use futures_util::{
     future::{BoxFuture, Shared},
     FutureExt,
-};
-use myagents_agent_network_protocol::{
-    budget, DeviceScope, Outcome, ReturnEvent, ReturnSettlement, ServerMessage, SourceOperation,
-    SourceRequest, VerifiedCaller,
 };
 use std::{
     collections::HashMap,
@@ -30,7 +30,7 @@ pub(crate) struct ReturnIntent {
     pub source_session: String,
     pub source_agent: String,
     pub target_session: Option<String>,
-    pub target_agent: Option<myagents_agent_network_protocol::AgentReference>,
+    pub target_agent: Option<agenteam_agent_network_protocol::AgentReference>,
     pub correlation: Correlation,
     pub peer_label: Option<(String, String)>,
 }
@@ -119,7 +119,7 @@ impl Route {
     }
     fn advance(
         &mut self,
-        scope: &myagents_agent_network_protocol::ConnectionScope,
+        scope: &agenteam_agent_network_protocol::ConnectionScope,
     ) -> Option<super::calls::Control> {
         if self.suspended_until.is_none() || self.resume_after.is_some_and(|at| at > Instant::now())
         {
@@ -130,7 +130,7 @@ impl Route {
         self.resume_after = Some(Instant::now() + Duration::from_secs(10));
         Some(super::calls::Control {
             id,
-            message: myagents_agent_network_protocol::ClientMessage::Resume {
+            message: agenteam_agent_network_protocol::ClientMessage::Resume {
                 scope: scope.clone(),
                 return_route_id: self.id.clone(),
             },
@@ -228,7 +228,7 @@ impl SourceReturns {
             let Correlation::Watch(id) = &context.intent.correlation else { return true; };
             if context.intent.source_session != source || context.watch_cancelled.is_some() { return true; }
             let target = context.intent.target_agent.as_ref().zip(context.intent.target_session.as_ref())
-                .and_then(|(agent, session)| myagents_agent_network_protocol::SessionReference {
+                .and_then(|(agent, session)| agenteam_agent_network_protocol::SessionReference {
                     agent: agent.clone(), local_session_id: session.clone()
                 }.encode().ok());
             let selected = all || cancel == Some(id.as_str());
@@ -594,7 +594,7 @@ impl SourceReturns {
     }
     pub(crate) fn advance(
         &mut self,
-        scope: &myagents_agent_network_protocol::ConnectionScope,
+        scope: &agenteam_agent_network_protocol::ConnectionScope,
     ) -> Vec<super::calls::Control> {
         self.contexts
             .values_mut()
@@ -798,7 +798,7 @@ impl TargetReturns {
     }
     pub(crate) fn register(
         &mut self,
-        invocation: &myagents_agent_network_protocol::Invocation,
+        invocation: &agenteam_agent_network_protocol::Invocation,
         permit: &ServerMessage,
         target_session: Option<&str>,
     ) -> Result<bool, NetworkError> {
@@ -811,13 +811,13 @@ impl TargetReturns {
             return Ok(false);
         };
         let correlation = match &invocation.operation {
-            myagents_agent_network_protocol::Operation::Start(p) if p.reply_back => {
+            agenteam_agent_network_protocol::Operation::Start(p) if p.reply_back => {
                 Correlation::Reply(p.message_id.clone())
             }
-            myagents_agent_network_protocol::Operation::Send(p) if p.reply_back => {
+            agenteam_agent_network_protocol::Operation::Send(p) if p.reply_back => {
                 Correlation::Reply(p.message_id.clone())
             }
-            myagents_agent_network_protocol::Operation::Watch(p) => {
+            agenteam_agent_network_protocol::Operation::Watch(p) => {
                 Correlation::Watch(p.watch_id.clone())
             }
             _ => return Ok(false),
@@ -987,7 +987,7 @@ impl TargetReturns {
                 "returnRouteId":context.route.id,"source":context.route.source,"target":context.route.target,
                 "targetLocalSessionId":context.target_session,"event":null});
             object["event"] = std::mem::take(&mut callback.event);
-            myagents_agent_network_protocol::validate_business(&object)
+            agenteam_agent_network_protocol::validate_business(&object)
                 .map_err(|_| NetworkError::new("RETURN_EVENT_INVALID"))?;
             let bytes = super::memory::measure(&object)?.0;
             callback.event = object["event"].take();
@@ -1030,7 +1030,7 @@ impl TargetReturns {
     pub(crate) fn advance(
         &mut self,
         pairs: &super::pairs::Pairs,
-        scope: &myagents_agent_network_protocol::ConnectionScope,
+        scope: &agenteam_agent_network_protocol::ConnectionScope,
     ) -> Vec<super::calls::Control> {
         let mut actions: Vec<_> = self
             .contexts
@@ -1046,7 +1046,7 @@ impl TargetReturns {
             close.after = Some(Instant::now() + Duration::from_secs(10));
             actions.push(super::calls::Control {
                 id,
-                message: myagents_agent_network_protocol::ClientMessage::CloseRoute {
+                message: agenteam_agent_network_protocol::ClientMessage::CloseRoute {
                     scope: scope.clone(),
                     return_route_id: route.clone(),
                     reason: close.reason.into(),
@@ -1088,7 +1088,7 @@ impl TargetReturns {
                 let control = uuid::Uuid::new_v4().to_string();
                 actions.push(super::calls::Control {
                     id: control.clone(),
-                    message: myagents_agent_network_protocol::ClientMessage::Rebind {
+                    message: agenteam_agent_network_protocol::ClientMessage::Rebind {
                         scope: scope.clone(),
                         return_route_id: context.route.id.clone(),
                         channel_id: channel.into(),
@@ -1110,7 +1110,7 @@ impl TargetReturns {
                         let control = uuid::Uuid::new_v4().to_string();
                         actions.push(super::calls::Control {
                             id: control.clone(),
-                            message: myagents_agent_network_protocol::ClientMessage::Open {
+                            message: agenteam_agent_network_protocol::ClientMessage::Open {
                                 scope: scope.clone(),
                                 channel_id: channel.clone(),
                                 target_device_id: context.route.source.device_id.clone(),
@@ -1132,7 +1132,7 @@ impl TargetReturns {
         control_id: &str,
         route: &str,
         channel: &str,
-    ) -> Result<myagents_agent_network_protocol::BusinessObject, NetworkError> {
+    ) -> Result<agenteam_agent_network_protocol::BusinessObject, NetworkError> {
         let op = self
             .pending
             .iter()
@@ -1159,7 +1159,7 @@ impl TargetReturns {
             delivery.bytes = 0;
             std::mem::take(&mut delivery.callback.event)
         };
-        Ok(myagents_agent_network_protocol::BusinessObject::Event(
+        Ok(agenteam_agent_network_protocol::BusinessObject::Event(
             ReturnEvent {
                 version: 1,
                 op_id: op,
@@ -1174,7 +1174,7 @@ impl TargetReturns {
     }
     pub(crate) fn ack(
         &mut self,
-        ack: myagents_agent_network_protocol::ReturnAck,
+        ack: agenteam_agent_network_protocol::ReturnAck,
         channel: &str,
         peer: &DeviceScope,
         epoch: &str,
@@ -1405,7 +1405,7 @@ impl Drop for TargetReturns {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myagents_agent_network_protocol::{ConnectionScope, Invocation, Operation, StartParams};
+    use agenteam_agent_network_protocol::{ConnectionScope, Invocation, Operation, StartParams};
     use serde_json::json;
     fn recoverable_source() -> SourceReturns {
         let mut s = source();
@@ -1462,7 +1462,7 @@ mod tests {
             channel: id(42),
             control: id(43),
         };
-        let myagents_agent_network_protocol::BusinessObject::Event(first) =
+        let agenteam_agent_network_protocol::BusinessObject::Event(first) =
             t.rebound(&id(43), &id(8), &id(42)).unwrap()
         else {
             panic!("event")
@@ -1485,7 +1485,7 @@ mod tests {
             channel: id(46),
             control: id(47),
         };
-        let myagents_agent_network_protocol::BusinessObject::Event(second) =
+        let agenteam_agent_network_protocol::BusinessObject::Event(second) =
             t.rebound(&id(47), &id(8), &id(46)).unwrap()
         else {
             panic!("event")
@@ -1500,7 +1500,7 @@ mod tests {
             .event(&second, &device(4), &id(41), &device(3), &id(40))
             .is_err());
         t.ack(
-            myagents_agent_network_protocol::ReturnAck {
+            agenteam_agent_network_protocol::ReturnAck {
                 version: 1,
                 op_id: id(9),
                 sender_sequence: 1,
@@ -1597,7 +1597,7 @@ mod tests {
         t.resumed(&id(8), &id(40), &id(41));
         let actions = t.advance(&super::super::pairs::Pairs::default(), &scope());
         assert_eq!(actions.len(), 1);
-        let myagents_agent_network_protocol::ClientMessage::CloseRoute {
+        let agenteam_agent_network_protocol::ClientMessage::CloseRoute {
             return_route_id,
             reason,
             ..
@@ -1818,7 +1818,7 @@ mod tests {
             source_session: "caller-session".into(),
             source_agent: "caller-agent".into(),
             target_session: None,
-            target_agent: Some(myagents_agent_network_protocol::AgentReference {
+            target_agent: Some(agenteam_agent_network_protocol::AgentReference {
                 service_id: id(1),
                 network_id: id(2),
                 mount_id: id(11),
@@ -2202,11 +2202,11 @@ mod tests {
         let object = r.rebound("rebind", &id(8), "channel").unwrap();
         assert!(matches!(
             object,
-            myagents_agent_network_protocol::BusinessObject::Event(_)
+            agenteam_agent_network_protocol::BusinessObject::Event(_)
         ));
         assert!(r.pending[&id(9)].callback.event.is_null());
         assert!(r.rebound("rebind", &id(8), "channel").is_err());
-        let ack = myagents_agent_network_protocol::ReturnAck {
+        let ack = agenteam_agent_network_protocol::ReturnAck {
             version: 1,
             op_id: id(9),
             sender_sequence: 4,

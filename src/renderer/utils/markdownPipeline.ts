@@ -114,7 +114,7 @@ function remarkOriginalReferences() {
       const offset = node.position?.start.offset;
       if (url !== undefined && offset !== undefined) references.set(offset, url);
     });
-    file.data.myagentsOriginalReferences = references;
+    file.data.agenteamOriginalReferences = references;
   };
 }
 
@@ -128,7 +128,7 @@ interface MarkdownNode {
 
 function rehypeLocalFileReferences() {
   return (tree: MarkdownNode, file: VFile) => {
-    const references = file.data.myagentsOriginalReferences as Map<number, string> | undefined;
+    const references = file.data.agenteamOriginalReferences as Map<number, string> | undefined;
     const visit = (node: MarkdownNode) => {
       const property = node.tagName === 'img' ? 'src' : node.tagName === 'a' ? 'href' : null;
       if (property && typeof node.properties?.[property] === 'string') {

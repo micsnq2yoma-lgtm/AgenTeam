@@ -2,8 +2,8 @@
 //!
 //! The app bundle is the only owner of CLI business code. The files under
 //! `~/.agenteam/bin/` are deterministic thin launchers that re-enter the
-//! current MyAgents executable with [`CLI_BOOTSTRAP_ARG`]; this module then
-//! runs the bundled Node.js runtime against the bundled `cli/myagents.cjs`.
+//! current AgenTeam executable with [`CLI_BOOTSTRAP_ARG`]; this module then
+//! runs the bundled Node.js runtime against the bundled `cli/agenteam.cjs`.
 //! No CLI business payload is copied into the user's home directory.
 
 use std::fmt;
@@ -17,13 +17,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// Private launcher → app-binary marker. It is stripped before Node sees argv.
-pub const CLI_BOOTSTRAP_ARG: &str = "--myagents-cli-entry";
+pub const CLI_BOOTSTRAP_ARG: &str = "--agenteam-cli-entry";
+
+/// Marker written by launchers from releases before the rename. A launcher in
+/// `~/.agenteam/bin/` is only rewritten when the new app reconciles it, so the
+/// old marker must keep working until then.
+const LEGACY_CLI_BOOTSTRAP_ARG: &str = "--myagents-cli-entry";
+
+fn is_bootstrap_marker(arg: &str) -> bool {
+    arg == CLI_BOOTSTRAP_ARG || arg == LEGACY_CLI_BOOTSTRAP_ARG
+}
 
 /// CLI subcommands retained for backwards-compatible direct app-binary calls.
 ///
 /// The canonical `agenteam` launcher uses [`CLI_BOOTSTRAP_ARG`], so adding a new
 /// business group no longer depends on mirroring it here. This list only keeps
-/// previously published `MyAgents <group> ...` invocations working.
+/// previously published `AgenTeam <group> ...` invocations working.
 const CLI_COMMANDS: &[&str] = &[
     "mcp", "vision", "model", "agent", "runtime", "config", "status", "reload", "version", "cron",
     "goal", "plugin", "skill", "task", "thought", "im", "session", "widget", "space", "diagnose",
@@ -109,7 +118,7 @@ impl fmt::Display for CliBootstrapError {
 
 /// Check if the given args indicate CLI mode.
 pub fn is_cli_mode(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| arg == CLI_BOOTSTRAP_ARG)
+    args.first().is_some_and(|arg| is_bootstrap_marker(arg))
         || args.iter().any(|arg| {
             CLI_COMMANDS.contains(&arg.as_str())
                 || arg == "--help"
@@ -119,7 +128,7 @@ pub fn is_cli_mode(args: &[String]) -> bool {
 }
 
 fn forwarded_cli_args(args: &[String]) -> &[String] {
-    if args.first().is_some_and(|arg| arg == CLI_BOOTSTRAP_ARG) {
+    if args.first().is_some_and(|arg| is_bootstrap_marker(arg)) {
         &args[1..]
     } else {
         args
@@ -264,7 +273,7 @@ pub(crate) fn ensure_launcher() -> Result<bool, String> {
             )
             .to_string()
         })?;
-        let data_dir = crate::app_dirs::myagents_data_dir().ok_or_else(|| {
+        let data_dir = crate::app_dirs::agenteam_data_dir().ok_or_else(|| {
             CliBootstrapError::new(
                 "CLI_DATA_DIR_UNAVAILABLE",
                 "resolve",
@@ -357,7 +366,7 @@ fn reconcile_launchers(
     Ok(changed)
 }
 
-/// Remove launchers left by releases that named the command `myagents`.
+/// Remove launchers left by releases that named the command `agenteam`.
 ///
 /// Only regular files and symlinks owned by the product bin directory are
 /// removed; a directory at that name is left alone and reported as unchanged.
@@ -750,7 +759,7 @@ fn resolve_cli_runtime_from_executable(
     let mut unsafe_resource = None;
     for (root, install_boundary) in &resource_roots {
         let node = node_path_in_resources(root, platform);
-        let script = root.join("cli").join("myagents.cjs");
+        let script = root.join("cli").join("agenteam.cjs");
         if is_executable_regular_file(&node, platform) && is_regular_file(&script) {
             let canonicalize = |path: &Path| {
                 fs::canonicalize(path).map_err(|error| {
@@ -787,7 +796,7 @@ fn resolve_cli_runtime_from_executable(
             "CLI_BUNDLE_RESOURCES_UNSAFE",
             "validate",
             Some(path),
-            "bundled Node.js or cli/myagents.cjs resolves outside the current installation tree",
+            "bundled Node.js or cli/agenteam.cjs resolves outside the current installation tree",
         ));
     }
 
@@ -796,7 +805,7 @@ fn resolve_cli_runtime_from_executable(
         "validate",
         Some(executable.to_path_buf()),
         format!(
-            "bundled Node.js and cli/myagents.cjs were not both present under any resource root: {}",
+            "bundled Node.js and cli/agenteam.cjs were not both present under any resource root: {}",
             resource_roots
                 .iter()
                 .map(|(path, _)| path.display().to_string())
@@ -843,7 +852,7 @@ fn is_executable_regular_file(path: &Path, _platform: CliPlatform) -> bool {
 
 /// Read the Global Sidecar port from the product data directory.
 fn discover_sidecar_port() -> Option<String> {
-    let port_file = crate::app_dirs::myagents_data_dir()?.join("sidecar.port");
+    let port_file = crate::app_dirs::agenteam_data_dir()?.join("sidecar.port");
     let port = fs::read_to_string(port_file).ok()?.trim().to_string();
     let parsed = port.parse::<u16>().ok()?;
     (parsed != 0).then_some(port)
@@ -867,13 +876,24 @@ mod tests {
             )
             .unwrap();
         }
-        fs::write(root.join("cli").join("myagents.cjs"), b"cli").unwrap();
+        fs::write(root.join("cli").join("agenteam.cjs"), b"cli").unwrap();
     }
 
     #[test]
     fn private_marker_is_the_canonical_cli_entry_and_is_not_forwarded() {
         let args = vec![
             CLI_BOOTSTRAP_ARG.to_string(),
+            "space".to_string(),
+            "list".to_string(),
+        ];
+        assert!(is_cli_mode(&args));
+        assert_eq!(forwarded_cli_args(&args), &["space", "list"]);
+    }
+
+    #[test]
+    fn launcher_marker_from_before_the_rename_still_enters_cli_mode() {
+        let args = vec![
+            LEGACY_CLI_BOOTSTRAP_ARG.to_string(),
             "space".to_string(),
             "list".to_string(),
         ];
@@ -904,11 +924,11 @@ mod tests {
 
     #[test]
     fn launchers_only_reenter_the_app_binary() {
-        let executable = Path::new("/Applications/My Agents.app/Contents/MacOS/MyAgents");
+        let executable = Path::new("/Applications/My Agents.app/Contents/MacOS/AgenTeam");
         let posix = build_posix_launcher(executable.to_str().unwrap(), CliPlatform::Macos);
         let windows = build_windows_launcher(r"C:\Program Files\MyAgents 100%\MyAgents.exe");
 
-        assert!(posix.contains("exec '/Applications/My Agents.app/Contents/MacOS/MyAgents'"));
+        assert!(posix.contains("exec '/Applications/My Agents.app/Contents/MacOS/AgenTeam'"));
         assert!(posix.contains(CLI_BOOTSTRAP_ARG));
         assert!(!posix.contains("node"));
         assert!(windows.contains(r#""C:\Program Files\MyAgents 100%%\MyAgents.exe""#));
@@ -927,10 +947,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let executable_dir = temp.path().join("My Agent's 应用");
         fs::create_dir_all(&executable_dir).unwrap();
-        let executable = executable_dir.join("MyAgents");
+        let executable = executable_dir.join("AgenTeam");
         fs::write(
             &executable,
-            "#!/bin/sh\nprintf 'arg=<%s>\\n' \"$@\"\nprintf 'cwd=<%s>\\n' \"$PWD\"\nprintf 'env=<%s>\\n' \"$MYAGENTS_TEST_ENV\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'stderr-line\\n' >&2\nexit 23\n",
+            "#!/bin/sh\nprintf 'arg=<%s>\\n' \"$@\"\nprintf 'cwd=<%s>\\n' \"$PWD\"\nprintf 'env=<%s>\\n' \"$AGENTEAM_TEST_ENV\"\nIFS= read -r line\nprintf 'stdin=<%s>\\n' \"$line\"\nprintf 'stderr-line\\n' >&2\nexit 23\n",
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -949,7 +969,7 @@ mod tests {
         let mut child = Command::new(&launcher)
             .args(["", "space value", "你好", r"trailing\", "double\"quote"])
             .current_dir(&cwd)
-            .env("MYAGENTS_TEST_ENV", "环境 value")
+            .env("AGENTEAM_TEST_ENV", "环境 value")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -989,8 +1009,8 @@ mod tests {
     fn resource_locator_covers_packaged_platform_layouts() {
         let temp = tempfile::tempdir().unwrap();
 
-        let mac_executable = temp.path().join("MyAgents.app/Contents/MacOS/MyAgents");
-        let mac_resources = temp.path().join("MyAgents.app/Contents/Resources");
+        let mac_executable = temp.path().join("AgenTeam.app/Contents/MacOS/AgenTeam");
+        let mac_resources = temp.path().join("AgenTeam.app/Contents/Resources");
         fs::create_dir_all(mac_executable.parent().unwrap()).unwrap();
         write_runtime(&mac_resources, CliPlatform::Macos);
         assert_eq!(
@@ -999,7 +1019,7 @@ mod tests {
                 .script,
             fs::canonicalize(&mac_resources)
                 .unwrap()
-                .join("cli/myagents.cjs"),
+                .join("cli/agenteam.cjs"),
         );
 
         let windows_executable = temp.path().join("Program Files/MyAgents/MyAgents.exe");
@@ -1016,7 +1036,7 @@ mod tests {
         );
 
         let appdir = temp.path().join("appimage-mount");
-        let linux_executable = appdir.join("usr/bin/myagents");
+        let linux_executable = appdir.join("usr/bin/agenteam");
         let linux_resources = appdir.join("usr/lib/AgenTeam");
         fs::create_dir_all(linux_executable.parent().unwrap()).unwrap();
         write_runtime(&linux_resources, CliPlatform::Linux);
@@ -1026,7 +1046,7 @@ mod tests {
                 .script,
             fs::canonicalize(&linux_resources)
                 .unwrap()
-                .join("cli/myagents.cjs"),
+                .join("cli/agenteam.cjs"),
         );
     }
 
@@ -1037,7 +1057,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let install_root = temp.path().join("appimage-mount/usr");
-        let executable = install_root.join("bin/myagents");
+        let executable = install_root.join("bin/agenteam");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::create_dir_all(install_root.join("lib")).unwrap();
 
@@ -1057,11 +1077,11 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let install_root = temp.path().join("appimage-mount/usr");
-        let executable = install_root.join("bin/myagents");
+        let executable = install_root.join("bin/agenteam");
         let resources = install_root.join("lib/AgenTeam");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::create_dir_all(resources.join("cli")).unwrap();
-        fs::write(resources.join("cli/myagents.cjs"), b"cli").unwrap();
+        fs::write(resources.join("cli/agenteam.cjs"), b"cli").unwrap();
 
         let external_root = temp.path().join("external-runtime");
         write_runtime(&external_root, CliPlatform::Linux);
@@ -1087,7 +1107,7 @@ mod tests {
         fs::write(data_dir.join(".cli-version"), b"50").unwrap();
         fs::write(bin_dir.join(".myagents.tmp.new"), b"partial legacy write").unwrap();
 
-        let executable = Path::new("/Applications/MyAgents.app/Contents/MacOS/MyAgents");
+        let executable = Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam");
         assert!(reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap());
         assert!(!data_dir.join(".cli-version").exists());
         let launcher = fs::read_to_string(bin_dir.join("agenteam")).unwrap();
@@ -1113,7 +1133,7 @@ mod tests {
         fs::create_dir_all(&data_dir).unwrap();
         fs::write(data_dir.join("bin"), b"not a directory").unwrap();
 
-        let executable = Path::new("/Applications/MyAgents.app/Contents/MacOS/MyAgents");
+        let executable = Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam");
         let error = reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap_err();
         assert_eq!(error.code, "CLI_LAUNCHER_DIR_UNSAFE");
         assert!(!data_dir.join(".cli-version").exists());
@@ -1125,7 +1145,7 @@ mod tests {
     #[test]
     fn missing_bundle_resources_fail_closed_and_can_be_repaired() {
         let temp = tempfile::tempdir().unwrap();
-        let executable = temp.path().join("usr/bin/myagents");
+        let executable = temp.path().join("usr/bin/agenteam");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
 
         let error =
@@ -1153,7 +1173,7 @@ mod tests {
 
         reconcile_launchers(
             &data_dir,
-            Path::new("/Applications/MyAgents.app/Contents/MacOS/MyAgents"),
+            Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam"),
             CliPlatform::Macos,
         )
         .unwrap();
@@ -1180,7 +1200,7 @@ mod tests {
 
         let error = reconcile_launchers(
             &data_dir,
-            Path::new("/Applications/MyAgents.app/Contents/MacOS/MyAgents"),
+            Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam"),
             CliPlatform::Macos,
         )
         .unwrap_err();

@@ -39,7 +39,7 @@ import {
   convertFrontmatter,
   remarkDisableSetextHeadings,
 } from '@/utils/markdownPipeline';
-import { canonicalizeLegacyMyAgentsResourceUrl } from '@/utils/myagentsProtocol';
+import { canonicalizeAppResourceUrl } from '@/utils/appResourceProtocol';
 import { fileUrlToPath, resolveAgainstWorkspace } from '@/utils/workspaceFileLinks';
 
 // ── Streaming leading-edge fade ──
@@ -505,7 +505,7 @@ function MarkdownImageInner({ src, alt, basePath, workspacePath }: {
   if (srcType === 'url') {
     return (
       <img
-        src={canonicalizeLegacyMyAgentsResourceUrl(src!)}
+        src={canonicalizeAppResourceUrl(src!)}
         alt={alt ?? ''}
         className="max-w-full"
       />

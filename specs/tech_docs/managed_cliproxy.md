@@ -1,6 +1,6 @@
 # 托管 CLIProxy 组件
 
-`antigravity-sub` 使用 Rust 管理的原版 CLIProxy Anthropic 接口，由 Claude Agent SDK 执行，不经过 OpenAI Bridge。随包基线由 `src/shared/managed-cliproxy-source.json` 锁定；线上资源按最低 MyAgents 版本选择，独立于客户端发版。组件完整性、资源策略与模型目录分开裁决。MyAgents 不维护模型白名单，不以模型请求验证登录。
+`antigravity-sub` 使用 Rust 管理的原版 CLIProxy Anthropic 接口，由 Claude Agent SDK 执行，不经过 OpenAI Bridge。随包基线由 `src/shared/managed-cliproxy-source.json` 锁定；线上资源按最低 AgenTeam 版本选择，独立于客户端发版。组件完整性、资源策略与模型目录分开裁决。AgenTeam 不维护模型白名单，不以模型请求验证登录。
 
 ## Owner 与数据流
 
@@ -17,7 +17,7 @@ Session / Task / Goal / Channel 的 SDK Query 模型请求；SDK title / vision 
   → Claude SDK → CLIProxy /v1/messages → Antigravity
 ```
 
-Rust 是账号目录注册、正式/候选指针、组件选择、进程、准入和 lease 的 owner。CLIProxy 独占 OAuth state、token 文件与 refresh；MyAgents 不读取完整 token 文档、不调用强制 refresh、不自行交换 Google code。浏览器 URL 由原版生成，Rust 只校验并转交回调。
+Rust 是账号目录注册、正式/候选指针、组件选择、进程、准入和 lease 的 owner。CLIProxy 独占 OAuth state、token 文件与 refresh；AgenTeam 不读取完整 token 文档、不调用强制 refresh、不自行交换 Google code。浏览器 URL 由原版生成，Rust 只校验并转交回调。
 
 `config.json` 保存用户模型首选、启用列表、别名和 Rust 投影的账号可用性。Session snapshot 固化 Provider route；本次 Query 的端口、模型 key、instance generation 与原生模型元数据只在执行进程内存在。`providerHistory` 使用稳定 managed Provider identity，临时端口变化不构成 Provider 切换。
 
@@ -80,7 +80,7 @@ OAuth HTTP 与业务结果分开保留。callback 明确拒绝及时结束；响
 
 统一日志以现有非秘密 attempt ID 关联 `starting`、`auth_url`、`browser_callback`、`callback_submit`、`auth_status`、`authorization`、`account_summary`、`account_commit`，各阶段记录固定 outcome。授权阶段另记 HTTP 状态（未收到响应或无 HTTP 请求为 none）与自登录开始的耗时；账号摘要确认和提交完成记录对应事件。轮询只记录 HTTP/outcome 变化，完成或失败另记终态；不记录邮箱、OAuth state、授权码、token、URL、原版响应或进程原始输出。最终 candidate 为空可能是失败清理结果，不能据此判断从未创建账号。
 
-目录探测不带 Anthropic-Version、claude-cli UA 或 client_version，读取普通 OpenAI 形状 data[].id。账号注册与路由模型合并去重，原版定义只补充元数据，不取审批交集。两个目录均读取失败时保留上次列表并标记过期；执行准入不依赖目录缓存，也不发路由预检。权限/额度失败不触发 MyAgents 刷新 token 或换模型。
+目录探测不带 Anthropic-Version、claude-cli UA 或 client_version，读取普通 OpenAI 形状 data[].id。账号注册与路由模型合并去重，原版定义只补充元数据，不取审批交集。两个目录均读取失败时保留上次列表并标记过期；执行准入不依赖目录缓存，也不发路由预检。权限/额度失败不触发 AgenTeam 刷新 token 或换模型。
 
 MyAgents 不传 `-local-model`，保留原版启动及每三小时更新线上 models.json 的能力。Antigravity 注册来自 CLIProxy 上游维护目录，并非每次向 Google 查询订阅权益；目录不保证每次调用成功。统一日志只记录阶段、目录计数和有限错误码，不记录邮箱、回调 URL、响应内容或 key。
 
@@ -124,13 +124,13 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 
 签名信任根是 `resource_signature_core.rs` 编译进二进制的唯一组件公钥 `src-tauri/component-resources.pub`（minisign key id `B96CBCECCBDAC1C3`），与 Tauri updater 公钥分离；原上游发布者公钥不再受信。信任根轮换前持久化、由原上游 key id 签发的 controls/current/previous/pending 记录在 `ComponentStore::new` 读取时退役一次，由随包批准记录接替（同一产物摘要，复用已安装文件，不动账号目录）；其他签名失败仍按失败关闭处理。网络失败保留本机可信组件；404 记为 `update_unpublished`，传输失败记为 `update_network`。已失败 artifact/App/SDK/revision 的自动安装或启动不会无限重复；这些字段标识失败尝试的环境，不是精确版本准入。正常进程崩溃恢复另有次数上限，不重放任务。
 
-## 普通 MyAgents 发版
+## 普通 AgenTeam 发版
 
 只按正常流程更新 App 版本与代码。**不修改 minAppVersion，不重签 CLIProxy 清单，不重打 CLIProxy ZIP，也不修改组件 source lock。**
 
 setup、开发构建、macOS/Windows 正式构建、直接 `npm run tauri:dev` 与 CI 统一调用 `scripts/prepare-cliproxy.mjs [platform]`。默认读取仓库 `.github/cliproxy/` 的签名快照，按 source lock 下载 immutable ZIP，校验大小/SHA-256 后写入 `src-tauri/resources/cliproxy-cache/artifacts/<digest>.zip`，再投影到 `resources/cliproxy`。完整缓存可离线复用，损坏缓存重新获取；无需本机发布目录、私钥或 minisign。Rust build.rs 仍检查同一签名信任根、锁定的 source、平台、最低 App 版本、大小和摘要。
 
-只有明确设置 `MYAGENTS_CLIPROXY_DISTRIBUTION_DIR` 时才使用指定的本地签名清单及平台 ZIP；这是离线/组件发布验收入口，缺失或损坏直接报错，不自动改用网络资源。普通客户端构建不读取线上 latest 清单，不受组件线上策略后续变动影响。Linux 没有 CLIProxy 平台产物，遵从 Rust 的平台门槛，不下载该组件。
+只有明确设置 `AGENTEAM_CLIPROXY_DISTRIBUTION_DIR` 时才使用指定的本地签名清单及平台 ZIP；这是离线/组件发布验收入口，缺失或损坏直接报错，不自动改用网络资源。普通客户端构建不读取线上 latest 清单，不受组件线上策略后续变动影响。Linux 没有 CLIProxy 平台产物，遵从 Rust 的平台门槛，不下载该组件。
 
 支持目标缺少资源时构建失败。Windows 的 compile CI 和 macOS 组件测试从 `.github/cliproxy/` 的已签名快照获取 immutable 资源，不需要私钥。快照仅在随包组件或资源策略需要更新时调整，不跟随每次 App 升版。
 
@@ -211,7 +211,7 @@ node scripts/publish-cliproxy-component.mjs /tmp/cliproxy-update/distribution --
 如需更新随包基线，先确保 immutable ZIP 已在线发布，再更新 source lock，并把完整签名清单及签名复制到 `.github/cliproxy/`；普通 prepare/build 会自行下载对应产物。尚未发布的本地组件验收可以显式指定 distribution。只发布线上更新时不用改这些客户端构建输入。
 
 ```sh
-MYAGENTS_CLIPROXY_DISTRIBUTION_DIR=/path/to/distribution ./build_dev.sh --build-only
+AGENTEAM_CLIPROXY_DISTRIBUTION_DIR=/path/to/distribution ./build_dev.sh --build-only
 ```
 
 ## 验证与维护

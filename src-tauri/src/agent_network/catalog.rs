@@ -2,7 +2,7 @@
 //! Failed/partial reads must never be published as an authoritative empty catalog.
 use super::NetworkError;
 use crate::sidecar::ManagedSidecarManager;
-use myagents_agent_network_protocol::{budget, CatalogItem};
+use agenteam_agent_network_protocol::{budget, CatalogItem};
 use serde::Deserialize;
 use std::time::Duration;
 

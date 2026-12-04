@@ -13,7 +13,7 @@ function writeJson(name: string, value: unknown): void {
 }
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-workspace-effort-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-workspace-effort-'));
   mkdirSync(join(scratch, '.agenteam'), { recursive: true });
   prevHome = process.env.HOME;
   prevUserProfile = process.env.USERPROFILE;

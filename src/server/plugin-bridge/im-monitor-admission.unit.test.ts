@@ -26,7 +26,7 @@ describe('installed IM monitor admission contracts', () => {
       ), kind)).toBeNull();
       // Execute the exact transformed admission boundary from the pinned
       // upstream source. No accounts, user state, network or vendor API calls.
-      const start = patched!.indexOf('const admit = (globalThis as any).__myagentsAwaitPluginAdmission;');
+      const start = patched!.indexOf('const admit = (globalThis as any).__agenteamAwaitPluginAdmission;');
       const tail = kind === 'weixin' ? /\s+}\s+}\s+catch/ : /\s+messagesProcessed\+\+;/;
       const end = start + patched!.slice(start).search(tail);
       expect(start).toBeGreaterThan(0);

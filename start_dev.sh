@@ -1,5 +1,5 @@
 #!/bin/bash
-# MyAgents 开发启动脚本 (v0.2.0+)
+# AgenTeam 开发启动脚本 (v0.2.0+)
 #
 # 不依赖 Bun。使用 bundled Node.js + tsx ESM loader 直跑 src/server/index.ts，
 # 文件变动自动重启。前端走 Vite。
@@ -16,7 +16,7 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-echo -e "${BLUE}🤖 MyAgents 开发模式${NC}"
+echo -e "${BLUE}🤖 AgenTeam 开发模式${NC}"
 echo ""
 
 AGENT_DIR="${1:-$DEFAULT_AGENT_DIR}"
@@ -70,7 +70,7 @@ kill_existing() {
     if [ -f "$LOCK_FILE" ]; then
         local OLD_PID=$(cat "$LOCK_FILE" 2>/dev/null)
         if [[ "$OLD_PID" =~ ^[1-9][0-9]*$ ]] && kill -0 "$OLD_PID" 2>/dev/null; then
-            echo -e "  停止 MyAgents 桌面版 (PID $OLD_PID)..."
+            echo -e "  停止 AgenTeam 桌面版 (PID $OLD_PID)..."
             kill -9 "$OLD_PID" 2>/dev/null || true
         fi
         rm -f "$LOCK_FILE"

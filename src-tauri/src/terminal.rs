@@ -280,7 +280,7 @@ const SKILL_DATA_ROOT_ENV: &str = "AGENTEAM_SKILL_DATA_ROOT";
 const SKILL_DATA_DIR_NAME: &str = "skill-data";
 
 fn skill_data_root() -> Option<std::path::PathBuf> {
-    crate::app_dirs::myagents_data_dir().map(|dir| dir.join(SKILL_DATA_DIR_NAME))
+    crate::app_dirs::agenteam_data_dir().map(|dir| dir.join(SKILL_DATA_DIR_NAME))
 }
 
 fn cleanup_session(
@@ -533,13 +533,13 @@ fn inject_terminal_env(cmd: &mut CommandBuilder, app: &AppHandle, sidecar_port: 
     //    causing broken delete key, missing colors, and broken cursor movement.
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    cmd.env("TERM_PROGRAM", "MyAgents");
+    cmd.env("TERM_PROGRAM", "AgenTeam");
 
     // 6. Locale — preserve system locale or default to UTF-8
     if std::env::var("LANG").is_err() {
         cmd.env("LANG", "en_US.UTF-8");
     }
 
-    // 7. Terminal indicator (so scripts can detect they're in MyAgents terminal)
+    // 7. Terminal indicator (so scripts can detect they're in AgenTeam terminal)
     cmd.env("AGENTEAM_TERMINAL", "1");
 }

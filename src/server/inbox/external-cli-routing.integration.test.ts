@@ -128,7 +128,7 @@ async function startHost(
 }
 
 beforeAll(async () => {
-  scratch = await mkdtemp(join(tmpdir(), "myagents-external-inbox-"));
+  scratch = await mkdtemp(join(tmpdir(), "agenteam-external-inbox-"));
   // Exercise the shipped composition/router, not a mocked routing adapter.
   for (const target of ["server", "cli"]) {
     await run(process.execPath, ["scripts/esbuild-bundle.mjs", target], {
@@ -138,9 +138,9 @@ beforeAll(async () => {
     });
   }
   const serverBundle = join(scratch, "server.mjs");
-  cliBundle = join(scratch, "myagents.cjs");
+  cliBundle = join(scratch, "agenteam.cjs");
   await cp(resolve("src-tauri/resources/server-dist.js"), serverBundle);
-  await cp(resolve("src-tauri/resources/cli/myagents.cjs"), cliBundle);
+  await cp(resolve("src-tauri/resources/cli/agenteam.cjs"), cliBundle);
   management = createServer(async (request, response) => {
     let text = "";
     for await (const chunk of request) text += String(chunk);

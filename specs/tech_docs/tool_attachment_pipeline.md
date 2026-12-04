@@ -2,7 +2,7 @@
 
 ## 文档职责
 
-本文描述 Runtime 工具产物进入 MyAgents 消息、持久化和 WebView 数据面的当前契约。历史接入过程和未来能力不属于本文。
+本文描述 Runtime 工具产物进入 AgenTeam 消息、持久化和 WebView 数据面的当前契约。历史接入过程和未来能力不属于本文。
 
 `ToolAttachment` wire 与 Renderer 都是 Runtime-neutral；当前生产者包括 builtin Claude Agent SDK 和 Codex。没有产物映射的 Runtime 不伪造附件。
 
@@ -32,7 +32,7 @@ Owner 分工：
 | builtin 媒体提取和双写 | `builtin-media-attachments.ts` + `agent-session.ts` |
 | external streaming content 与 nested sub-agent attachment | `external-session/content-blocks.ts` |
 | Product Session 持久引用 | SessionStore transcript |
-| WebView URL 投影 | `myagentsProtocol.ts` + Rust `attachment_protocol.rs` |
+| WebView URL 投影 | `agenteamProtocol.ts` + Rust `attachment_protocol.rs` |
 | 展示 | `ToolAttachmentGallery` 及 kind-specific component |
 
 Sidecar 只拥有本 Session 的 attachment registry。跨 Session 或跨 Sidecar 读取必须拒绝；Renderer 不能从 `savedPath` 直接读取文件。
@@ -113,11 +113,11 @@ Attachment endpoint 先解析并验证 Session/Turn/filename，再查询 registr
 
 Renderer 通过 `resolveTauriToolAttachmentUrl()` 把相对 `refPath` 映射为：
 
-- macOS/Linux：`myagents-resource://tool-attachment/<session>/<turn>/<file>`
-- Windows/WebView2：`http://myagents-resource.localhost/tool-attachment/<session>/<turn>/<file>`
+- macOS/Linux：`agenteam-resource://tool-attachment/<session>/<turn>/<file>`
+- Windows/WebView2：`http://agenteam-resource.localhost/tool-attachment/<session>/<turn>/<file>`
 - Browser development：保持 `/api/attachment/tool/...`，由开发代理处理
 
-`myagents://attachment` 与 `myagents://tool-attachment` 只在历史内容规范化边界兼容；新内容不得生成旧 scheme。资源 URL 解析不是 AppRoute 解析，二者不能共用入口。
+改名前的 `myagents-resource://`（含 Windows 的 `http://myagents-resource.localhost`）与更早的 `myagents://attachment`、`myagents://tool-attachment` 在 Rust 中长期注册为同一 handler 的别名，Renderer 的 `canonicalizeAppResourceUrl()` 只在历史内容规范化边界把它们改写为当前形式；新内容不得生成旧 scheme。资源 URL 解析不是 AppRoute 解析，二者不能共用入口。
 
 ## 展示契约
 
@@ -173,7 +173,7 @@ Settings TTS 试听由设置弹窗自身持有，`useTtsPreview` 只是其局部
 | `src-tauri/src/attachment_protocol.rs` | app-owned resource protocol 与 current Sidecar resolution |
 | `src-tauri/src/workspace_files/attachment_export.rs` | 受控读取与导出 |
 | `src/renderer/utils/toolAttachment.ts` | refPath 验证与 WebView URL 投影 |
-| `src/renderer/utils/myagentsProtocol.ts` | 当前与历史 resource scheme 规范化 |
+| `src/renderer/utils/agenteamProtocol.ts` | 当前与历史 resource scheme 规范化 |
 | `src/renderer/components/tools/ToolAttachmentGallery.tsx` | 统一展示入口 |
 | `src/renderer/context/TabProvider.tsx` | 顶层 SSE attachment merge |
 | `src/renderer/components/tools/TaskTool.tsx` | nested sub-agent attachment 展示 |

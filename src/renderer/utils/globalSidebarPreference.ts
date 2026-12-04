@@ -1,6 +1,6 @@
 import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
 
-export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'myagents.globalSidebar.v1';
+export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'agenteam.globalSidebar.v1';
 export const LEGACY_AUTOMATION_HISTORY_KEY = 'myagents.launcher.showAutomationHistorySessions';
 export const GLOBAL_SIDEBAR_DEFAULT_WIDTH = 256;
 export const GLOBAL_SIDEBAR_MIN_WIDTH = 224;

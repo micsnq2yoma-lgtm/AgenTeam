@@ -1,11 +1,11 @@
 export const SYSTEM_REMINDER_OPEN = '<system-reminder>';
 export const SYSTEM_REMINDER_CLOSE = '</system-reminder>';
 export const FLOATING_BALL_CONTEXT_TAG = 'FLOATING_BALL_CONTEXT';
-export const SPACE_ISSUE_CONTEXT_TAG = 'myagents-space-issue';
+export const SPACE_ISSUE_CONTEXT_TAG = 'agenteam-space-issue';
 export const GOAL_CONTINUATION_TAG = 'GOAL_CONTINUATION';
 export const GOAL_CONTEXT_TAG = 'GOAL_CONTEXT';
 export const LOCAL_COMMAND_OUTPUT_TAG = 'LOCAL_COMMAND_OUTPUT';
-export const SESSION_EVENT_TAG = 'myagents-session-event';
+export const SESSION_EVENT_TAG = 'agenteam-session-event';
 export const TASK_DISCUSSION_TAG = 'TASK_DISCUSSION';
 export const TASK_COMMENT_TAG = 'TASK_COMMENT';
 export const PROVIDER_HANDOFF_TAG = 'PROVIDER_HANDOFF';
@@ -106,9 +106,20 @@ export function escapeSystemReminderText(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+/**
+ * Prefix of app-owned reminder tags written before the rename. Stored
+ * transcripts keep them forever, so readers normalise them onto the current
+ * `agenteam-` names instead of matching two spellings everywhere.
+ */
+export const LEGACY_APP_TAG_PREFIX = 'myagents-';
+const APP_TAG_PREFIX = 'agenteam-';
+
 function leadingReminderKind(body: string): string | undefined {
   const match = body.match(/^\s*<([A-Za-z][A-Za-z0-9_-]*)\b[^>]*>/);
-  return match?.[1];
+  const kind = match?.[1];
+  return kind?.startsWith(LEGACY_APP_TAG_PREFIX)
+    ? `${APP_TAG_PREFIX}${kind.slice(LEGACY_APP_TAG_PREFIX.length)}`
+    : kind;
 }
 
 function parseSingleLeadingSystemReminder(raw: string | null | undefined): ParsedLeadingSystemReminder {
@@ -190,7 +201,7 @@ export function parseSessionSendRequestDisplay(
 ): SessionSendRequestDisplay | null {
   if (!reminder.hasReminder || reminder.kind !== SESSION_EVENT_TAG) return null;
 
-  const openingTag = reminder.body.match(/^\s*<myagents-session-event\b([\s\S]*?)>/);
+  const openingTag = reminder.body.match(/^\s*<(?:agenteam|myagents)-session-event\b([\s\S]*?)>/);
   if (!openingTag || sessionEventAttribute(openingTag[1], 'type') !== 'send.request') return null;
 
   const payload = reminder.body.match(/<payload>\s*([\s\S]*?)\s*<\/payload>/)?.[1]?.trim();

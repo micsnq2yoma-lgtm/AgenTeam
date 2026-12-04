@@ -33,14 +33,14 @@ import {
   validateExternalCliInvocation,
   validateInternalCliInvocation,
   validateSessionMutationAcknowledgement,
-} from './myagents';
+} from './agenteam';
 import {
   EXTERNAL_CLI_PUBLIC_CAPABILITIES,
   EXTERNAL_CLI_PUBLIC_COMMANDS,
   isExternalCliPublicRoute,
 } from '../shared/externalCliCapabilities';
 
-const inheritedMyAgentsSessionId = process.env.AGENTEAM_SESSION_ID;
+const inheritedAgenTeamSessionId = process.env.AGENTEAM_SESSION_ID;
 
 describe('knowledge CLI contracts', () => {
   const kb = 'kb_0123456789ab';
@@ -125,8 +125,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (inheritedMyAgentsSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
-  else process.env.AGENTEAM_SESSION_ID = inheritedMyAgentsSessionId;
+  if (inheritedAgenTeamSessionId === undefined) delete process.env.AGENTEAM_SESSION_ID;
+  else process.env.AGENTEAM_SESSION_ID = inheritedAgenTeamSessionId;
 });
 
 
@@ -1006,7 +1006,7 @@ describe('agenteam CLI Task notification updates', () => {
   });
 
   it('projects taskMdContentFile into the Task update prompt', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-task-update-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-task-update-'));
     const file = join(dir, 'task.md');
     writeFileSync(file, '# Updated task\n');
     try {
@@ -1044,7 +1044,7 @@ describe('agenteam CLI Task comments', () => {
 
 describe('agenteam CLI Task provider overrides', () => {
   it('forwards the original task.md file path so Rust can re-read app-owned discussion candidates', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-task-candidate-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-task-candidate-'));
     const file = join(dir, 'task.md');
     writeFileSync(file, '# Current candidate\n');
     try {
@@ -1102,7 +1102,7 @@ describe('agenteam CLI Task Detector contracts', () => {
   });
 
   it('routes nested Trigger actions and reads specs/checkpoint fixtures without splitting args', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-trigger-cli-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-trigger-cli-'));
     try {
       const spec = join(dir, 'trigger.json');
       const checkpoint = join(dir, 'checkpoint.json');
@@ -1149,7 +1149,7 @@ describe('agenteam CLI Task Detector contracts', () => {
 
   it('resolves current Session before create and supports trigger update/clear actions', () => {
     const previous = process.env.AGENTEAM_SESSION_ID;
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-trigger-cli-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-trigger-cli-'));
     try {
       process.env.AGENTEAM_SESSION_ID = 'session-canonical';
       const spec = join(dir, 'trigger.json');
@@ -1298,7 +1298,7 @@ describe('agenteam CLI Task Detector contracts', () => {
   });
 
   it('rejects unsafe, malformed, and oversized Detector fixture files', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-trigger-files-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-trigger-files-'));
     const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
       throw new Error(`process.exit(${code})`);
     }) as typeof process.exit);
@@ -1599,7 +1599,7 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
       })).toThrow('process.exit(3)');
       expect(() => buildRequestBody('session', 'start', [], {
         agent: 'agent-1',
-        promptFile: '/definitely/missing/myagents-prompt.txt',
+        promptFile: '/definitely/missing/agenteam-prompt.txt',
       })).toThrow('process.exit(3)');
       expect(() => buildRequestBody('agent', 'create', [], {})).toThrow('process.exit(2)');
       expect(() => buildRequestBody('session', 'get', [], {})).toThrow('process.exit(1)');
@@ -1709,7 +1709,7 @@ describe('agenteam CLI Goal file inputs', () => {
   });
 
   it('accepts Goal objective and reason files outside the current workspace', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-goal-cli-external-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-goal-cli-external-'));
     try {
       const objectivePath = join(dir, 'objective.txt');
       const reasonPath = join(dir, 'reason.txt');
@@ -2114,7 +2114,7 @@ describe('agenteam CLI cron time handling', () => {
   });
 
   it('uses the same guarded prompt-file input for cron add and update', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-cron-prompt-file-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-cron-prompt-file-'));
     try {
       const promptPath = join(dir, 'prompt.txt');
       const prompt = 'line one\n`literal` $(not-executed)\nline three';
@@ -2135,7 +2135,7 @@ describe('agenteam CLI cron time handling', () => {
   });
 
   it('rejects ambiguous, valueless, and empty cron update inputs', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'myagents-cron-empty-prompt-'));
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-cron-empty-prompt-'));
     const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
       throw new Error(`process.exit(${code})`);
     }) as typeof process.exit);

@@ -108,13 +108,13 @@ export interface SessionStartOptions {
    */
   ephemeral?: boolean;
   /**
-   * Effective MyAgents MCP servers for runtimes that accept MCP at process
+   * Effective AgenTeam MCP servers for runtimes that accept MCP at process
    * startup. The builtin SDK path owns live setMcpServers; managed Codex
    * consumes this as app-server startup config.
    */
   mcpServers?: McpServerDefinition[];
   /**
-   * MyAgents-owned extension projection for the existing managed Codex
+   * AgenTeam-owned extension projection for the existing managed Codex
    * adapter. It is generation-scoped and never persisted by the runtime.
    */
   managedCodexExtensions?: ManagedCodexExtensionSnapshot;
@@ -575,7 +575,7 @@ export interface AgentRuntime {
   /**
    * Append a user message to the currently active turn instead of starting a
    * new turn. Only runtimes whose protocol exposes same-turn steering should
-   * implement this; others fall back to MyAgents' turn-boundary queue.
+   * implement this; others fall back to AgenTeam's turn-boundary queue.
    */
   canSteerMessage?(process: RuntimeProcess): boolean;
 

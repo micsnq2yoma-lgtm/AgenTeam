@@ -6,7 +6,7 @@ use super::{
     memory::{measure, Allocation},
     NetworkError,
 };
-use myagents_agent_network_protocol::budget;
+use agenteam_agent_network_protocol::budget;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use tokio::time::{timeout_at, Duration, Instant};

@@ -14,7 +14,7 @@ import { channelMessageSchema } from '../shared/channelMessage';
  *   AGENTEAM_API_TOKEN — token for public calls from an ordinary local process
  *
  * No shebang here. `npm run build:cli` (esbuild) injects `#!/usr/bin/env node`
- * through `--banner:js` so the *built* `myagents.cjs` artifact is what carries
+ * through `--banner:js` so the *built* `agenteam.cjs` artifact is what carries
  * the shebang. A leftover `#!/usr/bin/env bun` on this source file used to
  * stack with the banner and produced a TWO-shebang artifact (issue #107):
  * bun parses the first line as shebang, the second line `#!/usr/bin/env node`
@@ -567,7 +567,7 @@ async function canShowInternalTopHelp(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-MyAgents-Internal-Cli-Token': token,
+        'X-AgenTeam-Internal-Cli-Token': token,
       },
       body: '{}',
       signal: AbortSignal.timeout(3_000),
@@ -601,7 +601,7 @@ export async function callApi(
       headers: {
         'Content-Type': 'application/json',
         ...(internalToken
-          ? { 'X-MyAgents-Internal-Cli-Token': internalToken }
+          ? { 'X-AgenTeam-Internal-Cli-Token': internalToken }
           : externalToken
             ? { Authorization: `Bearer ${externalToken}` }
             : {}),
@@ -1230,7 +1230,7 @@ export function printResult(
     if (result.replyBack === false) {
       console.log('  result:  one-way; AgenTeam will not push the target turn result back here.');
     } else {
-      console.log('  result:  AgenTeam will push the target turn result back as a <myagents-session-event type="send.result"> block.');
+      console.log('  result:  AgenTeam will push the target turn result back as a <agenteam-session-event type="send.result"> block.');
     }
     console.log(`  follow-up: agenteam session send ${String(result.sessionId ?? '<sessionId>')} -p "<prompt>"`);
     console.log('  observation: start/send already return the result automatically; use watch for separately observed work.');
@@ -1273,7 +1273,7 @@ export function printResult(
     if (result.replyBack === false) {
       console.log('  notification: one-way; AgenTeam will not push the target turn result back here.');
     } else {
-      console.log('  notification: AgenTeam will push the target turn result back as a <myagents-session-event type="send.result"> block.');
+      console.log('  notification: AgenTeam will push the target turn result back as a <agenteam-session-event type="send.result"> block.');
     }
     return;
   }
@@ -1300,7 +1300,7 @@ export function printResult(
     console.log(`\u2713 session watch ${result.coalesced ? 'already registered' : 'registered'} ${result.watchId ?? ''}`.trim());
     console.log(`  target: ${result.targetSessionId ?? '(unknown)'}`);
     console.log(`  state:  ${result.targetStateAtRegistration ?? 'unknown'}`);
-    console.log('  result: AgenTeam will push a <myagents-session-event type="watch.completed"> block when the target finishes.');
+    console.log('  result: AgenTeam will push a <agenteam-session-event type="watch.completed"> block when the target finishes.');
     return;
   }
   if (group === 'help') {
@@ -1702,8 +1702,8 @@ function printRuntimeDiagnose(data: Record<string, unknown>): void {
   console.log(`  HTTPS_PROXY: ${proxy.https ?? '(unset)'}`);
   console.log(`  ALL_PROXY:   ${proxy.all ?? '(unset)'}`);
   console.log(`  NO_PROXY:    ${proxy.no ?? '(unset)'}`);
-  console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'myagents'}`);
-  console.log(`  AGENTEAM_PROXY_INJECTED: ${env.myagentsProxyInjected ? 'yes' : 'no'}`);
+  console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'agenteam'}`);
+  console.log(`  AGENTEAM_PROXY_INJECTED: ${env.agenteamProxyInjected ? 'yes' : 'no'}`);
   const sandbox = env.codexSandbox as Record<string, unknown> | undefined;
   if (sandbox) {
     console.log(`  Codex sandbox detected: ${sandbox.detected ? 'yes' : 'no'}`);

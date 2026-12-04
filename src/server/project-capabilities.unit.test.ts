@@ -24,7 +24,7 @@ function skill(name: string, description: string): string {
 }
 
 function makeFixture() {
-  const root = mkdtempSync(join(tmpdir(), 'myagents-project-capability-'));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam-project-capability-'));
   roots.push(root);
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');

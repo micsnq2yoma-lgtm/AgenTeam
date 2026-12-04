@@ -131,7 +131,7 @@ export async function handleSessionOperationRoute(
         migrationOptions.metadataIndexed = body.metadataIndexed;
       }
       const finishActivityRebind = beginSessionActivityRebind(
-        request.headers.get('x-myagents-session-activity-token'),
+        request.headers.get('x-agenteam-session-activity-token'),
         body.nextActivityToken,
       );
       if (!finishActivityRebind) {

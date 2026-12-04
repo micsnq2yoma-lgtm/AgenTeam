@@ -32,14 +32,14 @@ import { getBundledNodePath } from './runtime';
 
 // ===== 路径 =====
 
-function getMyAgentsDir(): string {
+function getAgenTeamDir(): string {
   const home = getHomeDirOrNull();
   if (!home) throw new Error('Cannot determine home directory');
   return resolve(home, '.agenteam');
 }
 
 export function getCliToolsDir(): string {
-  return join(getMyAgentsDir(), 'tools');
+  return join(getAgenTeamDir(), 'tools');
 }
 
 export function getCliToolsRegistryPath(): string {
@@ -47,7 +47,7 @@ export function getCliToolsRegistryPath(): string {
 }
 
 export function getCliToolsBinDir(): string {
-  return join(getMyAgentsDir(), 'bin');
+  return join(getAgenTeamDir(), 'bin');
 }
 
 // ===== Registry 读写 =====
@@ -195,8 +195,8 @@ export function findPathCollision(name: string, effectivePath?: string): string 
   const candidates = process.platform === 'win32'
     ? [name, `${name}.exe`, `${name}.cmd`, `${name}.bat`]
     : [name];
-  // 显式补上 MyAgents 自有的 AI 自装 CLI 落点，防止注册工具遮蔽 AI 装过的命令
-  const extraDirs = [join(getMyAgentsDir(), 'npm-global', 'bin')];
+  // 显式补上 AgenTeam 自有的 AI 自装 CLI 落点，防止注册工具遮蔽 AI 装过的命令
+  const extraDirs = [join(getAgenTeamDir(), 'npm-global', 'bin')];
   for (const dir of [...pathEnv.split(delimiter), ...extraDirs]) {
     if (!dir) continue;
     let resolved: string;
@@ -247,7 +247,7 @@ const result = spawnSync(process.execPath, [ENTRY, ...process.argv.slice(2)], {
   env: { ...process.env, ...toolEnv },
 });
 if (result.error) {
-  console.error('[myagents-tool] failed to launch ' + TOOL_NAME + ': ' + result.error.message);
+  console.error('[agenteam-tool] failed to launch ' + TOOL_NAME + ': ' + result.error.message);
   process.exit(1);
 }
 process.exit(result.status === null ? 1 : result.status);
@@ -255,7 +255,7 @@ process.exit(result.status === null ? 1 : result.status);
 }
 
 export function buildWindowsCmdSource(name: string, bundledNodePath: string | null): string {
-  // pin-with-fallback（用户工具 shim 容忍外部安装位漂移；官方 myagents
+  // pin-with-fallback（用户工具 shim 容忍外部安装位漂移；官方 agenteam
   // launcher 由 Rust bundle authority 管理，不复用这条 fallback）：
   // 优先用 shim 写入时的内置 node 绝对路径（裸终端无 node 也能跑）；
   // 该路径随更新失效时回落 PATH 上的 node（Agent session / 内嵌终端必有）。
@@ -327,7 +327,7 @@ export function removeCliToolDir(name: string): void {
 let promptCache: { mtimeMs: number; size: number; text: string } | null = null;
 
 /**
- * 构建 `<myagents-user-tools>` 段（纯函数，单测覆盖保险丝行为）。
+ * 构建 `<agenteam-user-tools>` 段（纯函数，单测覆盖保险丝行为）。
  * 超过 CLI_TOOL_PROMPT_MAX_TOOLS 的部分降级为一行 list 指引，防 registry 膨胀吃爆 prompt。
  */
 export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; description: string }>): string {
@@ -338,7 +338,7 @@ export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; d
   const overflowLine = overflow > 0
     ? `\n\n…and ${overflow} more registered tool(s) — run \`agenteam tool list\` to see all.`
     : '';
-  return `<myagents-user-tools>
+  return `<agenteam-user-tools>
 The user has registered the following CLI tools in AgenTeam. They are on PATH —
 invoke them directly from your shell tool. Before first use in a session, run
 \`<tool> readme\` for the full usage doc; \`<tool> --help\` shows arguments.
@@ -346,7 +346,7 @@ Pass --json for machine-readable output. Non-zero exit = failure; stderr carries
 a JSON error with a "remediation" field telling you how to fix it.
 
 ${blocks.join('\n\n')}${overflowLine}
-</myagents-user-tools>`;
+</agenteam-user-tools>`;
 }
 
 /**

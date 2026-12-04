@@ -1,8 +1,8 @@
-# MyAgents CLI 架构
+# AgenTeam CLI 架构
 
 ## 概述
 
-MyAgents 内置了一个 CLI 工具（`agenteam`），既供 App 内 Agent 调用产品能力，也能在用户显式开启后供本机外部程序调用固定公开能力。CLI 的参数解析、文件输入和输出格式位于随当前安装包发布的 `cli/myagents.cjs`；状态 authority、外部访问策略与业务 mutation 仍在 Sidecar Admin / Rust Management API。安装包内 bundle 是 CLI 业务代码的唯一运行时副本，用户目录只保存薄启动器。
+AgenTeam 内置了一个 CLI 工具（`agenteam`），既供 App 内 Agent 调用产品能力，也能在用户显式开启后供本机外部程序调用固定公开能力。CLI 的参数解析、文件输入和输出格式位于随当前安装包发布的 `cli/agenteam.cjs`；状态 authority、外部访问策略与业务 mutation 仍在 Sidecar Admin / Rust Management API。安装包内 bundle 是 CLI 业务代码的唯一运行时副本，用户目录只保存薄启动器。
 
 按任务定位：命令解析与端口查“CLI 脚本设计”，安装包/薄启动器查“Bundle authority 与 launcher 收敛”，业务写入查“Admin API”，Task 创建查“Task 创建链路”，运行失败查“排查指南”。
 
@@ -21,8 +21,8 @@ Goal Mode 是 CLI 的特殊 current-session 控制能力：`agenteam goal create
 │ 用户: "帮我配个 MCP"                                                 │
 │   → AI Bash 工具 → `agenteam mcp add --id xxx ...`                  │
 │   → PATH 首先命中 ~/.agenteam/bin/agenteam 薄启动器                  │
-│   → 当前 MyAgents executable + private marker                       │
-│   → 当前 bundle Node 执行当前 bundle cli/myagents.cjs               │
+│   → 当前 AgenTeam executable + private marker                       │
+│   → 当前 bundle Node 执行当前 bundle cli/agenteam.cjs               │
 │   → 携带 App 生命周期内部 capability 请求 Admin API              │
 │   → Admin API 写 config → SSE 广播 → 前端同步                        │
 └─────────────────────────────────────────────────────────────────────┘
@@ -31,10 +31,10 @@ Goal Mode 是 CLI 的特殊 current-session 控制能力：`agenteam goal create
 │ 场景 2：用户终端调用（次要用途）                                       │
 │                                                                     │
 │ 前置：App 运行、开启外部调用、设置 AGENTEAM_API_TOKEN               │
-│ 终端: `MyAgents runtime list` 或 `agenteam runtime list`            │
+│ 终端: `AgenTeam runtime list` 或 `agenteam runtime list`            │
 │   → direct app-binary group 或 launcher private marker 进入 CLI mode │
 │   → 不启动 GUI / 不杀 sidecar / 不触发单实例焦点                      │
-│   → 定位当前安装树中的 bundled Node + cli/myagents.cjs               │
+│   → 定位当前安装树中的 bundled Node + cli/agenteam.cjs               │
 │   → 无继承 Session 端口时才读 sidecar.port 补 Global 端口            │
 │   → 注入 AGENTEAM_PORT → 携带 Bearer token 请求公开 Admin route      │
 └─────────────────────────────────────────────────────────────────────┘
@@ -46,7 +46,7 @@ Goal Mode 是 CLI 的特殊 current-session 控制能力：`agenteam goal create
 |----|------|------|
 | **Rust CLI / launcher owner** | `src-tauri/src/cli.rs` | CLI 分流、bundle locator、薄启动器原子收敛、端口补全、spawn 子进程 |
 | **外部 AI 指南投影** | `bundled-guides/external-agenteam-cli/SKILL.md`、`src-tauri/src/external_cli.rs` | 维护公开子集说明，并将当前 App 版本原子投影到数据目录供交接 Prompt 显式读取 |
-| **CLI 脚本** | `src/cli/myagents.ts` | 参数解析、命令路由、HTTP 调用、输出格式化（含 `recoveryHint` 渲染） |
+| **CLI 脚本** | `src/cli/agenteam.ts` | 参数解析、命令路由、HTTP 调用、输出格式化（含 `recoveryHint` 渲染） |
 | **启动 / admission** | `src-tauri/src/lib.rs`、`src-tauri/src/sidecar/{instances,session_lifecycle}.rs` | app 启动预检；Global / legacy 与 Session lifecycle admission 复用同一个 reconciler |
 | **Admin API** | `src/server/admin-api.ts` | 业务逻辑：验证 → 写 config → 更新内存状态 → SSE 广播；含跨 runtime 发现 handler |
 | **PATH 注入** | `src/server/utils/session-executable-path.ts`、`src/server/utils/shell.ts`、`src-tauri/src/terminal.rs` | 在 app-owned Runtime / probe / 内嵌终端中让官方 bin 先于 npm / AppData / inherited PATH |
@@ -56,9 +56,9 @@ Goal Mode 是 CLI 的特殊 current-session 控制能力：`agenteam goal create
 ```
 源码 / 安装包 authority                    用户目录投影
 ──────────────────────                    ──────────────
-src/cli/myagents.ts                        ~/.myagents/
+src/cli/agenteam.ts                        ~/.agenteam/
   → esbuild                               ├── bin/
-  → resources/cli/myagents.cjs            │   ├── agenteam      (POSIX/Git Bash 薄启动器)
+  → resources/cli/agenteam.cjs            │   ├── agenteam      (POSIX/Git Bash 薄启动器)
                                            │   └── agenteam.cmd  (cmd/PowerShell 薄启动器)
 src-tauri/src/cli.rs                       ├── external-agenteam-cli/
   → 定位 bundle Node + CLI                │   └── SKILL.md       (外部 AI 显式阅读指南)
@@ -86,7 +86,7 @@ CLI 文本输出优先使用命令专属格式；其余成功且含 `data` 的�
 
 ### 执行方式
 
-CLI 脚本只有一条执行 authority：`cli.rs` 使用当前安装包的 bundled Node.js 执行当前安装包的 `resources/cli/myagents.cjs`。`.cjs` 是产物自描述契约：即使开发 `.app` 位于上层声明 `type: module` 的源码目录，Node 也必须按 CommonJS 加载。AI Bash 与用户终端的 `agenteam` 先经过薄启动器回到当前 app executable；兼容的 `MyAgents <known-group>` 直调则直接进入同一个 Rust CLI mode。两条入口最终执行同一 bundle，不依赖系统 Node 或 HOME 中的业务脚本。
+CLI 脚本只有一条执行 authority：`cli.rs` 使用当前安装包的 bundled Node.js 执行当前安装包的 `resources/cli/agenteam.cjs`。`.cjs` 是产物自描述契约：即使开发 `.app` 位于上层声明 `type: module` 的源码目录，Node 也必须按 CommonJS 加载。AI Bash 与用户终端的 `agenteam` 先经过薄启动器回到当前 app executable；兼容的 `AgenTeam <known-group>` 直调则直接进入同一个 Rust CLI mode。两条入口最终执行同一 bundle，不依赖系统 Node 或 HOME 中的业务脚本。
 
 ### CLI 端口选择
 
@@ -104,9 +104,9 @@ App 启动时生成进程生命周期内的内部 CLI capability，并自动注�
 设置页返回当前平台的 launcher、外部指南绝对路径与瞬时 `skillReady`，并生成一个“发送给其他 AI 的 Prompt”。页面展示使用 `<token>` 占位；只有用户主动点击复制且外部调用已开启、token 可用时，复制内容才即时注入真实 `AGENTEAM_API_TOKEN`。指南目录位于 `~/.myagents/skills` 之外，避免进入 global skill inventory 或投影到 Workspace。Rust 在 App 启动预检及设置 owner 命令中按内置字节幂等收敛该文件；内容过期会由当前 App 版本覆盖，父目录若是 symlink / Windows reparse point 则 fail closed。指南同步失败只令 `skillReady=false`，不阻断策略读取、关闭或 token 重置。
 - **显式覆盖**：Node CLI parser 最后解析 `--port`，所以命令行值高于 Rust 保留或补入的环境值
 
-Session-scoped CLI 对每个 Admin 请求附加 `x-myagents-session-id`；通用 Sidecar 入口通过
+Session-scoped CLI 对每个 Admin 请求附加 `x-agenteam-session-id`；通用 Sidecar 入口通过
 `SessionEngine.currentSessionContext()` 和共享 `cli-session-scope.ts` 校验，不按 Runtime 分支。
-Renderer 的日志关联使用独立的 `x-myagents-log-session-id`，不提供 CLI 执行身份；Global / Session 落点由 Rust owner 路由确定，不受当前活跃 Chat 的日志关联影响。
+Renderer 的日志关联使用独立的 `x-agenteam-log-session-id`，不提供 CLI 执行身份；Global / Session 落点由 Rust owner 路由确定，不受当前活跃 Chat 的日志关联影响。
 错误 Session/Global 落点在业务 handler 前拒绝，缺失/非法端口在 CLI 发 HTTP 前返回结构化
 scope 错误。普通无 Session 身份的外部 CLI 保留全局管理行为。顶层 `--version` 与 `version`
 进入同一路由，`--help` 仍可本地运行。构建后的 CLI fixture 覆盖两 Session 的 current/task/goal、
@@ -134,7 +134,7 @@ MCP 的 global scope 只控制目录可用性；`mcp enable/disable --scope proj
 
 ### 请求-响应模式
 
-CLI 统一向 loopback `/api/admin/<canonical-route>` 发送 JSON POST；route 经 CLI 路由解析，不能假设用户输入的 group/action 可直接拼接。公共请求入口优先使用继承的 App 内部 capability，否则使用 `AGENTEAM_API_TOKEN` 的 Bearer header；无有效凭据的业务请求由 admission 拒绝。命令 handler 不单独构造另一套鉴权方式，具体实现以 `src/cli/myagents.ts` 的 `callApi()` 为准。
+CLI 统一向 loopback `/api/admin/<canonical-route>` 发送 JSON POST；route 经 CLI 路由解析，不能假设用户输入的 group/action 可直接拼接。公共请求入口优先使用继承的 App 内部 capability，否则使用 `AGENTEAM_API_TOKEN` 的 Bearer header；无有效凭据的业务请求由 admission 拒绝。命令 handler 不单独构造另一套鉴权方式，具体实现以 `src/cli/agenteam.ts` 的 `callApi()` 为准。
 
 CLI 的外层等待预算必须覆盖命令 owner 的完整顺序执行链；Provider verification 包括 OpenAI 前置探针、SDK 校验和结果持久化。请求超时返回 `AGENTEAM_REQUEST_TIMEOUT`，已连接但未取得可读响应返回 `AGENTEAM_REQUEST_FAILED`；只有连接被拒绝才提示 `AGENTEAM_UNAVAILABLE`。超时不证明业务未执行，CLI 不自动重发；Session admission 仍使用原有 `admission_unconfirmed` 协议。
 
@@ -261,7 +261,7 @@ App 内部 caller 的 `task create-direct` 与 `task list` 在 Sidecar Admin 边
 
 已通过内部 capability 的 CLI caller 从自身 `AGENTEAM_SESSION_ID` 判定 `agent/cli` 或 `user/cli`，把内部 caller metadata 传到既有 Rust transition 审计；Sidecar 不用自己的 `AGENTEAM_PORT` 猜调用者。token-authenticated 外部 caller 的 Task 审计来源由 Host 固定为 `user/cli`，不信任环境或 payload 自报的 Agent/Session 身份。UI 继续在 Tauri command 边界权威盖章为 `user/ui`。archive 仍由状态机执行 user-only guard，delete 记录真实 CLI actor/source。
 
-`--preselectedSessionId current` 在 CLI 边界解析 `AGENTEAM_SESSION_ID`，持久层只接收 canonical id；新建 single-session 不允许空绑定。trigger/spec/checkpoint 文件使用有界 regular-file no-follow 读取，拒绝 NUL、无效 UTF-8、超限或非 object JSON；`trigger test --expect` 也必须在任何 Detector 调用前校验为 `quiet | activate`。test 不提交 MyAgents 状态，但命令的外部副作用仍真实发生。human/JSON failure 都保留结构化 code、suggestion、可选 suggested command，以及 Detector 的有界 stderr/stdout 诊断。pending Activation Event 未结算时，Rust authority 拒绝 `run-now`，CLI 只透传该拒绝而不建立第二条执行路径。
+`--preselectedSessionId current` 在 CLI 边界解析 `AGENTEAM_SESSION_ID`，持久层只接收 canonical id；新建 single-session 不允许空绑定。trigger/spec/checkpoint 文件使用有界 regular-file no-follow 读取，拒绝 NUL、无效 UTF-8、超限或非 object JSON；`trigger test --expect` 也必须在任何 Detector 调用前校验为 `quiet | activate`。test 不提交 AgenTeam 状态，但命令的外部副作用仍真实发生。human/JSON failure 都保留结构化 code、suggestion、可选 suggested command，以及 Detector 的有界 stderr/stdout 诊断。pending Activation Event 未结算时，Rust authority 拒绝 `run-now`，CLI 只透传该拒绝而不建立第二条执行路径。
 
 Agent-facing CLI 统一使用 `agenteam task`。`task start/stop/runs` 走 canonical `task/*` route，和 legacy Cron handler 只共享进入同一个 Rust Task authority 的小型 adapter；精确 Task ID 操作不读取当前 workspace。`agenteam cron` 仅为 App 内旧脚本继续兼容，不属于 token-authenticated 外部公开面。Task 创建还可用 `--deadline`、`--maxExecutions`、`--aiCanExit` 写入既有 `TaskEndConditions`，不新增结束状态 owner。
 
@@ -275,13 +275,13 @@ agenteam diagnose runtime codex [--workspace=<path>] [--json]    # 别名糖
 两条命令路由到同一个 admin endpoint（`runtime/diagnose` 与 `diagnose/runtime`，handler 一致）。Spawn 一个短命 `codex app-server` 进程，跑 `initialize` + 4 个 RPC（`getAuthStatus` / `experimentalFeature.list` / `mcpServerStatus.list` / `app.list`），结构化返回 `RuntimeDiagnostics`：
 
 - `--workspace=<path>` 让诊断按该 workspace 的 agent `runtimeConfig.envPolicy` 注入 env（共享 `env-utils.resolveAgentEnvPolicy` 做 proxy 字面量校验），结果反映真实会话会看到的状态而不是 baseline
-- `--json` 输出稳定的结构化诊断，便于比较用户终端与 MyAgents Runtime 的实际环境
+- `--json` 输出稳定的结构化诊断，便于比较用户终端与 AgenTeam Runtime 的实际环境
 
 详见 [`multi_agent_runtime.md`](multi_agent_runtime.md) 的“诊断与环境”。
 
 ## Bundle authority 与 launcher 收敛
 
-`npm run build:cli` 只生成 `src-tauri/resources/cli/myagents.cjs`。构建入口在每次 CLI build 前清理该目录的可变 inventory，避免旧 `agenteam.cmd` 等 staging 残留被安装包继续携带。修改 `src/cli/myagents.ts` 后不再 bump 独立 CLI 复制版本；当前 app bundle 自然就是当前 CLI 版本。CLI surface 若改变，仍需同步 `bundled-skills/agenteam-cli/SKILL.md`，并按 system skill 规则 bump `SYSTEM_SKILLS_VERSION`。
+`npm run build:cli` 只生成 `src-tauri/resources/cli/agenteam.cjs`。构建入口在每次 CLI build 前清理该目录的可变 inventory，避免旧 `agenteam.cmd` 等 staging 残留被安装包继续携带。修改 `src/cli/agenteam.ts` 后不再 bump 独立 CLI 复制版本；当前 app bundle 自然就是当前 CLI 版本。CLI surface 若改变，仍需同步 `bundled-skills/agenteam-cli/SKILL.md`，并按 system skill 规则 bump `SYSTEM_SKILLS_VERSION`。
 
 Rust `ensure_launcher()` 由以下边界调用：
 
@@ -289,13 +289,13 @@ Rust `ensure_launcher()` 由以下边界调用：
 2. `start_tab_sidecar_admitted()` 覆盖 Global / legacy instance birth，legacy ensure 的 running-instance fast path 也必须复查；Session lifecycle ensure 入口覆盖 Session create / reuse；失败则拒绝出生或复用；
 3. 应用内 terminal create 在 PTY 出生前执行同一 admission，避免 best-effort startup 失败后从后续 PATH 命中旧 HOME / npm 同名脚本。
 
-reconciler 先确认当前安装树的 bundled Node 与 `cli/myagents.cjs` 都是普通文件，并分别 canonicalize 安装边界、resource root 和两个 leaf；任何中间 symlink / junction 使 root 逃出安装树、或使 Node / CJS 逃出 root 都以 `CLI_BUNDLE_RESOURCES_UNSAFE` fail closed。随后才计算两份确定性 launcher 内容。写入使用同目录 `create_new` 临时文件、flush / fsync、Unix 0755、atomic rename 与目录 fsync；检查和替换不跟随目标 symlink。内容与权限已正确时 no-op。旧完整 JS、旧 cmd、错误内容和 symlink 都被替换；退休的 `.cli-version` 只在 launcher 全部安装成功后删除。
+reconciler 先确认当前安装树的 bundled Node 与 `cli/agenteam.cjs` 都是普通文件，并分别 canonicalize 安装边界、resource root 和两个 leaf；任何中间 symlink / junction 使 root 逃出安装树、或使 Node / CJS 逃出 root 都以 `CLI_BUNDLE_RESOURCES_UNSAFE` fail closed。随后才计算两份确定性 launcher 内容。写入使用同目录 `create_new` 临时文件、flush / fsync、Unix 0755、atomic rename 与目录 fsync；检查和替换不跟随目标 symlink。内容与权限已正确时 no-op。旧完整 JS、旧 cmd、错误内容和 symlink 都被替换；退休的 `.cli-version` 只在 launcher 全部安装成功后删除。
 
 bundle / launcher 缺失或不可写时没有系统 Node、npm 包或旧 HOME payload fallback。错误以 `CLI_BOOTSTRAP_FAILED` 开头，并带稳定 code、stage、path 和重试 / 重装建议。下一次 app 启动或 Sidecar admission 会重新检查真实文件，不依赖内存成功 flag、version marker、watcher 或 repair daemon。
 
 `ADMIN_AGENT_VERSION` 与 `SYSTEM_SKILLS_VERSION` 仍各自管理小助理和版本化 system skills；它们与 CLI bundle authority 是不同生命周期：
 
-- 修改 `bundled-agents/myagents_helper/` 的 CLAUDE.md 或 Skills：bump `ADMIN_AGENT_VERSION`；
+- 修改 `bundled-agents/agenteam_helper/` 的 CLAUDE.md 或 Skills：bump `ADMIN_AGENT_VERSION`；
 - 修改 CLI 命令契约并影响 Agent 使用说明：同步 `bundled-skills/agenteam-cli/SKILL.md`，必要时 bump `SYSTEM_SKILLS_VERSION`；
 - 修改 `SYSTEM_SKILLS` 清单内内容、新增或退休 system skill：继续遵守现有 `SYSTEM_SKILLS_VERSION` 与精确清理规则。
 
@@ -307,7 +307,7 @@ Skill frontmatter 以 Agent Skills 标准为 canonical：作者写在 `metadata.
 
 Task discussion 的产品 Skill 内容身份按 CRLF → LF 后的 UTF-8 文本校验，兼容历史 Windows 安装副本；新 bundled-skills checkout 固定 LF。真实内容修改与来源冒用仍拒绝。Runtime extension 的资源哈希继续校验原始字节，不复用该内容身份哈希。
 
-内容所有权与启停权彼此独立：user scope 的 `SYSTEM_SKILLS` 内容一律由 MyAgents 持有并保持只读，不因是否 `required` 而改变；optional system Skill 仍可按现有策略 enable/disable。project scope 中同 canonical name 的实体 Skill 仍归项目所有，可独立编辑和删除；普通用户 Skill 的 CRUD 不变。
+内容所有权与启停权彼此独立：user scope 的 `SYSTEM_SKILLS` 内容一律由 AgenTeam 持有并保持只读，不因是否 `required` 而改变；optional system Skill 仍可按现有策略 enable/disable。project scope 中同 canonical name 的实体 Skill 仍归项目所有，可独立编辑和删除；普通用户 Skill 的 CRUD 不变。
 
 系统同步成功之后，Runtime 还必须经过全局 Skill integrity admission：Node `global-skill-inventory.ts` 是 builtin / Managed Codex / System Codex 与 Claude Code 工作区兼容链接的唯一运行时 authority，一次完整根扫描同时喂给本次边界需要的 resolver、compiler 与 projection。强冲突证据项保留磁盘但不加载；Required 缺失或 blocked 拒绝 Runtime。Rust Launcher 不建立第二份注册表，只用共享 fixtures 镜像 classifier，并跳过指向全局根的 project junction。完整分类、投影收敛与 mutation-only 只读规则见 `pit_of_success.md#system-skill-sync` 和 `pit_of_success.md#workspace-files`。
 
@@ -318,7 +318,7 @@ Task discussion 的产品 Skill 内容身份按 CRLF → LF 后的 UTF-8 文本�
 ```bash
 # 前置：App 已运行、已开启外部调用，当前进程环境已设置 AGENTEAM_API_TOKEN
 # macOS — 直接调用 app 二进制
-/Applications/MyAgents.app/Contents/MacOS/MyAgents runtime list
+/Applications/AgenTeam.app/Contents/MacOS/AgenTeam runtime list
 
 # canonical 用户入口由 app 启动自动生成
 ~/.agenteam/bin/agenteam status
@@ -421,7 +421,7 @@ session 选择、结构化事件生成与投递确认。
 | `agenteam agent list/show` | 无 | exact Agent ID 是 selector；Project-backed 与历史 extra/orphan 均可发现；只有 Project 选中的 Agent 可为 `isCurrent`；目标 claim conflict 局部失败 |
 | `agenteam session list --agent` | 无 | 只读 `sessions.json` 的 history-visible metadata，按 `lastActiveAt` 倒序；不唤醒、不探测 live、不读 transcript |
 | `agenteam session start --agent` | `send.request` / 可选 `send.result` | Rust 生成 Session/request ID，目标 Sidecar 按 Agent 当前有效配置创建 owned snapshot；Runtime dispatch acceptance 是成功点，CLI receipt 不等待 terminal |
-| `agenteam session send` | `send.request` / 可选 `send.result` | 目标 session 收到 `<myagents-session-event type="send.request">`；只有内部 Session 调用可回投，外部调用固定 one-way；ACK 解析失败或 transport 超时返回 `admission_unconfirmed`，不得假报成功或自动重发 |
+| `agenteam session send` | `send.request` / 可选 `send.result` | 目标 session 收到 `<agenteam-session-event type="send.request">`；只有内部 Session 调用可回投，外部调用固定 one-way；ACK 解析失败或 transport 超时返回 `admission_unconfirmed`，不得假报成功或自动重发 |
 | `agenteam session get` | 无 | 只读合并持久/内存/live transcript；过滤后分页，默认 5、最大 500、正序；只返回 user/assistant 顶层 text，不回退工具/思考 JSON，不创建 turn；owner transport/body 失败只重解析 owner 后重试一次 |
 | `agenteam session watch` | `watch.already_idle` / `watch.completed` / `watch.error` | Rust Management API 先确认目标 live state；目标忙时在目标 Sidecar 注册 pending watch，完成事件确认送达后才 ack 清理；目标已 idle 时调用方立即收到最近结果 |
 
@@ -449,7 +449,7 @@ receipt 的 `messageId` 对应后续 `requestEventId`。
 本地与远端的 Admin 路由都显式传递同一份准入结果派生的 `sourceKind`；本地 start/send handler 不提供默认来源类型，遗漏由类型检查拒绝。外部调用即使直连 Session Sidecar，也不能借用该进程的 Session identity 或建立回投。发布 bundle 回归从普通终端 CLI 与 Global/Session HTTP 入口验证实际下发 envelope，不能只靠直接传入 external 类型的 handler 单测。start/send 的失败诊断只记录 dispatch stage、route、caller kind、code 和 unconfirmed，不记录 token 或 prompt。
 
 事件 prompt 统一由 `src/server/inbox/session-event.ts` 渲染，标签形态为
-`<myagents-session-event ...>`，payload 内部会 neutralize 协议结构标签。新增
+`<agenteam-session-event ...>`，payload 内部会 neutralize 协议结构标签。新增
 session event 类型时必须同时更新该渲染层、目标 Sidecar 处理路径和 CLI help 文案。
 
 ### Agent 网络 selector
@@ -494,9 +494,9 @@ live runtime 未收敛”，不能把当前 Sidecar 的 `config:changed` 当作�
 
 ### 官方 CLI 工具与用户 CLI 工具
 
-MyAgents CLI 同时承载两类“工具”：
+AgenTeam CLI 同时承载两类“工具”：
 
-- 官方 CLI 工具：产品内置、稳定可用，由 MyAgents 自己实现和审核，例如 `agenteam vision analyze`。它们可以出现在设置页「工具箱」和对话工具菜单中，但不属于 MCP，也不受用户 CLI 工具注册表实验开关影响。
+- 官方 CLI 工具：产品内置、稳定可用，由 AgenTeam 自己实现和审核，例如 `agenteam vision analyze`。它们可以出现在设置页「工具箱」和对话工具菜单中，但不属于 MCP，也不受用户 CLI 工具注册表实验开关影响。
 - 用户注册 CLI 工具：用户通过 `agenteam tool add` 注册的自定义 Agent-CLI 工具，受实验室开关控制，并通过 registry 注入新 session prompt。
 
 `vision` 的开关语义与 MCP 类似：设置页全局启用后，对话内工具菜单还可以做 session 级启用；实际可用性还要求「设置 → 工具箱」中选择了支持图片输入的模型。`vision analyze` 只接受当前 workspace 内的本地图片路径；`--prompt` 用于短指令，`--prompt-file` 用于长/多行指令，但同样只按当前 workspace 解析，拒绝 URL、symlink 与逃逸路径。
@@ -541,7 +541,7 @@ Rust 通过 process generation 取得会话和工作区，并用会话已持久�
 
 不受影响：
 - 稳定内置 `agenteam` CLI 能力（cron / task / record / speech / im / widget / runtime 等）仍然注入并可用。
-- 已经存在于 `~/.agenteam/bin` 的工具 shim 不会被删除；门控的是 MyAgents 的注册、管理、自动发现和 `tool-creator` 注入，不是用户磁盘上可执行文件的生命周期。
+- 已经存在于 `~/.agenteam/bin` 的工具 shim 不会被删除；门控的是 AgenTeam 的注册、管理、自动发现和 `tool-creator` 注入，不是用户磁盘上可执行文件的生命周期。
 
 由于系统提示词和 SDK skill 集合只在 session 启动 / pre-warm 时固化，开关变化对已有会话的提示内容不会 retroactive 改写；但实际 `agenteam tool ...` 调用会立即被 Admin API 门控。
 
@@ -621,13 +621,13 @@ Skill 安装目录（`~/.agenteam/skills/<name>/` 或 `<工作区>/.claude/skill
 
 | 问题 | 排查方法 |
 |------|---------|
-| `ECONNREFUSED` | MyAgents GUI 未运行，先启动应用 |
-| `AGENTEAM_PORT not set` | 没有 Session 环境且 Global Sidecar port 不可用；启动 MyAgents / 对应 Session 后重试 |
-| `CLI_BOOTSTRAP_FAILED ... BUNDLE_RESOURCES_MISSING` | 当前安装包的 bundled Node 或 `cli/myagents.cjs` 损坏；更新或重装，不要复制旧 HOME 脚本 |
+| `ECONNREFUSED` | AgenTeam GUI 未运行，先启动应用 |
+| `AGENTEAM_PORT not set` | 没有 Session 环境且 Global Sidecar port 不可用；启动 AgenTeam / 对应 Session 后重试 |
+| `CLI_BOOTSTRAP_FAILED ... BUNDLE_RESOURCES_MISSING` | 当前安装包的 bundled Node 或 `cli/agenteam.cjs` 损坏；更新或重装，不要复制旧 HOME 脚本 |
 | `CLI_BOOTSTRAP_FAILED ... LAUNCHER_*` | HOME launcher 无法原子收敛；检查路径 / 权限 / 占用，关闭占用程序后重试或重启 app |
 | 终端 `agenteam` 找不到 | 场景 2 需要用完整路径或创建 alias，`~/.agenteam/bin` 默认不在 shell PATH |
 | `Management API not available` | Node.js Sidecar 起来了但 Rust Management API 没起 — CLI 会附带 `→ Run: agenteam status` 指引 |
-| `SPEECH_SESSION_REQUIRED` | 必须从拥有 authoritative Session + Workspace 的 MyAgents 会话调用；不要补传 scope 参数 |
+| `SPEECH_SESSION_REQUIRED` | 必须从拥有 authoritative Session + Workspace 的 AgenTeam 会话调用；不要补传 scope 参数 |
 | `SPEECH_JOB_NOT_FOUND` | 该 job 不属于当前 Session 或已不存在；先在同一 Session 运行 `agenteam speech list` |
 | `MyAgents <new-group>` 进了 GUI | app-binary 直调只兼容已发布 group；canonical `agenteam <new-group>` 不受 Rust group 名单约束 |
 

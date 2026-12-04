@@ -27,15 +27,15 @@
 /// model outputs, dropped files, IM attachments, conversions, handoff copies).
 /// New files always go here; see `src/shared/workspaceFilesDir.ts`.
 pub const WORKSPACE_FILES_DIR: &str = "agenteam_files";
-/// The upstream name. Existing workspaces keep it untouched and read-only
-/// compatibility checks accept it; nothing is written there any more.
-#[allow(dead_code)]
+/// The pre-rename name. `legacy_files_dir` moves it to the current name at
+/// startup and read-side resolution maps old references onto the new folder.
 pub const LEGACY_WORKSPACE_FILES_DIR: &str = "myagents_files";
 
 pub mod attachment_export;
 pub mod check_paths;
 pub mod claude_md;
 pub mod crud;
+pub mod legacy_files_dir;
 pub mod delete;
 pub mod download;
 pub mod files_b64;

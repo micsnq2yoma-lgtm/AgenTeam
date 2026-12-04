@@ -12,11 +12,11 @@ function decodeShellText(buffer: Buffer): string {
   return text.trim();
 }
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "runs a workspace file edit with full access and resumes under ordinary approvals",
   async () => {
     const runtime = new AntigravityRuntime();
-    const workspacePath = await mkdtemp(join(tmpdir(), "myagents-agy-full-"));
+    const workspacePath = await mkdtemp(join(tmpdir(), "agenteam-agy-full-"));
     let proc: RuntimeProcess | undefined;
     const options = { workspacePath, sessionId: randomUUID(), scenario: { type: "desktop" as const } };
     const events: UnifiedEvent[] = [];
@@ -43,11 +43,11 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   150_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "approves once, cancels an approval and resumes native history across processes",
   async () => {
     const runtime = new AntigravityRuntime();
-    const workspacePath = await mkdtemp(join(tmpdir(), "myagents-agy-"));
+    const workspacePath = await mkdtemp(join(tmpdir(), "agenteam-agy-"));
     const events: UnifiedEvent[] = [];
     let proc: RuntimeProcess | undefined;
     const marker = randomUUID();
@@ -123,13 +123,13 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   280_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "injects one session-local MCP process and revokes it on resume",
   async () => {
     const { writeFile } = await import("node:fs/promises");
     const runtime = new AntigravityRuntime();
-    const workspacePath = await mkdtemp(join(tmpdir(), "myagents-agy-mcp-"));
-    const fixture = await mkdtemp(join(tmpdir(), "myagents-mcp-server-"));
+    const workspacePath = await mkdtemp(join(tmpdir(), "agenteam-agy-mcp-"));
+    const fixture = await mkdtemp(join(tmpdir(), "agenteam-mcp-server-"));
     const receipt = randomUUID();
     const serverFile = join(fixture, "receipt.cjs");
     const calls = join(fixture, "calls");
@@ -230,7 +230,7 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
   210_000,
 );
 
-it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
+it.skipIf(process.env.AGENTEAM_TEST_AGY !== "1")(
   "asks a native question and scopes an authenticated HTTP tool to one of two sessions",
   async () => {
     const { createServer } = await import("node:http");
@@ -286,7 +286,7 @@ it.skipIf(process.env.MYAGENTS_TEST_AGY !== "1")(
     const address = http.address();
     if (!address || typeof address === "string")
       throw new Error("No HTTP port");
-    const dir = await mkdtemp(join(tmpdir(), "MyAgents ACP 测试 "));
+    const dir = await mkdtemp(join(tmpdir(), "AgenTeam ACP 测试 "));
     const runtime = new AntigravityRuntime();
     const workers: RuntimeProcess[] = [];
     const opts = { workspacePath: dir, scenario: { type: "desktop" as const } };

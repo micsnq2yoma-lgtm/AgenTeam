@@ -21,7 +21,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", package_path.display());
     let package: serde_json::Value = serde_json::from_str(&fs::read_to_string(package_path).expect("package.json")).expect("package.json JSON");
     let sdk = package["dependencies"]["@anthropic-ai/claude-agent-sdk"].as_str().expect("pinned Claude SDK version");
-    println!("cargo:rustc-env=MYAGENTS_CLAUDE_SDK_VERSION={sdk}");
+    println!("cargo:rustc-env=AGENTEAM_CLAUDE_SDK_VERSION={sdk}");
     build_cliproxy::verify_bundle(package["version"].as_str().expect("App version"));
     expose_managed_codex_runtime_lock();
     expose_managed_browser_runtime_lock();
@@ -139,32 +139,32 @@ fn expose_managed_browser_runtime_lock() {
         .and_then(|artifact| artifact.get("entryCount"))
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_RUNTIME_SET={runtime_set}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_REVISION={revision}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_VERSION={browser_version}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_PLAYWRIGHT_MCP_VERSION={playwright_mcp_version}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_PLAYWRIGHT_CORE_VERSION={playwright_core_version}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_RUNTIME_SET={runtime_set}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_REVISION={revision}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_VERSION={browser_version}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_PLAYWRIGHT_MCP_VERSION={playwright_mcp_version}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_PLAYWRIGHT_CORE_VERSION={playwright_core_version}");
     println!(
-        "cargo:rustc-env=MYAGENTS_BROWSER_ARTIFACT_SOURCE_URL={}",
+        "cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_SOURCE_URL={}",
         artifact_string("sourceUrl")
     );
     println!(
-        "cargo:rustc-env=MYAGENTS_BROWSER_ARTIFACT_URL={}",
+        "cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_URL={}",
         artifact_string("url")
     );
     println!(
-        "cargo:rustc-env=MYAGENTS_BROWSER_ARTIFACT_SHA256={}",
+        "cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_SHA256={}",
         artifact_string("sha256")
     );
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_ARTIFACT_SIZE={archive_size}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_UNPACKED_SIZE={unpacked_size}");
-    println!("cargo:rustc-env=MYAGENTS_BROWSER_ENTRY_COUNT={entry_count}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_ARTIFACT_SIZE={archive_size}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_UNPACKED_SIZE={unpacked_size}");
+    println!("cargo:rustc-env=AGENTEAM_BROWSER_ENTRY_COUNT={entry_count}");
     println!(
-        "cargo:rustc-env=MYAGENTS_BROWSER_ARCHIVE_ROOT={}",
+        "cargo:rustc-env=AGENTEAM_BROWSER_ARCHIVE_ROOT={}",
         artifact_string("archiveRoot")
     );
     println!(
-        "cargo:rustc-env=MYAGENTS_BROWSER_EXECUTABLE_RELATIVE_PATH={}",
+        "cargo:rustc-env=AGENTEAM_BROWSER_EXECUTABLE_RELATIVE_PATH={}",
         artifact_string("executableRelativePath")
     );
 }
@@ -301,8 +301,8 @@ fn expose_managed_codex_runtime_lock() {
     }
     let runtime_set = format!("codex-{version}");
 
-    println!("cargo:rustc-env=MYAGENTS_MANAGED_CODEX_VERSION={version}");
-    println!("cargo:rustc-env=MYAGENTS_MANAGED_CODEX_RUNTIME_SET={runtime_set}");
+    println!("cargo:rustc-env=AGENTEAM_MANAGED_CODEX_VERSION={version}");
+    println!("cargo:rustc-env=AGENTEAM_MANAGED_CODEX_RUNTIME_SET={runtime_set}");
 }
 
 fn is_canonical_runtime_version(version: &str) -> bool {

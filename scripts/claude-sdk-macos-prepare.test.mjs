@@ -12,7 +12,7 @@ const version = '0.3.308';
 const packageName = arch => `@anthropic-ai/claude-agent-sdk-darwin-${arch}`;
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'myagents sdk prepare '));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam sdk prepare '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'tools'));

@@ -11,7 +11,7 @@ use std::path::Path;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::app_dirs::myagents_data_dir;
+use crate::app_dirs::agenteam_data_dir;
 
 use super::path_safety::{sanitize_filename, validate_external_read_path};
 
@@ -27,7 +27,7 @@ pub struct PreparedUserImageAttachment {
     pub mime_type: String,
     pub size_bytes: u64,
     /// Relative path under `~/.agenteam/attachments/`, suitable for
-    /// `myagents-resource://attachment/<relativePath>`.
+    /// `agenteam-resource://attachment/<relativePath>`.
     pub relative_path: String,
 }
 
@@ -144,7 +144,7 @@ async fn prepare_one_user_image_attachment(
         ));
     }
 
-    let Some(data_dir) = myagents_data_dir() else {
+    let Some(data_dir) = agenteam_data_dir() else {
         return Err(make_err(
             "storage_unavailable",
             "AgenTeam data directory is unavailable".to_string(),

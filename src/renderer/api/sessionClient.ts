@@ -104,7 +104,7 @@ export interface SessionMetadata {
     mcpEnabledServers?: string[];
     /** Snapshot Claude cc-plugin enabled list. */
     enabledPluginIds?: string[];
-    /** Snapshot MyAgents official CLI tool enabled list. */
+    /** Snapshot AgenTeam official CLI tool enabled list. */
     enabledOfficialToolIds?: OfficialToolId[];
     knowledgeBaseIds?: string[];
     providerId?: string;

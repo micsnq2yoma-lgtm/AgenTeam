@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { InteractionScenario } from './system-prompt';
 
 vi.mock('./utils/cli-tools-registry', () => ({
-  getUserToolsPromptSection: () => '<myagents-user-tools>registered</myagents-user-tools>',
+  getUserToolsPromptSection: () => '<agenteam-user-tools>registered</agenteam-user-tools>',
 }));
 vi.mock('./capabilities/catalog-service', () => ({
   getCapabilityCatalogPromptSection: () => '<agenteam-capability-catalog>catalog</agenteam-capability-catalog>',
@@ -51,18 +51,18 @@ describe('buildCliToolsAppend', () => {
   it('keeps stable CLI capabilities while user-registered tools are gated off', () => {
     const text = buildCliToolsAppend({ type: 'desktop' }, { includeUserTools: false });
 
-    expect(text).toContain('<myagents-cli-task-automation>');
+    expect(text).toContain('<agenteam-cli-task-automation>');
     expect(text).toContain('agenteam-task-automation');
     expect(text).toContain('agenteam task readme');
-    expect(text).not.toContain('<myagents-cli-cron>');
-    expect(text).toContain('<myagents-cli-goal>');
-    expect(text).toContain('<myagents-cli-record>');
+    expect(text).not.toContain('<agenteam-cli-cron>');
+    expect(text).toContain('<agenteam-cli-goal>');
+    expect(text).toContain('<agenteam-cli-record>');
     expect(text).toContain('agenteam record create');
     expect(text).not.toContain('agenteam thought create');
     expect(text).toContain('agenteam goal --help');
     expect(text).toContain('goal-objective.txt');
     expect(text).toContain('system\ntemp files are both accepted');
-    expect(text).not.toContain('<myagents-user-tools>');
+    expect(text).not.toContain('<agenteam-user-tools>');
     expect(text.toLowerCase()).not.toContain('anydoc');
   });
 
@@ -76,8 +76,8 @@ describe('buildCliToolsAppend', () => {
       { includeUserTools: false },
     );
 
-    expect(imText).toContain('<myagents-cli-goal>');
-    expect(channelText).toContain('<myagents-cli-goal>');
+    expect(imText).toContain('<agenteam-cli-goal>');
+    expect(channelText).toContain('<agenteam-cli-goal>');
     expect(imText).toContain('目标模式');
     expect(channelText).toContain('设立目标');
   });
@@ -96,13 +96,13 @@ describe('buildCliToolsAppend', () => {
       { includeUserTools: false },
     );
 
-    expect(cronText).not.toContain('<myagents-cli-goal>');
+    expect(cronText).not.toContain('<agenteam-cli-goal>');
     expect(cronText).not.toContain('agenteam goal create');
-    expect(cronText).toContain('<myagents-cli-task-exit>');
+    expect(cronText).toContain('<agenteam-cli-task-exit>');
     expect(cronText).toContain('agenteam task exit');
-    expect(imGroupText).not.toContain('<myagents-cli-goal>');
+    expect(imGroupText).not.toContain('<agenteam-cli-goal>');
     expect(imGroupText).not.toContain('agenteam goal create');
-    expect(agentChannelGroupText).not.toContain('<myagents-cli-goal>');
+    expect(agentChannelGroupText).not.toContain('<agenteam-cli-goal>');
     expect(agentChannelGroupText).not.toContain('agenteam goal create');
   });
 
@@ -115,7 +115,7 @@ describe('buildCliToolsAppend', () => {
       { type: 'agent-channel', platform: 'dingtalk', sourceType: 'private' },
     ];
     for (const scenario of scenarios) {
-      expect(buildCliToolsAppend(scenario)).toContain('<myagents-cli-record>');
+      expect(buildCliToolsAppend(scenario)).toContain('<agenteam-cli-record>');
     }
   });
 
@@ -128,10 +128,10 @@ describe('buildCliToolsAppend', () => {
     ];
     for (const scenario of scenarios) {
       const text = buildCliToolsAppend(scenario);
-      expect(text).not.toContain('<myagents-cli-record>');
+      expect(text).not.toContain('<agenteam-cli-record>');
       expect(text).not.toContain('agenteam record create');
       if (scenario.type === 'im' || scenario.type === 'agent-channel') {
-        expect(text).not.toContain('<myagents-cli-im-media>');
+        expect(text).not.toContain('<agenteam-cli-im-media>');
       }
     }
   });
@@ -139,13 +139,13 @@ describe('buildCliToolsAppend', () => {
   it('includes user-registered CLI tools only when explicitly enabled', () => {
     const text = buildCliToolsAppend({ type: 'desktop' }, { includeUserTools: true });
 
-    expect(text).toContain('<myagents-user-tools>registered</myagents-user-tools>');
+    expect(text).toContain('<agenteam-user-tools>registered</agenteam-user-tools>');
   });
 
   it('does not inject official image understanding by default', () => {
     const text = buildCliToolsAppend({ type: 'desktop' }, { includeUserTools: false });
 
-    expect(text).not.toContain('<myagents-cli-vision>');
+    expect(text).not.toContain('<agenteam-cli-vision>');
   });
 
   it('injects official image understanding when the session enables it', () => {
@@ -154,7 +154,7 @@ describe('buildCliToolsAppend', () => {
       { includeUserTools: false, enabledOfficialToolIds: [IMAGE_UNDERSTANDING_TOOL_ID] },
     );
 
-    expect(text).toContain('<myagents-cli-vision>');
+    expect(text).toContain('<agenteam-cli-vision>');
     expect(text).toContain('agenteam vision analyze');
     expect(text).toContain('--prompt-file');
     expect(text).toContain('[Unsupported Image]');
@@ -169,7 +169,7 @@ describe('buildCliToolsAppend', () => {
       { includeUserTools: false, enabledOfficialToolIds: [SPEECH_RECOGNITION_TOOL_ID] },
     );
 
-    expect(text).toContain('<myagents-cli-speech>');
+    expect(text).toContain('<agenteam-cli-speech>');
     expect(text).toContain('agenteam-speech-recognition');
     expect(text).toContain('agenteam speech --help');
     expect(text).toContain('automatically binds');
@@ -181,15 +181,15 @@ describe('buildCliToolsAppend', () => {
       { type: 'desktop' },
       { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
     );
-    expect(desktop).toContain('<myagents-cli-mail>');
+    expect(desktop).toContain('<agenteam-cli-mail>');
     expect(desktop).toContain('agenteam-mail');
     expect(desktop).toContain('never sends');
 
     expect(buildCliToolsAppend({ type: 'desktop' }, { includeUserTools: false, enabledOfficialToolIds: [] }))
-      .not.toContain('<myagents-cli-mail>');
+      .not.toContain('<agenteam-cli-mail>');
     expect(buildCliToolsAppend(
       { type: 'cron', taskId: 't', intervalMinutes: 60, aiCanExit: false } as never,
       { includeUserTools: false, enabledOfficialToolIds: [MAIL_TOOL_ID] },
-    )).not.toContain('<myagents-cli-mail>');
+    )).not.toContain('<agenteam-cli-mail>');
   });
 });

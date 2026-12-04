@@ -1,4 +1,4 @@
-; Simplified Chinese language file for MyAgents NSIS Installer
+; Simplified Chinese language file for AgenTeam NSIS Installer
 ; Custom translations for reinstall page
 
 LangString addOrReinstall ${LANG_SIMPCHINESE} "重新安装"

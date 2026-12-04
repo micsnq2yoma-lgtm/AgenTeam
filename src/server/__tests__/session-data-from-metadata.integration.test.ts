@@ -12,7 +12,7 @@ let originalUserProfile: string | undefined;
 let store: SessionStoreModule;
 
 beforeAll(async () => {
-  home = mkdtempSync(join(tmpdir(), 'myagents-session-data-from-metadata-'));
+  home = mkdtempSync(join(tmpdir(), 'agenteam-session-data-from-metadata-'));
   originalHome = process.env.HOME;
   originalUserProfile = process.env.USERPROFILE;
   process.env.HOME = home;

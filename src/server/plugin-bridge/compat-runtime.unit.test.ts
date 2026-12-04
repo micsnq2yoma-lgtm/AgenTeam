@@ -55,7 +55,7 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
     completePendingDispatch(body.requestId, [{ text: 'done' }]);
     await vi.advanceTimersByTimeAsync(TERMINAL_DELIVERY_DEADLINE_MS + 1);
     expect(result).toMatchObject({ deliveryOutcome: 'unknown' });
-    expect(ctx).toMatchObject({ MyAgentsDeliveryMode: 'tool_only' });
+    expect(ctx).toMatchObject({ AgenTeamDeliveryMode: 'tool_only' });
     // Releasing the test's vendor I/O is cleanup, not what settles the wrapper.
     renderer.resolve();
     await completion;

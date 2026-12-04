@@ -106,7 +106,7 @@
 <a id="process_cmd"></a>
 ## `process_cmd` (`src-tauri/src/process_cmd.rs`)
 
-**Problem.** Windows 上 GUI 应用（Tauri）直接启动子进程（node.exe Sidecar / Plugin Bridge / npm install）会弹出黑色控制台窗口。长生命周期 Node 进程还会创建 SDK / MCP 后代；如果所有者只保存直接 `Child`，正常退出时只能按 argv 猜测哪些后代属于 MyAgents，既可能漏掉后代，也可能误杀同机的外部进程。在 Windows 上先启动再调用 `taskkill /T`，还会留下 wrapper 提前退出、Job Object 尚未绑定的竞态窗口。
+**Problem.** Windows 上 GUI 应用（Tauri）直接启动子进程（node.exe Sidecar / Plugin Bridge / npm install）会弹出黑色控制台窗口。长生命周期 Node 进程还会创建 SDK / MCP 后代；如果所有者只保存直接 `Child`，正常退出时只能按 argv 猜测哪些后代属于 AgenTeam，既可能漏掉后代，也可能误杀同机的外部进程。在 Windows 上先启动再调用 `taskkill /T`，还会留下 wrapper 提前退出、Job Object 尚未绑定的竞态窗口。
 
 **Surface.** `crate::process_cmd::new(program)` 返回已注入 Windows `CREATE_NO_WINDOW` 的 `Command`；`crate::process_cmd::spawn_tree(&mut command)` 为会创建后代的长生命周期进程返回 `ChildTree`；`ChildTree::kill_and_wait()` force-stop exact tree 并最多等待 10 秒确认退出；`crate::process_cmd::settle_tree(child, natural_grace)` 先允许调用方定义的 cooperative / natural grace，再统一落到同一个 bounded force-stop。
 
@@ -114,9 +114,9 @@
 
 **Don't.** 不要直接使用 `std::process::Command::new()`；Sidecar / Plugin Bridge 也不能直接 `.spawn()`。启动恢复通过 `process_cleanup::kill_stale_startup_processes()` 验证数据目录和已退出的进程 owner。命令行和安装路径匹配仅用于更新器的残留进程检查。正常 shutdown 由持有 `ChildTree` 的 owner 终止进程。
 
-macOS 原生 Cmd+Q、应用菜单 Quit 和 Dock Quit 必须先投影为可取消的 `RunEvent::ExitRequested`，再复用 App 的确认、录音落盘和精确资源清理。当前 Tao / tauri-runtime-wry 的成对源码补丁见 [`vendor/tao/MYAGENTS_PATCH.md`](../../vendor/tao/MYAGENTS_PATCH.md)；上游 `applicationWillTerminate` / `RunEvent::Exit` 已处于不可取消阶段，不能作为补救清理入口。不要只替换 Quit 菜单，因为 Dock 等同根原生入口仍会绕过。`npm run test:native:quit` 用隔离 AppKit 实例覆盖请求、取消后重发、回调内请求、最后窗口与显式退出/重启码；强杀与 OS 强制终止不在正常退出保证内。
+macOS 原生 Cmd+Q、应用菜单 Quit 和 Dock Quit 必须先投影为可取消的 `RunEvent::ExitRequested`，再复用 App 的确认、录音落盘和精确资源清理。当前 Tao / tauri-runtime-wry 的成对源码补丁见 [`vendor/tao/AGENTEAM_PATCH.md`](../../vendor/tao/AGENTEAM_PATCH.md)；上游 `applicationWillTerminate` / `RunEvent::Exit` 已处于不可取消阶段，不能作为补救清理入口。不要只替换 Quit 菜单，因为 Dock 等同根原生入口仍会绕过。`npm run test:native:quit` 用隔离 AppKit 实例覆盖请求、取消后重发、回调内请求、最后窗口与显式退出/重启码；强杀与 OS 强制终止不在正常退出保证内。
 
-`myagents-document-worker` 同样走 `process_cmd::new()` + `spawn_tree()`，但它是一 job 一进程的 App-owned 隔离边界，不属于 Sidecar。Manager 必须同时保留 `ChildTree`、stdin 和 active `(jobId, generation)`；4-byte big-endian length + JSON frame 上限 1 MiB，clean EOF 与截断 prefix/payload 必须分开处理，terminal identity 不匹配一律按协议失败。密码不进入 argv/env：只在 start frame 中出现，序列化/接收 buffer 写完即 zeroize。取消先发 exact generation frame，给 Worker 15 秒 cooperative settlement；App shutdown 使用 10 秒 cooperative settlement；超时后 force-stop retained tree，并最多再等 10 秒确认 exact tree 已退出。完整协议见 `document_processing.md`。
+`agenteam-document-worker` 同样走 `process_cmd::new()` + `spawn_tree()`，但它是一 job 一进程的 App-owned 隔离边界，不属于 Sidecar。Manager 必须同时保留 `ChildTree`、stdin 和 active `(jobId, generation)`；4-byte big-endian length + JSON frame 上限 1 MiB，clean EOF 与截断 prefix/payload 必须分开处理，terminal identity 不匹配一律按协议失败。密码不进入 argv/env：只在 start frame 中出现，序列化/接收 buffer 写完即 zeroize。取消先发 exact generation frame，给 Worker 15 秒 cooperative settlement；App shutdown 使用 10 秒 cooperative settlement；超时后 force-stop retained tree，并最多再等 10 秒确认 exact tree 已退出。完整协议见 `document_processing.md`。
 
 **例外（已内联处理或不适用）：**
 - `#[cfg(windows)]` 守卫内的系统工具命令（taskkill / powershell）
@@ -418,7 +418,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 
 **Surface.**
 - `withLogContext({ sessionId, tabId, turnId, runtime, requestId, ownerId }, fn)` (`src/server/logger-context.ts`) —— 进入 ALS frame
-- HTTP 中间件从 `X-MyAgents-Tab-Id` / `x-myagents-log-session-id` 头自动起 frame；Renderer 通用请求入口只补日志关联，不写 CLI 执行身份。CLI 日志沿用 `x-myagents-session-id` 回退，其 scope 准入独立校验
+- HTTP 中间件从 `X-AgenTeam-Tab-Id` / `x-agenteam-log-session-id` 头自动起 frame；Renderer 通用请求入口只补日志关联，不写 CLI 执行身份。CLI 日志沿用 `x-agenteam-session-id` 回退，其 scope 准入独立校验
 - SDK turn 用 module-level 的 ambient TLS（`Map<sessionId|ownerId, LogContext>`，**不是** singleton）—— 因为 persistent `messageGenerator` 会 yield 出 ALS frame
 - Runtime adapter 在事件处理路径外层包 `withLogContext({ runtime })`
 - `LogEntry` schema 增 6 个可选 correlation 字段；`console.*` capture 自动注入
@@ -442,7 +442,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 <a id="deferredinitstate"></a>
 ## `DeferredInitState` + readiness endpoints
 
-**Problem.** 单一 `healthy` 信号让 renderer 在 sidecar deferred init 还在跑时就以为可用——首次发消息卡住、route 用 `await __myagentsDeferredInit` 无限等。
+**Problem.** 单一 `healthy` 信号让 renderer 在 sidecar deferred init 还在跑时就以为可用——首次发消息卡住、route 用 `await __agenteamDeferredInit` 无限等。
 
 **Surface.**
 - `DeferredInitState` 状态机（`src/server/readiness-state.ts`）：`pending → phase(<name>) → ready` 或 `→ failed { phase, error, retryable }`
@@ -463,7 +463,7 @@ ConfigProvider 的 `config/projects/providers/apiKeys/verifyStatus` 属于一个
 
 **Don't.**
 - 把 readiness 等同于 liveness
-- 新加 route 用 `await __myagentsDeferredInit`（已下线）
+- 新加 route 用 `await __agenteamDeferredInit`（已下线）
 - Renderer loading 挂 `/health`
 
 ---

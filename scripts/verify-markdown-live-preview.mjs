@@ -218,7 +218,7 @@ try {
  await page.evaluate(()=>document.querySelector('.md-editor-shell').style.width='300px');
  await trigger.click();await page.getByRole('navigation',{name:'目录'}).waitFor();await page.waitForTimeout(150);
  assert.ok(await page.locator('.md-outline-popover').evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight}),'Outline overflowed narrow viewport');
- await page.screenshot({path:'/tmp/myagents-markdown-outline-'+(process.argv[2]??'chromium')+'.png'});
+ await page.screenshot({path:'/tmp/agenteam-markdown-outline-'+(process.argv[2]??'chromium')+'.png'});
  await page.setViewportSize({width:900,height:700});
  const prefixed='# Top\n\n'+('body\n\n'.repeat(25))+'  ## Indented\n\n'+('body\n\n'.repeat(25))+'> Quoted\n> ===\n\n'+('body\n\n'.repeat(30));
  await page.evaluate(doc=>window.mount(doc),prefixed);

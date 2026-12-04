@@ -300,7 +300,7 @@
     "watchingAppWindow": "小 T · 正在看 {{appName}} — {{windowTitle}}",
     "chrome": {
       "openPetSettings": "打开桌面宠物设置",
-      "openInMyAgents": "在 AgenTeam 中打开（新 Tab 接上这条会话）",
+      "openInAgenTeam": "在 AgenTeam 中打开（新 Tab 接上这条会话）",
       "closeEsc": "关闭（Esc）"
     },
     "connecting": "正在连接 {{workspace}}…",

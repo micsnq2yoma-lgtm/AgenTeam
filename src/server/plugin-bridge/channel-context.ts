@@ -20,7 +20,7 @@ export function normalizePluginMessage(
   const selfId = lark
     ? str(ctx.BotOpenId)
     : wx
-      ? str(ctx.MyAgentsSelfId)
+      ? str(ctx.AgenTeamSelfId)
       : wecom
         ? str(frame?.body?.aibotid)
         : null;
@@ -38,14 +38,14 @@ export function normalizePluginMessage(
       "",
   );
   const timestamp =
-    wx || qq ? ctx.Timestamp : lark ? ctx.MyAgentsSourceSentAt : null;
+    wx || qq ? ctx.Timestamp : lark ? ctx.AgenTeamSourceSentAt : null;
   const date =
     typeof timestamp === "number" && Number.isFinite(timestamp)
       ? new Date(timestamp)
       : null;
   const contextData = emptyChannelContextData();
-  if (lark && Array.isArray(ctx.MyAgentsMentions))
-    contextData.mentions = ctx.MyAgentsMentions.map((raw) => {
+  if (lark && Array.isArray(ctx.AgenTeamMentions))
+    contextData.mentions = ctx.AgenTeamMentions.map((raw) => {
       const item = raw as Record<string, unknown>;
       return {
         id: str(item.openId),
@@ -160,7 +160,7 @@ export function normalizePluginMessage(
     sourceMetadata: {
       contextData,
       configuredInstructions: lark
-        ? str(ctx.MyAgentsConfiguredInstructions)
+        ? str(ctx.AgenTeamConfiguredInstructions)
         : null,
       platformMessageId: str(
         wx
@@ -191,12 +191,12 @@ export function normalizePluginMessage(
       selfName: null,
       selfUsername: null,
       mentionsSelf:
-        typeof ctx.MyAgentsMentionsSelf === "boolean"
-          ? ctx.MyAgentsMentionsSelf
+        typeof ctx.AgenTeamMentionsSelf === "boolean"
+          ? ctx.AgenTeamMentionsSelf
           : null,
       replyToSelf:
-        typeof ctx.MyAgentsReplyToSelf === "boolean"
-          ? ctx.MyAgentsReplyToSelf
+        typeof ctx.AgenTeamReplyToSelf === "boolean"
+          ? ctx.AgenTeamReplyToSelf
           : null,
       threadId: str(ctx.MessageThreadId ?? ctx.threadId),
       parentId: qq ? str(ctx.QQGuildId) : null,

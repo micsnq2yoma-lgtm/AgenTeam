@@ -6,7 +6,7 @@ use super::NetworkError;
 use super::account::AccountOperation;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
-use myagents_agent_network_protocol::{budget, PeerBinding};
+use agenteam_agent_network_protocol::{budget, PeerBinding};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -154,7 +154,7 @@ impl AccountVerifier {
                 budget("tokenSeconds"),
             )
             .await?;
-        myagents_agent_network_protocol::validate_access(&value).map_err(|_| invalid_token())?;
+        agenteam_agent_network_protocol::validate_access(&value).map_err(|_| invalid_token())?;
         let access: AccessClaims = serde_json::from_value(value).map_err(|_| invalid_token())?;
         self.own_scope(&access)?;
         Ok(access)
@@ -178,7 +178,7 @@ impl AccountVerifier {
                 budget("tokenSeconds"),
             )
             .await?;
-        myagents_agent_network_protocol::validate_bootstrap(&value).map_err(|_| invalid_token())?;
+        agenteam_agent_network_protocol::validate_bootstrap(&value).map_err(|_| invalid_token())?;
         let object = value.as_object_mut().ok_or_else(invalid_token)?;
         let network_url = object
             .remove("networkUrl")
@@ -210,7 +210,7 @@ impl AccountVerifier {
                 budget("certificateSeconds") + budget("clockSkewSeconds"),
             )
             .await?;
-        myagents_agent_network_protocol::validate_signed_peer(&value)
+        agenteam_agent_network_protocol::validate_signed_peer(&value)
             .map_err(|_| invalid_token())?;
         let binding: PeerBinding =
             serde_json::from_value(value["binding"].clone()).map_err(|_| invalid_token())?;
@@ -505,7 +505,7 @@ mod tests {
         header.kid = Some("isolated-key".into());
         let token = jsonwebtoken::encode(&header, &claims, &key).unwrap();
         let value = verify_with_keys(issuer, audience, typ, 300, &token, &keys).unwrap();
-        myagents_agent_network_protocol::validate_access(&value).unwrap();
+        agenteam_agent_network_protocol::validate_access(&value).unwrap();
         // Typed execution projection must still accept and require the verified
         // wire claims, including those it does not read after verification.
         let access: AccessClaims = serde_json::from_value(value.clone()).unwrap();
@@ -566,7 +566,7 @@ mod tests {
             &keys,
         )
         .unwrap();
-        assert!(myagents_agent_network_protocol::validate_access(&value).is_err());
+        assert!(agenteam_agent_network_protocol::validate_access(&value).is_err());
     }
     #[test]
     fn network_jwks_rejects_private_material_duplicates_and_alternate_algorithms() {

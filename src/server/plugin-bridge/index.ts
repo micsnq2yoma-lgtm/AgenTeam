@@ -95,7 +95,7 @@ import { parseArgs } from 'util';
 //
 // 3. Official Lark same-chat queue lifecycle (v2026.7.9)
 //    The plugin serializes each account+chat/thread task until the entire AI
-//    reply and CardKit delivery finish. MyAgents already has a bounded Rust
+//    reply and CardKit delivery finish. AgenTeam already has a bounded Rust
 //    ingress queue plus request-scoped ReplyRouter ownership, so that private
 //    queue turns normal follow-ups into head-of-line blocking. The narrow
 //    structural patch below advances only after Bridge→Rust admission while
@@ -569,8 +569,8 @@ async function loadPlugin() {
       const send = await import(pathToFileURL(`${pluginDir}/node_modules/${entryModule}/src/messaging/outbound/send.js`).href);
       const interactive = await import(pathToFileURL(`${pluginDir}/node_modules/openclaw/plugin-sdk/plugin-runtime.js`).href);
       if (typeof send.sendCardFeishu === 'function' && typeof send.updateCardFeishu === 'function') {
-        const registration = interactive.registerPluginInteractiveHandler('myagents', {
-          channel: 'feishu', namespace: 'myagents_question',
+        const registration = interactive.registerPluginInteractiveHandler('agenteam', {
+          channel: 'feishu', namespace: 'agenteam_question',
           handler: (context: LarkQuestionContext) => forwardLarkQuestion(context, async response => {
             const result = await cancellableFetch(`http://127.0.0.1:${rustPort}/api/im-bridge/question-response`, {
               method: 'POST', headers: { 'Content-Type': 'application/json' },

@@ -40,7 +40,7 @@ function renderMenu(overrides: Partial<ComponentProps<typeof SessionMenuButton>>
         sessionId={SESSION_ID}
         runtime="claude-code"
         sessionTitle="Test session"
-        workspacePath="/Users/zhihu/Documents/project/MyAgents"
+        workspacePath="/Users/zhihu/Documents/project/AgenTeam"
         boundChannel={null}
         availableChannels={[]}
         deleteProtected={false}
@@ -90,7 +90,7 @@ describe('SessionMenuButton', () => {
           runtime="codex"
           runtimeSource="system-cli"
           sessionTitle="Test session"
-          workspacePath="/Users/zhihu/Documents/project/MyAgents"
+          workspacePath="/Users/zhihu/Documents/project/AgenTeam"
           boundChannel={null}
           availableChannels={[]}
           deleteProtected={false}
@@ -201,7 +201,7 @@ describe('SessionMenuButton', () => {
         agentId: groupTarget.agentId,
         channelId: groupTarget.channelId,
         sessionKey: groupTarget.sessionKey,
-        workspacePath: '/Users/zhihu/Documents/project/MyAgents',
+        workspacePath: '/Users/zhihu/Documents/project/AgenTeam',
       });
     });
   });

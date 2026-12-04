@@ -4,7 +4,7 @@
  *
  * The standalone SDK `forkSession()` copies the source transcript into a new session with
  * raw record UUIDs remapped (fresh), preserving order + the parentUuid chain. Queued
- * input aliases in getSessionMessages can remain unchanged; they are not native user anchors. Our MyAgents
+ * input aliases in getSessionMessages can remain unchanged; they are not native user anchors. Our AgenTeam
  * store keeps the OLD (source) sdkUuids on the copied rows, so after an eager fork those
  * anchors no longer resolve against the fork's transcript (fork-internal rewind would break).
  *

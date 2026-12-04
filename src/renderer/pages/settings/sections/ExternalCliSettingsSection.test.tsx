@@ -43,7 +43,7 @@ describe('ExternalCliSettingsSection', () => {
       if (command === 'cmd_get_external_cli_access') {
         return {
           enabled: false,
-          launcherPath: '/Applications/MyAgents/myagents',
+          launcherPath: '/Applications/AgenTeam/agenteam',
           skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: true,
         };
@@ -53,7 +53,7 @@ describe('ExternalCliSettingsSection', () => {
           enabled: true,
           token: 'mae_test_token',
           createdAt: '2026-09-19T00:00:00.000Z',
-          launcherPath: '/Applications/MyAgents/myagents',
+          launcherPath: '/Applications/AgenTeam/agenteam',
           skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
           skillReady: true,
         };
@@ -65,7 +65,7 @@ describe('ExternalCliSettingsSection', () => {
   it('refreshes from the Rust authority when another window changes access', async () => {
     mocks.invoke.mockResolvedValueOnce({
       enabled: false,
-      launcherPath: '/Applications/MyAgents/myagents',
+      launcherPath: '/Applications/AgenTeam/agenteam',
       skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
       skillReady: true,
     });
@@ -79,7 +79,7 @@ describe('ExternalCliSettingsSection', () => {
       enabled: true,
       token: 'mae_from_other_window',
       createdAt: '2026-09-19T00:00:00.000Z',
-      launcherPath: '/Applications/MyAgents/myagents',
+      launcherPath: '/Applications/AgenTeam/agenteam',
       skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
       skillReady: true,
     });
@@ -105,7 +105,7 @@ describe('ExternalCliSettingsSection', () => {
     mocks.invoke
       .mockResolvedValueOnce({
         enabled: false,
-        launcherPath: '/Applications/MyAgents/myagents',
+        launcherPath: '/Applications/AgenTeam/agenteam',
         skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
         skillReady: true,
       })
@@ -113,7 +113,7 @@ describe('ExternalCliSettingsSection', () => {
         enabled: true,
         token: 'mae_missed_event',
         createdAt: '2026-09-19T00:00:00.000Z',
-        launcherPath: '/Applications/MyAgents/myagents',
+        launcherPath: '/Applications/AgenTeam/agenteam',
         skillPath: '/Users/test/.agenteam/external-agenteam-cli/SKILL.md',
         skillReady: true,
       });

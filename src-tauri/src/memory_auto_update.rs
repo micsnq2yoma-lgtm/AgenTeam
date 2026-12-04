@@ -915,10 +915,10 @@ fn collect_candidates(
     config: &MemoryAutoUpdateConfig,
     summary: &mut MemoryAutoUpdateBatchSummary,
 ) -> Vec<SessionCandidate> {
-    let Some(myagents_dir) = crate::app_dirs::myagents_data_dir() else {
+    let Some(agenteam_dir) = crate::app_dirs::agenteam_data_dir() else {
         return vec![];
     };
-    let sessions_path = myagents_dir.join("sessions.json");
+    let sessions_path = agenteam_dir.join("sessions.json");
     let sessions_content = match std::fs::read_to_string(&sessions_path) {
         Ok(content) => content,
         Err(_) => return vec![],
@@ -958,7 +958,7 @@ fn collect_candidates(
         // fails open, covering a durable append whose metadata write failed.
         let metadata = Value::Object(session.other.clone());
         let format = match crate::session_transcript::session_format(
-            &myagents_dir,
+            &agenteam_dir,
             &session.id,
             Some(&metadata),
         ) {
@@ -968,7 +968,7 @@ fn collect_candidates(
             ) => format,
             _ => continue,
         };
-        let jsonl_path = myagents_dir
+        let jsonl_path = agenteam_dir
             .join(
                 if format == crate::session_transcript::TranscriptFormat::V2 {
                     "sessions-v2"
@@ -1264,7 +1264,7 @@ async fn update_successful_completion<R: Runtime>(
 ) {
     let agent_id = agent_id.to_string();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        let config_path = crate::app_dirs::myagents_data_dir()
+        let config_path = crate::app_dirs::agenteam_data_dir()
             .ok_or("No data dir")?
             .join("config.json");
         with_config_lock(&config_path, true, |config| {
@@ -1420,6 +1420,9 @@ fn is_automatic_user_text(text: &str) -> bool {
                 "HEARTBEAT"
                     | "CRON_TASK"
                     | "LOCAL_COMMAND_OUTPUT"
+                    | "agenteam-session-event"
+                    | "agenteam-space-issue"
+                    // Pre-rename spellings in stored transcripts.
                     | "myagents-session-event"
                     | "myagents-space-issue"
             )
@@ -1791,6 +1794,13 @@ mod tests {
         assert!(is_automatic_user_text(
             "<system-reminder><LOCAL_COMMAND_OUTPUT>local</LOCAL_COMMAND_OUTPUT></system-reminder><local-command-stdout>cost output</local-command-stdout>"
         ));
+        assert!(is_automatic_user_text(
+            "<system-reminder><agenteam-session-event type=\"watch.completed\">result</agenteam-session-event></system-reminder>"
+        ));
+        assert!(is_automatic_user_text(
+            "<system-reminder><agenteam-space-issue>issue</agenteam-space-issue></system-reminder>"
+        ));
+        // Transcripts written before the rename stay automatic.
         assert!(is_automatic_user_text(
             "<system-reminder><myagents-session-event type=\"watch.completed\">result</myagents-session-event></system-reminder>"
         ));

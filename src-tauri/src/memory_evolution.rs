@@ -499,11 +499,11 @@ async fn backfill_system_maintenance_session_markers(
         return Ok(0);
     }
 
-    let myagents_dir = crate::app_dirs::myagents_data_dir()
+    let agenteam_dir = crate::app_dirs::agenteam_data_dir()
         .ok_or_else(|| "无法定位 AgenTeam 数据目录".to_string())?;
-    let sessions_path = myagents_dir.join("sessions.json");
-    let tmp_path = myagents_dir.join("sessions.json.tmp");
-    let lock_path = myagents_dir.join("sessions.lock");
+    let sessions_path = agenteam_dir.join("sessions.json");
+    let tmp_path = agenteam_dir.join("sessions.json.tmp");
+    let lock_path = agenteam_dir.join("sessions.lock");
 
     let result = crate::utils::file_lock::with_file_lock(
         &lock_path,
@@ -884,7 +884,7 @@ mod tests {
             let docs = task::task_docs_dir(&id).unwrap();
             std::fs::create_dir_all(&docs).unwrap();
             let path = docs.join("task.md");
-            let old = "If required memory substrate files are missing, create them from the MyAgents defaults before continuing.";
+            let old = "If required memory substrate files are missing, create them from the AgenTeam defaults before continuing.";
             std::fs::write(&path, old).unwrap();
             let control = crate::task_scheduler::acquire_task_control(&id).await;
             reconcile_prompt_before_start(&store, &existing, &control)
@@ -899,7 +899,7 @@ mod tests {
                 };
                 assert_eq!(current, maintenance_prompt(skill, &existing.workspace_path));
                 assert!(current.contains("Create missing files when necessary"));
-                assert!(!current.contains("create them from the MyAgents defaults"));
+                assert!(!current.contains("create them from the AgenTeam defaults"));
             } else {
                 assert_eq!(current, old);
                 assert!(store

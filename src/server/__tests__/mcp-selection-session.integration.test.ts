@@ -7,7 +7,7 @@ import { createSessionMetadata } from '../types/session';
 let scratch: string;
 let store: typeof import('../SessionStore');
 beforeAll(async () => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-mcp-session-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-mcp-session-'));
   vi.stubEnv('HOME', scratch);
   vi.stubEnv('USERPROFILE', scratch);
   vi.resetModules();

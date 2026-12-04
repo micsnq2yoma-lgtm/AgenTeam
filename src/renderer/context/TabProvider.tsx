@@ -826,7 +826,7 @@ function tabCorrelationHeaders(
   sessionId?: string | null,
 ): Record<string, string> {
   return {
-    'X-MyAgents-Tab-Id': tabId,
+    'X-AgenTeam-Tab-Id': tabId,
     ...(sessionId ? { [LOG_SESSION_HEADER]: sessionId } : {}),
   };
 }
@@ -881,7 +881,7 @@ function createApiGetJson(
       {
         headers: {
           ...tabCorrelationHeaders(tabId, sessionId),
-          ...(opts?.historyTrace && { 'X-MyAgents-Request-Id': opts.historyTrace }),
+          ...(opts?.historyTrace && { 'X-AgenTeam-Request-Id': opts.historyTrace }),
         },
         signal: opts?.signal,
       },
@@ -5394,7 +5394,7 @@ export default function TabProvider({
         // converge on the same refresh trigger.
         case 'plugin:install-progress': {
           window.dispatchEvent(
-            new CustomEvent('myagents:plugin-install-progress', {
+            new CustomEvent('agenteam:plugin-install-progress', {
               detail: data,
             }),
           );
@@ -5402,7 +5402,7 @@ export default function TabProvider({
         }
         case 'plugins:changed': {
           window.dispatchEvent(
-            new CustomEvent('myagents:plugins-changed', { detail: data }),
+            new CustomEvent('agenteam:plugins-changed', { detail: data }),
           );
           // Plugins live on AppConfig.{plugins, enabledPlugins} —
           // also nudge ConfigProvider to re-read so consumers like

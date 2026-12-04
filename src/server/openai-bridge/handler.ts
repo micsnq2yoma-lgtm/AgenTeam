@@ -29,7 +29,6 @@ import {
 import { isProviderReasoningEffortSupported } from '../../shared/reasoningEffort';
 import { resolveProviderPromptCacheCapabilities } from '../../shared/provider-prompt-cache';
 import { resolveBridgeModel } from './translate/model';
-import { opencodeGoHeaders } from '../opencode-go-request';
 import { getRestrictedModelExpectedIp, verifyNativeModelAdmission } from '../egress-model-policy';
 import { fetchWithVerifiedModelEgress, isVerifiedModelEndpoint, ModelEgressError } from './verified-egress';
 
@@ -280,7 +279,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const PROMPT_CACHE_KEY_VALUE_RE = /myagents:(?:chat_completions|responses):[a-f0-9]{32}/g;
+const PROMPT_CACHE_KEY_VALUE_RE = /agenteam:(?:chat_completions|responses):[a-f0-9]{32}/g;
 const ERROR_REQUEST_ECHO_KEYS = new Set([
   'content',
   'input',
@@ -425,7 +424,7 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
     let effectivePromptCacheKey = capabilities.key
       && affinity?.promptCacheKeyMode === 'session'
       && !upstream.cacheCompatibility?.isKeyDisabled(cacheTarget)
-      ? buildPromptCacheKey({ appNamespace: 'myagents', providerId: upstream.providerId,
+      ? buildPromptCacheKey({ appNamespace: 'agenteam', providerId: upstream.providerId,
           model: targetModel, sessionId: affinity.sessionId, upstreamFormat })
       : undefined;
     let promptCacheBreakpointsEnabled = capabilities.breakpoints
@@ -602,9 +601,6 @@ export function createBridgeHandler(config: BridgeConfig): BridgeHandler {
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${bearer}`,
-            // Use the bridge entry's provider owner, never a caller-supplied
-            // header or a process-global "current provider".
-            ...opencodeGoHeaders(upstream.providerId, upstream.opencodeSessionId),
           },
           body: requestBody,
           signal: controller.signal,

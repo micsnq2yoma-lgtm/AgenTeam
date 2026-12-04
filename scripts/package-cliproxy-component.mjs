@@ -78,7 +78,7 @@ function packageArtifact(args) {
   const input = resolve(args.source);
   const bytes = readFileSync(input);
   checkArchive(bytes, pin);
-  const scratch = mkdtempSync(join(tmpdir(), 'myagents-cliproxy-package-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'agenteam-cliproxy-package-'));
   const executable = platform === 'win32-x64' ? 'cli-proxy-api.exe' : 'cli-proxy-api';
   try {
     if (platform === 'win32-x64') {
@@ -129,7 +129,7 @@ function signManifest(path) {
   // Component key, never the desktop updater key (specs/handoff/upstream_cdn_migration.md §2.2).
   const privateKey = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
   if (!privateKey) throw new Error('AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required; unsigned manifests cannot be staged');
-  const keyFile = join(tmpdir(), `myagents-cliproxy-signing-${randomUUID()}`);
+  const keyFile = join(tmpdir(), `agenteam-cliproxy-signing-${randomUUID()}`);
   writeFileSync(keyFile, privateKey, { flag: 'wx', mode: 0o600 });
   try {
     const env = { ...process.env };

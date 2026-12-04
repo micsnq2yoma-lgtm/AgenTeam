@@ -1,5 +1,5 @@
 (() => {
-  const windowLabel = __MYAGENTS_WINDOW_LABEL__;
+  const windowLabel = __AGENTEAM_WINDOW_LABEL__;
   const describeError = (value) => {
     try {
       if (value && typeof value === 'object') {
@@ -27,8 +27,8 @@
     }
   };
 
-  if (!globalThis.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__ && typeof globalThis.addEventListener === 'function') {
-    globalThis.__MYAGENTS_BOOT_OBSERVABILITY_INSTALLED__ = true;
+  if (!globalThis.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__ && typeof globalThis.addEventListener === 'function') {
+    globalThis.__AGENTEAM_BOOT_OBSERVABILITY_INSTALLED__ = true;
     globalThis.addEventListener('error', (event) => {
       const source = event.filename ? ` source=${event.filename}:${event.lineno}:${event.colno}` : '';
       report('renderer-uncaught-error', `${source} error=${describeError(event.error ?? event.message)}`);
@@ -40,9 +40,9 @@
   report('native-init-script');
 
   try {
-    const key = 'myagents:theme-bootstrap';
-    const runKey = 'myagents:theme-native-bootstrap-run';
-    const runId = __MYAGENTS_BOOTSTRAP_RUN_ID__;
+    const key = 'agenteam:theme-bootstrap';
+    const runKey = 'agenteam:theme-native-bootstrap-run';
+    const runId = __AGENTEAM_BOOTSTRAP_RUN_ID__;
     if (localStorage.getItem(runKey) === runId) {
       report('theme-native-bootstrap-skipped');
       return;
@@ -52,7 +52,8 @@
     // Theme IDs saved under the upstream product name (LEGACY_THEME_IDS in src/shared/theme.ts).
     const legacyThemeIds = { 'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light' };
     let themeSelectionExplicit = false;
-    const raw = localStorage.getItem(key);
+    // Runs before the renderer moves pre-rename keys (legacyStorageMigration).
+    const raw = localStorage.getItem(key) || localStorage.getItem('myagents:theme-bootstrap');
 
     if (raw) {
       try {
@@ -78,7 +79,7 @@
     localStorage.setItem(key, JSON.stringify({
       version: 2,
       themeId,
-      appearanceMode: __MYAGENTS_APPEARANCE_MODE__,
+      appearanceMode: __AGENTEAM_APPEARANCE_MODE__,
       themeSelectionExplicit,
     }));
     // initialization_script runs again on reload. Mark this native process

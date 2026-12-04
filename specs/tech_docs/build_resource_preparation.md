@@ -44,7 +44,7 @@ macOS 正式构建完成各目标打包后，收尾步骤使用同一准备入�
 
 ## Tauri 事件依赖补丁
 
-Tauri JS event API 与 Rust 生成的注册/清理脚本是成对的依赖契约。当前精确版本、原始/修复字节由 `scripts/patches/tauri-events.json` 与 Cargo manifest/lock 固定；`postinstall` 应用 ESM/CJS 补丁，web dev/build/typecheck 检查补丁存在。Rust 经 `[patch.crates-io]` 使用 `vendor/tauri`，原始 crate 清单、唯一源码差异与移除条件见该目录 `MYAGENTS_PATCH.md`。构建不改写共享 Cargo 缓存，也不在业务组件注入事件补救逻辑。
+Tauri JS event API 与 Rust 生成的注册/清理脚本是成对的依赖契约。当前精确版本、原始/修复字节由 `scripts/patches/tauri-events.json` 与 Cargo manifest/lock 固定；`postinstall` 应用 ESM/CJS 补丁，web dev/build/typecheck 检查补丁存在。Rust 经 `[patch.crates-io]` 使用 `vendor/tauri`，原始 crate 清单、唯一源码差异与移除条件见该目录 `AGENTEAM_PATCH.md`。构建不改写共享 Cargo 缓存，也不在业务组件注入事件补救逻辑。
 
 `vendor/tauri/**` 在 `.gitattributes` 中禁止文本转换，保留上游归档与补丁的精确字节；不能通过归一化校验输入绕过 provenance 检查。旧 Windows checkout 若已被 `core.autocrlf` 转成 CRLF，`postinstall` 仅在逐文件确认恢复 LF 后的 SHA-256 与上游清单或成对补丁完全一致时写回准确字节；存在其他修改则在写入前失败。检查模式只验证文件，不修复；回归测试覆盖旧 checkout 的换行漂移、异常字节及 `core.autocrlf=true` 的新检出。
 
@@ -126,7 +126,7 @@ v0.5.12 Ubuntu setup 曾收到原地址的 HTTP 406；本机后续请求能成�
 
 ### AgentNet 部署身份
 
-`src-tauri/build.rs` 的 Space 构建配置同时读取公开的 `MYAGENTS_AGENT_NETWORK_SERVICE_ID` / `MYAGENTS_AGENT_NETWORK_DEV_SERVICE_ID`。官方值内置，开发者无需新增密钥。Dev service ID 与 Space dev origin 只在 debug 构建生效；release 清空 dev 配置。开发构建需设置 `MYAGENTS_SPACE_DEV_BASE_URL=https://space-dev.myagents.io`，客户端原开发者功能切换 Space 环境时，网络连接沿同一账号 owner 重建。CA / JWS 私钥仅配置在 Space Worker，禁止放进客户端构建环境。
+`src-tauri/build.rs` 的 Space 构建配置同时读取公开的 `AGENTEAM_AGENT_NETWORK_SERVICE_ID` / `AGENTEAM_AGENT_NETWORK_DEV_SERVICE_ID`。官方值内置，开发者无需新增密钥。Dev service ID 与 Space dev origin 只在 debug 构建生效；release 清空 dev 配置。开发构建需设置 `AGENTEAM_SPACE_DEV_BASE_URL=https://space-dev.myagents.io`，客户端原开发者功能切换 Space 环境时，网络连接沿同一账号 owner 重建。CA / JWS 私钥仅配置在 Space Worker，禁止放进客户端构建环境。
 
 ### AgentNet 固定协议产物
 
@@ -136,7 +136,7 @@ v0.5.12 Ubuntu setup 曾收到原地址的 HTTP 406；本机后续请求能成�
 
 目标 Node 的版本显示来自已经通过缓存准入和 staging 校验的 metadata，不能通过在 host 上运行跨架构二进制判断版本。`codesign: replacing existing signature` 表示构建副本正在重新签名，不是构建失败。
 
-Tauri CLI 会提示 `com.myagents.app` 以 `.app` 结尾。该值是已发布应用的安装身份，并参与数据路径、通知与系统权限识别；保留该提示，不为消除提示改动 identifier 或过滤构建日志。原生依赖的 macOS API 维护记录见 `vendor/tao/MYAGENTS_PATCH.md` 和 `vendor/tauri-runtime-wry/MYAGENTS_PATCH.md`。
+Tauri CLI 会提示 `com.myagents.app` 以 `.app` 结尾。该值是已发布应用的安装身份，并参与数据路径、通知与系统权限识别；保留该提示，不为消除提示改动 identifier 或过滤构建日志。原生依赖的 macOS API 维护记录见 `vendor/tao/AGENTEAM_PATCH.md` 和 `vendor/tauri-runtime-wry/AGENTEAM_PATCH.md`。
 
 ## AgenTeam Windows 候选包
 

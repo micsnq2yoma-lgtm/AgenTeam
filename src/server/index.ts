@@ -1,4 +1,4 @@
-import { WORKSPACE_FILES_DIRS } from '../shared/workspaceFilesDir';
+import { WORKSPACE_FILES_DIRS, movedWorkspaceFilesPath } from '../shared/workspaceFilesDir';
 import { createMemoryUpdateDispatchGuard } from './session-engine/memory-update-admission';
 import { logsExportZipName } from './logs-export';
 import { hasRecentSessionActivity } from './session-core/session-activity-policy';
@@ -1023,7 +1023,7 @@ const SYSTEM_SKILLS: readonly string[] = [
   // automation; command Detector protocol is progressively disclosed inside.
   'agenteam-task-automation',
   // v35: stable product-use knowledge and expected-behaviour contract for
-  // every MyAgents session. Live operations remain in agenteam-cli.
+  // every AgenTeam session. Live operations remain in agenteam-cli.
   'agenteam-docs',
   // v18: tool-creator — meta-skill for the CLI tool registry (PRD 0.2.36).
   // Teaches AI to author standards-compliant Agent-CLI tools and register
@@ -1448,7 +1448,7 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleToolEnv>[0],
     );
 
-  // Official MyAgents CLI tools
+  // Official AgenTeam CLI tools
   if (route === 'anydoc/convert')
     return await api.handleAnydocConvert(
       payload as Parameters<typeof api.handleAnydocConvert>[0],
@@ -1886,7 +1886,7 @@ async function routeAdminApi(
     // message }` object overwrote the string. CLI printResult then rendered
     // `Error: [object Object]`. Put the spread first and let explicit fields
     // win; also surface `code` at top level so the granular exit-code branch
-    // in cli/myagents.ts:1627-1633 can read it without destructuring the
+    // in cli/agenteam.ts:1627-1633 can read it without destructuring the
     // nested error object.
     return result.status >= 200 && result.status < 300
       ? {
@@ -2301,7 +2301,6 @@ async function main() {
             // #324 — per-token live value (session bridges resolve it from
             // currentReasoningEffort on every request).
             reasoningEffort: cfg.reasoningEffort,
-            opencodeSessionId: cfg.opencodeSessionId,
             cacheAffinity: cfg.cacheAffinity,
             cacheCompatibility: cfg.cacheCompatibility,
           };
@@ -2350,17 +2349,17 @@ async function main() {
       // Pattern 6 (HTTP request boundary): each request runs inside an ALS
       // frame so any nested console.* call automatically gets correlation
       // fields injected. Renderer-side code (`tauriClient.ts`) attaches
-      // x-myagents-log-session-id / X-MyAgents-Tab-Id; the server generates a
-      // fresh requestId (or honours an inbound `X-MyAgents-Request-Id` from
+      // x-agenteam-log-session-id / X-AgenTeam-Tab-Id; the server generates a
+      // fresh requestId (or honours an inbound `X-AgenTeam-Request-Id` from
       // the Rust proxy if it pre-populated one).
       const incomingRequestId =
-        request.headers.get('x-myagents-request-id') ?? undefined;
+        request.headers.get('x-agenteam-request-id') ?? undefined;
       const requestId = incomingRequestId ?? randomUUIDv4Short();
       const sessionId =
         request.headers.get(LOG_SESSION_HEADER)
         ?? request.headers.get(CLI_SESSION_HEADER)
         ?? undefined;
-      const tabId = request.headers.get('x-myagents-tab-id') ?? undefined;
+      const tabId = request.headers.get('x-agenteam-tab-id') ?? undefined;
       return withLogContext({ requestId, sessionId, tabId }, () =>
         dispatchRequest(request),
       );
@@ -2484,7 +2483,7 @@ async function main() {
         const expectedGeneration =
           process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
-          .get('x-myagents-sidecar-generation')
+          .get('x-agenteam-sidecar-generation')
           ?.trim();
         if (!expectedGeneration || requestedGeneration !== expectedGeneration) {
           return jsonResponse(
@@ -2512,7 +2511,7 @@ async function main() {
         const expectedGeneration =
           process.env.AGENTEAM_SIDECAR_GENERATION?.trim();
         const requestedGeneration = request.headers
-          .get('x-myagents-sidecar-generation')
+          .get('x-agenteam-sidecar-generation')
           ?.trim();
         if (!expectedGeneration || requestedGeneration !== expectedGeneration) {
           return jsonResponse(
@@ -2642,7 +2641,7 @@ async function main() {
       //
       // Security: the registry only holds paths registered by saveToolAttachment, which
       // pre-validated them via validateExternalReadPathNode (system/credential blacklist).
-      // The trusted-root fallback is by construction inside the MyAgents-owned tree.
+      // The trusted-root fallback is by construction inside the AgenTeam-owned tree.
       if (
         pathname.startsWith('/api/attachment/tool/') &&
         request.method === 'GET'
@@ -2716,7 +2715,7 @@ async function main() {
       }
 
       // Browser dev-mode fallback for attachment files.
-      // Production uses the Tauri `myagents-resource://attachment/<path>` custom protocol
+      // Production uses the Tauri `agenteam-resource://attachment/<path>` custom protocol
       // (`src-tauri/src/attachment_protocol.rs`) which serves bytes directly
       // through WebKit without round-tripping JSON. In dev (vite + browser) the
       // custom scheme isn't registered, so this route serves the same bytes
@@ -4018,7 +4017,7 @@ async function main() {
           session.messages.slice(idx + 1),
         );
         // Same metadata-only shape as GET /sessions/:id (P0) — previews are
-        // resolved via the myagents:// custom protocol on the client.
+        // resolved via the agenteam-resource:// custom protocol on the client.
         return jsonResponse({ success: true, fromIndex: idx, messages: tail });
       }
 
@@ -4074,7 +4073,7 @@ async function main() {
         }
         const expectedAuthority = process.env.AGENTEAM_SESSION_DELETE_AUTHORITY;
         const providedAuthority = request.headers.get(
-          'X-MyAgents-Session-Delete-Authority',
+          'X-AgenTeam-Session-Delete-Authority',
         );
         if (!expectedAuthority || providedAuthority !== expectedAuthority) {
           return jsonResponse(
@@ -4601,7 +4600,9 @@ async function main() {
           }
 
           // Security: allow reading from workspace/{agenteam_files,myagents_files}/{generated_images,temp}/ or legacy paths
-          const resolvedPath = resolve(imagePath);
+          const requestedImagePath = resolve(imagePath);
+          const movedImagePath = existsSync(requestedImagePath) ? undefined : movedWorkspaceFilesPath(requestedImagePath);
+          const resolvedPath = movedImagePath && existsSync(movedImagePath) ? movedImagePath : requestedImagePath;
           const legacyDir = join(homedir(), '.agenteam', 'generated');
           const legacyDirSep = legacyDir.endsWith(sep)
             ? legacyDir
@@ -4677,7 +4678,9 @@ async function main() {
           }
 
           // Security: allow reading from workspace/{agenteam_files,myagents_files}/generated_audio/ or legacy paths
-          const resolvedPath = resolve(audioPath);
+          const requestedAudioPath = resolve(audioPath);
+          const movedAudioPath = existsSync(requestedAudioPath) ? undefined : movedWorkspaceFilesPath(requestedAudioPath);
+          const resolvedPath = movedAudioPath && existsSync(movedAudioPath) ? movedAudioPath : requestedAudioPath;
           const legacyAudioDir = join(
             homedir(),
             '.agenteam',
@@ -5372,7 +5375,7 @@ async function main() {
                     params: {
                       protocolVersion: '2025-03-26',
                       capabilities: {},
-                      clientInfo: { name: 'MyAgents', version: '0.1.29' },
+                      clientInfo: { name: 'AgenTeam', version: '0.1.29' },
                     },
                   }),
                   signal: controller.signal,
@@ -6541,7 +6544,7 @@ async function main() {
 
       // GET /api/project-capabilities - authoritative candidate + effective set
       // for the current workspace. Unlike the legacy per-directory endpoints,
-      // this resolves MyAgents-managed symlinks back to their global origin,
+      // this resolves AgenTeam-managed symlinks back to their global origin,
       // applies project-over-global winner semantics, and keeps disabled cards.
       if (
         pathname === '/api/project-capabilities' &&
@@ -6887,7 +6890,7 @@ async function main() {
         }
       }
 
-      // POST /api/skill/sync-from-claude - Sync skills from Claude Code to MyAgents
+      // POST /api/skill/sync-from-claude - Sync skills from Claude Code to AgenTeam
       // NOTE: This route MUST be before /api/skill/:name to avoid being captured by the wildcard
       if (
         pathname === '/api/skill/sync-from-claude' &&
@@ -9006,8 +9009,8 @@ async function main() {
             return jsonResponse({ canSync: false, count: 0, folders: [] });
           }
 
-          const myagentsAgents = scanAgents(userAgentsBaseDir, 'user');
-          const myagentsSet = new Set(myagentsAgents.map((a) => a.folderName));
+          const agenteamAgents = scanAgents(userAgentsBaseDir, 'user');
+          const agenteamSet = new Set(agenteamAgents.map((a) => a.folderName));
 
           // folderName is the canonical agent identity (e.g. "code-reviewer"
           // for flat, "team/reviewer" for nested, "novels" for folder). The
@@ -9016,10 +9019,10 @@ async function main() {
           // name is trusted across the request boundary.
           const allFolders = claudeAgents.map((a) => a.folderName);
           const newFolders = claudeAgents
-            .filter((a) => !myagentsSet.has(a.folderName))
+            .filter((a) => !agenteamSet.has(a.folderName))
             .map((a) => a.folderName);
           const conflictFolders = claudeAgents
-            .filter((a) => myagentsSet.has(a.folderName))
+            .filter((a) => agenteamSet.has(a.folderName))
             .map((a) => a.folderName);
 
           return jsonResponse({
@@ -9043,7 +9046,7 @@ async function main() {
         }
       }
 
-      // POST /api/agent/sync-from-claude - Sync agents from Claude Code to MyAgents
+      // POST /api/agent/sync-from-claude - Sync agents from Claude Code to AgenTeam
       // NOTE: Must be before /api/agent/:name to avoid wildcard capture
       // Supports conflict handling: mode = 'skip' (default) | 'overwrite'
       //

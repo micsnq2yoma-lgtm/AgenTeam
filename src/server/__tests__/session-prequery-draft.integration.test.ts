@@ -48,7 +48,7 @@ function managedCodexMeta(id: string, patch: Partial<SessionMetadata> = {}): Ses
 }
 
 beforeAll(async () => {
-    home = mkdtempSync(join(tmpdir(), 'myagents-prequery-'));
+    home = mkdtempSync(join(tmpdir(), 'agenteam-prequery-'));
     originalHome = process.env.HOME;
     process.env.HOME = home;
     vi.resetModules();

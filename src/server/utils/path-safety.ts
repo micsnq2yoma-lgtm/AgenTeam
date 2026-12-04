@@ -75,7 +75,7 @@ export const __blacklistForCrossCheck = {
   winSensitiveSubdirs: WIN_SENSITIVE_SUBDIRS,
 } as const;
 
-/** Trusted root for MyAgents-owned tool attachments (relative to $HOME). */
+/** Trusted root for AgenTeam-owned tool attachments (relative to $HOME). */
 export const TOOL_ATTACHMENT_ROOT_REL = '.agenteam/generated/tool-attachments';
 
 export interface PathSafetyOk {
@@ -185,7 +185,7 @@ function checkBlacklist(canonical: string): PathSafetyResult {
 }
 
 /**
- * Validate that `target` is inside the MyAgents-owned attachment root
+ * Validate that `target` is inside the AgenTeam-owned attachment root
  * (`~/.agenteam/generated/tool-attachments/...`). Used by `saveToolAttachment`
  * to refuse writes outside the trusted root.
  */

@@ -19,14 +19,14 @@ let migration: MigrationModule;
 let configPath: string;
 
 beforeAll(async () => {
-  testHome = mkdtempSync(join(tmpdir(), "myagents-agent-runtime-migration-"));
+  testHome = mkdtempSync(join(tmpdir(), "agenteam-agent-runtime-migration-"));
   previousHome = process.env.HOME;
   previousUserProfile = process.env.USERPROFILE;
   process.env.HOME = testHome;
   process.env.USERPROFILE = testHome;
-  const myAgentsDir = join(testHome, ".agenteam");
-  mkdirSync(myAgentsDir, { recursive: true });
-  configPath = join(myAgentsDir, "config.json");
+  const agenTeamDir = join(testHome, ".agenteam");
+  mkdirSync(agenTeamDir, { recursive: true });
+  configPath = join(agenTeamDir, "config.json");
   writeFileSync(
     configPath,
     JSON.stringify({

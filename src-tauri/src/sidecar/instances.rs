@@ -255,7 +255,7 @@ fn start_tab_sidecar_admitted<R: Runtime>(
         // A UUID keeps directory ownership generation-specific even after the
         // bounded port allocator eventually reuses a port.
         let temp_dir = std::env::temp_dir().join(format!(
-            "myagents-global-{}-{}",
+            "agenteam-global-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4()
         ));

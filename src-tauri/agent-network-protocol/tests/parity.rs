@@ -1,4 +1,4 @@
-use myagents_agent_network_protocol::{
+use agenteam_agent_network_protocol::{
     validate_business, validate_catalog, validate_control, validate_access, validate_server_control, ServerEnvelope, AgentReference, BusinessObject,
     SessionReference,
 };
@@ -10,7 +10,7 @@ fn device_name_mutations_agree_with_typescript() {
         concat!(env!("OUT_DIR"), "/fixtures/device-names.json")
     )).unwrap();
     for case in fixtures.as_array().unwrap() {
-        assert_eq!(myagents_agent_network_protocol::validate_device_name_mutation(&case["value"]).is_ok(),
+        assert_eq!(agenteam_agent_network_protocol::validate_device_name_mutation(&case["value"]).is_ok(),
             case["valid"].as_bool().unwrap(), "{}", case["name"]);
     }
 }
@@ -34,7 +34,7 @@ fn shared_wire_fixtures_agree_with_typescript() {
         (
             "business",
             validate_business
-                as fn(&Value) -> Result<(), myagents_agent_network_protocol::ProtocolError>,
+                as fn(&Value) -> Result<(), agenteam_agent_network_protocol::ProtocolError>,
         ),
         ("controls", validate_control),
         ("catalogs", validate_catalog),
@@ -87,7 +87,7 @@ fn typed_control_contracts_include_fresh_peer_bindings_and_credits() {
 
 #[test]
 fn negotiated_return_recovery_controls_match_the_fixed_schema() {
-    use myagents_agent_network_protocol::{ClientEnvelope, ClientMessage, ConnectionScope, ServerMessage};
+    use agenteam_agent_network_protocol::{ClientEnvelope, ClientMessage, ConnectionScope, ServerMessage};
     use serde_json::json;
     let scope = ConnectionScope {
         service_id: "00000000-0000-4000-8000-000000000001".into(),

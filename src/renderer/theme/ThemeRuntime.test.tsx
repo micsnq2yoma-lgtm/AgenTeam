@@ -102,7 +102,7 @@ describe('ThemeRuntimeProvider', () => {
     expect(resolved.key).toBe('linear:dark');
     expect(document.documentElement.dataset.themeId).toBe('linear');
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
-    expect(document.getElementById('myagents-active-theme-stylesheet')).toHaveAttribute(
+    expect(document.getElementById('agenteam-active-theme-stylesheet')).toHaveAttribute(
       'data-theme-id',
       'linear',
     );
@@ -203,7 +203,7 @@ describe('ThemeRuntimeProvider', () => {
         expect(document.documentElement.dataset.themeId).toBe(themeId);
         expect(document.documentElement.dataset.colorScheme).toBe(appearanceMode);
         expect(screen.getByTestId('theme-probe')).toHaveTextContent(`${themeId}:${appearanceMode}`);
-        expect(document.getElementById('myagents-active-theme-stylesheet')).toHaveAttribute(
+        expect(document.getElementById('agenteam-active-theme-stylesheet')).toHaveAttribute(
           'data-theme-id',
           themeId,
         );
@@ -308,7 +308,7 @@ describe('ThemeRuntimeProvider', () => {
     expect(document.documentElement.dataset.colorScheme).toBe('light');
     expect(document.documentElement).not.toHaveClass('dark');
     expect(screen.getByTestId('theme-probe').textContent).not.toContain('synthetic-');
-    const activeStylesheet = document.getElementById('myagents-active-theme-stylesheet');
+    const activeStylesheet = document.getElementById('agenteam-active-theme-stylesheet');
     expect(activeStylesheet).toHaveAttribute('data-theme-id', 'agenteam-default');
     expect(activeStylesheet?.textContent).not.toContain(SYNTHETIC_THEME_ID);
     expect(JSON.parse(localStorage.getItem(THEME_BOOTSTRAP_KEY) ?? '{}')).toMatchObject({

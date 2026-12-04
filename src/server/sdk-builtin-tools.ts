@@ -1,9 +1,9 @@
 /**
- * MyAgents' product-owned Claude Agent SDK builtin catalog.
+ * AgenTeam's product-owned Claude Agent SDK builtin catalog.
  *
  * This is deliberately separate from permission policy: exposing a tool to the
  * model does not auto-approve it. Keeping an explicit catalog also prevents a
- * Claude Code patch from silently adding a new builtin with no MyAgents owner.
+ * Claude Code patch from silently adding a new builtin with no AgenTeam owner.
  */
 // Claude Agent SDK 0.3.308 rejects these names before Query initialization.
 // Share the catalog between registration and projection of existing configs.

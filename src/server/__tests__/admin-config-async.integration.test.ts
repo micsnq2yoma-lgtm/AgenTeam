@@ -17,7 +17,7 @@ let prevHome: string | undefined;
 let prevUserProfile: string | undefined;
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'myagents-async-config-'));
+  scratch = mkdtempSync(join(tmpdir(), 'agenteam-async-config-'));
   const configDir = join(scratch, '.agenteam');
   mkdirSync(configDir, { recursive: true });
   writeFileSync(

@@ -22,7 +22,7 @@ let fixture: string;
 let brain: string;
 
 beforeEach(async () => {
-  fixture = await mkdtemp(join(tmpdir(), 'myagents-antigravity-children-'));
+  fixture = await mkdtemp(join(tmpdir(), 'agenteam-antigravity-children-'));
   brain = join(fixture, 'brain');
 });
 

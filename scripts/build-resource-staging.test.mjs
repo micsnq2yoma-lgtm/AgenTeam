@@ -92,7 +92,7 @@ const recordingPrivacyKeys = [
 ];
 
 test('macOS dev checkout initialization precedes dependency work even from another directory', { skip: process.platform === 'win32' }, t => {
-  const root = mkdtempSync(join(tmpdir(), 'myagents dev checkout '));
+  const root = mkdtempSync(join(tmpdir(), 'agenteam dev checkout '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const checkout = join(root, 'checkout');
   const caller = join(root, 'caller');
@@ -429,9 +429,9 @@ test('CLI bundle staging owns its complete mutable resource inventory', () => {
     'stale CLI resources must be removed before esbuild emits the bundle',
   );
   assert.match(esbuildBundle, /entry !== '\.gitkeep'/);
-  assert.match(esbuildBundle, /resources\/cli\/myagents\.cjs/);
-  assert.doesNotMatch(esbuildBundle, /resources\/cli\/myagents\.js/);
-  assert.doesNotMatch(esbuildBundle, /copyFile|src\/cli\/myagents\.cmd/);
+  assert.match(esbuildBundle, /resources\/cli\/agenteam\.cjs/);
+  assert.doesNotMatch(esbuildBundle, /resources\/cli\/agenteam\.js/);
+  assert.doesNotMatch(esbuildBundle, /copyFile|src\/cli\/agenteam\.cmd/);
 });
 
 test('native prerequisite preflight runs before expensive or destructive entry-point work', () => {
@@ -684,7 +684,7 @@ test('document processing locks all release targets and publishes only verified 
   assert.match(documentResourceCache, /mkdirSync\(lockPath\)/);
   assert.match(documentResourceCache, /lockedEntryDigest\(entry\)/);
   assert.doesNotMatch(packageJson.scripts.clean, /document-processing-cache/);
-  assert.match(documentResourceScript, /`MyAgents\/\$\{appVersion\}`/);
+  assert.match(documentResourceScript, /`AgenTeam\/\$\{appVersion\}`/);
   assert.match(documentResourceScript, /WINDOWS_SIGNTOOL_PATH/);
   assert.match(documentResourceScript, /WINDOWS_CERTIFICATE_SHA1/);
   assert.match(documentResourceScript, /'authenticode'/);
@@ -768,7 +768,7 @@ test('macOS restores a coherent host Node and business bundle after cross-target
     { host: 'x86_64', target: 'darwin-x64', previous: 'darwin-arm64' },
   ]) {
     await t.test(scenario.host, t => {
-      const root = mkdtempSync(join(tmpdir(), 'myagents-host-staging-'));
+      const root = mkdtempSync(join(tmpdir(), 'agenteam-host-staging-'));
       t.after(() => rmSync(root, { recursive: true, force: true }));
       const tools = join(root, 'tools');
       mkdirSync(tools);

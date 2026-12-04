@@ -2,7 +2,7 @@ export type OpenClawConfigSnapshot = {
   channels: Record<string, Record<string, unknown>>;
 } & Record<string, unknown>;
 
-const CONFIG_GLOBAL_KEY = '__MYAGENTS_OPENCLAW_CONFIG__';
+const CONFIG_GLOBAL_KEY = '__AGENTEAM_OPENCLAW_CONFIG__';
 
 type ConfigGlobal = typeof globalThis & {
   [CONFIG_GLOBAL_KEY]?: OpenClawConfigSnapshot;

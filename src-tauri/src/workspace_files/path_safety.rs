@@ -153,10 +153,10 @@ pub fn validate_external_read_path(absolute_path: &str) -> WfResult<PathBuf> {
 /// Stricter variant of `resolve_inside_workspace` for **read-side** commands:
 /// resolves any symlinks via `fs::canonicalize` and verifies the canonical
 /// path is still inside the canonical workspace root — OR inside a trusted
-/// MyAgents-managed directory (see `is_trusted_managed_target`). Blocks the
+/// AgenTeam-managed directory (see `is_trusted_managed_target`). Blocks the
 /// "malicious `evil_link → /etc/passwd` checked into a repo" attack from
 /// leaking content out of the workspace, while still allowing the
-/// junctions / symlinks MyAgents projects from `~/.agenteam/skills` etc.
+/// junctions / symlinks AgenTeam projects from `~/.agenteam/skills` etc.
 /// into `<workspace>/.claude/skills/` (see Node `syncProjectUserConfigFiles`).
 ///
 /// Behavior:
@@ -165,7 +165,7 @@ pub fn validate_external_read_path(absolute_path: &str) -> WfResult<PathBuf> {
 ///   makes the failure mode uniform regardless of whether the path is missing
 ///   or rejected for being a symlink escape).
 /// - If the path exists but resolves outside the workspace via symlink AND
-///   isn't under a trusted MyAgents-managed root, returns
+///   isn't under a trusted AgenTeam-managed root, returns
 ///   `Err("Path escapes workspace root via symlink")`.
 /// - If the workspace root itself isn't canonicalizable (rare — race with
 ///   directory deletion), returns `Err("Workspace root canonicalize failed")`
@@ -189,7 +189,15 @@ pub fn resolve_existing_inside_workspace(
     // Canonicalize the candidate. Failure means the path doesn't exist (or is
     // unreadable for permission reasons) — the caller would surface an error
     // either way, so collapse this branch into a uniform "not found".
-    let canonical = fs::canonicalize(&lexical).map_err(|_| "File not found".to_string())?;
+    let canonical = match fs::canonicalize(&lexical) {
+        Ok(canonical) => canonical,
+        // A reference written before `myagents_files/` was moved to
+        // `agenteam_files/` still names the old folder.
+        Err(_) => super::legacy_files_dir::moved_workspace_files_relative(relative)
+            .and_then(|moved| resolve_inside_workspace(workspace_root, &moved).ok())
+            .and_then(|moved| fs::canonicalize(moved).ok())
+            .ok_or_else(|| "File not found".to_string())?,
+    };
 
     if !canonical.starts_with(&canonical_root)
         && !is_trusted_managed_target(&canonical, &trusted_managed_roots())
@@ -200,9 +208,9 @@ pub fn resolve_existing_inside_workspace(
     Ok(canonical)
 }
 
-/// Canonicalized roots of MyAgents-managed directories that we sync into
+/// Canonicalized roots of AgenTeam-managed directories that we sync into
 /// workspaces via junctions/symlinks. Targets under any of these roots are
-/// safe to follow from in-workspace links because MyAgents owns the source —
+/// safe to follow from in-workspace links because AgenTeam owns the source —
 /// users can edit them through the Settings UI but they're not attacker-
 /// controlled like an arbitrary file in a cloned repo.
 ///
@@ -214,10 +222,10 @@ fn trusted_managed_roots() -> Vec<PathBuf> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
-    let myagents = home.join(".agenteam");
+    let agenteam = home.join(".agenteam");
     ["skills", "commands", "agents"]
         .iter()
-        .filter_map(|sub| fs::canonicalize(myagents.join(sub)).ok())
+        .filter_map(|sub| fs::canonicalize(agenteam.join(sub)).ok())
         .collect()
 }
 
@@ -231,7 +239,7 @@ fn is_trusted_managed_target(canonical: &Path, roots: &[PathBuf]) -> bool {
 const MANAGED_GLOBAL_SKILL_READ_ONLY: &str =
     "MANAGED_GLOBAL_SKILL_READ_ONLY: workspace Skill projections are read-only; edit the global Skill from Settings";
 
-/// Reject mutations whose target is a MyAgents-managed projection of
+/// Reject mutations whose target is a AgenTeam-managed projection of
 /// `~/.agenteam/skills`. Reads deliberately keep using the broader trusted
 /// resolver above; this guard is mutation-only so copy-out and previews remain
 /// available while workspace writes cannot flow through a junction into the
@@ -463,7 +471,7 @@ fn atomic_write_file_inner(
 
     static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(".{}.myagents-{}-{}.tmp", file_name, std::process::id(), n);
+    let tmp_name = format!(".{}.agenteam-{}-{}.tmp", file_name, std::process::id(), n);
     let tmp_path = parent.join(&tmp_name);
 
     {
@@ -1134,7 +1142,7 @@ fn write_relative_file_no_follow_unix(
 
     for nonce in 0..100u32 {
         let temp_name = CString::new(format!(
-            ".{}.myagents-{}-{}.tmp",
+            ".{}.agenteam-{}-{}.tmp",
             relative
                 .file_name()
                 .expect("leaf validated")
@@ -1805,7 +1813,7 @@ fn write_relative_file_no_follow_windows_mode<F: FnOnce()>(
 
     for nonce in 0..100u32 {
         let temp_name = format!(
-            ".{}.myagents-{}-{}.tmp",
+            ".{}.agenteam-{}-{}.tmp",
             leaf.to_string_lossy(),
             std::process::id(),
             nonce
@@ -1890,7 +1898,7 @@ fn write_relative_file_no_follow_portable(
     for nonce in 0..100u32 {
         verify_portable_destination_parent(root, lexical_parent, &canonical_parent)?;
         let temp = canonical_parent.join(format!(
-            ".{}.myagents-{}-{}.tmp",
+            ".{}.agenteam-{}-{}.tmp",
             target
                 .file_name()
                 .expect("leaf validated")
@@ -2186,7 +2194,7 @@ mod tests {
             .unwrap()
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.file_name().to_string_lossy().to_string())
-            .filter(|name| name.contains(".myagents-"))
+            .filter(|name| name.contains(".agenteam-"))
             .collect();
         assert!(leftovers.is_empty(), "tmp leftovers: {:?}", leftovers);
         let _ = fs::remove_dir_all(&ws);
@@ -2201,6 +2209,22 @@ mod tests {
         let resolved = resolve_existing_inside_workspace(&ws, "foo.txt").unwrap();
         // Both should canonicalize to the same path.
         assert_eq!(resolved, fs::canonicalize(ws.join("foo.txt")).unwrap());
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn resolve_existing_finds_a_moved_workspace_files_reference() {
+        let ws = make_tmp_workspace();
+        fs::create_dir_all(ws.join("agenteam_files/generated_images")).unwrap();
+        fs::write(ws.join("agenteam_files/generated_images/a.png"), "x").unwrap();
+        let resolved =
+            resolve_existing_inside_workspace(&ws, "myagents_files/generated_images/a.png")
+                .unwrap();
+        assert_eq!(
+            resolved,
+            fs::canonicalize(ws.join("agenteam_files/generated_images/a.png")).unwrap()
+        );
+        assert!(resolve_existing_inside_workspace(&ws, "myagents_files/missing.png").is_err());
         let _ = fs::remove_dir_all(&ws);
     }
 
@@ -2357,7 +2381,7 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         let victim = outside.join("victim.txt");
         fs::write(&victim, "untouched").unwrap();
-        let predictable = ws.join(format!(".result.txt.myagents-{}-0.tmp", std::process::id()));
+        let predictable = ws.join(format!(".result.txt.agenteam-{}-0.tmp", std::process::id()));
         symlink(&victim, predictable).unwrap();
 
         write_workspace_file_no_follow(&ws, "result.txt", b"safe").unwrap();
@@ -2400,7 +2424,7 @@ mod tests {
         fs::write(&target, b"committed").unwrap();
         let temp = ws
             .path()
-            .join(format!(".result.txt.myagents-{}-0.tmp", std::process::id()));
+            .join(format!(".result.txt.agenteam-{}-0.tmp", std::process::id()));
         fs::write(&temp, b"retiring").unwrap();
         let retiring = fs::OpenOptions::new()
             .access_mode(DELETE)

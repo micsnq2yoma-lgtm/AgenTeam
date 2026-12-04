@@ -8,7 +8,7 @@ vi.mock('os', async original => ({ ...await original<typeof import('os')>(), hom
 let store: typeof import('../SessionStore');
 let id: string;
 beforeEach(async () => {
-  state.home = await mkdtemp(join(tmpdir(), 'myagents-transcript-stability-'));
+  state.home = await mkdtemp(join(tmpdir(), 'agenteam-transcript-stability-'));
   vi.resetModules();
   store = await import('../SessionStore');
   id = (await store.createSession('/synthetic-stability')).id;

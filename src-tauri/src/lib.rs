@@ -1,4 +1,4 @@
-// MyAgents Tauri Application
+// AgenTeam Tauri Application
 // Main entry point with sidecar lifecycle management
 
 mod agent_network;
@@ -154,9 +154,9 @@ enum NavDecision {
 // duplicating the actual Theme palette or material system in Rust.
 const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
 const THEME_BOOTSTRAP_DARK_PAPER: Color = Color(26, 22, 20, 255);
-const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__MYAGENTS_APPEARANCE_MODE__";
-const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__MYAGENTS_BOOTSTRAP_RUN_ID__";
-const THEME_BOOTSTRAP_WINDOW_LABEL_MARKER: &str = "__MYAGENTS_WINDOW_LABEL__";
+const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__AGENTEAM_APPEARANCE_MODE__";
+const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__AGENTEAM_BOOTSTRAP_RUN_ID__";
+const THEME_BOOTSTRAP_WINDOW_LABEL_MARKER: &str = "__AGENTEAM_WINDOW_LABEL__";
 const THEME_BOOTSTRAP_SCRIPT_TEMPLATE: &str =
     include_str!("../../src/renderer/theme/native-bootstrap-script.js");
 
@@ -198,10 +198,16 @@ fn classify_navigation(url: &Url) -> NavDecision {
     // Tauri-internal schemes: always allow.
     // - tauri / ipc: Tauri 2.x core IPC bridges
     // - asset: tauri-plugin-fs asset serving
-    // - myagents-resource / myagents-internal: app's custom protocols
+    // - agenteam-resource / agenteam-internal: app's custom protocols
+    // - myagents-resource: permanent alias for stored pre-rename resource URLs
     if matches!(
         scheme,
-        "tauri" | "ipc" | "asset" | "myagents-resource" | "myagents-internal"
+        "tauri"
+            | "ipc"
+            | "asset"
+            | "agenteam-resource"
+            | "agenteam-internal"
+            | "myagents-resource"
     ) {
         return NavDecision::Allow;
     }
@@ -275,7 +281,7 @@ pub fn run() {
     {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let log_dir = app_dirs::myagents_data_dir()
+            let log_dir = app_dirs::agenteam_data_dir()
                 .map(|d| d.join("logs"))
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
             let _ = std::fs::create_dir_all(&log_dir);
@@ -358,7 +364,7 @@ pub fn run() {
     // RecordStore is the sole authority for both canonical Records and the
     // legacy Thought compatibility surface. Its startup adapter migrates old
     // Thought files before the in-memory snapshot becomes visible.
-    let data_dir = app_dirs::myagents_data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let data_dir = app_dirs::agenteam_data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
     let record_state: record::ManagedRecordStore = Arc::new(record::RecordStore::new(
         data_dir.join("records"),
         Some(data_dir.join("thoughts")),
@@ -400,9 +406,11 @@ pub fn run() {
                 macos_edit_menu::dispatch_history(app, command);
             }
         })
+        .register_asynchronous_uri_scheme_protocol("agenteam-resource", attachment_protocol::handle)
+        // Permanent WebView-only aliases for URLs stored before the rename
+        // (`myagents-resource`) and before that (`myagents`). OS deep links are
+        // parsed by app_route and reject these authorities.
         .register_asynchronous_uri_scheme_protocol("myagents-resource", attachment_protocol::handle)
-        // Historical WebView-only compatibility. OS deep links are parsed by
-        // app_route and reject these authorities.
         .register_asynchronous_uri_scheme_protocol("myagents", attachment_protocol::handle)
         .plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
@@ -1078,6 +1086,11 @@ pub fn run() {
             // deterministic launchers pointing back to this executable. A
             // failure must not brick the Desktop; Sidecar admission retries
             // this same reconciler and fails closed before any Agent starts.
+            // Workspaces created before the rename keep tool output in
+            // `myagents_files/`; move it once so new and old files live together.
+            tauri::async_runtime::spawn_blocking(
+                workspace_files::legacy_files_dir::move_legacy_files_dirs_in_known_workspaces,
+            );
             tauri::async_runtime::spawn_blocking(|| {
                 match cli::ensure_launcher() {
                     Ok(true) => ulog_info!("[cli] Reconciled HOME launchers"),
@@ -1123,7 +1136,7 @@ pub fn run() {
             // Order: must be BEFORE macos_arrow_filter::install_arrow_key_filter
             // because the filter looks up the WryWebView ObjC class which is
             // only registered after the first webview is constructed.
-            let theme_bootstrap_selection = app_dirs::myagents_data_dir()
+            let theme_bootstrap_selection = app_dirs::agenteam_data_dir()
                 .map(|dir| config_io::read_theme_bootstrap_selection(&dir.join("config.json")))
                 .unwrap_or_default();
             let preferred_native_theme = match theme_bootstrap_selection.appearance_mode.as_str() {
@@ -1347,7 +1360,7 @@ pub fn run() {
                 let build_mode = if cfg!(debug_assertions) { "debug" } else { "release" };
                 let os = std::env::consts::OS;
                 let arch = std::env::consts::ARCH;
-                let data_dir = app_dirs::myagents_data_dir();
+                let data_dir = app_dirs::agenteam_data_dir();
                 let dir_str = data_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "?".into());
 
                 // Read config.json for counts (best-effort)
@@ -1539,14 +1552,14 @@ pub fn run() {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .session_activity
                 .clone();
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 activity_registry.load_from_disk(data_dir.join("session_activity_results.json"));
             }
             activity_registry.set_app_handle(app.handle().clone());
             app.manage(activity_registry);
             // Usage ledger: the single persistence owner for per-turn token
             // usage (usage_ledger.rs). Quota lives in subscription_quota.rs.
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let ledger = std::sync::Arc::new(usage_ledger::UsageLedger::open(
                     data_dir.join("usage"),
                 ));
@@ -1582,7 +1595,7 @@ pub fn run() {
                     } else {
                         app.manage(runtime_registry.clone());
                     }
-                    match app_dirs::myagents_data_dir() {
+                    match app_dirs::agenteam_data_dir() {
                         Some(data_dir) => {
                             match document_processing::DocumentProcessingManager::initialize(
                                 data_dir.clone(),
@@ -1622,7 +1635,7 @@ pub fn run() {
                 }
             }
 
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let store = record::get_record_store().expect("RecordStore initialized before Tauri setup").clone();
                 match speech_recognition::SpeechRecognitionManager::initialize(data_dir, store) {
                     Ok(manager) => {
@@ -1665,7 +1678,7 @@ pub fn run() {
             session_metadata::spawn_session_metadata_watcher(app.handle().clone());
 
             // Register KnowledgeStore before Task startup reconciles managed curators.
-            if let Some(data_dir) = app_dirs::myagents_data_dir() {
+            if let Some(data_dir) = app_dirs::agenteam_data_dir() {
                 let store = Arc::new(knowledge::store::KnowledgeStore::new(data_dir.clone()));
                 let vector_index = Arc::new(knowledge::vector_index::KnowledgeVectorIndex::new(
                     data_dir.clone(),
@@ -1905,7 +1918,7 @@ pub fn run() {
         .expect("error while building tauri application");
 
     // Native AppKit quit reaches ExitRequested through the paired Tao/runtime
-    // patch (vendor/tao/MYAGENTS_PATCH.md). LoopDestroyed/Exit is already final
+    // patch (vendor/tao/AGENTEAM_PATCH.md). LoopDestroyed/Exit is already final
     // and cannot provide confirmation or recording-finalization cancellation.
     app.run(move |_app_handle, event| {
         match event {
@@ -2120,6 +2133,15 @@ mod nav_guard_tests {
         assert_eq!(decide("tauri://localhost/"), NavDecision::Allow);
         assert_eq!(decide("asset://localhost/x"), NavDecision::Allow);
         assert_eq!(decide("ipc://localhost/"), NavDecision::Allow);
+        assert_eq!(
+            decide("agenteam-resource://attachment/x/y"),
+            NavDecision::Allow
+        );
+        assert_eq!(
+            decide("agenteam-internal://open-external/?url=x"),
+            NavDecision::Allow
+        );
+        // Stored pre-rename resource URLs keep loading.
         assert_eq!(
             decide("myagents-resource://attachment/x/y"),
             NavDecision::Allow

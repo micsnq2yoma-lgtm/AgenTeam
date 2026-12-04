@@ -207,8 +207,8 @@ describe.skipIf(!root)("installed plugin lifecycle exits", () => {
               },
               reply: {
                 finalizeInboundContext: (ctx: object) => {
-                  expect(ctx).toMatchObject({ MyAgentsSelfId: "bot@im.bot" });
-                  return { ...ctx, MyAgentsDeliveryMode: mode };
+                  expect(ctx).toMatchObject({ AgenTeamSelfId: "bot@im.bot" });
+                  return { ...ctx, AgenTeamDeliveryMode: mode };
                 },
                 resolveHumanDelayConfig: noop,
                 createReplyDispatcherWithTyping: (
@@ -283,7 +283,7 @@ describe.skipIf(!root)("installed plugin lifecycle exits", () => {
           },
         );
         await entry.routeAndDispatchMessage({
-          ctxPayload: { MyAgentsDeliveryMode: mode },
+          ctxPayload: { AgenTeamDeliveryMode: mode },
           route: {},
           chatId: "chat",
           chatType: "direct",

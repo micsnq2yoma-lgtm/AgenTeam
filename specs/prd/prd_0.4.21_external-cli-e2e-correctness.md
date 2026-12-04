@@ -78,7 +78,7 @@ review: "accepted by user on 2026-09-21；development in progress"
 
 | 结果 | 对外语义 |
 |---|---|
-| Host 在请求送达前不可发现或连接被明确拒绝 | `MYAGENTS_UNAVAILABLE`；可提示启动 App 后重试 |
+| Host 在请求送达前不可发现或连接被明确拒绝 | `AGENTEAM_UNAVAILABLE`；可提示启动 App 后重试 |
 | 参数、认证、目标、生命周期或 Runtime 明确拒绝 | 保留原业务错误；不得改写成 transport failure |
 | owner 在既有成功边界确认接纳 | success；保留已有稳定 receipt/ID |
 | mutation 已开始发送，但任一 hop 在有效 ACK 前 timeout、断开或收到不可解析 ACK | `admission_unconfirmed`（或同一稳定 unconfirmed code），退出码 2；保留已知 ID；不得自动重发或提示“retry the same command” |
@@ -204,7 +204,7 @@ launcher、路径、打包和 Host discovery 会按 OS 变化，必须逐平台 
 |---|---|
 | delayed `session start` | 超过旧 10 秒但在合法 admission budget 内时只发送一次、只创建一个 Product Session并返回 success/IDs |
 | mutation ACK 丢失 | start/send 在 CLI、Node→Rust、Rust→target 任一 hop 丢 ACK 都返回 unconfirmed/退出码 2；已知 ID 保留；不自动重发、不建议重发 |
-| 真不可用 | 请求送达前的 Host 连接失败仍为 `MYAGENTS_UNAVAILABLE`；JSON/human 分类和退出码一致 |
+| 真不可用 | 请求送达前的 Host 连接失败仍为 `AGENTEAM_UNAVAILABLE`；JSON/human 分类和退出码一致 |
 | read budget | 单次 Rust read、最多两次尝试、Node、CLI 的预算关系有测试约束，外层不会抢先覆盖精确 verdict |
 | owner re-resolution | 同 generation 或新 generation 最多 retry 一次；owner 已退出时走 inactive durable；持续错误返回精确 code |
 | dispatch lease | 证明现有 lease 持有到 body 消费完成；若测试通过，不修改 lease 实现 |

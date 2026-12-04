@@ -36,7 +36,7 @@ const SOURCE_ASSISTANT_ENTRY: Record<SupportDiagnosticsSource, AssistantEntry> =
 
 const SUPPORT_TEXT_REDACTIONS: Array<[RegExp, string]> = [
   [/\b(Authorization\s*:\s*Bearer\s+)[^\s'"`]+/gi, '$1[redacted]'],
-  [/\b((?:OPENAI|ANTHROPIC|GOOGLE|GEMINI|CODEX|CLAUDE|MYAGENTS)?_?API_KEY\s*=\s*)[^\s'"`]+/gi, '$1[redacted]'],
+  [/\b((?:OPENAI|ANTHROPIC|GOOGLE|GEMINI|CODEX|CLAUDE|AGENTEAM)?_?API_KEY\s*=\s*)[^\s'"`]+/gi, '$1[redacted]'],
   [/\b(sk-[A-Za-z0-9_-]{8,})\b/g, '[redacted-api-key]'],
   [/\b((?:apiKey|api_key|accessToken|access_token|refreshToken|refresh_token|token)\s*[:=]\s*)[^\s'",`)}]+/gi, '$1[redacted]'],
   [/("(?:apiKey|api_key|accessToken|access_token|refreshToken|refresh_token|token)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2'],
@@ -149,7 +149,7 @@ export function sanitizeRuntimeDiagnosticsForSupport(diagnostics: RuntimeDiagnos
         noProxy: !!env.proxy?.no,
       },
       pathHead: env.pathHead?.slice(0, 5).map(path => sanitizePath(path, 500) ?? ''),
-      myagentsProxyInjected: env.myagentsProxyInjected === true,
+      agenteamProxyInjected: env.agenteamProxyInjected === true,
       codexSandbox: env.codexSandbox ? {
         detected: env.codexSandbox.detected === true,
         networkDisabled: env.codexSandbox.networkDisabled === true,

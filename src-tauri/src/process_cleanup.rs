@@ -77,7 +77,7 @@ fn startup_process_scope() -> Option<&'static StartupProcessScope> {
     static SCOPE: OnceLock<Option<StartupProcessScope>> = OnceLock::new();
     SCOPE
         .get_or_init(|| {
-            let data_dir = crate::app_dirs::myagents_data_dir()?.canonicalize().ok()?;
+            let data_dir = crate::app_dirs::agenteam_data_dir()?.canonicalize().ok()?;
             let pid = Pid::from_u32(std::process::id());
             let mut system = System::new();
             system.refresh_processes_specifics(
@@ -132,7 +132,12 @@ fn is_app_process(process: &sysinfo::Process) -> bool {
             .to_string_lossy()
             .to_ascii_lowercase()
             .as_str(),
-        "agenteam" | "agenteam.exe" | "myagents" | "myagents.exe"
+        "agenteam"
+            | "agenteam.exe"
+            | "agenteam-desktop"
+            | "agenteam-desktop.exe"
+            | "myagents"
+            | "myagents.exe"
     )
 }
 
@@ -269,7 +274,7 @@ pub struct CleanupReport {
     /// Processes still alive after the termination deadline.
     pub residual: usize,
     /// PIDs still alive after the termination deadline. Includes descendant
-    /// processes that may not match MyAgents command-line/root patterns
+    /// processes that may not match AgenTeam command-line/root patterns
     /// themselves, so update shutdown can keep verifying them explicitly.
     pub residual_pids: Vec<u32>,
     /// Total wall-clock time spent in this call.
@@ -402,7 +407,7 @@ pub fn kill_stale_processes(patterns: &[ProcessPattern]) -> CleanupReport {
 /// line patterns or running from/with argv references to one of `protected_roots`.
 ///
 /// The roots path is used by the Windows updater shutdown path: anything still
-/// executing from the current MyAgents install/resource directory can hold
+/// executing from the current AgenTeam install/resource directory can hold
 /// files that NSIS needs to overwrite, even if its argv no longer includes a
 /// legacy marker.
 pub fn kill_stale_processes_with_roots(
@@ -670,12 +675,11 @@ pub fn find_live_processes_by_pid(pids: &[u32]) -> Vec<ProcessMatch> {
         .collect()
 }
 
-/// Query whether a specific PID corresponds to a MyAgents process.
+/// Query whether a specific PID corresponds to an AgenTeam app process.
 /// Uses the executable path (`GetModuleFileNameExW` underneath), so it is
 /// reliable whether the process was spawned via shortcut, installer, or
-/// direct path. Case-insensitive substring match to absorb Windows
-/// filesystem case quirks (`MyAgents` vs `myagents`).
-pub fn is_myagents_pid(pid: u32) -> bool {
+/// direct path. See [`is_app_executable_path`] for the accepted names.
+pub fn is_app_pid(pid: u32) -> bool {
     let mut system = System::new();
     let only: [Pid; 1] = [Pid::from_u32(pid)];
     // remove_dead_processes=true so that a dead PID returns None from
@@ -693,12 +697,32 @@ pub fn is_myagents_pid(pid: u32) -> bool {
         .exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| proc.name().to_string_lossy().into_owned());
+    is_app_executable_path(&haystack)
+}
+
+/// Case-insensitive substring match on an executable path or name. Installed
+/// builds run as `AgenTeam(.exe)`, development builds as `agenteam-desktop`,
+/// and pre-rename installs as `MyAgents(.exe)`; Windows paths vary in case.
+fn is_app_executable_path(haystack: &str) -> bool {
     let lower = haystack.to_ascii_lowercase();
-    lower.contains("myagents")
+    lower.contains("agenteam") || lower.contains("myagents")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_executable_path_matches_current_and_pre_rename_builds() {
+        for path in [
+            r"C:\Program Files\AgenTeam\AgenTeam.exe",
+            "/Applications/AgenTeam.app/Contents/MacOS/AgenTeam",
+            "/usr/bin/agenteam-desktop",
+            r"C:\Users\a\AppData\Local\MyAgents\MyAgents.exe",
+        ] {
+            assert!(super::is_app_executable_path(path), "{path}");
+        }
+        assert!(!super::is_app_executable_path("/usr/bin/python3"));
+    }
+
     use super::*;
 
     #[test]
@@ -719,7 +743,7 @@ mod tests {
             .args([
                 "--ignored",
                 "--exact",
-                "--skip=--myagents-sidecar",
+                "--skip=--agenteam-sidecar",
                 "process_cleanup::tests::startup_cleanup_test_process",
             ])
             .env("AGENTEAM_STARTUP_CLEANUP_TEST_CHILD", "1")
@@ -815,27 +839,27 @@ mod tests {
     #[test]
     fn root_match_accepts_windows_separator_variants() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert_eq!(
             process_match_reason(
-                "c:/users/alice/appdata/local/myagents/resources/nodejs/node.exe server-dist.js",
-                Some("c:/users/alice/appdata/local/myagents/resources/nodejs/node.exe"),
+                "c:/users/alice/appdata/local/agenteam/resources/nodejs/node.exe server-dist.js",
+                Some("c:/users/alice/appdata/local/agenteam/resources/nodejs/node.exe"),
                 &[],
                 &roots,
             )
             .as_deref(),
-            Some("exe under 'c:/users/alice/appdata/local/myagents/resources'")
+            Some("exe under 'c:/users/alice/appdata/local/agenteam/resources'")
         );
     }
 
     #[test]
     fn root_match_strips_extended_length_prefix() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"\\?\C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"\\?\C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert!(process_match_reason(
-            "node c:/users/alice/appdata/local/myagents/resources/plugin-bridge-dist.mjs",
+            "node c:/users/alice/appdata/local/agenteam/resources/plugin-bridge-dist.mjs",
             None,
             &[],
             &roots,
@@ -846,11 +870,11 @@ mod tests {
     #[test]
     fn root_match_does_not_match_prefix_siblings_by_exe() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert!(process_match_reason(
             "",
-            Some("c:/users/alice/appdata/local/myagents/resources-old/node.exe"),
+            Some("c:/users/alice/appdata/local/agenteam/resources-old/node.exe"),
             &[],
             &roots,
         )
@@ -860,10 +884,10 @@ mod tests {
     #[test]
     fn root_match_does_not_match_prefix_siblings_by_cmd() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert!(process_match_reason(
-            "node c:/users/alice/appdata/local/myagents/resources-old/server-dist.js",
+            "node c:/users/alice/appdata/local/agenteam/resources-old/server-dist.js",
             None,
             &[],
             &roots,
@@ -874,11 +898,11 @@ mod tests {
     #[test]
     fn root_match_does_not_require_command_line_when_exe_matches() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert!(process_match_reason(
             "",
-            Some("c:/users/alice/appdata/local/myagents/resources/nodejs/node.exe"),
+            Some("c:/users/alice/appdata/local/agenteam/resources/nodejs/node.exe"),
             &[],
             &roots,
         )
@@ -888,10 +912,10 @@ mod tests {
     #[test]
     fn root_match_accepts_file_url_command_arguments() {
         let roots = normalized_roots(&[PathBuf::from(
-            r"C:\Users\alice\AppData\Local\MyAgents\resources",
+            r"C:\Users\alice\AppData\Local\AgenTeam\resources",
         )]);
         assert!(process_match_reason(
-            "node --import=file:///c:/users/alice/appdata/local/myagents/resources/tsx-runtime/loader.mjs",
+            "node --import=file:///c:/users/alice/appdata/local/agenteam/resources/tsx-runtime/loader.mjs",
             None,
             &[],
             &roots,

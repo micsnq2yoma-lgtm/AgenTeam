@@ -251,7 +251,7 @@ fn detect_shell_path() -> Option<String> {
     CACHED
         .get_or_init(|| {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-            let marker = format!("__MYAGENTS_PATH_{}__", std::process::id());
+            let marker = format!("__AGENTEAM_PATH_{}__", std::process::id());
             // NOTE: ${PATH} (braced) is required — unbraced $PATH__MARKER__ would be
             // parsed as a single variable name because underscores are valid identifiers.
             let script = format!("echo \"{marker}${{PATH}}{marker}\"");

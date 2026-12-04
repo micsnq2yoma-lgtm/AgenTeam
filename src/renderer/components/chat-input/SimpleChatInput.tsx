@@ -389,7 +389,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const isCurrentProviderAvailable = providerAvailable ?? (provider ? isProviderAvailable(provider, apiKeys, providerVerifyStatus) : false);
   const currentModelId = selectedModel ?? provider?.primaryModel;
   const managedModelSelectionMissing = !isExternalRuntime && isRuntimeBackedProvider(provider) && !currentModelId?.trim();
-  // External runtimes (Claude Code / Codex) authenticate via their own CLI — no MyAgents provider required.
+  // External runtimes (Claude Code / Codex) authenticate via their own CLI — no AgenTeam provider required.
   const canSendMessage = !sendBlocked && !managedModelSelectionMissing && (isExternalRuntime || isCurrentProviderAvailable);
   const canSendMessageRef = useRef(canSendMessage);
   canSendMessageRef.current = canSendMessage;
