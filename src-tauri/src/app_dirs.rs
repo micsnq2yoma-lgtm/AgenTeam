@@ -151,7 +151,7 @@ pub fn acquire_lock() -> LockAcquireResult {
                         // with the same PID (rare) or we're restarting in
                         // place. Treat as crash recovery.
                         LockAcquireResult::CrashRecovery
-                    } else if is_myagents_process(old_pid) {
+                    } else if is_running_app_process(old_pid) {
                         ulog_warn!(
                             "[app-lock] Killing stale AgenTeam instance (PID {}) before acquiring lock",
                             old_pid
@@ -202,13 +202,13 @@ pub fn release_lock() {
     }
 }
 
-/// Check if a PID belongs to a running MyAgents process (not just any process).
+/// Check if a PID belongs to a running AgenTeam app process (not just any process).
 /// Prevents SIGKILL-ing an unrelated process that recycled the stale PID.
 ///
 /// Unified implementation via `sysinfo` — native API on both platforms, no
 /// subprocess spawn (replacing the prior `ps -p …` on Unix and `tasklist`
 /// on Windows which cost 100–500 ms each).
-fn is_myagents_process(pid: u32) -> bool {
+fn is_running_app_process(pid: u32) -> bool {
     // First check existence cheaply via `kill(pid, 0)` on Unix, or skip on
     // Windows where sysinfo already short-circuits on unknown PIDs.
     #[cfg(unix)]
@@ -221,7 +221,7 @@ fn is_myagents_process(pid: u32) -> bool {
         }
     }
 
-    crate::process_cleanup::is_myagents_pid(pid)
+    crate::process_cleanup::is_app_pid(pid)
 }
 
 /// Kill a process with SIGKILL (Unix) or TerminateProcess (Windows).

@@ -132,7 +132,12 @@ fn is_app_process(process: &sysinfo::Process) -> bool {
             .to_string_lossy()
             .to_ascii_lowercase()
             .as_str(),
-        "agenteam" | "agenteam.exe" | "myagents" | "myagents.exe"
+        "agenteam"
+            | "agenteam.exe"
+            | "agenteam-desktop"
+            | "agenteam-desktop.exe"
+            | "myagents"
+            | "myagents.exe"
     )
 }
 
@@ -670,12 +675,11 @@ pub fn find_live_processes_by_pid(pids: &[u32]) -> Vec<ProcessMatch> {
         .collect()
 }
 
-/// Query whether a specific PID corresponds to a MyAgents process.
+/// Query whether a specific PID corresponds to an AgenTeam app process.
 /// Uses the executable path (`GetModuleFileNameExW` underneath), so it is
 /// reliable whether the process was spawned via shortcut, installer, or
-/// direct path. Case-insensitive substring match to absorb Windows
-/// filesystem case quirks (`MyAgents` vs `myagents`).
-pub fn is_myagents_pid(pid: u32) -> bool {
+/// direct path. See [`is_app_executable_path`] for the accepted names.
+pub fn is_app_pid(pid: u32) -> bool {
     let mut system = System::new();
     let only: [Pid; 1] = [Pid::from_u32(pid)];
     // remove_dead_processes=true so that a dead PID returns None from
@@ -693,12 +697,32 @@ pub fn is_myagents_pid(pid: u32) -> bool {
         .exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| proc.name().to_string_lossy().into_owned());
+    is_app_executable_path(&haystack)
+}
+
+/// Case-insensitive substring match on an executable path or name. Installed
+/// builds run as `AgenTeam(.exe)`, development builds as `agenteam-desktop`,
+/// and pre-rename installs as `MyAgents(.exe)`; Windows paths vary in case.
+fn is_app_executable_path(haystack: &str) -> bool {
     let lower = haystack.to_ascii_lowercase();
-    lower.contains("myagents")
+    lower.contains("agenteam") || lower.contains("myagents")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_executable_path_matches_current_and_pre_rename_builds() {
+        for path in [
+            r"C:\Program Files\AgenTeam\AgenTeam.exe",
+            "/Applications/AgenTeam.app/Contents/MacOS/AgenTeam",
+            "/usr/bin/agenteam-desktop",
+            r"C:\Users\a\AppData\Local\MyAgents\MyAgents.exe",
+        ] {
+            assert!(super::is_app_executable_path(path), "{path}");
+        }
+        assert!(!super::is_app_executable_path("/usr/bin/python3"));
+    }
+
     use super::*;
 
     #[test]
