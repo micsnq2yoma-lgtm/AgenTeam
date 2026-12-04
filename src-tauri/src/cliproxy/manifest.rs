@@ -146,7 +146,10 @@ pub(super) fn digest_valid(value: &str) -> bool {
 
 pub(super) fn download_url(raw: &str) -> Result<()> {
     let url = url::Url::parse(raw).map_err(|_| Error::contract())?;
+    // The raw prefix check also rejects an explicit default port (":443"),
+    // which the URL parser would otherwise normalise away.
     if url.scheme() != "https"
+        || !raw.starts_with(&format!("https://{DOWNLOAD_HOST}/"))
         || url.host_str() != Some(DOWNLOAD_HOST)
         || url.port().is_some()
         || !url.username().is_empty()
