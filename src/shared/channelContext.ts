@@ -499,7 +499,10 @@ export function decorateChannelQuery(
       .replace(/^\n/, "");
     // This is projection of a product-owned envelope, not a source/permission
     // decision. Ordinary Session payloads neutralize these structural tags.
-    if (body.startsWith('<myagents-session-event ') && body.includes('<channel-handoff>')) {
+    if (
+      (body.startsWith('<agenteam-session-event ') || body.startsWith('<myagents-session-event '))
+      && body.includes('<channel-handoff>')
+    ) {
       if ((body.match(/<instruction>/g) ?? []).length !== 1 || body.includes('<CHANNEL_CONTEXT')) {
         throw new Error('Invalid Channel handoff instruction structure');
       }

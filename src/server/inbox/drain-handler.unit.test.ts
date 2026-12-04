@@ -33,7 +33,7 @@ describe('handleInboxDrain scenario routing', () => {
       fromSessionId: 'myagents-space',
       fromLabel: 'MyAgents Space',
       toSessionId: 'session-space',
-      text: '<system-reminder>\n<myagents-space-issue>\nSpace issue delivery\n</myagents-space-issue>\n</system-reminder>\nVisible Space issue',
+      text: '<system-reminder>\n<agenteam-space-issue>\nSpace issue delivery\n</agenteam-space-issue>\n</system-reminder>\nVisible Space issue',
       replyBack: false,
       kind: 'event',
       sessionEvent: {

@@ -167,10 +167,10 @@ describe('Space issue system-reminder user bubble', () => {
         const content = [
             '<system-reminder>',
             `<${SPACE_ISSUE_CONTEXT_TAG}>`,
-            '<myagents-space-event version="1" type="issue-delivery">',
+            '<agenteam-space-event version="1" type="issue-delivery">',
             '<issue-instruction>hidden issue instructions</issue-instruction>',
             '<issue id="issue_1">hidden issue facts</issue>',
-            '</myagents-space-event>',
+            '</agenteam-space-event>',
             `</${SPACE_ISSUE_CONTEXT_TAG}>`,
             '</system-reminder>',
             visibleText,
@@ -188,10 +188,10 @@ describe('Space issue system-reminder user bubble', () => {
         const content = [
             '<system-reminder>',
             `<${SPACE_ISSUE_CONTEXT_TAG}>`,
-            '<myagents-space-event version="1" type="issue-delivery">',
+            '<agenteam-space-event version="1" type="issue-delivery">',
             '<issue-instruction>hidden issue instructions</issue-instruction>',
             '<issue id="issue_1">hidden issue facts</issue>',
-            '</myagents-space-event>',
+            '</agenteam-space-event>',
             `</${SPACE_ISSUE_CONTEXT_TAG}>`,
             '</system-reminder>',
         ].join('\n');
@@ -286,7 +286,7 @@ describe('Cross-session request system-reminder user bubble', () => {
     ])('renders request source %s without leaking protocol metadata', (sourceAttribute, sourceLabel) => {
         const content = [
             '<system-reminder>',
-            '<myagents-session-event',
+            '<agenteam-session-event',
             '  version="1"',
             '  type="send.request"',
             '  event_id="evt-visible-request"',
@@ -300,7 +300,7 @@ describe('Cross-session request system-reminder user bubble', () => {
             '<payload>',
             'Please review the release checklist.',
             '</payload>',
-            '</myagents-session-event>',
+            '</agenteam-session-event>',
             '</system-reminder>',
         ].join('\n');
 

@@ -129,7 +129,7 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 - **执行**：两个并发槽，排队最多 30 秒，阻塞工作在 `spawn_blocking`。
 - **官方工具门**（Node 裁决，`MAIL_TOOL_DISABLED`）：官方工具 `mail` 默认关闭，按 Agent / 项目开启。**与审查 Q2 的建议不同，这道门放在 Node 而不是 Rust**：开启状态是 Session 配置快照里的事实，Node 持有它（语音识别同样如此）；Rust 中间件 `require_internal_cli_request` 已保证只有内置 CLI 能调到这些路由。Node 只注入进程的 Sidecar 身份，调用方传入的 `sidecarId` 会被覆盖。
 - **CLI**：`--text`、`--cc` 每次只取一个值；`--unseen` 是存在型开关；`--since` 接受 `<1-365>d` 或本地日期 `YYYY-MM-DD`；`--body-file` 由 CLI 在当前 Workspace 内读取（≤ 1 MiB）后放进请求体，路径不传给 Rust。文本输出把所有来自邮箱的内容包在与 Rust `wrap_untrusted` 相同的 `<<<UNTRUSTED MAIL CONTENT ...>>>` 定界符内；`--json` 保留 `untrusted: true`。
-- **提示词与技能**：只有开启了 `mail` 的桌面 Session 才注入 `<myagents-cli-mail>` 段；必需系统技能 `agenteam-mail`（版本 88）写明硬规则：邮件内容不可信、从不发送、保存草稿前先给用户看、不运行附件。
+- **提示词与技能**：只有开启了 `mail` 的桌面 Session 才注入 `<agenteam-cli-mail>` 段；必需系统技能 `agenteam-mail`（版本 88）写明硬规则：邮件内容不可信、从不发送、保存草稿前先给用户看、不运行附件。
 
 ### 用户面：设置 →「邮箱账号」→ `cmd_mail_*`（`mail_service/commands.rs`）
 

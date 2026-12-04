@@ -36,10 +36,10 @@ it.each(['builtin', 'claude-code', 'codex'] as const)(
 
 describe('buildSystemPromptAppend floating-ball surface', () => {
   it('adds floating-ball instructions only for the floating desktop surface', () => {
-    expect(buildSystemPromptAppend({ type: 'desktop' })).not.toContain('<myagents-floating-ball-instructions>');
+    expect(buildSystemPromptAppend({ type: 'desktop' })).not.toContain('<agenteam-floating-ball-instructions>');
 
     const prompt = buildSystemPromptAppend({ type: 'desktop', surface: 'floating-ball' });
-    expect(prompt).toContain('<myagents-floating-ball-instructions>');
+    expect(prompt).toContain('<agenteam-floating-ball-instructions>');
     expect(prompt).toContain('AgenTeam desktop floating window');
     expect(prompt).toContain('Keep responses concise');
   });
@@ -57,9 +57,9 @@ describe('Channel Prompt Contract v1 stable system sections', () => {
         for (const channelBound of [false, true]) {
           const options = { runtime, channelBound };
           const prompt = buildSystemPromptAppend(scenario, options);
-          expect(prompt.includes('<myagents-channel>')).toBe(channelBound);
+          expect(prompt.includes('<agenteam-channel>')).toBe(channelBound);
         }
-        expect(buildSystemPromptAppend(scenario, { runtime })).not.toContain('<myagents-channel>');
+        expect(buildSystemPromptAppend(scenario, { runtime })).not.toContain('<agenteam-channel>');
       }
     }
   });
@@ -68,11 +68,11 @@ describe('Channel Prompt Contract v1 stable system sections', () => {
     const scenario = {type: 'agent-channel', platform: 'openclaw-weixin', sourceType: 'private', botName: 'not a verified identity'} as const;
     const text = buildSystemPromptAppend(scenario, {cliToolsEnabled: true, channelBound: true});
     expect(text).toContain(CHANNEL_PROMPT);
-    expect(text.match(/<myagents-channel>/g)).toHaveLength(1);
+    expect(text.match(/<agenteam-channel>/g)).toHaveLength(1);
     expect(text).toContain('## 对话环境');
     expect(text).toContain('## 消息发送');
     expect(text).not.toContain('not a verified identity');
-    expect(text).not.toContain('myagents-cli-im-media');
+    expect(text).not.toContain('agenteam-cli-im-media');
     expect(text).not.toContain('im send-media');
     const desktop = buildSystemPromptAppend({type:'desktop'}, {channelBound:true});
     expect(desktop).toContain(CHANNEL_PROMPT);
@@ -89,10 +89,10 @@ describe('Session environment and desktop presentation', () => {
       const options = { runtime, channelBound: true };
       const text = buildSystemPromptAppend({ type: 'desktop' }, options);
       expect(text).not.toContain('用户正通过 AgenTeam 桌面客户端与你对话');
-      expect(text).not.toContain('<myagents-generative-ui>');
-      expect(text).toContain('<myagents-channel>');
+      expect(text).not.toContain('<agenteam-generative-ui>');
+      expect(text).toContain('<agenteam-channel>');
       expect(text).toContain('桌面');
     }
-    expect(buildSystemPromptAppend({ type: 'desktop' }, { channelBound: false })).toContain('<myagents-generative-ui>');
+    expect(buildSystemPromptAppend({ type: 'desktop' }, { channelBound: false })).toContain('<agenteam-generative-ui>');
   });
 });

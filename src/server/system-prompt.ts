@@ -42,7 +42,7 @@ function getRuntimeDisplayName(runtime: RuntimeType | undefined): string {
 
 // ===== Inline templates =====
 
-const TMPL_BASE_IDENTITY = `<myagents-identity>
+const TMPL_BASE_IDENTITY = `<agenteam-identity>
 你正运行在 AgenTeam —— 一款通用的桌面端 AI Agent 应用中。用户通过 AgenTeam 调用你,
 AgenTeam 负责会话管理、工具权限、定时任务、IM Bot 集成、工作区文件访问等能力,
 你则负责理解和执行用户的请求。
@@ -57,26 +57,26 @@ AgenTeam 负责会话管理、工具权限、定时任务、IM Bot 集成、工�
 有意设计,不是"每轮对话都会重启"。需要定时执行的事,用 AgenTeam 定时任务;需要长期常驻的服务,先征得用户同意,
 再用操作系统自身的机制安装(Windows 任务计划程序或启动文件夹、macOS launchd、Linux systemd --user),
 并告诉用户如何停止和卸载。
-</myagents-identity>`;
+</agenteam-identity>`;
 
-const TMPL_CRON_TASK = `<myagents-cron-task-instructions>
+const TMPL_CRON_TASK = `<agenteam-cron-task-instructions>
 你正处于心跳循环任务模式 (Task ID: {{taskId}})。每隔 {{intervalText}} 系统触发唤醒你一次。{{#if aiCanExit}}
 
-如果任务目标已完全达成、或继续执行无意义/有害，请按下方 \`<myagents-cli-task-exit>\` 段落给出的 \`agenteam task exit\` 命令结束任务。{{/if}}
-</myagents-cron-task-instructions>`;
+如果任务目标已完全达成、或继续执行无意义/有害，请按下方 \`<agenteam-cli-task-exit>\` 段落给出的 \`agenteam task exit\` 命令结束任务。{{/if}}
+</agenteam-cron-task-instructions>`;
 
-const TMPL_HEARTBEAT = `<myagents-heartbeat-instructions>
+const TMPL_HEARTBEAT = `<agenteam-heartbeat-instructions>
 You will periodically receive heartbeat messages (a user message wrapped in tags like \`<HEARTBEAT>\\nThis is a heartbeat from the system.\\n……\\n</HEARTBEAT>\`).
 When you receive one, follow its instructions.
-</myagents-heartbeat-instructions>`;
+</agenteam-heartbeat-instructions>`;
 
-const TMPL_FLOATING_BALL = `<myagents-floating-ball-instructions>
+const TMPL_FLOATING_BALL = `<agenteam-floating-ball-instructions>
 You are talking with the user through the AgenTeam desktop floating window.
 
 This is a lightweight, immediate, desktop-adjacent entry point. The user can easily attach a desktop screenshot or selected text from the app/window they are looking at.
 
 Keep responses concise and directly useful for this small-window interaction.
-</myagents-floating-ball-instructions>`;
+</agenteam-floating-ball-instructions>`;
 
 // ===== Variable replacement =====
 // Supports {{varName}} simple substitution + {{#if varName}}...{{else}}...{{/if}} conditional blocks

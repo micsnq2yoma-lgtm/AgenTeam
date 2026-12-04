@@ -1420,6 +1420,9 @@ fn is_automatic_user_text(text: &str) -> bool {
                 "HEARTBEAT"
                     | "CRON_TASK"
                     | "LOCAL_COMMAND_OUTPUT"
+                    | "agenteam-session-event"
+                    | "agenteam-space-issue"
+                    // Pre-rename spellings in stored transcripts.
                     | "myagents-session-event"
                     | "myagents-space-issue"
             )
@@ -1791,6 +1794,13 @@ mod tests {
         assert!(is_automatic_user_text(
             "<system-reminder><LOCAL_COMMAND_OUTPUT>local</LOCAL_COMMAND_OUTPUT></system-reminder><local-command-stdout>cost output</local-command-stdout>"
         ));
+        assert!(is_automatic_user_text(
+            "<system-reminder><agenteam-session-event type=\"watch.completed\">result</agenteam-session-event></system-reminder>"
+        ));
+        assert!(is_automatic_user_text(
+            "<system-reminder><agenteam-space-issue>issue</agenteam-space-issue></system-reminder>"
+        ));
+        // Transcripts written before the rename stay automatic.
         assert!(is_automatic_user_text(
             "<system-reminder><myagents-session-event type=\"watch.completed\">result</myagents-session-event></system-reminder>"
         ));

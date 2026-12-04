@@ -11,7 +11,7 @@
 //     persistTurnResult hook 中)。
 //   - Reply 类型的 replyBack 恒为 false——避免 reply 的 reply 形成无限往返。
 //   - 注入时统一走 session-event renderer,避免 prompt injection
-//     (`</myagents-session-event>` 闭合标签注入等)。
+//     (`</agenteam-session-event>` 闭合标签注入等)。
 
 import { channelHandoffSchema, type ChannelHandoff } from '../../shared/channelHandoff';
 import { renderSessionEventPrompt } from './session-event';

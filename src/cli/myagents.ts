@@ -1230,7 +1230,7 @@ export function printResult(
     if (result.replyBack === false) {
       console.log('  result:  one-way; AgenTeam will not push the target turn result back here.');
     } else {
-      console.log('  result:  AgenTeam will push the target turn result back as a <myagents-session-event type="send.result"> block.');
+      console.log('  result:  AgenTeam will push the target turn result back as a <agenteam-session-event type="send.result"> block.');
     }
     console.log(`  follow-up: agenteam session send ${String(result.sessionId ?? '<sessionId>')} -p "<prompt>"`);
     console.log('  observation: start/send already return the result automatically; use watch for separately observed work.');
@@ -1273,7 +1273,7 @@ export function printResult(
     if (result.replyBack === false) {
       console.log('  notification: one-way; AgenTeam will not push the target turn result back here.');
     } else {
-      console.log('  notification: AgenTeam will push the target turn result back as a <myagents-session-event type="send.result"> block.');
+      console.log('  notification: AgenTeam will push the target turn result back as a <agenteam-session-event type="send.result"> block.');
     }
     return;
   }
@@ -1300,7 +1300,7 @@ export function printResult(
     console.log(`\u2713 session watch ${result.coalesced ? 'already registered' : 'registered'} ${result.watchId ?? ''}`.trim());
     console.log(`  target: ${result.targetSessionId ?? '(unknown)'}`);
     console.log(`  state:  ${result.targetStateAtRegistration ?? 'unknown'}`);
-    console.log('  result: AgenTeam will push a <myagents-session-event type="watch.completed"> block when the target finishes.');
+    console.log('  result: AgenTeam will push a <agenteam-session-event type="watch.completed"> block when the target finishes.');
     return;
   }
   if (group === 'help') {

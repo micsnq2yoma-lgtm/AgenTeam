@@ -4608,7 +4608,7 @@ Discover before choosing:
 
 start and send are asynchronous admission requests: success means the target
 accepted the request, not that work completed. By default the final target turn
-is pushed back as a <myagents-session-event type="send.result"> block. The target
+is pushed back as a <agenteam-session-event type="send.result"> block. The target
 runs with its own Agent/Session configuration and permissions.
 For scheduled or durable work with run tracking, use task readme instead.
 get reads visible transcript text; state reads the current three-state activity.
@@ -4801,7 +4801,7 @@ OPTIONS
   Prompt and then flags are rejected; use session send for new work.
 
 OUTPUT
-  Watch registration or a system-delivered <myagents-session-event> block.
+  Watch registration or a system-delivered <agenteam-session-event> block.
 
 IDENTITY / PERMISSIONS
   watch never changes target context, configuration, or permissions.

@@ -1481,10 +1481,10 @@ mod tests {
     fn extract_text_indexes_only_visible_system_reminder_tail() {
         let content = [
             "<system-reminder>",
-            "<myagents-space-issue>",
+            "<agenteam-space-issue>",
             "<issue-instruction>hidden issue action</issue-instruction>",
             "<issue>secret facts</issue>",
-            "</myagents-space-issue>",
+            "</agenteam-space-issue>",
             "</system-reminder>",
             "Space issue delivered",
         ]

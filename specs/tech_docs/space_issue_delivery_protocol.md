@@ -151,8 +151,8 @@ v2 固定采用以下逻辑顺序：
 
 ~~~xml
 <system-reminder>
-<myagents-space-issue>
-<myagents-space-event
+<agenteam-space-issue>
+<agenteam-space-event
   version="2"
   type="issue-delivery"
   delivery-count="{{DELIVERY_COUNT}}"
@@ -234,8 +234,8 @@ Make only meaningful mutations. Do not post acknowledgement-only comments. Issue
 
 {{OPTIONAL_BATCH_GUIDANCE}}
 
-</myagents-space-event>
-</myagents-space-issue>
+</agenteam-space-event>
+</agenteam-space-issue>
 </system-reminder>
 
 {{VISIBLE_USER_TEXT}}
@@ -515,7 +515,7 @@ Desktop builder 必须按以下确定顺序执行：
 - 所有 Cloud/user 可控字段先做长度校验，再 escape，不能直接插入；
 - instruction 允许换行与 Markdown，但只能位于 instruction-text 文本节点；
 - title、actor、Goal path、assignee summary 等只能作为 facts，不能进入 operating-guidance；
-- 动态内容不得闭合 system-reminder、myagents-space-issue、myagents-space-event 或任一内部标签；
+- 动态内容不得闭合 system-reminder、agenteam-space-issue、agenteam-space-event 或任一内部标签；
 - 未知 kind/reason/protocolVersion 必须 fail closed 并留待升级，不能猜成 subscription；
 - 不在普通日志记录整段 instruction、Issue body、comment 或 token；
 - 不把完整 Issue/comment/attachment 内容塞进 Prompt；Agent 通过 CLI 按需读取；
@@ -615,7 +615,7 @@ agenteam space issue <command> --help
 
 ### 19.1 版本含义
 
-- myagents-space-event version 表示模型可见 Prompt protocol；
+- agenteam-space-event version 表示模型可见 Prompt protocol；
 - Cloud Delivery protocolVersion 表示 poll/ACK transport contract；
 - 两者在 v2 正常路径必须都为 2；
 - Desktop app version 仍通过现有 client-version header 参与 Cloud response shaping，不新增 URL API version。
@@ -696,7 +696,7 @@ legacy/v1响应、endpoint和Cloud列只服务最低支持客户端与rollback f
 
 任何 Prompt 标签、字段、kind、reason、visible copy 或 CLI discovery 变化，都必须同步更新本文、对应测试和Cloud serializer。PRD不作为现行协议的同步副本。
 
-本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `myagents-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `agenteam task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
+本地 Task Comment 不属于 IssueDelivery。Attached Task 可以同时有本地 Comment 时间线，但只有 Cloud 下发的 query 使用本文 `agenteam-space-issue` instruction 并回复 Cloud Issue；从本地时间线注入的 query 使用独立 `TASK_COMMENT` reminder 与 `agenteam task comment`。Task 类型、workspace 或 Session identity 都不能替代当前 query 来源，Desktop 不镜像、不代理、不双写两边评论。
 
 ## 21. 非目标
 

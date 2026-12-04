@@ -141,14 +141,14 @@ export function validateCliToolManifest(raw: unknown): CliToolValidationResult {
       recovery: 'Shorten the description; move details into the tool\'s `readme` subcommand output.',
     };
   }
-  // description 会被原文包进 <myagents-user-tools> 段注入 system prompt——
+  // description 会被原文包进 <agenteam-user-tools> 段注入 system prompt——
   // 含该 token 的文本能闭合包裹标签、把后续内容伪装成 prompt 指令。
   // 注册时直接打回（该 token 在工具描述里没有任何合法用途）。
-  if (/myagents-user-tools/i.test(m.description)) {
+  if (/agenteam-user-tools/i.test(m.description)) {
     return {
       ok: false,
       code: 'DESCRIPTION_FORBIDDEN_TOKEN',
-      error: 'description must not contain "myagents-user-tools" — it could break out of the prompt section that wraps tool descriptions',
+      error: 'description must not contain "agenteam-user-tools" — it could break out of the prompt section that wraps tool descriptions',
       recovery: 'Remove that token from the description.',
     };
   }

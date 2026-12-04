@@ -5,6 +5,7 @@ import {
   GOAL_CONTEXT_TAG,
   GOAL_CONTINUATION_TAG,
   PROVIDER_HANDOFF_TAG,
+  SESSION_EVENT_TAG,
   SPACE_ISSUE_CONTEXT_TAG,
   TASK_DISCUSSION_TAG,
   TASK_COMMENT_TAG,
@@ -119,7 +120,7 @@ describe('systemReminder', () => {
       '`agenteam task comment task-1 --body-file <reply-file> --reply-to comment-1 --json`',
     );
     expect(parsed.visibleText).toBe('只处理第一个问题');
-    expect(parsed.body).not.toContain('<myagents-session-event');
+    expect(parsed.body).not.toContain('<agenteam-session-event');
   });
 
   it('builds floating-ball context as a plain system-reminder envelope', () => {
@@ -189,9 +190,9 @@ describe('systemReminder', () => {
     const raw = [
       '<system-reminder>',
       `<${SPACE_ISSUE_CONTEXT_TAG}>`,
-      '<myagents-space-event version="1" type="issue-delivery">',
+      '<agenteam-space-event version="1" type="issue-delivery">',
       '<issue-instruction>hidden instructions</issue-instruction>',
-      '</myagents-space-event>',
+      '</agenteam-space-event>',
       `</${SPACE_ISSUE_CONTEXT_TAG}>`,
       '</system-reminder>',
       'MyAgents Space 已投递一个 Issue 通知，Registered Agent 开始处理。',
@@ -213,9 +214,9 @@ describe('systemReminder', () => {
     const raw = [
       '<system-reminder>',
       `<${SPACE_ISSUE_CONTEXT_TAG}>`,
-      '<myagents-space-event version="1" type="issue-delivery">',
+      '<agenteam-space-event version="1" type="issue-delivery">',
       '<issue-instruction>hidden instructions</issue-instruction>',
-      '</myagents-space-event>',
+      '</agenteam-space-event>',
       `</${SPACE_ISSUE_CONTEXT_TAG}>`,
       '</system-reminder>',
     ].join('\n');
@@ -307,13 +308,13 @@ describe('systemReminder', () => {
     const request = parseLeadingSystemReminder(
       [
         '<system-reminder>',
-        '<myagents-session-event',
+        '<agenteam-session-event',
         '  version="1"',
         '  type="send.request"',
         '  source_label="Planning &amp; Review">',
         '<event-summary>hidden operational context</event-summary>',
         '<payload>Please review &lt;/system-reminder&gt; safely.</payload>',
-        '</myagents-session-event>',
+        '</agenteam-session-event>',
         '</system-reminder>',
       ].join('\n'),
     );
@@ -327,12 +328,35 @@ describe('systemReminder', () => {
     const automaticResult = parseLeadingSystemReminder(
       [
         '<system-reminder>',
-        '<myagents-session-event type="send.result">',
+        '<agenteam-session-event type="send.result">',
         '<payload>must stay hidden</payload>',
-        '</myagents-session-event>',
+        '</agenteam-session-event>',
         '</system-reminder>',
       ].join('\n'),
     );
     expect(parseSessionSendRequestDisplay(automaticResult)).toBeNull();
+  });
+
+  it('reads reminders stored with the pre-rename myagents- tags as the current kinds', () => {
+    const legacyIssue = parseLeadingSystemReminder(
+      '<system-reminder><myagents-space-issue>facts</myagents-space-issue></system-reminder>Delivered',
+    );
+    expect(legacyIssue.kind).toBe(SPACE_ISSUE_CONTEXT_TAG);
+    expect(legacyIssue.visibleText).toBe('Delivered');
+
+    const legacyRequest = parseLeadingSystemReminder(
+      [
+        '<system-reminder>',
+        '<myagents-session-event type="send.request" source_label="Old">',
+        '<payload>still shown</payload>',
+        '</myagents-session-event>',
+        '</system-reminder>',
+      ].join('\n'),
+    );
+    expect(legacyRequest.kind).toBe(SESSION_EVENT_TAG);
+    expect(parseSessionSendRequestDisplay(legacyRequest)).toEqual({
+      payload: 'still shown',
+      sourceLabel: 'Old',
+    });
   });
 });

@@ -160,6 +160,9 @@ const TAG_BRACKET_OPEN = '[<\\uFF1C]';
 const TAG_BRACKET_CLOSE = '[>\\uFF1E]';
 
 const STRUCTURAL_TAGS = [
+  'agenteam-session-event',
+  // Pre-rename spelling; stored transcripts still parse it, so it must never
+  // be smuggled in through event content either.
   'myagents-session-event',
   'event-summary',
   'payload',
@@ -250,7 +253,7 @@ function renderOpenTag(event: RenderableSessionEvent): string {
     attr('created_at', event.createdAt),
   ].filter(Boolean);
 
-  return `<myagents-session-event\n  ${attrs.join('\n  ')}>`;
+  return `<agenteam-session-event\n  ${attrs.join('\n  ')}>`;
 }
 
 function summaryForEvent(event: RenderableSessionEvent): string {
@@ -302,7 +305,7 @@ export function renderSessionEventPrompt(event: SessionEvent): string {
     // current CHANNEL_CONTEXT. Never freeze its mode in the sending Session.
     return [
       SYSTEM_REMINDER_OPEN,
-      `<myagents-session-event ${[
+      `<agenteam-session-event ${[
         attr('version', event.version), attr('type', event.type),
         attr('source_session_id', event.sourceSessionId), attr('source_label', event.sourceLabel),
         attr('target_session_id', event.targetSessionId),
@@ -318,7 +321,7 @@ export function renderSessionEventPrompt(event: SessionEvent): string {
       '</payload>',
       '<context>', neutralizeSessionEventStructuralTags(handoff.context), '</context>',
       '</channel-handoff>',
-      '</myagents-session-event>', SYSTEM_REMINDER_CLOSE,
+      '</agenteam-session-event>', SYSTEM_REMINDER_CLOSE,
     ].join('\n');
   }
   return [

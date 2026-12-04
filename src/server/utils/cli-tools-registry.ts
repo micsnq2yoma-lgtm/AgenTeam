@@ -327,7 +327,7 @@ export function removeCliToolDir(name: string): void {
 let promptCache: { mtimeMs: number; size: number; text: string } | null = null;
 
 /**
- * 构建 `<myagents-user-tools>` 段（纯函数，单测覆盖保险丝行为）。
+ * 构建 `<agenteam-user-tools>` 段（纯函数，单测覆盖保险丝行为）。
  * 超过 CLI_TOOL_PROMPT_MAX_TOOLS 的部分降级为一行 list 指引，防 registry 膨胀吃爆 prompt。
  */
 export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; description: string }>): string {
@@ -338,7 +338,7 @@ export function buildUserToolsSectionText(tools: ReadonlyArray<{ name: string; d
   const overflowLine = overflow > 0
     ? `\n\n…and ${overflow} more registered tool(s) — run \`agenteam tool list\` to see all.`
     : '';
-  return `<myagents-user-tools>
+  return `<agenteam-user-tools>
 The user has registered the following CLI tools in AgenTeam. They are on PATH —
 invoke them directly from your shell tool. Before first use in a session, run
 \`<tool> readme\` for the full usage doc; \`<tool> --help\` shows arguments.
@@ -346,7 +346,7 @@ Pass --json for machine-readable output. Non-zero exit = failure; stderr carries
 a JSON error with a "remediation" field telling you how to fix it.
 
 ${blocks.join('\n\n')}${overflowLine}
-</myagents-user-tools>`;
+</agenteam-user-tools>`;
 }
 
 /**

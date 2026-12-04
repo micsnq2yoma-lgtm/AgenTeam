@@ -5660,7 +5660,7 @@ async function dispatchExternalMessageOperation(
         analyticsSource: turnAnalyticsSource,
         analyticsOrigin: turnAnalyticsOrigin,
         birthOrigin: context?.birthOrigin,
-        resumeSessionId: resumeId, // CC: --resume <myagents-session-id>; Codex: --resume <threadId>
+        resumeSessionId: resumeId, // CC: --resume <agenteam-session-id>; Codex: --resume <threadId>
         metadataBirthPending: context?.metadataBirthPending,
         recordConfigState: !hasQueuedExternalConfigOperation(),
         dispatchPromotion: dispatchPromotion ?? undefined,

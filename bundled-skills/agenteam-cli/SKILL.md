@@ -491,7 +491,7 @@ agenteam session --help                                      # 完整用法 / EX
 - `start` / `send` CLI 成功只表示首条请求已接纳，**不表示工作完成**
 - App 内真实 Session 发起 `start/send` 默认回传；授权的外部终端为单向投递，不支持 watch/观察管理。目标按自己的 runtime/model/permission/MCP/plugin/tool 配置执行，不接受调用方覆盖
 - `start` receipt 返回新的 `sessionId`、`messageId`；`messageId` 对应稍后 `send.result.requestEventId`
-- 默认期待结果推回：对方处理完后，系统向来源 Session 投递 `<myagents-session-event type="send.result">`，不需要主动轮询或再发工作
+- 默认期待结果推回：对方处理完后，系统向来源 Session 投递 `<agenteam-session-event type="send.result">`，不需要主动轮询或再发工作
 - `--no-reply`:仅通知,reply 不回流(对方按自己呈现路径输出)
 - `send` 的 target session idle/dead 不影响投递——系统会自动唤起
 - `watch` 一次性观察目标真实轮次；idle 时直接返回 `watch.already_idle` 与最近结果，按 live/history/none/unavailable 和 terminalStatus 判断，不能当作某次请求的成功证明

@@ -421,7 +421,7 @@ session 选择、结构化事件生成与投递确认。
 | `agenteam agent list/show` | 无 | exact Agent ID 是 selector；Project-backed 与历史 extra/orphan 均可发现；只有 Project 选中的 Agent 可为 `isCurrent`；目标 claim conflict 局部失败 |
 | `agenteam session list --agent` | 无 | 只读 `sessions.json` 的 history-visible metadata，按 `lastActiveAt` 倒序；不唤醒、不探测 live、不读 transcript |
 | `agenteam session start --agent` | `send.request` / 可选 `send.result` | Rust 生成 Session/request ID，目标 Sidecar 按 Agent 当前有效配置创建 owned snapshot；Runtime dispatch acceptance 是成功点，CLI receipt 不等待 terminal |
-| `agenteam session send` | `send.request` / 可选 `send.result` | 目标 session 收到 `<myagents-session-event type="send.request">`；只有内部 Session 调用可回投，外部调用固定 one-way；ACK 解析失败或 transport 超时返回 `admission_unconfirmed`，不得假报成功或自动重发 |
+| `agenteam session send` | `send.request` / 可选 `send.result` | 目标 session 收到 `<agenteam-session-event type="send.request">`；只有内部 Session 调用可回投，外部调用固定 one-way；ACK 解析失败或 transport 超时返回 `admission_unconfirmed`，不得假报成功或自动重发 |
 | `agenteam session get` | 无 | 只读合并持久/内存/live transcript；过滤后分页，默认 5、最大 500、正序；只返回 user/assistant 顶层 text，不回退工具/思考 JSON，不创建 turn；owner transport/body 失败只重解析 owner 后重试一次 |
 | `agenteam session watch` | `watch.already_idle` / `watch.completed` / `watch.error` | Rust Management API 先确认目标 live state；目标忙时在目标 Sidecar 注册 pending watch，完成事件确认送达后才 ack 清理；目标已 idle 时调用方立即收到最近结果 |
 
@@ -449,7 +449,7 @@ receipt 的 `messageId` 对应后续 `requestEventId`。
 本地与远端的 Admin 路由都显式传递同一份准入结果派生的 `sourceKind`；本地 start/send handler 不提供默认来源类型，遗漏由类型检查拒绝。外部调用即使直连 Session Sidecar，也不能借用该进程的 Session identity 或建立回投。发布 bundle 回归从普通终端 CLI 与 Global/Session HTTP 入口验证实际下发 envelope，不能只靠直接传入 external 类型的 handler 单测。start/send 的失败诊断只记录 dispatch stage、route、caller kind、code 和 unconfirmed，不记录 token 或 prompt。
 
 事件 prompt 统一由 `src/server/inbox/session-event.ts` 渲染，标签形态为
-`<myagents-session-event ...>`，payload 内部会 neutralize 协议结构标签。新增
+`<agenteam-session-event ...>`，payload 内部会 neutralize 协议结构标签。新增
 session event 类型时必须同时更新该渲染层、目标 Sidecar 处理路径和 CLI help 文案。
 
 ### Agent 网络 selector

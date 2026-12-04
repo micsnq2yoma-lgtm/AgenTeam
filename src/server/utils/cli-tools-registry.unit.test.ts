@@ -21,8 +21,8 @@ describe('buildUserToolsSectionText', () => {
       { name: 'md-merge', description: '合并 Markdown。' },
       { name: 'video-brief', description: '视频理解。' },
     ]);
-    expect(text).toContain('<myagents-user-tools>');
-    expect(text).toContain('</myagents-user-tools>');
+    expect(text).toContain('<agenteam-user-tools>');
+    expect(text).toContain('</agenteam-user-tools>');
     expect(text).toContain('## md-merge');
     expect(text).toContain('## video-brief');
     expect(text).not.toContain('…and');
