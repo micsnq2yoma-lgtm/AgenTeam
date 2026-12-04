@@ -1,6 +1,56 @@
-# 交付：L1 Cuse v0.4.8 清单与本地制品准备
+# 交付：L1 下载迁移（自有下载站与组件签名）
 
-## C1、C2 远程审查修订
+## 整线上线：download.agenteamhub.com 与新组件信任根（2026-12-04）
+
+分支 `dev/self-hosted-downloads`，基于 main `af28830d4`。下文“Cuse v0.4.8 清单与本地制品准备”及之后各节是此前离线子阶段的历史记录。合并须用户授权；合并顺序仍为 L3 先、L1 后（L3 已在 main）。
+
+### 部署了什么
+
+| 项目 | 结果 |
+|---|---|
+| 主机 | `download.agenteamhub.com`，A 记录 → `70.39.200.211`（与 Hub 同一台香港主机），Let's Encrypt 证书由 Hub 自带的 Caddy 签发 |
+| 隔离 | 站点根 `/data/download-site`，root 所有、0755；Caddy 只读挂载为 `/srv/download`，Hub 容器不挂载；只允许 GET/HEAD（POST 实测 405），不列目录（实测 404），`*.json`/`*.sig` 返回 `Cache-Control: no-cache`，不写访问日志。部署配置见 AgenTeam-Hub `dev/speech-download-launch` 的 `deploy/sites/` |
+| 根路径 | Managed Codex：`/components/codex/runtime-sets/<runtime-set>/<platform>/`；CLIProxy：`/components/cliproxy/`；Cuse：`/components/cuse/bundles/` |
+| 组件公钥 | minisign key id **`B96CBCECCBDAC1C3`**（`src-tauri/component-resources.pub`）。updater 为 `C5F204A1014395E9`，原上游为 `F7FD9B23118E82E9`，三者不同。私钥与口令只在受控发布环境（发布者本机 `~/.agenteam/secrets`，ACL 仅限本人），不进仓库、日志或对话 |
+| fixture 方案 | §4.3 (a)：`internal-manifest.json` 用一次性测试密钥签名（`F4C84DAA26700C8E`，仅提交公钥），`scripts/sign-cliproxy-test-fixture.mjs` 每次生成新密钥并丢弃私钥。测试构建额外信任该测试公钥，发布构建不编译进去。`.github/cliproxy/manifest-v1.json` 是随包真实清单，按 (b) 用生产私钥重签 |
+
+### 发布内容（共 20 个文件）
+
+- **Cuse v0.4.8**：四个原样 ZIP、重定位清单，最后发布 `latest.json`（候选锁的精确字节）。
+- **Managed Codex codex-0.171.0**：三平台制品与上游字节一致（先用上游公钥校验清单与制品签名、复算 SHA256，再镜像）；每平台清单只改 `url` 与制品 `signature`，用新私钥重签清单与制品签名。
+- **CLIProxy 8.0.79**：取仓库随包快照（与客户端 source lock 一致；上游线上清单只有 8.0.13），三平台制品字节不变，清单只改三个 URL，controls 保持 `policyRevision 2 / enabled`（与上游线上一致，避免同修订冲突），用新私钥重签。
+- 上传：`scripts/download-site-publish.mjs`（SSH，同目录临时名后原子改名；不可变文件已存在且字节不同则拒绝；清单/签名最后）。三个大制品由服务器直接从原上游 URL 拉取并按签名清单中的 SHA256 校验后落位，字节与本地已验真的副本相同。
+
+### §5 验证结果
+
+| 检查 | 结果与证据 |
+|---|---|
+| 公开 GET 复算 | 20/20 通过：每个文件实际 GET 下载后 size/SHA256 与签名清单或 Cuse inventory 一致（Cuse 六文件合计 21,117,633 字节；Codex 制品 158,083,419 / 168,255,309 / 193,902,469 字节；CLIProxy 24,454,186 / 27,344,566 / 27,119,681 字节） |
+| minisign 本地验签 | 公开下载的四份清单 + 三个 Codex 制品签名用 `minisign 0.12`（发行包已用作者公钥验证）以新公钥验签通过 |
+| 反向探针：旧私钥 | 新清单用原上游公钥验证全部失败；单元测试 `manifests_signed_by_the_former_upstream_key_are_rejected` 用真实上游签名的旧 fixture 断言被拒 |
+| 反向探针：改一个字节 | `installed_selection_remains_fixed_across_app_and_sdk_changes` 对已签名 fixture 追加一个字节后 `verify()` 失败；迁移测试同样断言篡改记录仍导致构造失败 |
+| 反向探针：换主机 | Codex `manifest_rejects_urls_off_the_first_party_host`（example.com、原上游主机、`download.agenteamhub.com.evil.test`、http、其他 runtime set、跨组件路径）；CLIProxy `numeric_versions_and_artifact_paths_are_unambiguous`（原上游主机、Codex 路径、`:443`、http、`%2F..`、相似域名）。首轮 CI 发现显式 `:443` 被 URL 解析器规范化后通过，已改为原始前缀精确匹配（`e60c03cc0`） |
+| 上传器反向探针 | 对已发布的 `releases/v0.4.8/manifest.json` 以不可变方式上传不同字节：拒绝，服务器文件 SHA256 仍为 `3f288ef2…`，无残留临时文件 |
+| Cuse prepare | `node scripts/prepare-cuse-bundle.mjs x86_64-pc-windows-msvc --locked` 从新 feed 下载清单与 Windows Skill ZIP，校验 `a0725b4d…` 后解包，`cuse --version` 输出 `cuse 0.4.8` |
+| CLIProxy prepare | `node scripts/prepare-cliproxy.mjs win32-x64` 从新主机下载 8.0.79 制品并通过构建期签名/摘要校验 |
+| 本地 JS | 改动涉及的 node 测试 23/23、vitest 70/70；Cuse 相关 80 项 79 通过、1 项 macOS 条件跳过；`test:classification` 通过 |
+| 正式 CI | [47249651214](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47249651214)（`e60c03cc0`）success：cargo test（含新增信任根、迁移、主机测试）与 clippy 红线、typecheck/lint/tests/build smoke、Windows cargo check 通过；macOS CLIProxy lifecycle 按条件跳过，不记为 macOS 通过。首轮 [47247965123](https://github.com/micsnq2yoma-lgtm/AgenTeam/actions/runs/47247965123) 因上述 `:443` 断言失败 1 项（1806 通过） |
+| 桌面手动 | 待验证（见下） |
+
+### 升级迁移（偏离交接的补充）
+
+交接未覆盖已安装客户端：CLIProxy 的 `component-state.json` 持久化由上游密钥签名的 controls/current/previous/pending，`ComponentStore::new` 重新验签失败会使组件永久不可用。现按签名中的 key id 识别**仅限原上游密钥**签发的记录，读取时退役一次，由新签名的随包批准记录接替（同一产物摘要，复用已安装文件，不触碰账号目录）；其他签名失败仍失败关闭。该处理只读取 key id，不赋予任何信任。Managed Codex 的 `installed.json` 只检查签名存在，制品字节不变，不需要迁移。
+
+### 未验证
+
+- 全新数据目录下安装/修复 Managed Codex、CLIProxy 首次启用与更新、旧状态迁移的真实桌面流程（待另一 Windows 账户实测）。
+- macOS 任何平台流程（无 Mac 环境；CI macOS 作业条件跳过）。
+- 已发布的旧客户端继续从 `download.myagents.io` 下载，属预期，未做兼容处理。
+
+
+## 历史：Cuse v0.4.8 清单与本地制品准备
+
+### C1、C2 远程审查修订
 
 - C1 已在 main `097d655eb49c63bb1f4496311f8f922991e1c84d` 上重新排列本线六个提交。重排时显式丢弃 `4fdeb6109`，权限发布等待逻辑只来自 main 的 `7b66b401f`。`git diff origin/main...HEAD -- src/server` 无输出，交接索引相对 main 只更新下载迁移一行。远端重排前记录的分支头为 `b4f3401275adb731d4ed3c2d957e1fe29ec00353`。
 - C2 要求手动提供本地发布目录，inventory 默认取仓库的公开固定版本。无参返回 2，打印用法并说明六文件发布目录须在本地准备。路径缺失、无效 JSON 和布局或摘要校验失败均返回 1，打印固定原因。异常值、文件名、内容和运行堆栈不会进入诊断。
