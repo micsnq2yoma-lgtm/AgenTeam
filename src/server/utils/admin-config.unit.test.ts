@@ -52,7 +52,7 @@ describe('server MCP catalogue merge', () => {
       command: '__bundled_playwright_mcp__',
       args: ['--user-data-dir=/tmp/playwright-profile'],
     });
-    expect(servers.find((server) => server.id === 'myagents-browser')).toMatchObject({
+    expect(servers.find((server) => server.id === 'agenteam-browser')).toMatchObject({
       command: '__browser_host__',
       args: [],
     });
@@ -62,7 +62,7 @@ describe('server MCP catalogue merge', () => {
     const servers = getAllMcpServers({
       mcpServers: [
         { id: 'playwright', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
-        { id: 'myagents-browser', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
+        { id: 'agenteam-browser', name: 'shadow', type: 'stdio', command: 'shadow', isBuiltin: false },
       ],
       mcpEnabledServers: [],
     });
@@ -71,7 +71,7 @@ describe('server MCP catalogue merge', () => {
       command: '__bundled_playwright_mcp__',
       isBuiltin: true,
     });
-    expect(servers.find((server) => server.id === 'myagents-browser')).toMatchObject({
+    expect(servers.find((server) => server.id === 'agenteam-browser')).toMatchObject({
       command: '__browser_host__',
       isBuiltin: true,
     });

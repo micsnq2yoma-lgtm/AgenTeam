@@ -1,5 +1,31 @@
 // Desired-state list policy shared with src/shared/mcpSelection.ts. Keep the
 // fixture parity test in sync; mcpServersJson remains a serialized JSON string.
+
+/// Product-owned MCP ids that were renamed (`RENAMED_MCP_SERVER_IDS` in
+/// src/shared/mcpSelection.ts). Stored selections move to the new id.
+const RENAMED_MCP_SERVER_IDS: &[(&str, &str)] = &[("myagents-browser", "agenteam-browser")];
+
+/// Map renamed ids and drop duplicates, keeping order. Returns None when the
+/// list holds no renamed id so callers can tell nothing changed.
+pub(crate) fn canonicalize_mcp_server_ids(ids: &[String]) -> Option<Vec<String>> {
+    let renamed = |id: &str| {
+        RENAMED_MCP_SERVER_IDS
+            .iter()
+            .find(|(old, _)| *old == id)
+            .map(|(_, new)| *new)
+    };
+    if !ids.iter().any(|id| renamed(id).is_some()) {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let next = renamed(id).unwrap_or(id).to_string();
+        if !out.contains(&next) {
+            out.push(next);
+        }
+    }
+    Some(out)
+}
 pub(crate) fn normalize_mcp_selection_field(value: &mut serde_json::Value) -> bool {
     use serde_json::Value;
     let Some(obj) = value.as_object_mut() else {
@@ -46,7 +72,16 @@ pub(crate) fn normalize_mcp_selection_field(value: &mut serde_json::Value) -> bo
         current.clone()
     };
     let normalized = match parsed.as_array() {
-        Some(ids) if ids.iter().all(Value::is_string) => parsed,
+        Some(ids) if ids.iter().all(Value::is_string) => {
+            let ids: Vec<String> = ids
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            match canonicalize_mcp_server_ids(&ids) {
+                Some(next) => serde_json::json!(next),
+                None => parsed,
+            }
+        }
         _ => serde_json::json!([]),
     };
     if *current == normalized {

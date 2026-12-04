@@ -2372,6 +2372,14 @@ impl TaskStore {
                 changed = true;
             }
             changed |= notification::recover(task);
+            if let Some(next) = task
+                .mcp_enabled_servers
+                .as_deref()
+                .and_then(crate::mcp_selection::canonicalize_mcp_server_ids)
+            {
+                task.mcp_enabled_servers = Some(next);
+                changed = true;
+            }
             if task.promote_published_legacy_source() {
                 changed = true;
             }
@@ -4593,7 +4601,7 @@ impl TaskStore {
 ///   `Some([])`  → explicit no MCP
 ///   `Some([…])` → explicit override
 fn normalize_mcp_override(input: Option<Vec<String>>) -> Option<Vec<String>> {
-    input
+    input.map(|ids| crate::mcp_selection::canonicalize_mcp_server_ids(&ids).unwrap_or(ids))
 }
 
 fn now_ms() -> i64 {
@@ -8060,6 +8068,14 @@ mod tests {
         assert_eq!(
             normalize_mcp_override(Some(vec!["tool-a".to_string()])),
             Some(vec!["tool-a".to_string()])
+        );
+        assert_eq!(
+            normalize_mcp_override(Some(vec![
+                "myagents-browser".to_string(),
+                "agenteam-browser".to_string(),
+                "tool-a".to_string(),
+            ])),
+            Some(vec!["agenteam-browser".to_string(), "tool-a".to_string()])
         );
     }
 

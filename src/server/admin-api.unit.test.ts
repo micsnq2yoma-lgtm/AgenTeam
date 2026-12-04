@@ -3218,7 +3218,7 @@ describe('admin-api MCP add contract', () => {
     expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
   });
 
-  it.each(['playwright', 'myagents-browser'])('rejects the reserved built-in Browser id %s', async id => {
+  it.each(['playwright', 'agenteam-browser', 'myagents-browser'])('rejects the reserved built-in Browser id %s', async id => {
     const { handleMcpAdd } = await import('./admin-api');
 
     const result = await handleMcpAdd({
@@ -3338,7 +3338,7 @@ describe('admin-api MCP connectivity test', () => {
 
   it('diagnoses the managed Browser through its Session capability instead of spawning the sentinel', async () => {
     writeJson(join(scratch, '.agenteam', 'config.json'), {
-      mcpEnabledServers: ['myagents-browser'],
+      mcpEnabledServers: ['agenteam-browser'],
     });
     managementApiMocks.managementApi.mockResolvedValueOnce({
       ok: true,
@@ -3348,12 +3348,12 @@ describe('admin-api MCP connectivity test', () => {
     });
 
     const { handleMcpTest } = await import('./admin-api');
-    const result = await handleMcpTest({ id: 'myagents-browser' });
+    const result = await handleMcpTest({ id: 'agenteam-browser' });
 
     expect(result).toMatchObject({
       success: true,
       data: {
-        id: 'myagents-browser',
+        id: 'agenteam-browser',
         type: 'application-host',
         state: 'ready',
         sessionScoped: true,

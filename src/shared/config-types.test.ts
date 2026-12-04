@@ -37,11 +37,11 @@ describe('MCP presets', () => {
       command: '__bundled_playwright_mcp__',
       args: [],
     });
-    expect(PRESET_MCP_SERVERS.find(server => server.id === 'myagents-browser')).toMatchObject({
+    expect(PRESET_MCP_SERVERS.find(server => server.id === 'agenteam-browser')).toMatchObject({
       name: '浏览器',
       command: '__browser_host__',
     });
-    expect(DEFAULT_CONFIG.mcpEnabledServers ?? []).not.toContain('myagents-browser');
+    expect(DEFAULT_CONFIG.mcpEnabledServers ?? []).not.toContain('agenteam-browser');
   });
 
   it('keeps Tavily credentials out of the URL and projects them through an auth header', () => {

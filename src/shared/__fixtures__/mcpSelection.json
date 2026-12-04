@@ -170,7 +170,9 @@
       "mcpEnabledServers": "[\"1e400\"]"
     },
     "expected": {
-      "mcpEnabledServers": ["1e400"]
+      "mcpEnabledServers": [
+        "1e400"
+      ]
     }
   },
   {
@@ -179,7 +181,10 @@
       "mcpEnabledServers": "[1e400,tavily-search]"
     },
     "expected": {
-      "mcpEnabledServers": ["1e400", "tavily-search"]
+      "mcpEnabledServers": [
+        "1e400",
+        "tavily-search"
+      ]
     }
   },
   {
@@ -260,6 +265,33 @@
         "h",
         "t",
         "]"
+      ]
+    }
+  },
+  {
+    "name": "renamed-browser",
+    "input": {
+      "mcpEnabledServers": [
+        "myagents-browser",
+        "tavily-search",
+        "agenteam-browser"
+      ]
+    },
+    "expected": {
+      "mcpEnabledServers": [
+        "agenteam-browser",
+        "tavily-search"
+      ]
+    }
+  },
+  {
+    "name": "renamed-browser-json",
+    "input": {
+      "mcpEnabledServers": "[\"myagents-browser\"]"
+    },
+    "expected": {
+      "mcpEnabledServers": [
+        "agenteam-browser"
       ]
     }
   }

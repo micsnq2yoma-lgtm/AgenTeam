@@ -785,7 +785,7 @@ export async function handleMcpTest(payload: {
           sessionScoped: true,
         },
         recoveryHint: {
-          recoveryCommand: 'agenteam mcp test myagents-browser',
+          recoveryCommand: `agenteam mcp test ${MANAGED_BROWSER_MCP_ID}`,
           message:
             'Run this check from an active AgenTeam Agent Session after the application Browser Host is ready.',
         },
@@ -7819,7 +7819,7 @@ export async function handleRuntimeDiagnose(payload: {
   // Funnel through the shared helper in `env-utils.ts` so this path validates
   // the `proxy` literal the same way `external-session.ts` does — without
   // shared validation, a malformed `envPolicy.proxy` on disk would silently
-  // appear as `'myagents'` in the diagnostic banner, hiding the misconfig.
+  // appear as `'agenteam'` in the diagnostic banner, hiding the misconfig.
   const { resolveAgentEnvPolicy } = await import('./runtimes/env-utils');
   const envPolicy = payload.workspacePath
     ? await resolveAgentEnvPolicy(payload.workspacePath)

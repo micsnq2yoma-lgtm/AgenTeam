@@ -6,6 +6,23 @@
  * Missing/null retain the existing unspecified-selection semantics.
  * Rust parity: mcp_selection.rs; fixtures: __fixtures__/mcpSelection.json.
  */
+import { LEGACY_MANAGED_BROWSER_MCP_ID, MANAGED_BROWSER_MCP_ID } from './browserTools';
+
+/** Product-owned MCP ids that were renamed; stored selections move to the new id. */
+export const RENAMED_MCP_SERVER_IDS: Readonly<Record<string, string>> = {
+  [LEGACY_MANAGED_BROWSER_MCP_ID]: MANAGED_BROWSER_MCP_ID,
+};
+
+/** Same array when nothing is renamed, so callers can detect "unchanged". */
+export function canonicalizeMcpServerIds(ids: string[]): string[] {
+  if (!ids.some(id => Object.hasOwn(RENAMED_MCP_SERVER_IDS, id))) return ids;
+  const out: string[] = [];
+  for (const id of ids) {
+    const next = RENAMED_MCP_SERVER_IDS[id] ?? id;
+    if (!out.includes(next)) out.push(next);
+  }
+  return out;
+}
 /** Agent owns future defaults; Project is a compatibility source only when
  * no Agent exists. Global availability and an owned Session are separate.
  */
@@ -31,7 +48,7 @@ export function normalizeMcpSelection(value: unknown): string[] | undefined {
     }
   }
   return Array.isArray(parsed) && parsed.every(id => typeof id === 'string')
-    ? parsed as string[]
+    ? canonicalizeMcpServerIds(parsed as string[])
     : [];
 }
 
