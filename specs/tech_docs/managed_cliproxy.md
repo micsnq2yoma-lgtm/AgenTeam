@@ -112,7 +112,7 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 | 状态 | 权威与用途 |
 | --- | --- |
 | 随包基线 | 仓库 `managed-cliproxy-source.json` 固定版本、commit、三平台上游摘要。构建从签名清单中选这个 source lock 对应且适用于当前 App 的条目，不跟随线上最新版。 |
-| 线上目标 | 固定 `https://download.myagents.io/runtimes/cliproxy/manifest-v1.json` 及其 `.sig`；按当前 App 命中最高适用门槛。source lock 不限制线上更高版本。 |
+| 线上目标 | 固定 `https://download.agenteamhub.com/components/cliproxy/manifest-v1.json` 及其 `.sig`（常量在 `src-tauri/src/first_party_downloads.rs`）；按当前 App 命中最高适用门槛。source lock 不限制线上更高版本。 |
 | 已安装事实 | `Installed` 保存签名原文、来源、选中的 `minAppVersion`。读取 current/previous/pending 时按保存的门槛找回原条目，不能随当前 App 版本重新选择。 |
 | 全局 controls | 签名的 providerMode、revocations 与单调 policyRevision，独立于是否有适用 release。资源不适用不能遮蔽明确停用/撤销。 |
 
@@ -122,7 +122,7 @@ Rust 构建与运行时共用 `src-tauri/src/cliproxy_policy.rs` 的门槛选择
 
 启动优先使用可用的较新随包组件，已有账号与新账号遵循相同的随包升级规则。线上先下载了同一随包版本时也按其锁定版本和提交识别。随后启动在线检查；之后每 15 分钟检查一次。正常只升级更高组件版本，或采纳同一产物更高 compatibility revision，不因新的 App 安装包带了旧组件就强制降级。更新先下载与校验，等待消费者 drain 后启动新进程，健康后提交 current。失败按既有规则回退；账号文件不兼容或已撤销的旧组件不能作为回退。GC 只处理组件目录，并保留 current/previous/pending 引用的文件。
 
-签名信任根复用 `resource_signature_core.rs` 和 Tauri updater 公钥。网络失败保留本机可信组件；404 记为 `update_unpublished`，传输失败记为 `update_network`。已失败 artifact/App/SDK/revision 的自动安装或启动不会无限重复；这些字段标识失败尝试的环境，不是精确版本准入。正常进程崩溃恢复另有次数上限，不重放任务。
+签名信任根是 `resource_signature_core.rs` 编译进二进制的唯一组件公钥 `src-tauri/component-resources.pub`（minisign key id `B96CBCECCBDAC1C3`），与 Tauri updater 公钥分离；原上游发布者公钥不再受信。信任根轮换前持久化、由原上游 key id 签发的 controls/current/previous/pending 记录在 `ComponentStore::new` 读取时退役一次，由随包批准记录接替（同一产物摘要，复用已安装文件，不动账号目录）；其他签名失败仍按失败关闭处理。网络失败保留本机可信组件；404 记为 `update_unpublished`，传输失败记为 `update_network`。已失败 artifact/App/SDK/revision 的自动安装或启动不会无限重复；这些字段标识失败尝试的环境，不是精确版本准入。正常进程崩溃恢复另有次数上限，不重放任务。
 
 ## 普通 MyAgents 发版
 
@@ -150,8 +150,8 @@ CLIProxy 升版默认沿用已核验线上清单中的最低 `minAppVersion`。�
 
 ```sh
 mkdir -p /tmp/cliproxy-update/previous
-curl --fail --output /tmp/cliproxy-update/previous/manifest-v1.json https://download.myagents.io/runtimes/cliproxy/manifest-v1.json
-curl --fail --output /tmp/cliproxy-update/previous/manifest-v1.json.sig https://download.myagents.io/runtimes/cliproxy/manifest-v1.json.sig
+curl --fail --output /tmp/cliproxy-update/previous/manifest-v1.json https://download.agenteamhub.com/components/cliproxy/manifest-v1.json
+curl --fail --output /tmp/cliproxy-update/previous/manifest-v1.json.sig https://download.agenteamhub.com/components/cliproxy/manifest-v1.json.sig
 ```
 
 ### 2. 锁定并验证新上游资源
@@ -189,7 +189,7 @@ node scripts/package-cliproxy-component.mjs artifact --source-lock /tmp/cliproxy
 }
 ```
 
-上例是假设凭据兼容已验证的新门槛；不要直接覆盖实际 controls。环境需提供既有 `TAURI_SIGNING_PRIVATE_KEY`（以及需要时的密码），安装 `minisign`。密钥不写进源码、命令参数或日志。
+上例是假设凭据兼容已验证的新门槛；不要直接覆盖实际 controls。环境需提供组件私钥 `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY`（以及 `AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD`），安装 `minisign`。这是组件密钥，**不是** CI 里同名风格的 updater 密钥 `TAURI_SIGNING_PRIVATE_KEY`；脚本会主动剔除 updater 变量。私钥只在受控发布环境，不写进源码、命令参数或日志。
 
 ```sh
 node scripts/package-cliproxy-component.mjs manifest --source-lock /tmp/cliproxy-update/source.json --approval /tmp/cliproxy-update/approval.json --records /tmp/cliproxy-update/records --base /tmp/cliproxy-update/previous --out /tmp/cliproxy-update/distribution
@@ -200,13 +200,13 @@ node scripts/publish-cliproxy-component.mjs /tmp/cliproxy-update/distribution
 
 ### 4. 发布并确认
 
-资源发布需要用户已授权；客户端普通构建不触发发布。使用已有 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_ACCOUNT_ID` 环境与 `rclone`：
+资源发布需要用户已授权；客户端普通构建不触发发布。下载站是 Hub 主机上的只读 Caddy 静态站点（`download.agenteamhub.com`，部署见 AgenTeam-Hub `deploy/sites/`），由发布者经 SSH 写入。设置 `AGENTEAM_DOWNLOAD_SSH`（可选 `AGENTEAM_DOWNLOAD_SSH_KEY`、`AGENTEAM_DOWNLOAD_ROOT`），上传由 `scripts/download-site-publish.mjs` 完成：每个文件先写同目录临时名再原子改名，immutable 文件若已存在且字节不同会被拒绝。
 
 ```sh
 node scripts/publish-cliproxy-component.mjs /tmp/cliproxy-update/distribution --publish
 ```
 
-脚本核对线上当前策略不会被回退或丢失，上传本地新增 immutable ZIP，验证全部引用的线上 bytes，再更新清单及签名。配置了 `CF_ZONE_ID` 与 `CF_API_TOKEN` 则清 CDN 缓存；最后必须确认公开清单、签名和预期内容一致。命令失败不能宣称已发布；保留输出目录与日志定位具体阶段，不直接重打同版本 ZIP。
+脚本核对线上当前策略不会被回退或丢失，上传本地新增 immutable ZIP，验证全部引用的线上 bytes，再更新清单及签名。站点没有 CDN 缓存层；最后必须确认公开清单、签名和预期内容一致。命令失败不能宣称已发布；保留输出目录与日志定位具体阶段，不直接重打同版本 ZIP。
 
 如需更新随包基线，先确保 immutable ZIP 已在线发布，再更新 source lock，并把完整签名清单及签名复制到 `.github/cliproxy/`；普通 prepare/build 会自行下载对应产物。尚未发布的本地组件验收可以显式指定 distribution。只发布线上更新时不用改这些客户端构建输入。
 

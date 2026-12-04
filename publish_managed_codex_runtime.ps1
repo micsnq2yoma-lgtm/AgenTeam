@@ -1,4 +1,4 @@
-﻿# Publish the MyAgents-managed Codex runtime bundle to Cloudflare R2.
+﻿# Publish the Managed Codex runtime bundle to the self-hosted download site.
 # This is intentionally separate from publish_windows.ps1: App releases do not
 # upload runtime resources.
 
@@ -7,7 +7,6 @@ param(
     [string]$OutDir = "",
     [switch]$ForceRepublish,
     [switch]$Yes,
-    [switch]$NoPurge,
     [switch]$NoVerify
 )
 
@@ -18,8 +17,7 @@ Set-Location $ProjectDir
 
 $EnvFile = Join-Path $ProjectDir ".env"
 $RuntimeLockFile = Join-Path $ProjectDir "src\shared\managed-codex-runtime.json"
-$R2Bucket = "myagents-releases"
-$DownloadBaseUrl = "https://download.myagents.io"
+$DownloadBaseUrl = "https://download.agenteamhub.com"
 if (-not $OutDir) {
     $OutDir = Join-Path $ProjectDir "dist\managed-codex"
 }
@@ -69,26 +67,14 @@ function Load-DotEnv {
     }
 }
 
-function Get-RclonePath {
-    $localRclone = Join-Path $ProjectDir "rclone.exe"
-    if (Test-Path $localRclone) {
-        return $localRclone
-    }
-    $rclone = Get-Command rclone -ErrorAction SilentlyContinue
-    if (-not $rclone) {
-        throw "rclone not found. Put rclone.exe in the project root or add rclone to PATH."
-    }
-    return $rclone.Source
-}
-
 $runtimeLock = Read-RuntimeLock
 $RuntimeSet = $runtimeLock.RuntimeSet
 $CodexVersion = $runtimeLock.Version
 Assert-RuntimeSetSlug $RuntimeSet
 
 $RuntimeDir = Join-Path (Join-Path $OutDir "sets") $RuntimeSet
-$PublicBaseUrl = "$DownloadBaseUrl/runtimes/codex/sets/$RuntimeSet"
-$R2Target = "r2:$R2Bucket/runtimes/codex/sets/$RuntimeSet/"
+$RemotePrefix = "components/codex/runtime-sets/$RuntimeSet"
+$PublicBaseUrl = "$DownloadBaseUrl/$RemotePrefix"
 
 Write-Host ""
 Write-Host "Managed Codex Runtime publish" -ForegroundColor Green
@@ -96,25 +82,26 @@ Write-Host "  Runtime set:  $RuntimeSet" -ForegroundColor Cyan
 Write-Host "  Codex runtime: $CodexVersion" -ForegroundColor Cyan
 Write-Host ""
 
-Write-Host "[1/6] Load config..." -ForegroundColor Blue
+Write-Host "[1/4] Load config..." -ForegroundColor Blue
 Load-DotEnv
-$R2AccessKeyId = $env:R2_ACCESS_KEY_ID
-$R2SecretAccessKey = $env:R2_SECRET_ACCESS_KEY
-$R2AccountId = $env:R2_ACCOUNT_ID
-if (-not $R2AccessKeyId -or -not $R2SecretAccessKey -or -not $R2AccountId) {
-    throw "Missing R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ACCOUNT_ID in .env"
+# Upload target: see scripts/download-site-publish.mjs (AGENTEAM_DOWNLOAD_SSH[_KEY], AGENTEAM_DOWNLOAD_ROOT).
+if (-not $env:AGENTEAM_DOWNLOAD_SSH) {
+    throw "Missing AGENTEAM_DOWNLOAD_SSH in .env"
 }
-Write-Host "[OK] R2 config loaded" -ForegroundColor Green
+Write-Host "[OK] Download site config loaded" -ForegroundColor Green
 
-Write-Host "[2/6] Check dependencies..." -ForegroundColor Blue
-$rclonePath = Get-RclonePath
+Write-Host "[2/4] Check dependencies..." -ForegroundColor Blue
+$ssh = Get-Command ssh -ErrorAction SilentlyContinue
+if (-not $ssh) {
+    throw "ssh not found"
+}
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) {
     throw "node not found"
 }
 Write-Host "[OK] Dependencies ready" -ForegroundColor Green
 
-Write-Host "[3/6] Package runtime..." -ForegroundColor Blue
+Write-Host "[3/4] Package runtime..." -ForegroundColor Blue
 $packageArgs = @(
     (Join-Path $ProjectDir "scripts\package-managed-codex-runtime.mjs"),
     "--out", $OutDir
@@ -220,79 +207,19 @@ if (-not $Yes) {
     }
 }
 
-$rcloneConfig = [System.IO.Path]::GetTempFileName()
-try {
-    @"
-[r2]
-type = s3
-provider = Cloudflare
-env_auth = true
-endpoint = https://$R2AccountId.r2.cloudflarestorage.com
-acl = private
-"@ | Set-Content $rcloneConfig -Encoding UTF8
-
-    $env:RCLONE_CONFIG_R2_ACCESS_KEY_ID = $R2AccessKeyId
-    $env:RCLONE_CONFIG_R2_SECRET_ACCESS_KEY = $R2SecretAccessKey
-
-    Write-Host "[4/6] Upload to R2..." -ForegroundColor Blue
-    $copyArgs = @("--config=$rcloneConfig", "copy", "$RuntimeDir/", $R2Target, "--s3-no-check-bucket", "--progress")
-    if (-not $ForceRepublish) {
-        $copyArgs += "--immutable"
-    }
-    & $rclonePath @copyArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "R2 upload failed"
-    }
-    Write-Host "[OK] Runtime uploaded" -ForegroundColor Green
+Write-Host "[4/4] Upload and verify public bytes..." -ForegroundColor Blue
+$uploadArgs = @((Join-Path $ProjectDir "scripts\download-site-publish.mjs"), $RuntimeDir, $RemotePrefix)
+if ($ForceRepublish) {
+    $uploadArgs += "--force"
 }
-finally {
-    Remove-Item $rcloneConfig -Force -ErrorAction SilentlyContinue
+if ($NoVerify) {
+    $uploadArgs += "--no-verify"
 }
-
-if (-not $NoPurge) {
-    Write-Host "[5/6] Purge Cloudflare cache..." -ForegroundColor Blue
-    if ($env:CF_ZONE_ID -and $env:CF_API_TOKEN) {
-        $purgeUrls = @()
-        Get-ChildItem -Path $RuntimeDir -File -Recurse | Sort-Object FullName | ForEach-Object {
-            $relative = $_.FullName.Substring($RuntimeDir.Length).TrimStart([char[]]@('\', '/')) -replace '\\', '/'
-            $purgeUrls += "$PublicBaseUrl/$relative"
-        }
-        $body = @{ files = $purgeUrls } | ConvertTo-Json
-        $response = Invoke-RestMethod -Uri "https://api.cloudflare.com/client/v4/zones/$($env:CF_ZONE_ID)/purge_cache" `
-            -Method Post `
-            -Headers @{ "Authorization" = "Bearer $($env:CF_API_TOKEN)"; "Content-Type" = "application/json" } `
-            -Body $body
-        if ($response.success) {
-            Write-Host "[OK] CDN cache purged" -ForegroundColor Green
-        }
-        else {
-            Write-Host "[!] CDN purge may have failed" -ForegroundColor Yellow
-        }
-    }
-    else {
-        Write-Host "[!] CF_ZONE_ID / CF_API_TOKEN missing, skip purge" -ForegroundColor Yellow
-    }
+& node @uploadArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "Download site upload failed"
 }
-else {
-    Write-Host "[5/6] Skip CDN purge" -ForegroundColor Blue
-}
-
-if (-not $NoVerify) {
-    Write-Host "[6/6] HTTP verify..." -ForegroundColor Blue
-    foreach ($file in Get-ChildItem -Path $RuntimeDir -File -Recurse | Sort-Object FullName) {
-        $relative = $file.FullName.Substring($RuntimeDir.Length).TrimStart([char[]]@('\', '/')) -replace '\\', '/'
-        $url = "$PublicBaseUrl/$relative"
-        Write-Host "  Check $relative..." -NoNewline
-        $response = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -ErrorAction Stop
-        if ($response.StatusCode -ne 200) {
-            throw "HTTP verify failed for $url ($($response.StatusCode))"
-        }
-        Write-Host " OK" -ForegroundColor Green
-    }
-}
-else {
-    Write-Host "[6/6] Skip HTTP verify" -ForegroundColor Blue
-}
+Write-Host "[OK] Runtime uploaded" -ForegroundColor Green
 
 Write-Host ""
 Write-Host "Managed Codex runtime publish complete" -ForegroundColor Green

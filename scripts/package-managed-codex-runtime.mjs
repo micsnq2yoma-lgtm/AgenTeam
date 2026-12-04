@@ -39,7 +39,7 @@ import {
 const RUNTIME_LOCK_SOURCE = new URL('../src/shared/managed-codex-runtime.json', import.meta.url);
 const DEFAULT_RUNTIME_LOCK = readRuntimeLock();
 const DEFAULT_CODEX_VERSION = DEFAULT_RUNTIME_LOCK.version;
-const DEFAULT_BASE_URL = 'https://download.myagents.io/runtimes/codex/sets';
+const DEFAULT_BASE_URL = 'https://download.agenteamhub.com/components/codex/runtime-sets';
 const OFFICIAL_NPM_REGISTRY = 'https://registry.npmjs.org';
 const DEFAULT_NPM_DOWNLOAD_REGISTRY = 'https://registry.npmmirror.com';
 const PLATFORMS = ['darwin-arm64', 'darwin-x64', 'win32-x64'];
@@ -332,9 +332,10 @@ function zipPackage(packageDir, zipPath) {
 
 function signFile(filePath, allowUnsigned, label) {
   if (!shouldSignManagedCodexPackage({ allowUnsigned })) return '';
-  const key = process.env.TAURI_SIGNING_PRIVATE_KEY;
+  // Component key, never the desktop updater key (specs/handoff/upstream_cdn_migration.md §2.2).
+  const key = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
   if (!key) {
-    throw new Error(`TAURI_SIGNING_PRIVATE_KEY is required to sign Managed Codex ${label}`);
+    throw new Error(`AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required to sign Managed Codex ${label}`);
   }
   const keyPath = join(tmpdir(), `myagents-managed-codex-key-${randomUUID()}`);
   writeFileSync(keyPath, key);

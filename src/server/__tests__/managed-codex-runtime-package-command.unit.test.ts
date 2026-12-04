@@ -115,17 +115,19 @@ describe('managed Codex package command spawning', () => {
     ]);
   });
 
-  it('passes signer key material through exactly one authority', () => {
+  it('passes only the component key password to the signer and never updater key material', () => {
     expect(managedCodexSignerEnv({
-      TAURI_SIGNING_PRIVATE_KEY: 'inline-key',
-      TAURI_PRIVATE_KEY: 'legacy-inline-key',
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'password',
+      TAURI_SIGNING_PRIVATE_KEY: 'updater-key',
+      TAURI_PRIVATE_KEY: 'legacy-updater-key',
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'updater-password',
+      AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY: 'component-key',
+      AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD: 'component-password',
       PATH: '/usr/bin',
     })).toEqual({
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'password',
-      TAURI_PRIVATE_KEY_PASSWORD: 'password',
+      TAURI_PRIVATE_KEY_PASSWORD: 'component-password',
       PATH: '/usr/bin',
     });
+    expect(managedCodexSignerEnv({ TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'updater-password' })).toEqual({});
   });
 
   it('does not expose runtime version overrides from official publish entrypoints', () => {
