@@ -28,7 +28,7 @@ const UID_VALIDITY: u32 = 1_700_000_001;
 
 /// Plain directory sink for tests (production uses the no-follow workspace
 /// writer). Same contract: exclusive create, `None` when the name is taken.
-struct DirectorySink(std::path::PathBuf);
+pub(super) struct DirectorySink(pub(super) std::path::PathBuf);
 
 impl AttachmentSink for DirectorySink {
     fn create_new(

@@ -19,6 +19,7 @@ use super::egress::HostEgress;
 use super::error::MailErrorCode;
 use super::provider::{AuthKind, Provider};
 use super::service::{DraftRequest, ImapSessions, MailService, SearchRequest};
+use super::service_tests::DirectorySink;
 use super::vault::{MailSecret, MemoryVault};
 
 const TEST_SUBJECT: &str = "invoice-reimbursement-skill";
@@ -112,7 +113,7 @@ fn live_providers_through_the_product_module() {
 
         // 2. Read the newest message; report structure only, never content.
         if let Some(newest) = result.messages.first() {
-            match service.read(name, None, newest.uid) {
+            match service.read(name, None, newest.uid, result.uid_validity) {
                 Ok(view) => println!(
                     "[{tag}] read newest: ok, text_chars={}, attachments={}, truncated={}",
                     view.text.chars().count(),
@@ -174,14 +175,22 @@ fn live_providers_through_the_product_module() {
                 continue;
             };
             let unread_before = hit.unread;
-            let view = service.read(name, None, hit.uid).unwrap();
+            let uid_validity = found[0].uid_validity;
+            let view = service.read(name, None, hit.uid, uid_validity).unwrap();
             println!(
                 "[163] known test message: attachments={}, exact_subject={}",
                 view.attachments.len(),
                 view.subject == TEST_SUBJECT
             );
             let saved = service
-                .save_attachment(name, None, hit.uid, 0, dir.path())
+                .save_attachment(
+                    name,
+                    None,
+                    hit.uid,
+                    uid_validity,
+                    0,
+                    &DirectorySink(dir.path().to_path_buf()),
+                )
                 .unwrap();
             let on_disk = std::fs::read(&saved.path).unwrap();
             let sha = format!("{:x}", Sha256::digest(&on_disk));
@@ -234,6 +243,7 @@ fn live_providers_through_the_product_module() {
                         account: name.into(),
                         mailbox: None,
                         uid: hit.uid,
+                        uid_validity,
                         body: "AgenTeam M1 product-module verification draft. Not sent.".into(),
                         cc: vec![],
                     })
