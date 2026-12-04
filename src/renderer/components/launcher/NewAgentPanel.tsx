@@ -473,7 +473,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
         if (adopt && isBrowserDevMode()) {
           // Browser dev mode remembers the parent for its next path suggestion.
           const { parent } = splitPathForDisplay(draft.folderPath.replace(/\\/g, '/'));
-          if (parent) window.localStorage.setItem('myagents:lastProjectDir', parent.replace(/\/$/, ''));
+          if (parent) window.localStorage.setItem('agenteam:lastProjectDir', parent.replace(/\/$/, ''));
         }
       } else {
         if (!template) throw new Error('Template not found');

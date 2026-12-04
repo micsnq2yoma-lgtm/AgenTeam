@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import scriptTemplate from './native-bootstrap-script.js?raw';
 
-const BOOTSTRAP_KEY = 'myagents:theme-bootstrap';
+const BOOTSTRAP_KEY = 'agenteam:theme-bootstrap';
 const APPEARANCE_MARKER = '__AGENTEAM_APPEARANCE_MODE__';
 const RUN_ID_MARKER = '__AGENTEAM_BOOTSTRAP_RUN_ID__';
 const WINDOW_LABEL_MARKER = '__AGENTEAM_WINDOW_LABEL__';
@@ -83,6 +83,20 @@ describe('native Theme bootstrap script', () => {
     }));
 
     executeScript(storage, 'light');
+
+    expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
+  });
+
+  it('reads a snapshot stored under the pre-rename key and rewrites it under the current key', () => {
+    const storage = new MemoryStorage();
+    storage.setItem('myagents:theme-bootstrap', JSON.stringify({
+      version: 2,
+      themeId: 'agenteam-default',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+
+    executeScript(storage, 'dark');
 
     expect(readSnapshot(storage)).toMatchObject({ themeId: 'agenteam-default', themeSelectionExplicit: true });
   });

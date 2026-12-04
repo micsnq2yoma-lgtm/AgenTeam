@@ -1552,7 +1552,7 @@ describe('App helper launch', () => {
   it('keeps an unaccepted restore candidate through another renderer mount', async () => {
     localStorage.clear();
     mocks.lastExitWasClean = false;
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
       view: 'chat', id: 'retained-tab', agentDir: mocks.project.path,
       sessionId: '11111111-2222-4333-8444-555555555555', title: 'Retained',
     }], activeTabId: 'retained-tab' }));
@@ -1569,7 +1569,7 @@ describe('App helper launch', () => {
   it('uses the update durable live layout before an older pending-only offer', async () => {
     localStorage.clear();
     mocks.lastExitWasClean = false;
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1, tabs: [], activeTabId: null,
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1, tabs: [], activeTabId: null,
       pendingRestore: { version: 1, tabs: [{ view: 'record', id: 'old-offer', recordId: 'old', title: 'Old' }], activeTabId: 'old-offer' },
     }));
     mocks.durableTabs = { version: 1, tabs: [{ view: 'record', id: 'new-live', recordId: 'new', title: 'New' }], activeTabId: 'new-live' };
@@ -1586,7 +1586,7 @@ describe('App helper launch', () => {
     if (kind === 'failed-live') mocks.ensureSessionSidecar.mockRejectedValueOnce(new Error('temporary attach failure'));
     let finishBackground!: (value: { started: boolean; sessionId: string }) => void;
     mocks.startBackgroundCompletion.mockReturnValueOnce(new Promise(resolve => { finishBackground = resolve; }));
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1,
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1,
       tabs: kind === 'failed-live' ? [persistedTab] : [], activeTabId: kind === 'failed-live' ? 'same-tab' : null,
       ...(kind === 'pending' ? { pendingRestore: { version: 1, tabs: [persistedTab], activeTabId: 'same-tab' } } : {}),
     }));
@@ -1606,13 +1606,13 @@ describe('App helper launch', () => {
   it('keeps failed native Chat attachment as a retryable restore offer', async () => {
     localStorage.clear();
     mocks.ensureSessionSidecar.mockRejectedValueOnce(new Error('sidecar unavailable'));
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
       view: 'chat', id: 'failed-tab', agentDir: mocks.project.path,
       sessionId: '11111111-2222-4333-8444-555555555555', title: 'Failed',
     }], activeTabId: 'failed-tab' }));
     render(<App rendererAttachment={{ replacement: true, previousTabOwners: [] }} />);
     await screen.findByTestId('restore-session');
-    await waitFor(() => expect(JSON.parse(localStorage.getItem('myagents.openTabs.v1')!).pendingRestore.tabs[0].id).toBe('failed-tab'));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('agenteam.openTabs.v1')!).pendingRestore.tabs[0].id).toBe('failed-tab'));
     fireEvent.click(screen.getByTestId('restore-session'));
     await waitFor(() => expect(latestTabbarProps().tabs).toEqual([expect.objectContaining({ id: 'failed-tab', view: 'chat' })]));
   });
@@ -1620,7 +1620,7 @@ describe('App helper launch', () => {
   it('keeps a pending offer while automatically restoring the newer live Record layout', async () => {
     localStorage.clear();
     mocks.recordGet.mockResolvedValue({ id: 'live-record', kind: 'audio', title: 'Live', tags: [], createdAt: 1, updatedAt: 1, archived: false, convertedTaskIds: [], revision: 1 });
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1,
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1,
       tabs: [{ view: 'record', id: 'live-tab', recordId: 'live-record', title: 'Live' }],
       activeTabId: 'live-tab', pendingRestore: { version: 1, tabs: [{
         view: 'chat', id: 'pending-tab', agentDir: mocks.project.path,
@@ -1632,13 +1632,13 @@ describe('App helper launch', () => {
       expect.objectContaining({ id: 'live-tab', view: 'record' }),
     ]));
     expect(await screen.findByTestId('restore-session')).toBeInTheDocument();
-    await waitFor(() => expect(JSON.parse(localStorage.getItem('myagents.openTabs.v1')!).pendingRestore.tabs[0].id).toBe('pending-tab'));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('agenteam.openTabs.v1')!).pendingRestore.tabs[0].id).toBe('pending-tab'));
     expect(mocks.ensureSessionSidecar).not.toHaveBeenCalled();
   });
 
   it('preserves the recovery snapshot if the renderer is replaced during validation', async () => {
     localStorage.clear();
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
       view: 'chat', id: 'recovering-tab', agentDir: mocks.project.path,
       sessionId: '11111111-2222-4333-8444-555555555555', title: 'Recovering',
     }], activeTabId: 'recovering-tab' }));
@@ -1654,7 +1654,7 @@ describe('App helper launch', () => {
 
   it('automatically reattaches the same Tab identity after native renderer replacement', async () => {
     localStorage.clear();
-    localStorage.setItem('myagents.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
+    localStorage.setItem('agenteam.openTabs.v1', JSON.stringify({ version: 1, tabs: [{
       view: 'chat', id: 'surviving-tab', agentDir: mocks.project.path,
       sessionId: '11111111-2222-4333-8444-555555555555', title: 'Surviving',
     }], activeTabId: 'surviving-tab' }));

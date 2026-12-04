@@ -196,7 +196,7 @@ export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> 
     if (isBrowserDevMode()) {
         let latest: Partial<AppConfig> = {};
         try {
-            const stored = localStorage.getItem('myagents:config');
+            const stored = localStorage.getItem('agenteam:config');
             latest = stored ? JSON.parse(stored) as Partial<AppConfig> : {};
         } catch {
             latest = {};
@@ -205,7 +205,7 @@ export async function ensureManagedCodexProviderDevGateDefault(): Promise<void> 
             return;
         }
         const normalized = normalizeThemeConfigRecord(latest);
-        localStorage.setItem('myagents:config', JSON.stringify({
+        localStorage.setItem('agenteam:config', JSON.stringify({
             ...normalized,
             managedCodexProviderDevGate: true,
         }));

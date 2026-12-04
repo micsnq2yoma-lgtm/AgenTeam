@@ -40,8 +40,8 @@
   report('native-init-script');
 
   try {
-    const key = 'myagents:theme-bootstrap';
-    const runKey = 'myagents:theme-native-bootstrap-run';
+    const key = 'agenteam:theme-bootstrap';
+    const runKey = 'agenteam:theme-native-bootstrap-run';
     const runId = __AGENTEAM_BOOTSTRAP_RUN_ID__;
     if (localStorage.getItem(runKey) === runId) {
       report('theme-native-bootstrap-skipped');
@@ -52,7 +52,8 @@
     // Theme IDs saved under the upstream product name (LEGACY_THEME_IDS in src/shared/theme.ts).
     const legacyThemeIds = { 'myagents-default': 'agenteam-default', 'myagents-light': 'agenteam-light' };
     let themeSelectionExplicit = false;
-    const raw = localStorage.getItem(key);
+    // Runs before the renderer moves pre-rename keys (legacyStorageMigration).
+    const raw = localStorage.getItem(key) || localStorage.getItem('myagents:theme-bootstrap');
 
     if (raw) {
       try {

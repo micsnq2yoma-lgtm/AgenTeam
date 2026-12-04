@@ -25,7 +25,7 @@ describe('pre-React Theme bootstrap', () => {
   });
 
   it('establishes default system-dark root state even when the snapshot JSON is malformed', () => {
-    localStorage.setItem('myagents:theme-bootstrap', '{');
+    localStorage.setItem('agenteam:theme-bootstrap', '{');
     runBootstrap();
 
     expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
@@ -45,7 +45,7 @@ describe('pre-React Theme bootstrap', () => {
   });
 
   it('preserves a future Theme ID for runtime resolution while still setting a complete scheme', () => {
-    localStorage.setItem('myagents:theme-bootstrap', JSON.stringify({
+    localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 1,
       themeId: 'future-partner-theme',
       appearanceMode: 'light',
@@ -58,7 +58,7 @@ describe('pre-React Theme bootstrap', () => {
   });
 
   it('maps a Theme ID saved under the upstream product name before the first paint', () => {
-    localStorage.setItem('myagents:theme-bootstrap', JSON.stringify({
+    localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 2,
       themeId: 'myagents-light',
       appearanceMode: 'dark',
@@ -70,8 +70,21 @@ describe('pre-React Theme bootstrap', () => {
     expect(document.documentElement.dataset.colorScheme).toBe('dark');
   });
 
-  it('uses the current product default when the snapshot is not an explicit choice', () => {
+  it('reads a snapshot stored under the pre-rename key before the first paint', () => {
     localStorage.setItem('myagents:theme-bootstrap', JSON.stringify({
+      version: 2,
+      themeId: 'agenteam-light',
+      appearanceMode: 'dark',
+      themeSelectionExplicit: true,
+    }));
+    runBootstrap();
+
+    expect(document.documentElement.dataset.themeId).toBe('agenteam-light');
+    expect(document.documentElement.dataset.colorScheme).toBe('dark');
+  });
+
+  it('uses the current product default when the snapshot is not an explicit choice', () => {
+    localStorage.setItem('agenteam:theme-bootstrap', JSON.stringify({
       version: 2,
       themeId: 'agenteam-default',
       appearanceMode: 'light',

@@ -30,7 +30,9 @@
         // private-mode storage and future/unknown IDs cannot leave root bare.
         applySelection(themeId, appearanceMode);
         try {
-          var raw = localStorage.getItem('myagents:theme-bootstrap');
+          // Runs before the renderer moves pre-rename keys (legacyStorageMigration).
+          var raw = localStorage.getItem('agenteam:theme-bootstrap')
+            || localStorage.getItem('myagents:theme-bootstrap');
           if (raw) {
             var snapshot = JSON.parse(raw);
             if (snapshot && (snapshot.version === 1 || snapshot.version === 2)) {
