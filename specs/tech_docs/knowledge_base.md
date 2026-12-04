@@ -67,7 +67,7 @@ kb://<kb-id>/<source-id>[?page=<页码>][#<chunk-id>]
 
 ## 存储布局
 
-`<app-data>` 由 Rust `app_dirs::myagents_data_dir()` 提供。当前发行版默认使用 `~/.agenteam/`。所有子路径均相对于这个目录。
+`<app-data>` 由 Rust `app_dirs::agenteam_data_dir()` 提供。当前发行版默认使用 `~/.agenteam/`。所有子路径均相对于这个目录。
 
 ```text
 <app-data>/
@@ -116,7 +116,7 @@ kb://<kb-id>/<source-id>[?page=<页码>][#<chunk-id>]
 
 ## K1 存储事务和变更广播
 
-应用启动时把 `Arc<KnowledgeStore>` 注册为 Tauri managed state。命令通过 `tauri::async_runtime::spawn_blocking` 执行文件操作。Store 以 `app_dirs::myagents_data_dir()` 作为受信任的数据根，在 `knowledge/.store.lock` 上复用 `with_file_lock_blocking`。多个 Store 实例重新读取同一份磁盘状态，写入以锁内最新状态为准。
+应用启动时把 `Arc<KnowledgeStore>` 注册为 Tauri managed state。命令通过 `tauri::async_runtime::spawn_blocking` 执行文件操作。Store 以 `app_dirs::agenteam_data_dir()` 作为受信任的数据根，在 `knowledge/.store.lock` 上复用 `with_file_lock_blocking`。多个 Store 实例重新读取同一份磁盘状态，写入以锁内最新状态为准。
 
 Windows 上，前一写入者释放锁目录时，系统可能尚未关闭最后一个句柄。锁 helper 识别原生 `STATUS_DELETE_PENDING`，在同一个 5 秒获取期限内等待目录释放。目录 ACL 拒绝创建时立即返回 I/O 错误。
 

@@ -2,9 +2,9 @@
 
 ## 概述
 
-Plugin Bridge 是 MyAgents 加载社区 OpenClaw Channel Plugin 的核心基础设施。它以**独立 Node.js 进程**的形式运行，将 OpenClaw 生态的 Channel 插件（飞书、微信、QQ 等）适配到 MyAgents 的 Agent 架构中。
+Plugin Bridge 是 AgenTeam 加载社区 OpenClaw Channel Plugin 的核心基础设施。它以**独立 Node.js 进程**的形式运行，将 OpenClaw 生态的 Channel 插件（飞书、微信、QQ 等）适配到 AgenTeam 的 Agent 架构中。
 
-**设计哲学**：MyAgents 是 OpenClaw 的**通用 Plugin 适配层**，不是各家 IM 的硬编码集成。所有功能基于 OpenClaw SDK 协议（`ChannelPlugin` 接口），禁止为单个插件硬编码逻辑。
+**设计哲学**：AgenTeam 是 OpenClaw 的**通用 Plugin 适配层**，不是各家 IM 的硬编码集成。所有功能基于 OpenClaw SDK 协议（`ChannelPlugin` 接口），禁止为单个插件硬编码逻辑。
 
 ## 架构图
 
@@ -161,7 +161,7 @@ Node 不允许在 CJS scope 直接使用 `import.meta`。Bridge 通过 `module.r
 
 `--import tsx/esm` **在 dev 和 prod 都要注入**（不是只 dev）：qqbot / weixin 这类插件入口是 `.ts`，Node 拒绝对 `node_modules/*.ts` strip types；tsx 对已编译的 `.js` 是 no-op，无副作用。
 
-**tsx 的安装位置**：tsx 预先打包到 `src-tauri/resources/tsx-runtime/`，per-platform `@esbuild/<triple>` 由构建脚本选择。Spawn 时 Rust 通过 `find_tsx_runtime_loader()` 解析绝对路径并以 file URL 注入。不得在每个 plugin directory 运行 `npm install tsx --no-save`：npm prune 可能删除由 MyAgents 安装、但不在插件 package manifest 中的 SDK shim。
+**tsx 的安装位置**：tsx 预先打包到 `src-tauri/resources/tsx-runtime/`，per-platform `@esbuild/<triple>` 由构建脚本选择。Spawn 时 Rust 通过 `find_tsx_runtime_loader()` 解析绝对路径并以 file URL 注入。不得在每个 plugin directory 运行 `npm install tsx --no-save`：npm prune 可能删除由 AgenTeam 安装、但不在插件 package manifest 中的 SDK shim。
 
 **cwd 不变量**：spawn Plugin Bridge 进程时 cwd 不能依赖任何相对路径（节点 ESM 的 bare specifier 解析与 Node 启动 cwd 强相关）。Rust 端用 `set_current_dir(plugin_dir)` 把工作目录锚定到插件目录，所有运行时文件引用都通过 `import.meta.url` 或绝对 file URL，不允许出现 `./node_modules/x` 这类相对路径。
 
@@ -195,7 +195,7 @@ ReplyRouter 按同一 requestId 有序回传：
 
 官方 Lark 插件自身还有一层私有的 `accountId + chatId + threadId` 串行队列。上游默认把
 整段 `dispatchReplyFromConfig → AI terminal → CardKit delivery settled` 当成队列租约，导致
-第一条回复尚未完成时，第二、第三条消息连 MyAgents 的 Rust 入站队列都进不来。Bridge 对
+第一条回复尚未完成时，第二、第三条消息连 AgenTeam 的 Rust 入站队列都进不来。Bridge 对
 当前已知的官方 `chat-queue.js` 结构做窄兼容变换：每个 task 的 dispatcher / completion
 promise 仍存活到平台投递结束，但同 chat 的下一条只等待当前 task 的 Bridge→Rust POST
 收到 2xx（bounded mpsc 已接管）。作用域由 `AsyncLocalStorage` token 绑定，重叠 dispatcher
@@ -209,7 +209,7 @@ promise 仍存活到平台投递结束，但同 chat 的下一条只等待当前
 
 #### Reply protocol ownership
 
-OpenClaw Channel Plugin 是回复渲染 owner：由插件决定是否启用 streaming、CardKit 的创建/更新节奏、静态消息 fallback 与最终收尾。MyAgents 不复制任何平台 SDK 会话，也不根据凭据或插件 ID 推导流式能力；Bridge 只提供 OpenClaw dispatcher 所需的**请求级、有序、可等待传输**。
+OpenClaw Channel Plugin 是回复渲染 owner：由插件决定是否启用 streaming、CardKit 的创建/更新节奏、静态消息 fallback 与最终收尾。AgenTeam 不复制任何平台 SDK 会话，也不根据凭据或插件 ID 推导流式能力；Bridge 只提供 OpenClaw dispatcher 所需的**请求级、有序、可等待传输**。
 
 插件通过 `dispatchReplyWithBufferedBlockDispatcher` 提供 `dispatcherOptions.deliver` 时，同样拥有这次回复的渲染生命周期：Bridge 用现有 request-scoped OpenClaw reply 协议承接，正常在 AI terminal 与 renderer delivery 后结算调用；投递等待超过下述期限时以 `deliveryOutcome: unknown` 收口，不宣称平台发送已完成。只有没有 renderer callback 的旧式 buffered 调用走 admission-only 兼容路径；Rust 接管入站消息的 HTTP 200 不等于插件回复完成。
 
@@ -239,7 +239,7 @@ producer terminal 被接纳后，若 renderer callback 超过 5 分钟仍不返�
 
 #### Runtime 同步问答
 
-Rust 的 PendingQuestions 与 Sidecar Runtime 仍拥有待答状态。Bridge `/send-question-card`、`/update-question-card` 只调用官方 Lark 插件已有的 `sendCardFeishu` / `updateCardFeishu`，复用插件账户与 WebSocket。标准 `dispatchPluginInteractiveHandler` shim 将 `myagents_question` namespace 回调交给 `/api/im-bridge/question-response`，进入现有 QuestionCallback；不调用插件内部异步提问工具、不建立第二套 pending、计时器或 synthetic message。
+Rust 的 PendingQuestions 与 Sidecar Runtime 仍拥有待答状态。Bridge `/send-question-card`、`/update-question-card` 只调用官方 Lark 插件已有的 `sendCardFeishu` / `updateCardFeishu`，复用插件账户与 WebSocket。标准 `dispatchPluginInteractiveHandler` shim 将 `agenteam_question` namespace 回调交给 `/api/im-bridge/question-response`，进入现有 QuestionCallback；不调用插件内部异步提问工具、不建立第二套 pending、计时器或 synthetic message。
 
 平台回调入队只提示“回答已收到”；卡片完成态由 Rust 在 Sidecar 真正接纳后更新。其它插件或官方插件发送 API 不可用时，Rust 沿普通文字发送与原请求文字回答路径继续。Shim 的 registry 只是标准 namespace 路由，答案去重与失效由原 pending owner 裁决。
 
@@ -340,7 +340,7 @@ Shim 用 ESM 格式（`"type": "module"`），生成器输出 `export function`�
 **OpenClaw 更新时**：
 ```bash
 cd ../openclaw && git pull
-cd ../MyAgents && npm run generate:sdk-shims
+cd ../AgenTeam && npm run generate:sdk-shims
 git diff src/server/plugin-bridge/sdk-shim/  # 审查变更
 ```
 
@@ -422,7 +422,7 @@ Session MCP surface 使用原始插件 JSON Schema 进行 tools/list 和调用�
 
 Sidecar 通过 `/mcp/call-tool` 调用插件工具时，使用
 `src/server/session-core/tool-call-policy.ts::AGENTEAM_TOOL_CALL_TIMEOUT_MS`
-作为 MyAgents 管理的整个工具调用外层预算，当前为 300 秒。主动停止
+作为 AgenTeam 管理的整个工具调用外层预算，当前为 300 秒。主动停止
 Turn 仍通过 `getCurrentTurnSignal()` 立即取消 Sidecar 的请求等待。插件内部单次
 网络请求、分片或重试的超时继续由插件自己负责，不与这个外层预算混用。
 
@@ -468,7 +468,7 @@ Bridge 消费；Builtin SDK、Managed Codex 与用户原生外部 Runtime 仍保
 | `scripts/generate-sdk-shims.ts` | Stub 自动生成器 |
 | `src-tauri/tauri.conf.json` (resources) | shim 打包配置 |
 
-身份投影只使用来源协议的 actor 字段：微信 `to_user_id` 经既有上下文补丁进入 `MyAgentsSelfId`，不用回复目标 `To` 或账户键替代；该协议没有昵称/username，保留 null。企微 WS 从 `WeComFrame.body.aibotid` 获取 self；agent 入口复制到 SenderName 的 userid 不当作昵称。历史记录缺失身份不回填。
+身份投影只使用来源协议的 actor 字段：微信 `to_user_id` 经既有上下文补丁进入 `AgenTeamSelfId`，不用回复目标 `To` 或账户键替代；该协议没有昵称/username，保留 null。企微 WS 从 `WeComFrame.body.aibotid` 获取 self；agent 入口复制到 SenderName 的 userid 不当作昵称。历史记录缺失身份不回填。
 
 ### WeCom CLI 帮助兼容
 

@@ -1,8 +1,8 @@
-# MyAgents document-processing notices
+# AgenTeam document-processing notices
 
-This resource bundle contains the MyAgents document Worker and the following redistributed components. The exact revision and file digest for a built target are recorded in `manifest.json`; archive authorities are locked in `resource-lock.json`.
+This resource bundle contains the AgenTeam document Worker and the following redistributed components. The exact revision and file digest for a built target are recorded in `manifest.json`; archive authorities are locked in `resource-lock.json`.
 
-- AnyDoc 0.1.9, MIT, commit `e754e1d33a1a540ebc9226e36f11d3f401852c9e`, with the MyAgents embedded-asset serialization patch. Its MIT license is retained at `src-tauri/vendor/anydoc/LICENSE`.
+- AnyDoc 0.1.9, MIT, commit `e754e1d33a1a540ebc9226e36f11d3f401852c9e`, with the AgenTeam embedded-asset serialization patch. Its MIT license is retained at `src-tauri/vendor/anydoc/LICENSE`.
 - pdf-inspector 1.14.2, MIT, commit `4bee4f993ba28bd6a3334fa55e699b318663fba3`.
 - office-crypto 0.3.0, MIT, commit `cddfc4832b80a170d07c68f404ef61bb4c7cc9ad`, with the MyAgents typed legacy-DOC password-verifier error patch. Its MIT license is retained at `src-tauri/vendor/office-crypto/LICENSE`.
 - ort 2.0.0-rc.13, MIT OR Apache-2.0.

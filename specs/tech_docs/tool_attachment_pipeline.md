@@ -2,7 +2,7 @@
 
 ## 文档职责
 
-本文描述 Runtime 工具产物进入 MyAgents 消息、持久化和 WebView 数据面的当前契约。历史接入过程和未来能力不属于本文。
+本文描述 Runtime 工具产物进入 AgenTeam 消息、持久化和 WebView 数据面的当前契约。历史接入过程和未来能力不属于本文。
 
 `ToolAttachment` wire 与 Renderer 都是 Runtime-neutral；当前生产者包括 builtin Claude Agent SDK 和 Codex。没有产物映射的 Runtime 不伪造附件。
 
@@ -32,7 +32,7 @@ Owner 分工：
 | builtin 媒体提取和双写 | `builtin-media-attachments.ts` + `agent-session.ts` |
 | external streaming content 与 nested sub-agent attachment | `external-session/content-blocks.ts` |
 | Product Session 持久引用 | SessionStore transcript |
-| WebView URL 投影 | `myagentsProtocol.ts` + Rust `attachment_protocol.rs` |
+| WebView URL 投影 | `agenteamProtocol.ts` + Rust `attachment_protocol.rs` |
 | 展示 | `ToolAttachmentGallery` 及 kind-specific component |
 
 Sidecar 只拥有本 Session 的 attachment registry。跨 Session 或跨 Sidecar 读取必须拒绝；Renderer 不能从 `savedPath` 直接读取文件。
@@ -173,7 +173,7 @@ Settings TTS 试听由设置弹窗自身持有，`useTtsPreview` 只是其局部
 | `src-tauri/src/attachment_protocol.rs` | app-owned resource protocol 与 current Sidecar resolution |
 | `src-tauri/src/workspace_files/attachment_export.rs` | 受控读取与导出 |
 | `src/renderer/utils/toolAttachment.ts` | refPath 验证与 WebView URL 投影 |
-| `src/renderer/utils/myagentsProtocol.ts` | 当前与历史 resource scheme 规范化 |
+| `src/renderer/utils/agenteamProtocol.ts` | 当前与历史 resource scheme 规范化 |
 | `src/renderer/components/tools/ToolAttachmentGallery.tsx` | 统一展示入口 |
 | `src/renderer/context/TabProvider.tsx` | 顶层 SSE attachment merge |
 | `src/renderer/components/tools/TaskTool.tsx` | nested sub-agent attachment 展示 |

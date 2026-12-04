@@ -12,7 +12,7 @@ Session 不是单一对象，而是同一产品会话在不同生命周期阶段
 | 当前 Product Session 绑定 | `session-engine/product-session-binding.ts` | 当前 Sidecar 正在服务哪个 Product Session |
 | Runtime execution identity | 对应 SessionEngine adapter | builtin 的 SDK Session UUID；外部 Runtime 的 session/thread id |
 | Sidecar 生命周期与 Owner | Rust `SidecarManager` | 创建、复用、replacement、Owner 附着与释放 |
-| transcript | `SessionStore` | MyAgents UI、搜索与恢复使用的产品历史 |
+| transcript | `SessionStore` | AgenTeam UI、搜索与恢复使用的产品历史 |
 | 当前 turn 与 Runtime queue | 对应 adapter | admission、执行、stop 与 terminal settlement |
 | App 级侧栏会话活动 | Rust `SessionActivityRegistry` | 运行、等待人工与最近一次错误的进程内投影 |
 | Goal 状态 | Rust `SessionGoalManager` | 独立于 Session metadata 与 Task 的 durable state |
@@ -250,22 +250,22 @@ Space Issue Delivery 复用 Inbox admission，但使用专用 `agenteam-space-is
 
 ## 6. 持久化与恢复
 
-### 6.1 MyAgents transcript
+### 6.1 AgenTeam transcript
 
 `SessionStore` 用 `sessions.json` 固定格式和 metadata；旧 Session 沿用 `sessions/` 的原 JSON/JSONL 读写，新建及 fork 目标固定到 `sessions-v2/` 的内容操作日志。无迁移、双写或 V2→V1 fallback。路径先经过 canonical Session id validation。
 
 V2 的 live projection 与异步 writer 同属 SessionStore。约 100 ms 的持续批次保存未结束内容，插话产生稳定展示段，完整帧/工具/附件更新原目标。待写队列无容量上限，持续故障时接受积压的内存风险；保存失败或挂起只报告产品记录异常与 toast，不主动阻断 AI。显式 fork/rewind/reset/delete 仍守自身 lifecycle 和物理写权限边界。格式、恢复与接口细节见 [`session_transcript_v2.md`](session_transcript_v2.md)。
 
-### 6.2 MyAgents 与 SDK 双重存储
+### 6.2 AgenTeam 与 SDK 双重存储
 
 两份历史服务不同 authority：
 
 | 存储 | 用途 |
 |---|---|
-| MyAgents V1/V2 产品文件 | UI 展示、搜索、Session 列表、跨 Runtime 的产品历史 |
+| AgenTeam V1/V2 产品文件 | UI 展示、搜索、Session 列表、跨 Runtime 的产品历史 |
 | Runtime 原生存储 | SDK/CLI resume、上下文连续性、Runtime 自有 cache 与 branch 语义 |
 
-不能用其中一份替代另一份。产品层恢复以 MyAgents transcript 为准，执行层 resume 以 adapter 的 native identity/history 为准；两者通过显式 identity 和 rewind boundary 对齐。
+不能用其中一份替代另一份。产品层恢复以 AgenTeam transcript 为准，执行层 resume 以 adapter 的 native identity/history 为准；两者通过显式 identity 和 rewind boundary 对齐。
 
 ### 6.3 REST snapshot 与 SSE
 
@@ -307,7 +307,7 @@ Renderer 先监听 `session:activity-changed`，再读取 `cmd_session_activity_
 
 原生主窗口的 `MainRendererState` 识别本次进程内的新 Renderer 实例。主入口在挂载 App / TabProvider 前完成 attach：冷启动维持“主动退出后 Launcher、异常退出/更新后提供恢复入口”的策略；同一 App 内的 Renderer replacement 自动走既有 Tab 恢复、Session ensure/reconcile 流程，保留原 Tab 与 Session identity。
 
-`myagents.openTabs.v1` 中的 live Tabs 与可选 `pendingRestore` 分别表示当前布局和尚未接受的上次会话候选；后者同样使用 v1 白名单 codec，直到接受或主动忽略才消费。候选不占 live Tab 槽位；自动恢复因并发导航达到容量上限或 attach 失败的剩余项合入候选，不以 live 数量上限裁掉待恢复项。启动判定/自动恢复结算前不允许初始 Launcher 覆盖快照；手动恢复部分受容量限制或 attach 失败时保留剩余候选。冷启动优先采用本地 live 布局，其次采用更新重启的 durable live handoff，二者均为空时保留原候选。
+`agenteam.openTabs.v1` 中的 live Tabs 与可选 `pendingRestore` 分别表示当前布局和尚未接受的上次会话候选；后者同样使用 v1 白名单 codec，直到接受或主动忽略才消费。候选不占 live Tab 槽位；自动恢复因并发导航达到容量上限或 attach 失败的剩余项合入候选，不以 live 数量上限裁掉待恢复项。启动判定/自动恢复结算前不允许初始 Launcher 覆盖快照；手动恢复部分受容量限制或 attach 失败时保留剩余候选。冷启动优先采用本地 live 布局，其次采用更新重启的 durable live handoff，二者均为空时保留原候选。
 
 Renderer replacement 停止主窗口 Tab 的旧 SSE transport，并由 BrowserManager 按原有 exact generation close 转移退役旧 BrowserPanel 子窗口；已入册但尚未完成的 native birth 在完成时关闭，关闭失败的资源继续留在 registry，attach 不提交成功回执。不动 Companion 或任何 Session owner。Rust 从 SidecarManager 当前及 recovering 的 owner 集合提供旧 Tab token 清单；恢复完成后，未接回的 exact token 复用正常关闭的 BackgroundCompletion → stop SSE → release Tab 顺序交接。旧 token 交接完成后才能公布/接受原候选及新增剩余候选，避免同 ID 重新接入与旧 release 竞争；复用 App 的恢复结算边界，不增加 native owner generation。SSE 重新订阅获取新的初始状态，不能因稳定 connection key 相同而沿用旧 JS listener 的流。这个窗口恢复机制不诊断或修复导致 WebContent 终止的内存根因。
 

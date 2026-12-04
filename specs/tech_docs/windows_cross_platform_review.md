@@ -24,7 +24,7 @@ Windows 使用 WebView2（Chromium），macOS 使用 WKWebView。不能依据其
 | macOS / Linux | `agenteam-resource://tool-attachment/<session>/<turn>/<file>` |
 | Windows | `http://agenteam-resource.localhost/tool-attachment/<session>/<turn>/<file>` |
 
-`src/renderer/utils/toolAttachment.ts` 验证 Session scope 后调用 `resolveMyAgentsResourceUrl()`。Rust `attachment_protocol.rs` 做 path normalization、scope 与 file safety。Renderer 不再把 Sidecar loopback URL直接放进 `img/src` 或 `media/src`。
+`src/renderer/utils/toolAttachment.ts` 验证 Session scope 后调用 `resolveAgenTeamResourceUrl()`。Rust `attachment_protocol.rs` 做 path normalization、scope 与 file safety。Renderer 不再把 Sidecar loopback URL直接放进 `img/src` 或 `media/src`。
 
 Windows smoke：
 

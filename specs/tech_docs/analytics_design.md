@@ -169,7 +169,7 @@ Feature usage:
 - `task_center_open`
 - `bug_report_submit`
 
-MyAgents Space:
+AgenTeam Space:
 
 - `space_open`
 - `space_auth_start`
@@ -200,7 +200,7 @@ Space event dimensions are deliberately allowlisted:
 Space analytics must not upload user-defined Space names/slugs, raw Issue,
 Goal, Skill, or Agent ids, Issue titles/bodies/comments, member emails, Google
 profile details, or workspace paths. Space business facts are owned by
-MyAgents_space admin APIs; client events only describe desktop usage behavior.
+AgenTeam_space admin APIs; client events only describe desktop usage behavior.
 
 Space Tool 使用 `space_tool_mutation`，稳定字段沿用其它 Space mutation。
 Tools 列表加载结果复用 `space_open`，并固定

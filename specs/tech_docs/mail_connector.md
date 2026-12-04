@@ -151,5 +151,5 @@ Agent 只获得四个邮件能力：**搜索、读信、取附件、保存回复
 
 ## 测试
 
-- 接入面：`cargo test --lib -- management_api::mail management_api::tests::the_router only_desktop session_visibility`（17 项：五条路由、请求体拒绝未知字段、附件不能经符号链接逃出 Workspace、有人值守判定、桌面来源判定）；Vitest：`src/cli/myagents.unit.test.ts` 的 mail 合约、`src/server/admin-api.unit.test.ts` 的 mail 转发、`system-prompt-cli-tools.unit.test.ts`、DOM `MailAccountsSection.test.tsx`（凭据只进 add 命令、不进 DOM；不自动打开浏览器）。
+- 接入面：`cargo test --lib -- management_api::mail management_api::tests::the_router only_desktop session_visibility`（17 项：五条路由、请求体拒绝未知字段、附件不能经符号链接逃出 Workspace、有人值守判定、桌面来源判定）；Vitest：`src/cli/agenteam.unit.test.ts` 的 mail 合约、`src/server/admin-api.unit.test.ts` 的 mail 转发、`system-prompt-cli-tools.unit.test.ts`、DOM `MailAccountsSection.test.tsx`（凭据只进 add 命令、不进 DOM；不自动打开浏览器）。
 - `cargo test --lib mail_service`：84 项可自动运行 + 1 项实机测试（M1 接入面前为 70 项）（含 19 项服务层测试、2 项出口测试、3 条路径的真机回归）。错误码名称固定、预设与 M0 发现一致、凭据不进 `config.json` 与 `Debug`、重名与失败回滚、删除顺序、其它配置键不被覆盖，加上上面的结构性测试与回环测试。

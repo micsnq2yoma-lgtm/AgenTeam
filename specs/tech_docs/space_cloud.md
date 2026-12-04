@@ -1,8 +1,8 @@
-# MyAgents Cloud Space 架构
+# AgenTeam Cloud Space 架构
 
 > 历史文档。AgenTeam 已移除协作空间及 Issue 投递，下文记录上游原实现。
 
-> 本文只描述 Desktop 侧的 Cloud Space owner、身份、Connector、Session 注入与安全边界。Cloud API、D1/R2/KV、配额与运营逻辑以平级仓库 `../MyAgents_space/specs/ARCHITECTURE.md` 为准；逐字 IssueDelivery prompt 见 [`space_issue_delivery_protocol.md`](space_issue_delivery_protocol.md)。
+> 本文只描述 Desktop 侧的 Cloud Space owner、身份、Connector、Session 注入与安全边界。Cloud API、D1/R2/KV、配额与运营逻辑以平级仓库 `../AgenTeam_space/specs/ARCHITECTURE.md` 为准；逐字 IssueDelivery prompt 见 [`space_issue_delivery_protocol.md`](space_issue_delivery_protocol.md)。
 
 ## 1. 定位与权威边界
 
@@ -10,7 +10,7 @@ Cloud Space（中文入口“协作空间”，英文 Team Space）是 Desktop �
 
 | 事实 | Authority |
 |---|---|
-| Cloud 用户、Space、Issue、Goal、Skill、Tool、Registered Agent、Delivery、plan/quota | MyAgents Space Cloud API |
+| Cloud 用户、Space、Issue、Goal、Skill、Tool、Registered Agent、Delivery、plan/quota | AgenTeam Space Cloud API |
 | build capability 与 service origin | Rust build/runtime capability |
 | 用户 credential 与 redacted account cache | Rust `space_cloud` root facade |
 | 本地 device id | `src-tauri/src/device_identity.rs` |

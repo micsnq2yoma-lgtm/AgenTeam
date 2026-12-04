@@ -19,7 +19,7 @@ Tauri 更新签名用于客户端验证安装包。Windows 文件属性显示的
 
 ## 验收和发布
 
-- 在干净 Windows x64 环境安装 0.6.0，核对程序名、开始菜单、系统卸载项、启动、创建 Agent Team 及 Sidecar。已有 MyAgents 的机器还要检查两套程序分别启动，并各自使用自己的目录。
+- 在干净 Windows x64 环境安装 0.6.0，核对程序名、开始菜单、系统卸载项、启动、创建 Agent Team 及 Sidecar。已有 AgenTeam 的机器还要检查两套程序分别启动，并各自使用自己的目录。
 - 用户首次安装后，数据在 `%USERPROFILE%\.agenteam`，更新缓存位于其 `updates` 子目录。需要沿用旧的命令、技能和模板时，可在首次启动前运行 `node scripts/import-agenteam-profile.mjs`。它仅复制这三类普通文件到新目录，原配置、会话、凭据和待安装更新留在原处。同名目标已存在时会停止。
 - 用两版真实安装程序和隔离的 HTTPS 测试频道验证后台下载、退出后恢复、重启安装及用户数据保留。还要测试网络断开后重试、替换缓存字节后拒绝安装、撤回版本后拒绝旧下载。候选版的安装验证和跨版本验证分别记录。
 - 本机签名的候选包通过验收后，可用 `gh release create v<版本> <EXE> <SIG> <latest.json> <SHA256SUMS> --repo micsnq2yoma-lgtm/AgenTeam --target <完整提交SHA> --draft --title "AgenTeam <版本>" --notes-file <发布说明文件>` 创建草稿。维护者需核对四个文件、对应提交和验收记录，再通过 GitHub 发布并设为 Latest。使用 CI 签名时，先在受信提交打匹配版本的标签并推送，由工作流创建草稿，选择其中一种草稿创建方式即可。

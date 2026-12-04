@@ -2,7 +2,7 @@
 
 ## 概述
 
-MyAgents 使用统一日志系统聚合来自三个来源的日志：
+AgenTeam 使用统一日志系统聚合来自三个来源的日志：
 - **React** - 前端 `console.log/error/warn/debug`
 - **NODE** - Node.js Sidecar 后端日志
 - **Rust** - Tauri 原生层日志
@@ -402,7 +402,7 @@ rg '\[AppErrorBoundary\]|renderer-react-error|\[REACT\] \[ERROR\]' ~/.myagents/l
 
 排查时先把 `[renderer-health]` 与同一时段 macOS `com.apple.WebKit:MemoryPressure` 日志对齐。Tab 数稳定而 callback 数持续上涨可指向 IPC/监听生命周期；日志数量上涨到既有上限属于预期，不能直接判为泄漏。这些计数不测量 JS 堆大小，不覆盖所有对象；计数稳定而进程内存上涨时，需要对象引用证据，不能仅凭计数给模块定责。
 
-需要精确定位时，使用 Safari 自带 Web Inspector，正常加载后取一份 JavaScript heap snapshot，内存增长后再取一份，比较新增对象及其到 root 的引用路径。该操作仅由排障人员按需手动执行，不在产品中自动采集。快照会触发 GC、消耗内存并可能暂停页面，不能常驻录制。项目已启用 Tauri `devtools` feature，Wry 会将相应 WKWebView 设为 inspectable；在 Safari 的开发菜单中选择 MyAgents 的主界面，进入 Timelines / JavaScript Allocations 手动拍两份快照即可。选择主界面，避免抓到网页预览或悬浮窗。参考 [WebKit 堆快照说明](https://webkit.org/blog/6425/memory-debugging-with-web-inspector/) 和 [Timelines 操作说明](https://webkit.org/web-inspector/timelines-tab/)。
+需要精确定位时，使用 Safari 自带 Web Inspector，正常加载后取一份 JavaScript heap snapshot，内存增长后再取一份，比较新增对象及其到 root 的引用路径。该操作仅由排障人员按需手动执行，不在产品中自动采集。快照会触发 GC、消耗内存并可能暂停页面，不能常驻录制。项目已启用 Tauri `devtools` feature，Wry 会将相应 WKWebView 设为 inspectable；在 Safari 的开发菜单中选择 AgenTeam 的主界面，进入 Timelines / JavaScript Allocations 手动拍两份快照即可。选择主界面，避免抓到网页预览或悬浮窗。参考 [WebKit 堆快照说明](https://webkit.org/blog/6425/memory-debugging-with-web-inspector/) 和 [Timelines 操作说明](https://webkit.org/web-inspector/timelines-tab/)。
 
 ## 相关文件
 

@@ -1,10 +1,10 @@
-# MyAgents 架构总览
+# AgenTeam 架构总览
 
 > 本文是项目的分层认知地图，只记录当前的 Owner、进程边界、权威数据源和主数据流。具体协议、字段、状态机、兼容读取和排障步骤由对应 `tech_docs/` 或代码维护；版本演进只进入 CHANGELOG 与发布说明。
 
 ## 项目定位
 
-MyAgents 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供多 Tab 工作区；Rust/Tauri 拥有桌面生命周期、本地持久化与系统能力；Node.js Sidecar 通过 SessionEngine 接入 Claude Agent SDK 与外部 Agent Runtime。
+AgenTeam 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供多 Tab 工作区；Rust/Tauri 拥有桌面生命周期、本地持久化与系统能力；Node.js Sidecar 通过 SessionEngine 接入 Claude Agent SDK 与外部 Agent Runtime。
 
 主要产品域包括对话与 Goal、Task 自动化、Agent Channel、Record/云转写、文档转换、MCP/Skill/Plugin、内嵌终端与浏览器，以及 自建 AgentNet（跨设备网络）。
 
@@ -17,7 +17,7 @@ MyAgents 是基于 Tauri v2 的桌面 AI Agent 客户端。React Renderer 提供
 | 内置 Node.js v24 | Global/Session Sidecar、Plugin Bridge、MCP Server、CLI 与随 App 运行的 Node 工具 |
 | Claude Agent SDK / 外部 CLI Runtime | 具体模型会话和工具执行；只能经 SessionEngine 进入产品 Session |
 
-正常安装中的 MyAgents 自有 Node 服务使用随 App 发布的 Node.js v24，无需用户安装系统 Node。核心服务的资源缺失回退、CLI 的严格资源定位，以及用户工具的 PATH 优先级分别由对应启动入口决定，见 [Bundled Node](./tech_docs/bundled_node.md)。SDK native binary、Codex、Claude Code、CLIProxy、Document Worker 都是独立进程，不共享 Node 进程内状态。
+正常安装中的 AgenTeam 自有 Node 服务使用随 App 发布的 Node.js v24，无需用户安装系统 Node。核心服务的资源缺失回退、CLI 的严格资源定位，以及用户工具的 PATH 优先级分别由对应启动入口决定，见 [Bundled Node](./tech_docs/bundled_node.md)。SDK native binary、Codex、Claude Code、CLIProxy、Document Worker 都是独立进程，不共享 Node 进程内状态。
 
 ## 全景架构
 
@@ -204,7 +204,7 @@ AgenTeam 包含自建 AgentNet 的客户端。Node Sidecar 负责本机业务适
 | 托管 CLIProxy | Rust 拥有组件/账号目录/进程与执行 lease；原版 CLIProxy 拥有 OAuth/refresh/协议转换，SDK 仍属 builtin | [CLIProxy](./tech_docs/managed_cliproxy.md) |
 | Custom MCP OAuth | Node state store；Global scheduler 主动刷新，Session Sidecar 观察 credential revision | [冷启动](./tech_docs/sidecar_cold_start.md) |
 | CLI / Admin API | App-owned CLI bundle；Node 区分带内部 capability 的 Session caller 与 token-authenticated 外部 caller，公开命令经过固定清单准入；外部策略/token 由 Rust App owner 管理，业务写入仍由对应 owner 裁决 | [CLI](./tech_docs/cli_architecture.md) |
-| 内置小助理 | `bundled-agents/myagents_helper/` 模板 + Global Sidecar Admin API；不建立第二套业务 authority | [CLI](./tech_docs/cli_architecture.md) |
+| 内置小助理 | `bundled-agents/agenteam_helper/` 模板 + Global Sidecar Admin API；不建立第二套业务 authority | [CLI](./tech_docs/cli_architecture.md) |
 | Task Center | Rust TaskStore、TaskApplication 与 TaskScheduler | [任务中心](./tech_docs/task_center.md)、[Provider routing](./tech_docs/task_provider_routing.md) |
 | Goal | Rust SessionGoalManager + Node goal orchestrator；Session 一等状态 | [Session](./tech_docs/session_architecture.md) |
 | Agent / IM | Rust Agent/Channel lifecycle；Node Session 执行 | [IM 集成](./tech_docs/im_integration_architecture.md) |
