@@ -30,6 +30,7 @@ pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
 pub mod hub_account;
+mod mail_service;
 pub mod subscription_quota;
 pub mod i18n;
 pub mod im;
@@ -549,6 +550,16 @@ pub fn run() {
             hub_account::cmd_hub_send_code,
             hub_account::cmd_hub_verify_code,
             hub_account::cmd_hub_logout,
+            mail_service::commands::cmd_mail_settings,
+            mail_service::commands::cmd_mail_add_account,
+            mail_service::commands::cmd_mail_test_connection,
+            mail_service::commands::cmd_mail_set_enabled,
+            mail_service::commands::cmd_mail_remove_account,
+            mail_service::commands::cmd_mail_set_oauth_client,
+            mail_service::commands::cmd_mail_remove_oauth_client,
+            mail_service::commands::cmd_mail_oauth_begin,
+            mail_service::commands::cmd_mail_oauth_complete,
+            mail_service::commands::cmd_mail_oauth_cancel,
             hub_account::cmd_hub_skills_state,
             hub_account::cmd_hub_skills_sync,
             hub_account::cmd_hub_skill_install,

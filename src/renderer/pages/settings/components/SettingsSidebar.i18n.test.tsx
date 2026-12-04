@@ -52,6 +52,7 @@ describe('SettingsSidebar i18n', () => {
       'Models',
       'General',
       'Team account',
+      'Mail accounts',
       'Team look',
       'Usage',
       'Network Proxy',

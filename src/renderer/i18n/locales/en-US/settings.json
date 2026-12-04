@@ -25,7 +25,8 @@
       "shortcuts": "Shortcut keys",
       "about": "Version",
       "developer": "Developer",
-      "hubAccount": "Team account"
+      "hubAccount": "Team account",
+      "mailAccounts": "Mail accounts"
     }
   },
   "agentNetwork": {
@@ -2360,6 +2361,72 @@
         "install_failed": "Install failed. Try again later.",
         "network": "Cannot reach Hub. Check your network or proxy."
       }
+    }
+  },
+  "mailAccounts": {
+    "intro": "Once a mailbox is connected, Agents with the Mail tool enabled can search and read mail in your desktop chats and save reply drafts in that account's Drafts folder. AgenTeam never sends, deletes or moves mail and never marks it as read; you review and send drafts yourself. Passwords stay in the system keychain, where Agents cannot read them.",
+    "networkNote": "Mail connections follow restricted mode. With only an HTTP proxy configured, IMAP may not use the same exit; for a strict guarantee use a system-wide proxy or TUN mode.",
+    "listTitle": "Connected mailboxes",
+    "empty": "No mailbox is connected yet.",
+    "enabledLabel": "Enable {{name}}",
+    "test": "Test connection",
+    "testSucceeded": "{{name}} is connected",
+    "remove": "Remove",
+    "removed": "Removed {{name}}",
+    "removeTitle": "Remove mail account",
+    "removeMessage": "This removes {{name}} and its stored password from this computer. Mail in the mailbox is not affected.",
+    "addTitle": "Add a mailbox",
+    "providerLabel": "Mail provider",
+    "providers": {
+      "gmail": "Gmail",
+      "netease163": "NetEase 163",
+      "qq": "QQ Mail"
+    },
+    "guide": {
+      "gmail": "Turn on 2-Step Verification for your Google account, then create a 16-character app password under Security > App passwords and enter it below. IMAP is on by default in Gmail.",
+      "netease163": "In 163 Mail on the web, open Settings > POP3/SMTP/IMAP, turn on IMAP and get a client authorization code. Enter that code below, not your login password.",
+      "qq": "In QQ Mail on the web, open Settings > Account, turn on IMAP and generate an authorization code. Enter that code below, not your QQ password."
+    },
+    "nameLabel": "Account name",
+    "namePlaceholder": "e.g. work or gmail-home (Agents select accounts by this name)",
+    "addressLabel": "Email address",
+    "appPasswordLabel": "App password",
+    "authCodeLabel": "Authorization code",
+    "add": "Add and test",
+    "added": "Added {{name}}",
+    "oauth": {
+      "title": "Advanced: connect Gmail with Google sign-in (OAuth)",
+      "explain": "Optional; the app password above is recommended. You need your own Google Cloud OAuth client of type \"Desktop app\" with yourself added as a test user. The scope https://mail.google.com/ is restricted by Google, so the consent page shows \"unverified app\". Authorizations for apps in testing expire after about 7 days and must be renewed here (a Google Workspace organization can avoid this with an internal app).",
+      "badge": "Google sign-in",
+      "clientIdLabel": "OAuth client ID",
+      "clientSecretLabel": "OAuth client secret",
+      "saveClient": "Save client",
+      "clientSaved": "OAuth client saved",
+      "clientInUse": "Using client: {{clientId}}",
+      "removeClient": "Remove client",
+      "gmailAddressLabel": "Gmail address",
+      "signIn": "Authorize in browser",
+      "waiting": "Finish Google sign-in in the browser window that opened (valid for 5 minutes).",
+      "cancel": "Cancel",
+      "authorized": "{{name}} is authorized",
+      "authorizedOn": "Authorized on {{date}}; expected to expire {{expires}}",
+      "needsReauthorization": "The authorization has expired. Re-authorize to keep using this account.",
+      "reauthorize": "Re-authorize"
+    },
+    "errors": {
+      "auth_failed": "The mailbox refused the sign-in. Check the address and the app password or authorization code.",
+      "imap_disabled": "IMAP is turned off for this mailbox. Turn it on in the mailbox's web settings.",
+      "credential_invalid": "The stored authorization no longer works. Re-authorize, or remove and add the account again.",
+      "network_unreachable": "Could not reach the mail server. Check your network or proxy.",
+      "rate_limited": "The provider is limiting requests. Try again later.",
+      "timeout": "The connection timed out. Try again later.",
+      "egress_blocked": "Restricted mode did not allow the mail connection.",
+      "keychain_unavailable": "The system keychain is unavailable. Unlock it and try again.",
+      "account_not_found": "That account was not found.",
+      "account_exists": "An account with that name exists. Choose another name.",
+      "invalid_account": "The account details are incomplete or invalid (names use letters, digits, - and _).",
+      "drafts_mailbox_not_found": "Signed in, but no Drafts folder was found, so saving reply drafts would fail. Check that the mailbox has a Drafts folder.",
+      "generic": "Something went wrong. Try again."
     }
   }
 }

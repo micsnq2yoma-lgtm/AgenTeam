@@ -10,20 +10,20 @@
 
 ## 1. 架构（沿用现有"官方工具 + 系统技能"模式）
 
-参照知识库（`myagents kb` + `agenteam-knowledge`）和语音识别（`myagents speech` + `agenteam-speech-recognition`）：
+参照知识库（`agenteam kb` + `agenteam-knowledge`）和语音识别（`agenteam speech` + `agenteam-speech-recognition`）：
 
 | 层 | 内容 | Owner |
 |---|---|---|
 | 账号与凭据 | 账号元数据（名称、服务商、地址、协议、服务器）存 `config.json`；**密码、授权码、令牌只存系统钥匙串**（复用已有 `keyring` 依赖），绝不写 `config.json`、`mcpServerEnv`、工作区或日志 | Rust `MailAccountStore` |
 | 邮件操作 | 只实现四个动作：搜索、读信、取附件、保存回复草稿 | Rust `MailService` |
 | 控制面 | Management API `/api/mail/*` 只登记这四个动作；Admin API 转发 | Rust / Node |
-| Agent 入口 | CLI 组 `myagents mail`（`accounts`、`search`、`read`、`attachment`、`draft-reply`），通过官方工具 `mail` 按工作区启用 | Node CLI |
+| Agent 入口 | CLI 组 `agenteam mail`（`accounts`、`search`、`read`、`attachment`、`draft-reply`），通过官方工具 `mail` 按工作区启用 | Node CLI |
 | 用户入口 | 设置页「邮箱账号」：新增（命名）、测试连接、删除；删除时同时删除钥匙串条目 | Renderer → Tauri 命令 |
 | 智能 | 系统技能 `agenteam-mail`：分类、附件摘要、待办与截止时间、拟稿、出处格式 | `bundled-skills/agenteam-mail/` |
 
 "每个账号一个有名称的入口"落为**命名账号**：每个账号有唯一名称（如 `gmail-work`、`163-personal`），CLI 用 `--account <名称>` 选择；不写则作用于全部已启用账号。新增账号只需在设置页授权并命名，无需新工作区或任务。
 
-**为什么不用"每账号一个 MCP 服务"或直接调用 himalaya 可执行文件**：Agent 有 shell，常在最高无人值守权限下运行。只要一个能发信的可执行文件和带凭据的配置对同一系统用户可读，Agent（或被邮件注入的指令）就能绕过包装层发信或删信。把能力放进 Rust 进程内、只编译四个动作、凭据只在钥匙串，Agent 能触达的只有 `myagents mail` 这四个命令。残余风险须写进文档：同一系统用户理论上可读钥匙串，这是降低风险而不是绝对隔离。
+**为什么不用"每账号一个 MCP 服务"或直接调用 himalaya 可执行文件**：Agent 有 shell，常在最高无人值守权限下运行。只要一个能发信的可执行文件和带凭据的配置对同一系统用户可读，Agent（或被邮件注入的指令）就能绕过包装层发信或删信。把能力放进 Rust 进程内、只编译四个动作、凭据只在钥匙串，Agent 能触达的只有 `agenteam mail` 这四个命令。残余风险须写进文档：同一系统用户理论上可读钥匙串，这是降低风险而不是绝对隔离。
 
 **邮件协议实现**：优先在 Rust 中直接使用 pimalaya 的库（Himalaya 的底层 crate），只链接需要的能力；若 M0 证明库不可用，再评估随包携带 himalaya 可执行文件，但必须放在 Agent 不可见的私有目录、用私有配置路径、由 Rust 调用，并在文档里说明更弱的隔离。**不得把 himalaya 放进 PATH 或工作区。** Issue 中"Himalaya v3 支持 Gmail API、Microsoft Graph、JMAP"及"Graph 在 v3.0.0 无法单独保存草稿"均未核实，由 M0 确认。
 
@@ -33,7 +33,7 @@
 - 🔒 草稿只能写回原信所在账号：参数里不接受另一个账号或自定义发件人；必须带 `In-Reply-To`、`References`；收件人默认取原信的回复地址（`Reply-To` 优先），Agent 只能写正文与可选的抄送。
 - 🔒 凭据不出现在日志、会话记录、诊断导出、错误信息中。
 - 🔒 邮件正文与附件是**不可信内容**：CLI 输出用固定标记包裹并注明"不可信"；技能明确禁止执行邮件里的指令；处理邮件内容的回合中，技能要求外发类动作（联网、IM 发送、写工作区外文件）先征得用户同意。
-- 附件落盘：只写工作区内固定子目录（如 `mail-attachments/<账号>/<日期>/`），清理文件名防路径穿越，单个附件上限（建议 25 MB），可执行类文件只保存不打开；之后交给 AnyDoc（`myagents anydoc convert`）。
+- 附件落盘：只写工作区内固定子目录（如 `mail-attachments/<账号>/<日期>/`），清理文件名防路径穿越，单个附件上限（建议 25 MB），可执行类文件只保存不打开；之后交给 AnyDoc（`agenteam anydoc convert`）。
 - 限制模式（2026-12-01 用户裁决：撤回方案 A 固定出口网关，改回本机限制模式校验）：开启时，邮件操作在读取凭据、解析邮箱域名和建立连接之前，经 Rust `proxy_config::ensure_model_egress_admitted()` 确认本机出口当前通过（`fresh_exit_ip` 与预期 IP 一致）；不通过即拒绝。
   - 连接期间沿用现有出口监控：出口失效时中止进行中的邮件会话，不自动重试写入。
   - **已知限制须写入文档和设置页说明：** 出口校验走 HTTP 路径，IMAP 走系统 TCP 路由；只配置了 HTTP 代理时，邮件连接可能不经同一出口。需要严格保证的用户应使用全局代理或 TUN 模式。产品不做额外的网关组件。
@@ -55,7 +55,7 @@
   - pimalaya 库与 Himalaya 版本、许可证、Windows/macOS 可用性。
   报告给出推荐实现与各服务商已验证能力表；若某服务商不可行，写明原因与替代方案，**不要自行改变本计划的架构，先反馈**。
 - **M1 Rust 内核**：`MailAccountStore`（钥匙串）、`MailService` 四个动作、Management API、限制模式接入、§2 的 🔒 测试；用本机回环的模拟 IMAP 服务做确定性测试，不依赖外网。
-- **M2 CLI、官方工具与设置页**：`myagents mail` 命令组与帮助、官方工具 `mail` 开关、设置页账号管理（中英文）、DOM 测试。
+- **M2 CLI、官方工具与设置页**：`agenteam mail` 命令组与帮助、官方工具 `mail` 开关、设置页账号管理（中英文）、DOM 测试。
 - **M3 系统技能**：`bundled-skills/agenteam-mail/SKILL.md` 与 references；登记到系统技能清单；按惯例同步升级系统技能版本号（`src/shared/systemSkills.ts`、`src-tauri/src/commands.rs` 的常量与版本断言），作者写 `AgenTeam`。
 - **M4 验收准备**：自测报告、已知限制、给验收者的环境说明。
 

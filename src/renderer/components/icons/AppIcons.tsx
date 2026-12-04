@@ -890,6 +890,13 @@ export const VideoIcon = createAppIcon('video', (
     <path d="M13.25 8.75l3.25-2v6.5l-3.25-2" />
   </>
 ));
+export const MailIcon = createAppIcon('mail', (
+  <>
+    <Tint d="M4.75 4.75h10.5a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H4.75a2 2 0 0 1-2-2v-6.5a2 2 0 0 1 2-2z" />
+    <rect x="2.75" y="4.75" width="14.5" height="10.5" rx="2" />
+    <path d="M3.25 6.25L10 11l6.75-4.75" />
+  </>
+));
 export const AudioLinesIcon = createAppIcon('audio-lines', <path d="M3.5 8.5v3M6.75 5.75v8.5M10 3.5v13M13.25 6.75v6.5M16.5 9v2" />);
 export const VolumeIcon = createAppIcon('volume', (
   <>

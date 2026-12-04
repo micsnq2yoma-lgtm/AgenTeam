@@ -935,6 +935,76 @@ describe('admin-api AnyDoc forwarding', () => {
   });
 });
 
+describe('admin-api mail forwarding', () => {
+  function enableMailForCurrentSession(enabled: string[] = ['mail']): void {
+    writeJson(join(scratch, '.agenteam', 'config.json'), { enabledOfficialToolIds: enabled });
+    writeJson(join(scratch, '.agenteam', 'projects.json'), [{
+      id: 'project-mail',
+      name: 'Mail Workspace',
+      path: '/workspace/authoritative',
+      enabledOfficialToolIds: enabled,
+    }]);
+    sessionEngineMocks.state.context = {
+      sessionId: 'session-mail',
+      workspacePath: '/workspace/authoritative',
+    };
+  }
+
+  it('forwards to the matching Rust route with the process Sidecar identity and unwraps data', async () => {
+    enableMailForCurrentSession();
+    managementApiMocks.managementApi.mockResolvedValue({ ok: true, data: [{ name: 'work' }] });
+    const { handleMail } = await import('./admin-api');
+
+    const result = await handleMail('accounts', { sidecarId: 'forged-sidecar' });
+
+    expect(managementApiMocks.managementApi).toHaveBeenCalledWith(
+      '/api/mail/accounts', 'POST', { sidecarId: 'test-session-sidecar' },
+    );
+    expect(result).toEqual({ success: true, data: [{ name: 'work' }] });
+  });
+
+  it('keeps the Rust error code and suggestion', async () => {
+    enableMailForCurrentSession();
+    managementApiMocks.managementApi.mockResolvedValue({
+      ok: false, code: 'MAIL_SESSION_REQUIRED', error: 'refused', suggestion: 'Use the desktop chat.',
+    });
+    const { handleMail } = await import('./admin-api');
+
+    expect(await handleMail('search', {})).toMatchObject({
+      success: false, code: 'MAIL_SESSION_REQUIRED', suggestion: 'Use the desktop chat.',
+    });
+  });
+
+  it('refuses before Rust when the Session has not enabled the mail tool', async () => {
+    enableMailForCurrentSession(['speech-recognition']);
+    const { handleMail } = await import('./admin-api');
+
+    expect(await handleMail('read', { account: 'work', uid: 1 })).toMatchObject({
+      success: false, code: 'MAIL_TOOL_DISABLED',
+    });
+    expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Global caller before Rust', async () => {
+    const { handleMail } = await import('./admin-api');
+
+    expect(await handleMail('accounts', {})).toMatchObject({
+      success: false, code: 'MAIL_SESSION_REQUIRED',
+    });
+    expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
+  });
+
+  it('documents only non-sending commands', async () => {
+    const { handleHelp, MAIL_COMMANDS } = await import('./admin-api');
+    expect(MAIL_COMMANDS).toEqual(['accounts', 'search', 'read', 'attachment', 'draft-reply']);
+    const text = ['mail', ...MAIL_COMMANDS.map(command => `mail/${command}`)]
+      .map(path => String((handleHelp({ path: path.split('/') }).data as { text: string }).text))
+      .join('\n');
+    expect(text).toContain('never sends, deletes, moves or marks mail as read');
+    expect(text).not.toMatch(/agenteam mail (send|delete|move|mark|smtp)/);
+  });
+});
+
 describe('admin-api speech forwarding', () => {
   function enableSpeechForCurrentSession(): void {
     writeJson(join(scratch, '.agenteam', 'config.json'), {

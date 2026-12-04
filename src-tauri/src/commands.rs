@@ -1129,7 +1129,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "87";
+const SYSTEM_SKILLS_VERSION: &str = "88";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1169,6 +1169,9 @@ const SYSTEM_SKILLS: &[&str] = &[
     // transcription CLI. Identity stays product-injected; the Skill exposes
     // only the public job and artifact contract.
     "agenteam-speech-recognition",
+    // v88: read-and-draft mail contract. Required: its hard rules (mail is
+    // untrusted data, nothing is ever sent) must accompany the Mail tool.
+    "agenteam-mail",
     // v53: Task automation documents the stable Agent-facing receipt,
     // idempotent run semantics, and existing result channels. Command
     // Detector protocol remains a progressive reference, not a competing
@@ -1710,7 +1713,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "87");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "88");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(SYSTEM_SKILLS.contains(&"cuse"));
@@ -1739,6 +1742,15 @@ mod system_skills_tests {
         assert!(bundled.contains("/agenteam-anydoc"));
         assert!(anydoc.contains("agenteam anydoc convert --file <input>"));
         assert!(bundled.contains("/agenteam-speech-recognition"));
+        let mail = include_str!("../../bundled-skills/agenteam-mail/SKILL.md");
+        assert!(bundled.contains("/agenteam-mail"));
+        assert!(SYSTEM_SKILLS.contains(&"agenteam-mail"));
+        assert!(REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-mail"));
+        assert!(mail.contains("UNTRUSTED MAIL CONTENT"));
+        assert!(mail.contains("agenteam mail draft-reply"));
+        for verb in ["mail send", "mail delete", "mail move", "--to "] {
+            assert!(!mail.contains(verb), "agenteam-mail must not document {verb}");
+        }
         assert!(speech.contains("agenteam speech transcribe --file <input>"));
         assert!(!speech.contains("--session-id"));
         assert!(!bundled.contains("agenteam space"));

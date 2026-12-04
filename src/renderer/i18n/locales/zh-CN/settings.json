@@ -25,7 +25,8 @@
       "shortcuts": "快捷按键",
       "about": "软件版本",
       "developer": "开发者",
-      "hubAccount": "团队账号"
+      "hubAccount": "团队账号",
+      "mailAccounts": "邮箱账号"
     }
   },
   "agentNetwork": {
@@ -2360,6 +2361,72 @@
         "install_failed": "安装失败，请稍后重试",
         "network": "无法连接 Hub，请检查网络或代理"
       }
+    }
+  },
+  "mailAccounts": {
+    "intro": "连接邮箱后，开启了「邮箱」工具的 Agent 可以在你的桌面对话里检索、阅读邮件并在原账号草稿箱保存回复草稿。AgenTeam 不发送、不删除、不移动邮件，也不标记已读；草稿由你在邮箱里检查后自己发送。授权码只保存在系统钥匙串，Agent 无法读取。",
+    "networkNote": "邮件连接遵守限制模式。仅配置 HTTP 代理时，IMAP 连接可能不经过同一出口；如需严格保证，请使用全局代理或 TUN 模式。",
+    "listTitle": "已连接的邮箱",
+    "empty": "还没有连接邮箱。",
+    "enabledLabel": "启用 {{name}}",
+    "test": "测试连接",
+    "testSucceeded": "{{name}} 连接正常",
+    "remove": "删除",
+    "removed": "已删除 {{name}}",
+    "removeTitle": "删除邮箱账号",
+    "removeMessage": "将从本机删除 {{name}} 的账号信息和钥匙串中的授权码。邮箱里的邮件不受影响。",
+    "addTitle": "添加邮箱",
+    "providerLabel": "邮箱服务商",
+    "providers": {
+      "gmail": "Gmail",
+      "netease163": "网易 163",
+      "qq": "QQ 邮箱"
+    },
+    "guide": {
+      "gmail": "在 Google 账号中开启两步验证，然后在「安全性 → 应用专用密码」生成一个 16 位密码，填在下面。Gmail 默认已开启 IMAP。",
+      "netease163": "在 163 邮箱网页版「设置 → POP3/SMTP/IMAP」中开启 IMAP 服务，按提示获取客户端授权码，填在下面（不是登录密码）。",
+      "qq": "在 QQ 邮箱网页版「设置 → 账号」中开启 IMAP 服务，按提示生成授权码，填在下面（不是 QQ 密码）。"
+    },
+    "nameLabel": "账号名称",
+    "namePlaceholder": "例如 work 或 gmail-home（Agent 用它选择账号）",
+    "addressLabel": "邮箱地址",
+    "appPasswordLabel": "应用专用密码",
+    "authCodeLabel": "客户端授权码",
+    "add": "添加并测试",
+    "added": "已添加 {{name}}",
+    "oauth": {
+      "title": "高级：使用 Google 授权（OAuth）连接 Gmail",
+      "explain": "可选方式，推荐优先使用上面的应用专用密码。需要你在 Google Cloud 自建「桌面应用」类型的 OAuth 客户端，把自己加为测试用户；授权范围 https://mail.google.com/ 属于 Google 受限范围，授权页会提示「未验证的应用」。测试状态的应用授权约 7 天失效，需要回到这里重新授权（Google Workspace 组织可设为内部应用以避免）。",
+      "badge": "Google 授权",
+      "clientIdLabel": "OAuth 客户端 ID",
+      "clientSecretLabel": "OAuth 客户端密钥",
+      "saveClient": "保存客户端",
+      "clientSaved": "OAuth 客户端已保存",
+      "clientInUse": "正在使用客户端：{{clientId}}",
+      "removeClient": "移除客户端",
+      "gmailAddressLabel": "Gmail 地址",
+      "signIn": "在浏览器中授权",
+      "waiting": "请在打开的浏览器页面完成 Google 授权（5 分钟内有效）。",
+      "cancel": "取消",
+      "authorized": "{{name}} 已完成授权",
+      "authorizedOn": "授权于 {{date}}，预计 {{expires}} 失效",
+      "needsReauthorization": "授权已失效，需要重新授权。",
+      "reauthorize": "重新授权"
+    },
+    "errors": {
+      "auth_failed": "邮箱拒绝登录：请检查邮箱地址与授权码/应用专用密码。",
+      "imap_disabled": "该邮箱未开启 IMAP，请先在邮箱网页设置中开启。",
+      "credential_invalid": "保存的授权已失效，请重新授权或删除后重新添加。",
+      "network_unreachable": "无法连接邮箱服务器，请检查网络或代理。",
+      "rate_limited": "邮箱服务商暂时限制了请求，请稍后再试。",
+      "timeout": "连接超时，请稍后再试。",
+      "egress_blocked": "限制模式未放行邮件连接。",
+      "keychain_unavailable": "系统钥匙串不可用，请解锁后重试。",
+      "account_not_found": "找不到该账号。",
+      "account_exists": "已有同名账号，请换一个名称。",
+      "invalid_account": "账号信息不完整或格式不正确（名称只能用字母、数字、- 和 _）。",
+      "drafts_mailbox_not_found": "登录成功，但找不到草稿箱，保存回复草稿会失败。请在邮箱里确认草稿箱存在。",
+      "generic": "操作失败，请重试。"
     }
   }
 }

@@ -58,6 +58,7 @@ pub const REQUIRED_SYSTEM_SKILLS: &[&str] = &[
     "agenteam-cli",
     "agenteam-anydoc",
     "agenteam-speech-recognition",
+    "agenteam-mail",
     "agenteam-task-automation",
     "agenteam-docs",
     "agenteam-knowledge",
@@ -95,7 +96,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         fs::write(
             root.path().join("skills-config.json"),
-            r#"{"disabled":["agenteam-task-alignment","agenteam-memory-update","agenteam-memory-gardener","agenteam-memory-molt","agenteam-cli","agenteam-anydoc","agenteam-speech-recognition","agenteam-task-automation","agenteam-docs","agenteam-knowledge","agenteam-knowledge-curator","agenteam-user-profile","agenteam-proactive","ordinary-skill"]}"#,
+            r#"{"disabled":["agenteam-task-alignment","agenteam-memory-update","agenteam-memory-gardener","agenteam-memory-molt","agenteam-cli","agenteam-anydoc","agenteam-speech-recognition","agenteam-mail","agenteam-task-automation","agenteam-docs","agenteam-knowledge","agenteam-knowledge-curator","agenteam-user-profile","agenteam-proactive","ordinary-skill"]}"#,
         )
         .expect("write skills config");
 

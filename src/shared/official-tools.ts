@@ -1,11 +1,13 @@
 export const IMAGE_UNDERSTANDING_TOOL_ID = 'image-understanding' as const;
 export const SPEECH_RECOGNITION_TOOL_ID = 'speech-recognition' as const;
 export const KNOWLEDGE_TOOL_ID = 'knowledge' as const;
+export const MAIL_TOOL_ID = 'mail' as const;
 
 export type OfficialToolId =
   | typeof IMAGE_UNDERSTANDING_TOOL_ID
   | typeof SPEECH_RECOGNITION_TOOL_ID
-  | typeof KNOWLEDGE_TOOL_ID;
+  | typeof KNOWLEDGE_TOOL_ID
+  | typeof MAIL_TOOL_ID;
 
 export interface ImageUnderstandingToolSettings {
   providerId?: string;
@@ -40,7 +42,9 @@ export interface OfficialToolDefinition {
   name: string;
   description: string;
   badge: 'CLI';
-  cliGroup: 'vision' | 'speech' | 'kb';
+  cliGroup: 'vision' | 'speech' | 'kb' | 'mail';
+  /** One representative command shown on the Toolbox card. */
+  cliExample: string;
   requiresConfig: boolean;
 }
 
@@ -51,6 +55,7 @@ export const OFFICIAL_TOOLS: readonly OfficialToolDefinition[] = [
     description: '使用已配置的多模态模型分析图片，帮助文本主模型看懂截图、照片和图表。',
     badge: 'CLI',
     cliGroup: 'vision',
+    cliExample: 'agenteam vision analyze --image <path>',
     requiresConfig: true,
   },
   {
@@ -59,6 +64,7 @@ export const OFFICIAL_TOOLS: readonly OfficialToolDefinition[] = [
     description: '经用户同意，将当前项目的音频附件上传到团队 Hub 转写。',
     badge: 'CLI',
     cliGroup: 'speech',
+    cliExample: 'agenteam speech transcribe --file <path>',
     requiresConfig: false,
   },
   {
@@ -67,6 +73,16 @@ export const OFFICIAL_TOOLS: readonly OfficialToolDefinition[] = [
     description: 'Search and read sources from knowledge bases bound to the Session.',
     badge: 'CLI',
     cliGroup: 'kb',
+    cliExample: 'agenteam kb search <query>',
+    requiresConfig: false,
+  },
+  {
+    id: MAIL_TOOL_ID,
+    name: '邮箱',
+    description: '只读检索与阅读已连接邮箱，并在原账号草稿箱保存回复草稿；不发送、不删除、不移动、不标已读。',
+    badge: 'CLI',
+    cliGroup: 'mail',
+    cliExample: 'agenteam mail search --since 7d',
     requiresConfig: false,
   },
 ] as const;

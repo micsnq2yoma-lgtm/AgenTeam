@@ -23,7 +23,7 @@
 | [`cloud_speech/`](./cloud_speech/) | 移除本地语音引擎、改由 Hub 统一云端转写（取消实时转写）：方案已定（`PROPOSAL.md`），任务 S1–S5 见 `tasks.md`，协作者提示词见 `PROMPTS.md`；未开工 |
 | [`assistant_profile/`](./assistant_profile/) | 仅保留被规范引用的三份：`proposal.md`、`desktop-task-result-design.md`（`specs/tech_docs/assistant_profile.md`、`task_center.md` 引用）、`acceptance/A5.md`（未验证项记录） |
 
-邮件助手计划见分支 `docs/mail-assistant-plan` 的 `mail_assistant/PLAN.md`（Issue #5），合并后放在本目录。
+邮件助手：[`mail_assistant/PLAN.md`](./mail_assistant/PLAN.md)（Issue #5）；M1 接入面方案、审查与交付见 [`mail_assistant/delivery/`](./mail_assistant/delivery/)（`M1-surface-design.md`、`M1-surface-review.md`、`M1.md`），在 `dev/mail-m1` 上，待授权合入。
 
 ## 开发流程
 

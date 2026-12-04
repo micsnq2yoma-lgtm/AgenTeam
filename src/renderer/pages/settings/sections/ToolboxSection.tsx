@@ -4,6 +4,7 @@ import {
   GlobeIcon,
   ImageIcon,
   LoaderIcon,
+  MailIcon,
   PlusIcon,
   RefreshIcon,
   SlidersIcon,
@@ -14,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { CliToolsSection } from '@/components/CliToolsSection';
 import type { McpServerDefinition } from '@/config/types';
 import {
+  MAIL_TOOL_ID,
   SPEECH_RECOGNITION_TOOL_ID,
   type OfficialToolDefinition,
   type OfficialToolId,
@@ -107,7 +109,6 @@ export function ToolboxSection({
           const isEnabled = officialEnabledIds.includes(tool.id);
           const isEnabling = officialToolEnabling[tool.id] ?? false;
           const needsConfig = officialToolNeedsConfig[tool.id] ?? false;
-          const isSpeechRecognition = tool.id === SPEECH_RECOGNITION_TOOL_ID;
           return (
             <div
               key={tool.id}
@@ -116,8 +117,10 @@ export function ToolboxSection({
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {isSpeechRecognition ? (
+                  {tool.id === SPEECH_RECOGNITION_TOOL_ID ? (
                     <AudioLinesIcon className="h-4 w-4 shrink-0 text-[var(--accent-warm)]/70" />
+                  ) : tool.id === MAIL_TOOL_ID ? (
+                    <MailIcon className="h-4 w-4 shrink-0 text-[var(--accent-warm)]/70" />
                   ) : (
                     <ImageIcon className="h-4 w-4 shrink-0 text-[var(--accent-warm)]/70" />
                   )}
@@ -176,15 +179,9 @@ export function ToolboxSection({
               )}
               <p
                 className="mt-2 truncate font-mono text-xs text-[var(--ink-muted)]"
-                title={
-                  isSpeechRecognition
-                    ? 'agenteam speech transcribe --file <path>'
-                    : 'agenteam vision analyze --image <path>'
-                }
+                title={tool.cliExample}
               >
-                {isSpeechRecognition
-                  ? 'agenteam speech transcribe --file <path>'
-                  : 'agenteam vision analyze --image <path>'}
+                {tool.cliExample}
               </p>
             </div>
           );

@@ -1016,6 +1016,9 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-anydoc',
   // v54: progressive instructions for Session-scoped local attachment ASR.
   'agenteam-speech-recognition',
+  // v88: read-and-draft mail rules (untrusted content, never send). Required
+  // because the hard rules must travel with the opt-in Mail official tool.
+  'agenteam-mail',
   // v44: one Agent workflow for scheduled, future and conditional Task
   // automation; command Detector protocol is progressively disclosed inside.
   'agenteam-task-automation',
@@ -1479,6 +1482,11 @@ async function routeAdminApi(
     return await api.handleSpeechList(
       payload as Parameters<typeof api.handleSpeechList>[0],
     );
+  if (route.startsWith('mail/')) {
+    const command = route.slice('mail/'.length);
+    if ((api.MAIL_COMMANDS as readonly string[]).includes(command))
+      return await api.handleMail(command as Parameters<typeof api.handleMail>[0], payload as Record<string, unknown>);
+  }
   if (route === 'vision/readme') return await api.handleVisionReadme();
   if (route === 'vision/models') return api.handleVisionModels();
   if (route === 'vision/analyze')

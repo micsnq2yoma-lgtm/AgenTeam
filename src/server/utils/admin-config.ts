@@ -50,6 +50,7 @@ import {
 import type { AgentConfig, ChannelConfig } from '../../shared/types/agent';
 import {
   IMAGE_UNDERSTANDING_TOOL_ID,
+  MAIL_TOOL_ID,
   SPEECH_RECOGNITION_TOOL_ID,
   getExplicitImageInputSupport,
   isImageUnderstandingToolConfigured,
@@ -804,8 +805,9 @@ export function isImageUnderstandingToolCallable(
 function configuredOfficialToolSet(
   config: AdminAppConfig,
 ): Set<OfficialToolId> {
-  // Hub login and upload consent are checked when a speech job is admitted.
-  const configured = new Set<OfficialToolId>([SPEECH_RECOGNITION_TOOL_ID]);
+  // Hub login and upload consent are checked when a speech job is admitted;
+  // connected mail accounts are checked by the Rust mail routes per call.
+  const configured = new Set<OfficialToolId>([SPEECH_RECOGNITION_TOOL_ID, MAIL_TOOL_ID]);
   if (isImageUnderstandingToolCallable(config)) {
     configured.add(IMAGE_UNDERSTANDING_TOOL_ID);
   }

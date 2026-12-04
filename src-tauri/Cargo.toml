@@ -96,6 +96,14 @@ trash = "5.2.3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 sha2 = "0.10"
 zeroize = "1"
+# Mail connector (src/mail_service). io-imap exposes the full IMAP client; it is
+# private to mail_service/transport.rs and guarded by a boundary test. It pulls
+# pre-release imap-codec/imap-types, so the exact versions and Cargo.lock are
+# pinned and reviewed on upgrade (see specs/tech_docs/mail_connector.md).
+io-imap = { version = "=0.12.0", default-features = false, features = ["std"] }
+mail-parser = "0.11"
+mail-builder = "0.4"
+native-tls = "0.2"
 zip = { version = "2.4.2", default-features = false, features = ["deflate-zlib"] }
 # Recording archive path. Opus is compiled from the vendored reference
 # libopus sources so installed apps never depend on a system codec package;

@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '87';
+export const SYSTEM_SKILLS_VERSION = '88';
 
 /**
  * Canonical Skill names that are part of MyAgents' always-available runtime
@@ -18,6 +18,7 @@ export const REQUIRED_SYSTEM_SKILLS = [
   'agenteam-cli',
   'agenteam-anydoc',
   'agenteam-speech-recognition',
+  'agenteam-mail',
   'agenteam-task-automation',
   'agenteam-docs',
   'agenteam-knowledge',

@@ -33,6 +33,7 @@ use crate::{ulog_debug, ulog_error, ulog_info, ulog_warn};
 
 mod channel_messaging;
 mod knowledge;
+mod mail;
 mod task_notifications;
 use channel_messaging::{channel_context_handler, send_channel_message_handler};
 
@@ -333,6 +334,28 @@ pub async fn start_management_api() -> Result<u16, String> {
         .route("/api/speech/status", post(speech_status_handler))
         .route("/api/speech/cancel", post(speech_cancel_handler))
         .route("/api/speech/list", post(speech_list_handler))
+        // Mail connector: exactly these five routes (mail::ROUTES); no route
+        // manages accounts, reads credentials, sends, deletes or moves mail.
+        .route(
+            "/api/mail/accounts",
+            post(mail::accounts).layer(DefaultBodyLimit::max(mail::BODY_LIMIT)),
+        )
+        .route(
+            "/api/mail/search",
+            post(mail::search).layer(DefaultBodyLimit::max(mail::BODY_LIMIT)),
+        )
+        .route(
+            "/api/mail/read",
+            post(mail::read).layer(DefaultBodyLimit::max(mail::BODY_LIMIT)),
+        )
+        .route(
+            "/api/mail/attachment",
+            post(mail::attachment).layer(DefaultBodyLimit::max(mail::BODY_LIMIT)),
+        )
+        .route(
+            "/api/mail/draft-reply",
+            post(mail::draft_reply).layer(DefaultBodyLimit::max(mail::BODY_LIMIT)),
+        )
         .route("/api/goal/get", get(goal_get_handler))
         .route("/api/goal/create", post(goal_create_handler))
         .route("/api/goal/turn/claim", post(goal_turn_claim_handler))
@@ -5951,6 +5974,21 @@ mod session_activity_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Agent-reachable mail surface is exactly mail::ROUTES: a sixth
+    /// `/api/mail/` route (an account manager, a sender) fails here.
+    #[test]
+    fn the_router_registers_exactly_the_five_mail_routes() {
+        let source = include_str!("management_api.rs");
+        let compact: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+        let registered: Vec<&str> = compact
+            .split(".route(\"")
+            .skip(1)
+            .filter_map(|chunk| chunk.split('"').next())
+            .filter(|path| path.starts_with("/api/mail"))
+            .collect();
+        assert_eq!(registered, mail::ROUTES.to_vec());
+    }
     use serde_json::Value;
 
     #[test]
