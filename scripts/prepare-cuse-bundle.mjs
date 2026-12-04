@@ -7,7 +7,7 @@ import { downloadBuildResource } from './build-resource-download.mjs';
 import { acquireLockedResource } from './document-processing-resource-cache.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const FEED = 'https://download.myagents.io/cuse/bundles';
+export const FEED = 'https://download.agenteamhub.com/components/cuse/bundles';
 const MAX_BYTES = 64 * 1024 * 1024;
 const hash = data => createHash('sha256').update(data).digest('hex');
 const requireValue = (value, message) => { if (!value) throw new Error(`Cuse bundle: ${message}`); };
