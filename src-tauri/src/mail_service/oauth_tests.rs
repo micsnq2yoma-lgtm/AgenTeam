@@ -13,8 +13,9 @@ use super::account::MailAccountStore;
 use super::egress::FakeEgress;
 use super::error::{MailErrorCode, MailResult};
 use super::oauth::{
-    authorization_url, begin_authorization, challenge_for, HttpTokenEndpoint, LoopbackReceiver,
-    OAuthClient, OAuthClientStore, OAuthTokens, Pkce, TokenEndpoint, TokenGrant,
+    authorization_url, begin_authorization, begin_reauthorization, challenge_for,
+    HttpTokenEndpoint, LoopbackReceiver, OAuthClient, OAuthClientStore, OAuthTokens, Pkce,
+    TokenEndpoint, TokenGrant,
 };
 use super::provider::{AuthKind, Provider};
 use super::vault::{MailSecret, MemoryVault};
@@ -536,6 +537,62 @@ fn a_revoked_authorization_is_credential_invalid_and_leaves_the_stored_secret_al
         access_of(&w.store.secret(&account).unwrap()).as_deref(),
         Some("old")
     );
+    // Settings learns it must offer "re-authorize"; nothing else changes.
+    assert!(w.store.find("gmail").unwrap().reauthorization_required);
+}
+
+#[test]
+fn a_new_oauth_account_records_when_it_was_authorized() {
+    let w = world();
+    let account = add_gmail(&w, None);
+    assert!(account.authorized_at_ms.is_some());
+    assert!(!account.reauthorization_required);
+}
+
+#[test]
+fn reauthorizing_replaces_only_the_credential_and_clears_the_flag() {
+    let w = world();
+    let account = add_gmail(&w, Some(("old", NOW_MS - 1)));
+    w.store.record_authorization(&account.id, None).unwrap();
+    assert!(w.store.find("gmail").unwrap().reauthorization_required);
+
+    let pending =
+        begin_reauthorization(&w.store, &w.clients, &FakeEgress::open(), "gmail").unwrap();
+    let url = pending.authorization_url();
+    assert!(url.contains("login_hint=me%40gmail.example"));
+    let browser = complete_in_browser(&url, "CODE-2", None);
+    let renewed = pending
+        .complete(&FakeEndpoint::default(), &w.store, Duration::from_secs(10))
+        .unwrap();
+    browser.join().unwrap();
+
+    assert_eq!(renewed.id, account.id, "same account, not a new one");
+    assert!(!renewed.reauthorization_required);
+    assert_eq!(w.store.list().unwrap().len(), 1);
+    assert_eq!(
+        access_of(&w.store.secret(&renewed).unwrap()).as_deref(),
+        Some("access-for-CODE-2")
+    );
+}
+
+#[test]
+fn only_oauth_accounts_can_be_reauthorized() {
+    let w = world();
+    w.store
+        .add(
+            "qq",
+            Provider::Qq,
+            "me@qq.example",
+            AuthKind::Password,
+            &MailSecret::Password {
+                value: "code".into(),
+            },
+        )
+        .unwrap();
+    let error = begin_reauthorization(&w.store, &w.clients, &FakeEgress::open(), "qq")
+        .err()
+        .unwrap();
+    assert_eq!(error.code, MailErrorCode::InvalidAccount);
 }
 
 #[test]
@@ -777,4 +834,28 @@ fn a_grant_without_a_refresh_token_is_refused_and_creates_no_account() {
         .unwrap()
         .keys()
         .all(|k| k.starts_with("oauth-client:")));
+}
+
+#[test]
+fn cancelling_ends_a_waiting_sign_in_and_creates_nothing() {
+    let w = world();
+    let pending = begin_authorization(
+        &w.store,
+        &w.clients,
+        &FakeEgress::open(),
+        "gmail",
+        "me@gmail.example",
+    )
+    .unwrap();
+    let cancel = pending.canceller();
+    let canceller = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        cancel.store(true, Ordering::SeqCst);
+    });
+    let error = pending
+        .complete(&FakeEndpoint::default(), &w.store, Duration::from_secs(30))
+        .unwrap_err();
+    canceller.join().unwrap();
+    assert_eq!(error.code, MailErrorCode::Cancelled);
+    assert!(w.store.list().unwrap().is_empty());
 }

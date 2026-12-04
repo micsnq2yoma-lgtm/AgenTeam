@@ -901,3 +901,19 @@ fn drafts_folder_selection_prefers_one_marked_folder_and_refuses_ambiguity() {
         );
     }
 }
+
+#[test]
+fn a_connection_test_signs_in_lists_folders_and_reads_nothing() {
+    let f = fixture();
+    f.store.set_enabled("qq-home", false).unwrap();
+    // A disabled account can still be tested from Settings.
+    assert_eq!(f.service.test_connection("qq-home").unwrap(), "Drafts");
+    let shared = f.shared.lock().unwrap();
+    assert_eq!(shared.opened_with.len(), 1);
+    assert!(shared.searches.is_empty() && shared.appended.is_empty());
+    drop(shared);
+    assert_eq!(
+        f.service.test_connection("missing").unwrap_err().code,
+        MailErrorCode::AccountNotFound
+    );
+}

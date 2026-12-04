@@ -16,6 +16,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,11 @@ use super::vault::{MailSecret, MailVault};
 pub const GMAIL_SCOPE: &str = "https://mail.google.com/";
 const AUTHORIZATION_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+/// Google expires refresh tokens of "testing" apps about this long after
+/// sign-in. Settings shows it as the expected expiry; it is not enforced here.
+pub const TESTING_REFRESH_TOKEN_LIFETIME_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// How long a sign-in waits for the browser redirect.
+pub const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Renew an access token this long before it expires.
 const REFRESH_MARGIN_MS: u64 = 5 * 60 * 1000;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -131,6 +137,21 @@ impl OAuthClientStore {
                 "mail configuration could not be written",
             )
         })
+    }
+
+    /// The registered client id (config.json only; the keychain is not read),
+    /// for Settings to show which client is in use.
+    pub fn client_id(&self, provider: Provider) -> MailResult<Option<String>> {
+        if !self.config_path.try_exists().unwrap_or(false) {
+            return Ok(None);
+        }
+        let root = crate::config_io::read_config_json(&self.config_path)
+            .map_err(|_| err(MailErrorCode::Internal, "mail configuration is unreadable"))?;
+        Ok(root
+            .get(CLIENTS_CONFIG_KEY)
+            .and_then(|c| c.get(provider.as_str()))
+            .and_then(|entry| serde_json::from_value::<StoredClient>(entry.clone()).ok())
+            .map(|stored| stored.client_id))
     }
 
     pub fn get(&self, provider: Provider) -> MailResult<Option<OAuthClient>> {
@@ -320,6 +341,17 @@ impl LoopbackReceiver {
     /// Wait for the authorization code. Requests that are not the redirect
     /// (favicon, probes, a wrong `state`) are ignored and never end the wait.
     pub fn wait_for_code(self, expected_state: &str, timeout: Duration) -> MailResult<String> {
+        self.wait_for_code_until(expected_state, timeout, &AtomicBool::new(false))
+    }
+
+    /// As [`Self::wait_for_code`], ending early with `cancelled` once `cancel`
+    /// is set (the user pressed Cancel in Settings).
+    pub fn wait_for_code_until(
+        self,
+        expected_state: &str,
+        timeout: Duration,
+        cancel: &AtomicBool,
+    ) -> MailResult<String> {
         self.listener.set_nonblocking(true).map_err(|_| {
             err(
                 MailErrorCode::Internal,
@@ -328,6 +360,9 @@ impl LoopbackReceiver {
         })?;
         let deadline = Instant::now() + timeout;
         loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(err(MailErrorCode::Cancelled, "sign-in was cancelled"));
+            }
             if Instant::now() >= deadline {
                 return Err(err(
                     MailErrorCode::Timeout,
@@ -664,7 +699,16 @@ impl OAuthTokens {
             MailErrorCode::CredentialInvalid,
             "the Google OAuth client is not configured",
         ))?;
-        let grant = self.endpoint.refresh(&client, refresh_token, now)?;
+        let grant = match self.endpoint.refresh(&client, refresh_token, now) {
+            Ok(grant) => grant,
+            Err(error) => {
+                if error.code == MailErrorCode::CredentialInvalid {
+                    // Settings shows "re-authorize"; no browser is opened here.
+                    let _ = self.store.record_authorization(&account.id, None);
+                }
+                return Err(error);
+            }
+        };
         let renewed = MailSecret::OAuth {
             // Google omits the refresh token on a refresh; keep the stored one.
             refresh_token: grant.refresh_token.unwrap_or_else(|| refresh_token.clone()),
@@ -688,6 +732,9 @@ pub struct PendingAuthorization {
     client: OAuthClient,
     name: String,
     address: String,
+    /// Re-authorizing keeps this account and replaces only its credential.
+    existing: Option<MailAccount>,
+    cancel: Arc<AtomicBool>,
 }
 
 pub fn begin_authorization(
@@ -709,6 +756,39 @@ pub fn begin_authorization(
         MailErrorCode::InvalidAccount,
         "enter the Google OAuth client id and secret first",
     ))?;
+    pending(egress, client, name, address, None)
+}
+
+/// Sign an existing Gmail OAuth account in again (its refresh token expired or
+/// was revoked). Only ever started by the user from Settings.
+pub fn begin_reauthorization(
+    store: &MailAccountStore,
+    clients: &OAuthClientStore,
+    egress: &dyn MailEgress,
+    name: &str,
+) -> MailResult<PendingAuthorization> {
+    let account = store.find(name)?;
+    if account.auth != AuthKind::OAuth {
+        return Err(err(
+            MailErrorCode::InvalidAccount,
+            "only OAuth accounts are re-authorized",
+        ));
+    }
+    let client = clients.get(account.provider)?.ok_or(err(
+        MailErrorCode::InvalidAccount,
+        "enter the Google OAuth client id and secret first",
+    ))?;
+    let (name, address) = (account.name.clone(), account.address.clone());
+    pending(egress, client, &name, &address, Some(account))
+}
+
+fn pending(
+    egress: &dyn MailEgress,
+    client: OAuthClient,
+    name: &str,
+    address: &str,
+    existing: Option<MailAccount>,
+) -> MailResult<PendingAuthorization> {
     // Refuse before opening a listener or giving out a URL.
     egress.admit_session()?;
     let receiver = LoopbackReceiver::bind()?;
@@ -719,10 +799,17 @@ pub fn begin_authorization(
         client,
         name: name.to_string(),
         address: address.to_string(),
+        existing,
+        cancel: Arc::new(AtomicBool::new(false)),
     })
 }
 
 impl PendingAuthorization {
+    /// Setting the returned flag ends [`Self::complete`] with `cancelled`.
+    pub fn canceller(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
     pub fn authorization_url(&self) -> String {
         authorization_url(
             &self.client,
@@ -741,7 +828,9 @@ impl PendingAuthorization {
         timeout: Duration,
     ) -> MailResult<MailAccount> {
         let redirect_uri = self.receiver.redirect_uri();
-        let code = self.receiver.wait_for_code(&self.state, timeout)?;
+        let code = self
+            .receiver
+            .wait_for_code_until(&self.state, timeout, &self.cancel)?;
         let grant = endpoint.exchange_code(
             &self.client,
             &code,
@@ -753,6 +842,18 @@ impl PendingAuthorization {
             MailErrorCode::CredentialInvalid,
             "Google did not return a refresh token; authorize again",
         ))?;
+        if let Some(account) = self.existing {
+            store.update_secret(
+                &account,
+                &MailSecret::OAuth {
+                    refresh_token,
+                    access_token: Some(grant.access_token),
+                    access_expires_at_ms: Some(grant.expires_at_ms),
+                },
+            )?;
+            store.record_authorization(&account.id, Some(super::account::now_ms()))?;
+            return store.find(&account.name);
+        }
         store.add(
             &self.name,
             Provider::Gmail,

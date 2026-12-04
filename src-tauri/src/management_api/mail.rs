@@ -9,7 +9,7 @@
 //! `specs/tech_docs/mail_connector.md`).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::{http::HeaderMap, Json};
@@ -19,14 +19,8 @@ use tauri::async_runtime::spawn_blocking;
 use tokio::sync::Semaphore;
 
 use super::{get_sidecar_state, no_store_json, request_sidecar_generation};
-use crate::mail_service::account::MailAccountStore;
-use crate::mail_service::egress::{HostEgress, MailEgress};
 use crate::mail_service::error::{MailError, MailErrorCode, MailResult};
-use crate::mail_service::oauth::{HttpTokenEndpoint, OAuthClientStore, OAuthTokens};
-use crate::mail_service::service::{
-    AttachmentSink, DraftRequest, ImapSessions, MailService, SearchRequest,
-};
-use crate::mail_service::vault::OsKeychainVault;
+use crate::mail_service::service::{AttachmentSink, DraftRequest, MailService, SearchRequest};
 use crate::workspace_files::path_safety::{create_workspace_file_no_follow, WORKSPACE_FILE_EXISTS};
 
 /// The whole Agent-reachable mail surface. A test pins the router to exactly
@@ -52,24 +46,7 @@ const MAX_TERM_CHARS: usize = 100;
 const MAX_LIMIT: usize = 100;
 
 fn service() -> Option<&'static MailService> {
-    static SERVICE: OnceLock<Option<MailService>> = OnceLock::new();
-    SERVICE
-        .get_or_init(|| {
-            let config = crate::app_dirs::myagents_data_dir()?.join("config.json");
-            let vault = Arc::new(OsKeychainVault);
-            let store = Arc::new(MailAccountStore::new(config.clone(), vault.clone()));
-            let egress: Arc<dyn MailEgress> = Arc::new(HostEgress);
-            let tokens = OAuthTokens::new(
-                Arc::new(OAuthClientStore::new(config, vault)),
-                Arc::new(HttpTokenEndpoint::google()),
-                store.clone(),
-            );
-            Some(
-                MailService::new(store, Arc::new(ImapSessions::new(egress.clone())), egress)
-                    .with_oauth(Arc::new(tokens)),
-            )
-        })
-        .as_ref()
+    crate::mail_service::app::global().map(|app| &app.service)
 }
 
 fn slots() -> &'static Semaphore {

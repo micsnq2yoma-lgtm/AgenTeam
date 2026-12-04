@@ -305,6 +305,15 @@ impl MailService {
         self.sessions.open(account, &secret)
     }
 
+    /// Settings' "test connection": sign in and find the Drafts folder with a
+    /// read-only `LIST`. Reads no message and returns no server text; a
+    /// disabled account can be tested too.
+    pub fn test_connection(&self, name: &str) -> MailResult<String> {
+        let account = self.store.find(name)?;
+        let mut session = self.open(&account)?;
+        session.drafts_mailbox(account.provider.spec().drafts_mailbox)
+    }
+
     /// Search one named account or every enabled account. A failing account
     /// reports its own error and does not hide the others' results.
     pub fn search(&self, request: &SearchRequest) -> MailResult<Vec<AccountSearch>> {

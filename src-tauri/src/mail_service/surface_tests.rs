@@ -237,6 +237,8 @@ fn the_service_exposes_only_the_account_list_and_the_four_mail_abilities() {
             "read",
             "save_attachment",
             "search",
+            // Settings only (M1-surface-design.md §5): sign in + LIST.
+            "test_connection",
             "with_oauth"
         ],
         "a new public MailService method is a new ability and needs a design review"

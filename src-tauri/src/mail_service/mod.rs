@@ -17,6 +17,8 @@
 #![allow(dead_code)]
 
 pub mod account;
+pub mod app;
+pub mod commands;
 pub mod egress;
 pub mod error;
 pub mod oauth;

@@ -42,6 +42,8 @@ pub enum MailErrorCode {
     TooLarge,
     /// The server answered in a way this connector does not understand.
     ProtocolError,
+    /// The user stopped a Settings sign-in before it finished.
+    Cancelled,
     Internal,
 }
 
@@ -64,6 +66,7 @@ impl MailErrorCode {
             Self::DraftsMailboxNotFound => "drafts_mailbox_not_found",
             Self::TooLarge => "too_large",
             Self::ProtocolError => "protocol_error",
+            Self::Cancelled => "cancelled",
             Self::Internal => "internal",
         }
     }
@@ -113,6 +116,7 @@ mod tests {
             (MailErrorCode::Timeout, "timeout"),
             (MailErrorCode::EgressBlocked, "egress_blocked"),
             (MailErrorCode::KeychainUnavailable, "keychain_unavailable"),
+            (MailErrorCode::Cancelled, "cancelled"),
         ] {
             assert_eq!(code.as_str(), name);
             assert_eq!(serde_json::to_string(&code).unwrap(), format!("\"{name}\""));

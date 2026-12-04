@@ -41,6 +41,18 @@ pub struct MailAccount {
     #[serde(default = "enabled_default")]
     pub enabled: bool,
     pub created_at_ms: u64,
+    /// OAuth only: when the user last completed sign-in. Google expires
+    /// "testing" refresh tokens about seven days later; Settings shows both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorized_at_ms: Option<u64>,
+    /// OAuth only: a refresh was refused (`invalid_grant`). Cleared by the next
+    /// successful sign-in; never triggers a browser on its own.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reauthorization_required: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn enabled_default() -> bool {
@@ -84,7 +96,7 @@ pub fn validate_address(address: &str) -> MailResult<()> {
     }
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -168,6 +180,8 @@ impl MailAccountStore {
             auth,
             enabled: true,
             created_at_ms: now_ms(),
+            authorized_at_ms: (auth == AuthKind::OAuth).then(now_ms),
+            reauthorization_required: false,
         };
 
         self.vault
@@ -214,6 +228,28 @@ impl MailAccountStore {
         })
         .map_err(|e| code_from_lock_error(&e))?;
         updated.ok_or(internal(()))
+    }
+
+    /// OAuth bookkeeping: `Some(now)` records a completed sign-in and clears
+    /// the re-authorization flag; `None` sets the flag after a refused refresh.
+    pub fn record_authorization(&self, id: &str, authorized_at_ms: Option<u64>) -> MailResult<()> {
+        crate::config_io::with_config_lock(&self.config_path, false, |config| {
+            let mut accounts = accounts_from(config).map_err(|e| e.code.as_str().to_string())?;
+            let account = accounts
+                .iter_mut()
+                .find(|a| a.id == id)
+                .ok_or_else(|| MailErrorCode::AccountNotFound.as_str().to_string())?;
+            match authorized_at_ms {
+                Some(at) => {
+                    account.authorized_at_ms = Some(at);
+                    account.reauthorization_required = false;
+                }
+                None => account.reauthorization_required = true,
+            }
+            store_accounts(config, &accounts)
+        })
+        .map(|_| ())
+        .map_err(|e| code_from_lock_error(&e))
     }
 
     pub fn remove(&self, name: &str) -> MailResult<()> {
