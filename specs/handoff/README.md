@@ -20,7 +20,7 @@
 | [`cloud_speech/S2_review.md`](./cloud_speech/S2_review.md) | Protocol / Hub S2 / Cuse 迁移的审查意见、用户决策（调大分块、接受未读取结果不计费）与给协作者的修改清单 |
 | [`cloud_speech/L0_decisions.md`](./cloud_speech/L0_decisions.md) | Hub 转写契约的用户决策：放宽说话人声学继承验收（不做自动继承，人工 override 保留）；额度 used 只计已确认用量 |
 | [`PARALLEL_KICKOFF.md`](./PARALLEL_KICKOFF.md) | 同一协作者用多 Agent 并行推进下载迁移与 Hub 云端转写的合并提示词 |
-| [`cloud_speech/`](./cloud_speech/) | 移除本地语音引擎、改由 Hub 统一云端转写（取消实时转写）：方案已定（`PROPOSAL.md`），任务 S1–S5 见 `tasks.md`，协作者提示词见 `PROMPTS.md`；未开工 |
+| [`cloud_speech/`](./cloud_speech/) | 移除本地语音引擎、改由 Hub 统一云端转写（取消实时转写）：方案已定（`PROPOSAL.md`），任务 S1–S5 见 `tasks.md`，协作者提示词见 `PROMPTS.md`；S1–S4 已合并（Protocol、Hub、客户端，交付见 `delivery/`）；macOS 安装包体积对比（AC-S4-3）、真实厂商调用（AC-S2-5）、Hub 部署与 S5 联调未完成 |
 | [`assistant_profile/`](./assistant_profile/) | 仅保留被规范引用的三份：`proposal.md`、`desktop-task-result-design.md`（`specs/tech_docs/assistant_profile.md`、`task_center.md` 引用）、`acceptance/A5.md`（未验证项记录） |
 
 邮件助手：[`mail_assistant/PLAN.md`](./mail_assistant/PLAN.md)（Issue #5）；M1 接入面方案、审查与交付见 [`mail_assistant/delivery/`](./mail_assistant/delivery/)（`M1-surface-design.md`、`M1-surface-review.md`、`M1.md`），在 `dev/mail-m1` 上，待授权合入。

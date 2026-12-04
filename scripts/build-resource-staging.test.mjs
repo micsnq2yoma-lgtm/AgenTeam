@@ -645,6 +645,17 @@ test('document processing locks all release targets and publishes only verified 
   ]) {
     assert.equal(macTarget.onnxRuntime.sourceBuild.deploymentTarget, '13.0');
     assert.equal(macTarget.onnxRuntime.sourceBuild.recipeVersion, 2);
+    // Provenance stays the upstream project; the fetch location is a separate,
+    // hard-coded HTTPS source verified only through the locked commit id.
+    assert.equal(
+      macTarget.onnxRuntime.sourceBuild.repository,
+      'https://github.com/microsoft/onnxruntime.git',
+    );
+    assert.equal(
+      macTarget.onnxRuntime.sourceBuild.fetchRepository,
+      'https://github.com/intel/onnxruntime.git',
+    );
+    assert.match(macTarget.onnxRuntime.sourceBuild.commit, /^[0-9a-f]{40}$/);
     assert.equal(macTarget.onnxRuntime.url, undefined);
   }
   assert.match(

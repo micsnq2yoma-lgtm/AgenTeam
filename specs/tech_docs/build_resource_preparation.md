@@ -113,7 +113,7 @@ Cuse 的原始 ZIP 使用同一 `acquireLockedResource` helper，缓存到 `reso
 
 ## 文档处理原生资源
 
-随包原生推理资源由文档构建器准备。资源清单、OCR 模型和 ONNX Runtime 的目标、签名及缓存规则见[文档处理](document_processing.md)。
+随包原生推理资源由文档构建器准备。资源清单、OCR 模型和 ONNX Runtime 的目标、签名及缓存规则见[文档处理](document_processing.md)。macOS ONNX Runtime 源码的取件来源（`fetchRepository`）与校验规则也在该文档。缓存位于 `src-tauri/resources/document-processing-cache/source/onnxruntime-<commit>`，不入库；换取件来源不需要清缓存，因为已检出锁定提交的缓存不会重新 fetch。
 
 v0.5.12 Ubuntu setup 曾收到原地址的 HTTP 406；本机后续请求能成功，尚无证据确定 GitLab 当时拒绝请求的具体策略。此修复只更换经过校验的资源位置，不将 406 归入临时故障、不扩展 curl 回退条件，也不接受重新打包后摘要不同的同版本归档。镜像可用性仍需真实网络与对应平台构建验证；默认测试保持离线。
 

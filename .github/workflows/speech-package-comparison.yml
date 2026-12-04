@@ -1,39 +1,39 @@
 name: Cloud speech desktop package comparison
 
 on:
-  pull_request:
-    branches: [main]
+  # The Windows comparison was recorded on PR #11. The macOS pair could not be
+  # built then because github.com/microsoft/onnxruntime stopped serving the
+  # locked ONNX Runtime source; this branch carries the fetch-source fix and
+  # measures the macOS pair: the last main before the cloud speech client
+  # (BASELINE_SHA) against the fixed head.
+  push:
+    branches: [dev/macos-onnx-source]
     paths:
       - '.github/workflows/speech-package-comparison.yml'
-      - 'build_windows.ps1'
-      - 'build_macos.sh'
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'scripts/**'
-      - 'package*.json'
-      - 'rust-toolchain.toml'
+      - 'scripts/prepare-document-processing.mjs'
+      - 'src-tauri/document-worker/resource-lock.json'
 
 permissions:
   contents: read
 
 concurrency:
-  group: speech-package-comparison-${{ github.event.pull_request.number }}
+  group: speech-package-comparison-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.event.pull_request.number == 11 && github.head_ref == 'dev/hub-speech' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'micsnq2yoma-lgtm/AgenTeam'
     name: ${{ matrix.runner }} · ${{ matrix.revision }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2022, macos-26]
+        runner: [macos-26]
         revision: [main, candidate]
     env:
       REVISION: ${{ matrix.revision }}
-      SOURCE_SHA: ${{ matrix.revision == 'main' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+      SOURCE_SHA: ${{ matrix.revision == 'main' && '097d655eb49c63bb1f4496311f8f922991e1c84d' || github.sha }}
       CARGO_INCREMENTAL: '0'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
     steps:
@@ -47,13 +47,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build the Windows x64 candidate installer
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./build_windows.ps1 -Candidate -SkipPortable
-      - name: Check Windows Rust with prepared resources
-        if: runner.os == 'Windows'
-        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
+      - name: Point the baseline's ONNX Runtime fetch at the same alternative source
+        if: matrix.revision == 'main'
+        # The baseline predates the lock's fetchRepository field. Rewriting only
+        # the fetch URL keeps its own check that the checkout equals the locked
+        # commit, so both revisions build the identical ONNX Runtime source.
+        run: git config --global url.https://github.com/intel/onnxruntime.git.insteadOf https://github.com/microsoft/onnxruntime.git
       - name: Prepare macOS arm64 application resources
         if: runner.os == 'macOS'
         shell: bash
@@ -143,7 +142,7 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               print("| Target | Main SHA | Candidate SHA | Main bytes | Candidate bytes | Change (bytes) |", file=summary)
               print("|---|---|---|---:|---:|---:|", file=summary)
-              for target in ("x86_64-pc-windows-msvc", "aarch64-apple-darwin"):
+              for target in ("aarch64-apple-darwin",):
                   base, head = (rows.get((target, rev), {}) for rev in ("main", "candidate"))
                   change = "missing package evidence"
                   if base and head:
