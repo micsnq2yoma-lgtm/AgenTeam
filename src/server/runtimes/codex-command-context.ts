@@ -338,7 +338,7 @@ function buildManagedCodexEnv(): Record<string, string | undefined> {
   ensureDirSync(managedHome);
   ensureDirSync(join(managedHome, 'logs'));
   ensureDirSync(join(managedHome, 'sessions'));
-  ensureDirSync(join(managedHome, 'myagents'));
+  ensureDirSync(join(managedHome, 'agenteam'));
   ensureManagedCodexRules();
 
   env.CODEX_HOME = managedHome;

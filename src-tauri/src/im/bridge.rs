@@ -995,7 +995,7 @@ impl ImStreamAdapter for BridgeAdapter {
         payload: &super::types::AskUserQuestionPayload,
         source_type: &super::types::ImSourceType,
     ) -> AdapterResult<Option<String>> {
-        let card = super::questions::feishu_card(payload, source_type, "myagents_question:");
+        let card = super::questions::feishu_card(payload, source_type, "agenteam_question:");
         let response = self
             .client
             .post(self.url("/send-question-card"))

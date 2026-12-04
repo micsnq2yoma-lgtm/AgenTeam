@@ -2771,7 +2771,7 @@ pub async fn cmd_wecom_qr_generate() -> Result<WecomQrGenerateResult, String> {
         3
     };
     let url = format!(
-        "https://work.weixin.qq.com/ai/qc/generate?source=myagents&plat={}",
+        "https://work.weixin.qq.com/ai/qc/generate?source=agenteam&plat={}",
         plat
     );
 

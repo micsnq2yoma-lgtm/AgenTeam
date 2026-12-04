@@ -137,7 +137,7 @@ vi.mock('@/hooks/useConfig', () => ({
         workspacePath: '/Users/me/atmer',
         runtime: mocks.agentRuntime,
         permissionMode: mocks.agentPermissionMode,
-        runtimeConfig: { envPolicy: { proxy: 'myagents' } },
+        runtimeConfig: { envPolicy: { proxy: 'agenteam' } },
         channels: [],
         mcpEnabledServers: [],
       }],

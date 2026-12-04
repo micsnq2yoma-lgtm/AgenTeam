@@ -6570,7 +6570,7 @@ export function buildClaudeSessionEnv(
     const nativePath = restrictedModel && effectiveProviderEnv.apiProtocol !== 'openai' ? '/anthropic' : '';
     env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${sidecarPort}/bridge/${bridgeToken}${nativePath}`;
     env.ANTHROPIC_API_KEY = effectiveProviderEnv.credentialSource
-      ? 'myagents-managed-oauth'
+      ? 'agenteam-managed-oauth'
       : (effectiveProviderEnv.apiKey ?? '');
     delete env.ANTHROPIC_AUTH_TOKEN;
     // CRITICAL: Strip proxy env vars from subprocess environment.

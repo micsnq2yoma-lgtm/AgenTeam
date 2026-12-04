@@ -268,7 +268,7 @@ export const CODEX_INITIALIZE_CAPABILITIES = Object.freeze({
 
 export function buildCodexInitializeParams(experimentalApi = false): Record<string, unknown> {
   return {
-    clientInfo: { name: 'MyAgents', title: null, version: process.env.AGENTEAM_VERSION || '0.1.60' },
+    clientInfo: { name: 'AgenTeam', title: null, version: process.env.AGENTEAM_VERSION || '0.1.60' },
     capabilities: experimentalApi
       ? { ...CODEX_INITIALIZE_CAPABILITIES, experimentalApi: true }
       : CODEX_INITIALIZE_CAPABILITIES,
@@ -3079,7 +3079,7 @@ function sanitizeProxyUrl(url: string | undefined): string | undefined {
 function buildEffectiveEnvSnapshot(
   env: Record<string, string | undefined>,
   cwd: string,
-  proxyPolicy: RuntimeProxyPolicy = 'myagents',
+  proxyPolicy: RuntimeProxyPolicy = 'agenteam',
 ): RuntimeEffectiveEnv {
   const path = env.PATH || env.Path || '';
   const pathHead = path.split(process.platform === 'win32' ? ';' : ':')
@@ -3094,7 +3094,7 @@ function buildEffectiveEnvSnapshot(
       no: env.NO_PROXY || env.no_proxy || undefined,
     },
     // Reflects the agent's runtimeConfig.envPolicy.proxy resolved at session
-    // start (issue #194). 'myagents' = MyAgents-configured proxy is injected;
+    // start (issue #194). 'agenteam' = AgenTeam-configured proxy is injected;
     // 'terminal' = inherited from user's interactive shell.
     proxyPolicy,
     pathHead,
@@ -3234,7 +3234,7 @@ async function collectCodexDiagnostics(
    * declares this nullable. Earlier code passed `''`, which serde could reject.
    */
   threadId: string | null,
-  proxyPolicy: RuntimeProxyPolicy = 'myagents',
+  proxyPolicy: RuntimeProxyPolicy = 'agenteam',
   sandboxPolicy?: CodexSandboxPolicy,
   runtimeSource: import('../../shared/types/runtime').RuntimeSource = 'system-cli',
 ): Promise<RuntimeDiagnostics> {
@@ -3627,7 +3627,7 @@ export class CodexRuntime implements AgentRuntime {
         env,
         cwd,
         null,
-        envPolicy?.proxy ?? 'myagents',
+        envPolicy?.proxy ?? 'agenteam',
         // Without a thread, let command/exec inherit the native configuration.
         undefined,
         'system-cli',
@@ -4337,7 +4337,7 @@ export class CodexRuntime implements AgentRuntime {
             codexEnv,
             options.workspacePath,
             codexProc.threadId,
-            options.envPolicy?.proxy ?? 'myagents',
+            options.envPolicy?.proxy ?? 'agenteam',
             buildCodexSandboxPolicy(sandbox, options.workspacePath, codexProc.workspacePolicy),
             runtimeSource,
           );

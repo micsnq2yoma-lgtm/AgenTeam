@@ -11,7 +11,7 @@ const LARK_GET_DISPATCHER = `function getActiveDispatcher(key) {
 }`;
 
 const LARK_REGISTER_DISPATCHER_PATCH = `function registerActiveDispatcher(key, entry) {
-    const token = globalThis.__myagentsCurrentLarkAdmissionToken?.();
+    const token = globalThis.__agenteamCurrentLarkAdmissionToken?.();
     const existing = activeDispatchers.get(key);
     const entries = existing instanceof Map ? existing : new Map();
     entries.set(token ?? entry, entry);
@@ -24,7 +24,7 @@ const LARK_UNREGISTER_DISPATCHER_PATCH = `function unregisterActiveDispatcher(ke
         activeDispatchers.delete(key);
         return;
     }
-    const token = globalThis.__myagentsCurrentLarkAdmissionToken?.();
+    const token = globalThis.__agenteamCurrentLarkAdmissionToken?.();
     if (token === undefined) {
         activeDispatchers.delete(key);
         return;
@@ -71,7 +71,7 @@ const LARK_ENQUEUE_PATCH = `function enqueueFeishuChatTask(params) {
     const activeTasks = previous?.activeTasks ?? new Set();
     const status = chatQueues.has(key) ? 'queued' : 'immediate';
     const launch = () => {
-        const runner = globalThis.__myagentsRunLarkAdmissionScopedTask;
+        const runner = globalThis.__agenteamRunLarkAdmissionScopedTask;
         if (typeof runner === 'function') {
             return runner(task);
         }
@@ -118,25 +118,25 @@ export function patchLarkChatQueueSource(source: string): string | null {
 /** Known upstream lifecycle exits that send outside dispatcher callbacks.
  * Patches read the exact request context; they never consult a global last mode. */
 const CHANNEL_PATCHES = {
-  "larkDispatch": {"replacements": [["            ...(groupSystemPrompt ? { GroupSystemPrompt: groupSystemPrompt } : {}),", "            ...(groupSystemPrompt ? { GroupSystemPrompt: groupSystemPrompt } : {}),\n            MyAgentsConfiguredInstructions: configuredGroupPrompt ?? null,"], ["timestamp: entry.timestamp ?? Date.now(),", "timestamp: entry.timestamp ?? null,"]]},
+  "larkDispatch": {"replacements": [["            ...(groupSystemPrompt ? { GroupSystemPrompt: groupSystemPrompt } : {}),", "            ...(groupSystemPrompt ? { GroupSystemPrompt: groupSystemPrompt } : {}),\n            AgenTeamConfiguredInstructions: configuredGroupPrompt ?? null,"], ["timestamp: entry.timestamp ?? Date.now(),", "timestamp: entry.timestamp ?? null,"]]},
   "weixin": {
     "replacements": [
       [
         "  const ctx = weixinMessageToMsgContext(full, deps.accountId, mediaOpts);",
-        "  const ctx = weixinMessageToMsgContext(full, deps.accountId, mediaOpts);\n  ctx.MyAgentsSelfId = full.to_user_id ?? null;"
+        "  const ctx = weixinMessageToMsgContext(full, deps.accountId, mediaOpts);\n  ctx.AgenTeamSelfId = full.to_user_id ?? null;"
       ],
-      ["        void sendWeixinErrorNotice({", "        if (finalized.MyAgentsDeliveryMode === \"tool_only\") return;\n        void sendWeixinErrorNotice({"],
+      ["        void sendWeixinErrorNotice({", "        if (finalized.AgenTeamDeliveryMode === \"tool_only\") return;\n        void sendWeixinErrorNotice({"],
       [
         "    await replyProgressSender?.finalize();",
-        "    if (finalized.MyAgentsDeliveryMode !== \"tool_only\") await replyProgressSender?.finalize();"
+        "    if (finalized.AgenTeamDeliveryMode !== \"tool_only\") await replyProgressSender?.finalize();"
       ],
       [
         "    if (debug && contextToken) {",
-        "    if (finalized.MyAgentsDeliveryMode !== \"tool_only\" && debug && contextToken) {"
+        "    if (finalized.AgenTeamDeliveryMode !== \"tool_only\" && debug && contextToken) {"
       ],
       [
         "      ? () =>\n          sendTyping({",
-        "      ? () => finalized.MyAgentsDeliveryMode === \"tool_only\" ? Promise.resolve() :\n          sendTyping({"
+        "      ? () => finalized.AgenTeamDeliveryMode === \"tool_only\" ? Promise.resolve() :\n          sendTyping({"
       ]
     ]
   },
@@ -148,11 +148,11 @@ const CHANNEL_PATCHES = {
       ],
       [
         "async function finishThinkingStream(ctx) {",
-        "async function finishThinkingStream(ctx) {\n    if (ctx.channelContext?.MyAgentsDeliveryMode === \"tool_only\") return;"
+        "async function finishThinkingStream(ctx) {\n    if (ctx.channelContext?.AgenTeamDeliveryMode === \"tool_only\") return;"
       ],
       [
         "const cardResult = await processTemplateCardsIfNeeded({",
-        "if (ctxPayload.MyAgentsDeliveryMode === \"tool_only\") { safeCleanup(); return; }\n        const cardResult = await processTemplateCardsIfNeeded({"
+        "if (ctxPayload.AgenTeamDeliveryMode === \"tool_only\") { safeCleanup(); return; }\n        const cardResult = await processTemplateCardsIfNeeded({"
       ]
     ]
   },
@@ -160,7 +160,7 @@ const CHANNEL_PATCHES = {
     "replacements": [
       [
         "        Timestamp: dc.ctx.createTime ?? Date.now(),",
-        "        Timestamp: dc.ctx.createTime ?? Date.now(),\n        MyAgentsSourceSentAt: dc.ctx.createTime ?? null,\n        MyAgentsMentions: dc.ctx.mentions ?? [],\n        MyAgentsMentionsSelf: (dc.ctx.mentions ?? []).some(m => m.isBot),"
+        "        Timestamp: dc.ctx.createTime ?? Date.now(),\n        AgenTeamSourceSentAt: dc.ctx.createTime ?? null,\n        AgenTeamMentions: dc.ctx.mentions ?? [],\n        AgenTeamMentionsSelf: (dc.ctx.mentions ?? []).some(m => m.isBot),"
       ]
     ]
   }
@@ -199,11 +199,11 @@ export function patchWecomChatQueueSource(source: string): string | null {
 const IM_MONITOR_ADMISSION_PATCHES = {
   "weixin": {
     "before": "        await processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });",
-    "after": "        const admit = (globalThis as any).__myagentsAwaitPluginAdmission;\n        const task = () => processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });\n        if (admit) {\n          await admit(task, () => errLog('[myagents] weixin request delivery failed'));\n        } else {\n          await task();\n        }"
+    "after": "        const admit = (globalThis as any).__agenteamAwaitPluginAdmission;\n        const task = () => processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });\n        if (admit) {\n          await admit(task, () => errLog('[agenteam] weixin request delivery failed'));\n        } else {\n          await task();\n        }"
   },
   "qq": {
     "before": "            await handleMessageFnRef(msg);",
-    "after": "            const admit = (globalThis as any).__myagentsAwaitPluginAdmission;\n            const handler = handleMessageFnRef;\n            if (admit) {\n              await admit(() => handler(msg), () => log?.error('[myagents] qq request delivery failed'));\n            } else {\n              await handler(msg);\n            }"
+    "after": "            const admit = (globalThis as any).__agenteamAwaitPluginAdmission;\n            const handler = handleMessageFnRef;\n            if (admit) {\n              await admit(() => handler(msg), () => log?.error('[agenteam] qq request delivery failed'));\n            } else {\n              await handler(msg);\n            }"
   }
 } as const;
 

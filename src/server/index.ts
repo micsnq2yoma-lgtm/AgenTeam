@@ -5372,7 +5372,7 @@ async function main() {
                     params: {
                       protocolVersion: '2025-03-26',
                       capabilities: {},
-                      clientInfo: { name: 'MyAgents', version: '0.1.29' },
+                      clientInfo: { name: 'AgenTeam', version: '0.1.29' },
                     },
                   }),
                   signal: controller.signal,

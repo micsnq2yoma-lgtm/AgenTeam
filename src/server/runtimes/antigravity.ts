@@ -1048,7 +1048,7 @@ export class AntigravityRuntime implements AgentRuntime {
         "initialize",
         {
           protocolVersion: 1,
-          clientInfo: { name: "MyAgents", version: "1" },
+          clientInfo: { name: "AgenTeam", version: "1" },
           clientCapabilities:
             options.scenario.type === "desktop" ||
             supportsHostAskUserQuestion(options.scenario)

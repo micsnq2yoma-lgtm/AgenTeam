@@ -27,7 +27,7 @@ describe('installed pet pack loading', () => {
                 displayName: 'Pikachu',
                 spritesheetFilePath: 'C:\\Users\\me\\.agenteam\\pets\\pikachu\\spritesheet.webp',
                 spritesheetPath: 'spritesheet.webp',
-                source: 'myagents',
+                source: 'agenteam',
             },
         ]);
 

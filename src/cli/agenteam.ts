@@ -1702,7 +1702,7 @@ function printRuntimeDiagnose(data: Record<string, unknown>): void {
   console.log(`  HTTPS_PROXY: ${proxy.https ?? '(unset)'}`);
   console.log(`  ALL_PROXY:   ${proxy.all ?? '(unset)'}`);
   console.log(`  NO_PROXY:    ${proxy.no ?? '(unset)'}`);
-  console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'myagents'}`);
+  console.log(`  proxyPolicy: ${env.proxyPolicy ?? 'agenteam'}`);
   console.log(`  AGENTEAM_PROXY_INJECTED: ${env.agenteamProxyInjected ? 'yes' : 'no'}`);
   const sandbox = env.codexSandbox as Record<string, unknown> | undefined;
   if (sandbox) {

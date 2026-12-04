@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import type { ExternalRuntimeId } from '../../shared/integrated-runtimes/identity';
 import { PROXY_ENV_KEYS } from '../../shared/proxyScope';
 import { getRuntimeProxyEnvironment } from '../proxy-state';
-import type { RuntimeEnvPolicy } from '../../shared/types/runtime';
+import { normalizeRuntimeProxyPolicy, type RuntimeEnvPolicy } from '../../shared/types/runtime';
 import { getShellEnv, getDetectedTerminalProxyEnv } from '../utils/shell';
 
 /**
@@ -71,7 +71,7 @@ function which(command: string, pathStr: string): string | null {
  * 0.2.16 dev briefly shipped a third `'direct'` literal that unconditionally
  * stripped all proxy vars. Removed before release — `terminal` covers the
  * same TUN/VPN case for users whose shell has no proxy set. Existing disk
- * `'direct'` values fall through validation and default to `'myagents'`.
+ * `'direct'` values fall through validation and default to `'agenteam'`.
  */
 export function augmentedProcessEnv(
   runtime: ExternalRuntimeId,
@@ -131,10 +131,7 @@ export async function resolveAgentEnvPolicy(
     if (!raw || typeof raw !== 'object') return undefined;
     const policyObj = raw as Record<string, unknown>;
     const proxyRaw = policyObj.proxy;
-    const proxy: 'myagents' | 'terminal' | undefined =
-      proxyRaw === 'myagents' || proxyRaw === 'terminal'
-        ? proxyRaw
-        : undefined;
+    const proxy = normalizeRuntimeProxyPolicy(proxyRaw);
     if (proxyRaw !== undefined && proxy === undefined) {
       // Covers legacy `'direct'` from 0.2.16 dev (removed before release) and
       // any other malformed value (`'inherit'` typo, `true` from wrong UI
@@ -142,7 +139,7 @@ export async function resolveAgentEnvPolicy(
       // showing `'AgenTeam 代理'` selected and user can pick `'terminal'` if
       // they previously relied on stripping proxy.
       console.warn(
-        `[env-utils] Ignoring unsupported envPolicy.proxy=${JSON.stringify(proxyRaw)} for ${workspacePath} — defaulting to 'myagents'`,
+        `[env-utils] Ignoring unsupported envPolicy.proxy=${JSON.stringify(proxyRaw)} for ${workspacePath} — defaulting to 'agenteam'`,
       );
     }
     return { proxy };

@@ -21,13 +21,13 @@ describe('Lark Runtime question transport', () => {
   it.each(['answer', 'cancel'])('forwards %s through the installed plugin callback contract', async action => {
     shim.clearPluginInteractiveHandlers();
     const forward = vi.fn().mockResolvedValue(undefined);
-    expect(shim.registerPluginInteractiveHandler('myagents', {
-      channel: 'feishu', namespace: 'myagents_question',
+    expect(shim.registerPluginInteractiveHandler('agenteam', {
+      channel: 'feishu', namespace: 'agenteam_question',
       handler: (context: Parameters<typeof forwardLarkQuestion>[0]) => forwardLarkQuestion(context, forward),
     })).toEqual({ ok: true });
     let cardResponse: unknown;
     const result = await shim.dispatchPluginInteractiveHandler({
-      channel: 'feishu', data: `myagents_question:${action}`,
+      channel: 'feishu', data: `agenteam_question:${action}`,
       invoke: async (match: { registration: { handler: (context: unknown) => Promise<unknown> }; namespace: string; payload: string }) => {
         cardResponse = await match.registration.handler({ ...match, senderId: 'requester',
           rawEvent: { action: { value: { rid: 'runtime-question-id', answers: { choice: '自己的答案' } } } } });

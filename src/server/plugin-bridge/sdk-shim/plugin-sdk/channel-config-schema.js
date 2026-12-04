@@ -4,7 +4,7 @@
 export * from "./channel-config-schema.auto.js";
 // === END AUTO-AUGMENT ===
 
-// OpenClaw plugin-sdk/channel-config-schema shim for MyAgents Plugin Bridge
+// OpenClaw plugin-sdk/channel-config-schema shim for AgenTeam Plugin Bridge
 // Provides buildChannelConfigSchema() — converts Zod schema to JSON Schema (or passes through).
 
 /**
@@ -36,7 +36,7 @@ export function buildChannelConfigSchema(schema) {
 /**
  * Build a catch-all multi-account channel schema.
  * In real OpenClaw: wraps a per-account Zod schema in a record.
- * Our shim: passthrough — MyAgents handles multi-account via its own config.
+ * Our shim: passthrough — AgenTeam handles multi-account via its own config.
  */
 export function buildCatchallMultiAccountChannelSchema(accountSchema) {
   return accountSchema;

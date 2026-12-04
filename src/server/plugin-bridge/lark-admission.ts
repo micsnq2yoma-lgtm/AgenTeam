@@ -12,9 +12,9 @@ export type PluginAdmissionExecution<T = unknown> = {
 };
 
 type PluginAdmissionGlobals = typeof globalThis & {
-  __myagentsRunLarkAdmissionScopedTask?: <T>(task: () => Promise<T>) => PluginAdmissionExecution<T>;
-  __myagentsCurrentLarkAdmissionToken?: () => symbol | undefined;
-  __myagentsAwaitPluginAdmission?: (task: () => Promise<unknown>, onError: () => void) => Promise<void>;
+  __agenteamRunLarkAdmissionScopedTask?: <T>(task: () => Promise<T>) => PluginAdmissionExecution<T>;
+  __agenteamCurrentLarkAdmissionToken?: () => symbol | undefined;
+  __agenteamAwaitPluginAdmission?: (task: () => Promise<unknown>, onError: () => void) => Promise<void>;
 };
 
 const admissionStorage = new AsyncLocalStorage<PluginAdmissionScope>();
@@ -45,9 +45,9 @@ function runPluginAdmissionScopedTask<T>(task: () => Promise<T>): PluginAdmissio
 /** Install the two structural hooks used by the load-time plugin queue patches. */
 export function installPluginAdmissionRuntimeGlobals(): void {
   const globals = globalThis as PluginAdmissionGlobals;
-  globals.__myagentsRunLarkAdmissionScopedTask = runPluginAdmissionScopedTask;
-  globals.__myagentsCurrentLarkAdmissionToken = () => admissionStorage.getStore()?.token;
-  globals.__myagentsAwaitPluginAdmission = async (task, onError) => {
+  globals.__agenteamRunLarkAdmissionScopedTask = runPluginAdmissionScopedTask;
+  globals.__agenteamCurrentLarkAdmissionToken = () => admissionStorage.getStore()?.token;
+  globals.__agenteamAwaitPluginAdmission = async (task, onError) => {
     const execution = runPluginAdmissionScopedTask(task);
     // Observe detached delivery failures without making input admission wait
     // for renderer cleanup. Each task retains its own ALS scope and callbacks.

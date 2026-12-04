@@ -10,6 +10,7 @@ import {
   modelLooksLikeRuntime,
   permissionModeLooksLikeRuntime,
   normalizeRuntime,
+  normalizeRuntimeProxyPolicy,
   resolveCronPermissionMode,
   resolveScheduledTurnPermissionMode,
   resolveEffectiveRuntime,
@@ -293,5 +294,15 @@ describe('resolveScheduledTurnPermissionMode', () => {
 
   test('preserves the session snapshot fallback for ordinary Cron', () => {
     expect(resolveScheduledTurnPermissionMode('cron', '', 'auto', 'builtin')).toBe('auto');
+  });
+});
+
+describe('normalizeRuntimeProxyPolicy', () => {
+  test('reads the pre-rename default policy as agenteam', () => {
+    expect(normalizeRuntimeProxyPolicy('myagents')).toBe('agenteam');
+    expect(normalizeRuntimeProxyPolicy('agenteam')).toBe('agenteam');
+    expect(normalizeRuntimeProxyPolicy('terminal')).toBe('terminal');
+    expect(normalizeRuntimeProxyPolicy('direct')).toBeUndefined();
+    expect(normalizeRuntimeProxyPolicy(undefined)).toBeUndefined();
   });
 });
