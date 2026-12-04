@@ -179,11 +179,16 @@ export function managedCodexMacHelperSigningCandidates({ teamId, signingIdentity
   ];
 }
 
+// The tauri signer reads only TAURI_PRIVATE_KEY_PASSWORD. Strip every updater
+// key variable so a component signature can never be produced with it.
 export function managedCodexSignerEnv(baseEnv) {
   const env = { ...baseEnv };
-  delete env.TAURI_SIGNING_PRIVATE_KEY;
-  delete env.TAURI_PRIVATE_KEY;
-  const password = env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? env.TAURI_PRIVATE_KEY_PASSWORD;
+  for (const name of [
+    'TAURI_SIGNING_PRIVATE_KEY', 'TAURI_PRIVATE_KEY',
+    'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'TAURI_PRIVATE_KEY_PASSWORD',
+    'AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY', 'AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD',
+  ]) delete env[name];
+  const password = baseEnv.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD;
   if (password) env.TAURI_PRIVATE_KEY_PASSWORD = password;
   return env;
 }

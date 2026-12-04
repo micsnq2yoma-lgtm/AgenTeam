@@ -1,5 +1,5 @@
 #!/bin/bash
-# Publish the MyAgents-managed Codex runtime bundle to Cloudflare R2.
+# Publish the Managed Codex runtime bundle to the self-hosted download site.
 #
 # This is intentionally separate from publish_release.sh so a missing or
 # republished runtime manifest can be fixed without rebuilding the desktop app.
@@ -9,8 +9,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${PROJECT_DIR}/.env"
 RUNTIME_LOCK_FILE="${PROJECT_DIR}/src/shared/managed-codex-runtime.json"
-R2_BUCKET="myagents-releases"
-DOWNLOAD_BASE_URL="https://download.myagents.io"
+DOWNLOAD_BASE_URL="https://download.agenteamhub.com"
 DEFAULT_OUT_DIR="${PROJECT_DIR}/dist/managed-codex"
 
 RED='\033[0;31m'
@@ -23,39 +22,34 @@ NC='\033[0m'
 PLATFORMS=""
 OUT_DIR="$DEFAULT_OUT_DIR"
 YES=0
-NO_PURGE=0
 NO_VERIFY=0
 FORCE_REPUBLISH=0
-RCLONE_CONFIG=""
 
 usage() {
     cat <<EOF
 Usage: ./publish_managed_codex_runtime.sh [options]
 
 Packages and uploads Managed Codex runtime artifacts to:
-  ${DOWNLOAD_BASE_URL}/runtimes/codex/sets/<runtime-set>/
+  ${DOWNLOAD_BASE_URL}/components/codex/runtime-sets/<runtime-set>/
 
 Options:
   --platforms LIST           Comma-separated platforms, e.g. darwin-arm64,darwin-x64,win32-x64.
   --out DIR                  Packaging output root. Default: dist/managed-codex.
   --force-republish          Allow overwriting an existing runtime set path.
   -y, --yes                  Skip interactive confirmation.
-  --no-purge                 Skip Cloudflare CDN purge.
   --no-verify                Skip post-upload HTTP verification.
   -h, --help                 Show this help.
 
-Required .env keys:
-  R2_ACCESS_KEY_ID
-  R2_SECRET_ACCESS_KEY
-  R2_ACCOUNT_ID
+Required .env keys (see scripts/download-site-publish.mjs):
+  AGENTEAM_DOWNLOAD_SSH        release operator SSH target, e.g. deploy@host
 
-Recommended .env keys:
-  CF_ZONE_ID
-  CF_API_TOKEN
+Optional .env keys:
+  AGENTEAM_DOWNLOAD_SSH_KEY    SSH identity file
+  AGENTEAM_DOWNLOAD_ROOT       server directory (default /data/download-site)
 
 Packaging/signing also requires the variables consumed by scripts/package-managed-codex-runtime.mjs:
-  TAURI_SIGNING_PRIVATE_KEY
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+  AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY           (component key, not the updater key)
+  AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD
   MANAGED_CODEX_WINDOWS_CERT_SHA256
 
 Optional release assertions:
@@ -109,13 +103,6 @@ validate_runtime_set_slug() {
     fi
 }
 
-cleanup() {
-    if [ -n "$RCLONE_CONFIG" ]; then
-        rm -f "$RCLONE_CONFIG" 2>/dev/null || true
-    fi
-}
-trap cleanup EXIT INT TERM
-
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --platforms)
@@ -138,10 +125,6 @@ while [ "$#" -gt 0 ]; do
             ;;
         -y|--yes)
             YES=1
-            shift
-            ;;
-        --no-purge)
-            NO_PURGE=1
             shift
             ;;
         --no-verify)
@@ -171,18 +154,18 @@ fi
 validate_runtime_set_slug "$RUNTIME_SET"
 
 RUNTIME_DIR="${OUT_DIR}/sets/${RUNTIME_SET}"
-R2_TARGET="r2:${R2_BUCKET}/runtimes/codex/sets/${RUNTIME_SET}/"
-PUBLIC_BASE_URL="${DOWNLOAD_BASE_URL}/runtimes/codex/sets/${RUNTIME_SET}"
+REMOTE_PREFIX="components/codex/runtime-sets/${RUNTIME_SET}"
+PUBLIC_BASE_URL="${DOWNLOAD_BASE_URL}/${REMOTE_PREFIX}"
 
 echo ""
 echo -e "${CYAN}╔═══════════════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}║${NC}  ${GREEN}Managed Codex Runtime 发布到 Cloudflare R2${NC}       ${CYAN}║${NC}"
+echo -e "${CYAN}║${NC}  ${GREEN}Managed Codex Runtime 发布到自有下载站${NC}           ${CYAN}║${NC}"
 echo -e "${CYAN}║${NC}  ${BLUE}Runtime set:    ${RUNTIME_SET}${NC}"
 echo -e "${CYAN}║${NC}  ${BLUE}Codex runtime:   ${CODEX_VERSION}${NC}"
 echo -e "${CYAN}╚═══════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-echo -e "${BLUE}[1/6] 加载配置...${NC}"
+echo -e "${BLUE}[1/5] 加载配置...${NC}"
 if [ -f "$ENV_FILE" ]; then
     set +u
     set -a
@@ -196,22 +179,22 @@ else
     exit 1
 fi
 
-if [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ACCOUNT_ID:-}" ]; then
-    echo -e "${RED}错误: R2 配置不完整${NC}"
-    echo "请在 .env 中配置 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ACCOUNT_ID"
+if [ -z "${AGENTEAM_DOWNLOAD_SSH:-}" ]; then
+    echo -e "${RED}错误: 下载站发布配置不完整${NC}"
+    echo "请在 .env 中配置 AGENTEAM_DOWNLOAD_SSH（可选 AGENTEAM_DOWNLOAD_SSH_KEY / AGENTEAM_DOWNLOAD_ROOT）"
     exit 1
 fi
-echo -e "${GREEN}✓ R2 配置已验证${NC}"
+echo -e "${GREEN}✓ 下载站发布配置已验证${NC}"
 echo ""
 
-echo -e "${BLUE}[2/6] 检查依赖...${NC}"
+echo -e "${BLUE}[2/5] 检查依赖...${NC}"
 require_command node "请先安装 Node.js。"
-require_command rclone "macOS 可执行: brew install rclone"
+require_command ssh "请先安装 OpenSSH 客户端。"
 require_command curl "请先安装 curl。"
 echo -e "${GREEN}✓ 依赖已就绪${NC}"
 echo ""
 
-echo -e "${BLUE}[3/6] 打包 Managed Codex runtime...${NC}"
+echo -e "${BLUE}[3/5] 打包 Managed Codex runtime...${NC}"
 PACKAGE_ARGS=(
     "${PROJECT_DIR}/scripts/package-managed-codex-runtime.mjs"
     --out "$OUT_DIR"
@@ -329,87 +312,34 @@ if [ "$YES" -ne 1 ]; then
 fi
 
 echo ""
-echo -e "${BLUE}[4/6] 上传到 R2...${NC}"
-RCLONE_CONFIG=$(mktemp)
-chmod 600 "$RCLONE_CONFIG"
-cat > "$RCLONE_CONFIG" <<EOF
-[r2]
-type = s3
-provider = Cloudflare
-access_key_id = ${R2_ACCESS_KEY_ID}
-secret_access_key = ${R2_SECRET_ACCESS_KEY}
-endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
-acl = private
-EOF
-
-RCLONE_COPY_ARGS=(--config="$RCLONE_CONFIG" copy "${RUNTIME_DIR}/" "$R2_TARGET" --s3-no-check-bucket --progress)
-if [ "$FORCE_REPUBLISH" -ne 1 ]; then
-    RCLONE_COPY_ARGS+=(--immutable)
+echo -e "${BLUE}[4/5] 上传到下载站...${NC}"
+UPLOAD_ARGS=("${PROJECT_DIR}/scripts/download-site-publish.mjs" "$RUNTIME_DIR" "$REMOTE_PREFIX" --no-verify)
+if [ "$FORCE_REPUBLISH" -eq 1 ]; then
+    UPLOAD_ARGS+=(--force)
 fi
-rclone "${RCLONE_COPY_ARGS[@]}"
+node "${UPLOAD_ARGS[@]}"
 echo -e "${GREEN}✓ Managed Codex runtime 已上传${NC}"
 echo ""
 
-if [ "$NO_PURGE" -eq 0 ]; then
-    echo -e "${BLUE}[5/6] 清除 Cloudflare CDN 缓存...${NC}"
-    if [ -n "${CF_ZONE_ID:-}" ] && [ -n "${CF_API_TOKEN:-}" ]; then
-        PURGE_JSON='{"files":['
-        FIRST=1
-        while IFS= read -r file; do
-            rel="${file#${RUNTIME_DIR}/}"
-            url="${PUBLIC_BASE_URL}/${rel}"
-            if [ "$FIRST" -eq 1 ]; then
-                FIRST=0
-            else
-                PURGE_JSON+=','
-            fi
-            PURGE_JSON+="\"$url\""
-        done < <(find "$RUNTIME_DIR" -type f | sort)
-        PURGE_JSON+=']}'
-
-        PURGE_RESPONSE=$(curl -s -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
-            -H "Authorization: Bearer ${CF_API_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d "$PURGE_JSON")
-        if echo "$PURGE_RESPONSE" | grep -q '"success":true'; then
-            echo -e "${GREEN}✓ CDN 缓存已清除${NC}"
-        else
-            echo -e "${YELLOW}⚠️ CDN 缓存清除可能失败${NC}"
-            echo -e "${YELLOW}响应: $(echo "$PURGE_RESPONSE" | head -c 200)${NC}"
-        fi
-    else
-        echo -e "${YELLOW}⚠️ 未配置 CF_ZONE_ID 或 CF_API_TOKEN，跳过 CDN 缓存清除${NC}"
-    fi
-else
-    echo -e "${BLUE}[5/6] 跳过 CDN 缓存清除${NC}"
-fi
-echo ""
-
 if [ "$NO_VERIFY" -eq 0 ]; then
-    echo -e "${BLUE}[6/6] HTTP 验证...${NC}"
-    VERIFY_FAILED=0
-    while IFS= read -r file; do
-        rel="${file#${RUNTIME_DIR}/}"
-        url="${PUBLIC_BASE_URL}/${rel}"
-        printf "    检查 %s... " "$rel"
-        HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -I "$url" 2>/dev/null || echo "000")
-        if [ "$HTTP_CODE" = "200" ]; then
-            echo -e "${GREEN}✓${NC}"
-        else
-            echo -e "${RED}✗ (HTTP ${HTTP_CODE})${NC}"
-            VERIFY_FAILED=1
-        fi
-    done < <(find "$RUNTIME_DIR" -type f | sort)
-
-    if [ "$VERIFY_FAILED" -ne 0 ]; then
-        echo -e "${RED}Managed Codex runtime 上传后验证失败${NC}"
-        exit 1
-    fi
-    echo -e "${GREEN}✓ 所有 runtime 文件验证通过${NC}"
+    echo -e "${BLUE}[5/5] 公开 GET 校验 size/SHA256...${NC}"
+    node --input-type=module - "$RUNTIME_DIR" "$REMOTE_PREFIX" "$PROJECT_DIR" <<'NODE'
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [dir, prefix, project] = process.argv.slice(2);
+const { verifyPublic } = await import(pathToFileURL(join(project, 'scripts/download-site-publish.mjs')));
+for (const name of readdirSync(dir, { recursive: true }).map(String)) {
+  const file = name.split('\').join('/');
+  if (!statSync(join(dir, file)).isFile()) continue;
+  await verifyPublic(`${prefix}/${file}`, readFileSync(join(dir, file)));
+  console.log(`    ✓ ${file}`);
+}
+NODE
+    echo -e "${GREEN}✓ 所有 runtime 文件公开字节验证通过${NC}"
 else
-    echo -e "${BLUE}[6/6] 跳过 HTTP 验证${NC}"
+    echo -e "${BLUE}[5/5] 跳过公开校验${NC}"
 fi
-
 echo ""
 echo -e "${GREEN}═══════════════════════════════════════════════════════${NC}"
 echo -e "${GREEN}  Managed Codex runtime 发布完成${NC}"

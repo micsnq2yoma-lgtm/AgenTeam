@@ -20,7 +20,7 @@ export function bundledArtifact(manifest, source, pkg, platform) {
   }
   if (!/^[0-9a-f]{64}$/.test(artifact.sha256) || !Number.isSafeInteger(artifact.size)
     || artifact.size <= 0 || artifact.size > 128 * 1024 * 1024
-    || artifact.url !== `https://download.myagents.io/runtimes/cliproxy/${source.version}-${platform}-${artifact.sha256}.zip`) {
+    || artifact.url !== `https://download.agenteamhub.com/components/cliproxy/${source.version}-${platform}-${artifact.sha256}.zip`) {
     throw new Error('Invalid immutable CLIProxy artifact');
   }
   return artifact;

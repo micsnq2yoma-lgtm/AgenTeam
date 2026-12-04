@@ -12,7 +12,7 @@ Mac 和 Windows 的正式/开发构建脚本调用 `scripts/prepare-cuse-bundle.
 | x86_64-pc-windows-msvc | windows-x64 Skill ZIP |
 | Linux | 不携带 Cuse；清理该构建树残留的其它平台 Cuse staging |
 
-默认准备过程每次读取 `https://download.myagents.io/cuse/bundles/latest.json`；`--locked` 改用仓库 `scripts/cuse-release-lock.json` 中固定的版本和清单描述符，不读取 latest。两种策略都联网获取版本 manifest、校验 SHA256/长度并选择 `packages.skill`；不因联网失败切换策略。已安装的本地 staging 必须满足 metadata 的版本、source commit、平台、入口、完整文件清单、逐文件哈希与 Mac 执行权限；缺失或不匹配时，先复用 `src-tauri/resources/cuse-cache/downloads/` 中按 SHA256 寻址的原始 ZIP；缓存不存在或校验失败才下载。ZIP 校验通过、所有成员为安全普通文件、解包完整性通过后才替换 `bundled-skills/cuse/`。网络或校验失败终止构建，保留已有包，不以旧包冒充所选版本。
+默认准备过程每次读取 `https://download.agenteamhub.com/components/cuse/bundles/latest.json`（自有下载站，2026-12-04 起生效）；`--locked` 改用仓库 `scripts/cuse-release-lock.json` 中固定的版本和清单描述符，不读取 latest。两种策略都联网获取版本 manifest、校验 SHA256/长度并选择 `packages.skill`；不因联网失败切换策略。已安装的本地 staging 必须满足 metadata 的版本、source commit、平台、入口、完整文件清单、逐文件哈希与 Mac 执行权限；缺失或不匹配时，先复用 `src-tauri/resources/cuse-cache/downloads/` 中按 SHA256 寻址的原始 ZIP；缓存不存在或校验失败才下载。ZIP 校验通过、所有成员为安全普通文件、解包完整性通过后才替换 `bundled-skills/cuse/`。网络或校验失败终止构建，保留已有包，不以旧包冒充所选版本。
 
 `bundled-skills/cuse/` 是 ignored 的构建输入，由既有 Tauri `bundled-skills` resources 映射携带。不要手工提交二进制、从 MCP 包拼装 Skill 或修改上游 SKILL.md。整个目录包含 `SKILL.md`、`package.json`、`LICENSE`、`references/` 和 `scripts/cuse[.exe]`、Python 辅助脚本。Python 只用于可选编排，CLI 本身不依赖 Python/Node。
 
@@ -20,13 +20,13 @@ Mac 和 Windows 的正式/开发构建脚本调用 `scripts/prepare-cuse-bundle.
 
 ## v0.4.8 清单离线重定位
 
-发布准备使用 `scripts/relocate-cuse-manifest.mjs`，它不参与 prepare/dev/build 的下载流程。当前生效的 `FEED` 与锁仍指向上游；已确认目标 feed 为 `https://download.agenteamhub.com/components/cuse/bundles`，入库的[候选清单与锁](../handoff/upstream_cdn_migration/cuse/v0.4.8/)仅供发布前审阅。
+发布准备使用 `scripts/relocate-cuse-manifest.mjs`，它不参与 prepare/dev/build 的下载流程。v0.4.8 的重定位清单、四个原样 ZIP 与 latest 指针已发布到 `https://download.agenteamhub.com/components/cuse/bundles`，公开 GET 复算六文件 size/SHA256 通过后，生效的 `FEED` 与 `scripts/cuse-release-lock.json` 已切换为[候选清单与锁](../handoff/upstream_cdn_migration/cuse/v0.4.8/)的精确字节。
 
 ```sh
 node scripts/relocate-cuse-manifest.mjs --manifest scripts/fixtures/cuse-v0.4.8/manifest.original.json --source-lock scripts/fixtures/cuse-v0.4.8/cuse-release-lock.original.json --target-feed https://download.agenteamhub.com/components/cuse/bundles --output-dir <new-staging-directory>
 ```
 
-输出目录必须不存在、父目录必须已存在；输出只有 `manifest.json` 和 `cuse-release-lock.candidate.json`。省略 `--source-lock` 时读取当前仓库锁；历史来源 fixture 保留原锁，方便将来切换生效锁后仍可重放。来源锁是人工审阅的完整性 authority，不能用自行计算的新锁“修复”来源不匹配。
+输出目录必须不存在、父目录必须已存在；输出只有 `manifest.json` 和 `cuse-release-lock.candidate.json`。省略 `--source-lock` 时读取当前仓库锁；生效锁已切换，重放 v0.4.8 必须显式传入保留原锁的历史来源 fixture。来源锁是人工审阅的完整性 authority，不能用自行计算的新锁“修复”来源不匹配。
 
 工具先检查原清单的大小、SHA256、v0.4.8 身份及已知 schema，只重写 `packages.mcp` / `packages.skill` 各两个平台共四个 URL。版本、source commit、所有 ZIP 文件名/大小/SHA256 保持不变；客户端仍只消费 Skill，不新增 MCP 安装。未知字段、非法描述符或与上游不精确匹配的来源 URL 均失败。目标 feed 只作为此次离线发布输入，必须是无 userinfo、端口、query/hash、编码、穿越或规范化歧义的 HTTPS 主机/路径；没有运行时主机配置，也不放宽 prepare 的 URL 校验。
 

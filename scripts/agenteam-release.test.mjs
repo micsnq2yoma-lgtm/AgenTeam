@@ -25,8 +25,8 @@ test('the release verifier accepts Tauri signatures and rejects altered files an
   const signature = await readFile(artifact + '.sig', 'utf8');
   const publicKey = await readFile(key + '.pub', 'utf8');
   await verifyInstaller(artifact, signature, publicKey);
-  const upstreamKey = await readFile(resolve(import.meta.dirname, '../src-tauri/upstream-resources.pub'), 'utf8');
-  await assert.rejects(verifyInstaller(artifact, signature, upstreamKey), /signing key/);
+  const componentKey = await readFile(resolve(import.meta.dirname, '../src-tauri/component-resources.pub'), 'utf8');
+  await assert.rejects(verifyInstaller(artifact, signature, componentKey), /signing key/);
   await writeFile(artifact, 'altered release verifier fixture');
   await assert.rejects(verifyInstaller(artifact, signature, publicKey), /Invalid installer signature/);
 });

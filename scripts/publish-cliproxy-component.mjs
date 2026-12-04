@@ -10,9 +10,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { compareVersions, validateReleases } from './cliproxy-release-policy.mjs';
+import { uploadFile } from './download-site-publish.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const base = 'https://download.myagents.io/runtimes/cliproxy/';
+const base = 'https://download.agenteamhub.com/components/cliproxy/';
+const remotePrefix = 'components/cliproxy/';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function assertImmutableVersions(releases) {
   const known = new Map();
@@ -74,9 +76,9 @@ export function assertPublicationRevision(previous, incoming) {
 }
 
 export function verifyManifestSignature(content, wrapped) {
-  const key = readFileSync(join(repo, 'src-tauri/upstream-resources.pub'), 'utf8').trim();
+  const key = readFileSync(join(repo, 'src-tauri/component-resources.pub'), 'utf8').trim();
   const publicKey = Buffer.from(key, 'base64').toString('utf8').split(/\r?\n/).find(line => line.startsWith('RW'));
-  if (!publicKey) throw new Error('The existing resource trust root is missing');
+  if (!publicKey) throw new Error('The component resource trust root is missing');
   const scratch = mkdtempSync(join(tmpdir(), 'myagents-cliproxy-verify-'));
   try {
     writeFileSync(join(scratch, 'manifest'), content);
@@ -114,41 +116,22 @@ async function main() {
     const plan = publicationPlan(manifest, name => existsSync(join(distribution, name)) ? readFileSync(join(distribution, name)) : null);
     console.log(JSON.stringify({ action: args.includes('--publish') ? 'publish' : 'review-only', ...plan }, null, 2));
     if (!args.includes('--publish')) return;
-    for (const key of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_ACCOUNT_ID']) {
-      if (!process.env[key]) throw new Error(`Missing release environment ${key}`);
-    }
-    if (!/^[a-f0-9]{32}$/i.test(process.env.R2_ACCOUNT_ID)
-      || (process.env.CF_ZONE_ID && !/^[a-f0-9]{32}$/i.test(process.env.CF_ZONE_ID))) throw new Error('Invalid release account/zone identifier');
+    if (!process.env.AGENTEAM_DOWNLOAD_SSH) throw new Error('Missing release environment AGENTEAM_DOWNLOAD_SSH');
     const prior = await fetchBytes(base + 'manifest-v1.json', 256 * 1024, true);
     if (prior) {
       const priorSignature = await fetchBytes(base + 'manifest-v1.json.sig', 16 * 1024);
       verify(prior, priorSignature.toString('utf8').trim());
       assertPublicationRevision(JSON.parse(prior), manifest);
     }
-    const env = { ...process.env, RCLONE_CONFIG_CLIPROXY_TYPE: 's3', RCLONE_CONFIG_CLIPROXY_PROVIDER: 'Cloudflare',
-      RCLONE_CONFIG_CLIPROXY_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
-      RCLONE_CONFIG_CLIPROXY_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
-      RCLONE_CONFIG_CLIPROXY_ENDPOINT: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` };
-    delete env.TAURI_SIGNING_PRIVATE_KEY; delete env.TAURI_PRIVATE_KEY;
-    const upload = (name, immutable) => run('rclone', ['copyto', join(distribution, name),
-      `cliproxy:myagents-releases/runtimes/cliproxy/${name}`, '--s3-no-check-bucket', ...(immutable ? ['--immutable'] : [])], env);
+    const upload = (name, immutable) => uploadFile(join(distribution, name), remotePrefix + name, { immutable });
     for (const file of plan.files) {
       if (file.local) upload(file.filename, true);
       const published = await fetchBytes(base + file.filename, file.size);
       if (published.length !== file.size || sha256(published) !== file.sha256) throw new Error('Published artifact integrity mismatch');
     }
     // Readers fail closed on a transient mismatched pair and retain their last
-    // trusted approval. Both mutable objects are purged only after both writes.
+    // trusted approval. The static site has no CDN cache to purge.
     upload('manifest-v1.json.sig', false); upload('manifest-v1.json', false);
-    if (process.env.CF_ZONE_ID && process.env.CF_API_TOKEN) {
-      const purge = await fetch(`https://api.cloudflare.com/client/v4/zones/${process.env.CF_ZONE_ID}/purge_cache`, {
-        method: 'POST', headers: { Authorization: `Bearer ${process.env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ files: [base + 'manifest-v1.json', base + 'manifest-v1.json.sig'] }), signal: AbortSignal.timeout(30_000),
-      });
-      if (!purge.ok || (await purge.json()).success !== true) throw new Error('Published manifest CDN purge was not confirmed');
-    } else {
-      console.log('CDN purge is not configured; verifying public resource bytes directly.');
-    }
     const published = await fetchBytes(base + 'manifest-v1.json', 256 * 1024);
     const publishedSignature = await fetchBytes(base + 'manifest-v1.json.sig', 16 * 1024);
     verify(published, publishedSignature.toString('utf8').trim());

@@ -21,7 +21,7 @@ function fixture(t) {
   writeFileSync(join(root, 'package.json'), JSON.stringify({ version: bundled.compatibility.minAppVersion }));
   for (const platform of Object.keys(source.platforms)) {
     const a = bundled.artifacts[platform];
-    Object.assign(a, { sha256, size: bytes.length, url: `https://download.myagents.io/runtimes/cliproxy/${source.version}-${platform}-${sha256}.zip` });
+    Object.assign(a, { sha256, size: bytes.length, url: `https://download.agenteamhub.com/components/cliproxy/${source.version}-${platform}-${sha256}.zip` });
   }
   writeFileSync(join(root, '.github/cliproxy/manifest-v1.json'), JSON.stringify(manifest));
   writeFileSync(join(root, '.github/cliproxy/manifest-v1.json.sig'), 'fixture signature; Rust verifies real signatures');

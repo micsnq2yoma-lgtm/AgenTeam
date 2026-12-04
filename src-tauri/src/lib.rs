@@ -25,6 +25,7 @@ mod durable_fs;
 mod durable_journal;
 pub mod external_cli;
 mod filesystem_capacity;
+mod first_party_downloads;
 pub mod floating_ball;
 pub mod floating_ball_pets;
 mod global_shortcut;

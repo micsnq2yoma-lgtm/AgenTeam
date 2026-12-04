@@ -13,7 +13,7 @@ const bytes = Buffer.from('synthetic packaging fixture, never an executable');
 const sha256 = createHash('sha256').update(bytes).digest('hex');
 const record = platform => ({ platform, version: source.version, commit: source.commit, platformSigning: 'ad-hoc',
   artifact: { sourceSha256: source.platforms[platform].sha256, sha256, size: bytes.length,
-    url: `https://download.myagents.io/runtimes/cliproxy/${source.version}-${platform}-${sha256}.zip` } });
+    url: `https://download.agenteamhub.com/components/cliproxy/${source.version}-${platform}-${sha256}.zip` } });
 const approval = () => ({ controls: { policyRevision: 1, providerMode: 'internal', revokedArtifacts: [], revokedVersions: [] },
   compatibility: { minAppVersion: '0.4.17', revision: 1, credentialCompatibleVersions: [] } });
 

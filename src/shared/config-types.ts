@@ -887,7 +887,7 @@ export const MANAGED_CODEX_REQUIRED_RUNTIME = {
   component: 'codex',
   version: managedCodexVersion,
   runtimeSet: managedCodexRuntimeSet,
-  manifestBaseUrl: `https://download.myagents.io/runtimes/codex/sets/${managedCodexRuntimeSet}`,
+  manifestBaseUrl: `https://download.agenteamhub.com/components/codex/runtime-sets/${managedCodexRuntimeSet}`,
   manifestPublicKeyId: 'myagents-runtime-manifest-ed25519-2026-06',
 } as const;
 

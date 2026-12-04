@@ -118,7 +118,7 @@ function packageArtifact(args) {
     if (!existsSync(target)) writeFileSync(target, archive, { flag: 'wx' });
     else if (hash(readFileSync(target)) !== sha256) throw new Error('Immutable artifact collision');
     const record = { platform, version: source.version, commit: source.commit, platformSigning,
-      artifact: { url: `https://download.myagents.io/runtimes/cliproxy/${filename}`, size: archive.length, sha256,
+      artifact: { url: `https://download.agenteamhub.com/components/cliproxy/${filename}`, size: archive.length, sha256,
         sourceSha256: pin.sha256, files, executable } };
     writeFileSync(join(out, `${platform}.record.json`), `${JSON.stringify(record, null, 2)}\n`);
     console.log(`Prepared ${platform}: ${filename}`);
@@ -126,14 +126,18 @@ function packageArtifact(args) {
 }
 
 function signManifest(path) {
-  const privateKey = process.env.TAURI_SIGNING_PRIVATE_KEY;
-  if (!privateKey) throw new Error('TAURI_SIGNING_PRIVATE_KEY is required; unsigned manifests cannot be staged');
+  // Component key, never the desktop updater key (specs/handoff/upstream_cdn_migration.md §2.2).
+  const privateKey = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
+  if (!privateKey) throw new Error('AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY is required; unsigned manifests cannot be staged');
   const keyFile = join(tmpdir(), `myagents-cliproxy-signing-${randomUUID()}`);
   writeFileSync(keyFile, privateKey, { flag: 'wx', mode: 0o600 });
   try {
     const env = { ...process.env };
     delete env.TAURI_SIGNING_PRIVATE_KEY; delete env.TAURI_PRIVATE_KEY;
-    if (env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) env.TAURI_PRIVATE_KEY_PASSWORD = env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
+    delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD; delete env.TAURI_PRIVATE_KEY_PASSWORD;
+    delete env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY;
+    if (process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD) env.TAURI_PRIVATE_KEY_PASSWORD = process.env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD;
+    delete env.AGENTEAM_COMPONENT_SIGNING_PRIVATE_KEY_PASSWORD;
     run('npx', ['tauri', 'signer', 'sign', '-f', keyFile, path], { cwd: repo, env });
   } finally { rmSync(keyFile, { force: true }); }
 }
