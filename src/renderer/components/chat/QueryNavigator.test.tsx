@@ -50,7 +50,7 @@ describe('QueryNavigator', () => {
     const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]')!;
     fireEvent.mouseEnter(rail);
     const list = container.querySelector<HTMLElement>('.overflow-y-auto')!;
-    fireEvent.scroll(list, { target: { scrollTop: 48000 } });
+    fireEvent.scroll(list, { target: { scrollTop: 32000 } });
     expect(container.querySelectorAll('button[data-query-index]').length).toBeLessThan(40);
     const target = Array.from(container.querySelectorAll('button[data-query-index]')).find(
       row => row.querySelector('[data-query-brief]')?.textContent === 'Question 1000',
@@ -206,7 +206,7 @@ describe('QueryNavigator', () => {
     expect(container).not.toHaveTextContent('hidden schedule state');
   });
 
-  it('unfolds a single-layer white outline card with 2-line previews, jump buttons, and no secondary preview popover', () => {
+  it('unfolds a single-layer white outline card with compact aligned single-line rows, jump buttons, and no secondary preview popover', () => {
     const navigate = vi.fn();
     const q1 = '第一条提问：请帮我分析这份架构文档里的三个关键问题，并给出具体的修改建议。';
     const q2 = '第二条提问：请对比 React 19 和 React 18 在 useSyncExternalStore 行为上的差异。\n\n并列出常见的坑。';
@@ -226,7 +226,7 @@ describe('QueryNavigator', () => {
     expect(container.querySelector('[data-query-compact-ticks]')).not.toBeNull();
     expect(container.querySelector('[data-query-outline-card]')).toBeNull();
 
-    // Hover rail -> single-layer white outline card unfolds with numbered 2-line rows.
+    // Hover rail -> single-layer white outline card unfolds with compact aligned single-line rows.
     fireEvent.mouseEnter(rail);
     const card = container.querySelector('[data-query-outline-card]');
     expect(card).not.toBeNull();
@@ -237,8 +237,21 @@ describe('QueryNavigator', () => {
 
     const buttons = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
     expect(buttons).toHaveLength(3);
-    expect(buttons[0].querySelector('[data-query-brief]')).toHaveClass('line-clamp-2');
-    expect(buttons[1].querySelector('[data-query-brief]')?.textContent).not.toContain('\n\n');
+    expect(buttons[0]).toHaveClass('items-center', 'gap-1.5');
+    expect(buttons[0].style.height).toBe('30px');
+    expect(buttons[1].style.top).toBe('32px');
+    const firstNumber = buttons[0].querySelector('[data-query-number]');
+    const firstBrief = buttons[0].querySelector('[data-query-brief]');
+    expect(firstNumber).toHaveClass('text-right', 'text-xs', 'leading-[18px]');
+    expect(firstNumber).not.toHaveClass('pt-0.5');
+    expect(firstBrief).toHaveClass('truncate', 'text-xs', 'leading-[18px]');
+    expect(buttons[1].querySelector('[data-query-brief]')?.textContent).toBe(
+      '第二条提问：请对比 React 19 和 React 18 在 useSyncExternalStore 行为上的差异。 并列出常见的坑。',
+    );
+    expect(buttons[1]).toHaveAttribute(
+      'title',
+      '第二条提问：请对比 React 19 和 React 18 在 useSyncExternalStore 行为上的差异。 并列出常见的坑。',
+    );
 
     // Clicking a row navigates via onNavigateToQuery.
     fireEvent.click(buttons[1]);
