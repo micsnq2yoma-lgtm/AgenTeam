@@ -486,10 +486,9 @@
 
 /* Width belongs to the pane, not the window: sidebars and split previews stay clear. */
 .markdown-wide-surface, .md-editor-host { container: markdown-surface / inline-size; }
-.markdown-table { position:relative; min-width:0; max-width:100%; padding-right:36px; }
+.markdown-table { position:relative; width:100%; min-width:0; max-width:100%; padding-right:36px; }
 .md-editor-host .md-table-shell { max-width:100%; min-width:0; padding-right:36px; }
 .markdown-table-scroll { max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; }
-.markdown-wide-surface .ai-message-content > .markdown-content:not(.markdown-content--compact) > .markdown-table,
 .md-editor-host .md-projection-Table:not(.md-projection-nested) > .md-table-shell {
   width:max-content;
   min-width:100%;
