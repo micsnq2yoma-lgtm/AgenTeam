@@ -877,6 +877,7 @@ impl TelegramAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> Result<Option<String>, TelegramError> {
         // Truncate input for display (char-boundary safe)
         let display_input = if tool_input.chars().count() > 200 {
@@ -891,9 +892,28 @@ impl TelegramAdapter {
         };
 
         let short_id = self.make_short_id(request_id).await;
+        let reply_hint = if allow_always {
+            "也可直接回复「允许」「始终允许」或「拒绝」"
+        } else {
+            "也可直接回复「允许」或「拒绝」"
+        };
+        let mut keyboard_row = vec![json!({
+            "text": "✅ 允许",
+            "callback_data": format!("pa:{}:ao", short_id)
+        })];
+        if allow_always {
+            keyboard_row.push(json!({
+                "text": "✅ 始终允许",
+                "callback_data": format!("pa:{}:aa", short_id)
+            }));
+        }
+        keyboard_row.push(json!({
+            "text": "❌ 拒绝",
+            "callback_data": format!("pa:{}:d", short_id)
+        }));
         let text = format!(
-            "🔒 *工具使用请求*\n\n*工具*: `{}`\n*内容*: `{}`\n\n也可直接回复「允许」「始终允许」或「拒绝」",
-            tool_name, display_input
+            "🔒 *工具使用请求*\n\n*工具*: `{}`\n*内容*: `{}`\n\n{}",
+            tool_name, display_input, reply_hint
         );
 
         let body = json!({
@@ -901,11 +921,7 @@ impl TelegramAdapter {
             "text": text,
             "parse_mode": "Markdown",
             "reply_markup": {
-                "inline_keyboard": [[
-                    { "text": "✅ 允许", "callback_data": format!("pa:{}:ao", short_id) },
-                    { "text": "✅ 始终允许", "callback_data": format!("pa:{}:aa", short_id) },
-                    { "text": "❌ 拒绝", "callback_data": format!("pa:{}:d", short_id) }
-                ]]
+                "inline_keyboard": [&keyboard_row]
             }
         });
 
@@ -917,18 +933,14 @@ impl TelegramAdapter {
             Err(TelegramError::MarkdownParseError) => {
                 // Fallback without markdown
                 let plain_text = format!(
-                    "🔒 工具使用请求\n\n工具: {}\n内容: {}\n\n也可直接回复「允许」「始终允许」或「拒绝」",
-                    tool_name, display_input
+                    "🔒 工具使用请求\n\n工具: {}\n内容: {}\n\n{}",
+                    tool_name, display_input, reply_hint
                 );
                 let body = json!({
                     "chat_id": chat_id,
                     "text": plain_text,
                     "reply_markup": {
-                        "inline_keyboard": [[
-                            { "text": "✅ 允许", "callback_data": format!("pa:{}:ao", short_id) },
-                            { "text": "✅ 始终允许", "callback_data": format!("pa:{}:aa", short_id) },
-                            { "text": "❌ 拒绝", "callback_data": format!("pa:{}:d", short_id) }
-                        ]]
+                        "inline_keyboard": [&keyboard_row]
                     }
                 });
                 let result = self.api_call("sendMessage", &body).await?;
@@ -1823,8 +1835,9 @@ impl super::adapter::ImStreamAdapter for TelegramAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> super::adapter::AdapterResult<Option<String>> {
-        self.send_approval_card(chat_id, request_id, tool_name, tool_input)
+        self.send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
             .await
             .map_err(|e| e.to_string())
     }

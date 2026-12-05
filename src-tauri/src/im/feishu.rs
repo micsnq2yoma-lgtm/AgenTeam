@@ -1954,6 +1954,7 @@ impl FeishuAdapter {
         _request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> Result<Option<String>, String> {
         let url = format!("{}/im/v1/messages?receive_id_type=chat_id", FEISHU_API_BASE);
 
@@ -1990,7 +1991,11 @@ impl FeishuAdapter {
                     "tag": "div",
                     "text": {
                         "tag": "lark_md",
-                        "content": "回复「**允许**」允许执行\n回复「**始终允许**」本次会话全部允许\n回复「**拒绝**」拒绝执行"
+                        "content": if allow_always {
+                            "回复「**允许**」允许执行\n回复「**始终允许**」本次会话全部允许\n回复「**拒绝**」拒绝执行"
+                        } else {
+                            "回复「**允许**」允许执行\n回复「**拒绝**」拒绝执行"
+                        }
                     }
                 }
             ]
@@ -2650,8 +2655,9 @@ impl super::adapter::ImStreamAdapter for FeishuAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> super::adapter::AdapterResult<Option<String>> {
-        self.send_approval_card(chat_id, request_id, tool_name, tool_input)
+        self.send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
             .await
     }
 

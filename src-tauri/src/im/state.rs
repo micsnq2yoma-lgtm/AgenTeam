@@ -25,6 +25,7 @@ pub(crate) struct PendingApproval {
     pub(crate) sidecar_port: u16,
     pub(crate) chat_id: String,
     pub(crate) card_message_id: String,
+    pub(crate) allow_always: bool,
     pub(crate) created_at: Instant,
 }
 
@@ -407,14 +408,15 @@ impl adapter::ImStreamAdapter for AnyAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> adapter::AdapterResult<Option<String>> {
         match self {
             Self::Telegram(a) => a
-                .send_approval_card(chat_id, request_id, tool_name, tool_input)
+                .send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
                 .await
                 .map_err(|e| e.to_string()),
             Self::Feishu(a) => {
-                a.send_approval_card(chat_id, request_id, tool_name, tool_input)
+                a.send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
                     .await
             }
             Self::Dingtalk(a) => {
@@ -424,11 +426,12 @@ impl adapter::ImStreamAdapter for AnyAdapter {
                     request_id,
                     tool_name,
                     tool_input,
+                    allow_always,
                 )
                 .await
             }
             Self::Bridge(a) => {
-                a.send_approval_card(chat_id, request_id, tool_name, tool_input)
+                a.send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
                     .await
             }
         }

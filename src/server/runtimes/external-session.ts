@@ -9894,6 +9894,12 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           requestId: event.requestId,
           toolName: event.toolName,
           input: event.input,
+          ...(event.permissionOptions === undefined
+            ? {}
+            : { permissionOptions: event.permissionOptions }),
+          ...(event.suppressAlwaysAllowRule === undefined
+            ? {}
+            : { suppressAlwaysAllowRule: event.suppressAlwaysAllowRule }),
           ...(event.review === undefined ? {} : { review: event.review }),
           ...(event.reviewRef === undefined
             ? {}

@@ -701,6 +701,7 @@ impl DingtalkAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        _allow_always: bool,
     ) -> Result<Option<String>, String> {
         let truncated_input = if tool_input.chars().count() > 500 {
             let truncated: String = tool_input.chars().take(500).collect();
@@ -1401,8 +1402,9 @@ impl super::adapter::ImStreamAdapter for DingtalkAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> super::adapter::AdapterResult<Option<String>> {
-        self.send_approval_card(chat_id, request_id, tool_name, tool_input)
+        self.send_approval_card(chat_id, request_id, tool_name, tool_input, allow_always)
             .await
     }
 

@@ -850,10 +850,12 @@ impl ReplyRouter {
                     Value::Null => String::new(),
                     ref other => serde_json::to_string(other).unwrap_or_default(),
                 };
+                let allow_always = approval_allows_always(&json_payload);
                 ulog_info!(
-                    "[reply-router] Permission request: tool={}, rid={}",
+                    "[reply-router] Permission request: tool={}, rid={}, allow_always={}",
                     tool_name,
                     &perm_request_id[..perm_request_id.len().min(16)],
+                    allow_always,
                 );
                 {
                     let mut guard = self.pending_approvals.lock().await;
@@ -868,13 +870,20 @@ impl ReplyRouter {
                             sidecar_port,
                             chat_id: chat_id.clone(),
                             card_message_id: String::new(),
+                            allow_always,
                             created_at: now,
                         },
                     );
                 }
                 slot.interaction_ids.push(perm_request_id.clone());
                 let card_msg_id = match adapter
-                    .send_approval_card(&chat_id, &perm_request_id, &tool_name, &tool_input_str)
+                    .send_approval_card(
+                        &chat_id,
+                        &perm_request_id,
+                        &tool_name,
+                        &tool_input_str,
+                        allow_always,
+                    )
                     .await
                 {
                     Ok(Some(mid)) => mid,
@@ -1411,6 +1420,7 @@ impl ReplyRouter {
                     Value::Null => String::new(),
                     ref other => serde_json::to_string(other).unwrap_or_default(),
                 };
+                let allow_always = approval_allows_always(&json_payload);
                 {
                     let mut guard = self.pending_approvals.lock().await;
                     let now = Instant::now();
@@ -1424,13 +1434,20 @@ impl ReplyRouter {
                             sidecar_port,
                             chat_id: chat_id.clone(),
                             card_message_id: String::new(),
+                            allow_always,
                             created_at: now,
                         },
                     );
                 }
                 slot.interaction_ids.push(perm_request_id.clone());
                 let card_msg_id = adapter
-                    .send_approval_card(&chat_id, &perm_request_id, &tool_name, &tool_input_str)
+                    .send_approval_card(
+                        &chat_id,
+                        &perm_request_id,
+                        &tool_name,
+                        &tool_input_str,
+                        allow_always,
+                    )
                     .await
                     .ok()
                     .flatten()
@@ -1671,6 +1688,24 @@ impl ReplyRouter {
     }
 }
 
+/// Determine whether an IM approval card should expose an "always allow" choice.
+/// Returns false when the runtime explicitly suppresses always-allow rules or
+/// when native permissionOptions do not contain a single unambiguous `allow_always`
+/// option (0 options or multiple distinct scopes that coarse IM replies cannot pick).
+fn approval_allows_always(payload: &Value) -> bool {
+    if payload["suppressAlwaysAllowRule"].as_bool() == Some(true) {
+        return false;
+    }
+    if let Some(options) = payload["permissionOptions"].as_array() {
+        let allow_always_count = options
+            .iter()
+            .filter(|opt| opt["kind"].as_str() == Some("allow_always"))
+            .count();
+        return allow_always_count == 1;
+    }
+    true
+}
+
 /// Returned by `dispatch` when a slot reaches a terminal state.
 #[derive(Debug)]
 pub struct TerminalOutcome {
@@ -1830,6 +1865,7 @@ mod tests {
             _request_id: &str,
             _tool_name: &str,
             _tool_input: &str,
+            _allow_always: bool,
         ) -> AdapterResult<Option<String>> {
             Ok(Some("approval-id".to_string()))
         }
@@ -3546,5 +3582,40 @@ mod tests {
             restored.last_announced_context("agent:a:telegram:private:1"),
             Some(ctx)
         );
+    }
+
+    #[test]
+    fn approval_allows_always_respects_suppression_and_option_cardinality() {
+        assert!(approval_allows_always(&serde_json::json!({
+            "requestId": "r1",
+            "toolName": "Bash"
+        })));
+        assert!(!approval_allows_always(&serde_json::json!({
+            "requestId": "r2",
+            "suppressAlwaysAllowRule": true
+        })));
+        assert!(!approval_allows_always(&serde_json::json!({
+            "requestId": "r3",
+            "permissionOptions": [
+                {"kind": "allow_once", "optionId": "a1", "name": "Yes"},
+                {"kind": "reject_once", "optionId": "d1", "name": "No"}
+            ]
+        })));
+        assert!(approval_allows_always(&serde_json::json!({
+            "requestId": "r4",
+            "permissionOptions": [
+                {"kind": "allow_once", "optionId": "a1", "name": "Yes"},
+                {"kind": "allow_always", "optionId": "aa1", "name": "Always"},
+                {"kind": "reject_once", "optionId": "d1", "name": "No"}
+            ]
+        })));
+        assert!(!approval_allows_always(&serde_json::json!({
+            "requestId": "r5",
+            "permissionOptions": [
+                {"kind": "allow_always", "optionId": "ws", "name": "Always workspace"},
+                {"kind": "allow_always", "optionId": "cmd", "name": "Always command"},
+                {"kind": "reject_once", "optionId": "d1", "name": "No"}
+            ]
+        })));
     }
 }
