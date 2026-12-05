@@ -1037,6 +1037,11 @@ export default memo(function GlobalSidebar({
   const tree = (
     <WorkspaceTree
       fadeBottom={expanded}
+      showSearchTrigger={expanded}
+      searchAvailable={searchAvailable}
+      searchOpen={searchOpen}
+      onSearchOpen={handleSearchOpen}
+      onSearchPreload={() => { void loadHistorySearchOverlayContent(); }}
       projects={activeProjects}
       archivedProjects={archivedProjects}
       projectsLoading={projectsLoading}
@@ -1189,35 +1194,8 @@ export default memo(function GlobalSidebar({
 
         {/* Always shown when expanded; history search needs the desktop backend,
             so the browser preview shows it disabled instead of hiding it. */}
-        {expanded && (
-          <div className="shrink-0 px-3 pb-2 pt-3" data-global-sidebar-search-bar>
-            <button
-              type="button"
-              disabled={!searchAvailable}
-              title={searchAvailable ? undefined : t('about.desktopOnly', { ns: 'settings' })}
-              onPointerEnter={() => { void loadHistorySearchOverlayContent(); }}
-              onFocus={() => { void loadHistorySearchOverlayContent(); }}
-              onClick={handleSearchOpen}
-              aria-label={t('globalSidebar.search')}
-              aria-haspopup="dialog"
-              aria-expanded={searchOpen}
-              className={`flex h-9 w-full items-center gap-2 rounded-xl border px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 ${
-                searchOpen
-                  ? 'border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink)]'
-                  : 'border-[var(--line)] bg-[var(--paper-inset)] text-[var(--ink-muted)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-              }`}
-              data-global-sidebar-search-trigger
-            >
-              <SearchIcon className="h-4 w-4 shrink-0" />
-              <span className="min-w-0 truncate">{t('globalSidebar.searchBarPlaceholder')}</span>
-            </button>
-          </div>
-        )}
-
-        {expanded && <div className="mx-3 mb-3 mt-2 h-px shrink-0 bg-[var(--line)] opacity-70" aria-hidden="true" data-global-sidebar-divider />}
-
         <nav
-          className={`shrink-0 ${expanded ? 'flex flex-col gap-1 px-3 pb-1 pt-0' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
+          className={`shrink-0 ${expanded ? 'flex flex-col gap-1 px-3 pb-1 pt-2' : 'global-sidebar-rail-stack pb-1 pt-0'}`}
           data-global-sidebar-primary-nav
         >
           <SidebarNavButton
@@ -1601,6 +1579,11 @@ interface WorkspaceTreeProps {
   onShowStats: (session: SessionMetadata, origin?: HTMLElement | null) => void;
   onDeleteSession: (session: SessionMetadata, origin?: HTMLElement | null) => void;
   onNestedInteractionChange: (key: string, open: boolean) => void;
+  showSearchTrigger?: boolean;
+  searchAvailable?: boolean;
+  searchOpen?: boolean;
+  onSearchOpen?: () => void;
+  onSearchPreload?: () => void;
 }
 
 function WorkspaceSessionBranch({
@@ -1673,6 +1656,11 @@ function WorkspaceSessionBranch({
 
 function WorkspaceTree({
   fadeBottom,
+  showSearchTrigger = false,
+  searchAvailable = false,
+  searchOpen = false,
+  onSearchOpen,
+  onSearchPreload,
   projects,
   archivedProjects,
   projectsLoading,
@@ -1788,19 +1776,42 @@ function WorkspaceTree({
 
   return (
     <section className="relative flex h-full min-h-0 flex-col" aria-label={t('globalSidebar.workspaces')}>
-      <div className="flex h-8 shrink-0 items-center gap-1 pl-6 pr-[var(--global-sidebar-action-inset)]">
+      <div className="flex h-8 shrink-0 items-center gap-0.5 pl-6 pr-2" data-global-sidebar-workspace-header>
         <h2 className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-[var(--ink)]">
           {t('globalSidebar.workspaceSection')}
         </h2>
+        {showSearchTrigger && (
+          <Tip label={t('globalSidebar.search')} position="bottom" align="end" disabled={searchOpen || !searchAvailable}>
+            <button
+              type="button"
+              disabled={!searchAvailable}
+              title={searchAvailable ? undefined : t('about.desktopOnly', { ns: 'settings' })}
+              onPointerEnter={onSearchPreload}
+              onFocus={onSearchPreload}
+              onClick={onSearchOpen}
+              aria-label={t('globalSidebar.search')}
+              aria-haspopup="dialog"
+              aria-expanded={searchOpen}
+              className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                searchOpen
+                  ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                  : 'text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+              }`}
+              data-global-sidebar-search-trigger
+            >
+              <SearchIcon className="h-3.5 w-3.5" />
+            </button>
+          </Tip>
+        )}
         <Tip label={tLauncher('workspaceCard.more')} position="bottom" align="end" disabled={viewMenuOpen}>
           <button
             ref={viewMenuRef}
             type="button"
             onClick={() => setViewMenu(!viewMenuOpen)}
-            className="global-sidebar-action-button flex items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             aria-label={t('globalSidebar.workspaceViewOptions')}
           >
-            <MoreIcon className="h-4 w-4" />
+            <MoreIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
         <Popover
@@ -1834,7 +1845,7 @@ function WorkspaceTree({
           <button
             type="button"
             onClick={(event) => onCreateAgent(event.currentTarget)}
-            className="global-sidebar-action-button flex items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             aria-label={tLauncher('newAgentPanel.title')}
           >
             <PlusIcon className="h-3.5 w-3.5" />

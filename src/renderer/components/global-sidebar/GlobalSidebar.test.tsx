@@ -639,13 +639,14 @@ describe('GlobalSidebar rail flyout', () => {
     expect(row).not.toHaveAttribute('data-recently-created');
   });
 
-  it('still shows the search bar outside the desktop app, disabled', () => {
+  it('still shows the search trigger outside the desktop app, disabled', () => {
     mocks.forcedRail = false;
     mocks.isTauri = false;
     const { container } = renderSidebar();
 
     const search = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
-    expect(container.querySelector('[data-global-sidebar-search-bar]')).toContainElement(search);
+    expect(container.querySelector('[data-global-sidebar-search-bar]')).toBeNull();
+    expect(container.querySelector('[data-global-sidebar-workspace-header]')).toContainElement(search);
     expect(search).toBeDisabled();
     expect(search).toHaveAttribute('title', String(i18n.t('settings:about.desktopOnly')));
   });
@@ -1312,9 +1313,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'expand');
     act(() => { vi.advanceTimersByTime(200); });
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]')).toBeInTheDocument();
-    const searchBar = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
-    expect(searchBar).not.toBe(search);
-    expect(navigation.querySelector('[data-global-sidebar-search-bar]')).toContainElement(searchBar);
+    const headerSearch = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
+    expect(headerSearch).not.toBe(search);
+    expect(navigation.querySelector('[data-global-sidebar-search-bar]')).toBeNull();
+    expect(navigation.querySelector('[data-global-sidebar-workspace-header]')).toContainElement(headerSearch);
     expect(search).toHaveAttribute('aria-hidden', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
@@ -1391,7 +1393,7 @@ describe('GlobalSidebar rail flyout', () => {
     // occupy the exact pixels that used to be solid spacing below the
     // section title, instead of stacking a fade below an unchanged gap.
     const workspaceSectionHeader = screen.getByText(String(i18n.t('app:globalSidebar.workspaceSection'))).closest('div');
-    expect(workspaceSectionHeader).toHaveClass('h-8', 'pl-6', 'pr-[var(--global-sidebar-action-inset)]');
+    expect(workspaceSectionHeader).toHaveClass('h-8', 'pl-6', 'pr-2');
     // The fade must consume the spacing directly above the notification entry:
     // the expanded footer drops its top padding so the scroller edge (and the
     // fade) reach the notification button, instead of stacking an extra
@@ -1527,14 +1529,19 @@ describe('GlobalSidebar rail flyout', () => {
     const { container } = renderSidebar();
 
     const search = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
-    const bar = container.querySelector('[data-global-sidebar-search-bar]');
-    expect(bar).toContainElement(search);
-    expect(search).toHaveTextContent(String(i18n.t('app:globalSidebar.searchBarPlaceholder')));
-    expect(container.querySelector('[data-global-sidebar-workspace-region]')).not.toContainElement(search);
-    const brandRow = container.querySelector('[data-global-sidebar-brand-row]')!;
-    const nav = container.querySelector('[data-global-sidebar-primary-nav]')!;
-    expect(brandRow.compareDocumentPosition(bar!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(bar!.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = container.querySelector('[data-global-sidebar-workspace-header]')!;
+    expect(container.querySelector('[data-global-sidebar-search-bar]')).toBeNull();
+    expect(header).toContainElement(search);
+    expect(container.querySelector('[data-global-sidebar-workspace-region]')).toContainElement(search);
+    const headerButtons = [...header.querySelectorAll('button')];
+    expect(headerButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      String(i18n.t('app:globalSidebar.search')),
+      String(i18n.t('app:globalSidebar.workspaceViewOptions')),
+      String(i18n.t('launcher:newAgentPanel.title')),
+    ]);
+    for (const button of headerButtons) {
+      expect(button).toHaveClass('h-6', 'w-6');
+    }
   });
 
   it('consumes a Tag navigation intent when the search surface closes before content handles it', async () => {
