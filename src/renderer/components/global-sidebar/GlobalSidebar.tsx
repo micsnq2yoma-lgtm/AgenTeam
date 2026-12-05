@@ -125,6 +125,8 @@ const HistorySearchOverlayContent = lazy(loadHistorySearchOverlayContent);
 const WorkspaceConfigPanel = lazy(() => import('@/components/WorkspaceConfigPanel'));
 
 const SESSION_PAGE_SIZE = 5;
+export const SIDEBAR_HISTORY_FOLD_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const HISTORY_CLOCK_REFRESH_MS = 5 * 60 * 1000;
 const AUTO_RAIL_QUERY = '(max-width: 1080px)';
 const EMPTY_TAGS: SessionTag[] = [];
 const SIDEBAR_TRANSITION_MS = 200;
@@ -168,6 +170,59 @@ export function sortWorkspaceSessions(sessions: readonly SessionMetadata[]): Ses
     if (primary !== 0) return primary;
     return a.id.localeCompare(b.id);
   });
+}
+
+export interface WorkspaceSessionPartition {
+  recent: SessionMetadata[];
+  earlier: SessionMetadata[];
+}
+
+export function isHistoricalSidebarSession(
+  session: SessionMetadata,
+  nowMs: number,
+  options?: {
+    activeSessionId?: string | null;
+    activity?: ReadonlyMap<string, SessionActivity>;
+    unreadNotificationCount?: number;
+    hasActiveTabAttention?: boolean;
+  },
+): boolean {
+  if (session.pinnedAt) return false;
+  if (options?.activeSessionId && session.id === options.activeSessionId) return false;
+  if (options?.hasActiveTabAttention) return false;
+  if ((options?.unreadNotificationCount ?? 0) > 0) return false;
+  const status = options?.activity?.get(session.id);
+  if (status === 'running' || status === 'waiting_for_user') return false;
+  const lastActiveMs = session.lastActiveAt ? Date.parse(session.lastActiveAt) : Number.NaN;
+  if (!Number.isFinite(lastActiveMs)) return false;
+  return nowMs - lastActiveMs > SIDEBAR_HISTORY_FOLD_AGE_MS;
+}
+
+export function partitionWorkspaceSessions(
+  sessions: readonly SessionMetadata[],
+  nowMs: number,
+  options?: {
+    activeSessionId?: string | null;
+    activity?: ReadonlyMap<string, SessionActivity>;
+    sessionNotificationBadgeCounts?: ReadonlyMap<string, number>;
+    attentionSessionIds?: ReadonlySet<string>;
+  },
+): WorkspaceSessionPartition {
+  const recent: SessionMetadata[] = [];
+  const earlier: SessionMetadata[] = [];
+  for (const session of sessions) {
+    if (isHistoricalSidebarSession(session, nowMs, {
+      activeSessionId: options?.activeSessionId,
+      activity: options?.activity,
+      unreadNotificationCount: options?.sessionNotificationBadgeCounts?.get(session.id) ?? 0,
+      hasActiveTabAttention: options?.attentionSessionIds?.has(session.id) ?? false,
+    })) {
+      earlier.push(session);
+    } else {
+      recent.push(session);
+    }
+  }
+  return { recent, earlier };
 }
 
 export type CapabilitySection = 'skills' | 'plugins' | 'mcp';
@@ -462,7 +517,17 @@ export default memo(function GlobalSidebar({
   });
   const preferenceRef = useRef(preference);
   const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
+  const [earlierSessionLimits, setEarlierSessionLimits] = useState<Record<string, number>>({});
+  const [expandedEarlierWorkspaces, setExpandedEarlierWorkspaces] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [archivedExpanded, setArchivedExpanded] = useState(false);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, HISTORY_CLOCK_REFRESH_MS);
+    return () => window.clearInterval(interval);
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
@@ -794,6 +859,22 @@ export default memo(function GlobalSidebar({
     }));
   }, []);
 
+  const handleToggleEarlier = useCallback((project: Project) => {
+    const key = normalizeWorkspacePathIdentity(project.path);
+    setExpandedEarlierWorkspaces((current) => ({
+      ...current,
+      [key]: !current[key],
+    }));
+  }, []);
+
+  const handleLoadMoreEarlier = useCallback((project: Project, total: number) => {
+    const key = normalizeWorkspacePathIdentity(project.path);
+    setEarlierSessionLimits((current) => ({
+      ...current,
+      [key]: Math.min((current[key] ?? SESSION_PAGE_SIZE) + SESSION_PAGE_SIZE, total),
+    }));
+  }, []);
+
   const handleOpenNewAgentPanel = useCallback((origin?: HTMLElement | null) => {
     // Same child-layer contract as the other sidebar dialogs: return focus to
     // the entry inside the flyout so it stays open and the new row is visible.
@@ -1053,6 +1134,9 @@ export default memo(function GlobalSidebar({
       activeWorkspacePath={activeWorkspacePath}
       expandedWorkspaceKeys={expandedWorkspaceKeys}
       sessionLimits={sessionLimits}
+      earlierSessionLimits={earlierSessionLimits}
+      expandedEarlierWorkspaces={expandedEarlierWorkspaces}
+      nowMs={nowMs}
       showAutomationSessions={preference.showAutomationSessions}
       sessionView={preference.sessionView}
       archivedExpanded={archivedExpanded}
@@ -1060,6 +1144,8 @@ export default memo(function GlobalSidebar({
       onToggleWorkspace={handleToggleWorkspace}
       onRetryProjects={() => { void refreshConfig(); }}
       onLoadMore={handleLoadMore}
+      onToggleEarlier={handleToggleEarlier}
+      onLoadMoreEarlier={handleLoadMoreEarlier}
       onToggleArchived={() => setArchivedExpanded((value) => !value)}
       onSetSessionView={(sessionView) => updatePreference((current) => ({ ...current, sessionView }))}
       onToggleAutomation={() => updatePreference((current) => ({
@@ -1598,6 +1684,9 @@ interface WorkspaceTreeProps {
   activeWorkspacePath: string | null;
   expandedWorkspaceKeys: string[];
   sessionLimits: Record<string, number>;
+  earlierSessionLimits: Record<string, number>;
+  expandedEarlierWorkspaces: Record<string, boolean>;
+  nowMs: number;
   showAutomationSessions: boolean;
   sessionView: 'all' | 'favorites';
   archivedExpanded: boolean;
@@ -1606,6 +1695,8 @@ interface WorkspaceTreeProps {
   onToggleWorkspace: (project: Project) => void;
   onRetryProjects: () => void;
   onLoadMore: (project: Project, total: number) => void;
+  onToggleEarlier: (project: Project) => void;
+  onLoadMoreEarlier: (project: Project, total: number) => void;
   onToggleArchived: () => void;
   onSetSessionView: (view: 'all' | 'favorites') => void;
   onToggleAutomation: () => void;
@@ -1718,6 +1809,9 @@ function WorkspaceTree({
   activeWorkspacePath,
   expandedWorkspaceKeys,
   sessionLimits,
+  earlierSessionLimits,
+  expandedEarlierWorkspaces,
+  nowMs,
   showAutomationSessions,
   sessionView,
   archivedExpanded,
@@ -1726,6 +1820,8 @@ function WorkspaceTree({
   onToggleWorkspace,
   onRetryProjects,
   onLoadMore,
+  onToggleEarlier,
+  onLoadMoreEarlier,
   onToggleArchived,
   onSetSessionView,
   onToggleAutomation,
@@ -1798,6 +1894,15 @@ function WorkspaceTree({
     ? normalizeWorkspacePathIdentity(activeWorkspacePath)
     : null;
   const activeSessionId = activeTab?.view === 'chat' ? activeTab.sessionId : null;
+  const attentionSessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const tab of tabs) {
+      if (tab.view === 'chat' && tab.sessionId && (tab.isGenerating || tab.hasUnread)) {
+        ids.add(tab.sessionId);
+      }
+    }
+    return ids;
+  }, [tabs]);
 
   useEffect(() => {
     if (!activeWorkspaceKey) return;
@@ -1954,9 +2059,40 @@ function WorkspaceTree({
             {projects.map((project, index) => {
               const key = normalizeWorkspacePathIdentity(project.path);
               const sessions = sessionsByWorkspace.get(key) ?? [];
+              const { recent, earlier } = partitionWorkspaceSessions(sessions, nowMs, {
+                activeSessionId,
+                activity,
+                sessionNotificationBadgeCounts,
+                attentionSessionIds,
+              });
               const limit = sessionLimits[key] ?? SESSION_PAGE_SIZE;
+              const earlierLimit = earlierSessionLimits[key] ?? SESSION_PAGE_SIZE;
+              const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
               const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
               const isActiveWorkspaceContext = activeWorkspaceKey === key;
+              const renderSessionRow = (session: SessionMetadata) => (
+                <SessionRow
+                  key={session.id}
+                  session={session}
+                  project={project}
+                  activity={activity.get(session.id)}
+                  active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
+                  tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
+                  unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
+                  deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
+                  onOpen={() => onOpenSession(session, project)}
+                  onToggleFavorite={() => onToggleFavorite(session)}
+                  onTogglePin={() => onToggleSessionPin(session)}
+                  onRenameSession={onRenameSession}
+                  onCopySessionId={() => onCopySessionId(session)}
+                  onShowStats={(origin) => onShowStats(session, origin)}
+                  onDelete={(origin) => onDeleteSession(session, origin)}
+                  onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
+                  onSessionUpdated={taskCenterData.actions.applySessionMetadata}
+                  onGlobalTagChange={taskCenterData.actions.refreshSessions}
+                  onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
+                />
+              );
               return (
                 <div
                   key={project.id}
@@ -1983,71 +2119,89 @@ function WorkspaceTree({
                     onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
                   />
                   <WorkspaceSessionBranch expanded={expandedSet.has(key)}>
-                      {workspaceSessionState?.isLoading && sessions.length === 0 ? (
-                        <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
-                          {[0, 1, 2].map((item) => (
-                            <div key={item} className="h-8" aria-hidden="true" />
-                          ))}
-                        </div>
-                      ) : (
-                        <>
-                          {workspaceSessionState?.error && (
-                            <div className="my-1 rounded-lg border border-dashed border-[var(--line)] px-3 py-2">
-                              <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
-                                <AlertIcon className="h-3.5 w-3.5" />
-                                <span className="min-w-0 flex-1 truncate">{workspaceSessionState.error}</span>
+                    {workspaceSessionState?.isLoading && sessions.length === 0 ? (
+                      <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
+                        {[0, 1, 2].map((item) => (
+                          <div key={item} className="h-8" aria-hidden="true" />
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        {workspaceSessionState?.error && (
+                          <div className="my-1 rounded-lg border border-dashed border-[var(--line)] px-3 py-2">
+                            <div className="flex items-center gap-2 text-xs text-[var(--warning)]">
+                              <AlertIcon className="h-3.5 w-3.5" />
+                              <span className="min-w-0 flex-1 truncate">{workspaceSessionState.error}</span>
+                              <button
+                                type="button"
+                                onClick={() => ensureWorkspaceSessions([project.path], true)}
+                                className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
+                                aria-label={tLauncher('rightRail.retry')}
+                              >
+                                <RefreshIcon className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {sessions.length === 0 && !workspaceSessionState?.error ? (
+                          <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
+                            {sessionView === 'favorites'
+                              ? tLauncher('rightRail.emptyFavorites')
+                              : t('globalSidebar.emptyWorkspaceSessions')}
+                          </p>
+                        ) : (
+                          <>
+                            {recent.slice(0, limit).map(renderSessionRow)}
+                            {limit < recent.length && (
+                              <button
+                                type="button"
+                                onClick={() => onLoadMore(project, recent.length)}
+                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                data-global-sidebar-load-more
+                              >
+                                <ChevronDownIcon className="h-3.5 w-3.5" />
+                                {t('globalSidebar.loadMore')}
+                              </button>
+                            )}
+                            {earlier.length > 0 && (
+                              <div className={recent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                                 <button
                                   type="button"
-                                  onClick={() => ensureWorkspaceSessions([project.path], true)}
-                                  className="rounded-md p-1 hover:bg-[var(--paper-inset)]"
-                                  aria-label={tLauncher('rightRail.retry')}
+                                  onClick={() => onToggleEarlier(project)}
+                                  aria-expanded={earlierExpanded}
+                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                  data-global-sidebar-earlier-toggle
                                 >
-                                  <RefreshIcon className="h-3.5 w-3.5" />
+                                  <ChevronRightIcon
+                                    className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+                                      earlierExpanded ? 'rotate-90' : ''
+                                    }`}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
+                                  <span className="shrink-0 text-xs tabular-nums text-[var(--ink-subtle)]">{earlier.length}</span>
                                 </button>
+                                {earlierExpanded && (
+                                  <div data-global-sidebar-earlier-list>
+                                    {earlier.slice(0, earlierLimit).map(renderSessionRow)}
+                                    {earlierLimit < earlier.length && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onLoadMoreEarlier(project, earlier.length)}
+                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                        data-global-sidebar-earlier-load-more
+                                      >
+                                        <ChevronDownIcon className="h-3.5 w-3.5" />
+                                        {t('globalSidebar.loadMore')}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                               </div>
-                            </div>
-                          )}
-                          {sessions.length === 0 && !workspaceSessionState?.error ? (
-                            <p className="px-3 py-2 text-xs text-[var(--ink-muted)]/70">
-                              {sessionView === 'favorites'
-                                ? tLauncher('rightRail.emptyFavorites')
-                                : t('globalSidebar.emptyWorkspaceSessions')}
-                            </p>
-                          ) : sessions.slice(0, limit).map((session) => (
-                            <SessionRow
-                              key={session.id}
-                              session={session}
-                              project={project}
-                              activity={activity.get(session.id)}
-                              active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
-                              tags={taskCenterData.sessionTagsMap.get(session.id) ?? EMPTY_TAGS}
-                              unreadNotificationCount={sessionNotificationBadgeCounts?.get(session.id) ?? 0}
-                              deleteProtected={taskCenterData.deleteProtectedSessionIds.has(session.id)}
-                              onOpen={() => onOpenSession(session, project)}
-                              onToggleFavorite={() => onToggleFavorite(session)}
-                              onTogglePin={() => onToggleSessionPin(session)}
-                              onRenameSession={onRenameSession}
-                              onCopySessionId={() => onCopySessionId(session)}
-                              onShowStats={(origin) => onShowStats(session, origin)}
-                              onDelete={(origin) => onDeleteSession(session, origin)}
-                              onSessionMutationStart={taskCenterData.actions.beginSessionMetadataMutation}
-                              onSessionUpdated={taskCenterData.actions.applySessionMetadata}
-                              onGlobalTagChange={taskCenterData.actions.refreshSessions}
-                              onMenuOpenChange={(open) => onNestedInteractionChange(`session:${session.id}`, open)}
-                            />
-                          ))}
-                          {limit < sessions.length && (
-                            <button
-                              type="button"
-                              onClick={() => onLoadMore(project, sessions.length)}
-                              className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-                            >
-                              <ChevronDownIcon className="h-3.5 w-3.5" />
-                              {t('globalSidebar.loadMore')}
-                            </button>
-                          )}
-                        </>
-                      )}
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
                   </WorkspaceSessionBranch>
                 </div>
               );
