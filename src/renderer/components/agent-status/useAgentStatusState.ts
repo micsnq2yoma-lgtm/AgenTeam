@@ -17,6 +17,7 @@ import {
 } from '@/components/tools/subagentActivity';
 import { getEffectiveTodoWriteTodos } from '@/utils/todoWriteState';
 import { accumulateTaskTodos, isTaskTodoTool, type TaskToolCall } from '@/utils/taskTodoState';
+import { effectiveToolInput } from '@/utils/effectiveToolInput';
 import {
   BACKGROUND_TASK_STATUS_EVENT,
   collectCompletedBackgroundToolIdsFromHistory,
@@ -101,7 +102,8 @@ export function useAgentStatusState(
 
         if (tool.name === 'TodoWrite') {
           // result 优先，input 作为 streaming-period fallback。
-          const source = getEffectiveTodoWriteTodos(tool);
+          // 历史恢复的块可能只有 inputJson，没有 parsedInput。
+          const source = getEffectiveTodoWriteTodos({ ...tool, parsedInput: effectiveToolInput(tool) });
           if (source && Array.isArray(source)) {
             todos = source.map((t, idx) => ({
               content: t.content,
@@ -114,7 +116,9 @@ export function useAgentStatusState(
         }
 
         if (isTaskTodoTool(tool.name)) {
-          taskCalls.push({ name: tool.name, parsedInput: tool.parsedInput, result: tool.result });
+          // 历史恢复的 TaskUpdate 只有 inputJson；只读 parsedInput 会丢掉 taskId/status，
+          // 导致已完成的任务在重新打开会话后仍显示为未完成。
+          taskCalls.push({ name: tool.name, parsedInput: effectiveToolInput(tool), result: tool.result });
           continue;
         }
 
