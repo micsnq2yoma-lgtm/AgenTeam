@@ -166,12 +166,12 @@ export default function AccountEntry({
       </span>
       {expanded && (
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-tight text-[var(--ink)]">
+          <span className="block truncate text-sm font-medium leading-tight text-[var(--ink)]">
             {primaryLabel}
           </span>
           {secondaryLabel && (
             <span
-              className={`mt-0.5 block truncate text-[11px] leading-tight ${
+              className={`mt-0.5 block truncate text-xs leading-tight ${
                 needsRelogin ? 'text-[var(--warning)]' : 'text-[var(--ink-muted)]'
               }`}
             >
