@@ -192,8 +192,11 @@ import {
 } from './usage-utils';
 import {
   EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
-  externalRuntimeWatchdogTimeoutMs,
   estimatedContextTokensFromMessages,
+  formatExternalWatchdogTimeoutError,
+  resolveExternalWatchdogBudget,
+  type ActiveExternalToolWatchdogEntry,
+  type ExternalWatchdogDecision,
 } from './external-watchdog-policy';
 import { observedContextTokens } from '../utils/context-occupancy';
 import { computeContextUsage } from '../../shared/contextUsage';
@@ -1451,6 +1454,11 @@ function resetModuleState(): void {
     clearInterval(watchdogTimer);
     watchdogTimer = null;
   }
+  activeWatchdogTools.clear();
+  currentWatchdogDecision = {
+    timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
+    reason: 'default',
+  };
   currentWatchdogTimeoutMs = EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS;
   externalWatchdog.setTimeoutMs(EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS);
   resetExternalRuntimeConfigState();
@@ -2284,6 +2292,11 @@ const externalWatchdog = new InactivityWatchdog({
   timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
   intervalMs: WATCHDOG_INTERVAL_MS,
 });
+const activeWatchdogTools = new Map<string, ActiveExternalToolWatchdogEntry>();
+let currentWatchdogDecision: ExternalWatchdogDecision = {
+  timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
+  reason: 'default',
+};
 let currentWatchdogTimeoutMs = EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS;
 
 function usageForWatchdogBudget(): MessageUsage | null {
@@ -2310,19 +2323,30 @@ function refreshWatchdogTimeout(): void {
   const runtimeType =
     getExternalActiveRuntime()?.type ?? getCurrentRuntimeType();
   const usageForBudget = usageForWatchdogBudget();
-  const nextTimeoutMs = externalRuntimeWatchdogTimeoutMs(
+  const nextDecision = resolveExternalWatchdogBudget(
     runtimeType,
     usageForBudget,
+    activeWatchdogTools.values(),
   );
-  if (nextTimeoutMs === currentWatchdogTimeoutMs) return;
+  const changed =
+    nextDecision.timeoutMs !== currentWatchdogTimeoutMs ||
+    nextDecision.reason !== currentWatchdogDecision.reason ||
+    nextDecision.activeToolName !== currentWatchdogDecision.activeToolName;
+  currentWatchdogDecision = nextDecision;
+  if (!changed) return;
 
-  currentWatchdogTimeoutMs = nextTimeoutMs;
-  externalWatchdog.setTimeoutMs(nextTimeoutMs);
+  const timeoutChanged = nextDecision.timeoutMs !== currentWatchdogTimeoutMs;
+  currentWatchdogTimeoutMs = nextDecision.timeoutMs;
+  externalWatchdog.setTimeoutMs(nextDecision.timeoutMs);
+  if (!timeoutChanged) return;
 
-  const minutes = Math.round(nextTimeoutMs / 60_000);
+  const minutes = Math.round(nextDecision.timeoutMs / 60_000);
   const tokens = observedContextTokens(usageForBudget);
+  const toolSuffix = nextDecision.activeToolName
+    ? ` tool=${nextDecision.activeToolName}`
+    : '';
   console.log(
-    `[external-session] Watchdog: timeout adjusted to ${minutes} minutes for ${runtimeType} contextTokens=${tokens}`,
+    `[external-session] Watchdog: timeout adjusted to ${minutes} minutes for ${runtimeType} reason=${nextDecision.reason}${toolSuffix} contextTokens=${tokens}`,
   );
 }
 
@@ -2335,6 +2359,7 @@ function resetWatchdog(): void {
   watchdogTimer = setInterval(() => {
     clearWatchdogIfDispatchSettled();
     if (!watchdogTimer) return;
+    refreshWatchdogTimeout();
     const { fire, suspendedMs } = externalWatchdog.evaluateTick();
     if (suspendedMs > 0) {
       console.log(
@@ -2351,14 +2376,18 @@ function resetWatchdog(): void {
       return;
     }
     if (!fire) return;
-    clearWatchdog();
+    const firedDecision = currentWatchdogDecision;
     const minutes = Math.round(currentWatchdogTimeoutMs / 60_000);
+    clearWatchdog();
+    const toolSuffix = firedDecision.activeToolName
+      ? ` (reason=${firedDecision.reason}, tool=${firedDecision.activeToolName})`
+      : '';
     console.error(
-      `[external-session] Watchdog: no runtime activity for ${minutes} minutes of active time, killing process`,
+      `[external-session] Watchdog: no runtime activity for ${minutes} minutes of active time${toolSuffix}, killing process`,
     );
     void stopExternalSession({
       reason: 'failure',
-      error: `External runtime timed out (no activity for ${minutes} minutes). Work did not complete. Continue or retry to resume.`,
+      error: formatExternalWatchdogTimeoutError(minutes, firedDecision),
     });
   }, WATCHDOG_INTERVAL_MS);
   watchdogTimer.unref?.();
@@ -2369,6 +2398,13 @@ function clearWatchdog(): void {
     clearInterval(watchdogTimer);
     watchdogTimer = null;
   }
+  activeWatchdogTools.clear();
+  currentWatchdogDecision = {
+    timeoutMs: EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS,
+    reason: 'default',
+  };
+  currentWatchdogTimeoutMs = EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS;
+  externalWatchdog.setTimeoutMs(EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS);
 }
 
 /** A consumed steer may still own dispatch after its turn has completed. */
@@ -2403,6 +2439,8 @@ function beginExternalTurnTrace(
   firstThinkingDeltaTraceEmitted = false;
   firstTextDeltaTraceEmitted = false;
   activeToolTraceStarts.clear();
+  activeWatchdogTools.clear();
+  refreshWatchdogTimeout();
   emitPerfTrace({
     trace: 'turn',
     phase: 'turn_start',
@@ -2501,6 +2539,8 @@ function clearExternalTurnTrace(): void {
   firstThinkingDeltaTraceEmitted = false;
   firstTextDeltaTraceEmitted = false;
   activeToolTraceStarts.clear();
+  activeWatchdogTools.clear();
+  refreshWatchdogTimeout();
 }
 
 // ─── Turn outcome tracking (stale text protection for cron/heartbeat) ───
@@ -9424,6 +9464,13 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         handleSubagentToolUseStart(event.subAgent.parentToolUseId, event);
         break;
       }
+      activeWatchdogTools.set(event.toolUseId, {
+        toolUseId: event.toolUseId,
+        toolName: event.toolName,
+        startedAt: Date.now(),
+        hint: event.watchdogHint,
+      });
+      refreshWatchdogTimeout();
       closePendingThinkingProjection();
       flushPendingText('mirror-completed-block'); // Close any open text block before tool use
       if (!presentation)
@@ -9575,6 +9622,9 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     }
 
     case 'tool_result': {
+      if (activeWatchdogTools.delete(event.toolUseId)) {
+        refreshWatchdogTimeout();
+      }
       const product = getExternalProductContent();
       const target = product?.tool(event.toolUseId);
       if (target) {

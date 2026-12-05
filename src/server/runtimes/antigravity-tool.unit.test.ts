@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { resolveFilePatchRenderModel } from '../../shared/toolDisplay/filePatch';
-import { antigravityToolResult, presentAntigravityTool, productMcpToolName } from './antigravity-tool';
+import {
+  antigravityToolResult,
+  antigravityToolWatchdogHint,
+  presentAntigravityTool,
+  productMcpToolName,
+} from './antigravity-tool';
 
 describe('Antigravity tool presentation', () => {
   it('maps the native file range and delegation fields to common cards', () => {
@@ -75,5 +80,31 @@ describe('Antigravity tool presentation', () => {
       toolCallId: 'unknown', name: 'novel_tool', title: 'Title contains a path', rawInput: ['detail'],
     })).toMatchObject({ toolName: 'Tool', input: { native_name: 'novel_tool', title: 'Title contains a path', arguments: ['detail'] } });
     expect(antigravityToolResult({ toolCallId: 'unknown', status: 'completed' }, 'Tool')).toMatchObject({ result: '' });
+  });
+
+  it('derives timer watchdog hints for Antigravity schedule calls', () => {
+    expect(antigravityToolWatchdogHint({
+      toolCallId: 'sched-1',
+      title: 'Run schedule',
+      rawInput: { DurationSeconds: 1200, Prompt: 'check CI' },
+    })).toEqual({ kind: 'timer', durationMs: 1_200_000 });
+
+    expect(antigravityToolWatchdogHint({
+      toolCallId: 'sched-cron',
+      name: 'schedule',
+      rawInput: { CronExpression: '*/15 * * * *', Prompt: 'poll' },
+    })).toEqual({ kind: 'timer', recurring: true });
+
+    expect(antigravityToolWatchdogHint({
+      toolCallId: 'sched-empty',
+      name: 'schedule',
+      rawInput: { DurationSeconds: 0 },
+    })).toEqual({ kind: 'timer' });
+
+    expect(antigravityToolWatchdogHint({
+      toolCallId: 'bash-1',
+      name: 'run_command',
+      rawInput: { CommandLine: 'npm test' },
+    })).toBeUndefined();
   });
 });
