@@ -1,9 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
 /**
- * AgenTeam Hub account. Rust owns the credentials (keychain) and every Hub
- * request; the Renderer only drives login and reads this status — it never
- * sees a token. Contract: AgenTeam-Protocol hub-api/auth.openapi.yaml.
+ * The AgenTeam account, served by the official AgenTeam Hub. Rust owns the
+ * credentials (keychain), the fixed Hub URL and every Hub request; the Renderer
+ * only drives login and reads this status — it never sees a token.
+ * Contract: AgenTeam-Protocol hub-api/auth.openapi.yaml.
  */
 export type HubAccountState = 'signedOut' | 'signedIn' | 'needsRelogin';
 export type HubLoginKind = 'sms' | 'email';
@@ -19,6 +20,11 @@ export interface HubAccountStatus {
   userId: string | null;
   deviceId: string | null;
   identities: HubIdentity[];
+  displayName: string | null;
+  /** Hex SHA-256 of the avatar; load the image with `getHubAvatar`. */
+  avatarSha256: string | null;
+  /** Changes whenever the signed-in account changes (login, logout, relogin). */
+  generation: number;
 }
 
 export interface HubCodeSent {
@@ -41,9 +47,6 @@ export function isHubAccountError(value: unknown): value is HubAccountError {
 
 export const getHubAccountStatus = () => invoke<HubAccountStatus>('cmd_hub_account_status');
 
-export const setHubBaseUrl = (baseUrl: string | null) =>
-  invoke<HubAccountStatus>('cmd_hub_set_base_url', { baseUrl });
-
 export const sendHubCode = (kind: HubLoginKind, identifier: string) =>
   invoke<HubCodeSent>('cmd_hub_send_code', { kind, identifier });
 
@@ -51,6 +54,20 @@ export const verifyHubCode = (kind: HubLoginKind, identifier: string, code: stri
   invoke<HubAccountStatus>('cmd_hub_verify_code', { kind, identifier, code });
 
 export const logoutHub = () => invoke<HubAccountStatus>('cmd_hub_logout');
+
+export const refreshHubProfile = () => invoke<HubAccountStatus>('cmd_hub_refresh_profile');
+
+/** `null` or blank clears the display name. */
+export const updateHubProfile = (displayName: string | null) =>
+  invoke<HubAccountStatus>('cmd_hub_update_profile', { displayName });
+
+/** Rust reads, crops and uploads the image at `path`. */
+export const setHubAvatar = (path: string) => invoke<HubAccountStatus>('cmd_hub_set_avatar', { path });
+
+export const clearHubAvatar = () => invoke<HubAccountStatus>('cmd_hub_clear_avatar');
+
+/** The avatar as a `data:` URL, or `null`. */
+export const getHubAvatar = () => invoke<string | null>('cmd_hub_avatar');
 
 // ------------------------------------------------------------- team Skills
 

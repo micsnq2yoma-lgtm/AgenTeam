@@ -27,14 +27,13 @@ describe('App Shell chrome contract', () => {
     expect(sidebarLayer).toBeLessThan(layer(searchOverlay));
   });
 
-  it('leaves no empty account line in the expanded sidebar footer', () => {
-    // The fork has no account entry; an expanded account row would only reserve blank space.
+  it('puts the AgenTeam account entry in the sidebar footer row beside the Bell', () => {
     const sidebar = source('src/renderer/components/global-sidebar/GlobalSidebar.tsx');
     const css = source('src/renderer/index.css');
     const row = sidebar.slice(sidebar.indexOf('data-global-sidebar-account-row'), sidebar.indexOf('</aside>'));
-    expect(row).not.toMatch(/AccountEntry|data-global-account-trigger/);
-    expect(css).toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-account-row \{\s*height: 0;/);
-    expect(css).toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-notification-slot \{\s*top: calc\(-1 \* var\(--global-sidebar-action-size\)\);/);
+    expect(row).toMatch(/<AccountEntry/);
+    // The row keeps its height in both modes, so the Bell never jumps.
+    expect(css).not.toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-account-row \{\s*height: 0;/);
   });
 
   it('keeps Runtime switching in model selection and never gates send on input chrome', () => {

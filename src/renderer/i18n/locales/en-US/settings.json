@@ -25,7 +25,7 @@
       "shortcuts": "Shortcut keys",
       "about": "Version",
       "developer": "Developer",
-      "hubAccount": "Team account",
+      "hubAccount": "AgenTeam account",
       "mailAccounts": "Mail accounts"
     }
   },
@@ -2289,27 +2289,22 @@
     "revokeSpeechConsent": "Withdraw permission to upload audio for transcription",
     "speechConsentRevoked": "Audio upload permission withdrawn",
     "speechConsentSaveFailed": "Could not save your permission setting. Please try again.",
-    "intro": "Sign in to your team's AgenTeam Hub to install required team skills automatically and receive updates. Model API keys, mail credentials and other secrets stay on this computer.",
-    "urlLabel": "Hub address",
-    "urlHint": "Ask your team admin, e.g. https://hub.example.com.",
-    "save": "Save",
-    "urlSaved": "Hub address saved",
-    "urlChangeSignsOut": "Changing the Hub address signs you out.",
-    "loadFailed": "Could not read the team account status",
-    "accountTitle": "Team account",
+    "intro": "Sign in to your AgenTeam account to show your name and avatar in the sidebar, use cloud transcription and install required team skills automatically. Model API keys, mail credentials and other secrets stay on this computer.",
+    "loadFailed": "Could not read the account status",
+    "accountTitle": "AgenTeam account",
     "signedInTitle": "Signed in",
     "phone": "Phone",
     "email": "Email",
     "logout": "Sign out",
-    "signedOutToast": "Signed out of the team account",
-    "loginTitle": "Sign in to your team account",
+    "signedOutToast": "Signed out of your AgenTeam account",
+    "loginTitle": "Sign in to AgenTeam",
     "needsRelogin": "Your sign-in has expired. Request a new code to sign in again.",
     "methodLabel": "Sign-in method",
     "sendCode": "Send code",
     "resendIn": "Resend in {{seconds}}s",
     "codeLabel": "Verification code",
     "login": "Sign in",
-    "signedIn": "Signed in to the team account",
+    "signedIn": "Signed in to AgenTeam",
     "codeSentSms": "If this number is invited, a code is on its way by SMS",
     "codeSentEmail": "If this address is invited, a code is on its way by email",
     "errors": {
@@ -2321,10 +2316,8 @@
       "unsupported_phone_region": "Only mainland China mobile numbers are supported",
       "invalid_email": "Not a valid email address",
       "upstream_unavailable": "The SMS or mail service is unavailable. Try again later.",
-      "network": "Cannot reach Hub. Check your network or proxy.",
-      "invalid_base_url": "The Hub address must be an https:// domain",
+      "network": "Cannot reach the AgenTeam server. Check your network or proxy.",
       "keychain_unavailable": "Could not write to the system keychain; sign-in was not saved",
-      "not_configured": "Enter the Hub address first",
       "generic": "Something went wrong. Try again later."
     },
     "skills": {
@@ -2426,6 +2419,31 @@
       "invalid_account": "The account details are incomplete or invalid (names use letters, digits, - and _).",
       "drafts_mailbox_not_found": "Signed in, but no Drafts folder was found, so saving reply drafts would fail. Check that the mailbox has a Drafts folder.",
       "generic": "Something went wrong. Try again."
+    }
+  },
+  "account": {
+    "signIn": "Sign in",
+    "signInAgain": "Sign in again",
+    "needsReloginHint": "Your sign-in has expired. Click to sign in again.",
+    "menu": "Account menu",
+    "editProfile": "Edit profile",
+    "settings": "Account settings",
+    "displayName": "Display name",
+    "displayNamePlaceholder": "Your phone or email is shown when unset",
+    "displayNameHint": "Up to {{max}} characters; leave empty to clear",
+    "changeAvatar": "Change avatar",
+    "removeAvatar": "Remove avatar",
+    "imageFilter": "Images",
+    "avatarSaved": "Avatar updated",
+    "nameSaved": "Display name saved",
+    "close": "Close",
+    "saveName": "Save",
+    "profileErrors": {
+      "invalid_profile": "Display names must be 1–32 characters without control characters",
+      "invalid_avatar": "This image cannot be used. Try a PNG, JPEG or WebP.",
+      "payload_too_large": "The image is too large",
+      "network": "Cannot reach the AgenTeam server. Check your network or proxy.",
+      "needs_relogin": "Your sign-in has expired. Sign in again."
     }
   }
 }

@@ -25,7 +25,7 @@
       "shortcuts": "快捷按键",
       "about": "软件版本",
       "developer": "开发者",
-      "hubAccount": "团队账号",
+      "hubAccount": "AgenTeam 账号",
       "mailAccounts": "邮箱账号"
     }
   },
@@ -2289,27 +2289,22 @@
     "revokeSpeechConsent": "撤回云转写音频上传授权",
     "speechConsentRevoked": "已撤回音频上传授权",
     "speechConsentSaveFailed": "无法保存授权设置，请重试。",
-    "intro": "登录团队的 AgenTeam Hub 后，可以自动安装团队必装的技能并接收更新。模型 API、邮箱等密钥仍只保存在本机。",
-    "urlLabel": "Hub 地址",
-    "urlHint": "向团队管理员索取，例如 https://hub.example.com。",
-    "save": "保存",
-    "urlSaved": "Hub 地址已保存",
-    "urlChangeSignsOut": "更换 Hub 地址会退出当前登录。",
-    "loadFailed": "无法读取团队账号状态",
-    "accountTitle": "团队账号",
+    "intro": "登录 AgenTeam 账号后，可以在侧栏显示你的昵称和头像，使用云转写，并自动安装团队必装的技能。模型 API、邮箱等密钥仍只保存在本机。",
+    "loadFailed": "无法读取账号状态",
+    "accountTitle": "AgenTeam 账号",
     "signedInTitle": "已登录",
     "phone": "手机号",
     "email": "邮箱",
     "logout": "退出登录",
-    "signedOutToast": "已退出团队账号",
-    "loginTitle": "登录团队账号",
+    "signedOutToast": "已退出 AgenTeam 账号",
+    "loginTitle": "登录 AgenTeam 账号",
     "needsRelogin": "登录已失效，请重新获取验证码登录。",
     "methodLabel": "登录方式",
     "sendCode": "获取验证码",
     "resendIn": "{{seconds}} 秒后重发",
     "codeLabel": "验证码",
     "login": "登录",
-    "signedIn": "已登录团队账号",
+    "signedIn": "已登录 AgenTeam 账号",
     "codeSentSms": "如果该手机号已受邀，验证码短信正在发送",
     "codeSentEmail": "如果该邮箱已受邀，验证码邮件正在发送",
     "errors": {
@@ -2321,10 +2316,8 @@
       "unsupported_phone_region": "仅支持中国大陆手机号",
       "invalid_email": "邮箱格式不正确",
       "upstream_unavailable": "短信或邮件服务暂时不可用，请稍后再试",
-      "network": "无法连接 Hub，请检查网络或代理",
-      "invalid_base_url": "Hub 地址须为 https:// 开头的域名",
+      "network": "无法连接 AgenTeam 服务器，请检查网络或代理",
       "keychain_unavailable": "无法写入系统钥匙串，登录未保存",
-      "not_configured": "请先填写 Hub 地址",
       "generic": "操作失败，请稍后再试"
     },
     "skills": {
@@ -2426,6 +2419,31 @@
       "invalid_account": "账号信息不完整或格式不正确（名称只能用字母、数字、- 和 _）。",
       "drafts_mailbox_not_found": "登录成功，但找不到草稿箱，保存回复草稿会失败。请在邮箱里确认草稿箱存在。",
       "generic": "操作失败，请重试。"
+    }
+  },
+  "account": {
+    "signIn": "登录",
+    "signInAgain": "重新登录",
+    "needsReloginHint": "登录已失效，点击重新登录",
+    "menu": "账号菜单",
+    "editProfile": "编辑资料",
+    "settings": "账号设置",
+    "displayName": "昵称",
+    "displayNamePlaceholder": "未设置时显示手机号或邮箱",
+    "displayNameHint": "最多 {{max}} 个字符，留空则清除",
+    "changeAvatar": "更换头像",
+    "removeAvatar": "移除头像",
+    "imageFilter": "图片",
+    "avatarSaved": "头像已更新",
+    "nameSaved": "昵称已保存",
+    "close": "关闭",
+    "saveName": "保存",
+    "profileErrors": {
+      "invalid_profile": "昵称须为 1–32 个字符，且不能包含控制字符",
+      "invalid_avatar": "无法使用这张图片，请换一张 PNG、JPEG 或 WebP",
+      "payload_too_large": "图片太大",
+      "network": "无法连接 AgenTeam 服务器，请检查网络或代理",
+      "needs_relogin": "登录已失效，请重新登录"
     }
   }
 }

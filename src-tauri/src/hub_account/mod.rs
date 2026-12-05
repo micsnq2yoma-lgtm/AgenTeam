@@ -1,10 +1,11 @@
-//! AgenTeam Hub account (client side).
+//! The AgenTeam account (client side), served by the official AgenTeam Hub.
 //!
-//! Rust owns the whole fact "who is logged in to Hub": the URL, the credential
-//! state and the tokens. The Renderer drives login through the commands below and
-//! receives [`types::HubAccountStatus`] (never a token) via the
+//! Rust owns the whole fact "who is signed in": the fixed Hub URL, the credential
+//! state, the tokens and the cached profile. The Renderer drives login through the
+//! commands below and receives [`types::HubAccountStatus`] (never a token) via the
 //! `hub-account:changed` event. See specs/tech_docs/hub_account.md.
 
+mod avatar;
 mod manager;
 pub mod skills;
 mod store;
@@ -21,12 +22,37 @@ use skills::{HubSkills, HubSkillsState};
 use types::{codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind};
 
 pub const CHANGED_EVENT: &str = "hub-account:changed";
+/// The official AgenTeam Hub.
+pub const OFFICIAL_HUB_URL: &str = "https://api.agenteamhub.com";
+/// Developer override: compile-time for any build, runtime only in debug builds.
+const HUB_URL_ENV: &str = "AGENTEAM_HUB_BASE_URL";
 pub const SKILLS_CHANGED_EVENT: &str = "hub-skills:changed";
 /// How often a signed-in client re-checks the team catalog.
 const SKILLS_SYNC_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 static MANAGER: OnceLock<Arc<HubAccountManager>> = OnceLock::new();
 static SKILLS: OnceLock<Arc<HubSkills>> = OnceLock::new();
+
+/// The Hub this build talks to. An invalid override falls back to the official
+/// Hub rather than leaving the account unusable.
+fn resolve_hub_url() -> String {
+    let compiled = option_env!("AGENTEAM_HUB_BASE_URL").map(str::to_string);
+    let runtime = if cfg!(debug_assertions) {
+        std::env::var(HUB_URL_ENV).ok()
+    } else {
+        None
+    };
+    for candidate in [runtime, compiled].into_iter().flatten() {
+        match manager::normalize_base_url(&candidate) {
+            Ok(url) => {
+                crate::ulog_info!("[hub-account] using Hub override {}", url);
+                return url;
+            }
+            Err(_) => crate::ulog_warn!("[hub-account] ignoring invalid {}", HUB_URL_ENV),
+        }
+    }
+    OFFICIAL_HUB_URL.to_string()
+}
 
 fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     let path = store::default_file_path()
@@ -38,6 +64,11 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
     let builder = reqwest::Client::builder();
     let http = crate::proxy_config::build_client_with_proxy(
         builder
+            .user_agent(format!(
+                "AgenTeam/{} ({})",
+                env!("CARGO_PKG_VERSION"),
+                manager::platform()
+            ))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30)),
@@ -59,8 +90,14 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
         Arc::new(store::OsKeychainVault),
         http,
         manager::system_clock(),
-        manager::device_name(),
-        manager::platform(),
+        resolve_hub_url(),
+        manager::DeviceInfo {
+            name: manager::device_name(),
+            platform: manager::platform(),
+            // Without a stable id the login still works; Hub just cannot fold
+            // this installation's earlier devices into one.
+            client_id: crate::device_identity::get_or_create_device_id().ok(),
+        },
         Some(on_change),
     ))
 }
@@ -89,13 +126,6 @@ pub async fn cmd_hub_account_status() -> Result<HubAccountStatus, HubAccountErro
 }
 
 #[tauri::command]
-pub async fn cmd_hub_set_base_url(
-    base_url: Option<String>,
-) -> Result<HubAccountStatus, HubAccountError> {
-    ready().await?.set_base_url(base_url.as_deref()).await
-}
-
-#[tauri::command]
 pub async fn cmd_hub_send_code(
     kind: LoginKind,
     identifier: String,
@@ -115,6 +145,56 @@ pub async fn cmd_hub_verify_code(
 #[tauri::command]
 pub async fn cmd_hub_logout() -> Result<HubAccountStatus, HubAccountError> {
     ready().await?.logout().await
+}
+
+/// Re-read identities and profile (e.g. when the account menu opens).
+#[tauri::command]
+pub async fn cmd_hub_refresh_profile() -> Result<HubAccountStatus, HubAccountError> {
+    ready().await?.refresh_profile().await
+}
+
+#[tauri::command]
+pub async fn cmd_hub_update_profile(
+    display_name: Option<String>,
+) -> Result<HubAccountStatus, HubAccountError> {
+    ready()
+        .await?
+        .update_display_name(display_name.as_deref())
+        .await
+}
+
+/// Upload the image at `path` (a file the user picked) as the avatar. Rust reads
+/// and normalizes it; the Renderer never handles image bytes.
+#[tauri::command]
+pub async fn cmd_hub_set_avatar(path: String) -> Result<HubAccountStatus, HubAccountError> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let path = std::path::PathBuf::from(path);
+        let too_large = std::fs::metadata(&path)
+            .map(|m| m.len() > avatar::MAX_SOURCE_BYTES)
+            .unwrap_or(false);
+        if too_large {
+            return Err(HubAccountError::new(
+                codes::INVALID_AVATAR,
+                "图片太大（上限 20 MB）",
+            ));
+        }
+        std::fs::read(&path)
+            .map_err(|_| HubAccountError::new(codes::INVALID_AVATAR, "无法读取这张图片"))
+    })
+    .await
+    .map_err(|_| HubAccountError::new(codes::INTERNAL, "头像处理失败"))??;
+    ready().await?.set_avatar_from_image(bytes).await
+}
+
+#[tauri::command]
+pub async fn cmd_hub_clear_avatar() -> Result<HubAccountStatus, HubAccountError> {
+    ready().await?.clear_avatar().await
+}
+
+/// The current avatar as a `data:` URL, or `null` when there is none.
+#[tauri::command]
+pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
+    ready().await?.avatar_data_url().await
 }
 
 fn build_skills() -> Result<HubSkills, HubAccountError> {

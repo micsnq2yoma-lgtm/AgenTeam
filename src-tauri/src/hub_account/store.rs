@@ -1,7 +1,9 @@
 //! Persistence for the Hub account.
 //!
-//! * Non-secret facts (Hub URL, state, user / device ids, identities) live in
-//!   `~/.agenteam/hub/account.json`, written atomically.
+//! * Non-secret facts (the Hub that issued the tokens, state, user / device ids,
+//!   identities, display name, avatar hash) live in
+//!   `~/.agenteam/hub/account.json`, written atomically. The avatar image is
+//!   cached beside it in `avatar/<sha256>`.
 //! * Tokens live only in the OS keychain (`AgenTeam.Hub.v1`), keyed by the Hub
 //!   URL. They never reach the file, logs or the Renderer.
 
@@ -31,6 +33,10 @@ pub struct AccountFile {
     pub device_id: Option<String>,
     #[serde(default)]
     pub identities: Vec<HubIdentityView>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_sha256: Option<String>,
 }
 
 impl Default for AccountFile {
@@ -42,6 +48,8 @@ impl Default for AccountFile {
             user_id: None,
             device_id: None,
             identities: Vec::new(),
+            display_name: None,
+            avatar_sha256: None,
         }
     }
 }

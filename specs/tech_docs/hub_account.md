@@ -1,17 +1,22 @@
-# AgenTeam Hub 账号（客户端）
+# AgenTeam 账号（客户端）
 
-> 本文描述桌面端如何登录自建的 AgenTeam Hub。Hub 接口以 AgenTeam-Protocol 的 `hub-api/auth.openapi.yaml` 为准；Hub 服务端在私有仓库 AgenTeam-Hub。团队 Skill 的安装与自动更新见第 5 节。
+> AgenTeam 账号是整个 App 的官方账号，由官方 AgenTeam Hub（`https://api.agenteamhub.com`）提供。本文描述桌面端如何登录、展示和编辑它。Hub 接口以 AgenTeam-Protocol 的 `hub-api/auth.openapi.yaml` 为准；Hub 服务端在私有仓库 AgenTeam-Hub。团队 Skill 的安装与自动更新见第 5 节。
 
 ## 1. Owner 与边界
 
 | 事实 | Owner | 存放 |
 |---|---|---|
-| Hub 地址、登录状态、用户 / 设备 id、登录方式展示 | Rust `hub_account` | `~/.agenteam/hub/account.json`（原子写，不含任何 token） |
+| Hub 地址 | 构建决定（Rust `hub_account::resolve_hub_url`） | 默认官方 Hub；不进界面，用户不能修改 |
+| 签发 token 的 Hub、登录状态、用户 / 设备 id、登录方式、昵称、头像哈希 | Rust `hub_account` | `~/.agenteam/hub/account.json`（原子写，不含任何 token） |
+| 头像图片缓存 | Rust `hub_account::avatar` | `~/.agenteam/hub/avatar/<sha256>`，只保留当前哈希 |
 | access / refresh token | Rust `hub_account` | 系统钥匙串，服务名 `AgenTeam.Hub.v1`，账户名为 Hub 地址 |
-| 登录界面与状态展示 | Renderer 设置页「团队账号」 | 只读 `HubAccountStatus`，从不接触 token |
+| 账号状态在 Renderer 的投影 | `features/account/accountStore.ts`（唯一投影） | 侧栏账号入口、设置页「AgenTeam 账号」等都从这里读；从不接触 token |
 
 - 所有 Hub 请求由 Rust 发出（`reqwest`），走用户的通用代理设置（`proxy_config::build_client_with_proxy`）。Hub 不承载模型流量，不经过模型出口准入。
-- Renderer 通过 `cmd_hub_account_status`、`cmd_hub_set_base_url`、`cmd_hub_send_code`、`cmd_hub_verify_code`、`cmd_hub_logout` 操作，并订阅 `hub-account:changed` 事件获取状态。事件和命令返回值都不含 token。
+- Renderer 通过 `cmd_hub_account_status`、`cmd_hub_send_code`、`cmd_hub_verify_code`、`cmd_hub_logout`、`cmd_hub_refresh_profile`、`cmd_hub_update_profile`、`cmd_hub_set_avatar`、`cmd_hub_clear_avatar`、`cmd_hub_avatar` 操作，并订阅 `hub-account:changed` 事件获取状态。事件和命令返回值都不含 token。
+- 请求带 `User-Agent: AgenTeam/<版本> (<平台>)`。
+- **开发者覆盖**：编译时设置 `AGENTEAM_HUB_BASE_URL`，或 debug 构建运行时设置同名环境变量，可指向其他 Hub（同样经过第 2 节第 7 条的地址校验，无效值回落到官方 Hub）。release 构建不读运行时环境变量。
+- `accountStore` 先注册事件再读一次状态；读到的结果只在期间没有收到新事件时才生效。头像按 `generation + avatarSha256` 取一次，账号或哈希变化时立即清掉旧图。
 - 钥匙串读写可能阻塞或弹窗，一律放在 `spawn_blocking` 中执行；模块在首次使用时才创建，不拖慢启动。
 
 ## 2. 状态与不变量
@@ -19,20 +24,29 @@
 状态只有三种：`signedOut`（未登录）、`signedIn`（已登录）、`needsRelogin`（需重新登录）。
 
 1. **只有 401 让登录失效。** 网络失败、`403`、`429`、`5xx` 只返回错误，不改变状态、不删除 token。Hub 的错误码（如 `invalid_code`、`not_invited`、`rate_limited`）原样传给界面。
-2. **刷新是单飞的。** 刷新期间持有状态锁：并发请求等待并复用轮换后的新 token；退出登录或更换地址不会被晚到的刷新结果覆盖。
+2. **刷新是单飞的。** 刷新期间持有状态锁：并发请求等待并复用轮换后的新 token；退出登录不会被晚到的刷新结果覆盖。
 3. **一次透明重试。** 带 token 的请求遇到 401 时，若 token 尚未被其他请求轮换则刷新一次再重试；刷新本身返回 401（含 `refresh_token_reused`）或重试仍 401，则进入 `needsRelogin`：删除 token，保留地址和账号摘要，界面提示重新获取验证码。
 4. **存不下就不登录。** 钥匙串写入失败时不进入 `signedIn`，并在 Hub 上注销刚创建的设备，避免留下无法使用的会话。
-5. **地址绑定 token。** 更换 Hub 地址等于退出登录；登录完成时若地址已被改动，丢弃这次登录并在原 Hub 上注销。
-6. **重启恢复。** 文件显示已登录但钥匙串里没有 token（换机、钥匙串被清空）时，按 `needsRelogin` 处理；损坏的状态文件按未配置处理。
+5. **地址绑定 token。** 启动时若 `account.json` 记录的签发 Hub 与本构建的 Hub 不同（老版本用户手填的地址、或另一个开发覆盖），删除旧 token，回到 `signedOut`，并写回文件。原来就是官方 Hub 的登录保持不变。
+6. **重启恢复。** 文件显示已登录但钥匙串里没有 token（换机、钥匙串被清空）时，按 `needsRelogin` 处理；损坏的状态文件按未登录处理。
+8. **代数号。** `HubAccountStatus.generation` 在进程内单调递增，只在账号边界变化时 +1：登录成功、退出、进入 `needsRelogin`。资料修改不改变它。资料请求的结果若返回时代数号已变（期间退出或换了账号），直接丢弃。
 7. **地址校验。** 只接受 `https://域名[:端口]`；`http://` 仅允许本机回环地址（本地调试）。不允许路径、查询参数和用户名密码。
 
 ## 3. 设备
 
-登录时上报设备名（本机主机名，截断到 64 字符、去掉控制字符）和平台（`macos` / `windows` / `linux` / `other`）。每次登录在 Hub 上创建一个新设备；退出登录先在 Hub 上注销该设备（尽力而为），再删除本地 token。
+登录时上报设备名（本机主机名，截断到 64 字符、去掉控制字符）、平台（`macos` / `windows` / `linux` / `other`）和 `client_id`（本机固定的安装 id，即 `~/.agenteam/device_id`）。每次登录 Hub 都创建一个新设备，同时吊销该用户名下带同一 `client_id` 的旧设备及其会话，所以一台机器在设备列表里只有一台有效设备。设备 id 不复用。退出登录先在 Hub 上注销该设备（尽力而为），再删除本地 token。
+
+## 3.1 个人资料
+
+- 昵称：去掉首尾空白后 1–32 个字符，不含控制字符；留空即清除。Rust 先按同样规则校验，再 `PATCH /v1/me`。
+- 头像：用户选图后把路径交给 Rust（`cmd_hub_set_avatar`），Rust 居中裁成正方形、缩放到 256×256，编码为无损 WebP（超过 256 KiB 时改用 JPEG），上传到 `PUT /v1/me/avatar`，并把上传的字节按哈希写入本地缓存。Renderer 通过 `cmd_hub_avatar` 拿 `data:` URL，从不读写图片文件。
+- 读取：缓存命中直接返回；未命中时下载并校验 SHA-256，不一致说明别的设备刚换过头像，先刷新资料再取。
+- 侧栏账号入口打开菜单时会调一次 `cmd_hub_refresh_profile`，拿到其他设备上改过的资料。
+- 侧栏未登录时显示"登录"，点击打开设置 →「AgenTeam 账号」；`needsRelogin` 时显示"重新登录"；没有昵称时显示脱敏后的手机号或邮箱。
 
 ## 4. 测试
 
-`src-tauri/src/hub_account/tests.rs` 在回环端口启动模拟 Hub，用内存钥匙串覆盖：登录只把 token 写入钥匙串；Hub 错误原样透传且不改状态；过期后并发请求只刷新一次；401 后刷新重试；只有刷新返回 401 才需重新登录（503 不会）；持续 401 进入需重新登录；退出登录注销远端并清除 token；更换地址退出登录；钥匙串失败不留会话；重启后无 token 进入需重新登录。界面测试见 `HubAccountSection.test.tsx`。
+`src-tauri/src/hub_account/tests.rs` 在回环端口启动模拟 Hub，用内存钥匙串覆盖：登录只把 token 写入钥匙串；Hub 错误原样透传且不改状态；过期后并发请求只刷新一次；401 后刷新重试；只有刷新返回 401 才需重新登录（503 不会）；持续 401 进入需重新登录；退出登录注销远端并清除 token；其他 Hub 签发的登录在启动时被丢弃；登录带 `client_id`；代数号只在账号边界变化；资料持久化与本地校验；头像裁剪、缓存与清除；过期账号的资料结果被丢弃；钥匙串失败不留会话；重启后无 token 进入需重新登录。头像处理见 `avatar.rs` 内的测试。界面测试见 `HubAccountSection.test.tsx`、`features/account/account.test.tsx`。
 
 团队技能另有测试覆盖：必装自动安装、其余按需；新版本更新与下架回退；签名或内容不符的包不会交给安装器；未内置公钥时拒绝安装；用户自有同名技能不被覆盖；安装失败下次重试；安装记录在重启后保留；界面测试见 `HubSkillsPanel.test.tsx`。
 
@@ -54,4 +68,4 @@
 4. **单个失败不影响其他。** 每个技能的失败原因（签名、校验、冲突、安装失败、网络）分别记录并显示，下次同步会重试。
 5. **不自动删除。** 团队目录不再提供的技能显示为"已不再提供"，不会被删除。
 
-界面：设置 → 团队账号，登录后显示"团队技能"列表（`HubSkillsPanel`），通过 `cmd_hub_skills_state`、`cmd_hub_skills_sync`、`cmd_hub_skill_install` 操作，订阅 `hub-skills:changed` 事件。
+界面：设置 →「AgenTeam 账号」，登录后显示"团队技能"列表（`HubSkillsPanel`），通过 `cmd_hub_skills_state`、`cmd_hub_skills_sync`、`cmd_hub_skill_install` 操作，订阅 `hub-skills:changed` 事件。

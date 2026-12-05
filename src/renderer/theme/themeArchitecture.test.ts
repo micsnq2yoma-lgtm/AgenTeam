@@ -98,6 +98,8 @@ describe('Theme architecture guardrails', () => {
     expect(consumers).toEqual([
       'src/renderer/components/CustomTitleBar.tsx',
       'src/renderer/components/global-sidebar/GlobalSidebar.tsx',
+      // The account entry is a row of the sidebar footer (beside the Bell).
+      'src/renderer/features/account/AccountEntry.tsx',
     ]);
   });
 

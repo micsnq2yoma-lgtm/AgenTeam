@@ -54,6 +54,13 @@ pub struct HubAccountStatus {
     pub user_id: Option<String>,
     pub device_id: Option<String>,
     pub identities: Vec<HubIdentityView>,
+    pub display_name: Option<String>,
+    /// Hex SHA-256 of the avatar; fetch the image with `cmd_hub_avatar`.
+    pub avatar_sha256: Option<String>,
+    /// Increments (per process) whenever the signed-in account changes: login,
+    /// logout, a 401 that requires relogin. Consumers drop data that belongs to
+    /// an older generation.
+    pub generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +101,6 @@ impl HubAccountError {
 
 /// Local error codes (Hub codes are passed through as-is).
 pub mod codes {
-    pub const NOT_CONFIGURED: &str = "not_configured";
     pub const INVALID_BASE_URL: &str = "invalid_base_url";
     pub const NETWORK: &str = "network";
     pub const INVALID_RESPONSE: &str = "invalid_response";
@@ -102,6 +108,8 @@ pub mod codes {
     pub const SIGNED_OUT: &str = "signed_out";
     pub const NEEDS_RELOGIN: &str = "needs_relogin";
     pub const INTERNAL: &str = "internal";
+    pub const INVALID_AVATAR: &str = "invalid_avatar";
+    pub const INVALID_PROFILE: &str = "invalid_profile";
 }
 
 // ------------------------------------------------------------- Hub wire types
@@ -125,11 +133,27 @@ pub struct WireId {
     pub id: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireAvatar {
+    pub sha256: String,
+}
+
+/// `User` from Hub. Profile fields are absent on Hubs older than auth 0.2.0.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireUser {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<WireAvatar>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct WireSessionGrant {
     #[serde(flatten)]
     pub tokens: WireTokenPair,
-    pub user: WireId,
+    pub user: WireUser,
     pub device: WireId,
 }
 
@@ -141,6 +165,8 @@ pub struct WireIdentity {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct WireMe {
+    #[serde(default)]
+    pub user: WireUser,
     pub identities: Vec<WireIdentity>,
 }
 

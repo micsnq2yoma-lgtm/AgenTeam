@@ -116,6 +116,8 @@ import { copyPlainText } from '@/utils/clipboard';
 import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameTooltip';
 import NotificationCenterFlyout from '@/notifications/NotificationCenterFlyout';
 import { useNotificationCenter } from '@/notifications/useNotificationCenter';
+import AccountEntry from '@/features/account/AccountEntry';
+import { CUSTOM_EVENTS } from '@/../shared/constants';
 import type { AppRoute } from '../../../shared/appRoute';
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
@@ -1367,6 +1369,12 @@ export default memo(function GlobalSidebar({
             onClick={() => onOpenSettings()}
           />
           <div className="global-sidebar-account-row grid grid-cols-[minmax(0,1fr)_var(--global-sidebar-action-size)]" data-global-sidebar-account-row>
+            <AccountEntry
+              expanded={expanded}
+              onOpenAccountSettings={() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
+                detail: { section: 'hub-account' },
+              }))}
+            />
             <span className="global-sidebar-notification-slot">
               <button
                 ref={notificationTriggerRef}

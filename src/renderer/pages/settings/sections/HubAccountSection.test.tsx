@@ -17,7 +17,9 @@ vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({ config: { cloudSpeechUploadConsent: true }, updateConfig: mocks.updateConfig }),
 }));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: mocks.listenWithCleanup }));
+vi.mock('@/utils/browserMock', () => ({ isTauriEnvironment: () => true }));
 
+import { __resetAccountStoreForTest } from '@/features/account/accountStore';
 import { HubAccountSection } from './HubAccountSection';
 
 const signedOut = {
@@ -26,6 +28,9 @@ const signedOut = {
   userId: null,
   deviceId: null,
   identities: [],
+  displayName: null,
+  avatarSha256: null,
+  generation: 0,
 };
 const signedIn = {
   ...signedOut,
@@ -33,6 +38,7 @@ const signedIn = {
   userId: 'user-1',
   deviceId: 'device-1',
   identities: [{ kind: 'email', value: 'alice@example.com' }],
+  generation: 1,
 };
 
 function renderSection() {
@@ -46,6 +52,7 @@ function renderSection() {
 describe('HubAccountSection', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    __resetAccountStoreForTest();
     mocks.listener = undefined;
     mocks.listenWithCleanup.mockImplementation(async (_event: string, listener: (e: { payload: unknown }) => void) => {
       mocks.listener = listener;
@@ -62,20 +69,30 @@ describe('HubAccountSection', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_hub_logout');
   });
 
-  it('asks for the Hub address first and saves it through Rust', async () => {
+  it('has no server address field: the account always uses the official Hub', async () => {
+    mocks.invoke.mockResolvedValue(signedOut);
+    renderSection();
+    expect(await screen.findByRole('region', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Hub 地址')).not.toBeInTheDocument();
+  });
+
+  it('shows the profile and opens the editor', async () => {
     const user = userEvent.setup();
-    mocks.invoke.mockImplementation(async (cmd: string, args?: { baseUrl?: string }) => {
-      if (cmd === 'cmd_hub_account_status') return { ...signedOut, baseUrl: null };
-      if (cmd === 'cmd_hub_set_base_url') return { ...signedOut, baseUrl: args?.baseUrl };
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_hub_account_status') return { ...signedIn, displayName: '爱丽丝' };
+      if (cmd === 'cmd_hub_skills_state') return { trustedKeys: true, checkedAt: null, skills: [], lastError: null };
+      if (cmd === 'cmd_hub_update_profile') return { ...signedIn, displayName: 'Alice' };
       throw new Error(cmd);
     });
     renderSection();
-    expect(await screen.findByLabelText('Hub 地址')).toHaveValue('');
-    expect(screen.queryByText('登录团队账号')).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('Hub 地址'), 'https://hub.example.com');
+    expect(await screen.findByText('爱丽丝')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '编辑资料' }));
+    const input = await screen.findByLabelText('昵称');
+    await user.clear(input);
+    await user.type(input, ' Alice ');
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_set_base_url', { baseUrl: 'https://hub.example.com' });
-    expect(await screen.findByRole('region', { name: '登录团队账号' })).toBeInTheDocument();
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_update_profile', { displayName: 'Alice' });
+    expect(await screen.findByText('Alice')).toBeInTheDocument();
   });
 
   it('sends a code, counts down, and signs in', async () => {
@@ -100,7 +117,7 @@ describe('HubAccountSection', () => {
       identifier: 'alice@example.com',
       code: '123456',
     });
-    expect(await screen.findByText('邮箱：alice@example.com')).toBeInTheDocument();
+    expect(await screen.findByText('邮箱：a***@example.com')).toBeInTheDocument();
   });
 
   it('shows Hub error codes as readable messages and keeps the form', async () => {
@@ -119,7 +136,7 @@ describe('HubAccountSection', () => {
     await user.type(await screen.findByLabelText('验证码'), '123456');
     await user.click(screen.getByRole('button', { name: '登录' }));
     expect(await screen.findByText('该手机号或邮箱尚未受邀，请联系团队管理员')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: '登录团队账号' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
   });
 
   it('starts the resend countdown from a rate limit', async () => {
@@ -145,7 +162,7 @@ describe('HubAccountSection', () => {
     expect(await screen.findByText('登录已失效，请重新获取验证码登录。')).toBeInTheDocument();
     await waitFor(() => expect(mocks.listener).toBeDefined());
     act(() => mocks.listener?.({ payload: signedIn }));
-    expect(await screen.findByRole('region', { name: '团队账号' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'AgenTeam 账号' })).toBeInTheDocument();
   });
 
   it('signs out', async () => {
@@ -158,6 +175,6 @@ describe('HubAccountSection', () => {
     renderSection();
     await user.click(await screen.findByRole('button', { name: '退出登录' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_logout');
-    expect(await screen.findByRole('region', { name: '登录团队账号' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
   });
 });
