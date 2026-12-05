@@ -16,9 +16,10 @@ import BashTool from '@/components/tools/BashTool';
 import FilePatchTool from '@/components/tools/FilePatchTool';
 import ReadTool from '@/components/tools/ReadTool';
 import { ExpandableResult } from '@/components/tools/utils';
-import { useTabApiOptional, useTabStateOptional } from '@/context/TabContext';
+import { useTabApiOptional } from '@/context/TabContext';
 import { useBackgroundTaskPolling } from '@/hooks/useBackgroundTaskPolling';
-import { getBackgroundTaskStatus, isTerminalStatus, BACKGROUND_TASK_STATUS_EVENT, type BackgroundTaskTerminalStatus } from '@/utils/backgroundTaskStatus';
+import { useBackgroundTaskTerminalStatus } from '@/hooks/useBackgroundTaskTerminalStatus';
+import type { BackgroundTaskTerminalStatus } from '@/utils/backgroundTaskStatus';
 import {
   SuccessIcon,
   ChevronDownIcon,
@@ -664,30 +665,9 @@ export default function TaskTool({ tool }: TaskToolProps) {
   // toolUseId via that mapping. This replaces the old regex-from-text approach which
   // was brittle (SDK text format changes) and fundamentally broken (agentId ≠ taskId).
   const bgToolUseId = isBackgroundTask ? tool.id : null;
-  const tabState = useTabStateOptional();
-  const backgroundTaskSessionId = tabState?.sessionId ?? null;
-
   // Terminal status: solely from SDK's task_notification (persisted in module-level Map).
   // Map survives timing races — if notification arrived before mount, we read it on mount.
-  const [bgTerminalStatus, setBgTerminalStatus] = useState<BackgroundTaskTerminalStatus | null>(null);
-  useEffect(() => {
-    if (!isBackgroundTask || !bgToolUseId) return;
-    const existing = getBackgroundTaskStatus(bgToolUseId, backgroundTaskSessionId);
-    const rafId = requestAnimationFrame(() => setBgTerminalStatus(isTerminalStatus(existing) ? existing : null));
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if ((detail.sessionId ?? null) !== backgroundTaskSessionId) return;
-      // Match strictly by toolUseId — the mapping module and server both
-      // resolve taskId→toolUseId, so detail.toolUseId is always populated
-      // when the mapping was registered at task-started time.
-      if (detail.toolUseId === bgToolUseId) {
-        cancelAnimationFrame(rafId);
-        setBgTerminalStatus(isTerminalStatus(detail.status) ? detail.status : null);
-      }
-    };
-    window.addEventListener(BACKGROUND_TASK_STATUS_EVENT, handler);
-    return () => { cancelAnimationFrame(rafId); window.removeEventListener(BACKGROUND_TASK_STATUS_EVENT, handler); };
-  }, [isBackgroundTask, bgToolUseId, backgroundTaskSessionId]);
+  const bgTerminalStatus = useBackgroundTaskTerminalStatus(bgToolUseId);
 
   const bgComplete = bgTerminalStatus !== null;
 

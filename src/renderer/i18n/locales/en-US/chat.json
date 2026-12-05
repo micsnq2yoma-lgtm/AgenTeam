@@ -968,7 +968,10 @@
           "stopped": "Stopped",
           "interrupted": "Interrupted",
           "timeout": "Timed out",
-          "background": "Running in background"
+          "background": "Running in background",
+          "backgroundCompleted": "Finished in background",
+          "backgroundFailed": "Failed in background",
+          "backgroundStopped": "Stopped in background"
         },
         "format": {
           "json": "JSON",

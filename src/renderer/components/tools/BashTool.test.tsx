@@ -1,8 +1,9 @@
-import { fireEvent, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { renderWithTheme as render } from '@/test/renderWithTheme';
 import type { ToolUseSimple } from '@/types/chat';
+import { clearAllBackgroundTaskStatuses, setBackgroundTaskStatus } from '@/utils/backgroundTaskStatus';
 
 import BashTool from './BashTool';
 import { resolveBashTranscriptModel } from './bashTranscript';
@@ -287,5 +288,49 @@ describe('BashTool terminal transcript', () => {
     render(<BashTool tool={bashTool()} />);
 
     expect(screen.queryByRole('button', { name: /复制|copy/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('BashTool background outcome', () => {
+  afterEach(() => {
+    clearAllBackgroundTaskStatuses(null);
+  });
+
+  const backgroundTool = (id: string) => bashTool({
+    id,
+    input: { command: 'until done; do sleep 30; done', run_in_background: true },
+    result: 'Command running in background with ID: bg1',
+    resultMeta: undefined,
+  });
+
+  it.each([
+    ['completed', 'completed', '后台已完成'],
+    ['failed', 'failed', '后台失败'],
+    ['error', 'failed', '后台失败'],
+    ['stopped', 'stopped', '后台已停止'],
+  ] as const)('follows a %s task notification', async (notified, status, label) => {
+    const id = `bg-${notified}`;
+    const { container } = render(<BashTool tool={backgroundTool(id)} />);
+    expect(container.querySelector('[data-bash-status="background"]')).toHaveTextContent('后台运行');
+    act(() => {
+      setBackgroundTaskStatus(`task-${notified}`, notified, id, null);
+    });
+    await waitFor(() => expect(container.querySelector(`[data-bash-status="${status}"]`)).toHaveTextContent(label));
+  });
+
+  it('shows an outcome that arrived before the card mounted (e.g. orphaned at process exit)', async () => {
+    setBackgroundTaskStatus('task-early', 'stopped', 'bg-early', null);
+    const { container } = render(<BashTool tool={backgroundTool('bg-early')} />);
+    await waitFor(() => expect(container.querySelector('[data-bash-status="stopped"]')).toHaveTextContent('后台已停止'));
+  });
+
+  it('ignores outcomes for other tools and keeps foreground commands unchanged', async () => {
+    setBackgroundTaskStatus('task-other', 'completed', 'someone-else', null);
+    setBackgroundTaskStatus('task-fg', 'failed', 'bash-call', null);
+    const background = render(<BashTool tool={backgroundTool('bg-mine')} />);
+    const foreground = render(<BashTool tool={bashTool()} />);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(background.container.querySelector('[data-bash-status="background"]')).toBeInTheDocument();
+    expect(foreground.container.querySelector('[data-bash-status="completed"]')).toHaveTextContent('已完成');
   });
 });

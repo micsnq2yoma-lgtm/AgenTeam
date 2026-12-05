@@ -12,8 +12,10 @@ import { useTranslation } from 'react-i18next';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
+import { useBackgroundTaskTerminalStatus } from '@/hooks/useBackgroundTaskTerminalStatus';
 import { useResolvedTheme } from '@/theme';
 import type { ToolUseSimple } from '@/types/chat';
+import type { BackgroundTaskTerminalStatus } from '@/utils/backgroundTaskStatus';
 
 import {
   BASH_TRANSCRIPT_MAX_CHARACTER_BUDGET,
@@ -48,11 +50,35 @@ export default function BashTool({ tool }: BashToolProps) {
     () => resolveBashTranscriptModel(tool),
     [tool],
   );
+  // A backgrounded command keeps running after its tool result; its outcome
+  // (completed / failed / stopped, including being stopped when the session's
+  // process is recycled) only arrives as a task notification.
+  const backgroundOutcome = useBackgroundTaskTerminalStatus(
+    model.status === 'background' ? tool.id : null,
+  );
 
-  return <BashTerminal model={model} t={t} />;
+  return <BashTerminal model={model} backgroundOutcome={backgroundOutcome} t={t} />;
 }
 
-function BashTerminal({ model, t }: { model: BashTranscriptModel; t: ChatTranslator }) {
+/** Badge for a background command's terminal outcome: reuse the matching
+ * foreground status for icon/colour, with a "background" label. */
+function backgroundOutcomeBadge(
+  outcome: BackgroundTaskTerminalStatus,
+): { status: BashTranscriptStatus; labelKey: string } {
+  if (outcome === 'completed') return { status: 'completed', labelKey: 'backgroundCompleted' };
+  if (outcome === 'stopped') return { status: 'stopped', labelKey: 'backgroundStopped' };
+  return { status: 'failed', labelKey: 'backgroundFailed' };
+}
+
+function BashTerminal({
+  model,
+  backgroundOutcome = null,
+  t,
+}: {
+  model: BashTranscriptModel;
+  backgroundOutcome?: BackgroundTaskTerminalStatus | null;
+  t: ChatTranslator;
+}) {
   const [isExpanded, setIsExpanded] = useState(false);
   const notifyRowLayoutChanged = useNotifyRowLayoutChanged();
   const expandDescriptionId = useId();
@@ -69,7 +95,9 @@ function BashTerminal({ model, t }: { model: BashTranscriptModel; t: ChatTransla
   const isVisuallyLong = exceedsPresentationRowBudget(model.command, model.streams);
   const shouldOfferShowAll = !isExpanded && (isVisuallyLong || transcriptWindow.hasHiddenContent);
   const isHardTruncated = isExpanded && transcriptWindow.hasHiddenContent;
-  const statusLabel = t(`shell.toolChrome.bash.status.${model.status}`);
+  const outcomeBadge = backgroundOutcome ? backgroundOutcomeBadge(backgroundOutcome) : null;
+  const badgeStatus = outcomeBadge?.status ?? model.status;
+  const statusLabel = t(`shell.toolChrome.bash.status.${outcomeBadge?.labelKey ?? model.status}`);
   const metaItems = buildMetaItems(model, t);
 
   return (
@@ -85,7 +113,7 @@ function BashTerminal({ model, t }: { model: BashTranscriptModel; t: ChatTransla
             {model.shell ?? t('shell.toolChrome.bash.terminal')}
           </span>
         </div>
-        <BashStatus status={model.status} label={statusLabel} />
+        <BashStatus status={badgeStatus} label={statusLabel} />
       </header>
 
       <div className="relative min-w-0">
