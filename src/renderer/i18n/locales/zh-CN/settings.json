@@ -2424,7 +2424,12 @@
   "account": {
     "signIn": "登录",
     "signInAgain": "重新登录",
+    "needsReloginShort": "登录已失效",
     "needsReloginHint": "登录已失效，点击重新登录",
+    "reloginDialogTitle": "重新验证 AgenTeam 账号",
+    "loginDialogSubtitle": "不离开当前页面，使用验证码快速登录",
+    "loginPrivacyHint": "模型 API、邮箱等密钥仍只保存在本机",
+    "codePlaceholder": "输入验证码",
     "menu": "账号菜单",
     "editProfile": "编辑资料",
     "settings": "账号设置",

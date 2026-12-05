@@ -2424,7 +2424,12 @@
   "account": {
     "signIn": "Sign in",
     "signInAgain": "Sign in again",
+    "needsReloginShort": "Session expired",
     "needsReloginHint": "Your sign-in has expired. Click to sign in again.",
+    "reloginDialogTitle": "Sign in to AgenTeam again",
+    "loginDialogSubtitle": "Sign in with a one-time code without leaving this view",
+    "loginPrivacyHint": "Model API and mail keys stay on this device",
+    "codePlaceholder": "Enter verification code",
     "menu": "Account menu",
     "editProfile": "Edit profile",
     "settings": "Account settings",

@@ -1335,53 +1335,100 @@ export default memo(function GlobalSidebar({
           )}
         </div>
 
+        {expanded && (
+          <div
+            className="mx-3 mb-1.5 h-px shrink-0 bg-[var(--line)] opacity-70"
+            aria-hidden="true"
+            data-global-sidebar-footer-divider
+          />
+        )}
+
         <div
-          className={`shrink-0 pb-2 ${expanded ? 'pl-3 pr-[var(--global-sidebar-action-inset)] pt-0' : 'global-sidebar-rail-stack pt-3'}`}
+          className={`shrink-0 pb-2 ${expanded ? 'pl-2.5 pr-[var(--global-sidebar-action-inset)] pt-0' : 'global-sidebar-rail-stack pt-3'}`}
           data-global-sidebar-footer-actions
         >
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'settings'}
-            icon={<SettingsIcon className="h-4 w-4" />}
-            label={t('globalSidebar.settings')}
-            onClick={() => onOpenSettings()}
-          />
-          <div className="global-sidebar-account-row grid grid-cols-[minmax(0,1fr)_var(--global-sidebar-action-size)]" data-global-sidebar-account-row>
-            <AccountEntry
-              expanded={expanded}
-              onOpenAccountSettings={() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                detail: { section: 'hub-account' },
-              }))}
-            />
-            <span className="global-sidebar-notification-slot">
-              <button
-                ref={notificationTriggerRef}
-                type="button"
-                onClick={toggleNotificationCenter}
-                aria-label={notificationCenter.snapshot.hasUnread
+          <div
+            className={`global-sidebar-account-row flex ${
+              expanded ? 'w-full items-center gap-1' : 'flex-col items-start gap-1'
+            }`}
+            data-global-sidebar-account-row
+          >
+            <div className={expanded ? 'order-1 flex min-w-0 flex-1' : 'order-3 flex w-10'}>
+              <AccountEntry
+                expanded={expanded}
+                onOpenSurface={() => {
+                  closeFlyout();
+                  closeNotificationCenter();
+                }}
+                onOpenAccountSettings={() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
+                  detail: { section: 'hub-account' },
+                }))}
+              />
+            </div>
+            <div className={expanded ? 'order-2 flex shrink-0' : 'order-1 flex w-10'}>
+              <Tip
+                label={notificationCenter.snapshot.hasUnread
                   ? t('notificationCenter.bellUnread')
                   : t('notificationCenter.bell')}
-                aria-haspopup="dialog"
-                aria-expanded={notificationOpen}
-                aria-controls="global-notification-center"
-                className={`global-sidebar-row global-sidebar-action-button relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                  notificationOpen
-                    ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                    : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                }`}
-                data-notification-center-trigger
+                position={expanded ? 'top' : 'right'}
+                disabled={notificationOpen}
+                className={expanded ? 'flex' : 'flex w-10'}
               >
-                <span className="relative flex h-4 w-4 items-center justify-center">
-                  <BellIcon className="h-4 w-4" />
-                  {notificationCenter.snapshot.hasUnread && (
-                    <span
-                      className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)] ring-2 ring-[var(--global-sidebar-bg)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-              </button>
-            </span>
+                <button
+                  ref={notificationTriggerRef}
+                  type="button"
+                  onClick={toggleNotificationCenter}
+                  aria-label={notificationCenter.snapshot.hasUnread
+                    ? t('notificationCenter.bellUnread')
+                    : t('notificationCenter.bell')}
+                  aria-haspopup="dialog"
+                  aria-expanded={notificationOpen}
+                  aria-controls="global-notification-center"
+                  className={`global-sidebar-row relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    expanded ? 'global-sidebar-action-button' : 'h-8 w-10'
+                  } ${
+                    notificationOpen
+                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                  }`}
+                  data-notification-center-trigger
+                >
+                  <span className="relative flex h-4 w-4 items-center justify-center">
+                    <BellIcon className="h-4 w-4" />
+                    {notificationCenter.snapshot.hasUnread && (
+                      <span
+                        className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)] ring-2 ring-[var(--global-sidebar-bg)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                </button>
+              </Tip>
+            </div>
+            <div className={expanded ? 'order-3 flex shrink-0' : 'order-2 flex w-10'}>
+              <Tip
+                label={t('globalSidebar.settings')}
+                position={expanded ? 'top' : 'right'}
+                className={expanded ? 'flex' : 'flex w-10'}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenSettings()}
+                  aria-current={activeView === 'settings' ? 'page' : undefined}
+                  aria-label={t('globalSidebar.settings')}
+                  className={`global-sidebar-row relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    expanded ? 'global-sidebar-action-button' : 'h-8 w-10'
+                  } ${
+                    activeView === 'settings'
+                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                  }`}
+                  data-global-sidebar-settings-trigger
+                >
+                  <SettingsIcon className="h-4 w-4" />
+                </button>
+              </Tip>
+            </div>
           </div>
         </div>
       </aside>
