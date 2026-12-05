@@ -514,6 +514,7 @@
       "deleteActivityUnavailable": "Unable to confirm whether this task is still running. It was kept; try again in a moment.",
       "delete": "Delete task",
       "bound": "Bound",
+      "unbindBot": "Unbind chat bot",
       "switchToOther": "Switch to another",
       "source": {
         "private": "Private",
@@ -537,6 +538,8 @@
         "handoverNotifyFailed": "Handed over to {{target}}, but the IM notification was not delivered.",
         "handoverFailed": "Handover failed",
         "handoverFailedWithError": "Handover failed: {{error}}",
+        "detachSuccess": "Chat bot unbound",
+        "detachFailedWithError": "Failed to unbind: {{error}}",
         "referenceCopied": "Conversation reference copied. Paste it into any composer and the assistant can read this conversation."
       },
       "continueInNew": "Continue in a new conversation",

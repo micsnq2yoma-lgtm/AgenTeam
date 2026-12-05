@@ -41,7 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { sessionMentionToken } from '../../shared/sessionMentions';
 
 import { updateSession, type SessionMetadata } from '@/api/sessionClient';
-import { handoverSessionToChannel } from '@/api/sessionHandoverClient';
+import { detachChannelSession, handoverSessionToChannel } from '@/api/sessionHandoverClient';
 import { useSessionDeletion } from '@/context/SessionDeletionContext';
 import { exportSessionAsMarkdown } from '@/utils/sessionExport';
 import { copyPlainText } from '@/utils/clipboard';
@@ -153,6 +153,7 @@ export default function SessionMenuButton({
     const [exporting, setExporting] = useState(false);
     const [favoriteInFlight, setFavoriteInFlight] = useState(false);
     const [handoverPendingTargetKey, setHandoverPendingTargetKey] = useState<string | null>(null);
+    const [detachingChannel, setDetachingChannel] = useState(false);
     const [sessionIdCopied, setSessionIdCopied] = useState(false);
     const runtimePresentation = runtime ? sessionRuntimePresentation(runtime, runtimeSource) : null;
     const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -322,6 +323,28 @@ export default function SessionMenuButton({
             setHandoverPendingTargetKey(null);
         }
     }, [handoverPendingTargetKey, sessionId, workspacePath, toast, closeAll, t]);
+
+    const handleDetachChannel = useCallback(async () => {
+        if (!boundChannel || detachingChannel) return;
+        setDetachingChannel(true);
+        try {
+            await detachChannelSession({
+                agentId: boundChannel.agentId,
+                channelId: boundChannel.channelId,
+                sessionKey: boundChannel.sessionKey,
+                sessionId,
+            });
+            toast.success(t('shell.sessionMenu.toasts.detachSuccess'));
+            closeAll();
+        } catch (err) {
+            console.error('[SessionMenuButton] detach failed:', err);
+            toast.error(t('shell.sessionMenu.toasts.detachFailedWithError', {
+                error: err instanceof Error ? err.message : String(err),
+            }));
+        } finally {
+            setDetachingChannel(false);
+        }
+    }, [boundChannel, detachingChannel, sessionId, toast, closeAll, t]);
 
     // Show the bot menu item when we either have channels to bind to OR the
     // session is already bound — otherwise a session bound to a transiently
@@ -508,6 +531,15 @@ export default function SessionMenuButton({
                                     {t('shell.sessionMenu.bound')}
                                 </span>
                             </div>
+                            <button
+                                type="button"
+                                disabled={detachingChannel || handoverPendingTargetKey !== null}
+                                onClick={() => { void handleDetachChannel(); }}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-[var(--error)] transition-colors hover:bg-[var(--error-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                <span>{t('shell.sessionMenu.unbindBot')}</span>
+                                {detachingChannel && <LoaderIcon className="h-3 w-3 shrink-0 animate-spin" />}
+                            </button>
                             {otherChannels.length > 0 && (
                                 <>
                                     <div className="my-1 border-t border-[var(--line-subtle)]" />

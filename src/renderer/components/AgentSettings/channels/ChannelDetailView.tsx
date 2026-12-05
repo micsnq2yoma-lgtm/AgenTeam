@@ -1,4 +1,5 @@
 import { ChannelSessionBindings } from './ChannelSessionBindings';
+import { detachChannelSession } from '@/api/sessionHandoverClient';
 import { imPlatformCapabilities } from '../../../../shared/imPlatformCapabilities';
 // Channel detail view — adapted from ImBotDetail for Agent+Channel architecture.
 // Keeps: credentials, binding, groups, platform-specific options, start/stop, enable/disable.
@@ -326,54 +327,54 @@ export default function ChannelDetailView({
     const togglingRef = useRef(toggling);
     togglingRef.current = toggling;
 
-    useEffect(() => {
+    const fetchStatus = useCallback(async (force = false) => {
         if (!isTauriEnvironment()) return;
-
-        const fetchStatus = async () => {
-            if (togglingRef.current) return;
-            const revision = ++statusRevision.current;
-            try {
-                const { invoke } = await import('@tauri-apps/api/core');
-                const status = await invoke<ChannelStatusData | null>('cmd_agent_channel_status', { agentId: agent.id, channelId });
-                if (isMountedRef.current && !togglingRef.current && revision === statusRevision.current) {
-                    setBotStatus(status);
-                    if (status?.botUsername) {
-                        const ch = channelRef.current;
-                        // Skip dirty botUsername values (historical npm-spec dirt loaded
-                        // from im_<botId>/state.json). Without this guard, auto-sync
-                        // would persist dirt back into channel.name on disk — pre-v0.2.10
-                        // bridges wrote pluginName ("wecom/wecom-openclaw-plugin") to
-                        // bot_username, and HealthManager re-loads that on restart.
-                        const dirty = isDirtyDisplayName(status.botUsername, ch?.openclawNpmSpec);
-                        if (!dirty) {
-                            setBotUsername(status.botUsername);
-                            setVerifyStatus('valid');
-                            // Auto-sync channel name from platform username (once)
-                            if (!nameSyncedRef.current && !togglingRef.current) {
-                                nameSyncedRef.current = true;
-                                const displayName = ch?.type === 'telegram'
-                                    ? `@${status.botUsername}`
-                                    : status.botUsername;
-                                if (ch?.name !== displayName) {
-                                    patchAgentChannelConfig(agent.id, channelId, { name: displayName })
-                                        .then(() => { if (isMountedRef.current) onChanged(); })
-                                        .catch(err => {
-                                            console.error('[ChannelDetail] Failed to sync channel name:', err);
-                                        });
-                                }
+        if (!force && togglingRef.current) return;
+        const revision = ++statusRevision.current;
+        try {
+            const { invoke } = await import('@tauri-apps/api/core');
+            const status = await invoke<ChannelStatusData | null>('cmd_agent_channel_status', { agentId: agent.id, channelId });
+            if (isMountedRef.current && (force || !togglingRef.current) && revision === statusRevision.current) {
+                setBotStatus(status);
+                if (status?.botUsername) {
+                    const ch = channelRef.current;
+                    // Skip dirty botUsername values (historical npm-spec dirt loaded
+                    // from im_<botId>/state.json). Without this guard, auto-sync
+                    // would persist dirt back into channel.name on disk — pre-v0.2.10
+                    // bridges wrote pluginName ("wecom/wecom-openclaw-plugin") to
+                    // bot_username, and HealthManager re-loads that on restart.
+                    const dirty = isDirtyDisplayName(status.botUsername, ch?.openclawNpmSpec);
+                    if (!dirty) {
+                        setBotUsername(status.botUsername);
+                        setVerifyStatus('valid');
+                        // Auto-sync channel name from platform username (once)
+                        if (!nameSyncedRef.current && !togglingRef.current) {
+                            nameSyncedRef.current = true;
+                            const displayName = ch?.type === 'telegram'
+                                ? `@${status.botUsername}`
+                                : status.botUsername;
+                            if (ch?.name !== displayName) {
+                                patchAgentChannelConfig(agent.id, channelId, { name: displayName })
+                                    .then(() => { if (isMountedRef.current) onChanged(); })
+                                    .catch(err => {
+                                        console.error('[ChannelDetail] Failed to sync channel name:', err);
+                                    });
                             }
                         }
                     }
                 }
-            } catch {
-                if (isMountedRef.current && !togglingRef.current) setBotStatus(null);
             }
-        };
+        } catch {
+            if (isMountedRef.current && (force || !togglingRef.current)) setBotStatus(null);
+        }
+    }, [agent.id, channelId]); // eslint-disable-line react-hooks/exhaustive-deps -- onChanged excluded to prevent poll resets on every config change; channelRef tracks latest
 
-        fetchStatus();
-        const interval = setInterval(fetchStatus, 5000);
+    useEffect(() => {
+        if (!isTauriEnvironment()) return;
+        void fetchStatus();
+        const interval = setInterval(() => { void fetchStatus(); }, 5000);
         return () => clearInterval(interval);
-    }, [channelId, agent.id]); // eslint-disable-line react-hooks/exhaustive-deps -- agent.channels excluded to prevent poll resets on every config change; channelRef tracks latest
+    }, [fetchStatus]);
 
     // Listen for user-bound events
     useEffect(() => {
@@ -427,7 +428,8 @@ export default function ChannelDetailView({
                 if (isMountedRef.current) {
                     track('agent_channel_toggle', { platform: channelRef.current.type, enabled: false });
                     toastRef.current.success(t('agentSettings.channelDetail.stopped'));
-                    setBotStatus(null);
+                    setBotStatus(current => current ? { ...current, status: 'stopped', uptimeSeconds: 0 } : null);
+                    void fetchStatus(true);
                 }
             } else {
                 const ch = channelRef.current;
@@ -458,7 +460,7 @@ export default function ChannelDetailView({
                 onChanged();
             }
         }
-    }, [agent.id, channelId, onChanged, t]);
+    }, [agent.id, channelId, fetchStatus, onChanged, t]);
 
     // Delete channel
     const executeDelete = useCallback(async () => {
@@ -711,17 +713,6 @@ export default function ChannelDetailView({
 
     return (
         <div className="space-y-6">
-            <ChannelSessionBindings peers={botStatus?.activeSessions} detach={async peer => {
-                try {
-                    const { invoke } = await import('@tauri-apps/api/core');
-                    await invoke('cmd_detach_channel_session', { agentId: agent.id, channelId, sessionKey: peer.sessionKey, sessionId: peer.sessionId });
-                    onChanged();
-                    ++statusRevision.current;
-                    setBotStatus(current => current && ({ ...current, activeSessions: current.activeSessions.filter(p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId) }));
-                } catch (error) {
-                    toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
-                }
-            }} />
             {/* Header: icon + name + status + start/stop */}
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -787,6 +778,33 @@ export default function ChannelDetailView({
                     </div>
                 </div>
             )}
+
+            {/* Bound conversations */}
+            <ChannelSessionBindings
+                variant="card"
+                peers={botStatus?.activeSessions}
+                detach={async peer => {
+                    try {
+                        await detachChannelSession({
+                            agentId: agent.id,
+                            channelId,
+                            sessionKey: peer.sessionKey,
+                            sessionId: peer.sessionId,
+                        });
+                        onChanged();
+                        ++statusRevision.current;
+                        setBotStatus(current => current && ({
+                            ...current,
+                            activeSessions: current.activeSessions.filter(
+                                p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId,
+                            ),
+                        }));
+                        toastRef.current.success(t('agentSettings.channelDetail.sessionDetached'));
+                    } catch (error) {
+                        toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                    }
+                }}
+            />
 
             {/* Platform credentials / Plugin config */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)]">
