@@ -3398,28 +3398,27 @@ export function getSessionPermissionMode(): PermissionMode {
   return configState.currentPermissionMode;
 }
 
-/** Set permission mode (called by the Rust IM router via /api/session/permission-mode).
- *  NOTE: desktop permission changes do NOT reach here — they ride the chat-send
- *  payload (enqueueUserMessage's inline applySessionConfig). This endpoint is
- *  Rust-IM-router-only. */
-export function setSessionPermissionMode(mode: PermissionMode): void {
+let permissionModeSelectionSeq = 0;
+
+/** Set permission mode via /api/session/permission-mode.
+ *  Defaults to source='im-sync' (Rust IM router) so snapshotted desktop sessions
+ *  remain protected from IM channel overrides (#327). Explicit desktop toggles
+ *  pass source='desktop' to apply mid-turn and re-evaluate pending approvals. */
+export function setSessionPermissionMode(
+  mode: PermissionMode,
+  source: 'desktop' | 'im-sync' = 'im-sync',
+): void {
   if (mode === configState.currentPermissionMode) return;
 
-  // #327 — snapshot authority (see setSessionModel). Rust-IM-router-only caller;
-  // for a snapshotted owned session the channel's permission override must not
-  // change the live mode. This is security-relevant: an IM channel on fullAgency
-  // must NOT silently downgrade a desktop session's plan-mode hard gate. Pure IM
-  // sessions (not snapshotted) fall through and live-follow the channel mode.
+  // #327 — snapshot authority (see setSessionModel). IM sync must not silently
+  // override a snapshotted desktop session's permission mode; explicit desktop
+  // toggles pass source='desktop' and are allowed.
   if (!shouldApplyConfigUpdate({
     field: 'permissionMode',
-    source: 'im-sync',
+    source,
     isSnapshotted: isCurrentSessionSnapshotted(),
   })) {
-    // warn, not log: this guard is UNCONDITIONAL (no imConfigSync flag) because a
-    // caller audit proved only the Rust IM router hits this endpoint. If a future
-    // desktop/renderer caller ever lands here, its change is swallowed — make
-    // that loudly visible instead of silently dropping a user action.
-    console.warn(`[agent] config sync permissionMode '${mode}' ignored — session ${sessionId} is snapshotted (snapshot wins; endpoint is Rust-IM-router-only by contract)`);
+    console.warn(`[agent] config sync permissionMode '${mode}' ignored — session ${sessionId} is snapshotted (source=${source})`);
     return;
   }
 
@@ -3439,14 +3438,28 @@ export function setSessionPermissionMode(mode: PermissionMode): void {
   // Without this, the SDK subprocess stays in the old mode until the next message
   // triggers applySessionConfig(). Critical for plan mode: user switches to plan in UI
   // but SDK keeps auto → canUseTool may be skipped → tools execute unchecked.
+  const selectionSeq = ++permissionModeSelectionSeq;
+  const targetMode = configState.currentPermissionMode;
   if (lifecycleState.query) {
-    const sdkMode = mapToEffectiveSdkPermissionMode(configState.currentPermissionMode, currentScenario);
-    lifecycleState.query.setPermissionMode(sdkMode).catch(err => {
+    const sdkMode = mapToEffectiveSdkPermissionMode(targetMode, currentScenario);
+    lifecycleState.query.setPermissionMode(sdkMode).then(() => {
+      if (
+        selectionSeq === permissionModeSelectionSeq
+        && targetMode === 'fullAgency'
+        && configState.currentPermissionMode === 'fullAgency'
+      ) {
+        approvePendingPermissionsForFullAgency();
+      }
+    }).catch(err => {
       console.error('[agent] failed to apply permission mode to running session:', err);
       // Rollback: restore old mode + capture and notify frontend to undo
-      setPermissionPlanState({ permissionMode: oldMode, prePlanPermissionMode: oldPrePlan });
-      broadcast('chat:permission-mode-changed', { permissionMode: oldMode });
+      if (selectionSeq === permissionModeSelectionSeq) {
+        setPermissionPlanState({ permissionMode: oldMode, prePlanPermissionMode: oldPrePlan });
+        broadcast('chat:permission-mode-changed', { permissionMode: oldMode });
+      }
     });
+  } else if (targetMode === 'fullAgency') {
+    approvePendingPermissionsForFullAgency();
   }
 
   // Notify frontend of the mode change so UI stays in sync
@@ -5305,6 +5318,96 @@ export function handlePermissionResponse(
 
   return true;
 }
+
+/**
+ * Only standard tool permission requests (without explicit destructive-confirm
+ * guards) may be auto-approved when switching to fullAgency mid-turn.
+ * AskUserQuestion / plan-mode prompts live in separate maps and are untouched.
+ */
+export function isPendingPermissionEligibleForFullAgency(hints: ToolPermissionHints): boolean {
+  return !hints.defaultToNo && !hints.suppressAlwaysAllowRule;
+}
+
+/**
+ * Re-evaluate in-flight tool permission prompts after switching to fullAgency.
+ * Eligible pending prompts resolve immediately so the blocked turn can resume
+ * without requiring an extra manual Allow click.
+ */
+function approvePendingPermissionsForFullAgency(): number {
+  let approved = 0;
+  for (const [requestId, pending] of [...pendingPermissions.entries()]) {
+    if (!isPendingPermissionEligibleForFullAgency(pending.hints)) continue;
+    pendingPermissions.delete(requestId);
+    console.log(`[permission] ${pending.toolName}: auto-approved after switching to fullAgency (requestId=${requestId})`);
+    try {
+      broadcast('permission:expired', { ...interactiveEventScope(), requestId, reason: 'resolved' });
+    } catch { /* swallow — re-eval must not fail on SSE */ }
+    pending.resolve('allow');
+    approved += 1;
+  }
+  return approved;
+}
+
+/** Test-only hooks for verifying mid-turn permission re-evaluation without spawning a real SDK subprocess. */
+export const __builtinPermissionTestHooks = {
+  setQuery(query: { setPermissionMode: (mode: string) => Promise<void> } | null): void {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    lifecycleState.query = query as typeof lifecycleState.query;
+  },
+  addPendingPermission(entry: {
+    requestId: string;
+    toolName: string;
+    grantKey?: string;
+    hints?: ToolPermissionHints;
+    resolve: (decision: 'allow' | 'deny') => void;
+  }): void {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    pendingPermissions.set(entry.requestId, {
+      resolve: entry.resolve,
+      toolName: entry.toolName,
+      input: {},
+      grantKey: entry.grantKey ?? entry.toolName,
+      hints: entry.hints ?? {},
+    });
+  },
+  addPendingAskUserQuestion(entry: {
+    requestId: string;
+    resolve: (answers: Record<string, string> | null) => void;
+  }): void {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    pendingAskUserQuestions.set(entry.requestId, {
+      resolve: entry.resolve,
+      input: { questions: [] },
+    });
+  },
+  pendingPermissionIds(): string[] {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    return [...pendingPermissions.keys()];
+  },
+  pendingAskUserQuestionIds(): string[] {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    return [...pendingAskUserQuestions.keys()];
+  },
+  reset(): void {
+    if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
+      throw new Error('__builtinPermissionTestHooks is only available in tests');
+    }
+    lifecycleState.query = null;
+    pendingPermissions.clear();
+    pendingAskUserQuestions.clear();
+    setPermissionPlanState({ permissionMode: 'auto', prePlanPermissionMode: null });
+  },
+};
 
 /**
  * Drain every pending interactive request map.
