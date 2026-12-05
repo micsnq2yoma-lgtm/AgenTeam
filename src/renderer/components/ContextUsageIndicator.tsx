@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useTabState } from '@/context/TabContext';
+import { useTabStateOptional, type TabContextValue } from '@/context/TabContext';
 import { useSubscriptionQuota } from '@/hooks/useSubscriptionQuota';
 import {
   quotaProvidersByPressure,
@@ -183,7 +183,7 @@ function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading
   );
 }
 
-type ContextUsageValue = ReturnType<typeof useTabState>['contextUsage'];
+type ContextUsageValue = TabContextValue['contextUsage'];
 
 interface UnifiedUsageRingViewProps {
   contextUsage: ContextUsageValue;
@@ -424,11 +424,11 @@ export default function ContextUsageIndicator({
   onCompact,
   onSwitchModel,
 }: ContextUsageIndicatorProps) {
-  const { contextUsage, isLoading } = useTabState();
+  const tabState = useTabStateOptional();
   return (
     <UnifiedUsageRingView
-      contextUsage={contextUsage}
-      isLoading={isLoading}
+      contextUsage={tabState?.contextUsage ?? null}
+      isLoading={tabState?.isLoading ?? false}
       quotaProvider={quotaProvider}
       onCompact={onCompact}
       onSwitchModel={onSwitchModel}

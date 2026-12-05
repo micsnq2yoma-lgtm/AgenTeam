@@ -37,6 +37,7 @@ vi.mock('@/utils/tauriListen', () => ({
 }));
 vi.mock('@/context/TabContext', () => ({
   useTabState: () => mocks.tabState,
+  useTabStateOptional: () => mocks.tabState,
 }));
 
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from './ContextUsageIndicator';
