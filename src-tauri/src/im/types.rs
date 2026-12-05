@@ -1561,6 +1561,12 @@ pub struct ChannelStatus {
 }
 
 impl ChannelConfigRust {
+    /// Returns true only when setup was explicitly marked incomplete (`setupCompleted: false`).
+    /// Legacy configs without the field (`None`) remain treated as completed.
+    pub(crate) fn is_setup_incomplete(&self) -> bool {
+        self.setup_completed == Some(false)
+    }
+
     fn runtime_config_for_preference(
         runtime_config: Option<serde_json::Value>,
         source: Option<&str>,

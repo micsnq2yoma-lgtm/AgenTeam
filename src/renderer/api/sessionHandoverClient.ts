@@ -81,3 +81,27 @@ export async function handoverSessionToChannel(args: HandoverArgs): Promise<Hand
         workspacePath: args.workspacePath,
     });
 }
+
+export interface DetachChannelSessionArgs {
+    agentId: string;
+    channelId: string;
+    sessionKey: string;
+    sessionId: string;
+}
+
+/**
+ * Detach an exact conversation binding from a live or stopped IM channel.
+ * Releases the channel's `Agent` Sidecar owner and removes the persisted peer route.
+ */
+export async function detachChannelSession(args: DetachChannelSessionArgs): Promise<void> {
+    if (!isTauriEnvironment()) {
+        throw new Error('Detach channel session is only available in Tauri environment');
+    }
+    const invoke = await getInvoke();
+    await invoke('cmd_detach_channel_session', {
+        agentId: args.agentId,
+        channelId: args.channelId,
+        sessionKey: args.sessionKey,
+        sessionId: args.sessionId,
+    });
+}

@@ -20,6 +20,7 @@ export interface TeamChannel {
   platform: string;
   name: string | null;
   enabled: boolean;
+  setupCompleted?: boolean;
   online: boolean;
   status: string;
   /** Last connection error reported by the running Channel. */

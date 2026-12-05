@@ -214,3 +214,30 @@ it('distinguishes identical titles, updates the binding and labels a QR-only bri
   view.rerender(renderBindings());
   expect(screen.queryByText('new')).toBeNull();
 });
+
+it('marks unfinished setup channels as incomplete even when stopped or connecting', () => {
+  const channel = { id: 'wx-draft', type: 'openclaw:weixin' as const, enabled: true, setupCompleted: false };
+  render(
+    <AgentChannelsSection
+      agent={{ ...agent, channels: [channel] }}
+      onAgentChanged={vi.fn()}
+      status={{
+        agentId: agent.id,
+        agentName: agent.name,
+        enabled: true,
+        channels: [{
+          channelId: channel.id,
+          channelType: channel.type,
+          status: 'stopped',
+          activeSessions: [],
+          uptimeSeconds: 0,
+          restartCount: 0,
+          bufferedMessages: 0,
+        }],
+      }}
+    />,
+  );
+  expect(screen.getByText('未完成绑定')).toBeVisible();
+  expect(screen.queryByText('已停止')).toBeNull();
+  expect(screen.queryByText('运行中')).toBeNull();
+});

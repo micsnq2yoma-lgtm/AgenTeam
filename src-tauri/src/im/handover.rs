@@ -115,6 +115,17 @@ pub async fn cmd_detach_channel_session<R: Runtime>(
             &session_key,
             &session_id,
         )?;
+        // Defensively release any lingering Agent sidecar owner for this peer
+        // (no-op when already released during normal channel shutdown).
+        let owner = SidecarOwner::Agent(session_key.clone());
+        if let Err(error) = release_session_sidecar(manager.inner(), &session_id, &owner).await {
+            ulog_warn!(
+                "[im-handover] Failed to release lingering sidecar owner during stopped-channel detach (session={}, key={}): {}",
+                session_id,
+                session_key,
+                error
+            );
+        }
         let _ = app.emit("agent:status-changed", ());
         return Ok(());
     };

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   deleteSession: vi.fn(),
   updateSession: vi.fn(),
   handoverSessionToChannel: vi.fn(),
+  detachChannelSession: vi.fn(),
   exportSessionAsMarkdown: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock('@/context/SessionDeletionContext', () => ({
 
 vi.mock('@/api/sessionHandoverClient', () => ({
   handoverSessionToChannel: mocks.handoverSessionToChannel,
+  detachChannelSession: mocks.detachChannelSession,
 }));
 
 vi.mock('@/utils/sessionExport', () => ({
@@ -202,6 +204,38 @@ describe('SessionMenuButton', () => {
         channelId: groupTarget.channelId,
         sessionKey: groupTarget.sessionKey,
         workspacePath: '/Users/zhihu/Documents/project/AgenTeam',
+      });
+    });
+  });
+
+  it('allows unbinding the current bot directly from the bound submenu', async () => {
+    mocks.detachChannelSession.mockResolvedValue(undefined);
+    renderMenu({
+      boundChannel: {
+        agentId: 'agent-1',
+        agentName: 'Atmer',
+        channelId: 'channel-1',
+        channelType: 'openclaw:openclaw-weixin',
+        channelName: '微信',
+        platformLabel: '微信',
+        sessionKey: 'agent:agent-1:openclaw:openclaw-weixin:private:user-1',
+        sourceType: 'private',
+        sourceId: 'user-1',
+        sourceDisplayName: 'Alice',
+        status: 'online',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '任务操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '在聊天机器人继续此任务' }));
+    fireEvent.click(screen.getByRole('button', { name: '解除机器人绑定' }));
+
+    await waitFor(() => {
+      expect(mocks.detachChannelSession).toHaveBeenCalledWith({
+        agentId: 'agent-1',
+        channelId: 'channel-1',
+        sessionKey: 'agent:agent-1:openclaw:openclaw-weixin:private:user-1',
+        sessionId: SESSION_ID,
       });
     });
   });

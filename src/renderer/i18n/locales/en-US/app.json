@@ -797,6 +797,8 @@
     "channelOff": "{{name}} is {{status}}. You can browse; conversation changes require an online channel.",
     "enable": "Enable",
     "disabled": "disabled",
+    "awaitingQr": "awaiting QR login",
+    "incomplete": "setup incomplete",
     "connecting": "connecting",
     "error": "in error",
     "offline": "offline",

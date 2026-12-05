@@ -25,7 +25,7 @@ import { copyPlainText } from '@/utils/clipboard';
 import type { TeamAction, TeamActionResult, TeamPeerConfig, TeamPeerProfile, TeamSessionState } from '@/../shared/teamAi';
 import type { RuntimeType } from '@/../shared/types/runtime';
 import { teamPeerConfig } from './client';
-import { channelOffline, isBusyActivity, peerHistory, peerLabel, peerStats, sessionActivity, type PeerRow } from './model';
+import { channelOffline, isBusyActivity, peerHistory, peerLabel, peerStats, sessionActivity, shortId, type PeerRow } from './model';
 import { PeerAvatar } from './PeerList';
 import TabActivityIndicator from '@/components/TabActivityIndicator';
 
@@ -409,6 +409,11 @@ function SessionList({ row, sessions, states, disabled, pending, note, run, onOp
     { label: t('teamAi.copyId'), icon: <CopyIcon className="h-4 w-4" />, onClick: () => { void copyPlainText(session.id).catch(() => undefined); } },
   ];
   const rows = [...(current ? [current] : []), ...history.items];
+  const titleCounts = new Map<string, number>();
+  for (const session of rows) {
+    const label = getSessionDisplayText(session);
+    titleCounts.set(label, (titleCounts.get(label) ?? 0) + 1);
+  }
   return (
     <section className="mt-6">
       <div className="mb-1.5 flex items-center gap-2">
@@ -447,6 +452,11 @@ function SessionList({ row, sessions, states, disabled, pending, note, run, onOp
               <TabActivityIndicator isGenerating={isBusyActivity(state)} />
               {isCurrent && <span className={`${tag} bg-[var(--ink)] text-[var(--paper)]`}>{t('teamAi.currentTag')}</span>}
               <span className={`min-w-0 flex-1 truncate text-sm ${isCurrent ? 'font-medium' : ''}`}>{getSessionDisplayText(session)}</span>
+              {(isCurrent || (titleCounts.get(getSessionDisplayText(session)) ?? 0) > 1) && (
+                <code className="shrink-0 font-[var(--font-code)] text-xs text-[var(--ink-subtle)]" title={session.id}>
+                  {shortId(session.id)}
+                </code>
+              )}
               <span className="ml-auto shrink-0 text-xs tabular-nums text-[var(--ink-muted)] transition-opacity group-focus-within/session:opacity-0 group-hover/session:opacity-0">
                 {switching ? t('teamAi.switching') : session.lastActiveAt ? formatPastRelativeTime(Date.parse(session.lastActiveAt)) : ''}
               </span>

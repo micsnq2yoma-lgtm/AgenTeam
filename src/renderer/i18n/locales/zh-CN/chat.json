@@ -519,6 +519,7 @@
       "deleteActivityUnavailable": "暂时无法确认该任务是否仍在运行，已保留任务，请稍后重试",
       "delete": "删除任务",
       "bound": "已绑定",
+      "unbindBot": "解除机器人绑定",
       "switchToOther": "切换到其他",
       "source": {
         "private": "私聊",
@@ -542,6 +543,8 @@
         "handoverNotifyFailed": "已交接到 {{target}}，但通知未送达 IM",
         "handoverFailed": "交接失败",
         "handoverFailedWithError": "交接失败：{{error}}",
+        "detachSuccess": "已解除聊天机器人绑定",
+        "detachFailedWithError": "解除绑定失败：{{error}}",
         "referenceCopied": "已复制会话引用，粘贴到任意对话的输入框即可让 AI 读取这段对话"
       },
       "continueInNew": "在新对话中继续",

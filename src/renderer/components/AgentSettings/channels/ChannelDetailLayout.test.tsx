@@ -163,11 +163,21 @@ it.each(['online', 'stopped'])('detaches the displayed %s route and removes its 
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: mocks.invoke } });
   mocks.invoke.mockImplementation(async command => command === 'cmd_agent_channel_status' ? {
     channelId: 'c', channelType: 'telegram', status, uptimeSeconds: 0,
-    activeSessions: [{ sessionId: 'fixture-session', sessionKey: 'fixture-peer', workspacePath: '/fixture' }],
+    activeSessions: [{
+      sessionId: 'fixture-session',
+      sessionKey: 'fixture-peer',
+      workspacePath: '/fixture',
+      sourceType: 'group',
+      sourceId: 'group-1',
+      sourceDisplayName: '产品研发群',
+    }],
     restartCount: 0, bufferedMessages: 0,
   } : null);
   show('telegram');
-  expect(await screen.findByText('fixture-session')).toBeVisible();
+  const sessionIdNode = await screen.findByText('fixture-session');
+  expect(sessionIdNode).toBeVisible();
+  expect(screen.getByText('群聊 · 产品研发群')).toBeVisible();
+  expectBefore(screen.getByRole('heading', { level: 2 }), sessionIdNode);
   fireEvent.click(screen.getByRole('button', { name: '解除此对话绑定' }));
   await waitFor(() => expect(screen.queryByText('fixture-session')).toBeNull());
   expect(mocks.invoke).toHaveBeenCalledWith('cmd_detach_channel_session', {

@@ -42,6 +42,7 @@ import { getUserSchedulerLifecycleSnapshot } from '@/api/tauriClient';
 import { loadAppConfig } from '@/config/configService';
 import { i18n } from '@/i18n';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import { extractPlatformDisplay } from '@/utils/taskCenterUtils';
 import { perfMark } from '@/utils/perfMark';
@@ -408,6 +409,8 @@ function syncAgentStatusLifecycle(): void {
             refreshAgentStatuses();
             if (started) {
                 debounced('sessions', refreshSessionsNow, 1000);
+                debounced('cron', refreshCronTasksNow, 100);
+            } else if (passiveListeners.size > 0) {
                 debounced('cron', refreshCronTasksNow, 100);
             }
         }, agentStatusAbort.signal);
@@ -972,8 +975,11 @@ export const actions: TaskCenterActions = {
     deleteSession: async (sessionId: string, releasableTabIds = []) => {
         const result = await deleteSessionApi(sessionId, releasableTabIds);
         if (!result.deleted && result.reason !== 'not-found') {
-            if (result.reason === 'in-use') {
+            if (result.reason === 'in-use' || isSessionOwnerBlocker(result.reason)) {
                 refresh('cronTasks', { force: true, reason: 'delete-session-in-use', silent: true });
+                if (result.reason === 'channel') {
+                    refresh('agentStatuses', { force: true, reason: 'delete-session-channel', silent: true });
+                }
             }
             return result;
         }
