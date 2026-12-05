@@ -11,6 +11,8 @@ function makeTool(overrides: Partial<ToolUseSimple> = {}): ToolUseSimple {
   return {
     id: 'tool-ask-1',
     name: 'AskUserQuestion',
+    input: {},
+    streamIndex: 0,
     parsedInput: {
       questions: [
         {
