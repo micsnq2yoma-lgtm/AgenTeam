@@ -1747,7 +1747,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::ReplyRouter;
+    use super::{approval_allows_always, ReplyRouter};
     use crate::im::adapter::{AdapterResult, ImAdapter, ImStreamAdapter};
     use crate::im::types::{ImDeliveryProtocol, ImSourceType};
 

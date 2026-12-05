@@ -4246,7 +4246,7 @@ mod tests {
     async fn accept_approval_callback_downgrades_always_allow_when_not_supported() {
         let requests = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
         let captured = Arc::clone(&requests);
-        let app = Router::new().route(
+        let app = AxumRouter::new().route(
             "/api/im/permission-response",
             post(move |Json(body): Json<serde_json::Value>| {
                 let captured = Arc::clone(&captured);
