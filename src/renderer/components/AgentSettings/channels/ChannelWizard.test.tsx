@@ -229,4 +229,73 @@ describe('ChannelWizard QR-bound WeChat', () => {
     expect(savedChannel.current).toMatchObject({ setupCompleted: true });
     expect(savedChannel.current).not.toHaveProperty('accessMode');
   });
+
+  it('preserves the newly bound WeChat channel when dismissing overlay after QR scan completes', async () => {
+    runtime.tauri = true;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
+    savedChannel.current = undefined;
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_list_openclaw_plugins') return [];
+      if (command === 'cmd_plugin_qr_login_start') return { ok: true, qrDataUrl: 'data:image/png;base64,AA==', sessionKey: 'fixture' };
+      if (command === 'cmd_plugin_qr_login_wait') return { ok: true, connected: true, accountId: 'fixture-account' };
+      return null;
+    });
+    const dismissRef = { current: null as (() => void) | null };
+    const onDismiss = vi.fn();
+    render(
+      <ChannelWizard
+        agent={agent}
+        platform="openclaw:openclaw-weixin"
+        dismissRef={dismissRef}
+        onDismiss={onDismiss}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await screen.findByRole('button', { name: /完成/ }, { timeout: 4000 });
+    dismissRef.current?.();
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
+    expect(savedChannel.current).toBeDefined();
+  });
+
+  it('cleans up an unfinished QR draft if the wizard unmounts before scanning completes', async () => {
+    runtime.tauri = true;
+    savedChannel.current = undefined;
+    const view = render(
+      <ChannelWizard
+        agent={agent}
+        platform="openclaw:openclaw-weixin"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(savedChannel.current).toMatchObject({ setupCompleted: false }));
+    view.unmount();
+    await waitFor(() => expect(savedChannel.current).toBeUndefined());
+  });
+
+  it('cleans up an unfinished non-QR draft when the overlay is dismissed before finishing', async () => {
+    savedChannel.current = undefined;
+    const dismissRef = { current: null as (() => void) | null };
+    const onDismiss = vi.fn();
+    render(
+      <ChannelWizard
+        agent={agent}
+        platform="feishu"
+        dismissRef={dismissRef}
+        onDismiss={onDismiss}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText('cli_xxxxxxxxxx'), { target: { value: 'cli_app' } });
+    fireEvent.change(screen.getByPlaceholderText('xxxxxxxxxxxxxxxxxxxxxxxx'), { target: { value: 'secret' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /下一步/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /下一步/ }));
+    await waitFor(() => expect(savedChannel.current).toMatchObject({ setupCompleted: false }));
+
+    dismissRef.current?.();
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
+    expect(savedChannel.current).toBeUndefined();
+  });
 });

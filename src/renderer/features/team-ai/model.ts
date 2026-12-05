@@ -70,7 +70,11 @@ export function peerLastActiveMs(peer: TeamPeer, sessions: SessionMetadata[]): n
 }
 
 /** Why a Channel cannot accept changes, or null when it is online. */
-export function channelOffline(channel: TeamChannel): 'disabled' | 'connecting' | 'error' | 'offline' | null {
+export function channelOffline(
+  channel: TeamChannel,
+): 'disabled' | 'awaitingQr' | 'incomplete' | 'connecting' | 'error' | 'offline' | null {
+  if (channel.status === 'awaiting-qr') return 'awaitingQr';
+  if (channel.setupCompleted === false) return 'incomplete';
   if (!channel.enabled) return 'disabled';
   if (channel.online) return null;
   if (channel.status === 'connecting' || channel.status === 'error') return channel.status;

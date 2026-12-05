@@ -1177,7 +1177,9 @@ pub(super) fn should_report_missing_configured_channel(
     agent_cfg: &types::AgentConfigRust,
     channel_cfg: &types::ChannelConfigRust,
 ) -> bool {
-    channel_cfg.enabled && agent_channel_has_start_credentials(agent_cfg, channel_cfg)
+    !channel_cfg.is_setup_incomplete()
+        && channel_cfg.enabled
+        && agent_channel_has_start_credentials(agent_cfg, channel_cfg)
 }
 
 fn find_missing_startable_agent_channels(
@@ -1192,7 +1194,7 @@ fn find_missing_startable_agent_channels(
             continue;
         }
         for channel_cfg in &agent_cfg.channels {
-            if !channel_cfg.enabled {
+            if !channel_cfg.enabled || channel_cfg.is_setup_incomplete() {
                 continue;
             }
             let key = (agent_cfg.id.clone(), channel_cfg.id.clone());
@@ -2318,6 +2320,25 @@ mod agent_monitor_tests {
         let channel = &agents[0].channels[0];
 
         assert!(!channel.to_im_config(&agents[0]).enabled);
+        assert!(!should_report_missing_configured_channel(
+            &agents[0], channel,
+        ));
+        assert!(find_missing_startable_agent_channels(
+            &agents,
+            &std::collections::HashSet::new(),
+            &[],
+            &ArchivedAgentWorkspaces::default(),
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn monitor_and_status_skip_incomplete_setup_channels() {
+        let mut agents = agent_config_with_weixin_channel(true);
+        agents[0].channels[0].setup_completed = Some(false);
+        let channel = &agents[0].channels[0];
+
+        assert!(channel.is_setup_incomplete());
         assert!(!should_report_missing_configured_channel(
             &agents[0], channel,
         ));
@@ -4049,7 +4070,7 @@ pub fn schedule_agent_auto_start<R: Runtime>(app_handle: AppHandle<R>) {
             let mut started_agent_config: Option<AgentConfigRust> = None;
 
             for channel in &agent_config.channels {
-                if !channel.enabled {
+                if !channel.enabled || channel.is_setup_incomplete() {
                     continue;
                 }
                 let bot_id = channel.id.clone();

@@ -241,8 +241,11 @@ export default function ChannelWizard({
     const [starting, setStarting] = useState(false);
     const [channelId] = useState(() => crypto.randomUUID());
     const channelCreatedRef = useRef(false);
+    const setupCompletedRef = useRef(false);
     const channelSaveInFlightRef = useRef<Promise<ChannelConfig> | null>(null);
     const cancelRequestedRef = useRef(false);
+    const agentIdRef = useRef(agent.id);
+    agentIdRef.current = agent.id;
     const [accessMode, setAccessMode] = useState<ChannelConfig['accessMode']>();
     const [accessSaving, setAccessSaving] = useState(false);
     const [allowedUsers, setAllowedUsers] = useState<string[]>([]);
@@ -326,10 +329,22 @@ export default function ChannelWizard({
         isMountedRef.current = true;
         return () => {
             isMountedRef.current = false;
+            qrAbortRef.current = true;
             credentialQrRunIdRef.current += 1;
             if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+            if (
+                !setupCompletedRef.current
+                && !cancelRequestedRef.current
+                && (channelCreatedRef.current || channelSaveInFlightRef.current)
+            ) {
+                cancelRequestedRef.current = true;
+                const pendingSave = channelSaveInFlightRef.current;
+                void (pendingSave ? pendingSave.catch(() => undefined) : Promise.resolve())
+                    .then(() => removeAgentChannelConfig(agentIdRef.current, channelId))
+                    .catch(() => undefined);
+            }
         };
-    }, []);
+    }, [channelId]);
 
     // dualConfig: auto-start provider credential provisioning in QR mode.
     // The run id ties every delayed result to the exact visible QR lifecycle;
@@ -619,6 +634,7 @@ export default function ChannelWizard({
 
             // Start the channel
             await startChannel(persistedChannel);
+            setupCompletedRef.current = true;
 
             if (isMountedRef.current) {
                 track('agent_channel_create', { source: 'desktop', platform });
@@ -650,6 +666,10 @@ export default function ChannelWizard({
             await refreshConfig();
             if (cancelRequestedRef.current || !isMountedRef.current) return;
             await invokeStartAgentChannel(agent, channelCfg);
+            if (cancelRequestedRef.current || !isMountedRef.current) {
+                void removeAgentChannelConfig(agent.id, channelId).catch(() => undefined);
+                return;
+            }
 
             // 2. Wait a moment for Bridge to load the plugin
             await new Promise(r => setTimeout(r, 2000));
@@ -688,6 +708,7 @@ export default function ChannelWizard({
                         try {
                             await invoke('cmd_plugin_restart_gateway', { agentId: agent.id, channelId, accountId: waitResult.accountId });
                             await completeChannelQrLogin(agent.id, channelId, waitResult.accountId);
+                            setupCompletedRef.current = true;
                             await refreshConfig();
                         } catch (error) {
                             if (isMountedRef.current && !qrAbortRef.current) {
@@ -883,6 +904,7 @@ export default function ChannelWizard({
                 if (cancelRequestedRef.current) throw new Error('Channel setup was cancelled');
                 return { ...ch, setupCompleted: true };
             });
+            setupCompletedRef.current = true;
             await refreshConfig();
             track('agent_channel_create', { source: 'desktop', platform });
             if (isMountedRef.current) onComplete(channelId);
@@ -890,11 +912,14 @@ export default function ChannelWizard({
         finally { if (isMountedRef.current) setAccessSaving(false); }
     }, [accessSaving, agent.id, channelId, platform, onComplete, refreshConfig]);
 
-    // Cancel wizard - remove desired config before stopping the runtime.
+    // Cancel wizard - wait for any in-flight save, then remove desired config before stopping runtime.
     const cancelSetup = useCallback(async (afterRemoval: () => void) => {
         cancelRequestedRef.current = true;
         qrAbortRef.current = true;
         try {
+            if (channelSaveInFlightRef.current) {
+                await channelSaveInFlightRef.current.catch(() => undefined);
+            }
             await removeAgentChannelConfig(agent.id, channelId);
             await refreshConfig();
             if (isMountedRef.current) afterRemoval();
@@ -907,8 +932,18 @@ export default function ChannelWizard({
     }, [agent.id, channelId, refreshConfig, t]);
     const handleCancel = () => cancelSetup(onCancel);
     useEffect(() => {
-        if (!dismissRef || !onDismiss || !isQrLogin) return;
-        dismissRef.current = () => { void cancelSetup(onDismiss); };
+        if (!dismissRef || !onDismiss) return;
+        dismissRef.current = () => {
+            if (setupCompletedRef.current) {
+                onDismiss();
+                return;
+            }
+            if (isQrLogin || channelCreatedRef.current || channelSaveInFlightRef.current) {
+                void cancelSetup(onDismiss);
+                return;
+            }
+            onDismiss();
+        };
         return () => { dismissRef.current = null; };
     }, [cancelSetup, dismissRef, isQrLogin, onDismiss]);
 

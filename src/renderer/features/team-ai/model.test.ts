@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { TeamChannel, TeamPeer } from '@/../shared/teamAi';
-import { observationTargets, peerLabel, sessionActivity } from './model';
+import { channelOffline, observationTargets, peerLabel, sessionActivity } from './model';
 
 const session = (id: string) => ({ id }) as SessionMetadata;
 const peer = (key: string, current: string, history: string[]): TeamPeer =>
@@ -29,5 +29,14 @@ describe('Team AI peer names', () => {
     expect(peerLabel({ name: 'wrjb8IEAAAjPOpPxkuFFRpFv_FoDfK_Q', sourceId: 'wrjb8IEAAAjPOpPxkuFFRpFv_FoDfK_Q' })).toBe('wrjb8I…oDfK_Q');
     expect(peerLabel({ name: ' 李奕晨 ', sourceId: 'u1' })).toBe('李奕晨');
     expect(peerLabel({ name: null, sourceId: 'u1' })).toBe('u1');
+  });
+});
+
+describe('Team AI channel status projection', () => {
+  it('distinguishes awaiting-qr and incomplete setup from generic offline channels', () => {
+    const base = { channelId: 'c1', platform: 'openclaw:openclaw-weixin', name: '微信', enabled: true, online: false, status: 'stopped', peers: [] } as TeamChannel;
+    expect(channelOffline({ ...base, status: 'awaiting-qr' })).toBe('awaitingQr');
+    expect(channelOffline({ ...base, setupCompleted: false, status: 'stopped' })).toBe('incomplete');
+    expect(channelOffline({ ...base, setupCompleted: true, online: true, status: 'online' })).toBeNull();
   });
 });

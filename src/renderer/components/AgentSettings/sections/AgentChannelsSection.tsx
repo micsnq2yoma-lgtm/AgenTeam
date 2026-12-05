@@ -178,15 +178,27 @@ export default function AgentChannelsSection({
         <div className="space-y-2">
           {(agent.channels ?? []).map(channel => {
             const chStatus = getChannelStatus(status, channel.id);
-            const isRunning = chStatus?.status === 'online' || chStatus?.status === 'connecting';
+            const isAwaitingQr = chStatus?.status === 'awaiting-qr';
+            const isRunning = chStatus?.status === 'online' || chStatus?.status === 'connecting' || isAwaitingQr;
             const shouldStop = channel.enabled || isRunning;
-            const setupIncomplete = channel.setupCompleted === false && chStatus?.status === 'online';
-            const statusText = setupIncomplete ? t('agentSettings.channelDetail.incomplete')
-              : chStatus?.status === 'awaiting-qr' ? t('agentSettings.channelDetail.awaitingQr')
+            const setupIncomplete = channel.setupCompleted === false && !isAwaitingQr && chStatus?.status !== 'error';
+            const statusText = isAwaitingQr ? t('agentSettings.channelDetail.awaitingQr')
+              : setupIncomplete ? t('agentSettings.channelDetail.incomplete')
               : chStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
                 : chStatus?.status === 'connecting' ? t('agentSettings.channelDetail.statusConnecting')
                 : chStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
               : t('agentSettings.channelDetail.statusStopped');
+            const isHealthyOnline = !setupIncomplete && chStatus?.status === 'online';
+            const isWarningStatus = isAwaitingQr || setupIncomplete || chStatus?.status === 'connecting';
+            const isErrorStatus = chStatus?.status === 'error';
+            const statusDotClass = isHealthyOnline ? 'bg-[var(--success)]'
+              : isWarningStatus ? 'bg-[var(--warning)]'
+              : isErrorStatus ? 'bg-[var(--error)]'
+              : 'bg-[var(--ink-subtle)]';
+            const statusTextClass = isHealthyOnline ? 'text-[var(--success)]'
+              : isWarningStatus ? 'text-[var(--warning)]'
+              : isErrorStatus ? 'text-[var(--error)]'
+              : 'text-[var(--ink-muted)]';
             const isLoading = loading === channel.id;
 
             const displayName = resolveChannelDisplayName(
@@ -208,12 +220,8 @@ export default function AgentChannelsSection({
                       {displayName}
                     </span>
                     <div className="flex items-center gap-1.5 flex-shrink-0">
-                      <div className={`h-1.5 w-1.5 rounded-full ${
-                        !setupIncomplete && isRunning ? 'bg-[var(--success)]' : 'bg-[var(--ink-subtle)]'
-                      }`} />
-                      <span className={`text-xs ${
-                        !setupIncomplete && isRunning ? 'text-[var(--success)]' : 'text-[var(--ink-muted)]'
-                      }`}>
+                      <div className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+                      <span className={`text-xs ${statusTextClass}`}>
                         {statusText}
                       </span>
                     </div>

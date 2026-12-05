@@ -625,6 +625,7 @@ export default function ChannelDetailView({
                             await invoke('cmd_plugin_restart_gateway', { agentId: agent.id, channelId, accountId: waitResult.accountId });
                             await completeChannelQrLogin(agent.id, channelId, waitResult.accountId);
                             await refreshConfig();
+                            void fetchStatus(true);
                         } catch (error) {
                             if (isMountedRef.current && !qrAbortRef.current) {
                                 setQrStatus('error');
@@ -661,7 +662,7 @@ export default function ChannelDetailView({
         } catch (err) {
             if (isMountedRef.current) { setQrStatus('error'); setQrMessage(t('agentSettings.channelDetail.detailQrFailed', { message: String(err) })); }
         }
-    }, [isRunning, agent.id, channel, channelId, promoted?.name, refreshConfig, t]);
+    }, [isRunning, agent.id, channel, channelId, promoted?.name, refreshConfig, fetchStatus, t]);
 
     // Early return AFTER all hooks (rules-of-hooks compliance)
     if (!channel) {
@@ -691,15 +692,16 @@ export default function ChannelDetailView({
         : findPromotedByPlatform(channel.type)?.name || channel.type;
 
     // Status summary for header
-    const setupIncomplete = channel.setupCompleted === false && botStatus?.status === 'online';
-    const statusText = setupIncomplete ? t('agentSettings.channelDetail.incomplete')
-        : botStatus?.status === 'awaiting-qr' ? t('agentSettings.channelDetail.awaitingQr')
+    const isAwaitingQr = botStatus?.status === 'awaiting-qr';
+    const setupIncomplete = channel.setupCompleted === false && !isAwaitingQr && botStatus?.status !== 'error';
+    const statusText = isAwaitingQr ? t('agentSettings.channelDetail.awaitingQr')
+        : setupIncomplete ? t('agentSettings.channelDetail.incomplete')
         : botStatus?.status === 'online' ? t('agentSettings.channelDetail.statusRunning')
         : botStatus?.status === 'connecting' ? t('agentSettings.channelDetail.statusConnecting')
         : botStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
         : t('agentSettings.channelDetail.statusStopped');
-    const statusColor = setupIncomplete ? 'var(--warning)' : botStatus?.status === 'online' ? 'var(--success)'
-        : botStatus?.status === 'connecting' ? 'var(--warning)'
+    const statusColor = (isAwaitingQr || setupIncomplete || botStatus?.status === 'connecting') ? 'var(--warning)'
+        : botStatus?.status === 'online' ? 'var(--success)'
         : botStatus?.status === 'error' ? 'var(--error)'
         : 'var(--ink-subtle)';
     const uptimeText = botStatus && botStatus.uptimeSeconds > 0

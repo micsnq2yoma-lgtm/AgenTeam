@@ -63,7 +63,11 @@ export function OfflineTag({ channel }: { channel: TeamChannel }) {
   const { t } = useTranslation('app');
   const off = channelOffline(channel);
   if (!off) return null;
-  const tone = off === 'error' ? 'bg-[var(--error-bg)] text-[var(--error)]' : off === 'connecting' ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]';
+  const tone = off === 'error'
+    ? 'bg-[var(--error-bg)] text-[var(--error)]'
+    : (off === 'connecting' || off === 'awaitingQr' || off === 'incomplete')
+      ? 'bg-[var(--warning-bg)] text-[var(--warning)]'
+      : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]';
   return <span className={`inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-xs ${tone}`}>{t(`teamAi.${off}`)}</span>;
 }
 

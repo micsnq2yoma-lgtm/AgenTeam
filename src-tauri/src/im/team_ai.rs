@@ -278,7 +278,7 @@ pub async fn cmd_team_ai_channels(
             read_health(&agentId, &channel.id)
         };
         let mut row = json!({ "channelId": channel.id, "platform": channel.channel_type.to_string(), "name": channel.name,
-            "enabled": channel.enabled, "online": false, "status": "stopped", "peers": [] });
+            "enabled": channel.enabled, "setupCompleted": !channel.is_setup_incomplete(), "online": false, "status": "stopped", "peers": [] });
         match state {
             // A read failure is not an empty Channel; the page offers a retry.
             Err(error) => {
@@ -288,7 +288,7 @@ pub async fn cmd_team_ai_channels(
             Ok(state) => {
                 let running = live.is_some();
                 row["online"] =
-                    json!(running && channel.enabled && matches!(state.status, ImStatus::Online));
+                    json!(running && channel.enabled && !channel.is_setup_incomplete() && matches!(state.status, ImStatus::Online));
                 let (current, history) = if let Some(live) = live {
                     let router = live.router.lock().await;
                     (router.active_sessions(), router.peer_history())
