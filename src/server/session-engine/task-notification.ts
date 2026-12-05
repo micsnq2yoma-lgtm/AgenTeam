@@ -49,6 +49,8 @@ export async function admitTaskNotification(
     return { queued: false, error: accepted.error };
   }
   // No self-directed second turn: the originating Session already has the result.
+  // IM same-session deliveries are sent (or suppressed in tool_only) directly by
+  // Rust ChannelOwner::deliver_notification; desktop Session targets still settle here.
   if (event.sameSession) {
     if (event.statusOnly) await engine.recordNotificationEvent(`task-notification-${event.deliveryId}`, prompt);
     await settle("handed-off");

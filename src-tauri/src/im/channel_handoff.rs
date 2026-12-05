@@ -5,12 +5,13 @@ use super::{
     channel_messaging::{
         binding_target, inbound_peer_id, transport_target, ChannelCapability, ChannelTarget,
     },
+    channel_send::{failure_status, send_text, SendProgress},
     health::HealthManager,
     model_commands,
     peer_names::{PeerDisplayName, PeerKind, PeerNameTargets},
     router::SessionRouter,
     state::{ChannelModelWorkGate, PeerLocks},
-    types::{ImPlatform, ImSourceType},
+    types::{ChannelDeliveryMode, ImPlatform, ImSourceType},
     AnyAdapter, ImBotInstance, ManagedAgents, ManagedImBots,
 };
 use crate::inbox::{
@@ -102,6 +103,83 @@ fn lark_group_name(id: &str, names: &[PeerDisplayName]) -> Result<String, String
         .ok_or_else(|| "Cannot resolve this Lark chat_id to an inbound group. For a private conversation use the user's open_id; no message was sent.".into())
 }
 
+pub(crate) enum NotificationDeliveryOutcome {
+    /// Handed off to the destination Session's Inbox for a follow-up turn.
+    Inbox(DeliverOutcome),
+    /// Handled directly on the IM channel (same-session execution); TaskStore already settled.
+    Settled,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SameSessionNotificationPlan {
+    Send(String),
+    Suppress(String),
+}
+
+fn same_session_notification_plan(
+    mode: ChannelDeliveryMode,
+    source_type: &ImSourceType,
+    title: &str,
+    result: &str,
+    status_only: bool,
+) -> SameSessionNotificationPlan {
+    if !mode.allows_automatic() {
+        return SameSessionNotificationPlan::Suppress(
+            "Channel delivery mode is tool_only; automatic notification suppressed".into(),
+        );
+    }
+    let trimmed = result.trim();
+    if matches!(source_type, ImSourceType::Group) && matches!(trimmed, "<NO_REPLY>" | "NO_REPLY") {
+        return SameSessionNotificationPlan::Suppress("Group silent reply token suppressed".into());
+    }
+    let text = if status_only {
+        if trimmed.is_empty() {
+            title.trim().to_string()
+        } else if title.trim().is_empty() {
+            trimmed.to_string()
+        } else {
+            format!("{}\n\n{}", title.trim(), trimmed)
+        }
+    } else if !trimmed.is_empty() {
+        result.to_string()
+    } else {
+        title.trim().to_string()
+    };
+    if text.trim().is_empty() {
+        return SameSessionNotificationPlan::Suppress("Task notification text is empty".into());
+    }
+    SameSessionNotificationPlan::Send(text)
+}
+
+fn apply_direct_send_settlement(
+    delivery: &mut crate::task::notification::NotificationDelivery,
+    result: Result<SendProgress, (SendProgress, String)>,
+) {
+    use crate::task::notification::DeliveryState;
+    delivery.attempt_id = None;
+    delivery.retry_at = None;
+    match result {
+        Ok(progress) => {
+            delivery.state = DeliveryState::Sent;
+            delivery.message_ids = progress.ids;
+            delivery.accepted_parts = progress.accepted;
+            delivery.error = None;
+        }
+        Err((progress, error)) => {
+            delivery.message_ids = progress.ids;
+            delivery.accepted_parts = progress.accepted;
+            delivery.state = if progress.accepted > 0 {
+                DeliveryState::Partial
+            } else if failure_status(&error) == "failed" {
+                DeliveryState::Failed
+            } else {
+                DeliveryState::Unknown
+            };
+            delivery.error = Some(error);
+        }
+    }
+}
+
 impl ChannelOwner {
     pub(crate) async fn notification_peer(&self, key: &str) -> Option<super::types::PeerSession> {
         self.router.lock().await.peer_session_snapshot(key)
@@ -111,13 +189,122 @@ impl ChannelOwner {
         self.router.lock().await.latest_private_peer_session_target().map(|p| p.session_key)
     }
 
+    fn resolve_same_session_transport(
+        &self,
+        channel: &ChannelCapability,
+        peer: &super::types::PeerSession,
+    ) -> Result<(ChannelTarget, String), String> {
+        let protocol = self.adapter.routing_platform()?;
+        let resolved = ChannelCapability {
+            id: channel.id.clone(),
+            platform: protocol.clone(),
+            name: channel.name.clone(),
+            mode: channel.mode,
+            group_activation: channel.group_activation.clone(),
+            agent_id: channel.agent_id.clone(),
+            health_path: channel.health_path.clone(),
+        };
+        let target = binding_target(&resolved, &peer.source_id, &peer.source_type)?;
+        let transport = transport_target(&protocol, &target);
+        Ok((target, transport))
+    }
+
+    async fn deliver_same_session_notification(
+        &self,
+        fence: tokio::sync::MutexGuard<'_, ()>,
+        store: &crate::task::TaskStore,
+        task_id: &str,
+        delivery: &crate::task::notification::NotificationDelivery,
+        channel: &ChannelCapability,
+        peer: &super::types::PeerSession,
+    ) -> Result<NotificationDeliveryOutcome, String> {
+        use crate::task::notification::DeliveryState;
+        let attempt = delivery
+            .attempt_id
+            .as_deref()
+            .ok_or("Missing notification attempt")?;
+        let status_only = !delivery.events.iter().any(|e| e == "execution");
+        match same_session_notification_plan(
+            channel.mode,
+            &peer.source_type,
+            &delivery.title,
+            &delivery.result,
+            status_only,
+        ) {
+            SameSessionNotificationPlan::Suppress(reason) => {
+                store
+                    .mutate_notification(task_id, &delivery.id, Some(attempt), |d| {
+                        if d.state != DeliveryState::Waiting {
+                            return Err("Notification is no longer waiting".into());
+                        }
+                        d.state = DeliveryState::Suppressed;
+                        d.target_session_id = Some(peer.session_id.clone());
+                        d.attempt_id = None;
+                        d.retry_at = None;
+                        d.error = Some(reason);
+                        Ok(())
+                    })
+                    .await?;
+                Ok(NotificationDeliveryOutcome::Settled)
+            }
+            SameSessionNotificationPlan::Send(text) => {
+                let (target, transport) = self.resolve_same_session_transport(channel, peer)?;
+                store
+                    .mutate_notification(task_id, &delivery.id, Some(attempt), |d| {
+                        if d.state != DeliveryState::Waiting {
+                            return Err("Notification is no longer waiting".into());
+                        }
+                        d.state = DeliveryState::Sending;
+                        d.target_session_id = Some(peer.session_id.clone());
+                        d.message_ids.clear();
+                        d.accepted_parts = 0;
+                        d.error = None;
+                        Ok(())
+                    })
+                    .await?;
+                drop(fence);
+                let send_result = send_text(
+                    self.adapter.as_ref(),
+                    &target,
+                    &transport,
+                    &text,
+                    Some(std::time::Duration::from_secs(30)),
+                )
+                .await;
+                if let Err(error) = store
+                    .mutate_notification(task_id, &delivery.id, Some(attempt), |d| {
+                        if d.state != DeliveryState::Sending {
+                            return Err("Notification is no longer sending".into());
+                        }
+                        apply_direct_send_settlement(d, send_result);
+                        Ok(())
+                    })
+                    .await
+                {
+                    crate::ulog_warn!(
+                        "[task-notification] failed to persist direct IM send receipt for task={} delivery={}: {}",
+                        task_id,
+                        delivery.id,
+                        error
+                    );
+                }
+                Ok(NotificationDeliveryOutcome::Settled)
+            }
+        }
+    }
+
     /// Keep the ordinary /new peer fence through the short Inbox admission.
     /// The model's beforeDispatch guard rechecks the binding after queueing.
+    /// When the Task executed directly in the bound IM Session (`same_session`),
+    /// the execution turn suppressed direct IM mirroring under `caller-owned`
+    /// delivery, so deliver (or suppress in `tool_only`) directly here without
+    /// launching a redundant second turn.
     pub(crate) async fn deliver_notification(
         &self, app: &tauri::AppHandle, manager: &ManagedSidecarManager,
         store: &crate::task::TaskStore, task_id: &str,
         delivery: &crate::task::notification::NotificationDelivery,
-    ) -> Result<DeliverOutcome, String> {
+        channel: &ChannelCapability,
+    ) -> Result<NotificationDeliveryOutcome, String> {
         use crate::task::notification::DeliveryState;
         let address = delivery.target.as_ref().ok_or("Missing notification target")?;
         let attempt = delivery.attempt_id.as_deref().ok_or("Missing notification attempt")?;
@@ -125,9 +312,24 @@ impl ChannelOwner {
         let fence = self.peer_locks.lock().await.entry(address.session_key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone();
         let _fence = fence.lock().await;
         model_commands::ensure_peer_snapshot(&self.router, &self.health, manager, &address.session_key).await?;
-        SessionRouter::ensure_sidecar(&self.router, &address.session_key, app, manager).await?;
-        let peer = self.notification_peer(&address.session_key).await.ok_or("Notification conversation no longer exists")?;
-        let same_session = delivery.execution_session_id.as_deref() == Some(&peer.session_id);
+        let peer = match self.notification_peer(&address.session_key).await {
+            Some(peer) if delivery.execution_session_id.as_deref() == Some(&peer.session_id) => {
+                return self
+                    .deliver_same_session_notification(_fence, store, task_id, delivery, channel, &peer)
+                    .await;
+            }
+            _ => {
+                SessionRouter::ensure_sidecar(&self.router, &address.session_key, app, manager).await?;
+                self.notification_peer(&address.session_key)
+                    .await
+                    .ok_or("Notification conversation no longer exists")?
+            }
+        };
+        if delivery.execution_session_id.as_deref() == Some(&peer.session_id) {
+            return self
+                .deliver_same_session_notification(_fence, store, task_id, delivery, channel, &peer)
+                .await;
+        }
         let status_only = !delivery.events.iter().any(|e| e == "execution");
         store.mutate_notification(task_id, &delivery.id, Some(attempt), |d| {
             if d.state != DeliveryState::Waiting { return Err("Notification is no longer waiting".into()); }
@@ -146,12 +348,14 @@ impl ChannelOwner {
             "sourceSessionId":delivery.execution_session_id,"targetSessionId":peer.session_id,
             "taskId":task_id,"deliveryId":delivery.id,"attemptId":attempt,
             "conversation":address,"title":delivery.title,"payload":delivery.result,
-            "statusOnly":status_only,"sameSession":same_session
+            "statusOnly":status_only,"sameSession":false
         }));
-        Ok(match prepare_existing_delivery(app, manager, message, peer.workspace_path).await {
-            Ok(prepared) => prepared.admit(app, None, || Ok(())).await,
-            Err(outcome) => outcome,
-        })
+        Ok(NotificationDeliveryOutcome::Inbox(
+            match prepare_existing_delivery(app, manager, message, peer.workspace_path).await {
+                Ok(prepared) => prepared.admit(app, None, || Ok(())).await,
+                Err(outcome) => outcome,
+            },
+        ))
     }
 
     pub async fn source_world(
@@ -463,7 +667,6 @@ async fn discard_import(workspace: &std::path::Path, event: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::types::ChannelDeliveryMode;
     use super::*;
     use std::path::PathBuf;
     // Same fixtures exercise the real Bridge dispatch paths in TypeScript.
@@ -817,6 +1020,269 @@ mod tests {
                     "group"
                 }
             );
+        }
+    }
+
+    #[test]
+    fn same_session_notification_plan_respects_delivery_mode_silence_and_status_only() {
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "任务「巡检」执行结束",
+                "巡检结果正常\n详情见日志",
+                false,
+            ),
+            SameSessionNotificationPlan::Send("巡检结果正常\n详情见日志".into())
+        );
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "任务「巡检」执行结束",
+                "   ",
+                false,
+            ),
+            SameSessionNotificationPlan::Send("任务「巡检」执行结束".into())
+        );
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "  ",
+                "  ",
+                false,
+            ),
+            SameSessionNotificationPlan::Suppress("Task notification text is empty".into())
+        );
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "任务「巡检」done",
+                "完成说明",
+                true,
+            ),
+            SameSessionNotificationPlan::Send("任务「巡检」done\n\n完成说明".into())
+        );
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "任务「巡检」done",
+                "",
+                true,
+            ),
+            SameSessionNotificationPlan::Send("任务「巡检」done".into())
+        );
+        for token in ["NO_REPLY", " <NO_REPLY> "] {
+            assert_eq!(
+                same_session_notification_plan(
+                    ChannelDeliveryMode::Auto,
+                    &ImSourceType::Group,
+                    "任务「群巡检」执行结束",
+                    token,
+                    false,
+                ),
+                SameSessionNotificationPlan::Suppress("Group silent reply token suppressed".into())
+            );
+        }
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::Auto,
+                &ImSourceType::Private,
+                "任务「私聊巡检」执行结束",
+                "NO_REPLY",
+                false,
+            ),
+            SameSessionNotificationPlan::Send("NO_REPLY".into())
+        );
+        assert_eq!(
+            same_session_notification_plan(
+                ChannelDeliveryMode::ToolOnly,
+                &ImSourceType::Private,
+                "任务「巡检」执行结束",
+                "不应自动推送",
+                false,
+            ),
+            SameSessionNotificationPlan::Suppress(
+                "Channel delivery mode is tool_only; automatic notification suppressed".into()
+            )
+        );
+    }
+
+    #[test]
+    fn direct_send_settlement_maps_sent_partial_failed_and_unknown_precisely() {
+        use crate::task::notification::{DeliveryState, NotificationDelivery};
+
+        let sample = || NotificationDelivery {
+            id: "delivery-1".into(),
+            events: vec!["execution".into()],
+            policy: crate::task::NotificationConfig::default(),
+            state: DeliveryState::Sending,
+            created_at: 1,
+            updated_at: 1,
+            title: "任务「巡检」执行结束".into(),
+            result: "ok".into(),
+            execution_session_id: Some("session-1".into()),
+            target: None,
+            agent_id: Some("agent-1".into()),
+            target_session_id: Some("session-1".into()),
+            attempt_id: Some("attempt-1".into()),
+            prepared_text: None,
+            message_ids: Vec::new(),
+            accepted_parts: 0,
+            error: Some("stale".into()),
+            retry_at: Some(99),
+        };
+
+        let mut sent = sample();
+        apply_direct_send_settlement(
+            &mut sent,
+            Ok(SendProgress {
+                ids: vec!["m1".into(), "m2".into()],
+                accepted: 2,
+            }),
+        );
+        assert_eq!(sent.state, DeliveryState::Sent);
+        assert_eq!(sent.message_ids, vec!["m1", "m2"]);
+        assert_eq!(sent.accepted_parts, 2);
+        assert!(sent.error.is_none());
+        assert!(sent.attempt_id.is_none());
+        assert!(sent.retry_at.is_none());
+
+        let mut partial = sample();
+        apply_direct_send_settlement(
+            &mut partial,
+            Err((
+                SendProgress {
+                    ids: vec!["m1".into()],
+                    accepted: 1,
+                },
+                "request timed out".into(),
+            )),
+        );
+        assert_eq!(partial.state, DeliveryState::Partial);
+        assert_eq!(partial.message_ids, vec!["m1"]);
+        assert_eq!(partial.accepted_parts, 1);
+        assert_eq!(partial.error.as_deref(), Some("request timed out"));
+        assert!(partial.attempt_id.is_none());
+
+        let mut failed = sample();
+        apply_direct_send_settlement(
+            &mut failed,
+            Err((SendProgress::default(), "Bot kicked from group".into())),
+        );
+        assert_eq!(failed.state, DeliveryState::Failed);
+        assert_eq!(failed.accepted_parts, 0);
+        assert_eq!(failed.error.as_deref(), Some("Bot kicked from group"));
+
+        let mut unknown = sample();
+        apply_direct_send_settlement(
+            &mut unknown,
+            Err((SendProgress::default(), "Network timeout".into())),
+        );
+        assert_eq!(unknown.state, DeliveryState::Unknown);
+        assert_eq!(unknown.accepted_parts, 0);
+        assert_eq!(unknown.error.as_deref(), Some("Network timeout"));
+    }
+
+    #[tokio::test]
+    async fn same_session_direct_send_routes_all_registered_bridge_platforms_to_send_text() {
+        let rows: Value = serde_json::from_str(include_str!(
+            "../../../src/shared/__fixtures__/channel-context/routing-identities.json"
+        ))
+        .unwrap();
+        for row in rows.as_array().unwrap() {
+            let protocol = row["registered"].as_str().unwrap().to_string();
+            let captured_protocol = protocol.clone();
+            let sent_payloads: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+            let sent_capture = sent_payloads.clone();
+            let service = axum::Router::new()
+                .route(
+                    "/capabilities",
+                    axum::routing::get(move || {
+                        let p = captured_protocol.clone();
+                        async move { axum::Json(json!({"pluginId": p})) }
+                    }),
+                )
+                .route(
+                    "/send-text",
+                    axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                        let sink = sent_capture.clone();
+                        async move {
+                            sink.lock().await.push(body);
+                            axum::Json(json!({"messageId": "bridge-msg-1"}))
+                        }
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tauri::async_runtime::spawn(async move {
+                axum::serve(listener, service).await.unwrap()
+            });
+            let configured = row["configured"].as_str().unwrap().to_string();
+            let mut adapter = super::super::bridge::BridgeAdapter::new(configured.clone(), port);
+            adapter.sync_capabilities().await;
+            let owner = ChannelOwner {
+                adapter: Arc::new(AnyAdapter::Bridge(Arc::new(adapter))),
+                router: Arc::new(Mutex::new(SessionRouter::new_for_agent(
+                    PathBuf::from("/synthetic"),
+                    "a".into(),
+                ))),
+                health: Arc::new(HealthManager::new(PathBuf::from(
+                    "/nonexistent/channel-test-health",
+                ))),
+                peer_locks: Arc::new(Mutex::new(Default::default())),
+                gate: ChannelModelWorkGate::new(),
+            };
+            let channel = ChannelCapability {
+                id: "bot".into(),
+                platform: ImPlatform::OpenClaw(configured),
+                name: None,
+                mode: ChannelDeliveryMode::Auto,
+                group_activation: None,
+                agent_id: Some("a".into()),
+                health_path: PathBuf::new(),
+            };
+            let source_type = if row["kind"] == "private" {
+                ImSourceType::Private
+            } else {
+                ImSourceType::Group
+            };
+            let peer = super::super::types::PeerSession {
+                session_key: "test-key".into(),
+                session_id: "same-session-id".into(),
+                sidecar_port: 0,
+                workspace_path: PathBuf::from("/synthetic"),
+                source_type: source_type.clone(),
+                source_id: row["inbound"].as_str().unwrap().into(),
+                source_display_name: None,
+                last_sender_name: None,
+                message_count: 1,
+                metadata_birth_pending: false,
+                metadata_indexed: true,
+                last_active: std::time::Instant::now(),
+            };
+            let (target, transport) = owner
+                .resolve_same_session_transport(&channel, &peer)
+                .unwrap();
+            let progress = send_text(
+                owner.adapter.as_ref(),
+                &target,
+                &transport,
+                "scheduled result",
+                Some(std::time::Duration::from_secs(5)),
+            )
+            .await
+            .unwrap_or_else(|(_, error)| panic!("direct send failed for {row}: {error}"));
+            assert_eq!(progress.accepted, 1);
+            assert_eq!(progress.ids, vec!["bridge-msg-1"]);
+            let captured = sent_payloads.lock().await;
+            assert_eq!(captured.len(), 1, "{row}");
+            assert_eq!(captured[0]["chatId"], transport, "{row}");
+            assert_eq!(captured[0]["text"], "scheduled result", "{row}");
+            server.abort();
         }
     }
 }
