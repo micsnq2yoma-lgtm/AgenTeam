@@ -88,12 +88,24 @@ jobs:
           try {
             $ready = $false
             for ($i = 0; $i -lt 60 -and !$app.HasExited; $i++) {
-              if ((Test-Path $lock) -and (Get-Content -Raw $lock).Trim() -eq [string]$app.Id) { $ready = $true; break }
+              if (Test-Path -LiteralPath $lock) {
+                $lockOwner = Get-Content -Raw -LiteralPath $lock -ErrorAction SilentlyContinue
+                if ($null -ne $lockOwner -and $lockOwner.Trim() -eq [string]$app.Id) { $ready = $true; break }
+              }
               Start-Sleep -Seconds 1
             }
             if (!$ready) { throw 'Installed app did not acquire its own profile lock' }
+            Start-Sleep -Seconds 3
+            $app.Refresh()
+            if ($app.HasExited) { throw "Installed app exited prematurely during stability check (code $($app.ExitCode))" }
           } finally {
-            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+            & taskkill.exe /PID $app.Id /T /F 2>$null | Out-Null
+            $app.Refresh()
+            if (!$app.HasExited) {
+              Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+              $app.WaitForExit(5000) | Out-Null
+            }
+            $LASTEXITCODE = 0
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -117,6 +129,7 @@ jobs:
           path: candidate
       - name: Upgrade the latest public Windows release to the candidate
         shell: pwsh
+        timeout-minutes: 10
         env:
           EXPECTED_SDK_SHA256: ${{ needs.windows.outputs.sdk_sha256 }}
         run: ./qa/verify-windows-candidate-upgrade.ps1

@@ -46,3 +46,37 @@ test('first-launch import copies portable content once and excludes pending upda
   await assert.rejects(importProfile(home), /already has a profile/);
   assert.equal(await readFile(join(legacy, 'config.json'), 'utf8'), 'private');
 });
+
+test('Windows upgrade verification script enforces disposable-runner guard, resource checks, and post-upgrade launch smoke', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const upgradeScript = await readFile(join(repoRoot, 'qa/verify-windows-candidate-upgrade.ps1'), 'utf8');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+
+  assert.match(upgradeScript, /GITHUB_ACTIONS\s+-ne\s+'true'/);
+  assert.match(upgradeScript, /RUNNER_OS\s+-ne\s+'Windows'/);
+  assert.match(upgradeScript, /GITHUB_REPOSITORY\s+-ne\s+'micsnq2yoma-lgtm\/AgenTeam'/);
+
+  for (const requiredResource of [
+    'server-dist.js',
+    'nodejs/node.exe',
+    'cli/agenteam.cjs',
+    'document-processing',
+    'claude-agent-sdk/claude.exe',
+    'legal',
+  ]) {
+    assert.ok(upgradeScript.includes(`'${requiredResource}'`), `upgrade script must verify ${requiredResource}`);
+  }
+
+  assert.match(upgradeScript, /verify-license-contract\.mjs\s+--list-legal-files/);
+  assert.match(upgradeScript, /skills\/upgrade-fixture/);
+  assert.match(upgradeScript, /config\.json/);
+  assert.match(upgradeScript, /Assert-UserDataIntact\s+'post-upgrade'/);
+  assert.match(upgradeScript, /Assert-UserDataIntact\s+'post-launch'/);
+  assert.match(upgradeScript, /app\.lock/);
+  assert.match(upgradeScript, /Start-Sleep\s+-Seconds\s+3/);
+  assert.match(upgradeScript, /taskkill\.exe\s+\/PID\s+\$app\.Id\s+\/T\s+\/F/);
+
+  assert.match(releaseWorkflow, /timeout-minutes:\s*10[\s\S]*verify-windows-candidate-upgrade\.ps1/);
+  assert.match(releaseWorkflow, /Start-Sleep\s+-Seconds\s+3/);
+  assert.match(releaseWorkflow, /taskkill\.exe\s+\/PID\s+\$app\.Id\s+\/T\s+\/F/);
+});
