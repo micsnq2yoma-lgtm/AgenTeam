@@ -5252,7 +5252,13 @@ export default function TabProvider({
                   setHistoryMessages((rows) =>
                     rows.map((row) =>
                       row.id === msgId
-                        ? { ...row, attachments: userMsg.attachments }
+                        ? {
+                            ...row,
+                            attachments: userMsg.attachments,
+                            ...(userMsg.asyncQuestionReply && !row.asyncQuestionReply
+                              ? { asyncQuestionReply: userMsg.asyncQuestionReply }
+                              : {}),
+                          }
                         : row,
                     ),
                   );

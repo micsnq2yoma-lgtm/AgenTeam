@@ -8,6 +8,7 @@
   "asyncQuestion": {
     "compose": "自由回答",
     "answered": "已回答",
+    "submittedAnswer": "已提交回答",
     "queued": "等待发送",
     "sending": "正在提交…",
     "failed": "发送失败，可以重试",
@@ -658,6 +659,11 @@
       "ruleScope": "“始终允许”：在当前会话及其子 Agent 中，批准后 {{hours}} 小时内允许 {{tool}} 对相同目标 {{target}} 的操作。"
     },
     "askQuestion": {
+      "cardTitle": "问题回答",
+      "answeredBadge": "已回答",
+      "pendingBadge": "等待回答",
+      "cancelledBadge": "未回答",
+      "submittedAnswer": "已提交回答",
       "preview": "预览",
       "customPlaceholder": "说说你的想法",
       "progressAria": "问题进度",
@@ -879,7 +885,11 @@
         "editImage": "编辑图片",
         "generateImage": "生成图片",
         "listVoices": "查询语音",
-        "textToSpeech": "语音合成"
+        "textToSpeech": "语音合成",
+        "questionAnswered": "已回答",
+        "questionAnsweredWithSummary": "已回答 · {{answer}}",
+        "questionPending": "等待回答",
+        "questionCancelled": "未回答"
       },
       "mcpServers": {
         "imCron": "定时任务",

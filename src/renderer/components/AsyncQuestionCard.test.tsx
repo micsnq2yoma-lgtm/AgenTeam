@@ -1,7 +1,13 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import AsyncQuestionCard from './AsyncQuestionCard';
-import { acceptedAsyncQuestionReplies, AsyncQuestionContext, useAsyncQuestionComposerDraft, type AsyncQuestionActions } from '@/context/AsyncQuestionContext';
+import {
+  acceptedAsyncQuestionAnswers,
+  acceptedAsyncQuestionReplies,
+  AsyncQuestionContext,
+  useAsyncQuestionComposerDraft,
+  type AsyncQuestionActions,
+} from '@/context/AsyncQuestionContext';
 
 vi.mock('@/components/Markdown', () => ({ default: ({ children }: { children: string }) => <div>{children}</div> }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -105,5 +111,61 @@ describe('async question interaction', () => {
     render(surface({ answered: [reply], onReply }));
     fireEvent.click(screen.getByText('看海'));
     expect(onReply).not.toHaveBeenCalled();
+  });
+
+  it('highlights the selected option, hides compose button, and shows answered state after canonical acceptance', () => {
+    const messages = [
+      { role: 'user' as const, content: '去哪？\n\n看海', asyncQuestionReply: reply },
+    ];
+    render(surface({
+      answered: acceptedAsyncQuestionReplies(messages),
+      answeredContent: acceptedAsyncQuestionAnswers(messages),
+    }));
+    expect(screen.getByText('asyncQuestion.answered')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '看海' })).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByRole('button', { name: '看海' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '爬山' })).toHaveAttribute('data-selected', 'false');
+    // Only the second unanswered question keeps its compose button
+    expect(screen.getAllByText('asyncQuestion.compose')).toHaveLength(1);
+    expect(screen.queryByTestId('async-question-submitted-answer')).toBeNull();
+  });
+
+  it('displays submitted free-text answer on the answered card and ignores failed/sending local messages', () => {
+    const failedMsg = {
+      role: 'user' as const,
+      content: '去哪？\n\n去云南看雪山',
+      asyncQuestionReply: reply,
+      deliveryStatus: 'failed' as const,
+    };
+    const sendingMsg = {
+      role: 'user' as const,
+      content: '备注？\n\n带防晒霜',
+      asyncQuestionReply: { questionId: 'q', questionIndex: 1 },
+      deliveryStatus: 'sending' as const,
+    };
+    const view = render(surface({
+      answered: acceptedAsyncQuestionReplies([failedMsg, sendingMsg]),
+      answeredContent: acceptedAsyncQuestionAnswers([failedMsg, sendingMsg]),
+    }));
+    expect(screen.queryByText('asyncQuestion.answered')).toBeNull();
+    expect(screen.queryByTestId('async-question-submitted-answer')).toBeNull();
+    expect(screen.getAllByText('asyncQuestion.compose')).toHaveLength(2);
+
+    const acceptedMessages = [
+      { ...failedMsg, deliveryStatus: undefined },
+      { ...sendingMsg, deliveryStatus: undefined },
+    ];
+    view.rerender(surface({
+      answered: acceptedAsyncQuestionReplies(acceptedMessages),
+      answeredContent: acceptedAsyncQuestionAnswers(acceptedMessages),
+    }));
+    expect(screen.getAllByText('asyncQuestion.answered')).toHaveLength(2);
+    expect(screen.queryByText('asyncQuestion.compose')).toBeNull();
+    const submittedBlocks = screen.getAllByTestId('async-question-submitted-answer');
+    expect(submittedBlocks).toHaveLength(2);
+    expect(submittedBlocks[0]).toHaveTextContent('去云南看雪山');
+    expect(submittedBlocks[1]).toHaveTextContent('带防晒霜');
+    expect(screen.getByRole('button', { name: '看海' })).toHaveAttribute('data-selected', 'false');
+    expect(screen.getByRole('button', { name: '爬山' })).toHaveAttribute('data-selected', 'false');
   });
 });

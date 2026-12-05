@@ -8,6 +8,7 @@ import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import type { ToolUseSimple } from '@/types/chat';
 import { effectiveToolInput } from '@/utils/effectiveToolInput';
 
+import AskUserQuestionTool from './tools/AskUserQuestionTool';
 import BashOutputTool from './tools/BashOutputTool';
 import BashTool from './tools/BashTool';
 import EditTool from './tools/EditTool';
@@ -193,6 +194,9 @@ function renderToolBody(fullTool: ToolUseSimple, t: ChatTranslator): React.JSX.E
       return <WebSearchTool tool={tool} />;
     case 'NotebookEdit':
       return <NotebookEditTool tool={tool} />;
+    case 'AskUserQuestion':
+    case 'request_user_input':
+      return <AskUserQuestionTool tool={tool} />;
     default: {
       // Route gemini-image MCP tools to custom component
       if (tool.name.startsWith('mcp__gemini-image__')) {

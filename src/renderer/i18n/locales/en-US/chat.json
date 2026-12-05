@@ -8,6 +8,7 @@
   "asyncQuestion": {
     "compose": "Write an answer",
     "answered": "Answered",
+    "submittedAnswer": "Submitted answer",
     "queued": "Waiting to send",
     "sending": "Submitting…",
     "failed": "Could not send. Please try again.",
@@ -658,6 +659,11 @@
       "ruleScope": "Always allow: permit {{tool}} for the same target {{target}} in this Session and its children for {{hours}} hours after approval."
     },
     "askQuestion": {
+      "cardTitle": "Question response",
+      "answeredBadge": "Answered",
+      "pendingBadge": "Awaiting answer",
+      "cancelledBadge": "Unanswered",
+      "submittedAnswer": "Submitted answer",
       "preview": "Preview",
       "customPlaceholder": "Share your thoughts",
       "progressAria": "Question progress",
@@ -879,7 +885,11 @@
         "editImage": "Edit image",
         "generateImage": "Generate image",
         "listVoices": "List voices",
-        "textToSpeech": "Text to speech"
+        "textToSpeech": "Text to speech",
+        "questionAnswered": "Answered",
+        "questionAnsweredWithSummary": "Answered · {{answer}}",
+        "questionPending": "Awaiting answer",
+        "questionCancelled": "Unanswered"
       },
       "mcpServers": {
         "imCron": "Scheduled tasks",

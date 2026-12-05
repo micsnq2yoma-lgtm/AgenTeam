@@ -9,6 +9,7 @@ import TaskDiscussionRecovery from "@/components/TaskDiscussionRecovery";
 import { desktopContextOf } from "../../shared/agentMentions";
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
 import {
+  acceptedAsyncQuestionAnswers,
   acceptedAsyncQuestionReplies,
   AsyncQuestionContext,
   useAsyncQuestionComposerDraft,
@@ -4978,6 +4979,7 @@ export default function Chat({
 
   const questionActions = useMemo<AsyncQuestionActions>(() => ({
     answered: acceptedAsyncQuestionReplies(historyMessages),
+    answeredContent: acceptedAsyncQuestionAnswers(historyMessages),
     queued: queuedMessages.flatMap(message => message.asyncQuestionReply ? [message.asyncQuestionReply] : []),
     disabled: isSessionLoading || !isConnected || sessionState === 'stopping',
     onReply: async (reply, text) => (await handleSendMessageRef.current(text, undefined, undefined, undefined, undefined, reply)) === true,

@@ -1,6 +1,12 @@
-import { restoreAsyncQuestionAnswerDraft } from './asyncUserQuestions';
 import { describe, expect, it } from 'vitest';
-import { asyncQuestionSetsInContent, isAsyncQuestionReply, parseAsyncQuestionSet } from './asyncUserQuestions';
+import {
+  asyncQuestionReplyKey,
+  asyncQuestionSetsInContent,
+  extractAsyncQuestionAnswerText,
+  isAsyncQuestionReply,
+  parseAsyncQuestionSet,
+  restoreAsyncQuestionAnswerDraft,
+} from './asyncUserQuestions';
 
 describe('explicit async question metadata', () => {
   it('retains choices/free text in persisted blocks, without guessing from legacy Markdown', () => {
@@ -28,5 +34,12 @@ describe('cancelled async answer draft', () => {
   it('preserves correlation and full text when the source is outside loaded history', () => {
     expect(restoreAsyncQuestionAnswerDraft(reply, 'Where?\n\nBeach', [])).toEqual({ reply, title: '', text: 'Where?\n\nBeach' });
     expect(restoreAsyncQuestionAnswerDraft(reply, 'Beach', [content]).text).toBe('Beach');
+  });
+  it('extracts submitted answer text from string or block content and keys replies deterministically', () => {
+    expect(asyncQuestionReplyKey(reply)).toBe('thread::question:0');
+    expect(extractAsyncQuestionAnswerText('去哪？', '去哪？\n\n看海')).toBe('看海');
+    expect(extractAsyncQuestionAnswerText('去哪？', '去哪？\n\n第一行\n第二行')).toBe('第一行\n第二行');
+    expect(extractAsyncQuestionAnswerText('去哪？', [{ type: 'text', text: '去哪？\n\n自定义答案' }])).toBe('自定义答案');
+    expect(extractAsyncQuestionAnswerText('去哪？', '   ')).toBeUndefined();
   });
 });

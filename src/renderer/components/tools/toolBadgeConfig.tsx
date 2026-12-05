@@ -5,6 +5,7 @@ import {
   FileEditIcon,
   DocumentIcon,
   GlobeIcon,
+  HelpBubbleIcon,
   ImageIcon,
   ListTodoIcon,
   PaletteIcon,
@@ -25,6 +26,10 @@ import type { SubagentToolCall, ToolInput, ToolUseSimple } from '@/types/chat';
 
 import { getEffectiveTodoWriteTodos } from '@/utils/todoWriteState';
 import { getTaskListSnapshot } from '@/utils/taskTodoState';
+import {
+  getAskUserQuestionSummaryAnswer,
+  parseAskUserQuestionToolState,
+} from './AskUserQuestionTool';
 import {
   getFilePatchPrimaryPath,
   resolveFilePatchRenderModel,
@@ -479,6 +484,19 @@ export function getToolBadgeConfig(toolName: string): ToolBadgeConfig {
           iconColor: 'text-teal-500 dark:text-teal-400'
         }
       };
+    case 'AskUserQuestion':
+    case 'request_user_input':
+      return {
+        icon: <HelpBubbleIcon className="size-4" />,
+        colors: {
+          border: 'border-emerald-200/60 dark:border-emerald-500/30',
+          bg: 'bg-emerald-50/80 dark:bg-emerald-500/10',
+          text: 'text-emerald-600 dark:text-emerald-400',
+          hoverBg: 'hover:bg-emerald-100/80 dark:hover:bg-emerald-500/20',
+          chevron: 'text-emerald-400 dark:text-emerald-500',
+          iconColor: 'text-emerald-500 dark:text-emerald-400'
+        }
+      };
     // Default - Blue (fallback for unknown tools like MCP tools, server_tool_use)
     default:
       // Gemini Image tools - Purple
@@ -819,6 +837,22 @@ export function getToolLabel(tool: ToolUseSimple, t?: ToolChromeTranslator): str
       }
       return tc(t, 'labels.skill');
     }
+    case 'AskUserQuestion':
+    case 'request_user_input': {
+      const parsed = parseAskUserQuestionToolState(tool);
+      if (parsed.status === 'answered') {
+        const answer = getAskUserQuestionSummaryAnswer(tool);
+        if (answer) {
+          const compact = answer.length > 24 ? `${answer.slice(0, 21)}...` : answer;
+          return tc(t, 'labels.questionAnsweredWithSummary', { answer: compact });
+        }
+        return tc(t, 'labels.questionAnswered');
+      }
+      if (parsed.status === 'cancelled') {
+        return tc(t, 'labels.questionCancelled');
+      }
+      return tc(t, 'labels.questionPending');
+    }
     default:
       return tool.name;
   }
@@ -869,6 +903,13 @@ export function getToolExpandedLabel(tool: ToolUseSimple, t?: ToolChromeTranslat
     case 'Skill': {
       const skill = getStringProp(tool.parsedInput, 'skill');
       return skill ? tc(t, 'labels.skillWithName', { name: skill }) : tc(t, 'labels.skill');
+    }
+    case 'AskUserQuestion':
+    case 'request_user_input': {
+      const parsed = parseAskUserQuestionToolState(tool);
+      if (parsed.status === 'answered') return tc(t, 'labels.questionAnswered');
+      if (parsed.status === 'cancelled') return tc(t, 'labels.questionCancelled');
+      return tc(t, 'labels.questionPending');
     }
     case 'NotebookEdit': {
       const editMode = getStringProp(tool.parsedInput, 'edit_mode') || 'replace';
