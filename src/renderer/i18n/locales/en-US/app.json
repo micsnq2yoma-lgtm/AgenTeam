@@ -406,8 +406,10 @@
   "contextUsage": {
     "aria": "Context usage {{percent}}%",
     "title": "Context usage",
+    "shortTitle": "Context",
     "compactTip": "Compact context to free up more usable space",
     "compact": "Compact",
+    "compactShort": "Compact",
     "usedLabel": "Used context window"
   },
   "usageStats": {
@@ -901,6 +903,7 @@
   },
   "subscriptionQuota": {
     "title": "Subscription limits",
+    "providerLimits": "{{provider}} limits",
     "provider": {
       "claude": "Claude",
       "codex": "Codex"
@@ -940,6 +943,8 @@
     "noticeNear": "{{provider}} {{window}} is nearly used up; {{reset}}.",
     "noticeUsedUp": "{{provider}} {{window}} is used up; {{reset}}. You can switch to another model to continue.",
     "switchModel": "Switch model",
-    "dismiss": "Dismiss limit notice"
+    "switchModelShort": "Switch",
+    "dismiss": "Dismiss limit notice",
+    "combinedAria": "Subscription limits and context usage"
   }
 }

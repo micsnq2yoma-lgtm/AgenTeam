@@ -144,6 +144,13 @@ describe("Markdown typography contract", () => {
     expect(markdownStyles).toMatch(/:is\(\.markdown-table-cell, \.markdown-table-header\)\s*\{\s*padding:\s*var\(--space-1-5\) var\(--space-2\);\s*font-size:\s*var\(--text-xs\)/);
   });
 
+  it("keeps chat markdown tables aligned to the prose column width instead of breaking out horizontally", () => {
+    expect(markdownStyles).toMatch(/\.markdown-table\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/);
+    expect(markdownStyles).not.toMatch(
+      /\.markdown-wide-surface\s+\.ai-message-content\s*>\s*\.markdown-content:not\(\.markdown-content--compact\)\s*>\s*\.markdown-table[\s\S]*?transform:\s*translateX\(-50%\)/,
+    );
+  });
+
   it("preserves GFM column alignment on both headers and cells", () => {
     const { container } = render(<Markdown raw>{"| Name | State | Value |\n| :--- | :---: | ---: |\n| OpenAI | Ready | 100 |"}</Markdown>);
     for (const tag of ["th", "td"]) {

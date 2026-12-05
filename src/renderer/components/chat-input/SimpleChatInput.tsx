@@ -75,7 +75,7 @@ import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
 import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
-import SubscriptionQuotaIndicator, { SubscriptionQuotaNotice } from '../SubscriptionQuotaIndicator';
+import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
 import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
 import { useAttachmentHandling } from './hooks/useAttachmentHandling';
 import {
@@ -215,6 +215,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   toolbarSuffix,
   contextHeader,
   contextIndicator,
+  onCompactContext,
   active = true,
   runtime = 'builtin',
   usesExternalRuntimeControls = runtime !== 'builtin',
@@ -1420,15 +1421,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           override with `pointer-events-auto`. */}
       {!isLauncherMode && (
         <div className="pointer-events-none mb-2 flex w-full max-w-3xl items-end justify-end gap-2 empty:hidden">
-          {quotaProvider && (
-            <SubscriptionQuotaNotice
-              provider={quotaProvider}
-              onSwitchModel={() => {
-                if (showConfigLockedReason()) return;
-                setShowModelMenu(true);
-              }}
-            />
-          )}
           {agentStatusSlot}
           {queuedMessages.length > 0 && (
             <QueuedMessagesPanel
@@ -2179,10 +2171,30 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 dismissModelMenuLayer();
               }
             }}>
-              {/* 订阅额度（自取数，只显示本会话使用的订阅） */}
-              {quotaProvider && <SubscriptionQuotaIndicator provider={quotaProvider} />}
-              {/* PRD 0.2.32 — context 用量指示器（自取数 slot，model 按钮左侧） */}
-              {contextIndicator}
+              {/* 统一单环（外环=最紧订阅额度，中心点=上下文；自取数不打穿 memo） */}
+              {contextIndicator ?? (
+                isLauncherMode
+                  ? (quotaProvider && (
+                      <LauncherQuotaRingIndicator
+                        quotaProvider={quotaProvider}
+                        onSwitchModel={() => {
+                          if (showConfigLockedReason()) return;
+                          setShowModelMenu(true);
+                        }}
+                      />
+                    ))
+                  : (
+                      <ContextUsageIndicator
+                        key={sessionId ?? 'none'}
+                        quotaProvider={quotaProvider}
+                        onCompact={onCompactContext}
+                        onSwitchModel={() => {
+                          if (showConfigLockedReason()) return;
+                          setShowModelMenu(true);
+                        }}
+                      />
+                    )
+              )}
               {/* Model Dropdown with Provider Selector */}
               <button
                 ref={modelBtnRef}

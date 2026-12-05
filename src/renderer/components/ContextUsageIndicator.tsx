@@ -1,26 +1,78 @@
 /**
- * ContextUsageIndicator — 对话框右下角的实时 context 用量指示器（PRD 0.2.32）。
+ * ContextUsageIndicator — 对话框右下角的统一单环指标（上下文 + 订阅额度）。
  *
- * 形态（V1 极简）：model 选择器左侧一个环形进度，hover 弹出极简卡片完整展示用量。
- * 支持手动压缩的 runtime 在卡片内提供「智能压缩」入口；能力由 Chat 注入。
+ * 形态：model 选择器左侧唯一一个单环（无外部圆形底色，白底融入工具栏）：
+ * - 外环：订阅额度（自动抓取当前会话 Provider 最紧窗口；无订阅额度时退化为上下文进度）。
+ * - 中心点：当前会话上下文状态（正常浅灰小环点、预警琥珀、临界绯红）。
+ * - 悬停/点击：弹出 312px 白底卡片，上区上下文（含压缩），下区订阅额度（含换模型与多订阅摘要）。
  *
  * 关键约束：
- * - **自取数**：通过 `useTabState()` 直接订阅 `contextUsage` 切片，**不**经由
- *   SimpleChatInput 的 props 传入——否则 Codex 亚轮流式更新会重渲整个输入框（含 textarea），
- *   打穿 SimpleChatInput 的 React.memo。由 Chat.tsx 作为 `contextIndicator` slot 注入。
- * - 压缩动作的 model/providerEnv 解析归 Chat.tsx（与正常发送同参），经 `onCompact` 注入，
- *   避免本组件误切 provider。
+ * - **自取数**：通过 `useTabState()` 订阅 `contextUsage`、`useSubscriptionQuota()` 订阅额度，
+ *   数据不经 SimpleChatInput props 传入，不打穿 SimpleChatInput 的 React.memo。
+ * - 压缩与换模型能力分别由调用方注入，本组件不自行切换 Provider。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MinimizeIcon } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
-import { useTabState } from '@/context/TabContext';
+import { useTabStateOptional, type TabContextValue } from '@/context/TabContext';
+import { useSubscriptionQuota } from '@/hooks/useSubscriptionQuota';
+import {
+  quotaProvidersByPressure,
+  quotaSeverity,
+  tightestQuotaReading,
+  type QuotaSeverity,
+  type SubscriptionQuotaProvider,
+  type SubscriptionQuotaReading,
+} from '../../shared/subscriptionQuota';
+import { formatAge, formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
 import Popover from './ui/Popover';
 import Tip from './Tip';
 
-/** hover 离开后延迟关闭，给「环 → 卡片」鼠标移动留缓冲（safe-bridge 替代）。 */
+/** hover 离开后延迟关闭，给「环 → 卡片」鼠标移动留缓冲。 */
 const HOVER_CLOSE_DELAY_MS = 140;
+
+const CONTEXT_WARNING_PERCENT = 75;
+const CONTEXT_CRITICAL_PERCENT = 88;
+
+type MetricLevel = 'normal' | 'warning' | 'critical' | 'stale';
+
+function contextLevel(usedPercent: number): Exclude<MetricLevel, 'stale'> {
+  if (usedPercent >= CONTEXT_CRITICAL_PERCENT) return 'critical';
+  if (usedPercent >= CONTEXT_WARNING_PERCENT) return 'warning';
+  return 'normal';
+}
+
+function quotaToMetricLevel(severity: QuotaSeverity): MetricLevel {
+  return severity;
+}
+
+const LEVEL_STROKE: Record<MetricLevel, string> = {
+  normal: 'var(--accent)',
+  stale: 'var(--line-strong)',
+  warning: 'var(--warning)',
+  critical: 'var(--error)',
+};
+
+const LEVEL_TEXT: Record<MetricLevel, string> = {
+  normal: 'text-[var(--ink-muted)]',
+  stale: 'text-[var(--ink-muted)]',
+  warning: 'font-semibold text-[var(--warning)]',
+  critical: 'font-semibold text-[var(--error)]',
+};
+
+const LEVEL_BAR: Record<MetricLevel, string> = {
+  normal: 'bg-[var(--accent)]',
+  stale: 'bg-[var(--line-strong)]',
+  warning: 'bg-[var(--warning)]',
+  critical: 'bg-[var(--error)]',
+};
+
+const LEVEL_DOT: Record<MetricLevel, string> = {
+  normal: 'bg-[var(--ink-muted)]',
+  stale: 'bg-[var(--line-strong)]',
+  warning: 'bg-[var(--warning)]',
+  critical: 'bg-[var(--error)]',
+};
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) {
@@ -31,43 +83,126 @@ function formatTokens(n: number): string {
   return String(Math.round(n));
 }
 
-/** SVG 环形进度（从顶部顺时针）。单色 accent，V1 极简。 */
-function Ring({ percent, size, stroke }: { percent: number; size: number; stroke: number }) {
-  const r = (size - stroke) / 2;
+function MiniRing({ percent, color }: { percent: number; color: string }) {
+  const r = 9.2;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - Math.min(100, Math.max(0, percent)) / 100);
-  const half = size / 2;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)', display: 'block' }}>
-      <circle cx={half} cy={half} r={r} fill="none" stroke="var(--line-strong)" strokeWidth={stroke} />
+    <svg width={14} height={14} viewBox="0 0 24 24" className="block shrink-0" aria-hidden="true">
+      <circle cx={12} cy={12} r={r} fill="none" stroke="var(--line-strong)" strokeWidth={2.8} />
       <circle
-        cx={half}
-        cy={half}
+        cx={12}
+        cy={12}
         r={r}
         fill="none"
-        stroke="var(--accent)"
-        strokeWidth={stroke}
+        stroke={color}
+        strokeWidth={2.8}
         strokeLinecap="round"
         strokeDasharray={c}
         strokeDashoffset={offset}
-        style={{ transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 0.61, 0.36, 1)' }}
+        transform="rotate(-90 12 12)"
       />
     </svg>
   );
 }
 
-export interface ContextUsageIndicatorProps {
-  /**
-   * 触发智能压缩。Chat.tsx 负责选择 builtin SDK 命令或 Runtime 原生控制面；
-   * 未提供时不渲染压缩按钮。
-   */
-  onCompact?: () => void;
+/**
+ * 单环 4：外环 = 订阅额度（自动取最紧项；无额度时退化为上下文），中心点 = 上下文。
+ * 无任何外部圆形底色或边框，保持纯白底融入工具栏。
+ */
+function UnifiedSingleRing({
+  outerPercent,
+  outerLevel,
+  centerContextLevel,
+}: {
+  outerPercent: number;
+  outerLevel: MetricLevel;
+  centerContextLevel: Exclude<MetricLevel, 'stale'> | null;
+}) {
+  const r = 9.0;
+  const c = 2 * Math.PI * r;
+  const clamped = outerLevel === 'stale' ? 0 : Math.min(100, Math.max(0, outerPercent));
+  const offset = c * (1 - clamped / 100);
+
+  return (
+    <svg width={20} height={20} viewBox="0 0 24 24" className="block shrink-0" aria-hidden="true">
+      <circle cx={12} cy={12} r={r} fill="none" stroke="var(--line-strong)" strokeWidth={2.4} />
+      {clamped > 0 && (
+        <circle
+          cx={12}
+          cy={12}
+          r={r}
+          fill="none"
+          stroke={LEVEL_STROKE[outerLevel]}
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          transform="rotate(-90 12 12)"
+          style={{ transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 0.61, 0.36, 1)' }}
+        />
+      )}
+      {centerContextLevel && (
+        centerContextLevel === 'normal' ? (
+          <circle cx={12} cy={12} r={2.2} fill="none" stroke="var(--ink-muted)" strokeWidth={1.3} opacity={0.75} />
+        ) : (
+          <circle
+            cx={12}
+            cy={12}
+            r={3.3}
+            fill={centerContextLevel === 'critical' ? 'var(--error)' : 'var(--warning)'}
+          />
+        )
+      )}
+    </svg>
+  );
 }
 
-export default function ContextUsageIndicator({ onCompact }: ContextUsageIndicatorProps) {
+function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading; now: number }) {
   const { t } = useTranslation('app');
-  const { contextUsage, isLoading } = useTabState();
-  const anchorRef = useRef<HTMLSpanElement>(null);
+  const severity = quotaSeverity(reading, now);
+  const percent = percentText(reading);
+  const detail = severity === 'stale'
+    ? t('subscriptionQuota.staleWindow')
+    : [
+        percent ?? (reading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
+        reading.resetsAt !== null ? formatResetIn(reading.resetsAt, now, t) : null,
+      ].filter(Boolean).join(' · ');
+  const width = severity === 'stale' ? 0 : Math.min(100, reading.utilization ?? (reading.status === 'rejected' ? 100 : 0));
+
+  return (
+    <li className="flex flex-col gap-[5px]">
+      <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums">
+        <span className="text-[var(--ink-secondary)]">{quotaWindowLabel(reading, t)}</span>
+        <span className={LEVEL_TEXT[severity]}>{detail}</span>
+      </div>
+      <div className="h-[5px] overflow-hidden rounded-full bg-[var(--paper-inset)]" aria-hidden="true">
+        <div className={`h-full rounded-full ${LEVEL_BAR[severity]}`} style={{ width: `${width}%` }} />
+      </div>
+    </li>
+  );
+}
+
+type ContextUsageValue = TabContextValue['contextUsage'];
+
+interface UnifiedUsageRingViewProps {
+  contextUsage: ContextUsageValue;
+  isLoading: boolean;
+  quotaProvider?: SubscriptionQuotaProvider | null;
+  onCompact?: () => void;
+  onSwitchModel?: () => void;
+}
+
+function UnifiedUsageRingView({
+  contextUsage,
+  isLoading,
+  quotaProvider,
+  onCompact,
+  onSwitchModel,
+}: UnifiedUsageRingViewProps) {
+  const { t } = useTranslation('app');
+  const { readings, now } = useSubscriptionQuota();
+  const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -85,27 +220,92 @@ export default function ContextUsageIndicator({ onCompact }: ContextUsageIndicat
     cancelClose();
     setOpen(true);
   }, [cancelClose]);
-  useEffect(() => cancelClose, [cancelClose]); // clear pending timer on unmount
+  useEffect(() => cancelClose, [cancelClose]);
 
-  // No usage yet (fresh session, before the first turn) — render nothing rather
-  // than a meaningless 0% ring.
-  // (review #W3 — open/timer local state is reset across sessions by remounting:
-  // Chat.tsx keys this component on sessionId, so a session switch can't leave the
-  // popover open without a hover.)
-  if (!contextUsage) return null;
+  const tightestQuota = quotaProvider ? tightestQuotaReading(readings, quotaProvider, now) : null;
+  const hasContext = !!contextUsage;
+  const hasQuota = !!tightestQuota;
 
-  const { contextTokens, contextWindow, usedPercent } = contextUsage;
-  const showCompact = !!onCompact;
+  if (!hasContext && !hasQuota) return null;
+
+  const ctxLevel = contextUsage ? contextLevel(contextUsage.usedPercent) : null;
+  const quotaLevel = tightestQuota ? quotaToMetricLevel(quotaSeverity(tightestQuota, now)) : null;
+
+  // 外环：有订阅额度时显示最紧额度；无订阅额度时退化为上下文进度。
+  const outerPercent = tightestQuota
+    ? (quotaLevel === 'stale' ? 0 : (tightestQuota.utilization ?? (tightestQuota.status === 'rejected' ? 100 : 0)))
+    : (contextUsage?.usedPercent ?? 0);
+  const outerLevel: MetricLevel = quotaLevel ?? ctxLevel ?? 'normal';
+  // 中心点：上下文状态（有上下文时显示）。
+  const centerContextLevel = ctxLevel;
+
+  const groups = hasQuota ? quotaProvidersByPressure(readings, now) : [];
+  const primaryGroup = quotaProvider
+    ? groups.find(g => g.provider === quotaProvider) ?? groups[0]
+    : groups[0];
+  const otherGroups = primaryGroup ? groups.filter(g => g.provider !== primaryGroup.provider) : [];
+
+  const otherSummaries = otherGroups
+    .map(group => {
+      const top = group.windows[0];
+      if (!top) return null;
+      const sev = quotaSeverity(top, now);
+      const val = sev === 'stale'
+        ? t('subscriptionQuota.staleShort')
+        : (percentText(top) ?? (top.status === 'rejected' ? t('subscriptionQuota.usedUp') : '—'));
+      return `${t(`subscriptionQuota.provider.${group.provider}`)} · ${quotaWindowLabel(top, t, true)} ${val}`;
+    })
+    .filter((item): item is string => !!item);
+
+  const latestObserved = primaryGroup
+    ? Math.max(...primaryGroup.windows.map(w => w.observedAt))
+    : null;
+
+  let ariaLabel: string;
+  if (tightestQuota && contextUsage && quotaProvider) {
+    const qVal = quotaLevel === 'stale'
+      ? t('subscriptionQuota.staleShort')
+      : (percentText(tightestQuota) ?? (tightestQuota.status === 'rejected' ? t('subscriptionQuota.usedUp') : '—'));
+    ariaLabel = `${t('subscriptionQuota.chipAria', {
+      provider: t(`subscriptionQuota.provider.${quotaProvider}`),
+      window: quotaWindowLabel(tightestQuota, t),
+      value: qVal,
+    })} · ${t('contextUsage.aria', { percent: contextUsage.usedPercent.toFixed(0) })}`;
+  } else if (tightestQuota && quotaProvider) {
+    const qVal = quotaLevel === 'stale'
+      ? t('subscriptionQuota.staleShort')
+      : (percentText(tightestQuota) ?? (tightestQuota.status === 'rejected' ? t('subscriptionQuota.usedUp') : '—'));
+    ariaLabel = t('subscriptionQuota.chipAria', {
+      provider: t(`subscriptionQuota.provider.${quotaProvider}`),
+      window: quotaWindowLabel(tightestQuota, t),
+      value: qVal,
+    });
+  } else if (contextUsage) {
+    ariaLabel = t('contextUsage.aria', { percent: contextUsage.usedPercent.toFixed(0) });
+  } else {
+    ariaLabel = t('subscriptionQuota.combinedAria');
+  }
 
   return (
-    <span
-      ref={anchorRef}
-      onMouseEnter={openNow}
-      onMouseLeave={scheduleClose}
-      className="flex h-[30px] cursor-default items-center justify-center rounded-lg px-1 transition-colors hover:bg-[var(--hover-bg)]"
-      aria-label={t('contextUsage.aria', { percent: usedPercent.toFixed(0) })}
-    >
-      <Ring percent={usedPercent} size={18} stroke={2} />
+    <>
+      <button
+        ref={anchorRef}
+        type="button"
+        onMouseEnter={openNow}
+        onMouseLeave={scheduleClose}
+        onFocus={openNow}
+        onBlur={scheduleClose}
+        onClick={() => setOpen(current => !current)}
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        className="flex h-[30px] w-[30px] items-center justify-center border-0 bg-transparent p-0 transition-opacity hover:opacity-80"
+      >
+        <UnifiedSingleRing
+          outerPercent={outerPercent}
+          outerLevel={outerLevel}
+          centerContextLevel={centerContextLevel}
+        />
+      </button>
 
       <Popover
         open={open}
@@ -114,54 +314,142 @@ export default function ContextUsageIndicator({ onCompact }: ContextUsageIndicat
         placement="top"
         offset={10}
         unstyled
-        className="w-[250px]"
+        className="w-[312px]"
       >
-        {/* unstyled：自带 chrome 但不加 overflow-hidden，让 Tip 气泡可溢出卡片上沿 */}
         <div
           onMouseEnter={cancelClose}
           onMouseLeave={scheduleClose}
-          className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 pb-3 pt-3.5 shadow-xl"
+          className="rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 pb-3.5 pt-[15px] shadow-xl"
         >
-          {/* 头部：标题 + runtime capability 驱动的智能压缩入口 */}
-          <div className="mb-3 flex min-h-[24px] items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--ink-muted)]">{t('contextUsage.title')}</span>
-            {showCompact && (
-              <Tip label={t('contextUsage.compactTip')} position="top" align="end">
-                <button
-                  type="button"
-                  disabled={isLoading}
-                  onClick={() => {
-                    onCompact?.();
-                    setOpen(false);
-                  }}
-                  className="flex items-center gap-1 rounded-lg border border-[var(--accent-warm-muted)] bg-[var(--accent-warm-subtle)] px-2 py-1 text-xs font-semibold leading-none text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-warm-muted)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <MinimizeIcon className="h-3 w-3" />
-                  {t('contextUsage.compact')}
-                </button>
-              </Tip>
-            )}
-          </div>
-
-          {/* 主体：大号百分比 + 小环 */}
-          <div className="mb-2.5 flex items-center gap-3.5">
-            <div className="flex-1">
-              <div className="text-3xl font-bold leading-none tracking-tight tabular-nums text-[var(--ink)]">
-                {usedPercent.toFixed(1)}%
+          {contextUsage && ctxLevel && (
+            <section aria-label={t('contextUsage.shortTitle')}>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
+                  <MiniRing percent={contextUsage.usedPercent} color={LEVEL_STROKE[ctxLevel]} />
+                  {t('contextUsage.shortTitle')}
+                </span>
+                {onCompact && (
+                  <Tip label={t('contextUsage.compactTip')} position="top" align="end">
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        onCompact();
+                        setOpen(false);
+                      }}
+                      className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {t('contextUsage.compactShort')}
+                    </button>
+                  </Tip>
+                )}
               </div>
-              <div className="mt-1.5 text-xs text-[var(--ink-muted)]">{t('contextUsage.usedLabel')}</div>
-            </div>
-            <Ring percent={usedPercent} size={44} stroke={3.5} />
-          </div>
+              <div className="mb-[5px] flex items-baseline justify-between text-xs tabular-nums">
+                <span className="text-[var(--ink-secondary)]">
+                  {formatTokens(contextUsage.contextTokens)} / {formatTokens(contextUsage.contextWindow)}
+                </span>
+                <span className={LEVEL_TEXT[ctxLevel]}>{Math.round(contextUsage.usedPercent)}%</span>
+              </div>
+              <div className="h-[5px] overflow-hidden rounded-full bg-[var(--paper-inset)]" aria-hidden="true">
+                <div
+                  className={`h-full rounded-full ${LEVEL_BAR[ctxLevel]}`}
+                  style={{ width: `${Math.min(100, Math.max(0, contextUsage.usedPercent))}%` }}
+                />
+              </div>
+            </section>
+          )}
 
-          {/* tokens 行 */}
-          <div className="text-xs tabular-nums text-[var(--ink-muted)]">
-            <span className="font-semibold text-[var(--ink-secondary)]">{formatTokens(contextTokens)}</span>
-            {' / '}
-            {formatTokens(contextWindow)} tokens
-          </div>
+          {contextUsage && primaryGroup && <div className="my-3 h-px bg-[var(--line)]" />}
+
+          {primaryGroup && (
+            <section aria-label={t(`subscriptionQuota.provider.${primaryGroup.provider}`)}>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--ink)]">
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${LEVEL_DOT[quotaLevel ?? 'normal']}`}
+                    aria-hidden="true"
+                  />
+                  {t('subscriptionQuota.providerLimits', {
+                    provider: t(`subscriptionQuota.provider.${primaryGroup.provider}`),
+                  })}
+                </span>
+                {onSwitchModel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onSwitchModel();
+                    }}
+                    className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  >
+                    {t('subscriptionQuota.switchModelShort')}
+                  </button>
+                )}
+              </div>
+              <ul className="flex flex-col gap-2.5">
+                {primaryGroup.windows.map(window => (
+                  <QuotaWindowBarRow key={window.windowKey} reading={window} now={now} />
+                ))}
+              </ul>
+              {(otherSummaries.length > 0 || latestObserved !== null) && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--line)]/70 pt-2 text-xs tabular-nums text-[var(--ink-muted)]">
+                  <span className="truncate">{otherSummaries.join(' · ')}</span>
+                  {latestObserved !== null && (
+                    <span className="shrink-0">{formatAge(latestObserved, now, t)}</span>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </Popover>
-    </span>
+    </>
+  );
+}
+
+export interface ContextUsageIndicatorProps {
+  /** 当前会话使用的订阅 Provider（由 SimpleChatInput 传入；非订阅 Provider 为 null）。 */
+  quotaProvider?: SubscriptionQuotaProvider | null;
+  /**
+   * 触发智能压缩。Chat.tsx 负责选择 builtin SDK 命令或 Runtime 原生控制面；
+   * 未提供时不渲染压缩按钮。
+   */
+  onCompact?: () => void;
+  /** 点击卡片内「换模型」时打开模型菜单。 */
+  onSwitchModel?: () => void;
+}
+
+export default function ContextUsageIndicator({
+  quotaProvider = null,
+  onCompact,
+  onSwitchModel,
+}: ContextUsageIndicatorProps) {
+  const tabState = useTabStateOptional();
+  return (
+    <UnifiedUsageRingView
+      contextUsage={tabState?.contextUsage ?? null}
+      isLoading={tabState?.isLoading ?? false}
+      quotaProvider={quotaProvider}
+      onCompact={onCompact}
+      onSwitchModel={onSwitchModel}
+    />
+  );
+}
+
+/** Launcher 模式（无 TabContext）使用的同款单环指标，只消费订阅额度。 */
+export function LauncherQuotaRingIndicator({
+  quotaProvider,
+  onSwitchModel,
+}: {
+  quotaProvider: SubscriptionQuotaProvider;
+  onSwitchModel?: () => void;
+}) {
+  return (
+    <UnifiedUsageRingView
+      contextUsage={null}
+      isLoading={false}
+      quotaProvider={quotaProvider}
+      onSwitchModel={onSwitchModel}
+    />
   );
 }
