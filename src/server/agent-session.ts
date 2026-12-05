@@ -5354,7 +5354,7 @@ export const __builtinPermissionTestHooks = {
     if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
       throw new Error('__builtinPermissionTestHooks is only available in tests');
     }
-    lifecycleState.query = query as typeof lifecycleState.query;
+    setQuerySession(query as typeof lifecycleState.query);
   },
   addPendingPermission(entry: {
     requestId: string;
@@ -5402,7 +5402,7 @@ export const __builtinPermissionTestHooks = {
     if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
       throw new Error('__builtinPermissionTestHooks is only available in tests');
     }
-    lifecycleState.query = null;
+    setQuerySession(null);
     pendingPermissions.clear();
     pendingAskUserQuestions.clear();
     setPermissionPlanState({ permissionMode: 'auto', prePlanPermissionMode: null });
