@@ -5,7 +5,7 @@ import { fetchTextLargeValueRef } from '@/api/largeValueRef';
 import { getTabServerUrl } from '@/api/tauriClient';
 import { useTabApiOptional } from '@/context/TabContext';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
-import type { ToolInput, ToolUseSimple } from '@/types/chat';
+import type { ToolUseSimple } from '@/types/chat';
 import { effectiveToolInput } from '@/utils/effectiveToolInput';
 
 import BashOutputTool from './tools/BashOutputTool';
