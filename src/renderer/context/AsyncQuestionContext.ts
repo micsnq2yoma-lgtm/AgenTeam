@@ -1,5 +1,5 @@
 import { createContext, useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { AsyncQuestionReply } from '../../shared/asyncUserQuestions';
+import { asyncQuestionReplyKey, type AsyncQuestionReply } from '../../shared/asyncUserQuestions';
 import type { Message } from '@/types/chat';
 
 /** Local send rows retain reply identity for retry, but only canonical users
@@ -12,6 +12,19 @@ export function acceptedAsyncQuestionReplies(
       ? [message.asyncQuestionReply]
       : [],
   );
+}
+
+/** Map canonical accepted user replies to their raw message content so answered cards can display what was submitted. */
+export function acceptedAsyncQuestionAnswers(
+  messages: readonly Pick<Message, 'role' | 'deliveryStatus' | 'asyncQuestionReply' | 'content'>[],
+): ReadonlyMap<string, unknown> {
+  const answers = new Map<string, unknown>();
+  for (const message of messages) {
+    if (message.role === 'user' && !message.deliveryStatus && message.asyncQuestionReply) {
+      answers.set(asyncQuestionReplyKey(message.asyncQuestionReply), message.content);
+    }
+  }
+  return answers;
 }
 
 interface AsyncQuestionComposerDraft {
@@ -46,6 +59,8 @@ export function useAsyncQuestionComposerDraft(sessionId: string | null) {
 /** Views derive status from accepted messages and the existing Session queue. */
 export interface AsyncQuestionActions {
   answered: AsyncQuestionReply[];
+  /** Canonical message content keyed by `asyncQuestionReplyKey(reply)`, for rendering the submitted option or free-text answer. */
+  answeredContent?: ReadonlyMap<string, unknown>;
   queued: AsyncQuestionReply[];
   disabled: boolean;
   onReply: (reply: AsyncQuestionReply, text: string) => Promise<boolean>;

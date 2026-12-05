@@ -36,6 +36,30 @@ export function sameAsyncQuestionReply(a: AsyncQuestionReply | undefined, b: Asy
   return a?.questionId === b.questionId && a.questionIndex === b.questionIndex;
 }
 
+export function asyncQuestionReplyKey(reply: AsyncQuestionReply): string {
+  return `${reply.questionId}:${reply.questionIndex}`;
+}
+
+function messageContentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .flatMap(block => (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string'
+      ? [(block as { text: string }).text]
+      : []))
+    .join('\n');
+}
+
+/** Extract the user's submitted answer text for an async question, stripping only the generated `${title}\n\n` prefix. */
+export function extractAsyncQuestionAnswerText(questionTitle: string, messageContent: unknown): string | undefined {
+  const raw = messageContentText(messageContent);
+  if (!raw.trim()) return undefined;
+  const prefix = `${questionTitle}\n\n`;
+  const stripped = questionTitle && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+  const trimmed = stripped.trim();
+  return trimmed || undefined;
+}
+
 /** Read only explicit structured metadata. Never infer questions from Markdown. */
 export function asyncQuestionSetsInContent(content: unknown): AsyncQuestionSet[] {
   let blocks = content;
