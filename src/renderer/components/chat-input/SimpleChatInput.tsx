@@ -73,6 +73,16 @@ import {
 } from './constants';
 import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
+import { FileMentionChips } from './components/FileMentionChips';
+import {
+  formatFileReferenceToken,
+  normalizePathLookupKey,
+  parseInputFileMentions,
+  removeFileMentionSpan,
+  splitTextByFileMentions,
+  type FileMentionKind,
+  type ParsedFileMention,
+} from './fileMentions';
 import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
@@ -449,6 +459,23 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // the @file and /slash menus (both sit at the bottom of the textarea
   // area); the four toolbar menus anchor to their own trigger buttons.
   const textareaWrapperRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const [knownReferenceKinds, setKnownReferenceKinds] = useState<Record<string, FileMentionKind>>({});
+  const registerReferenceKinds = useCallback((entries: Array<{ path: string; kind: FileMentionKind }>) => {
+    if (entries.length === 0) return;
+    setKnownReferenceKinds(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const entry of entries) {
+        const key = normalizePathLookupKey(entry.path);
+        if (key && next[key] !== entry.kind) {
+          next[key] = entry.kind;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
   const plusBtnRef = useRef<HTMLButtonElement>(null);
   const modeBtnRef = useRef<HTMLButtonElement>(null);
   const toolBtnRef = useRef<HTMLButtonElement>(null);
@@ -696,6 +723,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // macOS Tauri WebView with WeChat IME voice input duplicating recognized
   // text dozens of times. Resize once after compositionend via resizeBump.
   const isComposingRef = useRef(false);
+  const [isComposing, setIsComposing] = useState(false);
   const [resizeBump, setResizeBump] = useState(0);
 
   // Bug #123: pending excessive-repetition confirmation. When non-null, a
@@ -767,9 +795,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // IME doesn't emit a follow-up input event.
   const handleCompositionStart = useCallback(() => {
     isComposingRef.current = true;
+    setIsComposing(true);
   }, []);
   const handleCompositionEnd = useCallback(() => {
     isComposingRef.current = false;
+    setIsComposing(false);
     setResizeBump((b) => b + 1);
     const textarea = textareaRef.current;
     if (textarea && showFileSearch && atPosition !== null && textarea.value[atPosition] === '@') {
@@ -862,6 +892,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     setShowPlusMenu,
     notifyUnsupportedImageFallback,
     onWorkspaceRefresh,
+    onReferencesInserted: registerReferenceKinds,
     initialImages: restoredImages,
   });
   useLayoutEffect(() => {
@@ -875,8 +906,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     const currentInput = inputValueRef.current;
 
-    // Build reference string with @paths separated by spaces
-    const references = paths.map(p => `@${p}`).join(' ');
+    // Build reference string with @paths separated by spaces (auto-quoting whitespace paths)
+    const references = paths.map(p => formatFileReferenceToken(p)).join(' ');
 
     // Get cursor position (or end if no focus)
     const cursorPos = textareaRef.current?.selectionStart ?? currentInput.length;
@@ -906,9 +937,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // ready-to-type position right after the token.
   const appendReferenceToken = useCallback((token: string) => {
     if (!token) return;
+    const formatted = token.startsWith('@') ? formatFileReferenceToken(token) : token;
     const currentInput = inputValueRef.current;
     const needsSpaceBefore = currentInput.length > 0 && !/\s$/.test(currentInput);
-    const newValue = `${currentInput}${needsSpaceBefore ? ' ' : ''}${token} `;
+    const newValue = `${currentInput}${needsSpaceBefore ? ' ' : ''}${formatted} `;
     setInputValue(newValue);
     setTimeout(() => {
       const ta = textareaRef.current;
@@ -971,7 +1003,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       // sequence like "@agenteam_files/foo.pdf  " collapses fully — the
       // earlier `\s?` left a stray space behind in the multi-space case.
       const current = inputValueRef.current;
-      const pattern = /@(?:agenteam_files|myagents_files)\/[^\s]+\s*/g;
+      const pattern = /@(?:"(?:agenteam_files|myagents_files)\/[^"\r\n]+"|(?:agenteam_files|myagents_files)\/[^\s]+)\s*/g;
       const stripped = current.replace(pattern, '');
       const strippedCount = (current.match(pattern) ?? []).length;
       if (strippedCount > 0) {
@@ -1174,6 +1206,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           if (draftKeyRef.current) {
             deleteComposerDraft(draftKeyRef.current);
           }
+          setKnownReferenceKinds({});
         }
         const submittedImages = new Set(images.map(image => image.id));
         setImages(current => current.filter(image => !submittedImages.has(image.id)));
@@ -1366,6 +1399,33 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
   }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
 
+  const fileMentions = useMemo(
+    () => parseInputFileMentions(inputValue, knownReferenceKinds),
+    [inputValue, knownReferenceKinds],
+  );
+  const mentionSegments = useMemo(
+    () => splitTextByFileMentions(inputValue, fileMentions),
+    [inputValue, fileMentions],
+  );
+  const showInlineFileHighlight = fileMentions.length > 0 && !isComposing;
+
+  const handleRemoveFileMention = useCallback((mention: ParsedFileMention) => {
+    const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);
+    setInputValue(nextValue);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, [textareaRef]);
+
+  const handleTextareaScroll = useCallback((e: React.UIEvent<HTMLTextAreaElement>) => {
+    if (!backdropRef.current) return;
+    backdropRef.current.scrollTop = e.currentTarget.scrollTop;
+    backdropRef.current.scrollLeft = e.currentTarget.scrollLeft;
+  }, []);
+
   const visibleGoal = !isLauncherMode ? sessionGoal : null;
   const goalDraftFromCronConfig = cronModeEnabled
     && !cronTask
@@ -1545,41 +1605,80 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             </div>
           )}
 
+          {/* File / folder reference chips */}
+          <FileMentionChips mentions={fileMentions} onRemove={handleRemoveFileMention} />
+
           {/* Textarea area */}
           <div ref={textareaWrapperRef} className="relative px-4 pt-3">
-            <textarea
-              ref={textareaRef}
-              value={inputValue}
-              // Bug #123: lock the textarea while the repetition-warning
-              // dialog is open. Without this, an IME composition during the
-              // dialog window could mutate inputValue between detection and
-              // the user's confirm click — the dialog would describe content
-              // that no longer matches what handleSend reads.
-              readOnly={!!repetitionWarning}
-              onChange={handleInputChange}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              onCompositionStart={handleCompositionStart}
-              onCompositionEnd={handleCompositionEnd}
-              placeholder={t('input.placeholder')}
-              rows={effectiveMinLines}
-              className="block w-full resize-none bg-transparent text-base leading-relaxed text-[var(--ink)] outline-none placeholder:text-[var(--ink-muted)]"
-              style={{
-                minHeight: `${LINE_HEIGHT * effectiveMinLines}px`,
-                maxHeight: `${LINE_HEIGHT * MAX_LINES}px`,
-                overflowY: 'auto',
-                // The auto-resize effect imperatively writes `style.height`
-                // each keystroke; this transition smooths the visible
-                // growth/shrink. List both `height` and `min-height` so
-                // shrink animates symmetrically to grow (WebKit textareas
-                // can drop the transition on shrink when only `height` is
-                // listed).
-                transitionProperty: 'height, min-height',
-                transitionDuration: '220ms',
-                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                willChange: 'height',
-              }}
-            />
+            <div className="relative">
+              {showInlineFileHighlight && (
+                <div
+                  ref={backdropRef}
+                  aria-hidden="true"
+                  data-testid="chat-input-mention-backdrop"
+                  className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-base leading-relaxed text-[var(--ink)]"
+                >
+                  {mentionSegments.map((segment, index) => {
+                    if (segment.type === 'text') {
+                      return <span key={`t-${index}`}>{segment.text}</span>;
+                    }
+                    const isFolder = segment.mention.kind === 'folder';
+                    return (
+                      <mark
+                        key={`m-${segment.mention.start}-${segment.mention.end}`}
+                        data-mention-kind={segment.mention.kind}
+                        className={`rounded font-normal ${
+                          isFolder
+                            ? 'bg-amber-500/15 text-amber-700 ring-1 ring-amber-500/25 dark:text-amber-300'
+                            : 'bg-[var(--accent)]/12 text-[var(--accent)] ring-1 ring-[var(--accent)]/20'
+                        }`}
+                      >
+                        {segment.mention.raw}
+                      </mark>
+                    );
+                  })}
+                  {inputValue.endsWith('\n') ? '\u200b' : null}
+                </div>
+              )}
+              <textarea
+                ref={textareaRef}
+                value={inputValue}
+                // Bug #123: lock the textarea while the repetition-warning
+                // dialog is open. Without this, an IME composition during the
+                // dialog window could mutate inputValue between detection and
+                // the user's confirm click — the dialog would describe content
+                // that no longer matches what handleSend reads.
+                readOnly={!!repetitionWarning}
+                onChange={handleInputChange}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                onScroll={handleTextareaScroll}
+                onCompositionStart={handleCompositionStart}
+                onCompositionEnd={handleCompositionEnd}
+                placeholder={t('input.placeholder')}
+                rows={effectiveMinLines}
+                className={`relative block w-full resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-[var(--ink-muted)] ${
+                  showInlineFileHighlight
+                    ? 'text-transparent caret-[var(--ink)] selection:bg-[var(--accent)]/25'
+                    : 'text-[var(--ink)]'
+                }`}
+                style={{
+                  minHeight: `${LINE_HEIGHT * effectiveMinLines}px`,
+                  maxHeight: `${LINE_HEIGHT * MAX_LINES}px`,
+                  overflowY: 'auto',
+                  // The auto-resize effect imperatively writes `style.height`
+                  // each keystroke; this transition smooths the visible
+                  // growth/shrink. List both `height` and `min-height` so
+                  // shrink animates symmetrically to grow (WebKit textareas
+                  // can drop the transition on shrink when only `height` is
+                  // listed).
+                  transitionProperty: 'height, min-height',
+                  transitionDuration: '220ms',
+                  transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                  willChange: 'height',
+                }}
+              />
+            </div>
 
             <Popover open={showFileSearch} onClose={() => setShowFileSearch(false)} anchorRef={textareaWrapperRef}
               placement="top-start" offset={8} closeOnEscape={false}

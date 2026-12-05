@@ -15,6 +15,7 @@ import { normalizeWorkspacePathIdentity } from '@/../shared/workspacePath';
 
 import type { ImageAttachment } from '../types';
 import { MAX_IMAGES, MAX_IMAGE_SIZE } from '../constants';
+import { formatFileReferenceToken, type FileMentionKind } from '../fileMentions';
 
 interface PreparedImageAttachment {
   id: string;
@@ -82,6 +83,8 @@ interface UseAttachmentHandlingParams {
   setShowPlusMenu: Dispatch<SetStateAction<boolean>>;
   notifyUnsupportedImageFallback: () => void;
   onWorkspaceRefresh?: () => void;
+  /** Report explicitly inserted file/folder references so the composer can distinguish folders accurately. */
+  onReferencesInserted?: (entries: Array<{ path: string; kind: FileMentionKind }>) => void;
   /** Unsent images restored from the composer draft when the input remounts. */
   initialImages?: readonly ImageAttachment[];
 }
@@ -102,6 +105,7 @@ export function useAttachmentHandling({
   setShowPlusMenu,
   notifyUnsupportedImageFallback,
   onWorkspaceRefresh,
+  onReferencesInserted,
   initialImages,
 }: UseAttachmentHandlingParams) {
   const { t } = useTranslation('chat');
@@ -171,23 +175,27 @@ export function useAttachmentHandling({
     return true;
   }, [t, toastRef]);
 
-  const insertReferenceText = useCallback((paths: string[]): number => {
+  const insertReferenceText = useCallback((paths: string[], kind?: FileMentionKind): number => {
     const currentInput = inputValueRef.current;
     const cursorPos = Math.min(
       textareaRef.current?.selectionStart ?? currentInput.length,
       currentInput.length,
     );
-    const references = paths.map(path => `@${path}`).join(' ');
+    const references = paths.map(path => formatFileReferenceToken(path)).join(' ');
 
     const before = currentInput.slice(0, cursorPos);
     const after = currentInput.slice(cursorPos);
     const insertedText = references + ' ';
     const newValue = before + insertedText + after;
 
+    if (kind && onReferencesInserted) {
+      onReferencesInserted(paths.map(path => ({ path, kind })));
+    }
+
     inputValueRef.current = newValue;
     setInputValue(newValue);
     return cursorPos;
-  }, [inputValueRef, setInputValue, textareaRef]);
+  }, [inputValueRef, onReferencesInserted, setInputValue, textareaRef]);
 
   const addImage = useCallback((file: File, importScope: AttachmentImportScope) => {
     if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type)) {
@@ -361,7 +369,7 @@ export function useAttachmentHandling({
         }
 
         if (!isImportScopeCurrent(importScope)) return;
-        const cursorPos = insertReferenceText(result.files);
+        const cursorPos = insertReferenceText(result.files, 'file');
 
         const batchId = undoStack.generateBatchId();
 
@@ -369,7 +377,7 @@ export function useAttachmentHandling({
           undoStack.push({
             type: 'file-reference',
             batchId,
-            insertedText: `@${filePath} `,
+            insertedText: `${formatFileReferenceToken(filePath)} `,
             insertPosition: cursorPos,
             copiedFilePath: filePath,
           });
@@ -497,7 +505,7 @@ export function useAttachmentHandling({
         }
 
         if (!isImportScopeCurrent(importScope)) return;
-        const cursorPos = insertReferenceText(successfulCopies.map(f => f.targetPath));
+        const cursorPos = insertReferenceText(successfulCopies.map(f => f.targetPath), 'file');
 
         const batchId = undoStack.generateBatchId();
 
@@ -505,7 +513,7 @@ export function useAttachmentHandling({
           undoStack.push({
             type: 'file-reference',
             batchId,
-            insertedText: `@${file.targetPath} `,
+            insertedText: `${formatFileReferenceToken(file.targetPath)} `,
             insertPosition: cursorPos,
             copiedFilePath: file.targetPath,
           });
@@ -575,7 +583,7 @@ export function useAttachmentHandling({
         title: t('input.attachments.pickFolderTitle'),
       });
       if (!mountedRef.current || typeof selected !== 'string') return;
-      insertReferenceText([/\s/.test(selected) ? `"${selected}"` : selected]);
+      insertReferenceText([selected], 'folder');
       textareaRef.current?.focus();
     } catch (err) {
       if (!mountedRef.current) return;
