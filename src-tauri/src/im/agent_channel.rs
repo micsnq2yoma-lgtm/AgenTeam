@@ -509,6 +509,60 @@ async fn resolve_project_identity(
     (fallback_id, fallback_name)
 }
 
+fn build_private_context_banner_if_changed(
+    last_announced: Option<&types::AnnouncedReplyContext>,
+    project_id: String,
+    project_name: String,
+    session_id: &str,
+    snapshot: Option<&serde_json::Value>,
+) -> Option<reply_router::ReplyContextBanner> {
+    // If reading the session snapshot transiently failed while the peer is still
+    // on the same project + session, skip re-announcing so a temporary read error
+    // never overwrites a known model/title with a synthetic "默认" banner.
+    let Some(snapshot) = snapshot else {
+        if last_announced.is_some_and(|prev| {
+            prev.project_id == project_id && prev.session_id == session_id
+        }) {
+            return None;
+        }
+        let empty = serde_json::Value::Null;
+        let session_label = model_commands::extract_session_title(&empty, session_id);
+        let model_label = model_commands::resolve_banner_model(&empty, None);
+        let ctx = types::AnnouncedReplyContext {
+            project_id,
+            session_id: session_id.to_string(),
+            model: model_label.clone(),
+            project_name: Some(project_name.clone()),
+            session_label: Some(session_label.clone()),
+        };
+        let banner_text =
+            reply_router::format_context_banner(&project_name, &session_label, &model_label);
+        return Some(reply_router::ReplyContextBanner {
+            text: banner_text,
+            context: ctx,
+        });
+    };
+
+    let session_label = model_commands::extract_session_title(snapshot, session_id);
+    let model_label = model_commands::resolve_banner_model(snapshot, None);
+    let ctx = types::AnnouncedReplyContext {
+        project_id,
+        session_id: session_id.to_string(),
+        model: model_label.clone(),
+        project_name: Some(project_name.clone()),
+        session_label: Some(session_label.clone()),
+    };
+    if last_announced == Some(&ctx) {
+        return None;
+    }
+    let banner_text =
+        reply_router::format_context_banner(&project_name, &session_label, &model_label);
+    Some(reply_router::ReplyContextBanner {
+        text: banner_text,
+        context: ctx,
+    })
+}
+
 async fn attach_private_context_banner_if_needed(
     source_type: &ImSourceType,
     reply_router: &reply_router::SharedReplyRouter,
@@ -537,26 +591,19 @@ async fn attach_private_context_banner_if_needed(
         .await
         .sync_last_announced_context(last_announced.clone());
     let (project_id, project_name) = resolve_project_identity(agent_link, &workspace).await;
-    let snapshot = model_commands::fetch_session_snapshot_best_effort(client, port, session_id)
-        .await
-        .unwrap_or(serde_json::Value::Null);
-    let session_label = model_commands::extract_session_title(&snapshot, session_id);
-    let model_label = model_commands::resolve_banner_model(&snapshot, None);
-    let ctx = types::AnnouncedReplyContext {
+    let snapshot =
+        model_commands::fetch_session_snapshot_best_effort(client, port, session_id).await;
+    if let Some(banner) = build_private_context_banner_if_changed(
+        last_announced.as_ref(),
         project_id,
-        session_id: session_id.to_string(),
-        model: model_label.clone(),
-    };
-    if last_announced.as_ref() != Some(&ctx) {
-        let banner_text =
-            reply_router::format_context_banner(&project_name, &session_label, &model_label);
-        reply_router.lock().await.set_context_banner(
-            request_id,
-            reply_router::ReplyContextBanner {
-                text: banner_text,
-                context: ctx,
-            },
-        );
+        project_name,
+        session_id,
+        snapshot.as_ref(),
+    ) {
+        reply_router
+            .lock()
+            .await
+            .set_context_banner(request_id, banner);
     }
 }
 
@@ -2203,11 +2250,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     if command == Some("/project") {
-                        let is_owner = msg
-                            .access_admission
-                            .as_ref()
-                            .is_some_and(|admission| admission.sender_is_owner);
-                        if !is_owner {
+                        if !project_commands::can_switch_project(
+                            &msg.platform,
+                            &msg.source_type,
+                            msg.access_admission.as_ref(),
+                        ) {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
@@ -2251,7 +2298,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             }
                             continue;
                         }
-                        let Some(menu) = project_menus.remove(&session_key) else {
+                        let Some(menu) = project_menus.get(&session_key).cloned() else {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
@@ -2272,6 +2319,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 continue;
                             }
                         };
+                        project_menus.remove(&session_key);
                         if target.agent_id == link.agent_id {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
@@ -4373,5 +4421,91 @@ mod tests {
                 .expect("private secret is handled as cancel");
 
         assert!(answers.is_none());
+    }
+
+    #[test]
+    fn context_banner_updates_on_title_or_project_rename_and_ignores_transient_snapshot_failure() {
+        use super::build_private_context_banner_if_changed;
+        use serde_json::json;
+
+        let initial_snap = json!({
+            "title": "New Chat",
+            "model": "claude-sonnet-4-6"
+        });
+        let first = build_private_context_banner_if_changed(
+            None,
+            "proj-1".into(),
+            "AgenTeam".into(),
+            "abcdef1234567890",
+            Some(&initial_snap),
+        )
+        .expect("first turn emits banner");
+        assert_eq!(first.text, "📁 AgenTeam · 💬 abcdef12 · 🤖 claude-sonnet-4-6");
+
+        // Unchanged context stays silent.
+        assert!(build_private_context_banner_if_changed(
+            Some(&first.context),
+            "proj-1".into(),
+            "AgenTeam".into(),
+            "abcdef1234567890",
+            Some(&initial_snap),
+        )
+        .is_none());
+
+        // Transient snapshot read failure on the same project + session does not emit a fake "默认" banner.
+        assert!(build_private_context_banner_if_changed(
+            Some(&first.context),
+            "proj-1".into(),
+            "AgenTeam".into(),
+            "abcdef1234567890",
+            None,
+        )
+        .is_none());
+
+        // Auto-generated or renamed conversation title triggers a one-time sync update.
+        let titled_snap = json!({
+            "title": "修复微信项目切换",
+            "model": "claude-sonnet-4-6"
+        });
+        let titled = build_private_context_banner_if_changed(
+            Some(&first.context),
+            "proj-1".into(),
+            "AgenTeam".into(),
+            "abcdef1234567890",
+            Some(&titled_snap),
+        )
+        .expect("title change triggers updated banner");
+        assert_eq!(
+            titled.text,
+            "📁 AgenTeam · 💬 修复微信项目切换 · 🤖 claude-sonnet-4-6"
+        );
+
+        // Project rename also syncs the banner once.
+        let renamed_proj = build_private_context_banner_if_changed(
+            Some(&titled.context),
+            "proj-1".into(),
+            "AgenTeam Desktop".into(),
+            "abcdef1234567890",
+            Some(&titled_snap),
+        )
+        .expect("project rename triggers updated banner");
+        assert_eq!(
+            renamed_proj.text,
+            "📁 AgenTeam Desktop · 💬 修复微信项目切换 · 🤖 claude-sonnet-4-6"
+        );
+
+        // New session still falls back to a banner even if snapshot read fails.
+        let new_session_fallback = build_private_context_banner_if_changed(
+            Some(&renamed_proj.context),
+            "proj-1".into(),
+            "AgenTeam Desktop".into(),
+            "9988776655443322",
+            None,
+        )
+        .expect("new session emits fallback banner when snapshot unavailable");
+        assert_eq!(
+            new_session_fallback.text,
+            "📁 AgenTeam Desktop · 💬 99887766 · 🤖 默认"
+        );
     }
 }

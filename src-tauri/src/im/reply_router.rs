@@ -165,6 +165,7 @@ pub struct ReplySlot {
     producer_terminal: Option<Value>,
     context_banner: Option<ReplyContextBanner>,
     banner_prepended: bool,
+    active_stream_has_banner: bool,
 }
 
 impl ReplySlot {
@@ -206,6 +207,7 @@ impl ReplySlot {
             producer_terminal: None,
             context_banner: None,
             banner_prepended: false,
+            active_stream_has_banner: false,
         }
     }
 }
@@ -1210,11 +1212,11 @@ impl ReplyRouter {
                 }
                 slot.block_text.push_str(chunk);
 
-                let stream_text = if !slot.any_text_sent
+                let should_prepend_first = !slot.any_text_sent
                     && !slot.banner_prepended
                     && !is_silent_or_empty_reply_text(&slot.block_text)
-                    && !could_be_no_reply_prefix(&slot.block_text)
-                {
+                    && !could_be_no_reply_prefix(&slot.block_text);
+                let stream_text = if should_prepend_first {
                     if let Some(ref banner) = banner_text {
                         prepend_context_banner(banner, &slot.block_text)
                     } else {
@@ -1235,14 +1237,15 @@ impl ReplyRouter {
                             slot.sequence = 1;
                             slot.any_text_sent = true;
                             slot.first_content_sent = true;
-                            if banner_text.is_some() {
+                            if should_prepend_first && banner_text.is_some() {
                                 slot.banner_prepended = true;
+                                slot.active_stream_has_banner = true;
                             }
                         }
                     }
                 } else if let Some(ref sid) = slot.stream_id {
                     slot.sequence += 1;
-                    let text_for_chunk = if slot.banner_prepended {
+                    let text_for_chunk = if slot.active_stream_has_banner {
                         if let Some(ref banner) = banner_text {
                             prepend_context_banner(banner, &slot.block_text)
                         } else {
@@ -1287,16 +1290,12 @@ impl ReplyRouter {
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| slot.block_text.clone());
                 if !final_text.trim().is_empty() && !is_no_reply_text(&final_text) {
-                    let rendered = if (!slot.any_text_sent || slot.stream_id.is_some())
-                        && (!slot.banner_prepended || slot.stream_id.is_some())
-                    {
+                    let needs_banner = (!slot.any_text_sent && !slot.banner_prepended)
+                        || (slot.stream_id.is_some() && slot.active_stream_has_banner);
+                    let rendered = if needs_banner {
                         if let Some(ref banner) = banner_text {
-                            if !slot.banner_prepended || slot.stream_id.is_some() {
-                                slot.banner_prepended = true;
-                                prepend_context_banner(banner, &final_text)
-                            } else {
-                                final_text.clone()
-                            }
+                            slot.banner_prepended = true;
+                            prepend_context_banner(banner, &final_text)
                         } else {
                             final_text.clone()
                         }
@@ -1315,6 +1314,7 @@ impl ReplyRouter {
                 }
                 slot.last_block_text = std::mem::take(&mut slot.block_text);
                 slot.stream_id = None;
+                slot.active_stream_has_banner = false;
                 slot.sequence = 0;
                 None
             }
@@ -1344,9 +1344,9 @@ impl ReplyRouter {
                 }
 
                 if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
-                    let rendered = if (!slot.any_text_sent && !slot.banner_prepended)
-                        || (slot.stream_id.is_some() && slot.banner_prepended)
-                    {
+                    let needs_banner = (!slot.any_text_sent && !slot.banner_prepended)
+                        || (slot.stream_id.is_some() && slot.active_stream_has_banner);
+                    let rendered = if needs_banner {
                         if let Some(ref banner) = banner_text {
                             slot.banner_prepended = true;
                             prepend_context_banner(banner, &slot.block_text)
@@ -1365,6 +1365,8 @@ impl ReplyRouter {
                 } else if let Some(ref sid) = slot.stream_id {
                     let _ = adapter.abort_stream(&chat_id, sid).await;
                 }
+                slot.stream_id = None;
+                slot.active_stream_has_banner = false;
                 if !slot.any_text_sent {
                     if let Some(ref pid) = slot.placeholder_id {
                         if adapter
@@ -3376,6 +3378,8 @@ mod tests {
             project_id: "proj-a".into(),
             session_id: "sess-1".into(),
             model: "claude-sonnet-4-6".into(),
+            project_name: Some("AgenTeam".into()),
+            session_label: Some("首页重构".into()),
         };
         let banner_v1 = ReplyContextBanner {
             text: format_context_banner("AgenTeam", "首页重构", "claude-sonnet-4-6"),
@@ -3406,6 +3410,8 @@ mod tests {
             project_id: "proj-b".into(),
             session_id: "sess-2".into(),
             model: "gpt-5".into(),
+            project_name: Some("Backend".into()),
+            session_label: Some("sess-2".into()),
         };
         let banner_v2 = ReplyContextBanner {
             text: format_context_banner("Backend", "sess-2", "gpt-5"),
@@ -3476,6 +3482,8 @@ mod tests {
             project_id: "proj-a".into(),
             session_id: "sess-oc".into(),
             model: "claude-opus-4-6".into(),
+            project_name: Some("AgenTeam".into()),
+            session_label: Some("Bridge对话".into()),
         };
         let banner = ReplyContextBanner {
             text: format_context_banner("AgenTeam", "Bridge对话", "claude-opus-4-6"),
@@ -3570,6 +3578,8 @@ mod tests {
             project_id: "proj-a".into(),
             session_id: "s1".into(),
             model: "claude-sonnet-4-6".into(),
+            project_name: Some("AgenTeam".into()),
+            session_label: Some("首页重构".into()),
         };
         router.set_last_announced_context("agent:a:telegram:private:1", ctx.clone());
         let wire = serde_json::to_string(&router.peer_history()).unwrap();
@@ -3581,6 +3591,233 @@ mod tests {
         assert_eq!(
             restored.last_announced_context("agent:a:telegram:private:1"),
             Some(ctx)
+        );
+
+        // Previous-version state.json with 3-field `lastAnnouncedContext` still deserializes cleanly.
+        let v1_ctx_json = json!({
+            "projectId": "proj-a",
+            "sessionId": "s1",
+            "model": "claude-sonnet-4-6"
+        });
+        let v1_ctx: AnnouncedReplyContext = serde_json::from_value(v1_ctx_json).unwrap();
+        assert_eq!(v1_ctx.project_name, None);
+        assert_eq!(v1_ctx.session_label, None);
+    }
+
+    #[tokio::test]
+    async fn streaming_multi_block_reply_prepends_context_banner_only_on_first_block() {
+        use super::{format_context_banner, ReplyContextBanner};
+        use crate::im::types::AnnouncedReplyContext;
+
+        #[derive(Default)]
+        struct StreamingRecordingAdapter {
+            events: StdMutex<Vec<(String, String)>>,
+            next_stream: std::sync::atomic::AtomicUsize,
+        }
+
+        impl ImAdapter for StreamingRecordingAdapter {
+            async fn verify_connection(&self) -> AdapterResult<String> {
+                Ok("stream-test".into())
+            }
+            async fn register_commands(&self) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn listen_loop(&self, _shutdown_rx: tokio::sync::watch::Receiver<bool>) {}
+            async fn send_message(&self, _chat_id: &str, text: &str) -> AdapterResult<()> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(("send".into(), text.to_string()));
+                Ok(())
+            }
+            async fn ack_received(&self, _chat_id: &str, _message_id: &str) {}
+            async fn ack_processing(&self, _chat_id: &str, _message_id: &str) {}
+            async fn ack_clear(&self, _chat_id: &str, _message_id: &str) {}
+            async fn send_typing(&self, _chat_id: &str) {}
+        }
+
+        impl ImStreamAdapter for StreamingRecordingAdapter {
+            async fn send_message_returning_id(
+                &self,
+                chat_id: &str,
+                text: &str,
+            ) -> AdapterResult<Option<String>> {
+                self.send_message(chat_id, text).await?;
+                Ok(Some("m".into()))
+            }
+            async fn edit_message(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _text: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn delete_message(&self, _chat_id: &str, _message_id: &str) -> AdapterResult<()> {
+                Ok(())
+            }
+            fn max_message_length(&self) -> usize {
+                4096
+            }
+            async fn send_approval_card(
+                &self,
+                _chat_id: &str,
+                _request_id: &str,
+                _tool_name: &str,
+                _tool_input: &str,
+                _allow_always: bool,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn update_approval_status(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _status: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn update_question_status(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _status: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn send_photo(
+                &self,
+                _chat_id: &str,
+                _data: Vec<u8>,
+                _filename: &str,
+                _caption: Option<&str>,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn send_file(
+                &self,
+                _chat_id: &str,
+                _data: Vec<u8>,
+                _filename: &str,
+                _mime_type: &str,
+                _caption: Option<&str>,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn finalize_message(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _text: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            fn supports_streaming(&self) -> bool {
+                true
+            }
+            async fn start_stream(
+                &self,
+                _chat_id: &str,
+                initial_text: &str,
+            ) -> AdapterResult<String> {
+                let id = self
+                    .next_stream
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1;
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((format!("start:{id}"), initial_text.to_string()));
+                Ok(format!("s-{id}"))
+            }
+            async fn stream_chunk(
+                &self,
+                _chat_id: &str,
+                stream_id: &str,
+                text: &str,
+                _sequence: u32,
+                _is_thinking: bool,
+            ) -> AdapterResult<()> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((format!("chunk:{stream_id}"), text.to_string()));
+                Ok(())
+            }
+            async fn finalize_stream(
+                &self,
+                _chat_id: &str,
+                stream_id: &str,
+                final_text: &str,
+            ) -> AdapterResult<()> {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((format!("finalize:{stream_id}"), final_text.to_string()));
+                Ok(())
+            }
+        }
+
+        let adapter = StreamingRecordingAdapter::default();
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let ctx = AnnouncedReplyContext {
+            project_id: "proj-a".into(),
+            session_id: "sess-stream".into(),
+            model: "claude-sonnet-4-6".into(),
+            project_name: Some("AgenTeam".into()),
+            session_label: Some("多段回复".into()),
+        };
+        let banner = ReplyContextBanner {
+            text: format_context_banner("AgenTeam", "多段回复", "claude-sonnet-4-6"),
+            context: ctx.clone(),
+        };
+
+        assert!(router.register(
+            "st-1".into(),
+            "c1".into(),
+            "m1".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None
+        ));
+        router.set_context_banner("st-1", banner.clone());
+
+        // Block 1: start_stream + stream_chunk + block-end finalize all carry banner.
+        router
+            .dispatch(&json!({"requestId":"st-1","type":"delta","data":"第一段。"}), &adapter, 0)
+            .await;
+        router
+            .dispatch(&json!({"requestId":"st-1","type":"delta","data":"继续。"}), &adapter, 0)
+            .await;
+        router
+            .dispatch(&json!({"requestId":"st-1","type":"block-end","data":""}), &adapter, 0)
+            .await;
+
+        // Block 2 (e.g. after tool call): start_stream + stream_chunk + complete finalize must NOT repeat banner.
+        router
+            .dispatch(&json!({"requestId":"st-1","type":"delta","data":"第二段。"}), &adapter, 0)
+            .await;
+        router
+            .dispatch(&json!({"requestId":"st-1","type":"delta","data":"收尾。"}), &adapter, 0)
+            .await;
+        let out = router
+            .dispatch(&json!({"requestId":"st-1","type":"complete","data":{}}), &adapter, 0)
+            .await
+            .unwrap();
+        assert_eq!(out.announced_context.as_ref(), Some(&ctx));
+
+        let events = adapter.events.lock().unwrap().clone();
+        assert_eq!(
+            events,
+            vec![
+                ("start:1".into(), format!("{}\n\n第一段。", banner.text)),
+                ("chunk:s-1".into(), format!("{}\n\n第一段。继续。", banner.text)),
+                ("finalize:s-1".into(), format!("{}\n\n第一段。继续。", banner.text)),
+                ("start:2".into(), "第二段。".into()),
+                ("chunk:s-2".into(), "第二段。收尾。".into()),
+                ("finalize:s-2".into(), "第二段。收尾。".into()),
+            ]
         );
     }
 
