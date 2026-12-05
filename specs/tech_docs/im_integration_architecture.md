@@ -271,7 +271,7 @@ builtin/external各自在真实turn owner中capture完整text block，成功term
 ### 5.4 私聊上下文标识行
 
 - **格式与呈现**：私聊在上下文变化后的首条可见 AI 回复开头注入一行 `📁 项目 · 💬 对话 · 🤖 模型`（由 Rust `ReplyRouter` 在投递边界组装，不让模型生成，也不写入 Session transcript）。原生飞书 Markdown 卡片（CardKit v2.0）将该标识行放入卡片 `header.title` 且正文不重复；飞书 Post 与其它平台置于文本首行。
-- **变化触发与持久化**：在既有 `PeerSessionHistory` 增加可选字段 `lastAnnouncedContext: Option<{ projectId, sessionId, model }>`（`#[serde(default)]` 兼容旧 `state.json`，不新建存储文件）。首次对话或当前 `(projectId, sessionId, model)` 与已记录值不一致（如 `/new`、`/model`、`/project`、桌面 handover、桌面修改 Session 模型）时，在下一条真正送达的可见回复带一次标识并随 `persist_router_active_sessions` 原子落盘；无变化不带。
+- **变化触发与持久化**：在既有 `PeerSessionHistory` 增加可选字段 `lastAnnouncedContext: Option<{ projectId, sessionId, model, projectName?, sessionLabel? }>`（`#[serde(default)]` 兼容旧 `state.json`，不新建存储文件）。首次对话或当前上下文与已记录值不一致（如 `/new`、`/model`、`/project`、桌面 handover、桌面修改 Session 模型、项目或对话标题更新）时，在下一条真正送达的可见回复首段带一次标识并随 `persist_router_active_sessions` 原子落盘；无变化不带，瞬时读取会话快照失败时不向同一会话误发“默认”标识，多段流式回复也不在后续分段重复注入。
 - **排除与路径覆盖**：仅私聊生效，群聊不加；`NO_REPLY` / `<NO_REPLY>`、空文本、失败（`error`）、停止（`cancelled`）和 `tool_only` 静默轮次不加也不更新记录。原生 adapter 与 OpenClaw Bridge（流式 partial 与 `finalPayloads`）两条路径同步覆盖；多请求合并为一个 turn 时，只有持有可见回复权的主请求加一次，其余空 `finalPayloads` 请求不加也不更新。
 
 ## 6. 权限与结构化提问

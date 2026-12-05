@@ -785,13 +785,17 @@ impl Default for MessageBufferData {
 }
 
 /// Last context banner announced to a private peer so subsequent replies only
-/// repeat the banner when project, session, or model actually changes.
+/// repeat the banner when project, session, title, or model actually changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnouncedReplyContext {
     pub project_id: String,
     pub session_id: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_label: Option<String>,
 }
 
 /// Durable peer membership, separate from the mutable current binding.

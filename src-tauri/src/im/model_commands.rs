@@ -939,7 +939,7 @@ pub(super) async fn fetch_session_snapshot_best_effort(
     port: u16,
     session_id: &str,
 ) -> Option<serde_json::Value> {
-    let url = format!("http://127.0.0.1:{port}/sessions/{session_id}?limit=1");
+    let url = format!("http://127.0.0.1:{port}/sessions/{session_id}?limit=4");
     let resp = client
         .get(url)
         .timeout(std::time::Duration::from_millis(1500))
@@ -971,7 +971,7 @@ pub(super) async fn read_status(
     let value = call(
         client,
         port,
-        &format!("/sessions/{}?limit=1", peer.session_id),
+        &format!("/sessions/{}?limit=4", peer.session_id),
         None,
     )
     .await?;
