@@ -4700,9 +4700,19 @@ export default function Chat({
         setRuntimePermissionMode(mode);
       } else {
         setPermissionMode(mode);
+        // Push explicit desktop mode changes to a running builtin sidecar immediately so
+        // mid-turn switches to fullAgency re-evaluate and release pending tool approvals.
+        if (configDispositionRef.current !== 'pending' && sessionId && !isPendingSessionId(sessionId)) {
+          void apiPost('/api/session/permission-mode', {
+            permissionMode: mode,
+            source: 'desktop',
+          }).catch((err) => {
+            console.warn('[chat] Failed to push live builtin permission mode:', err);
+          });
+        }
       }
     },
-    [isExternalRuntime, persistTabConfigChange],
+    [isExternalRuntime, persistTabConfigChange, sessionId, apiPost],
   );
 
   const handleInputPermissionModeChange = useCallback(

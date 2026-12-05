@@ -135,7 +135,7 @@ export async function handleSessionConfigRoute(
 
   if (pathname === '/api/session/permission-mode' && request.method === 'POST') {
     try {
-      const payload = await request.json() as { permissionMode?: string };
+      const payload = await request.json() as { permissionMode?: string; source?: string };
       if (!payload?.permissionMode) {
         return jsonResponse({ success: false, error: 'permissionMode is required' }, 400);
       }
@@ -149,7 +149,9 @@ export async function handleSessionConfigRoute(
       if (!valid) {
         return jsonResponse({ success: false, error: `Invalid permissionMode '${payload.permissionMode}' for ${identity.runtimeSource ?? identity.runtime}` }, 400);
       }
-      const result = await engine.updatePermissionMode(payload.permissionMode);
+      const result = payload.source === 'desktop'
+        ? await engine.updatePermissionMode(payload.permissionMode, 'desktop')
+        : await engine.updatePermissionMode(payload.permissionMode);
       return jsonResponse(result, result.success ? 200 : 500);
     } catch (error) {
       console.error('[api/session/permission-mode] Error:', error);

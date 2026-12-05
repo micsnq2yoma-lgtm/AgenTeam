@@ -438,7 +438,7 @@ export interface SessionEngine {
   waitIdle(timeoutMs: number, pollMs?: number): Promise<boolean>;
   applyModelSelection(input: { model: string; providerEnv?: ProviderEnv; reasoningEffort?: string }): Promise<{ success: boolean; status?: string; error?: string }>;
   updateModel(model: string, opts?: { imConfigSync?: boolean }): Promise<{ success: boolean; error?: string }>;
-  updatePermissionMode(mode: string): Promise<{ success: boolean; error?: string }>;
+  updatePermissionMode(mode: string, source?: 'desktop' | 'im-sync'): Promise<{ success: boolean; error?: string }>;
   updateReasoningEffort(effort: string): Promise<{ success: boolean; error?: string }>;
   updateOfficialToolIds(ids: OfficialToolId[] | null): Promise<{ success: boolean; error?: string; skipped?: string }>;
   updateProxyConfig(proxySettings: ProxySettings | null): Promise<{ success: boolean; error?: string; skipped?: string }>;

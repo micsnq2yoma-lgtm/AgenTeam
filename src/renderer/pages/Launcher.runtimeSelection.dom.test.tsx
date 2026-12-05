@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import { renderWithTheme } from '@/test/renderWithTheme';
+import { ThemeRuntimeProvider } from '@/theme';
 import { ToastProvider } from '@/components/Toast';
 import { DEFAULT_CONFIG, MANAGED_CODEX_PROVIDER, PRESET_PROVIDERS, type AppConfig, type Project, type Provider } from '@/config/types';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
@@ -54,11 +55,11 @@ vi.mock('@/hooks/useConfig', () => ({
     patchProject: mocks.patchProject,
     patchAgentConfig: mocks.patchAgentConfig,
     patchAgentProjectConfig: mocks.patchAgentProjectConfig,
-    touchProject: vi.fn(),
+    touchProject: vi.fn().mockResolvedValue(undefined),
     apiKeys: { deepseek: 'key' },
     providerVerifyStatus: {},
     refreshProviders: vi.fn(),
-    updateConfig: vi.fn(),
+    updateConfig: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -193,5 +194,50 @@ describe('Launcher runtime display', () => {
     renderLauncher();
     expect(await screen.findByTitle(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['codex', 'no-restrictions'],
+    ['antigravity', 'dangerously-skip-permissions'],
+    ['claude-code', 'bypassPermissions'],
+  ] as const)('keeps full-autonomy equivalent when switching a new task to %s with global default fullAgency', async (targetRuntime, expectedPermissionMode) => {
+    const onLaunchProject = vi.fn();
+    setup(
+      { runtime: 'builtin', runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' } },
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    const { rerender } = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+
+    // Simulate switching the workspace runtime (which scrubs per-runtime runtimeConfig fields).
+    setup(
+      {
+        runtime: targetRuntime,
+        runtimePreference: { family: 'external', id: targetRuntime },
+        runtimeConfig: undefined,
+        providerId: undefined,
+        model: undefined,
+      },
+      { defaultPermissionMode: 'fullAgency' },
+    );
+    rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'run task in new runtime' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    expect(initialMessage?.permissionMode).toBe(expectedPermissionMode);
   });
 });

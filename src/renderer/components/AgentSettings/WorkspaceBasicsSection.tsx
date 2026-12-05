@@ -26,7 +26,7 @@ import RuntimeSelector from '../RuntimeSelector';
 import { PermissionModeIcon, PermissionModeMenuContent, type PermissionModeMenuItem } from '../PermissionModeMenu';
 import { Popover } from '../ui/Popover';
 import type { RuntimeType, RuntimeConfig, RuntimeProxyPolicy } from '../../../shared/types/runtime';
-import { ANTIGRAVITY_FULL_ACCESS, normalizeRuntimeProxyPolicy, getDefaultRuntimePermissionMode, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
+import { ANTIGRAVITY_FULL_ACCESS, normalizeRuntimeProxyPolicy, getRuntimePermissionModes, isAgentRuntimeSelectorAvailable, projectPermissionModeForRuntime, resolveAgentRuntimeSelection, resolveEffectiveRuntime } from '../../../shared/types/runtime';
 import { getDefaultNewSessionPermissionMode } from '../../../shared/runtimeBirthFields';
 import { agentUsesManagedCodexProvider, toProviderExecutionIntent } from '../../../shared/providerExecution';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
@@ -302,7 +302,8 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   }, []);
 
   const effectivePermissionMode = isAntigravity
-    ? agentRuntimeConfig?.permissionMode ?? getDefaultRuntimePermissionMode(currentRuntime)
+    ? projectPermissionModeForRuntime(agentRuntimeConfig?.permissionMode, currentRuntime)
+      ?? getDefaultNewSessionPermissionMode(currentRuntime, config.defaultPermissionMode)
     : projectPermissionModeForRuntime(agent?.permissionMode, currentRuntime)
       ?? projectPermissionModeForRuntime(project?.permissionMode, currentRuntime)
       ?? getDefaultNewSessionPermissionMode(currentRuntime, config.defaultPermissionMode);

@@ -883,8 +883,8 @@ export function createBuiltinSessionEngine(): SessionEngine {
       return { success: true };
     },
 
-    async updatePermissionMode(mode) {
-      setSessionPermissionMode(mode as PermissionMode);
+    async updatePermissionMode(mode, source) {
+      setSessionPermissionMode(mode as PermissionMode, source);
       return { success: true };
     },
 
