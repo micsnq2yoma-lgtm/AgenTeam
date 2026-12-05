@@ -196,6 +196,41 @@ async function mcpServer(
 }
 
 type PermissionDecision = "allow_once" | "deny" | "always_allow";
+
+/**
+ * Resolve a coarse-grained permission decision (from IM text/buttons or legacy
+ * callers without an explicit native optionId) onto one of Antigravity's offered
+ * ACP permission options. Returning undefined falls back to ACP cancellation.
+ */
+export function resolveAntigravityPermissionOption<
+  T extends { optionId: string; kind: string },
+>(options: readonly T[], decision: PermissionDecision): T | undefined {
+  if (decision === "allow_once") {
+    return options.find((option) => option.kind === "allow_once");
+  }
+  if (decision === "always_allow") {
+    const alwaysOptions = options.filter(
+      (option) => option.kind === "allow_always",
+    );
+    if (alwaysOptions.length === 1) return alwaysOptions[0];
+    // When no allow_always option is offered or multiple scopes are ambiguous
+    // without an explicit optionId, never cancel the whole turn: downgrade to
+    // allow_once when available so the user's allow intent runs safely without
+    // silently broadening permanent scope, or pick the narrowest (last)
+    // allow_always option if no allow_once option exists at all.
+    const onceOption = options.find((option) => option.kind === "allow_once");
+    if (onceOption) return onceOption;
+    return alwaysOptions.length > 0
+      ? alwaysOptions[alwaysOptions.length - 1]
+      : undefined;
+  }
+  // Prefer single-use rejection; fall back to reject_always rather than
+  // cancelling the whole turn when Antigravity only offers reject_always.
+  return (
+    options.find((option) => option.kind === "reject_once") ??
+    options.find((option) => option.kind === "reject_always")
+  );
+}
 type Pending = {
   cancel(): void;
   decide?(decision: PermissionDecision): void;
@@ -321,13 +356,11 @@ class AntigravitySession implements RuntimeProcess {
           finish({ outcome: { outcome: "selected", optionId } });
         };
         const decide = (decision: PermissionDecision) => {
-          const kind = {
-            allow_once: "allow_once",
-            always_allow: "allow_always",
-            deny: "reject_once",
-          }[decision];
-          const options = permissionOptions.filter((option) => option.kind === kind);
-          if (options.length === 1) choose(options[0].optionId);
+          const selected = resolveAntigravityPermissionOption(
+            permissionOptions,
+            decision,
+          );
+          if (selected) choose(selected.optionId);
           else cancel();
         };
         const expired = () => {

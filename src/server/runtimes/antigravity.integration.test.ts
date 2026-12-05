@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as subprocess from "../utils/subprocess";
 import type { UnifiedEvent } from "./types";
-import { AntigravityRuntime } from "./antigravity";
+import { AntigravityRuntime, resolveAntigravityPermissionOption } from "./antigravity";
 
 // Keep real SDK framing, pipes and process teardown. Only substitute the external executable.
 const fixture = `
@@ -464,4 +464,62 @@ it("reports restrictive effective permissions when revoking live full access fai
   expect(processHandle.getEffectivePermissionMode()).toBe('accept-edits');
   await runtime.sendMessage(processHandle, "permissions");
   await expect.poll(() => events.filter(e => e.kind === "permission_request").length).toBe(2);
+});
+
+it("downgrades always_allow to allow_once instead of cancelling when Antigravity offers no allow_always option", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "permissions");
+  const approvals = () => events.filter((e) => e.kind === "permission_request");
+  await expect.poll(() => approvals().length).toBe(2);
+  expect(approvals().every((p) => p.suppressAlwaysAllowRule)).toBe(true);
+  await runtime.respondPermission(processHandle, approvals()[0].requestId, "always_allow");
+  await runtime.respondPermission(processHandle, approvals()[1].requestId, "deny");
+  await expect
+    .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
+    .toBe("completed");
+});
+
+it("settles coarse IM always_allow and deny decisions without cancelling when only multi-scope or reject_always options exist", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  await runtime.sendMessage(processHandle, "exact permission choices");
+  const approvals = () => events.filter((e) => e.kind === "permission_request");
+  await expect.poll(() => approvals().length).toBe(2);
+  await runtime.respondPermission(processHandle, approvals()[0].requestId, "always_allow");
+  await runtime.respondPermission(processHandle, approvals()[1].requestId, "deny");
+  await expect
+    .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
+    .toBe("completed");
+});
+
+it("resolves coarse Antigravity permission decisions safely across option combinations", () => {
+  const onceAndMultiAlways = [
+    { optionId: "once", kind: "allow_once" },
+    { optionId: "workspace", kind: "allow_always" },
+    { optionId: "exact", kind: "allow_always" },
+    { optionId: "reject", kind: "reject_once" },
+  ];
+  // Ambiguous multiple allow_always scopes downgrade to allow_once when available.
+  expect(resolveAntigravityPermissionOption(onceAndMultiAlways, "always_allow")?.optionId).toBe("once");
+  expect(resolveAntigravityPermissionOption(onceAndMultiAlways, "allow_once")?.optionId).toBe("once");
+  expect(resolveAntigravityPermissionOption(onceAndMultiAlways, "deny")?.optionId).toBe("reject");
+
+  // Single unambiguous allow_always is selected directly.
+  const singleAlways = [
+    { optionId: "once", kind: "allow_once" },
+    { optionId: "always", kind: "allow_always" },
+    { optionId: "reject", kind: "reject_once" },
+  ];
+  expect(resolveAntigravityPermissionOption(singleAlways, "always_allow")?.optionId).toBe("always");
+
+  // allow_once never silently broadens to allow_always.
+  const onlyAlways = [
+    { optionId: "workspace", kind: "allow_always" },
+    { optionId: "exact", kind: "allow_always" },
+    { optionId: "deny-always", kind: "reject_always" },
+  ];
+  expect(resolveAntigravityPermissionOption(onlyAlways, "allow_once")).toBeUndefined();
+  expect(resolveAntigravityPermissionOption(onlyAlways, "always_allow")?.optionId).toBe("exact");
+  expect(resolveAntigravityPermissionOption(onlyAlways, "deny")?.optionId).toBe("deny-always");
 });

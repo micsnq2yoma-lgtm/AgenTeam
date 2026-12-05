@@ -1,7 +1,7 @@
 // Query Navigator — compact left-edge micro-tick rail + single-layer white outline card.
 // Resting state shows a compact cluster of thin ticks (capped so long sessions never span the
 // full viewport height), with the active position highlighted in accent. Hovering unfolds a
-// clean single-layer white card with numbered 2-line previews and top/latest jump controls.
+// clean single-layer white card with compact single-line numbered rows and top/latest jump controls.
 
 import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,9 @@ import { parseLeadingSystemReminder } from '../../../shared/systemReminder';
 const MIN_QUERIES = 3;
 /** Compact resting tick cluster cap so 50+ turn chats stay visually tight */
 const MAX_COMPACT_TICKS = 16;
-const EXPANDED_ROW_HEIGHT = 48;
+const EXPANDED_ROW_HEIGHT = 30;
+const EXPANDED_ROW_GAP = 2;
+const EXPANDED_ROW_STRIDE = EXPANDED_ROW_HEIGHT + EXPANDED_ROW_GAP;
 
 interface QueryNavigatorProps {
   messages: readonly Message[];
@@ -51,13 +53,11 @@ function isNonUserQueryMessage(text: string): boolean {
   );
 }
 
-/** Normalize raw query text for plain-text preview (trim + collapse excess blank lines/spaces). */
+/** Normalize raw query text for compact single-line preview (trim + collapse newlines/whitespace). */
 function normalizePreviewText(text: string): string {
   return text
     .trim()
-    .replace(/\r\n?/g, '\n')
-    .replace(/\n{2,}/g, '\n')
-    .replace(/[ \t]+/g, ' ');
+    .replace(/\s+/g, ' ');
 }
 
 function createQuerySelector() {
@@ -87,7 +87,12 @@ const QueryNavigator = memo(function QueryNavigator({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [viewport, setViewport] = useState({ top: 0, height: 340, row: EXPANDED_ROW_HEIGHT });
+  const [viewport, setViewport] = useState({
+    top: 0,
+    height: 340,
+    row: EXPANDED_ROW_HEIGHT,
+    stride: EXPANDED_ROW_STRIDE,
+  });
 
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -107,7 +112,12 @@ const QueryNavigator = memo(function QueryNavigator({
     if (!hasRail || !isExpanded || !list) return;
     const measure = () => {
       const row = list.querySelector<HTMLElement>('button[data-query-index]')?.getBoundingClientRect().height || EXPANDED_ROW_HEIGHT;
-      setViewport({ top: list.scrollTop, height: list.clientHeight || 340, row });
+      setViewport({
+        top: list.scrollTop,
+        height: list.clientHeight || 340,
+        row,
+        stride: row + EXPANDED_ROW_GAP,
+      });
     };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
@@ -192,11 +202,11 @@ const QueryNavigator = memo(function QueryNavigator({
   useEffect(() => {
     const list = listRef.current;
     if (!isExpanded || activeIndex < 0 || !list) return;
-    const top = activeIndex * viewport.row;
+    const top = activeIndex * viewport.stride;
     if (top < list.scrollTop || top + viewport.row > list.scrollTop + list.clientHeight) {
       list.scrollTo({ top: Math.max(0, top - (list.clientHeight - viewport.row) / 2), behavior: 'smooth' });
     }
-  }, [isExpanded, activeIndex, viewport.row]);
+  }, [isExpanded, activeIndex, viewport.row, viewport.stride]);
 
   // Navigate to a query — prefer virtuoso-aware navigation (handles virtualized messages)
   const handleQueryClick = useCallback(
@@ -222,13 +232,16 @@ const QueryNavigator = memo(function QueryNavigator({
 
   if (queries.length < MIN_QUERIES) return null;
 
-  const start = Math.min(queries.length - 1, Math.max(0, Math.floor(viewport.top / viewport.row) - 3));
-  const end = Math.min(queries.length, start + Math.ceil(viewport.height / viewport.row) + 7);
+  const start = Math.min(queries.length - 1, Math.max(0, Math.floor(viewport.top / viewport.stride) - 3));
+  const end = Math.min(queries.length, start + Math.ceil(viewport.height / viewport.stride) + 7);
   const mounted = Array.from({ length: end - start }, (_, offset) => start + offset);
   if (focusedIndex >= 0 && (focusedIndex < start || focusedIndex >= end)) mounted.push(focusedIndex);
   if (!mounted.includes(0)) mounted.unshift(0);
   if (!mounted.includes(queries.length - 1)) mounted.push(queries.length - 1);
   mounted.sort((a, b) => a - b);
+
+  const totalListHeight = Math.max(0, queries.length * viewport.stride - EXPANDED_ROW_GAP);
+  const indexWidthClass = queries.length >= 100 ? 'w-6' : 'w-[18px]';
 
   const tickCount = Math.min(queries.length, MAX_COMPACT_TICKS);
   const effectiveActive = activeIndex >= 0 ? activeIndex : queries.length - 1;
@@ -296,9 +309,9 @@ const QueryNavigator = memo(function QueryNavigator({
                 const top = event.currentTarget.scrollTop;
                 setViewport(previous => previous.top === top ? previous : { ...previous, top });
               }}
-              className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5"
+              className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1"
             >
-              <div className="relative" style={{ height: queries.length * viewport.row }}>
+              <div className="relative" style={{ height: totalListHeight }}>
                 {mounted.map(i => {
                   const q = queries[i];
                   const isActive = i === activeIndex;
@@ -309,7 +322,8 @@ const QueryNavigator = memo(function QueryNavigator({
                       data-query-index={i}
                       data-query-active={isActive ? 'true' : undefined}
                       data-query-pointed={isPointed ? 'true' : undefined}
-                      style={{ position: 'absolute', top: i * viewport.row, height: viewport.row }}
+                      title={q.text}
+                      style={{ position: 'absolute', top: i * viewport.stride, height: viewport.row }}
                       onMouseEnter={() => setHoveredId(q.id)}
                       onFocus={() => setFocusedId(q.id)}
                       onBlur={() => setFocusedId(prev => (prev === q.id ? null : prev))}
@@ -319,7 +333,7 @@ const QueryNavigator = memo(function QueryNavigator({
                         const list = listRef.current;
                         if (!list || next < 0 || next >= queries.length || list.querySelector(`[data-query-index="${next}"]`)) return;
                         event.preventDefault();
-                        list.scrollTop = next * viewport.row;
+                        list.scrollTop = next * viewport.stride;
                         setViewport(previous => ({ ...previous, top: list.scrollTop }));
                         requestAnimationFrame(() => {
                           if (list.contains(document.activeElement)) {
@@ -329,7 +343,7 @@ const QueryNavigator = memo(function QueryNavigator({
                       }}
                       type="button"
                       onClick={() => handleQueryClick(q.id)}
-                      className={`flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-[var(--duration-fast)] ${
+                      className={`flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-left transition-colors duration-[var(--duration-fast)] ${
                         isPointed
                           ? 'bg-[var(--hover-bg)]'
                           : isActive
@@ -338,7 +352,8 @@ const QueryNavigator = memo(function QueryNavigator({
                       }`}
                     >
                       <span
-                        className={`w-5 shrink-0 pt-0.5 text-xs tabular-nums ${
+                        data-query-number
+                        className={`${indexWidthClass} shrink-0 text-right text-xs leading-[18px] tabular-nums ${
                           isActive || isPointed
                             ? 'font-bold text-[var(--accent)]'
                             : 'text-[var(--ink-muted)]'
@@ -348,7 +363,7 @@ const QueryNavigator = memo(function QueryNavigator({
                       </span>
                       <span
                         data-query-brief
-                        className={`line-clamp-2 min-w-0 flex-1 break-words text-xs leading-snug ${
+                        className={`min-w-0 flex-1 truncate text-xs leading-[18px] ${
                           isPointed || isActive
                             ? 'font-medium text-[var(--ink)]'
                             : 'text-[var(--ink-secondary)]'

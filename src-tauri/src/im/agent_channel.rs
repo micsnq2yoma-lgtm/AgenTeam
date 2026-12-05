@@ -648,6 +648,19 @@ async fn accept_approval_callback(
         {
             return None;
         }
+        // Downgrade coarse always_allow to allow_once when the runtime request
+        // does not support an unambiguous always_allow rule (e.g. builtin
+        // suppressAlwaysAllowRule or Antigravity single-approval / multi-scope
+        // options), so IM text replies never silently hang or cancel the turn.
+        let effective_decision = if cb.decision == "always_allow" && !p.allow_always {
+            ulog_info!(
+                "[im] Downgrading always_allow to allow_once for single-approval request rid={}",
+                &cb.request_id[..cb.request_id.len().min(16)]
+            );
+            "allow_once"
+        } else {
+            cb.decision.as_str()
+        };
         // POST decision to Sidecar
         let url = format!(
             "http://127.0.0.1:{}/api/im/permission-response",
@@ -657,7 +670,7 @@ async fn accept_approval_callback(
             .post(&url)
             .json(&json!({
                 "requestId": cb.request_id,
-                "decision": cb.decision,
+                "decision": effective_decision,
             }))
             .send()
             .await;
@@ -3773,6 +3786,7 @@ mod tests {
                 sidecar_port: 1,
                 chat_id: "chat".into(),
                 card_message_id: "card".into(),
+                allow_always: true,
                 created_at: Instant::now(),
                 requester_user_id: Some("user-1".into()),
             },
@@ -4198,6 +4212,7 @@ mod tests {
                     requester_user_id: Some("owner".into()),
                     chat_id: "chat".into(),
                     card_message_id: "message".into(),
+                    allow_always: true,
                     created_at: Instant::now(),
                 },
             )])));
@@ -4225,6 +4240,52 @@ mod tests {
             );
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn accept_approval_callback_downgrades_always_allow_when_not_supported() {
+        let requests = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let captured = Arc::clone(&requests);
+        let app = AxumRouter::new().route(
+            "/api/im/permission-response",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let captured = Arc::clone(&captured);
+                async move {
+                    captured.lock().unwrap().push(body);
+                    Json(json!({"success": true}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tauri::async_runtime::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let pending = Arc::new(Mutex::new(HashMap::from([(
+            "single-only".to_string(),
+            PendingApproval {
+                sidecar_port: port,
+                requester_user_id: Some("owner".into()),
+                chat_id: "chat".into(),
+                card_message_id: "message".into(),
+                allow_always: false,
+                created_at: Instant::now(),
+            },
+        )])));
+        let client = crate::local_http::json_client(Duration::from_secs(2));
+        let cb = ApprovalCallback {
+            request_id: "single-only".into(),
+            user_id: "owner".into(),
+            decision: "always_allow".into(),
+        };
+        assert!(accept_approval_callback(&pending, &client, &cb)
+            .await
+            .is_some());
+        assert_eq!(
+            requests.lock().unwrap().as_slice(),
+            &[json!({"requestId":"single-only", "decision":"allow_once"})]
+        );
+        server.abort();
     }
 
     #[test]

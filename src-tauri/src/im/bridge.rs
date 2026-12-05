@@ -967,13 +967,20 @@ impl ImStreamAdapter for BridgeAdapter {
         _request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> AdapterResult<Option<String>> {
+        let prompt = if allow_always {
+            "请明确回复「允许」「始终允许」或「拒绝」。"
+        } else {
+            "请明确回复「允许」或「拒绝」。"
+        };
         self.send_message_returning_id(
             chat_id,
             &format!(
-                "工具授权请求\n工具：{}\n参数：{}\n\n请明确回复「允许」「始终允许」或「拒绝」。",
+                "工具授权请求\n工具：{}\n参数：{}\n\n{}",
                 tool_name,
-                tool_input.chars().take(500).collect::<String>()
+                tool_input.chars().take(500).collect::<String>(),
+                prompt
             ),
         )
         .await

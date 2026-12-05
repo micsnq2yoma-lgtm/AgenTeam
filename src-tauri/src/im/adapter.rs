@@ -113,6 +113,7 @@ pub trait ImStreamAdapter: ImAdapter {
         request_id: &str,
         tool_name: &str,
         tool_input: &str,
+        allow_always: bool,
     ) -> impl std::future::Future<Output = AdapterResult<Option<String>>> + Send;
 
     /// Update an approval card/message to show resolved status (approved/denied).
