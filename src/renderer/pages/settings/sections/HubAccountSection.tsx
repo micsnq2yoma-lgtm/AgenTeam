@@ -2,35 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useToast } from '@/components/Toast';
-import {
-  isHubAccountError,
-  logoutHub,
-  sendHubCode,
-  verifyHubCode,
-  type HubLoginKind,
-} from '@/config/services/hubAccountService';
+import { isHubAccountError, logoutHub } from '@/config/services/hubAccountService';
 import { AccountAvatar } from '@/features/account/AccountAvatar';
 import { accountDisplayName, maskIdentity } from '@/features/account/accountDisplay';
 import { accountActions } from '@/features/account/accountStore';
+import { HubLoginForm } from '@/features/account/HubLoginForm';
 import { ProfileDialog } from '@/features/account/ProfileDialog';
 import { useAccount } from '@/features/account/useAccount';
 
 import { HubSkillsPanel } from './HubSkillsPanel';
 import { useConfig } from '@/hooks/useConfig';
 import ConfirmDialog from '@/components/ConfirmDialog';
-
-const KNOWN_ERRORS = new Set([
-  'invalid_code',
-  'not_invited',
-  'rate_limited',
-  'too_many_attempts',
-  'invalid_phone',
-  'unsupported_phone_region',
-  'invalid_email',
-  'upstream_unavailable',
-  'network',
-  'keychain_unavailable',
-]);
 
 /**
  * Settings → AgenTeam account. Sign in to the official AgenTeam Hub by one-time
@@ -44,22 +26,11 @@ export function HubAccountSection() {
   const { status, avatarUrl, loadState } = useAccount();
   const [confirmSpeech, setConfirmSpeech] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [kind, setKind] = useState<HubLoginKind>('email');
-  const [identifier, setIdentifier] = useState('');
-  const [code, setCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
-  const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (loadState === 'error') toast.error(t('hubAccount.loadFailed'));
   }, [loadState, t, toast]);
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = window.setTimeout(() => setCooldown((s) => s - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldown]);
 
   const setSpeechConsent = async (allowed: boolean) => {
     setBusy(true);
@@ -74,55 +45,22 @@ export function HubAccountSection() {
     }
   };
 
-  const showError = useCallback(
-    (error: unknown) => {
-      if (isHubAccountError(error)) {
-        const key = KNOWN_ERRORS.has(error.code) ? `hubAccount.errors.${error.code}` : 'hubAccount.errors.generic';
-        toast.error(t(key, { seconds: error.retryAfterSeconds ?? 60 }));
-        if (error.code === 'rate_limited' && error.retryAfterSeconds) setCooldown(error.retryAfterSeconds);
-      } else {
-        toast.error(t('hubAccount.errors.generic'));
-      }
-    },
-    [t, toast],
-  );
-
-  const run = useCallback(
-    async (action: () => Promise<void>) => {
-      if (busy) return;
-      setBusy(true);
-      try {
-        await action();
-      } catch (error) {
-        showError(error);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [busy, showError],
-  );
-
-  const sendCode = () =>
-    run(async () => {
-      const sent = await sendHubCode(kind, identifier.trim());
-      setCodeSent(true);
-      setCooldown(sent.cooldownSeconds);
-      toast.success(t(kind === 'sms' ? 'hubAccount.codeSentSms' : 'hubAccount.codeSentEmail'));
-    });
-
-  const verify = () =>
-    run(async () => {
-      accountActions.apply(await verifyHubCode(kind, identifier.trim(), code.trim()));
-      setCode('');
-      setCodeSent(false);
-      toast.success(t('hubAccount.signedIn'));
-    });
-
-  const logout = () =>
-    run(async () => {
+  const logout = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
       accountActions.apply(await logoutHub());
       toast.success(t('hubAccount.signedOutToast'));
-    });
+    } catch (error) {
+      toast.error(
+        isHubAccountError(error) && error.code === 'network'
+          ? t('hubAccount.errors.network')
+          : t('hubAccount.errors.generic'),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, t, toast]);
 
   const signedIn = status?.state === 'signedIn';
   const name = accountDisplayName(status, t('account.signIn'));
@@ -173,65 +111,7 @@ export function HubAccountSection() {
       {!signedIn && status && (
         <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5" aria-label={t('hubAccount.loginTitle')}>
           <h2 className="text-sm font-medium">{t('hubAccount.loginTitle')}</h2>
-          {status.state === 'needsRelogin' && (
-            <p role="status" className="mt-1 text-xs text-[var(--ink-muted)]">
-              {t('hubAccount.needsRelogin')}
-            </p>
-          )}
-          <div className="mt-3 flex gap-2" role="radiogroup" aria-label={t('hubAccount.methodLabel')}>
-            {(['email', 'sms'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                role="radio"
-                aria-checked={kind === k}
-                onClick={() => {
-                  setKind(k);
-                  setCodeSent(false);
-                }}
-                className={`rounded-lg px-3 py-1.5 text-sm ${kind === k ? 'bg-[var(--accent)]/10 text-[var(--accent)]' : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]'}`}
-              >
-                {t(k === 'sms' ? 'hubAccount.phone' : 'hubAccount.email')}
-              </button>
-            ))}
-          </div>
-          <div className="mt-3 flex gap-2">
-            <input
-              aria-label={t(kind === 'sms' ? 'hubAccount.phone' : 'hubAccount.email')}
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder={kind === 'sms' ? '138 0000 0000' : 'name@example.com'}
-              className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => void sendCode()}
-              disabled={busy || cooldown > 0 || identifier.trim() === ''}
-              className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-2 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50"
-            >
-              {cooldown > 0 ? t('hubAccount.resendIn', { seconds: cooldown }) : t('hubAccount.sendCode')}
-            </button>
-          </div>
-          {codeSent && (
-            <div className="mt-3 flex gap-2">
-              <input
-                aria-label={t('hubAccount.codeLabel')}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm tracking-widest"
-              />
-              <button
-                type="button"
-                onClick={() => void verify()}
-                disabled={busy || code.length < 4}
-                className="shrink-0 rounded-lg bg-[var(--button-primary-bg)] px-3 py-2 text-sm font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
-              >
-                {t('hubAccount.login')}
-              </button>
-            </div>
-          )}
+          <HubLoginForm variant="section" needsRelogin={status.state === 'needsRelogin'} />
         </section>
       )}
       {(config.cloudSpeechUploadConsent || signedIn) && (

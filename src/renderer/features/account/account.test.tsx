@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -96,23 +96,68 @@ describe('accountStore', () => {
 });
 
 describe('AccountEntry', () => {
-  function renderEntry(onOpen = vi.fn()) {
+  function renderEntry(options: { expanded?: boolean; onOpen?: ReturnType<typeof vi.fn>; onOpenSurface?: ReturnType<typeof vi.fn> } = {}) {
+    const onOpen = options.onOpen ?? vi.fn();
+    const onOpenSurface = options.onOpenSurface ?? vi.fn();
     render(
       <ToastProvider>
-        <AccountEntry expanded onOpenAccountSettings={onOpen} />
+        <AccountEntry
+          expanded={options.expanded ?? true}
+          onOpenAccountSettings={onOpen}
+          onOpenSurface={onOpenSurface}
+        />
       </ToastProvider>,
     );
-    return onOpen;
+    return { onOpen, onOpenSurface };
   }
 
-  it('sends a signed-out user to account settings', async () => {
-    mocks.invoke.mockResolvedValue(signedOut);
-    const onOpen = renderEntry();
-    await userEvent.click(await screen.findByRole('button', { name: '登录' }));
-    expect(onOpen).toHaveBeenCalled();
+  it('opens the centered login dialog in place for a signed-out user and signs in without leaving', async () => {
+    const user = userEvent.setup();
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_hub_account_status') return signedOut;
+      if (cmd === 'cmd_hub_send_code') return { cooldownSeconds: 60, expiresInSeconds: 600 };
+      if (cmd === 'cmd_hub_verify_code') return { ...signedIn, displayName: '爱丽丝' };
+      return null;
+    });
+    const { onOpen, onOpenSurface } = renderEntry();
+    const trigger = await screen.findByRole('button', { name: '登录' });
+    await user.click(trigger);
+
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onOpenSurface).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' });
+    expect(dialog).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText('邮箱'), 'alice@example.com');
+    await user.click(within(dialog).getByRole('button', { name: '获取验证码' }));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_send_code', { kind: 'email', identifier: 'alice@example.com' });
+
+    await user.type(within(dialog).getByLabelText('验证码'), '123456');
+    await user.click(within(dialog).getByRole('button', { name: '登录' }));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_verify_code', {
+      kind: 'email',
+      identifier: 'alice@example.com',
+      code: '123456',
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '登录 AgenTeam 账号' })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole('button', { name: '爱丽丝' })).toBeInTheDocument();
   });
 
-  it('shows the signed-in name and signs out from the menu', async () => {
+  it('stays accessible in rail mode and opens the login dialog from the rail avatar', async () => {
+    const user = userEvent.setup();
+    mocks.invoke.mockResolvedValue(signedOut);
+    const { onOpen } = renderEntry({ expanded: false });
+    const railTrigger = await screen.findByRole('button', { name: '登录' });
+    expect(railTrigger).toHaveAttribute('data-global-account-trigger');
+    await user.click(railTrigger);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
+  });
+
+  it('shows the signed-in name, opens account settings from the menu, and signs out', async () => {
     const user = userEvent.setup();
     mocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'cmd_hub_account_status') return { ...signedIn, displayName: '爱丽丝' };
@@ -120,19 +165,26 @@ describe('AccountEntry', () => {
       if (cmd === 'cmd_hub_logout') return { ...signedOut, generation: 2 };
       return null;
     });
-    renderEntry();
+    const { onOpen } = renderEntry();
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_refresh_profile');
     expect(await screen.findByRole('dialog', { name: '账号菜单' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '账号设置' }));
+    expect(onOpen).toHaveBeenCalledOnce();
+
+    await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     await user.click(screen.getByRole('button', { name: '退出登录' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_logout');
     expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
   });
 
-  it('asks an expired login to sign in again', async () => {
+  it('opens the relogin dialog directly when the session has expired', async () => {
+    const user = userEvent.setup();
     mocks.invoke.mockResolvedValue({ ...signedIn, state: 'needsRelogin' });
-    const onOpen = renderEntry();
-    await userEvent.click(await screen.findByRole('button', { name: '重新登录' }));
-    expect(onOpen).toHaveBeenCalled();
+    const { onOpen } = renderEntry();
+    await user.click(await screen.findByRole('button', { name: '重新登录' }));
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(await screen.findByRole('dialog', { name: '重新验证 AgenTeam 账号' })).toBeInTheDocument();
+    expect(screen.getByText('登录已失效，请重新获取验证码登录。')).toBeInTheDocument();
   });
 });

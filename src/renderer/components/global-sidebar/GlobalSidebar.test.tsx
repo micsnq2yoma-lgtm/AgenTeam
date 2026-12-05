@@ -288,27 +288,32 @@ describe('GlobalSidebar rail flyout', () => {
     fireEvent.pointerUp(window);
   });
 
-  it('shows settings and notifications in the expanded footer without an assistant entry', () => {
+  it('shows account, notifications, and settings in one expanded footer row without an assistant entry', () => {
     mocks.forcedRail = false;
     renderSidebar();
     const footer = document.querySelector('[data-global-sidebar-footer-actions]')!;
     const row = document.querySelector('[data-global-sidebar-account-row]')!;
+    const account = document.querySelector('[data-global-account-trigger]')!;
     const notification = screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) });
+    const settings = screen.getByRole('button', { name: '设置' });
     expect(footer.lastElementChild).toBe(row);
+    expect(row.contains(account)).toBe(true);
     expect(row.contains(notification)).toBe(true);
-    expect(row.contains(screen.getByRole('button', { name: '设置' }))).toBe(false);
+    expect(row.contains(settings)).toBe(true);
     expect(screen.queryByRole('button', { name: '助理' })).not.toBeInTheDocument();
     expect(mocks.notificationRefresh).not.toHaveBeenCalled();
     fireEvent.click(notification);
     expect(mocks.notificationRefresh).toHaveBeenCalledOnce();
   });
 
-  it('keeps only notification in the last rail row with no hidden account focus target', () => {
+  it('stacks notification, settings, and account vertically in rail mode', () => {
     renderSidebar();
-    const row = document.querySelector('[data-global-sidebar-account-row]')!;
-    expect(within(row as HTMLElement).getAllByRole('button')).toHaveLength(1);
-    expect(within(row as HTMLElement).getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) })).toBeInTheDocument();
-    expect(document.querySelector('[data-global-account-trigger]')).toBeNull();
+    const row = document.querySelector('[data-global-sidebar-account-row]') as HTMLElement;
+    const buttons = within(row).getAllByRole('button');
+    expect(buttons).toHaveLength(3);
+    expect(within(row).getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: '设置' })).toBeInTheDocument();
+    expect(row.querySelector('[data-global-account-trigger]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: '助理' })).not.toBeInTheDocument();
   });
 
@@ -1353,7 +1358,6 @@ describe('GlobalSidebar rail flyout', () => {
       i18n.t('app:globalSidebar.tasks'),
       i18n.t('settings:sidebar.nav.bots'),
       i18n.t('app:globalSidebar.capabilities'),
-      i18n.t('app:globalSidebar.settings'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
       expect(action).toHaveClass('h-8');
@@ -1376,7 +1380,9 @@ describe('GlobalSidebar rail flyout', () => {
     });
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(notificationButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton.querySelector('.global-sidebar-nav-label')).toBeInTheDocument();
+    expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
+    expect(notificationButton).toHaveClass('global-sidebar-action-button');
+    expect(settingsButton).toHaveClass('global-sidebar-action-button');
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
     expect(workspaceFade?.style.background).toContain('linear-gradient(to bottom');
@@ -1497,7 +1503,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(document.querySelector('[data-history-search-overlay-panel]')).toBe(coldPanel);
   });
 
-  it('anchors the notification bell to the account row, not to a grid column', () => {
+  it('keeps account, notification, and settings mounted in one flex row across mode switches', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
       version: 1,
@@ -1508,12 +1514,16 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     const { container } = renderSidebar();
 
-    // The slot is absolutely positioned inside a grid row. A grid-column class would make
-    // column 2 its containing block and apply the CSS offset twice, throwing the bell
-    // far to the right of the sidebar.
-    const slot = container.querySelector('.global-sidebar-notification-slot');
-    expect(slot).not.toBeNull();
-    expect(slot?.className).not.toMatch(/(^|\s)(col-|row-)/);
+    const row = container.querySelector('[data-global-sidebar-account-row]')!;
+    const account = row.querySelector('[data-global-account-trigger]')!;
+    const bell = row.querySelector('[data-notification-center-trigger]')!;
+    const settings = row.querySelector('[data-global-sidebar-settings-trigger]')!;
+    expect(container.querySelector('.global-sidebar-notification-slot')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    expect(row.querySelector('[data-global-account-trigger]')).toBe(account);
+    expect(row.querySelector('[data-notification-center-trigger]')).toBe(bell);
+    expect(row.querySelector('[data-global-sidebar-settings-trigger]')).toBe(settings);
   });
 
   it('shows search as a bar under the brand, above the primary nav, when expanded', () => {
