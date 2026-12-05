@@ -59,6 +59,8 @@ function renderComposer(props: Partial<SimpleChatInputProps> = {}) {
             vendor: 'Anthropic',
             cloudProvider: 'Test',
             type: 'subscription',
+            isBuiltin: true,
+            config: {},
             models: [{ model: 'test-model', modelName: 'Test Model', modelSeries: 'claude' }],
             primaryModel: 'test-model',
           }}
