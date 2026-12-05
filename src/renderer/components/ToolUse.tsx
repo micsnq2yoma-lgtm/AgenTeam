@@ -5,8 +5,8 @@ import { fetchTextLargeValueRef } from '@/api/largeValueRef';
 import { getTabServerUrl } from '@/api/tauriClient';
 import { useTabApiOptional } from '@/context/TabContext';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
-import type { ToolInput, ToolUseSimple } from '@/types/chat';
-import { parsePartialJson } from '@/utils/parsePartialJson';
+import type { ToolUseSimple } from '@/types/chat';
+import { effectiveToolInput } from '@/utils/effectiveToolInput';
 
 import BashOutputTool from './tools/BashOutputTool';
 import BashTool from './tools/BashTool';
@@ -73,9 +73,7 @@ interface ToolUseProps {
 
 export default function ToolUse({ tool: rawTool }: ToolUseProps) {
   const { t } = useTranslation('chat');
-  const input = rawTool.parsedInput
-    ?? (rawTool.inputJson ? parsePartialJson(rawTool.inputJson) as ToolInput | null : null)
-    ?? (Object.keys(rawTool.input ?? {}).length > 0 ? rawTool.input as ToolInput : undefined);
+  const input = effectiveToolInput(rawTool);
   const toolWithInput = input === rawTool.parsedInput ? rawTool : { ...rawTool, parsedInput: input };
   const resultRef = toolWithInput.resultMeta?.largeValueRef;
   if (resultRef) return <ToolUseWithResultRef key={resultRef.id} tool={toolWithInput} resultRef={resultRef} t={t} />;

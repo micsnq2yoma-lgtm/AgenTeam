@@ -38,6 +38,37 @@ describe('useAgentStatusState — TodoWrite ↔ Task selection', () => {
     expect(result.current.summary.todoCompleted).toBe(1);
   });
 
+  it('applies Task updates restored from history that carry only inputJson', () => {
+    // Shape of a reloaded V2 transcript: `input` is empty, no `parsedInput`,
+    // the arguments live in `inputJson`.
+    const restored = (id: string, name: string, inputJson: string, result: string): Message =>
+      toolMsg(id, { name, input: {}, inputJson, result });
+    const messages: Message[] = [
+      restored('m1', 'TaskCreate', '{"subject":"A"}', JSON.stringify({ task: { id: '1', subject: 'A' } })),
+      restored('m2', 'TaskCreate', '{"subject":"B"}', JSON.stringify({ task: { id: '2', subject: 'B' } })),
+      restored('m3', 'TaskUpdate', '{"taskId":"1","status":"completed"}', JSON.stringify({ success: true, taskId: '1' })),
+      restored('m4', 'TaskUpdate', '{"taskId":"2","status":"in_progress"}', JSON.stringify({ success: true, taskId: '2' })),
+    ];
+    const { result } = renderHook(() => useAgentStatusState(messages));
+    expect(result.current.todos.map(t => ({ content: t.content, status: t.status }))).toEqual([
+      { content: 'A', status: 'completed' },
+      { content: 'B', status: 'in_progress' },
+    ]);
+    expect(result.current.summary.todoCompleted).toBe(1);
+  });
+
+  it('reads a legacy TodoWrite restored from history with only inputJson', () => {
+    const messages: Message[] = [
+      toolMsg('m1', {
+        name: 'TodoWrite',
+        input: {},
+        inputJson: JSON.stringify({ todos: [{ content: 'A', status: 'completed', activeForm: 'A' }] }),
+      }),
+    ];
+    const { result } = renderHook(() => useAgentStatusState(messages));
+    expect(result.current.summary).toMatchObject({ todoCompleted: 1, todoTotal: 1 });
+  });
+
   it('keeps a legacy TodoWrite list when a Task call yields no tasks (resume across upgrade)', () => {
     // Old turn wrote a TodoWrite list; a new turn emits a lone TaskGet (read-only).
     const messages: Message[] = [
