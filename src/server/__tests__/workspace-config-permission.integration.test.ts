@@ -67,6 +67,9 @@ afterEach(() => {
 describe('resolveWorkspaceConfig permissionMode (#295)', () => {
   it.each([
     ['builtin', 'fullAgency', 'auto'],
+    ['codex', 'no-restrictions', 'full-auto'],
+    ['antigravity', 'dangerously-skip-permissions', 'accept-edits'],
+    ['claude-code', 'bypassPermissions', 'manual'],
   ])('uses full autonomy for new %s sessions and preserves the snapshot fallback', async (runtime, defaultMode, snapshotMode) => {
     const workspacePath = join(scratch, 'workspace');
     writeConfig({ agents: [{ id: 'agent-1', name: 'Agent', enabled: true, workspacePath, runtime }] });

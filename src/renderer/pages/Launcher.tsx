@@ -21,7 +21,11 @@ import {
   LAUNCHER_DRAFT_KEY,
 } from '@/components/chat-input/composerDraftStore';
 import { projectTaskExecutionOverrides } from '@/utils/taskProviderProjection';
-import { coerceRuntimeBirthPermissionMode, getDefaultNewSessionPermissionMode } from '../../shared/runtimeBirthFields';
+import {
+  coerceRuntimeBirthPermissionMode,
+  getDefaultNewSessionPermissionMode,
+  mapPermissionModeAcrossRuntimes,
+} from '../../shared/runtimeBirthFields';
 import { useToast } from '@/components/Toast';
 import { BrandSection } from '@/components/launcher';
 import LauncherModeSwitch, { type LauncherMode } from '@/components/launcher/LauncherModeSwitch';
@@ -66,7 +70,6 @@ import {
   CC_PERMISSION_MODES,
   ANTIGRAVITY_PERMISSION_MODES,
   CODEX_PERMISSION_MODES,
-  getDefaultRuntimePermissionMode,
   isAgentRuntimeSelectorAvailable,
   projectPermissionModeForRuntime,
   resolveAgentRuntimeSelection,
@@ -325,9 +328,12 @@ export default function Launcher({
   const isExternalRuntime = launcherRuntime !== 'builtin';
   const usesManagedCodexProvider = !selectedRuntimeIsExternal && isRuntimeBackedProvider(launcherProvider);
   // The same runtime-scoped value drives the menu and the new Session handoff.
-  // Cached/configured permissions from another runtime are not portable.
+  // Translate semantically across runtimes so switching runtime on a new task
+  // preserves full-autonomy / plan / approval intent instead of dropping to a
+  // hardcoded conservative fallback.
   const effectiveLauncherPermissionMode = (
     projectPermissionModeForRuntime(launcherPermissionMode, launcherRuntime)
+      ?? mapPermissionModeAcrossRuntimes(launcherPermissionMode, launcherRuntime)
       ?? getDefaultNewSessionPermissionMode(launcherRuntime, config.defaultPermissionMode)
   ) as PermissionMode;
   // Codex and Antigravity models come from their CLI; Claude Code's are static.
@@ -557,23 +563,35 @@ export default function Launcher({
   // in the launcherLastUsed restore effect above is load-bearing for the
   // no-workspace / pre-this-effect window — both must agree; don't "simplify"
   // by deleting one.
+  const prevSyncedWorkspaceIdRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
     if (isLoading || !selectedWorkspace) return;
+    const sameWorkspace = prevSyncedWorkspaceIdRef.current === selectedWorkspace.id;
+    prevSyncedWorkspaceIdRef.current = selectedWorkspace.id;
     // Seed only from committed workspace settings while a picker change is being saved.
     const workspaceRuntime = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, workspaceProviderId);
     // For external runtimes, model and permission come from runtimeConfig.
     // Branch on isExternalRuntime alone — empty runtimeConfig is valid (uses runtime defaults).
     if (isExternalRuntime) {
       setLauncherSelectedModel(agentRuntimeModel ?? undefined);
-      setLauncherPermissionMode(
+      setLauncherPermissionMode((prev) =>
         (projectPermissionModeForRuntime(agentRuntimePermMode, workspaceRuntime)
-          ?? getDefaultRuntimePermissionMode(workspaceRuntime)) as PermissionMode,
+          ?? (sameWorkspace ? mapPermissionModeAcrossRuntimes(prev, workspaceRuntime) : undefined)
+          ?? mapPermissionModeAcrossRuntimes(
+            selectedAgent?.permissionMode ?? selectedWorkspace.permissionMode,
+            workspaceRuntime,
+          )
+          ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
       );
       setLauncherReasoningEffort(agentRuntimeReasoningEffort ?? 'default');
     } else {
-      setLauncherPermissionMode(
+      setLauncherPermissionMode((prev) =>
         workspaceRuntime === 'builtin'
-          ? resolveBuiltinPermissionMode({
+          ? (sameWorkspace
+              ? (mapPermissionModeAcrossRuntimes(prev, 'builtin') as PermissionMode | undefined)
+              : undefined)
+            ?? resolveBuiltinPermissionMode({
               projectSynced: false,
               statePermissionMode: 'auto',
               agentPermissionMode: selectedAgent?.permissionMode,
@@ -582,7 +600,11 @@ export default function Launcher({
             })
           : (projectPermissionModeForRuntime(selectedAgent?.permissionMode, workspaceRuntime)
             ?? projectPermissionModeForRuntime(selectedWorkspace.permissionMode, workspaceRuntime)
-            ?? projectPermissionModeForRuntime(config.defaultPermissionMode, workspaceRuntime)
+            ?? (sameWorkspace ? mapPermissionModeAcrossRuntimes(prev, workspaceRuntime) : undefined)
+            ?? mapPermissionModeAcrossRuntimes(
+              selectedAgent?.permissionMode ?? selectedWorkspace.permissionMode,
+              workspaceRuntime,
+            )
             ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
       );
       setLauncherSelectedModel(

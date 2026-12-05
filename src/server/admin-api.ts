@@ -7974,7 +7974,7 @@ export async function handleAgentShow(payload: {
       'auto-edit')
     : usesExternalCliConfiguration
       ? (projectPermissionModeForRuntime(rcPermissionMode, runtime) ??
-        getDefaultRuntimePermissionMode(runtime))
+        getDefaultNewSessionPermissionMode(runtime, rootConfig.defaultPermissionMode))
       : (projectPermissionModeForRuntime(agentPermissionMode, runtime)
         ?? projectPermissionModeForRuntime(project?.permissionMode, runtime)
         ?? getDefaultNewSessionPermissionMode(runtime, rootConfig.defaultPermissionMode));

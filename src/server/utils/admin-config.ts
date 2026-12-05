@@ -2103,7 +2103,9 @@ export function resolveWorkspaceConfig(
           : projectManagedCodexPermissionToRuntime(
               getDefaultNewSessionPermissionMode('builtin', config.defaultPermissionMode),
             )) ?? 'auto-edit')
-        : getDefaultRuntimePermissionMode(resolvedRuntime)) ??
+        : (sessionMeta
+          ? getDefaultRuntimePermissionMode(resolvedRuntime)
+          : getDefaultNewSessionPermissionMode(resolvedRuntime, config.defaultPermissionMode))) ??
       'default';
   }
 
