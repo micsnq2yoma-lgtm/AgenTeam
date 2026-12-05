@@ -894,7 +894,7 @@ describe('actions.applySessionMetadata', () => {
                 handler({ payload: {} });
             }
             await vi.waitFor(() => {
-                expect(tauriCoreMocks.invoke).toHaveBeenCalledWith('cmd_get_user_scheduler_lifecycle_snapshot', undefined);
+                expect(tauriCoreMocks.invoke).toHaveBeenCalledWith('cmd_get_user_scheduler_lifecycle_snapshot');
             });
             expect(getSnapshot().deleteProtectedSessionIds.has('bound-session')).toBe(false);
         } finally {

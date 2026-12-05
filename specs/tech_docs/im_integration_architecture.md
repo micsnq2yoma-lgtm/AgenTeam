@@ -81,9 +81,9 @@ GUI 只修复“多个其它方面有效的 Project 声明同一 Agent”这一�
 
 Rust adapter与Plugin Bridge都属于general request proxy consumer。effective proxy变化时，在Channel model-work gate到达idle边界后复用标准stop/start，以磁盘配置重建transport。连续变化按generation合并到最终intent；不能另建proxy专用进程管理器或复制SessionRouter。
 
-Channels 列表和详情从当前路由读取绑定的 Session ID，再从 Session 元数据读取标题。停止渠道会保留路由，停止期间从 health 快照读取。解绑以 Channel、peer key 和预期 Session ID 匹配当前记录，保留历史；在线渠道还需释放该 peer 的精确 Sidecar owner。删除对话仍由 Session lifecycle 在锁内裁决。
+Channels 列表和详情从当前路由读取绑定的 Session ID 与私聊/群聊来源标识，再从 Session 元数据读取标题；对话页右上角菜单与渠道详情均通过 `cmd_detach_channel_session` 解除绑定。停止渠道会保留路由，停止期间从 health 快照读取。解绑以 Channel、peer key 和预期 Session ID 匹配当前记录，保留历史；在线与离线分支均防御性释放该 peer 的精确 Sidecar owner，并通过 `agent:status-changed` 同步刷新删除保护快照。删除对话仍由 Session lifecycle 在锁内裁决。
 
-QR 渠道启动 Bridge 后，如果插件报告 `waitingForQrLogin`，宿主状态为 `awaiting-qr`，可请求二维码。扫码结果、网关重启结果及向导配置分别处理；网关成功启动后更新渠道状态，登录账号和完成标记一起保存。
+QR 渠道启动 Bridge 后，如果插件报告 `waitingForQrLogin`，宿主状态为 `awaiting-qr`，可请求二维码。扫码结果、网关重启结果及向导配置分别处理；网关成功启动后更新渠道状态，登录账号和完成标记一起保存。显式标记 `setupCompleted: false` 的未完成草稿不会被启动自动拉起或健康巡检复活，也不会在列表/详情/Team AI 中显示为运行中；向导未完成即关闭或卸载时清理草稿，已完成扫码进入收尾页后关闭不再误删。
 
 ## Team AI 管理投影
 
