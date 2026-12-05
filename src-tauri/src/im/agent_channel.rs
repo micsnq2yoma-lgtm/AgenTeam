@@ -2203,11 +2203,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     if command == Some("/project") {
-                        let is_owner = msg
-                            .access_admission
-                            .as_ref()
-                            .is_some_and(|admission| admission.sender_is_owner);
-                        if !is_owner {
+                        if !project_commands::can_switch_project(
+                            &msg.platform,
+                            &msg.source_type,
+                            msg.access_admission.as_ref(),
+                        ) {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
@@ -2251,7 +2251,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             }
                             continue;
                         }
-                        let Some(menu) = project_menus.remove(&session_key) else {
+                        let Some(menu) = project_menus.get(&session_key).cloned() else {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
@@ -2272,6 +2272,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 continue;
                             }
                         };
+                        project_menus.remove(&session_key);
                         if target.agent_id == link.agent_id {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),

@@ -199,13 +199,13 @@ Agent 默认设置变更只刷新新会话模板，并向所有已建立私聊 b
 
 `/project` 将**整个渠道（机器人）**从源项目 Agent 切换到另一个健康目标项目的 Agent，不做单聊天级跨项目绑定；`handover.rs` 的「会话工作区 == 渠道所属 Agent 工作区」约束保持不变。
 
-- **权限与入口**：仅机器人主人（`InputAdmission.sender_is_owner`）在私聊可用；私聊非主人回复“仅机器人主人可切换项目”（自由模式下未绑定用户发 `/project` 不自动登记为 owner）；群聊按现有规则静默 terminal。
+- **权限与入口**：仅机器人主人在私聊可用；支持访问控制的平台校验 `InputAdmission.sender_is_owner`（私聊非主人回复“仅机器人主人可切换项目”，自由模式下未绑定用户发 `/project` 不自动登记为 owner），二维码扫码单人私聊认证且无多用户 ACL 的渠道（如微信 `!supports_access_control`）通过准入后允许私聊切换；群聊按现有规则静默 terminal。
 - **可选项目与菜单快照**：复用 `config_store.rs` 的归档、隐藏/内部、路径冲突与 Agent 归属冲突判定，且目标 Project 必须已拥有健康 Agent（不在 IM 中隐式创建）。目标 Agent 允许已有其它渠道（含同平台），但存在同渠道 ID 或同凭据渠道时拒绝。菜单按发送时刻做快照，执行前在锁内重读磁盘校验项目列表与当前归属，变化时拒绝并提示重新发送 `/project`。
 - **提交点与停旧启新顺序**：
   1. 按稳定顺序获取源与目标 `{agentId, channelId}` lifecycle lock，重读磁盘校验归属与菜单快照；
   2. 在 `with_config_lock` 内将 channel 配置条目从源 Agent 移至目标 Agent（此为**提交点**）：保留渠道 ID、凭据、access/allowedUsers、黑名单、群权限与 `messageDeliveryMode`，移除源侧 Team AI `peerProfiles`，清除指向该渠道的源 `lastActivePrivateTarget` / `lastActiveChannel`（目标不继承）；提交后发出 `im:bot-config-changed` 与 `agent:config-changed` 供桌面端刷新双方设置页；
   3. 提交后先退出当前入站 loop，按标准 stop 顺序停止源渠道：清空源侧活跃 peer binding 并将 `peer_session_history` 保留在源 Agent 侧 `state.json`；尚在执行的已接纳 IM 请求先经既有 `BackgroundCompletion` 保活且不发 `/api/im/cancel`，在原 Session 正常结束；停止平台连接/Bridge 并释放全部 `Agent(sessionKey)` owner；
-  4. 清空目标侧残留的活跃 peer binding，走标准 start 路径在目标 Agent 启动渠道；目标侧各聊天下一条消息经 `team_ai::birth_for_peer` 正常新建 Session；
+  4. 清空目标侧残留的活跃 peer binding，并将源渠道的 `openclaw-state/`（如微信扫码登录凭据、contextToken、sync 游标等）迁移至目标渠道数据目录，然后走标准 start 路径在目标 Agent 启动渠道；目标侧各聊天下一条消息经 `team_ai::birth_for_peer` 正常新建 Session；
   5. 启动成功后通过新实例回复切换结果；提交前失败保持配置原样不变并用旧实例回复原因；**提交后启动失败不自动回滚配置**（避免双写），记 warn 日志并提示用户在桌面端检查。
 - **关联能力边界**：源侧 Team AI `peerProfiles` 不迁移；Heartbeat、Task 通知目标与 Goal 若引用原渠道，按现有“渠道停止 / 归属变化”语义处理，不做特殊迁移。
 

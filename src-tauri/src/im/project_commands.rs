@@ -7,6 +7,131 @@ use tauri::Manager;
 pub(super) const MENU_STALE_ERROR: &str = "项目列表已变化，请重新发送 /project";
 pub(super) const OWNER_ONLY_ERROR: &str = "仅机器人主人可切换项目";
 
+/// Check whether an inbound message is authorized to invoke `/project` switching.
+///
+/// Always private-chat only and must have passed channel admission.
+/// QR-authenticated single-owner channels that do not expose multi-user ACLs
+/// (`!supports_access_control`, e.g. WeChat) do not populate `allowedUsers`, so
+/// an admitted private message represents the QR-bound owner even though
+/// `InputAdmission.sender_is_owner` stays false to avoid granting tool-owner
+/// authority. All ACL-managed platforms strictly require `sender_is_owner`.
+pub(super) fn can_switch_project(
+    platform: &types::ImPlatform,
+    source_type: &types::ImSourceType,
+    admission: Option<&access::InputAdmission>,
+) -> bool {
+    if *source_type != types::ImSourceType::Private {
+        return false;
+    }
+    let Some(admission) = admission else {
+        return false;
+    };
+    if !platform_capabilities::supports_access_control(platform) {
+        return true;
+    }
+    admission.sender_is_owner
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("创建目录失败 {}: {e}", dst.display()))?;
+    let entries =
+        std::fs::read_dir(src).map_err(|e| format!("读取目录失败 {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("遍历目录项失败 {}: {e}", src.display()))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("读取文件类型失败 {}: {e}", entry.path().display()))?;
+        let dest_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest_path)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), &dest_path).map_err(|e| {
+                format!(
+                    "复制文件失败 {} -> {}: {e}",
+                    entry.path().display(),
+                    dest_path.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Move a channel's `openclaw-state` directory (QR login credentials, WeChat
+/// context tokens, sync cursors, OAuth credentials) from the source Agent's
+/// channel data directory to the target Agent's channel data directory after
+/// the source Bridge has stopped.
+///
+/// Returns `Ok(false)` when no source `openclaw-state` exists (native channels).
+pub(super) fn migrate_openclaw_state_dir(
+    source_dir: &Path,
+    target_dir: &Path,
+) -> Result<bool, String> {
+    if source_dir == target_dir || !source_dir.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = target_dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建目标渠道目录失败 {}: {e}", parent.display()))?;
+    }
+
+    let backup_dir = if target_dir.exists() {
+        let backup_name = format!("openclaw-state.switch-backup-{}", uuid::Uuid::new_v4());
+        let backup = target_dir
+            .parent()
+            .map(|p| p.join(&backup_name))
+            .unwrap_or_else(|| PathBuf::from(&backup_name));
+        std::fs::rename(target_dir, &backup).map_err(|e| {
+            format!(
+                "备份目标残留 openclaw-state 失败 {} -> {}: {e}",
+                target_dir.display(),
+                backup.display()
+            )
+        })?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    let moved = match std::fs::rename(source_dir, target_dir) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => match copy_dir_recursive(source_dir, target_dir) {
+            Ok(()) => {
+                if let Err(remove_err) = std::fs::remove_dir_all(source_dir) {
+                    ulog_warn!(
+                        "[im-project] Copied openclaw-state to {}, but removing source {} failed: {}",
+                        target_dir.display(),
+                        source_dir.display(),
+                        remove_err
+                    );
+                }
+                Ok(())
+            }
+            Err(copy_err) => {
+                let _ = std::fs::remove_dir_all(target_dir);
+                Err(format!(
+                    "迁移 openclaw-state 失败（rename: {rename_err}; copy: {copy_err}）"
+                ))
+            }
+        },
+    };
+
+    match moved {
+        Ok(()) => {
+            if let Some(backup) = backup_dir {
+                let _ = std::fs::remove_dir_all(&backup);
+            }
+            Ok(true)
+        }
+        Err(err) => {
+            if let Some(backup) = backup_dir {
+                let _ = std::fs::rename(&backup, target_dir);
+            }
+            Err(err)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProjectMenu {
     pub source_agent_id: String,
@@ -298,6 +423,45 @@ async fn execute_project_switch_inner<R: Runtime>(
             channel_id,
             err
         );
+    }
+
+    // Migrate per-channel OpenClaw runtime state (e.g. WeChat QR credentials,
+    // context tokens, and sync cursors) after the source Bridge has stopped and
+    // before the target Bridge starts.
+    let source_openclaw_dir =
+        health::agent_channel_data_dir(&source_agent_id, &channel_id).join("openclaw-state");
+    let target_openclaw_dir =
+        health::agent_channel_data_dir(&target_agent_id, &channel_id).join("openclaw-state");
+    match tokio::task::spawn_blocking(move || {
+        migrate_openclaw_state_dir(&source_openclaw_dir, &target_openclaw_dir)
+    })
+    .await
+    {
+        Ok(Ok(true)) => {
+            ulog_info!(
+                "[im-project] Migrated openclaw-state for channel {} from {} to {}",
+                channel_id,
+                source_agent_id,
+                target_agent_id
+            );
+        }
+        Ok(Ok(false)) => {}
+        Ok(Err(err)) => {
+            ulog_warn!(
+                "[im-project] Failed to migrate openclaw-state for channel {} from {} to {}: {}",
+                channel_id,
+                source_agent_id,
+                target_agent_id,
+                err
+            );
+        }
+        Err(err) => {
+            ulog_warn!(
+                "[im-project] openclaw-state migration task panicked for channel {}: {}",
+                channel_id,
+                err
+            );
+        }
     }
 
     // Step 4: Start channel under target Agent using the standard start path.
@@ -682,5 +846,117 @@ mod tests {
             "已切换到 AgenTeam，但机器人启动失败：token revoked，请在桌面端检查"
         );
         assert_eq!(OWNER_ONLY_ERROR, "仅机器人主人可切换项目");
+    }
+
+    #[test]
+    fn wechat_qr_private_sender_can_switch_project_without_allowed_users() {
+        let non_owner = access::InputAdmission {
+            sender_is_owner: false,
+            group_approved: false,
+            triggered: true,
+            existing_interaction: None,
+        };
+        let owner = access::InputAdmission {
+            sender_is_owner: true,
+            ..non_owner.clone()
+        };
+
+        // QR-authenticated WeChat channels hide multi-user ACLs (`allowedUsers: []`),
+        // so `access::admit` keeps `sender_is_owner: false` (no tool-owner expansion),
+        // yet the admitted private sender IS the QR-bound owner and must be allowed to switch.
+        for plugin in ["weixin", "openclaw-weixin"] {
+            let platform = types::ImPlatform::OpenClaw(plugin.into());
+            assert!(can_switch_project(
+                &platform,
+                &types::ImSourceType::Private,
+                Some(&non_owner),
+            ));
+            assert!(!can_switch_project(
+                &platform,
+                &types::ImSourceType::Private,
+                None,
+            ));
+            assert!(!can_switch_project(
+                &platform,
+                &types::ImSourceType::Group,
+                Some(&non_owner),
+            ));
+        }
+
+        // ACL-managed platforms still strictly require `sender_is_owner` in private chats.
+        for platform in [
+            types::ImPlatform::Telegram,
+            types::ImPlatform::Feishu,
+            types::ImPlatform::Dingtalk,
+            types::ImPlatform::OpenClaw("wecom".into()),
+            types::ImPlatform::OpenClaw("openclaw-lark".into()),
+            types::ImPlatform::OpenClaw("qqbot".into()),
+        ] {
+            assert!(!can_switch_project(
+                &platform,
+                &types::ImSourceType::Private,
+                Some(&non_owner),
+            ));
+            assert!(can_switch_project(
+                &platform,
+                &types::ImSourceType::Private,
+                Some(&owner),
+            ));
+            assert!(!can_switch_project(
+                &platform,
+                &types::ImSourceType::Group,
+                Some(&owner),
+            ));
+        }
+    }
+
+    #[test]
+    fn migrate_openclaw_state_dir_moves_credentials_and_replaces_stale_target() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("agent-a").join("ch-1").join("openclaw-state");
+        let dst = root.path().join("agent-b").join("ch-1").join("openclaw-state");
+
+        // Native channel without openclaw-state is a clean no-op.
+        assert!(!migrate_openclaw_state_dir(&src, &dst).unwrap());
+        assert!(!dst.exists());
+
+        // Populate source with nested WeChat credentials + context tokens + sync cursor.
+        let src_accounts = src.join("openclaw-weixin").join("accounts");
+        std::fs::create_dir_all(&src_accounts).unwrap();
+        std::fs::create_dir_all(src.join("credentials")).unwrap();
+        std::fs::write(src.join("openclaw-weixin").join("accounts.json"), r#"["bot1"]"#).unwrap();
+        std::fs::write(src_accounts.join("bot1.json"), r#"{"token":"live"}"#).unwrap();
+        std::fs::write(
+            src_accounts.join("bot1.context-tokens.json"),
+            r#"{"user1":"ctx-1"}"#,
+        )
+        .unwrap();
+        std::fs::write(src.join("credentials").join("oauth.json"), r#"{"ok":true}"#).unwrap();
+
+        // Seed a stale target openclaw-state (e.g. from a prior round-trip switch).
+        std::fs::create_dir_all(dst.join("openclaw-weixin")).unwrap();
+        std::fs::write(dst.join("openclaw-weixin").join("stale.txt"), "old").unwrap();
+
+        assert!(migrate_openclaw_state_dir(&src, &dst).unwrap());
+        assert!(!src.exists());
+        assert_eq!(
+            std::fs::read_to_string(dst.join("openclaw-weixin").join("accounts").join("bot1.json"))
+                .unwrap(),
+            r#"{"token":"live"}"#
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                dst.join("openclaw-weixin")
+                    .join("accounts")
+                    .join("bot1.context-tokens.json")
+            )
+            .unwrap(),
+            r#"{"user1":"ctx-1"}"#
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("credentials").join("oauth.json")).unwrap(),
+            r#"{"ok":true}"#
+        );
+        assert!(!dst.join("openclaw-weixin").join("stale.txt").exists());
     }
 }
