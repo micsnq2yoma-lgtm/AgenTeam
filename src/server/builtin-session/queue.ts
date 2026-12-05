@@ -1,7 +1,7 @@
 import { desktopContextOf } from '../../shared/agentMentions';
 import { stripLeadingSystemReminder } from "../../shared/systemReminder";
 import { findQueueLocation, moveQueueIndexToFront } from '../session-core/turn-queue';
-import type { TurnIdentity, TurnOwner } from '../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, TurnIdentity, TurnOwner } from '../session-core/turn-queue';
 import type {
   InFlightMetadata,
   MessageWire,
@@ -477,25 +477,91 @@ export function drainQueuedItems(): {
   return { messages, turnBoundary };
 }
 
-export function getQueueStatus(): Array<{ id: string; messagePreview: string; agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[]; primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext }> {
-  return [
-    ...messageQueue
-      .filter(item => !item.deferVisibleAdmission)
-      .map(item => ({
-        id: item.id,
-        messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
-        agentMentions: item.desktopQuery?.agentMentions, primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
-      })),
-    ...turnBoundaryQueue
-      .filter(item =>
-        item.admissionTicket?.beforeUserPersistence === undefined
-        && item.sourceItem?.deferVisibleAdmission !== true)
-      .map(item => ({
-        id: item.queueId,
-        messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
-        agentMentions: item.desktopQuery?.agentMentions, primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
-      })),
-  ];
+export function attachmentsToQueueImages(
+  attachments: MessageWire['attachments'] | undefined,
+): QueueStatusImage[] | undefined {
+  if (!attachments || attachments.length === 0) return undefined;
+  const images: QueueStatusImage[] = [];
+  for (const att of attachments) {
+    if (att.isImage === false) continue;
+    if (!att.isImage && !att.mimeType.startsWith('image/')) continue;
+    images.push({
+      id: att.id,
+      name: att.name,
+      mimeType: att.mimeType,
+      sizeBytes: att.size,
+      ...(att.relativePath || att.savedPath ? { relativePath: att.relativePath ?? att.savedPath } : {}),
+    });
+  }
+  return images.length > 0 ? images : undefined;
+}
+
+export function getQueueStatus(): QueueStatusItem[] {
+  const items: QueueStatusItem[] = [];
+  const seenIds = new Set<string>();
+  const pushUnique = (item: QueueStatusItem): void => {
+    if (seenIds.has(item.id)) return;
+    seenIds.add(item.id);
+    items.push(item);
+  };
+
+  if (inFlightToCliId && inFlightMetadata) {
+    const images = attachmentsToQueueImages(inFlightMetadata.attachments);
+    pushUnique({
+      id: inFlightToCliId,
+      messagePreview: stripLeadingSystemReminder(inFlightMetadata.messageText).slice(0, 100),
+      agentMentions: inFlightMetadata.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(inFlightMetadata.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+      isInFlight: true,
+      deliveryMode: 'realtime',
+    });
+  }
+
+  for (const item of pendingMidTurnQueue) {
+    if (item.sourceItem.deferVisibleAdmission) continue;
+    const images = attachmentsToQueueImages(item.userMessage.attachments ?? item.sourceItem.attachments);
+    pushUnique({
+      id: item.queueId,
+      messagePreview: stripLeadingSystemReminder(item.sourceItem.messageText).slice(0, 100),
+      agentMentions: item.sourceItem.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(item.sourceItem.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+      isInFlight: false,
+      deliveryMode: 'realtime',
+    });
+  }
+
+  for (const item of messageQueue) {
+    if (item.deferVisibleAdmission) continue;
+    const images = attachmentsToQueueImages(item.attachments);
+    pushUnique({
+      id: item.id,
+      messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
+      agentMentions: item.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+    });
+  }
+
+  for (const item of turnBoundaryQueue) {
+    if (
+      item.admissionTicket?.beforeUserPersistence !== undefined
+      || item.sourceItem?.deferVisibleAdmission === true
+    ) {
+      continue;
+    }
+    const images = attachmentsToQueueImages(item.attachments ?? item.sourceItem?.attachments);
+    pushUnique({
+      id: item.queueId,
+      messagePreview: stripLeadingSystemReminder(item.messageText).slice(0, 100),
+      agentMentions: item.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(item.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+    });
+  }
+
+  return items;
 }
 
 export function snapshotQueue() {

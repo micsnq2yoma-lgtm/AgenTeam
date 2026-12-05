@@ -1,12 +1,11 @@
 import { desktopContextOf } from '../../../shared/agentMentions';
 import { stripLeadingSystemReminder } from "../../../shared/systemReminder";
-import type { AsyncQuestionReply } from '../../../shared/asyncUserQuestions';
 import type { ImagePayload } from '../types';
 import type { ExternalRuntimeConfigPatch, ExternalRuntimeConfigSnapshot } from '../types';
 import { canDrainExternalQueue, shouldQueueExternalSend } from '../external-queue-policy';
 import { mergeRuntimeConfigPatches } from '../../session-core/runtime-config-policy';
 import type { ChatQueueResponseMode } from '../../../shared/config-types';
-import type { TurnOwner } from '../../session-core/turn-queue';
+import type { QueueStatusImage, QueueStatusItem, TurnOwner } from '../../session-core/turn-queue';
 import type { SessionMessage } from '../../types/session';
 import type {
   ExternalConfigSource,
@@ -435,10 +434,60 @@ export function settleExternalMessageOperation(
   item.settleDispatchAcceptance(result);
 }
 
-export function getExternalQueueStatusSnapshot(): Array<{ id: string; messagePreview: string; asyncQuestionReply?: AsyncQuestionReply; agentMentions?: import("../../../shared/agentMentions").AgentMentionSnapshot[]; primaryContext?: import("../../../shared/agentMentions").DesktopPrimaryContext; canCancel?: boolean; canForceExecute?: boolean }> {
-  return externalOperationQueue
-    .filter((q): q is ExternalQueuedMessageOperation => q.kind === 'message')
-    .map(q => ({ id: q.queueId, messagePreview: stripLeadingSystemReminder(q.text).slice(0, 100), agentMentions: q.context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(q.context.desktopQuery?.primaryContext), ...(q.context.asyncQuestionReply ? { asyncQuestionReply: q.context.asyncQuestionReply } : {}) }));
+export function externalOperationToQueueImages(
+  operation: ExternalMessageOperation,
+): QueueStatusImage[] | undefined {
+  const attachments = operation.userProjection.message.attachments;
+  if (attachments && attachments.length > 0) {
+    const images: QueueStatusImage[] = [];
+    for (const att of attachments) {
+      if (!att.mimeType.startsWith('image/')) continue;
+      images.push({
+        id: att.id,
+        name: att.name,
+        mimeType: att.mimeType,
+        ...(att.path ? { relativePath: att.path } : {}),
+      });
+    }
+    if (images.length > 0) return images;
+  }
+  if (!operation.images || operation.images.length === 0) return undefined;
+  return operation.images.map((img, index) => ({
+    id: img.id || `img-${index}`,
+    name: img.name,
+    mimeType: img.mimeType,
+    sizeBytes: img.sizeBytes,
+    ...('relativePath' in img && img.relativePath ? { relativePath: img.relativePath } : {}),
+  }));
+}
+
+export function getExternalQueueStatusSnapshot(): QueueStatusItem[] {
+  const items: QueueStatusItem[] = [];
+  const seenIds = new Set<string>();
+  const appendMessage = (q: ExternalQueuedMessageOperation): void => {
+    if (seenIds.has(q.queueId)) return;
+    seenIds.add(q.queueId);
+    const images = externalOperationToQueueImages(q);
+    items.push({
+      id: q.queueId,
+      messagePreview: stripLeadingSystemReminder(q.text).slice(0, 100),
+      agentMentions: q.context.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(q.context.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+      ...(q.context.asyncQuestionReply ? { asyncQuestionReply: q.context.asyncQuestionReply } : {}),
+    });
+  };
+  if (
+    externalReservedDrainOperation?.kind === 'message'
+    && !externalReservedDrainOperation.userProjection.surfaced
+    && !externalReservedDrainOperation.userProjection.retracted
+  ) {
+    appendMessage(externalReservedDrainOperation);
+  }
+  for (const op of externalOperationQueue) {
+    if (op.kind === 'message') appendMessage(op);
+  }
+  return items;
 }
 
 export function chainExternalSend<T>(

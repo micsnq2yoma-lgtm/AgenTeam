@@ -78,4 +78,44 @@ describe('QueuedMessagesPanel', () => {
     expect(screen.queryByTitle('撤回发送')).not.toBeInTheDocument();
     expect(screen.queryByTitle('取消排队')).not.toBeInTheDocument();
   });
+
+  it('renders queued image thumbnails, safe placeholders, and image-only summaries', () => {
+    render(
+      <QueuedMessagesPanel
+        messages={[
+          {
+            queueId: 'q-img-with-text',
+            text: '帮忙看下这张图',
+            timestamp: Date.now(),
+            images: [{
+              id: 'img-1',
+              name: 'screenshot.png',
+              mimeType: 'image/png',
+              preview: 'http://localhost:31415/api/attachment?path=attachments%2Fscreenshot.png',
+            }],
+          },
+          {
+            queueId: 'q-img-only',
+            text: '',
+            timestamp: Date.now(),
+            images: [{
+              id: 'img-2',
+              name: 'only-photo.jpg',
+              mimeType: 'image/jpeg',
+              preview: '',
+            }],
+          },
+        ]}
+        onCancel={vi.fn()}
+        onForceExecute={vi.fn()}
+      />,
+    );
+
+    const thumbnail = screen.getByAltText('screenshot.png') as HTMLImageElement;
+    expect(thumbnail).toBeInTheDocument();
+    expect(thumbnail.src).toContain('screenshot.png');
+    expect(screen.getByText('帮忙看下这张图')).toBeInTheDocument();
+    expect(screen.getByText('only-photo.jpg')).toBeInTheDocument();
+    expect(screen.queryByAltText('only-photo.jpg')).not.toBeInTheDocument();
+  });
 });

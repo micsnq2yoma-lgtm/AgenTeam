@@ -629,4 +629,61 @@ describe('external operation queue owner', () => {
       error: '排队消息已达上限，请稍后再发',
     });
   });
+
+  it('preserves image attachments and unsurfaced reserved drain operations in queue status snapshots', async () => {
+    const queue = await loadFreshQueueOwner();
+    const withImageMessage: SessionMessage = {
+      ...userMessage('看看这张报错截图'),
+      attachments: [
+        {
+          id: 'ext-att-1',
+          name: 'error.png',
+          mimeType: 'image/png',
+          path: 'attachments/error.png',
+        },
+      ],
+    };
+    const reservedQueued = queue.enqueueExternalMessageOperation({
+      text: '看看这张报错截图',
+      images: [{ name: 'error.png', mimeType: 'image/png', data: 'ZmFrZQ==' }],
+      userMessage: withImageMessage,
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    const textOnlyQueued = enqueueMessage(queue, {
+      text: '纯文字外部排队',
+      context: context(),
+      runtimeConfig: snapshot(),
+    });
+    if (!reservedQueued.queued || !textOnlyQueued.queued) {
+      throw new Error('expected queued operations');
+    }
+
+    const reserved = queue.reserveExternalOperationForDrain();
+    expect(reserved?.kind).toBe('message');
+
+    // Reserved but not yet surfaced: must remain visible in queue status with images.
+    expect(queue.getExternalQueueStatusSnapshot()).toEqual([
+      expect.objectContaining({
+        id: reservedQueued.queueId,
+        messagePreview: '看看这张报错截图',
+        images: [{
+          id: 'ext-att-1',
+          name: 'error.png',
+          mimeType: 'image/png',
+          relativePath: 'attachments/error.png',
+        }],
+      }),
+      expect.objectContaining({
+        id: textOnlyQueued.queueId,
+        messagePreview: '纯文字外部排队',
+      }),
+    ]);
+    expect(queue.getExternalQueueStatusSnapshot()[1]?.images).toBeUndefined();
+
+    // Once surfaced as a real transcript message, it leaves the queue snapshot.
+    if (!reserved || reserved.kind !== 'message') throw new Error('expected message operation');
+    queue.markExternalUserMessageSurfaced(reserved);
+    expect(queue.getExternalQueueStatusSnapshot().map(item => item.id)).toEqual([textOnlyQueued.queueId]);
+  });
 });

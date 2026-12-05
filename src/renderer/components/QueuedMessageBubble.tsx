@@ -40,19 +40,33 @@ export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute
           const canCancel = qm.canCancel !== false && !qm.queueId.startsWith('opt-');
           const canForceExecute = qm.canForceExecute !== false && !qm.queueId.startsWith('opt-');
 
+          const trimmedText = qm.text.trim();
+          const fallbackLabel = !trimmedText && qm.images && qm.images.length > 0
+            ? qm.images.map((img) => img.name).filter(Boolean).join(', ')
+            : '';
+          const displayText = trimmedText || fallbackLabel;
+
           return (
             <div key={qm.queueId} className="group flex items-center gap-1.5">
               {/* Message text */}
               <div className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">
-                {qm.text.length > 60 ? qm.text.slice(0, 60) + '...' : qm.text}
+                {displayText.length > 60 ? displayText.slice(0, 60) + '...' : displayText}
               </div>
 
               {/* Images indicator */}
               {qm.images && qm.images.length > 0 && (
                 <div className="flex shrink-0 gap-0.5">
                   {qm.images.slice(0, 2).map((img) => (
-                    <div key={img.id} className="h-5 w-5 overflow-hidden rounded border border-[var(--ink-muted)]/20">
-                      <img src={img.preview} alt={img.name} className="h-full w-full object-cover" />
+                    <div
+                      key={img.id}
+                      title={img.name}
+                      className="flex h-5 w-5 items-center justify-center overflow-hidden rounded border border-[var(--ink-muted)]/20 bg-[var(--surface-hover)]"
+                    >
+                      {img.preview ? (
+                        <img src={img.preview} alt={img.name} className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="text-xs text-[var(--ink-muted)]" aria-label={img.name}>🖼</span>
+                      )}
                     </div>
                   ))}
                 </div>
