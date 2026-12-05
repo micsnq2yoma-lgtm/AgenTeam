@@ -279,6 +279,64 @@ function imageAttachmentSize(img: ImageAttachment): number {
   return img.sizeBytes ?? img.file.size;
 }
 
+type WireQueuedImage = {
+  id: string;
+  name: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  relativePath?: string;
+};
+
+type WireQueuedMessage = {
+  id: string;
+  messagePreview: string;
+  images?: WireQueuedImage[];
+  asyncQuestionReply?: AsyncQuestionReply;
+  agentMentions?: import('../../shared/agentMentions').AgentMentionSnapshot[];
+  primaryContext?: import('../../shared/agentMentions').DesktopPrimaryContext;
+  isInFlight?: boolean;
+  deliveryMode?: 'realtime' | 'turn';
+  canCancel?: boolean;
+  canForceExecute?: boolean;
+};
+
+function hydrateQueuedImages(
+  wireImages: WireQueuedImage[] | undefined,
+  existingImages?: QueuedImageInfo[],
+): QueuedImageInfo[] | undefined {
+  if (!wireImages || wireImages.length === 0) return existingImages;
+  return wireImages.map((img) => {
+    const existing = existingImages?.find((candidate) => candidate.id === img.id);
+    const preview = existing?.preview
+      || (img.relativePath ? resolveAttachmentUrl({ relativePath: img.relativePath }) : undefined)
+      || '';
+    return {
+      id: img.id,
+      name: img.name,
+      preview,
+      mimeType: img.mimeType ?? existing?.mimeType,
+      sizeBytes: img.sizeBytes ?? existing?.sizeBytes,
+      source: img.relativePath ? 'attachment_ref' : existing?.source,
+      relativePath: img.relativePath ?? existing?.relativePath,
+    };
+  });
+}
+
+function hydrateQueuedMessage(
+  item: WireQueuedMessage,
+  existing?: QueuedMessageInfo,
+): QueuedMessageInfo {
+  const { images: wireImages, id, messagePreview, ...rest } = item;
+  const images = hydrateQueuedImages(wireImages, existing?.images);
+  return {
+    ...rest,
+    queueId: id,
+    text: messagePreview,
+    ...(images ? { images } : {}),
+    timestamp: existing?.timestamp ?? Date.now(),
+  };
+}
+
 function queuedImageInfo(img: ImageAttachment): QueuedImageInfo {
   return {
     id: img.id,
@@ -2617,15 +2675,7 @@ export default function TabProvider({
             sessionId?: string | null;
             sessionState?: SessionState;
             liveStreamingMessage?: WireSessionMessage | null;
-            queuedMessages?: Array<{
-              id: string;
-              messagePreview: string;
-              asyncQuestionReply?: AsyncQuestionReply;
-              agentMentions?: import('../../shared/agentMentions').AgentMentionSnapshot[];
-              primaryContext?: import('../../shared/agentMentions').DesktopPrimaryContext;
-              canCancel?: boolean;
-              canForceExecute?: boolean;
-            }>;
+            queuedMessages?: WireQueuedMessage[];
           } | null;
           const payloadSessionId = initPayload?.sessionId ?? null;
           if (
@@ -2716,15 +2766,14 @@ export default function TabProvider({
             }
           }
 
-          if (initPayload?.queuedMessages)
-            setQueuedMessages(
-              initPayload.queuedMessages.map((q) => ({
-                ...q,
-                queueId: q.id,
-                text: q.messagePreview,
-                timestamp: Date.now(),
-              })),
+          if (initPayload?.queuedMessages) {
+            const incomingQueued = initPayload.queuedMessages;
+            setQueuedMessages((prev) =>
+              incomingQueued.map((q) =>
+                hydrateQueuedMessage(q, prev.find((item) => item.queueId === q.id)),
+              ),
             );
+          }
           if (
             initPayload &&
             Object.hasOwn(initPayload, 'liveStreamingMessage')
@@ -5031,6 +5080,7 @@ export default function TabProvider({
           const payload = data as {
             queueId: string;
             messageText: string;
+            images?: WireQueuedImage[];
             agentMentions?: import('../../shared/agentMentions').AgentMentionSnapshot[];
             primaryContext?: import('../../shared/agentMentions').DesktopPrimaryContext;
             asyncQuestionReply?: AsyncQuestionReply;
@@ -5079,11 +5129,13 @@ export default function TabProvider({
                   payload.canCancel ?? prev[existingIdx].canCancel;
                 const nextCanForceExecute =
                   payload.canForceExecute ?? prev[existingIdx].canForceExecute;
+                const nextImages = hydrateQueuedImages(payload.images, prev[existingIdx].images);
                 if (
                   prev[existingIdx].isInFlight === !!payload.isInFlight &&
                   prev[existingIdx].deliveryMode === nextDeliveryMode &&
                   prev[existingIdx].canCancel === nextCanCancel &&
                   prev[existingIdx].canForceExecute === nextCanForceExecute &&
+                  nextImages === prev[existingIdx].images &&
                   (!reply ||
                     sameAsyncQuestionReply(
                       prev[existingIdx].asyncQuestionReply,
@@ -5097,6 +5149,7 @@ export default function TabProvider({
                 next[existingIdx] = {
                   ...prev[existingIdx],
                   text: visibleMessageText,
+                  ...(nextImages ? { images: nextImages } : {}),
                   asyncQuestionReply: payload.asyncQuestionReply,
                   agentMentions: payload.agentMentions ?? prev[existingIdx].agentMentions,
                   primaryContext: payload.primaryContext ?? prev[existingIdx].primaryContext,
@@ -5109,11 +5162,13 @@ export default function TabProvider({
               }
               // Optimistic entry exists — .then() will reconcile with real queueId
               if (prev.some((q) => q.queueId.startsWith('opt-'))) return prev;
+              const hydratedImages = hydrateQueuedImages(payload.images);
               return [
                 ...prev,
                 {
                   queueId: payload.queueId,
                   text: visibleMessageText,
+                  ...(hydratedImages ? { images: hydratedImages } : {}),
                   asyncQuestionReply: payload.asyncQuestionReply,
                   agentMentions: payload.agentMentions,
                   primaryContext: payload.primaryContext,
@@ -6397,15 +6452,7 @@ export default function TabProvider({
             snapshotRevision?: number;
             liveSessionState?: SessionState;
             liveStreamingMessage?: WireSessionMessage | null;
-            queuedMessages?: Array<{
-              id: string;
-              messagePreview: string;
-              asyncQuestionReply?: AsyncQuestionReply;
-              agentMentions?: import('../../shared/agentMentions').AgentMentionSnapshot[];
-              primaryContext?: import('../../shared/agentMentions').DesktopPrimaryContext;
-              canCancel?: boolean;
-              canForceExecute?: boolean;
-            }>;
+            queuedMessages?: WireQueuedMessage[];
             pendingInteractiveRequests?: Array<{ type: string; data: unknown }>;
             messages: WireSessionMessage[];
             totalCount?: number;
@@ -6594,12 +6641,9 @@ export default function TabProvider({
         clearInteractiveState();
         setIsLoading(isLiveActive);
         setQueuedMessages(
-          (response.session.queuedMessages ?? []).map((q) => ({
-            ...q,
-            queueId: q.id,
-            text: q.messagePreview,
-            timestamp: Date.now(),
-          })),
+          (response.session.queuedMessages ?? []).map((q) =>
+            hydrateQueuedMessage(q),
+          ),
         );
         setSessionState(liveSessionState);
 

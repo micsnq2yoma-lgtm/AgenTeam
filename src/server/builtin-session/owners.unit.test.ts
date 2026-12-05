@@ -883,4 +883,110 @@ describe('builtin-session owners', () => {
     expect(isCurrentQueryAuthority(second)).toBe(false);
     expect(isCurrentQueryAuthority(replacementForSameQuery)).toBe(true);
   });
+
+  it('includes in-flight, pending mid-turn, message, and turn-boundary items with image metadata in getQueueStatus', () => {
+    const inFlightAttachments = [
+      {
+        id: 'att-inflight',
+        name: 'screen.png',
+        mimeType: 'image/png',
+        size: 1234,
+        relativePath: 'attachments/screen.png',
+      },
+    ];
+    setInFlightQueueItem('q-inflight', {
+      messageText: '请看这张图',
+      attachments: inFlightAttachments,
+      channelDelivery: NO_CHANNEL_DELIVERY,
+    });
+
+    const pendingSource = queueItem('q-pending');
+    pendingSource.messageText = '';
+    pendingSource.deliveryMode = 'realtime';
+    pendingSource.attachments = [
+      {
+        id: 'att-pending',
+        name: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        size: 2048,
+        relativePath: 'attachments/photo.jpg',
+      },
+    ];
+    pushPendingMidTurn({
+      queueId: 'q-pending',
+      userMessage: {
+        id: 'msg-pending',
+        role: 'user',
+        content: '',
+        timestamp: '2026-12-05T00:00:00.000Z',
+        attachments: pendingSource.attachments,
+      },
+      sourceItem: pendingSource,
+    });
+
+    const textOnlyItem = queueItem('q-text');
+    textOnlyItem.messageText = '纯文字排队消息';
+    textOnlyItem.deliveryMode = 'realtime';
+    pushMessage(textOnlyItem);
+
+    pushTurnBoundary({
+      queueId: 'q-turn',
+      ready: true,
+      messageText: '下一轮带图',
+      attachments: [
+        {
+          id: 'att-turn',
+          name: 'diagram.webp',
+          mimeType: 'image/webp',
+          size: 512,
+          relativePath: 'attachments/diagram.webp',
+        },
+      ],
+    });
+
+    expect(getQueueStatus()).toEqual([
+      expect.objectContaining({
+        id: 'q-inflight',
+        messagePreview: '请看这张图',
+        images: [{
+          id: 'att-inflight',
+          name: 'screen.png',
+          mimeType: 'image/png',
+          sizeBytes: 1234,
+          relativePath: 'attachments/screen.png',
+        }],
+        isInFlight: true,
+        deliveryMode: 'realtime',
+      }),
+      expect.objectContaining({
+        id: 'q-pending',
+        messagePreview: '',
+        images: [{
+          id: 'att-pending',
+          name: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 2048,
+          relativePath: 'attachments/photo.jpg',
+        }],
+        isInFlight: false,
+        deliveryMode: 'realtime',
+      }),
+      expect.objectContaining({
+        id: 'q-text',
+        messagePreview: '纯文字排队消息',
+      }),
+      expect.objectContaining({
+        id: 'q-turn',
+        messagePreview: '下一轮带图',
+        images: [{
+          id: 'att-turn',
+          name: 'diagram.webp',
+          mimeType: 'image/webp',
+          sizeBytes: 512,
+          relativePath: 'attachments/diagram.webp',
+        }],
+      }),
+    ]);
+    expect(getQueueStatus()[2]?.images).toBeUndefined();
+  });
 });

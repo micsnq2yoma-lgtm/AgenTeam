@@ -15,6 +15,27 @@ export type QueueLocation = 'message' | 'pending-mid-turn' | 'turn-boundary' | '
 
 export type DesktopDeliveryMode = 'realtime' | 'turn';
 
+export type QueueStatusImage = {
+  id: string;
+  name: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  relativePath?: string;
+};
+
+export type QueueStatusItem = {
+  id: string;
+  messagePreview: string;
+  images?: QueueStatusImage[];
+  asyncQuestionReply?: import('../../shared/asyncUserQuestions').AsyncQuestionReply;
+  agentMentions?: import('../../shared/agentMentions').AgentMentionSnapshot[];
+  primaryContext?: import('../../shared/agentMentions').DesktopPrimaryContext;
+  isInFlight?: boolean;
+  deliveryMode?: DesktopDeliveryMode;
+  canCancel?: boolean;
+  canForceExecute?: boolean;
+};
+
 export type QueueCancelResult =
   | { status: 'cancelled'; cancelledText: string }
   | { status: 'not_found' | 'not_cancelled' | 'unavailable' | 'error' };

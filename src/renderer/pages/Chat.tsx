@@ -5008,7 +5008,7 @@ export default function Chat({
         ? messagesRef.current.filter(message => message.role === 'assistant').map(message => message.content)
         : [];
       const cancelledText = await cancelQueuedMessage(queueId);
-      if (cancelledText && sessionIdRef.current === cancelledSessionId) {
+      if (cancelledText !== null && sessionIdRef.current === cancelledSessionId) {
         const restored = queuedMsg?.asyncQuestionReply
           ? restoreAsyncQuestionAnswerDraft(
               queuedMsg.asyncQuestionReply,

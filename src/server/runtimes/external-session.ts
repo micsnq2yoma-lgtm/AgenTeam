@@ -300,6 +300,7 @@ import {
   getExternalOperationGeneration,
   getExternalOperationQueueLength,
   getExternalPendingUserMessageProjections,
+  externalOperationToQueueImages,
   getExternalQueueStatusSnapshot,
   getExternalReservedMessageByRequestId,
   hasExternalSendInFlight,
@@ -6089,10 +6090,12 @@ function deferRealtimeOperationToTurnBoundary(input: {
     input.operation,
     input.generation,
   );
+  const queueImages = externalOperationToQueueImages(input.operation);
   broadcast('queue:added', {
     queueId: input.queueId,
     messageText: visibleDesktopMirrorText(input.text).slice(0, 100),
     agentMentions: input.operation.context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(input.operation.context.desktopQuery?.primaryContext),
+    ...(queueImages ? { images: queueImages } : {}),
     asyncQuestionReply: input.operation.context.asyncQuestionReply,
     isInFlight: false,
     deliveryMode: 'turn',
@@ -6177,10 +6180,21 @@ function enqueueExternalQueuedMessage(
       dispatch: Promise.resolve({ queued: false, error: queued.error }),
     };
   }
+  const queueImages = userMessage.attachments?.length
+    ? userMessage.attachments
+        .filter((att) => att.mimeType.startsWith('image/'))
+        .map((att) => ({
+          id: att.id,
+          name: att.name,
+          mimeType: att.mimeType,
+          ...(att.path ? { relativePath: att.path } : {}),
+        }))
+    : undefined;
   broadcast('queue:added', {
     queueId: queued.queueId,
     messageText: visibleDesktopMirrorText(text).slice(0, 100),
     agentMentions: context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(context.desktopQuery?.primaryContext),
+    ...(queueImages && queueImages.length > 0 ? { images: queueImages } : {}),
     asyncQuestionReply: context.asyncQuestionReply,
     isInFlight: false,
     deliveryMode,
@@ -6362,10 +6376,12 @@ function enqueueExternalInput(
       inputSource,
       queueId,
     });
+    const steerImages = externalOperationToQueueImages(operation);
     broadcast('queue:added', {
       queueId,
       messageText: visibleDesktopMirrorText(text).slice(0, 100),
     agentMentions: context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(context.desktopQuery?.primaryContext),
+      ...(steerImages ? { images: steerImages } : {}),
       asyncQuestionReply: context.asyncQuestionReply,
       isInFlight: true,
       deliveryMode: 'realtime',
@@ -6793,16 +6809,40 @@ export function hasExternalQueuedTurnByOwner(
 }
 
 /** Current external queue (for /chat/queue/status). Mirrors builtin getQueueStatus shape. */
-export function getExternalQueueStatus(): Array<{ id: string; messagePreview: string; asyncQuestionReply?: AsyncQuestionReply; agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[]; primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext; canCancel?: boolean; canForceExecute?: boolean }> {
+export function getExternalQueueStatus(): import('../session-engine/types').QueueStatusItem[] {
   const queued = getExternalQueueStatusSnapshot();
-  const waiting = [
-    ...getExternalPendingMessageOperations(),
-    ...pendingRealtimeSteeredUserMessages.map((entry) => entry.operation),
-  ];
-  for (const operation of waiting) {
+  for (const operation of getExternalPendingMessageOperations()) {
     if (!operation.context.asyncQuestionReply || operation.userProjection.surfaced || operation.userProjection.retracted) continue;
     if (queued.some(item => item.id === operation.queueId)) continue;
-    queued.push({ id: operation.queueId, messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100), agentMentions: operation.context.desktopQuery?.agentMentions, primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext), asyncQuestionReply: operation.context.asyncQuestionReply, canCancel: false, canForceExecute: false });
+    const images = externalOperationToQueueImages(operation);
+    queued.push({
+      id: operation.queueId,
+      messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100),
+      agentMentions: operation.context.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+      asyncQuestionReply: operation.context.asyncQuestionReply,
+      canCancel: false,
+      canForceExecute: false,
+    });
+  }
+  for (const entry of pendingRealtimeSteeredUserMessages) {
+    const operation = entry.operation;
+    if (!operation.context.asyncQuestionReply || operation.userProjection.surfaced || operation.userProjection.retracted) continue;
+    if (queued.some(item => item.id === operation.queueId)) continue;
+    const images = externalOperationToQueueImages(operation);
+    queued.push({
+      id: operation.queueId,
+      messagePreview: visibleDesktopMirrorText(operation.text).slice(0, 100),
+      agentMentions: operation.context.desktopQuery?.agentMentions,
+      primaryContext: desktopContextOf(operation.context.desktopQuery?.primaryContext),
+      ...(images ? { images } : {}),
+      asyncQuestionReply: operation.context.asyncQuestionReply,
+      isInFlight: true,
+      deliveryMode: 'realtime',
+      canCancel: false,
+      canForceExecute: false,
+    });
   }
   return queued;
 }

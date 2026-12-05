@@ -27,6 +27,8 @@ import type {
   DispatchGuard,
   DesktopDeliveryMode,
   QueueCancelResult,
+  QueueStatusImage,
+  QueueStatusItem,
   TurnIdentity,
   ManualTurnContract,
   TurnOwner,
@@ -235,7 +237,7 @@ export type ScheduledTurnPreparationResult = {
   status?: number;
 };
 
-export type QueueStatusItem = { id: string; messagePreview: string; asyncQuestionReply?: AsyncQuestionReply; agentMentions?: import("../../shared/agentMentions").AgentMentionSnapshot[]; primaryContext?: import("../../shared/agentMentions").DesktopPrimaryContext; canCancel?: boolean; canForceExecute?: boolean };
+export type { QueueStatusImage, QueueStatusItem };
 
 export type SessionEngineRuntimeIdentity = {
   kind: SessionEngineKind;

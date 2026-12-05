@@ -2949,6 +2949,109 @@ describe('TabProvider session activity ownership', () => {
     expect(screen.getByTestId('history-content')).toHaveTextContent('second queued request');
   });
 
+  it.each([
+    ['builtin'],
+    ['codex'],
+    ['claude-code'],
+    ['antigravity'],
+  ] as const)('restores queued image and text messages across session switches for %s runtime', async (runtime) => {
+    const sessionId = `session-queued-img-${runtime}`;
+    const queue = [
+      {
+        id: 'queued-text-image',
+        messagePreview: '带图片的排队消息',
+        isInFlight: true,
+        deliveryMode: 'realtime',
+        images: [{
+          id: 'att-1',
+          name: 'capture.png',
+          mimeType: 'image/png',
+          sizeBytes: 1024,
+          relativePath: 'attachments/capture.png',
+        }],
+      },
+      {
+        id: 'queued-image-only',
+        messagePreview: '',
+        isInFlight: false,
+        deliveryMode: 'turn',
+        images: [{
+          id: 'att-2',
+          name: 'diagram.webp',
+          mimeType: 'image/webp',
+          sizeBytes: 2048,
+          relativePath: 'attachments/diagram.webp',
+        }],
+      },
+      {
+        id: 'queued-text-only',
+        messagePreview: '纯文字排队消息',
+        isInFlight: false,
+        deliveryMode: 'turn',
+      },
+    ];
+    tauriHarness.proxyFetch.mockImplementation(async (url: string) => {
+      const id = new URL(url).pathname.split('/').pop();
+      return new Response(JSON.stringify({ success: true, session: {
+        id, agentDir: '/tmp/workspace', runtime,
+        transcriptFormat: 2,
+        messages: [], snapshotRevision: 1,
+        liveSessionState: id === sessionId ? 'running' : 'idle',
+        queuedMessages: id === sessionId ? queue : [],
+        hasMoreBefore: false,
+      } }));
+    });
+
+    const open = (id: string, tabId: string) => render(
+      <TabProvider tabId={tabId} agentDir="/tmp/workspace" sessionId={id} claimSessionOpeningTransition={allowSessionOpening}>
+        <Probe />
+      </TabProvider>,
+    );
+
+    const first = open(sessionId, `img-first-${runtime}`);
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    expect(readQueueIds()).toEqual(['queued-text-image', 'queued-image-only', 'queued-text-only']);
+    first.unmount();
+
+    const other = open('session-other-img', `img-other-${runtime}`);
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    expect(readQueueIds()).toEqual([]);
+    other.unmount();
+
+    open(sessionId, `img-return-${runtime}`);
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    const restored = JSON.parse(screen.getByTestId('question-queue').textContent ?? '[]') as Array<{
+      queueId: string;
+      text: string;
+      images?: Array<{ id: string; name: string; preview: string; relativePath?: string; source?: string }>;
+    }>;
+    expect(restored.map(item => item.queueId)).toEqual(['queued-text-image', 'queued-image-only', 'queued-text-only']);
+    expect(restored[0]?.images).toEqual([
+      expect.objectContaining({
+        id: 'att-1',
+        name: 'capture.png',
+        relativePath: 'attachments/capture.png',
+        source: 'attachment_ref',
+        preview: expect.stringContaining('attachments'),
+      }),
+    ]);
+    expect(restored[1]?.text).toBe('');
+    expect(restored[1]?.images?.[0]?.name).toBe('diagram.webp');
+    expect(restored[2]?.images).toBeUndefined();
+
+    emit('queue:cancelled', { sessionId, queueId: 'queued-image-only' });
+    expect(readQueueIds()).toEqual(['queued-text-image', 'queued-text-only']);
+    const startedUserMessage = {
+      id: 'started-img-msg',
+      role: 'user',
+      content: '带图片的排队消息',
+      timestamp: new Date(0).toISOString(),
+    };
+    emit('chat:transcript-operation', { sessionId, operation: { kind: 'message-create', message: startedUserMessage } });
+    emit('queue:started', { sessionId, queueId: 'queued-text-image', userMessage: startedUserMessage });
+    expect(readQueueIds()).toEqual(['queued-text-only']);
+  });
+
   it('restores the queue before replaying newer events during reconnect recovery', async () => {
     const sessionId = 'session-queue-gap';
     let reads = 0;
