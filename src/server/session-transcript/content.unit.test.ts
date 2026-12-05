@@ -36,6 +36,41 @@ describe('adapter product content identities', () => {
     },
   );
 
+  it('persists a structured terminal outcome on the turn row', async () => {
+    const { writer, content, user, durable } = setup();
+    user('u1');
+    content.finishTurn(
+      'error',
+      { usage: { inputTokens: 2, outputTokens: 3 } },
+      {
+        status: 'error',
+        reason: 'quota_exhausted',
+        provider: 'anthropic-sub',
+        runtime: 'builtin',
+        httpStatus: 429,
+        quotaWindow: 'five_hour',
+        resetAt: '2026-12-03T04:50:00.000Z',
+        message: 'Claude 5 小时额度已用尽，本轮未完成。',
+      },
+    );
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect([...durable.turns.values()]).toMatchObject([{
+      id: 'u1',
+      status: 'error',
+      terminalOutcome: {
+        status: 'error',
+        reason: 'quota_exhausted',
+        provider: 'anthropic-sub',
+        runtime: 'builtin',
+        httpStatus: 429,
+        quotaWindow: 'five_hour',
+        resetAt: '2026-12-03T04:50:00.000Z',
+      },
+    }]);
+    await writer.close();
+  });
+
   it('keeps diagnostics independent while native text, attachments and usage settle on their original targets', async () => {
     const { writer, content, user, durable } = setup();
     user('u1');

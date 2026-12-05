@@ -1,9 +1,9 @@
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-use crate::ulog_debug;
-use crate::ulog_warn;
+use crate::{ulog_debug, ulog_warn};
 
 const MAX_VISIBLE_BADGE_COUNT: u32 = 99;
 
@@ -21,22 +21,55 @@ pub struct NotificationBadgeIncrement {
 pub enum NotificationBadgeTarget {
     #[serde(rename = "session")]
     Session {
+        // Enum-level `rename_all` only renames variants; struct-variant fields
+        // need explicit names. The renderer reads camelCase keys.
+        #[serde(rename = "sessionId")]
         session_id: String,
+        #[serde(rename = "workspacePath")]
         workspace_path: String,
     },
     #[serde(rename = "task-center")]
     TaskCenter {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
         task_id: Option<String>,
+        /// Execution result this notification navigates to. Lets the renderer
+        /// acknowledge the event when the user views that Session.
+        #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
     },
 }
 
+/// Renderer invokes can arrive out of order. The renderer owns the projection
+/// sequence; Rust only applies a strictly newer request, so a delayed older
+/// invoke cannot overwrite a newer clear.
+static BADGE_PROJECTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static BADGE_PROJECTION_LOCK: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
-pub fn cmd_set_notification_badge<R: Runtime>(app: AppHandle<R>, count: u32, enabled: bool) {
+pub fn cmd_set_notification_badge<R: Runtime>(
+    app: AppHandle<R>,
+    count: u32,
+    enabled: bool,
+    sequence: u64,
+) {
+    let _guard = BADGE_PROJECTION_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if sequence <= BADGE_PROJECTION_SEQUENCE.load(Ordering::SeqCst) {
+        return;
+    }
+    BADGE_PROJECTION_SEQUENCE.store(sequence, Ordering::SeqCst);
     apply_notification_badge(&app, count, enabled);
 }
 
 pub fn emit_badge_increment<R: Runtime>(app: &AppHandle<R>, increment: NotificationBadgeIncrement) {
+    ulog_debug!(
+        "[NotificationBadge] emit id={} source={} target={:?} created_at={}",
+        increment.id,
+        increment.source,
+        increment.target,
+        increment.created_at
+    );
     if let Err(e) = app.emit("notification:badge-increment", increment) {
         ulog_warn!("[NotificationBadge] Failed to emit badge increment: {}", e);
     }
@@ -215,5 +248,52 @@ mod tests {
         assert_eq!(badge_label(1).as_deref(), Some("1"));
         assert_eq!(badge_label(99).as_deref(), Some("99"));
         assert_eq!(badge_label(100).as_deref(), Some("99+"));
+    }
+
+    #[test]
+    fn session_badge_uses_the_renderer_field_contract() {
+        let value = serde_json::to_value(NotificationBadgeTarget::Session {
+            session_id: "session-1".into(),
+            workspace_path: "C:\\ws".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "type": "session",
+                "sessionId": "session-1",
+                "workspacePath": "C:\\ws",
+            })
+        );
+    }
+
+    #[test]
+    fn task_center_badge_carries_the_execution_session() {
+        let value = serde_json::to_value(NotificationBadgeTarget::TaskCenter {
+            task_id: Some("task-1".into()),
+            session_id: Some("session-1".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "type": "task-center",
+                "taskId": "task-1",
+                "sessionId": "session-1",
+            })
+        );
+    }
+
+    #[test]
+    fn task_center_badge_omits_unknown_fields() {
+        let value = serde_json::to_value(NotificationBadgeTarget::TaskCenter {
+            task_id: Some("task-1".into()),
+            session_id: None,
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({ "type": "task-center", "taskId": "task-1" })
+        );
     }
 }

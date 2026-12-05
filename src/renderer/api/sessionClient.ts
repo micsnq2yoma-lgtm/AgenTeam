@@ -19,6 +19,7 @@ import type { RuntimeBackedProviderIdentity } from '../../shared/providerExecuti
 import type { RuntimeSource } from '../../shared/types/runtime';
 import type { OfficialToolId } from '../../shared/official-tools';
 import type { SessionOrigin } from '../../shared/session-origin';
+import type { TranscriptTurn } from '../../shared/sessionTranscript';
 import type {
     GlobalSessionUserTagMutation,
     SessionUserTagMutation,
@@ -89,6 +90,8 @@ export interface SessionMetadata {
     forkFrom?: { sourceSessionId: string; messageUuid?: string };
     /** Runtime that created this session. Absent = pre-v0.1.60 session → treat as 'builtin' */
     runtime?: string;
+    /** Persisted turn rows; V2 history carries terminal outcomes for restore. */
+    transcriptTurns?: TranscriptTurn[];
     /** Runtime source. Missing external Codex history is treated as 'system-cli'. */
     runtimeSource?: RuntimeSource;
     /** Runtime's native session/thread ID (Codex threadId, CC session_id from hook) */

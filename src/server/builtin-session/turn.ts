@@ -1,4 +1,5 @@
 import type { ImEventType } from '../utils/im-event-bus';
+import type { SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import type {
   BuiltinTurnStartContext,
   BuiltinTurnUsage,
@@ -39,6 +40,8 @@ let currentTurnAnalyticsOrigin: SessionOrigin | null = null;
 let currentTurnProviderAnalytics: TurnProviderAnalytics | null = null;
 let currentTurnCompactResult: 'success' | 'failed' | null = null;
 let currentTurnSawCompactBoundary = false;
+/** Last rejected vendor quota reading observed during this turn, if any. */
+let currentTurnRejectedRateLimit: SubscriptionQuotaReading | null = null;
 let currentTurnAssistantMessagePresent = false;
 let turnHadSubstantiveActivity = false;
 const currentTurnInboxMetas: import('../inbox/types').InboxTurnMeta[] = [];
@@ -228,6 +231,7 @@ export function resetTurnUsage(): void {
   currentTurnImTerminalEmitted = false;
   currentTurnTextBlocks.length = 0;
   currentTurnSourceItem = null;
+  currentTurnRejectedRateLimit = null;
   lastSessionCompletionTerminal = null;
 }
 
@@ -363,6 +367,14 @@ export function setCurrentTurnProviderAnalytics(analytics: TurnProviderAnalytics
 
 export function getCurrentTurnCompactResult(): 'success' | 'failed' | null {
   return currentTurnCompactResult;
+}
+
+export function recordCurrentTurnRejectedRateLimit(reading: SubscriptionQuotaReading | null): void {
+  currentTurnRejectedRateLimit = reading;
+}
+
+export function getCurrentTurnRejectedRateLimit(): SubscriptionQuotaReading | null {
+  return currentTurnRejectedRateLimit;
 }
 
 export function setCurrentTurnCompactResult(value: 'success' | 'failed' | null): void {
@@ -678,6 +690,7 @@ export function resetTurnForTest(): void {
   pendingOutputOwners.length = 0;
   currentTurnImTerminalEmitted = false;
   currentTurnSourceItem = null;
+  currentTurnRejectedRateLimit = null;
   lastSessionCompletionTerminal = null;
   terminalObserverBarrier = Promise.resolve();
 }

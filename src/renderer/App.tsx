@@ -150,9 +150,12 @@ import { projectProvidersForRuntime } from '@/utils/runtimeProviderProjection';
 import {
   acknowledgeNotificationBadgeTarget,
   buildSessionNotificationBadgeCounts,
-  countNotificationBadgeItems,
+  countNotificationBadgeItemsWithTabs,
+  isNotificationBadgeItemAcknowledged,
   isNotificationBadgeTargetVisible,
   normalizeNotificationBadgeIncrementPayload,
+  notificationBadgeItemIdentityKeys,
+  notificationBadgeTargetAckKeys,
   upsertNotificationBadgeItem,
   type NotificationBadgeIncrementPayload,
   type NotificationBadgeItem,
@@ -448,6 +451,15 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const [externalNotificationBadges, setExternalNotificationBadges] = useState<
     NotificationBadgeItem[]
   >([]);
+  const externalNotificationBadgesRef = useRef<NotificationBadgeItem[]>([]);
+  /** Delayed/replayed increments older than the last view of a surface are ignored. */
+  const notificationBadgeAckWatermarksRef = useRef<Map<string, number>>(
+    new Map(),
+  );
+  const notificationBadgeProjectionCounterRef = useRef(0);
+  useEffect(() => {
+    externalNotificationBadgesRef.current = externalNotificationBadges;
+  }, [externalNotificationBadges]);
   const historyTagIntentSequenceRef = useRef(0);
   const [historyTagIntent, setHistoryTagIntent] = useState<{
     id: number;
@@ -679,9 +691,17 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     (count, tab) => count + (tab.view === 'chat' && tab.hasUnread ? 1 : 0),
     0,
   );
-  const externalNotificationBadgeCount = countNotificationBadgeItems(
+  // One result can appear both as a Tab dot and as a native badge event. The
+  // projection counts each Session once instead of adding the two sources.
+  const unreadResultCount = countNotificationBadgeItemsWithTabs(
     externalNotificationBadges,
+    tabs.map((tab) =>
+      tab.view === 'chat'
+        ? { sessionId: tab.sessionId, hasUnread: tab.hasUnread }
+        : {},
+    ),
   );
+  const externalNotificationBadgeCount = externalNotificationBadges.length;
   const sessionNotificationBadgeCounts = useMemo(
     () => buildSessionNotificationBadgeCounts(externalNotificationBadges),
     [externalNotificationBadges],
@@ -689,28 +709,50 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const notificationBadgeEnabled =
     config.osNotifications && (config.notificationBadge ?? false);
   const notificationBadgeCount = notificationBadgeEnabled
-    ? Math.min(unreadTabCount + externalNotificationBadgeCount, 999)
+    ? Math.min(unreadResultCount, 999)
     : 0;
 
   useEffect(() => {
     if (!notificationBadgeEnabled && externalNotificationBadges.length !== 0) {
+      externalNotificationBadgesRef.current = [];
       setExternalNotificationBadges([]);
+    }
+    if (!notificationBadgeEnabled) {
+      notificationBadgeAckWatermarksRef.current.clear();
     }
   }, [externalNotificationBadges.length, notificationBadgeEnabled]);
 
   useEffect(() => {
+    // Diagnostics only; Rust owns the ordered native projection. Never log
+    // notification bodies or message text here. A wall-clock prefix keeps the
+    // sequence increasing across a renderer reload, when the counter resets.
+    const sequence = Date.now() * 1000
+      + (notificationBadgeProjectionCounterRef.current++ % 1000);
+    console.info('[NotificationBadge] projection', {
+      sequence,
+      count: notificationBadgeCount,
+      enabled: notificationBadgeEnabled,
+      unreadTabCount,
+      externalBadgeCount: externalNotificationBadgeCount,
+    });
     if (!isTauriEnvironment()) return;
     void import('@tauri-apps/api/core')
       .then(({ invoke }) =>
         invoke('cmd_set_notification_badge', {
           count: notificationBadgeCount,
           enabled: notificationBadgeEnabled,
+          sequence,
         }),
       )
       .catch((error) => {
         console.warn('[App] Failed to sync notification badge:', error);
       });
-  }, [notificationBadgeCount, notificationBadgeEnabled]);
+  }, [
+    notificationBadgeCount,
+    notificationBadgeEnabled,
+    unreadTabCount,
+    externalNotificationBadgeCount,
+  ]);
 
   const resolveSessionOriginFieldsForAnalytics = useCallback(
     async (sessionId: string, agentDir: string) => {
@@ -1244,21 +1286,51 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             createdAt,
           );
           if (!item) return;
-          const activeTab = tabWorkspaceController
-            .getSnapshot()
-            .tabs.find(
-              (tab) =>
-                tab.id === tabWorkspaceController.getSnapshot().activeTabId,
-            );
-          if (
+          const snapshot = tabWorkspaceController.getSnapshot();
+          const activeTab = snapshot.tabs.find(
+            (tab) => tab.id === snapshot.activeTabId,
+          );
+          const receivedAt = Date.now();
+          const acknowledged = isNotificationBadgeItemAcknowledged(
+            item,
+            notificationBadgeAckWatermarksRef.current,
+          );
+          const visible =
             isRendererForegrounded() &&
-            isNotificationBadgeTargetVisible(item.target, activeTab)
-          ) {
+            isNotificationBadgeTargetVisible(item.target, activeTab);
+          if (acknowledged || visible) {
+            // Remember that this surface was already viewed so a delayed or
+            // replayed copy cannot turn into a "phantom 1" later.
+            for (const key of notificationBadgeItemIdentityKeys(item)) {
+              const watermarks = notificationBadgeAckWatermarksRef.current;
+              watermarks.set(
+                key,
+                Math.max(watermarks.get(key) ?? 0, item.createdAt),
+              );
+            }
+            console.info('[NotificationBadge] increment ignored', {
+              eventId: item.id,
+              source: item.source,
+              target: item.target,
+              createdAt: item.createdAt,
+              receivedAt,
+              reason: acknowledged ? 'acknowledged' : 'visible',
+            });
             return;
           }
-          setExternalNotificationBadges((items) =>
-            upsertNotificationBadgeItem(items, item),
-          );
+          const before = externalNotificationBadgesRef.current;
+          const next = upsertNotificationBadgeItem(before, item);
+          externalNotificationBadgesRef.current = next;
+          setExternalNotificationBadges(next);
+          console.info('[NotificationBadge] increment accepted', {
+            eventId: item.id,
+            source: item.source,
+            target: item.target,
+            createdAt: item.createdAt,
+            receivedAt,
+            countBefore: before.length,
+            countAfter: next.length,
+          });
         },
         listenerAc.signal,
       );
@@ -1527,9 +1599,21 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
 
   const acknowledgeNotificationTarget = useCallback(
     (target: NotificationBadgeTarget) => {
-      setExternalNotificationBadges((items) =>
-        acknowledgeNotificationBadgeTarget(items, target),
-      );
+      const acknowledgedAt = Date.now();
+      for (const key of notificationBadgeTargetAckKeys(target)) {
+        const watermarks = notificationBadgeAckWatermarksRef.current;
+        watermarks.set(key, Math.max(watermarks.get(key) ?? 0, acknowledgedAt));
+      }
+      const before = externalNotificationBadgesRef.current;
+      const next = acknowledgeNotificationBadgeTarget(before, target);
+      externalNotificationBadgesRef.current = next;
+      setExternalNotificationBadges(next);
+      console.info('[NotificationBadge] acknowledge', {
+        target,
+        acknowledgedAt,
+        countBefore: before.length,
+        countAfter: next.length,
+      });
     },
     [],
   );
@@ -4503,6 +4587,12 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             '[App] notification:click → open session',
             route.sessionId,
           );
+          // The click navigated to this result; acknowledge it immediately so
+          // the badge clears even before the new Tab reports active.
+          acknowledgeNotificationTarget({
+            type: 'session',
+            sessionId: route.sessionId,
+          });
           window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
               detail: {

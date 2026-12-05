@@ -1029,7 +1029,14 @@
       "title": "AI call failed: ",
       "imageTooLargePrefix": "The tool screenshot exceeds the model limit. ",
       "rewindAction": "Rewind to before this turn",
-      "resend": "Resend"
+      "resend": "Resend",
+      "previousFailureNoDetail": "The previous turn ended unexpectedly. Its detailed reason was not saved.",
+      "runtimeEnded": "The AI process ended before this turn completed.",
+      "quotaExhausted": "The Claude {{window}} quota is exhausted; this turn did not finish.",
+      "quotaExhaustedWithReset": "The Claude {{window}} quota is exhausted; this turn did not finish. The provider reported a reset at {{time}} (local time).",
+      "quotaWindowFiveHour": "5-hour",
+      "quotaWindowWeekly": "weekly",
+      "quotaWindowCurrent": "current"
     },
     "diagnostics": {
       "askHelper": "Ask helper to diagnose"

@@ -224,7 +224,11 @@ export class ProductTranscriptContent {
     return false;
   }
 
-  finishTurn(status: Exclude<TranscriptTurn['status'], 'running'>, details: Partial<TranscriptMessageDetails> = {}): string | null {
+  finishTurn(
+    status: Exclude<TranscriptTurn['status'], 'running'>,
+    details: Partial<TranscriptMessageDetails> = {},
+    terminalOutcome?: TranscriptTurn['terminalOutcome'],
+  ): string | null {
     const turn = this.currentTurn;
     if (!turn) return this.assistantId;
     if (turn.status !== 'running') return this.assistantId;
@@ -245,6 +249,7 @@ export class ProductTranscriptContent {
     this.writer.observe({ kind: 'turn-update', turn: {
       ...turn, status, ...(details.usage ? { usage: details.usage } : {}),
       ...(details.durationMs !== undefined ? { durationMs: details.durationMs } : {}),
+      ...(terminalOutcome ? { terminalOutcome: structuredClone(terminalOutcome) } : {}),
     } }, true);
     return messageId;
   }

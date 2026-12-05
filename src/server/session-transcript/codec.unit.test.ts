@@ -27,6 +27,47 @@ describe('V2 transcript valid prefix', () => {
     expect(transcriptMessages(restored.projection)[0].desktopQuery).toBeUndefined();
   });
 
+  it('round-trips a structured terminal outcome on the turn row', () => {
+    const outcome = encodeTranscriptBatch({
+      id: 'turn-outcome', mode: 'delta', fromRevision: 2, revision: 2,
+      operations: [{
+        kind: 'turn-update',
+        turn: {
+          id: 'turn-1',
+          rootUserMessageId: 'u1',
+          startedAt: '2026-12-02T19:00:00.000Z',
+          status: 'error',
+          terminalOutcome: {
+            status: 'error',
+            reason: 'quota_exhausted',
+            provider: 'anthropic-sub',
+            runtime: 'builtin',
+            httpStatus: 429,
+            quotaWindow: 'five_hour',
+            resetAt: '2026-12-03T04:50:00.000Z',
+          },
+        },
+      }],
+    });
+    const restored = decodeTranscript(prefix + outcome, header.sessionId);
+    expect(restored).toMatchObject({ revision: 2, tail: 'clean' });
+    expect([...restored.projection.turns.values()]).toEqual([{
+      id: 'turn-1',
+      rootUserMessageId: 'u1',
+      startedAt: '2026-12-02T19:00:00.000Z',
+      status: 'error',
+      terminalOutcome: {
+        status: 'error',
+        reason: 'quota_exhausted',
+        provider: 'anthropic-sub',
+        runtime: 'builtin',
+        httpStatus: 429,
+        quotaWindow: 'five_hour',
+        resetAt: '2026-12-03T04:50:00.000Z',
+      },
+    }]);
+  });
+
   it('reads an unchanged older batch of tiny appends with exact text and revision', () => {
     const oldOperations: TranscriptBatch['operations'] = Array.from({ length: 1000 }, (_, offset) => ({
       kind: 'text-append', messageId: 'a1', field: 'text', offset: 6 + offset, text: 'x',
