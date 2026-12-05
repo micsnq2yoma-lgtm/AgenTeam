@@ -2883,6 +2883,98 @@ describe('TabProvider session activity ownership', () => {
     expect(screen.getByTestId('history-content')).not.toHaveTextContent('stale generation');
   });
 
+  it.each([
+    ['builtin', 1], ['builtin', 2],
+    ['codex', 1], ['codex', 2],
+    ['claude-code', 1], ['claude-code', 2],
+  ])('restores queued messages after leaving and reopening a %s session (V%s)', async (runtime, format) => {
+    const sessionId = 'session-queued-restore';
+    const queue = [
+      { id: 'queued-one', messagePreview: 'first queued request', canCancel: true, canForceExecute: true },
+      { id: 'queued-two', messagePreview: 'second queued request', canCancel: false, canForceExecute: false,
+        asyncQuestionReply: { questionId: 'question-one', questionIndex: 0 } },
+    ];
+    let queued = false;
+    tauriHarness.proxyFetch.mockImplementation(async (url: string) => {
+      const id = new URL(url).pathname.split('/').pop();
+      return new Response(JSON.stringify({ success: true, session: {
+        id, agentDir: '/tmp/workspace', runtime,
+        ...(format === 2 ? { transcriptFormat: 2 } : {}),
+        messages: [], snapshotRevision: 0,
+        liveSessionState: id === sessionId ? 'running' : 'idle',
+        queuedMessages: id === sessionId && queued ? queue : [],
+        hasMoreBefore: false,
+      } }));
+    });
+    const open = (id: string, tabId: string) => render(
+      <TabProvider tabId={tabId} agentDir="/tmp/workspace" sessionId={id} claimSessionOpeningTransition={allowSessionOpening}>
+        <Probe />
+      </TabProvider>,
+    );
+    const first = open(sessionId, 'queued-first');
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    for (const item of queue) {
+      emit('queue:added', { sessionId, ...item, queueId: item.id, messageText: item.messagePreview });
+    }
+    expect(readQueueIds()).toEqual(['queued-one', 'queued-two']);
+    queued = true;
+    first.unmount();
+
+    const other = open('session-other', 'queued-other');
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    expect(readQueueIds()).toEqual([]);
+    other.unmount();
+
+    open(sessionId, 'queued-return');
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    expect(readQueueIds()).toEqual(['queued-one', 'queued-two']);
+    expect(JSON.parse(screen.getByTestId('question-queue').textContent ?? '[]')).toEqual(queue.map(item =>
+      expect.objectContaining({ queueId: item.id, text: item.messagePreview,
+        canCancel: item.canCancel, canForceExecute: item.canForceExecute,
+        ...(item.asyncQuestionReply ? { asyncQuestionReply: item.asyncQuestionReply } : {}),
+      }),
+    ));
+    expect(readActivity()).toMatchObject({ isLoading: true, sessionState: 'running' });
+    // Later authoritative events continue from the restored queue, without duplicates.
+    emit('queue:cancelled', { sessionId, queueId: 'queued-one' });
+    expect(readQueueIds()).toEqual(['queued-two']);
+    const userMessage = {
+      id: 'started-two', role: 'user', content: 'second queued request', timestamp: new Date(0).toISOString(),
+    };
+    if (format === 2) {
+      emit('chat:transcript-operation', { sessionId, operation: { kind: 'message-create', message: userMessage } });
+    }
+    emit('queue:started', { sessionId, queueId: 'queued-two', userMessage });
+    expect(readQueueIds()).toEqual([]);
+    expect(screen.getByTestId('history-content')).toHaveTextContent('second queued request');
+  });
+
+  it('restores the queue before replaying newer events during reconnect recovery', async () => {
+    const sessionId = 'session-queue-gap';
+    let reads = 0;
+    let finishRestore!: (response: Response) => void;
+    const snapshot = (revision: number, ids: string[]) => new Response(JSON.stringify({ success: true, session: {
+      id: sessionId, agentDir: '/tmp/workspace', runtime: 'codex', transcriptFormat: 2,
+      messages: [], snapshotRevision: revision, liveSessionState: 'running', hasMoreBefore: false,
+      queuedMessages: ids.map(id => ({ id, messagePreview: id })),
+    } }));
+    tauriHarness.proxyFetch.mockImplementation(async () => {
+      if (++reads === 1) return snapshot(1, []);
+      return new Promise<Response>(resolve => { finishRestore = resolve; });
+    });
+    render(<TabProvider tabId="queue-gap" agentDir="/tmp/workspace" sessionId={sessionId} claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    act(() => { sseHarness.state.generation = 2; sseHarness.state.statusHandler?.('connected'); });
+    emit('chat:init', { sessionId, snapshotRevision: 5, sessionState: 'running' });
+    await waitFor(() => expect(reads).toBe(2));
+    emit('queue:cancelled', { sessionId, queueId: 'cancelled' }, { sessionId, liveRevision: 6 });
+    emit('queue:added', { sessionId, queueId: 'newer', messageText: 'newer' }, { sessionId, liveRevision: 7 });
+    await act(async () => { finishRestore(snapshot(5, ['retained', 'cancelled'])); });
+    await waitFor(() => expect(screen.getByTestId('session-loading')).toHaveTextContent('false'));
+    expect(readQueueIds()).toEqual(['retained', 'newer']);
+    expect(reads).toBe(2);
+  });
+
   it('restores a running session as active before any assistant chunk exists', async () => {
     tauriHarness.proxyFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.includes('/sessions/session-rest?') && !init?.method) {
