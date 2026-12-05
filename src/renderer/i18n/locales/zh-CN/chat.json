@@ -968,7 +968,10 @@
           "stopped": "已停止",
           "interrupted": "已中断",
           "timeout": "已超时",
-          "background": "后台运行"
+          "background": "后台运行",
+          "backgroundCompleted": "后台已完成",
+          "backgroundFailed": "后台失败",
+          "backgroundStopped": "后台已停止"
         },
         "format": {
           "json": "JSON",
