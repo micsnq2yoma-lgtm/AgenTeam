@@ -160,7 +160,12 @@ vi.mock('@/components/launcher', async (importOriginal) => ({
 import { i18n } from '@/i18n';
 import type { ChatTab, Tab } from '@/types/tab';
 import { GLOBAL_SIDEBAR_PREFERENCE_KEY } from '@/utils/globalSidebarPreference';
-import GlobalSidebar, { isPointerWithinBounds, sortWorkspaceSessions } from './GlobalSidebar';
+import GlobalSidebar, {
+  isPointerWithinBounds,
+  partitionWorkspaceSessions,
+  SIDEBAR_HISTORY_FOLD_AGE_MS,
+  sortWorkspaceSessions,
+} from './GlobalSidebar';
 
 const launcherTab: Tab = {
   id: 'launcher-tab',
@@ -197,7 +202,7 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
 
 describe('GlobalSidebar rail flyout', () => {
   beforeEach(async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now: new Date('2026-07-21T12:00:00.000Z') });
     vi.clearAllMocks();
     window.localStorage.clear();
     mocks.projects.length = 0;
@@ -1678,8 +1683,8 @@ describe('GlobalSidebar rail flyout', () => {
         id: `session-${index}`,
         agentDir: '/work/project-one',
         title: `Session ${index}`,
-        createdAt: `2026-07-${String(index).padStart(2, '0')}T00:00:00.000Z`,
-        lastActiveAt: `2026-07-${String(12 - index).padStart(2, '0')}T00:00:00.000Z`,
+        createdAt: `2026-07-20T${String(23 - index).padStart(2, '0')}:00:00.000Z`,
+        lastActiveAt: `2026-07-20T${String(23 - index).padStart(2, '0')}:00:00.000Z`,
       });
     }
     mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
@@ -2049,6 +2054,187 @@ describe('GlobalSidebar rail flyout', () => {
     });
     expect(mocks.taskData.actions.setSessionFavorite).toHaveBeenCalledWith('s-fav', false);
     expect(onOpenSession).not.toHaveBeenCalled();
+  });
+
+  it('partitions sessions older than 3 days into earlier while keeping pinned, active, running, and unread sessions visible', () => {
+    const nowMs = Date.parse('2026-12-05T12:00:00.000Z');
+    const boundaryIso = new Date(nowMs - SIDEBAR_HISTORY_FOLD_AGE_MS).toISOString();
+    const justOverIso = new Date(nowMs - SIDEBAR_HISTORY_FOLD_AGE_MS - 1).toISOString();
+    const oldIso = new Date(nowMs - 5 * 24 * 60 * 60 * 1000).toISOString();
+
+    const { recent, earlier } = partitionWorkspaceSessions(
+      [
+        { id: 'at-boundary', agentDir: '/work', title: 'Boundary', createdAt: boundaryIso, lastActiveAt: boundaryIso },
+        { id: 'just-over', agentDir: '/work', title: 'Just over', createdAt: justOverIso, lastActiveAt: justOverIso },
+        { id: 'pinned-old', agentDir: '/work', title: 'Pinned old', createdAt: oldIso, lastActiveAt: oldIso, pinnedAt: oldIso },
+        { id: 'active-old', agentDir: '/work', title: 'Active old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'running-old', agentDir: '/work', title: 'Running old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'waiting-old', agentDir: '/work', title: 'Waiting old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'unread-old', agentDir: '/work', title: 'Unread old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'notified-old', agentDir: '/work', title: 'Notified old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'completed-old', agentDir: '/work', title: 'Completed old', createdAt: oldIso, lastActiveAt: oldIso },
+        { id: 'invalid-time', agentDir: '/work', title: 'Invalid time', createdAt: '', lastActiveAt: '' },
+      ],
+      nowMs,
+      {
+        activeSessionId: 'active-old',
+        activity: new Map([
+          ['running-old', 'running'],
+          ['waiting-old', 'waiting_for_user'],
+          ['completed-old', 'completed'],
+        ]),
+        attentionSessionIds: new Set(['unread-old']),
+        sessionNotificationBadgeCounts: new Map([['notified-old', 2]]),
+      },
+    );
+
+    expect(recent.map((session) => session.id)).toEqual([
+      'at-boundary',
+      'pinned-old',
+      'active-old',
+      'running-old',
+      'waiting-old',
+      'unread-old',
+      'notified-old',
+      'invalid-time',
+    ]);
+    expect(earlier.map((session) => session.id)).toEqual(['just-over', 'completed-old']);
+  });
+
+  it('folds sessions older than 3 days by default, preserves toggle state across refreshes and mode switches, and supports pagination', () => {
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    mocks.taskData.sessions.push(
+      { id: 'recent-1', agentDir: '/work/project-one', title: 'Today task', createdAt: '2026-12-05T09:00:00.000Z', lastActiveAt: '2026-12-05T09:00:00.000Z' },
+      { id: 'recent-2', agentDir: '/work/project-one', title: 'Two days ago task', createdAt: '2026-12-03T12:00:00.000Z', lastActiveAt: '2026-12-03T12:00:00.000Z' },
+      { id: 'old-1', agentDir: '/work/project-one', title: 'Old task 1', createdAt: '2026-12-01T12:00:00.000Z', lastActiveAt: '2026-12-01T12:00:00.000Z' },
+      { id: 'old-2', agentDir: '/work/project-one', title: 'Old task 2', createdAt: '2026-11-30T12:00:00.000Z', lastActiveAt: '2026-11-30T12:00:00.000Z' },
+      { id: 'old-3', agentDir: '/work/project-one', title: 'Old task 3', createdAt: '2026-11-29T12:00:00.000Z', lastActiveAt: '2026-11-29T12:00:00.000Z' },
+      { id: 'old-4', agentDir: '/work/project-one', title: 'Old task 4', createdAt: '2026-11-28T12:00:00.000Z', lastActiveAt: '2026-11-28T12:00:00.000Z' },
+      { id: 'old-5', agentDir: '/work/project-one', title: 'Old task 5', createdAt: '2026-11-27T12:00:00.000Z', lastActiveAt: '2026-11-27T12:00:00.000Z' },
+      { id: 'old-6', agentDir: '/work/project-one', title: 'Old task 6', createdAt: '2026-11-26T12:00:00.000Z', lastActiveAt: '2026-11-26T12:00:00.000Z' },
+    );
+    mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
+
+    const view = renderSidebar();
+    expect(screen.getByText('Today task')).toBeInTheDocument();
+    expect(screen.getByText('Two days ago task')).toBeInTheDocument();
+    expect(screen.queryByText('Old task 1')).not.toBeInTheDocument();
+
+    const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
+    expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
+    expect(earlierToggle).toHaveTextContent('6');
+
+    fireEvent.click(earlierToggle);
+    expect(earlierToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Old task 1')).toBeInTheDocument();
+    expect(screen.getByText('Old task 5')).toBeInTheDocument();
+    expect(screen.queryByText('Old task 6')).not.toBeInTheDocument();
+
+    const loadMoreEarlier = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-load-more]')!;
+    fireEvent.click(loadMoreEarlier);
+    expect(screen.getByText('Old task 6')).toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-earlier-load-more]')).toBeNull();
+
+    // Refreshing session data keeps the earlier group expanded.
+    mocks.taskData.sessions = [
+      ...mocks.taskData.sessions,
+      {
+        id: 'recent-3',
+        agentDir: '/work/project-one',
+        title: 'Brand new task',
+        createdAt: '2026-12-05T11:30:00.000Z',
+        lastActiveAt: '2026-12-05T11:30:00.000Z',
+      },
+    ];
+    view.rerender(sidebar());
+    expect(screen.getByText('Brand new task')).toBeInTheDocument();
+    expect(screen.getByText('Old task 6')).toBeInTheDocument();
+
+    // Collapsing and re-expanding the sidebar also retains the expanded earlier state.
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
+    act(() => { vi.advanceTimersByTime(200); });
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.expand')) }));
+    expect(screen.getByText('Old task 6')).toBeInTheDocument();
+
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!);
+    expect(screen.queryByText('Old task 1')).not.toBeInTheDocument();
+  });
+
+  it('shows the collapsed earlier toggle without an empty-state message when every session is older than 3 days', () => {
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    mocks.taskData.sessions.push(
+      { id: 'old-only-1', agentDir: '/work/project-one', title: 'Last week task', createdAt: '2026-11-28T10:00:00.000Z', lastActiveAt: '2026-11-28T10:00:00.000Z' },
+    );
+    mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
+
+    renderSidebar();
+    expect(screen.queryByText(String(i18n.t('app:globalSidebar.emptyWorkspaceSessions')))).not.toBeInTheDocument();
+    expect(screen.queryByText('Last week task')).not.toBeInTheDocument();
+    const toggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('1');
+
+    fireEvent.click(toggle);
+    expect(screen.getByText('Last week task')).toBeInTheDocument();
+  });
+
+  it('keeps an active historical session visible in the main list and does not hide older tasks from search', async () => {
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    mocks.taskData.sessions.push(
+      { id: 'old-active', agentDir: '/work/project-one', title: 'Active old task', createdAt: '2026-11-20T10:00:00.000Z', lastActiveAt: '2026-11-20T10:00:00.000Z' },
+      { id: 'old-folded', agentDir: '/work/project-one', title: 'Folded old task', createdAt: '2026-11-19T10:00:00.000Z', lastActiveAt: '2026-11-19T10:00:00.000Z' },
+    );
+    mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
+
+    const activeOldTab: ChatTab = {
+      id: 'tab-old',
+      view: 'chat',
+      agentDir: '/work/project-one',
+      sessionId: 'old-active',
+      title: 'Active old task',
+      sidecarConfigDisposition: 'adopt',
+    };
+    renderSidebar({ tabs: [launcherTab, activeOldTab], activeTab: activeOldTab, activeWorkspacePath: '/work/project-one' });
+
+    expect(screen.getByText('Active old task')).toBeInTheDocument();
+    expect(screen.queryByText('Folded old task')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-earlier-toggle]')).toHaveTextContent('1');
+
+    // Opening search still opens the search overlay cleanly without mutating full session history.
+    const searchTrigger = document.querySelector<HTMLButtonElement>('[data-global-sidebar-workspace-header] [data-global-sidebar-search-trigger]')!;
+    await act(async () => {
+      fireEvent.click(searchTrigger);
+    });
+    expect(screen.getByTestId('task-center-overlay')).toBeInTheDocument();
   });
 });
 
