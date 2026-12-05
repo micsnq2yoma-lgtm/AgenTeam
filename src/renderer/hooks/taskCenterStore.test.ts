@@ -64,6 +64,7 @@ import {
     resolveFloatingBallBoundSession,
     getSnapshot,
     subscribe,
+    subscribeAgentStatuses,
     subscribePassive,
     ensureWorkspaceSessions,
     registerPassiveWorkspaceSessionDemand,
@@ -871,5 +872,52 @@ describe('actions.applySessionMetadata', () => {
         expect(actions.applySessionMetadata({ ...favoriteSession(), id: 's1', userTags: ['Renamed'] }, globalMutation)).toBe(true);
         expect(actions.applySessionMetadata({ ...favoriteSession(), id: 's2', userTags: ['Start', 'Old'] }, olderLocal)).toBe(false);
         expect(getSnapshot().sessions.find((session) => session.id === 's2')?.userTags).toEqual(['Start']);
+    });
+
+    it('refreshes deleteProtectedSessionIds for passive subscribers when agent:status-changed fires', async () => {
+        browserMocks.isTauri = true;
+        let protectedIds: string[] = ['bound-session'];
+        tauriCoreMocks.invoke.mockImplementation(async (command: string) => {
+            if (command === 'cmd_get_user_scheduler_lifecycle_snapshot') {
+                return { runningTaskCount: 0, deleteProtectedSessionIds: protectedIds };
+            }
+            return {};
+        });
+        const unsubscribePassive = subscribePassive(() => undefined);
+        const unsubscribeAgents = subscribeAgentStatuses(() => undefined);
+        try {
+            await vi.waitFor(() => {
+                expect(tauriListenMocks.handlers.get('agent:status-changed')?.size).toBeGreaterThan(0);
+            });
+            protectedIds = [];
+            for (const handler of tauriListenMocks.handlers.get('agent:status-changed') ?? []) {
+                handler({ payload: {} });
+            }
+            await vi.waitFor(() => {
+                expect(tauriCoreMocks.invoke).toHaveBeenCalledWith('cmd_get_user_scheduler_lifecycle_snapshot', undefined);
+            });
+            expect(getSnapshot().deleteProtectedSessionIds.has('bound-session')).toBe(false);
+        } finally {
+            unsubscribeAgents();
+            unsubscribePassive();
+        }
+    });
+
+    it('revalidates owner protection and agent statuses when deletion is refused by a channel blocker', async () => {
+        browserMocks.isTauri = true;
+        sessionClientMocks.deleteSession.mockResolvedValue({ deleted: false, reason: 'channel' });
+        tauriCoreMocks.invoke.mockImplementation(async (command: string) => {
+            if (command === 'cmd_get_user_scheduler_lifecycle_snapshot') {
+                return { runningTaskCount: 0, deleteProtectedSessionIds: ['s-bound'] };
+            }
+            return {};
+        });
+
+        const result = await actions.deleteSession('s-bound');
+        expect(result).toEqual({ deleted: false, reason: 'channel' });
+        await vi.waitFor(() => {
+            expect(getSnapshot().deleteProtectedSessionIds.has('s-bound')).toBe(true);
+            expect(tauriCoreMocks.invoke).toHaveBeenCalledWith('cmd_all_agents_status');
+        });
     });
 });
