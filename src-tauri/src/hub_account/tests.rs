@@ -10,7 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use super::manager::{normalize_base_url, Clock, HubAccountManager};
+use super::manager::{normalize_base_url, Clock, DeviceInfo, HubAccountManager};
 use super::store::{self, MemoryVault, TokenVault};
 use super::types::{codes, AccountState, HubAccountStatus, LoginKind};
 
@@ -37,6 +37,11 @@ struct FakeHub {
     catalog: Mutex<Vec<Value>>,
     bundles: Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
     reports: Mutex<Vec<Value>>,
+    // Profile
+    last_client_id: Mutex<Option<String>>,
+    display_name: Mutex<Option<String>>,
+    avatar: Mutex<Option<Vec<u8>>>,
+    avatar_gets: AtomicU32,
 }
 
 type Shared = Arc<FakeHub>;
@@ -88,11 +93,12 @@ async fn verify(State(hub): State<Shared>, Json(body): Json<Value>) -> Response 
     }
     assert_eq!(body["device"]["platform"], "macos");
     assert_eq!(body["device"]["name"], "Test Mac");
+    *hub.last_client_id.lock().unwrap() = body["device"]["client_id"].as_str().map(str::to_string);
     if body["code"] != "123456" {
         return error(StatusCode::BAD_REQUEST, "invalid_code");
     }
     let mut grant = mint(&hub);
-    grant["user"] = json!({ "id": "user-1", "created_at": "2026-12-02T00:00:00Z" });
+    grant["user"] = user_json(&hub);
     grant["device"] = json!({ "id": "device-1" });
     grant["new_account"] = json!(false);
     Json(grant).into_response()
@@ -114,11 +120,65 @@ async fn refresh(State(hub): State<Shared>, Json(body): Json<Value>) -> Response
     Json(mint(&hub)).into_response()
 }
 
+fn user_json(hub: &FakeHub) -> Value {
+    let avatar = hub.avatar.lock().unwrap().as_ref().map(|bytes| {
+        json!({ "sha256": super::avatar::sha256_hex(bytes), "updated_at": "2026-12-02T00:00:00Z" })
+    });
+    json!({ "id": "user-1", "created_at": "2026-12-02T00:00:00Z",
+            "display_name": *hub.display_name.lock().unwrap(), "avatar": avatar })
+}
+
+fn me_json(hub: &FakeHub) -> Value {
+    json!({ "user": user_json(hub), "identities": [{ "kind": "email", "value": "a@example.com", "verified": true }], "device_id": "device-1" })
+}
+
 async fn me(State(hub): State<Shared>, h: HeaderMap) -> Response {
     if bearer(&h) != *hub.access.lock().unwrap() {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
-    Json(json!({ "user": { "id": "user-1" }, "identities": [{ "kind": "email", "value": "a@example.com", "verified": true }], "device_id": "device-1" })).into_response()
+    Json(me_json(&hub)).into_response()
+}
+
+async fn patch_me(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    *hub.display_name.lock().unwrap() = body["display_name"].as_str().map(str::to_string);
+    Json(me_json(&hub)).into_response()
+}
+
+async fn get_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    hub.avatar_gets.fetch_add(1, Ordering::SeqCst);
+    match hub.avatar.lock().unwrap().clone() {
+        Some(bytes) => bytes.into_response(),
+        None => error(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+async fn put_avatar(State(hub): State<Shared>, h: HeaderMap, body: axum::body::Bytes) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    let declared = h
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if super::avatar::sniff_mime(&body) != Some(declared) || body.len() > 256 * 1024 {
+        return error(StatusCode::BAD_REQUEST, "invalid_avatar");
+    }
+    *hub.avatar.lock().unwrap() = Some(body.to_vec());
+    Json(me_json(&hub)).into_response()
+}
+
+async fn delete_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    *hub.avatar.lock().unwrap() = None;
+    Json(me_json(&hub)).into_response()
 }
 
 async fn devices(State(hub): State<Shared>, h: HeaderMap) -> Response {
@@ -211,7 +271,11 @@ async fn start_hub() -> (String, Shared) {
         .route("/v1/auth/{kind}/verify", post(verify))
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
-        .route("/v1/me", get(me))
+        .route("/v1/me", get(me).patch(patch_me))
+        .route(
+            "/v1/me/avatar",
+            get(get_avatar).put(put_avatar).delete(delete_avatar),
+        )
         .route("/v1/devices", get(devices))
         .route("/v1/speech/jobs", post(speech_upload))
         .route(
@@ -276,6 +340,10 @@ impl Fixture {
     }
 
     fn manager(&self) -> HubAccountManager {
+        self.manager_for(&self.base)
+    }
+
+    fn manager_for(&self, base: &str) -> HubAccountManager {
         let now = Arc::clone(&self.now);
         let clock: Clock = Arc::new(move || now.load(Ordering::SeqCst));
         let events = Arc::clone(&self.events);
@@ -285,15 +353,18 @@ impl Fixture {
             // The fake Hub is on loopback; never route it through a proxy.
             crate::local_http::json_client(std::time::Duration::from_secs(10)),
             clock,
-            "Test Mac".into(),
-            "macos",
+            base.to_string(),
+            DeviceInfo {
+                name: "Test Mac".into(),
+                platform: "macos",
+                client_id: Some("client-1".into()),
+            },
             Some(Arc::new(move |s| events.lock().unwrap().push(s))),
         )
     }
 
     pub(crate) async fn signed_in(&self) -> HubAccountManager {
         let m = self.manager();
-        m.set_base_url(Some(&self.base)).await.unwrap();
         m.send_code(LoginKind::Email, "a@example.com")
             .await
             .unwrap();
@@ -348,14 +419,7 @@ fn base_url_is_normalized_and_restricted() {
 async fn login_stores_tokens_only_in_the_vault() {
     let f = Fixture::new().await;
     let m = f.manager();
-    assert_eq!(
-        m.send_code(LoginKind::Email, "a@example.com")
-            .await
-            .unwrap_err()
-            .code,
-        codes::NOT_CONFIGURED
-    );
-    m.set_base_url(Some(&f.base)).await.unwrap();
+    assert_eq!(m.status().await.base_url.as_deref(), Some(f.base.as_str()));
     let sent = m
         .send_code(LoginKind::Email, "a@example.com")
         .await
@@ -370,6 +434,11 @@ async fn login_stores_tokens_only_in_the_vault() {
     assert_eq!(s.device_id.as_deref(), Some("device-1"));
     assert_eq!(s.identities[0].value, "a@example.com");
     assert_eq!(f.stored_access().as_deref(), Some("at_1"));
+    assert_eq!(
+        f.hub.last_client_id.lock().unwrap().as_deref(),
+        Some("client-1"),
+        "login carries the stable installation id"
+    );
 
     let file = std::fs::read_to_string(&f.path).unwrap();
     for event in f.events.lock().unwrap().iter() {
@@ -387,7 +456,6 @@ async fn login_stores_tokens_only_in_the_vault() {
 async fn hub_errors_pass_through_without_changing_state() {
     let f = Fixture::new().await;
     let m = f.manager();
-    m.set_base_url(Some(&f.base)).await.unwrap();
     let e = m
         .send_code(LoginKind::Email, "busy@example.com")
         .await
@@ -545,28 +613,141 @@ async fn logout_revokes_on_hub_and_forgets_tokens() {
 }
 
 #[tokio::test]
-async fn changing_the_hub_url_signs_out() {
+async fn a_login_from_another_hub_is_discarded_at_start() {
+    let f = Fixture::new().await;
+    drop(f.signed_in().await);
+    // Same Hub: the login survives a restart.
+    assert_eq!(f.manager().status().await.state, AccountState::SignedIn);
+
+    // A build pointing at another Hub (e.g. the former user-entered URL):
+    // signed out, tokens of the old Hub deleted, file rewritten.
+    let m = f.manager_for("https://api.agenteamhub.com");
+    let s = m.status().await;
+    assert_eq!(s.state, AccountState::SignedOut);
+    assert_eq!(s.base_url.as_deref(), Some("https://api.agenteamhub.com"));
+    assert!(s.user_id.is_none());
+    assert!(f.stored_access().is_none());
+    let file = std::fs::read_to_string(&f.path).unwrap();
+    assert!(file.contains("api.agenteamhub.com"), "{file}");
+    assert!(!file.contains("user-1"), "{file}");
+}
+
+#[tokio::test]
+async fn generation_changes_only_at_account_boundaries() {
+    let f = Fixture::new().await;
+    let m = f.manager();
+    assert_eq!(m.status().await.generation, 0);
+    m.verify_code(LoginKind::Email, "a@example.com", "123456")
+        .await
+        .unwrap();
+    let signed_in = m.status().await.generation;
+    assert_eq!(signed_in, 1);
+    // Profile edits keep the generation.
+    m.update_display_name(Some("Alice")).await.unwrap();
+    assert_eq!(m.status().await.generation, signed_in);
+    m.logout().await.unwrap();
+    assert_eq!(m.status().await.generation, signed_in + 1);
+}
+
+#[tokio::test]
+async fn profile_is_persisted_and_validated_locally() {
     let f = Fixture::new().await;
     let m = f.signed_in().await;
-    let s = m
-        .set_base_url(Some("https://other.example.com"))
+    assert_eq!(m.status().await.display_name, None);
+    let s = m.update_display_name(Some("  爱丽丝 ")).await.unwrap();
+    assert_eq!(s.display_name.as_deref(), Some("爱丽丝"));
+    assert_eq!(
+        f.hub.display_name.lock().unwrap().as_deref(),
+        Some("爱丽丝")
+    );
+    assert_eq!(
+        f.events
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some("爱丽丝"),
+        "profile changes are broadcast"
+    );
+    // Survives restart without a network call.
+    assert_eq!(
+        f.manager().status().await.display_name.as_deref(),
+        Some("爱丽丝")
+    );
+    let e = m
+        .update_display_name(Some(&"x".repeat(33)))
         .await
+        .unwrap_err();
+    assert_eq!(e.code, codes::INVALID_PROFILE);
+    let s = m.update_display_name(Some("   ")).await.unwrap();
+    assert_eq!(s.display_name, None);
+    assert_eq!(*f.hub.display_name.lock().unwrap(), None);
+
+    // A change made on another device shows up on refresh.
+    *f.hub.display_name.lock().unwrap() = Some("Bob".into());
+    let s = m.refresh_profile().await.unwrap();
+    assert_eq!(s.display_name.as_deref(), Some("Bob"));
+}
+
+#[tokio::test]
+async fn avatar_upload_is_normalized_cached_and_cleared() {
+    let f = Fixture::new().await;
+    let m = f.signed_in().await;
+    assert_eq!(m.avatar_data_url().await.unwrap(), None);
+
+    let img = image::RgbaImage::from_pixel(600, 400, image::Rgba([10, 120, 200, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    assert_eq!(s.state, AccountState::SignedOut);
-    assert!(f.stored_access().is_none());
-    // Same URL again is a no-op.
-    let before = f.events.lock().unwrap().len();
-    m.set_base_url(Some("https://other.example.com/"))
-        .await
-        .unwrap();
-    assert_eq!(f.events.lock().unwrap().len(), before);
+    let s = m.set_avatar_from_image(png.into_inner()).await.unwrap();
+    let stored = f.hub.avatar.lock().unwrap().clone().unwrap();
+    let decoded = image::load_from_memory(&stored).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+    assert_eq!(
+        s.avatar_sha256.as_deref(),
+        Some(super::avatar::sha256_hex(&stored).as_str())
+    );
+
+    // Served from the cache written at upload time: no download.
+    let url = m.avatar_data_url().await.unwrap().unwrap();
+    assert!(url.starts_with("data:image/webp;base64,"), "{}", &url[..30]);
+    assert_eq!(f.hub.avatar_gets.load(Ordering::SeqCst), 0);
+
+    // A fresh install (empty cache) downloads once and verifies the hash.
+    std::fs::remove_dir_all(f.path.parent().unwrap().join("avatar")).unwrap();
+    assert!(m.avatar_data_url().await.unwrap().is_some());
+    assert!(m.avatar_data_url().await.unwrap().is_some());
+    assert_eq!(f.hub.avatar_gets.load(Ordering::SeqCst), 1);
+
+    assert_eq!(
+        m.set_avatar_from_image(b"nope".to_vec())
+            .await
+            .unwrap_err()
+            .code,
+        codes::INVALID_AVATAR
+    );
+    let s = m.clear_avatar().await.unwrap();
+    assert_eq!(s.avatar_sha256, None);
+    assert_eq!(m.avatar_data_url().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_profile_answer_for_an_older_account_is_dropped() {
+    let f = Fixture::new().await;
+    let m = f.signed_in().await;
+    m.logout().await.unwrap();
+    let e = m.update_display_name(Some("Late")).await.unwrap_err();
+    assert_eq!(e.code, codes::SIGNED_OUT);
+    assert_eq!(m.status().await.display_name, None);
 }
 
 #[tokio::test]
 async fn keychain_failure_never_leaves_an_unsaved_session() {
     let f = Fixture::new().await;
     let m = f.manager();
-    m.set_base_url(Some(&f.base)).await.unwrap();
     f.vault.fail.store(true, Ordering::SeqCst);
     let e = m
         .verify_code(LoginKind::Email, "a@example.com", "123456")
@@ -597,9 +778,10 @@ async fn restart_keeps_the_login_only_with_its_tokens() {
     let restarted = f.manager();
     assert_eq!(restarted.status().await.state, AccountState::NeedsRelogin);
 
-    // A corrupt file is treated as unconfigured, not as a crash.
+    // A corrupt file is treated as signed out, not as a crash.
     std::fs::write(&f.path, b"{not json").unwrap();
     assert_eq!(store::load_file(&f.path), store::AccountFile::default());
+    assert_eq!(f.manager().status().await.state, AccountState::SignedOut);
 }
 
 // ------------------------------------------------------------- team Skills

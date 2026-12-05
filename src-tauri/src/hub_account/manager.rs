@@ -1,6 +1,9 @@
-//! Hub account lifecycle: login by one-time code, token refresh, logout.
+//! AgenTeam account lifecycle against the official Hub: login by one-time code,
+//! token refresh, logout, profile.
 //!
 //! Invariants (see specs/tech_docs/hub_account.md):
+//! * The Hub URL is fixed per build (official Hub unless a developer override is
+//!   compiled in). A stored login issued by any other Hub is discarded at start.
 //! * Rust is the only owner of Hub credentials. Tokens stay in the keychain and
 //!   in this process; the Renderer only sees [`HubAccountStatus`].
 //! * Only a Hub `401` invalidates the login. Network failures, `403`, `429` and
@@ -20,10 +23,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use super::avatar;
 use super::store::{self, AccountFile, TokenSet, TokenVault};
 use super::types::{
     codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, HubIdentityView,
-    LoginKind, WireCodeSent, WireErrorBody, WireMe, WireSessionGrant, WireTokenPair,
+    LoginKind, WireCodeSent, WireErrorBody, WireIdentity, WireMe, WireSessionGrant, WireTokenPair,
+    WireUser,
 };
 
 /// Refresh this many seconds before the access token's nominal expiry.
@@ -32,6 +37,7 @@ const MAX_CODE_LEN: usize = 16;
 /// Upper bound for any JSON response from Hub.
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IDENTIFIER_LEN: usize = 254;
+const MAX_DISPLAY_NAME_CHARS: usize = 32;
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -67,6 +73,40 @@ pub fn normalize_base_url(raw: &str) -> Result<String, HubAccountError> {
     })
 }
 
+/// Request body for one Hub call.
+enum Payload {
+    Json(Value),
+    Bytes {
+        content_type: &'static str,
+        bytes: Vec<u8>,
+    },
+}
+
+impl Payload {
+    fn duplicate(&self) -> Payload {
+        match self {
+            Payload::Json(v) => Payload::Json(v.clone()),
+            Payload::Bytes {
+                content_type,
+                bytes,
+            } => Payload::Bytes {
+                content_type,
+                bytes: bytes.clone(),
+            },
+        }
+    }
+}
+
+/// What this installation reports to Hub when it logs in.
+#[derive(Debug, Clone)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub platform: &'static str,
+    /// Stable installation id (`~/.agenteam/device_id`). A new login with the
+    /// same id supersedes this installation's previous Hub device.
+    pub client_id: Option<String>,
+}
+
 /// Outcome of one HTTP call to Hub.
 enum Call<T> {
     Ok(T),
@@ -79,6 +119,8 @@ enum Call<T> {
 struct Inner {
     file: AccountFile,
     tokens: Option<TokenSet>,
+    /// See [`HubAccountStatus::generation`].
+    generation: u64,
 }
 
 pub struct HubAccountManager {
@@ -87,8 +129,7 @@ pub struct HubAccountManager {
     file_path: PathBuf,
     http: reqwest::Client,
     clock: Clock,
-    device_name: String,
-    platform: &'static str,
+    device: DeviceInfo,
     on_change: Option<Arc<dyn Fn(HubAccountStatus) + Send + Sync>>,
 }
 
@@ -98,11 +139,30 @@ impl HubAccountManager {
         vault: Arc<dyn TokenVault>,
         http: reqwest::Client,
         clock: Clock,
-        device_name: String,
-        platform: &'static str,
+        base_url: String,
+        device: DeviceInfo,
         on_change: Option<Arc<dyn Fn(HubAccountStatus) + Send + Sync>>,
     ) -> Self {
         let mut file = store::load_file(&file_path);
+        if file.base_url.as_deref() != Some(base_url.as_str()) {
+            // Tokens are bound to the Hub that issued them. A login from another
+            // Hub (the former user-entered URL, or a different build override)
+            // cannot be used here: forget it and start signed out.
+            let previous = file.base_url.take();
+            file = AccountFile {
+                base_url: Some(base_url.clone()),
+                ..AccountFile::default()
+            };
+            if let Some(previous) = previous {
+                if vault.delete(&previous).is_err() {
+                    crate::ulog_warn!("[hub-account] keychain delete failed for a former Hub");
+                }
+                if let Err(error) = store::save_file(&file_path, &file) {
+                    crate::ulog_warn!("[hub-account] cannot save account file: {}", error);
+                }
+                crate::ulog_info!("[hub-account] discarded a login from another Hub");
+            }
+        }
         // A signed-in file without its tokens (keychain cleared, new machine
         // restored from backup) can only be fixed by logging in again.
         let tokens = match &file.base_url {
@@ -113,29 +173,43 @@ impl HubAccountManager {
             file.state = AccountState::NeedsRelogin;
         }
         HubAccountManager {
-            inner: Mutex::new(Inner { file, tokens }),
+            inner: Mutex::new(Inner {
+                file,
+                tokens,
+                generation: 0,
+            }),
             vault,
             file_path,
             http,
             clock,
-            device_name,
-            platform,
+            device,
             on_change,
         }
     }
 
-    fn view(file: &AccountFile) -> HubAccountStatus {
+    fn view(inner: &Inner) -> HubAccountStatus {
+        let file = &inner.file;
         HubAccountStatus {
             base_url: file.base_url.clone(),
             state: file.state,
             user_id: file.user_id.clone(),
             device_id: file.device_id.clone(),
             identities: file.identities.clone(),
+            display_name: file.display_name.clone(),
+            avatar_sha256: file.avatar_sha256.clone(),
+            generation: inner.generation,
         }
     }
 
     pub async fn status(&self) -> HubAccountStatus {
-        Self::view(&self.inner.lock().await.file)
+        Self::view(&*self.inner.lock().await)
+    }
+
+    fn avatar_dir(&self) -> PathBuf {
+        self.file_path
+            .parent()
+            .map(|d| d.join("avatar"))
+            .unwrap_or_else(|| PathBuf::from("avatar"))
     }
 
     fn persist(&self, inner: &Inner) -> Result<(), HubAccountError> {
@@ -144,7 +218,7 @@ impl HubAccountManager {
             HubAccountError::new(codes::INTERNAL, "无法保存 Hub 账号状态")
         })?;
         if let Some(cb) = &self.on_change {
-            cb(Self::view(&inner.file));
+            cb(Self::view(inner));
         }
         Ok(())
     }
@@ -177,7 +251,7 @@ impl HubAccountManager {
         base: &str,
         method: reqwest::Method,
         path: &str,
-        body: Option<Value>,
+        body: Option<Payload>,
         bearer: Option<&str>,
         max_bytes: usize,
     ) -> Call<Vec<u8>> {
@@ -185,8 +259,17 @@ impl HubAccountManager {
         if let Some(token) = bearer {
             req = req.bearer_auth(token);
         }
-        if let Some(body) = body {
-            req = req.json(&body);
+        match body {
+            Some(Payload::Json(body)) => req = req.json(&body),
+            Some(Payload::Bytes {
+                content_type,
+                bytes,
+            }) => {
+                req = req
+                    .header(reqwest::header::CONTENT_TYPE, content_type)
+                    .body(bytes)
+            }
+            None => {}
         }
         let mut resp = match req.send().await {
             Ok(r) => r,
@@ -261,7 +344,14 @@ impl HubAccountManager {
         bearer: Option<&str>,
     ) -> Call<T> {
         match self
-            .call_raw(base, method, path, body, bearer, MAX_JSON_BYTES)
+            .call_raw(
+                base,
+                method,
+                path,
+                body.map(Payload::Json),
+                bearer,
+                MAX_JSON_BYTES,
+            )
             .await
         {
             Call::Ok(bytes) => match decode_json(&bytes) {
@@ -276,37 +366,13 @@ impl HubAccountManager {
         }
     }
 
+    /// The Hub this manager talks to (fixed at construction).
     fn base(inner: &Inner) -> Result<String, HubAccountError> {
         inner
             .file
             .base_url
             .clone()
-            .ok_or_else(|| HubAccountError::new(codes::NOT_CONFIGURED, "尚未设置 Hub 地址"))
-    }
-
-    // --------------------------------------------------------- configuration
-
-    /// Set (or clear with `None`) the Hub URL. Changing it signs out: tokens are
-    /// bound to the Hub that issued them.
-    pub async fn set_base_url(
-        &self,
-        raw: Option<&str>,
-    ) -> Result<HubAccountStatus, HubAccountError> {
-        let next = match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(r) => Some(normalize_base_url(r)?),
-            None => None,
-        };
-        let mut inner = self.inner.lock().await;
-        if inner.file.base_url == next {
-            return Ok(Self::view(&inner.file));
-        }
-        self.drop_tokens(&mut inner).await;
-        inner.file = AccountFile {
-            base_url: next,
-            ..AccountFile::default()
-        };
-        self.persist(&inner)?;
-        Ok(Self::view(&inner.file))
+            .ok_or_else(|| HubAccountError::new(codes::INTERNAL, "AgenTeam 账号服务内部错误"))
     }
 
     // ----------------------------------------------------------------- login
@@ -355,10 +421,11 @@ impl HubAccountManager {
         let mut body = serde_json::Map::new();
         body.insert(kind.field().into(), Value::String(identifier.to_string()));
         body.insert("code".into(), Value::String(code.to_string()));
-        body.insert(
-            "device".into(),
-            json!({ "name": self.device_name, "platform": self.platform }),
-        );
+        let mut device = json!({ "name": self.device.name, "platform": self.device.platform });
+        if let Some(client_id) = &self.device.client_id {
+            device["client_id"] = Value::String(client_id.clone());
+        }
+        body.insert("device".into(), device);
         let body = Value::Object(body);
         let grant = match self
             .call::<WireSessionGrant>(
@@ -375,8 +442,8 @@ impl HubAccountManager {
         };
         let now = (self.clock)();
         let tokens = token_set(&grant.tokens, now);
-        // Best effort: identities are display-only and refreshable later.
-        let identities = match self
+        // Best effort: identities and profile are display-only and refreshable later.
+        let (identities, user) = match self
             .call::<WireMe>(
                 &base,
                 reqwest::Method::GET,
@@ -386,15 +453,8 @@ impl HubAccountManager {
             )
             .await
         {
-            Call::Ok(me) => me
-                .identities
-                .into_iter()
-                .map(|i| HubIdentityView {
-                    kind: i.kind,
-                    value: i.value,
-                })
-                .collect(),
-            _ => Vec::new(),
+            Call::Ok(me) => (identity_views(me.identities), me.user),
+            _ => (Vec::new(), grant.user.clone()),
         };
 
         let mut inner = self.inner.lock().await;
@@ -418,13 +478,15 @@ impl HubAccountManager {
             ));
         }
         inner.tokens = Some(tokens);
+        inner.generation += 1;
         inner.file.state = AccountState::SignedIn;
         inner.file.user_id = Some(grant.user.id);
         inner.file.device_id = Some(grant.device.id);
         inner.file.identities = identities;
+        apply_profile(&mut inner.file, &user);
         self.persist(&inner)?;
         crate::ulog_info!("[hub-account] signed in");
-        Ok(Self::view(&inner.file))
+        Ok(Self::view(&inner))
     }
 
     async fn revoke_remote(&self, base: &str, access: &str) {
@@ -459,9 +521,10 @@ impl HubAccountManager {
             base_url,
             ..AccountFile::default()
         };
+        inner.generation += 1;
         self.persist(&inner)?;
         crate::ulog_info!("[hub-account] signed out");
-        Ok(Self::view(&inner.file))
+        Ok(Self::view(&inner))
     }
 
     // ------------------------------------------------------------ tokens
@@ -471,6 +534,7 @@ impl HubAccountManager {
     async fn invalidate(&self, inner: &mut Inner) {
         self.drop_tokens(inner).await;
         inner.file.state = AccountState::NeedsRelogin;
+        inner.generation += 1;
         let _ = self.persist(inner);
         crate::ulog_info!("[hub-account] credentials rejected by Hub; needs relogin");
     }
@@ -580,13 +644,24 @@ impl HubAccountManager {
         body: Option<Value>,
         max_bytes: usize,
     ) -> Result<Vec<u8>, HubAccountError> {
+        self.authorized_payload(method, path, body.map(Payload::Json), max_bytes)
+            .await
+    }
+
+    async fn authorized_payload(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Payload>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, HubAccountError> {
         let (base, token) = self.access_token().await?;
         match self
             .call_raw(
                 &base,
                 method.clone(),
                 path,
-                body.clone(),
+                body.as_ref().map(Payload::duplicate),
                 Some(&token),
                 max_bytes,
             )
@@ -632,6 +707,174 @@ impl HubAccountManager {
     }
 }
 
+impl HubAccountManager {
+    // ------------------------------------------------------------- profile
+
+    /// Apply a `/v1/me` answer if it still belongs to the account of
+    /// `generation` (a logout or account switch in between wins).
+    async fn apply_me(
+        &self,
+        generation: u64,
+        me: WireMe,
+    ) -> Result<HubAccountStatus, HubAccountError> {
+        let mut inner = self.inner.lock().await;
+        let same_account = inner.generation == generation
+            && inner.file.state == AccountState::SignedIn
+            && (me.user.id.is_empty()
+                || inner.file.user_id.as_deref() == Some(me.user.id.as_str()));
+        if !same_account {
+            return Err(HubAccountError::new(
+                codes::SIGNED_OUT,
+                "账号已变更，请重试",
+            ));
+        }
+        inner.file.identities = identity_views(me.identities);
+        apply_profile(&mut inner.file, &me.user);
+        self.persist(&inner)?;
+        Ok(Self::view(&inner))
+    }
+
+    async fn current_generation(&self) -> u64 {
+        self.inner.lock().await.generation
+    }
+
+    /// Re-read identities and profile from Hub.
+    pub async fn refresh_profile(&self) -> Result<HubAccountStatus, HubAccountError> {
+        let generation = self.current_generation().await;
+        let me = self
+            .authorized::<WireMe>(reqwest::Method::GET, "/v1/me", None)
+            .await?;
+        self.apply_me(generation, me).await
+    }
+
+    /// Set the display name; `None` or blank clears it.
+    pub async fn update_display_name(
+        &self,
+        raw: Option<&str>,
+    ) -> Result<HubAccountStatus, HubAccountError> {
+        let name = normalize_display_name(raw)?;
+        let generation = self.current_generation().await;
+        let me = self
+            .authorized::<WireMe>(
+                reqwest::Method::PATCH,
+                "/v1/me",
+                Some(json!({ "display_name": name })),
+            )
+            .await?;
+        self.apply_me(generation, me).await
+    }
+
+    /// Normalize a local image (square crop, 256 px) and upload it.
+    pub async fn set_avatar_from_image(
+        &self,
+        image_bytes: Vec<u8>,
+    ) -> Result<HubAccountStatus, HubAccountError> {
+        let encoded = tauri::async_runtime::spawn_blocking(move || avatar::normalize(&image_bytes))
+            .await
+            .map_err(|_| HubAccountError::new(codes::INTERNAL, "头像处理失败"))??;
+        let generation = self.current_generation().await;
+        let bytes = self
+            .authorized_payload(
+                reqwest::Method::PUT,
+                "/v1/me/avatar",
+                Some(Payload::Bytes {
+                    content_type: encoded.mime,
+                    bytes: encoded.bytes.clone(),
+                }),
+                MAX_JSON_BYTES,
+            )
+            .await?;
+        let me: WireMe = decode_json(&bytes)
+            .ok_or_else(|| HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效数据"))?;
+        // The uploaded bytes are exactly what Hub now serves; cache them.
+        avatar::store_cached(
+            &self.avatar_dir(),
+            &avatar::sha256_hex(&encoded.bytes),
+            &encoded.bytes,
+        );
+        self.apply_me(generation, me).await
+    }
+
+    pub async fn clear_avatar(&self) -> Result<HubAccountStatus, HubAccountError> {
+        let generation = self.current_generation().await;
+        let me = self
+            .authorized::<WireMe>(reqwest::Method::DELETE, "/v1/me/avatar", None)
+            .await?;
+        self.apply_me(generation, me).await
+    }
+
+    /// The current avatar as a `data:` URL, from the local cache or Hub.
+    /// `None` when the account has no avatar or is not signed in.
+    pub async fn avatar_data_url(&self) -> Result<Option<String>, HubAccountError> {
+        let sha = {
+            let inner = self.inner.lock().await;
+            if inner.file.state != AccountState::SignedIn {
+                return Ok(None);
+            }
+            inner.file.avatar_sha256.clone()
+        };
+        let Some(sha) = sha else { return Ok(None) };
+        let dir = self.avatar_dir();
+        if let Some(bytes) = avatar::load_cached(&dir, &sha) {
+            return Ok(avatar::data_url(&bytes));
+        }
+        let bytes = self
+            .authorized_raw(
+                reqwest::Method::GET,
+                "/v1/me/avatar",
+                None,
+                avatar::MAX_AVATAR_BYTES,
+            )
+            .await?;
+        if avatar::sha256_hex(&bytes) != sha {
+            // Changed on another device since our last /v1/me: pick up the new
+            // hash; the status event triggers a fresh fetch.
+            let _ = self.refresh_profile().await;
+            return Ok(None);
+        }
+        avatar::store_cached(&dir, &sha, &bytes);
+        Ok(avatar::data_url(&bytes))
+    }
+}
+
+fn identity_views(identities: Vec<WireIdentity>) -> Vec<HubIdentityView> {
+    identities
+        .into_iter()
+        .map(|i| HubIdentityView {
+            kind: i.kind,
+            value: i.value,
+        })
+        .collect()
+}
+
+fn apply_profile(file: &mut AccountFile, user: &WireUser) {
+    file.display_name = user
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
+    file.avatar_sha256 = user
+        .avatar
+        .as_ref()
+        .map(|a| a.sha256.to_ascii_lowercase())
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+}
+
+/// Same rule as Hub: trim; blank clears; otherwise 1–32 chars, no control chars.
+fn normalize_display_name(raw: Option<&str>) -> Result<Option<String>, HubAccountError> {
+    let Some(name) = raw.map(str::trim).filter(|n| !n.is_empty()) else {
+        return Ok(None);
+    };
+    if name.chars().count() > MAX_DISPLAY_NAME_CHARS || name.chars().any(char::is_control) {
+        return Err(HubAccountError::new(
+            codes::INVALID_PROFILE,
+            "昵称须为 1–32 个字符",
+        ));
+    }
+    Ok(Some(name.to_string()))
+}
+
 /// Empty bodies (204) decode as JSON `null`.
 fn decode_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     if bytes.is_empty() {
@@ -673,7 +916,7 @@ fn request_error_kind(error: &reqwest::Error) -> &'static str {
 
 /// Device name reported to Hub: the machine's host name, trimmed to Hub limits.
 pub fn device_name() -> String {
-    let raw = host_name().unwrap_or_default();
+    let raw = crate::device_identity::local_device_name().unwrap_or_default();
     let cleaned: String = raw.chars().filter(|c| !c.is_control()).take(64).collect();
     let cleaned = cleaned.trim().to_string();
     if cleaned.is_empty() {
@@ -681,29 +924,6 @@ pub fn device_name() -> String {
     } else {
         cleaned
     }
-}
-
-#[cfg(unix)]
-fn host_name() -> Option<String> {
-    let mut buf = [0u8; 256];
-    // SAFETY: buf is a valid writable buffer of the given length; gethostname
-    // NUL-terminates on success (we also bound the read to the buffer).
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc != 0 {
-        return None;
-    }
-    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-}
-
-#[cfg(windows)]
-fn host_name() -> Option<String> {
-    std::env::var("COMPUTERNAME").ok()
-}
-
-#[cfg(not(any(unix, windows)))]
-fn host_name() -> Option<String> {
-    None
 }
 
 pub fn platform() -> &'static str {
