@@ -57,6 +57,13 @@ remain compatible but are not the Agent-facing workflow.
 
 Do not use system cron/crontab/at/launchctl/schtasks; those commands cannot see
 AgenTeam Task, Session, Runtime, notification, or Detector state.
+
+For short one-off waits (under ~10 minutes) inside the current turn, a runtime's
+built-in timer/schedule tool is fine. For waits longer than 10 minutes, recurring
+checks, or polling external status (such as CI builds or deploys), prefer
+\`agenteam task\` (with a \`command Detector\` when a local check can stay quiet
+until the condition is met) so the wait survives tab switches or restarts without
+burning LLM tokens or holding the turn open.
 </agenteam-cli-task-automation>`;
 
 const SECTION_TASK_EXIT = `<agenteam-cli-task-exit>

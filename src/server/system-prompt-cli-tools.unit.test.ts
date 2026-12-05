@@ -54,6 +54,8 @@ describe('buildCliToolsAppend', () => {
     expect(text).toContain('<agenteam-cli-task-automation>');
     expect(text).toContain('agenteam-task-automation');
     expect(text).toContain('agenteam task readme');
+    expect(text).toContain('For waits longer than 10 minutes');
+    expect(text).toContain('command Detector');
     expect(text).not.toContain('<agenteam-cli-cron>');
     expect(text).toContain('<agenteam-cli-goal>');
     expect(text).toContain('<agenteam-cli-record>');

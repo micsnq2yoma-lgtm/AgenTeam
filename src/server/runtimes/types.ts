@@ -244,6 +244,25 @@ export interface NativeContentSource {
   blockStart?: Record<string, unknown>;
 }
 
+/**
+ * Optional runtime-supplied hint that tells the external-session Watchdog
+ * whether an in-flight tool is a declared wait (such as Antigravity's
+ * `schedule` timer) or an explicitly long-running tool.
+ */
+export type ToolWatchdogHint =
+  | {
+      kind: 'timer';
+      /** Declared one-shot wait duration in milliseconds (e.g. DurationSeconds * 1000). */
+      durationMs?: number;
+      /** True for recurring/cron waits without a single upfront duration. */
+      recurring?: boolean;
+    }
+  | {
+      kind: 'long_running';
+      /** Optional explicit timeout ceiling in milliseconds for this tool call. */
+      maxTimeoutMs?: number;
+    };
+
 export type UnifiedEvent = (
   // === Text streaming ===
   | { kind: 'text_delta'; text: string; traceId?: string; subAgent?: SubAgentScope }
@@ -258,7 +277,14 @@ export type UnifiedEvent = (
   // `subAgent` (optional, Codex-only today): when set, the session layer nests
   // this tool under the parent spawn card instead of rendering it flat. See
   // SubAgentScope. Absent for builtin / Claude Code.
-  | { kind: 'tool_use_start'; toolUseId: string; toolName: string; input?: Record<string, unknown>; subAgent?: SubAgentScope }
+  | {
+      kind: 'tool_use_start';
+      toolUseId: string;
+      toolName: string;
+      input?: Record<string, unknown>;
+      subAgent?: SubAgentScope;
+      watchdogHint?: ToolWatchdogHint;
+    }
   | { kind: 'tool_input_delta'; toolUseId: string; delta: string; subAgent?: SubAgentScope }
   | { kind: 'tool_use_stop'; toolUseId: string; input?: Record<string, unknown>; subAgent?: SubAgentScope }
   | { kind: 'tool_result_delta'; toolUseId: string; delta: string; subAgent?: SubAgentScope }

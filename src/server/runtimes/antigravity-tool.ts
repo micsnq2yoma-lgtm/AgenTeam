@@ -1,5 +1,6 @@
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk/unstable';
 import { createPatch } from 'diff';
+import type { ToolWatchdogHint } from './types';
 
 const nativeToolNames: ReadonlyMap<string, string> = new Map([
   ['run_command', 'Bash'],
@@ -29,6 +30,40 @@ function string(value: unknown): string | undefined {
 
 function integer(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function resolveAntigravityNativeName(tool: ToolCallUpdate): string | undefined {
+  return tool.name ?? /^Run ([a-z][a-z0-9_]*)$/.exec(tool.title ?? '')?.[1];
+}
+
+/**
+ * Derive a watchdog hint for Antigravity native tools whose execution is
+ * intentionally silent for a declared duration (e.g. `schedule`).
+ */
+export function antigravityToolWatchdogHint(tool: ToolCallUpdate): ToolWatchdogHint | undefined {
+  const nativeName = resolveAntigravityNativeName(tool);
+  if (nativeName !== 'schedule') return undefined;
+
+  const args = parameters(tool.rawInput);
+  const durationSeconds = positiveNumber(
+    args.DurationSeconds ?? args.durationSeconds ?? args.duration_seconds,
+  );
+  if (durationSeconds !== undefined) {
+    return { kind: 'timer', durationMs: Math.round(durationSeconds * 1000) };
+  }
+
+  const cronExpression = string(
+    args.CronExpression ?? args.cronExpression ?? args.cron_expression,
+  )?.trim();
+  if (cronExpression) {
+    return { kind: 'timer', recurring: true };
+  }
+
+  return { kind: 'timer' };
 }
 
 /**
@@ -66,7 +101,7 @@ export function presentAntigravityTool(tool: ToolCallUpdate, mcpServerIds: reado
   input: Record<string, unknown>;
 } {
   const args = parameters(tool.rawInput);
-  const nativeName = tool.name ?? /^Run ([a-z][a-z0-9_]*)$/.exec(tool.title ?? '')?.[1];
+  const nativeName = resolveAntigravityNativeName(tool);
   const shell = string(args.Shell ?? args.shell)?.toLowerCase();
   const dialect = shell === 'pwsh' || shell === 'powershell' ? 'pwsh' : shell === 'bash' ? 'bash' : undefined;
   const toolName = toolNameFor(tool, args, nativeName, dialect, mcpServerIds);

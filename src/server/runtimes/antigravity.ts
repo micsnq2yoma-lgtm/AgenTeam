@@ -50,7 +50,7 @@ import { spawn, type SubprocessHandle } from "../utils/subprocess";
 import { antigravityForm } from "./antigravity-form";
 import { readAntigravityFileResult } from "./antigravity-native-result";
 import { readAntigravityParentAcknowledgements, readAntigravityParentTailStep } from "./antigravity-parent-ack";
-import { antigravityToolResult, presentAntigravityTool } from "./antigravity-tool";
+import { antigravityToolResult, antigravityToolWatchdogHint, presentAntigravityTool } from "./antigravity-tool";
 import { augmentedProcessEnv, resolveCommand } from "./env-utils";
 import type {
   AgentRuntime,
@@ -687,7 +687,15 @@ class AntigravitySession implements RuntimeProcess {
     this.tools.set(id, state);
     if (!prior) {
       if (!subAgent) this.closeBlock();
-      this.emit({ kind: "tool_use_start", toolUseId: id, toolName, input, subAgent });
+      const watchdogHint = !subAgent ? antigravityToolWatchdogHint(tool) : undefined;
+      this.emit({
+        kind: "tool_use_start",
+        toolUseId: id,
+        toolName,
+        input,
+        subAgent,
+        ...(watchdogHint ? { watchdogHint } : {}),
+      });
     }
     if (tool.status !== "completed" && tool.status !== "failed") {
       // ACP content arrays are replacement snapshots. Preserve that boundary even

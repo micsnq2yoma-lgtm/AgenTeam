@@ -9286,4 +9286,77 @@ describe('external watchdog terminal ownership', () => {
     expect(restored?.messages.some(message => message.messageKind === 'diagnostic')).toBe(false);
     expect(restored?.messages).toEqual(expect.arrayContaining([expect.objectContaining({ terminalStatus: 'stopped' })]));
   });
+
+  it('honors declared timer watchdog hints beyond 10 minutes and reverts to 10 minutes after tool_result', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const harness = await createHarness([{ kind: 'silent' }], {
+      runtimeType: 'antigravity',
+    });
+    const sessionId = 'watchdog-declared-timer-revert';
+    const onTerminal = vi.fn();
+    try {
+      const receipt = await harness.engine.sendDesktopMessage({
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'wait 20 minutes for CI'),
+        queueId: 'watchdog-timer-op', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
+      });
+      await receipt.dispatchAcceptance;
+      harness.runtime.emitForTest({
+        kind: 'tool_use_start',
+        toolUseId: 'sched-20m',
+        toolName: 'Tool',
+        input: { DurationSeconds: 1200, native_name: 'schedule' },
+        watchdogHint: { kind: 'timer', durationMs: 20 * 60_000 },
+      });
+      // Still waiting at 20 minutes — must not be killed by the 10-minute default watchdog.
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      expect(harness.engine.getLiveSessionState().isBusy).toBe(true);
+      expect(onTerminal).not.toHaveBeenCalled();
+
+      // Timer completes -> budget immediately reverts to the 10-minute LLM baseline.
+      harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: 'sched-20m', content: 'timer fired' });
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 31_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'reverted watchdog settlement');
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: 'error',
+      error: expect.stringContaining('no activity for 10 minutes'),
+    }));
+    expect(onTerminal.mock.calls[0]?.[0]?.error).not.toContain('scheduled timer');
+  });
+
+  it('kills a wedged declared timer once its duration plus grace expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const harness = await createHarness([{ kind: 'silent' }], {
+      runtimeType: 'antigravity',
+    });
+    const sessionId = 'watchdog-declared-timer-wedged';
+    const onTerminal = vi.fn();
+    try {
+      const receipt = await harness.engine.sendDesktopMessage({
+        ...desktopRequest(sessionId, join(harness.home, 'workspace'), 'wait 20 minutes for CI'),
+        queueId: 'watchdog-timer-wedged-op', onTerminal, turnBoundaryOnly: true, permissionMode: 'auto',
+      });
+      await receipt.dispatchAcceptance;
+      harness.runtime.emitForTest({
+        kind: 'tool_use_start',
+        toolUseId: 'sched-wedged',
+        toolName: 'Tool',
+        input: { DurationSeconds: 1200, native_name: 'schedule' },
+        watchdogHint: { kind: 'timer', durationMs: 20 * 60_000 },
+      });
+      // 20m declared + 5m grace = 25m ceiling.
+      await vi.advanceTimersByTimeAsync(25 * 60_000 + 31_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(harness.engine.waitIdle(2_000, 10)).resolves.toBe(true);
+    await waitFor(() => onTerminal.mock.calls.length > 0, 'wedged timer watchdog settlement');
+    expect(onTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: 'error',
+      error: expect.stringContaining('scheduled timer "Tool" (no activity for 25 minutes)'),
+    }));
+  });
 });
