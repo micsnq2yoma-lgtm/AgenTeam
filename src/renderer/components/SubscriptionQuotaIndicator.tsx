@@ -62,7 +62,7 @@ export function formatResetIn(resetsAt: number, now: number, t: TFunction): stri
   return t('subscriptionQuota.resetsInHours', { hours, minutes });
 }
 
-function formatAge(observedAt: number, now: number, t: TFunction): string {
+export function formatAge(observedAt: number, now: number, t: TFunction): string {
   const minutes = Math.floor((now - observedAt) / 60_000);
   if (minutes < 1) return t('subscriptionQuota.observedJustNow');
   if (minutes < 60) return t('subscriptionQuota.observedMinutes', { count: minutes });
@@ -70,7 +70,7 @@ function formatAge(observedAt: number, now: number, t: TFunction): string {
   return t('subscriptionQuota.observedDays', { count: Math.floor(minutes / 1440) });
 }
 
-function percentText(reading: SubscriptionQuotaReading): string | null {
+export function percentText(reading: SubscriptionQuotaReading): string | null {
   return reading.utilization === null ? null : `${Math.round(reading.utilization)}%`;
 }
 

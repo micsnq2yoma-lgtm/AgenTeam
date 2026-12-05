@@ -87,7 +87,6 @@ import SimpleChatInput, {
 import { chatComposerDraftKey } from '@/components/chat-input/composerDraftStore';
 import type { SlashCommand as InputSlashCommand } from '@/components/SlashCommandMenu';
 import AgentStatusPanel from '@/components/agent-status/AgentStatusPanel';
-import ContextUsageIndicator from '@/components/ContextUsageIndicator';
 import ChatBootOverlay from '@/components/ChatBootOverlay';
 import { useChatStartupOverlay } from '@/hooks/useChatStartupOverlay';
 import { restoreMessageImages } from '@/context/userImageAttachmentProjection';
@@ -5733,22 +5732,7 @@ export default function Chat({
     [supportsAgentStatusPanel, handleJumpToTool],
   );
 
-  // PRD 0.2.32 — context 用量指示器 slot。自取数（内部 useTabState 订阅 contextUsage），
-  // 数据不经 SimpleChatInput props；useMemo 让 slot identity 在流式期间稳定，不打穿
-  // SimpleChatInput 的 React.memo（与 agentStatusSlot 同款）。
-  const contextIndicatorSlot = useMemo(
-    // key on sessionId → remount on session switch resets local open/timer state
-    // (review #W3). sessionId is stable during streaming, so the memo still holds.
-    () => (
-      <ContextUsageIndicator
-        key={sessionId ?? 'none'}
-        onCompact={
-          manualContextCompactSupported ? handleCompactContext : undefined
-        }
-      />
-    ),
-    [handleCompactContext, manualContextCompactSupported, sessionId],
-  );
+  const onCompactContext = manualContextCompactSupported ? handleCompactContext : undefined;
 
   // P3 (second memo-breaker): this list was computed inline in the SimpleChatInput
   // JSX, so a fresh array was created on every Chat re-render → broke
@@ -6932,7 +6916,7 @@ export default function Chat({
               }
               reasoningEffort={reasoningEffort}
               onReasoningEffortChange={handleReasoningEffortChange}
-              contextIndicator={contextIndicatorSlot}
+              onCompactContext={onCompactContext}
               permissionMode={inputChromePermissionMode}
                 effectivePermissionMode={livePermissionMode}
               onPermissionModeChange={handleInputPermissionModeChange}

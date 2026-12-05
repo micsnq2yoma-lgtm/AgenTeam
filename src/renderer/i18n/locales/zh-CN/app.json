@@ -405,8 +405,10 @@
   "contextUsage": {
     "aria": "上下文已使用 {{percent}}%",
     "title": "上下文用量",
+    "shortTitle": "上下文",
     "compactTip": "智能压缩上下文，提供更大可用空间",
     "compact": "智能压缩",
+    "compactShort": "压缩",
     "usedLabel": "已用 context 窗口"
   },
   "usageStats": {
@@ -898,6 +900,7 @@
   },
   "subscriptionQuota": {
     "title": "订阅额度",
+    "providerLimits": "{{provider}} 额度",
     "provider": {
       "claude": "Claude",
       "codex": "Codex"
@@ -937,6 +940,8 @@
     "noticeNear": "{{provider}} {{window}}即将用完，{{reset}}。",
     "noticeUsedUp": "{{provider}} {{window}}已用完，{{reset}}。可以切换到其他模型继续。",
     "switchModel": "切换模型",
-    "dismiss": "关闭额度提醒"
+    "switchModelShort": "换模型",
+    "dismiss": "关闭额度提醒",
+    "combinedAria": "订阅额度与上下文用量"
   }
 }

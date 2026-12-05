@@ -159,6 +159,8 @@ export interface SimpleChatInputProps {
    *  frame, so they never compete with this slot. */
   contextHeader?: React.ReactNode;
   contextIndicator?: React.ReactNode;
+  /** Trigger manual context compaction inside the unified usage ring popover. */
+  onCompactContext?: () => void;
   runtime?: RuntimeType;
   /** True only for user-managed CLI controls; Integrated DSH keeps Product provider/tool controls. */
   usesExternalRuntimeControls?: boolean;
