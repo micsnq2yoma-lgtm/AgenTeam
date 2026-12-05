@@ -1,5 +1,6 @@
 import { fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
 import QueryNavigator from './QueryNavigator';
 import type { Message } from '../../types/chat';
 import { SPACE_ISSUE_CONTEXT_TAG, buildFloatingBallContextReminder } from '../../../shared/systemReminder';
@@ -25,28 +26,35 @@ function userMessage(id: string, content: string): Message {
 }
 
 describe('QueryNavigator', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal('IntersectionObserver', IntersectionObserverMock);
     vi.stubGlobal('MutationObserver', MutationObserverMock);
+    await i18n.changeLanguage('zh-CN');
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('bounds the number of mounted controls while scrolling through 5000 questions', () => {
+  it('caps compact resting ticks and bounds mounted rows while scrolling through 5000 questions', () => {
     const navigate = vi.fn();
     const { container } = render(<QueryNavigator
       messages={Array.from({ length: 5000 }, (_, index) => userMessage(String(index), 'Question ' + index))}
       scrollContainerRef={{ current: document.createElement('div') }}
       pauseAutoScroll={vi.fn()} onNavigateToQuery={navigate} />);
-    expect(container.querySelectorAll('button').length).toBeLessThan(40);
+
+    // Resting state shows a bounded compact micro-tick cluster (<= 16 ticks, 0 mounted buttons).
+    expect(container.querySelectorAll('[data-compact-tick]').length).toBe(16);
+    expect(container.querySelectorAll('button').length).toBe(0);
+
     const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]')!;
-    const list = container.querySelector<HTMLElement>('.overflow-y-auto')!;
     fireEvent.mouseEnter(rail);
-    fireEvent.scroll(list, { target: { scrollTop: 34000 } });
-    expect(container.querySelectorAll('button').length).toBeLessThan(40);
-    const target = Array.from(container.querySelectorAll('button')).find(row => row.textContent === 'Question 1000');
+    const list = container.querySelector<HTMLElement>('.overflow-y-auto')!;
+    fireEvent.scroll(list, { target: { scrollTop: 48000 } });
+    expect(container.querySelectorAll('button[data-query-index]').length).toBeLessThan(40);
+    const target = Array.from(container.querySelectorAll('button[data-query-index]')).find(
+      row => row.querySelector('[data-query-brief]')?.textContent === 'Question 1000',
+    );
     fireEvent.click(target!);
     expect(navigate).toHaveBeenCalledWith('1000');
   });
@@ -111,6 +119,7 @@ describe('QueryNavigator', () => {
       />,
     );
 
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
     expect(container).toHaveTextContent('First question');
     expect(container).toHaveTextContent('Second question');
     expect(container).toHaveTextContent('Third question');
@@ -137,6 +146,7 @@ describe('QueryNavigator', () => {
       />,
     );
 
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
     expect(container).toHaveTextContent('First question');
     expect(container).toHaveTextContent('Explain this');
     expect(container).toHaveTextContent('Third question');
@@ -168,6 +178,7 @@ describe('QueryNavigator', () => {
       />,
     );
 
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
     expect(container).toHaveTextContent('First question');
     expect(container).toHaveTextContent(visible);
     expect(container).toHaveTextContent('Third question');
@@ -190,11 +201,12 @@ describe('QueryNavigator', () => {
       />,
     );
 
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
     expect(container).toHaveTextContent('Visible follow-up');
     expect(container).not.toHaveTextContent('hidden schedule state');
   });
 
-  it('shows a floating multi-line preview card for the pointed item and switches smoothly between items', () => {
+  it('unfolds a single-layer white outline card with 2-line previews, jump buttons, and no secondary preview popover', () => {
     const navigate = vi.fn();
     const q1 = '第一条提问：请帮我分析这份架构文档里的三个关键问题，并给出具体的修改建议。';
     const q2 = '第二条提问：请对比 React 19 和 React 18 在 useSyncExternalStore 行为上的差异。\n\n并列出常见的坑。';
@@ -210,43 +222,37 @@ describe('QueryNavigator', () => {
     );
 
     const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]')!;
-    // Collapsed by default: no floating preview card.
+    // Collapsed by default: compact ticks only, no outline card.
+    expect(container.querySelector('[data-query-compact-ticks]')).not.toBeNull();
+    expect(container.querySelector('[data-query-outline-card]')).toBeNull();
+
+    // Hover rail -> single-layer white outline card unfolds with numbered 2-line rows.
+    fireEvent.mouseEnter(rail);
+    const card = container.querySelector('[data-query-outline-card]');
+    expect(card).not.toBeNull();
+    expect(card).toHaveTextContent('对话目录');
+    expect(card).toHaveTextContent('3 / 3');
+    // No secondary floating preview card.
     expect(container.querySelector('[data-query-preview-card]')).toBeNull();
 
-    // Hover rail and point at first item -> preview card displays first item's full text.
-    fireEvent.mouseEnter(rail);
     const buttons = container.querySelectorAll<HTMLButtonElement>('button[data-query-index]');
     expect(buttons).toHaveLength(3);
-    fireEvent.mouseEnter(buttons[0]);
-
-    const card1 = container.querySelector('[data-query-preview-card]');
-    expect(card1).not.toBeNull();
-    expect(card1).toHaveAttribute('data-query-preview-id', 'u1');
-    expect(card1).toHaveTextContent(q1);
-    // Non-pointed rows only render single-line truncated brief spans.
-    expect(buttons[1].querySelector('[data-query-brief]')).toHaveClass('truncate');
-
-    // Slide pointer to second item -> preview card switches to normalized second item text.
-    fireEvent.mouseEnter(buttons[1]);
-    const card2 = container.querySelector('[data-query-preview-card]');
-    expect(card2).toHaveAttribute('data-query-preview-id', 'u2');
-    expect(card2?.textContent).toContain('第二条提问：请对比 React 19');
-    expect(card2?.textContent).toContain('并列出常见的坑。');
-    expect(card2?.textContent).not.toContain('\n\n');
+    expect(buttons[0].querySelector('[data-query-brief]')).toHaveClass('line-clamp-2');
+    expect(buttons[1].querySelector('[data-query-brief]')?.textContent).not.toContain('\n\n');
 
     // Clicking a row navigates via onNavigateToQuery.
     fireEvent.click(buttons[1]);
     expect(navigate).toHaveBeenCalledWith('u2');
 
-    // Mouse leave collapses rail and hides preview card.
-    fireEvent.mouseLeave(rail);
-    expect(container.querySelector('[data-query-preview-card]')).toBeNull();
+    // Jump to top / jump to latest work directly.
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find(b => b.textContent === '↑ 回到顶部')!);
+    expect(navigate).toHaveBeenCalledWith('u1');
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find(b => b.textContent === '↓ 跳到最新')!);
+    expect(navigate).toHaveBeenCalledWith('u3');
 
-    // Keyboard focus on a row also shows the preview card while expanded.
-    fireEvent.mouseEnter(rail);
-    fireEvent.focus(buttons[2]);
-    const card3 = container.querySelector('[data-query-preview-card]');
-    expect(card3).toHaveAttribute('data-query-preview-id', 'u3');
-    expect(card3).toHaveTextContent(q3);
+    // Mouse leave collapses back to compact ticks.
+    fireEvent.mouseLeave(rail);
+    expect(container.querySelector('[data-query-outline-card]')).toBeNull();
+    expect(container.querySelector('[data-query-compact-ticks]')).not.toBeNull();
   });
 });

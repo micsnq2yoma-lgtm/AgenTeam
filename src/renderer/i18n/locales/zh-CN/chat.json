@@ -1300,5 +1300,11 @@
     "empty": "此对话没有消息。",
     "user": "你",
     "assistant": "助手"
+  },
+  "queryNavigator": {
+    "title": "对话目录",
+    "railLabel": "对话目录",
+    "jumpTop": "↑ 回到顶部",
+    "jumpLatest": "↓ 跳到最新"
   }
 }

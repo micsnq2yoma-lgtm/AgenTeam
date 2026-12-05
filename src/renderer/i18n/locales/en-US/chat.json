@@ -1300,5 +1300,11 @@
     "empty": "This conversation has no messages.",
     "user": "You",
     "assistant": "Assistant"
+  },
+  "queryNavigator": {
+    "title": "Outline",
+    "railLabel": "Conversation outline",
+    "jumpTop": "↑ Top",
+    "jumpLatest": "↓ Latest"
   }
 }
