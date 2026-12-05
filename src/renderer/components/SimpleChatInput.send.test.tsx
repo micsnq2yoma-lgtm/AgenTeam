@@ -1820,3 +1820,159 @@ describe('Antigravity effective permission presentation', () => {
     if (effective === null) expect(toolbar).not.toHaveTextContent('完全访问权限');
   });
 });
+
+describe('Quota card switch-model integration', () => {
+  it.each([
+    ['chat', 'codex', 'codex', 'gpt-5.4-codex', 'gpt-5.3-codex', 'GPT-5.3 Codex'],
+    ['chat', 'claude-code', 'claude', 'claude-opus-4-6', 'claude-sonnet-4-6', 'Claude Sonnet 4.6'],
+    ['launcher', 'codex', 'codex', 'gpt-5.4-codex', 'gpt-5.3-codex', 'GPT-5.3 Codex'],
+  ] as const)(
+    'opens the model selector and switches model from the exhausted quota card in %s (%s)',
+    async (mode, runtime, quotaProvider, currentModel, nextModel, nextLabel) => {
+      await i18n.changeLanguage('zh-CN');
+      const now = Date.now();
+      workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+        if (cmd === 'cmd_subscription_quota_state') {
+          return {
+            readings: [{
+              provider: quotaProvider,
+              windowKey: 'five_hour',
+              utilization: 100,
+              resetsAt: now + 60 * 60_000,
+              status: 'rejected',
+              windowMinutes: 300,
+              observedAt: now - 30_000,
+              source: `${quotaProvider}-runtime`,
+            }],
+          };
+        }
+        return {};
+      });
+
+      const user = userEvent.setup();
+      const onModelChange = vi.fn();
+      renderInput({
+        mode,
+        runtime,
+        selectedModel: currentModel,
+        runtimeModels: [
+          { value: currentModel, displayName: 'Current Model', isDefault: true },
+          { value: nextModel, displayName: nextLabel },
+        ],
+        onModelChange,
+      });
+
+      const quotaTrigger = await screen.findByRole('button', { name: /查看全部订阅额度/ });
+      await user.click(quotaTrigger);
+
+      const switchBtn = await screen.findByRole('button', { name: '换模型' });
+      await user.click(switchBtn);
+
+      const nextModelBtn = await screen.findByRole('button', { name: nextLabel });
+      expect(nextModelBtn).toBeVisible();
+      await user.click(nextModelBtn);
+
+      expect(onModelChange).toHaveBeenCalledWith(nextModel);
+    },
+  );
+
+  it('opens the builtin provider model list from the exhausted quota card and switches model', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const now = Date.now();
+    workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_subscription_quota_state') {
+        return {
+          readings: [{
+            provider: 'claude',
+            windowKey: 'five_hour',
+            utilization: 100,
+            resetsAt: now + 60 * 60_000,
+            status: 'rejected',
+            windowMinutes: 300,
+            observedAt: now - 30_000,
+            source: 'claude-sdk',
+          }],
+        };
+      }
+      return {};
+    });
+
+    const user = userEvent.setup();
+    const onModelChange = vi.fn();
+    const claudeSubProvider = {
+      id: 'anthropic-sub',
+      name: 'Claude 订阅',
+      vendor: 'Anthropic',
+      cloudProvider: '模型官方',
+      type: 'subscription',
+      primaryModel: 'claude-opus-4-6',
+      isBuiltin: true,
+      config: {},
+      models: [
+        { model: 'claude-opus-4-6', modelName: 'Claude Opus 4.6' },
+        { model: 'claude-sonnet-4-6', modelName: 'Claude Sonnet 4.6' },
+      ],
+    } as Provider;
+
+    renderInput({
+      mode: 'chat',
+      runtime: 'builtin',
+      provider: claudeSubProvider,
+      providers: [claudeSubProvider],
+      availableProviderIds: ['anthropic-sub'],
+      selectedModel: 'claude-opus-4-6',
+      onModelChange,
+    });
+
+    const quotaTrigger = await screen.findByRole('button', { name: /查看全部订阅额度/ });
+    await user.click(quotaTrigger);
+    await user.click(await screen.findByRole('button', { name: '换模型' }));
+
+    const nextModelBtn = await screen.findByRole('button', { name: 'Claude Sonnet 4.6' });
+    expect(nextModelBtn).toBeVisible();
+    await user.click(nextModelBtn);
+
+    expect(onModelChange).toHaveBeenCalledWith('claude-sonnet-4-6');
+  });
+
+  it('shows the lock warning instead of failing silently when config controls are locked', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const now = Date.now();
+    workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_subscription_quota_state') {
+        return {
+          readings: [{
+            provider: 'codex',
+            windowKey: 'five_hour',
+            utilization: 100,
+            resetsAt: now + 60 * 60_000,
+            status: 'rejected',
+            windowMinutes: 300,
+            observedAt: now - 30_000,
+            source: 'codex-runtime',
+          }],
+        };
+      }
+      return {};
+    });
+
+    const user = userEvent.setup();
+    renderInput({
+      mode: 'chat',
+      runtime: 'codex',
+      selectedModel: 'gpt-5.4-codex',
+      runtimeModels: [
+        { value: 'gpt-5.4-codex', displayName: 'GPT-5.4 Codex', isDefault: true },
+        { value: 'gpt-5.3-codex', displayName: 'GPT-5.3 Codex' },
+      ],
+      composerConfigLockedReason: '定时任务运行中，暂不可切换模型',
+    });
+
+    const quotaTrigger = await screen.findByRole('button', { name: /查看全部订阅额度/ });
+    await user.click(quotaTrigger);
+    await user.click(await screen.findByRole('button', { name: '换模型' }));
+
+    expect(screen.queryByRole('button', { name: 'GPT-5.3 Codex' })).not.toBeInTheDocument();
+    expect(await screen.findByText('定时任务运行中，暂不可切换模型')).toBeInTheDocument();
+  });
+});
