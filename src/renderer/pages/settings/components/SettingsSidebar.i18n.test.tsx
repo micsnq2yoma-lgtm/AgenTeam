@@ -51,7 +51,7 @@ describe('SettingsSidebar i18n', () => {
     expect(labels).toEqual([
       'Models',
       'General',
-      'Team account',
+      'AgenTeam account',
       'Mail accounts',
       'Team look',
       'Usage',
