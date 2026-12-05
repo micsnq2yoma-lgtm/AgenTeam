@@ -331,14 +331,17 @@ async fn process(
     };
     let manager = app.state::<crate::sidecar::ManagedSidecarManager>();
     match owner
-        .deliver_notification(app, manager.inner(), store, &task.id, &d)
+        .deliver_notification(app, manager.inner(), store, &task.id, &d, &channel)
         .await
     {
-        Ok(crate::inbox::deliver::DeliverOutcome::Delivered { .. }) => Ok(()),
-        Ok(crate::inbox::deliver::DeliverOutcome::Unconfirmed { reason }) => {
-            finish(store, task, &d, DeliveryState::Unknown, Some(reason)).await
-        }
-        Ok(outcome) => {
+        Ok(crate::im::channel_handoff::NotificationDeliveryOutcome::Settled) => Ok(()),
+        Ok(crate::im::channel_handoff::NotificationDeliveryOutcome::Inbox(
+            crate::inbox::deliver::DeliverOutcome::Delivered { .. },
+        )) => Ok(()),
+        Ok(crate::im::channel_handoff::NotificationDeliveryOutcome::Inbox(
+            crate::inbox::deliver::DeliverOutcome::Unconfirmed { reason },
+        )) => finish(store, task, &d, DeliveryState::Unknown, Some(reason)).await,
+        Ok(crate::im::channel_handoff::NotificationDeliveryOutcome::Inbox(outcome)) => {
             finish(
                 store,
                 task,

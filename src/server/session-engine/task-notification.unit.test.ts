@@ -75,6 +75,20 @@ describe("Task result Session handoff", () => {
     expect(target.enqueueInboxMessage).not.toHaveBeenCalled();
     expect(management).toHaveBeenLastCalledWith("/api/task/notification/terminal", "POST", expect.objectContaining({ outcome: "handed-off" }));
   });
+  it("records status-only transcript without starting a second turn for same-session desktop notifications", async () => {
+    const target = engine(async () => { throw new Error("must not run"); });
+    const desktopSameSession: TaskResultEvent = {
+      ...event,
+      conversation: undefined,
+      target: { kind: "session", sessionId: "session" },
+      sameSession: true,
+      statusOnly: true,
+    };
+    await admitTaskNotification(target, desktopSameSession, "status-summary", "/workspace");
+    expect(target.enqueueInboxMessage).not.toHaveBeenCalled();
+    expect(target.recordNotificationEvent).toHaveBeenCalledWith("task-notification-delivery", "status-summary");
+    expect(management).toHaveBeenLastCalledWith("/api/task/notification/terminal", "POST", expect.objectContaining({ outcome: "handed-off" }));
+  });
   it("delivers status-only events to the ordinary Session input too", async () => {
     const target = engine(async () => ({ queued: true, dispatchAcceptance: Promise.resolve({ accepted: true }) }));
     await admitTaskNotification(target, { ...event, statusOnly: true }, "status reference", "/workspace");

@@ -12,6 +12,14 @@ pub(crate) fn failure_status(error: &str) -> &'static str {
         || error.starts_with("Token request ")
         || error.starts_with("Image upload error ")
         || error.starts_with("File upload error ")
+        || error.starts_with("Rate limited, ")
+        || matches!(
+            error,
+            "Bot kicked from group"
+                | "Token unauthorized"
+                | "Thread not found"
+                | "Message too long"
+        )
     {
         "failed"
     } else {
@@ -46,7 +54,17 @@ pub(crate) async fn send_text(
                 super::AnyAdapter::Dingtalk(dingtalk) => {
                     dingtalk.send_text_message(transport, &chunk).await
                 }
-                _ => adapter.send_message_returning_id(transport, &chunk).await,
+                // TelegramAdapter::send_message_returning_id emits a transient
+                // sendMessageDraft when draft streaming is enabled. Direct
+                // one-shot sends must always land as real messages via sendMessage.
+                super::AnyAdapter::Telegram(telegram) => telegram
+                    .send_message(transport, &chunk)
+                    .await
+                    .map(|opt_id| opt_id.map(|id| id.to_string()))
+                    .map_err(|error| error.to_string()),
+                super::AnyAdapter::Bridge(_) => {
+                    adapter.send_message_returning_id(transport, &chunk).await
+                }
             }
         },
     )
@@ -126,6 +144,10 @@ mod tests {
         assert_eq!(success.ids.len(), success.accepted);
         for (error, state) in [
             ("Feishu API error code 403", "failed"),
+            ("Bot kicked from group", "failed"),
+            ("Token unauthorized", "failed"),
+            ("Rate limited, retry after 5s", "failed"),
+            ("Network timeout", "unknown"),
             ("request timed out", "unknown"),
             ("plugin returned malformed response", "unknown"),
         ] {
