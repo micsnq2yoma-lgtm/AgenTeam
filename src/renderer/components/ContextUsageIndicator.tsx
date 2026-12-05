@@ -204,6 +204,7 @@ function UnifiedUsageRingView({
   const { readings, now } = useSubscriptionQuota();
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const openedByHoverOrFocusRef = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelClose = useCallback(() => {
@@ -212,13 +213,24 @@ function UnifiedUsageRingView({
       closeTimer.current = null;
     }
   }, []);
+  const closeNow = useCallback(() => {
+    cancelClose();
+    openedByHoverOrFocusRef.current = false;
+    setOpen(false);
+  }, [cancelClose]);
   const scheduleClose = useCallback(() => {
     cancelClose();
-    closeTimer.current = setTimeout(() => setOpen(false), HOVER_CLOSE_DELAY_MS);
+    closeTimer.current = setTimeout(() => {
+      openedByHoverOrFocusRef.current = false;
+      setOpen(false);
+    }, HOVER_CLOSE_DELAY_MS);
   }, [cancelClose]);
   const openNow = useCallback(() => {
     cancelClose();
-    setOpen(true);
+    setOpen(current => {
+      if (!current) openedByHoverOrFocusRef.current = true;
+      return true;
+    });
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
 
@@ -295,7 +307,15 @@ function UnifiedUsageRingView({
         onMouseLeave={scheduleClose}
         onFocus={openNow}
         onBlur={scheduleClose}
-        onClick={() => setOpen(current => !current)}
+        onClick={() => {
+          cancelClose();
+          if (openedByHoverOrFocusRef.current) {
+            openedByHoverOrFocusRef.current = false;
+            setOpen(true);
+            return;
+          }
+          setOpen(current => !current);
+        }}
         aria-label={ariaLabel}
         aria-expanded={open}
         className="flex h-[30px] w-[30px] items-center justify-center border-0 bg-transparent p-0 transition-opacity hover:opacity-80"
@@ -309,7 +329,7 @@ function UnifiedUsageRingView({
 
       <Popover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeNow}
         anchorRef={anchorRef}
         placement="top"
         offset={10}
@@ -376,8 +396,9 @@ function UnifiedUsageRingView({
                 {onSwitchModel && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setOpen(false);
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeNow();
                       onSwitchModel();
                     }}
                     className="-mr-1.5 rounded-full px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"

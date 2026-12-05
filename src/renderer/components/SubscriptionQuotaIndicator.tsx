@@ -214,7 +214,14 @@ export function SubscriptionQuotaNotice({
     >
       <span className="min-w-0 flex-1 leading-snug">{message}</span>
       {onSwitchModel && (
-        <button type="button" onClick={onSwitchModel} className="shrink-0 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-1 font-medium hover:bg-[var(--hover-bg)]">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSwitchModel();
+          }}
+          className="shrink-0 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-1 font-medium hover:bg-[var(--hover-bg)]"
+        >
           {t('subscriptionQuota.switchModel')}
         </button>
       )}

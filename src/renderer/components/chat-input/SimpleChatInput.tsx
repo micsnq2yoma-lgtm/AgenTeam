@@ -2279,6 +2279,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         onSwitchModel={() => {
                           if (showConfigLockedReason()) return;
                           setShowModelMenu(true);
+                          setShowModeMenu(false);
+                          setShowPlusMenu(false);
+                          setShowToolMenu(false);
                         }}
                       />
                     ))
@@ -2290,6 +2293,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         onSwitchModel={() => {
                           if (showConfigLockedReason()) return;
                           setShowModelMenu(true);
+                          setShowModeMenu(false);
+                          setShowPlusMenu(false);
+                          setShowToolMenu(false);
                         }}
                       />
                     )
@@ -2336,7 +2342,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     {runtimeModelsError ? (
                       <div className="flex items-start justify-between gap-2 px-3 py-2 text-sm text-[var(--ink-muted)]">
                         <span role="status">{t(selectedModel ? 'input.modelCatalogFailed' : 'input.runtimeModelCatalogFailed')}</span>
-                        {onRuntimeModelsRetry && <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={onRuntimeModelsRetry}>
+                        {onRuntimeModelsRetry && <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={(e) => { e.stopPropagation(); onRuntimeModelsRetry(); }}>
                           {t('input.refreshModelCatalog')}
                         </button>}
                       </div>

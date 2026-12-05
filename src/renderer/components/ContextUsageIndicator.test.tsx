@@ -129,8 +129,15 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     expect(within(claudeSection).getByText('Codex · 周 18%')).toBeInTheDocument();
     expect(within(claudeSection).getByText('2 分钟前读取')).toBeInTheDocument();
 
-    await user.click(within(claudeSection).getByRole('button', { name: '换模型' }));
-    expect(onSwitchModel).toHaveBeenCalledOnce();
+    const documentClick = vi.fn();
+    document.addEventListener('click', documentClick);
+    try {
+      await user.click(within(claudeSection).getByRole('button', { name: '换模型' }));
+      expect(onSwitchModel).toHaveBeenCalledOnce();
+      expect(documentClick).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('click', documentClick);
+    }
   });
 
   it('renders nothing when neither context usage nor session quota readings exist', async () => {
