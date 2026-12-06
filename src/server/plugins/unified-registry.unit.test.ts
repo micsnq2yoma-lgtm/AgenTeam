@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
 import {
   AGENTEAM_CORE_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
@@ -39,7 +40,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
         { name: 'agenteam-memory-update', scope: 'global', enabled: true },
         { name: 'agenteam-task-automation', scope: 'global', enabled: true },
         { name: 'agenteam-anydoc', scope: 'global', enabled: true },
-        { name: 'myagents-cli', scope: 'global', enabled: true },
+        { name: RETIRED_SYSTEM_SKILLS[0], scope: 'global', enabled: true },
       ],
     });
 
@@ -59,9 +60,9 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(mail.enabled).toBe(true);
     expect(mail.status).toBe('needs_config');
 
-    // Absorbed system skills and retired myagents-* must not leak as standalone cards.
+    // Absorbed system skills and retired skills must not leak as standalone cards.
     expect(views.some((v) => v.id === 'skill:agenteam-memory-update')).toBe(false);
-    expect(views.some((v) => v.id === 'skill:myagents-cli')).toBe(false);
+    expect(views.some((v) => v.id === `skill:${RETIRED_SYSTEM_SKILLS[0]}`)).toBe(false);
   });
 
   it('merges agenteam-browser and playwright into one official browser plugin and filters by OS platform', () => {

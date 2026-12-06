@@ -128,7 +128,7 @@ function scanSkillDirectory(
       const meta = parseFrontmatterMetadata(skillMd);
       const canonical = (meta.name || entry.name).trim();
       if (!canonical) continue;
-      if (isRetiredSystemSkill(canonical) || canonical.toLowerCase().startsWith('myagents-')) {
+      if (isRetiredSystemSkill(canonical)) {
         continue;
       }
       results.push({
@@ -366,7 +366,7 @@ export class UnifiedPluginRegistry {
     for (const skill of input.skills ?? []) {
       const canonical = skill.name.trim();
       if (!canonical) continue;
-      if (isRetiredSystemSkill(canonical) || canonical.toLowerCase().startsWith('myagents-')) {
+      if (isRetiredSystemSkill(canonical)) {
         continue;
       }
       if (ABSORBED_SYSTEM_SKILL_NAMES.has(canonical) || ABSORBED_OFFICIAL_SKILL_NAMES.has(canonical)) {
