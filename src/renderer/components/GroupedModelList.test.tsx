@@ -132,4 +132,30 @@ describe('GroupedModelList', () => {
     await user.keyboard('{Escape}');
     expect(dismiss).toHaveBeenCalledOnce();
   });
+
+  it('supports non-collapsible groups with inline header actions without nesting buttons', async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    const groups: ModelListGroup[] = [
+      {
+        id: 'antigravity-cli',
+        name: 'Antigravity',
+        collapsible: false,
+        models: [],
+        headerAction: (
+          <>
+            <span>需更新</span>
+            <button type="button" onClick={onUpdate}>更新</button>
+          </>
+        ),
+      },
+      ...catalogue(vi.fn()).slice(0, 1),
+    ];
+    render(<GroupedModelList groups={groups} onDismiss={vi.fn()} />);
+    expect(screen.getByText('需更新')).toBeVisible();
+    const updateButton = screen.getByRole('button', { name: '更新' });
+    expect(updateButton.closest('button')).toBe(updateButton);
+    await user.click(updateButton);
+    expect(onUpdate).toHaveBeenCalledOnce();
+  });
 });

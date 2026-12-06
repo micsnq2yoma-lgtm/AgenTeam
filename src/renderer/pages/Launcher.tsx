@@ -88,6 +88,10 @@ import {
 } from '../../shared/official-tools';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
+import { ANTIGRAVITY_INSTALL_DOCS_URL, resolveAntigravityEffortForSwitch } from '@/utils/antigravityCatalog';
+import { openExternal } from '@/utils/openExternal';
 import { resolveBuiltinPermissionMode, resolveLauncherProvider } from '@/utils/optionResolve';
 import {
   isProviderModelCompatibleWithRuntime,
@@ -340,6 +344,15 @@ export default function Launcher({
   const runtimeModelCatalog = useRuntimeModelCatalog(
     launcherRuntime === 'codex' || launcherRuntime === 'antigravity' ? launcherRuntime : undefined,
   );
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: runtimeDetections.antigravity,
+    enabled: runtimeDetections.antigravity.installed,
+    externalModels: launcherRuntime === 'antigravity' ? runtimeModelCatalog.models : undefined,
+    onRedetect: runtimeDetection.retry,
+  });
+  const launcherAntigravityPicked = launcherProviderId === ANTIGRAVITY_CLI_PROVIDER_ID;
+  const effectiveLauncherRuntime: RuntimeType = launcherAntigravityPicked ? 'antigravity' : launcherRuntime;
+  const effectiveLauncherIsExternal = effectiveLauncherRuntime !== 'builtin';
   const launcherRuntimeModels = launcherRuntime === 'claude-code' ? CC_MODELS : runtimeModelCatalog.models;
   const launcherRuntimePermissionModes: RuntimePermissionMode[] | undefined =
     launcherRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES
@@ -808,6 +821,23 @@ export default function Launcher({
   const providerDefaultReasoningEfforts = config.providerDefaultReasoningEfforts;
   const handleLauncherProviderChange = useCallback(
     (providerId: string | undefined, targetModel?: string) => {
+      if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        const model =
+          targetModel ??
+          antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
+          antigravityCatalog.models[0]?.value;
+        setLauncherProviderId(ANTIGRAVITY_CLI_PROVIDER_ID);
+        if (model) {
+          setLauncherSelectedModel(model);
+          const nextEffort = resolveAntigravityEffortForSwitch({
+            model,
+            currentEffort: launcherReasoningEffort,
+            models: antigravityCatalog.models,
+          });
+          setLauncherReasoningEffort(nextEffort);
+        }
+        return;
+      }
       setLauncherProviderId(providerId);
       // A model that needs another executor switches the displayed runtime. Say so,
       // both when it leaves the saved preference and when it returns to it.
@@ -864,6 +894,7 @@ export default function Launcher({
       selectedWorkspace,
       patchProject,
       providers,
+      antigravityCatalog.models,
       launcherReasoningEffort,
       t,
       isExternalRuntime,
@@ -920,7 +951,7 @@ export default function Launcher({
       const launcherModelForProvider =
         effectiveLauncherModel ?? launcherProvider?.primaryModel;
       const providerExecutionIntent =
-        !isExternalRuntime && launcherProvider && launcherModelForProvider
+        !effectiveLauncherIsExternal && launcherProvider && launcherModelForProvider
           ? toProviderExecutionIntent(
               launcherProvider,
               launcherModelForProvider,
@@ -931,12 +962,12 @@ export default function Launcher({
           ? providerExecutionIntent
           : undefined;
       const builtinSelection =
-        !isExternalRuntime &&
+        !effectiveLauncherIsExternal &&
         launcherProvider &&
         !isRuntimeBackedProvider(launcherProvider)
           ? pairBuiltinSelection(launcherProvider, launcherModelForProvider)
           : undefined;
-      const runtimeModel = isExternalRuntime
+      const runtimeModel = effectiveLauncherIsExternal
         ? launcherSelectedModel
         : runtimeBackedProviderIdentity?.model;
       // PRD 0.2.17 — only carry plugins that are still globally visible
@@ -971,7 +1002,7 @@ export default function Launcher({
           : {}),
         enabledOfficialToolIds: carriedOfficialTools,
         ...(builtinSelection ? { builtinSelection } : {}),
-        ...(isExternalRuntime ? { systemCliRuntime: launcherRuntime as 'claude-code' | 'codex' | 'antigravity' } : {}),
+        ...(effectiveLauncherIsExternal ? { systemCliRuntime: effectiveLauncherRuntime as 'claude-code' | 'codex' | 'antigravity' } : {}),
         ...(runtimeModel ? { runtimeModel } : {}),
         ...(runtimeBackedProviderIdentity
           ? { providerExecutionIdentity: runtimeBackedProviderIdentity }
@@ -1121,6 +1152,8 @@ export default function Launcher({
       config.enabledPlugins,
       isExternalRuntime,
       launcherRuntime,
+      effectiveLauncherIsExternal,
+      effectiveLauncherRuntime,
       launcherProviderModelIncomplete,
       providers,
       t,
@@ -1185,15 +1218,34 @@ export default function Launcher({
           onWorkspacePluginToggle={handleLauncherPluginToggle}
           onRefreshProviders={refreshProviders}
           runtime={
-            launcherRuntime !== 'builtin' ? launcherRuntime : undefined
+            effectiveLauncherRuntime !== 'builtin' ? effectiveLauncherRuntime : undefined
           }
-          usesExternalRuntimeControls={isExternalRuntime}
+          usesExternalRuntimeControls={effectiveLauncherIsExternal}
           runtimeModels={
-            isExternalRuntime ? launcherRuntimeModels : undefined
+            effectiveLauncherIsExternal
+              ? (effectiveLauncherRuntime === 'antigravity' ? antigravityCatalog.models : launcherRuntimeModels)
+              : undefined
           }
           runtimeModelsLoading={runtimeModelCatalog.loading}
           runtimeModelsError={runtimeModelCatalog.error}
           onRuntimeModelsRetry={runtimeModelCatalog.retry}
+          activeProviderGroupId={
+            launcherAntigravityPicked ? ANTIGRAVITY_CLI_PROVIDER_ID : undefined
+          }
+          antigravityCatalog={{
+            readiness: antigravityCatalog.readiness,
+            models: antigravityCatalog.models,
+            version: antigravityCatalog.version,
+            loading: antigravityCatalog.loading,
+            error: antigravityCatalog.error,
+            onRetry: antigravityCatalog.refresh,
+            onLogin: () => {
+              void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+            },
+            onUpdate: () => {
+              void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+            },
+          }}
           runtimePermissionModes={
             launcherRuntime !== 'builtin'
               ? launcherRuntimePermissionModes

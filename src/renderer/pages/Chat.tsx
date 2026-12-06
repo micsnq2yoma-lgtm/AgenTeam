@@ -1,4 +1,16 @@
-import { useEffectivePermissionMode } from '../hooks/useEffectivePermissionMode';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+  type ExecutionTarget,
+} from '../../shared/executionTarget';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
+import {
+  ANTIGRAVITY_TERMINAL_COMMANDS,
+  buildExecutionTargetFromModelSelection,
+  isAntigravityQuotaExhaustedError,
+  resolveAntigravityEffortForSwitch,
+} from '@/utils/antigravityCatalog';
 import { perfMark } from '@/utils/perfMark';
 import { shouldResetEffortForProtocol } from '@/utils/reasoningEffortClamp';
 import { useChatWorkspaceLayout } from '@/hooks/useChatWorkspaceLayout';
@@ -268,8 +280,6 @@ import { filePreviewErrorMessage, type LoadedFilePreview, type ResolvedFilePrevi
 import { useChatFilePreviewNavigation } from './useChatFilePreviewNavigation';
 import { shouldAutoSendInitialMessage } from '@/utils/initialMessageAutoSend';
 import {
-  canResumeProviderHistoryForSwitch,
-  toProviderHistoryEnv,
   resolveBuiltinPermissionMode,
   resolveCurrentProviderForSession,
   resolveLegacyBuiltinSnapshotProviderId,
@@ -894,11 +904,6 @@ export default function Chat({
   const currentProviderForHistory = sessionSnapshotOwnsConfig
     ? selectedProviderExact
     : currentProvider;
-  const builtinSnapshotProviderHistoryUnknown =
-    sessionSnapshotOwnsConfig &&
-    sessionSnapshotRuntime === 'builtin' &&
-    !!sessionMeta?.model &&
-    !currentProviderForHistory;
   const builtinSnapshotProviderSelectionIncomplete =
     sessionSnapshotOwnsConfig &&
     sessionSnapshotRuntime === 'builtin' &&
@@ -1081,6 +1086,21 @@ export default function Chat({
   // false = terminal may be alive in background but not displayed.
   // Clicking terminal icon sets true; clicking terminal × sets false.
   const [terminalPinned, setTerminalPinned] = useState(false);
+  const [pendingTerminalCommand, setPendingTerminalCommand] = useState<{
+    id: number;
+    command: string;
+  } | null>(null);
+  const antigravityTerminalRefreshPendingRef = useRef(false);
+  const [antigravityCatalogRefreshTick, setAntigravityCatalogRefreshTick] = useState(0);
+  // Active in-place execution target for seamless cross-engine model switching (ISS-002 Phase 3A).
+  const [inPlaceActiveTarget, setInPlaceActiveTarget] = useState<ExecutionTarget | null>(
+    () => sessionMeta?.activeTarget ?? null,
+  );
+  useEffect(() => {
+    if (sessionMeta?.activeTarget) {
+      setInPlaceActiveTarget(sessionMeta.activeTarget);
+    }
+  }, [sessionMeta?.activeTarget]);
   // Which view is active in the right panel: 'file', 'terminal', or 'browser'
   const [splitActiveView, setSplitActiveView] = useState<
     'file' | 'terminal' | 'browser'
@@ -1840,7 +1860,11 @@ export default function Chat({
     [showBuiltinSdkSlashCommands, currentRuntime, sdkSlashCommands],
   );
 
-  // Detect installed runtimes once on mount
+  // Detect installed runtimes on mount and on explicit re-detect (e.g. after `agy update`)
+  const [runtimeDetectRequest, setRuntimeDetectRequest] = useState(0);
+  const redetectRuntimes = useCallback(() => {
+    setRuntimeDetectRequest((value) => value + 1);
+  }, []);
   useEffect(() => {
     let cancelled = false;
     void import('@tauri-apps/api/core')
@@ -1857,7 +1881,7 @@ export default function Chat({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [runtimeDetectRequest]);
   const [runtimeModel, setRuntimeModel] = useState<string | undefined>(
     (currentAgent?.runtimeConfig as { model?: string } | undefined)?.model,
   );
@@ -1932,6 +1956,39 @@ export default function Chat({
   const [runtimeModelsRequest, setRuntimeModelsRequest] = useState(0);
   const retryRuntimeModels = useCallback(() => setRuntimeModelsRequest(request => request + 1), []);
   const [antigravityModels, setAntigravityModels] = useState<typeof CC_MODELS>([]);
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: runtimeDetections.antigravity,
+    enabled: isConnected,
+    fetcher: apiGet,
+    externalModels: currentRuntime === 'antigravity' ? antigravityModels : undefined,
+    refreshSignal: antigravityCatalogRefreshTick + runtimeModelsRequest,
+    onRedetect: redetectRuntimes,
+  });
+  const handleAntigravityTerminalAction = useCallback(
+    (action: 'login' | 'update') => {
+      antigravityTerminalRefreshPendingRef.current = true;
+      setTerminalPinned(true);
+      setSplitActiveView('terminal');
+      setPendingTerminalCommand({
+        id: Date.now(),
+        command: ANTIGRAVITY_TERMINAL_COMMANDS[action],
+      });
+    },
+    [],
+  );
+  // Refresh Antigravity catalog when returning focus to the window after running
+  // `agy acp --login` / `agy update` in the embedded terminal.
+  useEffect(() => {
+    const onFocus = () => {
+      if (!antigravityTerminalRefreshPendingRef.current) return;
+      antigravityTerminalRefreshPendingRef.current = false;
+      redetectRuntimes();
+      setAntigravityCatalogRefreshTick((tick) => tick + 1);
+      retryRuntimeModels();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [redetectRuntimes, retryRuntimeModels]);
   useEffect(() => {
     if ((currentRuntime !== 'codex' && currentRuntime !== 'antigravity') || !isConnected) return;
     setRuntimeModelsLoading(true);
@@ -3288,6 +3345,7 @@ export default function Chat({
       builtinProviderEnvPolicy?: BuiltinProviderEnvPolicy;
       runtimeBackedProviderSelection?: RuntimeBackedProviderIdentity;
       runtimeBackedProviderContext?: RuntimeBackedProviderIdentity;
+      activeTarget?: ExecutionTarget;
       providerId?: string;
       /** Builtin model. Use `runtimeModel` instead for external runtimes. */
       model?: string | null;
@@ -3342,6 +3400,7 @@ export default function Chat({
           builtinProviderEnvPolicy: patch.builtinProviderEnvPolicy,
           runtimeBackedProviderSelection: patch.runtimeBackedProviderSelection,
           runtimeBackedProviderContext: patch.runtimeBackedProviderContext,
+          activeTarget: patch.activeTarget,
           providerId: patch.providerId,
           builtinModel: patch.model,
           runtimeModel: patch.runtimeModel,
@@ -3402,6 +3461,25 @@ export default function Chat({
             runtime: currentRuntime,
             runtimeConfig,
           });
+        },
+        pushActiveTargetToSidecar: async (target) => {
+          if (
+            configDispositionRef.current === 'pending' ||
+            !sessionId ||
+            isPendingSessionId(sessionId)
+          ) {
+            return;
+          }
+          try {
+            await apiPost('/api/session/active-target', {
+              sessionId,
+              target,
+            });
+          } catch (err) {
+            // Backward-compatible fallback when older sidecars do not expose
+            // `/api/session/active-target`; session snapshot remains updated.
+            console.debug('[chat] activeTarget sidecar push skipped:', err);
+          }
         },
       });
       if (!result.ok) {
@@ -4328,44 +4406,94 @@ export default function Chat({
     }
   }, [isConnected]);
 
-  // Handle provider change with analytics tracking.
-  // targetModel: when provided, use this model instead of the provider's primaryModel
-  // (avoids useEffect race when user picks a specific model from a different provider).
+  // Handle provider/engine change in place (ISS-002 Phase 3A).
+  // Updates the current session's `activeTarget` without opening a new tab or
+  // interrupting conversation history / IM bindings.
   const handleProviderChange = useCallback(
     async (providerId: string, targetModel?: string) => {
       if (guardCronConfigMutation()) return;
-      // Skip if selecting the same provider (compare against local state, not shared project)
-      if (effectiveSelectedProviderId === providerId) {
-        // Provider unchanged but caller passed a specific model — treat as model change.
-        // Same dual-write policy as handleModelChange (PRD §4.3 rule 2).
+
+      // Official local Antigravity CLI family switch (in-place `agy-acp` target).
+      if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        const model =
+          targetModel ??
+          antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
+          antigravityCatalog.models[0]?.value;
+        if (!model) return;
+        const nextEffort = resolveAntigravityEffortForSwitch({
+          model,
+          currentEffort: reasoningEffort,
+          models: antigravityCatalog.models,
+        });
+        const nextTarget = buildExecutionTargetFromModelSelection({
+          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+          model,
+          reasoningEffort: nextEffort,
+        });
+        if (
+          inPlaceActiveTarget?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID &&
+          inPlaceActiveTarget.modelId === nextTarget.modelId
+        ) {
+          return;
+        }
+        track('provider_switch', {
+          source: 'desktop',
+          tab_id: tabId,
+          session_id: sessionIdRef.current,
+          runtime: currentRuntime,
+          runtime_source: runtimeSourceForRuntimeType(currentRuntime, currentRuntimeSource) ?? null,
+          provider_id: providerId,
+        });
+        const persisted = await persistTabConfigChange({
+          activeTarget: nextTarget,
+          runtimeModel: nextTarget.modelId,
+          reasoningEffort: nextEffort,
+        });
+        if (!persisted) return;
+        setInPlaceActiveTarget(nextTarget);
+        setRuntimeModel(nextTarget.modelId);
+        setSelectedModel(nextTarget.modelId);
+        setReasoningEffort(nextEffort);
+        providerInitRef.current = true;
+        return;
+      }
+
+      // External CLI models inside the unified picker (Claude Code / System Codex).
+      if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID || providerId === SYSTEM_CODEX_PROVIDER_ID) {
+        if (!targetModel) return;
+        const nextTarget = buildExecutionTargetFromModelSelection({
+          providerId,
+          model: targetModel,
+          reasoningEffort,
+        });
+        const persisted = await persistTabConfigChange({
+          activeTarget: nextTarget,
+          runtimeModel: targetModel,
+        });
+        if (!persisted) return;
+        setInPlaceActiveTarget(nextTarget);
+        setRuntimeModel(targetModel);
+        setSelectedModel(targetModel);
+        providerInitRef.current = true;
+        return;
+      }
+
+      // Same provider model switch (keep provider env intact).
+      const activeGroupId = inPlaceActiveTarget?.providerId ?? effectiveSelectedProviderId;
+      if (activeGroupId === providerId) {
         if (targetModel) {
-          if (targetModel === selectedModel) return;
-          const currentProviderHistoryEnv = currentProviderForHistory
-            ? toProviderHistoryEnv(currentProviderForHistory, selectedModel)
-            : undefined;
-          const nextIntent = buildProviderExecutionIntent(
-            currentProviderForHistory,
-            targetModel,
-          );
-          const canResumeProviderHistory = canResumeProviderHistoryForSwitch({
-            currentIntent: currentProviderExecutionIntent,
-            nextIntent,
-            currentProviderEnv: currentProviderHistoryEnv,
-            nextProviderEnv: currentProviderForHistory
-              ? toProviderHistoryEnv(currentProviderForHistory, targetModel)
-              : undefined,
-            legacyCurrentProviderUnknown: builtinSnapshotProviderHistoryUnknown,
-          });
-          if (
-            !canResumeProviderHistory &&
-            (messagesRef.current.length > 0 ||
-              isRuntimeBackedIntent(currentProviderExecutionIntent) ||
-              isRuntimeBackedIntent(nextIntent))
-          ) {
-            setPendingProviderSwitch({ providerId, model: targetModel });
+          if (targetModel === selectedModel && inPlaceActiveTarget?.providerId === providerId) {
             return;
           }
+          const providerRecord = providers.find((p) => p.id === providerId) ?? currentProviderForHistory;
+          const nextIntent = buildProviderExecutionIntent(providerRecord, targetModel);
+          const nextTarget = buildExecutionTargetFromModelSelection({
+            providerId,
+            model: targetModel,
+            reasoningEffort,
+          });
           const persisted = await persistTabConfigChange({
+            activeTarget: nextTarget,
             ...(nextIntent?.kind === 'runtime-backed-provider'
               ? { runtimeBackedProviderSelection: nextIntent }
               : {
@@ -4375,6 +4503,8 @@ export default function Chat({
             permissionMode: effectivePermissionMode,
           });
           if (!persisted) return;
+          setInPlaceActiveTarget(nextTarget);
+          setSelectedProviderId(providerId);
           setSelectedModel(targetModel);
           if (nextIntent?.kind === 'runtime-backed-provider') {
             setRuntimeModel(nextIntent.model);
@@ -4383,7 +4513,7 @@ export default function Chat({
         return;
       }
 
-      // Track provider_switch event
+      // Cross-provider / cross-engine in-place switch (no new-tab confirmation modal).
       track('provider_switch', {
         source: 'desktop',
         tab_id: tabId,
@@ -4395,35 +4525,16 @@ export default function Chat({
 
       const newProvider = providers.find((p) => p.id === providerId);
       const model = targetModel ?? newProvider?.primaryModel;
+      if (!model) return;
       const nextIntent = buildProviderExecutionIntent(newProvider, model);
-      const canResumeProviderHistory = canResumeProviderHistoryForSwitch({
-        currentIntent: currentProviderExecutionIntent,
-        nextIntent,
-        currentProviderEnv: currentProviderForHistory
-          ? toProviderHistoryEnv(currentProviderForHistory, selectedModel)
-          : undefined,
-        nextProviderEnv: toProviderHistoryEnv(newProvider, model),
-        legacyCurrentProviderUnknown: builtinSnapshotProviderHistoryUnknown,
+      const nextTarget = buildExecutionTargetFromModelSelection({
+        providerId,
+        model,
+        reasoningEffort,
       });
 
-      // Existing SDK transcripts only need a new tab when crossing provider-history
-      // families. Ordinary third-party providers share a portable protocol family;
-      // entries in providerHistory's isolated set intentionally do not.
-      if (
-        !canResumeProviderHistory &&
-        (messagesRef.current.length > 0 ||
-          isRuntimeBackedIntent(currentProviderExecutionIntent) ||
-          isRuntimeBackedIntent(nextIntent))
-      ) {
-        setPendingProviderSwitch({ providerId, model });
-        return; // Don't update state — dialog will handle it
-      }
-
-      // Write back: owned session snapshots this choice locally so the current session
-      // keeps using it; agent/project always gets written so FUTURE new sessions inherit
-      // the user's latest preference (PRD v0.1.69 §4.3 rule 2 dual-write).
-      if (!model) return;
       const persisted = await persistTabConfigChange({
+        activeTarget: nextTarget,
         ...(nextIntent?.kind === 'runtime-backed-provider'
           ? { runtimeBackedProviderSelection: nextIntent }
           : {
@@ -4434,35 +4545,25 @@ export default function Chat({
       });
       if (!persisted) return;
 
-      // Update local state only after the snapshot write succeeds. The model-push
-      // effect is state-driven, so this prevents pushing a model that failed to
-      // persist as the session authority.
+      setInPlaceActiveTarget(nextTarget);
       setSelectedProviderId(providerId);
-      if (model) {
-        setSelectedModel(model);
-        if (nextIntent?.kind === 'runtime-backed-provider') {
-          setRuntimeModel(nextIntent.model);
-        }
+      setSelectedModel(model);
+      if (nextIntent?.kind === 'runtime-backed-provider') {
+        setRuntimeModel(nextIntent.model);
       }
-
-      // Suppress the deferred provider-change useEffect — we've already set the correct model
       providerInitRef.current = true;
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed deps; messagesRef avoids dep on messages array
     [
       tabId,
       currentRuntime,
       currentRuntimeSource,
       effectiveSelectedProviderId,
       selectedModel,
+      reasoningEffort,
       providers,
-      currentProviderForHistory?.id,
-      currentProviderForHistory?.type,
-      currentProviderForHistory?.config.baseUrl,
-      currentProviderForHistory?.apiProtocol,
-      currentProviderForHistory?.subscriptionAuth,
-      currentProviderExecutionIntent,
-      builtinSnapshotProviderHistoryUnknown,
+      currentProviderForHistory,
+      inPlaceActiveTarget,
+      antigravityCatalog.models,
       effectivePermissionMode,
       persistTabConfigChange,
       guardCronConfigMutation,
@@ -4476,19 +4577,14 @@ export default function Chat({
     [handleProviderChange],
   );
 
-  // Handle model change with analytics tracking.
-  // Dual-write per PRD v0.1.69 §4.3 rule 2 "写 Session + 向上写 Agent": owned sessions
-  // snapshot the new model locally so this session persists the choice; project + agent
-  // also get written so FUTURE new sessions / Bots / Crons inherit the latest preference.
+  // Handle model change in place (dual-write snapshot + agent defaults + activeTarget).
   const handleModelChange = useCallback(
     async (model: string) => {
       if (guardCronConfigMutation()) return;
-      // Skip if selecting the same model
       if (selectedModel === model) {
         return;
       }
 
-      // Track model_switch event
       track('model_switch', {
         source: 'desktop',
         tab_id: tabId,
@@ -4498,36 +4594,29 @@ export default function Chat({
         model,
       });
 
-      const nextIntent = buildProviderExecutionIntent(
-        currentProviderForHistory,
-        model,
-      );
-      const canResumeProviderHistory = canResumeProviderHistoryForSwitch({
-        currentIntent: currentProviderExecutionIntent,
-        nextIntent,
-        currentProviderEnv: currentProviderForHistory
-          ? toProviderHistoryEnv(currentProviderForHistory, selectedModel)
-          : undefined,
-        nextProviderEnv: currentProviderForHistory
-          ? toProviderHistoryEnv(currentProviderForHistory, model)
-          : undefined,
-        legacyCurrentProviderUnknown: builtinSnapshotProviderHistoryUnknown,
-      });
       const currentProviderId =
-        effectiveSelectedProviderId ?? currentProvider?.id;
-      if (
-        !canResumeProviderHistory &&
-        (messagesRef.current.length > 0 ||
-          isRuntimeBackedIntent(currentProviderExecutionIntent) ||
-          isRuntimeBackedIntent(nextIntent)) &&
-        currentProviderId
-      ) {
-        setPendingProviderSwitch({ providerId: currentProviderId, model });
+        inPlaceActiveTarget?.providerId ??
+        effectiveSelectedProviderId ??
+        currentProvider?.id;
+      if (!currentProviderId) return;
+
+      if (currentProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        await handleProviderChange(ANTIGRAVITY_CLI_PROVIDER_ID, model);
         return;
       }
 
-      if (!currentProviderId) return;
+      const providerRecord =
+        providers.find((p) => p.id === currentProviderId) ??
+        currentProviderForHistory;
+      const nextIntent = buildProviderExecutionIntent(providerRecord, model);
+      const nextTarget = buildExecutionTargetFromModelSelection({
+        providerId: currentProviderId,
+        model,
+        reasoningEffort,
+      });
+
       const persisted = await persistTabConfigChange({
+        activeTarget: nextTarget,
         ...(nextIntent?.kind === 'runtime-backed-provider'
           ? { runtimeBackedProviderSelection: nextIntent }
           : {
@@ -4537,27 +4626,25 @@ export default function Chat({
         permissionMode: effectivePermissionMode,
       });
       if (!persisted) return;
+      setInPlaceActiveTarget(nextTarget);
       setSelectedModel(model);
       if (nextIntent?.kind === 'runtime-backed-provider') {
         setRuntimeModel(nextIntent.model);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- narrowed deps; currentProvider fields cover toProviderHistoryEnv inputs
     [
       tabId,
       currentRuntime,
       currentRuntimeSource,
       selectedModel,
-      currentProviderForHistory?.id,
-      currentProviderForHistory?.type,
-      currentProviderForHistory?.config.baseUrl,
-      currentProviderForHistory?.apiProtocol,
-      currentProviderForHistory?.subscriptionAuth,
-      currentProviderExecutionIntent,
+      reasoningEffort,
+      providers,
+      currentProviderForHistory,
+      inPlaceActiveTarget?.providerId,
       effectiveSelectedProviderId,
       currentProvider?.id,
-      builtinSnapshotProviderHistoryUnknown,
       effectivePermissionMode,
+      handleProviderChange,
       persistTabConfigChange,
       guardCronConfigMutation,
     ],
@@ -4753,10 +4840,9 @@ export default function Chat({
     ? permissionMode
     : effectivePermissionMode;
 
-  const livePermissionMode = useEffectivePermissionMode(
-    currentRuntime === 'antigravity' && Boolean(sessionId) && !isPendingSessionId(sessionId), sessionId, inputChromePermissionMode,
-    isLoading, apiGet,
-  );
+  // Phase 1A/3A: Antigravity permission switches apply without process restart;
+  // do not poll or show the legacy restart-pending indicator.
+  const livePermissionMode = undefined;
 
   const {
     target: questionTarget,
@@ -6631,6 +6717,51 @@ export default function Chat({
                     }
                   }
                 }
+                const isAntigravityActiveForBanner =
+                  currentRuntime === 'antigravity' ||
+                  inPlaceActiveTarget?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
+                const isQuotaExhausted = isAntigravityQuotaExhaustedError(
+                  agentError,
+                  isAntigravityActiveForBanner,
+                );
+                if (isQuotaExhausted) {
+                  return (
+                    <div
+                      data-chat-agent-error-banner
+                      data-antigravity-quota-error
+                      className="relative z-10 flex-shrink-0 border-b border-[var(--line)] bg-[var(--paper-inset)] px-4 py-2 text-xs leading-5 text-[var(--ink)]"
+                    >
+                      <div className="mx-auto flex max-w-3xl items-center gap-2.5">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full bg-[var(--error)]"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium text-[var(--ink)]">
+                          {t('shell.agentError.antigravityQuotaExhausted')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            chatInputRef.current?.openModelMenu?.();
+                          }}
+                          className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                        >
+                          {t('input.switchModel')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAgentError(null)}
+                          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink-muted)]"
+                          title={t('shell.common.close')}
+                          aria-label={t('shell.common.close')}
+                        >
+                          <CloseIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
                 const canRetry = !!lastUserMsg && !isLoading && (
                   lastUserMsg.deliveryStatus === 'failed' || currentRuntime !== 'antigravity'
                 );
@@ -6911,17 +7042,16 @@ export default function Chat({
               }
               onProviderChange={handleProviderChange}
               selectedModel={
-                      inputUsesExternalRuntimeControls
-                        ? runtimeModel
-                        : selectedModel
+                inPlaceActiveTarget
+                  ? inPlaceActiveTarget.modelId
+                  : inputUsesExternalRuntimeControls
+                    ? runtimeModel
+                    : selectedModel
               }
-              onBuiltinModelSelect={
-                inputUsesExternalRuntimeControls
-                  ? undefined
-                  : handleBuiltinModelSelect
-              }
+              activeProviderGroupId={inPlaceActiveTarget?.providerId}
+              onBuiltinModelSelect={handleBuiltinModelSelect}
               onModelChange={
-                inputUsesExternalRuntimeControls
+                inputUsesExternalRuntimeControls && !inPlaceActiveTarget
                   ? handleRuntimeModelChange
                   : handleModelChange
               }
@@ -7012,6 +7142,16 @@ export default function Chat({
               runtimeModelsLoading={isConnected && runtimeModelsLoading && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
               runtimeModelsError={isConnected && runtimeModelsError && (currentRuntime === 'codex' || currentRuntime === 'antigravity')}
               onRuntimeModelsRetry={retryRuntimeModels}
+              antigravityCatalog={{
+                readiness: antigravityCatalog.readiness,
+                models: antigravityCatalog.models,
+                version: antigravityCatalog.version,
+                loading: antigravityCatalog.loading,
+                error: antigravityCatalog.error,
+                onRetry: antigravityCatalog.refresh,
+                onLogin: () => handleAntigravityTerminalAction('login'),
+                onUpdate: () => handleAntigravityTerminalAction('update'),
+              }}
               runtimeSupportsImageInput={currentRuntime === 'antigravity' ? systemInitInfo?.supportsImageInput : undefined}
               runtimePermissionModes={
                 inputUsesExternalRuntimeControls
@@ -7406,6 +7546,12 @@ export default function Chat({
                     isVisible={
                       splitPanelVisible && splitActiveView === 'terminal'
                     }
+                    pendingCommand={pendingTerminalCommand}
+                    onPendingCommandDispatched={(dispatchedId) => {
+                      setPendingTerminalCommand((prev) =>
+                        prev && prev.id === dispatchedId ? null : prev,
+                      );
+                    }}
                     onTerminalCreated={(id) => {
                       setTerminalId(id);
                       setTerminalAlive(true);
@@ -7415,6 +7561,12 @@ export default function Chat({
                       setTerminalAlive(false);
                       setTerminalPinned(false);
                       setTerminalId(null);
+                      if (antigravityTerminalRefreshPendingRef.current) {
+                        antigravityTerminalRefreshPendingRef.current = false;
+                        redetectRuntimes();
+                        setAntigravityCatalogRefreshTick((tick) => tick + 1);
+                        retryRuntimeModels();
+                      }
                       if (deadId) {
                         import('@tauri-apps/api/core').then(
                           ({ invoke: inv }) => {

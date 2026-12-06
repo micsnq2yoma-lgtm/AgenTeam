@@ -6,6 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import {
+  forwardRef,
   useContext,
   useLayoutEffect,
   useState,
@@ -111,20 +112,24 @@ vi.mock("@/config/configService", async (original) => ({
 vi.mock("@/config/useConfigData", () => ({ useConfigData: () => mocks.config }));
 vi.mock("@/components/SimpleChatInput", async (importOriginal) => {
   const { default: Composer } = await importOriginal<typeof import("@/components/SimpleChatInput")>();
-  return {
-    default: (props: ComponentProps<typeof SimpleChatInput>) => {
+  const MockSimpleChatInput = forwardRef<
+    import("@/components/SimpleChatInput").SimpleChatInputHandle,
+    ComponentProps<typeof SimpleChatInput>
+  >(function MockSimpleChatInput(props, ref) {
+    useLayoutEffect(() => {
       mocks.input = props;
-      if (mocks.realPicker) return <ImagePreviewProvider><Composer {...props} /></ImagePreviewProvider>;
-      return (
-        <div>
-          <output data-testid="model">{props.selectedModel}</output>
-          <output data-testid="provider">{props.provider?.id}</output>
-          <output data-testid="permission">{props.permissionMode}</output>
-          <button onClick={() => void props.onSend("follow-up")}>Send</button>
-        </div>
-      );
-    },
-  };
+    });
+    if (mocks.realPicker) return <ImagePreviewProvider><Composer {...props} ref={ref} /></ImagePreviewProvider>;
+    return (
+      <div>
+        <output data-testid="model">{props.selectedModel}</output>
+        <output data-testid="provider">{props.provider?.id}</output>
+        <output data-testid="permission">{props.permissionMode}</output>
+        <button onClick={() => void props.onSend("follow-up")}>Send</button>
+      </div>
+    );
+  });
+  return { default: MockSimpleChatInput };
 });
 vi.mock("@/components/DirectoryPanel", () => ({ default: () => null }));
 vi.mock("@/components/MessageList", () => ({ default: () => null }));
@@ -225,6 +230,7 @@ function Harness({
   metadata = null,
   connected = true,
   sessionId = "session-selection",
+  agentError = null,
   ...props
 }: Partial<ComponentProps<typeof Chat>> & {
   runtime?: RuntimeType;
@@ -232,6 +238,7 @@ function Harness({
   metadata?: SessionMetadata | null;
   connected?: boolean;
   sessionId?: string;
+  agentError?: string | null;
 }) {
   const defaults = useContext(TabContext);
   const [sessionMeta, setSessionMeta] = useState(metadata);
@@ -248,6 +255,7 @@ function Harness({
           sessionId,
           sessionRuntime: runtime,
           sessionRuntimeSource: source,
+          agentError,
           sessionMeta,
           setSessionMeta,
           isConnected: connected,
@@ -324,20 +332,92 @@ beforeEach(() => {
 });
 
 describe("Chat execution selection (#685)", () => {
-  it("opens the new-session confirmation only on selection and retains the original conversation on cancel", async () => {
+  it("switches across engines in place without opening a new-session confirmation dialog", async () => {
     mocks.realPicker = true;
-    render(<Harness metadata={ownedMetadata()} />);
+    render(<Harness metadata={ownedMetadata()} sidecarConfigDisposition="push" />);
     const trigger = await screen.findByTitle('切换模型');
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('button', { name: 'API' }));
-    expect(screen.queryByRole('button', { name: '取消' })).toBeNull();
     fireEvent.click(screen.getByTitle('explicit-api-model'));
-    fireEvent.click(await screen.findByRole('button', { name: '取消' }));
-    expect(trigger).toHaveTextContent(chosenModel);
-    expect(mocks.patchSession).not.toHaveBeenCalled();
-    expect(mocks.patchProject).not.toHaveBeenCalled();
+    await waitFor(() => expect(trigger).toHaveTextContent('explicit-api-model'));
+    expect(screen.queryByRole('button', { name: '新建会话' })).toBeNull();
+    expect(mocks.patchSession).toHaveBeenCalledWith(
+      'session-selection',
+      expect.objectContaining({
+        providerId: 'old-api',
+        model: 'explicit-api-model',
+        activeTarget: expect.objectContaining({
+          executor: 'claude-sdk',
+          providerId: 'old-api',
+          modelId: 'explicit-api-model',
+        }),
+      }),
+      { type: 'tab', id: 'tab-selection' },
+    );
+    expect(mocks.post).toHaveBeenCalledWith(
+      '/api/session/active-target',
+      expect.objectContaining({
+        sessionId: 'session-selection',
+        target: expect.objectContaining({
+          executor: 'claude-sdk',
+          providerId: 'old-api',
+          modelId: 'explicit-api-model',
+        }),
+      }),
+    );
+  });
+
+  it("switches in place to an Antigravity family and clears effort for 0-tier Orchestrator models", async () => {
+    mocks.realPicker = true;
+    const get = mocks.get.getMockImplementation()!;
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/runtime/models?type=antigravity')) {
+        return {
+          models: [
+            { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+            { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+            { value: 'gemini-pro-orchestrator', displayName: 'Gemini Pro Orchestrator' },
+          ],
+        };
+      }
+      return get(path);
+    });
+    render(<Harness metadata={ownedMetadata()} sidecarConfigDisposition="push" />);
+    const trigger = await screen.findByTitle('切换模型');
     fireEvent.click(trigger);
-    expect(screen.getByRole('button', { current: true })).toHaveTextContent(chosenModel);
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByTitle('Gemini Pro Orchestrator'));
+    await waitFor(() => expect(trigger).toHaveTextContent('Gemini Pro Orchestrator'));
+    expect(screen.queryByRole('button', { name: '新建会话' })).toBeNull();
+    expect(mocks.patchSession).toHaveBeenCalledWith(
+      'session-selection',
+      expect.objectContaining({
+        activeTarget: expect.objectContaining({
+          executor: 'agy-acp',
+          providerId: 'antigravity-cli',
+          modelId: 'gemini-pro-orchestrator',
+          runtimeSource: 'system-cli',
+        }),
+        reasoningEffort: 'default',
+      }),
+      { type: 'tab', id: 'tab-selection' },
+    );
+  });
+
+  it("shows one-line Antigravity quota exhausted error with Switch Model CTA that opens GroupedModelList", async () => {
+    mocks.realPicker = true;
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        agentError="HTTP 429 RESOURCE_EXHAUSTED: Antigravity quota exceeded"
+        sidecarConfigDisposition="push"
+      />,
+    );
+    expect(await screen.findByText('Antigravity 额度已用尽')).toBeVisible();
+    const switchBtn = screen.getByRole('button', { name: '切换模型' });
+    fireEvent.click(switchBtn);
+    expect(await screen.findByRole('button', { name: 'API' })).toBeVisible();
   });
 
   it.each(["mimo-v2.5", "gpt-6.1"])(

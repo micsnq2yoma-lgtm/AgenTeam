@@ -1,0 +1,75 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
+import { AntigravityCliProviderCard } from './AntigravityCliProviderCard';
+
+describe('AntigravityCliProviderCard', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+
+  it('renders minimal not_installed state with status badge and Install button only', () => {
+    const onAction = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{ readiness: 'not_installed', models: [] }}
+        onRefresh={vi.fn()}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByText('Antigravity CLI')).toBeVisible();
+    expect(screen.getByText('未安装')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '安装' }));
+    expect(onAction).toHaveBeenCalledWith('install');
+  });
+
+  it('renders warning needs-update badge and Update button for protocol_outdated', () => {
+    const onAction = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{ readiness: 'protocol_outdated', models: [], version: '0.1.0' }}
+        onRefresh={vi.fn()}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByText('需更新')).toBeVisible();
+    expect(screen.getByText('0.1.0')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '更新' }));
+    expect(onAction).toHaveBeenCalledWith('update');
+  });
+
+  it('renders not-signed-in badge and primary Login button for auth_required', () => {
+    const onAction = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{ readiness: 'auth_required', models: [] }}
+        onRefresh={vi.fn()}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByText('未登录')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '登录' }));
+    expect(onAction).toHaveBeenCalledWith('login');
+  });
+
+  it('renders ready state with folded family names and refresh trigger', () => {
+    const onRefresh = vi.fn();
+    render(
+      <AntigravityCliProviderCard
+        catalog={{
+          readiness: 'ready',
+          version: '1.2.0',
+          models: [
+            { value: 'gemini-4-neon', displayName: 'Gemini 4 Neon' },
+            { value: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' },
+          ],
+        }}
+        onRefresh={onRefresh}
+      />,
+    );
+    expect(screen.getByText('已就绪')).toBeVisible();
+    expect(screen.getByText('Gemini 4 Neon, Gemini 4 Carbon')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(onRefresh).toHaveBeenCalledOnce();
+  });
+});

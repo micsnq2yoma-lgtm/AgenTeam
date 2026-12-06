@@ -24,7 +24,7 @@ import {
   type SubscriptionQuotaProvider,
   type SubscriptionQuotaReading,
 } from '../../shared/subscriptionQuota';
-import { formatAge, formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
+import { formatAge, formatResetIn, percentText, quotaWindowLabel, sanitizeQuotaReading } from './SubscriptionQuotaIndicator';
 import { LoaderIcon } from '@/components/icons';
 import { useLiveQuotaRefresh } from '@/hooks/useLiveQuotaRefresh';
 import Popover from './ui/Popover';
@@ -162,15 +162,17 @@ function UnifiedSingleRing({
 
 function QuotaWindowBarRow({ reading, now }: { reading: SubscriptionQuotaReading; now: number }) {
   const { t } = useTranslation('app');
-  const severity = quotaSeverity(reading, now);
-  const percent = percentText(reading);
+  const cleanReading = sanitizeQuotaReading(reading);
+  const severity = quotaSeverity(cleanReading, now);
+  const percent = percentText(cleanReading);
+  const resetAt = cleanReading.resetsAt;
   const detail = severity === 'stale'
     ? t('subscriptionQuota.staleWindow')
     : [
-        percent ?? (reading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
-        reading.resetsAt !== null ? formatResetIn(reading.resetsAt, now, t) : null,
+        percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
+        resetAt !== null ? formatResetIn(resetAt, now, t) : null,
       ].filter(Boolean).join(' · ');
-  const width = severity === 'stale' ? 0 : Math.min(100, reading.utilization ?? (reading.status === 'rejected' ? 100 : 0));
+  const width = severity === 'stale' ? 0 : Math.min(100, cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0));
 
   return (
     <li className="flex flex-col gap-[5px]">
@@ -238,7 +240,8 @@ function UnifiedUsageRingView({
   // Read the quota live while the card is open (see subscription_quota.md).
   const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider);
 
-  const tightestQuota = quotaProvider ? tightestQuotaReading(readings, quotaProvider, now) : null;
+  const cleanReadings = readings.map(sanitizeQuotaReading);
+  const tightestQuota = quotaProvider ? tightestQuotaReading(cleanReadings, quotaProvider, now) : null;
   const hasContext = !!contextUsage;
   const hasQuota = !!tightestQuota;
 
@@ -258,7 +261,7 @@ function UnifiedUsageRingView({
   // Only the subscription this session draws on; other providers' quotas are
   // not shown here (they say nothing about whether this session can continue).
   const primaryGroup = hasQuota && quotaProvider
-    ? quotaProvidersByPressure(readings.filter(r => r.provider === quotaProvider), now)[0] ?? null
+    ? quotaProvidersByPressure(cleanReadings.filter(r => r.provider === quotaProvider), now)[0] ?? null
     : null;
   const latestObserved = primaryGroup
     ? Math.max(...primaryGroup.windows.map(w => w.observedAt))

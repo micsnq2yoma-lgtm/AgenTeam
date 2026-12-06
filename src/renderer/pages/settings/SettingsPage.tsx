@@ -109,6 +109,9 @@ import {
 } from '@/config/configService';
 import { useConfig } from '@/hooks/useConfig';
 import { SubscriptionProviderInfo } from './components/SubscriptionProviderInfo';
+import { AntigravityCliProviderCard } from './components/AntigravityCliProviderCard';
+import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useHelperAgentModelDefaults } from '@/hooks/useHelperAgentModelDefaults';
 import { useAutostart } from '@/hooks/useAutostart';
 import { getBuildVersions } from '@/utils/debug';
@@ -3054,6 +3057,12 @@ export default function Settings({
   };
 
   // providers from useConfig includes both preset and custom providers
+  const runtimeDetection = useRuntimeDetections();
+  const antigravityCliCatalog = useAntigravityCatalog({
+    detection: runtimeDetection.detections.antigravity,
+    enabled: activeSection === 'providers' && runtimeDetection.detections.antigravity.installed,
+    onRedetect: runtimeDetection.retry,
+  });
   const showCliProxy = shouldShowCliProxyProvider(cliProxy.status);
   const allProviders = useMemo(() => providers.filter(provider =>
     provider.id !== ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID || showCliProxy), [providers, showCliProxy]);
@@ -4742,6 +4751,16 @@ export default function Settings({
 
             {/* Provider list */}
             <div className="grid grid-cols-2 gap-4">
+              <AntigravityCliProviderCard
+                catalog={{
+                  readiness: antigravityCliCatalog.readiness,
+                  models: antigravityCliCatalog.models,
+                  version: antigravityCliCatalog.version,
+                  loading: antigravityCliCatalog.loading,
+                  error: antigravityCliCatalog.error,
+                }}
+                onRefresh={antigravityCliCatalog.refresh}
+              />
               {visibleProviders.map((provider) =>
                 provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID ? (
                   renderManagedCodexProviderCard(provider)

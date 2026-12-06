@@ -30,6 +30,7 @@ import {
   type RuntimeBackedProviderIdentity,
 } from '@/../shared/providerExecution';
 import type { OfficialToolId } from '@/../shared/official-tools';
+import type { ExecutionTarget } from '@/../shared/executionTarget';
 
 export interface BuiltinModelSelection {
   providerId: string;
@@ -62,6 +63,8 @@ export interface InputOptionFields {
   runtimeBackedProviderSelection?: RuntimeBackedProviderIdentity;
   /** Existing Session execution context, not an instruction to change provider/model defaults. */
   runtimeBackedProviderContext?: RuntimeBackedProviderIdentity;
+  /** Unified in-place execution target (ISS-002 Phase 3A). */
+  activeTarget?: ExecutionTarget;
   /** Permission mode — split between `agent.permissionMode` (builtin) and
    *  `agent.runtimeConfig.permissionMode` (external) at the storage layer. */
   permissionMode?: PermissionMode | string;
@@ -138,6 +141,9 @@ export interface PersistInputOptionParams {
   pushRuntimeConfigToSidecar?: (
     runtimeConfig: Pick<RuntimeConfig, 'model' | 'permissionMode' | 'reasoningEffort'>,
   ) => Promise<unknown>;
+
+  /** Live sidecar push for in-place cross-engine `activeTarget` updates (ISS-002). */
+  pushActiveTargetToSidecar?: (target: ExecutionTarget) => Promise<unknown>;
 }
 
 /** Subset of the session snapshot fields we touch. Defined here (not imported
@@ -146,6 +152,7 @@ export interface SessionSnapshotPatch {
   providerId?: string | null;
   providerRoute?: ProviderRoute | null;
   providerExecutionIdentity?: RuntimeBackedProviderIdentity | null;
+  activeTarget?: ExecutionTarget | null;
   model?: string | null;
   /** #324 — persisted literally (incl. 'default', which meaningfully pins the
    *  session back to default over a non-default agent value). */
@@ -313,6 +320,14 @@ export async function persistInputOptionChange(
     }
   }
 
+  if (params.pushActiveTargetToSidecar && params.fields.activeTarget !== undefined) {
+    try {
+      await params.pushActiveTargetToSidecar(params.fields.activeTarget);
+    } catch (e) {
+      errors.push(`sidecar activeTarget push: ${describe(e)}`);
+    }
+  }
+
   return { ok: errors.length === 0, errors, snapshotWriteFailed };
 }
 
@@ -328,7 +343,7 @@ function buildProjectPatch(
   if (fields.runtimeBackedProviderSelection !== undefined) {
     patch.providerId = fields.runtimeBackedProviderSelection.providerId;
     patch.model = fields.runtimeBackedProviderSelection.model;
-  } else if (!runtimeOwnsConfiguration && fields.builtinSelection !== undefined) {
+  } else if (fields.builtinSelection !== undefined) {
     patch.providerId = fields.builtinSelection.providerId;
     patch.model = fields.builtinSelection.model;
   } else if (fields.providerId !== undefined) {
@@ -367,7 +382,7 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
     patch.providerExecutionIdentity = fields.runtimeBackedProviderSelection;
     patch.model = fields.runtimeBackedProviderSelection.model;
     patch.providerEnvJson = null;
-  } else if (!runtimeOwnsConfiguration && fields.builtinSelection !== undefined) {
+  } else if (fields.builtinSelection !== undefined) {
     patch.providerId = fields.builtinSelection.providerId;
     patch.providerRoute = routeFromBuiltinSelection(fields.builtinSelection);
     patch.providerExecutionIdentity = null;
@@ -395,10 +410,10 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
   // builtin values.
   if (fields.runtimeBackedProviderSelection !== undefined) {
     patch.model = fields.runtimeBackedProviderSelection.model;
-  } else if (runtimeOwnsConfiguration) {
-    if (fields.runtimeModel !== undefined) patch.model = fields.runtimeModel;
   } else if (fields.builtinSelection !== undefined) {
     patch.model = fields.builtinSelection.model;
+  } else if (runtimeOwnsConfiguration) {
+    if (fields.runtimeModel !== undefined) patch.model = fields.runtimeModel;
   } else if (fields.builtinModel !== undefined) {
     patch.model = fields.builtinModel;
   }
@@ -413,6 +428,9 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
   // Effort is one snapshot field regardless of runtime (like snapshot.model).
   if (fields.reasoningEffort !== undefined) {
     patch.reasoningEffort = fields.reasoningEffort;
+  }
+  if (fields.activeTarget !== undefined) {
+    patch.activeTarget = fields.activeTarget;
   }
   if (fields.mcpEnabledServers !== undefined) {
     patch.mcpEnabledServers = fields.mcpEnabledServers;
