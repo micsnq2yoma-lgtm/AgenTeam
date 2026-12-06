@@ -933,7 +933,7 @@ class AntigravitySession implements RuntimeProcess {
     this.requestedPermissionMode = mode;
     const update = this.permissionUpdate.catch(() => {}).then(async () => {
       if (this.closing || this.exited || this.connection.signal.aborted) throw new Error("Antigravity CLI 正在停止");
-      if (this.requiresPermissionModeRestart(mode)) throw new Error("切换完全访问权限需要重新启动 Antigravity CLI");
+      if (this.requiresPermissionModeRestart(mode)) throw new Error("切换完全自主模式需要重新启动 Antigravity CLI");
       if (!this.skipPermissions) {
         await this.setOption("mode", mode === ANTIGRAVITY_FULL_ACCESS ? "accept-edits" : mode);
       }

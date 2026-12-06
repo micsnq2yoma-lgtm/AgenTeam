@@ -652,10 +652,12 @@
     "noRuntimeModels": "该 runtime 暂未提供模型列表。",
     "permissionModes": {
       "claude-code": {
+        "manual": "每次工具调用都需要确认",
         "default": "每次工具调用都需要确认",
         "plan": "规划模式，只读不执行",
         "acceptEdits": "自动接受文件编辑，其他需确认",
-        "bypassPermissions": "跳过所有权限确认"
+        "bypassPermissions": "跳过所有权限确认",
+        "dontAsk": "不弹出权限确认，未授权操作直接拒绝"
       },
       "builtin": {
         "auto": "默认模式，工具按需申请权限",
@@ -729,9 +731,9 @@
     "syncSuccess": "已同步到 Agent",
     "syncFailed": "同步失败：{{message}}",
     "syncTitle": "同步到 Agent",
-    "syncDangerTitle": "同步到 Agent（含完全自治）",
+    "syncDangerTitle": "同步到 Agent（含完全自主）",
     "syncMessage": "将该任务的模型 / 权限覆盖写回所属 Agent 的默认配置。这会影响之后新开的会话。确定继续？",
-    "syncDangerMessage": "此任务使用【完全自治 (fullAgency)】权限，同步后该 Agent 未来所有新会话都将默认跳过权限确认，可直接执行删改文件等破坏性操作。确认要把这个宽松权限设为 Agent 默认吗？",
+    "syncDangerMessage": "此任务使用【完全自主 (fullAgency)】权限，同步后该 Agent 未来所有新会话都将默认跳过权限确认，可直接执行删改文件等破坏性操作。确认要把这个宽松权限设为 Agent 默认吗？",
     "syncConfirm": "同步",
     "syncDangerConfirm": "仍然同步",
     "deleteTitle": "删除任务",

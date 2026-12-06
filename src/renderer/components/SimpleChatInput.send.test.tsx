@@ -450,8 +450,11 @@ describe('SimpleChatInput send paths', () => {
       expect(screen.queryByText('Manual')).not.toBeInTheDocument();
       expect(screen.queryByText('行动')).not.toBeInTheDocument();
       expect(screen.queryByText('规划模式')).not.toBeInTheDocument();
-      expect(screen.getByText('Bypass Permissions')).toBeInTheDocument();
-      expect(screen.getByText("Don't Ask")).toBeInTheDocument();
+      expect(screen.queryByText('Accept Edits')).not.toBeInTheDocument();
+      expect(screen.queryByText('Bypass Permissions')).not.toBeInTheDocument();
+      expect(screen.queryByText("Don't Ask")).not.toBeInTheDocument();
+      expect(screen.getByText('完全自主')).toBeInTheDocument();
+      expect(screen.getByText('拒绝未授权')).toBeInTheDocument();
     }
   });
 
@@ -467,10 +470,10 @@ describe('SimpleChatInput send paths', () => {
     await i18n.changeLanguage('en-US');
     try {
       renderInput({ mode: 'launcher', runtime: 'builtin', permissionMode: 'auto' });
-      const trigger = screen.getByRole('button', { name: 'Ask for approval' });
-      expect(trigger).toHaveAttribute('aria-label', 'Ask for approval');
+      const trigger = screen.getByRole('button', { name: 'Ask' });
+      expect(trigger).toHaveAttribute('aria-label', 'Ask');
       expect(trigger).toHaveClass('min-w-0');
-      expect(within(trigger).getByText('Ask for approval')).toHaveClass('truncate');
+      expect(within(trigger).getByText('Ask')).toHaveClass('truncate');
 
       fireEvent.click(trigger);
       expect(await screen.findByText('Session mode')).toBeInTheDocument();
@@ -507,11 +510,11 @@ describe('SimpleChatInput send paths', () => {
     const onPermissionModeChange = vi.fn();
     renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
       permissionMode: 'plan' as PermissionMode, onPermissionModeChange });
-    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('规划');
+    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('规划模式');
     for (const choice of ANTIGRAVITY_PERMISSION_MODES.filter(mode => !mode.hidden)) {
       await user.click(screen.getByTitle('切换执行模式'));
       expect(screen.queryByText('Default')).not.toBeInTheDocument();
-      expect(screen.getAllByText('规划')).toHaveLength(1);
+      expect(screen.getAllByText('规划模式')).toHaveLength(1);
       expect(screen.getByText(choice.description)).toBeInTheDocument();
       await user.click(screen.getByText(choice.label));
       expect(onPermissionModeChange).toHaveBeenLastCalledWith(choice.value);
@@ -523,13 +526,107 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     const onPermissionModeChange = vi.fn();
     renderInput({ runtime: 'codex', runtimePermissionModes: CODEX_PERMISSION_MODES, permissionMode: 'suggest' as PermissionMode, onPermissionModeChange });
-    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('Suggest');
+    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('规划模式');
     await user.click(screen.getByTitle('切换执行模式'));
     expect(screen.getByText('请求批准')).toBeInTheDocument();
-    expect(screen.getByText('完全访问权限')).toBeInTheDocument();
-    expect(screen.getAllByText('Suggest')).toHaveLength(1);
-    await user.click(screen.getByText('帮我批准'));
+    expect(screen.getByText('完全自主')).toBeInTheDocument();
+    expect(screen.queryByText('Suggest')).not.toBeInTheDocument();
+    expect(screen.getAllByText('规划模式')).toHaveLength(1);
+    await user.click(screen.getByText('智能批准'));
     expect(onPermissionModeChange).toHaveBeenCalledWith('full-auto');
+  });
+
+  it.each([
+    {
+      runtime: 'builtin' as const,
+      modes: undefined,
+      initial: 'plan',
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      expected: [['auto', '请求批准'], ['plan', '规划模式'], ['fullAgency', '完全自主']],
+    },
+    {
+      runtime: 'builtin' as const,
+      modes: undefined,
+      initial: 'plan',
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      expected: [['auto', 'Ask'], ['plan', 'Plan'], ['fullAgency', 'Full Auto']],
+    },
+    {
+      runtime: 'antigravity' as const,
+      modes: ANTIGRAVITY_PERMISSION_MODES,
+      initial: 'plan',
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      expected: [['accept-edits', '请求批准'], ['auto', '智能批准'], ['dangerously-skip-permissions', '完全自主']],
+    },
+    {
+      runtime: 'antigravity' as const,
+      modes: ANTIGRAVITY_PERMISSION_MODES,
+      initial: 'plan',
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      expected: [['accept-edits', 'Ask'], ['auto', 'Auto'], ['dangerously-skip-permissions', 'Full Auto']],
+    },
+    {
+      runtime: 'claude-code' as const,
+      modes: CC_PERMISSION_MODES,
+      initial: 'plan',
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      expected: [['acceptEdits', '请求批准'], ['bypassPermissions', '完全自主'], ['dontAsk', '拒绝未授权']],
+    },
+    {
+      runtime: 'claude-code' as const,
+      modes: CC_PERMISSION_MODES,
+      initial: 'plan',
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      expected: [['acceptEdits', 'Ask'], ['bypassPermissions', 'Full Auto'], ['dontAsk', "Don't Ask"]],
+    },
+    {
+      runtime: 'codex' as const,
+      modes: CODEX_PERMISSION_MODES,
+      initial: 'suggest',
+      locale: 'zh-CN' as const,
+      triggerTitle: '切换执行模式',
+      expected: [['auto-edit', '请求批准'], ['full-auto', '智能批准'], ['no-restrictions', '完全自主']],
+    },
+    {
+      runtime: 'codex' as const,
+      modes: CODEX_PERMISSION_MODES,
+      initial: 'suggest',
+      locale: 'en-US' as const,
+      triggerTitle: 'Switch execution mode',
+      expected: [['auto-edit', 'Ask'], ['full-auto', 'Auto'], ['no-restrictions', 'Full Auto']],
+    },
+  ] as const)('unifies visible permission labels in $locale for $runtime while keeping native values', async ({ runtime, modes, initial, locale, triggerTitle, expected }) => {
+    const language = i18n.language;
+    const user = userEvent.setup();
+    try {
+      await i18n.changeLanguage(locale);
+      const onPermissionModeChange = vi.fn();
+      renderInput({
+        runtime,
+        runtimePermissionModes: modes,
+        permissionMode: initial as PermissionMode,
+        onPermissionModeChange,
+      });
+      for (const [value, label] of expected) {
+        await user.click(screen.getByTitle(triggerTitle));
+        const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const options = screen.getAllByRole('button', { name: new RegExp(`^${escaped}`) })
+          .filter(btn => btn.getAttribute('title') !== triggerTitle);
+        expect(options).toHaveLength(1);
+        await user.click(options[0]);
+        if (value !== initial) {
+          expect(onPermissionModeChange).toHaveBeenLastCalledWith(value);
+        }
+      }
+    } finally {
+      await act(async () => { await i18n.changeLanguage(language); });
+    }
   });
 
   it.each(['chat', 'launcher'] as const)('keeps the scheduled-task action inside the animated plus menu in %s mode', async (mode) => {
@@ -1383,7 +1480,7 @@ describe('SimpleChatInput send paths', () => {
     expect(onPermissionModeChange).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab', shiftKey: true });
     expect(onPermissionModeChange).toHaveBeenCalledWith('dangerously-skip-permissions');
-    expect(screen.getByText(/完全访问权限允许 Antigravity/)).toBeInTheDocument();
+    expect(screen.getByText(/完全自主允许 Antigravity/)).toBeInTheDocument();
   });
 
   it('does not show the custom model service row for user-managed CLI runtimes', async () => {
@@ -1428,7 +1525,7 @@ describe('SimpleChatInput send paths', () => {
 
     await user.click(screen.getByTitle('Switch execution mode'));
     expect(screen.getByText('Session mode')).toBeInTheDocument();
-    expect(screen.getAllByText('Ask for approval').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Ask').length).toBeGreaterThan(0);
     expect(screen.getByText('Work in the project; ask before using tools')).toBeInTheDocument();
   });
 
@@ -1795,8 +1892,8 @@ describe('SimpleChatInput send paths', () => {
 
 describe('Antigravity effective permission presentation', () => {
   it.each([
-    ['accept-edits', 'dangerously-skip-permissions', '请求批准', '完全访问权限'],
-    ['dangerously-skip-permissions', 'accept-edits', '完全访问权限', '请求批准'],
+    ['accept-edits', 'dangerously-skip-permissions', '请求批准', '完全自主'],
+    ['dangerously-skip-permissions', 'accept-edits', '完全自主', '请求批准'],
   ])('shows effective %s while %s is still pending and permits retrying the selection', async (effective, desired, activeLabel, desiredLabel) => {
     await i18n.changeLanguage('zh-CN');
     const change = vi.fn();
@@ -1815,9 +1912,9 @@ describe('Antigravity effective permission presentation', () => {
     renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
       isLoading: true, permissionMode: 'dangerously-skip-permissions' as PermissionMode, effectivePermissionMode: effective });
     const toolbar = screen.getByTitle('切换执行模式');
-    expect(toolbar).toHaveTextContent(effective === null ? '正在读取权限' : '完全访问权限');
+    expect(toolbar).toHaveTextContent(effective === null ? '正在读取权限' : '完全自主');
     expect(toolbar).not.toHaveTextContent('待生效');
-    if (effective === null) expect(toolbar).not.toHaveTextContent('完全访问权限');
+    if (effective === null) expect(toolbar).not.toHaveTextContent('完全自主');
   });
 });
 

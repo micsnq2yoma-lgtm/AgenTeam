@@ -957,9 +957,9 @@
       "runningChannelsHint": "Stop running Channels first"
     },
     "permission": {
-      "auto": "Ask for approval",
+      "auto": "Ask",
       "plan": "Plan",
-      "fullAgency": "Full autonomy",
+      "fullAgency": "Full Auto",
       "autoDescription": "Work in the project; ask before using tools",
       "planDescription": "Agent only researches information and discusses plans with you",
       "fullAgencyDescription": "Unrestricted computer and internet access; no approval needed"

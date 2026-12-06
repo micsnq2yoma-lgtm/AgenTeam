@@ -6,7 +6,7 @@ import type { RuntimeProcess } from '../runtimes/types';
 describe('Codex native permission presets', () => {
   it('offers exactly the native three choices while preserving historical read-only sessions', () => {
     expect(CODEX_PERMISSION_MODES.map(mode => mode.label)).toEqual([
-      'Ask for approval', 'Approve for me', 'Full Access',
+      'Ask', 'Auto', 'Full Auto',
     ]);
     expect(projectPermissionModeForRuntime('suggest', 'codex')).toBe('suggest');
   });

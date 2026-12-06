@@ -56,13 +56,13 @@
     "permissionModeHeader": "会话模式",
     "agentSettings": "Agent 设置",
     "autonomyWarning": "自主行动已启用：Agent 可能做出不可挽回的操作，请谨慎使用",
-    "antigravityAutonomyWarning": "完全访问权限允许 Antigravity 在当前账户权限范围内操作文件和使用网络，无需审批。",
+    "antigravityAutonomyWarning": "完全自主允许 Antigravity 在当前账户权限范围内操作文件和使用网络，无需审批。",
     "toolsTitle": "使用工具",
     "toolsLabel": "工具",
     "permissionModeReading": "正在读取权限",
     "permissionModePending": "待生效",
-    "permissionModePendingDetail": "当前生效：{{current}}；已选择：{{selected}}，尚未生效，可重新选择以重试。启动时已开启完全访问权限的会话需在当前轮结束后收紧权限。",
-    "antigravityPermissionLive": "权限切换可立即生效，并重新评估待批准的工具请求。启动时已开启完全访问权限的会话需在当前轮结束后收紧权限。",
+    "permissionModePendingDetail": "当前生效：{{current}}；已选择：{{selected}}，尚未生效，可重新选择以重试。启动时已开启完全自主的会话需在当前轮结束后收紧权限。",
+    "antigravityPermissionLive": "权限切换可立即生效，并重新评估待批准的工具请求。启动时已开启完全自主的会话需在当前轮结束后收紧权限。",
     "runtimeConfigAfterCurrentTurn": "更改将在当前轮结束后生效。",
     "antigravityManagedTools": "由 Antigravity CLI 管理",
     "toolsHeader": "工具 (在此任务中启用)",
@@ -143,19 +143,19 @@
         "description": "自动批准工作区内的文件编辑，终端命令仍按权限规则处理"
       },
       "auto": {
-        "label": "帮我批准",
+        "label": "智能批准",
         "description": "自动批准文件编辑和安全命令，仅遇到不可逆操作时询问"
       },
       "dangerously-skip-permissions": {
-        "label": "完全访问权限",
+        "label": "完全自主",
         "description": "无需审批即可访问文件和网络"
       },
       "default": {
-        "label": "Default",
+        "label": "请求批准",
         "description": "按 Antigravity 的权限设置审批"
       },
       "plan": {
-        "label": "规划",
+        "label": "规划模式",
         "description": "先规划再执行"
       }
     },
@@ -165,7 +165,7 @@
         "description": "项目内行动，使用工具需审批"
       },
       "workspace-autonomous": {
-        "label": "项目自主",
+        "label": "智能批准",
         "description": "项目内无限制，无需审批"
       },
       "full-autonomous": {
@@ -188,20 +188,28 @@
         "label": "自定义",
         "description": "用户自定义的权限规则"
       },
+      "manual": {
+        "label": "请求批准",
+        "description": "每次工具调用都需要确认"
+      },
       "default": {
-        "label": "Default",
+        "label": "请求批准",
         "description": "每次工具调用都需要确认"
       },
       "acceptEdits": {
-        "label": "Accept Edits",
+        "label": "请求批准",
         "description": "自动接受文件编辑，其他需确认"
       },
       "bypassPermissions": {
-        "label": "Bypass Permissions",
+        "label": "完全自主",
         "description": "跳过所有权限确认"
       },
+      "dontAsk": {
+        "label": "拒绝未授权",
+        "description": "不弹出权限确认，未授权操作直接拒绝"
+      },
       "suggest": {
-        "label": "Suggest",
+        "label": "规划模式",
         "description": "只读模式；仅信任的命令自动执行，其他需确认"
       },
       "auto-edit": {
@@ -209,11 +217,11 @@
         "description": "项目内自动执行；联网或修改外部文件时请求批准"
       },
       "full-auto": {
-        "label": "帮我批准",
+        "label": "智能批准",
         "description": "由 Codex 自动审查审批请求，仅潜在不安全操作需确认"
       },
       "no-restrictions": {
-        "label": "完全访问权限",
+        "label": "完全自主",
         "description": "无需审批即可访问文件和网络"
       }
     },
