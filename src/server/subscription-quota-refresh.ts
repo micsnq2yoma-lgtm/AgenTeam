@@ -70,15 +70,20 @@ export function createQuotaRefresher(deps: {
   };
 }
 
+let quotaReader: () => Promise<SubscriptionQuotaReading[] | null> = async () => null;
+
 /**
- * This Sidecar's refresher. The engine is loaded lazily so runtime modules can
- * trigger a refresh at turn end without an import cycle.
+ * The SessionEngine entry registers how to read through the live runtime, so
+ * runtime modules can trigger a refresh at turn end without importing the
+ * engine (which would be an import cycle).
  */
+export function setSubscriptionQuotaReader(read: () => Promise<SubscriptionQuotaReading[] | null>): void {
+  quotaReader = read;
+}
+
+/** This Sidecar's refresher. */
 export const refreshSubscriptionQuota = createQuotaRefresher({
-  read: async () => {
-    const { getSessionEngine } = await import('./session-engine');
-    return getSessionEngine().readSubscriptionQuota();
-  },
+  read: () => quotaReader(),
   report: reportSubscriptionQuota,
 });
 
