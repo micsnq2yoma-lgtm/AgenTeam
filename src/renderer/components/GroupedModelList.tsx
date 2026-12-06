@@ -120,7 +120,10 @@ export function GroupedModelList({
   const expanded = flat || browsed === undefined
     ? groups.find(group => group.id === preferred)?.id ?? groups[0]?.id
     : browsed;
-  const selected = groups.find(group => group.id === selectedGroupId)?.models.find(row => row.id === selectedModelId);
+  const isRowSelected = (rowId: string) =>
+    selectedModelId !== undefined
+    && (rowId === selectedModelId || rowId.toLowerCase() === selectedModelId.toLowerCase());
+  const selected = groups.find(group => group.id === selectedGroupId)?.models.find(row => isRowSelected(row.id));
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -206,7 +209,7 @@ export function GroupedModelList({
         const renderRows = () => (
           <>
             {group.notice}
-            {group.models.map(row => rowButton(row, open && group.id === selectedGroupId && row.id === selectedModelId))}
+            {group.models.map(row => rowButton(row, open && group.id === selectedGroupId && isRowSelected(row.id)))}
           </>
         );
         return (

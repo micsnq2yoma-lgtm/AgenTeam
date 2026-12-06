@@ -26,7 +26,14 @@ export function DefaultModelSetting({ selection, runtime, updateConfig }: Defaul
       label: `${provider.name} · ${model.modelName || model.model}`,
       selection: { providerId: provider.id, model: model.model },
     })));
-  const value = selection ? JSON.stringify([selection.providerId, selection.model]) : '';
+  const value = selection
+    ? (choices.find(
+        choice =>
+          choice.selection.providerId === selection.providerId
+          && (choice.selection.model === selection.model
+            || choice.selection.model.toLowerCase() === selection.model.toLowerCase()),
+      )?.value ?? JSON.stringify([selection.providerId, selection.model]))
+    : '';
   const options = [{ value: '', label: t('general.defaultModelAutomatic') }, ...choices];
 
   async function save(next: string) {

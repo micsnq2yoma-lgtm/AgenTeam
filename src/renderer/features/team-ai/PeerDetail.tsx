@@ -21,6 +21,7 @@ import {
 } from '@/components/icons';
 import { formatPastRelativeTime } from '@/i18n/format';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
+import { formatFallbackModelDisplayName } from '@/utils/modelDisplayName';
 import { copyPlainText } from '@/utils/clipboard';
 import type { TeamAction, TeamActionResult, TeamPeerConfig, TeamPeerProfile, TeamSessionState } from '@/../shared/teamAi';
 import type { RuntimeType } from '@/../shared/types/runtime';
@@ -177,7 +178,9 @@ function ConfigSection({ agentId, row, editable, note, run, confirm }: {
   const effort = config?.reasoningEffort ?? 'default';
   const effortLabel = t(`teamAi.efforts.${effort}`, { defaultValue: effort });
   const canManage = view?.tools.canManageExtensions ?? false;
-  const summary = config ? [runtimeName, model?.name ?? config.model ?? t('teamAi.defaultModel'), effortLabel,
+  const modelLabel = model?.name
+    ?? (config?.model ? formatFallbackModelDisplayName(config.model, config.runtime) : t('teamAi.defaultModel'));
+  const summary = config ? [runtimeName, modelLabel, effortLabel,
     canManage ? t('teamAi.toolsCount', { count: toolTotal(config) }) : t('teamAi.toolsExternal', { runtime: runtimeName })].join(' · ') : '';
 
   return (
@@ -227,7 +230,7 @@ function ConfigSection({ agentId, row, editable, note, run, confirm }: {
                 menuClassName="flex flex-col"
                 label={t('teamAi.model')}
                 disabled={!editable || view.models.length === 0}
-                value={<>{model?.name ?? config.model ?? t('teamAi.defaultModel')}{model && <span className="truncate text-xs text-[var(--ink-subtle)]">{model.group}</span>}</>}
+                value={<>{modelLabel}{model && <span className="truncate text-xs text-[var(--ink-subtle)]">{model.group}</span>}</>}
               >
                 {close => (
                   <GroupedModelList onDismiss={close}

@@ -43,6 +43,14 @@ import {
   isProviderModelCompatibleWithRuntime,
   projectProvidersForRuntime,
 } from '@/utils/runtimeProviderProjection';
+import {
+  findAntigravityRuntimeModel,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import {
+  resolveAntigravityModelDisplayName,
+  resolveProviderModelDisplayName,
+} from '@/utils/modelDisplayName';
 
 interface WorkspaceBasicsSectionProps {
   project: Project | undefined;
@@ -320,9 +328,11 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
         effectiveModel ?? selectedProvider.primaryModel,
       )
     : true;
-  const modelName = effectiveModel
-    ? (selectedProvider?.models?.find(m => m.model === effectiveModel)?.modelName || effectiveModel)
-    : (selectedProvider?.primaryModel || t('agentSettings.basics.notSet'));
+  const modelName = resolveProviderModelDisplayName(
+    selectedProvider,
+    effectiveModel ?? selectedProvider?.primaryModel,
+    t('agentSettings.basics.notSet'),
+  );
   const providerName = selectedProvider?.name || t('agentSettings.basics.defaultProvider');
 
   const openProviderSettings = useCallback(() => {
@@ -579,8 +589,11 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
         >
           <span className="truncate">
-            {antigravityCatalog.models.find(model => model.value === agentRuntimeConfig?.model)?.displayName
-              ?? agentRuntimeConfig?.model ?? t('agentSettings.basics.defaultModel')}
+            {resolveAntigravityModelDisplayName(
+              normalizeAntigravityRuntimeModels(antigravityCatalog.models),
+              agentRuntimeConfig?.model,
+              t('agentSettings.basics.defaultModel'),
+            )}
           </span>
           <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
         </button>
@@ -597,11 +610,18 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           <button type="button" aria-pressed={!agentRuntimeConfig?.model} onClick={() => handleAntigravityModelSelect()} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--accent)]/10">
             {t('agentSettings.basics.defaultModel')}
           </button>
-          {antigravityCatalog.models.map(model => (
-            <button key={model.value} type="button" aria-pressed={model.value === agentRuntimeConfig?.model} onClick={() => handleAntigravityModelSelect(model.value)} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--accent)]/10">
-              {model.displayName}
-            </button>
-          ))}
+          {(() => {
+            const normalizedAgyModels = normalizeAntigravityRuntimeModels(antigravityCatalog.models);
+            const selectedAgyValue = agentRuntimeConfig?.model
+              ? findAntigravityRuntimeModel(normalizedAgyModels, agentRuntimeConfig.model)?.value
+                ?? agentRuntimeConfig.model
+              : undefined;
+            return normalizedAgyModels.map(model => (
+              <button key={model.value} type="button" aria-pressed={model.value === selectedAgyValue} onClick={() => handleAntigravityModelSelect(model.value)} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--accent)]/10">
+                {model.displayName}
+              </button>
+            ));
+          })()}
         </Popover>
       </div>
       )}
