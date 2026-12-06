@@ -12,6 +12,11 @@ import type { SessionSnapshotPermissionPolicy } from '../utils/session-snapshot'
 import type { InboxAdmissionResult } from '../session-engine/types';
 import type { DispatchGuard } from '../session-core/turn-queue';
 import { buildSessionEventPrompt, buildTurnMeta } from './drain-handler';
+import {
+  parseSessionOverrideFields,
+  resolveRuntimeSessionOverrides,
+  type SessionReasoningEffortInput,
+} from './session-overrides';
 import type { PendingInboxMessage } from './types';
 
 export interface FreshSessionStartContext {
@@ -22,6 +27,9 @@ export interface FreshSessionStartContext {
   runtimeSource?: RuntimeSource;
   managedCodexProviderReady?: boolean;
   permissionPolicy?: SessionSnapshotPermissionPolicy;
+  titleOverride?: string;
+  modelOverride?: string;
+  reasoningEffortOverride?: SessionReasoningEffortInput | string;
 }
 
 export type FreshSessionInjector = (
@@ -37,6 +45,9 @@ export interface FreshSessionStartResponse {
   accepted: boolean | null;
   unconfirmed?: boolean;
   reason?: string;
+  title?: string;
+  model?: string;
+  reasoningEffort?: string;
 }
 
 async function rollbackPreparedSession(sessionId: string, messageId: string): Promise<string | undefined> {
@@ -73,6 +84,19 @@ export async function handleFreshSessionStart(
     return { accepted: false, reason: 'target Session metadata already exists' };
   }
 
+  const parsedOverrides = parseSessionOverrideFields({
+    ...(context.titleOverride !== undefined ? { title: context.titleOverride } : {}),
+    ...(context.modelOverride !== undefined ? { model: context.modelOverride } : {}),
+    ...(context.reasoningEffortOverride !== undefined
+      ? { reasoningEffort: context.reasoningEffortOverride }
+      : {}),
+  });
+  if (!parsedOverrides.ok) {
+    return { accepted: false, reason: parsedOverrides.message };
+  }
+  const { title: explicitTitle, model: modelOverride, reasoningEffort: reasoningEffortOverride } =
+    parsedOverrides.overrides;
+
   const origin = { kind: 'session-inbox', surface: 'session_send' } as const;
   const metadata = createMaterializedSessionMetadata({
     agentDir: context.workspacePath,
@@ -83,12 +107,48 @@ export async function handleFreshSessionStart(
     runtimeSourceOverride: context.runtimeSource,
     managedCodexProviderReady: context.managedCodexProviderReady,
     permissionPolicy: context.permissionPolicy,
-    title: deriveSessionTitle(message.text, 40) || 'New Chat',
+    title: explicitTitle ?? (deriveSessionTitle(message.text, 40) || 'New Chat'),
+    ...(explicitTitle ? { titleSource: 'user' as const } : {}),
     origin,
   });
+
+  if (modelOverride !== undefined || reasoningEffortOverride !== undefined) {
+    const effectiveRuntime = (metadata.runtime ?? context.runtime) as RuntimeType;
+    const resolvedOverrides = resolveRuntimeSessionOverrides({
+      runtime: effectiveRuntime,
+      currentModel: metadata.model,
+      currentReasoningEffort: metadata.reasoningEffort,
+      providerId: metadata.providerId,
+      providerExecutionIdentity: metadata.providerExecutionIdentity,
+      modelOverride,
+      reasoningEffortOverride,
+    });
+    if (!resolvedOverrides.ok) {
+      return { accepted: false, reason: resolvedOverrides.message };
+    }
+    if (resolvedOverrides.resolved.model !== undefined) {
+      metadata.model = resolvedOverrides.resolved.model;
+    }
+    if (resolvedOverrides.resolved.reasoningEffort !== undefined) {
+      metadata.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
+    }
+    if (resolvedOverrides.resolved.providerRoute !== undefined) {
+      metadata.providerRoute = resolvedOverrides.resolved.providerRoute;
+    }
+    if (resolvedOverrides.resolved.providerExecutionIdentity !== undefined) {
+      metadata.providerExecutionIdentity = resolvedOverrides.resolved.providerExecutionIdentity;
+    }
+  }
+
   metadata.materializationState = 'prepared';
   metadata.materializationSourceSessionId = message.messageId;
   await saveSessionMetadata(metadata);
+
+  const effectiveReceipt = {
+    ...(metadata.title ? { title: metadata.title } : {}),
+    ...(metadata.model ? { model: metadata.model } : {}),
+    ...(metadata.reasoningEffort ? { reasoningEffort: metadata.reasoningEffort } : {}),
+  };
 
   const beforeDispatch = Object.assign(
     async () => {
@@ -136,7 +196,7 @@ export async function handleFreshSessionStart(
     // Dispatch acceptance is the sole irreversible boundary. Adapter work may
     // still return an error after it has surfaced/persisted the accepted turn;
     // that is a terminal result for this Session, never a creation rejection.
-    if (acceptance.accepted) return { accepted: true };
+    if (acceptance.accepted) return { accepted: true, ...effectiveReceipt };
     if (result.terminationUnconfirmed) {
       return {
         accepted: null,
@@ -154,7 +214,16 @@ export async function handleFreshSessionStart(
   } catch (error) {
     const committed = getSessionMetadata(context.sessionId);
     if (committed && committed.materializationState !== 'prepared') {
-      return { accepted: true };
+      return {
+        accepted: true,
+        ...(committed.title ? { title: committed.title } : effectiveReceipt.title ? { title: effectiveReceipt.title } : {}),
+        ...(committed.model ? { model: committed.model } : effectiveReceipt.model ? { model: effectiveReceipt.model } : {}),
+        ...(committed.reasoningEffort
+          ? { reasoningEffort: committed.reasoningEffort }
+          : effectiveReceipt.reasoningEffort
+            ? { reasoningEffort: effectiveReceipt.reasoningEffort }
+            : {}),
+      };
     }
     const reason = error instanceof Error ? error.message : String(error);
     const rollbackError = await rollbackPreparedSession(context.sessionId, message.messageId);

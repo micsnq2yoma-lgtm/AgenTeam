@@ -8743,7 +8743,7 @@ describe('external SessionEngine with fake runtime', () => {
       ...options,
     }));
 
-    expect(result).toEqual({ accepted: true });
+    expect(result).toMatchObject({ accepted: true });
     await waitFor(() => harness.runtime.startSessionInitialMessages.length === 1, 'Inbox Runtime startup');
     expect(harness.runtime.effectivePermissionMode).toBe(permissionMode);
     expect(harness.engine.getSessionConfigSnapshot().permissionMode).toBe(permissionMode);

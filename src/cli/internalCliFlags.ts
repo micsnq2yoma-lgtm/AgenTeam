@@ -79,6 +79,7 @@ export const INTERNAL_CLI_FLAGS: Readonly<Record<string, readonly string[]>> = {
   "task/trigger/validate": ["checkpointFile","expect","id","workspacePath"],
   "thought/list": ["all","archived","kind","limit","query","tag"],
   "thought/create": ["content","contentFile"],
+  "session/update": ["sessionId","title","model","reasoningEffort","effort"],
   "session/state": ["sessionId"],
   "session/watches": [],
   "session/unwatch": ["all"],

@@ -477,7 +477,8 @@ Examples:
   agenteam agent show <agentId>                # identity + effective defaults
   agenteam agent network-diagnose --json      # protocol/devices/connection state
   agenteam session list --agent <agentId>      # recent reusable contexts
-  agenteam session start --agent <agentId> -p "review this" # fresh context
+  agenteam session start --agent <agentId> -p "review this" [--title <t>] [--model <m>] [--reasoning-effort <level>]
+  agenteam session update <sessionId> [--title <t>] [--model <m>] [--reasoning-effort <level>]
   agenteam session get <sessionId> --limit 5 --json
   agenteam agent archive <agent-id>
   agenteam agent unarchive <agent-id>
@@ -1227,6 +1228,15 @@ export function printResult(
     console.log(`  agent:   ${String(result.agentId ?? '(unknown)')}`);
     console.log(`  session: ${String(result.sessionId ?? '(unknown)')}`);
     console.log(`  message: ${String(result.messageId ?? '(unknown)')}`);
+    if (typeof result.title === 'string' && result.title) {
+      console.log(`  title:   ${result.title}`);
+    }
+    if (typeof result.model === 'string' && result.model) {
+      console.log(`  model:   ${result.model}`);
+    }
+    if (typeof result.reasoningEffort === 'string' && result.reasoningEffort) {
+      console.log(`  effort:  ${result.reasoningEffort}`);
+    }
     console.log('  state:   accepted; target is running asynchronously');
     if (result.replyBack === false) {
       console.log('  result:  one-way; AgenTeam will not push the target turn result back here.');
@@ -1235,6 +1245,25 @@ export function printResult(
     }
     console.log(`  follow-up: agenteam session send ${String(result.sessionId ?? '<sessionId>')} -p "<prompt>"`);
     console.log('  observation: start/send already return the result automatically; use watch for separately observed work.');
+    return;
+  }
+  if (group === 'session' && action === 'update') {
+    const session = (result.session as Record<string, unknown> | undefined) ?? {};
+    console.log(`✓ session updated ${String(session.id ?? '')}`.trim());
+    if (typeof session.title === 'string' && session.title) {
+      console.log(`  title:  ${session.title}`);
+    }
+    if (typeof session.model === 'string' && session.model) {
+      console.log(`  model:  ${session.model}`);
+    }
+    if (typeof session.reasoningEffort === 'string' && session.reasoningEffort) {
+      console.log(`  effort: ${session.reasoningEffort}`);
+    }
+    if (result.liveSynced === true) {
+      console.log('  sync:   applied to running Session');
+    } else {
+      console.log('  sync:   persisted; will apply on next turn or reopen');
+    }
     return;
   }
   if (group === 'runtime' && action === 'list') {
@@ -3377,7 +3406,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'task/run-now', 'task/rerun', 'task/trigger/validate', 'task/trigger/test', 'task/check-now',
   'task/reset-checkpoint', 'task/update', 'task/update-status', 'task/start', 'task/stop', 'task/runs', 'task/append-session', 'task/archive', 'task/delete',
   'thought/list', 'thought/create', 'record/list', 'record/create', 'record/get', 'record/delete',
-  'session/list', 'session/get', 'session/start', 'session/send', 'session/watch', 'session/state', 'session/watches', 'session/unwatch', 'agent/network-diagnose',
+  'session/list', 'session/get', 'session/start', 'session/update', 'session/send', 'session/watch', 'session/state', 'session/watches', 'session/unwatch', 'agent/network-diagnose',
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
@@ -4287,6 +4316,128 @@ function assertSupportedCronFlags(
     suggestion: 'Retry with only the documented Cron fields; unsupported flags are never ignored.',
     suggestedCommand: 'agenteam cron readme',
   });
+}
+
+const SESSION_OVERRIDE_EFFORT_VALUES = [
+  'default',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+const SESSION_TITLE_MAX_LEN = 120;
+
+function resolveSessionOverrideFlags(
+  flags: Record<string, unknown>,
+  commandLabel: 'session start' | 'session update',
+  requireAtLeastOne: boolean,
+): { title?: string; model?: string; reasoningEffort?: string } {
+  const out: { title?: string; model?: string; reasoningEffort?: string } = {};
+
+  if (flags.title !== undefined) {
+    if (typeof flags.title !== 'string' || !flags.title.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --title must be a non-empty string.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    const trimmedTitle = flags.title.trim();
+    if (trimmedTitle.length > SESSION_TITLE_MAX_LEN) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --title must be at most ${SESSION_TITLE_MAX_LEN} characters.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.title = trimmedTitle;
+  }
+
+  if (flags.model !== undefined) {
+    if (typeof flags.model !== 'string' || !flags.model.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --model must be a non-empty string.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.model = flags.model.trim();
+  }
+
+  const hasReasoningEffort = flags.reasoningEffort !== undefined;
+  const hasEffortAlias = flags.effort !== undefined;
+  if (hasReasoningEffort || hasEffortAlias) {
+    const rawPrimary = hasReasoningEffort ? flags.reasoningEffort : undefined;
+    const rawAlias = hasEffortAlias ? flags.effort : undefined;
+    const normalizeEffort = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string') return undefined;
+      const lowered = raw.trim().toLowerCase();
+      if (!lowered) return undefined;
+      const canonical = lowered === 'extra' ? 'xhigh' : lowered;
+      return (SESSION_OVERRIDE_EFFORT_VALUES as readonly string[]).includes(canonical)
+        ? canonical
+        : undefined;
+    };
+    const primary = hasReasoningEffort ? normalizeEffort(rawPrimary) : undefined;
+    const alias = hasEffortAlias ? normalizeEffort(rawAlias) : undefined;
+    if ((hasReasoningEffort && !primary) || (hasEffortAlias && !alias)) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --reasoning-effort must be one of: ${SESSION_OVERRIDE_EFFORT_VALUES.join(', ')}.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    if (primary && alias && primary !== alias) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} received conflicting --reasoning-effort and --effort values.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.reasoningEffort = primary ?? alias;
+  }
+
+  if (
+    requireAtLeastOne
+    && out.title === undefined
+    && out.model === undefined
+    && out.reasoningEffort === undefined
+  ) {
+    return exitAgentCliError(
+      flags,
+      {
+        code: 'ARGUMENT_INVALID',
+        error: `${commandLabel} requires at least one of --title, --model, or --reasoning-effort.`,
+        suggestedCommand: `agenteam ${commandLabel} --help`,
+      },
+      3,
+    );
+  }
+
+  return out;
 }
 
 export function buildRequestBody(
@@ -5302,10 +5453,31 @@ export function buildRequestBody(
           3,
         );
       }
+      const overrides = resolveSessionOverrideFlags(flags, 'session start', false);
       return {
         agentId,
         prompt: resolveSessionPromptText(flags, 'start'),
         replyBack: !flags.noReply,
+        ...overrides,
+      };
+    }
+    if (action === 'update') {
+      const rawSessionId = rest[0] ?? flags.sessionId;
+      if (typeof rawSessionId !== 'string' || !rawSessionId.trim() || rest.length > 1) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'ARGUMENT_INVALID',
+            error: 'session update requires exactly one <sessionId> argument.',
+            suggestedCommand: 'agenteam session update --help',
+          },
+          3,
+        );
+      }
+      const overrides = resolveSessionOverrideFlags(flags, 'session update', true);
+      return {
+        sessionId: rawSessionId.trim(),
+        ...overrides,
       };
     }
     if (action === 'send') {

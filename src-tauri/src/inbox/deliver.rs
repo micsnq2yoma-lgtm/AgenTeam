@@ -80,6 +80,12 @@ pub struct FreshSessionStartRequest {
     pub from_label: String,
     pub prompt: String,
     pub reply_back: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +96,12 @@ pub struct FreshSessionStartOutcome {
     pub session_id: String,
     pub message_id: String,
     pub reply_back: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -100,6 +112,12 @@ struct FreshStartTargetResponse {
     accepted: Option<bool>,
     #[serde(default)]
     reason: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    reasoning_effort: Option<String>,
 }
 
 /// Tauri command 接收 inbox message 并投递到 target sidecar。
@@ -212,19 +230,34 @@ async fn http_post_fresh_start(
     port: u16,
     agent_id: &str,
     message: &PendingInboxMessage,
+    title: Option<&str>,
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
 ) -> Result<FreshStartTargetResponse, String> {
     let url = format!("http://127.0.0.1:{}/api/inbox/start", port);
     let client = crate::local_http::json_client(Duration::from_secs(30));
+    let mut payload = serde_json::json!({
+        "agentId": agent_id,
+        "message": message
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(value) = title {
+            obj.insert("title".to_string(), serde_json::json!(value));
+        }
+        if let Some(value) = model {
+            obj.insert("model".to_string(), serde_json::json!(value));
+        }
+        if let Some(value) = reasoning_effort {
+            obj.insert("reasoningEffort".to_string(), serde_json::json!(value));
+        }
+    }
     let response = client
         .post(&url)
         .header(
             crate::external_cli::INTERNAL_TOKEN_HEADER,
             crate::external_cli::internal_token(),
         )
-        .json(&serde_json::json!({
-            "agentId": agent_id,
-            "message": message
-        }))
+        .json(&payload)
         .send()
         .await
         .map_err(|error| format!("admission acknowledgement was not confirmed: {error}"))?;
@@ -297,6 +330,9 @@ impl PreparedFreshSession {
             session_id: self.session_id.clone(),
             message_id: self.message.message_id.clone(),
             reply_back: self.request.reply_back,
+            title: None,
+            model: None,
+            reasoning_effort: None,
         }
     }
     pub(crate) async fn admit<G: FnOnce() -> Result<(), String>>(
@@ -332,11 +368,23 @@ impl PreparedFreshSession {
     }
     async fn complete_admission(mut self, app_handle: &AppHandle) -> FreshSessionStartOutcome {
         let outcome = |status: &str, reason: Option<String>| self.outcome(status, reason);
-        let target = http_post_fresh_start(self.port, &self.request.agent_id, &self.message).await;
+        let target = http_post_fresh_start(
+            self.port,
+            &self.request.agent_id,
+            &self.message,
+            self.request.title.as_deref(),
+            self.request.model.as_deref(),
+            self.request.reasoning_effort.as_deref(),
+        )
+        .await;
         let result = match target {
             Ok(response) if response.accepted == Some(true) => {
                 if start_headless_completion(app_handle, &self.manager, &self.session_id) {
-                    outcome("accepted", None)
+                    let mut accepted = outcome("accepted", None);
+                    accepted.title = response.title;
+                    accepted.model = response.model;
+                    accepted.reasoning_effort = response.reasoning_effort;
+                    accepted
                 } else {
                     outcome(
                     "unconfirmed",
@@ -401,6 +449,9 @@ pub(crate) async fn prepare_fresh_session(
                 session_id,
                 message_id: uuid::Uuid::new_v4().to_string(),
                 reply_back: request.reply_back,
+                title: None,
+                model: None,
+                reasoning_effort: None,
                 reason: Some(
                     "internal fresh Session request requires a source Session".to_string(),
                 ),
@@ -725,6 +776,9 @@ mod tests {
             from_label: "Source Agent".to_string(),
             prompt: "Review this".to_string(),
             reply_back: true,
+            title: None,
+            model: None,
+            reasoning_effort: None,
         };
 
         assert_eq!(
@@ -742,6 +796,38 @@ mod tests {
     }
 
     #[test]
+    fn fresh_start_request_serializes_optional_session_overrides() {
+        let request = FreshSessionStartRequest {
+            agent_id: "agent-1".to_string(),
+            workspace_path: "/workspace".to_string(),
+            from_session_id: Some("source-session".to_string()),
+            source_kind: InboxSourceKind::InternalSession,
+            from_label: "Source Agent".to_string(),
+            prompt: "Review this".to_string(),
+            reply_back: true,
+            title: Some("Gemini 员工四号".to_string()),
+            model: Some("gemini-4-neon".to_string()),
+            reasoning_effort: Some("high".to_string()),
+        };
+
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            serde_json::json!({
+                "agentId": "agent-1",
+                "workspacePath": "/workspace",
+                "fromSessionId": "source-session",
+                "sourceKind": "internal-session",
+                "fromLabel": "Source Agent",
+                "prompt": "Review this",
+                "replyBack": true,
+                "title": "Gemini 员工四号",
+                "model": "gemini-4-neon",
+                "reasoningEffort": "high",
+            })
+        );
+    }
+
+    #[test]
     fn fresh_external_start_has_no_source_session_or_reply_channel() {
         let request = FreshSessionStartRequest {
             agent_id: "agent-1".to_string(),
@@ -751,6 +837,9 @@ mod tests {
             from_label: "External CLI".to_string(),
             prompt: "Review this".to_string(),
             reply_back: false,
+            title: None,
+            model: None,
+            reasoning_effort: None,
         };
 
         assert_eq!(
@@ -774,6 +863,9 @@ mod tests {
             session_id: "fresh-session".to_string(),
             message_id: "message-1".to_string(),
             reply_back: true,
+            title: None,
+            model: None,
+            reasoning_effort: None,
             reason: Some("ACK lost".to_string()),
         };
 

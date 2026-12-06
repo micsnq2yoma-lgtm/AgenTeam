@@ -4642,6 +4642,7 @@ watch observes completion without assigning work or approving it remotely.
 Run exact leaf help for flags, output, exit codes, and recovery:
   agenteam session list --help
   agenteam session start --help
+  agenteam session update --help
   agenteam session send --help
   agenteam session watch --help
   agenteam session state --help
@@ -4723,31 +4724,73 @@ EFFECT
   immediately after admission; it does not wait for completion.
 
 OPTIONS
-  --agent <agentId>    Required target from agent list
-  -p, --prompt TEXT    Short single-line prompt; exclusive with --prompt-file
-  --prompt-file PATH   Prompt file for multiline/long text (maximum 1 MB)
-  --no-reply           Do not push the target turn result back
-  --json               Machine-readable receipt
+  --agent <agentId>          Required target from agent list
+  -p, --prompt TEXT          Short single-line prompt; exclusive with --prompt-file
+  --prompt-file PATH         Prompt file for multiline/long text (maximum 1 MB)
+  --title TEXT               Optional initial Session title (<= 120 chars; locks auto-title)
+  --model MODEL_ID           Optional initial model override (e.g. gemini-4-neon or gemini-4-neon-high)
+  --reasoning-effort LEVEL   Optional thinking/reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
+  --no-reply                 Do not push the target turn result back
+  --json                     Machine-readable receipt
 
 OUTPUT
   accepted asynchronous receipt with agentId, new sessionId, messageId,
-  replyBack, and (when replyBack=true) resultDelivery=send.result. messageId
-  correlates with the later send.result requestEventId. No completion is implied.
+  replyBack, effective title/model/reasoningEffort (when present), and
+  (when replyBack=true) resultDelivery=send.result. messageId correlates with
+  the later send.result requestEventId. No completion is implied.
 
 IDENTITY / PERMISSIONS
-  Must be called from a real AgenTeam Session. The target Agent owns runtime,
-  model, permission, provider, MCP, plugin, and tool defaults; caller overrides
-  are rejected.
+  Must be called from a real AgenTeam Session. Only title, model, and
+  reasoning-effort may be customized; the target Agent still owns runtime,
+  permission, provider, MCP, plugin, and tool defaults, and any override of
+  those fields is rejected.
 
 EXAMPLES
   agenteam session start --agent <agentId> -p "Review this change"
-  agenteam session start --agent <agentId> --prompt-file request.txt --no-reply
+  agenteam session start --agent <agentId> --title "Gemini 员工四号" --reasoning-effort high -p "Inspect PR #50"
+  agenteam session start --agent <agentId> --model gemini-4-neon --reasoning-effort high --prompt-file request.txt --no-reply
 
 RECOVERY
   Exit 1: Agent/lifecycle rejection. Exit 2: delivery rejection, transport
   failure, or admission unconfirmed. Exit 3: local argument error. On an
   unconfirmed receipt, keep its IDs, run session list --agent <agentId>, and do
   not automatically resend. Inline newline or >4 KB input must use a file.`,
+
+  'session/update': `agenteam session update <sessionId> — Update Session title, model, or reasoning effort
+
+WHEN TO CALL
+  When renaming an existing local Session or adjusting its model / reasoning
+  effort without modifying permissions, MCP servers, or tool policy.
+
+EFFECT
+  Persists the updated title (marked user-owned so auto-title never overwrites
+  it), model, and/or reasoningEffort to SessionMetadata, and live-syncs to the
+  target Session Sidecar if it is currently running.
+
+OPTIONS
+  <sessionId>                Required local Session ID
+  --title TEXT               New Session title (<= 120 chars; non-empty)
+  --model MODEL_ID           New model ID for this Session
+  --reasoning-effort LEVEL   New reasoning effort (alias: --effort; default|minimal|low|medium|high|xhigh|max)
+  --json                     Machine-readable updated Session metadata
+
+OUTPUT
+  Updated Session metadata (id, title, titleSource, runtime, model,
+  reasoningEffort) and liveSynced indicating whether a running Sidecar applied
+  the change immediately.
+
+IDENTITY / PERMISSIONS
+  Only title, model, and reasoning-effort may be updated. Permission mode,
+  provider, runtime, MCP, plugin, and tool fields cannot be mutated here.
+
+EXAMPLES
+  agenteam session update <sessionId> --title "Gemini 员工四号"
+  agenteam session update <sessionId> --reasoning-effort high
+  agenteam session update <sessionId> --model gemini-4-neon --reasoning-effort high --json
+
+RECOVERY
+  Exit 1: Session not found or rejected by runtime constraints. Exit 3: local
+  argument error (missing <sessionId>, missing update fields, or invalid level).`,
 
   'session/send': `agenteam session send <sessionId> — Assign work in existing context
 

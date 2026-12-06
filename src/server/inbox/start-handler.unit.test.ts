@@ -73,7 +73,7 @@ describe('handleFreshSessionStart', () => {
       permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
     }, inject);
 
-    expect(result).toEqual({ accepted: true });
+    expect(result).toEqual({ accepted: true, title: 'Review this change' });
     expect(mocks.createMaterializedSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
       permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
     }));
@@ -135,7 +135,7 @@ describe('handleFreshSessionStart', () => {
       permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
     }, inject);
 
-    expect(result).toEqual({ accepted: true });
+    expect(result).toEqual({ accepted: true, title: 'Review this change' });
     expect(mocks.createMaterializedSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
       permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
     }));
@@ -169,8 +169,227 @@ describe('handleFreshSessionStart', () => {
       throw new Error('adapter failed after the claim');
     };
 
-    await expect(handleFreshSessionStart(message, context, inject)).resolves.toEqual({ accepted: true });
+    await expect(handleFreshSessionStart(message, context, inject)).resolves.toEqual({
+      accepted: true,
+      title: 'Review this change',
+    });
     expect(mocks.deleteSession).not.toHaveBeenCalled();
+  });
+
+  it('persists explicit custom title with titleSource=user so auto-title never overwrites it', async () => {
+    mocks.createMaterializedSessionMetadata.mockImplementation((params: {
+      title?: string;
+      titleSource?: 'default' | 'auto' | 'user';
+    }) => ({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'codex',
+      title: params.title ?? 'New Chat',
+      titleSource: params.titleSource,
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    }));
+    const inject: FreshSessionInjector = async (_text, options) => ({
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    });
+
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      titleOverride: 'Gemini 员工四号',
+    }, inject);
+
+    expect(result).toEqual({ accepted: true, title: 'Gemini 员工四号' });
+    expect(mocks.createMaterializedSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Gemini 员工四号',
+      titleSource: 'user',
+    }));
+    expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Gemini 员工四号',
+      titleSource: 'user',
+    }));
+  });
+
+  it('upgrades Antigravity default slug when only reasoningEffortOverride is supplied and supports family/slug forms', async () => {
+    const inject: FreshSessionInjector = async (_text, options) => ({
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    });
+
+    // Case 1: Agent default is `gemini-4-neon-medium`, caller only specifies `--reasoning-effort high`.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'antigravity',
+      model: 'gemini-4-neon-medium',
+      title: 'Gemini 员工四号',
+      titleSource: 'user',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const upgraded = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'antigravity',
+      titleOverride: 'Gemini 员工四号',
+      reasoningEffortOverride: 'high',
+    }, inject);
+    expect(upgraded).toEqual({
+      accepted: true,
+      title: 'Gemini 员工四号',
+      model: 'gemini-4-neon-high',
+      reasoningEffort: 'high',
+    });
+    expect(mocks.saveSessionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({
+      model: 'gemini-4-neon-high',
+      reasoningEffort: 'high',
+    }));
+
+    // Case 2: Caller specifies folded family `--model gemini-4-neon --reasoning-effort high`.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'antigravity',
+      model: 'gemini-4-neon-medium',
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const familyForm = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'antigravity',
+      modelOverride: 'gemini-4-neon',
+      reasoningEffortOverride: 'high',
+    }, inject);
+    expect(familyForm).toEqual({
+      accepted: true,
+      title: 'Review this change',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    });
+
+    // Case 3: Caller specifies full cold slug `--model gemini-4-neon-high` without `--reasoning-effort`.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'antigravity',
+      model: 'gemini-4-neon-medium',
+      title: 'Review this change',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const slugForm = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'antigravity',
+      modelOverride: 'gemini-4-neon-high',
+    }, inject);
+    expect(slugForm).toEqual({
+      accepted: true,
+      title: 'Review this change',
+      model: 'gemini-4-neon-high',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('persists model and reasoningEffort across Builtin, Codex, and Claude Code runtimes', async () => {
+    const inject: FreshSessionInjector = async (_text, options) => ({
+      queued: true,
+      dispatchAcceptance: Promise.resolve(await options.beforeDispatch()),
+    });
+
+    // Builtin: updates model, reasoningEffort, and providerRoute consistently.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      title: 'Builtin Task',
+      titleSource: 'user',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const builtinRes = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'builtin',
+      runtimeSource: undefined,
+      titleOverride: 'Builtin Task',
+      modelOverride: 'deepseek-reasoner',
+      reasoningEffortOverride: 'max',
+    }, inject);
+    expect(builtinRes).toEqual({
+      accepted: true,
+      title: 'Builtin Task',
+      model: 'deepseek-reasoner',
+      reasoningEffort: 'max',
+    });
+    expect(mocks.saveSessionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({
+      model: 'deepseek-reasoner',
+      reasoningEffort: 'max',
+      providerRoute: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-reasoner' },
+    }));
+
+    // Codex: persists model and effort.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'codex',
+      model: 'gpt-5.3-codex',
+      title: 'Codex Task',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const codexRes = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'codex',
+      modelOverride: 'gpt-5.4',
+      reasoningEffortOverride: 'xhigh',
+    }, inject);
+    expect(codexRes).toEqual({
+      accepted: true,
+      title: 'Codex Task',
+      model: 'gpt-5.4',
+      reasoningEffort: 'xhigh',
+    });
+
+    // Claude Code: accepts valid SDK effort and rejects unsupported 'minimal'.
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'claude-code',
+      model: 'claude-sonnet-4-6',
+      title: 'CC Task',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const ccRes = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'claude-code',
+      modelOverride: 'claude-opus-4-6',
+      reasoningEffortOverride: 'high',
+    }, inject);
+    expect(ccRes).toEqual({
+      accepted: true,
+      title: 'CC Task',
+      model: 'claude-opus-4-6',
+      reasoningEffort: 'high',
+    });
+
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'claude-code',
+      model: 'claude-sonnet-4-6',
+      title: 'CC Bad',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+    const ccBad = await handleFreshSessionStart(message, {
+      ...context,
+      runtime: 'claude-code',
+      reasoningEffortOverride: 'minimal',
+    }, inject);
+    expect(ccBad.accepted).toBe(false);
+    expect(ccBad.reason).toContain('Claude Code does not support');
   });
 
   it('rejects a pre-existing target Session without modifying persistence', async () => {

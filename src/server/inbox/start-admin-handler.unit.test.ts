@@ -189,17 +189,94 @@ describe('handleAdminSessionStart', () => {
     expect(body).not.toHaveProperty('fromSessionId');
   });
 
-  it('rejects caller configuration overrides before delivery', async () => {
+  it('forwards optional title, model, and reasoningEffort and returns effective receipt fields', async () => {
+    mocks.cancellableFetch.mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      outcome: {
+        status: 'accepted',
+        agentId: 'agent-1',
+        sessionId: 'fresh-session',
+        messageId: 'message-1',
+        replyBack: true,
+        title: 'Gemini 员工四号',
+        model: 'gemini-4-neon-high',
+        reasoningEffort: 'high',
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
     const result = await handleAdminSessionStart('source-session', {
       agentId: 'agent-1',
       prompt: 'Review this',
-      runtime: 'builtin',
+      title: '  Gemini 员工四号  ',
+      model: ' gemini-4-neon ',
+      reasoningEffort: 'HIGH',
     }, 'internal-session');
 
-    expect(result).toMatchObject({
-      status: 400,
-      response: { error: { code: 'target_config_override_forbidden' } },
+    expect(result).toEqual({
+      status: 200,
+      response: {
+        accepted: true,
+        asynchronous: true,
+        agentId: 'agent-1',
+        sessionId: 'fresh-session',
+        messageId: 'message-1',
+        replyBack: true,
+        title: 'Gemini 员工四号',
+        model: 'gemini-4-neon-high',
+        reasoningEffort: 'high',
+        resultDelivery: 'send.result',
+      },
     });
+    const request = mocks.cancellableFetch.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(request.body))).toMatchObject({
+      agentId: 'agent-1',
+      prompt: 'Review this',
+      title: 'Gemini 员工四号',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('rejects invalid title, model, or reasoningEffort before delivery', async () => {
+    for (const badBody of [
+      { agentId: 'agent-1', prompt: 'Review', title: '   ' },
+      { agentId: 'agent-1', prompt: 'Review', title: 'x'.repeat(121) },
+      { agentId: 'agent-1', prompt: 'Review', model: '' },
+      { agentId: 'agent-1', prompt: 'Review', reasoningEffort: 'insane' },
+    ]) {
+      const result = await handleAdminSessionStart('source-session', badBody, 'internal-session');
+      expect(result.status).toBe(400);
+      expect(result.response.accepted).toBe(false);
+    }
+    expect(mocks.cancellableFetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects privileged caller configuration overrides before delivery', async () => {
+    for (const field of [
+      'runtime',
+      'runtimeSource',
+      'permissionMode',
+      'providerId',
+      'runtimeConfig',
+      'mcp',
+      'mcpEnabledServers',
+      'tools',
+      'enabledOfficialToolIds',
+      'plugins',
+      'enabledPluginIds',
+      'workspacePath',
+    ]) {
+      const result = await handleAdminSessionStart('source-session', {
+        agentId: 'agent-1',
+        prompt: 'Review this',
+        [field]: 'forbidden-value',
+      }, 'internal-session');
+
+      expect(result).toMatchObject({
+        status: 400,
+        response: { error: { code: 'target_config_override_forbidden' } },
+      });
+    }
     expect(mocks.cancellableFetch).not.toHaveBeenCalled();
   });
 
