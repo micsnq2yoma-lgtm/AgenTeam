@@ -165,28 +165,18 @@ export function ExternalCliSettingsSection() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-8 py-8">
-      <div>
-        <div className="flex items-center gap-2">
-          <TerminalIcon className="h-5 w-5 text-[var(--ink-secondary)]" />
-          <h2 className="text-lg font-semibold text-[var(--ink)]">
-            {t('externalCli.title')}
-          </h2>
-        </div>
-        <p className="mt-1 text-sm text-[var(--ink-muted)]">
-          {t('externalCli.description')}
-        </p>
+      <div className="flex items-center gap-2">
+        <TerminalIcon className="h-5 w-5 text-[var(--ink-secondary)]" />
+        <h2 className="text-lg font-semibold text-[var(--ink)]">
+          {t('externalCli.title')}
+        </h2>
       </div>
 
       <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
         <div className="flex items-center justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--ink)]">
-              {t('externalCli.enableTitle')}
-            </h3>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">
-              {t('externalCli.enableDescription')}
-            </p>
-          </div>
+          <h3 className="text-sm font-semibold text-[var(--ink)]">
+            {t('externalCli.enableTitle')}
+          </h3>
           <button
             type="button"
             role="switch"
@@ -265,14 +255,9 @@ export function ExternalCliSettingsSection() {
       </section>
 
       <section className="space-y-4 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--ink)]">
-            {t('externalCli.usageTitle')}
-          </h3>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-            {t('externalCli.usageDescription')}
-          </p>
-        </div>
+        <h3 className="text-sm font-semibold text-[var(--ink)]">
+          {t('externalCli.usageTitle')}
+        </h3>
         {promptReady ? (
           <div>
             <div className="flex items-center justify-between">

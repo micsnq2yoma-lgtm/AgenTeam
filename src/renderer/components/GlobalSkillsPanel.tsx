@@ -572,10 +572,6 @@ export default function GlobalSkillsPanel({
                     loading={creating}
                 />
             )}
-
-            <p className="text-center text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.skillCommandList.userStorageHint')}
-            </p>
         </div>
     );
 }

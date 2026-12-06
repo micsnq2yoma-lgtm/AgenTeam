@@ -67,7 +67,6 @@ export function ProviderDefaultsSection({
   return (
     <section className="rounded-xl border border-[var(--line)] p-4" data-provider-defaults>
       <h4 className="text-sm font-semibold text-[var(--ink)]">{t('providers.defaults.title')}</h4>
-      <p className="mt-1 text-xs text-[var(--ink-muted)]">{t('providers.defaults.description')}</p>
 
       <div className="mt-3 flex items-center justify-between gap-3">
         <span className="text-sm text-[var(--ink)]">{t('providers.defaults.defaultProvider')}</span>

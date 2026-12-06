@@ -28,7 +28,7 @@ describe('Agent function settings', () => {
     expect(screen.getByText('Agent 功能设置')).toBeInTheDocument();
     expect(screen.getByText('默认 Agent 运行环境').compareDocumentPosition(screen.getByText('队列响应模式')))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText('修改后默认以此运行环境运行，可在 Agent 设置中单独修改')).toBeInTheDocument();
+    expect(screen.queryByText('修改后默认以此运行环境运行，可在 Agent 设置中单独修改')).not.toBeInTheDocument();
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('cmd_detect_runtimes'));
     expect(updateConfig).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'AgenTeam (Claude Agent SDK)' }));

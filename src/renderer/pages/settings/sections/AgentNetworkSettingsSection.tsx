@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useToast } from '@/components/Toast';
@@ -9,7 +9,6 @@ export function AgentNetworkSettingsSection({ isActive }: { isActive?: boolean }
   const { t } = useTranslation('settings');
   const { config, updateConfig } = useConfig();
   const toast = useToast();
-  const descriptionId = useId();
   const [saving, setSaving] = useState(false);
   const enabled = config.agentNetworkSelfhostDevGate === true;
 
@@ -30,16 +29,12 @@ export function AgentNetworkSettingsSection({ isActive }: { isActive?: boolean }
       <div className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
         <div className="min-w-0">
           <h2 className="text-sm font-medium">{t('agentNetwork.enableTitle')}</h2>
-          <p id={descriptionId} className="mt-1 text-xs text-[var(--ink-muted)]">
-            {t('agentNetwork.enableDescription')}
-          </p>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={enabled}
           aria-label={t('agentNetwork.enableTitle')}
-          aria-describedby={descriptionId}
           disabled={saving}
           onClick={() => void toggle()}
           className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'}`}

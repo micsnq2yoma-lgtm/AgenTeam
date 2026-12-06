@@ -552,26 +552,18 @@ export default function FloatingBallPetSettings({ embedded = false }: { embedded
                     setDeleteTarget(null);
                 }}
             />
-            <div className={embedded ? 'mb-4' : 'mb-8'}>
+            <div className={embedded ? 'mb-4' : 'mb-6'}>
                 {embedded ? (
                     <h3 className="text-lg font-semibold text-[var(--ink)]">{t('floatingBallPet.title')}</h3>
                 ) : (
                     <h2 className="text-xl font-semibold text-[var(--ink)]">{t('floatingBallPet.title')}</h2>
                 )}
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--ink-muted)]">
-                    {t('floatingBallPet.description')}
-                </p>
             </div>
 
             <div className="space-y-6">
                 <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4 sm:p-5">
                     <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                        <div>
-                            <h3 className="text-base font-medium text-[var(--ink)]">{t('floatingBallPet.enableTitle')}</h3>
-                            <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                                {t('floatingBallPet.enableDescription')}
-                            </p>
-                        </div>
+                        <h3 className="text-base font-medium text-[var(--ink)]">{t('floatingBallPet.enableTitle')}</h3>
                         <button
                             type="button"
                             onClick={() => void setEnabled(!config.floatingBallEnabled)}
@@ -594,9 +586,6 @@ export default function FloatingBallPetSettings({ embedded = false }: { embedded
                     <div className="mt-4 flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                         <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium text-[var(--ink)]">{t('floatingBallPet.workspaceBindingTitle')}</p>
-                            <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                                {t('floatingBallPet.workspaceBindingDescription')}
-                            </p>
                         </div>
                         <CustomSelect
                             value={config.floatingBallWorkspaceOverride ?? ''}
@@ -616,9 +605,6 @@ export default function FloatingBallPetSettings({ embedded = false }: { embedded
                     <div className="mt-4 flex flex-col items-start gap-4 border-t border-[var(--line)] pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                         <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium text-[var(--ink)]">{t('floatingBallPet.hoverPeekTitle')}</p>
-                            <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                                {t('floatingBallPet.hoverPeekDescription')}
-                            </p>
                         </div>
                         <button
                             type="button"
@@ -645,13 +631,8 @@ export default function FloatingBallPetSettings({ embedded = false }: { embedded
                 </section>
 
                 <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4 sm:p-5">
-                    <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-                        <div>
-                            <h3 className="text-base font-medium text-[var(--ink)]">{t('floatingBallPet.petStyleTitle')}</h3>
-                            <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--ink-muted)]">
-                                {t('floatingBallPet.petStyleDescription')}
-                            </p>
-                        </div>
+                    <div className="mb-4 flex items-center justify-between gap-4">
+                        <h3 className="text-base font-medium text-[var(--ink)]">{t('floatingBallPet.petStyleTitle')}</h3>
                         <button
                             type="button"
                             onClick={() => void refreshInstalled()}
