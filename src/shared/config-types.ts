@@ -64,7 +64,7 @@ export const PERMISSION_MODES: {
 }[] = [
   {
     value: 'auto',
-    label: '行动',
+    label: '请求批准',
     icon: '⚡',
     description: 'Agent 在项目内行动，使用工具需确认',
     sdkValue: 'acceptEdits',
@@ -78,7 +78,7 @@ export const PERMISSION_MODES: {
   },
   {
     value: 'fullAgency',
-    label: '自主行动',
+    label: '完全自主',
     icon: '🚀',
     description: 'Agent 拥有完全自主权限，无需人工确认',
     sdkValue: 'bypassPermissions',

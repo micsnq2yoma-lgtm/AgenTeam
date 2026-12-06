@@ -55,7 +55,7 @@
     "permissionModeHeader": "Session mode",
     "agentSettings": "Agent settings",
     "autonomyWarning": "Autonomous mode is enabled. The Agent may perform irreversible actions.",
-    "antigravityAutonomyWarning": "Full access allows Antigravity to use files and the network with your account’s permissions, without approval.",
+    "antigravityAutonomyWarning": "Full Auto allows Antigravity to use files and the network with your account’s permissions, without approval.",
     "toolsTitle": "Use tools",
     "toolsLabel": "Tools",
     "permissionModeReading": "Reading permissions",
@@ -133,19 +133,19 @@
     },
     "antigravityPermissionModes": {
       "accept-edits": {
-        "label": "Ask for approval",
+        "label": "Ask",
         "description": "Automatically approve workspace file edits. Terminal commands follow your permission rules."
       },
       "auto": {
-        "label": "Approve for me",
+        "label": "Auto",
         "description": "Automatically approve file edits and safe commands. Ask only before irreversible actions."
       },
       "dangerously-skip-permissions": {
-        "label": "Full access",
+        "label": "Full Auto",
         "description": "Access files and the network without approval."
       },
       "default": {
-        "label": "Default",
+        "label": "Ask",
         "description": "Follow Antigravity’s approval settings."
       },
       "plan": {
@@ -155,19 +155,19 @@
     },
     "permissionModes": {
       "approval-required": {
-        "label": "Ask for approval",
+        "label": "Ask",
         "description": "Work in the project; ask before using tools"
       },
       "workspace-autonomous": {
-        "label": "Project autonomy",
+        "label": "Auto",
         "description": "Unrestricted within the project; no approval needed"
       },
       "full-autonomous": {
-        "label": "Full autonomy",
+        "label": "Full Auto",
         "description": "Unrestricted computer and internet access; no approval needed"
       },
       "auto": {
-        "label": "Ask for approval",
+        "label": "Ask",
         "description": "Work in the project; ask before using tools"
       },
       "plan": {
@@ -175,39 +175,47 @@
         "description": "Read-only planning mode"
       },
       "fullAgency": {
-        "label": "Full autonomy",
+        "label": "Full Auto",
         "description": "Unrestricted computer and internet access; no approval needed"
       },
       "custom": {
         "label": "Custom",
         "description": "User-defined permission rules"
       },
+      "manual": {
+        "label": "Ask",
+        "description": "Ask before each tool call"
+      },
       "default": {
-        "label": "Default",
+        "label": "Ask",
         "description": "Ask before each tool call"
       },
       "acceptEdits": {
-        "label": "Accept Edits",
+        "label": "Ask",
         "description": "Automatically accept file edits; ask for other actions"
       },
       "bypassPermissions": {
-        "label": "Bypass Permissions",
+        "label": "Full Auto",
         "description": "Skip all permission prompts"
       },
+      "dontAsk": {
+        "label": "Don't Ask",
+        "description": "Never prompt for permission; deny unapproved actions"
+      },
       "suggest": {
-        "label": "Suggest",
+        "label": "Plan",
         "description": "Read-only; auto-run trusted commands and ask for other operations"
       },
       "auto-edit": {
-        "label": "Ask for approval",
+        "label": "Ask",
         "description": "Run in the project; ask before internet access or editing other files"
       },
       "full-auto": {
-        "label": "Approve for me",
+        "label": "Auto",
         "description": "Codex reviews approval requests; only potentially unsafe actions need confirmation"
       },
       "no-restrictions": {
-        "label": "Full Access",
+        "label": "Full Auto",
         "description": "Access files and the internet without approval"
       }
     },

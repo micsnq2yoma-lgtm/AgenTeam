@@ -621,10 +621,12 @@
     "noRuntimeModels": "This runtime has not provided a model list yet.",
     "permissionModes": {
       "claude-code": {
+        "manual": "Confirm every tool call",
         "default": "Confirm every tool call",
         "plan": "Planning mode; read-only and does not execute",
         "acceptEdits": "Automatically accept file edits; confirm other actions",
-        "bypassPermissions": "Skip all permission confirmations"
+        "bypassPermissions": "Skip all permission confirmations",
+        "dontAsk": "Never prompt for permission; deny unapproved actions"
       },
       "builtin": {
         "auto": "Default mode; tools request permission as needed",
@@ -698,9 +700,9 @@
     "syncSuccess": "Synced to Agent",
     "syncFailed": "Sync failed: {{message}}",
     "syncTitle": "Sync to Agent",
-    "syncDangerTitle": "Sync to Agent (full agency)",
+    "syncDangerTitle": "Sync to Agent (Full Auto)",
     "syncMessage": "Write this task's model and permission overrides back to the owning Agent defaults. This affects future new sessions. Continue?",
-    "syncDangerMessage": "This task uses fullAgency permission. After syncing, future new sessions for this Agent will skip permission confirmations by default and may edit or delete files. Make this permissive mode the Agent default?",
+    "syncDangerMessage": "This task uses Full Auto (fullAgency) permission. After syncing, future new sessions for this Agent will skip permission confirmations by default and may edit or delete files. Make this permissive mode the Agent default?",
     "syncConfirm": "Sync",
     "syncDangerConfirm": "Sync anyway",
     "deleteTitle": "Delete task",
