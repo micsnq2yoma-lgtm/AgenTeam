@@ -84,7 +84,13 @@ import {
   type FileMentionKind,
   type ParsedFileMention,
 } from './fileMentions';
-import { useMentionPicker, type MentionOption, type SessionWorkspaceMeta } from './hooks/useMentionPicker';
+import {
+  MENTION_NO_MATCH_AUTO_HIDE_LENGTH,
+  shouldTerminateMentionQuery,
+  useMentionPicker,
+  type MentionOption,
+  type SessionWorkspaceMeta,
+} from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
 import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
@@ -660,6 +666,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     sessionId,
     sessionWorkspaces,
   );
+  const mentionAutoHidden =
+    mentionPicker.hasNoMatches &&
+    fileSearchQuery.trim().length >= MENTION_NO_MATCH_AUTO_HIDE_LENGTH;
+  const mentionPopoverOpen = showFileSearch && !mentionAutoHidden;
   const chooseMention = (option: MentionOption) => {
     if (option.kind !== 'agent' && option.kind !== 'session') {
       mentionPicker.activateControl(option);
@@ -823,7 +833,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const textarea = textareaRef.current;
     if (textarea && showFileSearch && atPosition !== null && textarea.value[atPosition] === '@') {
       const query = textarea.value.slice(atPosition + 1, textarea.selectionStart);
-      if (!/[\s]/u.test(query)) setFileSearchQuery(query);
+      if (textarea.selectionStart <= atPosition || shouldTerminateMentionQuery(query)) {
+        setShowFileSearch(false);
+        setAtPosition(null);
+      } else {
+        setFileSearchQuery(query);
+      }
     }
   }, [showFileSearch, atPosition, textareaRef]);
 
@@ -1082,14 +1097,18 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     // Update file search query if @ is active (handles both add and delete)
     if (currentShowFileSearch && currentAtPosition !== null && !isComposingRef.current) {
-      // Check if @ was deleted
-      if (currentAtPosition >= newValue.length || newValue[currentAtPosition] !== '@') {
+      // Check if @ was deleted or caret moved before @
+      if (
+        currentAtPosition >= newValue.length ||
+        newValue[currentAtPosition] !== '@' ||
+        cursorPos <= currentAtPosition
+      ) {
         setShowFileSearch(false);
         setAtPosition(null);
       } else {
         const textAfterAt = newValue.slice(currentAtPosition + 1, cursorPos);
-        // If there's a space or newline after @, close search
-        if (textAfterAt.includes(' ') || textAfterAt.includes('\n')) {
+        // Close mention search on whitespace or sentence-level punctuation
+        if (shouldTerminateMentionQuery(textAfterAt)) {
           setShowFileSearch(false);
           setAtPosition(null);
         } else {
@@ -1388,18 +1407,20 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       }
     }
 
-    if (showFileSearch) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
-      }
-      if (event.key === 'Enter' || event.key === 'Tab') {
-        event.preventDefault(); event.stopPropagation();
-        const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey);
-        if (option) chooseMention(option);
-        return;
-      }
+    if (mentionPopoverOpen) {
       if (event.key === 'Escape') {
         event.preventDefault(); setShowFileSearch(false); setAtPosition(null); textareaRef.current?.focus(); return;
+      }
+      if (mentionPicker.allOptions.length > 0) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          event.preventDefault(); event.stopPropagation();
+          const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey);
+          if (option) chooseMention(option);
+          return;
+        }
       }
     }
 
@@ -1416,7 +1437,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       // 'newline' → fall through, the browser inserts the newline.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
-  }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
+  }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPopoverOpen, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
 
   const fileMentions = useMemo(
     () => parseInputFileMentions(inputValue, knownReferenceKinds),
@@ -1699,11 +1720,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               />
             </div>
 
-            <Popover open={showFileSearch} onClose={() => setShowFileSearch(false)} anchorRef={textareaWrapperRef}
+            <Popover open={mentionPopoverOpen} onClose={() => { setShowFileSearch(false); setAtPosition(null); }} anchorRef={textareaWrapperRef}
               placement="top-start" offset={8} closeOnEscape={false}
-              style={{ height: 'min(32rem, 65vh)', boxShadow: 'var(--shadow-md)' }}
+              style={{ boxShadow: 'var(--shadow-md)' }}
               maxHeight="min(32rem, 65vh)" viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
-              className="flex w-[25.5rem] max-w-[calc(100vw-2rem)] flex-col">
+              className="flex w-[25.5rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
               <MentionPicker localWorkspaceIcons={localWorkspaceIcons} picker={mentionPicker} query={fileSearchQuery} onChoose={chooseMention} onKeyDown={handleKeyDown} />
             </Popover>
 

@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-import { sessionMentionPicks, type SessionWorkspaceMeta } from './useMentionPicker';
+import {
+  isAutomationMentionSession,
+  sessionMentionPicks,
+  shouldTerminateMentionQuery,
+  type SessionWorkspaceMeta,
+} from './useMentionPicker';
 
 const sessions = [
   { id: 'current-0001', agentDir: '/w/日常助理', title: '当前会话', lastActiveAt: '2026-12-02T09:00:00Z' },
@@ -80,5 +85,103 @@ describe('session mention picks', () => {
     expect(sessionMentionPicks(onlyLocal, '', '/w/only', null)).toEqual([
       { id: 'local-1', title: '本地任务', workspaceName: 'only', sameWorkspace: true, lastActiveAt: '2026-12-05T10:00:00Z' },
     ]);
+  });
+
+  it('excludes scheduled/automation/maintenance sessions and keeps real collaborative sessions', () => {
+    const mixed = [
+      {
+        id: 'desktop-chat',
+        agentDir: '/w/日常助理',
+        title: '正常桌面对话',
+        lastActiveAt: '2026-12-05T10:00:00Z',
+        origin: { kind: 'desktop' as const, surface: 'new_chat_button' as const },
+      },
+      {
+        id: 'im-owner',
+        agentDir: 'C:\\w\\advisor-dir',
+        title: '顾问团队负责人',
+        lastActiveAt: '2026-12-05T10:05:00Z',
+        origin: { kind: 'agent-channel' as const, surface: 'channel_message' as const },
+      },
+      {
+        id: 'inbox-collab',
+        agentDir: 'C:\\w\\advisor-dir',
+        title: '跨会话协作',
+        lastActiveAt: '2026-12-05T10:04:00Z',
+        origin: { kind: 'session-inbox' as const, surface: 'session_send' as const },
+      },
+      {
+        id: 'legacy-normal',
+        agentDir: '/w/日常助理',
+        title: '旧版正常对话',
+        lastActiveAt: '2026-12-05T09:50:00Z',
+      },
+      {
+        id: 'auto-task-run',
+        agentDir: '/w/日常助理',
+        title: 'Handle V0.7.10 Release CI Failure',
+        lastActiveAt: '2026-12-05T10:10:00Z',
+        origin: { kind: 'automation' as const, surface: 'task_run' as const },
+      },
+      {
+        id: 'auto-cron',
+        agentDir: '/w/日常助理',
+        title: 'Report PR #25 CI Status',
+        lastActiveAt: '2026-12-05T10:09:00Z',
+        origin: { kind: 'automation' as const, surface: 'cron' as const },
+      },
+      {
+        id: 'auto-notify',
+        agentDir: '/w/日常助理',
+        title: 'PR 24 CI Passed',
+        lastActiveAt: '2026-12-05T10:08:00Z',
+        origin: { kind: 'automation' as const, surface: 'task_notification' as const },
+      },
+      {
+        id: 'auto-memory',
+        agentDir: '/w/日常助理',
+        title: 'Nightly Memory Update',
+        lastActiveAt: '2026-12-05T10:07:00Z',
+        origin: { kind: 'automation' as const, surface: 'memory_update' as const },
+      },
+      {
+        id: 'legacy-cron-id',
+        agentDir: '/w/日常助理',
+        title: 'AgenTeam v0.7.10 Release Readiness',
+        lastActiveAt: '2026-12-05T10:06:00Z',
+        cronTaskId: 'cron-123',
+      },
+      {
+        id: 'legacy-cron-source',
+        agentDir: '/w/日常助理',
+        title: 'Legacy Cron Watch',
+        lastActiveAt: '2026-12-05T10:05:30Z',
+        source: 'cron',
+      },
+      {
+        id: 'channel-heartbeat',
+        agentDir: '/w/日常助理',
+        title: 'Heartbeat Check',
+        lastActiveAt: '2026-12-05T10:05:10Z',
+        origin: { kind: 'agent-channel' as const, surface: 'channel_heartbeat' as const },
+      },
+    ];
+    expect(isAutomationMentionSession(mixed[4])).toBe(true);
+    expect(isAutomationMentionSession(mixed[1])).toBe(false);
+    expect(sessionMentionPicks(mixed, '', '/w/日常助理', null, workspaces).map(p => p.id)).toEqual([
+      'desktop-chat',
+      'legacy-normal',
+      'im-owner',
+      'inbox-collab',
+    ]);
+  });
+
+  it('terminates @ mention queries on whitespace or sentence punctuation while preserving path and ID characters', () => {
+    for (const q of ['对话，继续', '说明。', '第一、第二', 'a,b', 'a;b', 'a:b', '什么？', '好！', '换行\n后', '带 空格']) {
+      expect(shouldTerminateMentionQuery(q)).toBe(true);
+    }
+    for (const q of ['', '顾问团队负责人', 'src/renderer/App.tsx', 'C:\\work\\file_1-v0.7.11', 'PR#30']) {
+      expect(shouldTerminateMentionQuery(q)).toBe(false);
+    }
   });
 });

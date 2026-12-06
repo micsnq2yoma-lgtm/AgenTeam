@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
 import type { PermissionMode, Provider } from '@/config/types';
 import { i18n } from '@/i18n';
+import * as sessionClient from '@/api/sessionClient';
 import { CUSTOM_EVENTS } from '../../shared/constants';
 import { MANAGED_BROWSER_MCP_ID } from '../../shared/browserTools';
 import { OFFICIAL_TOOLS } from '../../shared/official-tools';
@@ -1974,5 +1975,95 @@ describe('Quota card switch-model integration', () => {
 
     expect(screen.queryByRole('button', { name: 'GPT-5.3 Codex' })).not.toBeInTheDocument();
     expect(await screen.findByText('定时任务运行中，暂不可切换模型')).toBeInTheDocument();
+  });
+});
+
+describe('Mention popup auto-dismiss and compact sizing', () => {
+  it('closes the @ mention popup on sentence punctuation and renders compact height without a fixed tall box on 0 matches', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([]);
+    try {
+      workspaceMocks.discovery.mockResolvedValue({
+        items: [
+          {
+            selector: 'advisor',
+            name: '顾问团队',
+            isLocal: true,
+            deviceId: null,
+            deviceName: null,
+            platform: null,
+            description: null,
+            source: null,
+          },
+        ],
+        complete: true,
+        networkStatus: 'signedOut',
+        authGeneration: 0,
+        principalId: null,
+        networkId: null,
+      });
+      const onSend = renderInput({ workspacePath: '/ws' });
+      const textbox = screen.getByRole('textbox');
+
+      // Short 0-match query: compact popup (no fixed height style) shows "没有匹配结果"
+      fireEvent.change(textbox, { target: { value: '@', selectionStart: 1 } });
+      fireEvent.change(textbox, { target: { value: '@中只显示', selectionStart: 5 } });
+      const emptyNotice = await screen.findByText('没有匹配结果');
+      const popoverEl = emptyNotice.closest('[role="listbox"]')?.parentElement as HTMLElement;
+      expect(popoverEl).toBeTruthy();
+      expect(popoverEl.style.height).toBe('');
+
+      // Sentence punctuation (Chinese comma) immediately exits @ mention mode
+      fireEvent.change(textbox, { target: { value: '@中只显示，不显示定时', selectionStart: 11 } });
+      await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+
+      // Enter sends normally instead of being swallowed
+      fireEvent.keyDown(textbox, { key: 'Enter' });
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    } finally {
+      sessionsSpy.mockRestore();
+    }
+  });
+
+  it('auto-hides on long 0-match queries and re-opens when backspacing back into a matching query', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([]);
+    try {
+      workspaceMocks.discovery.mockResolvedValue({
+        items: [
+          {
+            selector: 'advisor',
+            name: '顾问团队',
+            isLocal: true,
+            deviceId: null,
+            deviceName: null,
+            platform: null,
+            description: null,
+            source: null,
+          },
+        ],
+        complete: true,
+        networkStatus: 'signedOut',
+        authGeneration: 0,
+        principalId: null,
+        networkId: null,
+      });
+      renderInput({ workspacePath: '/ws' });
+      const textbox = screen.getByRole('textbox');
+
+      fireEvent.change(textbox, { target: { value: '@', selectionStart: 1 } });
+      await screen.findByText('顾问团队');
+
+      // Continue typing a long unmatched phrase (>= 12 chars, no punctuation)
+      const longUnmatched = '@中只显示Session对话不显示定时';
+      fireEvent.change(textbox, { target: { value: longUnmatched, selectionStart: longUnmatched.length } });
+      await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+
+      // Backspacing into a matching query re-opens the popup seamlessly
+      fireEvent.change(textbox, { target: { value: '@顾问', selectionStart: 3 } });
+      expect(await screen.findByText((_, node) => node?.textContent === '顾问团队')).toBeInTheDocument();
+    } finally {
+      sessionsSpy.mockRestore();
+    }
   });
 });

@@ -26,17 +26,23 @@ vi.mock('@/config/useConfigData', () => ({
   }),
 }));
 
-vi.mock('@/components/chat-input/hooks/useMentionPicker', () => ({
-  useMentionPicker: () => ({
-    groups: [],
-    allOptions: [],
-    selectedKey: null,
-    isLoading: false,
-    networkPartial: false,
-    move: vi.fn(),
-    activateControl: vi.fn(),
-  }),
-}));
+vi.mock('@/components/chat-input/hooks/useMentionPicker', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/chat-input/hooks/useMentionPicker')>();
+  return {
+    ...actual,
+    useMentionPicker: () => ({
+      groups: [],
+      loading: false,
+      hasNoMatches: false,
+      allOptions: [],
+      selectedKey: undefined,
+      select: vi.fn(),
+      move: vi.fn(),
+      activateControl: vi.fn(),
+      options: () => [],
+    }),
+  };
+});
 
 function renderComposer(props: Partial<SimpleChatInputProps> = {}) {
   const ref = createRef<SimpleChatInputHandle>();

@@ -10,6 +10,13 @@ import {
   normalizeWorkspacePathIdentity,
   workspacePathsEqual,
 } from "../../../../shared/workspacePath";
+import {
+  isAutomationHistoryOrigin,
+  isSystemMaintenanceSession,
+  normalizeSessionOrigin,
+  type SessionOrigin,
+  type SystemMaintenanceSessionKind,
+} from "../../../../shared/session-origin";
 import { getSessions } from "@/api/sessionClient";
 import {
   useAgentNetworkSnapshot,
@@ -58,6 +65,48 @@ const ORDER: MentionKind[] = ["agent", "session"];
 const SESSION_PICKER_LIMIT = 200;
 const EMPTY_WORKSPACES: readonly SessionWorkspaceMeta[] = [];
 
+/** Query length at which a settled 0-match mention popup auto-hides while keeping
+ * `@` tracking active so Backspace can seamlessly reveal matches again. */
+export const MENTION_NO_MATCH_AUTO_HIDE_LENGTH = 12;
+
+/** Whitespace or sentence punctuation ends `@` mention tracking while preserving
+ * `.` `/` `\` `-` `_` `#` used in paths, versions, and task references. */
+const MENTION_TERMINATOR_RE =
+  /[\s,，。、;；:：?？!！()（）[\]【】{}<>《》「」『』"'“”‘’`…—]/u;
+
+export function shouldTerminateMentionQuery(query: string): boolean {
+  // Preserve Windows drive prefixes like `C:\...` or `C:/...` while still
+  // terminating on ordinary colons in prose (e.g. `a:b` or `需求：...`).
+  const normalized = query.replace(/^[A-Za-z]:(?=[\\/])/u, "");
+  return MENTION_TERMINATOR_RE.test(normalized);
+}
+
+/** Matches sidebar's default automation filter (`isAutomationHistoryOrigin`) plus
+ * background maintenance/heartbeat origins so the `@` task picker only offers real
+ * user/collaborative conversation sessions. */
+export function isAutomationMentionSession(session: {
+  origin?: SessionOrigin;
+  cronTaskId?: string;
+  source?: string;
+  systemMaintenanceKind?: SystemMaintenanceSessionKind;
+}): boolean {
+  if (isSystemMaintenanceSession(session)) return true;
+  if (
+    isAutomationHistoryOrigin(session.origin, {
+      cronTaskId: session.cronTaskId,
+      source: session.source,
+    })
+  ) {
+    return true;
+  }
+  const normalized = normalizeSessionOrigin(session.origin);
+  if (!normalized) return false;
+  return (
+    normalized.kind === "automation" ||
+    normalized.surface === "channel_heartbeat"
+  );
+}
+
 function folderName(path: string): string {
   return path.split(/[\\/]/u).filter(Boolean).pop() ?? path;
 }
@@ -76,7 +125,16 @@ function matchesSessionQuery(title: string, workspaceName: string, needle: strin
  * the current conversation is never offered. Archived/hidden external projects are
  * excluded so cross-project results stay clean and relevant. */
 export function sessionMentionPicks(
-  sessions: readonly { id: string; agentDir: string; title: string; lastActiveAt: string }[],
+  sessions: readonly {
+    id: string;
+    agentDir: string;
+    title: string;
+    lastActiveAt: string;
+    origin?: SessionOrigin;
+    cronTaskId?: string;
+    source?: string;
+    systemMaintenanceKind?: SystemMaintenanceSessionKind;
+  }[],
   query: string,
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
@@ -91,6 +149,7 @@ export function sessionMentionPicks(
   const picks: SessionMentionPick[] = [];
   for (const session of sessions) {
     if (session.id === currentSessionId || !session.title.trim()) continue;
+    if (isAutomationMentionSession(session)) continue;
     const sameWorkspace = !!workspace && workspacePathsEqual(session.agentDir, workspace);
     const meta = workspaceByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
     if (!sameWorkspace && meta && (meta.archived || meta.visible === false)) continue;
@@ -392,6 +451,17 @@ export function useMentionPicker(
     };
   }, [open, scope, load, query, kinds, invalidate]);
   const loading = state.scope !== scope || !state.ready;
+  const hasNoMatches =
+    !loading &&
+    query.trim().length > 0 &&
+    groups.every(
+      (group) =>
+        !group.items.length &&
+        !group.loading &&
+        !group.error &&
+        !group.partial &&
+        !group.unavailable,
+    );
   const allOptions = useMemo(
     () => (loading ? [] : groups.flatMap(options)),
     [groups, loading],
@@ -448,6 +518,7 @@ export function useMentionPicker(
   return {
     groups,
     loading,
+    hasNoMatches,
     allOptions,
     selectedKey,
     select,
