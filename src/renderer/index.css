@@ -622,7 +622,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 
 /* Selected/open sidebar entries fill their AppIcon tint layer instead of
    adding a second accent marker; the row surface alone carries selection. */
-.global-sidebar-row:is([aria-current='page'], [aria-expanded='true'][data-notification-center-trigger]) {
+.global-sidebar-row[aria-current='page'] {
   --app-icon-tint: 0.2;
 }
 

@@ -389,21 +389,6 @@
     "planModeBody": "AI is waiting for you to review the plan"
   },
   "notificationCenter": {
-    "title": "Notification Center",
-    "bell": "Notifications",
-    "bellUnread": "Notifications, unread items",
-    "markAllRead": "Mark all read",
-    "loading": "Loading notifications",
-    "empty": "No notifications yet",
-    "emptyHint": "Replies from agents in local tasks appear here.",
-    "loadFailed": "Notifications are temporarily unavailable",
-    "loadFailedHint": "Retry loading local task notifications.",
-    "retry": "Retry",
-    "loadMore": "Load more",
-    "taskCommentHeadline": "{{actor}} replied in “{{task}}”",
-    "read": "Read notification",
-    "unread": "Unread notification",
-    "routeFailed": "The linked content could not be opened.",
     "routeInvalid": "This in-app link is not supported"
   },
   "contextUsage": {

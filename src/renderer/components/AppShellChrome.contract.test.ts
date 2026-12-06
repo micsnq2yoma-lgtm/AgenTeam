@@ -27,13 +27,13 @@ describe('App Shell chrome contract', () => {
     expect(sidebarLayer).toBeLessThan(layer(searchOverlay));
   });
 
-  it('puts account, notifications, and settings in one sidebar footer row with an inline login dialog', () => {
+  it('puts account and settings in one sidebar footer row without a notification center trigger', () => {
     const sidebar = source('src/renderer/components/global-sidebar/GlobalSidebar.tsx');
     const accountEntry = source('src/renderer/features/account/AccountEntry.tsx');
     const css = source('src/renderer/index.css');
     const row = sidebar.slice(sidebar.indexOf('data-global-sidebar-account-row'), sidebar.indexOf('</aside>'));
     expect(row).toMatch(/<AccountEntry/);
-    expect(row).toContain('data-notification-center-trigger');
+    expect(row).not.toContain('data-notification-center-trigger');
     expect(row).toContain('data-global-sidebar-settings-trigger');
     expect(accountEntry).toContain('<LoginDialog');
     expect(css).not.toMatch(/\[data-global-sidebar-mode='expanded'\] \.global-sidebar-account-row \{\s*height: 0;/);

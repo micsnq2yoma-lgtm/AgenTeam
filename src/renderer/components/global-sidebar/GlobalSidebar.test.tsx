@@ -34,18 +34,6 @@ const mocks = vi.hoisted(() => ({
   openPathExternal: vi.fn(async () => undefined),
   deleteSession: vi.fn(),
   updateSession: vi.fn(),
-  notificationSnapshot: {
-    loadState: 'ready',
-    items: [] as Array<Record<string, unknown>>,
-    hasUnread: false,
-    hasMore: false,
-    isLoadingMore: false,
-    feedCutoff: null,
-    errorCode: null,
-  },
-  notificationRefresh: vi.fn(),
-  notificationLoadMore: vi.fn(async () => undefined),
-  notificationMarkAllRead: vi.fn(async () => undefined),
   toast: {
     error: vi.fn(),
     success: vi.fn(),
@@ -119,15 +107,6 @@ vi.mock('@/components/HistorySearchOverlayContent', () => ({
   ),
 }));
 
-
-vi.mock('@/notifications/useNotificationCenter', () => ({
-  useNotificationCenter: () => ({
-    snapshot: mocks.notificationSnapshot,
-    refresh: mocks.notificationRefresh,
-    loadMore: mocks.notificationLoadMore,
-    markAllRead: mocks.notificationMarkAllRead,
-  }),
-}));
 
 vi.mock('@/components/Toast', () => ({
   useToast: () => mocks.toast,
@@ -217,8 +196,6 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.configError = null;
     mocks.forcedRail = true;
     mocks.isTauri = false;
-    mocks.notificationSnapshot.hasUnread = false;
-    mocks.notificationSnapshot.items = [];
     mocks.touchProject.mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -275,50 +252,31 @@ describe('GlobalSidebar rail flyout', () => {
     expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
   });
 
-  it('positions the body notification portal from the committed width and closes it on a resize gesture', () => {
-    mocks.forcedRail = false;
-    renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) }));
-    const panel = document.querySelector<HTMLElement>('[data-notification-center-shell]')!;
-    const handle = screen.getByRole('separator');
-    expect(panel.parentElement).toBe(document.body);
-    expect(panel.style.left).toBe('calc(256px + var(--space-2))');
-    fireEvent.keyDown(handle, { key: 'Home' });
-    expect(panel.style.left).toBe('calc(224px + var(--space-2))');
-    fireEvent.keyDown(handle, { key: 'End' });
-    expect(panel.style.left).toBe('calc(480px + var(--space-2))');
-    handle.setPointerCapture = vi.fn(); // jsdom has no native pointer capture.
-    fireEvent.pointerDown(handle);
-    expect(document.querySelector('[data-notification-center-shell]')).toBeNull();
-    fireEvent.pointerUp(window);
-  });
-
-  it('shows account, notifications, and settings in one expanded footer row without an assistant entry', () => {
+  it('shows only account and settings in one expanded footer row without a notification center trigger or panel', () => {
     mocks.forcedRail = false;
     renderSidebar();
     const footer = document.querySelector('[data-global-sidebar-footer-actions]')!;
-    const row = document.querySelector('[data-global-sidebar-account-row]')!;
+    const row = document.querySelector('[data-global-sidebar-account-row]') as HTMLElement;
     const account = document.querySelector('[data-global-account-trigger]')!;
-    const notification = screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) });
     const settings = screen.getByRole('button', { name: '设置' });
     expect(footer.lastElementChild).toBe(row);
+    expect(within(row).getAllByRole('button')).toHaveLength(2);
     expect(row.contains(account)).toBe(true);
-    expect(row.contains(notification)).toBe(true);
     expect(row.contains(settings)).toBe(true);
+    expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
+    expect(document.querySelector('[data-notification-center-shell]')).toBeNull();
     expect(screen.queryByRole('button', { name: '助理' })).not.toBeInTheDocument();
-    expect(mocks.notificationRefresh).not.toHaveBeenCalled();
-    fireEvent.click(notification);
-    expect(mocks.notificationRefresh).toHaveBeenCalledOnce();
   });
 
-  it('stacks notification, settings, and account vertically in rail mode', () => {
+  it('stacks only settings and account vertically in rail mode without a notification center trigger', () => {
     renderSidebar();
     const row = document.querySelector('[data-global-sidebar-account-row]') as HTMLElement;
     const buttons = within(row).getAllByRole('button');
-    expect(buttons).toHaveLength(3);
-    expect(within(row).getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) })).toBeInTheDocument();
+    expect(buttons).toHaveLength(2);
     expect(within(row).getByRole('button', { name: '设置' })).toBeInTheDocument();
     expect(row.querySelector('[data-global-account-trigger]')).not.toBeNull();
+    expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
+    expect(document.querySelector('[data-notification-center-shell]')).toBeNull();
     expect(screen.queryByRole('button', { name: '助理' })).not.toBeInTheDocument();
   });
 
@@ -337,51 +295,6 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByText('Bad path')).not.toBeInTheDocument();
     expect(screen.queryByText('Duplicate one')).not.toBeInTheDocument();
     expect(JSON.stringify(mocks.projects)).toBe(source);
-  });
-
-  it('keeps the notification bell visible, distinguishes unread, and opens one fixed panel', () => {
-    mocks.notificationSnapshot.hasUnread = true;
-    renderSidebar();
-
-    const bell = screen.getByRole('button', {
-      name: String(i18n.t('app:notificationCenter.bellUnread')),
-    });
-    expect(bell.querySelector('.bg-\\[var\\(--accent-warm\\)\\]')).toBeInTheDocument();
-    fireEvent.click(bell);
-
-    expect(mocks.notificationRefresh).toHaveBeenCalledOnce();
-    expect(screen.getByRole('dialog', {
-      name: String(i18n.t('app:notificationCenter.title')),
-    })).toBeInTheDocument();
-    const shell = document.querySelector<HTMLElement>('[data-notification-center-shell]');
-    expect(shell).not.toBeNull();
-    expect(shell).toHaveClass(
-      'bg-[var(--paper-elevated)]',
-      'shadow-xl',
-      'rounded-xl',
-      'border-[var(--line)]',
-    );
-    expect(shell).not.toHaveClass('bg-[var(--global-sidebar-bg)]', 'shadow-md');
-    expect(document.querySelectorAll('[data-notification-center-shell]')).toHaveLength(1);
-  });
-
-  it('closes the notification panel when the workspace flyout opens', () => {
-    renderSidebar();
-    const bell = screen.getByRole('button', {
-      name: String(i18n.t('app:notificationCenter.bell')),
-    });
-    fireEvent.click(bell);
-    expect(screen.getByRole('dialog', {
-      name: String(i18n.t('app:notificationCenter.title')),
-    })).toBeInTheDocument();
-
-    const workspaceTrigger = screen.getByRole('button', { name: '项目管理' });
-    fireEvent.pointerEnter(workspaceTrigger);
-    act(() => vi.advanceTimersByTime(125));
-    expect(screen.queryByRole('dialog', {
-      name: String(i18n.t('app:notificationCenter.title')),
-    })).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
   });
 
   it('opens idempotently on click even after the hover delay has elapsed', () => {
@@ -1247,7 +1160,7 @@ describe('GlobalSidebar rail flyout', () => {
     const brandName = navigation.querySelector('[data-global-sidebar-brand-name]');
     const brandRow = navigation.querySelector('[data-global-sidebar-brand-row]');
     const search = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) });
-    const notification = screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) });
+    const settings = screen.getByRole('button', { name: '设置' });
     const primaryNav = navigation.querySelector('[data-global-sidebar-primary-nav]');
     const workspaceRail = navigation.querySelector('[data-global-sidebar-workspace-rail]');
     const footerActions = navigation.querySelector('[data-global-sidebar-footer-actions]');
@@ -1297,7 +1210,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(brandRow?.querySelector('[data-global-sidebar-search-trigger]')).toBe(search);
     expect(search).toHaveAttribute('aria-hidden', 'true');
     expect(search).toHaveAttribute('inert');
-    expect(screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) })).toBe(notification);
+    expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-brand-row]')).toBe(brandRow);
     expect(navigation.querySelector('[data-global-sidebar-primary-nav]')).not.toHaveClass('global-sidebar-rail-stack');
     expect(navigation.querySelector('[data-global-sidebar-workspace-rail]')).not.toBeInTheDocument();
@@ -1313,7 +1226,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(navigation).toHaveAttribute('data-global-sidebar-motion', 'collapse');
     expect(brand).toHaveAttribute('inert');
     expect(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.search')) })).toBe(search);
-    expect(screen.getByRole('button', { name: String(i18n.t('app:notificationCenter.bell')) })).toBe(notification);
+    expect(screen.getByRole('button', { name: '设置' })).toBe(settings);
     expect(navigation.querySelector('[data-global-sidebar-workspace-region]'))
       .toHaveAttribute('aria-hidden', 'true');
     expect(navigation.querySelector('[data-global-sidebar-workspace-rail]')).toBeInTheDocument();
@@ -1380,14 +1293,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle).toHaveClass('font-medium');
     expect(inactiveTitle?.className).not.toContain('group-hover/workspace:font-medium');
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
-    const notificationButton = screen.getByRole('button', {
-      name: String(i18n.t('app:notificationCenter.bell')),
-    });
     const settingsButton = screen.getByRole('button', { name: '设置' });
-    expect(notificationButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(notificationButton).toHaveClass('global-sidebar-action-button');
     expect(settingsButton).toHaveClass('global-sidebar-action-button');
+    expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
     expect(workspaceFade?.style.background).toContain('linear-gradient(to bottom');
