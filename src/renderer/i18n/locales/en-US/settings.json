@@ -1955,6 +1955,13 @@
         "installed": "Installed",
         "discover": "Discover"
       },
+      "categories": {
+        "aria": "Plugin categories",
+        "all": "All",
+        "bots": "Chat Bots",
+        "extensions": "Tools & Extensions",
+        "system": "System"
+      },
       "searchPlaceholder": "Search plugins...",
       "addButton": "Add",
       "addMenu": {
@@ -2359,11 +2366,15 @@
     "codeLabel": "Verification code",
     "login": "Sign in",
     "signedIn": "Signed in to AgenTeam",
-    "codeSentSms": "If this number is invited, a code is on its way by SMS",
-    "codeSentEmail": "If this address is invited, a code is on its way by email",
+    "codeSentSms": "Verification code sent by SMS",
+    "codeSentEmail": "Verification code sent by email",
     "errors": {
       "invalid_code": "The code is wrong or has expired",
       "not_invited": "This phone number or email has not been invited. Contact your team admin.",
+      "upgrade_required": "Please update AgenTeam to the latest version and try again.",
+      "unsupported_email_domain": "This email domain is not supported. Use a regular email address.",
+      "invalid_challenge": "Security verification failed. Please try again.",
+      "challenge_required": "Security verification is required. Update AgenTeam and try again.",
       "rate_limited": "Too many attempts. Try again in {{seconds}}s.",
       "too_many_attempts": "Too many failed attempts. Try again later.",
       "invalid_phone": "Not a valid mobile number",
@@ -2497,6 +2508,44 @@
     "nameSaved": "Display name saved",
     "close": "Close",
     "saveName": "Save",
+    "legal": {
+      "prefix": "By signing in you agree to the",
+      "terms": "Terms of Service",
+      "and": "and",
+      "privacy": "Privacy Policy"
+    },
+    "teams": {
+      "title": "Teams",
+      "codePlaceholder": "Enter team code",
+      "join": "Join",
+      "leave": "Leave",
+      "joined": "Joined team",
+      "left": "Left team",
+      "leaveConfirmTitle": "Leave team",
+      "leaveConfirmMessage": "Leave \"{{name}}\"? You will lose access to this team's private plugins and quota.",
+      "errors": {
+        "invalid_team_code": "Invalid or expired team code",
+        "already_team_member": "Already a member of this team",
+        "rate_limited": "Too many attempts. Try again later.",
+        "needs_relogin": "Your sign-in has expired. Sign in again.",
+        "network": "Cannot reach the AgenTeam server. Check your network or proxy."
+      }
+    },
+    "deleteAccount": {
+      "trigger": "Delete account",
+      "title": "Delete account",
+      "confirm": "Delete account",
+      "cancel": "Cancel",
+      "deleted": "Account deleted",
+      "errors": {
+        "sole_team_owner": "You are the sole owner of a team. Transfer ownership or disband the team first.",
+        "invalid_code": "The code is wrong or has expired",
+        "rate_limited": "Too many attempts. Try again in {{seconds}}s.",
+        "too_many_attempts": "Too many failed attempts. Try again later.",
+        "needs_relogin": "Your sign-in has expired. Sign in again.",
+        "network": "Cannot reach the AgenTeam server. Check your network or proxy."
+      }
+    },
     "profileErrors": {
       "invalid_profile": "Display names must be 1–32 characters without control characters",
       "invalid_avatar": "This image cannot be used. Try a PNG, JPEG or WebP.",

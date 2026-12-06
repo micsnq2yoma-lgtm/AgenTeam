@@ -400,14 +400,29 @@ export function isProviderEnabled(
 }
 
 /**
+ * Look up a model entity on a provider (exact match first, then case-insensitive).
+ */
+export function findProviderModel(
+  provider: Provider | null | undefined,
+  modelId: string | null | undefined,
+): ModelEntity | undefined {
+  const trimmed = modelId?.trim();
+  if (!provider?.models?.length || !trimmed) return undefined;
+  const exact = provider.models.find((m) => m.model === trimmed);
+  if (exact) return exact;
+  const lower = trimmed.toLowerCase();
+  return provider.models.find((m) => m.model.toLowerCase() === lower);
+}
+
+/**
  * Get the display name for a model
  */
 export function getModelDisplayName(
   provider: Provider,
   modelId: string,
 ): string {
-  const model = provider.models?.find((m) => m.model === modelId);
-  return model?.modelName ?? modelId;
+  const model = findProviderModel(provider, modelId);
+  return model?.modelName || model?.model || modelId;
 }
 
 /**

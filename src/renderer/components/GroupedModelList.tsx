@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type R
 import type { Provider } from '@/config/types';
 import { CheckIcon, ChevronRightIcon } from '@/components/icons';
 import { ModalityBadges } from '@/components/ModalityBadges';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { PopoverAnchorContext } from '@/components/ui/Popover';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 
@@ -120,7 +121,10 @@ export function GroupedModelList({
   const expanded = flat || browsed === undefined
     ? groups.find(group => group.id === preferred)?.id ?? groups[0]?.id
     : browsed;
-  const selected = groups.find(group => group.id === selectedGroupId)?.models.find(row => row.id === selectedModelId);
+  const isRowSelected = (rowId: string) =>
+    selectedModelId !== undefined
+    && (rowId === selectedModelId || rowId.toLowerCase() === selectedModelId.toLowerCase());
+  const selected = groups.find(group => group.id === selectedGroupId)?.models.find(row => isRowSelected(row.id));
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -170,9 +174,10 @@ export function GroupedModelList({
       <button key={row.id} type="button" data-selected-model-row={active ? '' : undefined}
         aria-current={active || undefined} title={row.name}
         onClick={event => { event.stopPropagation(); pick(row.select); }}
-        className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm ${active
+        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${active
           ? 'bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
           : 'text-[var(--ink)] hover:bg-[var(--hover-bg)]'}`}>
+        {row.id !== 'follow' && <ModelVendorIcon modelId={row.id} modelName={row.name} />}
         <span className="min-w-0 truncate">{row.name}</span>{active && check}{' '}{row.suffix}
       </button>
     );
@@ -206,7 +211,7 @@ export function GroupedModelList({
         const renderRows = () => (
           <>
             {group.notice}
-            {group.models.map(row => rowButton(row, open && group.id === selectedGroupId && row.id === selectedModelId))}
+            {group.models.map(row => rowButton(row, open && group.id === selectedGroupId && isRowSelected(row.id)))}
           </>
         );
         return (

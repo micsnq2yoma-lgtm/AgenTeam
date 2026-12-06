@@ -81,6 +81,7 @@
     "cloudCancelling": "正在取消转写",
     "cloudQuotaRetry": "额度已用完，将于 {{time}} 重试",
     "cloudQuota": "转写额度已用完",
+    "cloudSpeechNotEnabled": "未开通云转写，请使用本地模型或加入团队",
     "cloudWaiting": "等待网络或团队 Hub 恢复",
     "cloudUploading": "正在上传音频",
     "cloudRecognizing": "云端正在识别",

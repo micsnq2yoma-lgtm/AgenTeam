@@ -252,27 +252,30 @@ describe('GlobalSidebar rail flyout', () => {
     expect(JSON.parse(localStorage.getItem('agenteam.globalSidebar.v1')!).expandedWidth).toBe(480);
   });
 
-  it('shows only account and settings in one expanded footer row without a notification center trigger or panel', () => {
+  it('shows account, plugins capsule, and settings in one expanded footer row without a notification center trigger or panel', () => {
     mocks.forcedRail = false;
     renderSidebar();
     const footer = document.querySelector('[data-global-sidebar-footer-actions]')!;
     const row = document.querySelector('[data-global-sidebar-account-row]') as HTMLElement;
     const account = document.querySelector('[data-global-account-trigger]')!;
+    const plugins = document.querySelector('[data-global-sidebar-plugins-trigger]')!;
     const settings = screen.getByRole('button', { name: '设置' });
     expect(footer.lastElementChild).toBe(row);
-    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    expect(within(row).getAllByRole('button')).toHaveLength(3);
     expect(row.contains(account)).toBe(true);
+    expect(row.contains(plugins)).toBe(true);
     expect(row.contains(settings)).toBe(true);
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     expect(document.querySelector('[data-notification-center-shell]')).toBeNull();
     expect(screen.queryByRole('button', { name: '助理' })).not.toBeInTheDocument();
   });
 
-  it('stacks only settings and account vertically in rail mode without a notification center trigger', () => {
+  it('stacks plugins, settings, and account vertically in rail mode without a notification center trigger', () => {
     renderSidebar();
     const row = document.querySelector('[data-global-sidebar-account-row]') as HTMLElement;
     const buttons = within(row).getAllByRole('button');
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(3);
+    expect(row.querySelector('[data-global-sidebar-plugins-trigger]')).not.toBeNull();
     expect(within(row).getByRole('button', { name: '设置' })).toBeInTheDocument();
     expect(row.querySelector('[data-global-account-trigger]')).not.toBeNull();
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
@@ -1274,13 +1277,13 @@ describe('GlobalSidebar rail flyout', () => {
     for (const label of [
       i18n.t('app:globalSidebar.newChat'),
       i18n.t('app:globalSidebar.tasks'),
-      i18n.t('settings:sidebar.nav.bots'),
-      i18n.t('app:globalSidebar.capabilities'),
     ]) {
       const action = screen.getAllByRole('button', { name: String(label) }).find(button => button.hasAttribute('data-global-sidebar-nav-button'))!;
       expect(action).toHaveClass('h-8');
       expect(action).not.toHaveClass('h-9', 'h-10');
     }
+    const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
+    expect(footerPluginsButton).toHaveClass('h-9', 'rounded-full');
 
     const activeRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -1417,7 +1420,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(document.querySelector('[data-history-search-overlay-panel]')).toBe(coldPanel);
   });
 
-  it('keeps account, notification, and settings mounted in one flex row across mode switches', () => {
+  it('keeps account, plugins, and settings mounted in one flex row across mode switches', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
       version: 1,
@@ -1430,13 +1433,17 @@ describe('GlobalSidebar rail flyout', () => {
 
     const row = container.querySelector('[data-global-sidebar-account-row]')!;
     const account = row.querySelector('[data-global-account-trigger]')!;
-    const bell = row.querySelector('[data-notification-center-trigger]')!;
+    const plugins = row.querySelector('[data-global-sidebar-plugins-trigger]')!;
     const settings = row.querySelector('[data-global-sidebar-settings-trigger]')!;
+    expect(account).not.toBeNull();
+    expect(plugins).not.toBeNull();
+    expect(settings).not.toBeNull();
+    expect(row.querySelector('[data-notification-center-trigger]')).toBeNull();
     expect(container.querySelector('.global-sidebar-notification-slot')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) }));
     expect(row.querySelector('[data-global-account-trigger]')).toBe(account);
-    expect(row.querySelector('[data-notification-center-trigger]')).toBe(bell);
+    expect(row.querySelector('[data-global-sidebar-plugins-trigger]')).toBe(plugins);
     expect(row.querySelector('[data-global-sidebar-settings-trigger]')).toBe(settings);
   });
 
@@ -2207,23 +2214,30 @@ describe('GlobalSidebar rail flyout', () => {
   });
 });
 
-describe('Chat bots page entry', () => {
+describe('Footer Plugins capsule and retired primary nav entries (req #44)', () => {
   beforeEach(() => { vi.useRealTimers(); vi.clearAllMocks(); mocks.projects = []; window.localStorage.clear(); });
-  it('opens 聊天机器人 as its own page, not a Settings section', () => {
+  it('moves Plugins into the Warm Stone Steps footer capsule and removes standalone Chat Bots from primary nav', () => {
     const onOpenSettings = vi.fn();
-    const onOpenBots = vi.fn();
+    const onOpenCapabilities = vi.fn();
     const settingsTab: Tab = { id: 'settings-tab', view: 'settings', title: 'Settings' };
-    renderSidebar({ onOpenSettings, onOpenBots, tabs: [settingsTab], activeTab: settingsTab });
-    const bot = screen.getByRole('button', { name: '聊天机器人' });
-    const settings = screen.getByRole('button', { name: '设置' });
-    expect(settings).toHaveAttribute('aria-current', 'page');
-    expect(bot).not.toHaveAttribute('aria-current');
-    expect(screen.queryByRole('button', { name: '更多' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    fireEvent.click(bot);
-    expect(onOpenBots).toHaveBeenCalledTimes(1);
+    renderSidebar({ onOpenSettings, onOpenCapabilities, tabs: [settingsTab], activeTab: settingsTab });
+
+    const primaryNav = document.querySelector('[data-global-sidebar-primary-nav]') as HTMLElement;
+    expect(within(primaryNav).queryByRole('button', { name: '聊天机器人' })).not.toBeInTheDocument();
+    expect(within(primaryNav).queryByRole('button', { name: '插件' })).not.toBeInTheDocument();
+
+    const footer = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const pluginsBtn = footer.querySelector('[data-global-sidebar-plugins-trigger]') as HTMLElement;
+    const settingsBtn = footer.querySelector('[data-global-sidebar-settings-trigger]') as HTMLElement;
+    expect(pluginsBtn).toBeInTheDocument();
+    expect(pluginsBtn.querySelector('[data-plugins-badge-stack]')).toBeInTheDocument();
+    expect(settingsBtn).toHaveAttribute('aria-current', 'page');
+
+    fireEvent.click(pluginsBtn);
+    expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
     expect(onOpenSettings).not.toHaveBeenCalled();
-    fireEvent.click(settings);
+
+    fireEvent.click(settingsBtn);
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 });

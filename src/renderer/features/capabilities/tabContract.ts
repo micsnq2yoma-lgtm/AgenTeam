@@ -2,7 +2,7 @@ import type { TabBase } from '@/tab-workspace/contracts';
 import type { OfficialToolId } from '@/../shared/official-tools';
 import type { CapabilityInitialSelect } from '@/../shared/skillsTypes';
 
-export type CapabilitySection = 'skills' | 'plugins' | 'mcp';
+export type CapabilitySection = 'skills' | 'plugins' | 'mcp' | 'bots';
 
 export interface CapabilitiesNavigationIntent {
   generation: number;

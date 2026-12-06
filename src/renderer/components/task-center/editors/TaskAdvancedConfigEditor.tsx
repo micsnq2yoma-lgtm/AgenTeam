@@ -43,6 +43,12 @@ import {
   isRuntimeAllowedByDistribution,
 } from '@/../shared/integrated-runtimes/distribution-policy';
 import type { McpServerDefinition } from '@/config/types';
+import {
+  findRuntimeModel,
+  resolveProviderModelDisplayName,
+  resolveRuntimeModelDisplayName,
+} from '@/utils/modelDisplayName';
+import { normalizeAntigravityRuntimeModels } from '@/utils/antigravityCatalog';
 import type { RuntimeConfig } from '@/../shared/types/runtime';
 import { getAllMcpServersFromConfig } from '@/config/services/mcpService';
 import { workspacePathsEqual } from '@/../shared/workspacePath';
@@ -295,22 +301,16 @@ export function TaskAdvancedConfigEditor(props: Props) {
   // user always knows what "follow" actually resolves to.
   const workspaceEffectiveModelId =
     workspaceAgent?.model || workspaceProject?.model || '';
-  const workspaceDefaultModelLabel = (() => {
-    if (workspaceEffectiveModelId) {
-      const hit = workspaceProvider?.models?.find(
-        (m) => m.model === workspaceEffectiveModelId,
-      );
-      return hit?.modelName || workspaceEffectiveModelId;
-    }
-    return workspaceProvider?.primaryModel || '';
-  })();
+  const workspaceDefaultModelLabel = resolveProviderModelDisplayName(
+    workspaceProvider,
+    workspaceEffectiveModelId || workspaceProvider?.primaryModel,
+    '',
+  );
 
   // Picked-model display label (when the task carries an explicit override).
   const pickedModelLabel = useMemo(() => {
     if (!providerId || !model) return null;
-    const provider = pickedProvider;
-    const hit = provider?.models?.find((m) => m.model === model);
-    return hit?.modelName || model;
+    return resolveProviderModelDisplayName(pickedProvider, model, model);
   }, [providerId, model, pickedProvider]);
 
   // PRD 0.2.9 R5 — External runtime model list (claude-code/codex).
@@ -340,9 +340,12 @@ export function TaskAdvancedConfigEditor(props: Props) {
   const externalRuntimeModels: RuntimeModelInfo[] = useMemo(() => {
     if (effectiveRuntime === 'claude-code') return CC_MODELS;
     if (effectiveRuntime === 'codex' || effectiveRuntime === 'antigravity') {
-      return codexCatalog?.runtime === effectiveRuntime && codexCatalog.source === (effectiveRuntimeSource ?? 'system-cli')
+      const models = codexCatalog?.runtime === effectiveRuntime && codexCatalog.source === (effectiveRuntimeSource ?? 'system-cli')
         ? codexCatalog.models
         : [];
+      return effectiveRuntime === 'antigravity'
+        ? normalizeAntigravityRuntimeModels(models)
+        : models;
     }
     return [];
   }, [effectiveRuntime, effectiveRuntimeSource, codexCatalog]);
@@ -753,10 +756,14 @@ function ModelPicker(props: {
     }
   } else {
     if (externalSelectedModel) {
-      const hit = externalRuntimeModels.find((m) => m.value === externalSelectedModel);
       closedLabel = (
         <span className="truncate">
-          {hit?.displayName || externalSelectedModel}
+          {resolveRuntimeModelDisplayName(
+            externalRuntimeModels,
+            externalSelectedModel,
+            t('advanced.followAgentCurrentModel'),
+            effectiveRuntime,
+          )}
         </span>
       );
     } else {
@@ -821,9 +828,9 @@ function ModelPicker(props: {
               && (() => {
                 const p = providers.find((q) => q.id === providerId);
                 const providerLabel = p?.name ?? providerId;
-                const modelLabel = (p?.models?.find((mm) => mm.model === model)?.modelName)
-                  || model
-                  || '';
+                const modelLabel = model
+                  ? resolveProviderModelDisplayName(p, model, model)
+                  : '';
                 return (
                   <div className="mt-2 rounded-[var(--radius-sm)] border border-dashed border-[var(--warning)]/50 bg-[var(--warning-subtle)]/40 px-3 py-2 text-xs leading-relaxed text-[var(--ink-muted)]">
                     <div className="font-medium text-[var(--ink)]">
@@ -845,7 +852,8 @@ function ModelPicker(props: {
           </GroupedModelList>
         ) : (
           <GroupedModelList flat onDismiss={() => setOpen(null)}
-            selectedGroupId={effectiveRuntime} selectedModelId={externalSelectedModel}
+            selectedGroupId={effectiveRuntime}
+            selectedModelId={findRuntimeModel(externalRuntimeModels, externalSelectedModel, effectiveRuntime)?.value ?? externalSelectedModel}
             groups={[{ id: effectiveRuntime, name: '', models: externalRuntimeModels.map(option => ({
               id: option.value, name: option.displayName || option.value, select: () => onSelectExternalModel(option.value),
             })) }]}

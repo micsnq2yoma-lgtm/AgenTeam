@@ -285,7 +285,7 @@ impl SpeechRecognitionManager {
         if checkpoint.cancel_requested {
             if let Some(id) = checkpoint.remote_id {
                 if let Err(e) = account.delete_speech(&checkpoint.owner, id).await {
-                    if e.code != "job_not_found" {
+                    if e.code != "job_not_found" && e.code != "speech_not_enabled" {
                         let _ = self.cloud_defer(
                             job,
                             generation,
@@ -451,24 +451,16 @@ impl SpeechRecognitionManager {
             }
         };
         if let Err(e) = result {
-            match e.code.as_str() {
-                "network"
-                | "network_error"
-                | "rate_limited"
-                | "quota_exceeded"
-                | "upstream_unavailable"
-                | "needs_relogin"
-                | "signed_out"
-                | "keychain_unavailable" => {
-                    let _ = self.cloud_defer(
-                        job,
-                        generation,
-                        None,
-                        e.retry_after_seconds.unwrap_or(5).max(1),
-                        Some(&e.code),
-                    );
-                }
-                _ => self.cloud_terminal(job, generation, SpeechJobState::Failed, Some(&e.code)),
+            if is_retryable_cloud_error(&e.code) {
+                let _ = self.cloud_defer(
+                    job,
+                    generation,
+                    None,
+                    e.retry_after_seconds.unwrap_or(5).max(1),
+                    Some(&e.code),
+                );
+            } else {
+                self.cloud_terminal(job, generation, SpeechJobState::Failed, Some(&e.code));
             }
         }
     }
@@ -601,5 +593,36 @@ impl SpeechRecognitionManager {
         ))
         .map_err(|_| "SPEECH_PUBLISH_FAILED".to_string())?;
         Ok(())
+    }
+}
+
+/// Returns `true` for transient cloud speech errors that should be retried later.
+/// `speech_not_enabled` (HTTP 403) is explicitly terminal and must never trigger
+/// a background retry loop.
+pub(crate) fn is_retryable_cloud_error(code: &str) -> bool {
+    matches!(
+        code,
+        "network"
+            | "network_error"
+            | "rate_limited"
+            | "quota_exceeded"
+            | "upstream_unavailable"
+            | "needs_relogin"
+            | "signed_out"
+            | "keychain_unavailable"
+    )
+}
+
+#[cfg(test)]
+mod cloud_error_tests {
+    use super::is_retryable_cloud_error;
+
+    #[test]
+    fn speech_not_enabled_is_terminal_and_never_retried() {
+        assert!(!is_retryable_cloud_error("speech_not_enabled"));
+        assert!(!is_retryable_cloud_error("invalid_request"));
+        assert!(is_retryable_cloud_error("network"));
+        assert!(is_retryable_cloud_error("rate_limited"));
+        assert!(is_retryable_cloud_error("quota_exceeded"));
     }
 }

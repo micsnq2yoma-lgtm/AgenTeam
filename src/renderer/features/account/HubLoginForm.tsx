@@ -14,6 +14,10 @@ import { accountActions } from './accountStore';
 const KNOWN_ERRORS = new Set([
   'invalid_code',
   'not_invited',
+  'upgrade_required',
+  'unsupported_email_domain',
+  'invalid_challenge',
+  'challenge_required',
   'rate_limited',
   'too_many_attempts',
   'invalid_phone',

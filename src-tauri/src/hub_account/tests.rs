@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
+use super::challenge::{normalize_challenge_identifier, target_sha256_hex, verify_pow};
+use super::device_key::{verify_challenge, MemoryDeviceKeyStore};
 use super::manager::{normalize_base_url, Clock, DeviceInfo, HubAccountManager};
 use super::store::{self, MemoryVault, TokenVault};
 use super::types::{codes, AccountState, HubAccountStatus, LoginKind};
@@ -32,7 +34,17 @@ struct FakeHub {
     speech_deletes: AtomicU32,
     speech_failure: AtomicBool,
     speech_limited: AtomicBool,
+    speech_not_enabled: AtomicBool,
     speech_body_sizes: Mutex<Vec<usize>>,
+    // Challenge & PoW
+    challenge_enabled: AtomicBool,
+    last_challenge_body: Mutex<Option<Value>>,
+    last_send_body: Mutex<Option<Value>>,
+    last_verify_body: Mutex<Option<Value>>,
+    // Teams, quota & account deletion
+    teams: Mutex<Vec<Value>>,
+    speech_quota: Mutex<Option<Value>>,
+    delete_calls: AtomicU32,
     // Skills center
     catalog: Mutex<Vec<Value>>,
     bundles: Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
@@ -71,7 +83,22 @@ fn mint(hub: &FakeHub) -> Value {
             "refresh_token": rt, "refresh_expires_in": 2_592_000 })
 }
 
-async fn send(Json(body): Json<Value>) -> Response {
+async fn challenge(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+    *hub.last_challenge_body.lock().unwrap() = Some(body);
+    if !hub.challenge_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    }
+    Json(json!({
+        "challenge_id": "ch-test-1234",
+        "nonce": "nonce-1",
+        "difficulty": 10,
+        "expires_in": 120,
+    }))
+    .into_response()
+}
+
+async fn send(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+    *hub.last_send_body.lock().unwrap() = Some(body.clone());
     if body
         .get("phone")
         .or(body.get("email"))
@@ -88,6 +115,7 @@ async fn send(Json(body): Json<Value>) -> Response {
 }
 
 async fn verify(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+    *hub.last_verify_body.lock().unwrap() = Some(body.clone());
     if let Some((status, code)) = hub.verify_error.lock().unwrap().take() {
         return error(status, code);
     }
@@ -129,7 +157,93 @@ fn user_json(hub: &FakeHub) -> Value {
 }
 
 fn me_json(hub: &FakeHub) -> Value {
-    json!({ "user": user_json(hub), "identities": [{ "kind": "email", "value": "a@example.com", "verified": true }], "device_id": "device-1" })
+    let mut body = json!({
+        "user": user_json(hub),
+        "identities": [{ "kind": "email", "value": "a@example.com", "verified": true }],
+        "device_id": "device-1",
+        "teams": *hub.teams.lock().unwrap(),
+    });
+    if let Some(quota) = hub.speech_quota.lock().unwrap().clone() {
+        body["speech_quota"] = quota;
+    }
+    body
+}
+
+async fn join_team_handler(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if body["code"].as_str() != Some("AT9K-7M2P-X4WQ") {
+        return error(StatusCode::FORBIDDEN, "invalid_team_code");
+    }
+    *hub.teams.lock().unwrap() = vec![json!({
+        "id": "team-founders",
+        "slug": "founders",
+        "name": "核心团队",
+        "role": "member",
+        "joined_at": "2026-12-06T00:00:00Z",
+    })];
+    *hub.speech_quota.lock().unwrap() = Some(json!({
+        "enabled": true,
+        "daily_minutes": 120,
+        "monthly_minutes": 1800,
+    }));
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn leave_team_handler(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    axum::extract::Path(team_id): axum::extract::Path<String>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    hub.teams
+        .lock()
+        .unwrap()
+        .retain(|t| t["id"].as_str() != Some(team_id.as_str()));
+    *hub.speech_quota.lock().unwrap() = Some(json!({
+        "enabled": false,
+        "daily_minutes": 0,
+        "monthly_minutes": 0,
+    }));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn send_delete_code_handler(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    *hub.last_send_body.lock().unwrap() = Some(body);
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "cooldown_seconds": 60, "expires_in_seconds": 300 })),
+    )
+        .into_response()
+}
+
+async fn delete_me_handler(
+    State(hub): State<Shared>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authed(&hub, &h) {
+        return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if body["code"].as_str() != Some("654321") {
+        return error(StatusCode::BAD_REQUEST, "invalid_code");
+    }
+    hub.delete_calls.fetch_add(1, Ordering::SeqCst);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn me(State(hub): State<Shared>, h: HeaderMap) -> Response {
@@ -143,6 +257,9 @@ async fn patch_me(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Valu
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
+    }
     *hub.display_name.lock().unwrap() = body["display_name"].as_str().map(str::to_string);
     Json(me_json(&hub)).into_response()
 }
@@ -150,6 +267,9 @@ async fn patch_me(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Valu
 async fn get_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
     }
     hub.avatar_gets.fetch_add(1, Ordering::SeqCst);
     match hub.avatar.lock().unwrap().clone() {
@@ -161,6 +281,9 @@ async fn get_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
 async fn put_avatar(State(hub): State<Shared>, h: HeaderMap, body: axum::body::Bytes) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
     }
     let declared = h
         .get("content-type")
@@ -176,6 +299,9 @@ async fn put_avatar(State(hub): State<Shared>, h: HeaderMap, body: axum::body::B
 async fn delete_avatar(State(hub): State<Shared>, h: HeaderMap) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
     }
     *hub.avatar.lock().unwrap() = None;
     Json(me_json(&hub)).into_response()
@@ -203,6 +329,9 @@ async fn catalog(State(hub): State<Shared>, h: HeaderMap) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
+    }
     Json(json!({ "skills": *hub.catalog.lock().unwrap() })).into_response()
 }
 
@@ -214,6 +343,9 @@ async fn bundle(
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
     }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
+    }
     match hub.bundles.lock().unwrap().get(&(name, version)) {
         Some(bytes) => bytes.clone().into_response(),
         None => error(StatusCode::NOT_FOUND, "not_found"),
@@ -223,6 +355,9 @@ async fn bundle(
 async fn report(State(hub): State<Shared>, h: HeaderMap, Json(body): Json<Value>) -> Response {
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
     }
     hub.reports.lock().unwrap().push(body);
     StatusCode::NO_CONTENT.into_response()
@@ -237,6 +372,9 @@ async fn speech_upload(
     hub.speech_body_sizes.lock().unwrap().push(body.len());
     if !authed(&hub, &h) {
         return error(StatusCode::UNAUTHORIZED, "invalid_token");
+    }
+    if hub.speech_not_enabled.load(Ordering::SeqCst) {
+        return error(StatusCode::FORBIDDEN, "speech_not_enabled");
     }
     (
         StatusCode::ACCEPTED,
@@ -267,11 +405,15 @@ async fn speech_poll(
 async fn start_hub() -> (String, Shared) {
     let hub = Shared::default();
     let app = Router::new()
+        .route("/v1/auth/challenge", post(challenge))
         .route("/v1/auth/{kind}/send", post(send))
         .route("/v1/auth/{kind}/verify", post(verify))
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
-        .route("/v1/me", get(me).patch(patch_me))
+        .route("/v1/me", get(me).patch(patch_me).delete(delete_me_handler))
+        .route("/v1/me/delete-code", post(send_delete_code_handler))
+        .route("/v1/teams/join", post(join_team_handler))
+        .route("/v1/me/teams/{id}", delete(leave_team_handler))
         .route(
             "/v1/me/avatar",
             get(get_avatar).put(put_avatar).delete(delete_avatar),
@@ -303,6 +445,7 @@ pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
     path: std::path::PathBuf,
     vault: Arc<MemoryVault>,
+    device_keys: Arc<MemoryDeviceKeyStore>,
     now: Arc<AtomicI64>,
     events: Arc<Mutex<Vec<HubAccountStatus>>>,
     base: String,
@@ -332,6 +475,7 @@ impl Fixture {
             path: dir.path().join("hub").join("account.json"),
             _dir: dir,
             vault: Arc::new(MemoryVault::default()),
+            device_keys: Arc::new(MemoryDeviceKeyStore::default()),
             now: Arc::new(AtomicI64::new(1_800_000_000)),
             events: Arc::default(),
             base,
@@ -361,6 +505,7 @@ impl Fixture {
             },
             Some(Arc::new(move |s| events.lock().unwrap().push(s))),
         )
+        .with_device_keys(self.device_keys.clone())
     }
 
     pub(crate) async fn signed_in(&self) -> HubAccountManager {
@@ -1161,4 +1306,286 @@ async fn speech_upload_requires_consent_and_same_member_and_replays_the_body_aft
     assert_eq!(manager.status().await.state, AccountState::NeedsRelogin);
     assert!(upload().await.is_err());
     assert_eq!(f.hub.speech_requests.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn pow_challenge_solver_and_ed25519_signature_verify_end_to_end() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.manager();
+
+    let sent = manager
+        .send_code(LoginKind::Email, "alice@example.com")
+        .await
+        .unwrap();
+    assert_eq!(sent.cooldown_seconds, 60);
+
+    let first_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    let challenge_id = first_body["challenge_id"].as_str().unwrap();
+    let counter = first_body["counter"].as_u64().unwrap();
+    let pubkey = first_body["device_pubkey"].as_str().unwrap();
+    let sig = first_body["device_sig"].as_str().unwrap();
+
+    assert_eq!(challenge_id, "ch-test-1234");
+    assert!(verify_pow(challenge_id, counter, 10));
+    assert!(verify_challenge(
+        pubkey,
+        "send_code",
+        challenge_id,
+        "email",
+        "alice@example.com",
+        counter,
+        sig,
+    ));
+
+    // A second send reuses the exact same persisted Ed25519 device public key.
+    manager
+        .send_code(LoginKind::Email, "alice@example.com")
+        .await
+        .unwrap();
+    let second_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    assert_eq!(second_body["device_pubkey"].as_str(), Some(pubkey));
+}
+
+#[tokio::test]
+async fn challenge_normalizes_phone_and_email_identifiers_consistently_with_hub() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.manager();
+
+    let expected_phone = "+8613800138000";
+    let expected_phone_hash = target_sha256_hex(expected_phone);
+    for raw_phone in [
+        "13800138000",
+        "138-0013-8000",
+        "86 138 0013 8000",
+        "008613800138000",
+        "+86 (138) 0013.8000",
+    ] {
+        assert_eq!(
+            normalize_challenge_identifier(LoginKind::Sms, raw_phone),
+            expected_phone
+        );
+        manager.send_code(LoginKind::Sms, raw_phone).await.unwrap();
+        let ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+        assert_eq!(ch_body["purpose"].as_str(), Some("send_code"));
+        assert_eq!(ch_body["kind"].as_str(), Some("sms"));
+        assert_eq!(
+            ch_body["target_sha256"].as_str(),
+            Some(expected_phone_hash.as_str())
+        );
+
+        let send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+        let challenge_id = send_body["challenge_id"].as_str().unwrap();
+        let counter = send_body["counter"].as_u64().unwrap();
+        let pubkey = send_body["device_pubkey"].as_str().unwrap();
+        let sig = send_body["device_sig"].as_str().unwrap();
+        assert!(verify_challenge(
+            pubkey,
+            "send_code",
+            challenge_id,
+            "sms",
+            expected_phone,
+            counter,
+            sig,
+        ));
+    }
+
+    let expected_email = "alice@example.com";
+    let expected_email_hash = target_sha256_hex(expected_email);
+    manager
+        .send_code(LoginKind::Email, "  Alice@Example.COM  ")
+        .await
+        .unwrap();
+    let ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        ch_body["target_sha256"].as_str(),
+        Some(expected_email_hash.as_str())
+    );
+    let send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    let challenge_id = send_body["challenge_id"].as_str().unwrap();
+    let counter = send_body["counter"].as_u64().unwrap();
+    let pubkey = send_body["device_pubkey"].as_str().unwrap();
+    let sig = send_body["device_sig"].as_str().unwrap();
+    assert!(verify_challenge(
+        pubkey,
+        "send_code",
+        challenge_id,
+        "email",
+        expected_email,
+        counter,
+        sig,
+    ));
+}
+
+#[tokio::test]
+async fn verify_code_sends_persisted_device_pubkey_and_succeeds_when_keychain_unavailable() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.manager();
+
+    manager
+        .send_code(LoginKind::Email, "a@example.com")
+        .await
+        .unwrap();
+    let send_pubkey = f
+        .hub
+        .last_send_body
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap()["device_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    manager
+        .verify_code(LoginKind::Email, "a@example.com", "123456")
+        .await
+        .unwrap();
+    let verify_body = f.hub.last_verify_body.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        verify_body["device"]["device_pubkey"].as_str(),
+        Some(send_pubkey.as_str())
+    );
+
+    // Keychain failure must not block verify_code; device_pubkey is simply omitted.
+    f.device_keys.fail.store(true, Ordering::SeqCst);
+    manager
+        .verify_code(LoginKind::Email, "a@example.com", "123456")
+        .await
+        .unwrap();
+    let verify_body_fallback = f.hub.last_verify_body.lock().unwrap().clone().unwrap();
+    assert!(verify_body_fallback["device"].get("device_pubkey").is_none());
+}
+
+#[tokio::test]
+async fn send_code_gracefully_falls_back_when_hub_lacks_challenge_endpoint() {
+    let f = Fixture::new().await;
+    // challenge_enabled defaults to false -> /v1/auth/challenge returns 404
+    let manager = f.manager();
+    let sent = manager
+        .send_code(LoginKind::Sms, "+8613800138000")
+        .await
+        .unwrap();
+    assert_eq!(sent.cooldown_seconds, 60);
+    let body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    assert!(body.get("challenge_id").is_none());
+}
+
+#[tokio::test]
+async fn join_and_leave_team_updates_account_status_and_persists_teams_and_quota() {
+    let f = Fixture::new().await;
+    let manager = f.signed_in().await;
+    assert!(manager.status().await.teams.is_empty());
+
+    let bad = manager.join_team("WRONG-CODE").await.unwrap_err();
+    assert_eq!(bad.code, "invalid_team_code");
+
+    let joined = manager.join_team("AT9K-7M2P-X4WQ").await.unwrap();
+    assert_eq!(joined.teams.len(), 1);
+    assert_eq!(joined.teams[0].slug, "founders");
+    assert_eq!(joined.teams[0].name, "核心团队");
+    let quota = joined.speech_quota.as_ref().unwrap();
+    assert!(quota.enabled);
+    assert_eq!(quota.daily_minutes, 120);
+    assert_eq!(quota.monthly_minutes, 1800);
+
+    // Persisted to AccountFile and emitted on hub-account:changed.
+    let saved = store::load_file(&f.path);
+    assert_eq!(saved.teams, joined.teams);
+    assert_eq!(saved.speech_quota, joined.speech_quota);
+
+    let left = manager.leave_team("team-founders").await.unwrap();
+    assert!(left.teams.is_empty());
+    assert_eq!(left.speech_quota.as_ref().map(|q| q.enabled), Some(false));
+}
+
+#[tokio::test]
+async fn delete_account_sends_code_deletes_remote_and_wipes_local_state() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.signed_in().await;
+
+    let sent = manager.send_delete_code(LoginKind::Email).await.unwrap();
+    assert_eq!(sent.cooldown_seconds, 60);
+    assert_eq!(sent.expires_in_seconds, 300);
+    let del_ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+    assert_eq!(del_ch_body["purpose"].as_str(), Some("delete_account"));
+    assert_eq!(
+        del_ch_body["target_sha256"].as_str(),
+        Some(target_sha256_hex("a@example.com").as_str())
+    );
+    let del_send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    assert_eq!(del_send_body["kind"].as_str(), Some("email"));
+    assert_eq!(del_send_body["challenge_id"].as_str(), Some("ch-test-1234"));
+    let del_counter = del_send_body["counter"].as_u64().unwrap();
+    let del_pubkey = del_send_body["device_pubkey"].as_str().unwrap();
+    let del_sig = del_send_body["device_sig"].as_str().unwrap();
+    assert!(verify_challenge(
+        del_pubkey,
+        "delete_account",
+        "ch-test-1234",
+        "email",
+        "a@example.com",
+        del_counter,
+        del_sig,
+    ));
+    assert!(!verify_challenge(
+        del_pubkey,
+        "send_code",
+        "ch-test-1234",
+        "email",
+        "a@example.com",
+        del_counter,
+        del_sig,
+    ));
+
+    let bad = manager
+        .delete_account(LoginKind::Email, "000000")
+        .await
+        .unwrap_err();
+    assert_eq!(bad.code, "invalid_code");
+    assert_eq!(manager.status().await.state, AccountState::SignedIn);
+
+    manager
+        .delete_account(LoginKind::Email, "654321")
+        .await
+        .unwrap();
+    assert_eq!(f.hub.delete_calls.load(Ordering::SeqCst), 1);
+
+    let after = manager.status().await;
+    assert_eq!(after.state, AccountState::SignedOut);
+    assert!(after.user_id.is_none());
+    assert!(after.teams.is_empty());
+    assert!(after.speech_quota.is_none());
+    assert!(f.vault.load(&f.base).unwrap().is_none());
+    let saved = store::load_file(&f.path);
+    assert_eq!(saved.state, AccountState::SignedOut);
+    assert!(saved.user_id.is_none());
+}
+
+#[tokio::test]
+async fn speech_upload_surfaces_terminal_speech_not_enabled_on_403() {
+    let f = Fixture::new().await;
+    let manager = f.signed_in().await;
+    f.hub.speech_not_enabled.store(true, Ordering::SeqCst);
+    let owner = manager.speech_owner().await.unwrap();
+    let config = f._dir.path().join("config.json");
+    let file = f._dir.path().join("sample.ogg");
+    std::fs::write(&config, br#"{"cloudSpeechUploadConsent":true}"#).unwrap();
+    std::fs::write(&file, vec![0u8; 64]).unwrap();
+
+    let err = manager
+        .upload_speech(
+            &owner,
+            uuid::Uuid::new_v4(),
+            &file,
+            "audio/ogg",
+            false,
+            &config,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "speech_not_enabled");
 }

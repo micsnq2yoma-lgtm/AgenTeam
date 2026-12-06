@@ -24,7 +24,7 @@ interface ChannelSetupTarget {
   initialAddChannelPlatform?: ChannelType;
 }
 
-export default function BotsPage() {
+export function BotsManagementSection({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation('settings');
   const { config, projects, refreshConfig } = useConfig();
   const toast = useToast();
@@ -56,8 +56,8 @@ export default function BotsPage() {
   }, []);
 
   return (
-    <div className="h-full overflow-y-auto overscroll-contain" data-bots-page>
-      <div className="mx-auto max-w-4xl px-8 pb-8 pt-14">
+    <div data-bots-section>
+      <div className={embedded ? '' : 'mx-auto max-w-4xl px-8 pb-8 pt-14'}>
         <AgentIdentityConflicts />
         <BotPlatformRegistry
           projects={projects}
@@ -74,6 +74,14 @@ export default function BotsPage() {
           onInitialAddChannelPlatformConsumed={handleInitialPlatformConsumed}
         />
       )}
+    </div>
+  );
+}
+
+export default function BotsPage() {
+  return (
+    <div className="h-full overflow-y-auto overscroll-contain" data-bots-page>
+      <BotsManagementSection />
     </div>
   );
 }

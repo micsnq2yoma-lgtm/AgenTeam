@@ -106,6 +106,104 @@ const EFFORT_DISPLAY_LABELS: Readonly<Record<AntigravityReasoningEffort, string>
   max: 'Max',
 };
 
+/**
+ * Canonical display names for official Antigravity model families (matching
+ * live `agy models` / ACP `configOptions` verbatim, so cold startup before the
+ * catalog resolves matches the loaded model list with zero casing flicker).
+ */
+const KNOWN_ANTIGRAVITY_FAMILY_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  'gemini-4-neon': 'Gemini 4 Neon',
+  'gemini-4-carbon': 'Gemini 4 Carbon',
+  'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+  'claude-opus-5-5': 'Claude Opus 5.5',
+  'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+  'gemini-pro-orchestrator': 'Orchestrator (Carbon)',
+  'gemini-pro-orchestrator-argon': 'Orchestrator (Argon)',
+};
+
+const ANTIGRAVITY_TOKEN_CASING: Readonly<Record<string, string>> = {
+  gpt: 'GPT',
+  glm: 'GLM',
+  deepseek: 'DeepSeek',
+  minimax: 'MiniMax',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  qwen: 'Qwen',
+  kimi: 'Kimi',
+  opus: 'Opus',
+  sonnet: 'Sonnet',
+  haiku: 'Haiku',
+  pro: 'Pro',
+  flash: 'Flash',
+  mini: 'Mini',
+  nano: 'Nano',
+  codex: 'Codex',
+  orchestrator: 'Orchestrator',
+  neon: 'Neon',
+  carbon: 'Carbon',
+  hydrogen: 'Hydrogen',
+  argon: 'Argon',
+};
+
+const KNOWN_ANTIGRAVITY_PREFIX_RE =
+  /^(?:gemini-|claude-|gpt-|deepseek-|qwen-|kimi-|glm-|minimax-|o\d(?:[-.]|$))/i;
+
+function titleCaseToken(token: string): string {
+  const lower = token.toLowerCase();
+  if (ANTIGRAVITY_TOKEN_CASING[lower]) {
+    return ANTIGRAVITY_TOKEN_CASING[lower];
+  }
+  if (/^o\d/.test(lower)) {
+    return lower;
+  }
+  if (/^\d/.test(token)) {
+    return token;
+  }
+  return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+}
+
+/**
+ * Format an Antigravity model ID or cold slug (e.g. `gemini-4-neon-medium`,
+ * `claude-opus-5-5-high`, `gemini-pro-orchestrator-neon`) into a clean display
+ * name matching the official `agy models` / ACP catalog casing.
+ *
+ * Used both when the async catalog has not finished loading yet and when an
+ * upstream entry omits a human-readable display name.
+ */
+export function formatAntigravityModelDisplayName(rawModelId: string): string {
+  const trimmed = rawModelId.trim();
+  if (!trimmed) return '';
+
+  const { familyId } = splitAntigravityModelSlug(trimmed);
+  const lowerFamily = familyId.toLowerCase();
+  const known = KNOWN_ANTIGRAVITY_FAMILY_DISPLAY_NAMES[lowerFamily];
+  if (known) return known;
+
+  // Dynamic Orchestrator variant (e.g. `gemini-pro-orchestrator-xenon` -> `Orchestrator (Xenon)`)
+  const orchMatch = /^gemini-pro-orchestrator-([a-z0-9]+)$/i.exec(lowerFamily);
+  if (orchMatch) {
+    return `Orchestrator (${titleCaseToken(orchMatch[1])})`;
+  }
+
+  // Claude versioned family (e.g. `claude-opus-5-5` -> `Claude Opus 5.5`)
+  const claudeVersionMatch = /^claude-([a-z]+)-(\d+)-(\d+)$/i.exec(lowerFamily);
+  if (claudeVersionMatch) {
+    return `Claude ${titleCaseToken(claudeVersionMatch[1])} ${claudeVersionMatch[2]}.${claudeVersionMatch[3]}`;
+  }
+
+  // Known model family slugs (e.g. future `gemini-4-xenon-high` -> `Gemini 4 Xenon`)
+  if (KNOWN_ANTIGRAVITY_PREFIX_RE.test(lowerFamily) && familyId.includes('-')) {
+    return familyId
+      .split('-')
+      .filter(Boolean)
+      .map(titleCaseToken)
+      .join(' ');
+  }
+
+  return familyId;
+}
+
 export function isAntigravityReasoningEffort(value: unknown): value is AntigravityReasoningEffort {
   return typeof value === 'string'
     && (ANTIGRAVITY_REASONING_EFFORTS as readonly string[]).includes(value);
@@ -147,13 +245,18 @@ export function splitAntigravityModelSlug(slug: string): {
 /**
  * Strip trailing effort qualifiers like `(High)` or `(XHigh)` while preserving
  * variant qualifiers like `Orchestrator (Neon)` or `Orchestrator (Carbon)`.
+ * Falls back to `formatAntigravityModelDisplayName` when no human-readable name
+ * was provided (never leaks a bare lowercase slug).
  */
 export function stripAntigravityEffortDisplaySuffix(
   displayName: string | undefined,
   fallbackFamilyId: string,
 ): string {
   const cleaned = (displayName ?? '').trim().replace(DISPLAY_EFFORT_PARENS_RE, '').trim();
-  return cleaned || fallbackFamilyId;
+  if (!cleaned || cleaned.toLowerCase() === fallbackFamilyId.toLowerCase()) {
+    return formatAntigravityModelDisplayName(fallbackFamilyId);
+  }
+  return cleaned;
 }
 
 /**
@@ -239,6 +342,7 @@ export function foldAntigravityModels(
     const { familyId, effort } = splitAntigravityModelSlug(entry.slug);
     if (!familyId) continue;
 
+    const formattedFallback = formatAntigravityModelDisplayName(familyId);
     let family = byId.get(familyId);
     if (!family) {
       family = {
@@ -249,7 +353,10 @@ export function foldAntigravityModels(
       };
       byId.set(familyId, family);
       order.push(familyId);
-    } else if (family.displayName === family.id && entry.displayName) {
+    } else if (
+      (family.displayName === family.id || family.displayName === formattedFallback)
+      && entry.displayName
+    ) {
       family.displayName = stripAntigravityEffortDisplaySuffix(entry.displayName, familyId);
     }
 
@@ -373,7 +480,9 @@ export function resolveAcpModelSelection(input: {
   const modelId = split.familyId;
   const requested = normalizeAntigravityReasoningEffort(input.requestedEffort) ?? split.effort;
 
-  const catalogFamily = input.families?.find(f => f.id === modelId);
+  const catalogFamily = input.families?.find(
+    f => f.id === modelId || f.id.toLowerCase() === modelId.toLowerCase(),
+  );
   const hotParsed = parseAcpConfigModelSelection(input.configOptions);
   const useHotCapabilities = Boolean(input.configOptions && hotParsed.modelId === modelId);
 

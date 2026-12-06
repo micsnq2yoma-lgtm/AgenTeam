@@ -6,6 +6,8 @@
 //! `hub-account:changed` event. See specs/tech_docs/hub_account.md.
 
 mod avatar;
+pub mod challenge;
+pub mod device_key;
 mod manager;
 pub mod skills;
 mod store;
@@ -19,7 +21,10 @@ use std::time::Duration;
 
 pub use manager::{speech, HubAccountManager};
 use skills::{HubSkills, HubSkillsState};
-use types::{codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind};
+use types::{
+    codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, LoginKind,
+    SendCodeResponse,
+};
 
 pub const CHANGED_EVENT: &str = "hub-account:changed";
 /// The official AgenTeam Hub.
@@ -195,6 +200,36 @@ pub async fn cmd_hub_clear_avatar() -> Result<HubAccountStatus, HubAccountError>
 #[tauri::command]
 pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
     ready().await?.avatar_data_url().await
+}
+
+/// Join a team with a rotatable join code and trigger a Hub skills refresh.
+#[tauri::command]
+pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAccountError> {
+    let status = ready().await?.join_team(&code).await?;
+    tauri::async_runtime::spawn(sync_required_skills());
+    Ok(status)
+}
+
+/// Leave a team and trigger a Hub skills refresh.
+#[tauri::command]
+pub async fn cmd_hub_leave_team(team_id: String) -> Result<HubAccountStatus, HubAccountError> {
+    let status = ready().await?.leave_team(&team_id).await?;
+    tauri::async_runtime::spawn(sync_required_skills());
+    Ok(status)
+}
+
+/// Send a step-up verification code before account deletion (`kind`: `"sms"` | `"email"`).
+#[tauri::command]
+pub async fn cmd_hub_send_delete_code(kind: String) -> Result<SendCodeResponse, HubAccountError> {
+    let kind = LoginKind::parse_str(&kind)?;
+    ready().await?.send_delete_code(kind).await
+}
+
+/// Permanently delete the signed-in account and clear local credentials.
+#[tauri::command]
+pub async fn cmd_hub_delete_account(kind: String, code: String) -> Result<(), HubAccountError> {
+    let kind = LoginKind::parse_str(&kind)?;
+    ready().await?.delete_account(kind, &code).await
 }
 
 fn build_skills() -> Result<HubSkills, HubAccountError> {

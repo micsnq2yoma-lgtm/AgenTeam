@@ -111,11 +111,13 @@ function CloudJobProgress({ recordId }: { recordId: string }) {
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [recordId]);
-  if (!job?.cloud || !['queued', 'running', 'cancelling'].includes(job.state)) return null;
+  const isTerminalSpeechDisabled = job?.cloud && job.state === 'failed' && job.error?.code === 'speech_not_enabled';
+  if (!job?.cloud || (!['queued', 'running', 'cancelling'].includes(job.state) && !isTerminalSpeechDisabled)) return null;
 
   const code = job.error?.code;
   let label = t('records.cloudQueued');
   if (job.state === 'cancelling' || cancelling) label = t('records.cloudCancelling');
+  else if (code === 'speech_not_enabled') label = t('records.cloudSpeechNotEnabled');
   else if (code === 'quota_exceeded') {
     const retry = Date.parse(job.cloud.retryAt ?? '');
     label = Number.isFinite(retry)
@@ -127,12 +129,14 @@ function CloudJobProgress({ recordId }: { recordId: string }) {
   else if (job.stage === 'transcribing') label = t('records.cloudRecognizing');
 
   return <div className="mb-3 flex items-center gap-3 text-sm">
-    <span role="status">{label}</span>
-    <button type="button" disabled={cancelling || job.state === 'cancelling'} className="underline" onClick={async () => {
-      setCancelling(true);
-      try { await recordCancelTranscription(recordId); }
-      catch { setCancelling(false); toast.error(t('records.cloudCancelFailed')); }
-    }}>{t('records.cloudCancel')}</button>
+    <span role="status" className={isTerminalSpeechDisabled ? 'text-[var(--error)]' : undefined}>{label}</span>
+    {!isTerminalSpeechDisabled && (
+      <button type="button" disabled={cancelling || job.state === 'cancelling'} className="underline" onClick={async () => {
+        setCancelling(true);
+        try { await recordCancelTranscription(recordId); }
+        catch { setCancelling(false); toast.error(t('records.cloudCancelFailed')); }
+      }}>{t('records.cloudCancel')}</button>
+    )}
   </div>;
 }
 
@@ -184,6 +188,8 @@ function formatBytes(value: number): string {
 
 function transcriptionFailureHint(code?: string): string {
   switch (code) {
+    case 'speech_not_enabled':
+      return 'records.cloudSpeechNotEnabled';
     case 'SPEECH_LOCAL_ENGINE_REMOVED':
       return 'records.localEngineRemoved';
     case 'SPEECH_CORRUPT_MEDIA':
@@ -787,8 +793,14 @@ export default function RecordDetail({
       }
       await recordStartTranscription(recordId);
       await refresh();
-    } catch {
-      toast.error(t('records.cloudSpeechStartFailed'));
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
+      const message = error instanceof Error ? error.message : String(error ?? '');
+      if (code === 'speech_not_enabled' || message.includes('speech_not_enabled')) {
+        toast.error(t('records.cloudSpeechNotEnabled'));
+      } else {
+        toast.error(t('records.cloudSpeechStartFailed'));
+      }
     } finally {
       setBusyAction(null);
     }
@@ -2159,7 +2171,9 @@ export default function RecordDetail({
             >
               <div className="min-w-0">
                 <span>
-                  {t(record?.transcriptionFailure?.code !== 'SPEECH_LOCAL_ENGINE_REMOVED' && record?.transcriptionFailure?.stage === 'diarizing'
+                  {t(record?.transcriptionFailure?.code !== 'SPEECH_LOCAL_ENGINE_REMOVED'
+                    && record?.transcriptionFailure?.code !== 'speech_not_enabled'
+                    && record?.transcriptionFailure?.stage === 'diarizing'
                     ? 'records.diarizationFailedHint'
                     : transcriptionFailureHint(record?.transcriptionFailure?.code))}
                 </span>

@@ -29,7 +29,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import { GroupedModelList, providerModelGroups, type ModelListGroup } from '@/components/GroupedModelList';
 import { useImagePreview } from '@/context/ImagePreviewContext';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
-import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus, getModelDisplayName } from '@/config/types';
+import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
 import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
 import { useConfigData } from '@/config/useConfigData';
@@ -67,6 +67,12 @@ import {
   findAntigravityRuntimeModel,
   normalizeAntigravityRuntimeModels,
 } from '@/utils/antigravityCatalog';
+import {
+  findRuntimeModel,
+  resolveAntigravityModelDisplayName,
+  resolveProviderModelDisplayName,
+  resolveRuntimeModelDisplayName,
+} from '@/utils/modelDisplayName';
 import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import { detectExcessiveRepetition } from '@/utils/excessiveRepetition';
 import { isProviderAvailable } from '@/config/configService';
@@ -644,18 +650,23 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (effortCloseTimerRef.current) clearTimeout(effortCloseTimerRef.current);
   }, []);
   // Derive current model ID from prop or provider default — no hardcoded fallback
-  // Get display name for current model (runtime-aware)
+  // Get display name for current model (runtime-aware, 100% aligned with model list casing)
   const currentModelName = isAntigravityActive
-    ? (findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)?.displayName
-      ?? selectedModel
-      ?? t('input.modelDefault'))
+    ? resolveAntigravityModelDisplayName(
+        antigravityModelsNormalized,
+        selectedModel,
+        t('input.modelDefault'),
+      )
     : isExternalRuntime
-      ? (runtimeModels?.find(m => m.value === selectedModel)?.displayName
-        ?? runtimeModels?.find(m => m.isDefault)?.displayName
-        ?? t('input.modelDefault'))
-      : (currentModelId
-        ? (provider ? getModelDisplayName(provider, currentModelId) : currentModelId)
-        : t('input.selectModel'));
+      ? resolveRuntimeModelDisplayName(
+          runtimeModels,
+          selectedModel,
+          t('input.modelDefault'),
+          runtime,
+        )
+      : currentModelId
+        ? resolveProviderModelDisplayName(provider, currentModelId, t('input.selectModel'))
+        : t('input.selectModel');
 
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
@@ -2402,7 +2413,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                           ? CLAUDE_CODE_CLI_PROVIDER_ID
                           : SYSTEM_CODEX_PROVIDER_ID;
                     const cliDefaultModel =
-                      selectedModel
+                      findRuntimeModel(normalizedCliModels, selectedModel, runtime)?.value
+                      ?? selectedModel
                       ?? (runtime === 'antigravity'
                         ? normalizedCliModels.find(m => m.isCurrent ?? m.isDefault)?.value
                         : normalizedCliModels.find(m => m.isDefault)?.value);
@@ -2644,7 +2656,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     resolvedSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID
                       ? findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)?.value ?? selectedModel
                       : isExternalRuntime
-                        ? selectedModel
+                        ? findRuntimeModel(runtimeModels, selectedModel, runtime)?.value ?? selectedModel
                         : currentModelId;
 
                   return (

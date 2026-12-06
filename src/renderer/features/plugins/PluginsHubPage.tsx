@@ -48,11 +48,15 @@ import {
   PluginDetailDrawer,
   type WorkspaceScopeOption,
 } from './PluginDetailDrawer';
+import { BotsManagementSection } from '@/features/bots/BotsPage';
 
 type HubView = 'installed' | 'discover';
+export type PluginHubCategory = 'all' | 'bots' | 'extensions' | 'system';
 type AddDialogMode = null | 'url' | 'local';
 
 export interface PluginsHubPageProps {
+  initialCategory?: PluginHubCategory;
+  navigationNonce?: number;
   mcpServers: McpServerDefinition[];
   officialEnabledIds: OfficialToolId[];
   officialToolNeedsConfig?: Partial<Record<OfficialToolId, boolean>>;
@@ -146,6 +150,8 @@ function buildFallbackUnifiedPlugins(
 }
 
 export function PluginsHubPage({
+  initialCategory,
+  navigationNonce,
   mcpServers,
   officialEnabledIds,
   officialToolNeedsConfig,
@@ -167,7 +173,15 @@ export function PluginsHubPage({
   const { config, projects, refreshConfig } = useConfig();
 
   const [view, setView] = useState<HubView>('installed');
+  const [category, setCategory] = useState<PluginHubCategory>(initialCategory ?? 'all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (initialCategory) {
+      setView('installed');
+      setCategory(initialCategory);
+    }
+  }, [initialCategory, navigationNonce]);
   const [plugins, setPlugins] = useState<UnifiedPluginView[]>(() =>
     buildFallbackUnifiedPlugins(officialEnabledIds, officialToolNeedsConfig),
   );
@@ -256,6 +270,7 @@ export function PluginsHubPage({
 
   const showSystemPlugin = useMemo(() => {
     if (!systemPlugin) return false;
+    if (category !== 'all' && category !== 'system') return false;
     if (!normalizedQuery) return true;
     return (
       systemPlugin.name.toLowerCase().includes(normalizedQuery) ||
@@ -266,7 +281,15 @@ export function PluginsHubPage({
           feature.description.toLowerCase().includes(normalizedQuery),
       )
     );
-  }, [normalizedQuery, systemPlugin]);
+  }, [category, normalizedQuery, systemPlugin]);
+
+  const configuredBotsCount = useMemo(
+    () => (config.agents ?? []).reduce((sum, agent) => sum + (agent.channels?.length ?? 0), 0),
+    [config.agents],
+  );
+
+  const showBotsSection = category === 'all' || category === 'bots';
+  const showExtensionsSection = category === 'all' || category === 'extensions';
 
   const selectedPlugin = useMemo(
     () => enrichedPlugins.find((p) => p.id === selectedPluginId) ?? null,
@@ -610,6 +633,53 @@ export function PluginsHubPage({
       <div className="mx-auto max-w-4xl px-8 py-6">
         {view === 'installed' ? (
           <div className="space-y-4">
+              {/* Compact Category Filter Pills */}
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="tablist"
+                aria-label={t('plugins.hub.categories.aria')}
+                data-plugins-category-filter
+              >
+                {(
+                  [
+                    { id: 'all' as const, label: t('plugins.hub.categories.all') },
+                    {
+                      id: 'bots' as const,
+                      label:
+                        configuredBotsCount > 0
+                          ? `${t('plugins.hub.categories.bots')} · ${configuredBotsCount}`
+                          : t('plugins.hub.categories.bots'),
+                    },
+                    {
+                      id: 'extensions' as const,
+                      label: `${t('plugins.hub.categories.extensions')} · ${regularPlugins.length}`,
+                    },
+                    ...(systemPlugin
+                      ? [{ id: 'system' as const, label: `${t('plugins.hub.categories.system')} · 1` }]
+                      : []),
+                  ] as const
+                ).map((item) => {
+                  const active = category === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setCategory(item.id)}
+                      data-plugins-category={item.id}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
+                          : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Pinned AgenTeam System Plugin Card */}
               {showSystemPlugin && systemPlugin && (
                 <section
@@ -701,71 +771,92 @@ export function PluginsHubPage({
                 </section>
               )}
 
+              {/* Chat Bots Section (unified from retired sidebar Bots entry) */}
+              {showBotsSection && (
+                <section className="space-y-3" data-plugins-bots-section>
+                  {category === 'all' && (
+                    <h3 className="text-sm font-semibold text-[var(--ink)]">
+                      {t('plugins.hub.categories.bots')}
+                    </h3>
+                  )}
+                  <BotsManagementSection embedded />
+                </section>
+              )}
+
               {/* User & Official Optional Plugins — 2-column compact marketplace cards */}
-              {filteredRegularPlugins.length > 0 ? (
-                <div className="grid grid-cols-2 gap-3" data-plugins-grid>
-                  {filteredRegularPlugins.map((plugin) => {
-                    const isDisabled = !plugin.enabled;
-                    const needsConfig = plugin.status === 'needs_config';
-                    const hasError = plugin.status === 'error';
-                    return (
-                      <div
-                        key={plugin.id}
-                        role="button"
-                        tabIndex={0}
-                        data-plugin-card={plugin.id}
-                        onClick={() => setSelectedPluginId(plugin.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedPluginId(plugin.id);
-                          }
-                        }}
-                        className={`group flex cursor-pointer items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3 transition-shadow hover:shadow-sm ${
-                          isDisabled ? 'opacity-65' : ''
-                        }`}
-                      >
-                        <PluginAvatar plugin={plugin} size="sm" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
-                              {plugin.name}
-                            </h3>
-                            <span
-                              data-plugin-status-dot={plugin.status}
-                              className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
-                              aria-hidden="true"
+              {showExtensionsSection && (
+                filteredRegularPlugins.length > 0 ? (
+                  <section className="space-y-3">
+                    {category === 'all' && (
+                      <h3 className="text-sm font-semibold text-[var(--ink)]">
+                        {t('plugins.hub.categories.extensions')}
+                      </h3>
+                    )}
+                    <div className="grid grid-cols-2 gap-3" data-plugins-grid>
+                      {filteredRegularPlugins.map((plugin) => {
+                        const isDisabled = !plugin.enabled;
+                        const needsConfig = plugin.status === 'needs_config';
+                        const hasError = plugin.status === 'error';
+                        return (
+                          <div
+                            key={plugin.id}
+                            role="button"
+                            tabIndex={0}
+                            data-plugin-card={plugin.id}
+                            onClick={() => setSelectedPluginId(plugin.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedPluginId(plugin.id);
+                              }
+                            }}
+                            className={`group flex cursor-pointer items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3 transition-shadow hover:shadow-sm ${
+                              isDisabled ? 'opacity-65' : ''
+                            }`}
+                          >
+                            <PluginAvatar plugin={plugin} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
+                                  {plugin.name}
+                                </h3>
+                                <span
+                                  data-plugin-status-dot={plugin.status}
+                                  className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
+                                  aria-hidden="true"
+                                />
+                                {needsConfig && (
+                                  <span className="shrink-0 text-xs font-medium text-[var(--warning)]">
+                                    {t('plugins.hub.status.needsConfig')}
+                                  </span>
+                                )}
+                                {hasError && (
+                                  <span className="shrink-0 text-xs font-medium text-[var(--error)]">
+                                    {t('plugins.hub.status.error')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                                {plugin.description || t('plugins.card.noDescription')}
+                              </p>
+                            </div>
+                            <PluginSwitch
+                              checked={plugin.enabled}
+                              disabled={busyIds.has(plugin.id)}
+                              ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
+                              onChange={(next) => void handleToggleGlobal(plugin, next)}
                             />
-                            {needsConfig && (
-                              <span className="shrink-0 text-xs font-medium text-[var(--warning)]">
-                                {t('plugins.hub.status.needsConfig')}
-                              </span>
-                            )}
-                            {hasError && (
-                              <span className="shrink-0 text-xs font-medium text-[var(--error)]">
-                                {t('plugins.hub.status.error')}
-                              </span>
-                            )}
                           </div>
-                          <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                            {plugin.description || t('plugins.card.noDescription')}
-                          </p>
-                        </div>
-                        <PluginSwitch
-                          checked={plugin.enabled}
-                          disabled={busyIds.has(plugin.id)}
-                          ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
-                          onChange={(next) => void handleToggleGlobal(plugin, next)}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                !showSystemPlugin && (
-                  <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-                    {t('plugins.hub.emptySearch')}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : (
+                  !showSystemPlugin && !showBotsSection && (
+                    <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
+                      {t('plugins.hub.emptySearch')}
+                    </div>
+                  )
                 )
               )}
             </div>

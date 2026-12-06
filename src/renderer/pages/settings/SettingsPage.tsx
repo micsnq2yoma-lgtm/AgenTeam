@@ -4423,6 +4423,8 @@ export default function Settings({
       <div className="h-full min-w-0 flex-1 overflow-y-auto overscroll-contain">
         {mode === 'capabilities' && (
           <PluginsHubPage
+            initialCategory={initialSection === 'bots' ? 'bots' : undefined}
+            navigationNonce={navigationNonce}
             mcpServers={mcpServers}
             officialEnabledIds={officialEnabledIds}
             officialToolNeedsConfig={{
