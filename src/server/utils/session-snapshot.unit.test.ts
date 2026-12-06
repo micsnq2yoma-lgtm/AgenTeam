@@ -292,6 +292,68 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
       permissionMode: 'no-restrictions',
     });
   });
+
+  it.each([
+    ['builtin', 'fullAgency', 'auto', 'plan'],
+    ['antigravity', 'dangerously-skip-permissions', 'accept-edits', 'accept-edits'],
+    ['claude-code', 'bypassPermissions', 'manual', 'plan'],
+    ['codex', 'no-restrictions', 'full-auto', 'auto-edit'],
+  ] as const)(
+    'inherits global defaultPermissionMode for %s when agent does not override permissionMode',
+    (runtime, fullMode, autoMode, planMode) => {
+      const agent = makeAgent({
+        runtime,
+        permissionMode: undefined,
+        runtimeConfig: runtime === 'builtin' ? undefined : { model: 'runtime-model' },
+      });
+      expect(snapshotForOwnedSession(agent, {
+        runtimeOverride: runtime,
+        permissionPolicy: { defaultPermissionMode: 'fullAgency' },
+      }).permissionMode).toBe(fullMode);
+      expect(snapshotForOwnedSession(agent, {
+        runtimeOverride: runtime,
+        permissionPolicy: { defaultPermissionMode: 'auto' },
+      }).permissionMode).toBe(autoMode);
+      expect(snapshotForOwnedSession(agent, {
+        runtimeOverride: runtime,
+        permissionPolicy: { defaultPermissionMode: 'plan' },
+      }).permissionMode).toBe(planMode);
+    },
+  );
+
+  it('inherits project and global defaultPermissionMode for Managed Codex and builtin, while respecting agent overrides', () => {
+    const managedAgent = makeAgent({
+      providerId: 'codex-sub',
+      model: 'gpt-5.4-codex',
+      permissionMode: undefined,
+    });
+    expect(snapshotForOwnedSession(managedAgent, {
+      managedCodexProviderReady: true,
+      permissionPolicy: { defaultPermissionMode: 'fullAgency' },
+    }).permissionMode).toBe('no-restrictions');
+    expect(snapshotForOwnedSession(managedAgent, {
+      managedCodexProviderReady: true,
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: 'auto' },
+    }).permissionMode).toBe('auto-edit');
+
+    const builtinAgent = makeAgent({ permissionMode: undefined });
+    expect(snapshotForOwnedSession(builtinAgent, {
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: 'plan' },
+    }).permissionMode).toBe('plan');
+    expect(snapshotForOwnedSession(makeAgent({ permissionMode: 'auto' }), {
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: 'plan' },
+    }).permissionMode).toBe('auto');
+
+    const antigravityAgent = makeAgent({
+      runtime: 'antigravity',
+      permissionMode: undefined,
+      runtimeConfig: { permissionMode: 'auto' },
+    });
+    expect(snapshotForOwnedSession(antigravityAgent, {
+      runtimeOverride: 'antigravity',
+      permissionPolicy: { defaultPermissionMode: 'fullAgency' },
+    }).permissionMode).toBe('auto');
+  });
 });
 
 describe('snapshotForForkedSession', () => {

@@ -1501,6 +1501,26 @@ export function findProjectAgentByWorkspacePath(
   return findRuntimeAgentForWorkspace(loadConfig(), loadProjects(), agentDir);
 }
 
+/**
+ * Resolve the app-wide and Project-level permission defaults for a Session
+ * being materialized under `workspacePath`. Keeps `snapshotForOwnedSession`
+ * pure while ensuring every birth path inherits `config.defaultPermissionMode`
+ * and `project.permissionMode` consistently with `agenteam agent show`.
+ */
+export function resolveSessionBirthPermissionPolicy(
+  workspacePath: string,
+  config?: { defaultPermissionMode?: unknown },
+  project?: { permissionMode?: string | null },
+): { defaultPermissionMode?: unknown; projectPermissionMode?: string | null } {
+  const effectiveConfig = config ?? loadConfig();
+  const effectiveProject = project
+    ?? loadProjects().find((candidate) => workspacePathsEqual(candidate.path, workspacePath));
+  return {
+    defaultPermissionMode: effectiveConfig.defaultPermissionMode,
+    projectPermissionMode: effectiveProject?.permissionMode ?? null,
+  };
+}
+
 export type ImProviderRoutingResult =
   | {
       kind: 'provider-route';

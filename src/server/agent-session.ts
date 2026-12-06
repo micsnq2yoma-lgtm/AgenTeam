@@ -186,7 +186,7 @@ import {
   type SessionMaterializationScenario,
 } from './utils/session-materialization';
 import { isManagedCodexProviderReady } from './utils/managed-codex-readiness';
-import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveWorkspaceConfig } from './utils/admin-config';
+import { canonicalizeManagedProviderEnv, findEffectiveProvider, findProjectAgentByWorkspacePath, getDefaultEnabledOfficialToolIdsForWorkspace, getEffectiveMcpServers, getEffectiveOfficialToolIdsForSession, isCliToolRegistryEnabled, loadConfig as loadAdminConfig, resolveSessionBirthPermissionPolicy, resolveWorkspaceConfig } from './utils/admin-config';
 import type { AgentConfig } from '../shared/types/agent';
 import {
   invalidateMcpEffectiveSnapshot,
@@ -5644,6 +5644,7 @@ function createMetadataForSessionId(
   scenario: SessionMaterializationScenario,
   origin?: SessionOrigin,
 ) {
+  const adminConfig = loadAdminConfig();
   const agent = findProjectAgentByWorkspacePath(agentDir) as AgentConfig | undefined;
   const meta = createMaterializedSessionMetadata({
     agentDir,
@@ -5651,7 +5652,8 @@ function createMetadataForSessionId(
     scenario,
     agent,
     runtimeOverride: getCurrentRuntimeType(),
-    managedCodexProviderReady: isManagedCodexProviderReady(loadAdminConfig()),
+    managedCodexProviderReady: isManagedCodexProviderReady(adminConfig),
+    permissionPolicy: resolveSessionBirthPermissionPolicy(agentDir, adminConfig),
     fallbackRuntime: getCurrentRuntimeType(),
     title,
     origin,

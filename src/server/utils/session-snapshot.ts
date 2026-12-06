@@ -9,6 +9,7 @@ import {
   type RuntimeType,
 } from '../../shared/types/runtime';
 import { coerceReasoningEffortSettingForRuntime } from '../../shared/reasoningEffort';
+import { getDefaultNewSessionPermissionMode } from '../../shared/runtimeBirthFields';
 import type { SessionMetadata } from '../types/session';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../shared/config-types';
 import { createConcreteProviderRoute, type ProviderRoute } from '../../shared/providerRoute';
@@ -83,10 +84,21 @@ export function snapshotForForkedSession(
     configSnapshotAt: source.configSnapshotAt ?? fallback?.configSnapshotAt ?? new Date().toISOString(),
   };
 }
+/** Caller-owned default permission inputs for Session birth (pure; never reads disk). */
+export interface SessionSnapshotPermissionPolicy {
+  defaultPermissionMode?: unknown;
+  projectPermissionMode?: string | null;
+}
+
 /** Caller-resolved execution identity and Agent-template birth policy. */
 interface SessionSnapshotRuntimeOptions {
   /** Agent-template births need the same distribution/gate policy as desktop. */
   runtimePolicy?: { defaultIntegratedRuntime?: unknown };
+  /**
+   * App-wide and Project-level permission defaults used when the Agent does not
+   * explicitly override `permissionMode` / `runtimeConfig.permissionMode`.
+   */
+  permissionPolicy?: SessionSnapshotPermissionPolicy;
   /**
    * Runtime the session is being materialized for. Used when a caller creates a
    * session as part of a runtime switch before the AgentConfig patch is written.
@@ -253,6 +265,12 @@ export function snapshotForOwnedSession(
         providerExecutionIdentity.runtime,
       ),
       permissionMode: managedCodexProviderPermissionToRuntimePermission(agent.permissionMode)
+        ?? managedCodexProviderPermissionToRuntimePermission(options?.permissionPolicy?.projectPermissionMode ?? undefined)
+        ?? (options?.permissionPolicy
+          ? managedCodexProviderPermissionToRuntimePermission(
+              getDefaultNewSessionPermissionMode('builtin', options.permissionPolicy.defaultPermissionMode),
+            )
+          : undefined)
         ?? 'auto-edit',
       mcpEnabledServers: agent.mcpEnabledServers ? [...agent.mcpEnabledServers] : undefined,
       enabledPluginIds: agent.enabledPluginIds ? [...agent.enabledPluginIds] : undefined,
@@ -289,8 +307,15 @@ export function snapshotForOwnedSession(
       ? coerceReasoningEffortSettingForRuntime(snapshotAgent.runtimeConfig?.reasoningEffort, runtime)
       : snapshotAgent.reasoningEffort,
     permissionMode: isExternal
-      ? projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
-      : snapshotAgent.permissionMode,
+      ? (projectPermissionModeForRuntime(snapshotAgent.runtimeConfig?.permissionMode, runtime)
+        ?? (options?.permissionPolicy
+          ? getDefaultNewSessionPermissionMode(runtime, options.permissionPolicy.defaultPermissionMode)
+          : undefined))
+      : (snapshotAgent.permissionMode
+        ?? (options?.permissionPolicy
+          ? (projectPermissionModeForRuntime(options.permissionPolicy.projectPermissionMode, 'builtin')
+            ?? getDefaultNewSessionPermissionMode('builtin', options.permissionPolicy.defaultPermissionMode))
+          : undefined)),
     mcpEnabledServers: snapshotAgent.mcpEnabledServers ? [...snapshotAgent.mcpEnabledServers] : undefined,
     enabledPluginIds: snapshotAgent.enabledPluginIds ? [...snapshotAgent.enabledPluginIds] : undefined,
     enabledOfficialToolIds: snapshotAgent.enabledOfficialToolIds ? [...snapshotAgent.enabledOfficialToolIds] : undefined,
