@@ -1736,13 +1736,14 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.queryByText('Session 6')).not.toBeInTheDocument();
     expect(screen.queryByText('Session 11')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.loadMore')) }));
+    const loadMorePattern = new RegExp(String(i18n.t('app:globalSidebar.loadMore')));
+    fireEvent.click(screen.getByRole('button', { name: loadMorePattern }));
     expect(screen.getByText('Session 10')).toBeInTheDocument();
     expect(screen.queryByText('Session 11')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.loadMore')) }));
+    fireEvent.click(screen.getByRole('button', { name: loadMorePattern }));
     expect(screen.getByText('Session 11')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: String(i18n.t('app:globalSidebar.loadMore')) })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: loadMorePattern })).not.toBeInTheDocument();
   });
 
   it('projects five prioritized session states and keeps them after the active Tab is replaced', () => {
@@ -1817,7 +1818,7 @@ describe('GlobalSidebar rail flyout', () => {
       activeTab: activeSessionTab,
       activeWorkspacePath: '/work/project-one',
     });
-    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.loadMore')) }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(String(i18n.t('app:globalSidebar.loadMore'))) }));
 
     const rowFor = (title: string) => screen.getByText(title).closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     const activeRow = rowFor('Active session');
@@ -2141,16 +2142,28 @@ describe('GlobalSidebar rail flyout', () => {
 
     const earlierToggle = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-toggle]')!;
     expect(earlierToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
-    expect(earlierToggle).toHaveTextContent('6');
+    expect(earlierToggle).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    // Left slot starts directly with the text label (no leading chevron offsetting the left axis).
+    expect(earlierToggle.firstElementChild?.tagName).toBe('SPAN');
+    expect(earlierToggle.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.earlier')));
+    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 6 })));
+    const collapsedChevron = earlierToggle.querySelector('svg');
+    expect(collapsedChevron).toBeTruthy();
+    expect(collapsedChevron?.getAttribute('class')).not.toContain('rotate-180');
 
     fireEvent.click(earlierToggle);
     expect(earlierToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(earlierToggle).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCollapse')));
+    expect(earlierToggle.querySelector('svg')?.getAttribute('class')).toContain('rotate-180');
     expect(screen.getByText('Old task 1')).toBeInTheDocument();
     expect(screen.getByText('Old task 5')).toBeInTheDocument();
     expect(screen.queryByText('Old task 6')).not.toBeInTheDocument();
 
     const loadMoreEarlier = document.querySelector<HTMLButtonElement>('[data-global-sidebar-earlier-load-more]')!;
+    expect(loadMoreEarlier).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMoreEarlier.firstElementChild?.tagName).toBe('SPAN');
+    expect(loadMoreEarlier.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
+    expect(loadMoreEarlier).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 1 })));
     fireEvent.click(loadMoreEarlier);
     expect(screen.getByText('Old task 6')).toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-earlier-load-more]')).toBeNull();
@@ -2245,6 +2258,43 @@ describe('GlobalSidebar rail flyout', () => {
       fireEvent.click(searchTrigger);
     });
     expect(screen.getByTestId('task-center-overlay')).toBeInTheDocument();
+  });
+
+  it('aligns the recent load-more row with Plan A typography and shows the remaining count', () => {
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    for (let index = 1; index <= 7; index += 1) {
+      const hour = String(12 - index).padStart(2, '0');
+      mocks.taskData.sessions.push({
+        id: `recent-${index}`,
+        agentDir: '/work/project-one',
+        title: `Recent task ${index}`,
+        createdAt: `2026-12-05T${hour}:00:00.000Z`,
+        lastActiveAt: `2026-12-05T${hour}:00:00.000Z`,
+      });
+    }
+    mocks.taskData.workspaceSessionStates.set('/work/project-one', { isLoading: false, error: null });
+
+    renderSidebar();
+    const loadMore = document.querySelector<HTMLButtonElement>('[data-global-sidebar-load-more]')!;
+    expect(loadMore).toBeInTheDocument();
+    expect(loadMore).toHaveClass('pl-3', 'pr-3', 'text-sm', 'font-normal');
+    expect(loadMore.firstElementChild?.tagName).toBe('SPAN');
+    expect(loadMore.firstElementChild).toHaveTextContent(String(i18n.t('app:globalSidebar.loadMore')));
+    expect(loadMore).toHaveTextContent(String(i18n.t('app:globalSidebar.earlierCount', { count: 2 })));
+    expect(loadMore.querySelector('svg')).toBeTruthy();
+
+    fireEvent.click(loadMore);
+    expect(screen.getByText('Recent task 7')).toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-load-more]')).toBeNull();
   });
 });
 
