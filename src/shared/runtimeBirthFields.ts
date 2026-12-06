@@ -32,7 +32,7 @@ function planModeForRuntime(runtime: RuntimeType): string {
     case 'builtin': return 'plan';
     case 'claude-code': return 'plan';
     case 'codex': return 'auto-edit';
-    case 'antigravity': return 'accept-edits';
+    case 'antigravity': return 'plan';
     default: return getDefaultRuntimePermissionMode(runtime);
   }
 }

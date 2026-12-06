@@ -295,7 +295,7 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
 
   it.each([
     ['builtin', 'fullAgency', 'auto', 'plan'],
-    ['antigravity', 'dangerously-skip-permissions', 'accept-edits', 'accept-edits'],
+    ['antigravity', 'dangerously-skip-permissions', 'accept-edits', 'plan'],
     ['claude-code', 'bypassPermissions', 'manual', 'plan'],
     ['codex', 'no-restrictions', 'full-auto', 'auto-edit'],
   ] as const)(
