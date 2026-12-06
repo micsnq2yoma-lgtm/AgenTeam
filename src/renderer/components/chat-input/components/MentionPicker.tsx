@@ -1,7 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon } from "@/components/icons";
 import { useLayoutEffect, useRef, type KeyboardEventHandler } from "react";
 import { useTranslation } from "react-i18next";
-import { resolveWorkspaceIconId } from "@/assets/workspace-icons";
 import WorkspaceIcon from "@/components/launcher/WorkspaceIcon";
 import {
   findHighlightRanges,
@@ -102,10 +101,9 @@ export function MentionPicker({
                           icon={
                             option.value.agent.isLocal
                               ? localWorkspaceIcons[option.value.agent.selector]
-                              : resolveWorkspaceIconId(option.value.agent.icon || "robot") ?? "robot"
+                              : option.value.agent.icon ?? undefined
                           }
                           size={16}
-                          className="shrink-0"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">

@@ -237,43 +237,40 @@
   font-display: swap;
 }
 
-/* Agent identity hues for WorkspaceIcon. Each glyph owns one hue, so the hue is
-   part of the identity; `brand` follows the Theme accent for the neutral default; the dark set lifts lightness for the same recognition
-   on dark surfaces (enforced by workspaceIcons.test.ts). */
+/* Line-style avatar colours for WorkspaceIcon, one per character. Other avatar
+   styles paint fixed colours; the line style draws in a Theme-aware token so
+   the dark set can lift lightness for the same recognition on dark surfaces
+   (enforced by workspaceIcons.test.tsx). */
 :root {
-  /* agent-icon hues */
-  --agent-icon-brand: var(--accent);
-  --agent-icon-coral: #e3876a;
-  --agent-icon-clay: #c4613d;
-  --agent-icon-amber: #c98f1f;
-  --agent-icon-olive: #7f8f2e;
-  --agent-icon-sage: #4f9466;
-  --agent-icon-teal: #2f8a86;
-  --agent-icon-sky: #3f7fc0;
-  --agent-icon-indigo: #5562c4;
-  --agent-icon-violet: #8657bd;
-  --agent-icon-plum: #a94d8a;
-  --agent-icon-rose: #cc566f;
-  --agent-icon-cocoa: #8b6a52;
-  --agent-icon-slate: #5d6977;
+  /* agent-avatar line colours */
+  --agent-avatar-lead: #e3876a;
+  --agent-avatar-sky: #3f7fc0;
+  --agent-avatar-sprout: #4f9466;
+  --agent-avatar-violet: #8657bd;
+  --agent-avatar-amber: #c98f1f;
+  --agent-avatar-ink: #3a4654;
+  --agent-avatar-teal: #2f8a86;
+  --agent-avatar-rose: #cc566f;
+  --agent-avatar-indigo: #5562c4;
+  --agent-avatar-olive: #7f8f2e;
+  --agent-avatar-cocoa: #8b6a52;
+  --agent-avatar-slate: #5d6977;
 }
 
 html[data-color-scheme='dark'] {
-  /* agent-icon hues */
-  --agent-icon-brand: var(--accent);
-  --agent-icon-coral: #e3876a;
-  --agent-icon-clay: #d9774f;
-  --agent-icon-amber: #d9a33a;
-  --agent-icon-olive: #99aa45;
-  --agent-icon-sage: #67ad7e;
-  --agent-icon-teal: #46a6a1;
-  --agent-icon-sky: #5b98d6;
-  --agent-icon-indigo: #7380dc;
-  --agent-icon-violet: #a07ad6;
-  --agent-icon-plum: #c56ba6;
-  --agent-icon-rose: #e0738a;
-  --agent-icon-cocoa: #a98a70;
-  --agent-icon-slate: #7d8a99;
+  /* agent-avatar line colours */
+  --agent-avatar-lead: #e3876a;
+  --agent-avatar-sky: #5b98d6;
+  --agent-avatar-sprout: #67ad7e;
+  --agent-avatar-violet: #a07ad6;
+  --agent-avatar-amber: #d9a33a;
+  --agent-avatar-ink: #a3afbd;
+  --agent-avatar-teal: #46a6a1;
+  --agent-avatar-rose: #e0738a;
+  --agent-avatar-indigo: #7380dc;
+  --agent-avatar-olive: #99aa45;
+  --agent-avatar-cocoa: #a98a70;
+  --agent-avatar-slate: #7d8a99;
 }
 
 /* FileIcon type tones. Theme-independent hues tuned for paper surfaces; the

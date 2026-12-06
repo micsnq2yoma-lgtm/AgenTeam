@@ -7,10 +7,7 @@ import {
   MonitorIcon,
 } from "@/components/icons";
 import { DropdownMenu } from "@/components/ui/DropdownMenu";
-import {
-  DEFAULT_WORKSPACE_ICON,
-  resolveWorkspaceIconId,
-} from "@/assets/workspace-icons";
+import { resolveWorkspaceIconId } from "@/assets/workspace-icons";
 import type { NetworkAgent, NetworkDevice } from "@/api/agentNetwork";
 import { relativeTime } from "@/utils/taskCenterUtils";
 
@@ -38,9 +35,9 @@ export function deviceStatusText(t: TFunction, device: NetworkDevice): string {
     : t("agentNetwork.offline");
 }
 
-/** Remote catalogs may carry unknown or legacy values; never render them as text. */
+/** Remote catalogs may carry unknown or legacy values; they show the default avatar. */
 export function agentIconId(icon: string | null | undefined): string {
-  return resolveWorkspaceIconId(icon) ?? DEFAULT_WORKSPACE_ICON;
+  return resolveWorkspaceIconId(icon);
 }
 
 export function sortAgents(items: NetworkAgent[]): NetworkAgent[] {

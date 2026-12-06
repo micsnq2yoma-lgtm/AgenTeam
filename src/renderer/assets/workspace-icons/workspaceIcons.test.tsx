@@ -10,125 +10,119 @@ import WorkspaceIconGrid from '@/components/launcher/WorkspaceIconGrid';
 import { getSystemPresetProjectMetadata, PRESET_TEMPLATES } from '../../../shared/config-types';
 
 import {
-  ALL_WORKSPACE_ICON_IDS,
   DEFAULT_WORKSPACE_ICON,
-  LEGACY_WORKSPACE_ICON_IDS,
-  WORKSPACE_ICON_GLYPHS,
-  WORKSPACE_ICON_PORTRAITS,
-  WORKSPACE_ICON_HUES,
+  WORKSPACE_AVATAR_CHARACTERS,
+  WORKSPACE_AVATAR_STYLES,
+  resolveWorkspaceAvatar,
   resolveWorkspaceIconId,
 } from './index';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-// Every ID the previous Phosphor set could have written into a saved config.
-const PREVIOUS_IDS = [
-  'robot', 'brain', 'sparkle', 'lightning', 'atom', 'cpu', 'detective',
-  'cat', 'dog', 'bird', 'butterfly', 'fish', 'paw-print', 'bug', 'bug-beetle',
-  'sun', 'moon-stars', 'star', 'planet', 'globe', 'cloud', 'rainbow', 'meteor',
-  'lightbulb', 'rocket', 'compass', 'palette', 'music-note', 'guitar', 'camera', 'headphones',
-  'flower-lotus', 'leaf', 'plant', 'tree', 'mountains', 'fire', 'umbrella',
-  'heart', 'crown', 'diamond', 'trophy', 'gift', 'balloon', 'ghost', 'alien', 'game-controller', 'puzzle-piece',
-  'folder-open', 'cube',
-];
+// Values earlier releases wrote into project.icon: retired glyph IDs, the
+// old folder default, portrait IDs and emoji.
+const RETIRED_VALUES = ['project', 'agenteam-t', 'robot', 'moon-stars', 'folder-open', 'companion-star', '🚀'];
 
-describe('workspace identity icons', () => {
-  it('resolves every previously stored icon ID to a current glyph', () => {
-    for (const id of PREVIOUS_IDS) {
-      const resolved = resolveWorkspaceIconId(id);
-      expect(resolved, id).toBeDefined();
-      expect(WORKSPACE_ICON_GLYPHS).toHaveProperty(resolved!);
-    }
-    for (const target of Object.values(LEGACY_WORKSPACE_ICON_IDS)) {
-      expect(ALL_WORKSPACE_ICON_IDS).toContain(target);
+describe('workspace avatars', () => {
+  it('offers six styles of the same twelve characters, default pixel lead first', () => {
+    expect(WORKSPACE_AVATAR_STYLES).toEqual(['pixel', 'line', 'clay', 'cyber', 'oil', 'watercolor']);
+    expect(WORKSPACE_AVATAR_CHARACTERS).toHaveLength(12);
+    expect(DEFAULT_WORKSPACE_ICON).toBe('pixel-lead');
+    expect(WORKSPACE_AVATAR_CHARACTERS[0].id).toBe('lead');
+  });
+
+  it('starts every new project and template on the default avatar', () => {
+    expect(getSystemPresetProjectMetadata('atmer').icon).toBe(DEFAULT_WORKSPACE_ICON);
+    for (const template of PRESET_TEMPLATES) {
+      expect(resolveWorkspaceIconId(template.icon), template.id).toBe(DEFAULT_WORKSPACE_ICON);
     }
   });
 
-  it('shows the neutral project folder for unset and old default icons; the default project is a folder, the assistant template wears the wordmark T', () => {
-    expect(DEFAULT_WORKSPACE_ICON).toBe('project');
-    expect(ALL_WORKSPACE_ICON_IDS[0]).toBe('project');
-    expect(WORKSPACE_ICON_GLYPHS.project.hue).toBe('brand');
-    for (const unset of [undefined, null, '', 'cube', 'folder-open']) {
-      expect(resolveWorkspaceIconId(unset), String(unset)).toBe('project');
+  it('resolves every stored style-character pair to itself', () => {
+    for (const style of WORKSPACE_AVATAR_STYLES) {
+      for (const character of WORKSPACE_AVATAR_CHARACTERS) {
+        const id = `${style}-${character.id}`;
+        expect(resolveWorkspaceAvatar(id)).toMatchObject({ id, style, character: { id: character.id } });
+      }
     }
-    // Robot stays a selectable identity, no longer the fallback.
-    expect(resolveWorkspaceIconId('robot')).toBe('robot');
-    expect(getSystemPresetProjectMetadata('atmer').displayName).toBe('默认项目');
-    expect(resolveWorkspaceIconId(getSystemPresetProjectMetadata('atmer').icon)).toBe('project');
-    expect(resolveWorkspaceIconId(PRESET_TEMPLATES.find(t => t.id === 'atmer')?.icon)).toBe('agenteam-t');
-    expect(WORKSPACE_ICON_GLYPHS['agenteam-t'].hue).toBe('coral');
   });
 
-  it('binds the default project hue to the Theme accent', () => {
-    const css = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
-    expect(css).toContain('--agent-icon-brand: var(--accent);');
-  });
-
-  it('leaves emoji icons to the text fallback', () => {
-    expect(resolveWorkspaceIconId('🚀')).toBeUndefined();
-    const { container } = render(<WorkspaceIcon icon="🚀" size={16} />);
-    expect(container.querySelector('svg')).toBeNull();
-    expect(container).toHaveTextContent('🚀');
-  });
-
-  it.each(['constructor', '__proto__', 'toString', 'future-icon'])('does not resolve unsupported ID %s via inherited properties', id => {
-    expect(resolveWorkspaceIconId(id)).toBeUndefined();
-  });
-
-  it('renders legacy IDs as the mapped glyph coloured by its hue token', () => {
-    const { container } = render(<WorkspaceIcon icon="moon-stars" size={20} />);
-    const svg = container.querySelector('svg')!;
-    expect(svg).toHaveAttribute('data-workspace-icon', 'moon');
-    expect(svg).toHaveAttribute('width', '20');
-    expect(svg.style.color).toBe(`var(--agent-icon-${WORKSPACE_ICON_GLYPHS.moon.hue})`);
-  });
-
-  it('renders all nine portrait IDs locally at the requested size', () => {
-    expect(Object.keys(WORKSPACE_ICON_PORTRAITS)).toHaveLength(9);
-    for (const [id, portrait] of Object.entries(WORKSPACE_ICON_PORTRAITS)) {
-      expect(resolveWorkspaceIconId(id)).toBe(id);
-      expect(ALL_WORKSPACE_ICON_IDS).toContain(id);
-      const { container, unmount } = render(<WorkspaceIcon icon={id} size={16} className="test-icon" />);
-      const img = container.querySelector('img')!;
-      expect(img).toHaveAttribute('src', portrait.src);
-      expect(img).toHaveAttribute('width', '16');
-      expect(img).toHaveAttribute('height', '16');
-      expect(img).toHaveAttribute('alt', '');
-      expect(img).toHaveClass('test-icon', 'shrink-0');
-      expect(container.querySelector('svg')).toBeNull();
+  it.each([undefined, null, '', ...RETIRED_VALUES, 'constructor', '__proto__', 'cartoon-lead', 'pixel-unknown'])(
+    'shows the default avatar for unset, retired or unknown value %s',
+    (value) => {
+      expect(resolveWorkspaceIconId(value)).toBe(DEFAULT_WORKSPACE_ICON);
+      const { container } = render(<WorkspaceIcon icon={value ?? undefined} size={16} />);
+      const svg = container.querySelector('svg')!;
+      expect(svg).toHaveAttribute('data-workspace-icon', DEFAULT_WORKSPACE_ICON);
       expect(container.textContent).toBe('');
-      // Ensure the assets referenced by the registry are actually packaged,
-      // with enough resolution for the 44px detail view at 2x density.
-      const png = readFileSync(resolve(import.meta.dirname, 'portraits', portrait.src.split('/').at(-1)!));
-      expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(88);
-      expect(png.readUInt32BE(20)).toBe(png.readUInt32BE(16));
-      unmount();
+    },
+  );
+
+  it('renders every avatar as one SVG at the requested size with document-unique paint IDs', () => {
+    const { container } = render(
+      <>
+        <WorkspaceIcon icon="oil-sky" size={20} className="test-icon" />
+        <WorkspaceIcon icon="oil-sky" size={20} />
+      </>,
+    );
+    const [first, second] = container.querySelectorAll('svg');
+    expect(first).toHaveAttribute('width', '20');
+    expect(first).toHaveClass('test-icon', 'shrink-0');
+    const ids = [...container.querySelectorAll('[id]')].map((node) => node.id);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const node of second.querySelectorAll('[filter],[fill^="url("]')) {
+      const ref = (node.getAttribute('filter') ?? node.getAttribute('fill'))!.slice(5, -1);
+      expect(second.querySelector(`[id="${ref}"]`), ref).not.toBeNull();
     }
   });
 
-  it('selects portraits through the same grid and keeps the default first', () => {
+  it('draws pixel avatars on a crisp 16-cell grid and line avatars in the character token', () => {
+    const { container } = render(
+      <>
+        <WorkspaceIcon icon="pixel-lead" size={16} />
+        <WorkspaceIcon icon="line-sprout" size={16} />
+      </>,
+    );
+    const [pixel, line] = container.querySelectorAll('svg');
+    expect(pixel).toHaveAttribute('viewBox', '0 0 16 16');
+    expect(pixel).toHaveAttribute('shape-rendering', 'crispEdges');
+    expect(line.style.color).toBe('var(--agent-avatar-sprout)');
+  });
+
+  it('picks style and character independently and always reports a full avatar ID', () => {
     const onSelect = vi.fn();
     const { container, rerender } = render(<WorkspaceIconGrid value={undefined} onSelect={onSelect} />);
-    const buttons = container.querySelectorAll('button');
-    expect(buttons).toHaveLength(ALL_WORKSPACE_ICON_IDS.length);
-    expect(buttons[0].querySelector('[data-workspace-icon]')).toHaveAttribute('data-workspace-icon', DEFAULT_WORKSPACE_ICON);
-    const portraitButton = container.querySelector('button[title="companion-star"]')!;
-    fireEvent.click(portraitButton);
-    expect(onSelect).toHaveBeenLastCalledWith('companion-star');
-    rerender(<WorkspaceIconGrid value="companion-star" onSelect={onSelect} />);
-    expect(portraitButton).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(buttons[0]);
-    expect(onSelect).toHaveBeenLastCalledWith('');
+    expect(container.querySelectorAll('[data-avatar-style]')).toHaveLength(6);
+    expect(container.querySelectorAll('[data-avatar-character]')).toHaveLength(12);
+    expect(container.querySelector('[data-avatar-style="pixel"]')).toHaveAttribute('aria-pressed', 'true');
+    expect(container.querySelector('[data-avatar-character="lead"]')).toHaveAttribute('aria-pressed', 'true');
+    expect(container).not.toHaveTextContent('agentSettings.basics.resetIcon');
+
+    fireEvent.click(container.querySelector('[data-avatar-style="clay"]')!);
+    expect(onSelect).toHaveBeenLastCalledWith('clay-lead');
+
+    rerender(<WorkspaceIconGrid value="clay-lead" onSelect={onSelect} />);
+    fireEvent.click(container.querySelector('[data-avatar-character="rose"]')!);
+    expect(onSelect).toHaveBeenLastCalledWith('clay-rose');
+
+    rerender(<WorkspaceIconGrid value="clay-rose" onSelect={onSelect} />);
+    expect(container.querySelector('[data-avatar-character="rose"] svg')).toHaveAttribute('data-workspace-icon', 'clay-rose');
+    fireEvent.click(container.querySelector('[data-avatar-style="cyber"]')!);
+    expect(onSelect).toHaveBeenLastCalledWith('cyber-rose');
+
+    fireEvent.click([...container.querySelectorAll('button')].find((b) => b.textContent === 'agentSettings.basics.resetIcon')!);
+    expect(onSelect).toHaveBeenLastCalledWith(DEFAULT_WORKSPACE_ICON);
   });
 
-  it('defines every hue token for both color schemes', () => {
+  it('defines every line colour token for both color schemes', () => {
     const css = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
     for (const scheme of [':root', "html[data-color-scheme='dark']"]) {
-      const start = css.indexOf(`${scheme} {\n  /* agent-icon hues */`);
+      const start = css.indexOf(`${scheme} {\n  /* agent-avatar line colours */`);
       expect(start, scheme).toBeGreaterThanOrEqual(0);
       const block = css.slice(start, css.indexOf('}', start));
-      for (const hue of WORKSPACE_ICON_HUES) {
-        expect(block, `${scheme} ${hue}`).toContain(`--agent-icon-${hue}:`);
+      for (const character of WORKSPACE_AVATAR_CHARACTERS) {
+        expect(block, `${scheme} ${character.id}`).toContain(`--agent-avatar-${character.id}:`);
       }
     }
   });
