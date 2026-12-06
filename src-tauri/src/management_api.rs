@@ -395,6 +395,10 @@ pub async fn start_management_api() -> Result<u16, String> {
         .route("/api/im/mirror", post(mirror_to_channel_handler))
         .route("/api/im-bridge/message", post(handle_bridge_message))
         .route(
+            "/api/im-bridge/inbound-media-pending",
+            post(handle_bridge_inbound_media_pending),
+        )
+        .route(
             "/api/im-bridge/question-response",
             post(handle_bridge_question_response),
         )
@@ -3947,6 +3951,50 @@ struct BridgeQuestionResponse {
     request_id: String,
     user_id: String,
     answers: Option<std::collections::HashMap<String, String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeInboundMediaPendingPayload {
+    bot_id: String,
+    #[serde(default)]
+    chat_id: Option<String>,
+    #[serde(default)]
+    sender_id: Option<String>,
+    #[serde(default)]
+    chat_type: Option<String>,
+    #[serde(default)]
+    ttl_ms: Option<u64>,
+}
+
+async fn handle_bridge_inbound_media_pending(
+    Json(payload): Json<BridgeInboundMediaPendingPayload>,
+) -> (axum::http::StatusCode, Json<serde_json::Value>) {
+    let Some(tx) = im::bridge::get_bridge_media_pending_sender(&payload.bot_id).await else {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"ok": false})),
+        );
+    };
+    let source_type = match payload.chat_type.as_deref() {
+        Some("group") => Some(im::types::ImSourceType::Group),
+        Some("direct" | "private") => Some(im::types::ImSourceType::Private),
+        _ => None,
+    };
+    let ttl = payload
+        .ttl_ms
+        .map(std::time::Duration::from_millis)
+        .unwrap_or(im::inbound_coalesce::MEDIA_INFLIGHT_EXTEND_WINDOW);
+    let _ = tx.try_send(im::inbound_coalesce::InboundMediaPending {
+        source_type,
+        chat_id: payload.chat_id,
+        sender_id: payload.sender_id,
+        ttl,
+    });
+    (
+        axum::http::StatusCode::OK,
+        Json(serde_json::json!({"ok": true})),
+    )
 }
 
 async fn handle_bridge_question_response(

@@ -212,6 +212,57 @@ export function patchImMonitorAdmissionSource(source: string, kind: keyof typeof
   return replaceSourceBlocks(source, [[patch.before, patch.after]]);
 }
 
+/**
+ * Emit a best-effort media-in-flight hint to Rust right before an IM plugin
+ * starts downloading encrypted/remote attachments (1–5s CDN latency), so a
+ * preceding text message in the same text+image burst waits and coalesces.
+ * Kept separate from delivery/admission patches so upstream download refactors
+ * degrade independently without affecting safety-critical patches.
+ */
+const INBOUND_MEDIA_PENDING_PATCHES = {
+  weixin: {
+    before: `  if (mediaItem) {
+    const label = refMediaItem ? "ref" : "inbound";`,
+    after: `  if (mediaItem) {
+    (globalThis as any).__agenteamNotifyInboundMediaPending?.({
+      chatId: full.from_user_id ?? "",
+      senderId: full.from_user_id ?? "",
+      chatType: "direct",
+    });
+    const label = refMediaItem ? "ref" : "inbound";`,
+  },
+  larkEnrich: {
+    before: `    const mediaList = await (0, media_resolver_1.downloadResources)({`,
+    after: `    if (ctx.resources?.length) {
+        globalThis.__agenteamNotifyInboundMediaPending?.({
+            chatId: ctx.chatId,
+            senderId: ctx.senderId,
+            chatType: ctx.chatType === 'group' ? 'group' : 'direct',
+        });
+    }
+    const mediaList = await (0, media_resolver_1.downloadResources)({`,
+  },
+  qq: {
+    before: `        if (event.attachments?.length) {
+          const otherAttachments: string[] = [];`,
+    after: `        if (event.attachments?.length) {
+          (globalThis as any).__agenteamNotifyInboundMediaPending?.({
+            chatId: event.type === "group" ? (event.groupOpenid ?? "") : event.type === "c2c" ? event.senderId : (event.channelId ?? ""),
+            senderId: event.senderId,
+            chatType: event.type === "c2c" ? "direct" : "group",
+          });
+          const otherAttachments: string[] = [];`,
+  },
+} as const;
+
+export function patchInboundMediaPendingSource(
+  source: string,
+  kind: keyof typeof INBOUND_MEDIA_PENDING_PATCHES,
+): string | null {
+  const patch = INBOUND_MEDIA_PENDING_PATCHES[kind];
+  return replaceSourceBlocks(source, [[patch.before, patch.after]]);
+}
+
 /** Match only the code being changed, allowing whitespace and comments between
  * its words. Unrelated source edits and package versions do not gate patches.
  * A group is applied together because its edits share a lifecycle contract. */

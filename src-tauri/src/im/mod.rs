@@ -21,6 +21,7 @@ pub mod group_history;
 pub mod handover;
 pub mod health;
 pub mod heartbeat;
+pub(crate) mod inbound_coalesce;
 mod inbound_metadata;
 mod model_commands;
 mod peer_names;

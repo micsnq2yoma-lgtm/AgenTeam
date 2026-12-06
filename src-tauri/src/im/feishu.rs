@@ -636,6 +636,8 @@ pub struct FeishuAdapter {
     /// Known group chat_ids for auto-discovery (same pattern as DingTalk).
     /// Pre-populated from persisted group_permissions on startup.
     known_groups: Arc<Mutex<HashSet<String>>>,
+    /// Optional non-blocking signal to extend inbound coalescing while media downloads.
+    media_pending_tx: Option<mpsc::Sender<super::inbound_coalesce::InboundMediaPending>>,
 }
 
 impl FeishuAdapter {
@@ -690,6 +692,25 @@ impl FeishuAdapter {
             bot_open_id: Arc::new(RwLock::new(None)),
             user_name_cache: Arc::new(Mutex::new(HashMap::new())),
             known_groups: Arc::new(Mutex::new(known_groups)),
+            media_pending_tx: None,
+        }
+    }
+
+    pub(crate) fn with_media_pending_tx(
+        mut self,
+        tx: mpsc::Sender<super::inbound_coalesce::InboundMediaPending>,
+    ) -> Self {
+        self.media_pending_tx = Some(tx);
+        self
+    }
+
+    fn notify_media_pending(&self, source_type: &ImSourceType, chat_id: &str, sender_id: &str) {
+        if let Some(ref tx) = self.media_pending_tx {
+            let _ = tx.try_send(super::inbound_coalesce::InboundMediaPending::scoped(
+                source_type.clone(),
+                chat_id,
+                sender_id,
+            ));
         }
     }
 
@@ -1436,6 +1457,27 @@ impl FeishuAdapter {
         let message_id = message["message_id"].as_str()?.to_string();
         let msg_type = message["message_type"].as_str()?;
 
+        let sender_id = match sender["sender_id"]["open_id"].as_str() {
+            Some(id) if !id.is_empty() => id.to_string(),
+            _ => {
+                ulog_warn!("[feishu] Missing sender open_id in message {}", message_id);
+                return None;
+            }
+        };
+
+        // Sender type: "user" for users
+        let sender_type = sender["sender_type"].as_str().unwrap_or("user");
+        if sender_type != "user" {
+            return None; // Ignore bot's own messages
+        }
+
+        // Determine source type from chat_type
+        let chat_type = message["chat_type"].as_str().unwrap_or("p2p");
+        let source_type = match chat_type {
+            "group" => ImSourceType::Group,
+            _ => ImSourceType::Private, // "p2p" or default
+        };
+
         let content_str = message["content"].as_str()?;
         let content: Value = match serde_json::from_str(content_str) {
             Ok(v) => v,
@@ -1455,6 +1497,9 @@ impl FeishuAdapter {
                 let post_text = feishu_post_to_text(&content);
                 // Also extract and download images embedded in post content
                 let image_keys = extract_post_image_keys(&content);
+                if !image_keys.is_empty() {
+                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
+                }
                 for key in &image_keys {
                     match self.download_resource(&message_id, key, "image").await {
                         Ok((data, content_type)) => {
@@ -1476,6 +1521,7 @@ impl FeishuAdapter {
             "image" => {
                 // Image message: {"image_key": "img_v3_xxx"}
                 if let Some(image_key) = content["image_key"].as_str() {
+                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
                     match self
                         .download_resource(&message_id, image_key, "image")
                         .await
@@ -1497,6 +1543,7 @@ impl FeishuAdapter {
             "file" => {
                 // File message: {"file_key": "file_v3_xxx", "file_name": "doc.pdf"}
                 if let Some(file_key) = content["file_key"].as_str() {
+                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
                     let file_name = content["file_name"].as_str().unwrap_or("file");
                     match self.download_resource(&message_id, file_key, "file").await {
                         Ok((data, content_type)) => {
@@ -1516,6 +1563,7 @@ impl FeishuAdapter {
             "audio" => {
                 // Audio message: {"file_key": "file_v3_xxx", "duration": 1000}
                 if let Some(file_key) = content["file_key"].as_str() {
+                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
                     match self.download_resource(&message_id, file_key, "file").await {
                         Ok((data, content_type)) => {
                             let ext = mime_to_ext(&content_type);
@@ -1536,6 +1584,7 @@ impl FeishuAdapter {
             "media" | "video" => {
                 // Video/media message: {"file_key": "file_v3_xxx", "file_name": "xxx.mp4", "duration": ...}
                 if let Some(file_key) = content["file_key"].as_str() {
+                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
                     let orig_name = content["file_name"].as_str();
                     match self.download_resource(&message_id, file_key, "file").await {
                         Ok((data, content_type)) => {
@@ -1577,27 +1626,6 @@ impl FeishuAdapter {
             ulog_debug!("[feishu] Ignoring empty {} message", msg_type);
             return None;
         }
-
-        let sender_id = match sender["sender_id"]["open_id"].as_str() {
-            Some(id) if !id.is_empty() => id.to_string(),
-            _ => {
-                ulog_warn!("[feishu] Missing sender open_id in message {}", message_id);
-                return None;
-            }
-        };
-
-        // Sender type: "user" for users
-        let sender_type = sender["sender_type"].as_str().unwrap_or("user");
-        if sender_type != "user" {
-            return None; // Ignore bot's own messages
-        }
-
-        // Determine source type from chat_type
-        let chat_type = message["chat_type"].as_str().unwrap_or("p2p");
-        let source_type = match chat_type {
-            "group" => ImSourceType::Group,
-            _ => ImSourceType::Private, // "p2p" or default
-        };
 
         // @Bot mention detection: check mentions array for bot's open_id
         let bot_oid = self.bot_open_id.read().await;

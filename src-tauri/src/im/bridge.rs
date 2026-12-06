@@ -59,6 +59,7 @@ fn plugin_install_lock(plugin_dir: &std::path::Path) -> std::sync::Arc<Mutex<()>
 struct BridgeSenderEntry {
     tx: mpsc::Sender<ImMessage>,
     question_tx: mpsc::Sender<super::QuestionCallback>,
+    media_pending_tx: mpsc::Sender<super::inbound_coalesce::InboundMediaPending>,
     plugin_id: String,
 }
 
@@ -125,17 +126,19 @@ fn get_registry() -> &'static Mutex<HashMap<String, BridgeSenderEntry>> {
     BRIDGE_SENDERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub async fn register_bridge_sender(
+pub(crate) async fn register_bridge_sender(
     bot_id: &str,
     plugin_id: &str,
     tx: mpsc::Sender<ImMessage>,
     question_tx: mpsc::Sender<super::QuestionCallback>,
+    media_pending_tx: mpsc::Sender<super::inbound_coalesce::InboundMediaPending>,
 ) {
     get_registry().lock().await.insert(
         bot_id.to_string(),
         BridgeSenderEntry {
             tx,
             question_tx,
+            media_pending_tx,
             plugin_id: plugin_id.to_string(),
         },
     );
@@ -161,6 +164,16 @@ pub async fn get_bridge_question_sender(
         .await
         .get(bot_id)
         .map(|entry| entry.question_tx.clone())
+}
+
+pub(crate) async fn get_bridge_media_pending_sender(
+    bot_id: &str,
+) -> Option<mpsc::Sender<super::inbound_coalesce::InboundMediaPending>> {
+    get_registry()
+        .lock()
+        .await
+        .get(bot_id)
+        .map(|entry| entry.media_pending_tx.clone())
 }
 
 /// Check if any running bot uses the given plugin_id.
