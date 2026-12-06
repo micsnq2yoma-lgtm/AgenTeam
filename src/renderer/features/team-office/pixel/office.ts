@@ -98,13 +98,13 @@ function compactSpec(cols: number): DensitySpec {
     density: "compact",
     top: 24,
     leadDeskOff: 26,
-    rowGap: 48,
+    rowGap: 52,
     padX: 8,
-    pitch: 42,
+    pitch: 46,
     deskW: 17,
     leadDeskW: 20,
-    bottomPad: 14,
-    minHeight: 110,
+    bottomPad: 18,
+    minHeight: 116,
     spriteScale: 0.5,
     seatedBaseline: 16,
     cols,
@@ -141,9 +141,10 @@ const SHELL_METRICS: Record<BuildingShell, ShellMetrics> = {
   tower: { shaftW: 16, rightW: 4, roofH: 24, slabH: 3, groundH: 12 },
 };
 
-const SCALE_FULL = [4, 3, 2] as const;
-const SCALE_COMPACT = [3, 2.5, 2, 1.5] as const;
-const SCALE_MINI = [3, 2.5, 2, 1.5, 1] as const;
+const SCALE_BOUNDS_FULL = { min: 2, max: 5 } as const;
+const SCALE_BOUNDS_COMPACT = { min: 1.5, max: 4 } as const;
+const SCALE_BOUNDS_MINI = { min: 1, max: 4 } as const;
+const SCALE_QUANTUM = 4; // 0.25 increments fill the viewport smoothly while keeping pixel grids tidy
 const VIEWPORT_PAD = 12;
 const BUILDING_GAP = 14;
 const MAX_TOWER_ZONES_PER_FLOOR = 5;
@@ -397,11 +398,17 @@ function materializeLayout(tier: OfficeTier, scale: number, plans: BuildingPlan[
   return { tier, density, scale, width: totalW, height: totalH, zones, buildings, seats };
 }
 
-function fitScale(w: number, h: number, availW: number, availH: number, steps: readonly number[]): number {
-  for (const s of steps) {
-    if (w * s <= availW && h * s <= availH) return s;
-  }
-  return 0;
+function fitScale(
+  w: number,
+  h: number,
+  availW: number,
+  availH: number,
+  bounds: { readonly min: number; readonly max: number },
+): number {
+  const raw = Math.min(availW / w, availH / h);
+  if (raw < bounds.min) return 0;
+  const snapped = Math.floor(Math.min(bounds.max, raw) * SCALE_QUANTUM) / SCALE_QUANTUM;
+  return snapped >= bounds.min ? snapped : bounds.min;
 }
 
 /**
@@ -429,10 +436,10 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
   const compactCols = maxStaff > 6 ? 4 : 3;
   const cmpSpec = compactSpec(compactCols);
 
-  // 1. Single-row full office (inline nameplates, crisp integer scale ≥ 2).
+  // 1. Single-row full office (inline nameplates, crisp scale ≥ 2).
   {
     const plan = planBuilding(depts, FULL_SPEC, depts.length, "none");
-    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_FULL);
+    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_FULL);
     if (s > 0) return materializeLayout("room", s, [plan]);
   }
 
@@ -440,7 +447,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
   {
     const singleCompactCols = depts.length === 1 && maxStaff > 9 ? 5 : compactCols;
     const plan = planBuilding(depts, compactSpec(singleCompactCols), depts.length, "none");
-    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_COMPACT);
+    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_COMPACT);
     if (s > 0) return materializeLayout("dense", s, [plan]);
   }
 
@@ -449,7 +456,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
     let best: { s: number; plan: BuildingPlan; floors: number } | null = null;
     for (let perFloor = depts.length - 1; perFloor >= 1; perFloor--) {
       const plan = planBuilding(depts, cmpSpec, perFloor, "floors");
-      const s = fitScale(plan.w, plan.h, availW, availH, SCALE_COMPACT);
+      const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_COMPACT);
       if (s > 0 && (!best || s > best.s || (s === best.s && plan.rows.length < best.floors))) {
         best = { s, plan, floors: plan.rows.length };
       }
@@ -464,7 +471,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
     const maxPerFloor = Math.min(depts.length, MAX_TOWER_ZONES_PER_FLOOR);
     for (let perFloor = maxPerFloor; perFloor >= 1; perFloor--) {
       const plan = planBuilding(depts, MINI_SPEC, perFloor, "tower");
-      const s = fitScale(plan.w, plan.h, availW, availH, SCALE_MINI);
+      const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_MINI);
       const aspectDiff = Math.abs(plan.w / plan.h - targetAspect);
       if (s > 0 && (!best || s > best.s || (s === best.s && aspectDiff < best.aspectDiff))) {
         best = { s, plan, aspectDiff };
@@ -488,7 +495,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
       const plans = chunks.map((chunk) => planBuilding(chunk, MINI_SPEC, perFloor, "tower"));
       const w = plans.reduce((acc, p, idx) => acc + p.w + (idx > 0 ? BUILDING_GAP : 0), 0);
       const h = Math.max(...plans.map((p) => p.h));
-      const s = fitScale(w, h, availW, availH, SCALE_MINI);
+      const s = fitScale(w, h, availW, availH, SCALE_BOUNDS_MINI);
       if (s > 0 && (!best || s > best.s)) best = { s, plans };
       const continuous = Math.max(0.5, Math.min(availW / w, availH / h));
       if (!fallback || continuous > fallback.s) {

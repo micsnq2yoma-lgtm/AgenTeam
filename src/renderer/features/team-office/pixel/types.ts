@@ -4,7 +4,19 @@
 export type OfficeAnim = 'failed' | 'waiting' | 'working' | 'delivering' | 'paused' | 'idle' | 'walk_to_lead';
 
 /** Visual identity follows the selected model, including models behind a CLI/API adapter. */
-export const MODEL_FAMILIES = ['claude', 'codex', 'deepseek', 'gemini', 'kimi', 'glm', 'qwen', 'minimax', 'grok', 'other'] as const;
+export const MODEL_FAMILIES = [
+  'assistant',
+  'claude',
+  'codex',
+  'deepseek',
+  'gemini',
+  'kimi',
+  'glm',
+  'qwen',
+  'minimax',
+  'grok',
+  'other',
+] as const;
 export type ModelFamily = typeof MODEL_FAMILIES[number];
 
 export function modelFamilyFor(adapterType?: string, model?: unknown): ModelFamily {
@@ -19,8 +31,14 @@ export function modelFamilyFor(adapterType?: string, model?: unknown): ModelFami
     if (/qwen|tongyi/.test(selected)) return 'qwen';
     if (/minimax/.test(selected)) return 'minimax';
     if (/grok/.test(selected)) return 'grok';
-    return 'other';
   }
   const adapter = adapterType?.toLowerCase() ?? '';
-  return MODEL_FAMILIES.find((family) => family !== 'other' && adapter.includes(family)) ?? 'other';
+  if (adapter.includes('antigravity') || adapter.includes('gemini')) return 'gemini';
+  if (adapter.includes('claude')) return 'claude';
+  if (adapter.includes('codex') || adapter.includes('openai')) return 'codex';
+  return (
+    MODEL_FAMILIES.find(
+      (family) => family !== 'other' && family !== 'assistant' && adapter.includes(family),
+    ) ?? 'other'
+  );
 }

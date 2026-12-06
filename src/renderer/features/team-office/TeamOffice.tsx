@@ -162,8 +162,9 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
   const isCompact = layout.density !== 'full';
   const isMini = layout.density === 'mini';
   const statusText = (status: EmployeeStatus) => t(`teamOffice.status.${status}`);
+  const compactLabelMaxWidth = Math.max(58, Math.round(44 * scale));
 
-  const hoveredLabel = hovered && isCompact ? labels.find((l) => l.agentId === hovered) ?? null : null;
+  const hoveredLabel = hovered ? labels.find((l) => l.agentId === hovered) ?? null : null;
   const hoveredEntry = hoveredLabel ? office.entries.get(hoveredLabel.agentId) ?? null : null;
 
   return (
@@ -174,7 +175,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
       data-team-office-skin={skin}
       data-team-office-tier={layout.tier}
     >
-      <header className="mx-auto flex w-full max-w-[1040px] flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <header className="flex w-full flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-semibold text-[var(--ink)]">{t('teamOffice.title')}</h2>
@@ -218,7 +219,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
       ) : (
         <div
           ref={viewportRef}
-          className="mx-auto mt-4 flex min-h-0 w-full max-w-[1040px] flex-1 items-center justify-center overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-inset)]"
+          className="mt-4 flex min-h-0 w-full flex-1 items-center justify-center overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-inset)]"
           style={{ scrollbarGutter: 'stable' }}
         >
           <div className="relative shrink-0" style={{ width, height }}>
@@ -293,8 +294,10 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
               if (!entry) return null;
               const x = label.left * width;
               const name = entry.kind === 'lead' ? t(`${words}.lead`, { name: label.name }) : label.name;
+              const accessibleLabel = `${name} · ${statusText(entry.status)}`;
+              const dotClass = `${STATUS_DOT[entry.status]}${entry.status === 'working' ? ' animate-pulse' : ''}`;
 
-              if (isCompact) {
+              if (isMini) {
                 return (
                   <button
                     key={label.agentId}
@@ -304,8 +307,8 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
                     onMouseLeave={() => setHovered(null)}
                     onFocus={() => setHovered(label.agentId)}
                     onBlur={() => setHovered(null)}
-                    title={`${name} · ${statusText(entry.status)}`}
-                    className="absolute rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    aria-label={accessibleLabel}
+                    className="absolute flex items-end justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     style={{
                       left: label.hitLeft * width,
                       top: label.hitTop * height,
@@ -315,6 +318,10 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
                     data-team-office-person={label.agentId}
                     data-status={entry.status}
                   >
+                    <span
+                      className={`mb-0.5 h-1.5 w-1.5 shrink-0 rounded-full ring-1 ring-[var(--paper-elevated)] ${dotClass}`}
+                      aria-hidden="true"
+                    />
                     <span className="sr-only">{name}</span>
                   </button>
                 );
@@ -322,7 +329,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
 
               return (
                 <div key={label.agentId}>
-                  {label.bubble && (
+                  {!isCompact && label.bubble && (
                     <div
                       className="pointer-events-none absolute max-w-[160px] -translate-x-1/2 -translate-y-full rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-1 text-xs leading-snug text-[var(--ink)] shadow-sm"
                       style={{ left: x, top: label.bubbleTop * height }}
@@ -338,13 +345,19 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
                     onMouseLeave={() => setHovered(null)}
                     onFocus={() => setHovered(label.agentId)}
                     onBlur={() => setHovered(null)}
-                    title={`${name} · ${statusText(entry.status)}`}
-                    className="absolute inline-flex max-w-[132px] -translate-x-1/2 items-center gap-1 rounded-md bg-[var(--paper-elevated)]/90 px-1.5 py-0.5 text-xs leading-tight text-[var(--ink)] shadow-xs transition-colors hover:bg-[var(--paper-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                    style={{ left: x, top: label.top * height }}
+                    aria-label={accessibleLabel}
+                    className={`absolute inline-flex -translate-x-1/2 items-center gap-1 rounded-md bg-[var(--paper-elevated)]/90 text-xs leading-tight text-[var(--ink)] shadow-xs transition-colors hover:bg-[var(--paper-elevated)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isCompact ? 'px-1 py-0.5' : 'max-w-[132px] px-1.5 py-0.5'
+                    }`}
+                    style={{
+                      left: x,
+                      top: label.top * height,
+                      ...(isCompact ? { maxWidth: compactLabelMaxWidth } : {}),
+                    }}
                     data-team-office-person={label.agentId}
                     data-status={entry.status}
                   >
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[entry.status]}`} aria-hidden="true" />
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
                     <span className={`truncate ${entry.kind === 'lead' ? 'font-semibold' : ''}`}>{name}</span>
                   </button>
                 </div>
