@@ -2040,7 +2040,6 @@ function WorkspaceTree({
           <div className="py-6 pl-4 pr-3 text-left" data-global-sidebar-empty-projects>
             {/* Scroll container adds px-2; pl-4 lands the copy on the header's pl-6. */}
             <p className="text-sm font-medium text-[var(--ink)]">{tLauncher('rightRail.emptyWorkspaceTitle')}</p>
-            <p className="mt-1 text-xs text-[var(--ink-muted)]">{tLauncher('rightRail.emptyWorkspaceDescription')}</p>
             <button
               type="button"
               onClick={(event) => onCreateAgent(event.currentTarget)}

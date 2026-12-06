@@ -65,7 +65,6 @@ export function TaskNotificationSummary({
             targetLabel(task.notification.im))
           : targetLabel(task.notification?.im)}
       </p>
-      <p className="text-xs text-[var(--ink-muted)]">{t("notifications.handoffDescription")}</p>
       {task.notification?.error && (
         <p role="alert" className="text-xs text-[var(--error)]">
           {task.notification.error}

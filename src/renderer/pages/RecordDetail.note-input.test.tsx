@@ -1346,7 +1346,6 @@ describe('RecordDetail note input', () => {
     render(<RecordDetail recordId={RECORD.id} isActive={false} />);
     expect(await screen.findByText(state.label)).toBeInTheDocument();
     expect(screen.getByTestId('record-title-status')).toHaveTextContent(/处理中|Processing/);
-    expect(screen.getByText(/音频已保存，可先回放或继续其他工作|Audio is saved/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /开始转录|Start transcription/ })).not.toBeInTheDocument();
   });
 

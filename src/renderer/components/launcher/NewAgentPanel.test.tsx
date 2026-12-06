@@ -90,8 +90,7 @@ describe('NewAgentPanel list', () => {
     const labels = within(list).getAllByRole('button').map((button) => button.textContent ?? '');
     expect(labels).toHaveLength(3);
     expect(labels[0]).toContain(tl('newAgentPanel.team.title'));
-    expect(labels[1]).toContain('研究助手');
-    expect(labels[1]).toContain(tl('newAgentPanel.noDescription'));
+    expect(labels[1]).toBe('研究助手');
     expect(labels[2]).toContain(tl('newAgentPanel.addTemplate'));
     expect(within(list).queryByText(tl('newAgentPanel.atmer.title'))).not.toBeInTheDocument();
     expect(within(list).getByText(tl('newAgentPanel.myTemplates'))).toBeInTheDocument();
@@ -136,9 +135,7 @@ describe('NewAgentPanel new team', () => {
     expect(createButton()).toBeDisabled();
     expect(locationRadio('locationDefault')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') })).toHaveAttribute('aria-checked', 'true');
-    const capabilities = document.querySelector('[data-new-agent-panel-capabilities]') as HTMLElement;
-    expect(within(capabilities).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(capabilities).getByText(tl('newAgentPanel.atmer.capEvolveTitle'))).toBeInTheDocument();
+    expect(document.querySelector('[data-new-agent-panel-capabilities]')).toBeNull();
     expect(screen.queryByRole('button', { name: tl('newAgentPanel.changePath') })).not.toBeInTheDocument();
   });
 
@@ -182,8 +179,9 @@ describe('NewAgentPanel new team', () => {
     expect(mocks.saveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '/Users/me/.agenteam/projects/beta' }));
     expect(mocks.openDialog).not.toHaveBeenCalled();
     await waitFor(() => expect(pathText()).toContain('sadfsad'));
-    fireEvent.click(screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') }));
-    expect(screen.getByText(tl('newAgentPanel.team.plainIntro'))).toBeInTheDocument();
+    const assistantSwitch = screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') });
+    fireEvent.click(assistantSwitch);
+    expect(assistantSwitch).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(createButton());
 
     await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
@@ -246,7 +244,7 @@ describe('NewAgentPanel new team', () => {
     await openTeam('助理');
 
     fireEvent.click(locationRadio('locationExisting'));
-    expect(await screen.findByText(tl('newAgentPanel.team.capKeepFilesTitle'))).toBeInTheDocument();
+    await waitFor(() => expect(pathText()).toContain('/work/my-app'));
     fireEvent.click(createButton());
 
     await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
@@ -403,9 +401,10 @@ describe('NewAgentPanel template editing page', () => {
     return handlers;
   }
 
-  it('opens as its own page from "add description" and saves back to the detail page', async () => {
+  it('opens as its own page from the more menu and saves back to the detail page', async () => {
     await openTemplate();
-    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.template.addDescription') }));
+    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.template.more') }));
+    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.template.edit') }));
 
     expect(await screen.findByText(tl('newAgentPanel.template.editTitle'))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: tl('newAgentPanel.create') })).not.toBeInTheDocument();

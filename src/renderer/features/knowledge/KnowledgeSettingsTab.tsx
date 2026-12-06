@@ -447,11 +447,6 @@ export default function KnowledgeSettingsTab({
               size="sm"
               className="w-full"
             />
-            {!curatorAgentId && (
-              <span className="mt-1 block text-xs text-[var(--ink-muted)]">
-                {t('knowledge.settings.curationAutoNeedsAgent')}
-              </span>
-            )}
           </div>
 
           <div className="block text-xs text-[var(--ink-secondary)]">
@@ -483,19 +478,14 @@ export default function KnowledgeSettingsTab({
           </div>
         </div>
 
-        <label className="flex items-start gap-2.5 pt-1 text-sm text-[var(--ink)]">
+        <label className="flex items-center gap-2.5 pt-1 text-sm text-[var(--ink)]">
           <input
             type="checkbox"
             checked={wikiEnabled}
             onChange={(e) => setWikiEnabled(e.target.checked)}
-            className="mt-1 h-4 w-4 accent-[var(--accent)]"
+            className="h-4 w-4 accent-[var(--accent)]"
           />
-          <span>
-            <span className="block font-medium">{t('knowledge.settings.wikiEnabledLabel')}</span>
-            <span className="block text-xs text-[var(--ink-muted)]">
-              {t('knowledge.settings.wikiEnabledHint')}
-            </span>
-          </span>
+          <span className="font-medium">{t('knowledge.settings.wikiEnabledLabel')}</span>
         </label>
 
         <div className="flex justify-end border-t border-[var(--line)] pt-3">
@@ -516,11 +506,11 @@ export default function KnowledgeSettingsTab({
           <h3 className="text-sm font-medium text-[var(--ink)]">
             {t('knowledge.settings.curateNowTitle')}
           </h3>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {kb.curatorAgentId
-              ? t('knowledge.settings.curateNowHint')
-              : t('knowledge.settings.curateNeedsAgent')}
-          </p>
+          {!kb.curatorAgentId && (
+            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+              {t('knowledge.settings.curateNeedsAgent')}
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -583,14 +573,9 @@ export default function KnowledgeSettingsTab({
       {/* Rule documents editor (reusing existing MarkdownEditor) */}
       <section className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-medium text-[var(--ink)]">
-              {t('knowledge.settings.rulesTitle')}
-            </h3>
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              {t('knowledge.settings.rulesHint')}
-            </p>
-          </div>
+          <h3 className="text-sm font-medium text-[var(--ink)]">
+            {t('knowledge.settings.rulesTitle')}
+          </h3>
           <div className="flex items-center gap-2">
             {docDirty && (
               <span className="rounded bg-[var(--warning-bg)] px-2 py-0.5 text-xs text-[var(--warning)]">
@@ -653,14 +638,9 @@ export default function KnowledgeSettingsTab({
       {/* Linked folders (K12 + K15 organize authorization) */}
       <section className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-medium text-[var(--ink)]">
-              {t('knowledge.settings.linkedFoldersTitle')}
-            </h3>
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              {t('knowledge.settings.linkedFoldersHint')}
-            </p>
-          </div>
+          <h3 className="text-sm font-medium text-[var(--ink)]">
+            {t('knowledge.settings.linkedFoldersTitle')}
+          </h3>
           <button
             type="button"
             disabled={addingFolder}
@@ -762,14 +742,9 @@ export default function KnowledgeSettingsTab({
 
       {/* Danger zone */}
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--error-subtle)] bg-[var(--paper-elevated)] p-5">
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-medium text-[var(--error)]">
-            {t('knowledge.settings.dangerTitle')}
-          </h3>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {t('knowledge.settings.dangerHint')}
-          </p>
-        </div>
+        <h3 className="text-sm font-medium text-[var(--error)]">
+          {t('knowledge.settings.dangerTitle')}
+        </h3>
         <button
           type="button"
           onClick={() => setConfirmDelete(true)}

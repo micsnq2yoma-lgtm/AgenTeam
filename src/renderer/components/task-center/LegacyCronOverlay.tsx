@@ -81,10 +81,6 @@ export function LegacyCronOverlay({ legacy, onClose }: Props) {
               </div>
             </div>
           )}
-
-          <p className="mt-4 text-xs leading-relaxed text-[var(--ink-muted)]">
-            {t('cron.legacy.footer')}
-          </p>
         </div>
       </div>
     </OverlayBackdrop>

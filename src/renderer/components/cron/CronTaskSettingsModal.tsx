@@ -282,16 +282,9 @@ function CronTaskSettingsForm({
               {/* ── 执行模式 ── */}
               <div>
                 <SectionHeader icon={MessageIcon}>{t('cron.settingsModal.executionMode')}</SectionHeader>
-                <div className="mt-3">
-                  <div className="flex gap-2">
-                    <PillButton selected={executionTarget === 'current_session'} onClick={() => setExecutionTarget('current_session')}>{t('cron.settingsModal.currentSession')}</PillButton>
-                    <PillButton selected={executionTarget === 'new_task'} onClick={() => setExecutionTarget('new_task')}>{t('cron.settingsModal.newTask')}</PillButton>
-                  </div>
-                  <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
-                    {executionTarget === 'current_session'
-                      ? t('cron.settingsModal.currentSessionDescription')
-                      : t('cron.settingsModal.newTaskDescription')}
-                  </p>
+                <div className="mt-3 flex gap-2">
+                  <PillButton selected={executionTarget === 'current_session'} onClick={() => setExecutionTarget('current_session')}>{t('cron.settingsModal.currentSession')}</PillButton>
+                  <PillButton selected={executionTarget === 'new_task'} onClick={() => setExecutionTarget('new_task')}>{t('cron.settingsModal.newTask')}</PillButton>
                 </div>
               </div>
             </>
@@ -342,7 +335,6 @@ function CronTaskSettingsForm({
                         </div>
                       </div>
                     </div>
-                    <p className="text-sm text-[var(--ink-muted)]">{t('cron.settingsModal.conditionalHint')}</p>
                   </>
                 )}
 

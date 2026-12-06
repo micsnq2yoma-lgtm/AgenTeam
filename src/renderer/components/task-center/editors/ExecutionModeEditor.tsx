@@ -15,7 +15,7 @@
 // CronExpressionInput the "高级" path always used. One component, one chip
 // row, one mental model.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CalendarIcon,
@@ -54,25 +54,21 @@ const EXECUTION_TABS: Array<{
   value: TaskExecutionMode;
   labelKey: string;
   icon: typeof ClockIcon;
-  descriptionKey: string;
 }> = [
   {
     value: 'once',
     labelKey: 'execution.modes.once.label',
     icon: PlayIcon,
-    descriptionKey: 'execution.modes.once.description',
   },
   {
     value: 'scheduled',
     labelKey: 'execution.modes.scheduled.label',
     icon: CalendarIcon,
-    descriptionKey: 'execution.modes.scheduled.description',
   },
   {
     value: 'recurring',
     labelKey: 'execution.modes.recurring.label',
     icon: TimerIcon,
-    descriptionKey: 'execution.modes.recurring.description',
   },
 ];
 
@@ -119,14 +115,6 @@ export function ExecutionModeEditor({
     [setCronExpression, setCronTimezone],
   );
 
-  const currentDescription = useMemo(
-    () => {
-      const tab = EXECUTION_TABS.find((item) => item.value === executionMode);
-      return tab ? t(tab.descriptionKey) : '';
-    },
-    [executionMode, t],
-  );
-
   // Pinned "now + 60s" — lazy-init so the `<input type=datetime-local>`
   // `min` attribute is stable across renders without calling the impure
   // `Date.now()` directly inside render. A stale floor by a few minutes is
@@ -159,7 +147,6 @@ export function ExecutionModeEditor({
           );
         })}
       </div>
-      <p className="mt-2.5 text-sm text-[var(--ink-muted)]">{currentDescription}</p>
 
       {isScheduled && (
         <div className="mt-5">
@@ -207,29 +194,22 @@ export function ExecutionModeEditor({
               {t('execution.loopSessionStrategy')}
             </p>
           ) : (
-            <>
-              <div className="flex gap-2">
-                <PillButton
-                  selected={runMode === 'new-session'}
-                  onClick={() => setRunMode('new-session')}
-                  disabled={disabled}
-                >
-                  {t('execution.newSession')}
-                </PillButton>
-                <PillButton
-                  selected={runMode === 'single-session'}
-                  onClick={() => setRunMode('single-session')}
-                  disabled={disabled}
-                >
-                  {t('execution.singleSession')}
-                </PillButton>
-              </div>
-              <p className="mt-2 text-sm text-[var(--ink-muted)]">
-                {runMode === 'new-session'
-                  ? t('execution.newSessionDescription')
-                  : t('execution.singleSessionDescription')}
-              </p>
-            </>
+            <div className="flex gap-2">
+              <PillButton
+                selected={runMode === 'new-session'}
+                onClick={() => setRunMode('new-session')}
+                disabled={disabled}
+              >
+                {t('execution.newSession')}
+              </PillButton>
+              <PillButton
+                selected={runMode === 'single-session'}
+                onClick={() => setRunMode('single-session')}
+                disabled={disabled}
+              >
+                {t('execution.singleSession')}
+              </PillButton>
+            </div>
           )}
         </div>
       )}

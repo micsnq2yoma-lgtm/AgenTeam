@@ -554,9 +554,6 @@ export function DispatchTaskDialog({
                 placeholder={t('dispatch.workspacePlaceholder')}
                 size="md"
               />
-              <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                {t('dispatch.workspaceHint')}
-              </p>
             </div>
 
             {/* 高级配置 — runtime / provider / model / permission / MCP overrides */}
@@ -615,9 +612,6 @@ export function DispatchTaskDialog({
                   placeholder={t('trigger.targetSessionPlaceholder')}
                   size="md"
                 />
-                <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                  {t('trigger.targetSessionHint')}
-                </p>
               </div>
             )}
           </FormSection>

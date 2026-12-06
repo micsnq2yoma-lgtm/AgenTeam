@@ -1891,11 +1891,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 placement="top-start"
                 className="composer-toolbar-menu-enter w-72 py-1"
               >
-                {runtime === 'antigravity' && (isLoading || permissionChangePending) && (
+                {runtime === 'antigravity' && permissionChangePending && (
                   <p className="mx-3 border-b border-[var(--line-subtle)] py-2 text-xs text-[var(--ink-muted)]">
-                    {permissionChangePending
-                      ? t('input.permissionModePendingDetail', { current: currentModeDisplay?.label, selected: selectedModeDisplay?.label })
-                      : t('input.antigravityPermissionLive')}
+                    {t('input.permissionModePendingDetail', { current: currentModeDisplay?.label, selected: selectedModeDisplay?.label })}
                   </p>
                 )}
                 <PermissionModeMenuContent
@@ -2097,8 +2095,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         })}
                       </>
                     ) : (
-                      <div className="px-3 py-3 text-sm text-[var(--ink-muted)]">
-                        {t('input.toolsEmptyPrefix')}
+                      <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm text-[var(--ink-muted)]">
+                        <span>{t('input.toolsEmpty')}</span>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2107,13 +2105,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             // Dispatch custom event to open Settings with MCP section
                             window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'mcp' } }));
                           }}
-                          className="mx-1 text-[var(--accent)] hover:underline"
+                          className="shrink-0 text-[var(--accent)] hover:underline"
                         >
                           {t('input.settingsPage')}
                         </button>
-                        {!usesProductMcp
-                          ? t('input.toolsEmptyExternal')
-                          : t('input.toolsEmptyBuiltin')}
                       </div>
                     )}
 
@@ -2190,8 +2185,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                         );
                       })
                     ) : (
-                      <div className="px-3 py-3 text-sm text-[var(--ink-muted)]">
-                        {t('input.noPluginsPrefix')}
+                      <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm text-[var(--ink-muted)]">
+                        <span>{t('input.noPlugins')}</span>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2199,11 +2194,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             setShowToolMenu(false);
                             window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'plugins' } }));
                           }}
-                          className="mx-1 text-[var(--accent)] hover:underline"
+                          className="shrink-0 text-[var(--accent)] hover:underline"
                         >
-                          {t('input.pluginsSettings')}
+                          {t('input.managePlugins')}
                         </button>
-                        {t('input.noPluginsSuffix')}
                       </div>
                     )}
                     </>
@@ -2511,9 +2505,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             </button>
                           );
                         })}
-                        <div hidden={managedEffort} className="mt-1 border-t border-[var(--line)] px-3 pb-1 pt-1.5 text-xs text-[var(--ink-muted)]/60">
-                          {t('input.reasoningRequirement')}
-                        </div>
                       </div>
                     </Popover>
                   </div>

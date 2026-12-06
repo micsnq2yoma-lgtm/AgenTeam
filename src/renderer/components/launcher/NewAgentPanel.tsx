@@ -27,14 +27,11 @@ import {
   FileCheckIcon,
   FolderIcon,
   LoaderIcon,
-  MessageCircleIcon,
   MoreIcon,
   PackageIcon,
   PlusIcon,
   TeamIcon,
-  TerminalIcon,
   TrashIcon,
-  WrenchIcon,
   FolderOpenIcon,
 } from '@/components/icons';
 import { track } from '@/analytics';
@@ -806,7 +803,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                   draft={page.draft}
                   template={template}
                   detected={detected}
-                  onAddDescription={startTemplateEdit}
                 />
               </div>
 
@@ -814,16 +810,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
               {error && (
                 <p className="shrink-0 break-words px-6 pb-2 text-xs text-[var(--error)]" role="alert">{error}</p>
               )}
-              <div className="flex shrink-0 items-center gap-3 border-t border-[var(--line)] px-6 py-4">
-                <span className="min-w-0 flex-1 text-xs text-[var(--ink-subtle)]">
-                  {teamDraft
-                    ? (teamDraft.assistant ? t('newAgentPanel.atmer.hint') : null)
-                    : page.draft.kind === 'template' && template
-                    ? template.isBuiltin
-                      ? t('newAgentPanel.atmer.hint')
-                      : t('newAgentPanel.template.hint')
-                    : null}
-                </span>
+              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
                 <button
                   type="button"
                   onClick={() => void handleCreate()}
@@ -912,7 +899,6 @@ function ListPage({
             </span>
           )}
           title={t('newAgentPanel.team.title')}
-          description={t('newAgentPanel.team.description')}
         />
 
         <div className="px-3 pb-1 pt-4 text-xs font-medium text-[var(--ink-subtle)]">{t('newAgentPanel.myTemplates')}</div>
@@ -923,7 +909,7 @@ function ListPage({
             onClick={() => onOpenTemplate(tpl)}
             icon={<TemplateGlyph icon={tpl.icon} />}
             title={tpl.name}
-            description={tpl.description || <span className="text-[var(--ink-subtle)]">{t('newAgentPanel.noDescription')}</span>}
+            description={tpl.description || undefined}
           />
         ))}
         <PanelRow
@@ -938,7 +924,6 @@ function ListPage({
             </span>
           )}
           title={t('newAgentPanel.addTemplate')}
-          description={t('newAgentPanel.addTemplateDescription')}
         />
       </div>
     </>
@@ -968,7 +953,7 @@ function PanelRow({
   icon: ReactNode;
   title: string;
   badge?: string;
-  description: ReactNode;
+  description?: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   busy?: boolean;
@@ -992,7 +977,9 @@ function PanelRow({
             <span className="shrink-0 rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-px text-xs font-medium text-[var(--accent)]">{badge}</span>
           )}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-[var(--ink-muted)]">{description}</span>
+        {description && (
+          <span className="mt-0.5 block truncate text-xs text-[var(--ink-muted)]">{description}</span>
+        )}
       </span>
       {busy
         ? <LoaderIcon className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-subtle)]" />
@@ -1094,13 +1081,12 @@ function TeamOptions({
           })}
         </div>
       </div>
-      <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-3">
+      <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-warm-subtle)] text-[var(--accent)]">
           <BrainIcon className="h-4 w-4" />
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--ink)]" id="new-team-assistant-label">{t('newAgentPanel.team.assistantTitle')}</div>
-          <div className="text-xs text-[var(--ink-muted)]">{t('newAgentPanel.team.assistantDescription')}</div>
+        <div className="min-w-0 flex-1 text-sm font-medium text-[var(--ink)]" id="new-team-assistant-label">
+          {t('newAgentPanel.team.assistantTitle')}
         </div>
         <button
           type="button"
@@ -1124,155 +1110,53 @@ function TeamOptions({
   );
 }
 
-interface Capability {
-  key: string;
-  icon: ReactNode;
-  title: ReactNode;
-  description: ReactNode;
-  extra?: ReactNode;
-  placeholder?: boolean;
-}
-
 function DetailIntro({
   draft,
   template,
   detected,
-  onAddDescription,
 }: {
   draft: Draft;
   template: WorkspaceTemplate | null;
   detected: CheckedPaths | null;
-  onAddDescription: () => void;
 }) {
   const { t } = useTranslation('launcher');
   const iconClass = 'h-4 w-4';
-  const channels: Capability = {
-    key: 'channels',
-    icon: <MessageCircleIcon className={iconClass} />,
-    title: t('newAgentPanel.capChannelsTitle'),
-    description: t('newAgentPanel.capChannelsDescription'),
-  };
 
-  let intro: ReactNode;
-  let capabilities: Capability[];
-  if (draft.kind === 'team' && draft.assistant) {
-    intro = null;
-    capabilities = [
-      {
-        key: 'evolve',
-        icon: <BrainIcon className={iconClass} />,
-        title: t('newAgentPanel.atmer.capEvolveTitle'),
-        description: t('newAgentPanel.atmer.capEvolveDescription'),
-      },
-      {
-        key: 'skills',
-        icon: <WrenchIcon className={iconClass} />,
-        title: t('newAgentPanel.atmer.capSkillsTitle'),
-        description: t('newAgentPanel.atmer.capSkillsDescription'),
-      },
-      ...(draft.location === 'existing'
-        ? [{
-          key: 'keep-files',
-          icon: <FileCheckIcon className={iconClass} />,
-          title: t('newAgentPanel.team.capKeepFilesTitle'),
-          description: t('newAgentPanel.team.capKeepFilesDescription'),
-        }]
-        : []),
-      channels,
-    ];
-  } else if (draft.kind === 'team') {
+  if (draft.kind === 'team') {
+    if (draft.assistant) return null;
     const adopting = draft.location === 'existing' && !!draft.folderPath;
     const instructionFile = adopting && detected ? detectProjectInstructionFile(detected) : null;
-    intro = t('newAgentPanel.team.plainIntro');
-    capabilities = [
-      {
-        key: 'files',
-        icon: <TerminalIcon className={iconClass} />,
-        title: t('newAgentPanel.local.capFilesTitle'),
-        description: t('newAgentPanel.local.capFilesDescription'),
-      },
-      ...(!adopting ? [] : [detected === null
-        ? { key: 'instructions', icon: <FileCheckIcon className={iconClass} />, title: ' ', description: ' ', placeholder: true }
-        : instructionFile
-          ? {
-            key: 'instructions',
-            icon: <FileCheckIcon className={iconClass} />,
-            title: <span className="text-[var(--success)]">{t('newAgentPanel.local.capInstructionsFoundTitle', { file: instructionFile })}</span>,
-            description: t('newAgentPanel.local.capInstructionsFoundDescription'),
-          }
-          : {
-            key: 'instructions',
-            icon: <FileCheckIcon className={iconClass} />,
-            title: t('newAgentPanel.local.capInstructionsMissingTitle'),
-            description: t('newAgentPanel.local.capInstructionsMissingDescription'),
-          }]),
-      channels,
-    ];
-  } else if (template?.isBuiltin) {
-    const isDefaultAssistant = template.id === DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID;
-    intro = isDefaultAssistant ? t('newAgentPanel.atmer.intro') : template.description;
-    capabilities = isDefaultAssistant
-      ? [
-        {
-          key: 'evolve',
-          icon: <BrainIcon className={iconClass} />,
-          title: t('newAgentPanel.atmer.capEvolveTitle'),
-          description: t('newAgentPanel.atmer.capEvolveDescription'),
-        },
-        {
-          key: 'skills',
-          icon: <WrenchIcon className={iconClass} />,
-          title: t('newAgentPanel.atmer.capSkillsTitle'),
-          description: t('newAgentPanel.atmer.capSkillsDescription'),
-        },
-        channels,
-      ]
-      : [channels];
-  } else {
-    intro = template?.description
-      ? template.description
-      : (
-        <>
-          <span className="text-[var(--ink-subtle)]">{t('newAgentPanel.template.noDescription')}</span>{' '}
-          <button type="button" onClick={onAddDescription} className="text-[var(--ink-muted)] underline underline-offset-2 hover:text-[var(--ink)]">
-            {t('newAgentPanel.template.addDescription')}
-          </button>
-        </>
-      );
-    const contents = detected ? detectTemplateContents(detected) : [];
-    capabilities = [{
-      key: 'contents',
-      icon: <PackageIcon className={iconClass} />,
-      title: t('newAgentPanel.template.capContentsTitle'),
-      description: t('newAgentPanel.template.capContentsDescription'),
-      extra: contents.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {contents.map((label) => (
-            <span key={label} className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 font-mono text-xs text-[var(--ink-muted)]">{label}</span>
-          ))}
-        </div>
-      ) : null,
-    }];
+    if (!instructionFile) return null;
+    return (
+      <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
+        <FileCheckIcon className={`${iconClass} shrink-0 text-[var(--success)]`} />
+        <span className="text-sm font-medium text-[var(--success)]">
+          {t('newAgentPanel.local.capInstructionsFoundTitle', { file: instructionFile })}
+        </span>
+      </div>
+    );
   }
+
+  const intro = template?.description?.trim() ? template.description : null;
+  const contents = !template?.isBuiltin && detected ? detectTemplateContents(detected) : [];
+  if (!intro && contents.length === 0) return null;
 
   return (
     <>
-      {intro && <p className="mt-5 text-sm leading-relaxed text-[var(--ink-muted)]">{intro}</p>}
-      <div className="mt-5">
-        <div className="mb-2 text-xs font-medium text-[var(--ink-muted)]">{t('newAgentPanel.capabilitiesTitle')}</div>
-        <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--paper)]" data-new-agent-panel-capabilities>
-          {capabilities.map((cap) => (
-            <li key={cap.key} className="flex items-start gap-3 px-3.5 py-3" aria-hidden={cap.placeholder || undefined}>
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--paper-inset)] text-[var(--ink-muted)]">{cap.icon}</span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-[var(--ink)]">{cap.title}</div>
-                <div className="text-xs text-[var(--ink-muted)]">{cap.description}</div>
-                {cap.extra}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
+      {intro && <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">{intro}</p>}
+      {contents.length > 0 && (
+        <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
+            <PackageIcon className={iconClass} />
+            <span>{t('newAgentPanel.template.capContentsTitle')}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {contents.map((label) => (
+              <span key={label} className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 font-mono text-xs text-[var(--ink-muted)]">{label}</span>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1379,12 +1263,10 @@ function TemplateEditPage({
             rows={4}
             className="w-full resize-none rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2.5 text-sm leading-relaxed text-[var(--ink)] outline-none transition-colors placeholder:text-[var(--ink-subtle)] hover:border-[var(--ink-subtle)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)] focus:ring-[3px] focus:ring-[var(--accent-warm-subtle)]"
           />
-          <span className="mt-1.5 block text-xs text-[var(--ink-subtle)]">{t('newAgentPanel.template.descriptionHint')}</span>
         </label>
       </div>
 
-      <div className="flex shrink-0 items-center gap-3 border-t border-[var(--line)] px-6 py-4">
-        <span className="min-w-0 flex-1 text-xs text-[var(--ink-subtle)]">{t('newAgentPanel.template.editHint')}</span>
+      <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
         <button
           type="button"
           onClick={onBack}
