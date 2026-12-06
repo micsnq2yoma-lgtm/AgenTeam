@@ -46,7 +46,11 @@ import { MenuItem } from '@/components/ui/MenuItem';
 import { Popover } from '@/components/ui/Popover';
 import type { Project, WorkspaceTemplate } from '@/config/types';
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '@/config/types';
-import { ProjectAlreadyExistsError } from '@/config/services/projectService';
+import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
+import {
+  findProjectWithDuplicateDisplayName,
+  suggestUniqueProjectDisplayName,
+} from '../../../shared/projectDisplayName';
 import { addUserTemplate, loadUserTemplates, removeUserTemplate, updateUserTemplate } from '@/config/services/templateService';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useConfig } from '@/hooks/useConfig';
@@ -305,8 +309,10 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
         const leaf = await folderLeaf(path);
         setPage((current) => {
           if (current.view !== 'detail' || current.draft.kind !== 'team') return current;
-          // Keep a name the user typed; otherwise follow the folder.
-          const name = current.draft.name.trim() ? current.draft.name : leaf;
+          // Keep a name the user typed; otherwise suggest a non-conflicting name from the folder.
+          const name = current.draft.name.trim()
+            ? current.draft.name
+            : suggestUniqueProjectDisplayName(projectsRef.current, leaf);
           return { view: 'detail', draft: { ...current.draft, location, folderPath: path, name } };
         });
       } else if (isBrowserDevMode()) {
@@ -337,7 +343,9 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
         if (!mountedRef.current) return;
         setPage((current) => {
           if (current.view !== 'detail' || current.draft.kind !== 'team') return current;
-          const name = current.draft.name.trim() ? current.draft.name : leaf;
+          const name = current.draft.name.trim()
+            ? current.draft.name
+            : suggestUniqueProjectDisplayName(projectsRef.current, leaf);
           return { view: 'detail', draft: { ...current.draft, location, parentDir: parent, folderPath: target, name } };
         });
       }
@@ -352,11 +360,12 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
     if (busy) return;
     const parentDir = await resolveDefaultParentDir();
     if (!mountedRef.current) return;
+    const baseName = tpl.isBuiltin ? tpl.id : tpl.name;
     openDetail({
       kind: 'template',
       templateId: tpl.id,
       // Builtin template ids are folder-safe; their display names (小 T) are not.
-      name: tpl.isBuiltin ? tpl.id : tpl.name,
+      name: suggestUniqueProjectDisplayName(projectsRef.current, baseName),
       icon: tpl.icon ?? '',
       parentDir,
     });
@@ -429,8 +438,14 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
 
   // ---------- create ----------
 
+  const duplicateNameProject = useMemo(
+    () => (draft ? findProjectWithDuplicateDisplayName(projects, draft.name) : undefined),
+    [draft, projects],
+  );
+
   const canCreate = !!draft
     && draft.name.trim().length > 0
+    && !duplicateNameProject
     && (draft.kind === 'team'
       ? (draft.location === 'existing' || (draft.location === 'new' && !!draft.folderPath)
         ? !!draft.folderPath
@@ -505,6 +520,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
       setBusy(null);
       if (err instanceof ProjectAlreadyExistsError) {
         toastRef.current.error(err.archived ? t('newAgentPanel.errors.archived') : t('newAgentPanel.errors.exists'));
+      } else if (err instanceof ProjectDisplayNameConflictError) {
+        setError(t('newAgentPanel.errors.duplicateName'));
       } else {
         setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
       }
@@ -757,13 +774,23 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                   </Popover>
 
                   <div className="min-w-0 flex-1">
-                    <label className="group/name relative flex h-[42px] cursor-text items-center rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper)] transition-colors hover:border-[var(--ink-subtle)] focus-within:border-[var(--accent)] focus-within:bg-[var(--paper-elevated)] focus-within:ring-[3px] focus-within:ring-[var(--accent-warm-subtle)]">
+                    <label
+                      className={`group/name relative flex h-[42px] cursor-text items-center rounded-[10px] border bg-[var(--paper)] transition-colors focus-within:bg-[var(--paper-elevated)] focus-within:ring-[3px] ${
+                        duplicateNameProject
+                          ? 'border-[var(--error)] focus-within:border-[var(--error)] focus-within:ring-[var(--error-bg)]'
+                          : 'border-[var(--line-strong)] hover:border-[var(--ink-subtle)] focus-within:border-[var(--accent)] focus-within:ring-[var(--accent-warm-subtle)]'
+                      }`}
+                    >
                       <input
                         type="text"
                         autoFocus
                         value={page.draft.name}
                         disabled={creating}
-                        onChange={(event) => updateDraft({ name: event.target.value })}
+                        aria-invalid={duplicateNameProject ? true : undefined}
+                        onChange={(event) => {
+                          setError(null);
+                          updateDraft({ name: event.target.value });
+                        }}
                         onKeyDown={(event) => {
                           if (isImeComposingEvent(event)) return;
                           if (event.key === 'Enter') {
@@ -778,6 +805,11 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                       />
                       <EditIcon className="pointer-events-none absolute right-3 h-3.5 w-3.5 text-[var(--ink-subtle)] transition-opacity group-focus-within/name:opacity-0" />
                     </label>
+                    {duplicateNameProject && (
+                      <p className="mt-1 text-xs text-[var(--error)]" role="alert">
+                        {t('newAgentPanel.errors.duplicateName')}
+                      </p>
+                    )}
                     <PathLine
                       draft={page.draft}
                       previewLeaf={resolvedFolder

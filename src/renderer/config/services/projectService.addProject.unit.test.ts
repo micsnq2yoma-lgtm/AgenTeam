@@ -33,7 +33,14 @@ vi.mock('@tauri-apps/api/path', () => ({
   basename: async (path: string) => path.split('/').filter(Boolean).pop() ?? '',
 }));
 
-import { addProject, findBlockingProject, ProjectAlreadyExistsError } from './projectService';
+import {
+  addProject,
+  findBlockingProject,
+  patchProject,
+  ProjectAlreadyExistsError,
+  ProjectDisplayNameConflictError,
+  updateProject,
+} from './projectService';
 
 function project(overrides: Partial<Project> & Pick<Project, 'id' | 'path'>): Project {
   return {
@@ -98,6 +105,62 @@ describe('addProject create-only policy', () => {
 
     expect(result.path).toBe('/work/new');
     expect(state.projects.map((p) => p.path)).toEqual(['/work/new']);
+  });
+
+  it('rejects creating a project whose displayName duplicates an existing or archived project', async () => {
+    state.projects = [
+      project({ id: 'a', path: '/work/a', displayName: '日常项目' }),
+      project({ id: 'b', path: '/work/b', displayName: 'Archived One', archivedAt: '2026-02-01T00:00:00.000Z' }),
+    ];
+
+    const err1 = await addProject('/work/c', {
+      notification: 'deferred',
+      onExisting: 'reject',
+      displayName: '  日常项目 ',
+    }).catch((e: unknown) => e);
+    expect(err1).toBeInstanceOf(ProjectDisplayNameConflictError);
+    expect((err1 as ProjectDisplayNameConflictError).archived).toBe(false);
+
+    const err2 = await addProject('/work/d', {
+      notification: 'deferred',
+      onExisting: 'reject',
+      displayName: 'archived one',
+    }).catch((e: unknown) => e);
+    expect(err2).toBeInstanceOf(ProjectDisplayNameConflictError);
+    expect((err2 as ProjectDisplayNameConflictError).archived).toBe(true);
+    expect(state.writes).toBe(0);
+  });
+});
+
+describe('project displayName uniqueness on update/patch', () => {
+  beforeEach(() => {
+    state.projects = [];
+    state.writes = 0;
+  });
+
+  it('rejects renaming via patchProject or updateProject to another project displayName', async () => {
+    const p1 = project({ id: 'a', path: '/work/a', displayName: 'Alpha' });
+    const p2 = project({ id: 'b', path: '/work/b', displayName: 'Beta' });
+    state.projects = [p1, p2];
+
+    await expect(patchProject('b', { displayName: ' alpha ' }))
+      .rejects.toBeInstanceOf(ProjectDisplayNameConflictError);
+    await expect(updateProject({ ...p2, displayName: 'ALPHA' }))
+      .rejects.toBeInstanceOf(ProjectDisplayNameConflictError);
+    expect(state.writes).toBe(0);
+  });
+
+  it('keeps legacy duplicate-named projects editable for unrelated fields and allows reusing hidden project names', async () => {
+    const legacyA = project({ id: 'a', path: '/work/a', displayName: 'Legacy' });
+    const legacyB = project({ id: 'b', path: '/work/b', displayName: 'Legacy' });
+    const hiddenC = project({ id: 'c', path: '/work/c', displayName: 'Removed', hidden: true });
+    state.projects = [legacyA, legacyB, hiddenC];
+
+    const patched = await patchProject('b', { icon: 'fox' });
+    expect(patched?.icon).toBe('fox');
+
+    const renamed = await patchProject('b', { displayName: 'Removed' });
+    expect(renamed?.displayName).toBe('Removed');
   });
 });
 

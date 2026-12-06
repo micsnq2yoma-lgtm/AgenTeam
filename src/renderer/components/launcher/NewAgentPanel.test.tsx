@@ -363,6 +363,41 @@ describe('NewAgentPanel keyboard and busy states', () => {
     await openTeam('My: Agent');
     await waitFor(() => expect(pathText()).toContain('My- Agent'));
   });
+
+  it('blocks creating a team with a duplicate displayName (including archived) and shows inline error', async () => {
+    mocks.projects = [
+      { id: 'p1', name: 'daily', displayName: '日常项目', path: '/Users/me/.agenteam/projects/daily', lastOpened: '', providerId: null, permissionMode: null },
+      { id: 'p2', name: 'arch', displayName: 'OldApp', path: '/Users/me/.agenteam/projects/arch', lastOpened: '', archivedAt: '2026-02-01T00:00:00Z', providerId: null, permissionMode: null },
+    ];
+    await openTeam('  日常项目 ');
+
+    expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName'));
+    expect(createButton()).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { key: 'Enter' });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.addProject).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { target: { value: 'oldapp' } });
+    expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName'));
+    expect(createButton()).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { target: { value: '全新项目' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(createButton()).toBeEnabled();
+  });
+
+  it('auto-suggests a unique displayName when adopting a folder whose leaf name already exists', async () => {
+    mocks.projects = [
+      { id: 'p1', name: 'app', displayName: 'app', path: '/work/one/app', lastOpened: '', providerId: null, permissionMode: null },
+    ];
+    mocks.openDialog.mockResolvedValue('/work/two/app');
+    const { nameInput } = await openTeam();
+    fireEvent.click(locationRadio('locationExisting'));
+
+    await waitFor(() => expect(nameInput).toHaveValue('app-2'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(createButton()).toBeEnabled();
+  });
 });
 
 describe('NewAgentPanel user template', () => {
