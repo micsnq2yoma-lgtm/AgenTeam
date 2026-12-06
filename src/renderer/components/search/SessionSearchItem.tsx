@@ -40,7 +40,7 @@ export default memo(function SessionSearchItem({
 }: SessionSearchItemProps) {
     const { t, i18n } = useTranslation('app');
     // If we don't have project info, fallback to showing just the agentDir
-    const projectName = project ? getFolderName(project.path) : getFolderName(hit.agentDir);
+    const projectName = project ? (project.displayName?.trim() || getFolderName(project.path)) : getFolderName(hit.agentDir);
     // The query snapshot owns the sort date. A live metadata update may update
     // the title, but must not make the visible dates contradict the frozen order.
     const date = new Date(hit.lastActiveAt);
@@ -103,11 +103,14 @@ export default memo(function SessionSearchItem({
             </div>
 
             {/* Right column: Workspace Icon + Hover Actions */}
-            <div className="relative flex shrink-0 items-start justify-end w-[100px] h-full mt-0.5">
+            <div
+                data-history-project-column
+                className="relative mt-0.5 flex h-full w-32 shrink-0 items-start justify-start"
+            >
                 {/* Default state: Workspace Info */}
-                <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)]/45 transition-opacity group-hover:opacity-0">
-                    {project && <WorkspaceIcon icon={project.icon} size={14} />}
-                    <span className="truncate max-w-[80px]">
+                <div className="flex w-full min-w-0 items-center justify-start gap-1.5 text-xs text-[var(--ink-muted)]/45 transition-opacity group-hover:opacity-0">
+                    {project && <WorkspaceIcon icon={project.icon} size={14} className="shrink-0" />}
+                    <span title={projectName} className="min-w-0 truncate">
                         {projectName}
                     </span>
                 </div>
@@ -115,7 +118,7 @@ export default memo(function SessionSearchItem({
                 {/* Hover state: Actions (Absolute positioned over the workspace info) */}
                 <div className="pointer-events-none absolute right-0 top-[-2px] flex items-center opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
                     <div className="h-full w-10 bg-gradient-to-r from-[var(--paper-inset-a0)] to-[var(--paper-inset)]" />
-                    <div className="flex items-center gap-1 bg-[var(--paper-inset)] pl-1">
+                    <div className="flex min-w-[8rem] items-center justify-end gap-1 bg-[var(--paper-inset)] pl-1">
                         <button
                             onClick={onShowStats}
                             title={t('historyOverlay.viewStats')}
