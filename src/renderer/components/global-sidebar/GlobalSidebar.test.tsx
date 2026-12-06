@@ -2240,4 +2240,31 @@ describe('Footer Plugins capsule and retired primary nav entries (req #44)', () 
     fireEvent.click(settingsBtn);
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
+
+  it('places expanded collapse toggle on the brand row right edge and aligns footer settings to the same right inset (req #46)', () => {
+    mocks.forcedRail = false;
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+    renderSidebar();
+
+    const header = document.querySelector('[data-global-sidebar-header]') as HTMLElement;
+    const brandRow = header.querySelector('[data-global-sidebar-brand-row]') as HTMLElement;
+    const toggle = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
+    const toggleSlot = toggle.closest('.absolute') as HTMLElement;
+    const footerActions = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const workspaceHeader = document.querySelector('[data-global-sidebar-workspace-header]') as HTMLElement;
+
+    expect(header).toContainElement(brandRow);
+    expect(header).toContainElement(toggle);
+    expect(brandRow).toHaveAttribute('data-tauri-drag-region');
+    expect(toggle).toHaveAttribute('data-no-drag');
+    expect(toggleSlot).toHaveClass('bottom-2', 'right-2');
+    expect(footerActions).toHaveClass('pl-3', 'pr-2', 'pt-0', 'pb-2');
+    expect(workspaceHeader).toHaveClass('pr-2');
+  });
 });
