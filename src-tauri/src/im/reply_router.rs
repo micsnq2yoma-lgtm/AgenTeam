@@ -147,6 +147,9 @@ pub struct ReplySlot {
     pub placeholder_id: Option<String>,
     pub first_content_sent: bool,
     pub last_block_text: String,
+    /// Accumulated text blocks for edit-less WeChat turns so multi-block replies
+    /// are coalesced into one outbound message on turn completion.
+    pub buffered_blocks: Vec<String>,
 
     // ── Streaming protocol state (Dingtalk AI Card / supports_streaming) ──
     pub stream_id: Option<String>,
@@ -195,6 +198,7 @@ impl ReplySlot {
             placeholder_id: None,
             first_content_sent: false,
             last_block_text: String::new(),
+            buffered_blocks: Vec::new(),
             stream_id: None,
             sequence: 0,
             reply_dispatch_started: false,
@@ -659,6 +663,7 @@ impl ReplyRouter {
         let data = event.get("data");
         let banner_text = Self::effective_banner(last_announced.as_ref(), slot)
             .map(|b| b.text.clone());
+        let weixin_coalesce = adapter.is_weixin() && !adapter.supports_edit();
 
         match event_type {
             // Bus emits 'delta' (per-token streaming text). The accumulated text
@@ -732,6 +737,8 @@ impl ReplyRouter {
                     if let Some(ref did) = slot.draft_id {
                         let _ = adapter.delete_message(&chat_id, did).await;
                     }
+                } else if weixin_coalesce {
+                    slot.buffered_blocks.push(final_text);
                 } else {
                     let rendered = if !slot.any_text_sent && !slot.banner_prepended {
                         if let Some(ref banner) = banner_text {
@@ -781,8 +788,42 @@ impl ReplyRouter {
                     });
                 }
 
-                // Flush any remaining block text
-                if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
+                // Flush any remaining block text (coalescing buffered blocks on WeChat)
+                if weixin_coalesce {
+                    let mut parts = std::mem::take(&mut slot.buffered_blocks);
+                    if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
+                        parts.push(std::mem::take(&mut slot.block_text));
+                    }
+                    let combined = parts.join("\n\n");
+                    if !combined.trim().is_empty() && !is_no_reply_text(&combined) {
+                        let rendered = if !slot.any_text_sent && !slot.banner_prepended {
+                            if let Some(ref banner) = banner_text {
+                                slot.banner_prepended = true;
+                                prepend_context_banner(banner, &combined)
+                            } else {
+                                combined
+                            }
+                        } else {
+                            combined
+                        };
+                        if let Some(channel_id) = adapter.weixin_quota_channel_id() {
+                            if let Err(e) = super::weixin_quota::send_weixin_text_with_quota(
+                                adapter,
+                                channel_id,
+                                &chat_id,
+                                &rendered,
+                                true,
+                            )
+                            .await
+                            {
+                                ulog_warn!("[im-stream] send_weixin_text_with_quota failed: {}", e);
+                            }
+                        } else {
+                            finalize_block(adapter, &chat_id, None, &rendered).await;
+                        }
+                        slot.any_text_sent = true;
+                    }
+                } else if !slot.block_text.trim().is_empty() && !is_no_reply_text(&slot.block_text) {
                     let rendered = if !slot.any_text_sent && !slot.banner_prepended {
                         if let Some(ref banner) = banner_text {
                             slot.banner_prepended = true;
@@ -909,8 +950,9 @@ impl ReplyRouter {
 
             "activity" => {
                 // Non-text block (thinking / tool_use). Show placeholder if user
-                // hasn't seen any content yet.
-                if !slot.first_content_sent && slot.placeholder_id.is_none() {
+                // hasn't seen any content yet. Skip on edit-less WeChat so a
+                // non-deletable "思考中…" bubble does not burn a context_token slot.
+                if !weixin_coalesce && !slot.first_content_sent && slot.placeholder_id.is_none() {
                     if let Ok(Some(id)) = adapter
                         .send_message_returning_id(&chat_id, THINKING_PLACEHOLDER)
                         .await
@@ -1084,6 +1126,7 @@ impl ReplyRouter {
     ) -> Option<TerminalOutcome> {
         let last_announced = self.last_announced_context.clone();
         let slot = self.slots.get_mut(request_id)?;
+        let chat_id = slot.chat_id.clone();
         let event_type = event["type"].as_str()?;
         let automatic = slot.delivery_mode.allows_automatic();
         let mut payloads = if automatic {
@@ -1121,6 +1164,50 @@ impl ReplyRouter {
                     }
                 }
             }
+            if adapter.is_weixin() && has_visible_text {
+                super::weixin_quota::coalesce_weixin_final_payloads(
+                    &mut payloads,
+                    adapter.max_message_length(),
+                );
+            }
+        }
+        let mut weixin_chunks_to_send: u32 = 0;
+        let mut weixin_warning_attached = false;
+        if automatic && adapter.is_weixin() {
+            if let Some(channel_id) = adapter.weixin_quota_channel_id() {
+                if let Some(arr) = payloads.as_array_mut() {
+                    if let Some(last_text_item) = arr.iter_mut().rev().find(|item| {
+                        item.get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|t| !is_silent_or_empty_reply_text(t))
+                    }) {
+                        if let Some(orig) = last_text_item
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                        {
+                            let (prepared, warned) = super::weixin_quota::prepare_outbound_text(
+                                channel_id,
+                                &chat_id,
+                                &orig,
+                                adapter.max_message_length(),
+                            );
+                            if warned {
+                                last_text_item["text"] = json!(prepared);
+                                weixin_warning_attached = true;
+                            }
+                        }
+                    }
+                    weixin_chunks_to_send = arr
+                        .iter()
+                        .filter(|item| {
+                            item.get("text")
+                                .and_then(Value::as_str)
+                                .is_some_and(|t| !is_silent_or_empty_reply_text(t))
+                        })
+                        .count() as u32;
+                }
+            }
         }
         let admission = if event_type == "complete" {
             adapter.complete_reply_dispatch(request_id, &payloads).await
@@ -1154,6 +1241,18 @@ impl ReplyRouter {
                 true
             }
         };
+        if accepted && weixin_chunks_to_send > 0 {
+            if let Some(channel_id) = adapter.weixin_quota_channel_id() {
+                if super::weixin_quota::record_outbound_success(
+                    channel_id,
+                    &chat_id,
+                    weixin_chunks_to_send,
+                    weixin_warning_attached,
+                ) {
+                    super::weixin_quota::emit_quota_status_changed(channel_id, &chat_id, true);
+                }
+            }
+        }
         slot.is_done = true;
         let announced_context = if accepted {
             pending_announced_context
@@ -3854,5 +3953,157 @@ mod tests {
                 {"kind": "reject_once", "optionId": "d1", "name": "No"}
             ]
         })));
+    }
+
+    #[tokio::test]
+    async fn weixin_edit_based_coalesces_multi_block_reply_and_skips_thinking_placeholder() {
+        #[derive(Default)]
+        struct WeixinSpyAdapter {
+            sent: StdMutex<Vec<String>>,
+        }
+
+        impl ImAdapter for WeixinSpyAdapter {
+            async fn verify_connection(&self) -> AdapterResult<String> {
+                Ok("wx".into())
+            }
+            async fn register_commands(&self) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn listen_loop(&self, _shutdown_rx: tokio::sync::watch::Receiver<bool>) {}
+            async fn send_message(&self, _chat_id: &str, text: &str) -> AdapterResult<()> {
+                self.sent.lock().unwrap().push(text.to_string());
+                Ok(())
+            }
+            async fn ack_received(&self, _chat_id: &str, _message_id: &str) {}
+            async fn ack_processing(&self, _chat_id: &str, _message_id: &str) {}
+            async fn ack_clear(&self, _chat_id: &str, _message_id: &str) {}
+            async fn send_typing(&self, _chat_id: &str) {}
+        }
+
+        impl ImStreamAdapter for WeixinSpyAdapter {
+            async fn send_message_returning_id(
+                &self,
+                chat_id: &str,
+                text: &str,
+            ) -> AdapterResult<Option<String>> {
+                self.send_message(chat_id, text).await?;
+                Ok(Some("m-wx".into()))
+            }
+            async fn edit_message(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _text: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn delete_message(&self, _chat_id: &str, _message_id: &str) -> AdapterResult<()> {
+                Ok(())
+            }
+            fn max_message_length(&self) -> usize {
+                4000
+            }
+            fn supports_edit(&self) -> bool {
+                false
+            }
+            fn is_weixin(&self) -> bool {
+                true
+            }
+            async fn send_approval_card(
+                &self,
+                _chat_id: &str,
+                _request_id: &str,
+                _tool_name: &str,
+                _tool_input: &str,
+                _allow_always: bool,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn update_approval_status(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _status: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn update_question_status(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _status: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+            async fn send_photo(
+                &self,
+                _chat_id: &str,
+                _data: Vec<u8>,
+                _filename: &str,
+                _caption: Option<&str>,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn send_file(
+                &self,
+                _chat_id: &str,
+                _data: Vec<u8>,
+                _filename: &str,
+                _mime_type: &str,
+                _caption: Option<&str>,
+            ) -> AdapterResult<Option<String>> {
+                Ok(None)
+            }
+            async fn finalize_message(
+                &self,
+                _chat_id: &str,
+                _message_id: &str,
+                _text: &str,
+            ) -> AdapterResult<()> {
+                Ok(())
+            }
+        }
+
+        let adapter = WeixinSpyAdapter::default();
+        let mut router = ReplyRouter::new(
+            Arc::new(Mutex::new(HashMap::new())),
+            Arc::new(Mutex::new(HashMap::new())),
+        );
+        assert!(router.register(
+            "wx-1".into(),
+            "peer@im.wechat".into(),
+            "m1".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None
+        ));
+
+        // Activity must NOT send "思考中…" placeholder on edit-less WeChat.
+        router
+            .dispatch(&json!({"requestId":"wx-1","type":"activity","data":""}), &adapter, 0)
+            .await;
+        assert!(adapter.sent.lock().unwrap().is_empty());
+
+        // Block 1 + block-end must be buffered, not sent immediately.
+        router
+            .dispatch(&json!({"requestId":"wx-1","type":"delta","data":"正在查询…"}), &adapter, 0)
+            .await;
+        router
+            .dispatch(&json!({"requestId":"wx-1","type":"block-end","data":""}), &adapter, 0)
+            .await;
+        assert!(adapter.sent.lock().unwrap().is_empty());
+
+        // Block 2 + complete flushes both blocks as ONE single outbound message.
+        router
+            .dispatch(&json!({"requestId":"wx-1","type":"delta","data":"查询完成，结果如下。"}), &adapter, 0)
+            .await;
+        let out = router
+            .dispatch(&json!({"requestId":"wx-1","type":"complete","data":{}}), &adapter, 0)
+            .await
+            .unwrap();
+        assert!(!out.silent);
+        let sent = adapter.sent.lock().unwrap().clone();
+        assert_eq!(sent, vec!["正在查询…\n\n查询完成，结果如下。".to_string()]);
     }
 }

@@ -421,6 +421,18 @@ impl adapter::ImStreamAdapter for AnyAdapter {
             Self::Bridge(a) => a.max_message_length(),
         }
     }
+    fn is_weixin(&self) -> bool {
+        match self {
+            Self::Bridge(a) => a.is_weixin(),
+            _ => false,
+        }
+    }
+    fn weixin_quota_channel_id(&self) -> Option<&str> {
+        match self {
+            Self::Bridge(a) => adapter::ImStreamAdapter::weixin_quota_channel_id(a.as_ref()),
+            _ => None,
+        }
+    }
     async fn send_approval_card(
         &self,
         chat_id: &str,

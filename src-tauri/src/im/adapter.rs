@@ -105,6 +105,18 @@ pub trait ImStreamAdapter: ImAdapter {
     /// Max message length in bytes for this platform (Telegram: 4096, Feishu: 15000).
     fn max_message_length(&self) -> usize;
 
+    /// Whether this adapter targets WeChat iLink (which enforces a strict
+    /// per-`context_token` outbound quota and does not support in-place edits).
+    fn is_weixin(&self) -> bool {
+        false
+    }
+
+    /// Durable channel ID used to key WeChat `context_token` quota tracking.
+    /// Returns `None` for non-WeChat adapters or unattached test adapters.
+    fn weixin_quota_channel_id(&self) -> Option<&str> {
+        None
+    }
+
     /// Send an interactive approval card/keyboard and return its message ID.
     /// Used for permission requests when the bot runs in non-fullAgency mode.
     fn send_approval_card(

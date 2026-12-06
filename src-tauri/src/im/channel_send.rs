@@ -72,40 +72,107 @@ pub(crate) async fn send_text(
     text: &str,
     timeout: Option<std::time::Duration>,
 ) -> Result<SendProgress, (SendProgress, String)> {
-    send_chunks(
-        text,
-        adapter.max_message_length(),
-        timeout,
-        |chunk| async move {
-            match adapter {
-                super::AnyAdapter::Feishu(feishu) => {
-                    feishu
-                        .send_channel_content(target, Some(&chunk), None)
-                        .await
-                }
-                super::AnyAdapter::Dingtalk(dingtalk) => {
-                    dingtalk.send_text_message(transport, &chunk).await
-                }
-                // TelegramAdapter::send_message_returning_id emits a transient
-                // sendMessageDraft when draft streaming is enabled. Direct
-                // one-shot sends must always land as real messages via sendMessage.
-                super::AnyAdapter::Telegram(telegram) => telegram
-                    .send_message(transport, &chunk)
+    let is_weixin = super::weixin_quota::is_weixin_adapter(adapter);
+    let (chunks, warning_attached) = if is_weixin {
+        let max_chars = adapter.max_message_length();
+        let (prepared, warned) = super::weixin_quota::prepare_outbound_text(
+            &target.channel_id,
+            transport,
+            text,
+            max_chars,
+        );
+        (
+            super::weixin_quota::split_message_by_chars(&prepared, max_chars),
+            warned,
+        )
+    } else {
+        (
+            super::adapter::split_message(text, adapter.max_message_length()),
+            false,
+        )
+    };
+
+    let result = send_chunk_list(&chunks, timeout, |chunk| async move {
+        match adapter {
+            super::AnyAdapter::Feishu(feishu) => {
+                feishu
+                    .send_channel_content(target, Some(&chunk), None)
                     .await
-                    .map(|opt_id| opt_id.map(|id| id.to_string()))
-                    .map_err(|error| error.to_string()),
-                super::AnyAdapter::Bridge(_) => {
-                    adapter.send_message_returning_id(transport, &chunk).await
+            }
+            super::AnyAdapter::Dingtalk(dingtalk) => {
+                dingtalk.send_text_message(transport, &chunk).await
+            }
+            // TelegramAdapter::send_message_returning_id emits a transient
+            // sendMessageDraft when draft streaming is enabled. Direct
+            // one-shot sends must always land as real messages via sendMessage.
+            super::AnyAdapter::Telegram(telegram) => telegram
+                .send_message(transport, &chunk)
+                .await
+                .map(|opt_id| opt_id.map(|id| id.to_string()))
+                .map_err(|error| error.to_string()),
+            super::AnyAdapter::Bridge(_) => {
+                adapter.send_message_returning_id(transport, &chunk).await
+            }
+        }
+    })
+    .await;
+
+    if is_weixin {
+        match &result {
+            Ok(progress) => {
+                if progress.accepted > 0
+                    && super::weixin_quota::record_outbound_success(
+                        &target.channel_id,
+                        transport,
+                        progress.accepted as u32,
+                        warning_attached,
+                    )
+                {
+                    super::weixin_quota::emit_quota_status_changed(
+                        &target.channel_id,
+                        transport,
+                        true,
+                    );
                 }
             }
-        },
-    )
-    .await
+            Err((progress, error)) => {
+                let mut status_changed = false;
+                if progress.accepted > 0 {
+                    status_changed |= super::weixin_quota::record_outbound_success(
+                        &target.channel_id,
+                        transport,
+                        progress.accepted as u32,
+                        false,
+                    );
+                }
+                if is_weixin_context_token_error(error) {
+                    let unsent = if progress.accepted == 0 {
+                        text.to_string()
+                    } else {
+                        chunks[progress.accepted.min(chunks.len())..].join("\n\n")
+                    };
+                    status_changed |= super::weixin_quota::record_context_token_exhausted(
+                        &target.channel_id,
+                        transport,
+                        Some(&unsent),
+                    );
+                }
+                if status_changed {
+                    super::weixin_quota::emit_quota_status_changed(
+                        &target.channel_id,
+                        transport,
+                        true,
+                    );
+                }
+            }
+        }
+    }
+
+    result
 }
 
-async fn send_chunks<F, Fut>(
-    text: &str,
-    max_length: usize,
+async fn send_chunk_list<F, Fut>(
+    chunks: &[String],
     timeout: Option<std::time::Duration>,
     mut send: F,
 ) -> Result<SendProgress, (SendProgress, String)>
@@ -115,15 +182,15 @@ where
 {
     let mut progress = SendProgress::default();
     let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
-    for chunk in super::adapter::split_message(text, max_length) {
+    for chunk in chunks {
         let result = if let Some(deadline) = deadline {
-            tokio::time::timeout_at(deadline, send(chunk))
+            tokio::time::timeout_at(deadline, send(chunk.clone()))
                 .await
                 .unwrap_or_else(|_| {
                     Err("Platform request timed out; it may have accepted the message".into())
                 })
         } else {
-            send(chunk).await
+            send(chunk.clone()).await
         };
         match result {
             Ok(id) => {
@@ -134,6 +201,21 @@ where
         }
     }
     Ok(progress)
+}
+
+#[cfg(test)]
+async fn send_chunks<F, Fut>(
+    text: &str,
+    max_length: usize,
+    timeout: Option<std::time::Duration>,
+    send: F,
+) -> Result<SendProgress, (SendProgress, String)>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, String>>,
+{
+    let chunks = super::adapter::split_message(text, max_length);
+    send_chunk_list(&chunks, timeout, send).await
 }
 
 #[cfg(test)]

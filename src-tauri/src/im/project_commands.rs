@@ -819,6 +819,7 @@ mod tests {
                 metadata_birth_pending: false,
                 metadata_indexed: true,
                 last_active: "2026-12-03T00:00:00Z".into(),
+                weixin_quota_exhausted: false,
             }],
             peer_session_history: history,
             ..Default::default()

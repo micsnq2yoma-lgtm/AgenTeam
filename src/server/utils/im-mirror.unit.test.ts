@@ -128,4 +128,30 @@ describe('IM desktop mirror projection', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
+
+  it('stays silent when WeChat skips desktop user-role mirroring', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    _setGeneralFetchTransportForTests(async () =>
+      new Response(
+        JSON.stringify({
+          mirrored: false,
+          skipped: true,
+          reason: 'weixin_user_mirror_disabled',
+          channelId: 'ch-weixin',
+          platform: 'openclaw:openclaw-weixin',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await mirrorIfChannelBound({
+      sessionId: 'weixin-session',
+      role: 'user',
+      text: 'desktop user prompt',
+    });
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
 });

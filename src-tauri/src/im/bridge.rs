@@ -200,6 +200,9 @@ pub async fn get_bot_ids_using_plugin(plugin_id: &str) -> Vec<String> {
 
 pub struct BridgeAdapter {
     plugin_id: String,
+    /// Durable channel/bot ID in AgenTeam config (for per-channel runtime state
+    /// such as WeChat `context_token` quota tracking).
+    channel_id: Option<String>,
     /// registerChannel identity; never inferred from the install directory.
     protocol_id: OnceLock<String>,
     startup_status: OnceLock<super::types::ImStatus>,
@@ -251,6 +254,7 @@ impl BridgeAdapter {
         let client = crate::local_http::json_client(Duration::from_secs(30));
         Self {
             plugin_id,
+            channel_id: None,
             protocol_id: OnceLock::new(),
             startup_status: OnceLock::new(),
             bridge_port,
@@ -261,6 +265,18 @@ impl BridgeAdapter {
             all_tool_groups: Vec::new(),
             commands: Vec::new(),
         }
+    }
+
+    pub(crate) fn set_channel_id(&mut self, channel_id: String) {
+        self.channel_id = Some(channel_id);
+    }
+
+    pub(crate) fn is_weixin(&self) -> bool {
+        super::weixin_quota::is_weixin_plugin_id(&self.plugin_id)
+            || self
+                .protocol_id
+                .get()
+                .is_some_and(|id| super::weixin_quota::is_weixin_plugin_id(id))
     }
 
     /// Fetch plugin capabilities from bridge and update outbound metadata.
@@ -809,7 +825,12 @@ impl ImAdapter for BridgeAdapter {
     }
 
     async fn send_message(&self, chat_id: &str, text: &str) -> AdapterResult<()> {
-        for chunk in super::adapter::split_message(text, self.max_msg_length) {
+        let chunks = if BridgeAdapter::is_weixin(self) {
+            super::weixin_quota::split_message_by_chars(text, self.max_msg_length)
+        } else {
+            super::adapter::split_message(text, self.max_msg_length)
+        };
+        for chunk in chunks {
             self.send_single_text_chunk(chat_id, &chunk).await?;
         }
         Ok(())
@@ -979,6 +1000,18 @@ impl ImStreamAdapter for BridgeAdapter {
 
     fn max_message_length(&self) -> usize {
         self.max_msg_length
+    }
+
+    fn is_weixin(&self) -> bool {
+        BridgeAdapter::is_weixin(self)
+    }
+
+    fn weixin_quota_channel_id(&self) -> Option<&str> {
+        if BridgeAdapter::is_weixin(self) {
+            self.channel_id.as_deref()
+        } else {
+            None
+        }
     }
 
     async fn send_approval_card(
@@ -3050,6 +3083,55 @@ mod routing_identity_tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0], ("user@im.wechat".to_string(), "1234567890".to_string()));
         assert_eq!(sent[1], ("user@im.wechat".to_string(), "abcdefghij".to_string()));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn weixin_send_message_coalesces_cjk_under_char_limit_and_splits_over_limit() {
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let received_for_route = std::sync::Arc::clone(&received);
+        let service = axum::Router::new().route(
+            "/send-text",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let received = std::sync::Arc::clone(&received_for_route);
+                async move {
+                    received
+                        .lock()
+                        .unwrap()
+                        .push(body["text"].as_str().unwrap_or_default().to_string());
+                    axum::Json(json!({"ok": true, "messageId": "msg-wx"}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server =
+            tauri::async_runtime::spawn(
+                async move { axum::serve(listener, service).await.unwrap() },
+            );
+
+        let mut adapter = BridgeAdapter::new("openclaw-weixin".into(), port);
+        adapter.max_msg_length = 4000;
+        // 2000 CJK chars = 6000 UTF-8 bytes; must send in 1 single WeChat message.
+        let single_turn = "测".repeat(2000);
+        adapter
+            .send_message("user@im.wechat", &single_turn)
+            .await
+            .unwrap();
+        assert_eq!(received.lock().unwrap().len(), 1);
+        assert_eq!(received.lock().unwrap()[0].chars().count(), 2000);
+
+        received.lock().unwrap().clear();
+        // 4500 CJK chars exceeds 4000-char safety cap -> splits cleanly into 2 chunks.
+        let over_limit = format!("{}\n\n{}", "甲".repeat(2500), "乙".repeat(2000));
+        adapter
+            .send_message("user@im.wechat", &over_limit)
+            .await
+            .unwrap();
+        let chunks = received.lock().unwrap().clone();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].chars().count(), 2500);
+        assert_eq!(chunks[1].chars().count(), 2000);
         server.abort();
     }
 }

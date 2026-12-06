@@ -321,14 +321,25 @@ pub(crate) async fn push_assistant_text(
         return Ok(());
     }
     let delivery_chat_id = resolve_delivery_chat_id(target);
-    adapter::push_text_preferring_stream(target.adapter.as_ref(), &delivery_chat_id, text)
+    let send_result = if super::weixin_quota::is_weixin_adapter(target.adapter.as_ref()) {
+        super::weixin_quota::send_weixin_text_with_quota(
+            target.adapter.as_ref(),
+            &target.channel_id,
+            &delivery_chat_id,
+            text,
+            true,
+        )
         .await
-        .map_err(|error| {
-            format!(
-                "failed to push assistant response to channel {}: {}",
-                target.channel_id, error
-            )
-        })
+        .map(|_| ())
+    } else {
+        adapter::push_text_preferring_stream(target.adapter.as_ref(), &delivery_chat_id, text).await
+    };
+    send_result.map_err(|error| {
+        format!(
+            "failed to push assistant response to channel {}: {}",
+            target.channel_id, error
+        )
+    })
 }
 
 fn should_suppress_silent_reply(source_type: &ImSourceType, text: &str) -> bool {
@@ -372,6 +383,7 @@ mod tests {
             metadata_birth_pending: false,
             metadata_indexed: true,
             last_active: chrono::Utc::now().to_rfc3339(),
+            weixin_quota_exhausted: false,
         }];
         std::fs::write(&path, serde_json::to_vec(&state).expect("serialize state"))
             .expect("write state");

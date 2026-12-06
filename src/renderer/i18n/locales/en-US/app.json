@@ -194,7 +194,8 @@
   "sessionTags": {
     "cron": "Scheduled",
     "background": "Background",
-    "floatingBall": "Desktop pet"
+    "floatingBall": "Desktop pet",
+    "imQuotaWarning": "WeChat push quota reached. Send any message in WeChat to renew."
   },
   "modalities": {
     "image": "image",

@@ -37,6 +37,7 @@ pub(crate) mod team_ai;
 pub mod telegram;
 pub mod types;
 mod util;
+pub(crate) mod weixin_quota;
 pub(crate) use util::ext_to_mime;
 
 use std::collections::HashMap;
