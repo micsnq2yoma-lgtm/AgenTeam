@@ -275,7 +275,8 @@ pub(super) async fn resolve_default_session_for_new_private_peer(
     if source_type != ImSourceType::Private {
         return None;
     }
-    let default_session_id = config_store::read_channel_default_session_id(agent_id, channel_id)?;
+    let default_session_id =
+        config_store::read_channel_effective_default_session_id(agent_id, channel_id)?;
     if let Err(reason) = validate_bindable_session_for_workspace(workspace, &default_session_id) {
         ulog_warn!(
             "[im-session-binding] Ignoring invalid defaultSessionId={} for channel={} agent={} session_key={}: {}",
@@ -305,6 +306,53 @@ pub(super) async fn resolve_default_session_for_new_private_peer(
         return None;
     }
     Some(default_session_id)
+}
+
+/// Resolve the live `activeSessionId` for a channel's `boundEmployeeId` so an
+/// existing private peer automatically follows an employee across turn resets.
+pub(super) async fn resolve_bound_employee_active_session_for_private_peer(
+    agent_id: &str,
+    channel_id: &str,
+    workspace: &Path,
+    session_key: &str,
+    router: &Arc<Mutex<SessionRouter>>,
+) -> Option<String> {
+    let (source_type, _) = router::parse_session_key(session_key);
+    if source_type != ImSourceType::Private {
+        return None;
+    }
+    let employee_id = config_store::read_channel_bound_employee_id(agent_id, channel_id)?;
+    let active_session_id = crate::employee_store::resolve_employee_active_session_id(&employee_id)?;
+    if let Err(reason) = validate_bindable_session_for_workspace(workspace, &active_session_id) {
+        ulog_warn!(
+            "[im-session-binding] Ignoring invalid activeSessionId={} for boundEmployeeId={} channel={} agent={} session_key={}: {}",
+            active_session_id,
+            employee_id,
+            channel_id,
+            agent_id,
+            session_key,
+            reason
+        );
+        return None;
+    }
+    let occupied_by_other = {
+        let router_guard = router.lock().await;
+        let found = router_guard
+            .peer_sessions_iter()
+            .any(|peer| peer.session_key != session_key && peer.session_id == active_session_id);
+        drop(router_guard);
+        found
+    };
+    if occupied_by_other {
+        ulog_warn!(
+            "[im-session-binding] Employee {} active session {} is already bound to another peer on channel={}",
+            employee_id,
+            active_session_id,
+            channel_id
+        );
+        return None;
+    }
+    Some(active_session_id)
 }
 
 pub(super) fn build_session_menu_from_list(
