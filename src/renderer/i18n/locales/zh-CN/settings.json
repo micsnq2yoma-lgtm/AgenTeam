@@ -1929,6 +1929,13 @@
         "installed": "已安装",
         "discover": "发现"
       },
+      "categories": {
+        "aria": "插件分类",
+        "all": "全部",
+        "bots": "聊天机器人",
+        "extensions": "工具与扩展",
+        "system": "系统内置"
+      },
       "searchPlaceholder": "搜索插件...",
       "addButton": "添加",
       "addMenu": {

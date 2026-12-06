@@ -1112,3 +1112,29 @@ export const LockOpenIcon = createAppIcon('lock-open', (
     <path d="M7 9V6.5a3 3 0 0 1 5.85-.95" />
   </>
 ));
+
+// 插件入口品牌小徽标（用于侧边栏底部「插件」胶囊叠放）
+export const FeishuBrandMarkIcon = createAppIcon('feishu-brand-mark', (
+  <g transform="translate(2 2)" stroke="none">
+    <path d="M2.5 5.2L8 8.3l5.5-3.1-1.3-1.4L8 6.2 3.8 3.8 2.5 5.2z" fill="#00D6B9" />
+    <path d="M2.5 8.5L8 11.8l5.5-3.3v2.3L8 14 2.5 10.8V8.5z" fill="#3370FF" />
+  </g>
+));
+
+export const GitHubBrandMarkIcon = createAppIcon('github-brand-mark', (
+  <g transform="translate(2 2)" stroke="none">
+    <path
+      d="M8 1.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.81.39-2.19-.87-2.19-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.39.04-.39.65.05 1 .67 1 .67.58 1 1.53.71 1.9.54.06-.42.23-.71.41-.87-1.44-.16-2.96-.72-2.96-3.22 0-.71.25-1.29.67-1.75-.07-.16-.29-.83.06-1.72 0 0 .55-.18 1.79.67a6.2 6.2 0 0 1 3.26 0c1.24-.85 1.79-.67 1.79-.67.35.89.13 1.56.06 1.72.42.46.67 1.04.67 1.75 0 2.51-1.52 3.06-2.97 3.22.23.2.44.6.44 1.21v1.79c0 .17.12.37.44.31A6.5 6.5 0 0 0 8 1.5Z"
+      fill="currentColor"
+    />
+  </g>
+));
+
+export const DropboxBrandMarkIcon = createAppIcon('dropbox-brand-mark', (
+  <g transform="translate(2 2)" stroke="none">
+    <path
+      d="M4.75 2.5L1.5 4.6l3.25 2.1L8 4.6 4.75 2.5zm6.5 0L8 4.6l3.25 2.1 3.25-2.1-3.25-2.1zM1.5 8.8l3.25 2.1L8 8.8 4.75 6.7 1.5 8.8zm9.75-2.1L8 8.8l3.25 2.1 3.25-2.1-3.25-2.1zM4.75 11.6L8 13.7l3.25-2.1L8 9.5l-3.25 2.1z"
+      fill="#0061FF"
+    />
+  </g>
+));

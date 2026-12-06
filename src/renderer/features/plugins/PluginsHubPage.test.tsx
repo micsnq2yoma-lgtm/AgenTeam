@@ -54,6 +54,12 @@ const mocks = vi.hoisted(() => ({
   ],
 }));
 
+vi.mock('@/features/bots/BotsPage', () => ({
+  BotsManagementSection: ({ embedded }: { embedded?: boolean }) => (
+    <div data-testid="bots-management-section" data-embedded={String(Boolean(embedded))} />
+  ),
+}));
+
 vi.mock('@/api/unifiedPlugins', () => ({
   fetchUnifiedPlugins: (...args: unknown[]) => mocks.fetchUnifiedPlugins(...args),
   toggleUnifiedPlugin: (...args: unknown[]) => mocks.toggleUnifiedPlugin(...args),
@@ -420,5 +426,38 @@ describe('PluginsHubPage', () => {
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).getByText('可选功能模块')).toBeInTheDocument();
     expect(within(drawer).queryByRole('button', { name: '卸载插件' })).not.toBeInTheDocument();
+  });
+
+  it('includes Chat Bots category filter and supports initialCategory="bots" navigation', async () => {
+    const user = userEvent.setup();
+    render(
+      <PluginsHubPage
+        initialCategory="bots"
+        navigationNonce={1}
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
+    });
+    expect(document.querySelector('[data-plugins-category="bots"]')).toHaveAttribute('aria-selected', 'true');
+    expect(document.querySelector('[data-plugin-card="agenteam"]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-grid]')).not.toBeInTheDocument();
+
+    // Switching to "全部" displays system card, chat bots section, and extensions grid together.
+    await user.click(document.querySelector('[data-plugins-category="all"]') as HTMLElement);
+    expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
+    expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-grid]')).toBeInTheDocument();
+
+    // Switching to "系统内置" shows only AgenTeam system card.
+    await user.click(document.querySelector('[data-plugins-category="system"]') as HTMLElement);
+    expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('bots-management-section')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-grid]')).not.toBeInTheDocument();
   });
 });

@@ -56,7 +56,9 @@ import {
   CapabilitiesIcon,
   ChevronRightIcon,
   ComposeIcon,
-  MessageIcon,
+  DropboxBrandMarkIcon,
+  FeishuBrandMarkIcon,
+  GitHubBrandMarkIcon,
   MoreIcon,
   PlusIcon,
   SearchIcon,
@@ -468,7 +470,6 @@ export default memo(function GlobalSidebar({
   onNewTab,
   onOpenTaskCenter,
   onOpenTeamOffice,
-  onOpenBots,
   onCreateTask,
   onOpenTeamAi,
   newAgentPurpose,
@@ -1267,21 +1268,6 @@ export default memo(function GlobalSidebar({
             )}
           </div>
 
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'capabilities'}
-            icon={<CapabilitiesIcon className="h-4 w-4" />}
-            label={t('globalSidebar.capabilities')}
-            onClick={() => onOpenCapabilities()}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            icon={<MessageIcon className="h-4 w-4" />}
-            label={t('sidebar.nav.bots', { ns: 'settings' })}
-            active={activeView === 'bots'}
-            disabled={!onOpenBots}
-            onClick={() => onOpenBots?.()}
-          />
           {config.teamAiPanelEnabled === true && onOpenTeamAi && (
             <SidebarNavButton
               expanded={expanded}
@@ -1369,24 +1355,58 @@ export default memo(function GlobalSidebar({
         )}
 
         <div
-          className={`shrink-0 pb-2 ${expanded ? 'pl-2.5 pr-[var(--global-sidebar-action-inset)] pt-0' : 'global-sidebar-rail-stack pt-3'}`}
+          className={`shrink-0 pb-2 ${expanded ? 'px-2.5 pt-0' : 'global-sidebar-rail-stack pt-3'}`}
           data-global-sidebar-footer-actions
         >
           <div
-            className={`global-sidebar-account-row flex ${
-              expanded ? 'w-full items-center gap-1' : 'flex-col items-start gap-1'
-            }`}
+            className={`global-sidebar-account-row flex ${expanded ? 'w-full items-center gap-1.5' : 'flex-col items-start gap-1'}`}
             data-global-sidebar-account-row
           >
-            <div className={expanded ? 'order-1 flex min-w-0 flex-1' : 'order-2 flex w-10'}>
+            <div className={expanded ? 'order-1 flex shrink-0 items-center' : 'order-3 flex w-10'}>
               <AccountEntry
-                expanded={expanded}
+                expanded={false}
                 onOpenSurface={() => {
                   closeFlyout();
                 }}
               />
             </div>
-            <div className={expanded ? 'order-2 flex shrink-0' : 'order-1 flex w-10'}>
+            <div className={expanded ? 'order-2 flex min-w-0 flex-1' : 'order-1 flex w-10'}>
+              <Tip
+                label={t('globalSidebar.capabilities')}
+                position="right"
+                disabled={expanded}
+                className={expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenCapabilities()}
+                  aria-current={activeView === 'capabilities' || activeView === 'bots' ? 'page' : undefined}
+                  aria-label={t('globalSidebar.capabilities')}
+                  className={expanded
+                    ? `flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border px-3 text-sm font-medium text-[var(--ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'capabilities' || activeView === 'bots'
+                          ? 'border-[#CBBDA9] bg-[#DFD7CB] dark:border-[var(--line-strong)] dark:bg-[var(--paper-elevated)]'
+                          : 'border-[#D9D1C5] bg-[#E7E1D7] hover:border-[#CBBDA9] hover:bg-[#DFD7CB] dark:border-[var(--line)] dark:bg-[var(--paper-inset)] dark:hover:border-[var(--line-strong)] dark:hover:bg-[var(--paper-elevated)]'
+                      }`
+                    : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'capabilities' || activeView === 'bots'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`}
+                  data-global-sidebar-plugins-trigger
+                >
+                  {expanded ? (
+                    <>
+                      <span className="truncate">{t('globalSidebar.capabilities')}</span>
+                      <FooterPluginsBadgeStack active={activeView === 'capabilities' || activeView === 'bots'} />
+                    </>
+                  ) : (
+                    <CapabilitiesIcon className="h-4 w-4" />
+                  )}
+                </button>
+              </Tip>
+            </div>
+            <div className={expanded ? 'order-3 flex shrink-0' : 'order-2 flex w-10'}>
               <Tip
                 label={t('globalSidebar.settings')}
                 position={expanded ? 'top' : 'right'}
@@ -1397,13 +1417,17 @@ export default memo(function GlobalSidebar({
                   onClick={() => onOpenSettings()}
                   aria-current={activeView === 'settings' ? 'page' : undefined}
                   aria-label={t('globalSidebar.settings')}
-                  className={`global-sidebar-row relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    expanded ? 'global-sidebar-action-button' : 'h-8 w-10'
-                  } ${
-                    activeView === 'settings'
-                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                  }`}
+                  className={expanded
+                    ? `global-sidebar-row global-sidebar-action-button relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'settings'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`
+                    : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'settings'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`}
                   data-global-sidebar-settings-trigger
                 >
                   <SettingsIcon className="h-4 w-4" />
@@ -2549,5 +2573,31 @@ function ArchivedWorkspaceRow({ project, onUnarchive, onAgentSettings, onOpenFol
         <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
       </Popover>
     </div>
+  );
+}
+
+/**
+ * Compact 3-badge stack (Feishu, GitHub, Dropbox) inside the expanded footer
+ * Plugins capsule — Warm Stone Steps palette (Scheme A), inline SVGs only.
+ */
+function FooterPluginsBadgeStack({ active }: { active: boolean }) {
+  const badgeClass = `flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
+    active
+      ? 'border-[#D8CFC2] bg-[#FAF8F4] dark:border-[var(--line-strong)] dark:bg-[var(--paper)]'
+      : 'border-[#DED7CB] bg-[#F5F2EC] dark:border-[var(--line)] dark:bg-[var(--paper-elevated)]'
+  }`;
+
+  return (
+    <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true" data-plugins-badge-stack>
+      <span className={badgeClass}>
+        <FeishuBrandMarkIcon className="h-3 w-3" />
+      </span>
+      <span className={badgeClass}>
+        <GitHubBrandMarkIcon className="h-3 w-3 text-[#24292F] dark:text-[var(--ink)]" />
+      </span>
+      <span className={badgeClass}>
+        <DropboxBrandMarkIcon className="h-3 w-3" />
+      </span>
+    </span>
   );
 }
