@@ -36,6 +36,14 @@ impl LoginKind {
             LoginKind::Email => "email",
         }
     }
+
+    pub fn parse_str(raw: &str) -> Result<Self, HubAccountError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "sms" | "phone" => Ok(LoginKind::Sms),
+            "email" => Ok(LoginKind::Email),
+            _ => Err(HubAccountError::new("invalid_request", "无效的验证方式")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +51,24 @@ impl LoginKind {
 pub struct HubIdentityView {
     pub kind: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubTeamView {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub role: String,
+    pub joined_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSpeechQuotaSummary {
+    pub enabled: bool,
+    pub daily_minutes: u32,
+    pub monthly_minutes: u32,
 }
 
 /// What the Renderer may see. Never contains a token.
@@ -54,6 +80,10 @@ pub struct HubAccountStatus {
     pub user_id: Option<String>,
     pub device_id: Option<String>,
     pub identities: Vec<HubIdentityView>,
+    #[serde(default)]
+    pub teams: Vec<HubTeamView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_quota: Option<HubSpeechQuotaSummary>,
     pub display_name: Option<String>,
     /// Hex SHA-256 of the avatar; fetch the image with `cmd_hub_avatar`.
     pub avatar_sha256: Option<String>,
@@ -69,6 +99,8 @@ pub struct CodeSentView {
     pub cooldown_seconds: u64,
     pub expires_in_seconds: u64,
 }
+
+pub type SendCodeResponse = CodeSentView;
 
 /// Error surfaced to the Renderer. `code` is either a local code below or the
 /// Hub's stable `error.code` passed through unchanged (e.g. `invalid_code`,
@@ -164,10 +196,36 @@ pub struct WireIdentity {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct WireTeam {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub joined_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireSpeechQuota {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub daily_minutes: u32,
+    #[serde(default)]
+    pub monthly_minutes: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct WireMe {
     #[serde(default)]
     pub user: WireUser,
+    #[serde(default)]
     pub identities: Vec<WireIdentity>,
+    #[serde(default)]
+    pub teams: Vec<WireTeam>,
+    #[serde(default)]
+    pub speech_quota: Option<WireSpeechQuota>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
