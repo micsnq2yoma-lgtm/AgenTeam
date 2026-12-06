@@ -4623,6 +4623,98 @@ has its own lifecycle; Agent defaults do not prove its effective permissions.
 --json returns the result. Read agent show first; network references and unknown
 keys are not supported. There is no --dry-run.`,
 
+  'team': `agenteam team — Manage Teams (workspaces backed by Agent identities)
+
+SUBCOMMANDS
+  team list [--active | --archived] [--network <id>] [--json]
+  team show <teamId> [--json]
+
+NOTE
+  Compatible first-class view over Workspace Agents. All existing 'agenteam agent'
+  commands remain fully supported.`,
+
+  'team/list': `agenteam team list — List local and callable network Teams
+
+OPTIONS
+  --active      Visible, non-archived Teams (default)
+  --archived    Visible archived Teams (local only)
+  --network ID  Filter by network name or connectionId
+  --json        Machine-readable records
+
+OUTPUT
+  Returns each Team with teamId (and compatible agentId), name, workspacePath,
+  and employeeCount.`,
+
+  'team/show': `agenteam team show <teamId> — Inspect one Team and its hired Employees
+
+OPTIONS
+  <teamId>      Required Team / Agent ID
+  --json        Machine-readable Team detail including hired employees`,
+
+  'employee': `agenteam employee — Manage durable Employees under a Team
+
+SUBCOMMANDS
+  employee list [--team <teamId>] [--json]
+  employee show <employeeId> [--json]
+  employee hire --team <teamId> --name <name> [--role <role>] [--runtime <runtime>]
+                [--provider <providerId>] [--model <model>] [--reasoning-effort <level>]
+                [--permission-mode <mode>] [--persona <text> | --persona-file <path>]
+                [-p <prompt> | --prompt-file <path>] [--no-reply] [--json]
+  employee send <employeeId> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
+  employee reset <employeeId> [--json]
+
+NOTE
+  Employees persist in ~/.agenteam/employees.json with isolated per-employee
+  IDENTITY.md files under <workspace>/employees/<employeeId>/IDENTITY.md
+  (never written into .claude/rules/). All 'agenteam session' commands remain
+  100% backward-compatible.`,
+
+  'employee/list': `agenteam employee list [--team <teamId>] — List hired Employees
+
+OPTIONS
+  --team <teamId>  Optional filter by owning Team / Agent ID
+  --json           Machine-readable employee records`,
+
+  'employee/show': `agenteam employee show <employeeId> — Inspect one Employee
+
+OPTIONS
+  <employeeId>     Required Employee ID
+  --json           Machine-readable employee record, active/archived sessions, and persona status`,
+
+  'employee/hire': `agenteam employee hire --team <teamId> --name <name> — Hire a new Employee
+
+OPTIONS
+  --team <teamId>            Required owning Team / Agent ID
+  --name <name>              Required Employee display name
+  --role <title>             Optional role title (e.g. "Backend Engineer")
+  --runtime <runtime>        Optional heterogeneous runtime (builtin|claude-code|codex|antigravity)
+  --provider <providerId>    Optional provider ID (for builtin or codex-sub)
+  --model <modelId>          Optional default model ID
+  --reasoning-effort <level> Optional thinking effort (alias: --effort)
+  --permission-mode <mode>   Optional permission mode (canonical or runtime-native)
+  --persona <text>           Optional inline IDENTITY.md persona (capped at 4 KB on injection)
+  --persona-file <path>      Optional file containing IDENTITY.md persona
+  -p, --prompt <text>        Optional initial prompt to start immediately
+  --prompt-file <path>       Optional file containing initial prompt
+  --no-reply                 Do not push the initial turn result back
+  --json                     Machine-readable employee record and bound sessionId`,
+
+  'employee/send': `agenteam employee send <employeeId> (-p <prompt> | --prompt-file <path>) — Message an Employee
+
+OPTIONS
+  <employeeId>        Required Employee ID
+  -p, --prompt TEXT   Short single-line prompt; exclusive with --prompt-file
+  --prompt-file PATH  Prompt file for multiline/long text (maximum 1 MB)
+  --no-reply          Do not push the turn result back
+  --json              Machine-readable delivery receipt`,
+
+  'employee/reset': `agenteam employee reset <employeeId> — Archive current context and start a fresh Session
+
+EFFECT
+  Moves the employee's current activeSessionId into archivedSessionIds and
+  binds a fresh activeSessionId while keeping employeeId, name, role, default
+  runtime/model/permission overrides, and IDENTITY.md intact.`,
+
   'agent/list': `agenteam agent list — Discover addressable Workspace Agents
 
 WHEN TO CALL

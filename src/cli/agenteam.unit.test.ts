@@ -1604,11 +1604,13 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
     expect(validateCliCommand(['session', 'update', 'session-1'])).toBeUndefined();
     expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
       title: 'Gemini 员工四号',
+      runtime: 'antigravity',
       model: 'gemini-4-neon',
       reasoningEffort: 'high',
+      permissionMode: 'full_access',
     })).toBeUndefined();
     expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
-      permissionMode: 'fullAgency',
+      workspacePath: '/etc',
     })).toMatchObject({ code: 'UNKNOWN_FLAG' });
     expect(buildRequestBody('session', 'update', ['session-1'], {
       title: '  重命名会话  ',
@@ -2411,7 +2413,7 @@ describe('internal CLI command admission', () => {
     [[], { frobnicate: true }],
     [['session', 'get', 'session-id'], { bogusflag: true }],
     [['task', 'create-direct'], { totallyBogusFlag: 'yes' }],
-    [['session', 'start'], { permissionMode: 'fullAgency' }],
+    [['session', 'start'], { workspacePath: '/etc' }],
     [['agent', 'channel'], { frobnicate: true }],
   ])('rejects silently ignored options before dispatch', (positional, flags) => {
     expect(validateInternalCliInvocation(positional as string[], flags)).toMatchObject({ code: 'UNKNOWN_FLAG' });
@@ -2606,5 +2608,122 @@ describe('ISS-003 PR-4: unified agenteam plugin CLI, im-driver split & legacy co
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe('ISS-005 team and employee CLI contracts (with 100% agent/session backward compatibility)', () => {
+  it('validates and builds request bodies for team list/show and employee list/show/hire/send/reset', () => {
+    expect(TOP_HELP).toContain('team');
+    expect(TOP_HELP).toContain('employee');
+
+    // team list & show
+    const teamList = parseArgs(['team', 'list', '--active', '--json']);
+    expect(validateCliCommand(teamList.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(teamList.positional, teamList.flags)).toBeUndefined();
+    expect(buildRoute('team', 'list', [])).toBe('team/list');
+    expect(buildRequestBody('team', 'list', [], teamList.flags)).toEqual({
+      lifecycle: 'active',
+      network: undefined,
+    });
+
+    const teamShow = parseArgs(['team', 'show', 'team-alpha']);
+    expect(validateCliCommand(teamShow.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(teamShow.positional, teamShow.flags)).toBeUndefined();
+    expect(buildRoute('team', 'show', ['team-alpha'])).toBe('team/show');
+    expect(buildRequestBody('team', 'show', ['team-alpha'], teamShow.flags)).toEqual({
+      teamId: 'team-alpha',
+    });
+
+    // employee list & show
+    const empList = parseArgs(['employee', 'list', '--team', 'team-alpha']);
+    expect(validateCliCommand(empList.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empList.positional, empList.flags)).toBeUndefined();
+    expect(buildRoute('employee', 'list', [])).toBe('employee/list');
+    expect(buildRequestBody('employee', 'list', [], empList.flags)).toEqual({
+      teamId: 'team-alpha',
+    });
+
+    const empShow = parseArgs(['employee', 'show', 'emp-001']);
+    expect(validateCliCommand(empShow.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empShow.positional, empShow.flags)).toBeUndefined();
+    expect(buildRequestBody('employee', 'show', ['emp-001'], empShow.flags)).toEqual({
+      employeeId: 'emp-001',
+    });
+
+    // employee hire with heterogeneous runtime/model/effort/permissionMode/persona
+    const empHire = parseArgs([
+      'employee', 'hire',
+      '--team', 'team-alpha',
+      '--name', 'Gemini 四号',
+      '--role', 'Backend Architect',
+      '--runtime', 'antigravity',
+      '--model', 'gemini-4-neon',
+      '--reasoning-effort', 'high',
+      '--permission-mode', 'full_access',
+      '--persona', 'You own backend design.',
+      '-p', 'Say hello',
+      '--no-reply',
+    ]);
+    expect(validateCliCommand(empHire.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empHire.positional, empHire.flags)).toBeUndefined();
+    expect(cliRequestTimeoutMs('employee/hire')).toBe(195_000);
+    expect(buildRequestBody('employee', 'hire', [], empHire.flags)).toEqual({
+      teamId: 'team-alpha',
+      name: 'Gemini 四号',
+      roleTitle: 'Backend Architect',
+      runtime: 'antigravity',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      permissionMode: 'full_access',
+      persona: 'You own backend design.',
+      prompt: 'Say hello',
+      replyBack: false,
+    });
+
+    // employee send & reset
+    const empSend = parseArgs(['employee', 'send', 'emp-001', '-p', 'Check CI']);
+    expect(validateCliCommand(empSend.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empSend.positional, empSend.flags)).toBeUndefined();
+    expect(cliRequestTimeoutMs('employee/send')).toBe(40_000);
+    expect(buildRequestBody('employee', 'send', ['emp-001'], empSend.flags)).toEqual({
+      employeeId: 'emp-001',
+      prompt: 'Check CI',
+      replyBack: true,
+    });
+
+    const empReset = parseArgs(['employee', 'reset', 'emp-001']);
+    expect(validateCliCommand(empReset.positional)).toBeUndefined();
+    expect(validateInternalCliInvocation(empReset.positional, empReset.flags)).toBeUndefined();
+    expect(buildRequestBody('employee', 'reset', ['emp-001'], empReset.flags)).toEqual({
+      employeeId: 'emp-001',
+    });
+  });
+
+  it('preserves 100% backward compatibility for agent and session CLI commands while accepting heterogeneous overrides', () => {
+    const legacyAgentList = parseArgs(['agent', 'list', '--json']);
+    expect(validateCliCommand(legacyAgentList.positional)).toBeUndefined();
+    expect(buildRoute('agent', 'list', [])).toBe('agent/list');
+
+    const legacySessionStart = parseArgs([
+      'session', 'start',
+      '--agent', 'agent-1',
+      '--title', 'Worker',
+      '--runtime', 'codex',
+      '--model', 'gpt-5.3-codex',
+      '--reasoning-effort', 'xhigh',
+      '--permission-mode', 'full_access',
+      '-p', 'Ship it',
+    ]);
+    expect(validateInternalCliInvocation(legacySessionStart.positional, legacySessionStart.flags)).toBeUndefined();
+    expect(buildRequestBody('session', 'start', [], legacySessionStart.flags)).toEqual({
+      agentId: 'agent-1',
+      prompt: 'Ship it',
+      replyBack: true,
+      title: 'Worker',
+      runtime: 'codex',
+      model: 'gpt-5.3-codex',
+      reasoningEffort: 'xhigh',
+      permissionMode: 'full_access',
+    });
   });
 });

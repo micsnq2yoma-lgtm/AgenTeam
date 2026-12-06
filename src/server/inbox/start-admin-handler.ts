@@ -17,8 +17,12 @@ export interface AdminSessionStartRequest extends Record<string, unknown> {
   prompt?: unknown;
   replyBack?: unknown;
   title?: unknown;
+  runtime?: unknown;
+  providerId?: unknown;
   model?: unknown;
   reasoningEffort?: unknown;
+  permissionMode?: unknown;
+  employeeId?: unknown;
 }
 
 export interface AdminSessionStartResponse extends Record<string, unknown> {
@@ -29,8 +33,12 @@ export interface AdminSessionStartResponse extends Record<string, unknown> {
   messageId?: string;
   replyBack?: boolean;
   title?: string;
+  runtime?: string;
+  providerId?: string;
   model?: string;
   reasoningEffort?: string;
+  permissionMode?: string;
+  employeeId?: string;
   resultDelivery?: 'send.result';
   unconfirmed?: boolean;
   error?: { code: string; message: string };
@@ -43,8 +51,12 @@ interface RustFreshStartOutcome {
   messageId: string;
   replyBack: boolean;
   title?: string;
+  runtime?: string;
+  providerId?: string;
   model?: string;
   reasoningEffort?: string;
+  permissionMode?: string;
+  employeeId?: string;
   reason?: string;
 }
 
@@ -115,7 +127,15 @@ export async function handleAdminSessionStart(
       },
     };
   }
-  const { title, model, reasoningEffort } = parsedOverrides.overrides;
+  const {
+    title,
+    runtime,
+    providerId,
+    model,
+    reasoningEffort,
+    permissionMode,
+    employeeId,
+  } = parsedOverrides.overrides;
 
   let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
   try {
@@ -200,8 +220,12 @@ export async function handleAdminSessionStart(
           prompt,
           replyBack,
           ...(title !== undefined ? { title } : {}),
+          ...(runtime !== undefined ? { runtime } : {}),
+          ...(providerId !== undefined ? { providerId } : {}),
           ...(model !== undefined ? { model } : {}),
           ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+          ...(permissionMode !== undefined ? { permissionMode } : {}),
+          ...(employeeId !== undefined ? { employeeId } : {}),
         }),
       },
       // Rust owns Sidecar startup plus target dispatch acknowledgement. Keep
@@ -251,9 +275,17 @@ export async function handleAdminSessionStart(
     messageId: outcome.messageId,
     replyBack: outcome.replyBack,
     ...(typeof outcome.title === 'string' && outcome.title ? { title: outcome.title } : {}),
+    ...(typeof outcome.runtime === 'string' && outcome.runtime ? { runtime: outcome.runtime } : {}),
+    ...(typeof outcome.providerId === 'string' && outcome.providerId ? { providerId: outcome.providerId } : {}),
     ...(typeof outcome.model === 'string' && outcome.model ? { model: outcome.model } : {}),
     ...(typeof outcome.reasoningEffort === 'string' && outcome.reasoningEffort
       ? { reasoningEffort: outcome.reasoningEffort }
+      : {}),
+    ...(typeof outcome.permissionMode === 'string' && outcome.permissionMode
+      ? { permissionMode: outcome.permissionMode }
+      : {}),
+    ...(typeof outcome.employeeId === 'string' && outcome.employeeId
+      ? { employeeId: outcome.employeeId }
       : {}),
   };
   if (outcome.status === 'accepted') {

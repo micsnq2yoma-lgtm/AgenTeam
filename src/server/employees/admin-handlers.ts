@@ -1,0 +1,642 @@
+import { randomUUID } from 'node:crypto';
+
+import { isProjectArchived, isProjectVisibleToUser } from '../../shared/config-types';
+import {
+  executionTargetFromLegacyMetadata,
+  legacyMetadataFromExecutionTarget,
+  type ExecutionTarget,
+} from '../../shared/executionTarget';
+import type { AgentConfig } from '../../shared/types/agent';
+import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
+import { handleAdminInbox } from '../inbox/admin-handler';
+import {
+  findForbiddenSessionOverrideField,
+  parseSessionOverrideFields,
+  resolveRuntimeSessionOverrides,
+} from '../inbox/session-overrides';
+import { handleAdminSessionStart } from '../inbox/start-admin-handler';
+import { resolveEmployeePersona } from '../runtimes/workspace-instructions';
+import { saveSessionMetadata } from '../SessionStore';
+import {
+  agentWorkspaceIdentityFailure,
+  resolvePersistedAgentWorkspaceRegistry,
+} from '../utils/agent-workspace-identity';
+import { loadConfig, resolveSessionBirthPermissionPolicy } from '../utils/admin-config';
+import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
+import { createMaterializedSessionMetadata } from '../utils/session-materialization';
+import {
+  createEmployeeId,
+  getEmployeeById,
+  isSafeEmployeeIdentifier,
+  listEmployees,
+  resetEmployeeActiveSession,
+  upsertEmployee,
+  writeEmployeeIdentityFile,
+  type EmployeeRecord,
+  type EmployeeStoreOptions,
+} from './employee-store';
+
+export interface EmployeeAdminResult extends Record<string, unknown> {
+  success: boolean;
+  data?: unknown;
+  error?: string;
+  code?: string;
+}
+
+export interface TeamAdminDeps extends EmployeeStoreOptions {
+  handleAgentList: (payload: { lifecycle?: string; network?: string }) => Promise<EmployeeAdminResult>;
+  handleAgentShow: (payload: { agentId?: string }) => Promise<EmployeeAdminResult>;
+}
+
+export interface EmployeeAdminDeps extends EmployeeStoreOptions {
+  callerSessionId: string;
+  sourceKind: 'internal-session' | 'external-cli';
+  resolveRegistry?: typeof resolvePersistedAgentWorkspaceRegistry;
+  startSession?: typeof handleAdminSessionStart;
+  sendInbox?: typeof handleAdminInbox;
+  saveMetadata?: typeof saveSessionMetadata;
+}
+
+function buildEmployeeDefaultTarget(params: {
+  runtime: RuntimeType;
+  runtimeSource?: RuntimeSource;
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
+}): ExecutionTarget {
+  return executionTargetFromLegacyMetadata({
+    runtime: params.runtime,
+    runtimeSource: params.runtimeSource,
+    providerId: params.providerId,
+    model: params.model,
+    reasoningEffort: params.reasoningEffort,
+  });
+}
+
+export async function handleTeamList(
+  payload: { lifecycle?: string; network?: string } = {},
+  deps: TeamAdminDeps,
+): Promise<EmployeeAdminResult> {
+  const result = await deps.handleAgentList(payload);
+  if (!result.success || !Array.isArray(result.data)) {
+    return result;
+  }
+  const allEmployees = listEmployees(undefined, { homeDir: deps.homeDir });
+  const countByTeam = new Map<string, number>();
+  for (const emp of allEmployees) {
+    countByTeam.set(emp.teamAgentId, (countByTeam.get(emp.teamAgentId) ?? 0) + 1);
+  }
+  const teams = (result.data as Array<Record<string, unknown>>).map((item) => {
+    const agentId = typeof item.agentId === 'string' ? item.agentId : String(item.selector ?? '');
+    return {
+      ...item,
+      teamId: agentId,
+      agentId,
+      employeeCount: countByTeam.get(agentId) ?? 0,
+    };
+  });
+  return {
+    ...result,
+    data: teams,
+    teams,
+  };
+}
+
+export async function handleTeamShow(
+  payload: { teamId?: string; agentId?: string } = {},
+  deps: TeamAdminDeps,
+): Promise<EmployeeAdminResult> {
+  const teamId = (payload.teamId ?? payload.agentId ?? '').trim();
+  if (!teamId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'team show requires <teamId>.',
+    };
+  }
+  const result = await deps.handleAgentShow({ agentId: teamId });
+  if (!result.success || !result.data || typeof result.data !== 'object') {
+    return result;
+  }
+  const agentData = result.data as Record<string, unknown>;
+  const resolvedId = typeof agentData.agentId === 'string' ? agentData.agentId : teamId;
+  const employees = listEmployees({ teamAgentId: resolvedId }, { homeDir: deps.homeDir });
+  const enriched = {
+    ...agentData,
+    teamId: resolvedId,
+    agentId: resolvedId,
+    employees,
+  };
+  return {
+    ...result,
+    data: enriched,
+    team: enriched,
+  };
+}
+
+export function handleEmployeeList(
+  payload: { teamId?: string; teamAgentId?: string } = {},
+  options?: EmployeeStoreOptions,
+): EmployeeAdminResult {
+  const teamAgentId = (payload.teamId ?? payload.teamAgentId ?? '').trim() || undefined;
+  const employees = listEmployees({ teamAgentId }, options);
+  return {
+    success: true,
+    data: employees,
+    employees,
+  };
+}
+
+export async function handleEmployeeShow(
+  payload: { employeeId?: string; id?: string } = {},
+  deps?: { homeDir?: string; resolveRegistry?: typeof resolvePersistedAgentWorkspaceRegistry },
+): Promise<EmployeeAdminResult> {
+  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee show requires <employeeId>.',
+    };
+  }
+  const employee = getEmployeeById(employeeId, { homeDir: deps?.homeDir });
+  if (!employee) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+  let workspacePath: string | undefined;
+  try {
+    const registry = await (deps?.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
+    workspacePath = registry.agentProjections.find(
+      (item) => item.agentId === employee.teamAgentId,
+    )?.workspacePath;
+  } catch {
+    workspacePath = undefined;
+  }
+  const persona = resolveEmployeePersona({
+    workspacePath,
+    sessionId: employee.activeSessionId,
+    employeeId: employee.id,
+    homeDir: deps?.homeDir,
+  });
+  const detail = {
+    ...employee,
+    teamId: employee.teamAgentId,
+    ...(workspacePath ? { workspacePath } : {}),
+    persona: persona
+      ? {
+          present: true,
+          source: persona.source,
+          ...(persona.sourcePath ? { path: persona.sourcePath } : {}),
+          bytes: persona.effectiveBytes,
+          truncated: persona.truncated,
+        }
+      : { present: false },
+  };
+  return {
+    success: true,
+    data: detail,
+    employee: detail,
+  };
+}
+
+export interface EmployeeHirePayload extends Record<string, unknown> {
+  teamId?: unknown;
+  teamAgentId?: unknown;
+  name?: unknown;
+  roleTitle?: unknown;
+  role?: unknown;
+  runtime?: unknown;
+  providerId?: unknown;
+  model?: unknown;
+  reasoningEffort?: unknown;
+  permissionMode?: unknown;
+  persona?: unknown;
+  prompt?: unknown;
+  replyBack?: unknown;
+  employeeId?: unknown;
+}
+
+export async function handleEmployeeHire(
+  payload: EmployeeHirePayload,
+  deps: EmployeeAdminDeps,
+): Promise<EmployeeAdminResult> {
+  const teamId = typeof payload.teamId === 'string' && payload.teamId.trim()
+    ? payload.teamId.trim()
+    : typeof payload.teamAgentId === 'string' && payload.teamAgentId.trim()
+      ? payload.teamAgentId.trim()
+      : '';
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+  const roleTitle =
+    typeof payload.roleTitle === 'string' && payload.roleTitle.trim()
+      ? payload.roleTitle.trim()
+      : typeof payload.role === 'string' && payload.role.trim()
+        ? payload.role.trim()
+        : undefined;
+  const personaText = typeof payload.persona === 'string' ? payload.persona.trim() : '';
+  const promptText = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+
+  if (!teamId) {
+    return {
+      success: false,
+      code: 'TEAM_REQUIRED',
+      error: 'employee hire requires --team <teamId>.',
+    };
+  }
+  if (!name) {
+    return {
+      success: false,
+      code: 'NAME_REQUIRED',
+      error: 'employee hire requires --name <name>.',
+    };
+  }
+
+  const forbidden = findForbiddenSessionOverrideField(payload);
+  if (forbidden) {
+    return {
+      success: false,
+      code: 'target_config_override_forbidden',
+      error: `employee hire does not accept caller override '${forbidden}'.`,
+    };
+  }
+
+  const parsedOverrides = parseSessionOverrideFields({
+    title: name,
+    ...(payload.runtime !== undefined ? { runtime: payload.runtime } : {}),
+    ...(payload.providerId !== undefined ? { providerId: payload.providerId } : {}),
+    ...(payload.model !== undefined ? { model: payload.model } : {}),
+    ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
+    ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+    ...(payload.employeeId !== undefined ? { employeeId: payload.employeeId } : {}),
+  });
+  if (!parsedOverrides.ok) {
+    return {
+      success: false,
+      code: parsedOverrides.code,
+      error: parsedOverrides.message,
+    };
+  }
+
+  const employeeId = parsedOverrides.overrides.employeeId ?? createEmployeeId();
+  if (!isSafeEmployeeIdentifier(employeeId)) {
+    return {
+      success: false,
+      code: 'invalid_employee_id',
+      error: `Invalid employeeId '${employeeId}'.`,
+    };
+  }
+  if (getEmployeeById(employeeId, { homeDir: deps.homeDir })) {
+    return {
+      success: false,
+      code: 'employee_already_exists',
+      error: `Employee '${employeeId}' already exists.`,
+    };
+  }
+
+  let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
+  try {
+    registry = await (deps.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
+  } catch (error) {
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'agent_identity_conflict',
+      error: failure.error,
+    };
+  }
+
+  const identity = registry.agentProjections.find((item) => item.agentId === teamId);
+  if (!identity || (identity.project && !isProjectVisibleToUser(identity.project))) {
+    return {
+      success: false,
+      code: 'team_not_found',
+      error: `Team '${teamId}' not found.`,
+    };
+  }
+  if (identity.project && isProjectArchived(identity.project)) {
+    return {
+      success: false,
+      code: 'team_archived',
+      error: `Team '${teamId}' belongs to an archived workspace.`,
+    };
+  }
+
+  const agent = identity.agent as unknown as AgentConfig;
+  const baseRuntime: RuntimeType = (agent.runtime ?? 'builtin') as RuntimeType;
+  const resolvedOverrides = resolveRuntimeSessionOverrides({
+    runtime: baseRuntime,
+    currentModel: baseRuntime === 'builtin' ? agent.model : agent.runtimeConfig?.model,
+    currentReasoningEffort: agent.reasoningEffort,
+    currentPermissionMode: baseRuntime === 'builtin' ? agent.permissionMode : agent.runtimeConfig?.permissionMode,
+    providerId: agent.providerId,
+    runtimeOverride: parsedOverrides.overrides.runtime,
+    providerIdOverride: parsedOverrides.overrides.providerId,
+    modelOverride: parsedOverrides.overrides.model,
+    reasoningEffortOverride: parsedOverrides.overrides.reasoningEffort,
+    permissionModeOverride: parsedOverrides.overrides.permissionMode,
+  });
+  if (!resolvedOverrides.ok) {
+    return {
+      success: false,
+      code: resolvedOverrides.code,
+      error: resolvedOverrides.message,
+    };
+  }
+
+  const effectiveRuntime = resolvedOverrides.resolved.runtime;
+  const effectiveRuntimeSource: RuntimeSource | undefined =
+    effectiveRuntime === 'builtin' ? undefined : 'system-cli';
+
+  let personaPath: string | undefined;
+  if (personaText) {
+    try {
+      personaPath = writeEmployeeIdentityFile(identity.workspacePath, employeeId, personaText);
+    } catch (error) {
+      return {
+        success: false,
+        code: 'persona_write_failed',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  const defaultTarget = buildEmployeeDefaultTarget({
+    runtime: effectiveRuntime,
+    runtimeSource: effectiveRuntimeSource,
+    providerId: resolvedOverrides.resolved.providerId,
+    model: resolvedOverrides.resolved.model,
+    reasoningEffort: resolvedOverrides.resolved.reasoningEffort,
+  });
+
+  let activeSessionId: string;
+  let startReceipt: Record<string, unknown> | undefined;
+
+  if (promptText) {
+    const startFn = deps.startSession ?? handleAdminSessionStart;
+    const started = await startFn(
+      deps.callerSessionId,
+      {
+        agentId: teamId,
+        prompt: promptText,
+        replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
+        title: name,
+        runtime: effectiveRuntime,
+        ...(resolvedOverrides.resolved.providerId ? { providerId: resolvedOverrides.resolved.providerId } : {}),
+        ...(resolvedOverrides.resolved.model ? { model: resolvedOverrides.resolved.model } : {}),
+        ...(resolvedOverrides.resolved.reasoningEffort
+          ? { reasoningEffort: resolvedOverrides.resolved.reasoningEffort }
+          : {}),
+        ...(resolvedOverrides.resolved.permissionMode
+          ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+          : {}),
+        employeeId,
+      },
+      deps.sourceKind,
+    );
+    if (started.status < 200 || started.status >= 300 || !started.response.sessionId) {
+      return {
+        success: false,
+        code: started.response.error?.code ?? 'employee_start_failed',
+        error: started.response.error?.message ?? 'Failed to start initial session for employee.',
+        ...(started.response.sessionId ? { sessionId: started.response.sessionId } : {}),
+      };
+    }
+    activeSessionId = started.response.sessionId;
+    startReceipt = started.response;
+  } else {
+    activeSessionId = randomUUID();
+    const config = registry.config ?? loadConfig();
+    const metadata = createMaterializedSessionMetadata({
+      agentDir: identity.workspacePath,
+      sessionId: activeSessionId,
+      scenario: 'desktop',
+      agent,
+      runtimeOverride: effectiveRuntime,
+      runtimeSourceOverride: effectiveRuntimeSource,
+      managedCodexProviderReady: isManagedCodexProviderReady(config),
+      permissionPolicy: resolveSessionBirthPermissionPolicy(
+        identity.workspacePath,
+        config,
+        identity.project,
+      ),
+      title: name,
+      titleSource: 'user',
+    });
+    metadata.employeeId = employeeId;
+    metadata.activeTarget = defaultTarget;
+    if (resolvedOverrides.resolved.providerId !== undefined) {
+      metadata.providerId = resolvedOverrides.resolved.providerId;
+    } else if (effectiveRuntime !== 'builtin') {
+      delete metadata.providerId;
+    }
+    if (resolvedOverrides.resolved.model !== undefined) {
+      metadata.model = resolvedOverrides.resolved.model;
+    }
+    if (resolvedOverrides.resolved.reasoningEffort !== undefined) {
+      metadata.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
+    }
+    if (resolvedOverrides.resolved.permissionMode !== undefined) {
+      metadata.permissionMode = resolvedOverrides.resolved.permissionMode;
+    }
+    if (resolvedOverrides.resolved.providerRoute !== undefined) {
+      metadata.providerRoute = resolvedOverrides.resolved.providerRoute;
+    }
+    if (resolvedOverrides.resolved.providerExecutionIdentity !== undefined) {
+      metadata.providerExecutionIdentity = resolvedOverrides.resolved.providerExecutionIdentity;
+    }
+    await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
+  }
+
+  const nowIso = new Date().toISOString();
+  const employee: EmployeeRecord = {
+    id: employeeId,
+    teamAgentId: teamId,
+    name,
+    ...(roleTitle ? { roleTitle } : {}),
+    defaultTarget,
+    ...(resolvedOverrides.resolved.permissionMode
+      ? { permissionMode: resolvedOverrides.resolved.permissionMode }
+      : {}),
+    activeSessionId,
+    archivedSessionIds: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  upsertEmployee(employee, { homeDir: deps.homeDir });
+
+  return {
+    success: true,
+    employee,
+    data: employee,
+    sessionId: activeSessionId,
+    ...(personaPath ? { personaPath } : {}),
+    ...(startReceipt?.messageId ? { messageId: startReceipt.messageId } : {}),
+    ...(startReceipt?.accepted !== undefined ? { accepted: startReceipt.accepted } : {}),
+    ...(startReceipt?.asynchronous !== undefined ? { asynchronous: startReceipt.asynchronous } : {}),
+    ...(startReceipt?.replyBack !== undefined ? { replyBack: startReceipt.replyBack } : {}),
+  };
+}
+
+export async function handleEmployeeSend(
+  payload: { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
+  deps: EmployeeAdminDeps,
+): Promise<EmployeeAdminResult> {
+  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  const prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee send requires <employeeId>.',
+    };
+  }
+  if (!prompt.trim()) {
+    return {
+      success: false,
+      code: 'PROMPT_REQUIRED',
+      error: 'employee send requires -p/--prompt or --prompt-file.',
+    };
+  }
+  const employee = getEmployeeById(employeeId, { homeDir: deps.homeDir });
+  if (!employee) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+  const sendFn = deps.sendInbox ?? handleAdminInbox;
+  const delivered = await sendFn(
+    deps.callerSessionId,
+    {
+      toSessionId: employee.activeSessionId,
+      prompt,
+      replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
+    },
+    deps.sourceKind,
+  );
+  if (delivered.status < 200 || delivered.status >= 300) {
+    const errObj = delivered.response.error as { code?: string; message?: string } | undefined;
+    return {
+      ...(delivered.response as unknown as Record<string, unknown>),
+      success: false,
+      employeeId: employee.id,
+      sessionId: employee.activeSessionId,
+      code: errObj?.code ?? 'delivery_failed',
+      error: errObj?.message ?? 'Failed to deliver message to employee.',
+    };
+  }
+  return {
+    ...(delivered.response as unknown as Record<string, unknown>),
+    success: true,
+    employeeId: employee.id,
+    teamId: employee.teamAgentId,
+    sessionId: employee.activeSessionId,
+  };
+}
+
+export async function handleEmployeeReset(
+  payload: { employeeId?: string; id?: string },
+  deps: EmployeeAdminDeps,
+): Promise<EmployeeAdminResult> {
+  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  if (!employeeId) {
+    return {
+      success: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee reset requires <employeeId>.',
+    };
+  }
+  const employee = getEmployeeById(employeeId, { homeDir: deps.homeDir });
+  if (!employee) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+
+  let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
+  try {
+    registry = await (deps.resolveRegistry ?? resolvePersistedAgentWorkspaceRegistry)();
+  } catch (error) {
+    const failure = agentWorkspaceIdentityFailure(error);
+    return {
+      success: false,
+      code: failure.code ?? 'agent_identity_conflict',
+      error: failure.error,
+    };
+  }
+
+  const identity = registry.agentProjections.find((item) => item.agentId === employee.teamAgentId);
+  if (!identity || (identity.project && !isProjectVisibleToUser(identity.project))) {
+    return {
+      success: false,
+      code: 'team_not_found',
+      error: `Team '${employee.teamAgentId}' not found for employee '${employeeId}'.`,
+    };
+  }
+
+  const nextSessionId = randomUUID();
+  const agent = identity.agent as unknown as AgentConfig;
+  const legacyProjection = employee.defaultTarget
+    ? legacyMetadataFromExecutionTarget(employee.defaultTarget)
+    : undefined;
+  const effectiveRuntime: RuntimeType = legacyProjection?.runtime ?? ((agent.runtime ?? 'builtin') as RuntimeType);
+  const config = registry.config ?? loadConfig();
+  const metadata = createMaterializedSessionMetadata({
+    agentDir: identity.workspacePath,
+    sessionId: nextSessionId,
+    scenario: 'desktop',
+    agent,
+    runtimeOverride: effectiveRuntime,
+    runtimeSourceOverride: legacyProjection?.runtimeSource,
+    managedCodexProviderReady: isManagedCodexProviderReady(config),
+    permissionPolicy: resolveSessionBirthPermissionPolicy(
+      identity.workspacePath,
+      config,
+      identity.project,
+    ),
+    title: employee.name,
+    titleSource: 'user',
+  });
+  metadata.employeeId = employee.id;
+  if (employee.defaultTarget) {
+    metadata.activeTarget = employee.defaultTarget;
+  }
+  if (legacyProjection?.providerId) {
+    metadata.providerId = legacyProjection.providerId;
+  }
+  if (legacyProjection?.model) {
+    metadata.model = legacyProjection.model;
+  }
+  if (legacyProjection?.reasoningEffort) {
+    metadata.reasoningEffort = legacyProjection.reasoningEffort;
+  }
+  if (employee.permissionMode) {
+    metadata.permissionMode = employee.permissionMode;
+  }
+  await (deps.saveMetadata ?? saveSessionMetadata)(metadata);
+
+  const resetResult = resetEmployeeActiveSession(employee.id, nextSessionId, {
+    homeDir: deps.homeDir,
+  });
+  if (!resetResult) {
+    return {
+      success: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+
+  return {
+    success: true,
+    employee: resetResult.employee,
+    data: resetResult.employee,
+    previousSessionId: resetResult.previousSessionId,
+    activeSessionId: nextSessionId,
+  };
+}
