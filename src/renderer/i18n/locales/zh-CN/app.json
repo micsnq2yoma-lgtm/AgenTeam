@@ -56,6 +56,8 @@
     "newChatHere": "在此项目创建新任务",
     "emptyWorkspaceSessions": "还没有任务",
     "earlier": "更早",
+    "earlierCount": "{{count}}条",
+    "earlierCollapse": "收起",
     "loadMore": "展开更多",
     "agentNetwork": "设备组网"
   },

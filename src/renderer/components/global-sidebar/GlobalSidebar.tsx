@@ -2156,11 +2156,14 @@ function WorkspaceTree({
                               <button
                                 type="button"
                                 onClick={() => onLoadMore(project, recent.length)}
-                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                 data-global-sidebar-load-more
                               >
-                                <ChevronDownIcon className="h-3.5 w-3.5" />
-                                {t('globalSidebar.loadMore')}
+                                <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                                  <span>{t('globalSidebar.earlierCount', { count: recent.length - limit })}</span>
+                                  <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                                </span>
                               </button>
                             )}
                             {earlier.length > 0 && (
@@ -2169,16 +2172,22 @@ function WorkspaceTree({
                                   type="button"
                                   onClick={() => onToggleEarlier(project)}
                                   aria-expanded={earlierExpanded}
-                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+                                  className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                   data-global-sidebar-earlier-toggle
                                 >
-                                  <ChevronRightIcon
-                                    className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
-                                      earlierExpanded ? 'rotate-90' : ''
-                                    }`}
-                                  />
                                   <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.earlier')}</span>
-                                  <span className="shrink-0 text-xs tabular-nums text-[var(--ink-subtle)]">{earlier.length}</span>
+                                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                                    <span>
+                                      {earlierExpanded
+                                        ? t('globalSidebar.earlierCollapse')
+                                        : t('globalSidebar.earlierCount', { count: earlier.length })}
+                                    </span>
+                                    <ChevronDownIcon
+                                      className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${
+                                        earlierExpanded ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </span>
                                 </button>
                                 {earlierExpanded && (
                                   <div data-global-sidebar-earlier-list>
@@ -2187,11 +2196,14 @@ function WorkspaceTree({
                                       <button
                                         type="button"
                                         onClick={() => onLoadMoreEarlier(project, earlier.length)}
-                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                                        className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                         data-global-sidebar-earlier-load-more
                                       >
-                                        <ChevronDownIcon className="h-3.5 w-3.5" />
-                                        {t('globalSidebar.loadMore')}
+                                        <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
+                                        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
+                                          <span>{t('globalSidebar.earlierCount', { count: earlier.length - earlierLimit })}</span>
+                                          <ChevronDownIcon className="h-3 w-3 shrink-0" />
+                                        </span>
                                       </button>
                                     )}
                                   </div>

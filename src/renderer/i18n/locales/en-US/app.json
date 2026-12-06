@@ -57,6 +57,8 @@
     "newChatHere": "New task in this project",
     "emptyWorkspaceSessions": "No tasks yet",
     "earlier": "Earlier",
+    "earlierCount": "{{count}}",
+    "earlierCollapse": "Collapse",
     "loadMore": "Show more",
     "agentNetwork": "Device Network"
   },
