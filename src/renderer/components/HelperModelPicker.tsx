@@ -21,6 +21,7 @@ import { isProviderAvailable } from '@/config/configService';
 import { isRuntimeBackedProvider } from '../../shared/providerExecution';
 import { Popover, type PopoverPlacement } from '@/components/ui/Popover';
 import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
+import { resolveProviderModelDisplayName } from '@/utils/modelDisplayName';
 
 export interface HelperModelPickerValue {
     providerId: string;
@@ -109,8 +110,7 @@ export function HelperModelPicker({
     const selectedProvider = providers.find(p => p.id === value.providerId);
     const modelDisplayName = useMemo(() => {
         if (!selectedProvider || !value.model) return t('helperModelPicker.noModelSelected');
-        const m = selectedProvider.models.find(mod => mod.model === value.model);
-        return m?.modelName || value.model;
+        return resolveProviderModelDisplayName(selectedProvider, value.model, t('helperModelPicker.noModelSelected'));
     }, [selectedProvider, value.model, t]);
 
     return (

@@ -106,20 +106,35 @@ export function normalizeAntigravityRuntimeModels(
 }
 
 /**
- * Look up a folded Antigravity family model by either family ID or cold slug.
+ * Look up a folded Antigravity family model by either family ID or cold slug,
+ * matching exact value first, then case-insensitively, then by effort-stripped
+ * family ID (exact and case-insensitive).
  */
 export function findAntigravityRuntimeModel(
   models: readonly RuntimeModelInfo[] | null | undefined,
   selectedModel: string | null | undefined,
 ): RuntimeModelInfo | undefined {
   if (!models || models.length === 0) return undefined;
-  if (!selectedModel) {
+  const trimmed = selectedModel?.trim();
+  if (!trimmed) {
     return models.find((m) => m.isCurrent) ?? models.find((m) => m.isDefault);
   }
-  const exact = models.find((m) => m.value === selectedModel);
+  const exact = models.find((m) => m.value === trimmed);
   if (exact) return exact;
-  const { familyId } = splitAntigravityModelSlug(selectedModel);
-  return models.find((m) => m.value === familyId);
+
+  const lower = trimmed.toLowerCase();
+  const caseInsensitive = models.find((m) => m.value.toLowerCase() === lower);
+  if (caseInsensitive) return caseInsensitive;
+
+  const { familyId } = splitAntigravityModelSlug(trimmed);
+  const exactFamily = models.find((m) => m.value === familyId);
+  if (exactFamily) return exactFamily;
+
+  const lowerFamily = familyId.toLowerCase();
+  return models.find((m) => {
+    const candidateFamily = splitAntigravityModelSlug(m.value).familyId.toLowerCase();
+    return m.value.toLowerCase() === lowerFamily || candidateFamily === lowerFamily;
+  });
 }
 
 /**
