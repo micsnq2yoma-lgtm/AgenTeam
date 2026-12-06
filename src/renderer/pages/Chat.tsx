@@ -6560,7 +6560,6 @@ export default function Chat({
                   activeZoneId === null)
               }
               message={t('shell.dropZone.message')}
-              subtitle={t('shell.dropZone.subtitle')}
             />
 
             {/* Unified boot overlay — same component App renders as the lazy-Chat
@@ -7640,14 +7639,9 @@ export default function Chat({
         >
           <div className="flex w-full max-w-lg flex-col rounded-2xl bg-[var(--paper-elevated)] shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-4">
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-[var(--ink)]">
-                  {t('goalEdit.title')}
-                </h2>
-                <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                  {t('goalEdit.subtitle')}
-                </p>
-              </div>
+              <h2 className="min-w-0 truncate text-base font-semibold text-[var(--ink)]">
+                {t('goalEdit.title')}
+              </h2>
               <button
                 type="button"
                 onClick={() => setGoalEditOpen(false)}

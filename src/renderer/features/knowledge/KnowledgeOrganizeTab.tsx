@@ -361,9 +361,6 @@ export default function KnowledgeOrganizeTab({
         <p className="mt-3 text-sm font-medium text-[var(--ink)]">
           {t('knowledge.organize.emptyTitle')}
         </p>
-        <p className="mt-1 max-w-md text-xs text-[var(--ink-muted)]">
-          {t('knowledge.organize.emptyHint')}
-        </p>
       </div>
     );
   }

@@ -2131,11 +2131,6 @@ export default function RecordDetail({
           {processingSavedAudio && (
             <CloudJobProgress key={recordId} recordId={recordId} />
           )}
-          {processingSavedAudio && (
-            <p className="mb-3 text-xs text-[var(--ink-muted)]">
-              {t('records.transcriptSavedHint')}
-            </p>
-          )}
           {(loadError || projectionError) && (
             <div
               role="alert"
@@ -2278,12 +2273,9 @@ export default function RecordDetail({
                 <div className="max-h-[45%] shrink-0 overflow-y-auto px-4">
                   {diarization && (activeSpeakers.length > 0 || diarization.conflicts.length > 0) && (
                     <div className="border-t border-[var(--line-subtle)] py-4">
-                      <h2 className="mb-1 text-sm font-semibold">
+                      <h2 className="mb-3 text-sm font-semibold">
                         {t('records.speakerCorrection')}
                       </h2>
-                      <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                        {t('records.speakerCorrectionHint')}
-                      </p>
                       <div className="space-y-3">
                         {activeSpeakers.map((speaker) => (
                           <div key={speaker.speakerId} className="space-y-1.5">

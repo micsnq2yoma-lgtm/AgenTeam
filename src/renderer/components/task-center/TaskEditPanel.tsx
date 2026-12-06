@@ -696,9 +696,6 @@ export function TaskEditPanel({
                 }
                 className={`${INPUT_CLS} resize-y font-mono text-sm`}
               />
-              <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                {t('edit.taskDescription')}
-              </p>
             </>
           )}
         </FormSection>
@@ -724,9 +721,6 @@ export function TaskEditPanel({
             placeholder={t('dispatch.workspacePlaceholder')}
             size="md"
           />
-          <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-            {t('dispatch.workspaceHint')}
-          </p>
         </FormSection>
 
         <div className={SECTION_DIVIDER} />
@@ -786,9 +780,6 @@ export function TaskEditPanel({
                 placeholder={t('trigger.targetSessionPlaceholder')}
                 size="md"
               />
-              <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                {t('trigger.targetSessionHint')}
-              </p>
             </div>
           )}
         </FormSection>

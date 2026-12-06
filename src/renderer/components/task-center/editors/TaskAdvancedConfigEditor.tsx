@@ -264,14 +264,6 @@ export function TaskAdvancedConfigEditor(props: Props) {
     return projects.find((p) => workspacePathsEqual(p.path, workspacePath)) ?? null;
   }, [workspacePath, projects]);
 
-  // Workspace display label — derived locally from the resolved project so
-  // the parent dialog doesn't have to thread a separate `workspaceLabel`
-  // prop. Mirrors the precedence used elsewhere (Launcher / DispatchTaskDialog).
-  const workspaceDisplayName =
-    workspaceProject?.displayName
-    || workspaceProject?.name
-    || '';
-
   // PRD 0.2.9 — Workspace-default provider lookup (used only for the
   // "跟随 Agent (当前 X)" hint label, NOT to constrain the picker). The
   // picker itself lists ALL credentialed providers via
@@ -499,9 +491,6 @@ export function TaskAdvancedConfigEditor(props: Props) {
         <SlidersIcon className="h-4 w-4 text-[var(--ink-muted)]" strokeWidth={1.5} />
         <span className="flex-1 text-sm font-medium text-[var(--ink)]">
           {t('advanced.title')}
-          <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">
-            {t('advanced.subtitle')}
-          </span>
         </span>
         <ChevronDownIcon
           className={`h-4 w-4 text-[var(--ink-muted)] transition-transform ${open ? 'rotate-180' : ''}`}
@@ -516,14 +505,7 @@ export function TaskAdvancedConfigEditor(props: Props) {
               fields show their builtin variant. Mirrors WorkspaceBasicsSection's
               gate treatment so the two surfaces feel consistent. */}
           {runtimeSelectorAvailable && (
-            <FieldRow
-              label="Runtime"
-              hint={
-                workspaceDisplayName
-                  ? t('advanced.runtimeHintWithWorkspace', { workspace: workspaceDisplayName })
-                  : t('advanced.runtimeHintDefault')
-              }
-            >
+            <FieldRow label="Runtime">
               <CustomSelect
                 value={runtime ?? FOLLOW_VALUE}
                 options={runtimeOptions}
@@ -534,26 +516,13 @@ export function TaskAdvancedConfigEditor(props: Props) {
             </FieldRow>
           )}
 
-          {/* External CLI notice — Model / MCP fields are managed by the
-              runtime itself (Claude Code / Codex); only model and
-              permission can be overridden per-task. Mirrors
-              WorkspaceBasicsSection's treatment of the same situation. */}
-          {!usesProductConfiguration && (
-            <p className="rounded-[var(--radius-md)] bg-[var(--accent-warm-subtle)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-              {t('advanced.externalNotice', { runtime: effectiveRuntimeLabel })}
-            </p>
-          )}
-
           {/* Permission mode — visible for EVERY runtime. The option list
               pivots on the effective runtime via getRuntimePermissionModes
               (builtin: auto/plan/fullAgency/custom; CC: default/acceptEdits/…;
               Codex: suggest/auto-edit/…).
               "跟随默认（最大权限）" sentinel means: at execution time, fall
               back to the runtime's max permission (cron is unattended). */}
-          <FieldRow
-            label={t('advanced.permissionLabel')}
-            hint={t('advanced.permissionHint')}
-          >
+          <FieldRow label={t('advanced.permissionLabel')}>
             <CustomSelect
               value={permissionMode ?? FOLLOW_VALUE}
               options={permissionOptions}
@@ -572,14 +541,7 @@ export function TaskAdvancedConfigEditor(props: Props) {
               (cross-provider) — issue #130 fix. The external variant
               reads `runtimeModels` (CC_MODELS / codexModels)
               and writes `runtimeConfig.model`. */}
-          <FieldRow
-            label={t('advanced.modelLabel')}
-            hint={
-              usesProductConfiguration
-                ? t('advanced.modelHintBuiltin')
-                : t('advanced.modelHintExternal', { runtime: effectiveRuntimeLabel })
-            }
-          >
+          <FieldRow label={t('advanced.modelLabel')}>
             <ModelPicker
               isBuiltin={usesProductConfiguration}
               open={modelPickerOpen}
@@ -674,11 +636,9 @@ export function TaskAdvancedConfigEditor(props: Props) {
 
 function FieldRow({
   label,
-  hint,
   children,
 }: {
   label: string;
-  hint?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -689,11 +649,6 @@ function FieldRow({
         </span>
       </div>
       {children}
-      {hint && (
-        <p className="mt-1.5 text-xs leading-snug text-[var(--ink-muted)]">
-          {hint}
-        </p>
-      )}
     </div>
   );
 }

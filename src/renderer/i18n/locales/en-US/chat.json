@@ -37,7 +37,6 @@
     "reasoningEffort": "Reasoning effort",
     "reasoningModelReset": "The previous reasoning effort is unavailable for this model. Using the model default.",
     "reasoningDefault": "Default",
-    "reasoningRequirement": "Requires provider support; actual behavior depends on the provider.",
     "customModelService": "Manage custom model services",
     "systemBusy": "A system task is running. Please wait.",
     "stopping": "Stopping...",
@@ -61,16 +60,13 @@
     "toolsLabel": "Tools",
     "permissionModeReading": "Reading permissions",
     "permissionModePending": "Pending",
-    "permissionModePendingDetail": "Active: {{current}}. Selected: {{selected}}, not yet applied; select it again to retry. Sessions launched with full access must finish this turn before restricting permissions.",
-    "antigravityPermissionLive": "Permission changes apply immediately and re-evaluate pending tool approvals. Sessions launched with full access must finish this turn before restricting permissions.",
+    "permissionModePendingDetail": "Active: {{current}}; selected {{selected}} pending",
     "runtimeConfigAfterCurrentTurn": "Changes take effect after this turn.",
     "antigravityManagedTools": "Managed by Antigravity CLI",
     "toolsHeader": "Tools enabled in this task",
     "settings": "Settings",
     "settingsPage": "Settings",
-    "toolsEmptyPrefix": "Enable tools in",
-    "toolsEmptyExternal": "Enable official CLI tools in Settings to use them with this runtime.",
-    "toolsEmptyBuiltin": "Install and enable MCP tools to use browser automation and more.",
+    "toolsEmpty": "No tools",
     "mcpStatus": {
       "readyTools": "{{count}} tools ready",
       "needsAuth": "Authentication required",
@@ -106,9 +102,7 @@
     "pluginLoadsMcpTitle": "Enabling this plugin automatically loads these MCP servers: {{names}}",
     "pluginLoadsMcp": "{{count}} MCP: {{names}}",
     "managePlugins": "Manage plugins",
-    "noPluginsPrefix": "No plugins yet. Install them in",
-    "pluginsSettings": "Settings → Plugins",
-    "noPluginsSuffix": "from GitHub or a local path.",
+    "noPlugins": "No plugins",
     "cronEnabled": "Schedule enabled",
     "cron": "Schedule",
     "switchModel": "Switch model",
@@ -267,7 +261,6 @@
   },
   "goalEdit": {
     "title": "Edit Goal",
-    "subtitle": "Updating notifies the current chat to use the new objective",
     "placeholder": "Enter the new goal...",
     "update": "Update",
     "updating": "Updating...",
@@ -1025,8 +1018,7 @@
     },
     "currentChatFallback": "This task",
     "dropZone": {
-      "message": "Release to add files to the project",
-      "subtitle": "Non-image files will be copied to agenteam_files and referenced automatically."
+      "message": "Release to add files to the project"
     },
     "boot": {
       "loading": "Starting AI",
@@ -1303,7 +1295,7 @@
   },
   "readOnlyHistory": {
     "title": "This conversation can no longer continue",
-    "description": "Its runtime is no longer available in AgenTeam, so the history is shown read-only. Start a new conversation to keep working.",
+    "description": "Original runtime removed. Read-only view.",
     "newSession": "New conversation",
     "export": "Export as Markdown",
     "loading": "Loading history…",

@@ -233,11 +233,7 @@ export default function KnowledgeSearchTab({
           <div role="alert" className="rounded-xl border border-[var(--line)] p-6 text-center text-sm text-[var(--error)]">
             {t(`knowledge.errors.${errorCode}`, { defaultValue: t('knowledge.errors.unknown') })}
           </div>
-        ) : result === null ? (
-          <p className="py-12 text-center text-sm text-[var(--ink-muted)]">
-            {t('knowledge.search.emptyPrompt')}
-          </p>
-        ) : (
+        ) : result === null ? null : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
               <span>{t('knowledge.search.hitsSummary', { count: result.hits.length })}</span>

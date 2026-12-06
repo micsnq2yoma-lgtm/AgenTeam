@@ -129,13 +129,11 @@ export default function RecordingSourceDialog({
       key: 'microphone' as const,
       icon: <MicIcon className="h-4 w-4" />,
       title: t('records.microphone'),
-      description: t('records.microphoneSourceDescription'),
     },
     {
       key: 'system' as const,
       icon: <MonitorUpIcon className="h-4 w-4" />,
       title: t('records.system'),
-      description: t('records.systemSourceDescription'),
     },
   ];
 
@@ -177,24 +175,19 @@ export default function RecordingSourceDialog({
                     [option.key]: !current[option.key],
                   }))
                 }
-                className={`flex w-full items-start gap-3 rounded-[var(--radius-lg)] border px-3 py-3 text-left transition-[background-color,border-color,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 active:scale-[0.99] disabled:cursor-wait disabled:opacity-60 ${
+                className={`flex w-full items-center gap-3 rounded-[var(--radius-lg)] border px-3 py-3 text-left transition-[background-color,border-color,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 active:scale-[0.99] disabled:cursor-wait disabled:opacity-60 ${
                   selected
                     ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)]'
                     : 'border-[var(--line)] bg-[var(--paper-inset)] hover:border-[var(--line-strong)]'
                 }`}
               >
                 <span
-                  className={`mt-0.5 shrink-0 ${selected ? 'text-[var(--accent-warm)]' : 'text-[var(--ink-muted)]'}`}
+                  className={`shrink-0 ${selected ? 'text-[var(--accent-warm)]' : 'text-[var(--ink-muted)]'}`}
                 >
                   {option.icon}
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-[var(--ink)]">
-                    {option.title}
-                  </span>
-                  <span className="mt-1 block text-xs leading-relaxed text-[var(--ink-muted)]">
-                    {option.description}
-                  </span>
+                <span className="min-w-0 flex-1 text-sm font-semibold text-[var(--ink)]">
+                  {option.title}
                 </span>
               </button>
             );

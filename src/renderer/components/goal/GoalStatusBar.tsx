@@ -38,9 +38,6 @@ function GoalDraftStatusBar({ onSettings, onCancel }: GoalDraftStatusBarProps) {
         <span className="shrink-0 text-sm font-medium text-[var(--heartbeat)]">
           {t('cron.statusBar.goalDraftTitle')}
         </span>
-        <span className="min-w-0 truncate text-sm text-[var(--ink-muted)]">
-          {t('cron.statusBar.goalObjectiveFallback')}
-        </span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
@@ -114,7 +111,7 @@ function GoalRuntimeStatusBar({
         || goal.terminalReason?.trim()
         || t('cron.statusBar.roundRunning', { count: Math.max(1, goal.turnCount) })
       : goal.status === 'paused'
-        ? t('cron.statusBar.goalPausedDetail')
+        ? t('cron.statusBar.roundRunning', { count: Math.max(1, goal.turnCount) })
         : isExecuting
           ? t('cron.statusBar.roundExecuting', { count: round })
           : t('cron.statusBar.roundRunning', { count: Math.max(1, goal.turnCount) });

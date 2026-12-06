@@ -314,9 +314,6 @@ export default function KnowledgeSourcesTab({
           <p className="mt-2 text-sm font-medium text-[var(--ink)]">
             {t('knowledge.detail.dropHint')}
           </p>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-            {t('knowledge.detail.dropSubhint')}
-          </p>
         </div>
       )}
 
@@ -378,9 +375,6 @@ export default function KnowledgeSourcesTab({
           </li>
           {tree.roots.map((node) => renderFolderNode(node, 0))}
         </ul>
-        <p className="mt-3 border-t border-[var(--line)] px-2 pt-2 text-xs text-[var(--ink-subtle)]">
-          {t('knowledge.sources.dragToCategoryHint')}
-        </p>
       </aside>
 
       {/* Right: Source list */}
@@ -412,13 +406,10 @@ export default function KnowledgeSourcesTab({
               <p className="text-sm font-medium text-[var(--ink)]">
                 {t('knowledge.sources.emptyTitle')}
               </p>
-              <p className="max-w-md text-xs text-[var(--ink-muted)]">
-                {t('knowledge.sources.emptyHint')}
-              </p>
               <button
                 type="button"
                 onClick={() => void onPickFiles()}
-                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-sm font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-sm font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"
               >
                 <UploadIcon className="h-4 w-4" />
                 {t('knowledge.detail.importFiles')}

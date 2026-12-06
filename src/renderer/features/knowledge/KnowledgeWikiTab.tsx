@@ -149,9 +149,6 @@ export default function KnowledgeWikiTab({ kb, onMutated }: KnowledgeWikiTabProp
               {t('knowledge.wiki.pendingTitle', { count: kb.pendingCategories.length })}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {t('knowledge.wiki.pendingHint')}
-          </p>
           <ul className="mt-3 space-y-2">
             {kb.pendingCategories.map((category) => {
               const reason = kb.pendingCategoryReasons?.[category];
