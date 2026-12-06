@@ -150,6 +150,7 @@ import {
 import { isManagedCodexProviderReady } from '../utils/managed-codex-readiness';
 import {
   findProjectAgentByWorkspacePath,
+  resolveSessionBirthPermissionPolicy,
   getEffectiveOfficialToolIdsForSession,
   isCliToolRegistryEnabled,
   loadConfig as loadAdminConfig,
@@ -2165,6 +2166,7 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     );
   }
 
+  const adminConfig = loadAdminConfig();
   const agent = findProjectAgentByWorkspacePath(workspacePath) as
     | AgentConfig
     | undefined;
@@ -2176,7 +2178,8 @@ async function ensureExternalSessionMetadataForRealUserTurn(params: {
     agent,
     runtimeOverride: getCurrentRuntimeType(),
     runtimeSourceOverride: getCurrentRuntimeSource(),
-    managedCodexProviderReady: isManagedCodexProviderReady(loadAdminConfig()),
+    managedCodexProviderReady: isManagedCodexProviderReady(adminConfig),
+    permissionPolicy: resolveSessionBirthPermissionPolicy(workspacePath, adminConfig),
     fallbackRuntime: getCurrentRuntimeType(),
     title,
     origin: params.birthOrigin,
@@ -8023,12 +8026,17 @@ export async function forkExternalConversation(
       : (findProjectAgentByWorkspacePath(source.agentDir) as
           | AgentConfig
           | undefined);
+    const forkConfig = loadAdminConfig();
     const legacyFallback = legacyAgent
       ? snapshotForOwnedSession(legacyAgent, {
           runtimeOverride: 'codex',
           runtimeSourceOverride: getCurrentRuntimeSource(),
           managedCodexProviderReady:
-            isManagedCodexProviderReady(loadAdminConfig()),
+            isManagedCodexProviderReady(forkConfig),
+          permissionPolicy: resolveSessionBirthPermissionPolicy(
+            source.agentDir,
+            forkConfig,
+          ),
         })
       : {
           runtime: 'codex' as const,

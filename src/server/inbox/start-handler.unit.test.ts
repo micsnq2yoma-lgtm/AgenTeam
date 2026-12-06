@@ -68,9 +68,15 @@ describe('handleFreshSessionStart', () => {
       };
     });
 
-    const result = await handleFreshSessionStart(message, context, inject);
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
+    }, inject);
 
     expect(result).toEqual({ accepted: true });
+    expect(mocks.createMaterializedSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
+    }));
     expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
       id: 'fresh-session',
       materializationState: 'prepared',
@@ -124,9 +130,15 @@ describe('handleFreshSessionStart', () => {
       };
     };
 
-    const result = await handleFreshSessionStart(message, context, inject);
+    const result = await handleFreshSessionStart(message, {
+      ...context,
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
+    }, inject);
 
     expect(result).toEqual({ accepted: true });
+    expect(mocks.createMaterializedSessionMetadata).toHaveBeenCalledWith(expect.objectContaining({
+      permissionPolicy: { defaultPermissionMode: 'fullAgency', projectPermissionMode: null },
+    }));
     expect(mocks.deleteSession).not.toHaveBeenCalled();
   });
 

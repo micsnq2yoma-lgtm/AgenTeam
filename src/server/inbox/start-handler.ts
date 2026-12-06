@@ -8,6 +8,7 @@ import {
   saveSessionMetadata,
 } from '../SessionStore';
 import { createMaterializedSessionMetadata } from '../utils/session-materialization';
+import type { SessionSnapshotPermissionPolicy } from '../utils/session-snapshot';
 import type { InboxAdmissionResult } from '../session-engine/types';
 import type { DispatchGuard } from '../session-core/turn-queue';
 import { buildSessionEventPrompt, buildTurnMeta } from './drain-handler';
@@ -20,6 +21,7 @@ export interface FreshSessionStartContext {
   runtime: RuntimeType;
   runtimeSource?: RuntimeSource;
   managedCodexProviderReady?: boolean;
+  permissionPolicy?: SessionSnapshotPermissionPolicy;
 }
 
 export type FreshSessionInjector = (
@@ -80,6 +82,7 @@ export async function handleFreshSessionStart(
     runtimeOverride: context.runtime,
     runtimeSourceOverride: context.runtimeSource,
     managedCodexProviderReady: context.managedCodexProviderReady,
+    permissionPolicy: context.permissionPolicy,
     title: deriveSessionTitle(message.text, 40) || 'New Chat',
     origin,
   });

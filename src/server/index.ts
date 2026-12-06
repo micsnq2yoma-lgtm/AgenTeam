@@ -518,6 +518,7 @@ import { deleteProductSessionWithRuntime } from './session-engine/session-delete
 import { sessionUserTagFailureStatus } from './session-user-tag-http';
 import {
   findProjectAgentByWorkspacePath,
+  resolveSessionBirthPermissionPolicy,
   loadConfig,
   resolveProviderEnv,
   resolveWorkspaceConfig,
@@ -3813,6 +3814,7 @@ async function main() {
               runtimeSourceOverride: runtimeSourceValue,
               managedCodexProviderReady: managedCodexReady,
               runtimePolicy: { defaultIntegratedRuntime: birthConfig.defaultIntegratedRuntime },
+              permissionPolicy: resolveSessionBirthPermissionPolicy(agentDirValue, birthConfig),
             })
           : runtimeValue
             ? { runtime: runtimeValue }
@@ -4297,13 +4299,18 @@ async function main() {
                 const agent = findProjectAgentByWorkspacePath(
                   existingMeta.agentDir,
                 ) as AgentConfig | undefined;
+                const freezeConfig = loadConfig();
                 return agent
                   ? snapshotForOwnedSession(agent, {
                       runtimeOverride: existingMeta.runtime as
                         | RuntimeType
                         | undefined,
                       managedCodexProviderReady:
-                        isManagedCodexProviderReady(loadConfig()),
+                        isManagedCodexProviderReady(freezeConfig),
+                      permissionPolicy: resolveSessionBirthPermissionPolicy(
+                        existingMeta.agentDir,
+                        freezeConfig,
+                      ),
                     })
                   : undefined;
               })();
@@ -11315,6 +11322,11 @@ description: >
               runtimeSource: runtimeIdentity.runtimeSource,
               managedCodexProviderReady: isManagedCodexProviderReady(
                 registry.config,
+              ),
+              permissionPolicy: resolveSessionBirthPermissionPolicy(
+                identity.workspacePath,
+                registry.config,
+                identity.project,
               ),
             },
             (text, options) =>

@@ -3,14 +3,24 @@ import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import { originFromMaterializationScenario } from '../../shared/session-origin';
 import type { SessionOrigin } from '../../shared/session-origin';
 import { createSessionMetadata, type SessionMetadata } from '../types/session';
-import { snapshotForImSession, snapshotForOwnedSession, snapshotRuntimeIdentity } from './session-snapshot';
+import {
+  snapshotForImSession,
+  snapshotForOwnedSession,
+  snapshotRuntimeIdentity,
+  type SessionSnapshotPermissionPolicy,
+} from './session-snapshot';
 
 export type SessionMaterializationScenario = 'desktop' | 'cron' | 'im' | 'agent-channel';
 
 export function snapshotForMaterializedSession(
   agent: AgentConfig,
   scenario: SessionMaterializationScenario,
-  options?: { runtimeOverride?: RuntimeType; runtimeSourceOverride?: RuntimeSource; managedCodexProviderReady?: boolean },
+  options?: {
+    runtimeOverride?: RuntimeType;
+    runtimeSourceOverride?: RuntimeSource;
+    managedCodexProviderReady?: boolean;
+    permissionPolicy?: SessionSnapshotPermissionPolicy;
+  },
 ): Partial<SessionMetadata> {
   if (scenario === 'im' || scenario === 'agent-channel') return snapshotForImSession(agent, options);
   return snapshotForOwnedSession(agent, options);
@@ -34,6 +44,7 @@ export function createMaterializedSessionMetadata(params: {
   runtimeOverride?: RuntimeType;
   runtimeSourceOverride?: RuntimeSource;
   managedCodexProviderReady?: boolean;
+  permissionPolicy?: SessionSnapshotPermissionPolicy;
   fallbackRuntime?: RuntimeType;
   title?: string;
   origin?: SessionOrigin;
@@ -43,6 +54,7 @@ export function createMaterializedSessionMetadata(params: {
         runtimeOverride: params.runtimeOverride,
         runtimeSourceOverride: params.runtimeSourceOverride,
         managedCodexProviderReady: params.managedCodexProviderReady,
+        permissionPolicy: params.permissionPolicy,
       })
     : undefined;
   const fallbackRuntime = params.runtimeOverride ?? params.fallbackRuntime;
