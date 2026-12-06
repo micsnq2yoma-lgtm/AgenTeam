@@ -2004,19 +2004,50 @@
   "plugins": {
     "title": "插件",
     "hub": {
-      "tabsAria": "插件视图",
+      "tabsAria": "插件大类",
       "tabs": {
         "installed": "已安装",
-        "discover": "发现"
+        "discover": "发现",
+        "team": "团队插件",
+        "org": "组织插件"
       },
       "categories": {
-        "aria": "插件分类",
+        "aria": "团队插件分类",
         "all": "全部",
+        "system": "系统内置",
         "bots": "聊天机器人",
-        "extensions": "工具与扩展",
-        "system": "系统内置"
+        "official": "官方插件",
+        "extensions": "扩展与社区",
+        "discover": "发现市场"
       },
       "searchPlaceholder": "搜索插件...",
+      "searchTeamPlaceholder": "搜索团队插件...",
+      "searchOrgPlaceholder": "搜索组织插件...",
+      "officialBadge": "官方",
+      "org": {
+        "joinCardTitle": "输入组织码获取组织专属插件",
+        "loginRequiredBadge": "需登录账号",
+        "loginButton": "登录账号",
+        "reloginButton": "重新登录",
+        "codePlaceholder": "XXXX-XXXX-XXXX",
+        "codeInputAria": "输入组织码",
+        "joinButton": "加入组织",
+        "joining": "加入中…",
+        "addOrgCode": "输入组织码",
+        "cancelAddCode": "取消",
+        "filterAria": "按所属组织筛选",
+        "allOrgs": "全部组织",
+        "installedBadge": "已安装",
+        "getButton": "获取",
+        "updateButton": "更新",
+        "installing": "获取中…",
+        "loading": "加载中…",
+        "empty": "当前组织暂无专属插件",
+        "emptySearch": "没有匹配的组织插件",
+        "toggleAria": "切换 {{name}}",
+        "getNamed": "获取 {{name}}",
+        "updateNamed": "更新 {{name}}"
+      },
       "addButton": "添加",
       "addMenu": {
         "fromUrl": "从链接或 GitHub 安装",
