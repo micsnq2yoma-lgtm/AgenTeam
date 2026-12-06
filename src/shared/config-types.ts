@@ -584,6 +584,15 @@ export interface Provider {
 /**
  * Project/workspace configuration
  */
+export type {
+  EmployeeDefaultTarget,
+  EmployeeRecord,
+  EmployeeSessionKind,
+  CreateEmployeeInput,
+  UpdateEmployeePatch,
+  SessionEmployeeLink,
+} from './types/employee';
+
 export type WorkspaceType = 'user' | 'system-preset';
 export type SystemPresetWorkspaceId = 'atmer';
 

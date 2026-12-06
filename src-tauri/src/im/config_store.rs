@@ -12,6 +12,8 @@ pub(crate) struct ChannelDiscoveryConfig {
     pub openclaw_plugin_id: Option<String>,
     pub name: Option<String>,
     #[serde(default)]
+    pub bound_employee_id: Option<String>,
+    #[serde(default)]
     pub default_session_id: Option<String>,
     #[serde(skip)]
     pub agent_id: Option<String>,
@@ -398,6 +400,61 @@ pub(crate) fn find_channel_owner_agent(
         }
     }
     None
+}
+
+pub(crate) fn read_channel_bound_employee_id(agent_id: &str, channel_id: &str) -> Option<String> {
+    read_agent_configs_from_disk()
+        .into_iter()
+        .find(|agent| agent.id == agent_id)
+        .and_then(|agent| {
+            agent
+                .channels
+                .into_iter()
+                .find(|ch| ch.id == channel_id)
+                .and_then(|ch| ch.bound_employee_id)
+        })
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+pub(crate) fn resolve_channel_target_session_id_with_store(
+    data_dir: &Path,
+    bound_employee_id: Option<&str>,
+    default_session_id: Option<&str>,
+) -> Option<String> {
+    if let Some(employee_id) = bound_employee_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(active_session_id) =
+            crate::employee_store::resolve_employee_active_session_in_dir(data_dir, employee_id)
+        {
+            return Some(active_session_id);
+        }
+    }
+    default_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn read_channel_effective_default_session_id(
+    agent_id: &str,
+    channel_id: &str,
+) -> Option<String> {
+    let channel = read_agent_configs_from_disk()
+        .into_iter()
+        .find(|agent| agent.id == agent_id)
+        .and_then(|agent| agent.channels.into_iter().find(|ch| ch.id == channel_id))?;
+    if let Some(data_dir) = crate::app_dirs::agenteam_data_dir() {
+        resolve_channel_target_session_id_with_store(
+            &data_dir,
+            channel.bound_employee_id.as_deref(),
+            channel.default_session_id.as_deref(),
+        )
+    } else {
+        channel
+            .default_session_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    }
 }
 
 pub(crate) fn read_channel_default_session_id(agent_id: &str, channel_id: &str) -> Option<String> {

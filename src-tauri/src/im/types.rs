@@ -1273,6 +1273,10 @@ pub struct ChannelConfigRust {
     #[serde(default)]
     pub setup_completed: Option<bool>,
 
+    /// Optional persistent Employee ID whose activeSessionId this channel follows across turn resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_employee_id: Option<String>,
+
     /// Optional existing Product Session ID to bind on a new private peer's first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_session_id: Option<String>,
@@ -1895,6 +1899,7 @@ mod tests {
             provider_env_json: None,
             model: None,
             setup_completed: Some(true),
+            bound_employee_id: None,
             default_session_id: None,
         }
     }

@@ -852,43 +852,83 @@ pub(super) async fn ensure_peer_snapshot(
                 .map(|(agent, channel)| (agent.to_string(), channel.to_string())),
         )
     };
+    let mut target_from_default: Option<String> = None;
     if let Some(peer) = prior.as_ref() {
-        let response = client
-            .get(format!(
-                "http://127.0.0.1:{}/sessions/{}",
-                global_port(manager)?,
-                peer.session_id
-            ))
-            .send()
-            .await
-            .map_err(|_| "无法读取会话快照".to_string())?;
-        if response.status().is_success() {
-            let value: serde_json::Value = response
-                .json()
+        // When a channel is bound to a persistent Employee, follow the employee's
+        // live `activeSessionId` automatically after a turn reset.
+        if let Some((ref agent_id, ref channel_id)) = owner {
+            if let Some(employee_active_id) =
+                session_commands::resolve_bound_employee_active_session_for_private_peer(
+                    agent_id,
+                    channel_id,
+                    &workspace,
+                    session_key,
+                    router,
+                )
                 .await
-                .map_err(|_| "会话快照无效".to_string())?;
-            if value["session"]["configSnapshotAt"].is_string() {
+            {
+                if employee_active_id != peer.session_id {
+                    let check = client
+                        .get(format!(
+                            "http://127.0.0.1:{}/sessions/{}",
+                            global_port(manager)?,
+                            employee_active_id
+                        ))
+                        .send()
+                        .await;
+                    if let Ok(resp) = check {
+                        if resp.status().is_success() {
+                            ulog_info!(
+                                "[im-session-binding] Following boundEmployee activeSessionId {} -> {} for peer {}",
+                                peer.session_id,
+                                employee_active_id,
+                                session_key
+                            );
+                            target_from_default = Some(employee_active_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if target_from_default.is_none() {
+        if let Some(peer) = prior.as_ref() {
+            let response = client
+                .get(format!(
+                    "http://127.0.0.1:{}/sessions/{}",
+                    global_port(manager)?,
+                    peer.session_id
+                ))
+                .send()
+                .await
+                .map_err(|_| "无法读取会话快照".to_string())?;
+            if response.status().is_success() {
+                let value: serde_json::Value = response
+                    .json()
+                    .await
+                    .map_err(|_| "会话快照无效".to_string())?;
+                if value["session"]["configSnapshotAt"].is_string() {
+                    mark_owned_peer(router, health, session_key, &peer.session_id).await?;
+                    return Ok(());
+                }
+                let port = manager
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .get_session_port(&peer.session_id)
+                    .ok_or_else(|| {
+                        "旧会话的执行配置无法可靠恢复，请发送 /new 开始新会话。历史记录会保留。"
+                            .to_string()
+                    })?;
+                call(&client, port, "/api/session/freeze-current", Some(&json!({"metadataBirthPending":peer.metadata_birth_pending,"metadataIndexed":peer.metadata_indexed}))).await?;
                 mark_owned_peer(router, health, session_key, &peer.session_id).await?;
                 return Ok(());
             }
-            let port = manager
-                .lock()
-                .map_err(|e| e.to_string())?
-                .get_session_port(&peer.session_id)
-                .ok_or_else(|| {
-                    "旧会话的执行配置无法可靠恢复，请发送 /new 开始新会话。历史记录会保留。"
-                        .to_string()
-                })?;
-            call(&client, port, "/api/session/freeze-current", Some(&json!({"metadataBirthPending":peer.metadata_birth_pending,"metadataIndexed":peer.metadata_indexed}))).await?;
-            mark_owned_peer(router, health, session_key, &peer.session_id).await?;
-            return Ok(());
-        }
-        if response.status() != reqwest::StatusCode::NOT_FOUND {
-            return Err("无法确认旧会话状态，请稍后重试".to_string());
+            if response.status() != reqwest::StatusCode::NOT_FOUND {
+                return Err("无法确认旧会话状态，请稍后重试".to_string());
+            }
         }
     }
-    let mut target_from_default: Option<String> = None;
-    if prior.is_none() {
+    if prior.is_none() && target_from_default.is_none() {
         if let Some((ref agent_id, ref channel_id)) = owner {
             if let Some(default_id) = session_commands::resolve_default_session_for_new_private_peer(
                 agent_id,

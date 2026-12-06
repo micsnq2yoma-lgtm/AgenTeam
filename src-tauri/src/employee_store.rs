@@ -1,0 +1,879 @@
+//! Persistent Employee roster store (`~/.agenteam/employees.json`) for ISS-005.
+//!
+//! Responsibilities:
+//! - Atomic JSON persistence with in-process RwLock and corrupt-file recovery.
+//! - Idempotent 1:1 promotion of existing active non-automation sessions from
+//!   `sessions.json` into `EmployeeRecord`s (inheriting `session.id` as `employee.id`).
+//! - CRUD + "reset turn" (`cmd_reset_employee_turn`) that archives the old
+//!   `activeSessionId` and switches to a new one without losing employee identity
+//!   or IM channel bindings.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+
+use chrono::Utc;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+use crate::durable_fs::sync_directory;
+use crate::utils::bom::strip_bom;
+use crate::{ulog_info, ulog_warn};
+
+const STORE_VERSION: u32 = 1;
+const EMPLOYEES_FILENAME: &str = "employees.json";
+const DEFAULT_EMPLOYEE_NAME: &str = "未命名员工";
+
+static STORE_LOCK: OnceLock<RwLock<()>> = OnceLock::new();
+
+fn store_lock() -> &'static RwLock<()> {
+    STORE_LOCK.get_or_init(|| RwLock::new(()))
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmployeeDefaultTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmployeeRecord {
+    pub id: String,
+    pub team_agent_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_target: Option<EmployeeDefaultTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    pub active_session_id: String,
+    #[serde(default)]
+    pub archived_session_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateEmployeeInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub team_agent_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub role_title: Option<String>,
+    #[serde(default)]
+    pub default_target: Option<EmployeeDefaultTarget>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    pub active_session_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateEmployeePatch {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
+    pub role_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_target")]
+    pub default_target: Option<Option<EmployeeDefaultTarget>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
+    pub permission_mode: Option<Option<String>>,
+    #[serde(default)]
+    pub active_session_id: Option<String>,
+}
+
+fn deserialize_nullable_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_nullable_target<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<EmployeeDefaultTarget>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<EmployeeDefaultTarget>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmployeeStoreFile {
+    version: u32,
+    #[serde(default)]
+    employees: Vec<EmployeeRecord>,
+}
+
+impl Default for EmployeeStoreFile {
+    fn default() -> Self {
+        Self {
+            version: STORE_VERSION,
+            employees: Vec::new(),
+        }
+    }
+}
+
+fn default_data_dir() -> Result<PathBuf, String> {
+    crate::app_dirs::agenteam_data_dir().ok_or_else(|| "无法定位 AgenTeam 数据目录".to_string())
+}
+
+fn now_rfc3339() -> String {
+    Utc::now().to_rfc3339()
+}
+
+fn normalize_opt_string(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn normalize_target(target: Option<EmployeeDefaultTarget>) -> Option<EmployeeDefaultTarget> {
+    let target = target?;
+    let normalized = EmployeeDefaultTarget {
+        runtime: normalize_opt_string(target.runtime),
+        provider_id: normalize_opt_string(target.provider_id),
+        model: normalize_opt_string(target.model),
+        reasoning_effort: normalize_opt_string(target.reasoning_effort),
+    };
+    if normalized.runtime.is_none()
+        && normalized.provider_id.is_none()
+        && normalized.model.is_none()
+        && normalized.reasoning_effort.is_none()
+    {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+fn read_store_file_unlocked(data_dir: &Path) -> EmployeeStoreFile {
+    let path = data_dir.join(EMPLOYEES_FILENAME);
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return EmployeeStoreFile::default();
+        }
+        Err(err) => {
+            ulog_warn!(
+                "[employee-store] Failed to read {}: {}; falling back to empty roster",
+                path.display(),
+                err
+            );
+            return EmployeeStoreFile::default();
+        }
+    };
+
+    let trimmed = strip_bom(&content).trim();
+    if trimmed.is_empty() {
+        return EmployeeStoreFile::default();
+    }
+
+    if let Ok(file) = serde_json::from_str::<EmployeeStoreFile>(trimmed) {
+        return file;
+    }
+    if let Ok(employees) = serde_json::from_str::<Vec<EmployeeRecord>>(trimmed) {
+        return EmployeeStoreFile {
+            version: STORE_VERSION,
+            employees,
+        };
+    }
+
+    // Corrupt file recovery: preserve a backup copy and fall back cleanly.
+    let corrupt_backup = data_dir.join(format!("{EMPLOYEES_FILENAME}.corrupt"));
+    let _ = fs::copy(&path, &corrupt_backup);
+    ulog_warn!(
+        "[employee-store] Corrupt {} backed up to {}; resetting to empty roster",
+        path.display(),
+        corrupt_backup.display()
+    );
+    EmployeeStoreFile::default()
+}
+
+fn write_store_file_unlocked(data_dir: &Path, store: &EmployeeStoreFile) -> Result<(), String> {
+    fs::create_dir_all(data_dir)
+        .map_err(|e| format!("[employee-store] Failed to create data dir: {e}"))?;
+
+    let target_path = data_dir.join(EMPLOYEES_FILENAME);
+    let tmp_path = data_dir.join(format!(
+        "{EMPLOYEES_FILENAME}.tmp.{}",
+        uuid::Uuid::new_v4()
+    ));
+    let content = serde_json::to_string_pretty(store)
+        .map_err(|e| format!("[employee-store] Failed to serialize employees.json: {e}"))?;
+
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp_path)
+            .map_err(|e| format!("[employee-store] Failed to open temp file: {e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("[employee-store] Failed to write temp file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("[employee-store] Failed to fsync temp file: {e}"))?;
+    }
+
+    fs::rename(&tmp_path, &target_path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("[employee-store] Failed to publish employees.json: {e}")
+    })?;
+    let _ = sync_directory(data_dir);
+    Ok(())
+}
+
+fn read_workspace_to_agent_map(data_dir: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let projects_path = data_dir.join("projects.json");
+    let Ok(content) = fs::read_to_string(&projects_path) else {
+        return map;
+    };
+    let Ok(Value::Array(projects)) = serde_json::from_str::<Value>(strip_bom(&content)) else {
+        return map;
+    };
+    for project in projects {
+        let Some(path) = project
+            .get("path")
+            .and_then(Value::as_str)
+            .map(crate::cron_task::normalize_path)
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        let agent_id = project
+            .get("agentId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                project
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(agent_id) = agent_id {
+            map.entry(path).or_insert_with(|| agent_id.to_string());
+        }
+    }
+    map
+}
+
+fn read_sessions_array(data_dir: &Path) -> Vec<Value> {
+    let sessions_path = data_dir.join("sessions.json");
+    let Ok(content) = fs::read_to_string(&sessions_path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Value>(strip_bom(&content)) {
+        Ok(Value::Array(items)) => items,
+        _ => Vec::new(),
+    }
+}
+
+fn is_hidden_or_unmigratable_session(session: &Value) -> bool {
+    if session
+        .get("materializationState")
+        .and_then(Value::as_str)
+        == Some("prepared")
+    {
+        return true;
+    }
+    if session.get("hidden").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    if crate::im::session_commands::is_automation_or_maintenance_session(session) {
+        return true;
+    }
+    false
+}
+
+/// Idempotently promote eligible active sessions in `sessions.json` into
+/// `EmployeeRecord`s (1:1, inheriting `session.id` as `employee.id`).
+/// Never overwrites existing employee records or re-promotes archived turns.
+pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let sessions = read_sessions_array(data_dir);
+    if sessions.is_empty() {
+        return Ok(0);
+    }
+
+    let workspace_to_agent = read_workspace_to_agent_map(data_dir);
+    let mut known_employee_ids: HashSet<String> = HashSet::new();
+    let mut known_session_ids: HashSet<String> = HashSet::new();
+    for emp in &store.employees {
+        known_employee_ids.insert(emp.id.clone());
+        known_session_ids.insert(emp.active_session_id.clone());
+        for archived in &emp.archived_session_ids {
+            known_session_ids.insert(archived.clone());
+        }
+    }
+
+    let mut promoted = 0usize;
+    let fallback_now = now_rfc3339();
+
+    for session in &sessions {
+        let Some(session_id) = session
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        if is_hidden_or_unmigratable_session(session) {
+            continue;
+        }
+
+        if known_employee_ids.contains(session_id) || known_session_ids.contains(session_id) {
+            continue;
+        }
+
+        let team_agent_id = session
+            .get("agentId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                session
+                    .get("agentDir")
+                    .and_then(Value::as_str)
+                    .map(crate::cron_task::normalize_path)
+                    .and_then(|norm| workspace_to_agent.get(&norm).cloned())
+            });
+
+        let Some(team_agent_id) = team_agent_id else {
+            continue;
+        };
+
+        let name = session
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_EMPLOYEE_NAME)
+            .to_string();
+
+        let created_at = session
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| fallback_now.clone());
+
+        let updated_at = session
+            .get("lastActiveAt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| created_at.clone());
+
+        store.employees.push(EmployeeRecord {
+            id: session_id.to_string(),
+            team_agent_id,
+            name,
+            role_title: None,
+            default_target: None,
+            permission_mode: None,
+            active_session_id: session_id.to_string(),
+            archived_session_ids: Vec::new(),
+            created_at,
+            updated_at,
+        });
+        known_employee_ids.insert(session_id.to_string());
+        known_session_ids.insert(session_id.to_string());
+        promoted += 1;
+    }
+
+    if promoted > 0 {
+        write_store_file_unlocked(data_dir, &store)?;
+        ulog_info!(
+            "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
+            promoted
+        );
+    }
+
+    Ok(promoted)
+}
+
+pub fn ensure_migrated() -> Result<usize, String> {
+    let dir = default_data_dir()?;
+    ensure_migrated_in_dir(&dir)
+}
+
+pub fn list_employees_in_dir(
+    data_dir: &Path,
+    team_agent_id: Option<&str>,
+) -> Result<Vec<EmployeeRecord>, String> {
+    ensure_migrated_in_dir(data_dir)?;
+    let _guard = store_lock()
+        .read()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let store = read_store_file_unlocked(data_dir);
+    let filter = team_agent_id.map(str::trim).filter(|s| !s.is_empty());
+    Ok(match filter {
+        Some(target_team) => store
+            .employees
+            .into_iter()
+            .filter(|emp| emp.team_agent_id == target_team)
+            .collect(),
+        None => store.employees,
+    })
+}
+
+pub fn create_employee_in_dir(
+    data_dir: &Path,
+    input: CreateEmployeeInput,
+) -> Result<EmployeeRecord, String> {
+    let team_agent_id = input.team_agent_id.trim().to_string();
+    if team_agent_id.is_empty() {
+        return Err("teamAgentId 不能为空".to_string());
+    }
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("员工姓名不能为空".to_string());
+    }
+    let active_session_id = input.active_session_id.trim().to_string();
+    if active_session_id.is_empty() {
+        return Err("activeSessionId 不能为空".to_string());
+    }
+    let id = normalize_opt_string(input.id).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    if store.employees.iter().any(|emp| emp.id == id) {
+        return Err(format!("员工 ID '{id}' 已存在"));
+    }
+
+    let now = now_rfc3339();
+    let record = EmployeeRecord {
+        id,
+        team_agent_id,
+        name,
+        role_title: normalize_opt_string(input.role_title),
+        default_target: normalize_target(input.default_target),
+        permission_mode: normalize_opt_string(input.permission_mode),
+        active_session_id,
+        archived_session_ids: Vec::new(),
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    store.employees.push(record.clone());
+    write_store_file_unlocked(data_dir, &store)?;
+    Ok(record)
+}
+
+pub fn update_employee_in_dir(
+    data_dir: &Path,
+    employee_id: &str,
+    patch: UpdateEmployeePatch,
+) -> Result<EmployeeRecord, String> {
+    let employee_id = employee_id.trim();
+    if employee_id.is_empty() {
+        return Err("employeeId 不能为空".to_string());
+    }
+
+    ensure_migrated_in_dir(data_dir)?;
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
+        return Err(format!("未找到员工 '{employee_id}'"));
+    };
+
+    if let Some(name) = patch.name {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("员工姓名不能为空".to_string());
+        }
+        emp.name = trimmed.to_string();
+    }
+    if let Some(role_title) = patch.role_title {
+        emp.role_title = normalize_opt_string(role_title);
+    }
+    if let Some(default_target) = patch.default_target {
+        emp.default_target = normalize_target(default_target);
+    }
+    if let Some(permission_mode) = patch.permission_mode {
+        emp.permission_mode = normalize_opt_string(permission_mode);
+    }
+    if let Some(active_session_id) = patch.active_session_id {
+        let trimmed = active_session_id.trim();
+        if trimmed.is_empty() {
+            return Err("activeSessionId 不能为空".to_string());
+        }
+        emp.active_session_id = trimmed.to_string();
+    }
+    emp.updated_at = now_rfc3339();
+    let updated = emp.clone();
+
+    write_store_file_unlocked(data_dir, &store)?;
+    Ok(updated)
+}
+
+pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), String> {
+    let employee_id = employee_id.trim();
+    if employee_id.is_empty() {
+        return Err("employeeId 不能为空".to_string());
+    }
+
+    ensure_migrated_in_dir(data_dir)?;
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let before = store.employees.len();
+    store.employees.retain(|e| e.id != employee_id);
+    if store.employees.len() == before {
+        return Err(format!("未找到员工 '{employee_id}'"));
+    }
+
+    write_store_file_unlocked(data_dir, &store)
+}
+
+/// Start a fresh conversation turn for an existing employee:
+/// pushes the previous `activeSessionId` into `archivedSessionIds` and switches
+/// `activeSessionId` to `new_session_id`, preserving employee id, name, persona,
+/// default model, permissions, and IM bindings 100% intact.
+pub fn reset_employee_turn_in_dir(
+    data_dir: &Path,
+    employee_id: &str,
+    new_session_id: &str,
+) -> Result<EmployeeRecord, String> {
+    let employee_id = employee_id.trim();
+    if employee_id.is_empty() {
+        return Err("employeeId 不能为空".to_string());
+    }
+    let new_session_id = new_session_id.trim();
+    if new_session_id.is_empty() {
+        return Err("newSessionId 不能为空".to_string());
+    }
+
+    ensure_migrated_in_dir(data_dir)?;
+    let _guard = store_lock()
+        .write()
+        .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
+    let mut store = read_store_file_unlocked(data_dir);
+    let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
+        return Err(format!("未找到员工 '{employee_id}'"));
+    };
+
+    if emp.active_session_id != new_session_id {
+        let old_session_id = emp.active_session_id.clone();
+        if !old_session_id.is_empty() && !emp.archived_session_ids.contains(&old_session_id) {
+            emp.archived_session_ids.push(old_session_id);
+        }
+        emp.active_session_id = new_session_id.to_string();
+        emp.updated_at = now_rfc3339();
+    }
+    let updated = emp.clone();
+
+    write_store_file_unlocked(data_dir, &store)?;
+    Ok(updated)
+}
+
+/// Resolve the current `activeSessionId` for a bound `employeeId`.
+pub fn resolve_employee_active_session_in_dir(data_dir: &Path, employee_id: &str) -> Option<String> {
+    let employee_id = employee_id.trim();
+    if employee_id.is_empty() {
+        return None;
+    }
+    let _ = ensure_migrated_in_dir(data_dir);
+    let _guard = store_lock().read().ok()?;
+    let store = read_store_file_unlocked(data_dir);
+    store
+        .employees
+        .into_iter()
+        .find(|emp| emp.id == employee_id)
+        .map(|emp| emp.active_session_id)
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+pub fn resolve_employee_active_session_id(employee_id: &str) -> Option<String> {
+    let dir = default_data_dir().ok()?;
+    resolve_employee_active_session_in_dir(&dir, employee_id)
+}
+
+#[tauri::command]
+pub fn cmd_list_employees(team_agent_id: Option<String>) -> Result<Vec<EmployeeRecord>, String> {
+    let dir = default_data_dir()?;
+    list_employees_in_dir(&dir, team_agent_id.as_deref())
+}
+
+#[tauri::command]
+pub fn cmd_create_employee(input: CreateEmployeeInput) -> Result<EmployeeRecord, String> {
+    let dir = default_data_dir()?;
+    create_employee_in_dir(&dir, input)
+}
+
+#[tauri::command]
+pub fn cmd_update_employee(
+    employee_id: String,
+    patch: UpdateEmployeePatch,
+) -> Result<EmployeeRecord, String> {
+    let dir = default_data_dir()?;
+    update_employee_in_dir(&dir, &employee_id, patch)
+}
+
+#[tauri::command]
+pub fn cmd_delete_employee(employee_id: String) -> Result<(), String> {
+    let dir = default_data_dir()?;
+    delete_employee_in_dir(&dir, &employee_id)
+}
+
+#[tauri::command]
+pub fn cmd_reset_employee_turn(
+    employee_id: String,
+    new_session_id: String,
+) -> Result<EmployeeRecord, String> {
+    let dir = default_data_dir()?;
+    reset_employee_turn_in_dir(&dir, &employee_id, &new_session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn crud_and_reset_turn_preserve_identity_and_archive_chain() {
+        let dir = tempfile::tempdir().unwrap();
+        let created = create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-1".to_string()),
+                team_agent_id: "team-alpha".to_string(),
+                name: "员工一号".to_string(),
+                role_title: Some("前端开发".to_string()),
+                default_target: Some(EmployeeDefaultTarget {
+                    runtime: Some("antigravity".to_string()),
+                    provider_id: Some("antigravity-cli".to_string()),
+                    model: Some("gemini-4-neon".to_string()),
+                    reasoning_effort: Some("medium".to_string()),
+                }),
+                permission_mode: Some("auto".to_string()),
+                active_session_id: "sess-turn-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(created.id, "emp-1");
+        assert_eq!(created.active_session_id, "sess-turn-1");
+        assert!(created.archived_session_ids.is_empty());
+
+        let updated = update_employee_in_dir(
+            dir.path(),
+            "emp-1",
+            UpdateEmployeePatch {
+                name: Some("员工一号（资深）".to_string()),
+                role_title: Some(Some("全栈工程师".to_string())),
+                default_target: None,
+                permission_mode: Some(Some("fullAgency".to_string())),
+                active_session_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.name, "员工一号（资深）");
+        assert_eq!(updated.role_title.as_deref(), Some("全栈工程师"));
+        assert_eq!(updated.permission_mode.as_deref(), Some("fullAgency"));
+        assert_eq!(
+            updated
+                .default_target
+                .as_ref()
+                .and_then(|t| t.model.as_deref()),
+            Some("gemini-4-neon")
+        );
+
+        let reset1 = reset_employee_turn_in_dir(dir.path(), "emp-1", "sess-turn-2").unwrap();
+        assert_eq!(reset1.id, "emp-1");
+        assert_eq!(reset1.name, "员工一号（资深）");
+        assert_eq!(reset1.role_title.as_deref(), Some("全栈工程师"));
+        assert_eq!(reset1.permission_mode.as_deref(), Some("fullAgency"));
+        assert_eq!(reset1.active_session_id, "sess-turn-2");
+        assert_eq!(reset1.archived_session_ids, vec!["sess-turn-1"]);
+
+        let reset2 = reset_employee_turn_in_dir(dir.path(), "emp-1", "sess-turn-3").unwrap();
+        assert_eq!(reset2.active_session_id, "sess-turn-3");
+        assert_eq!(
+            reset2.archived_session_ids,
+            vec!["sess-turn-1", "sess-turn-2"]
+        );
+
+        let listed = list_employees_in_dir(dir.path(), Some("team-alpha")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "emp-1");
+
+        delete_employee_in_dir(dir.path(), "emp-1").unwrap();
+        assert!(list_employees_in_dir(dir.path(), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ensure_migrated_promotes_active_sessions_idempotently_and_skips_automation() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "proj-1",
+                    "agentId": "agent-team-1",
+                    "name": "AgenTeam",
+                    "path": "/work/agenteam"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string_pretty(&json!([
+                {
+                    "id": "sess-lead",
+                    "agentDir": "/work/agenteam",
+                    "title": "项目负责人",
+                    "createdAt": "2026-12-01T10:00:00Z",
+                    "lastActiveAt": "2026-12-06T09:00:00Z"
+                },
+                {
+                    "id": "sess-cron-run",
+                    "agentDir": "/work/agenteam",
+                    "title": "定时巡检",
+                    "cronTaskId": "cron-123",
+                    "createdAt": "2026-12-06T08:00:00Z"
+                },
+                {
+                    "id": "sess-maint",
+                    "agentDir": "/work/agenteam",
+                    "title": "记忆更新",
+                    "systemMaintenanceKind": "memory_auto_update",
+                    "createdAt": "2026-12-06T08:30:00Z"
+                },
+                {
+                    "id": "sess-hidden",
+                    "agentDir": "/work/agenteam",
+                    "title": "隐藏会话",
+                    "hidden": true
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let first = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(first, 1);
+
+        let employees = list_employees_in_dir(dir.path(), Some("agent-team-1")).unwrap();
+        assert_eq!(employees.len(), 1);
+        assert_eq!(employees[0].id, "sess-lead");
+        assert_eq!(employees[0].active_session_id, "sess-lead");
+        assert_eq!(employees[0].name, "项目负责人");
+        assert_eq!(employees[0].created_at, "2026-12-01T10:00:00Z");
+
+        // Customize promoted employee and reset turn — re-running migration must NOT overwrite or re-promote old turn.
+        update_employee_in_dir(
+            dir.path(),
+            "sess-lead",
+            UpdateEmployeePatch {
+                name: Some("总控负责人".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        reset_employee_turn_in_dir(dir.path(), "sess-lead", "sess-lead-v2").unwrap();
+
+        let second = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(second, 0);
+
+        let after = list_employees_in_dir(dir.path(), Some("agent-team-1")).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].name, "总控负责人");
+        assert_eq!(after[0].active_session_id, "sess-lead-v2");
+        assert_eq!(after[0].archived_session_ids, vec!["sess-lead"]);
+    }
+
+    #[test]
+    fn im_bound_employee_resolves_new_active_session_after_turn_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("emp-im".to_string()),
+                team_agent_id: "agent-team-1".to_string(),
+                name: "微信值守员工".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                active_session_id: "sess-im-1".to_string(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            crate::im::config_store::resolve_channel_target_session_id_with_store(
+                dir.path(),
+                Some("emp-im"),
+                Some("sess-fallback"),
+            )
+            .as_deref(),
+            Some("sess-im-1")
+        );
+
+        reset_employee_turn_in_dir(dir.path(), "emp-im", "sess-im-2").unwrap();
+
+        assert_eq!(
+            crate::im::config_store::resolve_channel_target_session_id_with_store(
+                dir.path(),
+                Some("emp-im"),
+                Some("sess-fallback"),
+            )
+            .as_deref(),
+            Some("sess-im-2")
+        );
+
+        // Without boundEmployeeId, falls back seamlessly to defaultSessionId.
+        assert_eq!(
+            crate::im::config_store::resolve_channel_target_session_id_with_store(
+                dir.path(),
+                None,
+                Some("sess-fallback"),
+            )
+            .as_deref(),
+            Some("sess-fallback")
+        );
+    }
+
+    #[test]
+    fn corrupt_employees_json_recovers_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(EMPLOYEES_FILENAME), "{corrupt-json").unwrap();
+        let list = list_employees_in_dir(dir.path(), None).unwrap();
+        assert!(list.is_empty());
+        assert!(dir.path().join("employees.json.corrupt").exists());
+    }
+}
