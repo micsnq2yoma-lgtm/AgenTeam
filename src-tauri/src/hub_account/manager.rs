@@ -389,6 +389,22 @@ impl HubAccountManager {
 
     // ----------------------------------------------------------------- login
 
+    /// Best-effort lookup/creation of the persisted Ed25519 device public key
+    /// for Hub anti-abuse fast-lane registration during `/verify`.
+    async fn load_persisted_device_pubkey(&self, base: &str) -> Option<String> {
+        let store = Arc::clone(&self.device_keys);
+        let key_scope = base.to_string();
+        match tokio::task::spawn_blocking(move || store.load_or_create(&key_scope)).await {
+            Ok(Ok(key)) => Some(device_key::public_key_b64(&key)),
+            _ => {
+                crate::ulog_warn!(
+                    "[hub-account] device key unavailable in keychain; omitting device_pubkey from verify"
+                );
+                None
+            }
+        }
+    }
+
     /// Transparently requests and solves a PoW + Ed25519 Device PoP challenge.
     ///
     /// Returns `Ok(None)` when talking to an older Hub that does not implement
@@ -400,6 +416,7 @@ impl HubAccountManager {
         kind: LoginKind,
         identifier: &str,
     ) -> Result<Option<SolvedChallenge>, HubAccountError> {
+        let normalized = challenge::normalize_challenge_identifier(kind, identifier);
         let store = Arc::clone(&self.device_keys);
         let key_scope = base.to_string();
         let signing_key = match tokio::task::spawn_blocking(move || store.load_or_create(&key_scope))
@@ -417,7 +434,7 @@ impl HubAccountManager {
         let req_body = json!({
             "purpose": purpose,
             "kind": kind.path_segment(),
-            "target_sha256": challenge::target_sha256_hex(identifier),
+            "target_sha256": challenge::target_sha256_hex(&normalized),
             "device_pubkey": pubkey_b64,
         });
 
@@ -467,11 +484,12 @@ impl HubAccountManager {
             HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效的挑战数据")
         })?;
         let counter = challenge::solve_pow_async(wire.challenge_id.clone(), wire.difficulty).await?;
-        let sig = device_key::sign_send_challenge(
+        let sig = device_key::sign_challenge(
             &signing_key,
+            purpose,
             &wire.challenge_id,
             kind.path_segment(),
-            identifier,
+            &normalized,
             counter,
         );
         Ok(Some(SolvedChallenge {
@@ -539,6 +557,9 @@ impl HubAccountManager {
         let mut device = json!({ "name": self.device.name, "platform": self.device.platform });
         if let Some(client_id) = &self.device.client_id {
             device["client_id"] = Value::String(client_id.clone());
+        }
+        if let Some(pubkey_b64) = self.load_persisted_device_pubkey(&base).await {
+            device["device_pubkey"] = Value::String(pubkey_b64);
         }
         body.insert("device".into(), device);
         let body = Value::Object(body);

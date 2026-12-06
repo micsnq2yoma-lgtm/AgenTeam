@@ -10,8 +10,8 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use super::challenge::verify_pow;
-use super::device_key::{verify_send_challenge, MemoryDeviceKeyStore};
+use super::challenge::{normalize_challenge_identifier, target_sha256_hex, verify_pow};
+use super::device_key::{verify_challenge, MemoryDeviceKeyStore};
 use super::manager::{normalize_base_url, Clock, DeviceInfo, HubAccountManager};
 use super::store::{self, MemoryVault, TokenVault};
 use super::types::{codes, AccountState, HubAccountStatus, LoginKind};
@@ -38,7 +38,9 @@ struct FakeHub {
     speech_body_sizes: Mutex<Vec<usize>>,
     // Challenge & PoW
     challenge_enabled: AtomicBool,
+    last_challenge_body: Mutex<Option<Value>>,
     last_send_body: Mutex<Option<Value>>,
+    last_verify_body: Mutex<Option<Value>>,
     // Teams, quota & account deletion
     teams: Mutex<Vec<Value>>,
     speech_quota: Mutex<Option<Value>>,
@@ -81,7 +83,8 @@ fn mint(hub: &FakeHub) -> Value {
             "refresh_token": rt, "refresh_expires_in": 2_592_000 })
 }
 
-async fn challenge(State(hub): State<Shared>, Json(_body): Json<Value>) -> Response {
+async fn challenge(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+    *hub.last_challenge_body.lock().unwrap() = Some(body);
     if !hub.challenge_enabled.load(Ordering::SeqCst) {
         return error(StatusCode::NOT_FOUND, "not_found");
     }
@@ -112,6 +115,7 @@ async fn send(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
 }
 
 async fn verify(State(hub): State<Shared>, Json(body): Json<Value>) -> Response {
+    *hub.last_verify_body.lock().unwrap() = Some(body.clone());
     if let Some((status, code)) = hub.verify_error.lock().unwrap().take() {
         return error(status, code);
     }
@@ -1324,8 +1328,9 @@ async fn pow_challenge_solver_and_ed25519_signature_verify_end_to_end() {
 
     assert_eq!(challenge_id, "ch-test-1234");
     assert!(verify_pow(challenge_id, counter, 10));
-    assert!(verify_send_challenge(
+    assert!(verify_challenge(
         pubkey,
+        "send_code",
         challenge_id,
         "email",
         "alice@example.com",
@@ -1340,6 +1345,118 @@ async fn pow_challenge_solver_and_ed25519_signature_verify_end_to_end() {
         .unwrap();
     let second_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
     assert_eq!(second_body["device_pubkey"].as_str(), Some(pubkey));
+}
+
+#[tokio::test]
+async fn challenge_normalizes_phone_and_email_identifiers_consistently_with_hub() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.manager();
+
+    let expected_phone = "+8613800138000";
+    let expected_phone_hash = target_sha256_hex(expected_phone);
+    for raw_phone in [
+        "13800138000",
+        "138-0013-8000",
+        "86 138 0013 8000",
+        "008613800138000",
+        "+86 (138) 0013.8000",
+    ] {
+        assert_eq!(
+            normalize_challenge_identifier(LoginKind::Sms, raw_phone),
+            expected_phone
+        );
+        manager.send_code(LoginKind::Sms, raw_phone).await.unwrap();
+        let ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+        assert_eq!(ch_body["purpose"].as_str(), Some("send_code"));
+        assert_eq!(ch_body["kind"].as_str(), Some("sms"));
+        assert_eq!(
+            ch_body["target_sha256"].as_str(),
+            Some(expected_phone_hash.as_str())
+        );
+
+        let send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+        let challenge_id = send_body["challenge_id"].as_str().unwrap();
+        let counter = send_body["counter"].as_u64().unwrap();
+        let pubkey = send_body["device_pubkey"].as_str().unwrap();
+        let sig = send_body["device_sig"].as_str().unwrap();
+        assert!(verify_challenge(
+            pubkey,
+            "send_code",
+            challenge_id,
+            "sms",
+            expected_phone,
+            counter,
+            sig,
+        ));
+    }
+
+    let expected_email = "alice@example.com";
+    let expected_email_hash = target_sha256_hex(expected_email);
+    manager
+        .send_code(LoginKind::Email, "  Alice@Example.COM  ")
+        .await
+        .unwrap();
+    let ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        ch_body["target_sha256"].as_str(),
+        Some(expected_email_hash.as_str())
+    );
+    let send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
+    let challenge_id = send_body["challenge_id"].as_str().unwrap();
+    let counter = send_body["counter"].as_u64().unwrap();
+    let pubkey = send_body["device_pubkey"].as_str().unwrap();
+    let sig = send_body["device_sig"].as_str().unwrap();
+    assert!(verify_challenge(
+        pubkey,
+        "send_code",
+        challenge_id,
+        "email",
+        expected_email,
+        counter,
+        sig,
+    ));
+}
+
+#[tokio::test]
+async fn verify_code_sends_persisted_device_pubkey_and_succeeds_when_keychain_unavailable() {
+    let f = Fixture::new().await;
+    f.hub.challenge_enabled.store(true, Ordering::SeqCst);
+    let manager = f.manager();
+
+    manager
+        .send_code(LoginKind::Email, "a@example.com")
+        .await
+        .unwrap();
+    let send_pubkey = f
+        .hub
+        .last_send_body
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap()["device_pubkey"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    manager
+        .verify_code(LoginKind::Email, "a@example.com", "123456")
+        .await
+        .unwrap();
+    let verify_body = f.hub.last_verify_body.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        verify_body["device"]["device_pubkey"].as_str(),
+        Some(send_pubkey.as_str())
+    );
+
+    // Keychain failure must not block verify_code; device_pubkey is simply omitted.
+    f.device_keys.fail.store(true, Ordering::SeqCst);
+    manager
+        .verify_code(LoginKind::Email, "a@example.com", "123456")
+        .await
+        .unwrap();
+    let verify_body_fallback = f.hub.last_verify_body.lock().unwrap().clone().unwrap();
+    assert!(verify_body_fallback["device"].get("device_pubkey").is_none());
 }
 
 #[tokio::test]
@@ -1393,9 +1510,36 @@ async fn delete_account_sends_code_deletes_remote_and_wipes_local_state() {
     let sent = manager.send_delete_code(LoginKind::Email).await.unwrap();
     assert_eq!(sent.cooldown_seconds, 60);
     assert_eq!(sent.expires_in_seconds, 300);
+    let del_ch_body = f.hub.last_challenge_body.lock().unwrap().clone().unwrap();
+    assert_eq!(del_ch_body["purpose"].as_str(), Some("delete_account"));
+    assert_eq!(
+        del_ch_body["target_sha256"].as_str(),
+        Some(target_sha256_hex("a@example.com").as_str())
+    );
     let del_send_body = f.hub.last_send_body.lock().unwrap().clone().unwrap();
     assert_eq!(del_send_body["kind"].as_str(), Some("email"));
     assert_eq!(del_send_body["challenge_id"].as_str(), Some("ch-test-1234"));
+    let del_counter = del_send_body["counter"].as_u64().unwrap();
+    let del_pubkey = del_send_body["device_pubkey"].as_str().unwrap();
+    let del_sig = del_send_body["device_sig"].as_str().unwrap();
+    assert!(verify_challenge(
+        del_pubkey,
+        "delete_account",
+        "ch-test-1234",
+        "email",
+        "a@example.com",
+        del_counter,
+        del_sig,
+    ));
+    assert!(!verify_challenge(
+        del_pubkey,
+        "send_code",
+        "ch-test-1234",
+        "email",
+        "a@example.com",
+        del_counter,
+        del_sig,
+    ));
 
     let bad = manager
         .delete_account(LoginKind::Email, "000000")

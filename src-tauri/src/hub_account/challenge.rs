@@ -4,13 +4,14 @@
 //! 1. Request `POST /v1/auth/challenge` with `{ purpose, kind, target_sha256, device_pubkey }`.
 //! 2. Solve `SHA-256("{challenge_id}:{counter}")` with leading zero bits `>= difficulty`
 //!    on a blocking worker thread (`tokio::task::spawn_blocking`).
-//! 3. Sign `"hub-send-v1\n{challenge_id}\n{kind}\n{identifier}\n{counter}"` with
+//! 3. Sign `"{tag}\n{challenge_id}\n{kind}\n{normalized_identifier}\n{counter}"`
+//!    (`hub-send-v1` for `send_code`, `hub-delete-v1` for `delete_account`) with
 //!    the persistent OS Keychain Ed25519 device key.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::types::HubAccountError;
+use super::types::{HubAccountError, LoginKind};
 
 /// Defensive upper bound matching Hub schema (`CHECK (difficulty BETWEEN 8 AND 28)`).
 pub const MAX_POW_DIFFICULTY: u8 = 28;
@@ -86,9 +87,62 @@ pub async fn solve_pow_async(challenge_id: String, difficulty: u8) -> Result<u64
         .map_err(|_| HubAccountError::new("internal", "安全校验计算被中断"))?
 }
 
-pub fn target_sha256_hex(identifier: &str) -> String {
-    let normalized = identifier.trim().to_ascii_lowercase();
-    let digest: [u8; 32] = Sha256::digest(normalized.as_bytes()).into();
+fn is_mainland_mobile(national: &str) -> bool {
+    let b = national.as_bytes();
+    b.len() == 11
+        && b[0] == b'1'
+        && (b'3'..=b'9').contains(&b[1])
+        && b.iter().all(u8::is_ascii_digit)
+}
+
+fn normalize_mainland_phone(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 32 {
+        return None;
+    }
+    let mut international = false;
+    let mut digits = String::with_capacity(raw.len());
+    for (i, c) in raw.chars().enumerate() {
+        match c {
+            '+' if i == 0 => international = true,
+            '0'..='9' => digits.push(c),
+            ' ' | '-' | '(' | ')' | '.' => {}
+            _ => return None,
+        }
+    }
+    if !international {
+        if let Some(rest) = digits.strip_prefix("00") {
+            digits = rest.to_string();
+            international = true;
+        }
+    }
+    let national = if international {
+        digits.strip_prefix("86")?
+    } else if digits.len() == 13 && digits.starts_with("86") {
+        &digits[2..]
+    } else {
+        digits.as_str()
+    };
+    if is_mainland_mobile(national) {
+        Some(format!("+86{national}"))
+    } else {
+        None
+    }
+}
+
+/// Normalize a phone or email identifier identically to Hub's `identity.rs` so
+/// `target_sha256` and Device PoP signatures match server-side verification.
+pub fn normalize_challenge_identifier(kind: LoginKind, raw: &str) -> String {
+    match kind {
+        LoginKind::Sms => {
+            normalize_mainland_phone(raw).unwrap_or_else(|| raw.trim().to_string())
+        }
+        LoginKind::Email => raw.trim().to_ascii_lowercase(),
+    }
+}
+
+pub fn target_sha256_hex(normalized_identifier: &str) -> String {
+    let digest: [u8; 32] = Sha256::digest(normalized_identifier.as_bytes()).into();
     let mut hex = String::with_capacity(64);
     for byte in digest {
         use std::fmt::Write as _;

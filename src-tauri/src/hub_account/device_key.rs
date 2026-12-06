@@ -78,33 +78,50 @@ pub fn public_key_b64(key: &SigningKey) -> String {
     URL_SAFE_NO_PAD.encode(key.verifying_key().as_bytes())
 }
 
-pub fn send_challenge_signing_message(
-    challenge_id: &str,
-    kind: &str,
-    identifier: &str,
-    counter: u64,
-) -> String {
-    format!("hub-send-v1\n{challenge_id}\n{kind}\n{identifier}\n{counter}")
+pub fn challenge_signing_tag(purpose: &str) -> &'static str {
+    match purpose {
+        "delete_account" => "hub-delete-v1",
+        _ => "hub-send-v1",
+    }
 }
 
-pub fn sign_send_challenge(
-    key: &SigningKey,
+pub fn challenge_signing_message(
+    purpose: &str,
     challenge_id: &str,
     kind: &str,
-    identifier: &str,
+    normalized_identifier: &str,
     counter: u64,
 ) -> String {
-    let msg = send_challenge_signing_message(challenge_id, kind, identifier, counter);
+    let tag = challenge_signing_tag(purpose);
+    format!("{tag}\n{challenge_id}\n{kind}\n{normalized_identifier}\n{counter}")
+}
+
+pub fn sign_challenge(
+    key: &SigningKey,
+    purpose: &str,
+    challenge_id: &str,
+    kind: &str,
+    normalized_identifier: &str,
+    counter: u64,
+) -> String {
+    let msg = challenge_signing_message(
+        purpose,
+        challenge_id,
+        kind,
+        normalized_identifier,
+        counter,
+    );
     let sig = key.sign(msg.as_bytes());
     URL_SAFE_NO_PAD.encode(sig.to_bytes())
 }
 
 #[cfg(test)]
-pub fn verify_send_challenge(
+pub fn verify_challenge(
     pubkey_b64: &str,
+    purpose: &str,
     challenge_id: &str,
     kind: &str,
-    identifier: &str,
+    normalized_identifier: &str,
     counter: u64,
     sig_b64: &str,
 ) -> bool {
@@ -126,7 +143,13 @@ pub fn verify_send_challenge(
         return false;
     };
     let sig = Signature::from_bytes(&sig_arr);
-    let msg = send_challenge_signing_message(challenge_id, kind, identifier, counter);
+    let msg = challenge_signing_message(
+        purpose,
+        challenge_id,
+        kind,
+        normalized_identifier,
+        counter,
+    );
     vk.verify(msg.as_bytes(), &sig).is_ok()
 }
 
