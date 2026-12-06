@@ -896,7 +896,8 @@
     "providerLimits": "{{provider}} limits",
     "provider": {
       "claude": "Claude",
-      "codex": "Codex"
+      "codex": "Codex",
+      "antigravity": "Antigravity"
     },
     "window": {
       "five_hour": "5-hour limit",
@@ -905,6 +906,10 @@
       "seven_day_sonnet": "weekly · Sonnet",
       "seven_day_overage_included": "weekly (incl. extra)",
       "overage": "extra usage",
+      "gemini-5h": "Gemini · 5-hour limit",
+      "gemini-weekly": "Gemini · weekly limit",
+      "3p-5h": "Claude / GPT · 5-hour limit",
+      "3p-weekly": "Claude / GPT · weekly limit",
       "hours": "{{count}}-hour limit"
     },
     "windowShort": {
@@ -914,6 +919,10 @@
       "seven_day_sonnet": "wk·Sonnet",
       "seven_day_overage_included": "wk",
       "overage": "extra",
+      "gemini-5h": "Gemini 5h",
+      "gemini-weekly": "Gemini wk",
+      "3p-5h": "3P 5h",
+      "3p-weekly": "3P wk",
       "hours": "{{count}}h"
     },
     "resetsInMinutes": "resets in {{count}}m",

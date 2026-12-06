@@ -32,9 +32,11 @@
 //! `liteLLMModelDataRefresh` is still honoured when the new key is absent so a
 //! user's opt-out survives the rename (the Renderer migrates it on load).
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::Stdio;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{ulog_info, ulog_warn};
 
@@ -91,6 +93,54 @@ const HTTP_TIMEOUT_SECS: u64 = 60;
 
 const ENABLED_KEY: &str = "modelCatalogRefresh";
 const LEGACY_ENABLED_KEY: &str = "liteLLMModelDataRefresh";
+
+/// Local cache file for folded official `agy` CLI model families & readiness.
+pub const ANTIGRAVITY_CATALOG_FILE: &str = "antigravity_models.json";
+const ANTIGRAVITY_CLI_TIMEOUT: Duration = Duration::from_secs(15);
+const ANTIGRAVITY_EFFORT_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Non-invasive readiness state of the local official `agy` binary.
+/// Never reads, copies, or modifies `~/.gemini/antigravity-cli` OAuth files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AntigravityReadinessState {
+    NotInstalled,
+    ProtocolOutdated,
+    AuthRequired,
+    Ready,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityModelFamily {
+    pub id: String,
+    pub display_name: String,
+    pub supported_reasoning_efforts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reasoning_effort: Option<String>,
+    pub raw_slugs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityReadinessReport {
+    pub state: AntigravityReadinessState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub supports_process_per_session: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityCatalogSnapshot {
+    pub readiness: AntigravityReadinessReport,
+    pub families: Vec<AntigravityModelFamily>,
+    pub updated_at_secs: u64,
+}
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct CacheMeta {
@@ -370,6 +420,369 @@ async fn fetch_and_store(
     Ok(RefreshOutcome::Updated)
 }
 
+/// Split a cold `agy models` slug into `(family_id, optional_effort)`.
+/// Models without a trailing `-(low|medium|high|xhigh|max)` suffix (such as
+/// `gemini-pro-orchestrator*`) keep their full ID with `None`.
+pub fn split_antigravity_model_slug(slug: &str) -> (String, Option<String>) {
+    let trimmed = slug.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for effort in ["xhigh", "medium", "high", "low", "max"] {
+        let suffix = format!("-{effort}");
+        if lower.ends_with(&suffix) && trimmed.len() > suffix.len() {
+            let family = &trimmed[..trimmed.len() - suffix.len()];
+            return (family.to_string(), Some(effort.to_string()));
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
+fn strip_antigravity_effort_display_suffix(display_name: Option<&str>, fallback: &str) -> String {
+    let raw = display_name.unwrap_or("").trim();
+    if raw.is_empty() {
+        return fallback.to_string();
+    }
+    if let Some(without_close) = raw.strip_suffix(')') {
+        if let Some(open_idx) = without_close.rfind('(') {
+            let inner = without_close[open_idx + 1..].trim().to_ascii_lowercase();
+            if matches!(
+                inner.as_str(),
+                "low" | "medium" | "high" | "extra" | "xhigh" | "max"
+            ) {
+                let prefix = without_close[..open_idx].trim();
+                if !prefix.is_empty() {
+                    return prefix.to_string();
+                }
+            }
+        }
+    }
+    raw.to_string()
+}
+
+fn is_valid_agy_slug(slug: &str) -> bool {
+    let mut chars = slug.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+fn effort_rank(effort: &str) -> usize {
+    ANTIGRAVITY_EFFORT_ORDER
+        .iter()
+        .position(|candidate| *candidate == effort)
+        .unwrap_or(ANTIGRAVITY_EFFORT_ORDER.len())
+}
+
+/// Fold raw `agy models` stdout into deduplicated model families with exact
+/// per-family `supported_reasoning_efforts` (verified against Phase 0 PoC-4).
+pub fn fold_antigravity_models_output(raw_output: &str) -> Vec<AntigravityModelFamily> {
+    struct MutableFamily {
+        id: String,
+        display_name: String,
+        efforts: Vec<String>,
+        default_effort: Option<String>,
+        raw_slugs: Vec<String>,
+    }
+
+    let mut seen_slugs: HashSet<String> = HashSet::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut families: HashMap<String, MutableFamily> = HashMap::new();
+
+    for raw_line in raw_output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (slug, display_name) = if let Some((left, right)) = line.split_once('\t') {
+            let display = right.trim();
+            (
+                left.trim(),
+                if display.is_empty() {
+                    None
+                } else {
+                    Some(display)
+                },
+            )
+        } else if line.chars().any(char::is_whitespace) {
+            // Skip progress/status lines like "Fetching available models...".
+            continue;
+        } else {
+            (line, None)
+        };
+
+        if !is_valid_agy_slug(slug) || !seen_slugs.insert(slug.to_string()) {
+            continue;
+        }
+
+        let (family_id, effort) = split_antigravity_model_slug(slug);
+        if family_id.is_empty() {
+            continue;
+        }
+
+        let entry = families.entry(family_id.clone()).or_insert_with(|| {
+            order.push(family_id.clone());
+            MutableFamily {
+                id: family_id.clone(),
+                display_name: strip_antigravity_effort_display_suffix(display_name, &family_id),
+                efforts: Vec::new(),
+                default_effort: None,
+                raw_slugs: Vec::new(),
+            }
+        });
+
+        if entry.display_name == entry.id {
+            if let Some(name) = display_name {
+                entry.display_name = strip_antigravity_effort_display_suffix(Some(name), &entry.id);
+            }
+        }
+        entry.raw_slugs.push(slug.to_string());
+
+        if let Some(level) = effort {
+            if entry.default_effort.is_none() {
+                entry.default_effort = Some(level.clone());
+            }
+            if !entry.efforts.iter().any(|existing| existing == &level) {
+                entry.efforts.push(level);
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|id| families.remove(&id))
+        .map(|mut family| {
+            family.efforts.sort_by_key(|level| effort_rank(level));
+            let default_reasoning_effort = if family.efforts.is_empty() {
+                None
+            } else {
+                family.default_effort
+            };
+            AntigravityModelFamily {
+                id: family.id,
+                display_name: family.display_name,
+                supported_reasoning_efforts: family.efforts,
+                default_reasoning_effort,
+                raw_slugs: family.raw_slugs,
+            }
+        })
+        .collect()
+}
+
+pub fn is_antigravity_auth_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "not authenticated",
+        "authentication required",
+        "not logged in",
+        "sign in",
+        "login required",
+        "unauthenticated",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Evaluate non-invasive `agy` readiness from CLI probe results.
+pub fn evaluate_antigravity_readiness(
+    installed: bool,
+    binary_path: Option<String>,
+    version: Option<String>,
+    acp_help_output: Option<&str>,
+    models_succeeded: bool,
+    models_error_text: Option<&str>,
+) -> AntigravityReadinessReport {
+    if !installed {
+        return AntigravityReadinessReport {
+            state: AntigravityReadinessState::NotInstalled,
+            binary_path: None,
+            version: None,
+            supports_process_per_session: false,
+            reason: Some("agy binary not found in PATH".to_string()),
+        };
+    }
+
+    let supports_process_per_session = acp_help_output
+        .is_some_and(|help| help.contains("--process-per-session"));
+    if !supports_process_per_session {
+        return AntigravityReadinessReport {
+            state: AntigravityReadinessState::ProtocolOutdated,
+            binary_path,
+            version,
+            supports_process_per_session: false,
+            reason: Some("agy acp does not support --process-per-session".to_string()),
+        };
+    }
+
+    if models_succeeded {
+        return AntigravityReadinessReport {
+            state: AntigravityReadinessState::Ready,
+            binary_path,
+            version,
+            supports_process_per_session: true,
+            reason: None,
+        };
+    }
+
+    let reason = if models_error_text.is_some_and(is_antigravity_auth_error) {
+        "agy CLI is not authenticated"
+    } else {
+        "agy models did not return an authenticated catalog"
+    };
+    AntigravityReadinessReport {
+        state: AntigravityReadinessState::AuthRequired,
+        binary_path,
+        version,
+        supports_process_per_session: true,
+        reason: Some(reason.to_string()),
+    }
+}
+
+fn run_agy_cli_command(path: &Path, args: &[&str], timeout: Duration) -> Option<(bool, String, String)> {
+    let mut cmd = crate::process_cmd::new(path);
+    cmd.args(args)
+        .env("PATH", crate::system_binary::augmented_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::proxy_config::apply_to_subprocess(&mut cmd);
+
+    let start = Instant::now();
+    let mut child = cmd.spawn().ok()?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = child.wait_with_output().ok()?;
+                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Some((status.success(), stdout, stderr));
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Non-invasive local `agy` readiness probe and model family discovery.
+/// Only invokes the user's installed official `agy` binary (`--version`,
+/// `acp --help`, `models`); never touches `~/.gemini/antigravity-cli`.
+pub fn probe_and_collect_antigravity_catalog(now_secs: u64) -> AntigravityCatalogSnapshot {
+    let Some(path) = crate::system_binary::find("agy") else {
+        return AntigravityCatalogSnapshot {
+            readiness: evaluate_antigravity_readiness(false, None, None, None, false, None),
+            families: Vec::new(),
+            updated_at_secs: now_secs,
+        };
+    };
+
+    let binary_path = Some(path.to_string_lossy().to_string());
+    let version = run_agy_cli_command(&path, &["--version"], ANTIGRAVITY_CLI_TIMEOUT).and_then(
+        |(ok, stdout, stderr)| {
+            if !ok {
+                return None;
+            }
+            let text = if stdout.is_empty() { stderr } else { stdout };
+            (!text.is_empty()).then_some(text)
+        },
+    );
+    let acp_help = run_agy_cli_command(&path, &["acp", "--help"], ANTIGRAVITY_CLI_TIMEOUT)
+        .and_then(|(ok, stdout, stderr)| {
+            if !ok {
+                return None;
+            }
+            let combined = if stdout.is_empty() {
+                stderr
+            } else if stderr.is_empty() {
+                stdout
+            } else {
+                format!("{stdout}\n{stderr}")
+            };
+            (!combined.is_empty()).then_some(combined)
+        });
+
+    let supports_protocol = acp_help
+        .as_deref()
+        .is_some_and(|help| help.contains("--process-per-session"));
+
+    if !supports_protocol {
+        return AntigravityCatalogSnapshot {
+            readiness: evaluate_antigravity_readiness(
+                true,
+                binary_path,
+                version,
+                acp_help.as_deref(),
+                false,
+                None,
+            ),
+            families: Vec::new(),
+            updated_at_secs: now_secs,
+        };
+    }
+
+    let (models_ok, models_out, models_err) =
+        match run_agy_cli_command(&path, &["models"], ANTIGRAVITY_CLI_TIMEOUT) {
+            Some(result) => result,
+            None => (false, String::new(), String::new()),
+        };
+
+    let families = if models_ok {
+        fold_antigravity_models_output(&models_out)
+    } else {
+        Vec::new()
+    };
+    let err_combined = if models_err.is_empty() {
+        models_out.as_str()
+    } else {
+        models_err.as_str()
+    };
+    let readiness = evaluate_antigravity_readiness(
+        true,
+        binary_path,
+        version,
+        acp_help.as_deref(),
+        models_ok && !families.is_empty(),
+        Some(err_combined),
+    );
+
+    AntigravityCatalogSnapshot {
+        readiness,
+        families,
+        updated_at_secs: now_secs,
+    }
+}
+
+pub fn write_antigravity_catalog_cache(
+    dir: &Path,
+    snapshot: &AntigravityCatalogSnapshot,
+) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create cache dir failed: {e}"))?;
+    let json = serde_json::to_vec(snapshot)
+        .map_err(|e| format!("serialize antigravity catalog failed: {e}"))?;
+    write_atomic(&dir.join(ANTIGRAVITY_CATALOG_FILE), &json)
+}
+
+#[allow(dead_code)]
+pub fn read_antigravity_catalog_cache(dir: &Path) -> Option<AntigravityCatalogSnapshot> {
+    let text = fs::read_to_string(dir.join(ANTIGRAVITY_CATALOG_FILE)).ok()?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
+pub fn refresh_antigravity_catalog_cache(
+    dir: &Path,
+    now_secs: u64,
+) -> Result<AntigravityCatalogSnapshot, String> {
+    let snapshot = probe_and_collect_antigravity_catalog(now_secs);
+    write_antigravity_catalog_cache(dir, &snapshot)?;
+    Ok(snapshot)
+}
+
 /// Refresh every source once. A failing source never blocks the others.
 async fn refresh_all() {
     if !is_enabled() {
@@ -395,6 +808,22 @@ async fn refresh_all() {
             Ok(outcome) => ulog_info!("[model-catalog] {} refresh: {outcome:?}", source.label),
             Err(e) => ulog_warn!("[model-catalog] {} refresh failed: {e}", source.label),
         }
+    }
+
+    let agy_dir = dir.clone();
+    let agy_now = now_secs();
+    match tauri::async_runtime::spawn_blocking(move || {
+        refresh_antigravity_catalog_cache(&agy_dir, agy_now)
+    })
+    .await
+    {
+        Ok(Ok(snapshot)) => ulog_info!(
+            "[model-catalog] antigravity refresh: state={:?}, families={}",
+            snapshot.readiness.state,
+            snapshot.families.len()
+        ),
+        Ok(Err(e)) => ulog_warn!("[model-catalog] antigravity refresh failed: {e}"),
+        Err(e) => ulog_warn!("[model-catalog] antigravity refresh task failed: {e}"),
     }
 }
 
@@ -676,5 +1105,143 @@ mod tests {
                 .is_err()
         );
         assert!(!dir.path().join(MODELS_DEV.data_file).exists());
+    }
+
+    const POC4_AGY_MODELS_RAW: &str = "\
+Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-4-neon-medium\tGemini 4 Neon (Medium)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)
+gemini-4-carbon-high\tGemini 4 Carbon (High)
+gemini-4-carbon-low\tGemini 4 Carbon (Low)
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+gemini-pro-orchestrator-argon\tOrchestrator (Argon)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)
+";
+
+    #[test]
+    fn fold_antigravity_models_maps_all_20_poc4_slugs_to_8_families() {
+        let families = fold_antigravity_models_output(POC4_AGY_MODELS_RAW);
+        assert_eq!(families.len(), 8);
+
+        assert_eq!(families[0].id, "gemini-4-neon");
+        assert_eq!(families[0].display_name, "Gemini 4 Neon");
+        assert_eq!(
+            families[0].supported_reasoning_efforts,
+            vec!["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(families[0].default_reasoning_effort.as_deref(), Some("high"));
+
+        assert_eq!(families[1].id, "gemini-4-carbon");
+        assert_eq!(families[1].display_name, "Gemini 4 Carbon");
+        assert_eq!(
+            families[1].supported_reasoning_efforts,
+            vec!["low", "medium", "high"]
+        );
+
+        assert_eq!(families[2].id, "gemini-4-hydrogen");
+        assert_eq!(
+            families[2].supported_reasoning_efforts,
+            vec!["low", "medium", "high", "xhigh"]
+        );
+
+        assert_eq!(families[3].id, "gemini-pro-orchestrator-neon");
+        assert_eq!(families[3].display_name, "Orchestrator (Neon)");
+        assert!(families[3].supported_reasoning_efforts.is_empty());
+        assert_eq!(families[3].default_reasoning_effort, None);
+
+        assert_eq!(families[4].id, "gemini-pro-orchestrator");
+        assert_eq!(families[4].display_name, "Orchestrator (Carbon)");
+        assert!(families[4].supported_reasoning_efforts.is_empty());
+
+        assert_eq!(families[5].id, "gemini-pro-orchestrator-argon");
+        assert_eq!(families[5].display_name, "Orchestrator (Argon)");
+        assert!(families[5].supported_reasoning_efforts.is_empty());
+
+        assert_eq!(families[6].id, "claude-opus-5-5");
+        assert_eq!(families[6].display_name, "Claude Opus 5.5");
+        assert_eq!(
+            families[6].supported_reasoning_efforts,
+            vec!["low", "medium", "high"]
+        );
+
+        assert_eq!(families[7].id, "claude-sonnet-5-5");
+        assert_eq!(families[7].display_name, "Claude Sonnet 5.5");
+        assert_eq!(
+            families[7].supported_reasoning_efforts,
+            vec!["low", "medium", "high"]
+        );
+    }
+
+    #[test]
+    fn antigravity_readiness_evaluation_covers_all_four_states() {
+        let missing = evaluate_antigravity_readiness(false, None, None, None, false, None);
+        assert_eq!(missing.state, AntigravityReadinessState::NotInstalled);
+        assert!(!missing.supports_process_per_session);
+
+        let outdated = evaluate_antigravity_readiness(
+            true,
+            Some("/usr/local/bin/agy".into()),
+            Some("1.0.0".into()),
+            Some("Usage: agy acp --stdio"),
+            false,
+            None,
+        );
+        assert_eq!(outdated.state, AntigravityReadinessState::ProtocolOutdated);
+        assert!(!outdated.supports_process_per_session);
+
+        let unauth = evaluate_antigravity_readiness(
+            true,
+            Some("/usr/local/bin/agy".into()),
+            Some("1.5.25".into()),
+            Some("Usage: agy acp --process-per-session --stdio"),
+            false,
+            Some("Error: Not authenticated. Please sign in."),
+        );
+        assert_eq!(unauth.state, AntigravityReadinessState::AuthRequired);
+        assert!(unauth.supports_process_per_session);
+
+        let ready = evaluate_antigravity_readiness(
+            true,
+            Some("/usr/local/bin/agy".into()),
+            Some("1.5.25".into()),
+            Some("Usage: agy acp --process-per-session --stdio"),
+            true,
+            None,
+        );
+        assert_eq!(ready.state, AntigravityReadinessState::Ready);
+        assert!(ready.supports_process_per_session);
+    }
+
+    #[test]
+    fn antigravity_catalog_cache_roundtrips_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = AntigravityCatalogSnapshot {
+            readiness: evaluate_antigravity_readiness(
+                true,
+                Some("C:\\agy\\agy.exe".into()),
+                Some("1.5.25".into()),
+                Some("--process-per-session"),
+                true,
+                None,
+            ),
+            families: fold_antigravity_models_output(POC4_AGY_MODELS_RAW),
+            updated_at_secs: 1_765_000_000,
+        };
+        write_antigravity_catalog_cache(dir.path(), &snapshot).unwrap();
+        let loaded = read_antigravity_catalog_cache(dir.path()).unwrap();
+        assert_eq!(loaded, snapshot);
     }
 }

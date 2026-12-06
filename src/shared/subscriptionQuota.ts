@@ -9,11 +9,11 @@
  * `account/rateLimits/read`). See specs/tech_docs/subscription_quota.md.
  */
 
-export type SubscriptionQuotaProvider = 'claude' | 'codex';
+export type SubscriptionQuotaProvider = 'claude' | 'codex' | 'antigravity';
 
 export type SubscriptionQuotaStatus = 'allowed' | 'warning' | 'rejected';
 
-export type SubscriptionQuotaSource = 'claude-sdk' | 'claude-code' | 'codex';
+export type SubscriptionQuotaSource = 'claude-sdk' | 'claude-code' | 'codex' | 'antigravity-cli';
 
 export interface SubscriptionQuotaReading {
   provider: SubscriptionQuotaProvider;
@@ -164,6 +164,98 @@ export function readingsFromClaudeUsage(
   return readings;
 }
 
+/** Sentinel epoch threshold: `agy usage --json` returns `1970-01-01T00:00:00Z` when a bucket is untouched. */
+const ANTIGRAVITY_SENTINEL_RESET_MAX_MS = Date.UTC(1970, 0, 2, 0, 0, 0);
+
+const ANTIGRAVITY_WARNING_REMAINING_FRACTION = 0.15;
+
+function antigravityWindowMinutes(window: unknown): number | null {
+  if (typeof window !== 'string') return null;
+  const normalized = window.trim().toLowerCase();
+  if (normalized === '5h') return 300;
+  if (normalized === 'weekly') return 10_080;
+  return null;
+}
+
+function antigravityStatusFromRemaining(remainingFraction: number | null): SubscriptionQuotaStatus | null {
+  if (remainingFraction === null) return null;
+  if (remainingFraction <= 0) return 'rejected';
+  if (remainingFraction <= ANTIGRAVITY_WARNING_REMAINING_FRACTION) return 'warning';
+  return 'allowed';
+}
+
+/**
+ * Official Antigravity CLI `agy usage --json` reply.
+ *
+ * Schema verified in Phase 0 PoC-5:
+ *   `{ status: "SUCCESS", command: { name: "usage", data: { groups: [{ buckets: [...] }] } } }`
+ *
+ * Key transformations:
+ *   - `remaining_fraction` (0..1 remaining) → `utilization = clamp((1 - remaining_fraction) * 100, 0, 100)`
+ *   - `reset_time <= 1970-01-02T00:00:00Z` (untouched sentinel) → `resetsAt: null`
+ *   - `window`: `'5h' -> 300`, `'weekly' -> 10080`
+ *   - `status`: `<= 0 -> 'rejected'`, `<= 0.15 -> 'warning'`, else `'allowed'`
+ */
+export function readingsFromAntigravityUsage(
+  payload: unknown,
+  observedAt: number,
+): SubscriptionQuotaReading[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as Record<string, unknown>;
+  if (typeof root.status === 'string' && root.status.toUpperCase() !== 'SUCCESS') {
+    return [];
+  }
+  const command = root.command;
+  const data = command && typeof command === 'object'
+    ? (command as Record<string, unknown>).data
+    : undefined;
+  const groups = data && typeof data === 'object'
+    ? (data as Record<string, unknown>).groups
+    : undefined;
+  if (!Array.isArray(groups)) return [];
+
+  const readings: SubscriptionQuotaReading[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue;
+    const buckets = (group as Record<string, unknown>).buckets;
+    if (!Array.isArray(buckets)) continue;
+
+    for (const bucket of buckets) {
+      if (!bucket || typeof bucket !== 'object') continue;
+      const b = bucket as Record<string, unknown>;
+      const windowKey = typeof b.id === 'string' ? b.id.trim() : '';
+      if (!windowKey || seenKeys.has(windowKey)) continue;
+
+      const remaining = finite(b.remaining_fraction);
+      const rawResetMs = isoMillis(b.reset_time);
+      const resetsAt = rawResetMs !== null && rawResetMs > ANTIGRAVITY_SENTINEL_RESET_MAX_MS
+        ? rawResetMs
+        : null;
+      if (remaining === null && resetsAt === null) continue;
+
+      const utilization = remaining === null
+        ? null
+        : Math.round(Math.max(0, Math.min(100, (1 - remaining) * 100)) * 100) / 100;
+
+      seenKeys.add(windowKey);
+      readings.push({
+        provider: 'antigravity',
+        windowKey,
+        utilization,
+        resetsAt,
+        status: antigravityStatusFromRemaining(remaining),
+        windowMinutes: antigravityWindowMinutes(b.window),
+        observedAt,
+        source: 'antigravity-cli',
+      });
+    }
+  }
+
+  return readings;
+}
+
 // ===== Presentation policy (renderer) =====
 
 export type QuotaSeverity = 'normal' | 'warning' | 'critical' | 'stale';
@@ -232,6 +324,7 @@ export function subscriptionQuotaProviderFor(input: {
 }): SubscriptionQuotaProvider | null {
   if (input.runtime === 'claude-code') return 'claude';
   if (input.runtime === 'codex' || input.providerId === 'codex-sub') return 'codex';
+  if (input.runtime === 'antigravity' || input.providerId === 'antigravity-cli') return 'antigravity';
   if ((!input.runtime || input.runtime === 'builtin') && input.providerId === 'anthropic-sub') return 'claude';
   return null;
 }
