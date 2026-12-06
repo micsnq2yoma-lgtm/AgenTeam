@@ -117,7 +117,6 @@ import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameToo
 import NotificationCenterFlyout from '@/notifications/NotificationCenterFlyout';
 import { useNotificationCenter } from '@/notifications/useNotificationCenter';
 import AccountEntry from '@/features/account/AccountEntry';
-import { CUSTOM_EVENTS } from '@/../shared/constants';
 import type { AppRoute } from '../../../shared/appRoute';
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
@@ -1446,9 +1445,6 @@ export default memo(function GlobalSidebar({
                   closeFlyout();
                   closeNotificationCenter();
                 }}
-                onOpenAccountSettings={() => window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                  detail: { section: 'hub-account' },
-                }))}
               />
             </div>
             <div className={expanded ? 'order-2 flex shrink-0' : 'order-1 flex w-10'}>

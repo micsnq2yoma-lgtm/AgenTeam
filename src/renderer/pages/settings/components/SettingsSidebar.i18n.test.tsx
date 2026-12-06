@@ -33,6 +33,7 @@ describe('SettingsSidebar i18n', () => {
     expect(screen.getByRole('button', { name: 'Team look' })).toBeInTheDocument();
     // Channel bots are opened from the global sidebar, not listed here.
     expect(screen.queryByRole('button', { name: 'Channel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'AgenTeam account' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Network Proxy' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'External Calls' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Skills' })).not.toBeInTheDocument();
@@ -51,7 +52,6 @@ describe('SettingsSidebar i18n', () => {
     expect(labels).toEqual([
       'Models',
       'General',
-      'AgenTeam account',
       'Mail accounts',
       'Team look',
       'Usage',

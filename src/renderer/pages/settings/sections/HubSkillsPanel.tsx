@@ -24,7 +24,11 @@ const SKILL_ERRORS = new Set([
 ]);
 
 /** Team Skills offered by Hub. Rust downloads, verifies and installs; this only renders and asks. */
-export function HubSkillsPanel() {
+export function HubSkillsPanel({
+  onSkillInstalled,
+}: {
+  onSkillInstalled?: () => void;
+} = {}) {
   const { t } = useTranslation('settings');
   const toast = useToast();
   const [state, setState] = useState<HubSkillsState | null>(null);
@@ -65,19 +69,20 @@ export function HubSkillsPanel() {
   );
 
   const act = useCallback(
-    async (key: string, action: () => Promise<HubSkillsState>) => {
+    async (key: string, action: () => Promise<HubSkillsState>, notifyInstalled = false) => {
       if (busy) return;
       setBusy(key);
       try {
         revision.current += 1;
         setState(await action());
+        if (notifyInstalled) onSkillInstalled?.();
       } catch (error) {
         toast.error(isHubAccountError(error) ? errorText(error.code) : t('hubAccount.errors.generic'));
       } finally {
         setBusy(null);
       }
     },
-    [busy, errorText, t, toast],
+    [busy, errorText, onSkillInstalled, t, toast],
   );
 
   const actionFor = (skill: HubSkill) => {
@@ -87,42 +92,46 @@ export function HubSkillsPanel() {
   };
 
   return (
-    <section className="mt-5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5" aria-label={t('hubAccount.skills.title')}>
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-medium">{t('hubAccount.skills.title')}</h2>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">{t('hubAccount.skills.description')}</p>
+    <section aria-label={t('hubAccount.skills.title')}>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h3 className="text-base font-semibold text-[var(--ink)]">{t('hubAccount.skills.title')}</h3>
+          {state && state.skills.length > 0 && (
+            <span className="text-xs text-[var(--ink-muted)]">({state.skills.length})</span>
+          )}
         </div>
         <button
           type="button"
           onClick={() => void act('sync', syncHubSkills)}
           disabled={busy !== null}
-          className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50"
+          className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:opacity-50"
         >
           {busy === 'sync' ? t('hubAccount.skills.checking') : t('hubAccount.skills.checkNow')}
         </button>
       </div>
       {state && !state.trustedKeys && (
-        <p role="alert" className="mt-3 text-xs text-[var(--ink-muted)]">
+        <p role="alert" className="mb-3 text-xs text-[var(--ink-muted)]">
           {t('hubAccount.skills.errors.no_trusted_keys')}
         </p>
       )}
       {state?.lastError && (
-        <p role="alert" className="mt-3 text-xs text-[var(--ink-muted)]">
+        <p role="alert" className="mb-3 text-xs text-[var(--ink-muted)]">
           {t('hubAccount.skills.loadFailed')}
         </p>
       )}
       {state && state.checkedAt !== null && state.skills.length === 0 && (
-        <p className="mt-3 text-sm text-[var(--ink-muted)]">{t('hubAccount.skills.empty')}</p>
+        <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-inset)]/30 py-6 text-center">
+          <p className="text-sm text-[var(--ink-muted)]">{t('hubAccount.skills.empty')}</p>
+        </div>
       )}
       {state && state.skills.length > 0 && (
-        <ul className="mt-3 divide-y divide-[var(--line)]">
+        <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4">
           {state.skills.map((skill) => {
             const action = actionFor(skill);
             return (
               <li key={skill.name} className="flex items-start justify-between gap-3 py-3" data-skill={skill.name}>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium">
+                  <p className="text-sm font-medium text-[var(--ink)]">
                     {skill.name}
                     {skill.policy && (
                       <span className="ml-2 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
@@ -144,10 +153,10 @@ export function HubSkillsPanel() {
                 {action && (
                   <button
                     type="button"
-                    onClick={() => void act(skill.name, () => installHubSkill(skill.name))}
+                    onClick={() => void act(skill.name, () => installHubSkill(skill.name), true)}
                     disabled={busy !== null || !state.trustedKeys}
                     aria-label={t(`hubAccount.skills.${action}Named`, { name: skill.name })}
-                    className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                    className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:opacity-50"
                   >
                     {busy === skill.name ? t('hubAccount.skills.installing') : t(`hubAccount.skills.${action}`)}
                   </button>

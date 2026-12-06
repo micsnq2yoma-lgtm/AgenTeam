@@ -78,6 +78,10 @@ Builtin SDK 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一�
 
 `eslint.config.js`、`.dependency-cruiser.cjs`、`src-tauri/clippy.toml` 负责能静态判定的边界，其诊断信息应同时说明故障模式和正确路径。遇到违规应理解并修复原因，不能 suppress；完整的人类可读规范集中在 `specs/tech_docs/pit_of_success.md`，不在本文件镜像一份易漂移的表格；诊断与代码注释也应引用该 owner 文档的锚点，而不是本文件。
 
+### UI 极简文案红线
+
+**不要在界面添加冗余的解释性描述文本，这会弄脏 UI 界面，还会浪费用户的注意力。** 界面靠清晰的控件标签、排版层级与状态自解释，禁止堆砌副标题、大段说明文字与多余提示语；仅在必要报错、异常状态或高风险确认边界保留极简提示。详见 `specs/DESIGN.md`。
+
 ## 按任务加载文档
 
 满足以下任一条件时先读 `specs/ARCHITECTURE.md`：设计 / 评估 / 规划 / 重构；跨模块或跨进程；修改 Sidecar / Session / owner / pre-warm；新增通信模式、Runtime、MCP server 或 Channel；无法判断功能应落在哪条现有路径。先读“项目定位 / 全景架构图 / 核心抽象”，再读命中的模块章节；只有真正的全系统问题才展开全文。

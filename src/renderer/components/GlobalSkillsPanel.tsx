@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 
 import { apiGetJson, apiPostJson } from '@/api/apiFetch';
 import { useToast } from '@/components/Toast';
+import { useAccount } from '@/features/account/useAccount';
+import { HubSkillsPanel } from '@/pages/settings/sections/HubSkillsPanel';
 import SkillDetailPanel from './SkillDetailPanel';
 import type { SkillDetailPanelRef } from './SkillDetailPanel';
 import CommandDetailPanel from './CommandDetailPanel';
@@ -55,6 +57,8 @@ export default function GlobalSkillsPanel({
 }) {
     const { t } = useTranslation('settings');
     const toast = useToast();
+    const { status: accountStatus } = useAccount();
+    const isAccountSignedIn = accountStatus?.state === 'signedIn';
     // Stabilize toast reference to avoid unnecessary effect re-runs
     const toastRef = useRef(toast);
     toastRef.current = toast;
@@ -472,6 +476,15 @@ export default function GlobalSkillsPanel({
                     </div>
                 )}
             </div>
+
+            {isAccountSignedIn && (
+                <HubSkillsPanel
+                    onSkillInstalled={() => {
+                        setRefreshKey(k => k + 1);
+                        window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.PROJECT_CAPABILITIES_CHANGED));
+                    }}
+                />
+            )}
 
             {/* Commands Section */}
             <div>

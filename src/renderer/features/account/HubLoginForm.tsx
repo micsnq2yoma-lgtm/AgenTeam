@@ -45,14 +45,18 @@ export function HubLoginForm({
 }: HubLoginFormProps) {
   const { t } = useTranslation('settings');
   const toast = useToast();
-  const [kind, setKind] = useState<HubLoginKind>('email');
-  const [identifier, setIdentifier] = useState('');
+  const [kind, setKind] = useState<HubLoginKind>('sms');
+  const [identifiers, setIdentifiers] = useState<Record<HubLoginKind, string>>({
+    sms: '',
+    email: '',
+  });
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [busyAction, setBusyAction] = useState<'send' | 'verify' | null>(null);
   const codeInputRef = useRef<HTMLInputElement>(null);
 
+  const identifier = identifiers[kind];
   const busy = busyAction !== null;
 
   useEffect(() => {
@@ -137,7 +141,7 @@ export function HubLoginForm({
         role="radiogroup"
         aria-label={t('hubAccount.methodLabel')}
       >
-        {(['email', 'sms'] as const).map((method) => (
+        {(['sms', 'email'] as const).map((method) => (
           <button
             key={method}
             type="button"
@@ -145,7 +149,9 @@ export function HubLoginForm({
             aria-checked={kind === method}
             disabled={busy}
             onClick={() => {
+              if (method === kind) return;
               setKind(method);
+              setCode('');
               setCodeSent(false);
             }}
             className={
@@ -167,11 +173,15 @@ export function HubLoginForm({
 
       <div className={isDialog ? 'flex gap-2' : 'mt-3 flex gap-2'}>
         <input
+          key={kind}
           aria-label={t(kind === 'sms' ? 'hubAccount.phone' : 'hubAccount.email')}
           autoFocus={autoFocusIdentifier}
           type={kind === 'email' ? 'email' : 'tel'}
           value={identifier}
-          onChange={(event) => setIdentifier(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setIdentifiers((prev) => ({ ...prev, [kind]: next }));
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();

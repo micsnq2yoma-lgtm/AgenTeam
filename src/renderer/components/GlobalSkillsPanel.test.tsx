@@ -7,11 +7,28 @@ import GlobalSkillsPanel from './GlobalSkillsPanel';
 const apiMocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  accountState: 'signedOut' as 'signedOut' | 'signedIn',
 }));
 
 vi.mock('@/api/apiFetch', () => ({
   apiGetJson: apiMocks.get,
   apiPostJson: apiMocks.post,
+}));
+
+vi.mock('@/features/account/useAccount', () => ({
+  useAccount: () => ({
+    status: { state: apiMocks.accountState },
+    avatarUrl: null,
+    loadState: 'ready',
+  }),
+}));
+
+vi.mock('@/pages/settings/sections/HubSkillsPanel', () => ({
+  HubSkillsPanel: ({ onSkillInstalled }: { onSkillInstalled?: () => void }) => (
+    <section data-testid="hub-skills-panel">
+      <button type="button" onClick={onSkillInstalled}>install-team-skill</button>
+    </section>
+  ),
 }));
 
 vi.mock('@/components/Toast', () => ({
@@ -67,6 +84,7 @@ describe('GlobalSkillsPanel required skill controls', () => {
   beforeEach(() => {
     apiMocks.get.mockReset();
     apiMocks.post.mockReset();
+    apiMocks.accountState = 'signedOut';
     apiMocks.get.mockImplementation(async (path: string) => {
       if (path === '/api/skills?scope=user') {
         return { success: true, skills: [requiredSkill, optionalSystemSkill] };
@@ -191,5 +209,25 @@ describe('GlobalSkillsPanel required skill controls', () => {
     await waitFor(() => expect(apiMocks.post).toHaveBeenCalledWith('/api/skill/sync-from-claude', {
       expectedFolders: ['alpha', 'beta'], folders: ['alpha', 'beta'],
     }));
+  });
+
+  it('renders HubSkillsPanel inside the Skills tab when signed in and hides it when signed out', async () => {
+    const { unmount } = render(<GlobalSkillsPanel />);
+    await screen.findByText('agenteam-cli');
+    expect(screen.queryByTestId('hub-skills-panel')).not.toBeInTheDocument();
+    unmount();
+
+    apiMocks.accountState = 'signedIn';
+    const changed = vi.fn();
+    window.addEventListener('project-capabilities-changed', changed);
+    try {
+      render(<GlobalSkillsPanel />);
+      await screen.findByText('agenteam-cli');
+      expect(screen.getByTestId('hub-skills-panel')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'install-team-skill' }));
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    } finally {
+      window.removeEventListener('project-capabilities-changed', changed);
+    }
   });
 });

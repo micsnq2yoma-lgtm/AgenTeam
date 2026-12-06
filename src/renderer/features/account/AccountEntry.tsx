@@ -8,6 +8,7 @@ import { useToast } from '@/components/Toast';
 import { Popover } from '@/components/ui/Popover';
 import { logoutHub, refreshHubProfile } from '@/config/services/hubAccountService';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 
 import { AccountAvatar } from './AccountAvatar';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
@@ -19,16 +20,14 @@ import { useAccount } from './useAccount';
 /**
  * Sidebar footer entry for the AgenTeam account (both expanded and rail modes).
  * Signed out or expired: opens the centered LoginDialog in place without leaving
- * the active tab. Signed in: avatar + identity, with a menu to edit the profile,
- * manage account settings, or sign out.
+ * the active tab. Signed in: avatar + identity, with a menu to edit the profile
+ * or sign out.
  */
 export default function AccountEntry({
   expanded,
-  onOpenAccountSettings,
   onOpenSurface,
 }: {
   expanded: boolean;
-  onOpenAccountSettings: () => void;
   onOpenSurface?: () => void;
 }) {
   const { t } = useTranslation('settings');
@@ -58,6 +57,19 @@ export default function AccountEntry({
 
   useEffect(() => {
     if (signedIn) setLoginOpen(false);
+  }, [signedIn]);
+
+  const onOpenSurfaceRef = useRef(onOpenSurface);
+  onOpenSurfaceRef.current = onOpenSurface;
+  useEffect(() => {
+    const handleOpenLogin = () => {
+      if (signedIn) return;
+      onOpenSurfaceRef.current?.();
+      setMenuOpen(false);
+      setLoginOpen(true);
+    };
+    window.addEventListener(CUSTOM_EVENTS.OPEN_ACCOUNT_LOGIN, handleOpenLogin);
+    return () => window.removeEventListener(CUSTOM_EVENTS.OPEN_ACCOUNT_LOGIN, handleOpenLogin);
   }, [signedIn]);
 
   const closeMenu = () => {
@@ -228,17 +240,6 @@ export default function AccountEntry({
                 <EditIcon className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenAccountSettings();
-              }}
-              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-            >
-              <UserIcon className="h-3.5 w-3.5" />
-              {t('account.settings')}
-            </button>
             <button
               type="button"
               disabled={loggingOut}
