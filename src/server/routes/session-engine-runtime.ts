@@ -2,7 +2,9 @@ import {
   getPermissionResponseEngine,
   prewarmExternalRuntimeAtSelector,
   updateExternalRuntimeConfigAtSelector,
+  updateSessionActiveTargetAtSelector,
 } from '../session-engine';
+import { parseExecutionTarget, parseNativeThreadMap } from '../../shared/executionTarget';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -83,6 +85,35 @@ export async function handleSessionEngineRuntimeRoute(
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : 'Unknown error' }, 500);
     }
+  }
+
+  if (pathname === '/api/session/active-target' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      sessionId?: unknown;
+      target?: unknown;
+      nativeSessions?: unknown;
+      turnSeq?: unknown;
+    };
+    const sessionId = typeof body.sessionId === 'string' && body.sessionId.trim()
+      ? body.sessionId.trim()
+      : deps.resolvePrewarmSessionId(undefined);
+    const target = parseExecutionTarget(body.target);
+    if (!target) {
+      return jsonResponse({ success: false, error: 'Invalid or missing activeTarget' }, 400);
+    }
+    const nativeSessions = body.nativeSessions !== undefined
+      ? parseNativeThreadMap(body.nativeSessions)
+      : undefined;
+    const turnSeq = typeof body.turnSeq === 'number' && Number.isFinite(body.turnSeq) && body.turnSeq >= 0
+      ? Math.floor(body.turnSeq)
+      : undefined;
+    const result = await updateSessionActiveTargetAtSelector({
+      sessionId,
+      target,
+      ...(nativeSessions !== undefined ? { nativeSessions } : {}),
+      ...(turnSeq !== undefined ? { turnSeq } : {}),
+    });
+    return jsonResponse(result.body, result.httpStatus);
   }
 
   return null;
