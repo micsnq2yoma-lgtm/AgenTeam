@@ -1,11 +1,11 @@
 /**
- * NewAgentPanel — the single "New Agent Team" surface (list → detail in one dialog).
+ * NewAgentPanel — the single "New Team" surface (list → detail in one dialog).
  *
  * Every "add workspace" entry opens this one instance. The list offers one
- * "New team" entry plus the user's own templates. A team is one folder: the
- * user picks its location (default / new folder / existing folder) and whether
- * assistant mode is on; `cmd_prepare_team_folder` prepares the folder for every
- * combination, so there is one creation path instead of one per card. Workspace registration always goes through
+ * "New team" entry plus the user's own templates. Every team is created with
+ * team soul and memory enabled by default; the user picks its location
+ * (default / new folder / existing folder) and `cmd_prepare_team_folder`
+ * prepares the folder cleanly. Workspace registration always goes through
  * `ConfigProvider.addProject` with the create-only policy, so an already
  * registered folder is reported instead of silently re-labelled.
  */
@@ -19,7 +19,6 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import { exists } from '@tauri-apps/plugin-fs';
 
 import {
-  BrainIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -84,7 +83,6 @@ interface TeamDraft {
   defaultParentDir: string;
   name: string;
   icon: string;
-  assistant: boolean;
 }
 
 type Draft =
@@ -287,7 +285,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
       defaultParentDir,
       name: '',
       icon: '',
-      assistant: true,
     });
   }, [busy, openDetail]);
 
@@ -463,15 +460,12 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
         const destPath = adopt || !parentDir || (draft.location === 'new' && draft.folderPath)
           ? draft.folderPath
           : await findAvailablePath(parentDir, deriveWorkspaceFolderName(displayName));
-        const assistant = draft.assistant && ASSISTANT_TEMPLATE ? ASSISTANT_TEMPLATE : null;
-        // Adopting a folder without assistant mode needs no file work.
-        if (!adopt || assistant) {
-          await invoke('cmd_prepare_team_folder', {
-            destPath,
-            adoptExisting: adopt,
-            assistantTemplateId: assistant?.id ?? null,
-          });
-        }
+        const assistant = ASSISTANT_TEMPLATE ?? null;
+        await invoke('cmd_prepare_team_folder', {
+          destPath,
+          adoptExisting: adopt,
+          assistantTemplateId: assistant?.id ?? null,
+        });
         project = await addProject(destPath, {
           purpose,
           displayName,
@@ -481,7 +475,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
             : {}),
           onExisting: 'reject',
         });
-        track('workspace_create', { source: 'team', location: draft.location, assistant: !!assistant });
+        track('workspace_create', { source: 'team', location: draft.location, assistant: true });
         if (adopt && isBrowserDevMode()) {
           // Browser dev mode remembers the parent for its next path suggestion.
           const { parent } = splitPathForDisplay(draft.folderPath.replace(/\\/g, '/'));
@@ -644,7 +638,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={t('newAgentPanel.title')}
+        aria-label={t('newAgentPanel.team.panelTitle')}
         data-new-agent-panel
         className="flex max-h-[calc(100vh-48px)] w-[540px] max-w-full flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl"
       >
@@ -685,7 +679,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                 </button>
                 <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-muted)]">
                   {page.draft.kind === 'team'
-                    ? t('newAgentPanel.team.detailTitle')
+                    ? t('newAgentPanel.team.panelTitle')
                     : template?.isBuiltin
                       ? builtinTitle(template, t)
                       : t('newAgentPanel.template.detailTitle', { name: template?.name ?? '' })}
@@ -792,8 +786,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                             void handleCreate();
                           }
                         }}
-                        placeholder={t('newAgentPanel.namePlaceholder')}
-                        aria-label={t('newAgentPanel.nameLabel')}
+                        placeholder={t('newAgentPanel.team.namePlaceholder')}
+                        aria-label={t('newAgentPanel.team.nameLabel')}
                         spellCheck={false}
                         className="h-full w-full min-w-0 bg-transparent pl-3 pr-9 text-lg font-semibold text-[var(--ink)] outline-none placeholder:font-normal placeholder:text-[var(--ink-subtle)]"
                       />
@@ -824,7 +818,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                     draft={teamDraft}
                     disabled={!!busy}
                     onSelectLocation={(location) => void handleSelectLocation(location)}
-                    onAssistantChange={(assistant) => updateDraft({ assistant })}
                   />
                 )}
 
@@ -847,7 +840,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                   className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-5 py-2.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
                 >
                   {creating ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <PlusIcon className="h-3.5 w-3.5" />}
-                  {t('newAgentPanel.create')}
+                  {t('newAgentPanel.team.createButton')}
                 </button>
               </div>
             </>
@@ -907,7 +900,7 @@ function ListPage({
   return (
     <>
       <div className="flex shrink-0 items-center justify-between py-4 pl-6 pr-4">
-        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('newAgentPanel.title')}</h2>
+        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('newAgentPanel.team.panelTitle')}</h2>
         <button
           type="button"
           onClick={onClose}
@@ -927,7 +920,7 @@ function ListPage({
               <TeamIcon className="h-5 w-5" />
             </span>
           )}
-          title={t('newAgentPanel.team.title')}
+          title={t('newAgentPanel.team.panelTitle')}
         />
 
         <div className="px-3 pb-1 pt-4 text-xs font-medium text-[var(--ink-subtle)]">{t('newAgentPanel.myTemplates')}</div>
@@ -1075,12 +1068,10 @@ function TeamOptions({
   draft,
   disabled,
   onSelectLocation,
-  onAssistantChange,
 }: {
   draft: TeamDraft;
   disabled: boolean;
   onSelectLocation: (location: TeamLocation) => void;
-  onAssistantChange: (assistant: boolean) => void;
 }) {
   const { t } = useTranslation('launcher');
   return (
@@ -1110,31 +1101,6 @@ function TeamOptions({
           })}
         </div>
       </div>
-      <div className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-warm-subtle)] text-[var(--accent)]">
-          <BrainIcon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1 text-sm font-medium text-[var(--ink)]" id="new-team-assistant-label">
-          {t('newAgentPanel.team.assistantTitle')}
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={draft.assistant}
-          aria-labelledby="new-team-assistant-label"
-          disabled={disabled}
-          onClick={() => onAssistantChange(!draft.assistant)}
-          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60 ${
-            draft.assistant ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-          }`}
-        >
-          <span
-            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-              draft.assistant ? 'translate-x-5' : 'translate-x-0'
-            }`}
-          />
-        </button>
-      </div>
     </div>
   );
 }
@@ -1152,7 +1118,6 @@ function DetailIntro({
   const iconClass = 'h-4 w-4';
 
   if (draft.kind === 'team') {
-    if (draft.assistant) return null;
     const adopting = draft.location === 'existing' && !!draft.folderPath;
     const instructionFile = adopting && detected ? detectProjectInstructionFile(detected) : null;
     if (!instructionFile) return null;

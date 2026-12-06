@@ -617,11 +617,16 @@
     },
     "panel": {
       "title": "Agent Settings",
+      "teamTitle": "Team Settings",
       "tabs": {
         "general": "General",
         "systemPrompts": "System Prompt",
         "introduction": "Guide",
-        "skills": "Plugins"
+        "skills": "Plugins",
+        "teamOverview": "Overview & Directory",
+        "teamSoul": "Team Soul",
+        "employees": "Employees",
+        "teamPlugins": "Team Plugins"
       },
       "unsavedWarning": "Save or cancel editing first",
       "backToList": "Back to list",
@@ -893,11 +898,44 @@
     "general": {
       "missingWorkspace": "Project configuration not found",
       "basicsTitle": "Basic Settings",
+      "overviewTitle": "Overview & Directory",
       "proactiveTitle": "Proactive Agent Mode",
+      "heartbeatAndMemoryTitle": "Heartbeat & Memory Evolution",
       "proactiveDescription": "Enable heartbeat, nightly memory updates, and long-term memory evolution together so AI can continuously maintain this project.",
       "enabled": "Proactive Agent Mode enabled",
       "disabled": "Proactive Agent Mode disabled",
+      "heartbeatAndMemoryEnabled": "Heartbeat & Memory Evolution enabled",
+      "heartbeatAndMemoryDisabled": "Heartbeat & Memory Evolution disabled",
       "operationFailed": "Operation failed"
+    },
+    "teamSoul": {
+      "tabs": {
+        "team": "TEAM.md",
+        "soul": "SOUL.md",
+        "memory": "MEMORY.md"
+      },
+      "ownerProfileButton": "Owner Profile (USER.md)",
+      "backToSoul": "Back to Team Soul",
+      "openFile": "Open file",
+      "ownerProfileEmpty": "No global owner profile yet",
+      "saveSuccess": "Saved {{file}}"
+    },
+    "employees": {
+      "title": "Employees",
+      "add": "Add Employee",
+      "createTitle": "New Employee",
+      "editTitle": "Edit Employee",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Engineer",
+      "roleTitleLabel": "Role Title",
+      "roleTitlePlaceholder": "Optional, e.g. Architect",
+      "providerLabel": "Provider",
+      "inheritTeam": "Team default",
+      "empty": "No employees yet",
+      "created": "Employee created",
+      "updated": "Employee updated",
+      "deleteTitle": "Delete Employee",
+      "deleteMessage": "Delete employee \"{{name}}\"?"
     },
     "basics": {
       "basicInfo": "Basic info",

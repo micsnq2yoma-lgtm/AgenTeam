@@ -14,8 +14,8 @@ import { dismissTopmost } from '@/utils/closeLayer';
 
 import { CUSTOM_EVENTS } from '../../shared/constants';
 import { useToast } from '@/components/Toast';
-import SystemPromptsPanel from './SystemPromptsPanel';
-import type { SystemPromptsPanelRef } from './SystemPromptsPanel';
+import TeamSoulPanel from './TeamSoulPanel';
+import type { TeamSoulPanelRef } from './TeamSoulPanel';
 import SkillDetailPanel from './SkillDetailPanel';
 import type { SkillDetailPanelRef } from './SkillDetailPanel';
 import CommandDetailPanel from './CommandDetailPanel';
@@ -23,9 +23,8 @@ import type { CommandDetailPanelRef } from './CommandDetailPanel';
 import WorkspaceAgentsList from './WorkspaceAgentsList';
 import AgentDetailPanel from './AgentDetailPanel';
 import type { AgentDetailPanelRef } from './AgentDetailPanel';
-import IntroductionPanel from './IntroductionPanel';
-import type { IntroductionPanelRef } from './IntroductionPanel';
 import { WorkspaceGeneralTab } from './AgentSettings';
+import TeamEmployeesTab from './AgentSettings/TeamEmployeesTab';
 import { WorkspacePluginsTab } from '@/features/plugins/WorkspacePluginsTab';
 import type { CapabilityInitialSelect } from '../../shared/skillsTypes';
 import type { ChannelType } from '../../shared/types/agent';
@@ -50,7 +49,7 @@ interface WorkspaceConfigPanelProps {
     onInitialAddChannelPlatformConsumed?: () => void;
 }
 
-export type Tab = 'general' | 'system-prompts' | 'introduction' | 'skills' | 'agent';
+export type Tab = 'general' | 'team-soul' | 'employees' | 'skills' | 'system-prompts' | 'introduction' | 'agent';
 type DetailView =
     | { type: 'none' }
     | { type: 'skill'; name: string; scope: 'user' | 'project'; isNewSkill?: boolean }
@@ -73,14 +72,14 @@ function detailViewForSelect(select: CapabilityInitialSelect | undefined): Detai
     }
 }
 
-const TAB_ITEMS: { key: Tab; labelKey: string }[] = [
-    { key: 'general', labelKey: 'agentSettings.panel.tabs.general' },
-    { key: 'system-prompts', labelKey: 'agentSettings.panel.tabs.systemPrompts' },
-    { key: 'introduction', labelKey: 'agentSettings.panel.tabs.introduction' },
-    { key: 'skills', labelKey: 'agentSettings.panel.tabs.skills' },
+const TAB_ITEMS: { key: 'general' | 'team-soul' | 'employees' | 'skills'; labelKey: string }[] = [
+    { key: 'general', labelKey: 'agentSettings.panel.tabs.teamOverview' },
+    { key: 'team-soul', labelKey: 'agentSettings.panel.tabs.teamSoul' },
+    { key: 'employees', labelKey: 'agentSettings.panel.tabs.employees' },
+    { key: 'skills', labelKey: 'agentSettings.panel.tabs.teamPlugins' },
 ];
 
-export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: externalRefreshKey = 0, initialTab, initialSelect, onRequestInit, initialAddChannelPlatform, onInitialAddChannelPlatformConsumed }: WorkspaceConfigPanelProps) {
+export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: externalRefreshKey = 0, initialTab, initialSelect, initialAddChannelPlatform, onInitialAddChannelPlatformConsumed }: WorkspaceConfigPanelProps) {
     const { t } = useTranslation('settings');
     const toast = useToast();
     // Stabilize toast reference to avoid unnecessary effect re-runs
@@ -91,9 +90,14 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
         toastRef.current = toast;
     }, [toast]);
 
-    // Map legacy 'agent' tab to 'general' for backward compat (Settings page passes 'agent')
-    const resolvedInitialTab: Tab = initialTab === 'agent' ? 'general' : (initialTab ?? 'general');
-    const [activeTab, setActiveTab] = useState<Tab>(resolvedInitialTab);
+    // Map legacy tab names for backward compatibility
+    const resolvedInitialTab: 'general' | 'team-soul' | 'employees' | 'skills' =
+        initialTab === 'agent' || !initialTab
+            ? 'general'
+            : initialTab === 'system-prompts' || initialTab === 'introduction'
+                ? 'team-soul'
+                : initialTab;
+    const [activeTab, setActiveTab] = useState<'general' | 'team-soul' | 'employees' | 'skills'>(resolvedInitialTab);
     // Lazy-init from initialSelect — overlay re-mounts on each open, so first-mount
     // capture is enough; the user cannot trigger a second "设置" while the overlay
     // is up (it grabs focus via OverlayBackdrop).
@@ -104,18 +108,14 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
     const refreshKey = externalRefreshKey + internalRefreshKey;
 
     // Refs for checking editing state
-    const systemPromptsRef = useRef<SystemPromptsPanelRef>(null);
-    const introductionRef = useRef<IntroductionPanelRef>(null);
+    const teamSoulRef = useRef<TeamSoulPanelRef>(null);
     const skillDetailRef = useRef<SkillDetailPanelRef>(null);
     const commandDetailRef = useRef<CommandDetailPanelRef>(null);
     const agentDetailRef = useRef<AgentDetailPanelRef>(null);
 
     // Check if any component is in editing mode
     const isAnyEditing = useCallback(() => {
-        if (activeTab === 'system-prompts' && systemPromptsRef.current?.isEditing()) {
-            return true;
-        }
-        if (activeTab === 'introduction' && introductionRef.current?.isEditing()) {
+        if (activeTab === 'team-soul' && teamSoulRef.current?.isEditing()) {
             return true;
         }
         if (detailView.type === 'skill' && skillDetailRef.current?.isEditing()) {
@@ -214,7 +214,7 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
     }, [handleItemDeleted]);
 
     // Handle tab switch with editing check
-    const handleTabSwitch = useCallback((tab: Tab) => {
+    const handleTabSwitch = useCallback((tab: 'general' | 'team-soul' | 'employees' | 'skills') => {
         if (isAnyEditing()) {
             toastRef.current.warning(t('agentSettings.panel.unsavedWarning'));
             return;
@@ -245,7 +245,7 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--button-dark-bg)] shadow">
                             <SlidersIcon className="h-4 w-4 text-[var(--button-dark-text)]" />
                         </div>
-                        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('agentSettings.panel.title')}</h2>
+                        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('agentSettings.panel.teamTitle')}</h2>
                     </div>
 
                     {/* Tab switcher — left-aligned after title (only in list view) */}
@@ -296,11 +296,11 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
                                     onInitialAddChannelPlatformConsumed={onInitialAddChannelPlatformConsumed}
                                 />
                             )}
-                            {activeTab === 'system-prompts' && (
-                                <SystemPromptsPanel ref={systemPromptsRef} agentDir={agentDir} onRequestInit={onRequestInit} />
+                            {activeTab === 'team-soul' && (
+                                <TeamSoulPanel ref={teamSoulRef} agentDir={agentDir} />
                             )}
-                            {activeTab === 'introduction' && (
-                                <IntroductionPanel ref={introductionRef} agentDir={agentDir} />
+                            {activeTab === 'employees' && (
+                                <TeamEmployeesTab agentDir={agentDir} />
                             )}
                             {activeTab === 'skills' && (
                                 <div className="h-full overflow-auto">
