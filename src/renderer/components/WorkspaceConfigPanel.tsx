@@ -16,7 +16,6 @@ import { CUSTOM_EVENTS } from '../../shared/constants';
 import { useToast } from '@/components/Toast';
 import SystemPromptsPanel from './SystemPromptsPanel';
 import type { SystemPromptsPanelRef } from './SystemPromptsPanel';
-import SkillsCommandsList from './SkillsCommandsList';
 import SkillDetailPanel from './SkillDetailPanel';
 import type { SkillDetailPanelRef } from './SkillDetailPanel';
 import CommandDetailPanel from './CommandDetailPanel';
@@ -27,6 +26,7 @@ import type { AgentDetailPanelRef } from './AgentDetailPanel';
 import IntroductionPanel from './IntroductionPanel';
 import type { IntroductionPanelRef } from './IntroductionPanel';
 import { WorkspaceGeneralTab } from './AgentSettings';
+import { WorkspacePluginsTab } from '@/features/plugins/WorkspacePluginsTab';
 import type { CapabilityInitialSelect } from '../../shared/skillsTypes';
 import type { ChannelType } from '../../shared/types/agent';
 
@@ -187,10 +187,6 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
         setDetailView({ type: 'skill', name, scope, isNewSkill });
     }, []);
 
-    const handleSelectCommand = useCallback((name: string, scope: 'user' | 'project') => {
-        setDetailView({ type: 'command', name, scope });
-    }, []);
-
     const handleSelectAgent = useCallback((name: string, scope: 'user' | 'project', isNewAgent?: boolean) => {
         setDetailView({ type: 'agent', name, scope, isNewAgent });
     }, []);
@@ -308,12 +304,10 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
                             )}
                             {activeTab === 'skills' && (
                                 <div className="h-full overflow-auto">
-                                    <SkillsCommandsList
-                                        scope="project"
+                                    <WorkspacePluginsTab
                                         agentDir={agentDir}
-                                        onSelectSkill={handleSelectSkill}
-                                        onSelectCommand={handleSelectCommand}
                                         refreshKey={refreshKey}
+                                        onSelectLocalSkill={handleSelectSkill}
                                     />
                                     <WorkspaceAgentsList
                                         scope="project"

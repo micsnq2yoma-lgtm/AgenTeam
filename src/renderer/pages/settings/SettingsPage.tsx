@@ -22,7 +22,6 @@ import {
   CloseIcon,
   AlertIcon,
   GlobeIcon,
-  ExternalIcon as ExternalLinkIcon,
   PlayIcon,
 } from '@/components/icons';
 import { ExternalLink } from '@/components/ExternalLink';
@@ -51,7 +50,6 @@ import { useToast } from '@/components/Toast';
 import CustomSelect from '@/components/CustomSelect';
 import { GroupedModelList, groupModelRows } from '@/components/GroupedModelList';
 import { UnifiedLogsPanel } from '@/components/UnifiedLogsPanel';
-import GlobalPluginsPanel from '@/components/GlobalPluginsPanel';
 import CronTaskDebugPanel from '@/components/dev/CronTaskDebugPanel';
 import ProxyScopeDialog from '@/components/ProxyScopeDialog';
 import { EgressRestrictionSettings, useEgressRestrictionEnabled } from '@/components/EgressRestriction';
@@ -76,7 +74,6 @@ import {
   type Provider,
   type McpServerDefinition,
   type McpServerType,
-  type McpEnableError,
   isVerifyExpired,
   SUBSCRIPTION_PROVIDER_ID,
   PROXY_DEFAULTS,
@@ -92,9 +89,6 @@ import {
 } from '@/config/types';
 import {
   getAllMcpServers,
-  getEnabledMcpServerIds,
-  applyMcpServerAvailabilityToggle,
-  toggleMcpServerEnabled,
   addCustomMcpServer,
   deleteCustomMcpServer,
   saveMcpServerArgs,
@@ -121,9 +115,8 @@ import {
   unlockDeveloperSection,
   UNLOCK_CONFIG,
 } from '@/utils/developerMode';
-import { dispatchHelperRequest } from '@/utils/dispatchHelperRequest';
 import { isTauriEnvironment } from '@/utils/browserMock';
-import { getPlatform } from '@/analytics/device';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import BugReportOverlay from '@/components/BugReportOverlay';
 import SettingsHelperInbox from '@/components/SettingsHelperInbox';
 import ShortcutRecorder from '@/components/ShortcutRecorder';
@@ -176,9 +169,7 @@ import { MarkdownReadingSizeControl } from './components/MarkdownReadingSizeCont
 import { ThemePresetSelect } from './components/ThemePresetSelect';
 import { useResolvedTheme } from '@/theme';
 import {
-  MANAGED_BROWSER_MCP_ID,
   hasUserEditableMcpSettings,
-  isBrowserResourceReady,
   selectLatestBrowserResourceStatus,
   shouldAutoMaintainBrowserResource,
   splitStandardPlaywrightProfileArgs,
@@ -196,11 +187,10 @@ import type {
 import CustomProviderDialog from './components/CustomProviderDialog';
 import { useSettingsNavigation } from './hooks/useSettingsNavigation';
 import { SettingsSidebar } from './components/SettingsSidebar';
-import { SkillsAgentsSection } from './sections/SkillsAgentsSection';
 import { ProviderDefaultsSection } from './sections/ProviderDefaultsSection';
-import { ToolboxSection } from './sections/ToolboxSection';
 import { ExternalCliSettingsSection } from './sections/ExternalCliSettingsSection';
 import { MailAccountsSection } from './sections/MailAccountsSection';
+import { PluginsHubPage } from '@/features/plugins/PluginsHubPage';
 import codexModelSelectorOnboarding from '@/assets/onboarding/codex-model-selector.png';
 
 type ManagedCodexLoginStatus =
@@ -325,7 +315,6 @@ export default function Settings({
   navigationNonce,
   initialMcpId,
   initialOfficialToolId,
-  initialSelect,
   onSectionChange,
   isActive,
   updateReady: propUpdateReady,
@@ -858,20 +847,11 @@ export default function Settings({
 
   // MCP state
   const [mcpServers, setMcpServersState] = useState<McpServerDefinition[]>([]);
-  const [mcpEnabledIds, setMcpEnabledIds] = useState<string[]>([]);
-  const [mcpEnabling, setMcpEnabling] = useState<Record<string, boolean>>({}); // Loading state for enable toggle
   const [browserResourceStatus, setBrowserResourceStatus] =
     useState<BrowserResourceStatus | null>(null);
   const browserResourceOperationRef = useRef(false);
   const [showMcpForm, setShowMcpForm] = useState(false);
   const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
-  // Dialog state for runtime not found
-  const [runtimeDialog, setRuntimeDialog] = useState<{
-    show: boolean;
-    runtimeName?: string;
-    downloadUrl?: string;
-    command?: string;
-  }>({ show: false });
 
   const acceptBrowserResourceStatus = useCallback(
     (incoming: BrowserResourceStatus) => {
@@ -942,53 +922,6 @@ export default function Settings({
     [providers, apiKeys, providerVerifyStatus],
   );
 
-  const handleAiInstallRuntime = useCallback(() => {
-    const { runtimeName, command, downloadUrl } = runtimeDialog;
-    setRuntimeDialog({ show: false });
-
-    const platform = getPlatform();
-    const osName = platform.startsWith('darwin')
-      ? 'macOS'
-      : platform.startsWith('windows')
-        ? 'Windows'
-        : platform.startsWith('linux')
-          ? 'Linux'
-          : platform;
-
-    const prompt = [
-      `## 依赖安装请求`,
-      ``,
-      `用户尝试启用一个 MCP 服务，但系统缺少必要的运行环境。`,
-      ``,
-      `- **缺少的运行环境**: ${runtimeName || command || '未知'}`,
-      `- **缺少的命令**: \`${command || '未知'}\``,
-      ...(downloadUrl ? [`- **官方下载地址**: ${downloadUrl}`] : []),
-      `- **操作系统**: ${osName}`,
-      ``,
-      `请帮助用户安装 \`${command}\`，安装完成后告知用户回到设置页面重新启用 MCP 服务。`,
-    ].join('\n');
-
-    // Don't pass providerId/model — the LAUNCH_BUG_REPORT handler will fall
-    // through to the helper Agent's persisted (providerId, model), matching
-    // the user's intent that "summon helper" always opens with the helper
-    // Agent's workspace settings, not whatever provider this dialog could
-    // find first.
-    dispatchHelperRequest({
-      description: prompt,
-      appVersion,
-      assistantEntry: 'settings',
-    });
-  }, [runtimeDialog, appVersion]);
-
-  // Track which MCP servers need configuration (missing required fields)
-  const [mcpNeedsConfig, setMcpNeedsConfig] = useState<Record<string, boolean>>(
-    {},
-  );
-
-  // Official AgenTeam CLI tools shown in the same Toolbox list as MCP.
-  const [officialToolEnabling, setOfficialToolEnabling] = useState<
-    Record<string, boolean>
-  >({});
   const [visionToolSettingsOpen, setVisionToolSettingsOpen] = useState(false);
   const [visionToolEnableAfterSave, setVisionToolEnableAfterSave] =
     useState(false);
@@ -1237,10 +1170,6 @@ export default function Settings({
       setManagedCodexDetailsOpen(false);
       return true;
     }
-    if (runtimeDialog.show) {
-      setRuntimeDialog((prev) => ({ ...prev, show: false }));
-      return true;
-    }
     if (editingProvider) {
       setEditingProvider(null);
       return true;
@@ -1285,31 +1214,13 @@ export default function Settings({
     return false;
   }, 50);
 
-  // Check which MCP servers need configuration (missing required fields)
-  const checkMcpConfigStatus = async (servers: McpServerDefinition[]) => {
-    const needs: Record<string, boolean> = {};
-    for (const server of servers) {
-      if (server.requiresConfig && server.requiresConfig.length > 0) {
-        const savedEnv = await getMcpServerEnv(server.id);
-        const missing = server.requiresConfig.some(
-          (key) => !savedEnv?.[key]?.trim(),
-        );
-        if (missing) needs[server.id] = true;
-      }
-    }
-    setMcpNeedsConfig(needs);
-  };
-
   // Load MCP config on mount
   useEffect(() => {
     if (mode !== 'capabilities') return;
     const loadMcp = async () => {
       try {
         const servers = await getAllMcpServers();
-        const enabledIds = await getEnabledMcpServerIds();
         setMcpServersState(servers);
-        setMcpEnabledIds(enabledIds);
-        await checkMcpConfigStatus(servers);
       } catch (err) {
         console.error('[Settings] Failed to load MCP config:', err);
       }
@@ -1330,10 +1241,7 @@ export default function Settings({
     void (async () => {
       try {
         const servers = await getAllMcpServers();
-        const enabledIds = await getEnabledMcpServerIds();
         setMcpServersState(servers);
-        setMcpEnabledIds(enabledIds);
-        await checkMcpConfigStatus(servers);
       } catch (err) {
         console.warn(
           '[Settings] Failed to reload MCP servers on activation:',
@@ -1342,99 +1250,6 @@ export default function Settings({
       }
     })();
   }, [isActive, mode]);
-
-  // Toggle MCP server enabled status
-  // For preset MCP (npx): warmup bun cache
-  // For custom MCP: check if command exists
-  const handleMcpToggle = async (
-    server: McpServerDefinition,
-    enabled: boolean,
-  ) => {
-    if (!enabled) {
-      // Just disable
-      await toggleMcpServerEnabled(server.id, false, false);
-      setMcpEnabledIds((prev) =>
-        applyMcpServerAvailabilityToggle(prev, server.id, false, false),
-      );
-      toast.success(tSettings('toolbox.toasts.mcpDisabled'));
-      return;
-    }
-
-    if (
-      server.id === MANAGED_BROWSER_MCP_ID &&
-      !isBrowserResourceReady(browserResourceStatus)
-    ) {
-      toast.error(tSettings('toolbox.browserResource.installFirst'));
-      return;
-    }
-
-    // Validate required config before enabling (e.g., API keys)
-    if (server.requiresConfig && server.requiresConfig.length > 0) {
-      const savedEnv = await getMcpServerEnv(server.id);
-      const missingKeys = server.requiresConfig.filter(
-        (key) => !savedEnv?.[key]?.trim(),
-      );
-      if (missingKeys.length > 0) {
-        toast.error(
-          tSettings('toolbox.toasts.configureServerFirst', {
-            name: server.name,
-          }),
-        );
-        // Auto-open settings dialog for convenience
-        handleEditBuiltinMcp(server);
-        return;
-      }
-    }
-
-    // Set loading state
-    setMcpEnabling((prev) => ({ ...prev, [server.id]: true }));
-
-    try {
-      // Call enable API to validate/warmup
-      const result = await apiPostJson<{
-        success: boolean;
-        error?: McpEnableError;
-      }>('/api/mcp/enable', { server });
-
-      if (result.success) {
-        // Enable the MCP
-        const browserReady = isBrowserResourceReady(browserResourceStatus);
-        await toggleMcpServerEnabled(server.id, true, browserReady);
-        setMcpEnabledIds((prev) =>
-          applyMcpServerAvailabilityToggle(prev, server.id, true, browserReady),
-        );
-
-        toast.success(tSettings('toolbox.toasts.mcpEnabled'));
-      } else if (result.error) {
-        // Handle different error types
-        if (
-          result.error.type === 'command_not_found' &&
-          result.error.downloadUrl
-        ) {
-          // Show dialog for runtime not found
-          setRuntimeDialog({
-            show: true,
-            runtimeName: result.error.runtimeName,
-            downloadUrl: result.error.downloadUrl,
-            command: result.error.command,
-          });
-        } else {
-          // Show toast for other errors
-          toast.error(
-            result.error.message || tSettings('toolbox.toasts.mcpEnableFailed'),
-          );
-        }
-      }
-    } catch (err) {
-      const errorMsg =
-        err instanceof Error
-          ? err.message
-          : tSettings('toolbox.toasts.mcpEnableFailed');
-      toast.error(errorMsg);
-    } finally {
-      setMcpEnabling((prev) => ({ ...prev, [server.id]: false }));
-    }
-  };
 
   const openOfficialToolSettings = useCallback(
     (tool: OfficialToolDefinition, enableAfterSave = false) => {
@@ -1484,7 +1299,6 @@ export default function Settings({
         return;
       }
 
-      setOfficialToolEnabling((prev) => ({ ...prev, [tool.id]: true }));
       try {
         await atomicModifyConfig((current) => {
           const existing = normalizeOfficialToolIds(
@@ -1496,6 +1310,7 @@ export default function Settings({
           return { ...current, enabledOfficialToolIds: next };
         });
         await refreshConfig();
+        window.dispatchEvent(new CustomEvent('agenteam:plugins-changed'));
         toast.success(
           enabled
             ? tSettings('toolbox.toasts.officialToolEnabled')
@@ -1504,8 +1319,6 @@ export default function Settings({
       } catch (err) {
         console.error('[Settings] Failed to toggle official tool:', err);
         toast.error(tSettings('toolbox.toasts.officialToolToggleFailed'));
-      } finally {
-        setOfficialToolEnabling((prev) => ({ ...prev, [tool.id]: false }));
       }
     },
     [
@@ -1723,7 +1536,7 @@ export default function Settings({
       }));
       const servers = await getAllMcpServers();
       setMcpServersState(servers);
-      await checkMcpConfigStatus(servers);
+      window.dispatchEvent(new CustomEvent('agenteam:plugins-changed'));
       setGeminiImageSettings(null);
       toast.success(tSettings('toolbox.toasts.geminiImageSaved'));
     } catch {
@@ -1805,7 +1618,7 @@ export default function Settings({
       }));
       const servers = await getAllMcpServers();
       setMcpServersState(servers);
-      await checkMcpConfigStatus(servers);
+      window.dispatchEvent(new CustomEvent('agenteam:plugins-changed'));
       setEdgeTtsSettings(null);
       toast.success(tSettings('toolbox.toasts.edgeTtsSaved'));
     } catch {
@@ -2258,7 +2071,7 @@ export default function Settings({
       await deleteCustomMcpServer(serverId);
       await refreshConfig();
       setMcpServersState((prev) => prev.filter((s) => s.id !== serverId));
-      setMcpEnabledIds((prev) => prev.filter((id) => id !== serverId));
+      window.dispatchEvent(new CustomEvent('agenteam:plugins-changed'));
 
       // Track mcp_remove event
       track('mcp_remove');
@@ -4609,81 +4422,51 @@ export default function Settings({
       {/* Right content area — h-full ensures height is explicit for WebKit scroll */}
       <div className="h-full min-w-0 flex-1 overflow-y-auto overscroll-contain">
         {mode === 'capabilities' && (
-          <>
-            <header
-              className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-5 px-8 pt-7"
-              data-capabilities-page-header
-            >
-              <div className="min-w-0 flex-1 basis-72">
-                <h1 className="text-xl font-semibold text-[var(--ink)]">
-                  {tSettings('capabilities.title')}
-                </h1>
-              </div>
-            </header>
-            <div
-              className="sticky top-0 z-20 mt-5 border-b border-[var(--line)] bg-[var(--paper)]/95 backdrop-blur-sm"
-              data-capabilities-sticky-tabs
-            >
-              {/* nav px-4 + tab px-4 puts the labels at 32px, the same inset as
-                  the px-8 header and section bodies. */}
-              <nav
-                className="mx-auto flex max-w-4xl gap-1 px-4"
-                role="tablist"
-                aria-label={tSettings('capabilities.navigation')}
-              >
-                {(
-                  [
-                    ['skills', 'capabilities.skills'],
-                    ['plugins', 'capabilities.plugins'],
-                    ['mcp', 'capabilities.tools'],
-                  ] as const
-                ).map(([section, labelKey]) => {
-                  const selected =
-                    section === 'skills'
-                      ? activeSection === 'skills' ||
-                        activeSection === 'sub-agents'
-                      : activeSection === section;
-                  return (
-                    <button
-                      key={section}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setActiveSection(section)}
-                      className={`relative px-4 pb-3 pt-2 text-sm font-medium transition-colors ${
-                        selected
-                          ? 'text-[var(--ink)] after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--accent)]'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {tSettings(labelKey)}
-                    </button>
-                  );
-                })}
-              </nav>
-            </div>
-          </>
-        )}
-        {/* Skills + Sub-Agents section uses wider layout.
-         *  initialSelect is passed unfiltered — each panel's viewStateForSelect
-         *  is the single source of truth for which kinds it accepts. */}
-        {(activeSection === 'skills' || activeSection === 'sub-agents') && (
-          <SkillsAgentsSection initialSelect={initialSelect} />
-        )}
-
-        {/* Plugins section (PRD 0.2.17) — independent tab. Plugins are
-         * version-pinned packages of skills/agents/MCP/hooks; the SDK
-         * does the actual component loading once we hand it the path
-         * via Options.plugins. */}
-        {activeSection === 'plugins' && (
-          <div className="mx-auto max-w-4xl px-8 py-8">
-            <GlobalPluginsPanel />
-          </div>
+          <PluginsHubPage
+            mcpServers={mcpServers}
+            officialEnabledIds={officialEnabledIds}
+            officialToolNeedsConfig={{
+              [IMAGE_UNDERSTANDING_TOOL_ID]: visionToolNeedsConfig,
+            }}
+            browserResourceStatus={browserResourceStatus}
+            onAddCustomMcp={() => {
+              resetMcpForm();
+              setShowMcpForm(true);
+            }}
+            onEditMcp={(server) => {
+              if (server.isBuiltin) {
+                void handleEditBuiltinMcp(server);
+              } else {
+                handleEditMcp(server);
+              }
+            }}
+            onToggleOfficialTool={(toolId, enabled) => {
+              const tool = TOGGLEABLE_OFFICIAL_TOOLS.find((item) => item.id === toolId);
+              if (tool) {
+                return handleOfficialToolToggle(tool, enabled);
+              }
+              return undefined;
+            }}
+            onOpenOfficialToolSettings={(toolId) => {
+              const tool = TOGGLEABLE_OFFICIAL_TOOLS.find((item) => item.id === toolId);
+              if (tool) {
+                openOfficialToolSettings(tool);
+              }
+            }}
+            onInstallBrowserResource={() => {
+              void runBrowserResourceInstall();
+            }}
+            onNavigateSettingsSection={(section) => {
+              window.dispatchEvent(
+                new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section } }),
+              );
+            }}
+          />
         )}
 
         {/* Bot Platform Registry (formerly Agent / IM Bot) */}
         {/* Usage Stats section */}
-        {activeSection === 'usage-stats' && (
+        {mode === 'settings' && activeSection === 'usage-stats' && (
           <div className="mx-auto max-w-4xl px-8 py-8">
             <UsageStatsPanel />
           </div>
@@ -4876,41 +4659,9 @@ export default function Settings({
           </div>
         )}
 
-        {/* 工具箱 section（原 MCP tab 原位改造，PRD 0.2.36：section id 保持 'mcp' 深链接零迁移）。
-                    纵向两分区：MCP（现状内容）+ CLI 工具（注册表）。视觉以
-                    specs/playgrounds/toolbox_settings_tab.html 定稿版为准。 */}
-        {activeSection === 'mcp' && (
-          <ToolboxSection
-            cliToolRegistryEnabled={config.cliToolRegistryEnabled}
-            mcpServers={mcpServers}
-            mcpEnabledIds={mcpEnabledIds}
-            mcpEnabling={mcpEnabling}
-            mcpNeedsConfig={mcpNeedsConfig}
-            officialTools={TOGGLEABLE_OFFICIAL_TOOLS}
-            officialEnabledIds={officialEnabledIds}
-            officialToolEnabling={officialToolEnabling}
-            officialToolNeedsConfig={{
-              [IMAGE_UNDERSTANDING_TOOL_ID]: visionToolNeedsConfig,
-            }}
-            browserResourceStatus={browserResourceStatus}
-            onAddMcp={() => {
-              resetMcpForm();
-              setShowMcpForm(true);
-            }}
-            onEditMcp={handleEditMcp}
-            onEditBuiltinMcp={handleEditBuiltinMcp}
-            onToggleMcp={handleMcpToggle}
-            onEditOfficialTool={openOfficialToolSettings}
-            onToggleOfficialTool={handleOfficialToolToggle}
-            onInstallBrowserResource={() => {
-              void runBrowserResourceInstall();
-            }}
-          />
-        )}
-
         {/* Other sections use narrower layout */}
         <div
-          className={`mx-auto max-w-xl px-8 py-8 ${['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network', 'mail-accounts'].includes(activeSection) ? 'hidden' : ''}`}
+          className={`mx-auto max-w-xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network', 'mail-accounts'].includes(activeSection) ? 'hidden' : ''}`}
         >
           {activeSection === 'shortcuts' && (
             <div className="space-y-6">
@@ -9348,61 +9099,6 @@ export default function Settings({
               >
                 {tSettings('providers.custom.delete')}
               </button>
-            </div>
-          </div>
-        </OverlayBackdrop>
-      )}
-
-      {/* Runtime not found dialog */}
-      {runtimeDialog.show && (
-        <OverlayBackdrop
-          onClose={() => setRuntimeDialog({ show: false })}
-          className="z-50"
-        >
-          <div className="mx-4 w-full max-w-sm rounded-2xl bg-[var(--paper-elevated)] p-6 shadow-xl">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--warning-bg)]">
-                <AlertIcon className="h-5 w-5 text-[var(--warning)]" />
-              </div>
-              <h3 className="flex-1 text-lg font-semibold text-[var(--ink)]">
-                {tSettings('toolbox.dialogs.runtimeMissing.title')}
-              </h3>
-              <button
-                onClick={() => setRuntimeDialog({ show: false })}
-                aria-label={tSettings('toolbox.dialogs.runtimeMissing.close')}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-4 text-sm text-[var(--ink-muted)]">
-              {tSettings('toolbox.dialogs.runtimeMissing.descriptionPrefix')}{' '}
-              <span className="font-medium text-[var(--ink)]">
-                {runtimeDialog.runtimeName}
-              </span>{' '}
-              {tSettings('toolbox.dialogs.runtimeMissing.descriptionSuffix')}
-            </p>
-            <div className="mt-6 flex gap-3">
-              <div
-                className="flex-1"
-                onClick={() => setRuntimeDialog({ show: false })}
-              >
-                <ExternalLink
-                  href={runtimeDialog.downloadUrl || '#'}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--line)] px-4 py-2.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)]"
-                >
-                  {tSettings('toolbox.dialogs.runtimeMissing.downloadOfficial')}
-                  <ExternalLinkIcon className="h-3.5 w-3.5" />
-                </ExternalLink>
-              </div>
-              {showAiInstallButton && (
-                <button
-                  onClick={handleAiInstallRuntime}
-                  className="flex-1 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)]"
-                >
-                  {tSettings('toolbox.dialogs.runtimeMissing.askHelperInstall')}
-                </button>
-              )}
             </div>
           </div>
         </OverlayBackdrop>

@@ -1,7 +1,7 @@
 {
   "capabilities": {
-    "title": "技能与工具",
-    "navigation": "能力分类",
+    "title": "插件",
+    "navigation": "插件视图",
     "skills": "技能",
     "plugins": "插件",
     "tools": "工具"
@@ -621,7 +621,7 @@
         "general": "通用",
         "systemPrompts": "系统提示词",
         "introduction": "使用指南",
-        "skills": "技能 Skills"
+        "skills": "插件"
       },
       "unsavedWarning": "请先保存或取消编辑",
       "backToList": "返回列表",
@@ -1922,7 +1922,68 @@
     }
   },
   "plugins": {
-    "title": "插件 Plugins",
+    "title": "插件",
+    "hub": {
+      "tabsAria": "插件视图",
+      "tabs": {
+        "installed": "已安装",
+        "discover": "发现"
+      },
+      "searchPlaceholder": "搜索插件...",
+      "addButton": "添加",
+      "addMenu": {
+        "fromUrl": "从链接或 GitHub 安装",
+        "fromLocal": "导入本地文件夹或压缩包",
+        "customService": "自定义服务 (高级)"
+      },
+      "localSourcePlaceholder": "/Users/me/my-plugin · C:\\dev\\my-plugin · plugin.zip",
+      "systemBadge": "系统底座",
+      "configure": "配置",
+      "configureFeatureAria": "配置 {{name}}",
+      "togglePluginAria": "切换 {{name}}",
+      "emptySearch": "没有匹配的插件",
+      "status": {
+        "ready": "已就绪",
+        "needsConfig": "需配置",
+        "error": "异常",
+        "disabled": "已停用"
+      },
+      "browser": {
+        "ready": "浏览器已就绪",
+        "downloading": "正在下载浏览器…",
+        "notInstalled": "未安装浏览器内核",
+        "install": "一键安装"
+      },
+      "scope": {
+        "inherit": "跟随全局",
+        "enabled": "开启",
+        "disabled": "停用"
+      },
+      "drawer": {
+        "close": "关闭",
+        "optionalModules": "可选功能模块",
+        "coreBase": "核心底座 (始终启用)",
+        "configSection": "配置与连接",
+        "projectScope": "生效项目",
+        "advancedComponents": "高级组件",
+        "openFolder": "打开目录",
+        "uninstall": "卸载插件",
+        "uninstallConfirm": "确定卸载「{{name}}」？"
+      }
+    },
+    "workspace": {
+      "localTitle": "本项目本地插件",
+      "addLocal": "新建本地技能",
+      "localEmpty": "暂无项目本地插件",
+      "overridesTitle": "本项目特例覆写",
+      "addOverride": "添加特例",
+      "overridesEmpty": "全部沿用全局插件配置",
+      "enableHere": "仅本项目开启",
+      "disableHere": "仅本项目停用",
+      "overriddenEnabled": "已覆写：开启",
+      "overriddenDisabled": "已覆写：停用",
+      "resetOverride": "恢复默认"
+    },
     "installButton": "安装插件",
     "loading": "加载中…",
     "emptyTitle": "还没有插件",

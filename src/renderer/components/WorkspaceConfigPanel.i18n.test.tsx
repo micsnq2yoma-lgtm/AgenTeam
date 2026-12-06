@@ -93,8 +93,8 @@ vi.mock('./AgentDetailPanel', async () => {
   };
 });
 
-vi.mock('./SkillsCommandsList', () => ({
-  default: () => <div />,
+vi.mock('@/features/plugins/WorkspacePluginsTab', () => ({
+  WorkspacePluginsTab: () => <div data-testid="workspace-plugins-tab" />,
 }));
 
 vi.mock('./WorkspaceAgentsList', () => ({
@@ -191,7 +191,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'System Prompt' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Skills' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Plugins' })).toBeInTheDocument();
 
     expect(screen.getByText('Basic Settings')).toBeInTheDocument();
     expect(screen.getByText('Runtime')).toBeInTheDocument();

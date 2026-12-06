@@ -47,7 +47,15 @@ interface OAuthStatusResponse {
   hasManualConfig?: boolean;
 }
 
-export default function PluginMarketplaceSection() {
+export default function PluginMarketplaceSection({
+  searchQuery = '',
+  compact = false,
+  onCatalogChanged,
+}: {
+  searchQuery?: string;
+  compact?: boolean;
+  onCatalogChanged?: () => void;
+} = {}) {
   const { t, i18n } = useTranslation('settings');
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -172,6 +180,7 @@ export default function PluginMarketplaceSection() {
     try {
       await installMarketplaceMcpServer(toMcpServerDefinition(plugin, i18n.language));
       await refreshConfig();
+      onCatalogChanged?.();
       toastRef.current.success(t('plugins.marketplace.toasts.installed', { name: plugin.displayName }));
     } catch (err) {
       toastRef.current.error(err instanceof Error ? err.message : t('plugins.marketplace.errors.install'));
@@ -182,7 +191,7 @@ export default function PluginMarketplaceSection() {
     if (plugin.authentication === 'ON_INSTALL') {
       connect(plugin);
     }
-  }, [connect, i18n.language, refreshConfig, t]);
+  }, [connect, i18n.language, onCatalogChanged, refreshConfig, t]);
 
   const uninstall = useCallback(async (plugin: MarketplacePlugin) => {
     const serverId = marketplaceMcpServerId(plugin.name);
@@ -203,6 +212,7 @@ export default function PluginMarketplaceSection() {
       if (!resp.ok) throw new Error(t('plugins.marketplace.errors.revoke'));
       await deleteCustomMcpServer(serverId);
       await refreshConfig();
+      onCatalogChanged?.();
       setOauthConnected(prev => {
         const next = { ...prev };
         delete next[serverId];
@@ -215,7 +225,7 @@ export default function PluginMarketplaceSection() {
     } finally {
       setBusy(null);
     }
-  }, [connecting, refreshConfig, stopPolling, t]);
+  }, [connecting, onCatalogChanged, refreshConfig, stopPolling, t]);
 
   const approveTools = useCallback(async (serverId: string, names: readonly string[]) => {
     const pending = baselines[serverId]?.pending ?? {};
@@ -237,34 +247,57 @@ export default function PluginMarketplaceSection() {
     }
   }, [baselines, refreshConfig, t]);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visiblePlugins = useMemo(() => {
+    if (!normalizedQuery) return BUILTIN_MARKETPLACE_PLUGINS;
+    return BUILTIN_MARKETPLACE_PLUGINS.filter((plugin) => {
+      const text = marketplaceText(plugin, i18n.language);
+      return (
+        plugin.displayName.toLowerCase().includes(normalizedQuery) ||
+        plugin.name.toLowerCase().includes(normalizedQuery) ||
+        text.shortDescription.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [i18n.language, normalizedQuery]);
+
   return (
-    <section className="space-y-3" aria-labelledby="plugin-marketplace-title">
-      <div className="flex items-baseline justify-between gap-4">
-        <h3 id="plugin-marketplace-title" className="text-base font-semibold text-[var(--ink)]">
-          {t('plugins.marketplace.title')}
-        </h3>
-        <span className="text-xs text-[var(--ink-muted)]">
-          {t('plugins.marketplace.count', { count: BUILTIN_MARKETPLACE_PLUGINS.length })}
-        </span>
-      </div>
-      <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-        {t('plugins.marketplace.description')}
-      </p>
-      <div className="grid grid-cols-2 gap-3">
-        {BUILTIN_MARKETPLACE_PLUGINS.map(plugin => (
-          <MarketplaceCard
-            key={plugin.name}
-            plugin={plugin}
-            language={i18n.language}
-            state={stateOf(plugin)}
-            busy={busy === marketplaceMcpServerId(plugin.name)}
-            pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
-            onOpen={() => setDetail(plugin)}
-            onInstall={() => void install(plugin)}
-            onConnect={() => connect(plugin)}
-          />
-        ))}
-      </div>
+    <section className="space-y-3" aria-labelledby={compact ? undefined : 'plugin-marketplace-title'}>
+      {!compact && (
+        <>
+          <div className="flex items-baseline justify-between gap-4">
+            <h3 id="plugin-marketplace-title" className="text-base font-semibold text-[var(--ink)]">
+              {t('plugins.marketplace.title')}
+            </h3>
+            <span className="text-xs text-[var(--ink-muted)]">
+              {t('plugins.marketplace.count', { count: BUILTIN_MARKETPLACE_PLUGINS.length })}
+            </span>
+          </div>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
+            {t('plugins.marketplace.description')}
+          </p>
+        </>
+      )}
+      {visiblePlugins.length === 0 ? (
+        <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-8 text-center text-sm text-[var(--ink-muted)]">
+          {t('plugins.hub.emptySearch')}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          {visiblePlugins.map(plugin => (
+            <MarketplaceCard
+              key={plugin.name}
+              plugin={plugin}
+              language={i18n.language}
+              state={stateOf(plugin)}
+              busy={busy === marketplaceMcpServerId(plugin.name)}
+              pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
+              onOpen={() => setDetail(plugin)}
+              onInstall={() => void install(plugin)}
+              onConnect={() => connect(plugin)}
+            />
+          ))}
+        </div>
+      )}
 
       {detail && (
         <MarketplaceDetailDialog

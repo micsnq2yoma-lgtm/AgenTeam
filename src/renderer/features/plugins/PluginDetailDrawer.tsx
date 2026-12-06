@@ -1,0 +1,537 @@
+import { useCallback, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  FolderOpenIcon,
+  LoaderIcon,
+  LockIcon,
+  SlidersIcon,
+  TrashIcon,
+} from '@/components/icons';
+import ConfirmDialog from '@/components/ConfirmDialog';
+import OverlayBackdrop from '@/components/OverlayBackdrop';
+import { useCloseLayer } from '@/hooks/useCloseLayer';
+import {
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_BROWSER_PLUGIN_ID,
+  resolvePluginOverrideState,
+  type AgentPluginOverrides,
+  type UnifiedPluginFeature,
+  type UnifiedPluginView,
+} from '../../../shared/unifiedPlugin';
+import type { BrowserResourceStatus } from '../../../shared/browserTools';
+import type { McpServerDefinition } from '@/config/types';
+import {
+  FeatureIcon,
+  PLUGIN_STATUS_DOT_CLASS,
+  PLUGIN_STATUS_TEXT_CLASS,
+  PluginAvatar,
+  PluginSwitch,
+} from './pluginVisuals';
+
+export interface WorkspaceScopeOption {
+  id: string;
+  agentId: string;
+  name: string;
+  pluginOverrides?: AgentPluginOverrides;
+}
+
+export interface PluginDetailDrawerProps {
+  plugin: UnifiedPluginView;
+  workspaces: WorkspaceScopeOption[];
+  mcpServers: McpServerDefinition[];
+  browserResourceStatus?: BrowserResourceStatus | null;
+  busy?: boolean;
+  onClose: () => void;
+  onToggleGlobal: (plugin: UnifiedPluginView, enabled: boolean) => void | Promise<void>;
+  onToggleFeature: (feature: UnifiedPluginFeature, enabled: boolean) => void | Promise<void>;
+  onConfigureFeature: (feature: UnifiedPluginFeature) => void;
+  onSetWorkspaceOverride: (
+    pluginId: string,
+    agentId: string,
+    mode: 'inherit' | 'enabled' | 'disabled',
+  ) => void | Promise<void>;
+  onInstallBrowserResource?: () => void;
+  onEditMcp?: (server: McpServerDefinition) => void;
+  onUninstall?: (plugin: UnifiedPluginView) => void | Promise<void>;
+}
+
+export function PluginDetailDrawer({
+  plugin,
+  workspaces,
+  mcpServers,
+  browserResourceStatus,
+  busy = false,
+  onClose,
+  onToggleGlobal,
+  onToggleFeature,
+  onConfigureFeature,
+  onSetWorkspaceOverride,
+  onInstallBrowserResource,
+  onEditMcp,
+  onUninstall,
+}: PluginDetailDrawerProps) {
+  const { t } = useTranslation('settings');
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [workspaceBusyId, setWorkspaceBusyId] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  useCloseLayer(() => {
+    if (confirmUninstall) return false;
+    onClose();
+    return true;
+  }, 260);
+
+  const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
+  const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
+
+  const coreFeatures = useMemo(
+    () => (plugin.features ?? []).filter((f) => f.locked),
+    [plugin.features],
+  );
+  const optionalFeatures = useMemo(
+    () => (plugin.features ?? []).filter((f) => !f.locked),
+    [plugin.features],
+  );
+
+  const linkedMcpServer = useMemo(() => {
+    if (plugin.id.startsWith('mcp:')) {
+      const id = plugin.id.slice('mcp:'.length);
+      return mcpServers.find((server) => server.id === id) ?? null;
+    }
+    for (const mcpId of plugin.capabilities.mcpServers) {
+      const matched = mcpServers.find((server) => server.id === mcpId);
+      if (matched) return matched;
+    }
+    return null;
+  }, [mcpServers, plugin.capabilities.mcpServers, plugin.id]);
+
+  const canUninstall =
+    !isSystemCore &&
+    plugin.origin !== 'official' &&
+    Boolean(onUninstall);
+
+  const hasCapabilities =
+    plugin.capabilities.skills.length > 0 ||
+    plugin.capabilities.commands.length > 0 ||
+    plugin.capabilities.mcpServers.length > 0 ||
+    plugin.capabilities.cliTools.length > 0 ||
+    plugin.capabilities.hooks.length > 0;
+
+  const openInstallPath = useCallback(async () => {
+    const installPath = plugin.developerMeta?.installPath;
+    if (!installPath) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('cmd_open_path_external', {
+        fullPath: installPath,
+        workspace: null,
+      });
+    } catch (err) {
+      console.warn('[PluginDetailDrawer] open folder failed:', err);
+    }
+  }, [plugin.developerMeta?.installPath]);
+
+  const handleOverrideChange = useCallback(
+    async (agentId: string, mode: 'inherit' | 'enabled' | 'disabled') => {
+      setWorkspaceBusyId(agentId);
+      try {
+        await onSetWorkspaceOverride(plugin.id, agentId, mode);
+      } finally {
+        setWorkspaceBusyId(null);
+      }
+    },
+    [onSetWorkspaceOverride, plugin.id],
+  );
+
+  const statusLabelKey =
+    plugin.status === 'ready'
+      ? 'plugins.hub.status.ready'
+      : plugin.status === 'needs_config'
+        ? 'plugins.hub.status.needsConfig'
+        : plugin.status === 'error'
+          ? 'plugins.hub.status.error'
+          : 'plugins.hub.status.disabled';
+
+  const browserDownloading = browserResourceStatus?.state === 'installing';
+  const browserReady = browserResourceStatus?.state === 'ready';
+
+  return createPortal(
+    <>
+      <OverlayBackdrop
+        onClose={onClose}
+        className="z-[250] !items-stretch !justify-end !p-0"
+      >
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label={plugin.name}
+          data-plugin-detail-drawer={plugin.id}
+          onClick={(e) => e.stopPropagation()}
+          className="flex h-full w-[420px] max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl"
+        >
+          {/* Header */}
+          <div className="flex items-start gap-3 border-b border-[var(--line)] px-5 py-4">
+            <PluginAvatar plugin={plugin} size="lg" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h2 className="truncate text-lg font-semibold text-[var(--ink)]">
+                  {plugin.name}
+                </h2>
+                {plugin.version && (
+                  <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                    v{plugin.version}
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 text-xs">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
+                  aria-hidden="true"
+                />
+                <span className={PLUGIN_STATUS_TEXT_CLASS[plugin.status]}>
+                  {t(statusLabelKey)}
+                </span>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {!isSystemCore && (
+                <PluginSwitch
+                  checked={plugin.enabled}
+                  disabled={busy}
+                  ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
+                  onChange={(next) => void onToggleGlobal(plugin, next)}
+                />
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t('plugins.hub.drawer.close')}
+                className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Body */}
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+            {plugin.description && (
+              <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
+                {plugin.description}
+              </p>
+            )}
+
+            {/* AgenTeam System Plugin — optional enhancement modules + readonly core */}
+            {plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID && (
+              <>
+                {optionalFeatures.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                      {t('plugins.hub.drawer.optionalModules')}
+                    </h3>
+                    <div className="space-y-2">
+                      {optionalFeatures.map((feature) => (
+                        <div
+                          key={feature.id}
+                          data-plugin-drawer-feature={feature.id}
+                          className="flex items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-2.5"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--paper-inset)] text-[var(--ink-secondary)]">
+                            <FeatureIcon featureId={feature.id} className="h-4 w-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-[var(--ink)]">
+                                {feature.name}
+                              </span>
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[feature.status]}`}
+                                aria-hidden="true"
+                              />
+                            </div>
+                            <p className="truncate text-xs text-[var(--ink-muted)]">
+                              {feature.description}
+                            </p>
+                          </div>
+                          {feature.configKind && (
+                            <button
+                              type="button"
+                              onClick={() => onConfigureFeature(feature)}
+                              className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                            >
+                              {t('plugins.hub.configure')}
+                            </button>
+                          )}
+                          <PluginSwitch
+                            checked={feature.enabled}
+                            disabled={busy}
+                            ariaLabel={feature.name}
+                            onChange={(next) => void onToggleFeature(feature, next)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {coreFeatures.length > 0 && (
+                  <details className="rounded-xl bg-[var(--paper-elevated)] px-3.5 py-2.5">
+                    <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold text-[var(--ink-muted)]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <LockIcon className="h-3.5 w-3.5" />
+                        {t('plugins.hub.drawer.coreBase', { count: coreFeatures.length })}
+                      </span>
+                      <ChevronDownIcon className="h-3.5 w-3.5" />
+                    </summary>
+                    <ul className="mt-2.5 space-y-2 border-t border-[var(--line-subtle)] pt-2.5">
+                      {coreFeatures.map((feature) => (
+                        <li key={feature.id} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-[var(--ink)]">{feature.name}</span>
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)]" aria-hidden="true" />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </>
+            )}
+
+            {/* Browser resource / settings bridge */}
+            {isBrowser && (
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                  {t('plugins.hub.drawer.configSection')}
+                </h3>
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3">
+                  <div className="flex min-w-0 items-center gap-2 text-sm text-[var(--ink)]">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        browserReady
+                          ? 'bg-[var(--success)]'
+                          : browserDownloading
+                            ? 'bg-[var(--status-running)]'
+                            : 'bg-[var(--warning)]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {browserReady
+                        ? t('plugins.hub.browser.ready')
+                        : browserDownloading
+                          ? t('plugins.hub.browser.downloading')
+                          : t('plugins.hub.browser.notInstalled')}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!browserReady && onInstallBrowserResource && (
+                      <button
+                        type="button"
+                        disabled={browserDownloading}
+                        onClick={onInstallBrowserResource}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--button-primary-bg)] px-2.5 py-1 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+                      >
+                        {browserDownloading && <LoaderIcon className="h-3 w-3 animate-spin" />}
+                        {t('plugins.hub.browser.install')}
+                      </button>
+                    )}
+                    {linkedMcpServer && onEditMcp && (
+                      <button
+                        type="button"
+                        onClick={() => onEditMcp(linkedMcpServer)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+                      >
+                        <SlidersIcon className="h-3.5 w-3.5" />
+                        {t('plugins.hub.configure')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Linked MCP / OAuth / Env config bridge */}
+            {!isBrowser && linkedMcpServer && onEditMcp && (
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                  {t('plugins.hub.drawer.configSection')}
+                </h3>
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3">
+                  <span className="truncate text-sm text-[var(--ink)]">
+                    {linkedMcpServer.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onEditMcp(linkedMcpServer)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+                  >
+                    <SlidersIcon className="h-3.5 w-3.5" />
+                    {t('plugins.hub.configure')}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {/* Project scope overrides (`AgentConfig.pluginOverrides`) */}
+            {!isSystemCore && workspaces.length > 0 && (
+              <section className="space-y-2" data-plugin-scope-section>
+                <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+                  {t('plugins.hub.drawer.projectScope')}
+                </h3>
+                <div className="space-y-1.5">
+                  {workspaces.map((ws) => {
+                    const currentState = resolvePluginOverrideState(plugin.id, ws.pluginOverrides);
+                    const mode: 'inherit' | 'enabled' | 'disabled' = currentState ?? 'inherit';
+                    const isUpdating = workspaceBusyId === ws.agentId;
+                    return (
+                      <div
+                        key={ws.agentId}
+                        data-scope-workspace={ws.agentId}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[var(--paper-elevated)] px-3 py-2"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">
+                          {ws.name}
+                        </span>
+                        <div className="flex shrink-0 items-center rounded-lg bg-[var(--paper-inset)] p-0.5 text-xs">
+                          {(
+                            [
+                              ['inherit', 'plugins.hub.scope.inherit'],
+                              ['enabled', 'plugins.hub.scope.enabled'],
+                              ['disabled', 'plugins.hub.scope.disabled'],
+                            ] as const
+                          ).map(([option, labelKey]) => {
+                            const active = mode === option;
+                            return (
+                              <button
+                                key={option}
+                                type="button"
+                                disabled={isUpdating}
+                                aria-pressed={active}
+                                onClick={() => void handleOverrideChange(ws.agentId, option)}
+                                className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                                  active
+                                    ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
+                                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                {t(labelKey)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Advanced component inventory (collapsed by default) */}
+            {(hasCapabilities || plugin.developerMeta?.installPath) && (
+              <div
+                className="rounded-xl bg-[var(--paper-elevated)] px-3.5 py-2.5"
+                data-plugin-advanced-section
+              >
+                <button
+                  type="button"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((open) => !open)}
+                  className="flex w-full items-center justify-between text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                >
+                  <span>{t('plugins.hub.drawer.advancedComponents')}</span>
+                  <ChevronDownIcon
+                    className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {advancedOpen && (
+                <div className="mt-2.5 space-y-2 border-t border-[var(--line-subtle)] pt-2.5 text-xs">
+                  {plugin.capabilities.skills.length > 0 && (
+                    <div>
+                      <span className="text-[var(--ink-muted)]">Skills: </span>
+                      <span className="font-mono text-[var(--ink)]">
+                        {plugin.capabilities.skills.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {plugin.capabilities.commands.length > 0 && (
+                    <div>
+                      <span className="text-[var(--ink-muted)]">Commands: </span>
+                      <span className="font-mono text-[var(--ink)]">
+                        {plugin.capabilities.commands.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {plugin.capabilities.mcpServers.length > 0 && (
+                    <div>
+                      <span className="text-[var(--ink-muted)]">MCP: </span>
+                      <span className="font-mono text-[var(--ink)]">
+                        {plugin.capabilities.mcpServers.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {plugin.capabilities.cliTools.length > 0 && (
+                    <div>
+                      <span className="text-[var(--ink-muted)]">CLI: </span>
+                      <span className="font-mono text-[var(--ink)]">
+                        {plugin.capabilities.cliTools.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {plugin.developerMeta?.installPath && (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="min-w-0 truncate font-mono text-[var(--ink-muted)]">
+                        {plugin.developerMeta.installPath}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void openInstallPath()}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                      >
+                        <FolderOpenIcon className="h-3.5 w-3.5" />
+                        {t('plugins.hub.drawer.openFolder')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Footer — Uninstall (non-system only) */}
+          {canUninstall && (
+            <div className="flex items-center justify-end border-t border-[var(--line)] px-5 py-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmUninstall(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-[var(--error)] transition-colors hover:bg-[var(--error-bg)] disabled:opacity-50"
+              >
+                <TrashIcon className="h-4 w-4" />
+                {t('plugins.hub.drawer.uninstall')}
+              </button>
+            </div>
+          )}
+        </aside>
+      </OverlayBackdrop>
+
+      {confirmUninstall && onUninstall && (
+        <ConfirmDialog
+          title={t('plugins.uninstall.title', { name: plugin.name })}
+          message={t('plugins.hub.drawer.uninstallConfirm', { name: plugin.name })}
+          confirmText={t('plugins.uninstall.confirm')}
+          confirmVariant="danger"
+          onConfirm={() => {
+            setConfirmUninstall(false);
+            void onUninstall(plugin);
+          }}
+          onCancel={() => setConfirmUninstall(false)}
+        />
+      )}
+    </>,
+    document.body,
+  );
+}

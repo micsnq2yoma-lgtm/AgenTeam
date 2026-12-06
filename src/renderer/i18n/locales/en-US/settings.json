@@ -1,7 +1,7 @@
 {
   "capabilities": {
-    "title": "Skills & Tools",
-    "navigation": "Capability categories",
+    "title": "Plugins",
+    "navigation": "Plugin views",
     "skills": "Skills",
     "plugins": "Plugins",
     "tools": "Tools"
@@ -621,7 +621,7 @@
         "general": "General",
         "systemPrompts": "System Prompt",
         "introduction": "Guide",
-        "skills": "Skills"
+        "skills": "Plugins"
       },
       "unsavedWarning": "Save or cancel editing first",
       "backToList": "Back to list",
@@ -1923,6 +1923,67 @@
   },
   "plugins": {
     "title": "Plugins",
+    "hub": {
+      "tabsAria": "Plugin views",
+      "tabs": {
+        "installed": "Installed",
+        "discover": "Discover"
+      },
+      "searchPlaceholder": "Search plugins...",
+      "addButton": "Add",
+      "addMenu": {
+        "fromUrl": "Install from URL or GitHub",
+        "fromLocal": "Import local folder or archive",
+        "customService": "Custom service (Advanced)"
+      },
+      "localSourcePlaceholder": "/Users/me/my-plugin · C:\\dev\\my-plugin · plugin.zip",
+      "systemBadge": "System",
+      "configure": "Configure",
+      "configureFeatureAria": "Configure {{name}}",
+      "togglePluginAria": "Toggle {{name}}",
+      "emptySearch": "No matching plugins",
+      "status": {
+        "ready": "Ready",
+        "needsConfig": "Needs config",
+        "error": "Error",
+        "disabled": "Disabled"
+      },
+      "browser": {
+        "ready": "Browser ready",
+        "downloading": "Downloading browser…",
+        "notInstalled": "Browser runtime not installed",
+        "install": "Install"
+      },
+      "scope": {
+        "inherit": "Global",
+        "enabled": "On",
+        "disabled": "Off"
+      },
+      "drawer": {
+        "close": "Close",
+        "optionalModules": "Optional modules",
+        "coreBase": "Core base (always on)",
+        "configSection": "Configuration",
+        "projectScope": "Active projects",
+        "advancedComponents": "Advanced components",
+        "openFolder": "Open folder",
+        "uninstall": "Uninstall plugin",
+        "uninstallConfirm": "Uninstall \"{{name}}\"?"
+      }
+    },
+    "workspace": {
+      "localTitle": "Project local plugins",
+      "addLocal": "New local skill",
+      "localEmpty": "No project-local plugins",
+      "overridesTitle": "Project overrides",
+      "addOverride": "Add override",
+      "overridesEmpty": "Using global plugin settings",
+      "enableHere": "Enable here",
+      "disableHere": "Disable here",
+      "overriddenEnabled": "Override: On",
+      "overriddenDisabled": "Override: Off",
+      "resetOverride": "Reset"
+    },
     "installButton": "Install Plugin",
     "loading": "Loading...",
     "emptyTitle": "No plugins yet",
