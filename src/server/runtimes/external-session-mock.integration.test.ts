@@ -5,11 +5,16 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  deriveWorkspaceProjectionKey,
+  getPrivateRuntimeProjectionDir,
+} from '../utils/project-user-config-sync';
 
 import { PROXY_ENV_KEYS } from '../../shared/proxyScope';
 import {
@@ -2589,8 +2594,16 @@ describe('external SessionEngine with fake runtime', () => {
       join(projectSkill, 'SKILL.md'),
       '---\nname: review\ndescription: Project review\n---\n',
     );
-    // Simulate another Sidecar winning the shared projection race first.
-    rmSync(join(workspacePath, '.claude', 'skills', 'global-review'));
+    // Simulate another Sidecar winning the shared private projection race first.
+    const privateSkillsDir = join(
+      getPrivateRuntimeProjectionDir(
+        deriveWorkspaceProjectionKey(workspacePath),
+        join(harness.home, '.agenteam'),
+      ),
+      'claude-bundle',
+      'skills',
+    );
+    unlinkSync(join(privateSkillsDir, 'global-review'));
 
     const sent = await harness.engine.sendDesktopMessage(
       desktopRequest(sessionId, workspacePath, 'use the project winner'),
@@ -2694,8 +2707,11 @@ describe('external SessionEngine with fake runtime', () => {
       'compatibility prewarm',
     );
     const projected = join(
-      workspacePath,
-      '.claude',
+      getPrivateRuntimeProjectionDir(
+        deriveWorkspaceProjectionKey(workspacePath),
+        join(harness.home, '.agenteam'),
+      ),
+      'claude-bundle',
       'skills',
       'optional-review',
     );

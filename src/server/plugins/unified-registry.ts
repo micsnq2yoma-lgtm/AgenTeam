@@ -1,0 +1,766 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { McpServerDefinition } from '../../shared/config-types';
+import { isRetiredSystemSkill } from '../../shared/systemSkills';
+import {
+  ABSORBED_OFFICIAL_MCP_IDS,
+  ABSORBED_OFFICIAL_SKILL_NAMES,
+  ABSORBED_SYSTEM_SKILL_NAMES,
+  AGENTEAM_CORE_FEATURE_SPECS,
+  AGENTEAM_OPTIONAL_FEATURE_SPECS,
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_PLUGIN_SPECS,
+  isPluginSupportedOnPlatform,
+  normalizeAgentPluginOverrides,
+  resolveEffectivePluginEnabled,
+  resolveFeatureOverride,
+  resolvePluginOverrideState,
+  type AgentPluginOverrides,
+  type PluginPlatform,
+  type PluginStatus,
+  type UnifiedPluginFeature,
+  type UnifiedPluginView,
+} from '../../shared/unifiedPlugin';
+import { atomicModifyConfig, loadConfig as loadAdminConfig } from '../utils/admin-config';
+import { getAgenTeamUserDir } from '../utils/project-user-config-sync';
+import { listInstalledPlugins, togglePlugin } from './store';
+
+export type InstalledPluginItem = ReturnType<typeof listInstalledPlugins>[number];
+
+export interface RegistrySkillRecord {
+  name: string;
+  description?: string;
+  scope: 'global' | 'project';
+  installPath?: string;
+  enabled: boolean;
+  platforms?: PluginPlatform[];
+}
+
+export interface RegistryCliToolRecord {
+  name: string;
+  description?: string;
+  installPath?: string;
+  enabled: boolean;
+  platforms?: PluginPlatform[];
+  missingEnvKeys?: string[];
+}
+
+export interface UnifiedPluginRegistryInput {
+  platform?: NodeJS.Platform;
+  includeUnsupportedPlatforms?: boolean;
+  workspaceId?: string;
+  workspacePath?: string;
+  agentOverrides?: AgentPluginOverrides | null;
+  disabledGlobalSkills?: readonly string[];
+  enabledMcpServerIds?: readonly string[];
+  enabledOfficialToolIds?: readonly string[];
+  configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail', boolean>>;
+  installedPlugins?: readonly InstalledPluginItem[];
+  skills?: readonly RegistrySkillRecord[];
+  mcpServers?: readonly McpServerDefinition[];
+  cliTools?: readonly RegistryCliToolRecord[];
+}
+
+export interface UnifiedPluginToggleRequest {
+  pluginId: string;
+  enabled: boolean;
+  featureId?: string;
+  scope?: 'global' | 'project';
+  agentId?: string;
+}
+
+export interface UnifiedPluginMutationResult {
+  success: boolean;
+  error?: string;
+  pluginId: string;
+  featureId?: string;
+  scope: 'global' | 'project';
+  enabled: boolean;
+}
+
+const VALID_PLATFORMS = new Set<PluginPlatform>(['win32', 'darwin', 'linux']);
+
+function parseFrontmatterMetadata(skillMdPath: string): {
+  name?: string;
+  description?: string;
+  platforms?: PluginPlatform[];
+} {
+  try {
+    const raw = readFileSync(skillMdPath, 'utf8');
+    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!match) return {};
+    const body = match[1];
+    const nameMatch = body.match(/^name:\s*(.+)$/m);
+    const descMatch = body.match(/^description:\s*(.+)$/m);
+    const platMatch = body.match(/^platforms:\s*\[([^\]]+)\]/m);
+    let platforms: PluginPlatform[] | undefined;
+    if (platMatch) {
+      const parsed = platMatch[1]
+        .split(',')
+        .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+        .filter((item): item is PluginPlatform => VALID_PLATFORMS.has(item as PluginPlatform));
+      if (parsed.length > 0) platforms = parsed;
+    }
+    return {
+      name: nameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
+      description: descMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
+      ...(platforms ? { platforms } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function scanSkillDirectory(
+  rootDir: string,
+  scope: 'global' | 'project',
+  disabledSet: ReadonlySet<string>,
+): RegistrySkillRecord[] {
+  if (!existsSync(rootDir)) return [];
+  const results: RegistrySkillRecord[] = [];
+  try {
+    for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (entry.name.startsWith('.')) continue;
+      const folderPath = join(rootDir, entry.name);
+      const skillMd = join(folderPath, 'SKILL.md');
+      if (!existsSync(skillMd)) continue;
+      const meta = parseFrontmatterMetadata(skillMd);
+      const canonical = (meta.name || entry.name).trim();
+      if (!canonical) continue;
+      if (isRetiredSystemSkill(canonical)) {
+        continue;
+      }
+      results.push({
+        name: canonical,
+        description: meta.description,
+        scope,
+        installPath: folderPath,
+        enabled: scope === 'project' ? true : !disabledSet.has(canonical) && !disabledSet.has(entry.name),
+        platforms: meta.platforms,
+      });
+    }
+  } catch {
+    return [];
+  }
+  return results;
+}
+
+function readDisabledGlobalSkills(agenteamDir: string): string[] {
+  try {
+    const configPath = join(agenteamDir, 'skills-config.json');
+    if (!existsSync(configPath)) return [];
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as { disabled?: unknown };
+    return Array.isArray(parsed.disabled)
+      ? parsed.disabled.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDisabledGlobalSkills(agenteamDir: string, disabled: readonly string[]): void {
+  const configPath = join(agenteamDir, 'skills-config.json');
+  let existing: Record<string, unknown> = {};
+  try {
+    if (existsSync(configPath)) {
+      existing = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+    }
+  } catch {
+    existing = {};
+  }
+  const deduped = [...new Set(disabled.filter((item) => item.trim().length > 0))].sort();
+  existing.disabled = deduped;
+  writeFileSync(configPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+}
+
+function normalizeMcpPlatforms(platforms: readonly NodeJS.Platform[] | undefined): PluginPlatform[] | undefined {
+  if (!platforms || platforms.length === 0) return undefined;
+  const filtered = platforms.filter((p): p is PluginPlatform => VALID_PLATFORMS.has(p as PluginPlatform));
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+/**
+ * Pure registry builder: consolidates system core (`agenteam`), official plugins
+ * (including merged `browser`), installed bundles, third-party single skills,
+ * custom MCP servers, and CLI tools into a single deduplicated, platform-filtered
+ * `UnifiedPluginView[]`.
+ */
+export class UnifiedPluginRegistry {
+  build(input: UnifiedPluginRegistryInput): UnifiedPluginView[] {
+    const platform = input.platform ?? process.platform;
+    const includeUnsupported = Boolean(input.includeUnsupportedPlatforms);
+    const overrides = normalizeAgentPluginOverrides(input.agentOverrides);
+    const disabledSkillSet = new Set(input.disabledGlobalSkills ?? []);
+    const enabledMcpSet = new Set(input.enabledMcpServerIds ?? []);
+    const enabledOfficialToolSet = new Set(input.enabledOfficialToolIds ?? []);
+    const configuredFeatures = input.configuredOfficialFeatures ?? {};
+
+    const views: UnifiedPluginView[] = [];
+
+    // 1. Pinned protected system plugin: AgenTeam
+    const systemFeatures: UnifiedPluginFeature[] = [
+      ...AGENTEAM_CORE_FEATURE_SPECS.map((spec) => ({
+        id: spec.id,
+        name: spec.name,
+        description: spec.description,
+        locked: true,
+        enabled: true,
+        status: 'ready' as PluginStatus,
+        skills: [...spec.skills],
+      })),
+      ...AGENTEAM_OPTIONAL_FEATURE_SPECS.map((spec) => {
+        const override = resolveFeatureOverride(spec.id, overrides);
+        const globalEnabled = spec.officialToolId
+          ? enabledOfficialToolSet.has(spec.officialToolId) || (input.enabledOfficialToolIds === undefined && spec.defaultEnabled)
+          : spec.defaultEnabled;
+        const effectiveEnabled = override !== undefined ? override : globalEnabled;
+        const featureKey = spec.id as 'vision' | 'speech' | 'knowledge' | 'mail';
+        const configured = configuredFeatures[featureKey];
+        let status: PluginStatus = 'disabled';
+        if (effectiveEnabled) {
+          status = configured === false ? 'needs_config' : 'ready';
+        }
+        return {
+          id: spec.id,
+          name: spec.name,
+          description: spec.description,
+          locked: false,
+          enabled: effectiveEnabled,
+          status,
+          configKind: spec.configKind,
+          skills: [...spec.skills],
+          officialToolId: spec.officialToolId,
+        };
+      }),
+    ];
+
+    const allSystemSkills = [
+      ...AGENTEAM_CORE_FEATURE_SPECS.flatMap((f) => f.skills),
+      ...AGENTEAM_OPTIONAL_FEATURE_SPECS.flatMap((f) => f.skills),
+    ];
+
+    views.push({
+      id: AGENTEAM_SYSTEM_PLUGIN_ID,
+      name: 'AgenTeam',
+      description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库 · 邮件',
+      category: 'system',
+      origin: 'system-core',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: true,
+      projectOverrides: {
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        state: null,
+        ...(overrides.features ? { features: { ...overrides.features } } : {}),
+      },
+      capabilities: {
+        skills: allSystemSkills,
+        commands: [],
+        mcpServers: [],
+        cliTools: ['agenteam'],
+        hooks: [],
+      },
+      status: 'ready',
+      features: systemFeatures,
+      developerMeta: {
+        wrapperKind: 'system',
+      },
+    });
+
+    // 2. Official optional plugins (including consolidated browser = agenteam-browser + playwright)
+    for (const spec of OFFICIAL_PLUGIN_SPECS) {
+      const platforms = spec.platforms ? [...spec.platforms] : undefined;
+      if (!includeUnsupported && !isPluginSupportedOnPlatform(platforms, platform)) {
+        continue;
+      }
+
+      let globalEnabled = spec.defaultEnabled;
+      if (spec.mcpServerIds.length > 0) {
+        globalEnabled = spec.mcpServerIds.some((id) => enabledMcpSet.has(id));
+      } else if (spec.skills.length > 0) {
+        globalEnabled = spec.skills.every((skill) => !disabledSkillSet.has(skill));
+      }
+
+      const overrideState = resolvePluginOverrideState(spec.id, overrides);
+      const effectiveEnabled = resolveEffectivePluginEnabled({
+        pluginId: spec.id,
+        globalEnabled,
+        overrides,
+      });
+
+      views.push({
+        id: spec.id,
+        name: spec.name,
+        description: spec.description,
+        category: 'official',
+        origin: 'official',
+        ...(platforms ? { platforms } : {}),
+        enabled: globalEnabled,
+        effectiveEnabled,
+        protected: false,
+        projectOverrides: {
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          state: overrideState,
+        },
+        capabilities: {
+          skills: [...spec.skills],
+          commands: [],
+          mcpServers: [...spec.mcpServerIds],
+          cliTools: [...spec.cliTools],
+          hooks: [],
+        },
+        status: effectiveEnabled ? 'ready' : 'disabled',
+        ...(spec.setupAuthKind
+          ? { setup: { authKind: spec.setupAuthKind } }
+          : {}),
+        developerMeta: {
+          wrapperKind: spec.mcpServerIds.length > 0 ? 'mcp-service' : 'bundle',
+        },
+      });
+    }
+
+    // 3. Installed Anthropic / multi-component plugin bundles
+    for (const plugin of input.installedPlugins ?? []) {
+      const unifiedId = plugin.id.startsWith('plugin:') ? plugin.id : `plugin:${plugin.id}`;
+      const overrideState = resolvePluginOverrideState(unifiedId, overrides)
+        ?? resolvePluginOverrideState(plugin.id, overrides);
+      const effectiveEnabled = overrideState === 'enabled'
+        ? true
+        : overrideState === 'disabled'
+          ? false
+          : plugin.enabled;
+
+      views.push({
+        id: unifiedId,
+        name: plugin.name,
+        description: plugin.description || plugin.name,
+        category: 'community',
+        origin: 'marketplace',
+        version: plugin.version,
+        enabled: plugin.enabled,
+        effectiveEnabled,
+        protected: false,
+        projectOverrides: {
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          state: overrideState,
+        },
+        capabilities: {
+          skills: [],
+          commands: [],
+          mcpServers: [],
+          cliTools: [],
+          hooks: [],
+        },
+        status: effectiveEnabled ? 'ready' : 'disabled',
+        developerMeta: {
+          wrapperKind: 'bundle',
+          installPath: plugin.installPath,
+          source: plugin.source,
+        },
+      });
+    }
+
+    // 4. Third-party single skills (deduplicated: project-local > global; skip absorbed/retired)
+    const skillWinners = new Map<string, RegistrySkillRecord>();
+    for (const skill of input.skills ?? []) {
+      const canonical = skill.name.trim();
+      if (!canonical) continue;
+      if (isRetiredSystemSkill(canonical)) {
+        continue;
+      }
+      if (ABSORBED_SYSTEM_SKILL_NAMES.has(canonical) || ABSORBED_OFFICIAL_SKILL_NAMES.has(canonical)) {
+        continue;
+      }
+      const existing = skillWinners.get(canonical);
+      if (!existing || (existing.scope === 'global' && skill.scope === 'project')) {
+        skillWinners.set(canonical, skill);
+      }
+    }
+
+    for (const skill of [...skillWinners.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!includeUnsupported && !isPluginSupportedOnPlatform(skill.platforms, platform)) {
+        continue;
+      }
+      const unifiedId = `skill:${skill.name}`;
+      const overrideState = resolvePluginOverrideState(unifiedId, overrides);
+      const effectiveEnabled = resolveEffectivePluginEnabled({
+        pluginId: unifiedId,
+        globalEnabled: skill.enabled,
+        overrides,
+      });
+
+      views.push({
+        id: unifiedId,
+        name: skill.name,
+        description: skill.description || skill.name,
+        category: 'custom',
+        origin: skill.scope === 'project' ? 'project-local' : 'custom',
+        ...(skill.platforms ? { platforms: [...skill.platforms] } : {}),
+        enabled: skill.enabled,
+        effectiveEnabled,
+        protected: false,
+        projectOverrides: {
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          state: overrideState,
+        },
+        capabilities: {
+          skills: [skill.name],
+          commands: [],
+          mcpServers: [],
+          cliTools: [],
+          hooks: [],
+        },
+        status: effectiveEnabled ? 'ready' : 'disabled',
+        developerMeta: {
+          wrapperKind: 'single-skill',
+          installPath: skill.installPath,
+        },
+      });
+    }
+
+    // 5. Custom / community MCP servers (excluding official merged browser MCPs)
+    for (const server of input.mcpServers ?? []) {
+      if (!server.id || ABSORBED_OFFICIAL_MCP_IDS.has(server.id)) continue;
+      const platforms = normalizeMcpPlatforms(server.platforms);
+      if (!includeUnsupported && !isPluginSupportedOnPlatform(platforms, platform)) {
+        continue;
+      }
+      const unifiedId = `mcp:${server.id}`;
+      const globalEnabled = enabledMcpSet.has(server.id);
+      const overrideState = resolvePluginOverrideState(unifiedId, overrides);
+      const effectiveEnabled = resolveEffectivePluginEnabled({
+        pluginId: unifiedId,
+        globalEnabled,
+        overrides,
+      });
+      const envEntries = Object.entries(server.env ?? {});
+      const missingEnv = envEntries.some(([, val]) => !val || val.trim().length === 0);
+      const status: PluginStatus = !effectiveEnabled
+        ? 'disabled'
+        : missingEnv
+          ? 'needs_config'
+          : 'ready';
+
+      views.push({
+        id: unifiedId,
+        name: server.name || server.id,
+        description: server.description || server.name || server.id,
+        category: server.isBuiltin ? 'community' : 'custom',
+        origin: server.isBuiltin ? 'marketplace' : 'custom',
+        ...(platforms ? { platforms } : {}),
+        enabled: globalEnabled,
+        effectiveEnabled,
+        protected: false,
+        projectOverrides: {
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          state: overrideState,
+        },
+        capabilities: {
+          skills: [],
+          commands: [],
+          mcpServers: [server.id],
+          cliTools: [],
+          hooks: [],
+        },
+        status,
+        ...(envEntries.length > 0
+          ? {
+              setup: {
+                authKind: 'env_keys',
+                envFields: envEntries.map(([key, val]) => ({
+                  key,
+                  label: key,
+                  configured: Boolean(val && val.trim().length > 0),
+                  secret: /key|token|secret|pass/i.test(key),
+                })),
+              },
+            }
+          : {}),
+        developerMeta: {
+          wrapperKind: 'mcp-service',
+        },
+      });
+    }
+
+    // 6. User CLI tools
+    for (const tool of input.cliTools ?? []) {
+      if (!tool.name) continue;
+      if (!includeUnsupported && !isPluginSupportedOnPlatform(tool.platforms, platform)) {
+        continue;
+      }
+      const unifiedId = `tool:${tool.name}`;
+      const overrideState = resolvePluginOverrideState(unifiedId, overrides);
+      const effectiveEnabled = resolveEffectivePluginEnabled({
+        pluginId: unifiedId,
+        globalEnabled: tool.enabled,
+        overrides,
+      });
+      const status: PluginStatus = !effectiveEnabled
+        ? 'disabled'
+        : (tool.missingEnvKeys?.length ?? 0) > 0
+          ? 'needs_config'
+          : 'ready';
+
+      views.push({
+        id: unifiedId,
+        name: tool.name,
+        description: tool.description || tool.name,
+        category: 'custom',
+        origin: 'custom',
+        ...(tool.platforms ? { platforms: [...tool.platforms] } : {}),
+        enabled: tool.enabled,
+        effectiveEnabled,
+        protected: false,
+        projectOverrides: {
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          state: overrideState,
+        },
+        capabilities: {
+          skills: [],
+          commands: [],
+          mcpServers: [],
+          cliTools: [tool.name],
+          hooks: [],
+        },
+        status,
+        developerMeta: {
+          wrapperKind: 'cli-tool',
+          installPath: tool.installPath,
+        },
+      });
+    }
+
+    return views;
+  }
+}
+
+export const unifiedPluginRegistry = new UnifiedPluginRegistry();
+
+/**
+ * Loads live local state from ~/.agenteam and returns the unified plugin list
+ * for the requested workspace/agent (if any).
+ */
+export function listLiveUnifiedPlugins(options?: {
+  workspacePath?: string;
+  agentId?: string;
+  platform?: NodeJS.Platform;
+  includeUnsupportedPlatforms?: boolean;
+}): UnifiedPluginView[] {
+  const agenteamDir = getAgenTeamUserDir();
+  const adminConfig = loadAdminConfig();
+  const disabledGlobalSkills = readDisabledGlobalSkills(agenteamDir);
+  const disabledSet = new Set(disabledGlobalSkills);
+
+  const globalSkills = scanSkillDirectory(join(agenteamDir, 'skills'), 'global', disabledSet);
+  const projectSkills: RegistrySkillRecord[] = [];
+  if (options?.workspacePath) {
+    projectSkills.push(
+      ...scanSkillDirectory(join(options.workspacePath, '.claude', 'skills'), 'project', disabledSet),
+      ...scanSkillDirectory(join(options.workspacePath, '.agents', 'skills'), 'project', disabledSet),
+    );
+  }
+
+  const agents = Array.isArray(adminConfig.agents) ? adminConfig.agents : [];
+  const targetAgent = options?.agentId
+    ? agents.find((a) => a.id === options.agentId)
+    : undefined;
+
+  const mcpServers = Array.isArray(adminConfig.mcpServers) ? adminConfig.mcpServers : [];
+  const enabledMcpServerIds = Array.isArray(adminConfig.mcpEnabledServers)
+    ? adminConfig.mcpEnabledServers
+    : [];
+
+  let installedPlugins: InstalledPluginItem[] = [];
+  try {
+    installedPlugins = listInstalledPlugins();
+  } catch {
+    installedPlugins = [];
+  }
+
+  return unifiedPluginRegistry.build({
+    platform: options?.platform,
+    includeUnsupportedPlatforms: options?.includeUnsupportedPlatforms,
+    workspaceId: targetAgent?.id ?? options?.agentId,
+    workspacePath: options?.workspacePath,
+    agentOverrides: targetAgent?.pluginOverrides,
+    disabledGlobalSkills,
+    enabledMcpServerIds,
+    enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds,
+    installedPlugins,
+    skills: [...globalSkills, ...projectSkills],
+    mcpServers,
+  });
+}
+
+/**
+ * Applies a global or workspace-scoped enable/disable mutation for a unified
+ * plugin or an AgenTeam optional sub-feature.
+ */
+export async function mutateLiveUnifiedPlugin(
+  req: UnifiedPluginToggleRequest,
+): Promise<UnifiedPluginMutationResult> {
+  const scope = req.scope ?? 'global';
+  const pluginId = req.pluginId.trim();
+  if (!pluginId) {
+    return {
+      success: false,
+      error: 'pluginId is required',
+      pluginId,
+      scope,
+      enabled: req.enabled,
+    };
+  }
+
+  // Protect core AgenTeam system plugin and locked core sub-features.
+  if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID) {
+    if (!req.featureId) {
+      if (!req.enabled) {
+        return {
+          success: false,
+          error: 'AgenTeam core system plugin cannot be disabled',
+          pluginId,
+          scope,
+          enabled: true,
+        };
+      }
+      return { success: true, pluginId, scope, enabled: true };
+    }
+    const isLockedCore = AGENTEAM_CORE_FEATURE_SPECS.some((spec) => spec.id === req.featureId);
+    if (isLockedCore && !req.enabled) {
+      return {
+        success: false,
+        error: `AgenTeam core feature '${req.featureId}' is protected and cannot be disabled`,
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: true,
+      };
+    }
+  }
+
+  // Workspace/agent-level override (Global SSOT + Project Override)
+  if (scope === 'project') {
+    if (!req.agentId) {
+      return {
+        success: false,
+        error: 'agentId is required for project-scoped plugin overrides',
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: req.enabled,
+      };
+    }
+    let found = false;
+    await atomicModifyConfig((cfg) => {
+      const agents = Array.isArray(cfg.agents) ? [...cfg.agents] : [];
+      const idx = agents.findIndex((a) => a.id === req.agentId);
+      if (idx === -1) return cfg;
+      found = true;
+      const agent = { ...agents[idx] };
+      const current = normalizeAgentPluginOverrides(agent.pluginOverrides);
+      const nextEnabled = new Set(current.enabled ?? []);
+      const nextDisabled = new Set(current.disabled ?? []);
+      const nextFeatures = { ...(current.features ?? {}) };
+
+      if (req.featureId) {
+        nextFeatures[`${pluginId}.${req.featureId}`] = req.enabled;
+      } else if (req.enabled) {
+        nextEnabled.add(pluginId);
+        nextDisabled.delete(pluginId);
+      } else {
+        nextDisabled.add(pluginId);
+        nextEnabled.delete(pluginId);
+      }
+
+      agent.pluginOverrides = normalizeAgentPluginOverrides({
+        enabled: [...nextEnabled],
+        disabled: [...nextDisabled],
+        features: nextFeatures,
+      });
+      agents[idx] = agent;
+      return { ...cfg, agents };
+    });
+
+    if (!found) {
+      return {
+        success: false,
+        error: `Agent not found: ${req.agentId}`,
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: req.enabled,
+      };
+    }
+
+    return {
+      success: true,
+      pluginId,
+      ...(req.featureId ? { featureId: req.featureId } : {}),
+      scope,
+      enabled: req.enabled,
+    };
+  }
+
+  // Global toggle
+  const officialSpec = OFFICIAL_PLUGIN_SPECS.find((s) => s.id === pluginId);
+  if (officialSpec) {
+    if (officialSpec.mcpServerIds.length > 0) {
+      await atomicModifyConfig((cfg) => {
+        const enabledMcp = new Set(cfg.mcpEnabledServers ?? []);
+        if (req.enabled) {
+          enabledMcp.add(officialSpec.mcpServerIds[0]);
+        } else {
+          for (const mcpId of officialSpec.mcpServerIds) enabledMcp.delete(mcpId);
+        }
+        return { ...cfg, mcpEnabledServers: [...enabledMcp] };
+      });
+      return { success: true, pluginId, scope, enabled: req.enabled };
+    }
+    if (officialSpec.skills.length > 0) {
+      const agenteamDir = getAgenTeamUserDir();
+      const disabled = new Set(readDisabledGlobalSkills(agenteamDir));
+      for (const skillName of officialSpec.skills) {
+        if (req.enabled) disabled.delete(skillName);
+        else disabled.add(skillName);
+      }
+      writeDisabledGlobalSkills(agenteamDir, [...disabled]);
+      return { success: true, pluginId, scope, enabled: req.enabled };
+    }
+  }
+
+  if (pluginId.startsWith('plugin:')) {
+    const rawId = pluginId.slice('plugin:'.length);
+    await togglePlugin(rawId, req.enabled);
+    return { success: true, pluginId, scope, enabled: req.enabled };
+  }
+
+  if (pluginId.startsWith('skill:')) {
+    const skillName = pluginId.slice('skill:'.length);
+    const agenteamDir = getAgenTeamUserDir();
+    const disabled = new Set(readDisabledGlobalSkills(agenteamDir));
+    if (req.enabled) disabled.delete(skillName);
+    else disabled.add(skillName);
+    writeDisabledGlobalSkills(agenteamDir, [...disabled]);
+    return { success: true, pluginId, scope, enabled: req.enabled };
+  }
+
+  if (pluginId.startsWith('mcp:')) {
+    const mcpId = pluginId.slice('mcp:'.length);
+    await atomicModifyConfig((cfg) => {
+      const enabledMcp = new Set(cfg.mcpEnabledServers ?? []);
+      if (req.enabled) enabledMcp.add(mcpId);
+      else enabledMcp.delete(mcpId);
+      return { ...cfg, mcpEnabledServers: [...enabledMcp] };
+    });
+    return { success: true, pluginId, scope, enabled: req.enabled };
+  }
+
+  return {
+    success: true,
+    pluginId,
+    ...(req.featureId ? { featureId: req.featureId } : {}),
+    scope,
+    enabled: req.enabled,
+  };
+}

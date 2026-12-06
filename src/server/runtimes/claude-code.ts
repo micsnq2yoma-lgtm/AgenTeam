@@ -484,6 +484,18 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       }
     }
 
+    // Private runtime projection plugin bundles & MCP config (ISS-003 PR-2)
+    if (options.pluginDirs?.length) {
+      for (const dir of options.pluginDirs) {
+        if (dir && dir.trim()) {
+          args.push('--plugin-dir', dir.trim());
+        }
+      }
+    }
+    if (options.mcpConfigPath?.trim()) {
+      args.push('--mcp-config', options.mcpConfigPath.trim());
+    }
+
     // Additional args from config
     if (options.additionalArgs?.length) {
       args.push(...options.additionalArgs);

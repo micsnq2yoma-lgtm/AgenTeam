@@ -1,0 +1,357 @@
+/**
+ * Unified Plugin Domain Contract (ISS-003 PR-2).
+ *
+ * Unifies Skills, MCP Servers, Official Tools, Connectors, Anthropic Plugins,
+ * and CLI Tools behind a single user-facing concept (`UnifiedPluginView`) with:
+ * - One pinned protected system plugin (`agenteam`) encapsulating all core
+ *   `agenteam-*` system skills and optional official enhancements.
+ * - Consolidated official optional plugins (`browser` merging `agenteam-browser`
+ *   and `playwright`, `cuse`, `office`, `media-downloader`, `desktop-pet`).
+ * - Top-level OS platform filtering (`platforms`).
+ * - Global SSOT + lightweight workspace boolean overrides (`AgentPluginOverrides`).
+ */
+
+export type PluginPlatform = 'win32' | 'darwin' | 'linux';
+
+export type PluginCategory = 'system' | 'official' | 'community' | 'custom';
+
+export type PluginOrigin =
+  | 'system-core'
+  | 'official'
+  | 'marketplace'
+  | 'custom'
+  | 'project-local';
+
+export type PluginStatus = 'ready' | 'needs_config' | 'error' | 'disabled';
+
+export interface AgentPluginOverrides {
+  /** Plugin IDs explicitly enabled for this workspace/agent. */
+  enabled?: string[];
+  /** Plugin IDs explicitly disabled for this workspace/agent. */
+  disabled?: string[];
+  /** Optional feature toggles (e.g. `agenteam.vision`, `agenteam.knowledge`, or `vision`). */
+  features?: Record<string, boolean>;
+}
+
+export interface PluginCapabilityInventory {
+  skills: string[];
+  commands: string[];
+  mcpServers: string[];
+  cliTools: string[];
+  hooks: string[];
+}
+
+export interface UnifiedPluginFeature {
+  id: string;
+  name: string;
+  description: string;
+  locked: boolean;
+  enabled: boolean;
+  status: PluginStatus;
+  configKind?: 'vision-model' | 'speech-engine' | 'knowledge-bases' | 'mail-accounts';
+  skills?: string[];
+  officialToolId?: string;
+}
+
+export interface UnifiedPluginSetup {
+  authKind?: 'oauth' | 'env_keys' | 'binary_download';
+  oauthConnected?: boolean;
+  envFields?: Array<{
+    key: string;
+    label: string;
+    configured: boolean;
+    secret: boolean;
+  }>;
+  resourceStatus?: 'installed' | 'not_installed' | 'downloading';
+}
+
+export interface UnifiedPluginDeveloperMeta {
+  wrapperKind: 'system' | 'bundle' | 'single-skill' | 'mcp-service' | 'cli-tool';
+  installPath?: string;
+  source?: string;
+}
+
+export interface UnifiedPluginView {
+  id: string;
+  name: string;
+  description: string;
+  category: PluginCategory;
+  origin: PluginOrigin;
+  version?: string;
+  platforms?: PluginPlatform[];
+  enabled: boolean;
+  effectiveEnabled: boolean;
+  protected: boolean;
+  projectOverrides?: {
+    workspaceId?: string;
+    state: 'enabled' | 'disabled' | null;
+    features?: Record<string, boolean>;
+  };
+  capabilities: PluginCapabilityInventory;
+  status: PluginStatus;
+  features?: UnifiedPluginFeature[];
+  setup?: UnifiedPluginSetup;
+  developerMeta?: UnifiedPluginDeveloperMeta;
+}
+
+export const AGENTEAM_SYSTEM_PLUGIN_ID = 'agenteam';
+export const OFFICIAL_BROWSER_PLUGIN_ID = 'browser';
+export const OFFICIAL_CUSE_PLUGIN_ID = 'cuse';
+export const OFFICIAL_OFFICE_PLUGIN_ID = 'office';
+export const OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID = 'media-downloader';
+export const OFFICIAL_DESKTOP_PET_PLUGIN_ID = 'desktop-pet';
+
+export interface SystemFeatureSpec {
+  id: string;
+  name: string;
+  description: string;
+  locked: boolean;
+  defaultEnabled: boolean;
+  skills: readonly string[];
+  officialToolId?: 'image-understanding' | 'speech-recognition' | 'knowledge' | 'mail';
+  configKind?: UnifiedPluginFeature['configKind'];
+}
+
+export const AGENTEAM_CORE_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
+  {
+    id: 'core-memory',
+    name: '记忆与画像',
+    description: '跨会话长期记忆整理、沉淀与用户画像维护',
+    locked: true,
+    defaultEnabled: true,
+    skills: [
+      'agenteam-memory-update',
+      'agenteam-memory-gardener',
+      'agenteam-memory-molt',
+      'agenteam-user-profile',
+    ],
+  },
+  {
+    id: 'core-automation',
+    name: '任务与定时自动化',
+    description: '定时任务、条件触发器与目标推进编排',
+    locked: true,
+    defaultEnabled: true,
+    skills: [
+      'agenteam-task-automation',
+      'agenteam-task-alignment',
+      'agenteam-proactive',
+    ],
+  },
+  {
+    id: 'core-collaboration',
+    name: '跨会话协作与动态组件',
+    description: '多 Agent 会话协同、快速记录与交互式组件渲染',
+    locked: true,
+    defaultEnabled: true,
+    skills: ['agenteam-cli'],
+  },
+  {
+    id: 'core-anydoc',
+    name: '本地文档解析',
+    description: '离线解析 PDF、Office 文档与网页内容',
+    locked: true,
+    defaultEnabled: true,
+    skills: ['agenteam-anydoc'],
+  },
+  {
+    id: 'core-self-service',
+    name: '自助手册与扩展构建',
+    description: '内置产品指南、能力发现与扩展创建助手',
+    locked: true,
+    defaultEnabled: true,
+    skills: [
+      'agenteam-docs',
+      'agenteam-capability-finder',
+      'skill-creator',
+      'prompt-writer',
+      'tool-creator',
+    ],
+  },
+] as const;
+
+export const AGENTEAM_OPTIONAL_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
+  {
+    id: 'vision',
+    name: '视觉理解',
+    description: '图片内容解析、截图理解与视觉辅助分析',
+    locked: false,
+    defaultEnabled: true,
+    skills: [],
+    officialToolId: 'image-understanding',
+    configKind: 'vision-model',
+  },
+  {
+    id: 'speech',
+    name: '语音转写',
+    description: '音频与语音消息离线/在线转写',
+    locked: false,
+    defaultEnabled: true,
+    skills: ['agenteam-speech-recognition'],
+    officialToolId: 'speech-recognition',
+    configKind: 'speech-engine',
+  },
+  {
+    id: 'knowledge',
+    name: '知识库',
+    description: '工作区文档检索与知识库引用',
+    locked: false,
+    defaultEnabled: true,
+    skills: ['agenteam-knowledge', 'agenteam-knowledge-curator'],
+    officialToolId: 'knowledge',
+    configKind: 'knowledge-bases',
+  },
+  {
+    id: 'mail',
+    name: '邮件助手',
+    description: '连接邮箱账户进行收发、检索与整理',
+    locked: false,
+    defaultEnabled: false,
+    skills: ['agenteam-mail'],
+    officialToolId: 'mail',
+    configKind: 'mail-accounts',
+  },
+] as const;
+
+export interface OfficialPluginSpec {
+  id: string;
+  name: string;
+  description: string;
+  platforms?: readonly PluginPlatform[];
+  defaultEnabled: boolean;
+  skills: readonly string[];
+  mcpServerIds: readonly string[];
+  cliTools: readonly string[];
+  setupAuthKind?: 'binary_download';
+}
+
+export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
+  {
+    id: OFFICIAL_BROWSER_PLUGIN_ID,
+    name: '浏览器自动化',
+    description: '网页浏览、截图、表单交互与自动化操作',
+    defaultEnabled: false,
+    skills: [],
+    mcpServerIds: ['agenteam-browser', 'playwright'],
+    cliTools: [],
+    setupAuthKind: 'binary_download',
+  },
+  {
+    id: OFFICIAL_CUSE_PLUGIN_ID,
+    name: '桌面操控',
+    description: '原生屏幕视觉定位与键鼠操作',
+    platforms: ['win32', 'darwin'],
+    defaultEnabled: false,
+    skills: ['cuse'],
+    mcpServerIds: [],
+    cliTools: ['cuse'],
+  },
+  {
+    id: OFFICIAL_OFFICE_PLUGIN_ID,
+    name: 'Office 文档生成',
+    description: '生成与编辑 Word、Excel 与 PowerPoint 文档',
+    defaultEnabled: true,
+    skills: ['officecli'],
+    mcpServerIds: [],
+    cliTools: ['officecli'],
+  },
+  {
+    id: OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
+    name: '媒体下载器',
+    description: '音视频与网页媒体资源下载',
+    defaultEnabled: true,
+    skills: ['download-anything'],
+    mcpServerIds: [],
+    cliTools: [],
+  },
+  {
+    id: OFFICIAL_DESKTOP_PET_PLUGIN_ID,
+    name: '桌面电子宠',
+    description: '孵化与定制桌面陪伴宠物',
+    defaultEnabled: true,
+    skills: ['hatch-pet'],
+    mcpServerIds: [],
+    cliTools: [],
+  },
+] as const;
+
+export const ABSORBED_SYSTEM_SKILL_NAMES: ReadonlySet<string> = new Set([
+  ...AGENTEAM_CORE_FEATURE_SPECS.flatMap((f) => f.skills),
+  ...AGENTEAM_OPTIONAL_FEATURE_SPECS.flatMap((f) => f.skills),
+]);
+
+export const ABSORBED_OFFICIAL_SKILL_NAMES: ReadonlySet<string> = new Set(
+  OFFICIAL_PLUGIN_SPECS.flatMap((p) => p.skills),
+);
+
+export const ABSORBED_OFFICIAL_MCP_IDS: ReadonlySet<string> = new Set(
+  OFFICIAL_PLUGIN_SPECS.flatMap((p) => p.mcpServerIds),
+);
+
+export function isPluginSupportedOnPlatform(
+  platforms: readonly PluginPlatform[] | undefined,
+  currentPlatform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!platforms || platforms.length === 0) return true;
+  return platforms.includes(currentPlatform as PluginPlatform);
+}
+
+export function normalizeAgentPluginOverrides(
+  raw: AgentPluginOverrides | undefined | null,
+): AgentPluginOverrides {
+  if (!raw || typeof raw !== 'object') return {};
+  const enabled = Array.isArray(raw.enabled)
+    ? [...new Set(raw.enabled.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
+    : [];
+  const enabledSet = new Set(enabled);
+  const disabled = Array.isArray(raw.disabled)
+    ? [...new Set(raw.disabled.filter((id): id is string => typeof id === 'string' && id.trim().length > 0 && !enabledSet.has(id)))]
+    : [];
+  const features: Record<string, boolean> = {};
+  if (raw.features && typeof raw.features === 'object') {
+    for (const [key, value] of Object.entries(raw.features)) {
+      if (typeof value === 'boolean' && key.trim()) {
+        features[key.trim()] = value;
+      }
+    }
+  }
+  return {
+    ...(enabled.length > 0 ? { enabled } : {}),
+    ...(disabled.length > 0 ? { disabled } : {}),
+    ...(Object.keys(features).length > 0 ? { features } : {}),
+  };
+}
+
+export function resolvePluginOverrideState(
+  pluginId: string,
+  overrides: AgentPluginOverrides | undefined | null,
+): 'enabled' | 'disabled' | null {
+  if (!overrides) return null;
+  if (overrides.enabled?.includes(pluginId)) return 'enabled';
+  if (overrides.disabled?.includes(pluginId)) return 'disabled';
+  return null;
+}
+
+export function resolveEffectivePluginEnabled(options: {
+  pluginId: string;
+  protected?: boolean;
+  globalEnabled: boolean;
+  overrides?: AgentPluginOverrides | null;
+}): boolean {
+  if (options.protected) return true;
+  const overrideState = resolvePluginOverrideState(options.pluginId, options.overrides);
+  if (overrideState === 'enabled') return true;
+  if (overrideState === 'disabled') return false;
+  return options.globalEnabled;
+}
+
+export function resolveFeatureOverride(
+  featureId: string,
+  overrides: AgentPluginOverrides | undefined | null,
+): boolean | undefined {
+  if (!overrides?.features) return undefined;
+  const prefixed = `${AGENTEAM_SYSTEM_PLUGIN_ID}.${featureId}`;
+  if (typeof overrides.features[prefixed] === 'boolean') return overrides.features[prefixed];
+  if (typeof overrides.features[featureId] === 'boolean') return overrides.features[featureId];
+  return undefined;
+}

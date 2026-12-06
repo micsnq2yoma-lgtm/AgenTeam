@@ -24,6 +24,7 @@ import {
 } from '../config-types';
 import type { OfficialToolId } from '../official-tools';
 import type { ProjectCapabilitySelectionV1 } from '../projectCapabilities';
+import type { AgentPluginOverrides } from '../unifiedPlugin';
 import type { AgentRuntimePreference } from '../integrated-runtimes/identity';
 
 /**
@@ -178,6 +179,8 @@ export interface AgentConfig {
   /** Per-project Skill/Command disabled overrides. The owning Project selects
    * this Agent by stable `agentId`; workspace files never mirror the value. */
   capabilitySelection?: ProjectCapabilitySelectionV1;
+  /** Unified plugin workspace boolean overrides (Global SSOT + Project Override). */
+  pluginOverrides?: AgentPluginOverrides;
 
   // Heartbeat (Agent-level, shared across channels)
   heartbeat?: HeartbeatConfig;

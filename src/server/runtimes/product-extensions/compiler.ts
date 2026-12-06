@@ -38,6 +38,12 @@ import {
   listInstalledPlugins,
 } from '../../plugins/store';
 import { getHomeDirOrNull } from '../../utils/platform';
+import {
+  deriveWorkspaceProjectionKey,
+  syncPrivateRuntimeProjection,
+  type ProjectUserConfigSyncResult,
+} from '../../utils/project-user-config-sync';
+import type { AntigravitySkillIndexEntry } from '../workspace-instructions';
 import type {
   ProductCommandExpansion,
   ProductExtensionComponentResult,
@@ -1199,6 +1205,69 @@ export function compileProductCommand(
       ? `${expanded}\n\nArguments:\n${args}`
       : expanded,
     revision: snapshot.revision,
+  };
+}
+
+export interface UnifiedRuntimeProjectionResult {
+  snapshot: ProductExtensionSnapshot;
+  projection: ProjectUserConfigSyncResult;
+  builtinSdkPlugin?: { type: 'local'; path: string };
+  antigravitySkills: AntigravitySkillIndexEntry[];
+  antigravityAddDirs: string[];
+  codexExtraSkillRoots: string[];
+  claudeCodeArgs: string[];
+}
+
+/**
+ * Compiles a unified extension snapshot AND projects active global capabilities
+ * into `~/.agenteam/run/runtime-projections/<agentId>/` for zero-pollution
+ * consumption across all 4 runtimes (Builtin Claude SDK, Official `agy` ACP,
+ * Codex, and Claude Code CLI).
+ */
+export function compileUnifiedRuntimeProjection(
+  input: CompileProductExtensionSnapshotInput & { agentId?: string },
+): UnifiedRuntimeProjectionResult {
+  const snapshot = compileProductExtensionSnapshot(input);
+  const key = deriveWorkspaceProjectionKey(input.workspacePath, input.agentId);
+  const projection = syncPrivateRuntimeProjection(key, {
+    globalSkillInventory: input.globalSkillInventory,
+    capabilitySnapshot: input.capabilitySnapshot,
+    agentId: input.agentId,
+    mcpServers: snapshot.mcpServers,
+  });
+
+  const antigravitySkills: AntigravitySkillIndexEntry[] = snapshot.skills.map((skill) => ({
+    name: skill.name,
+    description: skill.description,
+    skillMdPath: skill.path,
+  }));
+
+  const antigravityAddDirs: string[] = [];
+  if (projection.skillsDir) antigravityAddDirs.push(projection.skillsDir);
+  if (input.globalSkillInventory.rootPath) {
+    antigravityAddDirs.push(input.globalSkillInventory.rootPath);
+  }
+
+  const codexExtraSkillRoots: string[] = projection.skillsDir ? [projection.skillsDir] : [];
+
+  const claudeCodeArgs: string[] = [];
+  if (projection.claudeBundleDir) {
+    claudeCodeArgs.push('--plugin-dir', projection.claudeBundleDir);
+  }
+  if (projection.mcpConfigPath) {
+    claudeCodeArgs.push('--mcp-config', projection.mcpConfigPath);
+  }
+
+  return {
+    snapshot,
+    projection,
+    ...(projection.claudeBundleDir
+      ? { builtinSdkPlugin: { type: 'local' as const, path: projection.claudeBundleDir } }
+      : {}),
+    antigravitySkills,
+    antigravityAddDirs: [...new Set(antigravityAddDirs)],
+    codexExtraSkillRoots,
+    claudeCodeArgs,
   };
 }
 

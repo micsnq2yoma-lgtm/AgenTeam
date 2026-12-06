@@ -95,6 +95,14 @@ export interface SessionStartOptions {
    */
   additionalDirectories?: string[];
   /**
+   * Private runtime projection bundle directories passed via `--plugin-dir`
+   * (e.g. `~/.agenteam/run/runtime-projections/<agentId>/claude-bundle`) for
+   * Claude Code CLI without polluting the user's workspace `.claude/skills`.
+   */
+  pluginDirs?: string[];
+  /** Optional MCP config JSON path passed via `--mcp-config` to Claude Code CLI. */
+  mcpConfigPath?: string;
+  /**
    * Per-session env policy (issue #194). Resolved by the caller from
    * `agent.runtimeConfig.envPolicy`. When omitted, runtime adapters default
    * to `{ proxy: 'myagents' }` — the legacy MyAgents-overrides-everything

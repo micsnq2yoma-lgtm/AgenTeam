@@ -1,16 +1,26 @@
-import { existsSync, lstatSync, readdirSync, readlinkSync, symlinkSync, unlinkSync } from 'fs';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import type { Stats } from 'fs';
 import { isAbsolute, join, relative, resolve } from 'path';
 
-import { isCliToolRegistryEnabled, loadConfig as loadAdminConfig } from './admin-config';
-import { ensureDirSync } from './fs-utils';
-import { getCrossPlatformEnv } from './platform';
+import type { McpServerDefinition } from '../../shared/config-types';
 import type { EffectiveProjectCapabilitySnapshot } from '../../shared/projectCapabilities';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import {
   createGlobalSkillInventorySnapshot,
   type GlobalSkillInventorySnapshot,
 } from '../global-skill-inventory';
+import { isCliToolRegistryEnabled, loadConfig as loadAdminConfig } from './admin-config';
+import { ensureDirSync } from './fs-utils';
+import { getCrossPlatformEnv } from './platform';
 
 const AGENTEAM_USER_DIR = '.agenteam';
 
@@ -28,14 +38,35 @@ export interface ProjectUserConfigSyncOptions {
   cliToolRegistryEnabled?: boolean;
   /** Reuse the exact inventory admitted by the capability resolver. */
   globalSkillInventory?: GlobalSkillInventorySnapshot;
-  /** Keep the shared disk projection aligned with project-over-global winners. */
+  /** Keep the projection aligned with project-over-global winners. */
   capabilitySnapshot?: EffectiveProjectCapabilitySnapshot;
+  /** Stable Agent/Workspace identifier used to key the private projection directory. */
+  agentId?: string;
+  /** Optional MCP servers projected into `<projectionDir>/mcp.json`. */
+  mcpServers?: readonly McpServerDefinition[];
+  /**
+   * Default `'private-only'` (ISS-003 PR-2): projects into
+   * `~/.agenteam/run/runtime-projections/<agentId>/` and cleans legacy managed
+   * symlinks/junctions out of `<projectDir>/.claude/skills/` so user Git repos
+   * remain 100% unpolluted.
+   */
+  workspaceProjectionMode?: 'private-only' | 'legacy-workspace-symlinks';
 }
 
 export interface ProjectUserConfigSyncResult {
   changed: boolean;
-  /** Canonical names whose project disk entry could not be made unambiguous. */
+  /** Canonical names whose disk entry could not be projected cleanly. */
   unavailableSkillNames: string[];
+  /** Private projection root under `~/.agenteam/run/runtime-projections/<id>/`. */
+  projectionDir?: string;
+  /** Claude plugin bundle directory (`--plugin-dir` / SDK local plugin). */
+  claudeBundleDir?: string;
+  /** Projected global skills directory (Codex `extraRoots` / `agy` `--add-dir`). */
+  skillsDir?: string;
+  /** Projected commands directory. */
+  commandsDir?: string;
+  /** Optional projected MCP config JSON path (`--mcp-config`). */
+  mcpConfigPath?: string;
 }
 
 function lstatIfPresent(path: string): Stats | null {
@@ -89,6 +120,275 @@ function isMissingPathError(error: unknown): boolean {
     && (error as { code?: unknown }).code === 'ENOENT';
 }
 
+function sanitizeProjectionKey(rawKey: string): string {
+  const cleaned = rawKey.trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  if (cleaned.length > 0 && cleaned.length <= 64) return cleaned;
+  return `ws-${createHash('sha256').update(rawKey).digest('hex').slice(0, 16)}`;
+}
+
+export function deriveWorkspaceProjectionKey(projectDir: string, agentId?: string): string {
+  if (agentId && agentId.trim().length > 0) {
+    return sanitizeProjectionKey(agentId);
+  }
+  const normalized = resolve(projectDir);
+  const hash = createHash('sha256')
+    .update(process.platform === 'win32' ? normalized.toLowerCase() : normalized)
+    .digest('hex')
+    .slice(0, 16);
+  return `ws-${hash}`;
+}
+
+export function getPrivateRuntimeProjectionDir(
+  agentOrWorkspaceKey: string,
+  agenteamDir = getAgenTeamUserDir(),
+): string {
+  return join(agenteamDir, 'run', 'runtime-projections', sanitizeProjectionKey(agentOrWorkspaceKey));
+}
+
+/**
+ * Removes legacy AgenTeam-managed symlinks/junctions from `<projectDir>/.claude/skills`
+ * and `<projectDir>/.claude/commands` whose targets point into `~/.agenteam/`.
+ * Real project files, directories, and foreign/project-owned symlinks are never touched.
+ */
+export function cleanupLegacyWorkspaceSkillJunctions(
+  projectDir: string,
+  agenteamDir = getAgenTeamUserDir(),
+): { removedCount: number } {
+  let removedCount = 0;
+  const pairs: Array<{ projectSubdir: string; managedRoot: string }> = [
+    { projectSubdir: join(projectDir, '.claude', 'skills'), managedRoot: join(agenteamDir, 'skills') },
+    { projectSubdir: join(projectDir, '.claude', 'commands'), managedRoot: join(agenteamDir, 'commands') },
+  ];
+
+  for (const { projectSubdir, managedRoot } of pairs) {
+    if (!existsSync(projectSubdir)) continue;
+    try {
+      for (const entry of readdirSync(projectSubdir, { withFileTypes: true })) {
+        const entryPath = join(projectSubdir, entry.name);
+        try {
+          if (!isManagedSymlink(entryPath, managedRoot)) continue;
+          removeSymlinkPath(entryPath);
+          removedCount += 1;
+        } catch (error) {
+          if (!isMissingPathError(error)) {
+            handleProjectionFailure(
+              `[skill-sync] Failed to remove legacy workspace symlink ${entry.name}`,
+              error,
+            );
+          }
+        }
+      }
+    } catch (error) {
+      handleProjectionFailure('[skill-sync] Failed to inspect legacy workspace links', error);
+    }
+  }
+
+  return { removedCount };
+}
+
+function reconcileSymlinkDirectory(options: {
+  sourceDir: string;
+  targetDir: string;
+  desiredEntries: Array<{ folderName: string; canonicalName: string }>;
+  isWin: boolean;
+  linkType?: 'junction';
+  unavailableSkillNames: Set<string>;
+  logTag: string;
+}): boolean {
+  let changed = false;
+  const { sourceDir, targetDir, desiredEntries, isWin, linkType, unavailableSkillNames, logTag } = options;
+  ensureDirSync(targetDir);
+  const desiredSet = new Set(desiredEntries.map((e) => e.folderName));
+
+  for (const entry of desiredEntries) {
+    const sourcePath = join(sourceDir, entry.folderName);
+    const linkPath = join(targetDir, entry.folderName);
+    try {
+      const meta = lstatIfPresent(linkPath);
+      if (meta) {
+        if (!meta.isSymbolicLink()) continue;
+        if (!isManagedSymlink(linkPath, sourceDir)) {
+          handleProjectionFailure(`[${logTag}] Foreign symlink blocks ${entry.folderName}`);
+          unavailableSkillNames.add(entry.canonicalName);
+          continue;
+        }
+        if (symlinkPointsTo(linkPath, sourcePath)) continue;
+        removeSymlinkPath(linkPath);
+        changed = true;
+      }
+    } catch (error) {
+      handleProjectionFailure(`[${logTag}] Failed to prepare link ${entry.folderName}`, error);
+      unavailableSkillNames.add(entry.canonicalName);
+    }
+
+    try {
+      symlinkSync(sourcePath, linkPath, isWin && linkType ? linkType : undefined);
+      changed = true;
+    } catch (err) {
+      if (!symlinkPointsTo(linkPath, sourcePath)) {
+        handleProjectionFailure(`[${logTag}] Failed to create link ${entry.folderName}`, err);
+        unavailableSkillNames.add(entry.canonicalName);
+      }
+    }
+  }
+
+  try {
+    for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
+      const linkPath = join(targetDir, entry.name);
+      try {
+        if (!lstatSync(linkPath).isSymbolicLink()) continue;
+        if (!isManagedSymlink(linkPath, sourceDir)) continue;
+        if (!desiredSet.has(entry.name)) {
+          removeSymlinkPath(linkPath);
+          changed = true;
+        }
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          handleProjectionFailure(`[${logTag}] Failed to clean stale link ${entry.name}`, error);
+        }
+      }
+    }
+  } catch (error) {
+    handleProjectionFailure(`[${logTag}] Failed to inspect projection directory`, error);
+  }
+
+  return changed;
+}
+
+/**
+ * Projects active global skills, commands, and optional MCP config into an
+ * application-private runtime directory:
+ *   `~/.agenteam/run/runtime-projections/<agentId>/`
+ *
+ * Consumed uniformly by Builtin Claude SDK, Official `agy` ACP, Codex, and
+ * Claude Code CLI without writing any symlinks into user business repositories.
+ */
+export function syncPrivateRuntimeProjection(
+  agentOrWorkspaceKey: string,
+  options: ProjectUserConfigSyncOptions = {},
+): ProjectUserConfigSyncResult {
+  const agenteamDir = getAgenTeamUserDir();
+  const isWin = process.platform === 'win32';
+  const unavailableSkillNames = new Set<string>();
+  let changed = false;
+
+  const userSkillsDir = join(agenteamDir, 'skills');
+  const userCommandsDir = join(agenteamDir, 'commands');
+  const projectionDir = getPrivateRuntimeProjectionDir(agentOrWorkspaceKey, agenteamDir);
+  const claudeBundleDir = join(projectionDir, 'claude-bundle');
+  const pluginManifestDir = join(claudeBundleDir, '.claude-plugin');
+  const skillsDir = join(claudeBundleDir, 'skills');
+  const commandsDir = join(claudeBundleDir, 'commands');
+
+  ensureDirSync(pluginManifestDir);
+  const manifestPath = join(pluginManifestDir, 'plugin.json');
+  const expectedManifest = `${JSON.stringify(
+    {
+      name: 'agenteam-runtime-projection',
+      version: '1.0.0',
+      description: 'AgenTeam private runtime capability projection bundle',
+      skills: './skills',
+      commands: './commands',
+    },
+    null,
+    2,
+  )}\n`;
+  if (!existsSync(manifestPath)) {
+    writeFileSync(manifestPath, expectedManifest, 'utf8');
+    changed = true;
+  }
+
+  const cliToolRegistryEnabled = options.cliToolRegistryEnabled ?? isCliToolRegistryEnabled(loadAdminConfig());
+  const globalSkillInventory = options.globalSkillInventory
+    ?? createGlobalSkillInventorySnapshot({ rootPath: userSkillsDir, cliToolRegistryEnabled });
+  if (!workspacePathsEqual(globalSkillInventory.rootPath, userSkillsDir)) {
+    throw new Error('Global Skill inventory does not belong to the configured Skill root');
+  }
+
+  const admittedGlobalSkillFolders = options.capabilitySnapshot
+    ? new Set(
+        options.capabilitySnapshot.candidates
+          .filter((candidate) => candidate.kind === 'skill' && candidate.source === 'global')
+          .map((candidate) => candidate.sourceLocalId),
+      )
+    : null;
+  const projectableGlobalSkills = globalSkillInventory.projectableEntries.filter((entry) => (
+    !admittedGlobalSkillFolders || admittedGlobalSkillFolders.has(entry.folderName)
+  ));
+
+  if (existsSync(userSkillsDir) || existsSync(skillsDir)) {
+    const skillsChanged = reconcileSymlinkDirectory({
+      sourceDir: userSkillsDir,
+      targetDir: skillsDir,
+      desiredEntries: projectableGlobalSkills.map((e) => ({
+        folderName: e.folderName,
+        canonicalName: e.name,
+      })),
+      isWin,
+      linkType: 'junction',
+      unavailableSkillNames,
+      logTag: 'private-skill-projection',
+    });
+    if (skillsChanged) changed = true;
+  }
+
+  if (existsSync(userCommandsDir) || existsSync(commandsDir)) {
+    const commandEntries: Array<{ folderName: string; canonicalName: string }> = [];
+    if (existsSync(userCommandsDir)) {
+      try {
+        for (const entry of readdirSync(userCommandsDir, { withFileTypes: true })) {
+          if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name.startsWith('.')) continue;
+          commandEntries.push({ folderName: entry.name, canonicalName: entry.name });
+        }
+      } catch (error) {
+        handleProjectionFailure('[private-command-projection] Failed to scan user commands', error);
+      }
+    }
+    const commandsChanged = reconcileSymlinkDirectory({
+      sourceDir: userCommandsDir,
+      targetDir: commandsDir,
+      desiredEntries: commandEntries,
+      isWin,
+      unavailableSkillNames,
+      logTag: 'private-command-projection',
+    });
+    if (commandsChanged) changed = true;
+  }
+
+  let mcpConfigPath: string | undefined;
+  if (options.mcpServers && options.mcpServers.length > 0) {
+    mcpConfigPath = join(projectionDir, 'mcp.json');
+    const mcpServersRecord: Record<string, unknown> = {};
+    for (const server of options.mcpServers) {
+      if (server.type === 'stdio' && server.command) {
+        mcpServersRecord[server.id] = {
+          command: server.command,
+          ...(server.args ? { args: server.args } : {}),
+          ...(server.env ? { env: server.env } : {}),
+        };
+      } else if ((server.type === 'http' || server.type === 'sse') && server.url) {
+        mcpServersRecord[server.id] = {
+          type: server.type,
+          url: server.url,
+          ...(server.headers ? { headers: server.headers } : {}),
+        };
+      }
+    }
+    writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers: mcpServersRecord }, null, 2)}\n`, 'utf8');
+    changed = true;
+  }
+
+  return {
+    changed,
+    unavailableSkillNames: [...unavailableSkillNames].sort(),
+    projectionDir,
+    claudeBundleDir,
+    skillsDir,
+    commandsDir,
+    ...(mcpConfigPath ? { mcpConfigPath } : {}),
+  };
+}
+
 export function trySyncProjectUserConfigFiles(
   projectDir: string,
   options: ProjectUserConfigSyncOptions = {},
@@ -98,14 +398,14 @@ export function trySyncProjectUserConfigFiles(
     return syncProjectUserConfigFiles(projectDir, options);
   } catch (err) {
     console.warn(
-      `[${logPrefix}] project user config sync failed; continuing without refreshed .claude config:`,
+      `[${logPrefix}] project user config sync failed; continuing without refreshed projection:`,
       err instanceof Error ? err.message : String(err),
     );
     return {
       changed: false,
       unavailableSkillNames: [...new Set(
-        options.capabilitySnapshot?.enabledSkills.map(skill => skill.canonicalName)
-        ?? options.globalSkillInventory?.projectableEntries.map(skill => skill.name)
+        options.capabilitySnapshot?.enabledSkills.map((skill) => skill.canonicalName)
+        ?? options.globalSkillInventory?.projectableEntries.map((skill) => skill.name)
         ?? [],
       )].sort(),
     };
@@ -113,17 +413,33 @@ export function trySyncProjectUserConfigFiles(
 }
 
 /**
- * Sync user-level skills and commands into a project's .claude/ as symlinks.
+ * Reconciles global skills and commands for a workspace.
  *
- * This is the shared disk bridge used by builtin Claude SDK sessions and
- * external runtimes that want to consume the same AgenTeam-managed project
- * protocol. It only mutates symlinks that point back into ~/.agenteam and
- * never overwrites real project skill/command entries.
+ * By default (`workspaceProjectionMode: 'private-only'`, ISS-003 PR-2):
+ * - Cleans any legacy AgenTeam-managed symlinks/junctions out of `<projectDir>/.claude/skills`
+ *   and `<projectDir>/.claude/commands` without touching real project files.
+ * - Projects active global skills & commands into `~/.agenteam/run/runtime-projections/<agentId>/`
+ *   so all 4 runtimes consume a unified private bundle with zero workspace pollution.
  */
 export function syncProjectUserConfigFiles(
   projectDir: string,
   options: ProjectUserConfigSyncOptions = {},
 ): ProjectUserConfigSyncResult {
+  const mode = options.workspaceProjectionMode ?? 'private-only';
+  if (mode === 'private-only') {
+    const agenteamDir = getAgenTeamUserDir();
+    const { removedCount } = cleanupLegacyWorkspaceSkillJunctions(projectDir, agenteamDir);
+    const key = deriveWorkspaceProjectionKey(projectDir, options.agentId);
+    const projection = syncPrivateRuntimeProjection(key, options);
+    const changed = projection.changed || removedCount > 0;
+    if (changed) console.info('[project-user-config-sync] reconcile=changed mode=private-only');
+    return {
+      ...projection,
+      changed,
+    };
+  }
+
+  // Legacy workspace-symlink fallback (retained only for explicit opt-in callers)
   const agenteamDir = getAgenTeamUserDir();
   const isWin = process.platform === 'win32';
   let changed = false;
@@ -138,162 +454,55 @@ export function syncProjectUserConfigFiles(
     throw new Error('Global Skill inventory does not belong to the configured Skill root');
   }
   const admittedGlobalSkillFolders = options.capabilitySnapshot
-    ? new Set(options.capabilitySnapshot.candidates
-        .filter(candidate => candidate.kind === 'skill' && candidate.source === 'global')
-        .map(candidate => candidate.sourceLocalId))
+    ? new Set(
+        options.capabilitySnapshot.candidates
+          .filter((candidate) => candidate.kind === 'skill' && candidate.source === 'global')
+          .map((candidate) => candidate.sourceLocalId),
+      )
     : null;
-  const projectableGlobalSkills = globalSkillInventory.projectableEntries.filter(entry => (
+  const projectableGlobalSkills = globalSkillInventory.projectableEntries.filter((entry) => (
     !admittedGlobalSkillFolders || admittedGlobalSkillFolders.has(entry.folderName)
   ));
-  const globalSkillNameByFolder = new Map(
-    globalSkillInventory.entries.map(entry => [entry.folderName, entry.name]),
-  );
 
   if (existsSync(userSkillsDir) || existsSync(projectSkillsDir)) {
-    ensureDirSync(projectSkillsDir);
-    const managedSkillNames = new Set(
-      projectableGlobalSkills.map(entry => entry.folderName),
-    );
-
-    for (const entry of projectableGlobalSkills) {
-      const target = join(userSkillsDir, entry.folderName);
-      const linkPath = join(projectSkillsDir, entry.folderName);
-
-      try {
-        const linkMeta = lstatIfPresent(linkPath);
-        if (linkMeta) {
-          if (!linkMeta.isSymbolicLink()) continue;
-          if (!isManagedSymlink(linkPath, userSkillsDir)) {
-            handleProjectionFailure(`[skill-sync] Foreign project symlink blocks global Skill ${entry.folderName}`);
-            unavailableSkillNames.add(entry.name);
-            continue;
-          }
-          if (symlinkPointsTo(linkPath, target)) continue;
-          removeSymlinkPath(linkPath);
-          changed = true;
-        }
-      } catch (error) {
-        handleProjectionFailure(`[skill-sync] Failed to prepare Skill link ${entry.folderName}`, error);
-        unavailableSkillNames.add(entry.name);
-      }
-
-      try {
-        symlinkSync(target, linkPath, isWin ? 'junction' : undefined);
-        changed = true;
-      } catch (err) {
-        // Another Sidecar may have won the same create race. Convergence on
-        // the exact managed target is success; any other occupant still fails.
-        if (!symlinkPointsTo(linkPath, target)) {
-          handleProjectionFailure(`[skill-sync] Failed to symlink Skill ${entry.folderName}`, err);
-          unavailableSkillNames.add(entry.name);
-        }
-      }
-    }
-
-    try {
-      for (const entry of readdirSync(projectSkillsDir, { withFileTypes: true })) {
-        const linkPath = join(projectSkillsDir, entry.name);
-        try {
-          if (!lstatSync(linkPath).isSymbolicLink()) continue;
-          const target = readlinkSync(linkPath);
-          const resolvedTarget = resolve(projectSkillsDir, target);
-          if (!isInside(userSkillsDir, resolvedTarget)) {
-            // Project-owned Skill links are valid project candidates. They are
-            // preserved here; capability resolution decides their canonical
-            // winner exactly like a real project directory.
-            continue;
-          }
-          if (isInside(userSkillsDir, resolvedTarget) && !managedSkillNames.has(entry.name)) {
-            removeSymlinkPath(linkPath);
-            changed = true;
-          }
-        } catch (error) {
-          if (!isMissingPathError(error)) {
-            handleProjectionFailure(`[skill-sync] Failed to clean stale Skill link ${entry.name}`, error);
-            const canonicalName = globalSkillNameByFolder.get(entry.name);
-            if (canonicalName) unavailableSkillNames.add(canonicalName);
-          }
-        }
-      }
-    } catch (error) {
-      handleProjectionFailure('[skill-sync] Failed to inspect project Skill links', error);
-      for (const entry of projectableGlobalSkills) {
-        unavailableSkillNames.add(entry.name);
-      }
-    }
+    const skillsChanged = reconcileSymlinkDirectory({
+      sourceDir: userSkillsDir,
+      targetDir: projectSkillsDir,
+      desiredEntries: projectableGlobalSkills.map((e) => ({
+        folderName: e.folderName,
+        canonicalName: e.name,
+      })),
+      isWin,
+      linkType: 'junction',
+      unavailableSkillNames,
+      logTag: 'skill-sync',
+    });
+    if (skillsChanged) changed = true;
   }
 
   const userCommandsDir = join(agenteamDir, 'commands');
   const projectCommandsDir = join(projectDir, '.claude', 'commands');
-
   if (existsSync(userCommandsDir)) {
+    const commandEntries: Array<{ folderName: string; canonicalName: string }> = [];
     try {
-      ensureDirSync(projectCommandsDir);
-      const managedCommandFiles = new Set<string>();
-
       for (const entry of readdirSync(userCommandsDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-        if (entry.name.startsWith('.')) continue;
-
-        managedCommandFiles.add(entry.name);
-        const linkPath = join(projectCommandsDir, entry.name);
-        const target = join(userCommandsDir, entry.name);
-
-        try {
-          const linkMeta = lstatIfPresent(linkPath);
-          if (linkMeta) {
-            if (!linkMeta.isSymbolicLink()) continue;
-            if (!isManagedSymlink(linkPath, userCommandsDir)) {
-              handleProjectionFailure(`[command-sync] Foreign project symlink blocks global Command ${entry.name}`);
-              continue;
-            }
-            if (symlinkPointsTo(linkPath, target)) continue;
-            removeSymlinkPath(linkPath);
-            changed = true;
-          }
-        } catch (error) {
-          handleProjectionFailure(`[command-sync] Failed to prepare Command link ${entry.name}`, error);
-        }
-
-        try {
-          symlinkSync(target, linkPath);
-          changed = true;
-        } catch (err) {
-          if (!symlinkPointsTo(linkPath, target)) {
-            handleProjectionFailure(`[command-sync] Failed to symlink Command ${entry.name}`, err);
-          }
-        }
-      }
-
-      try {
-        for (const entry of readdirSync(projectCommandsDir, { withFileTypes: true })) {
-          const linkPath = join(projectCommandsDir, entry.name);
-          try {
-            if (!lstatSync(linkPath).isSymbolicLink()) continue;
-            const target = readlinkSync(linkPath);
-            const resolvedTarget = resolve(projectCommandsDir, target);
-            if (!isInside(userCommandsDir, resolvedTarget)) {
-              handleProjectionFailure(`[command-sync] Foreign project Command symlink is not a trusted capability: ${entry.name}`);
-              continue;
-            }
-            if (isInside(userCommandsDir, resolvedTarget) && !managedCommandFiles.has(entry.name)) {
-              removeSymlinkPath(linkPath);
-              changed = true;
-            }
-          } catch (error) {
-            if (!isMissingPathError(error)) {
-              handleProjectionFailure(`[command-sync] Failed to clean stale Command link ${entry.name}`, error);
-            }
-          }
-        }
-      } catch (error) {
-        handleProjectionFailure('[command-sync] Failed to inspect project Command links', error);
+        if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name.startsWith('.')) continue;
+        commandEntries.push({ folderName: entry.name, canonicalName: entry.name });
       }
     } catch (error) {
-      handleProjectionFailure('[command-sync] Failed to reconcile project Commands', error);
+      handleProjectionFailure('[command-sync] Failed to scan user commands', error);
     }
+    const commandsChanged = reconcileSymlinkDirectory({
+      sourceDir: userCommandsDir,
+      targetDir: projectCommandsDir,
+      desiredEntries: commandEntries,
+      isWin,
+      unavailableSkillNames,
+      logTag: 'command-sync',
+    });
+    if (commandsChanged) changed = true;
   }
 
-  if (changed) console.info('[project-user-config-sync] reconcile=changed');
+  if (changed) console.info('[project-user-config-sync] reconcile=changed mode=legacy');
   return { changed, unavailableSkillNames: [...unavailableSkillNames].sort() };
 }

@@ -1,0 +1,189 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RETIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
+import {
+  AGENTEAM_CORE_FEATURE_SPECS,
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_BROWSER_PLUGIN_ID,
+  OFFICIAL_CUSE_PLUGIN_ID,
+} from '../../shared/unifiedPlugin';
+import {
+  UnifiedPluginRegistry,
+  mutateLiveUnifiedPlugin,
+} from './unified-registry';
+
+describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('pins protected AgenTeam system plugin with 5 locked core features and 4 optional features', () => {
+    const registry = new UnifiedPluginRegistry();
+    const views = registry.build({
+      platform: 'win32',
+      enabledOfficialToolIds: ['image-understanding', 'speech-recognition', 'knowledge'],
+      configuredOfficialFeatures: { mail: false },
+      agentOverrides: {
+        features: { 'agenteam.mail': true, 'agenteam.vision': false },
+      },
+      skills: [
+        // All system skills must be absorbed into `agenteam`, never duplicated as standalone plugins.
+        { name: 'agenteam-memory-update', scope: 'global', enabled: true },
+        { name: 'agenteam-task-automation', scope: 'global', enabled: true },
+        { name: 'agenteam-anydoc', scope: 'global', enabled: true },
+        { name: RETIRED_SYSTEM_SKILLS[0], scope: 'global', enabled: true },
+      ],
+    });
+
+    expect(views[0].id).toBe(AGENTEAM_SYSTEM_PLUGIN_ID);
+    expect(views[0].category).toBe('system');
+    expect(views[0].protected).toBe(true);
+    expect(views[0].effectiveEnabled).toBe(true);
+
+    const coreFeatures = views[0].features!.filter((f) => f.locked);
+    expect(coreFeatures).toHaveLength(AGENTEAM_CORE_FEATURE_SPECS.length);
+    expect(coreFeatures.every((f) => f.enabled && f.status === 'ready')).toBe(true);
+
+    const vision = views[0].features!.find((f) => f.id === 'vision')!;
+    const mail = views[0].features!.find((f) => f.id === 'mail')!;
+    expect(vision.enabled).toBe(false);
+    expect(vision.status).toBe('disabled');
+    expect(mail.enabled).toBe(true);
+    expect(mail.status).toBe('needs_config');
+
+    // Absorbed system skills and retired skills must not leak as standalone cards.
+    expect(views.some((v) => v.id === 'skill:agenteam-memory-update')).toBe(false);
+    expect(views.some((v) => v.id === `skill:${RETIRED_SYSTEM_SKILLS[0]}`)).toBe(false);
+  });
+
+  it('merges agenteam-browser and playwright into one official browser plugin and filters by OS platform', () => {
+    const registry = new UnifiedPluginRegistry();
+    const mcpServers = [
+      { id: 'agenteam-browser', name: 'AgenTeam Browser', type: 'stdio' as const, command: 'node', isBuiltin: true },
+      { id: 'playwright', name: 'Playwright', type: 'stdio' as const, command: 'npx', isBuiltin: true },
+      {
+        id: 'apple-notes-mcp',
+        name: 'Apple Notes',
+        type: 'stdio' as const,
+        command: 'memo',
+        platforms: ['darwin' as const],
+        isBuiltin: false,
+      },
+      {
+        id: 'feishu-mcp',
+        name: 'Feishu',
+        type: 'http' as const,
+        url: 'https://example.com/mcp',
+        env: { FEISHU_APP_SECRET: '' },
+        isBuiltin: true,
+      },
+    ];
+
+    const winViews = registry.build({
+      platform: 'win32',
+      enabledMcpServerIds: ['playwright', 'feishu-mcp'],
+      mcpServers,
+    });
+
+    const browser = winViews.find((v) => v.id === OFFICIAL_BROWSER_PLUGIN_ID);
+    expect(browser).toBeDefined();
+    expect(browser?.name).toBe('浏览器自动化');
+    expect(browser?.effectiveEnabled).toBe(true);
+    expect(browser?.capabilities.mcpServers).toEqual(['agenteam-browser', 'playwright']);
+    expect(winViews.some((v) => v.id === 'mcp:agenteam-browser')).toBe(false);
+    expect(winViews.some((v) => v.id === 'mcp:playwright')).toBe(false);
+
+    // cuse is shown on win32, apple-notes-mcp (darwin-only) is hidden on win32.
+    expect(winViews.some((v) => v.id === OFFICIAL_CUSE_PLUGIN_ID)).toBe(true);
+    expect(winViews.some((v) => v.id === 'mcp:apple-notes-mcp')).toBe(false);
+
+    // feishu-mcp missing env key surfaces needs_config status.
+    const feishu = winViews.find((v) => v.id === 'mcp:feishu-mcp');
+    expect(feishu?.status).toBe('needs_config');
+
+    // On Linux, cuse (win32 + darwin only) is automatically hidden.
+    const linuxViews = registry.build({
+      platform: 'linux',
+      mcpServers,
+    });
+    expect(linuxViews.some((v) => v.id === OFFICIAL_CUSE_PLUGIN_ID)).toBe(false);
+  });
+
+  it('auto-wraps third-party skills with project-local > global deduplication and workspace overrides', () => {
+    const registry = new UnifiedPluginRegistry();
+    const views = registry.build({
+      platform: 'win32',
+      workspaceId: 'agent-1',
+      agentOverrides: {
+        disabled: ['skill:custom-lint'],
+        enabled: ['browser'],
+      },
+      skills: [
+        { name: 'custom-lint', description: 'Global version', scope: 'global', enabled: true },
+        { name: 'custom-lint', description: 'Repo local version', scope: 'project', enabled: true },
+        { name: 'mac-only-skill', scope: 'global', enabled: true, platforms: ['darwin'] },
+      ],
+    });
+
+    const lintSkills = views.filter((v) => v.id === 'skill:custom-lint');
+    expect(lintSkills).toHaveLength(1);
+    expect(lintSkills[0].origin).toBe('project-local');
+    expect(lintSkills[0].description).toBe('Repo local version');
+    expect(lintSkills[0].effectiveEnabled).toBe(false);
+    expect(lintSkills[0].projectOverrides?.state).toBe('disabled');
+    expect(views.some((v) => v.id === 'skill:mac-only-skill')).toBe(false);
+
+    const browser = views.find((v) => v.id === 'browser');
+    expect(browser?.enabled).toBe(false);
+    expect(browser?.effectiveEnabled).toBe(true);
+    expect(browser?.projectOverrides?.state).toBe('enabled');
+  });
+
+  it('rejects disabling protected AgenTeam core plugin or locked core features, and persists project overrides', async () => {
+    const root = join(tmpdir(), `agenteam-unified-reg-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const home = join(root, 'home');
+    const agenteamDir = join(home, '.agenteam');
+    mkdirSync(agenteamDir, { recursive: true });
+    tempDirs.push(root);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+
+    writeFileSync(
+      join(agenteamDir, 'config.json'),
+      JSON.stringify({
+        agents: [{ id: 'agent-alpha', name: 'Alpha', enabled: true, channels: [] }],
+      }),
+      'utf8',
+    );
+
+    const denySystem = await mutateLiveUnifiedPlugin({
+      pluginId: AGENTEAM_SYSTEM_PLUGIN_ID,
+      enabled: false,
+    });
+    expect(denySystem.success).toBe(false);
+
+    const denyCore = await mutateLiveUnifiedPlugin({
+      pluginId: AGENTEAM_SYSTEM_PLUGIN_ID,
+      featureId: 'core-memory',
+      enabled: false,
+    });
+    expect(denyCore.success).toBe(false);
+
+    const allowProjectOverride = await mutateLiveUnifiedPlugin({
+      pluginId: OFFICIAL_BROWSER_PLUGIN_ID,
+      enabled: true,
+      scope: 'project',
+      agentId: 'agent-alpha',
+    });
+    expect(allowProjectOverride.success).toBe(true);
+  });
+});
