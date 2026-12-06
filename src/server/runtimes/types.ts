@@ -90,6 +90,11 @@ export interface SessionStartOptions {
   scenario: InteractionScenario;
   additionalArgs?: string[];
   /**
+   * Extra trusted directories (e.g. session attachment dir, global skills dir)
+   * granted read access at process launch (passed via repeated `--add-dir` to `agy`).
+   */
+  additionalDirectories?: string[];
+  /**
    * Per-session env policy (issue #194). Resolved by the caller from
    * `agent.runtimeConfig.envPolicy`. When omitted, runtime adapters default
    * to `{ proxy: 'myagents' }` — the legacy MyAgents-overrides-everything

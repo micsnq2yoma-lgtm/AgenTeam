@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as subprocess from "../utils/subprocess";
 import type { UnifiedEvent } from "./types";
-import { AntigravityRuntime, resolveAntigravityPermissionOption } from "./antigravity";
+import {
+  AntigravityRuntime,
+  buildAntigravitySpawnArgs,
+  FORBIDDEN_ANTIGRAVITY_CLI_FLAGS,
+  parseAntigravityHttpMcpToolName,
+  resolveAntigravityPermissionOption,
+} from "./antigravity";
 
 // Keep real SDK framing, pipes and process teardown. Only substitute the external executable.
 const fixture = `
@@ -205,24 +211,55 @@ it("projects real ACP command fields and replaces cumulative output without spli
   ]);
 });
 
-it.each(["accept-edits", "auto", "dangerously-skip-permissions"])(
-  "applies %s via its native interface and reports when a replacement is needed",
+it.each(["accept-edits", "auto", "plan", "dangerously-skip-permissions"])(
+  "applies %s via live ACP without --dangerously-skip-permissions and never requires restart",
   async mode => {
     const { options, receive, spawn } = await setup();
     processHandle = await runtime.startSession({ ...options, permissionMode: mode }, receive);
-    const full = mode === "dangerously-skip-permissions";
-    expect(spawn.mock.calls[0][0].includes("--dangerously-skip-permissions")).toBe(full);
-    expect(processHandle.requiresPermissionModeRestart("dangerously-skip-permissions")).toBe(false);
-    expect(processHandle.requiresPermissionModeRestart("accept-edits")).toBe(full);
-    if (full) await expect(runtime.setPermissionMode(processHandle, "auto")).rejects.toThrow(/重新启动/);
-    else {
-      await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
-      expect(processHandle.getEffectivePermissionMode()).toBe("dangerously-skip-permissions");
-      await runtime.setPermissionMode(processHandle, "auto");
-      expect(processHandle.getEffectivePermissionMode()).toBe("auto");
+    const spawnArgs = spawn.mock.calls[0][0] as string[];
+    for (const forbidden of FORBIDDEN_ANTIGRAVITY_CLI_FLAGS) {
+      expect(spawnArgs).not.toContain(forbidden);
     }
+    expect(processHandle.requiresPermissionModeRestart("dangerously-skip-permissions")).toBe(false);
+    expect(processHandle.requiresPermissionModeRestart("accept-edits")).toBe(false);
+    expect(processHandle.requiresPermissionModeRestart("plan")).toBe(false);
+    expect(processHandle.getEffectivePermissionMode()).toBe(mode);
+    await runtime.setPermissionMode(processHandle, "dangerously-skip-permissions");
+    expect(processHandle.getEffectivePermissionMode()).toBe("dangerously-skip-permissions");
+    await runtime.setPermissionMode(processHandle, "plan");
+    expect(processHandle.getEffectivePermissionMode()).toBe("plan");
+    await runtime.setPermissionMode(processHandle, "auto");
+    expect(processHandle.getEffectivePermissionMode()).toBe("auto");
   },
 );
+
+it("builds compliant spawn args with deduplicated existing --add-dir entries and parses HTTP MCP tool names", () => {
+  const args = buildAntigravitySpawnArgs(
+    "/usr/local/bin/agy",
+    ["/trusted/a", "/trusted/a", "/missing/dir", "/trusted/b"],
+    (dir) => !dir.includes("missing"),
+  );
+  expect(args.slice(0, 3)).toEqual(["/usr/local/bin/agy", "acp", "--process-per-session"]);
+  const addDirPairs = args.slice(3);
+  expect(addDirPairs.filter((arg) => arg === "--add-dir")).toHaveLength(2);
+  for (const forbidden of FORBIDDEN_ANTIGRAVITY_CLI_FLAGS) {
+    expect(args).not.toContain(forbidden);
+  }
+  expect(parseAntigravityHttpMcpToolName("mcp_agenteam-host_poc_ping", "agenteam-host")).toBe("poc_ping");
+  expect(parseAntigravityHttpMcpToolName("other_tool", "agenteam-host")).toBeNull();
+});
+
+it("auto-denies non-readonly permission requests in plan mode (dual-insurance hard gate)", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession({ ...options, permissionMode: "plan" }, receive);
+  await runtime.sendMessage(processHandle, "permissions");
+  await expect.poll(() => events.some((e) => e.kind === "turn_complete")).toBe(true);
+  // No interactive permission prompt should be emitted for blocked write/execute tools in plan mode
+  expect(events.filter((e) => e.kind === "permission_request")).toHaveLength(0);
+  expect(
+    events.some((e) => e.kind === "log" && e.message.includes("Plan（规划）模式")),
+  ).toBe(true);
+});
 
 it("answers overlapping approvals by native option and request identity in reverse order", async () => {
   const { options, events, receive } = await setup();
