@@ -802,11 +802,13 @@ mod tests {
             // Compare the two real Rust producers, not duplicated expected
             // strings: Inbox guard consumes this scope and this handoff world.
             let bound = super::super::session_delivery::SessionChannelTarget {
-                session_key: "test-peer".into(),                adapter: owner.adapter.clone(),
+                session_key: "test-peer".into(),
+                adapter: owner.adapter.clone(),
                 chat_id: row["inbound"].as_str().unwrap().into(),
                 channel_id: "bot".into(),
                 source_type: source_type.clone(),
                 name: None,
+                workspace_path: std::path::PathBuf::new(),
             };
             let scope = super::super::channel_messaging::resolve_scope_from_channels(
                 vec![channel],

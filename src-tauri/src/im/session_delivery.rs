@@ -10,6 +10,7 @@ pub(crate) struct SessionChannelTarget {
     pub channel_id: String,
     pub source_type: ImSourceType,
     pub name: Option<String>,
+    pub workspace_path: std::path::PathBuf,
 }
 
 type ChannelSnapshot = (
@@ -33,10 +34,11 @@ async fn find_in_snapshots(
                     peer.session_key.clone(),
                     peer.source_type.clone(),
                     peer.source_display_name.clone(),
+                    peer.workspace_path.clone(),
                 )
             });
         drop(router);
-        if let Some((chat_id, session_key, source_type, name)) = peer {
+        if let Some((chat_id, session_key, source_type, name, workspace_path)) = peer {
             return Some(SessionChannelTarget {
                 adapter,
                 chat_id,
@@ -44,6 +46,7 @@ async fn find_in_snapshots(
                 channel_id,
                 source_type,
                 name,
+                workspace_path,
             });
         }
     }
@@ -104,6 +107,7 @@ pub(crate) async fn exact_live_bindings(
                 session_key: peer.session_key.clone(),
                 source_type: peer.source_type.clone(),
                 name: peer.source_display_name.clone(),
+                workspace_path: peer.workspace_path.clone(),
             });
         }
     }
@@ -273,6 +277,42 @@ pub(crate) async fn push_assistant_text_for_session(
     Ok(true)
 }
 
+/// Normalize a session router's `source_id` into the exact outbound transport
+/// target expected by each IM adapter (matching `channel_handoff` / `channel_send`).
+/// Unknown third-party OpenClaw plugins fall back to the raw `chat_id`.
+pub(crate) fn resolve_delivery_chat_id_for_platform(
+    channel_id: &str,
+    platform: &super::types::ImPlatform,
+    source_type: &ImSourceType,
+    raw_chat_id: &str,
+) -> String {
+    let capability = super::channel_messaging::ChannelCapability {
+        id: channel_id.to_string(),
+        platform: platform.clone(),
+        name: None,
+        mode: super::types::ChannelDeliveryMode::Auto,
+        group_activation: None,
+        agent_id: None,
+        health_path: std::path::PathBuf::new(),
+    };
+    match super::channel_messaging::binding_target(&capability, raw_chat_id, source_type) {
+        Ok(target) => super::channel_messaging::transport_target(platform, &target),
+        Err(_) => raw_chat_id.to_string(),
+    }
+}
+
+pub(crate) fn resolve_delivery_chat_id(target: &SessionChannelTarget) -> String {
+    match target.adapter.routing_platform() {
+        Ok(platform) => resolve_delivery_chat_id_for_platform(
+            &target.channel_id,
+            &platform,
+            &target.source_type,
+            &target.chat_id,
+        ),
+        Err(_) => target.chat_id.clone(),
+    }
+}
+
 pub(crate) async fn push_assistant_text(
     target: &SessionChannelTarget,
     text: &str,
@@ -280,7 +320,8 @@ pub(crate) async fn push_assistant_text(
     if should_suppress_silent_reply(&target.source_type, text) {
         return Ok(());
     }
-    adapter::push_text_preferring_stream(target.adapter.as_ref(), &target.chat_id, text)
+    let delivery_chat_id = resolve_delivery_chat_id(target);
+    adapter::push_text_preferring_stream(target.adapter.as_ref(), &delivery_chat_id, text)
         .await
         .map_err(|error| {
             format!(
@@ -339,5 +380,103 @@ mod tests {
             persisted_bound_session_ids([path]),
             vec!["detached-session".to_string()]
         );
+    }
+
+    #[test]
+    fn resolve_delivery_chat_id_normalizes_all_im_platforms() {
+        use super::super::types::ImPlatform;
+
+        for (platform, source_type, raw_id, expected) in [
+            (
+                ImPlatform::OpenClaw("openclaw-weixin".into()),
+                ImSourceType::Private,
+                "o9cq80x@im.wechat",
+                "o9cq80x@im.wechat",
+            ),
+            (
+                ImPlatform::Feishu,
+                ImSourceType::Private,
+                "oc_private_chat",
+                "oc_private_chat",
+            ),
+            (
+                ImPlatform::OpenClaw("openclaw-lark".into()),
+                ImSourceType::Private,
+                "ou_alice",
+                "user:ou_alice",
+            ),
+            (
+                ImPlatform::OpenClaw("openclaw-lark".into()),
+                ImSourceType::Group,
+                "oc_group_1",
+                "chat:oc_group_1",
+            ),
+            (
+                ImPlatform::OpenClaw("wecom".into()),
+                ImSourceType::Private,
+                "zhangsan",
+                "zhangsan",
+            ),
+            (
+                ImPlatform::OpenClaw("wecom".into()),
+                ImSourceType::Group,
+                "wr_chat_1",
+                "wr_chat_1",
+            ),
+            (
+                ImPlatform::Dingtalk,
+                ImSourceType::Private,
+                "staff_001",
+                "staff_001",
+            ),
+            (
+                ImPlatform::Dingtalk,
+                ImSourceType::Group,
+                "cid_group_1",
+                "group:cid_group_1",
+            ),
+            (
+                ImPlatform::Dingtalk,
+                ImSourceType::Group,
+                "group:cid_group_1",
+                "group:cid_group_1",
+            ),
+            (
+                ImPlatform::Telegram,
+                ImSourceType::Private,
+                "123456789",
+                "123456789",
+            ),
+            (
+                ImPlatform::OpenClaw("qqbot".into()),
+                ImSourceType::Private,
+                "openid_123",
+                "c2c:openid_123",
+            ),
+            (
+                ImPlatform::OpenClaw("qqbot".into()),
+                ImSourceType::Group,
+                "group_openid_456",
+                "group:group_openid_456",
+            ),
+            (
+                ImPlatform::OpenClaw("qqbot".into()),
+                ImSourceType::Group,
+                "channel:789",
+                "channel:789",
+            ),
+            (
+                ImPlatform::OpenClaw("custom-third-party".into()),
+                ImSourceType::Private,
+                "custom-peer-id",
+                "custom-peer-id",
+            ),
+        ] {
+            assert_eq!(
+                resolve_delivery_chat_id_for_platform("chan-1", &platform, &source_type, raw_id),
+                expected,
+                "platform={platform:?} source_type={source_type:?} raw_id={raw_id}"
+            );
+        }
     }
 }

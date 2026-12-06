@@ -139,9 +139,26 @@ export async function mirrorIfChannelBound(payload: MirrorPayload): Promise<void
             return;
         }
         const json = (await res.json().catch(() => null)) as
-            | { mirrored?: boolean; textSent?: boolean; imagesSent?: number; imagesSkipped?: number }
+            | {
+                mirrored?: boolean;
+                textSent?: boolean;
+                textFailed?: boolean;
+                imagesSent?: number;
+                imagesSkipped?: number;
+                channelId?: string;
+                platform?: string;
+                error?: string | null;
+                errorCode?: string | null;
+                hint?: string | null;
+            }
             | null;
-        if (json?.mirrored) {
+        if (json && (json.textFailed || (json.imagesSkipped ?? 0) > 0 || (!json.mirrored && json.error))) {
+            console.warn(
+                `${LOG} delivery issue role=${payload.role} channel=${json.channelId ?? 'unknown'} platform=${json.platform ?? 'unknown'} code=${json.errorCode ?? 'unknown'} text=${json.textSent ? 'y' : 'n'} textFailed=${json.textFailed ? 'y' : 'n'} imgs=${json.imagesSent ?? 0}/${json.imagesSkipped ?? 0}` +
+                    (json.error ? ` error=${json.error}` : '') +
+                    (json.hint ? ` hint=${json.hint}` : ''),
+            );
+        } else if (json?.mirrored) {
             console.log(
                 `${LOG} ok role=${payload.role} text=${json.textSent ? 'y' : 'n'} imgs=${json.imagesSent ?? 0}/${json.imagesSkipped ?? 0}`,
             );
