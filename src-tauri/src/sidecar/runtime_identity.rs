@@ -549,6 +549,52 @@ pub(super) fn resolve_session_runtime_identity_from_json(
         .map(|identity| identity.runtime)
 }
 
+fn is_supported_session_runtime(runtime: &str) -> bool {
+    matches!(runtime, "builtin" | "claude-code" | "codex" | "antigravity")
+}
+
+/// Inject unified multi-runtime capability plus backward-compatible initial
+/// runtime hint environment variables into a SessionSidecar command.
+/// Never touches `~/.gemini/antigravity-cli` or injects proxy-bypass variables.
+pub(super) fn apply_session_runtime_env(
+    cmd: &mut std::process::Command,
+    resolved_identity: &RuntimeIdentity,
+) {
+    cmd.env(MULTI_RUNTIME_ENABLED_ENV, "1");
+    if let Some(runtime) = resolved_identity.runtime_for_env() {
+        cmd.env("AGENTEAM_RUNTIME", runtime);
+    }
+    if let Some(runtime_source) = resolved_identity.runtime_source_for_env() {
+        cmd.env("AGENTEAM_RUNTIME_SOURCE", runtime_source);
+    }
+    if let Some(runtime_binding_json) = &resolved_identity.runtime_binding_json {
+        cmd.env("AGENTEAM_RUNTIME_BINDING", runtime_binding_json);
+    }
+}
+
+fn runtime_identity_from_active_target(
+    target: &serde_json::Value,
+) -> Option<RuntimeIdentity> {
+    let executor = non_empty_string(target.get("executor"))?;
+    match executor {
+        "claude-sdk" => Some(RuntimeIdentity::new(Some("builtin"), None)),
+        "agy-acp" => Some(RuntimeIdentity::new(
+            Some("antigravity"),
+            Some("system-cli"),
+        )),
+        "managed-codex" => Some(RuntimeIdentity::new(
+            Some("codex"),
+            Some("managed-provider"),
+        )),
+        "system-codex" => Some(RuntimeIdentity::new(Some("codex"), Some("system-cli"))),
+        "claude-code" => Some(RuntimeIdentity::new(
+            Some("claude-code"),
+            Some("system-cli"),
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn resolve_session_runtime_identity_full_from_json(
     session_id: &str,
     content: &str,
@@ -558,12 +604,6 @@ pub(super) fn resolve_session_runtime_identity_full_from_json(
 
     for session in sessions_arr {
         if session.get("id").and_then(|v| v.as_str()) == Some(session_id) {
-            if let Some(binding) = session.get("runtimeBinding") {
-                return Some(match runtime_identity_from_binding(binding) {
-                    Ok(identity) => admit_runtime_identity(identity),
-                    Err(error) => RuntimeIdentity::incompatible(error),
-                });
-            }
             if let Some(compatibility) = session.get("runtimeBindingCompatibility") {
                 let code = compatibility
                     .get("code")
@@ -573,10 +613,39 @@ pub(super) fn resolve_session_runtime_identity_full_from_json(
                     "Session Runtime binding is quarantined: {code}"
                 )));
             }
-            return Some(match runtime_identity_from_legacy_session(session) {
-                Ok(identity) => admit_runtime_identity(identity),
-                Err(error) => RuntimeIdentity::incompatible(error),
-            });
+            let base_identity = if let Some(binding) = session.get("runtimeBinding") {
+                match runtime_identity_from_binding(binding) {
+                    Ok(identity) => admit_runtime_identity(identity),
+                    Err(error) => RuntimeIdentity::incompatible(error),
+                }
+            } else {
+                match runtime_identity_from_legacy_session(session) {
+                    Ok(identity) => admit_runtime_identity(identity),
+                    Err(error) => RuntimeIdentity::incompatible(error),
+                }
+            };
+            // Quarantined or retired (e.g., DSH) sessions remain refused even if
+            // a stray activeTarget field is present.
+            if base_identity.compatibility_error.is_some() {
+                return Some(base_identity);
+            }
+            // ISS-002 Phase 2A: honor the latest in-session `activeTarget`
+            // (written by multi-runtime Turn routing) while keeping legacy
+            // sessions without `activeTarget` 100% backward compatible.
+            if let Some(target_identity) = session
+                .get("activeTarget")
+                .and_then(runtime_identity_from_active_target)
+            {
+                let admitted = admit_runtime_identity(target_identity);
+                return Some(if let Some(binding_json) = &base_identity.runtime_binding_json {
+                    let mut with_binding = admitted;
+                    with_binding.runtime_binding_json = Some(binding_json.clone());
+                    with_binding
+                } else {
+                    admitted
+                });
+            }
+            return Some(base_identity);
         }
     }
     None
@@ -629,23 +698,20 @@ pub fn cmd_can_restore_session(sessionId: String, agentDir: String) -> bool {
     })
 }
 
-/// v0.1.69 T13: Runtime invariant check on Sidecar reuse.
+/// ISS-002 Phase 2A: Multi-runtime Sidecar reuse validation.
 ///
-/// The expected identity is resolved once per ensure attempt from the
-/// owner-aware priority chain. For an existing Session that includes immutable
-/// Session metadata; for a metadata creator it uses the requested override or
-/// Agent default. Reuse and spawn MUST consume that same identity snapshot.
+/// A running `SessionSidecar` is a unified session host capable of routing turns
+/// across any admitted execution engine (`builtin`, `antigravity`, `codex`,
+/// `claude-code`) without killing or rebinding the Sidecar process.
 ///
-/// If we detect a mismatch on a reuse path, it indicates either:
-///   (a) T12's new-tab gate missed a case
-///   (b) Session metadata was mutated post-creation (shouldn't happen)
-///   (c) Two sessions with different runtimes ended up sharing a sidecar entry
+/// Reuse is STILL rejected when `expected_identity` fails compatibility or
+/// distribution admission (e.g., retired Integrated DSH, quarantined binding,
+/// disallowed distribution runtime, or an unrecognized runtime name).
 ///
-/// We log loudly with `[sidecar][runtime-drift-on-reuse]` and return an error
-/// to the reuse path. For runtimeSource-aware Codex, reusing the wrong source
-/// means using the wrong binary, CODEX_HOME, and auth owner, so the correct
-/// recovery is to reject reuse and let ensure create a fresh sidecar for the
-/// session identity.
+/// When both the live Sidecar and the target identity are valid admitted
+/// runtimes — even if they differ (e.g. `builtin → antigravity → codex → builtin`)
+/// — reuse is permitted in place so Tab SSE streams, IM `SessionRouter` bindings,
+/// `session send`, Cron, and Goal owners never disconnect.
 pub(super) fn validate_sidecar_runtime_invariant(
     session_id: &str,
     expected_identity: &RuntimeIdentity,
@@ -656,20 +722,26 @@ pub(super) fn validate_sidecar_runtime_invariant(
     if let Some(error) = &expected_identity.compatibility_error {
         return Err(error.clone());
     }
+    let expected_runtime = expected_identity.runtime.as_str();
+    if !is_supported_session_runtime(expected_runtime) {
+        return Err(format!(
+            "Unsupported target runtime '{}' for session {} at {}",
+            expected_runtime, session_id, site
+        ));
+    }
     let sidecar_rt = normalize_runtime_name(sidecar_runtime);
     let sidecar_source = normalize_runtime_source_name(sidecar_rt, sidecar_runtime_source);
-    let expected_runtime = expected_identity.runtime.as_str();
     let expected_source = expected_identity.runtime_source_label();
     if sidecar_rt != expected_runtime || sidecar_source != expected_source {
-        let message = format!(
-            "session={} site={} sidecar_runtime={} sidecar_runtime_source={} expected_runtime={} expected_runtime_source={}",
-            session_id, site, sidecar_rt, sidecar_source, expected_runtime, expected_source
+        ulog_info!(
+            "[sidecar][multi-runtime-reuse] session={} site={} active_runtime={} active_runtime_source={} target_runtime={} target_runtime_source={} — reusing SessionSidecar in place",
+            session_id,
+            site,
+            sidecar_rt,
+            sidecar_source,
+            expected_runtime,
+            expected_source
         );
-        ulog_error!(
-            "[sidecar][runtime-drift-on-reuse] {} — rejecting reuse",
-            message
-        );
-        return Err(message);
     }
     Ok(())
 }
@@ -1259,5 +1331,158 @@ mod tests {
         assert!(!session_metadata_matches_workspace_from_json(
             "missing", "/repo/a", &sessions,
         ));
+    }
+
+    #[test]
+    fn multi_runtime_reuse_allows_cross_engine_rotation_on_one_sidecar() {
+        let targets = [
+            RuntimeIdentity::new(Some("antigravity"), Some("system-cli")),
+            RuntimeIdentity::new(Some("codex"), Some("managed-provider")),
+            RuntimeIdentity::new(Some("codex"), Some("system-cli")),
+            RuntimeIdentity::new(Some("claude-code"), Some("system-cli")),
+            RuntimeIdentity::new(Some("builtin"), None),
+        ];
+
+        let mut active_rt: Option<String> = None;
+        let mut active_src: Option<String> = None;
+        for target in &targets {
+            assert!(
+                validate_sidecar_runtime_invariant(
+                    "multi-rt-session",
+                    target,
+                    active_rt.as_deref(),
+                    active_src.as_deref(),
+                    "test-cross-engine-reuse",
+                )
+                .is_ok(),
+                "expected in-place reuse from {:?}/{:?} to {}/{:?}",
+                active_rt,
+                active_src,
+                target.runtime,
+                target.runtime_source,
+            );
+            active_rt = target.runtime_for_env().map(str::to_string);
+            active_src = target.runtime_source_for_env().map(str::to_string);
+        }
+    }
+
+    #[test]
+    fn multi_runtime_reuse_still_rejects_incompatible_and_unknown_identities() {
+        let retired_dsh = RuntimeIdentity::incompatible(RETIRED_DSH_MESSAGE);
+        assert!(validate_sidecar_runtime_invariant(
+            "retired-dsh",
+            &retired_dsh,
+            None,
+            None,
+            "test-retired",
+        )
+        .is_err());
+
+        let unknown = RuntimeIdentity::new(Some("unknown-cli"), Some("system-cli"));
+        assert!(validate_sidecar_runtime_invariant(
+            "unknown-rt",
+            &unknown,
+            None,
+            None,
+            "test-unknown",
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn session_identity_honors_active_target_while_preserving_legacy_and_quarantine_guards() {
+        let content = serde_json::json!([
+            {
+                "id": "switched-to-agy",
+                "runtime": "builtin",
+                "runtimeBinding": {
+                    "family": "integrated",
+                    "id": "claude-agent-sdk",
+                    "implementationVersion": "0.1.0"
+                },
+                "activeTarget": {
+                    "executor": "agy-acp",
+                    "providerId": "antigravity-cli",
+                    "modelId": "gemini-4-neon",
+                    "runtimeSource": "system-cli"
+                }
+            },
+            {
+                "id": "switched-to-managed-codex",
+                "runtime": "builtin",
+                "activeTarget": {
+                    "executor": "managed-codex",
+                    "providerId": "codex-sub",
+                    "modelId": "gpt-5.4-codex",
+                    "runtimeSource": "managed-provider"
+                }
+            },
+            {
+                "id": "retired-dsh-with-stray-target",
+                "runtime": "dsh",
+                "activeTarget": {
+                    "executor": "agy-acp",
+                    "providerId": "antigravity-cli",
+                    "modelId": "gemini-4-neon"
+                }
+            }
+        ])
+        .to_string();
+
+        let agy = resolve_session_runtime_identity_full_from_json("switched-to-agy", &content)
+            .expect("agy activeTarget identity");
+        assert_eq!(agy.runtime, "antigravity");
+        assert_eq!(agy.runtime_source.as_deref(), Some("system-cli"));
+        assert!(agy.runtime_binding_json.is_some());
+        assert!(agy.compatibility_error.is_none());
+
+        let managed =
+            resolve_session_runtime_identity_full_from_json("switched-to-managed-codex", &content)
+                .expect("managed-codex activeTarget identity");
+        assert_eq!(managed.runtime, "codex");
+        assert_eq!(managed.runtime_source.as_deref(), Some("managed-provider"));
+
+        let dsh = resolve_session_runtime_identity_full_from_json(
+            "retired-dsh-with-stray-target",
+            &content,
+        )
+        .expect("retired DSH must remain refused");
+        assert!(dsh.compatibility_error.is_some());
+    }
+
+    #[test]
+    fn apply_session_runtime_env_sets_multi_runtime_flag_and_legacy_hints() {
+        let binding = serde_json::json!({ "family": "external", "id": "antigravity" });
+        let agy = RuntimeIdentity::new(Some("antigravity"), Some("system-cli"))
+            .with_binding(&binding);
+        let mut agy_cmd = crate::process_cmd::new("node");
+        apply_session_runtime_env(&mut agy_cmd, &agy);
+        let agy_envs: std::collections::HashMap<_, _> = agy_cmd.get_envs().collect();
+        assert_eq!(
+            agy_envs.get(std::ffi::OsStr::new(MULTI_RUNTIME_ENABLED_ENV)),
+            Some(&Some(std::ffi::OsStr::new("1"))),
+        );
+        assert_eq!(
+            agy_envs.get(std::ffi::OsStr::new("AGENTEAM_RUNTIME")),
+            Some(&Some(std::ffi::OsStr::new("antigravity"))),
+        );
+        assert_eq!(
+            agy_envs.get(std::ffi::OsStr::new("AGENTEAM_RUNTIME_SOURCE")),
+            Some(&Some(std::ffi::OsStr::new("system-cli"))),
+        );
+        assert!(agy_envs.contains_key(std::ffi::OsStr::new("AGENTEAM_RUNTIME_BINDING")));
+
+        // Builtin session keeps AGENTEAM_RUNTIME unset for backward compatibility
+        // while still enabling multi-runtime routing.
+        let builtin = RuntimeIdentity::new(Some("builtin"), None);
+        let mut builtin_cmd = crate::process_cmd::new("node");
+        apply_session_runtime_env(&mut builtin_cmd, &builtin);
+        let builtin_envs: std::collections::HashMap<_, _> = builtin_cmd.get_envs().collect();
+        assert_eq!(
+            builtin_envs.get(std::ffi::OsStr::new(MULTI_RUNTIME_ENABLED_ENV)),
+            Some(&Some(std::ffi::OsStr::new("1"))),
+        );
+        assert!(!builtin_envs.contains_key(std::ffi::OsStr::new("AGENTEAM_RUNTIME")));
+        assert!(!builtin_envs.contains_key(std::ffi::OsStr::new("AGENTEAM_RUNTIME_SOURCE")));
     }
 }

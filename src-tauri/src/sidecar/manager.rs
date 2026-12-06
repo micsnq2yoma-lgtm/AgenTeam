@@ -345,6 +345,21 @@ impl SidecarManager {
         self.terminal_events.subscribe()
     }
 
+    /// Update the observed active runtime and source of a live SessionSidecar
+    /// in place without disturbing its port, generation, dispatch gate, or owners.
+    /// Returns `true` when the Sidecar exists and its observed runtime changed.
+    #[allow(dead_code)]
+    pub(crate) fn update_session_active_runtime(
+        &mut self,
+        session_id: &str,
+        runtime: Option<&str>,
+        runtime_source: Option<&str>,
+    ) -> bool {
+        self.sidecars
+            .get_mut(session_id)
+            .is_some_and(|sidecar| sidecar.update_active_runtime(runtime, runtime_source))
+    }
+
     /// Snapshot of currently-live `(session_id, generation)` pairs. Subscribers
     /// use this to recover from broadcast `Lagged` (skipped events) by
     /// reconciling: any consumer entry whose `(session_id, generation)` is

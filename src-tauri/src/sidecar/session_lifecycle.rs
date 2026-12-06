@@ -986,6 +986,10 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                     clear_generation_after_replace = true;
                     None
                 } else {
+                    sidecar.update_active_runtime(
+                        expected_runtime_identity.runtime_for_env(),
+                        expected_runtime_identity.runtime_source_for_env(),
+                    );
                     // Healthy — needs HTTP verification outside the lock
                     Some(ExistingSidecarReuse::Healthy {
                         port: sidecar.port,
@@ -1016,6 +1020,10 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                     clear_generation_after_replace = true;
                     None
                 } else {
+                    sidecar.update_active_runtime(
+                        expected_runtime_identity.runtime_for_env(),
+                        expected_runtime_identity.runtime_source_for_env(),
+                    );
                     let owner_added = sidecar.add_owner(owner.clone());
                     Some(ExistingSidecarReuse::Starting {
                         port: sidecar.port,
@@ -1187,6 +1195,10 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                     {
                         remove_for_runtime_drift = true;
                     } else {
+                        sidecar.update_active_runtime(
+                            expected_runtime_identity.runtime_for_env(),
+                            expected_runtime_identity.runtime_source_for_env(),
+                        );
                         sidecar.add_owner(owner.clone());
                         emit_perf_trace(
                             PerfTrace::new(PerfTraceName::SidecarBoot, "ensure_done")
@@ -1228,6 +1240,10 @@ fn ensure_session_sidecar_attempt<R: Runtime>(
                     {
                         remove_for_runtime_drift = true;
                     } else {
+                        sidecar.update_active_runtime(
+                            expected_runtime_identity.runtime_for_env(),
+                            expected_runtime_identity.runtime_source_for_env(),
+                        );
                         sidecar.state = SidecarState::Healthy;
                         sidecar.add_owner(owner.clone());
                         emit_perf_trace(
@@ -1455,17 +1471,9 @@ fn create_new_session_sidecar<'a, R: Runtime>(
     crate::proxy_config::stamp_model_egress_policy(&mut cmd);
 
     // Reuse validation and process spawn consume the same identity snapshot for
-    // this ensure attempt. In particular, missing Session metadata is not an
-    // implicit builtin identity for a metadata creator.
-    if let Some(runtime) = resolved_identity.runtime_for_env() {
-        cmd.env("AGENTEAM_RUNTIME", runtime);
-    }
-    if let Some(runtime_source) = resolved_identity.runtime_source_for_env() {
-        cmd.env("AGENTEAM_RUNTIME_SOURCE", runtime_source);
-    }
-    if let Some(runtime_binding_json) = &resolved_identity.runtime_binding_json {
-        cmd.env("AGENTEAM_RUNTIME_BINDING", runtime_binding_json);
-    }
+    // this ensure attempt. Inject AGENTEAM_MULTI_RUNTIME_ENABLED=1 alongside
+    // backward-compatible AGENTEAM_RUNTIME / SOURCE / BINDING hints.
+    apply_session_runtime_env(&mut cmd, resolved_identity);
     let sidecar_generation = manager_guard.next_generation(session_id);
     let activity_binding = super::types::SessionActivityBinding::default();
     cmd.env(
@@ -3232,9 +3240,79 @@ mod session_lifecycle_tests {
             &expected,
             None,
             None,
-            "test-wrong-builtin-reuse",
+            "test-multi-runtime-builtin-to-codex-reuse",
         )
-        .is_err());
+        .is_ok());
+    }
+
+    #[test]
+    fn single_session_sidecar_rotates_runtimes_without_losing_owners_or_generation() {
+        let sidecars = super::create_sidecar_manager();
+        let tab_owner = SidecarOwner::Tab("tab-multi".to_string());
+        let im_owner = SidecarOwner::Agent("im-peer-multi".to_string());
+        let task_owner = SidecarOwner::Task("task-multi".to_string());
+
+        let (initial_port, initial_gen) = {
+            let mut manager = sidecars.lock().unwrap();
+            manager.insert_test_ready_frontend_sidecar(
+                "multi-rt-sess",
+                31555,
+                tab_owner.clone(),
+            );
+            let sidecar = manager.sidecars.get_mut("multi-rt-sess").unwrap();
+            assert!(sidecar.add_owner(im_owner.clone()));
+            assert!(sidecar.add_owner(task_owner.clone()));
+            (sidecar.port, manager.current_generation("multi-rt-sess"))
+        };
+
+        let rotation = [
+            (Some("antigravity"), Some("system-cli"), "antigravity"),
+            (Some("codex"), Some("managed-provider"), "codex"),
+            (Some("claude-code"), Some("system-cli"), "claude-code"),
+            (None, None, "builtin"),
+        ];
+
+        for (next_rt, next_src, expected_name) in rotation {
+            let mut manager = sidecars.lock().unwrap();
+            let expected_identity = RuntimeIdentity::new(next_rt, next_src);
+            let (cur_rt, cur_src) = {
+                let sidecar = manager.sidecars.get("multi-rt-sess").unwrap();
+                (sidecar.runtime.clone(), sidecar.runtime_source.clone())
+            };
+            assert!(validate_sidecar_runtime_invariant(
+                "multi-rt-sess",
+                &expected_identity,
+                cur_rt.as_deref(),
+                cur_src.as_deref(),
+                "test-rotation",
+            )
+            .is_ok());
+            assert!(manager.update_session_active_runtime(
+                "multi-rt-sess",
+                expected_identity.runtime_for_env(),
+                expected_identity.runtime_source_for_env(),
+            ));
+            let sidecar = manager.sidecars.get("multi-rt-sess").unwrap();
+            assert_eq!(sidecar.port, initial_port);
+            assert_eq!(manager.current_generation("multi-rt-sess"), initial_gen);
+            assert_eq!(sidecar.owners.len(), 3);
+            assert!(sidecar.owners.contains(&tab_owner));
+            assert!(sidecar.owners.contains(&im_owner));
+            assert!(sidecar.owners.contains(&task_owner));
+            assert_eq!(
+                retained_session_runtime_identity(&manager, "multi-rt-sess")
+                    .unwrap()
+                    .runtime,
+                expected_name
+            );
+        }
+
+        // Owner isolation and terminal cleanup contract remain intact after rotation.
+        let mut manager = sidecars.lock().unwrap();
+        let sidecar = manager.sidecars.get_mut("multi-rt-sess").unwrap();
+        assert_eq!(sidecar.remove_owner(&tab_owner), (true, false));
+        assert_eq!(sidecar.remove_owner(&im_owner), (true, false));
+        assert_eq!(sidecar.remove_owner(&task_owner), (true, true));
     }
 
     #[test]

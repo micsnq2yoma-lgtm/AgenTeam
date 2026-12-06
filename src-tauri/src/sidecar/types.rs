@@ -1654,14 +1654,12 @@ pub struct SessionSidecar {
     /// Reserved for future use (e.g., TTL-based cleanup)
     #[allow(dead_code)]
     pub created_at: std::time::Instant,
-    /// AGENTEAM_RUNTIME env var value this Sidecar was spawned with.
-    /// Used for drift detection on Agent-owner reuse: when the agent's
-    /// runtime config changes (e.g. codex → claude-code), subsequent IM messages
-    /// for the same peer session must not reuse a Sidecar that's still
-    /// running the old runtime. None = builtin (no env var injected).
+    /// Currently observed active runtime for this multi-runtime SessionSidecar.
+    /// Initialized from the spawn-time `AGENTEAM_RUNTIME` hint (`None` = builtin)
+    /// and updated in place when the session seamlessly switches execution engines.
     pub runtime: Option<String>,
-    /// AGENTEAM_RUNTIME_SOURCE env var value this Sidecar was spawned with.
-    /// Missing external runtime source is treated as system-cli.
+    /// Currently observed active runtime source (`None` for builtin,
+    /// `Some("system-cli")` or `Some("managed-provider")` for external/managed targets).
     pub runtime_source: Option<String>,
 }
 
@@ -1740,6 +1738,31 @@ impl SessionSidecar {
     pub fn remove_owner(&mut self, owner: &SidecarOwner) -> (bool, bool) {
         let removed = self.owners.remove(owner);
         (removed, removed && self.owners.is_empty())
+    }
+
+    /// Update the observed active runtime and source in place when this
+    /// multi-runtime SessionSidecar accepts a turn or reuse for another target.
+    /// Preserves `port`, `owners`, `dispatch_gate`, and process generation.
+    pub fn update_active_runtime(
+        &mut self,
+        runtime: Option<&str>,
+        runtime_source: Option<&str>,
+    ) -> bool {
+        let normalized_rt = normalize_runtime_name(runtime);
+        let next_runtime = if normalized_rt == "builtin" {
+            None
+        } else {
+            Some(normalized_rt.to_string())
+        };
+        let next_source = next_runtime.as_deref().map(|rt| {
+            normalize_runtime_source_name(rt, runtime_source).to_string()
+        });
+        if self.runtime == next_runtime && self.runtime_source == next_source {
+            return false;
+        }
+        self.runtime = next_runtime;
+        self.runtime_source = next_source;
+        true
     }
 }
 
