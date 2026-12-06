@@ -43,7 +43,7 @@ import { loadAppConfig } from '@/config/configService';
 import { i18n } from '@/i18n';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import { extractPlatformDisplay } from '@/utils/taskCenterUtils';
+import { extractPlatformBrand, type PlatformBrand } from '@/utils/taskCenterUtils';
 import { perfMark } from '@/utils/perfMark';
 import { RENDERER_PERF_PHASE } from '../../shared/perfTrace';
 import { CUSTOM_EVENTS } from '../../shared/constants';
@@ -61,7 +61,7 @@ import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
 // ===== Public types (re-exported by useTaskCenterData for back-compat) =====
 
 export type SessionTag =
-    | { type: 'im'; platform: string }
+    | { type: 'im'; platform: string; icon?: string }
     | { type: 'cron' }
     | { type: 'background' }
     | { type: 'floatingBall' };
@@ -151,12 +151,12 @@ export function computeSessionTagsMap(
     floatingBallSessionId: string | null,
 ): Map<string, SessionTag[]> {
     const map = new Map<string, SessionTag[]>();
-    const imSessionPlatformMap = new Map<string, string>();
+    const imSessionPlatformMap = new Map<string, PlatformBrand>();
     for (const agentStatus of Object.values(agentStatuses)) {
         for (const channel of agentStatus.channels) {
             if (channel.status !== 'online' && channel.status !== 'connecting') continue;
             for (const activeSession of (channel.activeSessions as { sessionKey: string; sessionId: string }[])) {
-                imSessionPlatformMap.set(activeSession.sessionId, extractPlatformDisplay(activeSession.sessionKey));
+                imSessionPlatformMap.set(activeSession.sessionId, extractPlatformBrand(activeSession.sessionKey));
             }
         }
     }
@@ -172,7 +172,7 @@ export function computeSessionTagsMap(
     for (const session of sessions) {
         const tags: SessionTag[] = [];
         const imPlatform = imSessionPlatformMap.get(session.id);
-        if (imPlatform) tags.push({ type: 'im', platform: imPlatform });
+        if (imPlatform) tags.push({ type: 'im', platform: imPlatform.label, icon: imPlatform.icon });
         if (floatingBallSessionId && session.id === floatingBallSessionId) {
             tags.push({ type: 'floatingBall' });
         }

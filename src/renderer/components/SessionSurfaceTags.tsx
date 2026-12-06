@@ -34,7 +34,7 @@ export default function SessionSurfaceTags({
     return (
         <div className="flex shrink-0 items-center gap-1">
             {channel && (
-                <SessionTagBadge tag={{ type: 'im', platform: channel.platformLabel }} />
+                <SessionTagBadge tag={{ type: 'im', platform: channel.platformLabel, icon: channel.platformIcon }} />
             )}
             {floatingBall && <SessionTagBadge tag={{ type: 'floatingBall' }} />}
             {cron && <SessionTagBadge tag={{ type: 'cron' }} />}

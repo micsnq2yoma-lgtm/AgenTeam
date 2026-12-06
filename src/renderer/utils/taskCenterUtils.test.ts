@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { i18n } from '@/i18n';
-import { formatTime } from './taskCenterUtils';
+import { extractPlatformBrand, formatTime, getChannelTypeBrand } from './taskCenterUtils';
 
 describe('formatTime', () => {
     beforeEach(async () => {
@@ -35,5 +35,22 @@ describe('formatTime', () => {
         const yesterdayEvening = new Date(2026, 5, 19, 22, 0).toISOString();
 
         expect(formatTime(yesterdayEvening, now)).toBe('Yesterday');
+    });
+});
+
+describe('platform brands for session tags', () => {
+    it('carries the logo for built-in and promoted platforms in every session key format', () => {
+        for (const key of ['agent:a1:feishu:private:u1', 'im:feishu:private:u1']) {
+            expect(extractPlatformBrand(key)).toMatchObject({ label: '飞书', icon: expect.any(String) });
+        }
+        for (const key of ['agent:a1:openclaw:openclaw-weixin:group:g1', 'im:openclaw:openclaw-weixin:group:g1']) {
+            expect(extractPlatformBrand(key)).toMatchObject({ label: '微信', icon: expect.any(String) });
+        }
+        expect(getChannelTypeBrand('openclaw:wecom-openclaw-plugin')).toMatchObject({ label: '企业微信', icon: expect.any(String) });
+        expect(getChannelTypeBrand('telegram')).toMatchObject({ label: 'Telegram', icon: expect.any(String) });
+    });
+
+    it('falls back to a capitalized name without a logo for unknown platforms', () => {
+        expect(getChannelTypeBrand('matrix')).toEqual({ label: 'Matrix' });
     });
 });

@@ -1,52 +1,45 @@
 /**
- * SessionTagBadge - Tag badges for session sources (IM, Cron, Background)
- * Unified style: colored dot + label, matching WorkspaceCard channel tags
+ * SessionTagBadge - Tag badges for session sources (IM, Cron, Background, desktop pet).
+ *
+ * Connector-tile style: a small elevated tile showing the platform logo (or a
+ * product glyph for non-IM sources), named through `title` / `aria-label`, so
+ * session rows stay compact and match the connector settings tiles.
  */
 
 import { useTranslation } from 'react-i18next';
+
+import { ClockIcon, LayersIcon, MessageCircleIcon, PawIcon, type AppIconComponent } from '@/components/icons';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 
-/** Tag color scheme: dot color + text color + bg color */
-const TAG_STYLES = {
-    /** IM Bot channels — green (matches WorkspaceCard online dot) */
-    im: {
-        dot: 'bg-[var(--success)]',
-        text: 'text-[var(--success)]',
-        bg: 'bg-[color-mix(in_srgb,var(--success)_10%,transparent)]',
-    },
-    /** Cron/scheduled tasks — warm brown */
-    cron: {
-        dot: 'bg-[var(--accent-warm)]',
-        text: 'text-[var(--accent-warm)]',
-        bg: 'bg-[var(--accent-warm-subtle)]',
-    },
-    /** Background completions — muted blue */
-    background: {
-        dot: 'bg-[var(--accent)]',
-        text: 'text-[var(--accent)]',
-        bg: 'bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]',
-    },
-    /** Floating ball desktop channel — info blue（区别于 IM 绿 / 定时棕） */
-    floatingBall: {
-        dot: 'bg-[var(--info)]',
-        text: 'text-[var(--info)]',
-        bg: 'bg-[color-mix(in_srgb,var(--info)_10%,transparent)]',
-    },
-} as const;
+/** Glyph + colour for sources without a brand logo. */
+const TAG_GLYPHS: Record<SessionTag['type'], { Icon: AppIconComponent; color: string }> = {
+    /** IM platform without a known logo */
+    im: { Icon: MessageCircleIcon, color: 'text-[var(--success)]' },
+    /** Cron/scheduled tasks */
+    cron: { Icon: ClockIcon, color: 'text-[var(--accent-warm)]' },
+    /** Background completions */
+    background: { Icon: LayersIcon, color: 'text-[var(--accent)]' },
+    /** Floating ball desktop channel */
+    floatingBall: { Icon: PawIcon, color: 'text-[var(--info)]' },
+};
 
 export default function SessionTagBadge({ tag }: { tag: SessionTag }) {
     const { t } = useTranslation('app');
-    const style = TAG_STYLES[tag.type] ?? TAG_STYLES.im;
     const label = tag.type === 'im' ? tag.platform : t(`sessionTags.${tag.type}`, { defaultValue: tag.type });
+    const logo = tag.type === 'im' ? tag.icon : undefined;
+    const { Icon, color } = TAG_GLYPHS[tag.type] ?? TAG_GLYPHS.im;
 
-    // `leading-none` collapses the badge's line-box to its glyph height so
-    // `items-center` in the parent (Chat header / history row) centers the
-    // pill against the 14px title's optical baseline rather than against a
-    // taller default line-box that would visually float the pill upward.
     return (
-        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-[3px] text-xs font-medium leading-none ${style.text} ${style.bg}`}>
-            <span className={`inline-block h-1.5 w-1.5 rounded-full ${style.dot}`} />
-            {label}
+        <span
+            role="img"
+            aria-label={label}
+            title={label}
+            data-session-tag={tag.type}
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] shadow-[0_1px_1.5px_rgba(0,0,0,0.05)]"
+        >
+            {logo
+                ? <img src={logo} alt="" draggable={false} className="h-[13px] w-[13px] rounded-[3px] object-contain" />
+                : <Icon size={13} className={color} />}
         </span>
     );
 }
