@@ -10,10 +10,12 @@ const mocks = vi.hoisted(() => ({
   listener: undefined as undefined | ((event: { payload: unknown }) => void),
   consent: true,
   updateConfig: vi.fn(),
+  openExternal: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
 vi.mock('@/utils/browserMock', () => ({ isTauriEnvironment: () => true }));
+vi.mock('@/utils/openExternal', () => ({ openExternal: mocks.openExternal }));
 vi.mock('@/utils/tauriListen', () => ({
   listenWithCleanup: async (_event: string, listener: (e: { payload: unknown }) => void) => {
     mocks.listener = listener;
@@ -31,6 +33,7 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import AccountEntry from './AccountEntry';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
 import { __resetAccountStoreForTest, getAccountSnapshot, retainAccountProjection } from './accountStore';
+import { HUB_PRIVACY_URL, HUB_TERMS_URL } from './LoginDialog';
 
 const signedOut = {
   baseUrl: 'https://api.agenteamhub.com',
@@ -231,5 +234,185 @@ describe('AccountEntry', () => {
     await user.click(await screen.findByRole('button', { name: '重新登录' }));
     expect(await screen.findByRole('dialog', { name: '重新验证 AgenTeam 账号' })).toBeInTheDocument();
     expect(screen.getByText('登录已失效，请重新获取验证码登录。')).toBeInTheDocument();
+  });
+
+  it('opens Terms and Privacy external links from LoginDialog and surfaces open-registration errors and neutral send toasts', async () => {
+    const user = userEvent.setup();
+    const errorQueue: Array<string | null> = [
+      'upgrade_required',
+      'unsupported_email_domain',
+      'invalid_challenge',
+      'challenge_required',
+      'not_invited',
+      null,
+    ];
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_hub_account_status') return signedOut;
+      if (cmd === 'cmd_hub_send_code') {
+        const nextError = errorQueue.shift();
+        if (nextError) throw { code: nextError, message: nextError };
+        return { cooldownSeconds: 60, expiresInSeconds: 600 };
+      }
+      return null;
+    });
+
+    renderEntry();
+    await user.click(await screen.findByRole('button', { name: '登录' }));
+    const dialog = await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' });
+
+    await user.click(within(dialog).getByRole('button', { name: '服务条款' }));
+    expect(mocks.openExternal).toHaveBeenCalledWith(HUB_TERMS_URL);
+    await user.click(within(dialog).getByRole('button', { name: '隐私政策' }));
+    expect(mocks.openExternal).toHaveBeenCalledWith(HUB_PRIVACY_URL);
+
+    await user.type(within(dialog).getByLabelText('手机号'), '13800001111');
+    const sendBtn = within(dialog).getByRole('button', { name: '获取验证码' });
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('请更新至最新版 AgenTeam 后重试')).toBeInTheDocument();
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('暂不支持该邮箱域名，请更换常用邮箱')).toBeInTheDocument();
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('安全校验失败，请重试')).toBeInTheDocument();
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('需要完成安全校验，请更新客户端后重试')).toBeInTheDocument();
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('该手机号或邮箱尚未受邀，请联系团队管理员')).toBeInTheDocument();
+
+    await user.click(sendBtn);
+    expect(await screen.findByText('验证码短信已发送')).toBeInTheDocument();
+  });
+
+  it('supports joining and leaving teams in ProfileDialog with error mapping', async () => {
+    const user = userEvent.setup();
+    const initialStatus = {
+      ...signedIn,
+      displayName: '爱丽丝',
+      teams: [{ id: 'team-1', name: 'Acme', role: 'member' }],
+    };
+    const joinedStatus = {
+      ...initialStatus,
+      teams: [
+        { id: 'team-1', name: 'Acme', role: 'member' },
+        { id: 'team-2', name: 'Beta', role: 'member' },
+      ],
+    };
+    const leftStatus = {
+      ...initialStatus,
+      teams: [{ id: 'team-2', name: 'Beta', role: 'member' }],
+    };
+
+    mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'cmd_hub_account_status' || cmd === 'cmd_hub_refresh_profile') return initialStatus;
+      if (cmd === 'cmd_hub_join_team') {
+        if (args?.code === 'BAD') throw { code: 'invalid_team_code', message: 'invalid_team_code' };
+        if (args?.code === 'DUP') throw { code: 'already_team_member', message: 'already_team_member' };
+        return joinedStatus;
+      }
+      if (cmd === 'cmd_hub_leave_team') return leftStatus;
+      return null;
+    });
+
+    renderEntry();
+    await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
+    await user.click(screen.getByRole('button', { name: '编辑资料' }));
+    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+
+    expect(within(profileDialog).getByText('团队')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('Acme')).toBeInTheDocument();
+
+    const teamCodeInput = within(profileDialog).getByPlaceholderText('输入团队码');
+    const joinBtn = within(profileDialog).getByRole('button', { name: '加入' });
+    expect(joinBtn).toBeDisabled();
+
+    await user.type(teamCodeInput, 'BAD');
+    await user.click(joinBtn);
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_join_team', { code: 'BAD' });
+    expect(await screen.findByText('团队码无效或已过期')).toBeInTheDocument();
+
+    await user.clear(teamCodeInput);
+    await user.type(teamCodeInput, 'DUP');
+    await user.click(joinBtn);
+    expect(await screen.findByText('已在该团队中')).toBeInTheDocument();
+
+    await user.clear(teamCodeInput);
+    await user.type(teamCodeInput, 'BETA-2026');
+    await user.click(joinBtn);
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_join_team', { code: 'BETA-2026' });
+    expect(await within(profileDialog).findByText('Beta')).toBeInTheDocument();
+    expect(teamCodeInput).toHaveValue('');
+
+    await user.click(within(profileDialog).getByRole('button', { name: '退出 Acme' }));
+    expect(await screen.findByText('确认退出「Acme」？退出后将无法继续同步该团队专属插件与配额。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '退出' }));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_leave_team', { teamId: 'team-1' });
+    await waitFor(() => {
+      expect(within(profileDialog).queryByText('Acme')).not.toBeInTheDocument();
+    });
+    expect(within(profileDialog).getByText('Beta')).toBeInTheDocument();
+  });
+
+  it('completes self-service account deletion after verification code confirmation and handles sole_team_owner', async () => {
+    const user = userEvent.setup();
+    const dualIdentityStatus = {
+      ...signedIn,
+      displayName: '爱丽丝',
+      identities: [
+        { kind: 'phone', value: '+8613812345678' },
+        { kind: 'email', value: 'alice@example.com' },
+      ],
+    };
+    let failOwnerOnce = true;
+
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_hub_account_status' || cmd === 'cmd_hub_refresh_profile') return dualIdentityStatus;
+      if (cmd === 'cmd_hub_send_delete_code') return { cooldownSeconds: 60, expiresInSeconds: 600 };
+      if (cmd === 'cmd_hub_delete_account') {
+        if (failOwnerOnce) {
+          failOwnerOnce = false;
+          throw { code: 'sole_team_owner', message: 'sole_team_owner' };
+        }
+        return undefined;
+      }
+      return null;
+    });
+
+    renderEntry();
+    await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
+    await user.click(screen.getByRole('button', { name: '编辑资料' }));
+    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+
+    await user.click(within(profileDialog).getByRole('button', { name: '注销账号' }));
+    const deleteDialog = await screen.findByRole('dialog', { name: '注销账号' });
+    expect(within(deleteDialog).getByText('138****5678')).toBeInTheDocument();
+
+    // Switch verification identity to email.
+    await user.click(within(deleteDialog).getByRole('radio', { name: '邮箱' }));
+    expect(within(deleteDialog).getByText('a***@example.com')).toBeInTheDocument();
+
+    await user.click(within(deleteDialog).getByRole('button', { name: '获取验证码' }));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_send_delete_code', { kind: 'email' });
+    expect(await screen.findByText('验证码邮件已发送')).toBeInTheDocument();
+    expect(within(deleteDialog).getByRole('button', { name: '60 秒后重发' })).toBeDisabled();
+
+    const codeInput = within(deleteDialog).getByLabelText('验证码');
+    const confirmBtn = within(deleteDialog).getByRole('button', { name: '确认注销' });
+    expect(confirmBtn).toBeDisabled();
+
+    await user.type(codeInput, '123456');
+    await user.click(confirmBtn);
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_delete_account', { kind: 'email', code: '123456' });
+    expect(await screen.findByText('你是团队的唯一所有者，请先移交所有权或解散团队后再注销')).toBeInTheDocument();
+
+    await user.click(confirmBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '注销账号' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '编辑资料' })).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
   });
 });

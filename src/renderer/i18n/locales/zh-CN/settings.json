@@ -2333,11 +2333,15 @@
     "codeLabel": "验证码",
     "login": "登录",
     "signedIn": "已登录 AgenTeam 账号",
-    "codeSentSms": "如果该手机号已受邀，验证码短信正在发送",
-    "codeSentEmail": "如果该邮箱已受邀，验证码邮件正在发送",
+    "codeSentSms": "验证码短信已发送",
+    "codeSentEmail": "验证码邮件已发送",
     "errors": {
       "invalid_code": "验证码错误或已过期",
       "not_invited": "该手机号或邮箱尚未受邀，请联系团队管理员",
+      "upgrade_required": "请更新至最新版 AgenTeam 后重试",
+      "unsupported_email_domain": "暂不支持该邮箱域名，请更换常用邮箱",
+      "invalid_challenge": "安全校验失败，请重试",
+      "challenge_required": "需要完成安全校验，请更新客户端后重试",
       "rate_limited": "操作太频繁，请 {{seconds}} 秒后再试",
       "too_many_attempts": "错误次数过多，请稍后再试",
       "invalid_phone": "手机号格式不正确",
@@ -2471,6 +2475,44 @@
     "nameSaved": "昵称已保存",
     "close": "关闭",
     "saveName": "保存",
+    "legal": {
+      "prefix": "登录即同意",
+      "terms": "服务条款",
+      "and": "与",
+      "privacy": "隐私政策"
+    },
+    "teams": {
+      "title": "团队",
+      "codePlaceholder": "输入团队码",
+      "join": "加入",
+      "leave": "退出",
+      "joined": "已加入团队",
+      "left": "已退出团队",
+      "leaveConfirmTitle": "退出团队",
+      "leaveConfirmMessage": "确认退出「{{name}}」？退出后将无法继续同步该团队专属插件与配额。",
+      "errors": {
+        "invalid_team_code": "团队码无效或已过期",
+        "already_team_member": "已在该团队中",
+        "rate_limited": "操作太频繁，请稍后再试",
+        "needs_relogin": "登录已失效，请重新登录",
+        "network": "无法连接 AgenTeam 服务器，请检查网络或代理"
+      }
+    },
+    "deleteAccount": {
+      "trigger": "注销账号",
+      "title": "注销账号",
+      "confirm": "确认注销",
+      "cancel": "取消",
+      "deleted": "账号已注销",
+      "errors": {
+        "sole_team_owner": "你是团队的唯一所有者，请先移交所有权或解散团队后再注销",
+        "invalid_code": "验证码错误或已过期",
+        "rate_limited": "操作太频繁，请 {{seconds}} 秒后再试",
+        "too_many_attempts": "错误次数过多，请稍后再试",
+        "needs_relogin": "登录已失效，请重新登录",
+        "network": "无法连接 AgenTeam 服务器，请检查网络或代理"
+      }
+    },
     "profileErrors": {
       "invalid_profile": "昵称须为 1–32 个字符，且不能包含控制字符",
       "invalid_avatar": "无法使用这张图片，请换一张 PNG、JPEG 或 WebP",

@@ -14,6 +14,20 @@ export interface HubIdentity {
   value: string;
 }
 
+export interface HubTeamView {
+  id: string;
+  slug: string;
+  name: string;
+  role: 'owner' | 'admin' | 'member';
+  joinedAt: string;
+}
+
+export interface HubSpeechQuotaSummary {
+  enabled: boolean;
+  dailyMinutes: number;
+  monthlyMinutes: number;
+}
+
 export interface HubAccountStatus {
   baseUrl: string | null;
   state: HubAccountState;
@@ -25,6 +39,8 @@ export interface HubAccountStatus {
   avatarSha256: string | null;
   /** Changes whenever the signed-in account changes (login, logout, relogin). */
   generation: number;
+  teams?: HubTeamView[];
+  speechQuota?: HubSpeechQuotaSummary | null;
 }
 
 export interface HubCodeSent {
@@ -68,6 +84,18 @@ export const clearHubAvatar = () => invoke<HubAccountStatus>('cmd_hub_clear_avat
 
 /** The avatar as a `data:` URL, or `null`. */
 export const getHubAvatar = () => invoke<string | null>('cmd_hub_avatar');
+
+export const joinHubTeam = (code: string) =>
+  invoke<HubAccountStatus>('cmd_hub_join_team', { code });
+
+export const leaveHubTeam = (teamId: string) =>
+  invoke<HubAccountStatus>('cmd_hub_leave_team', { teamId });
+
+export const sendHubDeleteCode = (kind: HubLoginKind) =>
+  invoke<HubCodeSent>('cmd_hub_send_delete_code', { kind });
+
+export const deleteHubAccount = (kind: HubLoginKind, code: string) =>
+  invoke<void>('cmd_hub_delete_account', { kind, code });
 
 // ------------------------------------------------------------- team Skills
 

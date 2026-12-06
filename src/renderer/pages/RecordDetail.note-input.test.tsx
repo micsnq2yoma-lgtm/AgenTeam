@@ -1380,6 +1380,40 @@ describe('RecordDetail note input', () => {
     await waitFor(() => expect(mocks.cancelJob).toHaveBeenCalledWith(RECORD.id));
   });
 
+  it('shows the speech_not_enabled message for failed cloud jobs without a cancel action', async () => {
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'queued' } });
+    mocks.cloudJob.mockResolvedValue({ state: 'failed', stage: 'submitting', error: { code: 'speech_not_enabled' }, cloud: {} });
+    render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+    expect(await screen.findByText(/未开通云转写，请使用本地模型或加入团队|Cloud transcription is not enabled/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cancel transcription|取消转写/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the speech_not_enabled hint on terminal record transcription failure', async () => {
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordGet.mockResolvedValue({
+      ...RECORD,
+      audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'failed' },
+      transcriptionFailure: { code: 'speech_not_enabled', stage: 'transcribing', updatedAt: '2026-12-06T00:00:00Z' },
+    });
+    render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+    expect(await screen.findByText(/未开通云转写，请使用本地模型或加入团队|Cloud transcription is not enabled/)).toBeInTheDocument();
+  });
+
+  it('surfaces speech_not_enabled when starting cloud transcription fails synchronously', async () => {
+    mocks.consent = true;
+    mocks.recordingSnapshot.mockResolvedValue(null);
+    mocks.recordGet.mockResolvedValue({ ...RECORD, audio: { ...RECORD.audio!, captureStatus: 'ready', transcriptionStatus: 'not_started', sizeBytes: 1024 } });
+    mocks.recordStartTranscription.mockRejectedValueOnce({ code: 'speech_not_enabled', message: 'speech_not_enabled' });
+    render(<RecordDetail recordId={RECORD.id} isActive={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: /开始转录|Start transcription/ }));
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        expect.stringMatching(/未开通云转写，请使用本地模型或加入团队|Cloud transcription is not enabled/),
+      );
+    });
+  });
+
   it.each(['signedOut', 'needsRelogin', 'decline', 'confirm', 'save failure'])(
     'admits a new cloud transcription only after login and saved consent (%s)',
     async scenario => {
