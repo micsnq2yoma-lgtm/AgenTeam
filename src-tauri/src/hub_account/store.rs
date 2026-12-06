@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::types::{AccountState, HubIdentityView};
+use super::types::{AccountState, HubIdentityView, HubSpeechQuotaSummary, HubTeamView};
 
 pub const FILE_SCHEMA_VERSION: u32 = 1;
 const KEYCHAIN_SERVICE: &str = "AgenTeam.Hub.v1";
@@ -34,6 +34,10 @@ pub struct AccountFile {
     #[serde(default)]
     pub identities: Vec<HubIdentityView>,
     #[serde(default)]
+    pub teams: Vec<HubTeamView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_quota: Option<HubSpeechQuotaSummary>,
+    #[serde(default)]
     pub display_name: Option<String>,
     #[serde(default)]
     pub avatar_sha256: Option<String>,
@@ -48,6 +52,8 @@ impl Default for AccountFile {
             user_id: None,
             device_id: None,
             identities: Vec::new(),
+            teams: Vec::new(),
+            speech_quota: None,
             display_name: None,
             avatar_sha256: None,
         }

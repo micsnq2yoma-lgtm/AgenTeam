@@ -173,21 +173,30 @@ impl HubAccountManager {
             if status.is_success() {
                 return Ok(body);
             }
-            let parsed: WireErrorBody = serde_json::from_slice(&body).map_err(|_| invalid())?;
-            let code = match parsed.error.code.as_str() {
-                value @ ("invalid_request"
-                | "job_not_found"
-                | "idempotency_conflict"
-                | "payload_too_large"
-                | "unsupported_media_type"
-                | "quota_exceeded"
-                | "rate_limited"
-                | "upstream_unavailable"
-                | "internal") => value,
+            let parsed = serde_json::from_slice::<WireErrorBody>(&body).ok();
+            let code = match parsed.as_ref().map(|p| p.error.code.as_str()) {
+                Some(
+                    value @ ("invalid_request"
+                    | "job_not_found"
+                    | "idempotency_conflict"
+                    | "payload_too_large"
+                    | "unsupported_media_type"
+                    | "speech_not_enabled"
+                    | "quota_exceeded"
+                    | "rate_limited"
+                    | "upstream_unavailable"
+                    | "internal"),
+                ) => value,
+                _ if status == StatusCode::FORBIDDEN => "speech_not_enabled",
                 _ => return Err(invalid()),
             };
-            let mut error = HubAccountError::new(code, "Hub 未完成语音请求");
-            error.retry_after_seconds = parsed.error.retry_after_seconds;
+            let message = if code == "speech_not_enabled" {
+                "未开通云转写，请使用本地模型或加入团队"
+            } else {
+                "Hub 未完成语音请求"
+            };
+            let mut error = HubAccountError::new(code, message);
+            error.retry_after_seconds = parsed.and_then(|p| p.error.retry_after_seconds);
             return Err(error);
         }
         Err(Self::needs_relogin_error())

@@ -24,11 +24,13 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use super::avatar;
+use super::challenge::{self, SolvedChallenge, WireChallengeResponse};
+use super::device_key::{self, DeviceKeyStore, OsKeychainDeviceKeyStore};
 use super::store::{self, AccountFile, TokenSet, TokenVault};
 use super::types::{
     codes, AccountState, CodeSentView, HubAccountError, HubAccountStatus, HubIdentityView,
-    LoginKind, WireCodeSent, WireErrorBody, WireIdentity, WireMe, WireSessionGrant, WireTokenPair,
-    WireUser,
+    HubSpeechQuotaSummary, HubTeamView, LoginKind, SendCodeResponse, WireCodeSent, WireErrorBody,
+    WireIdentity, WireMe, WireSessionGrant, WireSpeechQuota, WireTeam, WireTokenPair, WireUser,
 };
 
 /// Refresh this many seconds before the access token's nominal expiry.
@@ -126,6 +128,7 @@ struct Inner {
 pub struct HubAccountManager {
     inner: Mutex<Inner>,
     vault: Arc<dyn TokenVault>,
+    device_keys: Arc<dyn DeviceKeyStore>,
     file_path: PathBuf,
     http: reqwest::Client,
     clock: Clock,
@@ -179,12 +182,19 @@ impl HubAccountManager {
                 generation: 0,
             }),
             vault,
+            device_keys: Arc::new(OsKeychainDeviceKeyStore),
             file_path,
             http,
             clock,
             device,
             on_change,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_device_keys(mut self, device_keys: Arc<dyn DeviceKeyStore>) -> Self {
+        self.device_keys = device_keys;
+        self
     }
 
     fn view(inner: &Inner) -> HubAccountStatus {
@@ -195,6 +205,8 @@ impl HubAccountManager {
             user_id: file.user_id.clone(),
             device_id: file.device_id.clone(),
             identities: file.identities.clone(),
+            teams: file.teams.clone(),
+            speech_quota: file.speech_quota.clone(),
             display_name: file.display_name.clone(),
             avatar_sha256: file.avatar_sha256.clone(),
             generation: inner.generation,
@@ -377,6 +389,99 @@ impl HubAccountManager {
 
     // ----------------------------------------------------------------- login
 
+    /// Transparently requests and solves a PoW + Ed25519 Device PoP challenge.
+    ///
+    /// Returns `Ok(None)` when talking to an older Hub that does not implement
+    /// `POST /v1/auth/challenge` (HTTP 404), allowing graceful fallback.
+    async fn solve_send_challenge(
+        &self,
+        base: &str,
+        purpose: &str,
+        kind: LoginKind,
+        identifier: &str,
+    ) -> Result<Option<SolvedChallenge>, HubAccountError> {
+        let store = Arc::clone(&self.device_keys);
+        let key_scope = base.to_string();
+        let signing_key = match tokio::task::spawn_blocking(move || store.load_or_create(&key_scope))
+            .await
+        {
+            Ok(Ok(key)) => key,
+            _ => {
+                crate::ulog_warn!(
+                    "[hub-account] device key unavailable in keychain; using ephemeral signing key"
+                );
+                device_key::generate_signing_key()
+            }
+        };
+        let pubkey_b64 = device_key::public_key_b64(&signing_key);
+        let req_body = json!({
+            "purpose": purpose,
+            "kind": kind.path_segment(),
+            "target_sha256": challenge::target_sha256_hex(identifier),
+            "device_pubkey": pubkey_b64,
+        });
+
+        let resp = match self
+            .http
+            .post(format!("{base}/v1/auth/challenge"))
+            .json(&req_body)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(error) => {
+                crate::ulog_info!(
+                    "[hub-account] challenge request failed kind={}",
+                    request_error_kind(&error)
+                );
+                return Err(HubAccountError::new(
+                    codes::NETWORK,
+                    "无法连接 Hub，请检查网络",
+                ));
+            }
+        };
+
+        let status = resp.status();
+        if status == StatusCode::NOT_FOUND {
+            crate::ulog_info!(
+                "[hub-account] Hub returned 404 for /v1/auth/challenge; falling back to direct send"
+            );
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let err = match resp.json::<WireErrorBody>().await {
+                Ok(body) => HubAccountError {
+                    code: body.error.code,
+                    message: body.error.message,
+                    retry_after_seconds: body.error.retry_after_seconds,
+                },
+                Err(_) => HubAccountError::new(
+                    codes::INVALID_RESPONSE,
+                    format!("Hub 返回 HTTP {}", status.as_u16()),
+                ),
+            };
+            return Err(err);
+        }
+
+        let wire: WireChallengeResponse = resp.json().await.map_err(|_| {
+            HubAccountError::new(codes::INVALID_RESPONSE, "Hub 返回了无效的挑战数据")
+        })?;
+        let counter = challenge::solve_pow_async(wire.challenge_id.clone(), wire.difficulty).await?;
+        let sig = device_key::sign_send_challenge(
+            &signing_key,
+            &wire.challenge_id,
+            kind.path_segment(),
+            identifier,
+            counter,
+        );
+        Ok(Some(SolvedChallenge {
+            challenge_id: wire.challenge_id,
+            counter,
+            device_pubkey: pubkey_b64,
+            device_sig: sig,
+        }))
+    }
+
     pub async fn send_code(
         &self,
         kind: LoginKind,
@@ -384,8 +489,18 @@ impl HubAccountManager {
     ) -> Result<CodeSentView, HubAccountError> {
         let identifier = validate_identifier(identifier)?;
         let base = Self::base(&*self.inner.lock().await)?;
+        let solved = self
+            .solve_send_challenge(&base, "send_code", kind, identifier)
+            .await?;
+
         let mut body = serde_json::Map::new();
         body.insert(kind.field().into(), Value::String(identifier.to_string()));
+        if let Some(ch) = solved {
+            body.insert("challenge_id".into(), Value::String(ch.challenge_id));
+            body.insert("counter".into(), json!(ch.counter));
+            body.insert("device_pubkey".into(), Value::String(ch.device_pubkey));
+            body.insert("device_sig".into(), Value::String(ch.device_sig));
+        }
         let body = Value::Object(body);
         match self
             .call::<WireCodeSent>(
@@ -442,8 +557,8 @@ impl HubAccountManager {
         };
         let now = (self.clock)();
         let tokens = token_set(&grant.tokens, now);
-        // Best effort: identities and profile are display-only and refreshable later.
-        let (identities, user) = match self
+        // Best effort: identities, teams, quota and profile are display-only and refreshable later.
+        let (identities, teams, speech_quota, user) = match self
             .call::<WireMe>(
                 &base,
                 reqwest::Method::GET,
@@ -453,8 +568,13 @@ impl HubAccountManager {
             )
             .await
         {
-            Call::Ok(me) => (identity_views(me.identities), me.user),
-            _ => (Vec::new(), grant.user.clone()),
+            Call::Ok(me) => (
+                identity_views(me.identities),
+                team_views(me.teams),
+                speech_quota_view(me.speech_quota),
+                me.user,
+            ),
+            _ => (Vec::new(), Vec::new(), None, grant.user.clone()),
         };
 
         let mut inner = self.inner.lock().await;
@@ -483,6 +603,8 @@ impl HubAccountManager {
         inner.file.user_id = Some(grant.user.id);
         inner.file.device_id = Some(grant.device.id);
         inner.file.identities = identities;
+        inner.file.teams = teams;
+        inner.file.speech_quota = speech_quota;
         apply_profile(&mut inner.file, &user);
         self.persist(&inner)?;
         crate::ulog_info!("[hub-account] signed in");
@@ -729,6 +851,8 @@ impl HubAccountManager {
             ));
         }
         inner.file.identities = identity_views(me.identities);
+        inner.file.teams = team_views(me.teams);
+        inner.file.speech_quota = speech_quota_view(me.speech_quota);
         apply_profile(&mut inner.file, &me.user);
         self.persist(&inner)?;
         Ok(Self::view(&inner))
@@ -835,6 +959,133 @@ impl HubAccountManager {
         avatar::store_cached(&dir, &sha, &bytes);
         Ok(avatar::data_url(&bytes))
     }
+
+    // -------------------------------------------------------- teams & delete
+
+    /// Join a team via a rotatable join code and refresh local `teams` / `speech_quota`.
+    pub async fn join_team(&self, raw_code: &str) -> Result<HubAccountStatus, HubAccountError> {
+        let code = raw_code.trim();
+        if code.is_empty() || code.len() > 64 || code.chars().any(char::is_control) {
+            return Err(HubAccountError::new(
+                "invalid_team_code",
+                "请输入有效的团队码",
+            ));
+        }
+        let _: Value = self
+            .authorized(
+                reqwest::Method::POST,
+                "/v1/teams/join",
+                Some(json!({ "code": code })),
+            )
+            .await?;
+        self.refresh_profile().await
+    }
+
+    /// Leave a joined team and refresh local `teams` / `speech_quota`.
+    pub async fn leave_team(&self, raw_team_id: &str) -> Result<HubAccountStatus, HubAccountError> {
+        let team_id = raw_team_id.trim();
+        if team_id.is_empty()
+            || team_id.len() > 128
+            || !team_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(HubAccountError::new("invalid_request", "无效的团队标识"));
+        }
+        let _: Value = self
+            .authorized(
+                reqwest::Method::DELETE,
+                &format!("/v1/me/teams/{team_id}"),
+                None,
+            )
+            .await?;
+        self.refresh_profile().await
+    }
+
+    /// Send a step-up verification code for account deletion (`POST /v1/me/delete-code`),
+    /// transparently solving PoW + Device PoP when supported by Hub.
+    pub async fn send_delete_code(
+        &self,
+        kind: LoginKind,
+    ) -> Result<SendCodeResponse, HubAccountError> {
+        let (base, identifier) = {
+            let inner = self.inner.lock().await;
+            if inner.file.state != AccountState::SignedIn {
+                return Err(HubAccountError::new(codes::SIGNED_OUT, "尚未登录 Hub"));
+            }
+            let base = Self::base(&inner)?;
+            let matched = inner
+                .file
+                .identities
+                .iter()
+                .find(|id| match kind {
+                    LoginKind::Sms => id.kind == "phone" || id.kind == "sms",
+                    LoginKind::Email => id.kind == "email",
+                })
+                .map(|id| id.value.clone())
+                .or_else(|| inner.file.user_id.clone())
+                .unwrap_or_default();
+            (base, matched)
+        };
+        let solved = self
+            .solve_send_challenge(&base, "delete_account", kind, &identifier)
+            .await?;
+        let mut body = serde_json::Map::new();
+        body.insert("kind".into(), Value::String(kind.path_segment().to_string()));
+        if let Some(ch) = solved {
+            body.insert("challenge_id".into(), Value::String(ch.challenge_id));
+            body.insert("counter".into(), json!(ch.counter));
+            body.insert("device_pubkey".into(), Value::String(ch.device_pubkey));
+            body.insert("device_sig".into(), Value::String(ch.device_sig));
+        }
+        let sent: WireCodeSent = self
+            .authorized(
+                reqwest::Method::POST,
+                "/v1/me/delete-code",
+                Some(Value::Object(body)),
+            )
+            .await?;
+        Ok(SendCodeResponse {
+            cooldown_seconds: sent.cooldown_seconds,
+            expires_in_seconds: sent.expires_in_seconds,
+        })
+    }
+
+    /// Permanently delete the signed-in account (`DELETE /v1/me`) and wipe local
+    /// keychain tokens and cached account state.
+    pub async fn delete_account(
+        &self,
+        kind: LoginKind,
+        raw_code: &str,
+    ) -> Result<(), HubAccountError> {
+        let code = raw_code.trim();
+        if code.is_empty() || code.len() > MAX_CODE_LEN || !code.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(HubAccountError::new("invalid_code", "验证码格式不正确"));
+        }
+        let _: Value = self
+            .authorized(
+                reqwest::Method::DELETE,
+                "/v1/me",
+                Some(json!({
+                    "kind": kind.path_segment(),
+                    "code": code,
+                })),
+            )
+            .await?;
+
+        let mut inner = self.inner.lock().await;
+        self.drop_tokens(&mut inner).await;
+        let base_url = inner.file.base_url.clone();
+        inner.file = AccountFile {
+            base_url,
+            ..AccountFile::default()
+        };
+        inner.generation += 1;
+        self.persist(&inner)?;
+        crate::ulog_info!("[hub-account] account deleted and local state cleared");
+        Ok(())
+    }
 }
 
 fn identity_views(identities: Vec<WireIdentity>) -> Vec<HubIdentityView> {
@@ -845,6 +1096,27 @@ fn identity_views(identities: Vec<WireIdentity>) -> Vec<HubIdentityView> {
             value: i.value,
         })
         .collect()
+}
+
+fn team_views(teams: Vec<WireTeam>) -> Vec<HubTeamView> {
+    teams
+        .into_iter()
+        .map(|t| HubTeamView {
+            id: t.id,
+            slug: t.slug,
+            name: t.name,
+            role: t.role,
+            joined_at: t.joined_at,
+        })
+        .collect()
+}
+
+fn speech_quota_view(quota: Option<WireSpeechQuota>) -> Option<HubSpeechQuotaSummary> {
+    quota.map(|q| HubSpeechQuotaSummary {
+        enabled: q.enabled,
+        daily_minutes: q.daily_minutes,
+        monthly_minutes: q.monthly_minutes,
+    })
 }
 
 fn apply_profile(file: &mut AccountFile, user: &WireUser) {
