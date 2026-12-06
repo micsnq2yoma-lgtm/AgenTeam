@@ -11,6 +11,7 @@ import {
   cancelExternalImRequest,
   clearExternalTurnBinding,
   compactExternalContext,
+  readExternalSubscriptionQuota,
   retryExternalMcpServer,
   awaitExternalSessionStarting,
   enqueueExternalSendForDesktop,
@@ -480,6 +481,10 @@ export function createExternalSessionEngine(): SessionEngine {
 
     compactContext() {
       return compactExternalContext();
+    },
+
+    readSubscriptionQuota() {
+      return readExternalSubscriptionQuota();
     },
 
     async enqueueImMessage(request: ImMessageRequest): Promise<ImAdmissionResult> {

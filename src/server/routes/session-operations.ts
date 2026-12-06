@@ -2,6 +2,7 @@ import { getSessionMetadata } from '../SessionStore';
 import { getSessionEngine } from '../session-engine';
 import { beginSessionActivityRebind } from '../session-engine/activity-reporter';
 import type { CapabilityOperationResult } from '../session-engine/types';
+import { refreshSubscriptionQuota } from '../subscription-quota-refresh';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -45,6 +46,12 @@ export async function handleSessionOperationRoute(
 
   if (pathname === '/chat/reset' && request.method === 'POST') {
     return jsonResponse({ success: false, error: 'New conversations require Rust Session lifecycle admission' }, 409);
+  }
+
+  // Live subscription quota read (no model call); readings reach the panel
+  // through the Rust store's subscription-quota:changed event.
+  if (pathname === '/api/subscription-quota/refresh' && request.method === 'POST') {
+    return jsonResponse(await refreshSubscriptionQuota());
   }
 
   if (pathname === '/api/session/compact' && request.method === 'POST') {

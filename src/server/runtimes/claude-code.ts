@@ -6,7 +6,8 @@
 // System prompt: --append-system-prompt-file (file-based; inline would be silently truncated by cmd.exe on Windows)
 // Session: --session-id / --resume
 
-import { readingFromClaudeRateLimit } from '../../shared/subscriptionQuota';
+import { randomUUID } from 'node:crypto';
+import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import { spawn, type Subprocess } from '../utils/subprocess';
 import { writeFileSync , existsSync, unlinkSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
@@ -273,6 +274,44 @@ export class ClaudeCodeRuntime implements AgentRuntime {
   // PRD 0.2.32 — 最近一条主轮 assistant message 的 usage（context 占用源；result.usage 是
   // 整 turn 累计不能用）。每条主轮 assistant message 覆盖，turn 末（result）消费后重置。
   private lastMainAssistantUsage: { inputTokens: number; cacheReadTokens: number; cacheCreationTokens: number } | null = null;
+  // Control requests this runtime sent to the CLI, by request_id.
+  private pendingControl = new Map<string, { resolve: (response: unknown) => void; reject: (error: Error) => void }>();
+
+  /**
+   * Send a control request on the CLI's stream-json control plane (the same
+   * protocol the Agent SDK uses) and await its control_response.
+   */
+  private async sendControlRequest(process: RuntimeProcess, request: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+    const requestId = randomUUID();
+    const reply = new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingControl.delete(requestId);
+        reject(new Error(`control request ${String(request.subtype)} timed out`));
+      }, timeoutMs);
+      this.pendingControl.set(requestId, {
+        resolve: value => { clearTimeout(timer); resolve(value); },
+        reject: error => { clearTimeout(timer); reject(error); },
+      });
+    });
+    try {
+      await (process as ClaudeCodeProcess).writeLine(JSON.stringify({ type: 'control_request', request_id: requestId, request }));
+    } catch (error) {
+      this.pendingControl.delete(requestId);
+      throw error;
+    }
+    return reply;
+  }
+
+  async readSubscriptionQuota(process: RuntimeProcess): Promise<SubscriptionQuotaReading[] | null> {
+    if (process.exited) return null;
+    const reply = await this.sendControlRequest(process, { subtype: 'get_usage', skip_behaviors: true }, 15_000);
+    const record = reply && typeof reply === 'object' ? reply as Record<string, unknown> : null;
+    // API key / 3P sessions: plan limits do not apply. Before the Session's
+    // first turn the CLI has no usage data yet and answers rate_limits: null
+    // (verified against CLI 2.1.330) — not a failure, just nothing to read.
+    if (record?.rate_limits_available === false || record?.rate_limits == null) return null;
+    return readingsFromClaudeUsage(reply, 'claude-code', Date.now());
+  }
 
   async detect(): Promise<RuntimeDetection> {
     try {
@@ -835,6 +874,19 @@ export class ClaudeCodeRuntime implements AgentRuntime {
 
       case 'result':
         return this.parseResultMessage(msg);
+
+      case 'control_response': {
+        // Reply to a control request we sent (e.g. get_usage).
+        const response = msg.response as Record<string, unknown> | undefined;
+        const requestId = typeof response?.request_id === 'string' ? response.request_id : '';
+        const pending = this.pendingControl.get(requestId);
+        if (pending) {
+          this.pendingControl.delete(requestId);
+          if (response?.subtype === 'error') pending.reject(new Error(String(response.error ?? 'control request failed')));
+          else pending.resolve(response?.response);
+        }
+        return null;
+      }
 
       case 'control_request': {
         const request = msg.request as Record<string, unknown> | undefined;

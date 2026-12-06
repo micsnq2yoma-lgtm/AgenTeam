@@ -950,6 +950,8 @@
     "switchModel": "Switch model",
     "switchModelShort": "Switch",
     "dismiss": "Dismiss limit notice",
-    "combinedAria": "Subscription limits and context usage"
+    "combinedAria": "Subscription limits and context usage",
+    "refreshing": "Reading quota",
+    "liveReadFailed": "Live read failed · {{age}}"
   }
 }

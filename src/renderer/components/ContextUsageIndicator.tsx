@@ -24,7 +24,9 @@ import {
   type SubscriptionQuotaProvider,
   type SubscriptionQuotaReading,
 } from '../../shared/subscriptionQuota';
-import { formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
+import { formatAge, formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
+import { LoaderIcon } from '@/components/icons';
+import { useLiveQuotaRefresh } from '@/hooks/useLiveQuotaRefresh';
 import Popover from './ui/Popover';
 import Tip from './Tip';
 
@@ -233,6 +235,8 @@ function UnifiedUsageRingView({
     });
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
+  // Read the quota live while the card is open (see subscription_quota.md).
+  const liveQuota = useLiveQuotaRefresh(open && !!quotaProvider);
 
   const tightestQuota = quotaProvider ? tightestQuotaReading(readings, quotaProvider, now) : null;
   const hasContext = !!contextUsage;
@@ -255,6 +259,9 @@ function UnifiedUsageRingView({
   // not shown here (they say nothing about whether this session can continue).
   const primaryGroup = hasQuota && quotaProvider
     ? quotaProvidersByPressure(readings.filter(r => r.provider === quotaProvider), now)[0] ?? null
+    : null;
+  const latestObserved = primaryGroup
+    ? Math.max(...primaryGroup.windows.map(w => w.observedAt))
     : null;
 
   let ariaLabel: string;
@@ -376,6 +383,13 @@ function UnifiedUsageRingView({
                   {t('subscriptionQuota.providerLimits', {
                     provider: t(`subscriptionQuota.provider.${primaryGroup.provider}`),
                   })}
+                  {liveQuota.refreshing && (
+                    <LoaderIcon
+                      className="h-3 w-3 animate-spin text-[var(--ink-muted)]"
+                      aria-label={t('subscriptionQuota.refreshing')}
+                      data-quota-refreshing
+                    />
+                  )}
                 </span>
                 {onSwitchModel && (
                   <button
@@ -396,6 +410,11 @@ function UnifiedUsageRingView({
                   <QuotaWindowBarRow key={window.windowKey} reading={window} now={now} />
                 ))}
               </ul>
+              {liveQuota.failed && latestObserved !== null && (
+                <p role="status" className="mt-2.5 text-xs tabular-nums text-[var(--ink-muted)]">
+                  {t('subscriptionQuota.liveReadFailed', { age: formatAge(latestObserved, now, t) })}
+                </p>
+              )}
             </section>
           )}
         </div>

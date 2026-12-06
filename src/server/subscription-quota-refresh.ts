@@ -1,0 +1,90 @@
+import type { SubscriptionQuotaReading } from '../shared/subscriptionQuota';
+import { reportSubscriptionQuota } from './subscription-quota-reporter';
+
+/**
+ * On-demand subscription quota reads through the live runtime (Claude
+ * `get_usage`, Codex `account/rateLimits/read`). Readings feed the same
+ * reporter as passive vendor events, so the Rust store stays the only owner.
+ *
+ * - At most one read in flight; concurrent callers share it.
+ * - At most one read per `minIntervalMs` (the vendors rate-limit their usage
+ *   endpoints); a throttled call answers from the last attempt.
+ * - Never starts a runtime: `read` returns null when there is no live session
+ *   on a subscription, and the caller keeps the passive readings.
+ */
+
+export type QuotaRefreshStatus = 'refreshed' | 'throttled' | 'unavailable' | 'failed';
+
+export interface QuotaRefreshResult {
+  status: QuotaRefreshStatus;
+  /** When the last successful read finished, Unix ms; null if none yet. */
+  refreshedAt: number | null;
+}
+
+export const QUOTA_REFRESH_MIN_INTERVAL_MS = 60_000;
+
+export function createQuotaRefresher(deps: {
+  /** Null when no live runtime on a subscription can answer. */
+  read: () => Promise<SubscriptionQuotaReading[] | null>;
+  report: (readings: SubscriptionQuotaReading[]) => void;
+  now?: () => number;
+  minIntervalMs?: number;
+}) {
+  const now = deps.now ?? Date.now;
+  const minIntervalMs = deps.minIntervalMs ?? QUOTA_REFRESH_MIN_INTERVAL_MS;
+  let inFlight: Promise<QuotaRefreshResult> | null = null;
+  let lastAttemptAt: number | null = null;
+  let lastStatus: QuotaRefreshStatus | null = null;
+  let refreshedAt: number | null = null;
+
+  const run = async (): Promise<QuotaRefreshResult> => {
+    lastAttemptAt = now();
+    try {
+      const readings = await deps.read();
+      if (readings === null) {
+        lastStatus = 'unavailable';
+        // Nothing was asked of the vendor; let the next call try again.
+        lastAttemptAt = null;
+      } else {
+        if (readings.length > 0) deps.report(readings);
+        refreshedAt = now();
+        lastStatus = 'refreshed';
+      }
+    } catch (error) {
+      lastStatus = 'failed';
+      console.warn('[subscription-quota] live read failed:', error instanceof Error ? error.message : String(error));
+    }
+    return { status: lastStatus, refreshedAt };
+  };
+
+  return function refresh(): Promise<QuotaRefreshResult> {
+    if (inFlight) return inFlight;
+    if (lastAttemptAt !== null && now() - lastAttemptAt < minIntervalMs) {
+      // Report a recent failure as such, so the panel keeps saying so.
+      return Promise.resolve({ status: lastStatus === 'failed' ? 'failed' : 'throttled', refreshedAt });
+    }
+    inFlight = run().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+}
+
+/**
+ * This Sidecar's refresher. The engine is loaded lazily so runtime modules can
+ * trigger a refresh at turn end without an import cycle.
+ */
+export const refreshSubscriptionQuota = createQuotaRefresher({
+  read: async () => {
+    const { getSessionEngine } = await import('./session-engine');
+    return getSessionEngine().readSubscriptionQuota();
+  },
+  report: reportSubscriptionQuota,
+});
+
+/** Turn boundary: pick up what the turn consumed (throttled like any read). */
+export function refreshSubscriptionQuotaAfterTurn(): void {
+  setTimeout(() => {
+    void refreshSubscriptionQuota().catch(() => {});
+  }, 0);
+}

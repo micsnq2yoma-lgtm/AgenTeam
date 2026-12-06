@@ -947,6 +947,8 @@
     "switchModel": "切换模型",
     "switchModelShort": "换模型",
     "dismiss": "关闭额度提醒",
-    "combinedAria": "订阅额度与上下文用量"
+    "combinedAria": "订阅额度与上下文用量",
+    "refreshing": "正在读取额度",
+    "liveReadFailed": "实时读取失败 · {{age}}"
   }
 }

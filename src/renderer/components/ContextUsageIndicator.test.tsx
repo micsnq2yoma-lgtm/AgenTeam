@@ -9,6 +9,7 @@ const NOW = Date.UTC(2026, 11, 4, 8, 0, 0);
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  apiPost: vi.fn(),
   listener: undefined as undefined | ((event: { payload: unknown }) => void),
   tabState: {
     isLoading: false,
@@ -38,6 +39,7 @@ vi.mock('@/utils/tauriListen', () => ({
 vi.mock('@/context/TabContext', () => ({
   useTabState: () => mocks.tabState,
   useTabStateOptional: () => mocks.tabState,
+  useTabApiOptional: () => ({ apiPost: mocks.apiPost }),
 }));
 
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from './ContextUsageIndicator';
@@ -61,6 +63,8 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
     await i18n.changeLanguage('zh-CN');
     mocks.invoke.mockReset();
+    mocks.apiPost.mockReset();
+    mocks.apiPost.mockResolvedValue({ status: 'refreshed', refreshedAt: NOW });
     mocks.invoke.mockResolvedValue({ readings: [] });
     mocks.listener = undefined;
     mocks.tabState.isLoading = false;
@@ -155,5 +159,43 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     });
     render(<LauncherQuotaRingIndicator quotaProvider="claude" />);
     expect(await screen.findByRole('button', { name: /Claude 每周额度：82%/ })).toBeInTheDocument();
+  });
+
+  describe('live quota reads', () => {
+    const claudeReadings = () => ({
+      readings: [quotaReading({ windowKey: 'five_hour', utilization: 59, status: 'allowed', windowMinutes: 300, observedAt: NOW - 16 * 60_000 })],
+    });
+
+    it('reads the quota when the card opens, then every minute while it stays open', async () => {
+      mocks.invoke.mockResolvedValue(claudeReadings());
+      render(<ContextUsageIndicator quotaProvider="claude" />);
+      const trigger = await screen.findByRole('button', { name: /Claude 5 小时额度/ });
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+      fireEvent.mouseEnter(trigger);
+      await screen.findByRole('region', { name: 'Claude' });
+      expect(mocks.apiPost).toHaveBeenCalledWith('/api/subscription-quota/refresh', undefined, expect.anything());
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(mocks.apiPost).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows a spinner while reading and a hint when the live read failed', async () => {
+      let resolve!: (value: unknown) => void;
+      mocks.apiPost.mockImplementation(() => new Promise(r => { resolve = r; }));
+      mocks.invoke.mockResolvedValue(claudeReadings());
+      const { container } = render(<ContextUsageIndicator quotaProvider="claude" />);
+      fireEvent.mouseEnter(await screen.findByRole('button', { name: /Claude 5 小时额度/ }));
+      await screen.findByRole('region', { name: 'Claude' });
+      expect(container.ownerDocument.querySelector('[data-quota-refreshing]')).not.toBeNull();
+      await act(async () => { resolve({ status: 'failed', refreshedAt: null }); });
+      expect(await screen.findByRole('status')).toHaveTextContent(/实时读取失败 · \d+ 分钟前读取/);
+      expect(container.ownerDocument.querySelector('[data-quota-refreshing]')).toBeNull();
+    });
+
+    it('does not read live for a Session without a subscription', async () => {
+      render(<ContextUsageIndicator />);
+      fireEvent.mouseEnter(await screen.findByRole('button'));
+      await screen.findByRole('region', { name: '上下文' });
+      expect(mocks.apiPost).not.toHaveBeenCalled();
+    });
   });
 });

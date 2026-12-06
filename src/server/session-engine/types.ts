@@ -426,6 +426,8 @@ export interface SessionEngine {
   sendDesktopMessage(request: DesktopMessageRequest): Promise<DesktopAdmissionResult>;
   /** Run a runtime-native context compaction without adding a transcript turn. */
   compactContext(): Promise<CapabilityOperationResult>;
+  /** Read the subscription quota now through the live runtime; null when it cannot answer. */
+  readSubscriptionQuota(): Promise<import('../../shared/subscriptionQuota').SubscriptionQuotaReading[] | null>;
   retryMcpServer(serverId: string): Promise<import('../../shared/mcpFailure').McpRetryResult>;
   enqueueImMessage(request: ImMessageRequest): Promise<ImAdmissionResult>;
   cancelImRequest(requestId: string, reason?: string): Promise<ImCancelResult>;
