@@ -67,10 +67,7 @@ export default function OpenClawToolGroupsSelector({
 
     return (
         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-            <h3 className="mb-4 text-sm font-semibold text-[var(--ink)]">{t('agentSettings.toolGroups.title')}</h3>
-            <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.toolGroups.description')}
-            </p>
+            <h3 className="mb-3 text-sm font-semibold text-[var(--ink)]">{t('agentSettings.toolGroups.title')}</h3>
             <div className="space-y-2">
                 {allGroups.map((group) => {
                     const checked = effective.includes(group.id);

@@ -90,7 +90,6 @@ export default function AgentToolsSection({ agent, onAgentChanged }: AgentToolsS
       {visiblePlugins.length > 0 && (
         <McpToolsCard
           title={t('agentSettings.toolsCard.pluginTitle')}
-          subtitle={t('agentSettings.toolsCard.pluginSubtitle')}
           availableMcpServers={visiblePlugins.map(p => ({
             id: p.id,
             name: p.name,

@@ -257,15 +257,12 @@ export default function BotPlatformRegistry({
   return (
     <div>
       <h2 className="text-lg font-semibold text-[var(--ink)]">{t('agentSettings.botRegistry.title')}</h2>
-      <p className="mt-1 text-sm text-[var(--ink-muted)]">
-        {t('agentSettings.botRegistry.description')}
-      </p>
 
-      <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
         {allPlatforms.map(platform => (
           <div
             key={platform.id}
-            className="group relative flex min-h-52 flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
+            className="group relative flex min-h-40 flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
           >
             {platform.icon
               ? <img src={platform.icon} alt={platform.name} className="h-12 w-12 rounded-xl" />
@@ -274,7 +271,6 @@ export default function BotPlatformRegistry({
               <p className="text-sm font-medium text-[var(--ink)]">{platform.name}</p>
               {platform.plugin && versionControls(platform.plugin)}
             </div>
-            <p className="text-center text-xs text-[var(--ink-muted)]">{platform.description}</p>
             {platform.deprecationNotice && (
               <p className="text-center text-xs text-[var(--warning)]">⚠ {platform.deprecationNotice}</p>
             )}
@@ -305,14 +301,13 @@ export default function BotPlatformRegistry({
           return (
             <div
               key={promoted.pluginId}
-              className="group relative flex min-h-52 flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
+              className="group relative flex min-h-40 flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5"
             >
               <img src={promoted.icon} alt={promoted.name} className="h-12 w-12 rounded-xl" />
               <div className="flex items-center justify-center gap-1.5">
                 <p className="text-sm font-medium text-[var(--ink)]">{promoted.name}</p>
                 {installedPlugin && versionControls(installedPlugin)}
               </div>
-              <p className="text-center text-xs text-[var(--ink-muted)]">{promoted.description}</p>
               {installedPlugin ? (
                 <button
                   type="button"
@@ -342,7 +337,7 @@ export default function BotPlatformRegistry({
           type="button"
           onClick={() => setShowInstallInput(true)}
           disabled={loading}
-          className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--line-strong)] p-5 transition-all hover:border-[var(--accent-warm)] hover:bg-[var(--accent-warm-subtle)]"
+          className="flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--line-strong)] p-5 transition-all hover:border-[var(--accent-warm)] hover:bg-[var(--accent-warm-subtle)]"
         >
           {loading ? (
             <LoaderIcon className="h-6 w-6 animate-spin text-[var(--ink-muted)]" />
@@ -351,14 +346,9 @@ export default function BotPlatformRegistry({
               <DownloadIcon className="h-6 w-6 text-[var(--ink-muted)]" />
             </div>
           )}
-          <div className="text-center">
-            <p className="text-sm font-medium text-[var(--ink-muted)]">
-              {t('agentSettings.botRegistry.installCommunityPlugin')}
-            </p>
-            <p className="mt-0.5 text-xs text-[var(--ink-subtle)]">
-              {t('agentSettings.botRegistry.installFromNpm')}
-            </p>
-          </div>
+          <p className="text-center text-sm font-medium text-[var(--ink-muted)]">
+            {t('agentSettings.botRegistry.installCommunityPlugin')}
+          </p>
         </button>
       </div>
 

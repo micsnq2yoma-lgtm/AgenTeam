@@ -66,10 +66,6 @@ export default function BindQrPanel({
                 )}
             </div>
 
-            {!embedded && <p className="mb-4 text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.imComponents.qrBindDescription')}
-            </p>}
-
             <div className="flex items-start gap-5">
                 {/* QR Code */}
                 <div className="flex-shrink-0 rounded-lg border border-[var(--line)] bg-white p-2">

@@ -144,15 +144,10 @@ export default function WorkspaceGeneralTab({
         {/* Card 3: Proactive Agent mode */}
         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
           <div className="flex items-center justify-between">
-            <div className="flex-1 pr-4">
-              <h3 className="flex items-center gap-2 text-base font-medium text-[var(--ink)]">
-                <HeartPulseIcon className="h-[18px] w-[18px] text-[var(--heartbeat)]" />
-                {t('agentSettings.general.proactiveTitle')}
-              </h3>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.general.proactiveDescription')}
-              </p>
-            </div>
+            <h3 className="flex items-center gap-2 text-base font-medium text-[var(--ink)]">
+              <HeartPulseIcon className="h-[18px] w-[18px] text-[var(--heartbeat)]" />
+              {t('agentSettings.general.proactiveTitle')}
+            </h3>
             <button
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
                 toggling ? 'cursor-wait opacity-50' : 'cursor-pointer'

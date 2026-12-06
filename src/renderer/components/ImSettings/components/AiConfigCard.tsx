@@ -25,14 +25,9 @@ export default function AiConfigCard({
             </h3>
             <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                    <div className="flex-1 pr-4">
-                        <p className="text-sm font-medium text-[var(--ink)]">
-                            {t('agentSettings.imComponents.provider')}
-                        </p>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                            {t('agentSettings.imComponents.providerDescription')}
-                        </p>
-                    </div>
+                    <p className="flex-1 pr-4 text-sm font-medium text-[var(--ink)]">
+                        {t('agentSettings.imComponents.provider')}
+                    </p>
                     <CustomSelect
                         value={providerId}
                         options={providerOptions}
@@ -42,14 +37,9 @@ export default function AiConfigCard({
                     />
                 </div>
                 <div className="flex items-center justify-between">
-                    <div className="flex-1 pr-4">
-                        <p className="text-sm font-medium text-[var(--ink)]">
-                            {t('agentSettings.imComponents.model')}
-                        </p>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                            {t('agentSettings.imComponents.modelDescription')}
-                        </p>
-                    </div>
+                    <p className="flex-1 pr-4 text-sm font-medium text-[var(--ink)]">
+                        {t('agentSettings.imComponents.model')}
+                    </p>
                     <CustomSelect
                         value={model}
                         options={modelOptions}

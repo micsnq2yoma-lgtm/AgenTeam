@@ -36,10 +36,6 @@ export default function WorkspaceSelectDialog({ projects, onSelect, onClose }: W
           </button>
         </div>
 
-        <p className="mb-4 text-xs text-[var(--ink-muted)]">
-          {t('agentSettings.workspaceSelect.description')}
-        </p>
-
         {eligibleProjects.length === 0 ? (
           <p className="py-8 text-center text-sm text-[var(--ink-subtle)]">
             {t('agentSettings.workspaceSelect.empty')}

@@ -48,10 +48,6 @@ export default function BindCodePanel({
                 )}
             </div>
 
-            <p className="mb-4 text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.imComponents.bindCodeDescription', { platform: platformDisplayName })}
-            </p>
-
             {/* Bind code display */}
             <div className="flex items-center gap-3">
                 <code className="flex-1 rounded-lg bg-[var(--paper-inset)] px-4 py-3 text-center text-lg font-mono font-bold text-[var(--ink)] tracking-wider">

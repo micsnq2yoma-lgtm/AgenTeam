@@ -193,35 +193,19 @@ export default function HeartbeatConfigCard({
         <div className={flat ? '' : 'rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5'}>
             {/* Header with toggle */}
             <div className={`flex items-center justify-between${config.enabled ? ' mb-4' : ''}`}>
-                <div>
+                <div className="flex items-center gap-2">
                     <h3 className="text-base font-medium text-[var(--ink)]">{t('agentSettings.heartbeat.title')}</h3>
-                    <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                        {t('agentSettings.heartbeat.descriptionPrefix')}{' '}
-                        {workspacePath ? (
-                            <button
-                                type="button"
-                                onClick={handleOpenHeartbeatFile}
-                                className="rounded bg-[var(--paper-inset)] px-1 py-0.5 text-[var(--accent)] hover:underline cursor-pointer"
-                            >
-                                HEARTBEAT.md
-                            </button>
-                        ) : (
-                            <code className="rounded bg-[var(--paper-inset)] px-1 py-0.5 text-[var(--accent)]">HEARTBEAT.md</code>
-                        )}
-                        {' '}{t('agentSettings.heartbeat.descriptionMiddle')}{' '}
-                        {workspacePath ? (
-                            <button
-                                type="button"
-                                onClick={handleOpenHeartbeatFile}
-                                className="rounded bg-[var(--paper-inset)] px-1 py-0.5 text-[var(--accent)] hover:underline cursor-pointer"
-                            >
-                                HEARTBEAT.md
-                            </button>
-                        ) : (
-                            <code className="rounded bg-[var(--paper-inset)] px-1 py-0.5 text-[var(--accent)]">HEARTBEAT.md</code>
-                        )}
-                        {' '}{t('agentSettings.heartbeat.descriptionSuffix')}
-                    </p>
+                    {workspacePath ? (
+                        <button
+                            type="button"
+                            onClick={handleOpenHeartbeatFile}
+                            className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                            HEARTBEAT.md
+                        </button>
+                    ) : (
+                        <code className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--accent)]">HEARTBEAT.md</code>
+                    )}
                 </div>
                 <button
                     type="button"
@@ -311,12 +295,7 @@ export default function HeartbeatConfigCard({
                             {/* Active hours */}
                             <div>
                                 <div className="mb-2 flex items-center justify-between">
-                                    <div>
-                                        <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.heartbeat.activeHours')}</p>
-                                        <p className="text-xs text-[var(--ink-muted)]">
-                                            {t('agentSettings.heartbeat.activeHoursDescription')}
-                                        </p>
-                                    </div>
+                                    <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.heartbeat.activeHours')}</p>
                                     <button
                                         type="button"
                                         onClick={toggleActiveHours}

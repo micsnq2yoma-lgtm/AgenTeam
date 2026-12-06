@@ -151,10 +151,7 @@ export default function ChannelPlatformSelect({ onSelect }: ChannelPlatformSelec
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('agentSettings.channels.platformSelectTitle')}</h2>
-        <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{t('agentSettings.channels.platformSelectDescription')}</p>
-      </div>
+      <h2 className="text-lg font-semibold text-[var(--ink)]">{t('agentSettings.channels.platformSelectTitle')}</h2>
 
       {/* Platform cards — 2-column grid matching original PlatformSelect */}
       <div className="grid grid-cols-2 gap-4">
@@ -169,10 +166,7 @@ export default function ChannelPlatformSelect({ onSelect }: ChannelPlatformSelec
               ) : p.iconElement ? (
                 p.iconElement
               ) : null}
-              <div className="text-center">
-                <p className="text-sm font-medium text-[var(--ink)]">{p.name}</p>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">{p.description}</p>
-              </div>
+              <p className="text-center text-sm font-medium text-[var(--ink)]">{p.name}</p>
             </button>
             {p.plugin && (
               <button
@@ -202,10 +196,7 @@ export default function ChannelPlatformSelect({ onSelect }: ChannelPlatformSelec
                   <LoaderIcon className="absolute inset-0 m-auto h-6 w-6 animate-spin text-[var(--ink-muted)]" />
                 )}
               </div>
-              <div className="text-center">
-                <p className="text-sm font-medium text-[var(--ink)]">{pp.name}</p>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">{pp.description}</p>
-              </div>
+              <p className="text-center text-sm font-medium text-[var(--ink)]">{pp.name}</p>
             </button>
           );
         })}
@@ -223,10 +214,7 @@ export default function ChannelPlatformSelect({ onSelect }: ChannelPlatformSelec
               <DownloadIcon className="h-6 w-6 text-[var(--ink-muted)]" />
             </div>
           )}
-          <div className="text-center">
-            <p className="text-sm font-medium text-[var(--ink-muted)]">{t('agentSettings.channels.installNewPlugin')}</p>
-            <p className="mt-1 text-xs text-[var(--ink-subtle)]">{t('agentSettings.channels.installFromNpm')}</p>
-          </div>
+          <p className="text-center text-sm font-medium text-[var(--ink-muted)]">{t('agentSettings.channels.installNewPlugin')}</p>
         </button>
       </div>
 
