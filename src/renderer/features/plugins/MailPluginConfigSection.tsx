@@ -37,23 +37,28 @@ const KNOWN_ERRORS = new Set([
   'drafts_mailbox_not_found',
 ]);
 
-const INPUT = 'min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm';
+const INPUT =
+  'w-full min-w-0 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)]';
 const BUTTON =
-  'shrink-0 rounded-lg border border-[var(--line)] px-3 py-2 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50';
+  'shrink-0 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:opacity-50';
 const PRIMARY =
-  'shrink-0 rounded-lg bg-[var(--button-primary-bg)] px-3 py-2 text-sm font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50';
-const CARD = 'mb-5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5';
+  'shrink-0 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50';
+const CARD = 'rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5';
 
 function formatDate(ms: number | null, locale: string): string {
   return ms === null ? '' : new Date(ms).toLocaleDateString(locale);
 }
 
+interface MailPluginConfigSectionProps {
+  onAccountsChanged?: () => void | Promise<void>;
+}
+
 /**
- * Settings > Mail accounts. Accounts and credentials are managed only here, in
- * Rust; this view never receives a credential back. A password typed into the
- * form lives in component state only until it is handed to Rust.
+ * Mail connector account configuration embedded directly inside `PluginDetailDrawer`.
+ * Reuses the Rust `mail_service` IPC + OS keychain (`AgenTeam.Mail.v1`) with zero
+ * migration from legacy `config.json` `mailAccounts` / `mailOAuthClients`.
  */
-export function MailAccountsSection() {
+export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigSectionProps) {
   const { t, i18n } = useTranslation('settings');
   const toast = useToast();
   const [state, setState] = useState<MailSettingsState | null>(null);
@@ -107,10 +112,13 @@ export function MailAccountsSection() {
     [busy, showError],
   );
 
-  const testConnection = useCallback(async (account: string) => {
-    await testMailConnection(account);
-    toast.success(t('mailAccounts.testSucceeded', { name: account }));
-  }, [t, toast]);
+  const testConnection = useCallback(
+    async (account: string) => {
+      await testMailConnection(account);
+      toast.success(t('mailAccounts.testSucceeded', { name: account }));
+    },
+    [t, toast],
+  );
 
   const add = () => {
     const secret = password;
@@ -121,6 +129,7 @@ export function MailAccountsSection() {
       setName('');
       setAddress('');
       await refresh();
+      await onAccountsChanged?.();
       toast.success(t('mailAccounts.added', { name: created.name }));
       await testConnection(created.name);
     });
@@ -130,12 +139,14 @@ export function MailAccountsSection() {
     run(async () => {
       await setMailAccountEnabled(account.name, !account.enabled);
       await refresh();
+      await onAccountsChanged?.();
     });
 
   const remove = (account: string) =>
     run(async () => {
       setState(await removeMailAccount(account));
       setConfirmRemove(null);
+      await onAccountsChanged?.();
       toast.success(t('mailAccounts.removed', { name: account }));
     });
 
@@ -165,6 +176,7 @@ export function MailAccountsSection() {
         setOauthName('');
         setOauthAddress('');
         await refresh();
+        await onAccountsChanged?.();
         toast.success(t('mailAccounts.oauth.authorized', { name: account.name }));
       } finally {
         setWaitingForGoogle(false);
@@ -176,98 +188,138 @@ export function MailAccountsSection() {
   const locale = i18n.language;
 
   return (
-    <div className="mx-auto max-w-xl px-8 py-8 text-[var(--ink)]">
-      <h1 className="mb-1 text-xl font-semibold">{t('sidebar.nav.mailAccounts')}</h1>
-      <p className="mb-2 text-sm text-[var(--ink-muted)]">{t('mailAccounts.intro')}</p>
-      <p className="mb-6 text-xs text-[var(--ink-muted)]">{t('mailAccounts.networkNote')}</p>
-
+    <div className="space-y-3" data-mail-plugin-config>
+      {/* Connected Accounts */}
       <section className={CARD} aria-label={t('mailAccounts.listTitle')}>
-        <h2 className="text-sm font-medium">{t('mailAccounts.listTitle')}</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+            {t('mailAccounts.listTitle')}
+          </h3>
+          <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+            {accounts.length}
+          </span>
+        </div>
+
         {state && accounts.length === 0 && (
-          <p className="mt-2 text-sm text-[var(--ink-muted)]">{t('mailAccounts.empty')}</p>
+          <p className="mt-2 text-xs text-[var(--ink-muted)]">{t('mailAccounts.empty')}</p>
         )}
-        <ul className="mt-2 space-y-3">
-          {accounts.map((account) => (
-            <li key={account.name} className="rounded-lg border border-[var(--line)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {account.name}
-                    <span className="ml-2 text-xs font-normal text-[var(--ink-muted)]">
-                      {t(`mailAccounts.providers.${account.provider}`)}
-                      {account.auth === 'oauth' ? ` · ${t('mailAccounts.oauth.badge')}` : ''}
-                    </span>
-                  </p>
-                  <p className="truncate text-xs text-[var(--ink-muted)]">{account.address}</p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={account.enabled}
-                  aria-label={t('mailAccounts.enabledLabel', { name: account.name })}
-                  disabled={busy}
-                  onClick={() => void toggle(account)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors ${account.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'}`}
+
+        {accounts.length > 0 && (
+          <ul className="mt-2.5 space-y-2.5">
+            {accounts.map((account) => {
+              const statusDotClass = !account.enabled
+                ? 'bg-[var(--ink-subtle)]'
+                : account.auth === 'oauth' && account.reauthorizationRequired
+                  ? 'bg-[var(--warning)]'
+                  : 'bg-[var(--success)]';
+
+              return (
+                <li
+                  key={account.name}
+                  className="rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3"
                 >
-                  <span
-                    className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${account.enabled ? 'translate-x-4' : 'translate-x-0.5'}`}
-                  />
-                </button>
-              </div>
-              {account.auth === 'oauth' && (
-                <div className="mt-2 text-xs text-[var(--ink-muted)]">
-                  {account.reauthorizationRequired ? (
-                    <p role="status" className="text-[var(--warning)]">
-                      {t('mailAccounts.oauth.needsReauthorization')}
-                    </p>
-                  ) : (
-                    account.authorizedAtMs !== null && (
-                      <p>
-                        {t('mailAccounts.oauth.authorizedOn', {
-                          date: formatDate(account.authorizedAtMs, locale),
-                          expires: formatDate(account.authorizationExpiresAtMs, locale),
-                        })}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`}
+                          aria-hidden="true"
+                        />
+                        <p className="truncate text-sm font-medium text-[var(--ink)]">
+                          {account.name}
+                        </p>
+                        <span className="shrink-0 text-xs text-[var(--ink-muted)]">
+                          {t(`mailAccounts.providers.${account.provider}`)}
+                          {account.auth === 'oauth' ? ` · ${t('mailAccounts.oauth.badge')}` : ''}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+                        {account.address}
                       </p>
-                    )
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={account.enabled}
+                      aria-label={t('mailAccounts.enabledLabel', { name: account.name })}
+                      disabled={busy}
+                      onClick={() => void toggle(account)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors ${
+                        account.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm transition-transform ${
+                          account.enabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {account.auth === 'oauth' && (
+                    <div className="mt-2 text-xs text-[var(--ink-muted)]">
+                      {account.reauthorizationRequired ? (
+                        <p role="status" className="text-[var(--warning)]">
+                          {t('mailAccounts.oauth.needsReauthorization')}
+                        </p>
+                      ) : (
+                        account.authorizedAtMs !== null && (
+                          <p>
+                            {t('mailAccounts.oauth.authorizedOn', {
+                              date: formatDate(account.authorizedAtMs, locale),
+                              expires: formatDate(account.authorizationExpiresAtMs, locale),
+                            })}
+                          </p>
+                        )
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={() => void run(() => testConnection(account.name))}
-                >
-                  {t('mailAccounts.test')}
-                </button>
-                {account.auth === 'oauth' && (
-                  <button
-                    type="button"
-                    className={BUTTON}
-                    disabled={busy || !clientConfigured}
-                    onClick={() => void authorize(account.name, null, true)}
-                  >
-                    {t('mailAccounts.oauth.reauthorize')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={() => setConfirmRemove(account.name)}
-                >
-                  {t('mailAccounts.remove')}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={busy}
+                      onClick={() => void run(() => testConnection(account.name))}
+                    >
+                      {t('mailAccounts.test')}
+                    </button>
+                    {account.auth === 'oauth' && (
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy || !clientConfigured}
+                        onClick={() => void authorize(account.name, null, true)}
+                      >
+                        {t('mailAccounts.oauth.reauthorize')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={busy}
+                      onClick={() => setConfirmRemove(account.name)}
+                    >
+                      {t('mailAccounts.remove')}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
+      {/* Add Account */}
       <section className={CARD} aria-label={t('mailAccounts.addTitle')}>
-        <h2 className="text-sm font-medium">{t('mailAccounts.addTitle')}</h2>
-        <div className="mt-3 flex gap-2" role="radiogroup" aria-label={t('mailAccounts.providerLabel')}>
+        <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
+          {t('mailAccounts.addTitle')}
+        </h3>
+        <div
+          className="mt-2.5 flex gap-1.5"
+          role="radiogroup"
+          aria-label={t('mailAccounts.providerLabel')}
+        >
           {MAIL_PROVIDERS.map((p) => (
             <button
               key={p}
@@ -275,37 +327,43 @@ export function MailAccountsSection() {
               role="radio"
               aria-checked={provider === p}
               onClick={() => setProvider(p)}
-              className={`rounded-lg px-3 py-1.5 text-sm ${provider === p ? 'bg-[var(--accent)]/10 text-[var(--accent)]' : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]'}`}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                provider === p
+                  ? 'bg-[var(--accent)]/10 text-[var(--accent)]'
+                  : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)]'
+              }`}
             >
               {t(`mailAccounts.providers.${p}`)}
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-[var(--ink-muted)]">{t(`mailAccounts.guide.${provider}`)}</p>
-        <div className="mt-3 space-y-2">
+
+        <div className="mt-2.5 space-y-2">
           <input
             aria-label={t('mailAccounts.nameLabel')}
             placeholder={t('mailAccounts.namePlaceholder')}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className={`${INPUT} w-full`}
+            className={INPUT}
           />
           <input
             aria-label={t('mailAccounts.addressLabel')}
             placeholder="name@example.com"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className={`${INPUT} w-full`}
+            className={INPUT}
           />
           <input
             aria-label={t(provider === 'gmail' ? 'mailAccounts.appPasswordLabel' : 'mailAccounts.authCodeLabel')}
+            placeholder={t(provider === 'gmail' ? 'mailAccounts.appPasswordLabel' : 'mailAccounts.authCodeLabel')}
             type="password"
             autoComplete="off"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className={`${INPUT} w-full`}
+            className={INPUT}
           />
         </div>
+
         <button
           type="button"
           className={`${PRIMARY} mt-3`}
@@ -316,30 +374,39 @@ export function MailAccountsSection() {
         </button>
       </section>
 
+      {/* Gmail OAuth (collapsible) */}
       <details className={CARD}>
-        <summary className="cursor-pointer text-sm font-medium">{t('mailAccounts.oauth.title')}</summary>
-        <p className="mt-2 text-xs text-[var(--ink-muted)]">{t('mailAccounts.oauth.explain')}</p>
+        <summary className="cursor-pointer text-xs font-semibold text-[var(--ink-muted)]">
+          {t('mailAccounts.oauth.title')}
+        </summary>
         {clientConfigured ? (
-          <div className="mt-3 space-y-2">
-            <p className="truncate text-xs text-[var(--ink-muted)]">
-              {t('mailAccounts.oauth.clientInUse', { clientId: state?.gmailOAuthClientId ?? '' })}
-            </p>
-            <button type="button" className={BUTTON} disabled={busy} onClick={() => void removeClient()}>
-              {t('mailAccounts.oauth.removeClient')}
-            </button>
+          <div className="mt-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
+                {t('mailAccounts.oauth.clientInUse', { clientId: state?.gmailOAuthClientId ?? '' })}
+              </p>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => void removeClient()}
+              >
+                {t('mailAccounts.oauth.removeClient')}
+              </button>
+            </div>
             <input
               aria-label={t('mailAccounts.nameLabel')}
               placeholder={t('mailAccounts.namePlaceholder')}
               value={oauthName}
               onChange={(e) => setOauthName(e.target.value)}
-              className={`${INPUT} w-full`}
+              className={INPUT}
             />
             <input
               aria-label={t('mailAccounts.oauth.gmailAddressLabel')}
               placeholder="name@gmail.com"
               value={oauthAddress}
               onChange={(e) => setOauthAddress(e.target.value)}
-              className={`${INPUT} w-full`}
+              className={INPUT}
             />
             <div className="flex gap-2">
               <button
@@ -351,7 +418,11 @@ export function MailAccountsSection() {
                 {t('mailAccounts.oauth.signIn')}
               </button>
               {waitingForGoogle && (
-                <button type="button" className={BUTTON} onClick={() => void cancelGmailOAuth()}>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  onClick={() => void cancelGmailOAuth()}
+                >
                   {t('mailAccounts.oauth.cancel')}
                 </button>
               )}
@@ -363,20 +434,22 @@ export function MailAccountsSection() {
             )}
           </div>
         ) : (
-          <div className="mt-3 space-y-2">
+          <div className="mt-2.5 space-y-2">
             <input
               aria-label={t('mailAccounts.oauth.clientIdLabel')}
+              placeholder={t('mailAccounts.oauth.clientIdLabel')}
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
-              className={`${INPUT} w-full`}
+              className={INPUT}
             />
             <input
               aria-label={t('mailAccounts.oauth.clientSecretLabel')}
+              placeholder={t('mailAccounts.oauth.clientSecretLabel')}
               type="password"
               autoComplete="off"
               value={clientSecret}
               onChange={(e) => setClientSecret(e.target.value)}
-              className={`${INPUT} w-full`}
+              className={INPUT}
             />
             <button
               type="button"

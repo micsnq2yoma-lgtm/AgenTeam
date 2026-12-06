@@ -1,6 +1,5 @@
 export type SettingsSection =
   | 'general'
-  | 'mail-accounts'
   | 'proxy'
   | 'agent-network'
   | 'external-cli'
@@ -17,7 +16,6 @@ export type SettingsSection =
 
 export const VALID_SECTIONS: SettingsSection[] = [
   'general',
-  'mail-accounts',
   'proxy',
   'agent-network',
   'external-cli',

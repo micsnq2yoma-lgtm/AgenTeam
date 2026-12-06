@@ -17,6 +17,7 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
   resolvePluginOverrideState,
   type AgentPluginOverrides,
   type UnifiedPluginFeature,
@@ -24,6 +25,7 @@ import {
 } from '../../../shared/unifiedPlugin';
 import type { BrowserResourceStatus } from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
+import { MailPluginConfigSection } from './MailPluginConfigSection';
 import {
   FeatureIcon,
   PLUGIN_STATUS_DOT_CLASS,
@@ -55,6 +57,7 @@ export interface PluginDetailDrawerProps {
     mode: 'inherit' | 'enabled' | 'disabled',
   ) => void | Promise<void>;
   onInstallBrowserResource?: () => void;
+  onMailAccountsChanged?: () => void | Promise<void>;
   onEditMcp?: (server: McpServerDefinition) => void;
   onUninstall?: (plugin: UnifiedPluginView) => void | Promise<void>;
 }
@@ -71,6 +74,7 @@ export function PluginDetailDrawer({
   onConfigureFeature,
   onSetWorkspaceOverride,
   onInstallBrowserResource,
+  onMailAccountsChanged,
   onEditMcp,
   onUninstall,
 }: PluginDetailDrawerProps) {
@@ -87,6 +91,7 @@ export function PluginDetailDrawer({
 
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
+  const isMail = plugin.id === OFFICIAL_MAIL_PLUGIN_ID;
 
   const coreFeatures = useMemo(
     () => (plugin.features ?? []).filter((f) => f.locked),
@@ -171,7 +176,7 @@ export function PluginDetailDrawer({
           aria-label={plugin.name}
           data-plugin-detail-drawer={plugin.id}
           onClick={(e) => e.stopPropagation()}
-          className="flex h-full w-[420px] max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl"
+          className={`flex h-full ${isMail ? 'w-[460px]' : 'w-[420px]'} max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl`}
         >
           {/* Header */}
           <div className="flex items-start gap-3 border-b border-[var(--line)] px-5 py-4">
@@ -353,8 +358,13 @@ export function PluginDetailDrawer({
               </section>
             )}
 
+            {/* Official Mail Connector — inline account configuration */}
+            {isMail && (
+              <MailPluginConfigSection onAccountsChanged={onMailAccountsChanged} />
+            )}
+
             {/* Linked MCP / OAuth / Env config bridge */}
-            {!isBrowser && linkedMcpServer && onEditMcp && (
+            {!isBrowser && !isMail && linkedMcpServer && onEditMcp && (
               <section className="space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
                   {t('plugins.hub.drawer.configSection')}

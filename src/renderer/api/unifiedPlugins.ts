@@ -1,6 +1,8 @@
 import { apiGetJson, apiPostJson } from '@/api/apiFetch';
 import { atomicModifyConfig } from '@/config/configService';
 import {
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
   normalizeAgentPluginOverrides,
   type UnifiedPluginView,
 } from '../../shared/unifiedPlugin';
@@ -72,10 +74,15 @@ export async function clearProjectPluginOverride(
     const current = normalizeAgentPluginOverrides(agent.pluginOverrides);
     const nextEnabled = (current.enabled ?? []).filter((id) => id !== pluginId);
     const nextDisabled = (current.disabled ?? []).filter((id) => id !== pluginId);
+    const nextFeatures = current.features ? { ...current.features } : undefined;
+    if (pluginId === OFFICIAL_MAIL_PLUGIN_ID && nextFeatures) {
+      delete nextFeatures.mail;
+      delete nextFeatures[`${AGENTEAM_SYSTEM_PLUGIN_ID}.mail`];
+    }
     const normalized = normalizeAgentPluginOverrides({
       enabled: nextEnabled,
       disabled: nextDisabled,
-      features: current.features,
+      features: nextFeatures,
     });
     agent.pluginOverrides =
       Object.keys(normalized).length > 0 ? normalized : undefined;

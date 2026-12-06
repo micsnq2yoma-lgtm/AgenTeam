@@ -48,13 +48,13 @@ export interface UnifiedPluginFeature {
   locked: boolean;
   enabled: boolean;
   status: PluginStatus;
-  configKind?: 'vision-model' | 'speech-engine' | 'knowledge-bases' | 'mail-accounts';
+  configKind?: 'vision-model' | 'speech-engine' | 'knowledge-bases';
   skills?: string[];
   officialToolId?: string;
 }
 
 export interface UnifiedPluginSetup {
-  authKind?: 'oauth' | 'env_keys' | 'binary_download';
+  authKind?: 'oauth' | 'env_keys' | 'binary_download' | 'mail_accounts';
   oauthConnected?: boolean;
   envFields?: Array<{
     key: string;
@@ -96,6 +96,7 @@ export interface UnifiedPluginView {
 
 export const AGENTEAM_SYSTEM_PLUGIN_ID = 'agenteam';
 export const OFFICIAL_BROWSER_PLUGIN_ID = 'browser';
+export const OFFICIAL_MAIL_PLUGIN_ID = 'mail';
 export const OFFICIAL_CUSE_PLUGIN_ID = 'cuse';
 export const OFFICIAL_OFFICE_PLUGIN_ID = 'office';
 export const OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID = 'media-downloader';
@@ -201,16 +202,6 @@ export const AGENTEAM_OPTIONAL_FEATURE_SPECS: readonly SystemFeatureSpec[] = [
     officialToolId: 'knowledge',
     configKind: 'knowledge-bases',
   },
-  {
-    id: 'mail',
-    name: '邮件助手',
-    description: '连接邮箱账户进行收发、检索与整理',
-    locked: false,
-    defaultEnabled: false,
-    skills: ['agenteam-mail'],
-    officialToolId: 'mail',
-    configKind: 'mail-accounts',
-  },
 ] as const;
 
 export interface OfficialPluginSpec {
@@ -222,7 +213,8 @@ export interface OfficialPluginSpec {
   skills: readonly string[];
   mcpServerIds: readonly string[];
   cliTools: readonly string[];
-  setupAuthKind?: 'binary_download';
+  officialToolId?: 'image-understanding' | 'speech-recognition' | 'knowledge' | 'mail';
+  setupAuthKind?: 'binary_download' | 'mail_accounts';
 }
 
 export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
@@ -235,6 +227,17 @@ export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
     mcpServerIds: ['agenteam-browser', 'playwright'],
     cliTools: [],
     setupAuthKind: 'binary_download',
+  },
+  {
+    id: OFFICIAL_MAIL_PLUGIN_ID,
+    name: '邮箱连接器',
+    description: '连接邮箱账户进行搜索、读信、取附件与保存草稿',
+    defaultEnabled: false,
+    skills: ['agenteam-mail'],
+    mcpServerIds: [],
+    cliTools: [],
+    officialToolId: 'mail',
+    setupAuthKind: 'mail_accounts',
   },
   {
     id: OFFICIAL_CUSE_PLUGIN_ID,
@@ -329,6 +332,13 @@ export function resolvePluginOverrideState(
   if (!overrides) return null;
   if (overrides.enabled?.includes(pluginId)) return 'enabled';
   if (overrides.disabled?.includes(pluginId)) return 'disabled';
+  // Backward compatibility: legacy team overrides stored `features.mail` / `features['agenteam.mail']`
+  // before `mail` was promoted to a standalone official plugin.
+  if (pluginId === OFFICIAL_MAIL_PLUGIN_ID) {
+    const legacy = resolveFeatureOverride('mail', overrides);
+    if (legacy === true) return 'enabled';
+    if (legacy === false) return 'disabled';
+  }
   return null;
 }
 

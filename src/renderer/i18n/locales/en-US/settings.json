@@ -2529,14 +2529,14 @@
       "qq": "In QQ Mail on the web, open Settings > Account, turn on IMAP and generate an authorization code. Enter that code below, not your QQ password."
     },
     "nameLabel": "Account name",
-    "namePlaceholder": "e.g. work or gmail-home (Agents select accounts by this name)",
+    "namePlaceholder": "e.g. work",
     "addressLabel": "Email address",
     "appPasswordLabel": "App password",
     "authCodeLabel": "Authorization code",
     "add": "Add and test",
     "added": "Added {{name}}",
     "oauth": {
-      "title": "Advanced: connect Gmail with Google sign-in (OAuth)",
+      "title": "Google OAuth",
       "explain": "Optional; the app password above is recommended. You need your own Google Cloud OAuth client of type \"Desktop app\" with yourself added as a test user. The scope https://mail.google.com/ is restricted by Google, so the consent page shows \"unverified app\". Authorizations for apps in testing expire after about 7 days and must be renewed here (a Google Workspace organization can avoid this with an internal app).",
       "badge": "Google sign-in",
       "clientIdLabel": "OAuth client ID",

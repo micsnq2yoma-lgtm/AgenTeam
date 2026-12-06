@@ -32,8 +32,9 @@ describe('SettingsSidebar i18n', () => {
     expect(screen.getByRole('button', { name: 'Models' })).toBeInTheDocument();
     // Team skin switching moved to the Team Overview header; keep top-level Settings free of it.
     expect(screen.queryByRole('button', { name: 'Team look' })).not.toBeInTheDocument();
-    // Channel bots are opened from the global sidebar, not listed here.
+    // Channel bots and Mail accounts moved to Plugins Hub; keep top-level Settings free of them.
     expect(screen.queryByRole('button', { name: 'Channel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mail accounts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'AgenTeam account' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Network Proxy' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'External Calls' })).toBeInTheDocument();
@@ -53,7 +54,6 @@ describe('SettingsSidebar i18n', () => {
     expect(labels).toEqual([
       'Models',
       'General',
-      'Mail accounts',
       'Usage',
       'Network Proxy',
       'Device Network',

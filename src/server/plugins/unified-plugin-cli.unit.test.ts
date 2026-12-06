@@ -133,7 +133,8 @@ describe('ISS-003 PR-4: unified plugin CLI server handlers & IM driver sniffer',
     expect(showCore.success).toBe(true);
     const core = showCore.data as { features: Array<{ id: string; locked: boolean }> };
     expect(core.features.filter((f) => f.locked)).toHaveLength(5);
-    expect(core.features.filter((f) => !f.locked)).toHaveLength(4);
+    expect(core.features.filter((f) => !f.locked)).toHaveLength(3);
+    expect(list.some((p) => p.id === 'mail')).toBe(true);
 
     // Bare name lookup resolves uniquely to `skill:custom-global`
     const showBare = await handleUnifiedPluginShow({ pluginId: 'custom-global' });
