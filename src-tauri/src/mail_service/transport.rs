@@ -14,7 +14,7 @@
 
 use std::any::Any;
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -545,52 +545,41 @@ fn authenticate(
 
 fn tls_client(host: &str, port: u16, gate: &Arc<Admission>) -> MailResult<ImapClientStd> {
     gate.check().map_err(|_| blocked_error())?;
-    let addrs = (host, port)
-        .to_socket_addrs()
+    let proxy = super::proxy::resolve_mail_proxy_for_host(host);
+    let socket =
+        super::proxy::connect_tcp_with_proxy(host, port, proxy.as_ref(), IO_TIMEOUT, gate)?;
+    gate.check().map_err(|_| blocked_error())?;
+    // Guard raw TLS frames too: the handshake, buffered flushes and any
+    // shutdown traffic follow the same admission decision as IMAP writes.
+    let transport = GatedStream {
+        stream: socket,
+        gate: gate.clone(),
+    };
+    let tls = native_tls::TlsConnector::builder()
+        .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
+        .build()
+        .map_err(|_| unreachable_error())?
+        .connect(host, transport)
+        .map_err(|_| {
+            if gate.refused() {
+                blocked_error()
+            } else {
+                MailError::new(
+                    MailErrorCode::NetworkUnreachable,
+                    "TLS verification or handshake failed",
+                )
+            }
+        })?;
+    let mut client = ImapClientStd::new(GatedStream {
+        stream: tls,
+        gate: gate.clone(),
+    });
+    // The greeting may trigger CAPABILITY when the server did not include
+    // capabilities; no extra command is needed.
+    client
+        .run(ImapGreetingGet::new(Default::default()))
         .map_err(|_| unreachable_error())?;
-    for addr in addrs {
-        gate.check().map_err(|_| blocked_error())?;
-        let Ok(socket) = TcpStream::connect_timeout(&addr, IO_TIMEOUT) else {
-            continue;
-        };
-        socket
-            .set_read_timeout(Some(IO_TIMEOUT))
-            .and_then(|_| socket.set_write_timeout(Some(IO_TIMEOUT)))
-            .map_err(|_| unreachable_error())?;
-        gate.check().map_err(|_| blocked_error())?;
-        // Guard raw TLS frames too: the handshake, buffered flushes and any
-        // shutdown traffic follow the same admission decision as IMAP writes.
-        let transport = GatedStream {
-            stream: socket,
-            gate: gate.clone(),
-        };
-        let tls = native_tls::TlsConnector::builder()
-            .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
-            .build()
-            .map_err(|_| unreachable_error())?
-            .connect(host, transport)
-            .map_err(|_| {
-                if gate.refused() {
-                    blocked_error()
-                } else {
-                    MailError::new(
-                        MailErrorCode::NetworkUnreachable,
-                        "TLS verification or handshake failed",
-                    )
-                }
-            })?;
-        let mut client = ImapClientStd::new(GatedStream {
-            stream: tls,
-            gate: gate.clone(),
-        });
-        // The greeting may trigger CAPABILITY when the server did not include
-        // capabilities; no extra command is needed.
-        client
-            .run(ImapGreetingGet::new(Default::default()))
-            .map_err(|_| unreachable_error())?;
-        return Ok(client);
-    }
-    Err(unreachable_error())
+    Ok(client)
 }
 
 fn client_id() -> io_imap::rfc2971::id::ImapServerIdOptions {

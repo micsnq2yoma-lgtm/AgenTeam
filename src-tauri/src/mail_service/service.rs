@@ -518,7 +518,7 @@ fn readable_text(message: &Message<'_>) -> String {
     }
     (0..message.html_body_count())
         .filter_map(|index| message.body_html(index))
-        .map(|html| mail_parser::decoders::html::html_to_text(&html))
+        .map(|html| super::html_clean::html_to_clean_text(&html))
         .find(|text| !text.trim().is_empty())
         .unwrap_or_default()
 }
