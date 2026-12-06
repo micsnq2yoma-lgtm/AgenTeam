@@ -411,18 +411,6 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
             </div>
           </div>
 
-          {/* External CLI runtime notice */}
-          {usesExternalCliConfiguration && (() => {
-            const runtimeLabel = currentRuntime === 'antigravity' ? 'Antigravity CLI' : currentRuntime === 'claude-code' ? 'Claude Code'
-              : currentRuntime === 'codex' ? 'Codex'
-              : currentRuntime;
-            return (
-              <p className="rounded-lg bg-[var(--accent-warm-subtle)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-                {t(currentRuntime === 'antigravity' ? 'agentSettings.basics.antigravityNotice' : 'agentSettings.basics.externalRuntimeNotice', { runtime: runtimeLabel })}
-              </p>
-            );
-          })()}
-
           {/* Issue #194 — proxy policy for external runtime subprocess.
               Only relevant when the agent runs an external CLI (Codex / CC),
               so hidden for builtin. */}
@@ -445,11 +433,10 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
             const radio = (
               value: RuntimeProxyPolicy,
               label: string,
-              hint: string,
             ) => (
               <label
                 key={value}
-                className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed transition-colors ${
+                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
                   proxyMode === value
                     ? 'border-[var(--accent-warm)] bg-[var(--accent-warm-subtle)]'
                     : 'border-[var(--line)] hover:border-[var(--line-strong)]'
@@ -461,21 +448,18 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
                   value={value}
                   checked={proxyMode === value}
                   onChange={() => onSelect(value)}
-                  className="mt-0.5 shrink-0"
+                  className="shrink-0"
                 />
-                <div className="min-w-0">
-                  <div className="font-medium text-[var(--ink)]">{label}</div>
-                  <div className="text-[var(--ink-muted)]">{hint}</div>
-                </div>
+                <span className="font-medium text-[var(--ink)]">{label}</span>
               </label>
             );
 
             return (
-              <div className="flex items-start gap-3">
-                <label className="w-16 shrink-0 pt-2 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.networkProxy')}</label>
+              <div className="flex items-center gap-3">
+                <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.networkProxy')}</label>
                 <div className="flex-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {radio('agenteam', t('agentSettings.basics.proxyAgenTeam'), t('agentSettings.basics.proxyAgenTeamHint'))}
-                  {radio('terminal', t('agentSettings.basics.proxyTerminal'), t('agentSettings.basics.proxyTerminalHint'))}
+                  {radio('agenteam', t('agentSettings.basics.proxyAgenTeam'))}
+                  {radio('terminal', t('agentSettings.basics.proxyTerminal'))}
                 </div>
               </div>
             );
@@ -651,9 +635,6 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
               </span>
             </button>
           ))}
-          <div className="mt-1 whitespace-nowrap border-t border-[var(--line)] px-3 pb-1 pt-2 text-xs text-[var(--ink-muted)]/60">
-            {t('agentSettings.basics.reasoningSupportHint')}
-          </div>
         </Popover>
       </div>
       )}

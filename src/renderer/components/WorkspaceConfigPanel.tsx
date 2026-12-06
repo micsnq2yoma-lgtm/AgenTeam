@@ -359,13 +359,6 @@ export default function WorkspaceConfigPanel({ agentDir, onClose, refreshKey: ex
                         />
                     ) : null}
                 </div>
-
-                {/* Footer hint */}
-                <div className="flex-shrink-0 border-t border-[var(--line)] bg-[var(--paper-inset)] px-6 py-2">
-                    <p className="text-center text-xs text-[var(--ink-muted)]">
-                        {t('agentSettings.panel.footer')}
-                    </p>
-                </div>
             </div>
         </OverlayBackdrop>,
         document.body

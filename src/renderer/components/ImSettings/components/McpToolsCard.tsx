@@ -23,10 +23,12 @@ export default function McpToolsCard({
     const { t } = useTranslation('settings');
     return (
         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-            <h3 className="mb-4 text-sm font-semibold text-[var(--ink)]">{title ?? t('agentSettings.toolsCard.mcpTitle')}</h3>
-            <p className="mb-3 text-xs text-[var(--ink-muted)]">
-                {subtitle ?? t('agentSettings.toolsCard.mcpSubtitle')}
-            </p>
+            <h3 className="mb-3 text-sm font-semibold text-[var(--ink)]">{title ?? t('agentSettings.toolsCard.mcpTitle')}</h3>
+            {subtitle && (
+                <p className="mb-3 text-xs text-[var(--ink-muted)]">
+                    {subtitle}
+                </p>
+            )}
             {availableMcpServers.length > 0 ? (
                 <div className="space-y-2">
                     {availableMcpServers.map((server) => {

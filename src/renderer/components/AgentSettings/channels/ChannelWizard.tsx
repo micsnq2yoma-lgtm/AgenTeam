@@ -1198,21 +1198,16 @@ export default function ChannelWizard({
 
                     {/* Plugin info card */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                        <div className="flex items-start gap-4">
+                        <div className="flex items-center gap-4">
                             {promoted && (
                                 <img src={promoted.icon} alt={promoted.name} className="h-10 w-10 shrink-0 rounded-xl" />
                             )}
-                            <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                    <p className="text-sm font-semibold text-[var(--ink)]">{promoted?.name || openclawPluginName}</p>
-                                    {installedPlugin?.packageVersion && (
-                                        <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                                            v{installedPlugin.packageVersion}
-                                        </span>
-                                    )}
-                                </div>
-                                {promoted?.description && (
-                                    <p className="mt-1 text-xs text-[var(--ink-muted)]">{promoted.description}</p>
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <p className="text-sm font-semibold text-[var(--ink)]">{promoted?.name || openclawPluginName}</p>
+                                {installedPlugin?.packageVersion && (
+                                    <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                                        v{installedPlugin.packageVersion}
+                                    </span>
                                 )}
                             </div>
                         </div>
@@ -1256,13 +1251,8 @@ export default function ChannelWizard({
                     {dualConfigMode === 'qr' && (
                         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                             <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelWizard.dual.scanCreateBot')}</p>
-                            <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                                {t('agentSettings.channelWizard.dual.scanDescription', {
-                                    app: promoted?.name?.replace(/（.*）/, '') || t('agentSettings.channelWizard.platform.wecom'),
-                                })}
-                            </p>
 
-                            <div className="mt-5 flex flex-col items-center py-4">
+                            <div className="mt-4 flex flex-col items-center py-4">
                                 {credentialQrStatus === 'loading' && (
                                     <div className="flex h-[200px] w-[200px] items-center justify-center rounded-xl border border-[var(--line)] bg-white">
                                         <LoaderIcon className="h-6 w-6 animate-spin text-[var(--ink-muted)]" />
@@ -1335,9 +1325,9 @@ export default function ChannelWizard({
                                 <h3 className="text-sm font-medium text-[var(--ink)]">
                                     {promoted?.setupGuide?.credentialTitle || t('agentSettings.channelWizard.config.pluginConfig')}
                                 </h3>
-                                <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                                    {promoted?.setupGuide?.credentialHintLink ? (
-                                        <>
+                                {(promoted?.setupGuide?.credentialHintLink || promoted?.setupGuide?.credentialHint) && (
+                                    <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
+                                        {promoted.setupGuide.credentialHintLink ? (
                                             <a
                                                 href={promoted.setupGuide.credentialHintLink}
                                                 target="_blank"
@@ -1353,11 +1343,11 @@ export default function ChannelWizard({
                                                 {promoted.setupGuide.credentialHint}
                                                 <ExternalIcon className="inline h-3 w-3" />
                                             </a>
-                                        </>
-                                    ) : (
-                                        promoted?.setupGuide?.credentialHint || t('agentSettings.channelWizard.config.inputPluginParams')
+                                        ) : (
+                                            promoted.setupGuide.credentialHint
+                                        )}
+                                    </p>
                                 )}
-                                </p>
 
                                 <div className="mt-4 space-y-3">
                                     {(promoted?.requiredFields ?? []).map((key) => (
@@ -1421,11 +1411,6 @@ export default function ChannelWizard({
                                         </span>
                                     )}
                                 </div>
-                                {(promoted?.description || installedPlugin?.manifest?.description) && (
-                                    <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                                        {promoted?.description || installedPlugin?.manifest?.description}
-                                    </p>
-                                )}
                                 {installedPlugin?.homepage && (
                                     <button
                                         className="mt-1.5 inline-flex items-center gap-1 text-xs text-[var(--accent-warm)] hover:underline"
@@ -1448,31 +1433,33 @@ export default function ChannelWizard({
                         <h3 className="text-sm font-medium text-[var(--ink)]">
                             {promoted?.setupGuide?.credentialTitle || t('agentSettings.channelWizard.config.pluginConfig')}
                         </h3>
-                        <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                            {promoted?.setupGuide?.credentialHintLink ? (
-                                <>
-                                    {promoted.setupGuide.credentialHint.split(promoted.setupGuide.credentialHintLink)[0] || t('agentSettings.channelWizard.config.goToPrefix')}
-                                    <a
-                                        href={promoted.setupGuide.credentialHintLink}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-0.5 text-[var(--button-primary-bg)] hover:underline"
-                                        onClick={(e) => {
-                                            if (isTauriEnvironment()) {
-                                                e.preventDefault();
-                                                import('@tauri-apps/plugin-shell').then(({ open }) => open(promoted!.setupGuide!.credentialHintLink!));
-                                            }
-                                        }}
-                                    >
-                                        {t('agentSettings.channelWizard.config.openPlatform', { name: openclawPluginName })}
-                                        <ExternalIcon className="inline h-3 w-3" />
-                                    </a>
-                                    {t('agentSettings.channelWizard.config.createAppSuffix')}
-                                </>
-                            ) : (
-                                promoted?.setupGuide?.credentialHint || t('agentSettings.channelWizard.config.inputPluginParamsExample')
-                            )}
-                        </p>
+                        {(promoted?.setupGuide?.credentialHintLink || promoted?.setupGuide?.credentialHint) && (
+                            <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
+                                {promoted.setupGuide.credentialHintLink ? (
+                                    <>
+                                        {promoted.setupGuide.credentialHint.split(promoted.setupGuide.credentialHintLink)[0] || t('agentSettings.channelWizard.config.goToPrefix')}
+                                        <a
+                                            href={promoted.setupGuide.credentialHintLink}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-0.5 text-[var(--button-primary-bg)] hover:underline"
+                                            onClick={(e) => {
+                                                if (isTauriEnvironment()) {
+                                                    e.preventDefault();
+                                                    import('@tauri-apps/plugin-shell').then(({ open }) => open(promoted!.setupGuide!.credentialHintLink!));
+                                                }
+                                            }}
+                                        >
+                                            {t('agentSettings.channelWizard.config.openPlatform', { name: openclawPluginName })}
+                                            <ExternalIcon className="inline h-3 w-3" />
+                                        </a>
+                                        {t('agentSettings.channelWizard.config.createAppSuffix')}
+                                    </>
+                                ) : (
+                                    promoted.setupGuide.credentialHint
+                                )}
+                            </p>
+                        )}
 
                         <div className="mt-4">
                             {hasOpenclawSchema ? (
@@ -1873,9 +1860,6 @@ export default function ChannelWizard({
                     {promoted?.pluginId !== 'openclaw-lark' && (
                         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                             <h3 className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelWizard.openclaw.confirmTitle')}</h3>
-                            <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                                {t('agentSettings.channelWizard.openclaw.confirmDescription')}
-                            </p>
 
                             <div className="mt-4 space-y-3">
                                 <div className="flex items-center gap-3 rounded-lg border border-[var(--line)] p-3">

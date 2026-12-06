@@ -148,7 +148,6 @@ describe('Channel detail layout', () => {
     expect(screen.getByTitle('复制口令')).toBeInTheDocument();
     expect(screen.getByText('发送上方口令（点击复制按钮）')).toBeInTheDocument();
     expect(screen.getByText('绑定成功后即可开始对话')).toBeInTheDocument();
-    expect(screen.getByText(/私聊 Bot 发送以下口令/)).toBeInTheDocument();
     rerender(<BindCodePanel bindCode="BIND_FIXTURE" hasWhitelistUsers />);
     expect(container.firstElementChild).toHaveClass('border');
     rerender(<BindQrPanel bindUrl="https://t.me/fixture?start=BIND_fixture" hasWhitelistUsers embedded />);

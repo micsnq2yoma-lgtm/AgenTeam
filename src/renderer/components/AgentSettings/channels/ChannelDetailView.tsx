@@ -1148,13 +1148,11 @@ export default function ChannelDetailView({
                                         <div className="flex items-center justify-between">
                                             <div>
                                                 <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelDetail.groupActivation')}</p>
-                                                <p className="text-xs text-[var(--ink-muted)]">
-                                                    {mentionOnly
-                                                        ? t('agentSettings.channelDetail.platformMentionOnlyDescription')
-                                                        : effectiveMode === 'mention'
-                                                            ? t('agentSettings.channelDetail.mentionOnlyDescription')
-                                                            : t('agentSettings.channelDetail.alwaysDescription')}
-                                                </p>
+                                                {mentionOnly && (
+                                                    <p className="text-xs text-[var(--ink-muted)]">
+                                                        {t('agentSettings.channelDetail.platformMentionOnlyDescription')}
+                                                    </p>
+                                                )}
                                             </div>
                                             <div className="flex rounded-lg bg-[var(--paper-inset)] p-0.5">
                                                 {(['mention', 'always'] as GroupActivation[]).map(mode => {
@@ -1234,7 +1232,6 @@ export default function ChannelDetailView({
                         </button>
                     ))}
                 </div>
-                <p className="text-xs text-[var(--ink-muted)]">{t(`agentSettings.channelDetail.deliveryDescription_${channel.messageDeliveryMode ?? 'auto'}`)}</p>
                 {deliveryError && <p role="alert" className="text-xs text-[var(--error)]">{deliveryError}</p>}
                 {/* DingTalk AI Card Config */}
                 {channel.type === 'dingtalk' && (
@@ -1256,12 +1253,7 @@ export default function ChannelDetailView({
                 {channel.type === 'telegram' && (
                     <div className="border-t border-[var(--line)] pt-5">
                         <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelDetail.draftStreamingTitle')}</p>
-                                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                                    {t('agentSettings.channelDetail.draftStreamingDescription')}
-                                </p>
-                            </div>
+                            <p className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelDetail.draftStreamingTitle')}</p>
                             <button
                                 type="button"
                                 role="switch"

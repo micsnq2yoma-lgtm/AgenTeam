@@ -38,20 +38,11 @@ export default function AgentUpgradePrompt({ projectId, onUpgraded }: AgentUpgra
   }, [projectId, projects, patchProject, refreshConfig, onUpgraded]);
 
   return (
-    <div className="flex flex-col items-center justify-center gap-6 py-12">
+    <div className="flex flex-col items-center justify-center gap-5 py-12">
       <HeartPulseIcon className="h-10 w-10 text-[var(--heartbeat)]" />
       <h2 className="text-lg font-semibold text-[var(--ink)]">
         {t('agentSettings.upgrade.title')}
       </h2>
-      <p className="max-w-md text-center text-sm text-[var(--ink-muted)]">
-        {t('agentSettings.upgrade.description')}
-      </p>
-      <ul className="max-w-md text-sm text-[var(--ink-muted)]">
-        <li className="mb-1">• {t('agentSettings.upgrade.benefitShared')}</li>
-        <li className="mb-1">• {t('agentSettings.upgrade.benefitOverrides')}</li>
-        <li className="mb-1">• {t('agentSettings.upgrade.benefitUnified')}</li>
-        <li>• {t('agentSettings.upgrade.benefitRouting')}</li>
-      </ul>
       <button
         className="rounded-lg bg-[var(--button-primary-bg)] px-6 py-2 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
         onClick={handleUpgrade}
