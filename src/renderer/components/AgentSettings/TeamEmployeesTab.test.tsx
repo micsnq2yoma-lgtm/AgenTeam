@@ -1,0 +1,135 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { i18n } from '@/i18n';
+import type { EmployeeRecord } from '@/config/services/employeeService';
+import TeamEmployeesTab from './TeamEmployeesTab';
+
+const mocks = vi.hoisted(() => ({
+  listEmployees: vi.fn(),
+  createEmployee: vi.fn(),
+  updateEmployee: vi.fn(),
+  deleteEmployee: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock('@/config/services/employeeService', () => ({
+  listEmployees: (...args: unknown[]) => mocks.listEmployees(...args),
+  createEmployee: (...args: unknown[]) => mocks.createEmployee(...args),
+  updateEmployee: (...args: unknown[]) => mocks.updateEmployee(...args),
+  deleteEmployee: (...args: unknown[]) => mocks.deleteEmployee(...args),
+}));
+
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({
+    projects: [{
+      id: 'proj-1',
+      agentId: 'team-agent-1',
+      name: 'AgenTeam',
+      path: '/Users/boss/.agenteam/projects/AgenTeam',
+    }],
+    providers: [{
+      id: 'anthropic',
+      name: 'Anthropic',
+      models: [{ model: 'claude-sonnet-4-5' }],
+    }],
+  }),
+}));
+
+vi.mock('@/components/Toast', () => ({
+  useToast: () => ({
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+}));
+
+const INITIAL_EMPLOYEES: EmployeeRecord[] = [
+  {
+    id: 'emp-1',
+    teamAgentId: 'team-agent-1',
+    name: '员工一号',
+    roleTitle: '前端工程',
+    defaultTarget: { runtime: 'antigravity', model: 'gemini-4-neon', reasoningEffort: 'medium' },
+    permissionMode: 'auto',
+    activeSessionId: 'sess-1',
+    archivedSessionIds: [],
+    createdAt: '2026-12-06T00:00:00Z',
+    updatedAt: '2026-12-06T00:00:00Z',
+  },
+];
+
+describe('TeamEmployeesTab', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await i18n.changeLanguage('zh-CN');
+    mocks.listEmployees.mockResolvedValue([...INITIAL_EMPLOYEES]);
+    mocks.createEmployee.mockImplementation(async (input) => ({
+      id: 'emp-2',
+      teamAgentId: input.teamAgentId,
+      name: input.name,
+      roleTitle: input.roleTitle,
+      defaultTarget: input.defaultTarget,
+      permissionMode: input.permissionMode,
+      activeSessionId: 'sess-2',
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T01:00:00Z',
+      updatedAt: '2026-12-06T01:00:00Z',
+    }));
+    mocks.updateEmployee.mockImplementation(async (id, patch) => ({
+      ...INITIAL_EMPLOYEES[0],
+      id,
+      name: patch.name ?? INITIAL_EMPLOYEES[0].name,
+      roleTitle: patch.roleTitle ?? undefined,
+      defaultTarget: patch.defaultTarget ?? undefined,
+      permissionMode: patch.permissionMode ?? undefined,
+    }));
+    mocks.deleteEmployee.mockResolvedValue(true);
+  });
+
+  it('lists employees and creates, edits, and deletes an employee via employeeService', async () => {
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+
+    expect(await screen.findByText('员工一号')).toBeInTheDocument();
+    expect(screen.getByText('前端工程')).toBeInTheDocument();
+    expect(mocks.listEmployees).toHaveBeenCalledWith('team-agent-1');
+
+    // Create new employee
+    fireEvent.click(screen.getByRole('button', { name: '新建员工' }));
+    fireEvent.change(screen.getByLabelText('员工姓名'), { target: { value: '员工二号' } });
+    fireEvent.change(screen.getByLabelText('岗位头衔'), { target: { value: '架构师' } });
+    fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+    fireEvent.click(screen.getByRole('button', { name: '权限' }));
+    fireEvent.click(screen.getByRole('button', { name: '规划模式' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith({
+      teamAgentId: 'team-agent-1',
+      name: '员工二号',
+      roleTitle: '架构师',
+      defaultTarget: { runtime: 'codex' },
+      permissionMode: 'plan',
+    }));
+    expect(await screen.findByText('员工二号')).toBeInTheDocument();
+
+    // Edit existing employee
+    fireEvent.click(screen.getByRole('button', { name: '编辑 员工一号' }));
+    fireEvent.change(screen.getByLabelText('岗位头衔'), { target: { value: '资深前端' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.updateEmployee).toHaveBeenCalledWith('emp-1', expect.objectContaining({
+      name: '员工一号',
+      roleTitle: '资深前端',
+    })));
+    expect(await screen.findByText('资深前端')).toBeInTheDocument();
+
+    // Delete employee
+    fireEvent.click(screen.getByRole('button', { name: '删除 员工一号' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(mocks.deleteEmployee).toHaveBeenCalledWith('emp-1'));
+    expect(screen.queryByText('员工一号')).not.toBeInTheDocument();
+  });
+});

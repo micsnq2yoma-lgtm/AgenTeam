@@ -160,7 +160,11 @@
       "locationDefault": "默认位置",
       "locationNew": "新建文件夹",
       "locationExisting": "已有文件夹",
-      "assistantTitle": "助理模式"
+      "assistantTitle": "助理模式",
+      "panelTitle": "新建团队",
+      "nameLabel": "团队名称",
+      "namePlaceholder": "给团队起个名字",
+      "createButton": "创建团队"
     }
   },
   "runtimeSelector": {

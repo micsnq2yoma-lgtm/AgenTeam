@@ -38,27 +38,20 @@ vi.mock('@/components/Toast', () => ({
   }),
 }));
 
-vi.mock('./SystemPromptsPanel', async () => {
+vi.mock('./TeamSoulPanel', async () => {
   const React = await import('react');
-  const MockSystemPromptsPanel = React.forwardRef(function MockSystemPromptsPanel(_, ref) {
+  const MockTeamSoulPanel = React.forwardRef(function MockTeamSoulPanel(_, ref) {
     React.useImperativeHandle(ref, () => ({ isEditing: () => mocks.systemPromptsEditing }));
-    return React.createElement('div', null);
+    return React.createElement('div', { 'data-testid': 'team-soul-panel' });
   });
   return {
-    default: MockSystemPromptsPanel,
+    default: MockTeamSoulPanel,
   };
 });
 
-vi.mock('./IntroductionPanel', async () => {
-  const React = await import('react');
-  const MockIntroductionPanel = React.forwardRef(function MockIntroductionPanel(_, ref) {
-    React.useImperativeHandle(ref, () => ({ isEditing: () => false }));
-    return React.createElement('div', null);
-  });
-  return {
-    default: MockIntroductionPanel,
-  };
-});
+vi.mock('./AgentSettings/TeamEmployeesTab', () => ({
+  default: () => <div data-testid="team-employees-tab" />,
+}));
 
 vi.mock('./SkillDetailPanel', async () => {
   const React = await import('react');
@@ -184,24 +177,24 @@ describe('WorkspaceConfigPanel i18n', () => {
     mocks.getWorkspaceCronTasks.mockResolvedValue([]);
   });
 
-  it('renders the Agent settings shell and General tab chrome in English', async () => {
+  it('renders the Team settings shell and Overview tab chrome in English', async () => {
     render(<WorkspaceConfigPanel agentDir="/Users/me/atmer" onClose={vi.fn()} />);
 
-    expect(screen.getByRole('heading', { name: 'Agent Settings' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'General' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'System Prompt' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Plugins' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Team Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overview & Directory' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Team Soul' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Employees' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Team Plugins' })).toBeInTheDocument();
 
-    expect(screen.getByText('Basic Settings')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Overview & Directory' })).toBeInTheDocument();
     expect(screen.getByText('Runtime')).toBeInTheDocument();
     expect(screen.getByText('Network proxy')).toBeInTheDocument();
     expect(screen.getByText('AgenTeam proxy')).toBeInTheDocument();
     expect(screen.getByText('Follow terminal')).toBeInTheDocument();
-    expect(screen.getByText('Proactive Agent Mode')).toBeInTheDocument();
+    expect(screen.getByText('Heartbeat & Memory Evolution')).toBeInTheDocument();
 
     await waitFor(() => expect(mocks.getWorkspaceCronTasks).toHaveBeenCalledWith('/Users/me/atmer'));
-    expect(screen.queryByText('Agent 设置')).not.toBeInTheDocument();
+    expect(screen.queryByText('团队设置')).not.toBeInTheDocument();
     expect(screen.queryByText('基础设置')).not.toBeInTheDocument();
   });
 
@@ -226,7 +219,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     const onClose = vi.fn();
     render(<WorkspaceConfigPanel agentDir="/Users/me/atmer" onClose={onClose} />);
 
-    await user.click(screen.getByRole('button', { name: 'System Prompt' }));
+    await user.click(screen.getByRole('button', { name: 'Team Soul' }));
     mocks.systemPromptsEditing = true;
     const closeLayerHandler = mocks.useCloseLayer.mock.calls
       .filter(([, zIndex]) => zIndex === 200)

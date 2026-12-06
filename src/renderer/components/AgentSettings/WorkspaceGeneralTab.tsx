@@ -64,7 +64,7 @@ export default function WorkspaceGeneralTab({
         if (!created) throw new Error(`Could not create Agent for Project '${project.id}'.`);
         await setProactiveAgentEnabled(created.id, true);
         await patchProject(project.id, { isAgent: true });
-        toastRef.current.success(t('agentSettings.general.enabled'));
+        toastRef.current.success(t('agentSettings.general.heartbeatAndMemoryEnabled'));
       } else {
         const nextEnabled = !agent.enabled;
         await setProactiveAgentEnabled(agent.id, nextEnabled);
@@ -72,7 +72,7 @@ export default function WorkspaceGeneralTab({
           await patchProject(project.id, { isAgent: true });
         }
         toastRef.current.success(t(
-          nextEnabled ? 'agentSettings.general.enabled' : 'agentSettings.general.disabled',
+          nextEnabled ? 'agentSettings.general.heartbeatAndMemoryEnabled' : 'agentSettings.general.heartbeatAndMemoryDisabled',
         ));
       }
       await refreshConfig();
@@ -114,7 +114,7 @@ export default function WorkspaceGeneralTab({
         <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
           <h3 className="flex items-center gap-2 text-base font-medium text-[var(--ink)]">
             <SlidersIcon className="h-[18px] w-[18px] text-[var(--ink-muted)]" />
-            {t('agentSettings.general.basicsTitle')}
+            {t('agentSettings.general.overviewTitle')}
           </h3>
           <div className="mt-4">
             <WorkspaceBasicsSection project={project} agent={agent} agentDir={agentDir} />
@@ -147,7 +147,7 @@ export default function WorkspaceGeneralTab({
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-base font-medium text-[var(--ink)]">
               <HeartPulseIcon className="h-[18px] w-[18px] text-[var(--heartbeat)]" />
-              {t('agentSettings.general.proactiveTitle')}
+              {t('agentSettings.general.heartbeatAndMemoryTitle')}
             </h3>
             <button
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${

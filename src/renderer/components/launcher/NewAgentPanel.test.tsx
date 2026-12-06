@@ -63,7 +63,7 @@ function renderPanel() {
 }
 
 function createButton() {
-  return screen.getByRole('button', { name: tl('newAgentPanel.create') });
+  return screen.getByRole('button', { name: tl('newAgentPanel.team.createButton') });
 }
 
 beforeEach(() => {
@@ -89,7 +89,7 @@ describe('NewAgentPanel list', () => {
     const list = await screen.findByText('研究助手').then((node) => node.closest('[data-new-agent-panel-list]') as HTMLElement);
     const labels = within(list).getAllByRole('button').map((button) => button.textContent ?? '');
     expect(labels).toHaveLength(3);
-    expect(labels[0]).toContain(tl('newAgentPanel.team.title'));
+    expect(labels[0]).toContain(tl('newAgentPanel.team.panelTitle'));
     expect(labels[1]).toBe('研究助手');
     expect(labels[2]).toContain(tl('newAgentPanel.addTemplate'));
     expect(within(list).queryByText(tl('newAgentPanel.atmer.title'))).not.toBeInTheDocument();
@@ -113,8 +113,8 @@ describe('NewAgentPanel list', () => {
 
 async function openTeam(name?: string) {
   const handlers = renderPanel();
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(tl('newAgentPanel.team.title')) }));
-  const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.nameLabel') });
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(tl('newAgentPanel.team.panelTitle')) }));
+  const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
   if (name !== undefined) fireEvent.change(nameInput, { target: { value: name } });
   return { ...handlers, nameInput };
 }
@@ -128,13 +128,13 @@ function pathText() {
 }
 
 describe('NewAgentPanel new team', () => {
-  it('opens on the default location with assistant mode on', async () => {
+  it('opens on the default location without an assistant-mode binary switch', async () => {
     const { nameInput } = await openTeam();
 
     expect(nameInput).toHaveValue('');
     expect(createButton()).toBeDisabled();
     expect(locationRadio('locationDefault')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     expect(document.querySelector('[data-new-agent-panel-capabilities]')).toBeNull();
     expect(screen.queryByRole('button', { name: tl('newAgentPanel.changePath') })).not.toBeInTheDocument();
   });
@@ -170,7 +170,7 @@ describe('NewAgentPanel new team', () => {
     await waitFor(() => expect(pathText()).toContain('alpha-2'));
   });
 
-  it('creates a plain team in the new folder typed into the save dialog', async () => {
+  it('creates a team with team soul defaults in the new folder typed into the save dialog', async () => {
     mocks.saveDialog.mockResolvedValue('/work/sadfsad');
     await openTeam('beta');
 
@@ -179,22 +179,21 @@ describe('NewAgentPanel new team', () => {
     expect(mocks.saveDialog).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '/Users/me/.agenteam/projects/beta' }));
     expect(mocks.openDialog).not.toHaveBeenCalled();
     await waitFor(() => expect(pathText()).toContain('sadfsad'));
-    const assistantSwitch = screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') });
-    fireEvent.click(assistantSwitch);
-    expect(assistantSwitch).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(createButton());
 
     await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_prepare_team_folder', {
       destPath: '/work/sadfsad',
       adoptExisting: false,
-      assistantTemplateId: null,
+      assistantTemplateId: 'atmer',
     });
-    expect(mocks.addProject).toHaveBeenCalledWith('/work/sadfsad', {
+    expect(mocks.addProject).toHaveBeenCalledWith('/work/sadfsad', expect.objectContaining({
       displayName: 'beta',
       icon: undefined,
+      templateId: 'atmer',
+      templateSource: 'builtin',
       onExisting: 'reject',
-    });
+    }));
   });
 
   it('keeps the previous location when the new-folder dialog is cancelled', async () => {
@@ -219,24 +218,28 @@ describe('NewAgentPanel new team', () => {
     expect(screen.queryByText(/5 分钟|five minutes/u)).not.toBeInTheDocument();
   });
 
-  it('adopts an existing folder without file work when assistant mode is off', async () => {
+  it('adopts an existing folder, detects instruction files, and initializes team soul without overwriting', async () => {
     mocks.openDialog.mockResolvedValue('/work/my-app');
     mocks.checkPaths.mockResolvedValue({ results: { 'AGENTS.md': { exists: true, type: 'file' } } });
     const { nameInput, onCreated } = await openTeam();
 
     fireEvent.click(locationRadio('locationExisting'));
     await waitFor(() => expect(nameInput).toHaveValue('my-app'));
-    fireEvent.click(screen.getByRole('switch', { name: tl('newAgentPanel.team.assistantTitle') }));
     expect(await screen.findByText(tl('newAgentPanel.local.capInstructionsFoundTitle', { file: 'AGENTS.md' }))).toBeInTheDocument();
     fireEvent.click(createButton());
 
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(mocks.addProject).toHaveBeenCalledWith('/work/my-app', {
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_prepare_team_folder', {
+      destPath: '/work/my-app',
+      adoptExisting: true,
+      assistantTemplateId: 'atmer',
+    });
+    expect(mocks.addProject).toHaveBeenCalledWith('/work/my-app', expect.objectContaining({
       displayName: 'my-app',
       icon: undefined,
+      templateId: 'atmer',
       onExisting: 'reject',
-    });
+    }));
   });
 
   it('adds assistant files to an existing folder without overwriting', async () => {
@@ -375,15 +378,15 @@ describe('NewAgentPanel keyboard and busy states', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName'));
     expect(createButton()).toBeDisabled();
-    fireEvent.keyDown(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') }), { key: 'Enter' });
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(mocks.addProject).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { target: { value: 'oldapp' } });
+    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') }), { target: { value: 'oldapp' } });
     expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName'));
     expect(createButton()).toBeDisabled();
 
-    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.nameLabel') }), { target: { value: '全新项目' } });
+    fireEvent.change(screen.getByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') }), { target: { value: '全新项目' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(createButton()).toBeEnabled();
   });
@@ -436,7 +439,7 @@ describe('NewAgentPanel template editing page', () => {
     mocks.userTemplates = [{ id: 'tftpboot', name: 'tftpboot', description: '', isBuiltin: false, path: '/t/tftpboot', icon: '' }];
     const handlers = renderPanel();
     fireEvent.click(await screen.findByRole('button', { name: /tftpboot/ }));
-    await screen.findByRole('textbox', { name: tl('newAgentPanel.nameLabel') });
+    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
     return handlers;
   }
 
@@ -446,7 +449,7 @@ describe('NewAgentPanel template editing page', () => {
     fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.template.edit') }));
 
     expect(await screen.findByText(tl('newAgentPanel.template.editTitle'))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: tl('newAgentPanel.create') })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: tl('newAgentPanel.team.createButton') })).not.toBeInTheDocument();
     const description = screen.getByPlaceholderText(tl('newAgentPanel.template.descriptionPlaceholder'));
     expect(screen.getByPlaceholderText(tl('newAgentPanel.template.namePlaceholder'))).toHaveValue('tftpboot');
 
@@ -472,7 +475,7 @@ describe('NewAgentPanel template editing page', () => {
     expect(screen.getByRole('button', { name: tl('newAgentPanel.template.save') })).toBeDisabled();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(await screen.findByRole('button', { name: tl('newAgentPanel.create') })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: tl('newAgentPanel.team.createButton') })).toBeInTheDocument();
     expect(mocks.updateUserTemplate).not.toHaveBeenCalled();
   });
 });

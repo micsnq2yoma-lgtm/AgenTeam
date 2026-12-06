@@ -160,7 +160,11 @@
       "locationDefault": "Default location",
       "locationNew": "New folder",
       "locationExisting": "Existing folder",
-      "assistantTitle": "Assistant mode"
+      "assistantTitle": "Assistant mode",
+      "panelTitle": "New Team",
+      "nameLabel": "Team name",
+      "namePlaceholder": "Name your team",
+      "createButton": "Create Team"
     }
   },
   "runtimeSelector": {
