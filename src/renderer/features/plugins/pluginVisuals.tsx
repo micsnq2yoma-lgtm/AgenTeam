@@ -22,6 +22,7 @@ import {
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
   OFFICIAL_DESKTOP_PET_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
   type PluginStatus,
@@ -94,6 +95,9 @@ export function PluginAvatar({
     accent = 'text-[var(--accent)]';
   } else if (plugin.id === OFFICIAL_BROWSER_PLUGIN_ID) {
     Icon = GlobeIcon;
+    accent = 'text-[var(--accent)]';
+  } else if (plugin.id === OFFICIAL_MAIL_PLUGIN_ID) {
+    Icon = MailIcon;
     accent = 'text-[var(--accent)]';
   } else if (plugin.id === OFFICIAL_CUSE_PLUGIN_ID) {
     Icon = MonitorIcon;

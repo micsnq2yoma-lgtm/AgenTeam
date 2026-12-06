@@ -2498,14 +2498,14 @@
       "qq": "在 QQ 邮箱网页版「设置 → 账号」中开启 IMAP 服务，按提示生成授权码，填在下面（不是 QQ 密码）。"
     },
     "nameLabel": "账号名称",
-    "namePlaceholder": "例如 work 或 gmail-home（Agent 用它选择账号）",
+    "namePlaceholder": "例如 work",
     "addressLabel": "邮箱地址",
     "appPasswordLabel": "应用专用密码",
     "authCodeLabel": "客户端授权码",
     "add": "添加并测试",
     "added": "已添加 {{name}}",
     "oauth": {
-      "title": "高级：使用 Google 授权（OAuth）连接 Gmail",
+      "title": "Google OAuth 授权",
       "explain": "可选方式，推荐优先使用上面的应用专用密码。需要你在 Google Cloud 自建「桌面应用」类型的 OAuth 客户端，把自己加为测试用户；授权范围 https://mail.google.com/ 属于 Google 受限范围，授权页会提示「未验证的应用」。测试状态的应用授权约 7 天失效，需要回到这里重新授权（Google Workspace 组织可设为内部应用以避免）。",
       "badge": "Google 授权",
       "clientIdLabel": "OAuth 客户端 ID",
