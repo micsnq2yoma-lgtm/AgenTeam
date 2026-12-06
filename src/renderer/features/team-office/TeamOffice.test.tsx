@@ -58,6 +58,7 @@ describe('TeamOffice', () => {
     expect(lead).toHaveTextContent(tl('teamOffice.skins.office.lead', { name: 'Atmer' }));
     const worker = document.querySelector('[data-team-office-person="session:s1"]') as HTMLElement;
     expect(worker).toHaveAttribute('data-status', 'working');
+    expect(worker.querySelector('.rounded-full')).toHaveClass('bg-[var(--status-running)]');
     expect(screen.getAllByText('修登录').some((node) => node.closest('[data-team-office-bubble]'))).toBe(true);
   });
 

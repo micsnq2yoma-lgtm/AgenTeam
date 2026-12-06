@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { Task } from '@/../shared/types/task';
 
+import TaskCenter from '@/pages/TaskCenter';
 import { DispatchTaskDialog } from './DispatchTaskDialog';
 import { TaskEditPanel } from './TaskEditPanel';
 import { TaskDocBlock } from './TaskDocBlock';
@@ -44,6 +45,7 @@ vi.mock('@/api/taskCenter', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/taskCenter')>();
   return {
     ...actual,
+    taskCenterAvailable: () => true,
     taskGetRunStats: taskApiMocks.taskGetRunStats,
     taskCreateDirect: taskApiMocks.taskCreateDirect,
     taskList: taskApiMocks.taskList,
@@ -982,5 +984,34 @@ describe('Task Center UX refinements', () => {
         }),
       ),
     );
+  });
+
+  it('renders TaskCenter as a full-width task list without the removed thought panel', async () => {
+    taskApiMocks.taskList.mockResolvedValue([task({ name: '全宽单栏测试任务' })]);
+
+    render(<TaskCenter isActive />);
+
+    expect(await screen.findByText('全宽单栏测试任务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /新建任务|New task/ })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/随手记下想法|Capture a thought/)).not.toBeInTheDocument();
+  });
+
+  it('uses unified semantic status dot tokens in TaskStatusBadge', () => {
+    const running = render(<TaskStatusBadge status="running" />);
+    expect(running.container.querySelector('.rounded-full')).toHaveClass('bg-[var(--status-running)]');
+    expect(running.container.querySelector('.rounded-full')).not.toHaveClass('bg-[var(--success)]');
+    running.unmount();
+
+    const checking = render(<TaskStatusBadge status="running" executionState="checking" />);
+    expect(checking.container.querySelector('.rounded-full')).toHaveClass('bg-[var(--status-running)]');
+    checking.unmount();
+
+    const verifying = render(<TaskStatusBadge status="verifying" />);
+    expect(verifying.container.querySelector('.rounded-full')).toHaveClass('bg-[var(--accent-warm)]');
+    verifying.unmount();
+
+    const stopping = render(<TaskStatusBadge status="running" executionState="stopping" />);
+    expect(stopping.container.querySelector('.rounded-full')).toHaveClass('bg-[var(--warning)]');
+    stopping.unmount();
   });
 });

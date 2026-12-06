@@ -32,13 +32,13 @@ import { buildTeamOffice, type EmployeeStatus } from './teamOfficeModel';
 
 const STATUS_ORDER: readonly EmployeeStatus[] = ['working', 'scheduled', 'on-call', 'idle', 'resting'];
 
-/** Dot colours echo what the sprite does: screen-on green, amber for scheduled, blue for chat duty. */
+/** Status dot tokens follow DESIGN.md §5.4 global status dot palette. */
 const STATUS_DOT: Record<EmployeeStatus, string> = {
-  working: 'bg-[#3E9C8C]',
-  scheduled: 'bg-[#D9A441]',
-  'on-call': 'bg-[#5B7FD6]',
+  working: 'bg-[var(--status-running)]',
+  scheduled: 'bg-[var(--accent-warm)]',
+  'on-call': 'bg-[var(--success)]',
   idle: 'bg-[var(--ink-subtle)]',
-  resting: 'bg-[var(--line-strong)]',
+  resting: 'bg-[var(--ink-muted)]',
 };
 
 const REFRESH_CLOCK_MS = 60_000;

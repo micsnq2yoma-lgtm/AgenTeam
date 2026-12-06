@@ -33,7 +33,7 @@ describe('GoalStatusBar', () => {
   });
 
   it('shows a live Goal round and explicit cancel action', () => {
-    render(
+    const { container } = render(
       <GoalStatusBar
         goal={goal({ isExecuting: true, executionNumber: 4 })}
         isExecuting
@@ -44,6 +44,13 @@ describe('GoalStatusBar', () => {
 
     expect(screen.getByText(/Round 4.*Finish the release/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel goal' })).toBeInTheDocument();
+    const indicator = container.querySelector('[data-goal-running-indicator]');
+    expect(indicator).not.toBeNull();
+    const layers = indicator?.querySelectorAll('span') ?? [];
+    expect(layers).toHaveLength(2);
+    for (const layer of layers) {
+      expect(layer).toHaveClass('bg-[var(--status-running)]');
+    }
   });
 
   it('keeps resume and cancel available while paused', () => {

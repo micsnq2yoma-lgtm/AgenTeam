@@ -57,8 +57,8 @@ export function DeviceIcon({ device }: { device: NetworkDevice }) {
     device.connectionState === "ready"
       ? "bg-[var(--success)]"
       : device.connectionState === "syncing"
-        ? "bg-[var(--accent)]"
-        : "bg-[var(--ink-faint)]";
+        ? "bg-[var(--status-running)]"
+        : "bg-[var(--ink-subtle)]";
   return (
     <span
       className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[var(--paper-inset)] text-[var(--ink-secondary)] ${device.joined ? "" : "opacity-60"}`}

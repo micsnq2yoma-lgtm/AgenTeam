@@ -6,7 +6,6 @@ import { useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PendingAppRoute } from '@/../shared/appRoute';
-import type { RecordingSnapshot, RecordingSourceSelection } from '@/../shared/types/record';
 import type { CapabilitiesTab, ChatTab, SettingsTab, TaskCenterTab } from '@/types/tab';
 import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
 import { BuiltinTabSlot, type BuiltinTabBindings } from '@/tab-workspace/BuiltinTabSlot';
@@ -21,7 +20,6 @@ vi.mock('@/context/TabProvider', () => ({
 
 const chatRenderSpy = vi.hoisted(() => vi.fn());
 const taskCenterRenderSpy = vi.hoisted(() => vi.fn());
-const taskCenterSnapshotSpy = vi.hoisted(() => vi.fn());
 vi.mock('@/pages/Chat', () => ({
   default: ({ windowPresentation }: { windowPresentation: MainWindowPresentation }) => {
     chatRenderSpy(windowPresentation);
@@ -40,24 +38,11 @@ vi.mock('@/pages/Settings', () => ({
 vi.mock('@/pages/TaskCenter', () => ({
   default: ({
     pendingRoute,
-    activeRecordingSnapshot,
-    onStartRecording,
   }: {
     pendingRoute?: PendingAppRoute | null;
-    activeRecordingSnapshot?: RecordingSnapshot | null;
-    onStartRecording?: (selection: RecordingSourceSelection) => Promise<void>;
   }) => {
     taskCenterRenderSpy(pendingRoute ?? null);
-    taskCenterSnapshotSpy(activeRecordingSnapshot ?? null);
-    return (
-      <div data-testid="taskcenter">
-        <button
-          type="button"
-          data-testid="taskcenter-start-recording"
-          onClick={() => void onStartRecording?.({ microphone: true, system: false })}
-        />
-      </div>
-    );
+    return <div data-testid="taskcenter" />;
   },
 }));
 vi.mock('@/components/ChatBootOverlay', () => ({
@@ -72,7 +57,6 @@ const SUSPENDED_PRESENTATION: MainWindowPresentation = {
   surfaceAvailable: false,
   generation: 1,
 };
-const startRecordingSpy = vi.fn(async () => {});
 
 function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindings {
   const updater = {
@@ -112,9 +96,6 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
     settings: { ...updater, onNavigationConsumed: vi.fn() },
     capabilities: { ...updater, onNavigationConsumed: vi.fn()},
     taskcenter: {
-      activeRecordingSnapshot: null,
-      onStartRecording: startRecordingSpy,
-      onOpenRecord: vi.fn(),
       onSearchIntentConsumed: vi.fn(),
       onRouteConsumed: vi.fn(),
     },
@@ -248,58 +229,6 @@ describe('registry-backed tab content', () => {
     view.rerender(<BuiltinTabSlot tab={taskTab(2)} isActive isDeferred={false} bindings={liveBindings} />);
     await waitFor(() =>
       expect(taskCenterRenderSpy).toHaveBeenLastCalledWith(expect.objectContaining({ generation: 2 })),
-    );
-  });
-
-  it('projects recording ticks and admission through the Task binding', async () => {
-    taskCenterSnapshotSpy.mockClear();
-    startRecordingSpy.mockClear();
-    const tab: TaskCenterTab = {
-      id: 'task-center-recording',
-      view: 'taskcenter',
-      title: 'Task Center',
-    };
-    const snapshot: RecordingSnapshot = {
-      recordId: 'record-1',
-      revision: 1,
-      generation: 1,
-      captureStatus: 'recording',
-      startedAtWallTime: 1_700_000_000_000,
-      mediaDurationMs: 1_000,
-      pausedWallMs: 0,
-      sources: [],
-      sourceActivity: [],
-      warnings: [],
-    };
-    const taskBinding = bindings().taskcenter;
-    const first = bindings({
-      taskcenter: {
-        ...taskBinding,
-        activeRecordingSnapshot: snapshot,
-        onStartRecording: startRecordingSpy,
-      },
-    });
-    const view = render(<BuiltinTabSlot tab={tab} isActive isDeferred={false} bindings={first} />);
-    fireEvent.click(screen.getByTestId('taskcenter-start-recording'));
-    expect(startRecordingSpy).toHaveBeenCalledWith(tab.id, {
-      microphone: true,
-      system: false,
-    });
-    const second = bindings({
-      taskcenter: {
-        ...first.taskcenter,
-        activeRecordingSnapshot: {
-          ...snapshot,
-          revision: 2,
-          mediaDurationMs: 2_000,
-        },
-      },
-    });
-    view.rerender(<BuiltinTabSlot tab={tab} isActive isDeferred={false} bindings={second} />);
-    await waitFor(() =>
-      expect(taskCenterSnapshotSpy).toHaveBeenLastCalledWith(
-        expect.objectContaining({ revision: 2, mediaDurationMs: 2_000 }),
-      ),
     );
   });
 });

@@ -126,7 +126,6 @@ import { isBrowserDevMode, isTauriEnvironment } from '@/utils/browserMock';
 import { apiGetJson } from '@/api/apiFetch';
 import {
   recordingSnapshot,
-  recordingStart,
   recordingStop,
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
@@ -211,7 +210,6 @@ import {
 import type {
   RecordingChange,
   RecordingSnapshot,
-  RecordingSourceSelection,
 } from '../shared/types/record';
 import {
   agentUsesManagedCodexProvider,
@@ -3425,29 +3423,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [handleRecordTitleChange, t, tabWorkspaceController],
   );
 
-  const handleStartRecording = useCallback(
-    async (tabId: string, selection: RecordingSourceSelection) => {
-      const openInNewTab = tabWorkspaceController
-        .getSnapshot()
-        .tabs.some((tab) => tab.id === tabId && tab.view === 'taskcenter');
-      recordingAdmissionTabsRef.current.add(tabId);
-      setLoadingTabs((current) => ({ ...current, [tabId]: true }));
-      try {
-        const result = await recordingStart(selection);
-        await openOrFocusRecord(result.snapshot.recordId, {
-          sourceTabId: tabId,
-          snapshot: result.snapshot,
-          activeRecording: true,
-          openInNewTab,
-        });
-      } finally {
-        recordingAdmissionTabsRef.current.delete(tabId);
-        setLoadingTabs((current) => ({ ...current, [tabId]: false }));
-      }
-    },
-    [openOrFocusRecord, tabWorkspaceController],
-  );
-
   const handleOpenRecord = useCallback(
     (
       recordId: string,
@@ -3506,9 +3481,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       ),
   );
   const activeRecordingRecordId = activeRecordingTab?.recordId;
-  const activeRecordingSnapshot = activeRecordingTab
-    ? recordingSnapshotFromTab(activeRecordingTab)
-    : null;
   useEffect(() => {
     if (!isTauriEnvironment() || !activeRecordingRecordId) return;
     let cancelled = false;
@@ -4646,17 +4618,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   );
   const taskCenterBinding = useMemo<BuiltinTabBindings['taskcenter']>(
     () => ({
-      activeRecordingSnapshot,
-      onStartRecording: handleStartRecording,
-      onOpenRecord: (recordId, mediaMs, activeRecording) =>
-        handleOpenRecord(recordId, mediaMs, 'task_center', activeRecording),
       onSearchIntentConsumed: handleTaskSearchIntentConsumed,
       onRouteConsumed: handleTaskRouteConsumed,
     }),
     [
-      activeRecordingSnapshot,
-      handleOpenRecord,
-      handleStartRecording,
       handleTaskRouteConsumed,
       handleTaskSearchIntentConsumed,
     ],

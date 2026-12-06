@@ -17,4 +17,18 @@ describe('CronTaskStatusBar', () => {
     expect(screen.queryByText('Goal Mode')).not.toBeInTheDocument();
     expect(screen.getByText('Run every 5 minutes')).toBeInTheDocument();
   });
+
+  it('uses the global --status-running token for the executing pulse dot', () => {
+    const { container } = render(
+      <CronTaskStatusBar mode="executing" intervalMinutes={5} executionNumber={2} />,
+    );
+    const indicator = container.querySelector('[data-cron-running-indicator]');
+    expect(indicator).not.toBeNull();
+    const layers = indicator?.querySelectorAll('span') ?? [];
+    expect(layers).toHaveLength(2);
+    for (const layer of layers) {
+      expect(layer).toHaveClass('bg-[var(--status-running)]');
+      expect(layer).not.toHaveClass('bg-[var(--heartbeat)]');
+    }
+  });
 });

@@ -257,7 +257,7 @@ const InteractionWaitingStatus = memo(function InteractionWaitingStatus({
       title={message}
     >
       <span
-        className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
+        className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warm)]"
         aria-hidden="true"
       />
       <span className="min-w-0 truncate">{message}</span>
