@@ -80,6 +80,10 @@ const BROWSE_FILTER_OPTIONS: { key: BrowseFilter; labelKey: string }[] = [
     { key: 'favorite', labelKey: 'historyOverlay.filters.favorite' },
 ];
 
+function getProjectLabel(project: Project): string {
+    return project.displayName?.trim() || getFolderName(project.path);
+}
+
 interface HistorySessionRowProps {
     session: SessionMetadata;
     project: Project;
@@ -108,6 +112,7 @@ const HistorySessionRow = memo(function HistorySessionRow({
     const { t } = useTranslation('app');
     const displayText = getSessionDisplayText(session);
     const turnCount = formatTurnCount(session);
+    const projectLabel = getProjectLabel(project);
 
     return (
         <div className="pb-0.5">
@@ -137,16 +142,19 @@ const HistorySessionRow = memo(function HistorySessionRow({
                         </span>
                     )}
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ink-muted)]/45">
-                    <WorkspaceIcon icon={project.icon} size={14} />
-                    <span className="max-w-[80px] truncate">
-                        {getFolderName(project.path)}
+                <div
+                    data-history-project-column
+                    className="flex w-32 shrink-0 items-center justify-start gap-1.5 text-xs text-[var(--ink-muted)]/45 transition-opacity group-hover:opacity-0"
+                >
+                    <WorkspaceIcon icon={project.icon} size={14} className="shrink-0" />
+                    <span title={projectLabel} className="min-w-0 truncate">
+                        {projectLabel}
                     </span>
                 </div>
 
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
                     <div className="h-full w-10 bg-gradient-to-r from-[var(--paper-inset-a0)] to-[var(--paper-inset)]" />
-                    <div className="flex h-full items-center gap-1 bg-[var(--paper-inset)] pr-3">
+                    <div className="flex h-full min-w-[8.75rem] items-center justify-end gap-1 bg-[var(--paper-inset)] pr-3">
                         <Tip label={session.favorite ? t('historyOverlay.unfavorite') : t('historyOverlay.favorite')} position="bottom">
                             <button
                                 onClick={onToggleFavorite}
@@ -362,7 +370,7 @@ export default memo(function HistorySearchOverlayContent({
         for (const s of sessions) {
             const proj = getProjectForSession(s);
             if (proj) {
-                const name = getFolderName(proj.path);
+                const name = getProjectLabel(proj);
                 if (!seen.has(name)) seen.set(name, proj.icon);
             }
         }
@@ -390,7 +398,7 @@ export default memo(function HistorySearchOverlayContent({
             // Workspace filter
             if (workspaceFilter !== 'all') {
                 const proj = getProjectForSession(session);
-                if (!proj || getFolderName(proj.path) !== workspaceFilter) return false;
+                if (!proj || getProjectLabel(proj) !== workspaceFilter) return false;
             }
 
             return true;
@@ -728,10 +736,16 @@ export default memo(function HistorySearchOverlayContent({
                                             <span className="min-w-0 flex-1 truncate text-sm text-[var(--ink-secondary)] transition-colors group-hover:text-[var(--ink)]">
                                                 {getSessionDisplayText(directSessionMatch.session)}
                                             </span>
-                                            <div className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--ink-muted)]/45">
-                                                <WorkspaceIcon icon={directSessionMatch.project.icon} size={14} />
-                                                <span className="max-w-[80px] truncate">
-                                                    {getFolderName(directSessionMatch.project.path)}
+                                            <div
+                                                data-history-project-column
+                                                className="flex w-32 shrink-0 items-center justify-start gap-1.5 text-xs text-[var(--ink-muted)]/45"
+                                            >
+                                                <WorkspaceIcon icon={directSessionMatch.project.icon} size={14} className="shrink-0" />
+                                                <span
+                                                    title={getProjectLabel(directSessionMatch.project)}
+                                                    className="min-w-0 truncate"
+                                                >
+                                                    {getProjectLabel(directSessionMatch.project)}
                                                 </span>
                                             </div>
                                         </div>

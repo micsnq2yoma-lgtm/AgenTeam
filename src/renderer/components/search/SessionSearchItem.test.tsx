@@ -131,4 +131,28 @@ describe('SessionSearchItem', () => {
         expect(contextMenu.defaultPrevented).toBe(true);
         expect(onContextMenu).toHaveBeenCalledOnce();
     });
+
+    it('renders the project attribution column with a fixed left-aligned width, displayName support, and truncation', () => {
+        const displayProject: Project = { ...project, displayName: '日常助理' };
+        render(
+            <SessionSearchItem
+                hit={hit()}
+                session={session()}
+                project={displayProject}
+                deleteProtected={false}
+                onClick={vi.fn()}
+                onContextMenu={vi.fn()}
+                onShowStats={vi.fn()}
+                onDelete={vi.fn()}
+            />,
+        );
+
+        const col = document.querySelector<HTMLElement>('[data-history-project-column]')!;
+        expect(col).toHaveClass('w-32', 'shrink-0', 'justify-start');
+        expect(col).not.toHaveClass('justify-end');
+        const label = screen.getByText('日常助理');
+        expect(label).toHaveClass('min-w-0', 'truncate');
+        expect(label).toHaveAttribute('title', '日常助理');
+        expect(label.parentElement).toHaveClass('justify-start', 'group-hover:opacity-0');
+    });
 });

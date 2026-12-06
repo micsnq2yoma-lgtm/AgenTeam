@@ -476,4 +476,64 @@ describe('HistorySearchOverlayContent', () => {
         fireEvent.click(screen.getByRole('button', { name: i18n.t('app:historyOverlay.retry') }));
         expect(refreshSessions).toHaveBeenCalledOnce();
     });
+
+    it('aligns the project attribution column to a fixed left-aligned width across browse and direct-match rows', () => {
+        const shortProject: Project = {
+            ...project,
+            id: 'project-short',
+            name: 'test-dir',
+            displayName: '测试',
+            path: '/workspaces/test-dir',
+        };
+        const longProject: Project = {
+            ...project,
+            id: 'project-long',
+            name: 'AgenTeam',
+            path: '/workspaces/AgenTeam',
+        };
+        const shortSession: SessionMetadata = {
+            ...session,
+            id: '11111111-2222-4333-8444-555555555555',
+            agentDir: shortProject.path,
+            title: '短项目名任务',
+        };
+        const longSession: SessionMetadata = {
+            ...session,
+            id: '66666666-7777-4888-8999-000000000000',
+            agentDir: longProject.path,
+            title: '长项目名任务',
+        };
+
+        render(
+            <HistorySearchOverlayContent
+                projects={[shortProject, longProject]}
+                taskCenterData={taskCenterData({ sessions: [shortSession, longSession] })}
+                onClose={vi.fn()}
+                onOpenSession={vi.fn()}
+                onRenameSession={vi.fn(async () => null)}
+            />,
+        );
+
+        const browseColumns = Array.from(
+            document.querySelectorAll<HTMLElement>('[data-history-session-row] [data-history-project-column]'),
+        );
+        expect(browseColumns).toHaveLength(2);
+        for (const [index, expectedLabel] of ['测试', 'AgenTeam'].entries()) {
+            const col = browseColumns[index];
+            expect(col).toHaveClass('w-32', 'shrink-0', 'justify-start', 'group-hover:opacity-0');
+            const label = within(col).getByText(expectedLabel);
+            expect(label).toHaveClass('min-w-0', 'truncate');
+            expect(label).toHaveAttribute('title', expectedLabel);
+        }
+
+        // Direct Session ID match row uses the same fixed left-aligned project column.
+        fireEvent.change(enterSearchMode(), {
+            target: { value: `SessionID: ${shortSession.id}` },
+        });
+        const directCol = document.querySelector<HTMLElement>('[data-history-direct-session-row] [data-history-project-column]')!;
+        expect(directCol).toHaveClass('w-32', 'shrink-0', 'justify-start');
+        const directLabel = within(directCol).getByText('测试');
+        expect(directLabel).toHaveClass('min-w-0', 'truncate');
+        expect(directLabel).toHaveAttribute('title', '测试');
+    });
 });
