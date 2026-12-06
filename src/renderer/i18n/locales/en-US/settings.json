@@ -317,6 +317,16 @@
     "apiKeyPlaceholder": "Enter API Key",
     "noEnabledTitle": "No enabled providers",
     "noEnabledDescription": "Open Enable & Sort to re-enable providers.",
+    "antigravityCli": {
+      "notInstalled": "Not installed",
+      "install": "Install",
+      "needsUpdate": "Update required",
+      "update": "Update",
+      "notLoggedIn": "Not signed in",
+      "login": "Sign in",
+      "ready": "Ready",
+      "refresh": "Refresh status"
+    },
     "verifyPending": "Pending verification",
     "reverify": "Verify again",
     "verified": "Verified",

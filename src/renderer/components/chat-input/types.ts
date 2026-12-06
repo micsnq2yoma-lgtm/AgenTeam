@@ -17,6 +17,7 @@ import type {
   RuntimeType,
 } from '../../../shared/types/runtime';
 import type { McpEffectiveSnapshot } from '../../../shared/mcpEffectiveState';
+import type { AntigravityCatalogView } from '@/utils/antigravityCatalog';
 
 export interface ImageAttachment {
   id: string;
@@ -168,6 +169,10 @@ export interface SimpleChatInputProps {
   runtimeModelsLoading?: boolean;
   runtimeModelsError?: boolean;
   onRuntimeModelsRetry?: () => void;
+  /** Official local `agy` CLI catalog + readiness view rendered inside the unified `GroupedModelList`. */
+  antigravityCatalog?: AntigravityCatalogView | null;
+  /** Explicit selected group ID inside the unified `GroupedModelList` (e.g. `antigravity-cli`). */
+  activeProviderGroupId?: string;
   runtimeSupportsImageInput?: boolean;
   /** Session-scoped capability; null means still unknown (do not use Global catalog). */
   managedReasoningModel?: Pick<RuntimeModelInfo, 'supportedReasoningEfforts' | 'defaultReasoningEffort'> | null;
@@ -193,4 +198,6 @@ export interface SimpleChatInputHandle {
   clearQueryContext: () => void;
   getQueryContext: () => import("../../../shared/agentMentions").QueryMentionContext;
   getImages: () => ImageAttachment[];
+  /** Programmatically open the unified model selector popover (e.g. from 429 quota error bar). */
+  openModelMenu?: () => void;
 }

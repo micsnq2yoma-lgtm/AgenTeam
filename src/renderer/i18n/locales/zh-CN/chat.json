@@ -106,6 +106,12 @@
     "cronEnabled": "定时已启用",
     "cron": "定时任务",
     "switchModel": "切换模型",
+    "antigravityStatus": {
+      "needsUpdate": "需更新",
+      "updateAction": "更新",
+      "notLoggedIn": "未登录",
+      "loginAction": "登录"
+    },
     "undoFilesAdded": "已撤销 {{count}} 个文件的添加",
     "undoFilesPartial": "已撤销 {{successCount}} 个文件，{{failCount}} 个文件删除失败",
     "undoReferenceOnly": "已移除引用，但文件删除失败",
@@ -1035,6 +1041,7 @@
     },
     "agentError": {
       "title": "AI 调用失败：",
+      "antigravityQuotaExhausted": "Antigravity 额度已用尽",
       "imageTooLargePrefix": "工具截图超过模型处理限制，",
       "rewindAction": "点击时间回溯到之前",
       "resend": "重新发送"

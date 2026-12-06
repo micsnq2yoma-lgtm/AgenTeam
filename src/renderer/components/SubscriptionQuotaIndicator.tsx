@@ -41,6 +41,20 @@ const SEVERITY_BAR: Record<QuotaSeverity, string> = {
 
 const CLAUDE_WINDOWS = new Set(['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet', 'seven_day_overage_included', 'overage']);
 const ANTIGRAVITY_WINDOWS = new Set(['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']);
+/** Guard against `1970-01-01T00:00:00Z` untouched-bucket sentinel timestamps from `agy usage --json`. */
+const MIN_VALID_RESET_MS = Date.UTC(1970, 0, 2, 0, 0, 0);
+
+export function validQuotaResetAt(resetsAt: number | null | undefined): number | null {
+  if (typeof resetsAt !== 'number' || !Number.isFinite(resetsAt) || resetsAt <= MIN_VALID_RESET_MS) {
+    return null;
+  }
+  return resetsAt;
+}
+
+export function sanitizeQuotaReading(reading: SubscriptionQuotaReading): SubscriptionQuotaReading {
+  const resetsAt = validQuotaResetAt(reading.resetsAt);
+  return resetsAt === reading.resetsAt ? reading : { ...reading, resetsAt };
+}
 
 export function quotaWindowLabel(reading: SubscriptionQuotaReading, t: TFunction, short = false): string {
   const prefix = short ? 'subscriptionQuota.windowShort' : 'subscriptionQuota.window';
@@ -80,15 +94,17 @@ export function percentText(reading: SubscriptionQuotaReading): string | null {
 
 function WindowRow({ reading, now }: { reading: SubscriptionQuotaReading; now: number }) {
   const { t } = useTranslation('app');
-  const severity = quotaSeverity(reading, now);
-  const percent = percentText(reading);
+  const cleanReading = sanitizeQuotaReading(reading);
+  const severity = quotaSeverity(cleanReading, now);
+  const percent = percentText(cleanReading);
+  const resetAt = cleanReading.resetsAt;
   const detail = severity === 'stale'
     ? t('subscriptionQuota.staleWindow')
     : [
-        percent ?? (reading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
-        reading.resetsAt !== null ? formatResetIn(reading.resetsAt, now, t) : null,
+        percent ?? (cleanReading.status === 'rejected' ? t('subscriptionQuota.usedUp') : t('subscriptionQuota.unknownUse')),
+        resetAt !== null ? formatResetIn(resetAt, now, t) : null,
       ].filter(Boolean).join(' · ');
-  const width = severity === 'stale' ? 0 : Math.min(100, reading.utilization ?? (reading.status === 'rejected' ? 100 : 0));
+  const width = severity === 'stale' ? 0 : Math.min(100, cleanReading.utilization ?? (cleanReading.status === 'rejected' ? 100 : 0));
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-3 text-xs">
@@ -104,7 +120,7 @@ function WindowRow({ reading, now }: { reading: SubscriptionQuotaReading; now: n
 
 export function SubscriptionQuotaPanel({ readings, now }: { readings: SubscriptionQuotaReading[]; now: number }) {
   const { t } = useTranslation('app');
-  const groups = quotaProvidersByPressure(readings, now);
+  const groups = quotaProvidersByPressure(readings.map(sanitizeQuotaReading), now);
   return (
     <div className="flex flex-col gap-3">
       <span className="text-xs font-semibold text-[var(--ink-muted)]">{t('subscriptionQuota.title')}</span>
@@ -143,7 +159,7 @@ export default function SubscriptionQuotaIndicator({ provider }: { provider: Sub
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
 
-  const tightest = tightestQuotaReading(readings, provider, now);
+  const tightest = tightestQuotaReading(readings.map(sanitizeQuotaReading), provider, now);
   if (!tightest) return null;
   const severity = quotaSeverity(tightest, now);
   const value = severity === 'stale'
@@ -193,23 +209,29 @@ export function SubscriptionQuotaNotice({
   const { t } = useTranslation('app');
   const { readings, now } = useSubscriptionQuota();
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const tightest = tightestQuotaReading(readings, provider, now);
+  const tightest = tightestQuotaReading(readings.map(sanitizeQuotaReading), provider, now);
   if (!tightest) return null;
   const severity = quotaSeverity(tightest, now);
   if (severity !== 'warning' && severity !== 'critical') return null;
   const key = `${provider}:${tightest.windowKey}:${severity}`;
   if (dismissed === key) return null;
 
+  const resetAt = validQuotaResetAt(tightest.resetsAt);
   const params = {
     provider: t(`subscriptionQuota.provider.${provider}`),
     window: quotaWindowLabel(tightest, t),
     percent: percentText(tightest) ?? '',
-    reset: tightest.resetsAt !== null ? formatResetIn(tightest.resetsAt, now, t) : '',
+    reset: resetAt !== null ? formatResetIn(resetAt, now, t) : '',
   };
   const usedUp = tightest.status === 'rejected' || (tightest.utilization ?? 0) >= 100;
   const message = usedUp
-    ? t('subscriptionQuota.noticeUsedUp', params)
-    : t(tightest.utilization === null ? 'subscriptionQuota.noticeNear' : 'subscriptionQuota.noticePercent', params);
+    ? t(resetAt !== null ? 'subscriptionQuota.noticeUsedUp' : 'subscriptionQuota.noticeUsedUpNoReset', params)
+    : t(
+        tightest.utilization === null
+          ? (resetAt !== null ? 'subscriptionQuota.noticeNear' : 'subscriptionQuota.noticeNearNoReset')
+          : (resetAt !== null ? 'subscriptionQuota.noticePercent' : 'subscriptionQuota.noticePercentNoReset'),
+        params,
+      );
 
   return (
     <div

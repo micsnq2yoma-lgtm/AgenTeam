@@ -106,6 +106,12 @@
     "cronEnabled": "Schedule enabled",
     "cron": "Schedule",
     "switchModel": "Switch model",
+    "antigravityStatus": {
+      "needsUpdate": "Update required",
+      "updateAction": "Update",
+      "notLoggedIn": "Not signed in",
+      "loginAction": "Sign in"
+    },
     "undoFilesAdded": "Undid adding {{count}} file(s).",
     "undoFilesPartial": "Undid {{successCount}} file(s); {{failCount}} file(s) could not be deleted.",
     "undoReferenceOnly": "Reference removed, but file deletion failed.",
@@ -1035,6 +1041,7 @@
     },
     "agentError": {
       "title": "AI call failed: ",
+      "antigravityQuotaExhausted": "Antigravity quota exhausted",
       "imageTooLargePrefix": "The tool screenshot exceeds the model limit. ",
       "rewindAction": "Rewind to before this turn",
       "resend": "Resend"

@@ -14,6 +14,7 @@ import {
 } from './tauriClient';
 import { materializePendingSessionConfig, type MaterializePostBody, type MaterializeResponse } from './sessionMaterialize';
 import type { ContextUsage } from '../../shared/types/context-usage';
+import type { ExecutionTarget } from '../../shared/executionTarget';
 import type { ProviderRoute } from '../../shared/providerRoute';
 import type { RuntimeBackedProviderIdentity } from '../../shared/providerExecution';
 import type { RuntimeSource } from '../../shared/types/runtime';
@@ -93,6 +94,8 @@ export interface SessionMetadata {
     runtimeSource?: RuntimeSource;
     /** Runtime's native session/thread ID (Codex threadId, CC session_id from hook) */
     runtimeSessionId?: string;
+    /** Active per-turn execution target for unified multi-engine sessions (ISS-002). */
+    activeTarget?: ExecutionTarget;
 
     // ─── Config snapshot (v0.1.69) ───
     // Owned desktop/Task/IM Sessions freeze their complete execution choices.
@@ -348,6 +351,7 @@ export async function updateSession(
         providerRoute?: ProviderRoute | null;
         providerExecutionIdentity?: RuntimeBackedProviderIdentity | null;
         providerEnvJson?: string | null;
+        activeTarget?: ExecutionTarget | null;
         origin?: SessionOrigin | null;
     },
     owner?: { type: 'tab' | 'companion'; id: string },

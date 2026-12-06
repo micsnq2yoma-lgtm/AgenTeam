@@ -139,4 +139,44 @@ describe('subscription quota UI', () => {
     expect(within(section).getByText('Claude / GPT · 每周额度')).toBeInTheDocument();
     expect(within(section).getByText('35%')).toBeInTheDocument();
   });
+
+  it('ignores 1970-01-01 sentinel resetsAt and renders clean notice when resetsAt is null', async () => {
+    mocks.invoke.mockResolvedValue({
+      readings: [
+        reading({
+          provider: 'antigravity',
+          windowKey: 'gemini-5h',
+          utilization: 100,
+          resetsAt: 0,
+          status: 'rejected',
+          windowMinutes: 300,
+          source: 'antigravity-cli',
+        }),
+      ],
+    });
+    render(
+      <>
+        <SubscriptionQuotaPanel
+          now={NOW}
+          readings={[
+            reading({
+              provider: 'antigravity',
+              windowKey: 'gemini-5h',
+              utilization: 40,
+              resetsAt: 0,
+              status: 'allowed',
+              windowMinutes: 300,
+              source: 'antigravity-cli',
+            }),
+          ]}
+        />
+        <SubscriptionQuotaNotice provider="antigravity" onSwitchModel={vi.fn()} />
+      </>,
+    );
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    expect(screen.queryByText(/1970/)).not.toBeInTheDocument();
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Antigravity Gemini · 5 小时额度已用完。');
+    expect(status).not.toHaveTextContent('1970');
+  });
 });

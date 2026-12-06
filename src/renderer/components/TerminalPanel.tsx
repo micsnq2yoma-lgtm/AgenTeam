@@ -8,6 +8,11 @@ import { listen } from '@tauri-apps/api/event';
 import { useResolvedTheme } from '@/theme';
 
 
+interface PendingTerminalCommand {
+  id: number;
+  command: string;
+}
+
 interface TerminalPanelProps {
   workspacePath: string;
   terminalId: string | null;
@@ -17,6 +22,10 @@ interface TerminalPanelProps {
   isVisible?: boolean;
   /** Session ID for this Tab — used to resolve sidecar port for AGENTEAM_PORT env var */
   sessionId?: string | null;
+  /** Optional one-shot command to inject into the live PTY (e.g. `agy acp --login`). */
+  pendingCommand?: PendingTerminalCommand | null;
+  /** Called once `pendingCommand` has been written to the PTY. */
+  onPendingCommandDispatched?: (id: number) => void;
 }
 
 export function TerminalPanel({
@@ -26,6 +35,8 @@ export function TerminalPanel({
   onTerminalExited,
   isVisible = true,
   sessionId: sessionIdProp,
+  pendingCommand = null,
+  onPendingCommandDispatched,
 }: TerminalPanelProps) {
   const { adapters } = useResolvedTheme();
   const xtermTheme = adapters.xterm;
@@ -207,6 +218,33 @@ export function TerminalPanel({
 
     return () => disposable.dispose();
   }, [terminalId]);
+
+  // 3b. One-shot programmatic command dispatch (e.g. `agy acp --login`, `agy update`).
+  const dispatchedCommandIdRef = useRef<number | null>(null);
+  const onPendingCommandDispatchedRef = useRef(onPendingCommandDispatched);
+  useEffect(() => { onPendingCommandDispatchedRef.current = onPendingCommandDispatched; }, [onPendingCommandDispatched]);
+
+  useEffect(() => {
+    if (!terminalId || !pendingCommand) return;
+    if (dispatchedCommandIdRef.current === pendingCommand.id) return;
+    dispatchedCommandIdRef.current = pendingCommand.id;
+
+    // Brief settle delay lets a freshly-spawned login shell finish prompt init
+    // before receiving the command line.
+    const timer = setTimeout(() => {
+      const payload = `${pendingCommand.command}\r`;
+      const encoded = Array.from(new TextEncoder().encode(payload));
+      invoke('cmd_terminal_write', { terminalId, data: encoded })
+        .then(() => {
+          onPendingCommandDispatchedRef.current?.(pendingCommand.id);
+        })
+        .catch((err) => {
+          console.error('[TerminalPanel] Failed to dispatch command:', err);
+        });
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [terminalId, pendingCommand]);
 
   // 5. Unified resize with geometry-settle suppression.
   //

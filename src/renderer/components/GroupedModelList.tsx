@@ -17,6 +17,10 @@ export interface ModelListGroup {
   name: string;
   models: ModelListRow[];
   badge?: ReactNode;
+  /** Interactive accessory rendered as a sibling next to the group header button (never nested inside `<button>`). */
+  headerAction?: ReactNode;
+  /** Defaults to true. Set false for non-expandable single-row status groups (e.g. outdated CLI). */
+  collapsible?: boolean;
   notice?: ReactNode;
 }
 
@@ -196,7 +200,8 @@ export function GroupedModelList({
       }}>
       {follow && rowButton({ ...follow, id: 'follow' }, follow.selected)}
       {groups.map((group, index) => {
-        const open = group.id === expanded;
+        const isCollapsible = group.collapsible !== false;
+        const open = isCollapsible && group.id === expanded;
         const groupDomId = `${id}-${index}`;
         const renderRows = () => (
           <>
@@ -206,7 +211,35 @@ export function GroupedModelList({
         );
         return (
           <div key={group.id}>
-            {flat ? (group.name && <div className="px-2 py-1 text-xs font-medium text-[var(--ink-muted)]">{group.name}</div>) : (
+            {flat ? (group.name && <div className="px-2 py-1 text-xs font-medium text-[var(--ink-muted)]">{group.name}</div>) : !isCollapsible ? (
+              <div className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold text-[var(--ink)]">
+                <ChevronRightIcon aria-hidden="true" className="h-3 w-3 shrink-0 text-[var(--ink-subtle)] opacity-50" />
+                <span className="truncate" title={group.name}>{group.name}</span>{' '}{group.badge}
+                {group.headerAction && (
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                    {group.headerAction}
+                  </div>
+                )}
+              </div>
+            ) : group.headerAction ? (
+              <div className={`flex w-full items-center gap-1 rounded-md pr-1.5 ${open ? 'bg-[var(--paper-inset)]' : 'hover:bg-[var(--hover-bg)]'}`}>
+                <button type="button" aria-expanded={open} aria-controls={groupDomId}
+                  onClick={event => {
+                    event.stopPropagation();
+                    interacted.current = true;
+                    event.currentTarget.focus({ preventScroll: true });
+                    anchorOffset.current = open ? null : event.currentTarget.offsetTop - (listRef.current?.scrollTop ?? 0);
+                    setBrowsed(open ? null : group.id);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-semibold text-[var(--ink)]">
+                  <ChevronRightIcon aria-hidden="true" className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
+                  <span className="truncate" title={group.name}>{group.name}</span>{' '}{group.badge}
+                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {group.headerAction}
+                </div>
+              </div>
+            ) : (
               <button type="button" aria-expanded={open} aria-controls={groupDomId}
                 onClick={event => {
                   event.stopPropagation();
@@ -225,7 +258,7 @@ export function GroupedModelList({
                 )}
               </button>
             )}
-            {flat ? (open && renderRows()) : <ModelGroupPanel id={groupDomId} open={open} renderRows={renderRows} />}
+            {flat ? (open && renderRows()) : isCollapsible && <ModelGroupPanel id={groupDomId} open={open} renderRows={renderRows} />}
           </div>
         );
       })}

@@ -1902,16 +1902,16 @@ describe('Antigravity effective permission presentation', () => {
   it.each([
     ['accept-edits', 'dangerously-skip-permissions', '请求批准', '完全自主'],
     ['dangerously-skip-permissions', 'accept-edits', '完全自主', '请求批准'],
-  ])('shows effective %s while %s is still pending and permits retrying the selection', async (effective, desired, activeLabel, desiredLabel) => {
+  ])('applies %s -> %s without showing the legacy restart-pending hint', async (effective, desired, activeLabel, desiredLabel) => {
     await i18n.changeLanguage('zh-CN');
     const change = vi.fn();
     renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
       isLoading: true, permissionMode: desired as PermissionMode, effectivePermissionMode: effective, onPermissionModeChange: change });
     const toolbar = screen.getByTitle('切换执行模式');
     expect(toolbar).toHaveTextContent(activeLabel);
-    expect(toolbar).toHaveTextContent('待生效');
+    expect(toolbar).not.toHaveTextContent('待生效');
     fireEvent.click(toolbar);
-    expect(screen.getByText(new RegExp('当前生效：' + activeLabel + '，已选「' + desiredLabel + '」待生效'))).toBeInTheDocument();
+    expect(screen.queryByText(/待生效/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText(desiredLabel, { exact: true }));
     expect(change).toHaveBeenCalledWith(desired);
   });
@@ -1923,6 +1923,145 @@ describe('Antigravity effective permission presentation', () => {
     expect(toolbar).toHaveTextContent(effective === null ? '正在读取权限' : '完全自主');
     expect(toolbar).not.toHaveTextContent('待生效');
     if (effective === null) expect(toolbar).not.toHaveTextContent('完全自主');
+  });
+});
+
+describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', () => {
+  const sampleApiProvider = {
+    id: 'anthropic-sub',
+    name: 'Anthropic',
+    vendor: 'Anthropic',
+    cloudProvider: 'Anthropic',
+    type: 'subscription',
+    isBuiltin: true,
+    config: {},
+    primaryModel: 'claude-sonnet-4-6',
+    models: [{ model: 'claude-sonnet-4-6', modelName: 'Claude Sonnet 4.6', modelSeries: 'claude' }],
+  } as Provider;
+
+  const forbiddenLegacyProvider = {
+    ...sampleApiProvider,
+    id: 'antigravity-sub',
+    name: 'Legacy Antigravity Proxy',
+    primaryModel: 'gemini-legacy',
+    models: [{ model: 'gemini-legacy', modelName: 'Legacy Gemini', modelSeries: 'gemini' }],
+  } as Provider;
+
+  const poc4RawModels = [
+    { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+    { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)' },
+    { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+    { value: 'gemini-4-neon-xhigh', displayName: 'Gemini 4 Neon (Extra)' },
+    { value: 'gemini-4-carbon-low', displayName: 'Gemini 4 Carbon (Low)' },
+    { value: 'gemini-4-carbon-medium', displayName: 'Gemini 4 Carbon (Medium)' },
+    { value: 'gemini-4-carbon-high', displayName: 'Gemini 4 Carbon (High)' },
+    { value: 'gemini-pro-orchestrator', displayName: 'Gemini Pro Orchestrator' },
+  ];
+
+  it('hides Antigravity completely when not_installed and never exposes antigravity-sub', async () => {
+    await i18n.changeLanguage('zh-CN');
+    renderInput({
+      runtime: 'builtin',
+      provider: sampleApiProvider,
+      providers: [sampleApiProvider, forbiddenLegacyProvider],
+      availableProviderIds: ['anthropic-sub', 'antigravity-sub'],
+      selectedModel: 'claude-sonnet-4-6',
+      antigravityCatalog: { readiness: 'not_installed', models: [] },
+    });
+    fireEvent.click(screen.getByTitle('切换模型'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Anthropic' })).toBeVisible());
+    expect(screen.queryByText('Antigravity')).not.toBeInTheDocument();
+    expect(screen.queryByText('Legacy Antigravity Proxy')).not.toBeInTheDocument();
+  });
+
+  it('renders minimal inline update CTA for protocol_outdated and triggers onUpdate', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const onUpdate = vi.fn();
+    renderInput({
+      runtime: 'builtin',
+      provider: sampleApiProvider,
+      providers: [sampleApiProvider],
+      availableProviderIds: ['anthropic-sub'],
+      selectedModel: 'claude-sonnet-4-6',
+      antigravityCatalog: { readiness: 'protocol_outdated', models: [], onUpdate },
+    });
+    fireEvent.click(screen.getByTitle('切换模型'));
+    await waitFor(() => expect(screen.getByText('需更新')).toBeVisible());
+    expect(screen.getByText('Antigravity')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '更新' }));
+    expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('renders single-line not-signed-in row with primary Login button for auth_required', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const onLogin = vi.fn();
+    renderInput({
+      runtime: 'builtin',
+      provider: sampleApiProvider,
+      providers: [sampleApiProvider],
+      availableProviderIds: ['anthropic-sub'],
+      selectedModel: 'claude-sonnet-4-6',
+      antigravityCatalog: { readiness: 'auth_required', models: [], onLogin },
+    });
+    fireEvent.click(screen.getByTitle('切换模型'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    await waitFor(() => expect(screen.getByText('未登录')).toBeVisible());
+    fireEvent.click(screen.getByRole('button', { name: '登录' }));
+    expect(onLogin).toHaveBeenCalledOnce();
+  });
+
+  it('folds Antigravity models into families and hides reasoning effort for 0-tier Orchestrator while keeping 4-tier/3-tier', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const onBuiltinModelSelect = vi.fn();
+    const view = render(
+      <ToastProvider><ImagePreviewProvider>
+        <SimpleChatInput
+          runtime="builtin"
+          isLoading={false}
+          onSend={vi.fn()}
+          provider={sampleApiProvider}
+          providers={[sampleApiProvider]}
+          availableProviderIds={['anthropic-sub']}
+          activeProviderGroupId="antigravity-cli"
+          selectedModel="gemini-4-neon"
+          onBuiltinModelSelect={onBuiltinModelSelect}
+          onReasoningEffortChange={vi.fn()}
+          antigravityCatalog={{ readiness: 'ready', models: poc4RawModels }}
+        />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    fireEvent.click(screen.getByTitle('切换模型'));
+    await waitFor(() => expect(screen.getByTitle('Gemini 4 Neon')).toBeVisible());
+    expect(screen.getByTitle('Gemini 4 Carbon')).toBeVisible();
+    expect(screen.getByTitle('Gemini Pro Orchestrator')).toBeVisible();
+    expect(screen.queryByTitle('Gemini 4 Neon (High)')).not.toBeInTheDocument();
+    // 4-tier family shows reasoning effort selector with 4 real tiers
+    fireEvent.mouseEnter(screen.getByText('推理强度').parentElement!);
+    const choices = await screen.findByRole('group', { name: '推理强度' });
+    await waitFor(() => expect(within(choices).getByText('low')).toBeVisible());
+    expect(within(choices).getByText('medium')).toBeVisible();
+    expect(within(choices).getByText('high')).toBeVisible();
+    expect(within(choices).getByText('xhigh')).toBeVisible();
+
+    // Switch to 0-tier Orchestrator family -> reasoning effort selector is hidden
+    view.rerender(
+      <ToastProvider><ImagePreviewProvider>
+        <SimpleChatInput
+          runtime="builtin"
+          isLoading={false}
+          onSend={vi.fn()}
+          provider={sampleApiProvider}
+          providers={[sampleApiProvider]}
+          availableProviderIds={['anthropic-sub']}
+          activeProviderGroupId="antigravity-cli"
+          selectedModel="gemini-pro-orchestrator"
+          onBuiltinModelSelect={onBuiltinModelSelect}
+          onReasoningEffortChange={vi.fn()}
+          antigravityCatalog={{ readiness: 'ready', models: poc4RawModels }}
+        />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    expect(screen.queryByText('推理强度')).not.toBeInTheDocument();
   });
 });
 

@@ -20,13 +20,13 @@ import {
   FolderIcon,
   FolderPlusIcon,
 } from '@/components/icons';
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import Tip from '@/components/Tip';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
+import { GroupedModelList, providerModelGroups, type ModelListGroup } from '@/components/GroupedModelList';
 import { useImagePreview } from '@/context/ImagePreviewContext';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus, getModelDisplayName } from '@/config/types';
@@ -56,6 +56,17 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
 import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
+import {
+  antigravityEffortChoicesForModel,
+  filterVisibleProvidersForModelMenu,
+  findAntigravityRuntimeModel,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
 import { retainFocusOnMouseDown } from '@/utils/focusRetention';
 import { detectExcessiveRepetition } from '@/utils/excessiveRepetition';
 import { isProviderAvailable } from '@/config/configService';
@@ -126,30 +137,6 @@ function hasMcpStatusNotice(
   state: McpEffectiveServerState,
 ): boolean {
   return state !== 'ready' && state !== 'disabled';
-}
-
-function ModelSelectionScrollSync({
-  listRef,
-  selectedRowRef,
-  selectionKey,
-  modelSource,
-}: {
-  listRef: RefObject<HTMLDivElement | null>;
-  selectedRowRef: RefObject<HTMLButtonElement | null>;
-  selectionKey: string;
-  modelSource: readonly unknown[] | undefined;
-}) {
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const selectedRow = selectedRowRef.current;
-    if (!list || !selectedRow) return;
-
-    const centeredTop = selectedRow.offsetTop - ((list.clientHeight - selectedRow.offsetHeight) / 2);
-    const maxScrollTop = Math.max(0, list.scrollHeight - list.clientHeight);
-    list.scrollTop = Math.min(maxScrollTop, Math.max(0, centeredTop));
-  }, [listRef, modelSource, selectedRowRef, selectionKey]);
-
-  return null;
 }
 
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({
@@ -240,6 +227,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   runtimeModelsLoading = false,
   runtimeModelsError = false,
   onRuntimeModelsRetry,
+  antigravityCatalog = null,
+  activeProviderGroupId,
   runtimeSupportsImageInput,
   managedReasoningModel,
   runtimePermissionModes,
@@ -254,8 +243,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 }, ref) {
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
+  const effectiveQuotaProviderId = activeProviderGroupId ?? provider?.id;
   // The subscription plan this session draws on (null for API-key and other providers).
-  const quotaProvider = subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
+  const quotaProvider = subscriptionQuotaProviderFor({ runtime, providerId: effectiveQuotaProviderId });
+  const isAntigravityActive =
+    runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize
   // effect and the textarea `rows` / min/max style props. Keep as a single
   // derived constant so a later tweak (e.g. bump to 4) propagates everywhere
@@ -284,8 +276,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       hidden: false,
     }));
   const displayedPermissionMode = effectivePermissionMode === undefined ? permissionMode : effectivePermissionMode;
-  const permissionChangePending = effectivePermissionMode != null && effectivePermissionMode !== permissionMode;
-  const selectedModeDisplay = displayPermissionModes.find(m => m.value === permissionMode);
+  const permissionChangePending =
+    runtime !== 'antigravity' && effectivePermissionMode != null && effectivePermissionMode !== permissionMode;
   const currentModeDisplay = effectivePermissionMode === null ? { value: '', label: t('input.permissionModeReading'), icon: '' }
     : displayPermissionModes.find(m => m.value === displayedPermissionMode)
     // Historical Codex read-only sessions remain read-only, but are no longer
@@ -517,8 +509,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [showToolMenu, setShowToolMenu] = useState(false);
-  const modelListRef = useRef<HTMLDivElement | null>(null);
-  const selectedModelRowRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!configControlsLocked || (!showModeMenu && !showModelMenu && !showToolMenu)) return;
     const timer = window.setTimeout(() => {
@@ -582,25 +572,33 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showEffortSubmenu, setShowEffortSubmenu] = useState(false);
   const effortRowWrapRef = useRef<HTMLDivElement | null>(null);
   const effortCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // null = this surface has no reasoning-effort knob (unknown) → row hidden.
-  const managedEffort = isRuntimeBackedProvider(provider);
-  const antigravityEffortModel = runtime === 'antigravity'
-    ? (runtimeModels?.find(model => model.value === selectedModel) ?? runtimeModels?.find(model => model.isCurrent))
+  // null = this surface has no reasoning-effort knob (unknown or 0-tier Orchestrator) → row hidden.
+  const managedEffort = !isAntigravityActive && isRuntimeBackedProvider(provider);
+  const antigravityModelsNormalized = useMemo(() => {
+    const source = antigravityCatalog?.models?.length
+      ? antigravityCatalog.models
+      : runtime === 'antigravity'
+        ? (runtimeModels ?? [])
+        : [];
+    return normalizeAntigravityRuntimeModels(source);
+  }, [antigravityCatalog?.models, runtime, runtimeModels]);
+  const antigravityEffortModel = isAntigravityActive
+    ? findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)
     : undefined;
-  const effortModel = managedReasoningModel !== undefined
+  const effortModel = managedReasoningModel !== undefined && !isAntigravityActive
     ? managedReasoningModel
     : antigravityEffortModel ?? provider?.models?.find(model => model.model === (selectedModel ?? provider.primaryModel));
-  const reportedDefaultEffort = runtime === 'antigravity'
+  const reportedDefaultEffort = isAntigravityActive
     ? (reasoningEffort === REASONING_EFFORT_DEFAULT
-        ? antigravityEffortModel?.currentReasoningEffort
+        ? antigravityEffortModel?.currentReasoningEffort ?? antigravityEffortModel?.defaultReasoningEffort
         : antigravityEffortModel?.defaultReasoningEffort)
     : managedEffort ? effortModel?.defaultReasoningEffort : undefined;
   const defaultEffortLabel = reportedDefaultEffort
     ? `${t('input.reasoningDefault')} (${reportedDefaultEffort})`
     : t('input.reasoningDefault');
   const effortChoices = onReasoningEffortChange
-    ? runtime === 'antigravity'
-      ? antigravityEffortModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? null
+    ? isAntigravityActive
+      ? antigravityEffortChoicesForModel(antigravityModelsNormalized, selectedModel)
       : managedEffort
       ? (effortModel?.supportedReasoningEfforts?.map(option => option.reasoningEffort) ?? [])
       : reasoningEffortChoices(
@@ -647,14 +645,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   }, []);
   // Derive current model ID from prop or provider default — no hardcoded fallback
   // Get display name for current model (runtime-aware)
-  const currentModelName = isExternalRuntime
-    ? (runtimeModels?.find(m => m.value === selectedModel)?.displayName
-      ?? (runtime === 'antigravity' ? selectedModel || runtimeModels?.find(m => m.isCurrent)?.displayName : undefined)
-      ?? runtimeModels?.find(m => m.isDefault)?.displayName
+  const currentModelName = isAntigravityActive
+    ? (findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)?.displayName
+      ?? selectedModel
       ?? t('input.modelDefault'))
-    : (currentModelId
-      ? (provider ? getModelDisplayName(provider, currentModelId) : currentModelId)
-      : t('input.selectModel'));
+    : isExternalRuntime
+      ? (runtimeModels?.find(m => m.value === selectedModel)?.displayName
+        ?? runtimeModels?.find(m => m.isDefault)?.displayName
+        ?? t('input.modelDefault'))
+      : (currentModelId
+        ? (provider ? getModelDisplayName(provider, currentModelId) : currentModelId)
+        : t('input.selectModel'));
 
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
@@ -1029,6 +1030,13 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     clearQueryContext: () => { setAgentMentions([]); setPrimaryContext(undefined); setRequiredSystemSkill(undefined); },
     getQueryContext: () => ({ agentMentions: activeAgentSnapshots(inputValueRef.current, agentMentions), primaryContext, requiredSystemSkill }),
     getImages: () => [...images],
+    openModelMenu: () => {
+      if (showConfigLockedReason()) return;
+      setShowModelMenu(true);
+      setShowModeMenu(false);
+      setShowPlusMenu(false);
+      setShowToolMenu(false);
+    },
     clearWorkspaceBoundDraft: () => {
       // Match `@<path>` tokens that target the workspace-managed `agenteam_files/`
       // (or the legacy `myagents_files/`)
@@ -1933,11 +1941,6 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 placement="top-start"
                 className="composer-toolbar-menu-enter w-72 py-1"
               >
-                {runtime === 'antigravity' && permissionChangePending && (
-                  <p className="mx-3 border-b border-[var(--line-subtle)] py-2 text-xs text-[var(--ink-muted)]">
-                    {t('input.permissionModePendingDetail', { current: currentModeDisplay?.label, selected: selectedModeDisplay?.label })}
-                  </p>
-                )}
                 <PermissionModeMenuContent
                   items={displayPermissionModes.filter(m => !m.hidden)}
                   selectedValue={permissionMode}
@@ -2366,60 +2369,249 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 className="flex min-h-[min(332px,var(--popover-available-height,100dvh))] w-[292px] max-w-[calc(100vw-16px)] flex-col [&>[data-model-list]]:grow"
                 closeOnEscape={!showEffortSubmenu}
               >
-                {isExternalRuntime && runtimeModels ? (
-                  <div ref={modelListRef} data-model-list className="relative min-h-0 overflow-y-auto py-1">
-                    <div className="px-3 pb-0.5 pt-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]/60">
-                      {t('input.runtimeModelHeader', {
-                        runtime: runtime === 'claude-code' ? 'CLAUDE CODE' : runtime?.toUpperCase(),
-                      })}
-                    </div>
-                    {runtimeModelsError ? (
-                      <div className="flex items-start justify-between gap-2 px-3 py-2 text-sm text-[var(--ink-muted)]">
+                {(() => {
+                  const rawAvailableProviders = availableProviderIdSet
+                    ? (providers ?? []).filter(p => availableProviderIdSet.has(p.id))
+                    : (providers ?? []).filter(p => isProviderAvailable(p, apiKeys, providerVerifyStatus));
+                  const availableProviders = filterVisibleProvidersForModelMenu(rawAvailableProviders);
+
+                  const selectUnifiedModel = (providerId: string, model: string) => {
+                    if (onBuiltinModelSelect) onBuiltinModelSelect({ providerId, model });
+                    else if (onProviderChange) onProviderChange(providerId, model);
+                    else onModelChange?.(model);
+                    setShowModelMenu(false);
+                  };
+
+                  // Pure CLI-only mode (e.g. isolated external runtime surfaces without product providers):
+                  // still rendered through GroupedModelList (flat) for a single unified picker surface.
+                  const isPureExternalCatalogOnly =
+                    isExternalRuntime &&
+                    runtimeModels !== undefined &&
+                    availableProviders.length === 0 &&
+                    !antigravityCatalog;
+
+                  if (isPureExternalCatalogOnly) {
+                    const normalizedCliModels =
+                      runtime === 'antigravity'
+                        ? antigravityModelsNormalized
+                        : runtimeModels;
+                    const cliGroupId =
+                      runtime === 'antigravity'
+                        ? ANTIGRAVITY_CLI_PROVIDER_ID
+                        : runtime === 'claude-code'
+                          ? CLAUDE_CODE_CLI_PROVIDER_ID
+                          : SYSTEM_CODEX_PROVIDER_ID;
+                    const cliDefaultModel =
+                      selectedModel
+                      ?? (runtime === 'antigravity'
+                        ? normalizedCliModels.find(m => m.isCurrent ?? m.isDefault)?.value
+                        : normalizedCliModels.find(m => m.isDefault)?.value);
+                    const cliNotice = runtimeModelsError ? (
+                      <div className="flex items-start justify-between gap-2 px-2 py-2 text-sm text-[var(--ink-muted)]">
                         <span role="status">{t(selectedModel ? 'input.modelCatalogFailed' : 'input.runtimeModelCatalogFailed')}</span>
-                        {onRuntimeModelsRetry && <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={(e) => { e.stopPropagation(); onRuntimeModelsRetry(); }}>
-                          {t('input.refreshModelCatalog')}
-                        </button>}
+                        {onRuntimeModelsRetry && (
+                          <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={(e) => { e.stopPropagation(); onRuntimeModelsRetry(); }}>
+                            {t('input.refreshModelCatalog')}
+                          </button>
+                        )}
                       </div>
-                    ) : runtimeModels.length === 0 && (runtimeModelsLoading ? (
-                      <div role="status" className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--ink-muted)]">
+                    ) : normalizedCliModels.length === 0 && (runtimeModelsLoading ? (
+                      <div role="status" className="flex items-center gap-2 px-2 py-2 text-sm text-[var(--ink-muted)]">
                         <LoaderIcon aria-hidden="true" className="h-4 w-4 animate-spin" />
                         {t('input.modelCatalogLoading')}
                       </div>
                     ) : (
-                      <div className="px-3 py-2 text-sm text-[var(--ink-muted)]">{t('input.modelCatalogEmpty')}</div>
-                    ))}
-                    {runtimeModels.map(model => {
-                      const isSelected = selectedModel === model.value
-                        || (!selectedModel && (runtime === 'antigravity' ? model.isCurrent ?? model.isDefault : model.isDefault));
-                      return (
-                        <button
-                          ref={isSelected ? selectedModelRowRef : undefined}
-                          data-selected-model-row={isSelected ? '' : undefined}
-                          key={model.value}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onModelChange?.(model.value);
-                            setShowModelMenu(false);
-                          }}
-                          className={`w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors ${
-                            isSelected
-                              ? 'bg-[var(--accent)]/10 font-medium text-[var(--accent)]'
-                              : 'text-[var(--ink)] hover:bg-[var(--hover-bg)]'
-                          }`}
-                        >
-                          {model.displayName}
-                        </button>
-                      );
-                    })}
-                    <ModelSelectionScrollSync listRef={modelListRef} selectedRowRef={selectedModelRowRef}
-                      selectionKey={`${runtime ?? 'external'}:${selectedModel ?? 'default'}`} modelSource={runtimeModels} />
-                  </div>
-                ) : (() => {
-                  const availableProviders = availableProviderIdSet
-                    ? (providers ?? []).filter(p => availableProviderIdSet.has(p.id))
-                    : (providers ?? []).filter(p => isProviderAvailable(p, apiKeys, providerVerifyStatus));
-                  if (availableProviders.length === 0) {
+                      <div className="px-2 py-2 text-sm text-[var(--ink-muted)]">{t('input.modelCatalogEmpty')}</div>
+                    ));
+                    const cliGroup: ModelListGroup = {
+                      id: cliGroupId,
+                      name: t('input.runtimeModelHeader', {
+                        runtime: runtime === 'claude-code' ? 'CLAUDE CODE' : runtime?.toUpperCase(),
+                      }),
+                      notice: cliNotice,
+                      models: normalizedCliModels.map(model => ({
+                        id: model.value,
+                        name: model.displayName,
+                        select: () => {
+                          onModelChange?.(model.value);
+                          setShowModelMenu(false);
+                        },
+                      })),
+                    };
+                    return (
+                      <GroupedModelList
+                        flat
+                        onDismiss={dismissModelMenuLayer}
+                        selectedGroupId={cliGroupId}
+                        selectedModelId={cliDefaultModel}
+                        groups={[cliGroup]}
+                      />
+                    );
+                  }
+
+                  // Unified GroupedModelList: merges Product providers + official Antigravity CLI
+                  // (+ current external CLI group when on system Codex / Claude Code).
+                  const groups: ModelListGroup[] = providerModelGroups(
+                    availableProviders,
+                    (providerId, model) => {
+                      if (onBuiltinModelSelect) onBuiltinModelSelect({ providerId, model });
+                      else if (provider?.id !== providerId) onProviderChange?.(providerId, model);
+                      else onModelChange?.(model);
+                      setShowModelMenu(false);
+                    },
+                    true,
+                    p => ({
+                      badge: isProviderWarning(p, apiKeys, providerVerifyStatus) && (
+                        <Tip label={t('input.providerWarning')} position="bottom">
+                          <AlertIcon className="h-3 w-3 shrink-0 text-[var(--warning)]" />
+                        </Tip>
+                      ),
+                      notice: isRuntimeBackedProvider(p) && (p.models.length === 0 || managedCodexModelCatalogStatus === 'error') && (
+                        <div className="px-2 py-2 text-xs text-[var(--ink-muted)]" role="status">
+                          {t(managedCodexModelCatalogStatus === 'loading' ? 'input.modelCatalogLoading'
+                            : managedCodexModelCatalogStatus === 'error' ? 'input.modelCatalogFailed' : 'input.modelCatalogEmpty')}
+                          {onRefreshProviders && managedCodexModelCatalogStatus !== 'loading' && (
+                            <button type="button" className="ml-2 text-[var(--accent)]" onClick={() => onRefreshProviders()}>
+                              {t('input.refreshModelCatalog')}
+                            </button>
+                          )}
+                        </div>
+                      ),
+                    }),
+                  );
+
+                  // Include current system-CLI catalog when active on Claude Code or system Codex.
+                  if (isExternalRuntime && (runtime === 'claude-code' || runtime === 'codex') && runtimeModels) {
+                    const cliGroupId = runtime === 'claude-code' ? CLAUDE_CODE_CLI_PROVIDER_ID : SYSTEM_CODEX_PROVIDER_ID;
+                    const cliGroupName = runtime === 'claude-code' ? 'Claude Code' : 'Codex CLI';
+                    if (!groups.some(g => g.id === cliGroupId)) {
+                      groups.unshift({
+                        id: cliGroupId,
+                        name: cliGroupName,
+                        notice: runtimeModelsError ? (
+                          <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                            <span role="status">{t(selectedModel ? 'input.modelCatalogFailed' : 'input.runtimeModelCatalogFailed')}</span>
+                            {onRuntimeModelsRetry && (
+                              <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={(e) => { e.stopPropagation(); onRuntimeModelsRetry(); }}>
+                                {t('input.refreshModelCatalog')}
+                              </button>
+                            )}
+                          </div>
+                        ) : runtimeModels.length === 0 && runtimeModelsLoading ? (
+                          <div role="status" className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+                            <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                            {t('input.modelCatalogLoading')}
+                          </div>
+                        ) : undefined,
+                        models: runtimeModels.map(model => ({
+                          id: model.value,
+                          name: model.displayName,
+                          select: () => selectUnifiedModel(cliGroupId, model.value),
+                        })),
+                      });
+                    }
+                  }
+
+                  // Official local Antigravity CLI group (strictly 4 minimal readiness states).
+                  // When `not_installed`, hidden completely (zero placeholder, zero noise).
+                  const effectiveAgyCatalog = antigravityCatalog;
+                  if (effectiveAgyCatalog && effectiveAgyCatalog.readiness !== 'not_installed') {
+                    if (effectiveAgyCatalog.readiness === 'protocol_outdated') {
+                      groups.push({
+                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                        name: 'Antigravity',
+                        collapsible: false,
+                        models: [],
+                        headerAction: (
+                          <>
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--warning)]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                              {t('input.antigravityStatus.needsUpdate')}
+                            </span>
+                            {effectiveAgyCatalog.onUpdate && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setShowModelMenu(false);
+                                  effectiveAgyCatalog.onUpdate?.();
+                                }}
+                                className="rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                              >
+                                {t('input.antigravityStatus.updateAction')}
+                              </button>
+                            )}
+                          </>
+                        ),
+                      });
+                    } else if (effectiveAgyCatalog.readiness === 'auth_required') {
+                      groups.push({
+                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                        name: 'Antigravity',
+                        models: [],
+                        badge: (
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                        ),
+                        notice: (
+                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+                            <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                              {t('input.antigravityStatus.notLoggedIn')}
+                            </span>
+                            {effectiveAgyCatalog.onLogin && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setShowModelMenu(false);
+                                  effectiveAgyCatalog.onLogin?.();
+                                }}
+                                className="shrink-0 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+                              >
+                                {t('input.antigravityStatus.loginAction')}
+                              </button>
+                            )}
+                          </div>
+                        ),
+                      });
+                    } else {
+                      const agyLoading = effectiveAgyCatalog.loading && antigravityModelsNormalized.length === 0;
+                      const agyError = effectiveAgyCatalog.error && antigravityModelsNormalized.length === 0;
+                      groups.push({
+                        id: ANTIGRAVITY_CLI_PROVIDER_ID,
+                        name: 'Antigravity',
+                        notice: agyError ? (
+                          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+                            <span>{t('input.runtimeModelCatalogFailed')}</span>
+                            {effectiveAgyCatalog.onRetry && (
+                              <button
+                                type="button"
+                                className="shrink-0 text-[var(--accent)] hover:underline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  effectiveAgyCatalog.onRetry?.();
+                                }}
+                              >
+                                {t('input.refreshModelCatalog')}
+                              </button>
+                            )}
+                          </div>
+                        ) : agyLoading ? (
+                          <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+                            <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                            {t('input.modelCatalogLoading')}
+                          </div>
+                        ) : undefined,
+                        models: antigravityModelsNormalized.map(model => ({
+                          id: model.value,
+                          name: model.displayName,
+                          select: () => selectUnifiedModel(ANTIGRAVITY_CLI_PROVIDER_ID, model.value),
+                        })),
+                      });
+                    }
+                  }
+
+                  if (groups.length === 0) {
                     return (
                       <div data-model-list>
                         <button
@@ -2438,32 +2630,30 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                       </div>
                     );
                   }
+
+                  const resolvedSelectedGroupId =
+                    activeProviderGroupId
+                    ?? (runtime === 'antigravity'
+                      ? ANTIGRAVITY_CLI_PROVIDER_ID
+                      : runtime === 'claude-code'
+                        ? CLAUDE_CODE_CLI_PROVIDER_ID
+                        : runtime === 'codex' && isExternalRuntime
+                          ? SYSTEM_CODEX_PROVIDER_ID
+                          : provider?.id);
+                  const resolvedSelectedModelId =
+                    resolvedSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID
+                      ? findAntigravityRuntimeModel(antigravityModelsNormalized, selectedModel)?.value ?? selectedModel
+                      : isExternalRuntime
+                        ? selectedModel
+                        : currentModelId;
+
                   return (
-                    <GroupedModelList onDismiss={dismissModelMenuLayer}
-                      selectedGroupId={provider?.id} selectedModelId={currentModelId}
-                      groups={providerModelGroups(availableProviders, (providerId, model) => {
-                        if (onBuiltinModelSelect) onBuiltinModelSelect({ providerId, model });
-                        else if (provider?.id !== providerId) onProviderChange?.(providerId, model);
-                        else onModelChange?.(model);
-                        setShowModelMenu(false);
-                      }, true, p => ({
-                        badge: isProviderWarning(p, apiKeys, providerVerifyStatus) && (
-                          <Tip label={t('input.providerWarning')} position="bottom">
-                            <AlertIcon className="h-3 w-3 shrink-0 text-[var(--warning)]" />
-                          </Tip>
-                        ),
-                        notice: isRuntimeBackedProvider(p) && (p.models.length === 0 || managedCodexModelCatalogStatus === 'error') && (
-                          <div className="px-2 py-2 text-xs text-[var(--ink-muted)]" role="status">
-                            {t(managedCodexModelCatalogStatus === 'loading' ? 'input.modelCatalogLoading'
-                              : managedCodexModelCatalogStatus === 'error' ? 'input.modelCatalogFailed' : 'input.modelCatalogEmpty')}
-                            {onRefreshProviders && managedCodexModelCatalogStatus !== 'loading' && (
-                              <button type="button" className="ml-2 text-[var(--accent)]" onClick={() => onRefreshProviders()}>
-                                {t('input.refreshModelCatalog')}
-                              </button>
-                            )}
-                          </div>
-                        ),
-                      }))} />
+                    <GroupedModelList
+                      onDismiss={dismissModelMenuLayer}
+                      selectedGroupId={resolvedSelectedGroupId}
+                      selectedModelId={resolvedSelectedModelId}
+                      groups={groups}
+                    />
                   );
                 })()}
 
@@ -2521,7 +2711,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                       >
                         {[REASONING_EFFORT_DEFAULT, ...effortChoices].map(level => {
                           const isSelected = reasoningEffort === level;
-                          const description = managedEffort || runtime === 'antigravity'
+                          const description = managedEffort || isAntigravityActive
                             ? effortModel?.supportedReasoningEfforts?.find(option => option.reasoningEffort === level)?.description ?? ''
                             : REASONING_EFFORT_DESCRIPTIONS[level] ?? '';
                           return (

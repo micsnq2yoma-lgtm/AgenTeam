@@ -39,6 +39,7 @@ import CronTaskSettingsModal, {
 import LauncherInputContextRow from './LauncherInputContextRow';
 import LauncherRuntimeToolbarControl from './LauncherRuntimeToolbarControl';
 import type { RuntimeDetections } from '../../../shared/types/runtime';
+import type { AntigravityCatalogView } from '@/utils/antigravityCatalog';
 import { useToast } from '@/components/Toast';
 import { track } from '@/analytics';
 import { useFileDropZone } from '@/hooks/useFileDropZone';
@@ -128,6 +129,8 @@ interface BrandSectionProps {
   runtimeModelsLoading?: boolean;
   runtimeModelsError?: boolean;
   onRuntimeModelsRetry?: () => void;
+  antigravityCatalog?: AntigravityCatalogView | null;
+  activeProviderGroupId?: string;
   runtimePermissionModes?: RuntimePermissionMode[];
   // PRD 0.2.7 Phase F: runtime selector lives in the row below the input
   // when permitted by the build distribution. Caller provides the
@@ -210,6 +213,8 @@ export default memo(function BrandSection({
   runtimeModelsLoading,
   runtimeModelsError,
   onRuntimeModelsRetry,
+  antigravityCatalog,
+  activeProviderGroupId,
   runtimePermissionModes,
   runtimeSelectorAvailable,
   runtimeDetections,
@@ -573,6 +578,8 @@ export default memo(function BrandSection({
                 runtimeModelsLoading={runtimeModelsLoading}
                 runtimeModelsError={runtimeModelsError}
                 onRuntimeModelsRetry={onRuntimeModelsRetry}
+                antigravityCatalog={antigravityCatalog}
+                activeProviderGroupId={activeProviderGroupId}
                 runtimePermissionModes={runtimePermissionModes}
                 /* Project lives in the composer's context header (first row
                  * inside the frame); runtime sits in the toolbar after Tools. */

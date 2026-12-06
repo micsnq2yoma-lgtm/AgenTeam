@@ -317,6 +317,16 @@
     "apiKeyPlaceholder": "输入 API Key",
     "noEnabledTitle": "没有已启用的供应商",
     "noEnabledDescription": "打开“启用和排序”重新启用供应商。",
+    "antigravityCli": {
+      "notInstalled": "未安装",
+      "install": "安装",
+      "needsUpdate": "需更新",
+      "update": "更新",
+      "notLoggedIn": "未登录",
+      "login": "登录",
+      "ready": "已就绪",
+      "refresh": "刷新状态"
+    },
     "verifyPending": "待验证",
     "reverify": "重新验证",
     "verified": "已验证",
