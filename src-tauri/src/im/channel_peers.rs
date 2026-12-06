@@ -1,20 +1,26 @@
-//! Read projection of Channel membership and existing Session bindings.
-//! A configured identity is visible before it has a routable conversation.
-use crate::im::{
+//! Read projection of an Agent's IM Channels and their known conversation peers.
+//! Used by Task Center notification destination pickers.
+use super::{
     access::AccessMode,
     channel_messaging::{binding_target, ChannelCapability},
+    config_store::read_agent_configs_from_disk,
+    health,
     platform_capabilities::supports_access_control,
+    router::SessionRouter,
     types::{
-        ChannelConfigRust, GroupPermissionStatus, ImActiveSession, ImPlatform, ImSourceType,
-        PeerSessionHistory,
+        AgentConfigRust, ChannelConfigRust, GroupPermissionStatus, ImActiveSession, ImHealthState,
+        ImPlatform, ImSourceType, ImStatus, PeerSessionHistory,
     },
+    HealthManager, ManagedAgents,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::Mutex;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Peer {
+struct ChannelPeer {
     id: String,
     session_key: Option<String>,
     source_type: ImSourceType,
@@ -22,8 +28,54 @@ pub(super) struct Peer {
     name: Option<String>,
     session_id: Option<String>,
     session_ids: Vec<String>,
-    has_profile: bool,
     access: Option<&'static str>,
+}
+
+fn agent_config(id: &str) -> Result<AgentConfigRust, String> {
+    read_agent_configs_from_disk()
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| "Agent workspace unavailable".to_string())
+}
+
+fn read_health(agent: &str, channel: &str) -> Result<ImHealthState, String> {
+    match std::fs::read_to_string(health::agent_channel_health_path(agent, channel)) {
+        Ok(text) => serde_json::from_str(crate::utils::bom::strip_bom(&text))
+            .map_err(|e| format!("Channel state is unreadable: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ImHealthState::default()),
+        Err(e) => Err(format!("Cannot read Channel state: {e}")),
+    }
+}
+
+struct LiveChannel {
+    router: Arc<Mutex<SessionRouter>>,
+    health: Arc<HealthManager>,
+}
+
+async fn live_channel(agents: &ManagedAgents, agent: &str, channel: &str) -> Option<LiveChannel> {
+    let guard = agents.lock().await;
+    let bot = &guard.get(agent)?.channels.get(channel)?.bot_instance;
+    Some(LiveChannel {
+        router: bot.router.clone(),
+        health: bot.health.clone(),
+    })
+}
+
+/// Names the operator already gave this peer in the Channel's access settings.
+fn configured_peer_name(
+    channel: &ChannelConfigRust,
+    source_type: &ImSourceType,
+    source_id: &str,
+) -> Option<String> {
+    let name = match source_type {
+        ImSourceType::Group => channel
+            .group_permissions
+            .iter()
+            .find(|group| group.group_id == source_id)
+            .map(|group| group.group_name.clone()),
+        _ => channel.user_display_names.get(source_id).cloned(),
+    };
+    name.filter(|name| !name.trim().is_empty())
 }
 
 // Only existing adapter address contracts can bridge legacy records without
@@ -112,12 +164,11 @@ fn access(
     }
 }
 
-pub(super) fn project(
+fn project_peers(
     channel: &ChannelConfigRust,
     current: Vec<ImActiveSession>,
     history: Vec<PeerSessionHistory>,
-    team_ai: bool,
-) -> Vec<Peer> {
+) -> Vec<ChannelPeer> {
     let mut history: BTreeMap<_, _> = history
         .into_iter()
         .map(|p| (p.session_key.clone(), p))
@@ -143,7 +194,7 @@ pub(super) fn project(
             entry.session_ids.push(active.session_id.clone());
         }
     }
-    let mut peers: BTreeMap<String, Peer> = BTreeMap::new();
+    let mut peers: BTreeMap<String, ChannelPeer> = BTreeMap::new();
     let mut represented_users = Vec::new();
     for peer in history.into_values() {
         let active = current.iter().find(|p| p.session_key == peer.session_key);
@@ -175,14 +226,14 @@ pub(super) fn project(
             format!("chat:{}", peer.source_id)
         };
         let configured_name = if peer.source_type == ImSourceType::Group {
-            super::configured_peer_name(channel, &peer.source_type, &peer.source_id)
+            configured_peer_name(channel, &peer.source_type, &peer.source_id)
         } else {
             configured_users
                 .iter()
-                .find_map(|id| super::configured_peer_name(channel, &peer.source_type, id))
+                .find_map(|id| configured_peer_name(channel, &peer.source_type, id))
                 .or_else(|| {
                     user.as_deref()
-                        .and_then(|id| super::configured_peer_name(channel, &peer.source_type, id))
+                        .and_then(|id| configured_peer_name(channel, &peer.source_type, id))
                 })
         };
         let name = active
@@ -195,14 +246,12 @@ pub(super) fn project(
                     && name != &peer.source_id
                     && Some(name.as_str()) != user.as_deref()
             });
-        // Separate historical routing addresses retain their own action scope.
-        // Do not combine their Session IDs under an unrelated Router key.
         let identity = if peers.contains_key(&identity) {
             format!("{identity}\0{}", peer.session_key)
         } else {
             identity
         };
-        let next = Peer {
+        let next = ChannelPeer {
             id: identity.clone(),
             access: access(
                 channel,
@@ -211,7 +260,6 @@ pub(super) fn project(
                 user.as_deref(),
                 peer.user_username.as_deref(),
             ),
-            has_profile: team_ai && channel.peer_profiles.contains_key(&peer.session_key),
             session_key: Some(peer.session_key),
             source_type: peer.source_type,
             source_id: peer.source_id,
@@ -227,34 +275,91 @@ pub(super) fn project(
                 continue;
             }
             let id = format!("private:{user}");
-            peers.entry(id.clone()).or_insert_with(|| Peer {
+            peers.entry(id.clone()).or_insert_with(|| ChannelPeer {
                 id,
                 session_key: None,
                 source_type: ImSourceType::Private,
                 source_id: user.clone(),
-                name: super::configured_peer_name(channel, &ImSourceType::Private, user),
+                name: configured_peer_name(channel, &ImSourceType::Private, user),
                 session_id: None,
                 session_ids: Vec::new(),
-                has_profile: false,
                 access: access(channel, &ImSourceType::Private, user, Some(user), None),
             });
         }
         for group in &channel.group_permissions {
             let id = format!("group:{}", group.group_id);
-            peers.entry(id.clone()).or_insert_with(|| Peer {
+            peers.entry(id.clone()).or_insert_with(|| ChannelPeer {
                 id,
                 session_key: None,
                 source_type: ImSourceType::Group,
                 source_id: group.group_id.clone(),
-                name: super::configured_peer_name(channel, &ImSourceType::Group, &group.group_id),
+                name: configured_peer_name(channel, &ImSourceType::Group, &group.group_id),
                 session_id: None,
                 session_ids: Vec::new(),
-                has_profile: false,
                 access: access(channel, &ImSourceType::Group, &group.group_id, None, None),
             });
         }
     }
     peers.into_values().collect()
+}
+
+/// Enumerate configured IM Channels and their known conversation peers for an Agent.
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn cmd_im_channel_peers(
+    agentState: tauri::State<'_, ManagedAgents>,
+    agentId: String,
+) -> Result<Value, String> {
+    let cfg = agent_config(&agentId)?;
+    let mut channels = Vec::new();
+    for channel in &cfg.channels {
+        let live = live_channel(agentState.inner(), &agentId, &channel.id).await;
+        let state = if let Some(live) = &live {
+            Ok(live.health.get_state().await)
+        } else {
+            read_health(&agentId, &channel.id)
+        };
+        let mut row = json!({
+            "channelId": channel.id,
+            "platform": channel.channel_type.to_string(),
+            "name": channel.name,
+            "enabled": channel.enabled,
+            "setupCompleted": !channel.is_setup_incomplete(),
+            "online": false,
+            "status": "stopped",
+            "peers": []
+        });
+        match state {
+            Err(error) => {
+                row["loadError"] = json!(error);
+                row["peers"] = json!(project_peers(channel, Vec::new(), Vec::new()));
+            }
+            Ok(state) => {
+                let running = live.is_some();
+                row["online"] = json!(
+                    running
+                        && channel.enabled
+                        && !channel.is_setup_incomplete()
+                        && matches!(state.status, ImStatus::Online)
+                );
+                let (current, history) = if let Some(live) = live {
+                    let router = live.router.lock().await;
+                    (router.active_sessions(), router.peer_history())
+                } else {
+                    (state.active_sessions, state.peer_session_history)
+                };
+                row["status"] = if running {
+                    json!(state.status)
+                } else {
+                    json!("stopped")
+                };
+                row["error"] = json!(state.error_message);
+                row["peers"] = json!(project_peers(channel, current, history));
+            }
+        }
+        channels.push(row);
+    }
+    Ok(json!({ "channels": channels }))
 }
 
 #[cfg(test)]
@@ -263,17 +368,40 @@ mod tests {
     use serde_json::{json, Value};
 
     fn config() -> ChannelConfigRust {
-        serde_json::from_value(json!({"id":"c", "type":"feishu", "enabled":true,
-            "allowedUsers":["ou_user"], "userDisplayNames":{"ou_user":"New user"},
-            "groupPermissions":[{"groupId":"oc_group", "groupName":"New group", "platform":"feishu", "status":"pending", "discoveredAt":"t"}]})).unwrap()
+        serde_json::from_value(json!({
+            "id": "c",
+            "type": "feishu",
+            "enabled": true,
+            "allowedUsers": ["ou_user"],
+            "userDisplayNames": { "ou_user": "New user" },
+            "groupPermissions": [{
+                "groupId": "oc_group",
+                "groupName": "New group",
+                "platform": "feishu",
+                "status": "pending",
+                "discoveredAt": "t"
+            }]
+        }))
+        .unwrap()
     }
+
     fn history(kind: &str, id: &str, user: Option<&str>) -> PeerSessionHistory {
-        serde_json::from_value(json!({"sessionKey":format!("agent:a:feishu:{kind}:{id}"), "sourceType":kind,
-            "sourceId":id, "sourceDisplayName":null, "userId":user, "workspacePath":"/synthetic", "sessionIds":["old-session"]})).unwrap()
+        serde_json::from_value(json!({
+            "sessionKey": format!("agent:a:feishu:{kind}:{id}"),
+            "sourceType": kind,
+            "sourceId": id,
+            "sourceDisplayName": null,
+            "userId": user,
+            "workspacePath": "/synthetic",
+            "sessionIds": ["old-session"]
+        }))
+        .unwrap()
     }
+
     fn rows(channel: &ChannelConfigRust, history: Vec<PeerSessionHistory>) -> Value {
-        serde_json::to_value(project(channel, Vec::new(), history, true)).unwrap()
+        serde_json::to_value(project_peers(channel, Vec::new(), history)).unwrap()
     }
+
     #[test]
     fn binding_and_group_discovery_are_visible_before_a_session_exists() {
         let value = rows(&config(), Vec::new());
@@ -288,6 +416,7 @@ mod tests {
             assert_eq!(peer["sessionIds"], json!([]));
         }
     }
+
     #[test]
     fn observed_private_sender_joins_configuration_to_a_distinct_delivery_chat() {
         let value = rows(
@@ -301,6 +430,7 @@ mod tests {
         assert_eq!(value[1]["name"], "New user");
         assert_eq!(value[1]["sessionIds"], json!(["old-session"]));
     }
+
     #[test]
     fn old_native_feishu_history_never_guesses_a_sender_from_a_chat_id_or_name() {
         let value = rows(&config(), vec![history("private", "oc_p2p", None)]);
@@ -308,21 +438,29 @@ mod tests {
         assert_eq!(value[0]["id"], "chat:oc_p2p");
         assert!(value[2]["sessionKey"].is_null());
     }
+
     #[test]
     fn current_and_old_group_sessions_share_one_permission_row() {
         let channel = config();
         let old = history("group", "oc_group", None);
         let current: ImActiveSession = serde_json::from_value(json!({
-            "sessionKey":old.session_key,"sessionId":"current","sourceType":"group","sourceId":"oc_group",
-            "workspacePath":"/synthetic","messageCount":0,"metadataIndexed":true,"lastActive":"t"
-        })).unwrap();
-        let value =
-            serde_json::to_value(project(&channel, vec![current], vec![old], true)).unwrap();
+            "sessionKey": old.session_key,
+            "sessionId": "current",
+            "sourceType": "group",
+            "sourceId": "oc_group",
+            "workspacePath": "/synthetic",
+            "messageCount": 0,
+            "metadataIndexed": true,
+            "lastActive": "t"
+        }))
+        .unwrap();
+        let value = serde_json::to_value(project_peers(&channel, vec![current], vec![old])).unwrap();
         assert_eq!(value.as_array().unwrap().len(), 2);
         assert_eq!(value[0]["access"], "pending");
         assert_eq!(value[0]["sessionId"], "current");
         assert_eq!(value[0]["sessionIds"], json!(["old-session", "current"]));
     }
+
     #[test]
     fn open_and_blocked_groups_do_not_request_approval() {
         let mut channel = config();
@@ -331,15 +469,7 @@ mod tests {
         channel.access.blocked_group_ids.push("oc_group".into());
         assert_eq!(rows(&channel, vec![])[0]["access"], "blocked");
     }
-    #[test]
-    fn rejecting_discovery_removes_only_the_request_not_session_history() {
-        let mut channel = config();
-        channel.group_permissions.clear();
-        assert_eq!(rows(&channel, vec![]).as_array().unwrap().len(), 1);
-        let retained = rows(&channel, vec![history("group", "oc_group", None)]);
-        assert_eq!(retained[0]["sessionIds"], json!(["old-session"]));
-        assert!(retained[0]["access"].is_null());
-    }
+
     #[test]
     fn legacy_user_address_contracts_and_telegram_aliases_do_not_duplicate_users() {
         let mut channel = config();

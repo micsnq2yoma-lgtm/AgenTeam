@@ -3,7 +3,6 @@ import { selectUsableAgentWorkspaceRecords } from '../../../shared/agentWorkspac
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
-  AtIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
@@ -234,9 +233,6 @@ interface GlobalSidebarProps {
   /** 智能体团队: the pixel office of every project. */
   onOpenTeamOffice?: () => void;
   onCreateTask: () => void;
-  onOpenTeamAi?: () => void;
-  newAgentPurpose?: Project['purpose'];
-  onTeamAiCreated?: (project: Project) => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -471,9 +467,6 @@ export default memo(function GlobalSidebar({
   onOpenTaskCenter,
   onOpenTeamOffice,
   onCreateTask,
-  onOpenTeamAi,
-  newAgentPurpose,
-  onTeamAiCreated,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -826,8 +819,7 @@ export default memo(function GlobalSidebar({
 
   const handleNewAgentCreated = useCallback((project: Project) => {
     setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
-    if (project.purpose === 'team-ai') onTeamAiCreated?.(project);
-  }, [onTeamAiCreated]);
+  }, []);
 
   // The created-row flash is a one-shot cue; clear it after the CSS animation.
   useEffect(() => {
@@ -1267,16 +1259,6 @@ export default memo(function GlobalSidebar({
               </span>
             )}
           </div>
-
-          {config.teamAiPanelEnabled === true && onOpenTeamAi && (
-            <SidebarNavButton
-              expanded={expanded}
-              active={activeView === 'teamai'}
-              icon={<AtIcon className="h-4 w-4" />}
-              label={t('tabs.teamAi')}
-              onClick={() => onOpenTeamAi()}
-            />
-          )}
         </nav>
 
         {expanded && <div className="mx-3 mb-3 mt-4 h-px shrink-0 bg-[var(--line)]" aria-hidden="true" data-global-sidebar-divider />}
@@ -1468,7 +1450,6 @@ export default memo(function GlobalSidebar({
 
       {newAgentPanelOpen && (
         <NewAgentPanel
-          purpose={newAgentPurpose}
           onClose={() => {
             onNewAgentPanelOpenChange(false);
             // Launcher-opened panels never registered an origin; only restore ours.

@@ -33,7 +33,7 @@ pub mod runtime_change;
 pub(crate) mod session_commands;
 pub(crate) mod session_delivery;
 pub(crate) mod state;
-pub(crate) mod team_ai;
+pub(crate) mod channel_peers;
 pub mod telegram;
 pub mod types;
 mod util;

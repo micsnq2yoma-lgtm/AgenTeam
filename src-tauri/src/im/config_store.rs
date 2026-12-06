@@ -113,8 +113,6 @@ pub(super) struct PartialProjectEntry {
     pub(super) hidden: Option<bool>,
     #[serde(default)]
     pub(super) internal: Option<bool>,
-    #[serde(default)]
-    pub(super) purpose: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -640,7 +638,7 @@ pub(super) fn move_channel_between_agents_in_value(
         }
     }
 
-    // Drop source-scoped Team AI peerProfiles and defaultSessionId; keep all channel transport/access/delivery config
+    // Drop legacy peerProfiles and defaultSessionId; keep all channel transport/access/delivery config
     let mut moved_channel = channel_entry;
     if let Some(obj) = moved_channel.as_object_mut() {
         obj.remove("peerProfiles");
@@ -660,18 +658,6 @@ pub(super) fn move_channel_between_agents_in_value(
     target_arr.push(moved_channel);
 
     Ok(())
-}
-
-/// Team AI is a Project usage classification; an ambiguous Agent claim is not Team AI.
-pub(super) fn agent_is_team_ai(agent_id: &str) -> bool {
-    agent_is_team_ai_in(&read_projects_for_agent_projection(), agent_id)
-}
-
-fn agent_is_team_ai_in(projects: &[PartialProjectEntry], agent_id: &str) -> bool {
-    let mut claims = projects
-        .iter()
-        .filter(|project| project.agent_id.as_deref() == Some(agent_id));
-    matches!((claims.next(), claims.next()), (Some(project), None) if project.purpose.as_deref() == Some("team-ai"))
 }
 
 fn agent_claim_conflict(projects: &[PartialProjectEntry], agent_id: &str) -> Option<String> {
@@ -1305,21 +1291,6 @@ fn find_missing_startable_agent_channels(
 mod workspace_projection_tests {
     use super::*;
     use crate::mcp_selection::normalize_mcp_selection_field;
-
-    #[test]
-    fn team_ai_requires_one_unambiguous_project_with_team_ai_purpose() {
-        let projects: Vec<PartialProjectEntry> = serde_json::from_value(serde_json::json!([
-            {"id":"p1", "agentId":"team", "path":"/t", "purpose":"team-ai"},
-            {"id":"p2", "agentId":"plain", "path":"/p"},
-            {"id":"p3", "agentId":"dup", "path":"/d1", "purpose":"team-ai"},
-            {"id":"p4", "agentId":"dup", "path":"/d2"}
-        ]))
-        .unwrap();
-        assert!(agent_is_team_ai_in(&projects, "team"));
-        assert!(!agent_is_team_ai_in(&projects, "plain"));
-        assert!(!agent_is_team_ai_in(&projects, "dup"));
-        assert!(!agent_is_team_ai_in(&projects, "missing"));
-    }
 
     #[test]
     fn unbound_channel_scope_uses_project_agent_not_legacy_workspace_aliases() {

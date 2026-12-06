@@ -2421,19 +2421,16 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     }
 
                     if command == Some("/help") {
-                        let (client, session_id, team_ai) = {
+                        let (client, session_id) = {
                             let router = router_clone.lock().await;
                             (router.http_client().clone(), router.get_peer_session(&session_key)
-                                .filter(|peer| peer.metadata_indexed).map(|peer| peer.session_id.clone()),
-                             router.channel_owner().is_some_and(|(agent, _)| super::config_store::agent_is_team_ai(agent)))
+                                .filter(|peer| peer.metadata_indexed).map(|peer| peer.session_id.clone()))
                         };
                         let model_line = model_commands::model_help_line(&client, &manager_clone, session_id.as_deref()).await;
-                        // Team AI peers own their settings; ordinary Agents keep updating Agent defaults.
-                        let (new_line, select_line) = if team_ai {
-                            ("开始新对话，历史仍保留", "选择模型，之后这个私聊的新对话也会使用")
-                        } else {
-                            ("使用最新 Agent 默认设置开始新对话，历史仍保留", "选择模型，并更新 Agent 默认设置")
-                        };
+                        let (new_line, select_line) = (
+                            "使用最新 Agent 默认设置开始新对话，历史仍保留",
+                            "选择模型，并更新 Agent 默认设置",
+                        );
                         let mut help = format!(
                             "📖 私聊命令\n\n直接发送消息即可开始对话。\n\n\
                              /new — {new_line}\n\
@@ -2475,8 +2472,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         };
                         let _peer_guard = peer_lock.lock().await;
                         let runtime = runtime_for_loop.read().await.clone();
-                        let (client, workspace, owner) = { let router = router_clone.lock().await; (router.http_client().clone(), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path()), router.channel_owner().map(|(a, c)| (a.to_string(), c.to_string()))) };
-                        let result = match super::team_ai::birth_for_peer(&client, &manager_clone, &workspace.to_string_lossy(), owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())), &session_key).await {
+                        let (client, workspace) = { let router = router_clone.lock().await; (router.http_client().clone(), router.peer_session_workspace(&session_key).unwrap_or_else(|| router.default_workspace_path())) };
+                        let result = match model_commands::birth_im_session(&client, &manager_clone, &workspace.to_string_lossy()).await {
                             Ok(target_id) => rotate_peer_binding_for_new_command(&session_key, &runtime, &router_clone, &health_clone, &manager_clone, &target_id, &im_consumers_for_loop).await,
                             Err(error) => Err(error),
                         };

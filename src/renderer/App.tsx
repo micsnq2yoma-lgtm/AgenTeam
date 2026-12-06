@@ -416,7 +416,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   // Owned by GlobalSidebar (which renders the single New Agent panel); lifted
   // here so launcher entry points open that same instance.
   const [newAgentPanelOpen, setNewAgentPanelOpen] = useState(false);
-  const [newAgentPurpose, setNewAgentPurpose] = useState<Project['purpose']>();
   // Toast (ref-stabilized per react_stability_rules.md)
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -3539,7 +3538,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   // The composer + menu asks for the same 新建项目 panel the sidebar opens.
   useEffect(() => {
     const handleOpenNewProject = () => {
-      setNewAgentPurpose(undefined);
       setNewAgentPanelOpen(true);
     };
     window.addEventListener(CUSTOM_EVENTS.OPEN_NEW_PROJECT, handleOpenNewProject);
@@ -4657,8 +4655,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       taskcenter: taskCenterBinding,
       agentnetwork: { onOpenSettings: () => void handleOpenSettings('agent-network') },
       bots: null,
-      teamai: { onCreate: () => { setNewAgentPurpose('team-ai'); setNewAgentPanelOpen(true); }, onOpenSession: handleOpenSidebarSession,
-        onSelectProject: (tabId, projectId) => tabWorkspaceController.update(tabId, 'teamai', tab => ({ ...tab, projectId })) },
       record: recordBinding,
       teamoffice: {
         onOpenEmployee: handleOpenSidebarSession,
@@ -4674,7 +4670,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       launcherBinding,
       recordBinding,
       settingsBinding,
-      tabWorkspaceController,
       taskCenterBinding,
     ],
   );
@@ -4686,9 +4681,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         <div className="flex h-screen bg-[var(--paper)]" data-app-shell>
           <GlobalSidebar
             newAgentPanelOpen={newAgentPanelOpen}
-            newAgentPurpose={newAgentPurpose}
-            onTeamAiCreated={project => tabWorkspaceController.open('teamai', { title: t('tabs.teamAi'), projectId: project.id })}
-            onNewAgentPanelOpenChange={(open) => { setNewAgentPanelOpen(open); if (!open) setNewAgentPurpose(undefined); }}
+            onNewAgentPanelOpenChange={setNewAgentPanelOpen}
             tabs={tabs}
             activeTab={activeTab}
             activeWorkspacePath={activeWorkspacePath}
@@ -4696,7 +4689,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onNewTab={handleSidebarNewChat}
             onOpenTaskCenter={handleOpenTaskCenter}
             onCreateTask={handleSidebarCreateTask}
-            onOpenTeamAi={() => tabWorkspaceController.open('teamai', { title: t('tabs.teamAi') })}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
             onOpenBots={handleOpenBots}
             onOpenCapabilities={handleOpenCapabilities}

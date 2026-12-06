@@ -23,7 +23,7 @@ vi.mock("react-i18next", () => ({
           : key,
   }),
 }));
-vi.mock("@/features/team-ai/client", () => ({ teamChannels: loadPeers }));
+vi.mock("@/config/services/imChannelPeersService", () => ({ fetchImChannelPeers: loadPeers }));
 vi.mock("@/hooks/useDeliveryChannels", () => ({
   useDeliveryChannels: () => ({
     options: [
