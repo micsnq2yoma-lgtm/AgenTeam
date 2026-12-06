@@ -6,16 +6,13 @@ import {
   discoveryContext,
 } from "../../../../shared/agentDiscovery";
 import type { AgentMentionSnapshot } from "../../../../shared/agentMentions";
-import type { Thought } from "../../../../shared/types/thought";
-import { thoughtListPage, taskCenterAvailable } from "@/api/taskCenter";
-import type { PickerPage } from "@/api/pickerPage";
 import { getSessions } from "@/api/sessionClient";
 import {
   useAgentNetworkSnapshot,
   useAgentNetworkDirectoryVersion,
 } from "@/features/agent-network/store";
 
-export type MentionKind = "agent" | "session" | "thought";
+export type MentionKind = "agent" | "session";
 /** A conversation the user can reference with `@Session-id:`. */
 export interface SessionMentionPick {
   id: string;
@@ -26,8 +23,7 @@ export interface SessionMentionPick {
 }
 export type MentionItem =
   | { kind: "agent"; key: string; value: AgentMentionSnapshot }
-  | { kind: "session"; key: string; value: SessionMentionPick }
-  | { kind: "thought"; key: string; value: Thought };
+  | { kind: "session"; key: string; value: SessionMentionPick };
 export interface MentionGroup {
   kind: MentionKind;
   items: MentionItem[];
@@ -45,7 +41,7 @@ export type MentionOption =
       key: string;
       group: MentionKind;
     };
-const ORDER: MentionKind[] = ["agent", "thought", "session"];
+const ORDER: MentionKind[] = ["agent", "session"];
 const SESSION_PICKER_LIMIT = 200;
 
 function folderName(path: string): string {
@@ -193,20 +189,7 @@ export function useMentionPicker(
         unavailable: false,
       }));
       try {
-        if (
-          kind === "thought" && !taskCenterAvailable()
-        ) {
-          update(requestScope, requestGeneration, kind, (group) => ({
-            ...group,
-            items: [],
-            loading: false,
-            error: false,
-            unavailable: true,
-          }));
-          return;
-        }
         let items: MentionItem[],
-          next: string | null = null,
           partial = false;
         if (kind === "agent") {
           const readAgents = async (localOnly: boolean) => {
@@ -250,26 +233,12 @@ export function useMentionPicker(
               networkId: discoveryContext(result, agent)!.networkId,
             },
           }));
-        } else if (kind === "session") {
+        } else {
           items = sessionMentionPicks(await getSessions(), query, workspace, currentSessionId).map((value) => ({
             kind: "session",
             key: `session:${value.id}`,
             value,
           }));
-        } else {
-          const page: PickerPage<Thought> = await thoughtListPage(query, cursor, 200);
-          items = page.items.map((value) => ({
-            kind: "thought",
-            key: `thought:${value.id}`,
-            value,
-          }));
-          if (
-            page.hasMore !== Boolean(page.nextCursor) ||
-            (page.complete && (page.hasMore || page.scanLimitReached))
-          )
-            throw new Error("PICKER_PAGE_INVALID");
-          next = page.nextCursor;
-          partial = page.scanLimitReached;
         }
         update(requestScope, requestGeneration, kind, (group) => {
           const merged = cursor ? [...group.items, ...items] : items;
@@ -282,7 +251,7 @@ export function useMentionPicker(
               ? group.visibleCount + 5
               : group.visibleCount,
             unavailable: false,
-            cursor: next,
+            cursor: null,
             partial,
             loading: false,
             error: false,

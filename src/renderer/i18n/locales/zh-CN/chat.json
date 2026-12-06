@@ -117,20 +117,11 @@
     "undoReferenceOnly": "已移除引用，但文件删除失败",
     "mention": {
       "workspaceFiles": "项目文件",
-      "thoughts": "记录",
-      "switchHint": "⌘/Ctrl + ←/→ 切换",
-      "filePlaceholder": "搜索 Agent 或想法…",
+      "filePlaceholder": "搜索 Agent 或任务…",
       "searching": "搜索中...",
-      "emptyThoughts": "暂无记录，先在「任务中心」保存一条吧",
-      "noThoughtMatchesPrefix": "没有匹配",
-      "noThoughtMatchesSuffix": "的记录",
-      "recentThoughts": "最近 {{count}} 条记录",
-      "matchedThoughts": "匹配 \"{{query}}\" 的记录 · {{count}} 条",
-      "thoughtSoftCap": "已显示前 {{count}} 条匹配，请输入更精确的关键词",
       "group": {
         "agent": "Agent",
-        "thought": "想法",
-        "session": "会话"
+        "session": "任务"
       },
       "results": "提及选项",
       "local": "本机",

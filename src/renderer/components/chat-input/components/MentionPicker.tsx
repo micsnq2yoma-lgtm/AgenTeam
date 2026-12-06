@@ -8,7 +8,6 @@ import {
   renderTextWithHighlights,
 } from "@/utils/highlightSearchMatches";
 import { retainFocusOnMouseDown } from "@/utils/focusRetention";
-import { ThoughtPickerRow } from "./ThoughtPickerRow";
 import type {
   MentionOption,
   useMentionPicker,
@@ -67,12 +66,18 @@ export function MentionPicker({
               {t("input.mention.noMatches")}
             </p>
           )}
-          {visibleGroups.map((group) => (
+          {visibleGroups.map((group, groupIndex) => (
             <div
               key={group.kind}
               role="group"
               aria-label={t(`input.mention.group.${group.kind}`)}
             >
+              {groupIndex > 0 && (
+                <div
+                  role="separator"
+                  className="mx-3 my-1.5 border-t border-[var(--line-subtle)]"
+                />
+              )}
               <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-xs font-medium text-[var(--ink-muted)]">
                 {t(`input.mention.group.${group.kind}`)}
                 {group.loading && (
@@ -83,7 +88,7 @@ export function MentionPicker({
               </div>
               {picker.options(group).map((option) => {
                 const active = option.key === picker.selectedKey;
-                const isItem = option.kind === "agent" || option.kind === "thought" || option.kind === "session";
+                const isItem = option.kind === "agent" || option.kind === "session";
                 return (
                   <button
                     key={option.key}
@@ -141,8 +146,6 @@ export function MentionPicker({
                             : highlight(option.value.workspaceName)}
                         </span>
                       </span>
-                    ) : option.kind === "thought" ? (
-                      <ThoughtPickerRow thought={option.value} query={query} />
                     ) : (
                       <span className={`flex items-center gap-1 ${option.kind !== "retry" ? "justify-center" : ""}`}>
                         {option.kind === "collapse" ? (

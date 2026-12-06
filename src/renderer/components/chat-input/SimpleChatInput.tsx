@@ -640,7 +640,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [atPosition, setAtPosition] = useState<number | null>(null);
   const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath, sessionId);
   const chooseMention = (option: MentionOption) => {
-    if (option.kind !== 'agent' && option.kind !== 'thought' && option.kind !== 'session') {
+    if (option.kind !== 'agent' && option.kind !== 'session') {
       mentionPicker.activateControl(option);
       return;
     }
@@ -649,9 +649,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (atPosition === null || text[atPosition] !== '@' || end < atPosition + 1) return;
     const token = option.kind === 'agent'
       ? agentMentionToken(option.value.agent.selector)
-      : option.kind === 'session'
-        ? sessionMentionToken(option.value.id)
-        : option.value.content;
+      : sessionMentionToken(option.value.id);
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
     if (option.kind === 'agent') setAgentMentions(previous => [...previous.filter(item => item.agent.selector !== option.value.agent.selector), option.value]);
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);
