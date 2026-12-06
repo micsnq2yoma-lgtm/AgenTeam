@@ -107,10 +107,7 @@ export default function UsageStatsPanel() {
         <div className="space-y-6">
             {/* Header */}
             <div className="flex items-center justify-between">
-                <div>
-                    <h2 className="text-lg font-semibold text-[var(--ink)]">{t('usageStats.title')}</h2>
-                    <p className="mt-1 text-sm text-[var(--ink-muted)]">{t('usageStats.description')}</p>
-                </div>
+                <h2 className="text-lg font-semibold text-[var(--ink)]">{t('usageStats.title')}</h2>
                 <div className="flex items-center gap-2">
                     {isLoading && stats && (
                         <span className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)]" role="status">

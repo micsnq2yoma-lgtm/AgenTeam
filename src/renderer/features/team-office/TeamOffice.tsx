@@ -214,7 +214,6 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
       {projects.length === 0 ? (
         <div className="mx-auto mt-10 max-w-sm text-center" data-team-office-empty>
           <p className="text-sm font-medium text-[var(--ink)]">{t('teamOffice.emptyTitle')}</p>
-          <p className="mt-1 text-xs text-[var(--ink-muted)]">{t('teamOffice.emptyDescription')}</p>
         </div>
       ) : (
         <div

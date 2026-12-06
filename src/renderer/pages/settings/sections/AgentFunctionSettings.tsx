@@ -80,9 +80,6 @@ export default function AgentFunctionSettings({
           <p className="text-sm font-medium text-[var(--ink)]">
             {tSettings("general.defaultRuntimeTitle")}
           </p>
-          <p className="text-xs text-[var(--ink-muted)]">
-            {tSettings("general.defaultRuntimeDescription")}
-          </p>
         </div>
         <div className="w-72 max-w-[45%] shrink-0">
           <RuntimeSelector
@@ -100,9 +97,6 @@ export default function AgentFunctionSettings({
       <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-[var(--ink)]">{permissionModeLabel}</p>
-          <p className="text-xs text-[var(--ink-muted)]">
-            {tSettings("general.defaultSessionModeDescription")}
-          </p>
         </div>
         <CustomSelect
           ariaLabel={permissionModeLabel}
@@ -121,12 +115,6 @@ export default function AgentFunctionSettings({
         <div className="flex-1">
           <p className="text-sm font-medium text-[var(--ink)]">
             {tSettings("general.queueModeTitle")}
-          </p>
-          <p className="text-xs text-[var(--ink-muted)]">
-            {normalizeChatQueueResponseMode(config.chatQueueResponseMode) ===
-            "turn"
-              ? tSettings("general.queueTurnDescription")
-              : tSettings("general.queueRealtimeDescription")}
           </p>
         </div>
         <div className="flex shrink-0 gap-0.5 rounded-full bg-[var(--paper-inset)] p-0.5">

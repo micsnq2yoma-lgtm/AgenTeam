@@ -1,7 +1,6 @@
 {
   "capabilities": {
     "title": "技能与工具",
-    "description": "管理 Agent 可调用的技能、插件和工具连接。",
     "navigation": "能力分类",
     "skills": "技能",
     "plugins": "插件",
@@ -30,14 +29,11 @@
     }
   },
   "agentNetwork": {
-    "enableTitle": "自建 AgentNet",
-    "enableDescription": "启用设备间调用。关闭后暂停自建连接，保留配置和设备凭据。"
+    "enableTitle": "自建 AgentNet"
   },
   "externalCli": {
     "title": "外部调用",
-    "description": "让本机脚本通过安装包自带的 agenteam CLI 调用 AgenTeam。App 必须保持运行。",
     "enableTitle": "AgenTeam CLI 外部调用",
-    "enableDescription": "默认关闭。开启后，只有携带当前 token 且属于公开清单的命令会被接受。",
     "enabledToast": "已开启 CLI 外部调用",
     "disabledToast": "已关闭 CLI 外部调用",
     "loadFailed": "读取外部调用设置失败：{{message}}",
@@ -51,7 +47,6 @@
     "resetToken": "重置 token",
     "resetToast": "Token 已重置，旧 token 已失效",
     "usageTitle": "发送给其他 AI 的 Prompt",
-    "usageDescription": "复制整段 Prompt 给本机上的其他 AI。它会先阅读当前 App 版本提供的公开 CLI 指南，再使用完整路径调用。",
     "promptLabel": "Prompt",
     "copyPrompt": "复制 Prompt",
     "promptCopied": "Prompt 已复制",
@@ -64,23 +59,18 @@
   },
   "general": {
     "title": "通用设置",
-    "description": "配置应用程序的通用行为",
     "appearanceTitle": "界面外观",
     "languageTitle": "界面语言",
-    "languageDescription": "切换 AgenTeam 界面文案语言，不影响 AI 回复语言",
     "languageChanged": "界面语言已更新",
     "startupTitle": "启动设置",
     "autostartTitle": "开机启动",
-    "autostartDescription": "系统启动时自动运行 AgenTeam",
     "autostartEnabled": "已开启开机启动",
     "autostartDisabled": "已关闭开机启动",
     "saveFailedRetry": "设置失败，请重试",
     "minimizeToTrayTitle": "最小化到托盘",
-    "minimizeToTrayDescription": "关闭窗口时最小化到系统托盘而非退出应用",
     "minimizeToTrayEnabled": "已开启最小化到托盘",
     "minimizeToTrayDisabled": "已关闭最小化到托盘",
     "taskResultPushBackTitle": "任务完成后回到聊天汇报",
-    "taskResultPushBackDescription": "助理在聊天里创建的一次性任务完成后，把结果送回那个聊天。关闭后只显示桌面通知；已关闭的聊天不会被重新打开。",
     "taskResultPushBackEnabled": "任务结果将回到聊天汇报",
     "taskResultPushBackDisabled": "任务结果只显示桌面通知",
     "forceWakeTitle": "始终阻止电脑睡眠",
@@ -88,15 +78,11 @@
     "forceWakeEnabled": "已开启常开阻睡",
     "forceWakeDisabled": "已关闭常开阻睡",
     "defaultWorkspaceTitle": "启动时打开的项目",
-    "defaultWorkspaceDescription": "启动页默认选中的 Agent 项目，与启动页的「设为默认」保持一致",
     "defaultWorkspaceSaved": "已设置默认项目",
     "appearanceModeTitle": "外观模式",
-    "appearanceModeDescription": "设置应用的明暗外观模式",
     "themeTitle": "主题",
-    "themeDescription": "切换应用的全局界面视觉风格",
     "themeSaveFailed": "切换主题失败：{{message}}",
     "markdownReadingSizeTitle": "Markdown 阅读字号",
-    "markdownReadingSizeDescription": "调整 AI 回复和 Markdown 预览的正文、标题与间距",
     "markdownReadingSize": {
       "large": "大字号",
       "standard": "标准字号"
@@ -123,19 +109,15 @@
     "queueTurn": "轮次响应",
     "notificationTitle": "任务消息通知",
     "notificationEnableTitle": "启用通知",
-    "notificationEnableDescription": "AI 完成任务或需要用户确认时通知提醒",
     "notificationEnabled": "已开启通知",
     "notificationDisabled": "已关闭通知",
     "notificationSoundTitle": "通知提醒声音",
-    "notificationSoundDescription": "系统通知弹出时播放声音",
     "notificationSoundEnabled": "已开启通知声音",
     "notificationSoundDisabled": "已关闭通知声音",
     "notificationBadgeTitle": "通知数字提示",
-    "notificationBadgeDescription": "在 APP 图标展示未读数字",
     "notificationBadgeEnabled": "已开启通知数字提示",
     "notificationBadgeDisabled": "已关闭通知数字提示",
     "logsTitle": "运行日志",
-    "logsDescription": "支持导出近 3 天运行日志排查问题",
     "logsExported": "已导出至 {{path}}",
     "logsExportFailed": "导出失败",
     "logsExportFailedRetry": "导出失败，请重试",
@@ -146,13 +128,11 @@
     "title": "网络代理",
     "description": "为通用请求、模型供应商和三方 Agent Runtime 配置 HTTP、HTTPS 或 SOCKS5 代理，并检查连接可用性。",
     "enableTitle": "启用代理",
-    "enableDescription": "开启后按适用范围决定哪些请求使用此代理",
     "protocol": "协议",
     "server": "服务器",
     "port": "端口",
     "address": "代理地址：",
     "checking": "正在检测代理连通性...",
-    "appliedHint": "修改后会自动应用到运行中的会话",
     "probeFailed": "代理检测失败，请稍后重试",
     "scopeTitle": "适用范围",
     "scopeDisabledHint": "开启代理后生效",
@@ -204,7 +184,6 @@
   },
   "shortcuts": {
     "title": "快捷按键",
-    "description": "管理消息发送与全局唤起快捷键",
     "desktopOnly": "仅桌面版有效",
     "toasts": {
       "enabled": "快捷键已生效",
@@ -213,18 +192,14 @@
     },
     "messageSend": {
       "title": "消息发送",
-      "description": "设置在对话、AI 助理、问题反馈中如何用键盘发送消息",
       "shortcutTitle": "发送快捷键",
       "modEnterSummary": "{{mod}} + Enter 发送，Enter 换行",
       "enterSummary": "Enter 发送，Shift + Enter 换行"
     },
     "summon": {
       "title": "全局唤起快捷键",
-      "description": "在任何应用中按下快捷键，快速唤起 AgenTeam 并自动定位到启动页输入框。再按一次隐藏窗口。",
       "enableTitle": "启用快捷键",
-      "enableDescription": "关闭后该快捷键不再被注册",
       "currentTitle": "当前快捷键",
-      "currentDescription": "点击右侧键位修改",
       "resetTitle": "恢复默认快捷键",
       "resetDefault": "重置默认"
     },
@@ -242,7 +217,6 @@
     },
     "app": {
       "title": "应用快捷键",
-      "description": "以下快捷键在应用内全局生效（暂不支持自定义）",
       "items": {
         "new-tab": "新建标签页",
         "open-task-center": "打开任务中心",
@@ -293,7 +267,6 @@
       "claudeApi": "Claude (API)",
       "chatgptSubscription": "ChatGPT (订阅)"
     },
-    "description": "配置 API 密钥以使用不同的模型供应商",
     "enableAndSort": "启用和排序",
     "addProvider": "添加供应商",
     "embedding": {
@@ -609,7 +582,6 @@
     },
     "defaults": {
       "title": "自定义默认设置",
-      "description": "新建任务时（包括聊天机器人的 /new 和定时任务），项目没有单独设置的模型和推理强度，会使用这里的默认值。",
       "defaultProvider": "设为默认供应商",
       "defaultModel": "默认模型",
       "defaultEffort": "默认推理强度",
@@ -1691,7 +1663,6 @@
     "tools": {
       "title": "工具",
       "add": "添加",
-      "description": "可在对话中启用的工具；包含 MCP 标准协议工具和 AgenTeam 官方 CLI 工具",
       "presetBadge": "预设",
       "freeBadge": "免费",
       "needsVisionModel": "需要配置支持图片理解的模型",
@@ -1733,7 +1704,6 @@
     "dialogs": {
       "vision": {
         "title": "图片理解设置",
-        "description": "选择一个已配置的模型作为读图驱动；缺少模态信息时可由模型目录（models.dev / LiteLLM）推断或由你确认",
         "model": "图片理解模型",
         "selectModel": "选择模型",
         "noImageModels": "暂无可用图片模型",
@@ -1888,7 +1858,6 @@
     },
     "cliTools": {
       "title": "CLI 工具",
-      "description": "由 AI 创建并注册的命令行工具，全部 Runtime 与终端都能直接调用；开关控制是否让 AI 自动发现。",
       "registerPrompt": "请使用 tool-creator 帮我把这个 CLI 工具添加到 AgenTeam 工具箱：",
       "toolPathPlaceholder": "工具路径",
       "copy": "复制",
@@ -1903,7 +1872,6 @@
       "deleteSuccess": "已删除工具 {{name}}",
       "deleteFailed": "删除失败：{{message}}",
       "emptyTitle": "还没有 CLI 工具",
-      "emptyDescription": "让 AI 把你常用的需求做成命令行小工具，所有会话随叫随用。试试对 AI 说：",
       "existingToolHint": "已有现成的 CLI 工具？发这句话给 AI：「{{prompt}}」",
       "existingToolLabel": "已有现成的 CLI 工具？复制这句话发给对话里的 AI：",
       "localKind": "本地",
@@ -1940,14 +1908,8 @@
   "plugins": {
     "title": "插件 Plugins",
     "installButton": "安装插件",
-    "descriptionIntro": "AgenTeam 支持 Claude Plugins 插件协议，每个插件内可能包含 skills、sub agents、hooks 和 MCP。",
-    "descriptionInstall": "右侧「安装插件」按钮支持通过 GitHub 链接或本地文件夹来安装插件。",
-    "descriptionVisibilityPrefix": "插件开关决定插件「",
-    "descriptionVisibilityEmphasis": "在各项目是否可见",
-    "descriptionVisibilitySuffix": "」；如果要实际启用，请去 Agent 设置或 Chat 输入框的工具菜单里勾选启用。",
     "loading": "加载中…",
     "emptyTitle": "还没有插件",
-    "emptyDescription": "点右上角「安装插件」从 GitHub 或本地路径添加。",
     "errors": {
       "loadList": "加载插件列表失败",
       "loadDetail": "加载插件详情失败",
@@ -2164,24 +2126,17 @@
   },
   "teamAppearance": {
     "title": "团队形象",
-    "description": "选择启动页「团队」里像素员工的场景与装扮。",
     "skinTitle": "团队皮肤",
-    "skinDescription": "皮肤只改变场景、装扮和称呼，员工状态与动作含义保持不变。",
     "saveFailed": "切换团队皮肤失败：{{message}}"
   },
   "floatingBallPet": {
     "title": "桌面宠物",
-    "description": "悬浮桌面宠物伴你在任何时刻唤起 AgenTeam，与 AI 对话或发起任务。",
     "enableTitle": "启用",
-    "enableDescription": "显示桌面悬浮入口和伴侣窗口。",
     "generalTitle": "通用设置",
     "workspaceBindingTitle": "绑定项目",
-    "workspaceBindingDescription": "默认跟随启动页项目，也可以固定到某个项目。",
     "followDefaultWorkspace": "跟随默认项目",
     "hoverPeekTitle": "悬停预览浮窗",
-    "hoverPeekDescription": "鼠标移到悬浮球上时自动展开半透明浮窗；关闭后点击悬浮球仍可打开。",
     "petStyleTitle": "宠物样式",
-    "petStyleDescription": "内置样式和导入素材都使用 Codex Pets 的 9 状态 spritesheet 协议，运行时会按当前 Agent 状态切换动作。",
     "refreshImported": "刷新导入素材",
     "dropImportTitle": "拖拽导入 Codex Pets 素材",
     "dropImportDescription": "拖入包含 pet.json 和 spritesheet.webp/png 的文件夹或 Codex Pets .zip 文件，导入时会校验 9 状态素材尺寸与 manifest 引用。",
@@ -2249,29 +2204,22 @@
     "restartInstall": "重启安装",
     "labTitle": "实验室",
     "teamAiPanelTitle": "Team AI 面板",
-    "teamAiPanelDescription": "在侧栏「更多」中显示 Team AI 管理面板入口。关闭只隐藏入口，已有 Agent 和 Channel 继续运行。",
     "cliRegistryTitle": "CLI 工具注册表",
-    "cliRegistryDescription": "允许 AI 创建并注册命令行小工具，并在工具箱中管理；开启后新会话可自动发现已启用工具。MCP 与 agenteam 内置 CLI 能力不受影响。",
     "desktopPetTitle": "桌面宠物",
-    "desktopPetDescription": "在「团队形象」页显示桌面宠物设置。悬浮球是否显示由该处的「启用」开关控制。",
     "desktopPetEnabled": "已显示桌面宠物设置",
     "desktopPetDisabled": "已隐藏桌面宠物设置",
     "desktopPetToggleFailed": "{{action}}桌面宠物设置失败：{{message}}",
     "enableAction": "启用",
     "disableAction": "关闭",
     "helperTitle": "AI 助理",
-    "helperDescription": "AI 助理将分析本地日志进行功能答疑、上报问题或建议",
     "feedback": "反馈问题",
     "developerSection": "开发者",
     "developer": {
       "devModeTitle": "开发者模式",
-      "devModeDescription": "显示页面上的日志入口按钮（如 Logs、System Info 等）。",
       "chatHistoryEntryTitle": "对话页历史入口",
-      "chatHistoryEntryDescription": "在 AI 对话页顶部显示「历史」按钮。关闭不影响全局会话搜索和项目 Session 列表。",
       "codexProviderTitle": "Codex 订阅 Provider",
       "codexProviderDescription": "在模型供应商页显示 AgenTeam 托管的 Codex (订阅) 配置入口。",
       "splitViewTitle": "分屏预览（实验性）",
-      "splitViewDescription": "点击文件在右侧分屏打开预览，而非弹窗。",
       "backgroundAgentPermissionTitle": "后台 Agent 权限",
       "backgroundAgentPermissionPrefix": "通过",
       "backgroundAgentPermissionSuffix": "启动的后台 Agent 没有权限弹窗。「继承已授权」只放行你已点过「始终允许」的工具，其余拒绝并提示；「全自动」允许后台 Agent 使用所有非交互工具（权限更宽，请谨慎）。",
@@ -2284,7 +2232,6 @@
       "daysUnit": "天",
       "buildInfoTitle": "构建信息",
       "cronTaskTitle": "循环任务",
-      "cronTaskDescription": "查看和管理运行中的循环任务（开发调试用）",
       "openPanel": "打开面板"
     }
   },

@@ -255,14 +255,6 @@ export default function GlobalPluginsPanel({
         </button>
       </div>
 
-      <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-        {t('plugins.descriptionIntro')}{' '}
-        {t('plugins.descriptionInstall')}{' '}
-        {t('plugins.descriptionVisibilityPrefix')}
-        <b className="text-[var(--ink-secondary)]">{t('plugins.descriptionVisibilityEmphasis')}</b>
-        {t('plugins.descriptionVisibilitySuffix')}
-      </p>
-
       {loading ? (
         <div className="flex items-center justify-center py-12 text-[var(--ink-muted)]">
           <LoaderIcon className="h-5 w-5 animate-spin" />
@@ -272,10 +264,7 @@ export default function GlobalPluginsPanel({
         // Compact: the built-in marketplace below is the primary call to action.
         <div className="flex items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-4 py-3">
           <PluginIcon className="h-5 w-5 shrink-0 text-[var(--ink-subtle)]" />
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-[var(--ink)]">{t('plugins.emptyTitle')}</p>
-            <p className="text-sm text-[var(--ink-muted)]">{t('plugins.emptyDescription')}</p>
-          </div>
+          <p className="min-w-0 text-sm font-medium text-[var(--ink)]">{t('plugins.emptyTitle')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3">

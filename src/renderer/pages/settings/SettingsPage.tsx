@@ -4609,9 +4609,6 @@ export default function Settings({
                 <h1 className="text-xl font-semibold text-[var(--ink)]">
                   {tSettings('capabilities.title')}
                 </h1>
-                <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                  {tSettings('capabilities.description')}
-                </p>
               </div>
             </header>
             <div
@@ -4732,9 +4729,7 @@ export default function Settings({
               </div>
             </div>
 
-            <p className="mb-6 text-sm text-[var(--ink-muted)]">
-              {tSettings('providers.description')}
-            </p>
+            <div className="mt-4" />
 
             <EmbeddingModelCard
               providers={providers}
@@ -4900,14 +4895,9 @@ export default function Settings({
         >
           {activeSection === 'shortcuts' && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-semibold text-[var(--ink)]">
-                  {tSettings('shortcuts.title')}
-                </h2>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('shortcuts.description')}
-                </p>
-              </div>
+              <h2 className="text-lg font-semibold text-[var(--ink)]">
+                {tSettings('shortcuts.title')}
+              </h2>
 
               {/* 消息发送 — applies to every "AI conversation" composer:
                                 主对话框 / AI 小助理 / 问题反馈 (shared via utils/chatSendKey). */}
@@ -4915,9 +4905,6 @@ export default function Settings({
                 <h3 className="text-base font-medium text-[var(--ink)]">
                   {tSettings('shortcuts.messageSend.title')}
                 </h3>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('shortcuts.messageSend.description')}
-                </p>
                 <div className="mt-4 flex items-center justify-between">
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
@@ -4965,9 +4952,6 @@ export default function Settings({
                 <h3 className="text-base font-medium text-[var(--ink)]">
                   {tSettings('shortcuts.summon.title')}
                 </h3>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('shortcuts.summon.description')}
-                </p>
 
                 {/* Enable toggle */}
                 <div className="mt-4 flex items-center justify-between">
@@ -4975,11 +4959,11 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('shortcuts.summon.enableTitle')}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {isTauriEnvironment()
-                        ? tSettings('shortcuts.summon.enableDescription')
-                        : tSettings('shortcuts.desktopOnly')}
-                    </p>
+                    {!isTauriEnvironment() && (
+                      <p className="text-xs text-[var(--ink-muted)]">
+                        {tSettings('shortcuts.desktopOnly')}
+                      </p>
+                    )}
                   </div>
                   <button
                     onClick={() =>
@@ -5012,9 +4996,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('shortcuts.summon.currentTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('shortcuts.summon.currentDescription')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -5062,9 +5043,6 @@ export default function Settings({
                 <h3 className="text-base font-medium text-[var(--ink)]">
                   {tSettings('shortcuts.app.title')}
                 </h3>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('shortcuts.app.description')}
-                </p>
                 <div className="mt-4 space-y-2.5">
                   {VISIBLE_APP_SHORTCUTS.map((s) => (
                     <div
@@ -5086,14 +5064,9 @@ export default function Settings({
 
           {activeSection === 'general' && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-semibold text-[var(--ink)]">
-                  {tSettings('general.title')}
-                </h2>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('general.description')}
-                </p>
-              </div>
+              <h2 className="text-lg font-semibold text-[var(--ink)]">
+                {tSettings('general.title')}
+              </h2>
 
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                 <h3 className="text-base font-medium text-[var(--ink)]">
@@ -5104,9 +5077,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.languageTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.languageDescription')}
                     </p>
                   </div>
                   <CustomSelect
@@ -5132,9 +5102,6 @@ export default function Settings({
                   <div className="min-w-0 flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.themeTitle')}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.themeDescription')}
                     </p>
                   </div>
                   <ThemePresetSelect
@@ -5182,9 +5149,6 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.autostartTitle')}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.autostartDescription')}
-                    </p>
                   </div>
                   <button
                     onClick={async () => {
@@ -5224,9 +5188,6 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.minimizeToTrayTitle')}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.minimizeToTrayDescription')}
-                    </p>
                   </div>
                   <button
                     onClick={() => {
@@ -5260,9 +5221,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.taskResultPushBackTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.taskResultPushBackDescription')}
                     </p>
                   </div>
                   <button
@@ -5339,9 +5297,6 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.defaultWorkspaceTitle')}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.defaultWorkspaceDescription')}
-                    </p>
                   </div>
                   <div className="w-72 max-w-[45%] shrink-0">
                     <WorkspaceSelector
@@ -5376,9 +5331,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('general.notificationEnableTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.notificationEnableDescription')}
                     </p>
                   </div>
                   <button
@@ -5427,9 +5379,6 @@ export default function Settings({
                         <p className="text-sm font-medium text-[var(--ink)]">
                           {tSettings('general.notificationSoundTitle')}
                         </p>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                          {tSettings('general.notificationSoundDescription')}
-                        </p>
                       </div>
                       <button
                         onClick={() => {
@@ -5462,9 +5411,6 @@ export default function Settings({
                       <div className="flex-1 pr-4">
                         <p className="text-sm font-medium text-[var(--ink)]">
                           {tSettings('general.notificationBadgeTitle')}
-                        </p>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                          {tSettings('general.notificationBadgeDescription')}
                         </p>
                       </div>
                       <button
@@ -5500,14 +5446,9 @@ export default function Settings({
 
           {activeSection === 'proxy' && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-semibold text-[var(--ink)]">
-                  {tSettings('proxy.title')}
-                </h2>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                  {tSettings('proxy.description')}
-                </p>
-              </div>
+              <h2 className="text-lg font-semibold text-[var(--ink)]">
+                {tSettings('proxy.title')}
+              </h2>
 
               {/* Network Proxy Settings */}
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
@@ -5516,9 +5457,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('proxy.enableTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('proxy.enableDescription')}
                     </p>
                   </div>
                   <button
@@ -5716,9 +5654,6 @@ export default function Settings({
                       </div>
                     )}
 
-                    <p className="text-xs text-[var(--ink-faint)]">
-                      {tSettings('proxy.appliedHint')}
-                    </p>
                   </div>
                 )}
               </div>
@@ -5834,14 +5769,9 @@ export default function Settings({
               {/* Run logs: kept with the software version, where people look when reporting a problem */}
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-base font-medium text-[var(--ink)]">
-                      {tSettings('general.logsTitle')}
-                    </h3>
-                    <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                      {tSettings('general.logsDescription')}
-                    </p>
-                  </div>
+                  <h3 className="text-base font-medium text-[var(--ink)]">
+                    {tSettings('general.logsTitle')}
+                  </h3>
                   <button
                     type="button"
                     onClick={async () => {
@@ -5899,9 +5829,6 @@ export default function Settings({
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('about.teamAiPanelTitle')}
                     </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('about.teamAiPanelDescription')}
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -5923,9 +5850,6 @@ export default function Settings({
                   <div className="flex-1 pr-4">
                     <p className="text-sm font-medium text-[var(--ink)]">
                       {tSettings('about.cliRegistryTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {tSettings('about.cliRegistryDescription')}
                     </p>
                   </div>
                   <button
@@ -5955,14 +5879,9 @@ export default function Settings({
               {/* AI Feedback */}
               <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-base font-medium text-[var(--ink)]">
-                      {tSettings('about.helperTitle')}
-                    </h3>
-                    <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                      {tSettings('about.helperDescription')}
-                    </p>
-                  </div>
+                  <h3 className="text-base font-medium text-[var(--ink)]">
+                    {tSettings('about.helperTitle')}
+                  </h3>
                   <button
                     onClick={() => setShowBugReport(true)}
                     className="rounded-lg bg-[var(--paper-inset)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-elevated)]"
@@ -5984,14 +5903,9 @@ export default function Settings({
                     {/* Developer Mode Toggle */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                       <div className="flex items-center justify-between">
-                        <div>
-                          <h3 className="text-sm font-medium text-[var(--ink)]">
-                            {tSettings('about.developer.devModeTitle')}
-                          </h3>
-                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {tSettings('about.developer.devModeDescription')}
-                          </p>
-                        </div>
+                        <h3 className="text-sm font-medium text-[var(--ink)]">
+                          {tSettings('about.developer.devModeTitle')}
+                        </h3>
                         <button
                           onClick={() =>
                             updateConfig({ showDevTools: !config.showDevTools })
@@ -6020,11 +5934,6 @@ export default function Settings({
                           <h3 className="text-sm font-medium text-[var(--ink)]">
                             {tSettings('about.developer.chatHistoryEntryTitle')}
                           </h3>
-                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {tSettings(
-                              'about.developer.chatHistoryEntryDescription',
-                            )}
-                          </p>
                         </div>
                         <button
                           type="button"
@@ -6062,9 +5971,6 @@ export default function Settings({
                           <h3 className="text-sm font-medium text-[var(--ink)]">
                             {tSettings('about.desktopPetTitle')}
                           </h3>
-                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {tSettings('about.desktopPetDescription')}
-                          </p>
                         </div>
                         <button
                           onClick={() => void toggleFloatingBallGate()}
@@ -6136,9 +6042,6 @@ export default function Settings({
                           <h3 className="text-sm font-medium text-[var(--ink)]">
                             {tSettings('about.developer.splitViewTitle')}
                           </h3>
-                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {tSettings('about.developer.splitViewDescription')}
-                          </p>
                         </div>
                         <button
                           onClick={() =>
@@ -6344,9 +6247,6 @@ export default function Settings({
                           <h3 className="text-sm font-medium text-[var(--ink)]">
                             {tSettings('about.developer.cronTaskTitle')}
                           </h3>
-                          <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {tSettings('about.developer.cronTaskDescription')}
-                          </p>
                         </div>
                         <button
                           onClick={() => setShowCronDebugPanel(true)}
@@ -6378,9 +6278,6 @@ export default function Settings({
                   <ImageIcon className="h-4 w-4 text-[var(--accent-warm)]" />
                   {tSettings('toolbox.dialogs.vision.title')}
                 </h2>
-                <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  {tSettings('toolbox.dialogs.vision.description')}
-                </p>
               </div>
               <button
                 onClick={closeVisionToolSettings}

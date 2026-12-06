@@ -90,14 +90,12 @@ export default function TeamAppearanceSettings({ showDesktopPet }: { showDesktop
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-8" data-team-appearance>
-      <div className="mb-8">
+      <div className="mb-6">
         <h2 className="text-xl font-semibold text-[var(--ink)]">{t('teamAppearance.title')}</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--ink-muted)]">{t('teamAppearance.description')}</p>
       </div>
 
       <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-4 sm:p-5">
         <h3 className="text-base font-medium text-[var(--ink)]">{t('teamAppearance.skinTitle')}</h3>
-        <p className="mt-1 text-sm text-[var(--ink-muted)]">{t('teamAppearance.skinDescription')}</p>
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3" role="radiogroup" aria-label={t('teamAppearance.skinTitle')}>
           {TEAM_OFFICE_SKIN_IDS.map((skin) => {
             const selected = skin === current;
