@@ -553,7 +553,6 @@ mod tests {
             archived_at: archived.then(|| "2026-12-01T00:00:00Z".into()),
             hidden: hidden.then_some(true),
             internal: None,
-            purpose: None,
         }
     }
 

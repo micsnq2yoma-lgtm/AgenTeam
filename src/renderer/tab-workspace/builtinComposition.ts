@@ -1,4 +1,3 @@
-import { teamAiTabModule } from '@/features/team-ai/tabModule';
 import { agentNetworkTabModule } from '@/features/agent-network/tabModule';
 import { teamOfficeTabModule } from '@/features/team-office/tabModule';
 import { botsTabModule } from '@/features/bots/tabModule';
@@ -22,7 +21,6 @@ export const builtinTabModules = defineTabModules<Tab>()({
   capabilities: capabilitiesTabModule,
   taskcenter: taskCenterTabModule,
   agentnetwork: agentNetworkTabModule,
-  teamai: teamAiTabModule,
   teamoffice: teamOfficeTabModule,
   bots: botsTabModule,
   record: recordTabModule,

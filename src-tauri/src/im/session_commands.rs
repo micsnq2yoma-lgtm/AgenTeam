@@ -472,12 +472,10 @@ pub(super) async fn rebind_live_peer_session_locked<R: Runtime>(
         info.id
     } else {
         let client = { router.lock().await.http_client().clone() };
-        super::team_ai::birth_for_peer(
+        super::model_commands::birth_im_session(
             &client,
             manager,
             &workspace.to_string_lossy(),
-            Some((agent_id, channel_id)),
-            session_key,
         )
         .await?
     };

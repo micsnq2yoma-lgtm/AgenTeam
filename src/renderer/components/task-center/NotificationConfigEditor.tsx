@@ -2,14 +2,13 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDeliveryChannels } from "@/hooks/useDeliveryChannels";
-import { teamChannels } from "@/features/team-ai/client";
+import { fetchImChannelPeers, type ImChannelPeer } from "@/config/services/imChannelPeersService";
 import CustomSelect from "@/components/CustomSelect";
 import type { SelectOption } from "@/components/CustomSelect";
 import type {
   NotificationConfig,
   NotificationTarget,
 } from "@/../shared/types/task";
-import type { TeamPeer } from "@/../shared/teamAi";
 import { Toggle } from "./editors/PanelChrome";
 
 interface Props {
@@ -30,7 +29,7 @@ export function NotificationConfigEditor({
   const agentId = channel?.agentId;
   const [peerResult, setPeerResult] = useState<{
     key: string;
-    peers: TeamPeer[];
+    peers: ImChannelPeer[];
     error?: string;
   }>();
   const queryKey = `${agentId ?? ""}:${channelId}`;
@@ -40,7 +39,7 @@ export function NotificationConfigEditor({
   useEffect(() => {
     if (!agentId || !channelId) return;
     let disposed = false;
-    void teamChannels(agentId)
+    void fetchImChannelPeers(agentId)
       .then((result) => {
         if (disposed) return;
         const row = result.channels.find((ch) => ch.channelId === channelId);
@@ -104,7 +103,7 @@ export function NotificationConfigEditor({
       label: t("notifications.unavailable", { id: targetValue }),
     });
   const selectedKey = im.type === "conversation" ? im.sessionKey : "";
-  const peerOptions: SelectOption[] = peers.filter((peer): peer is TeamPeer & { sessionKey: string } => peer.sessionKey !== null).map((peer) => ({
+  const peerOptions: SelectOption[] = peers.filter((peer): peer is ImChannelPeer & { sessionKey: string } => peer.sessionKey !== null).map((peer) => ({
     value: peer.sessionKey,
     label: `${peer.name || peer.sourceId} · ${peer.sourceType === "group" ? t("notifications.group") : t("notifications.private")}`,
   }));
