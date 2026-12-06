@@ -965,7 +965,11 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         let catalogChanged = false;
         await withAgentConfigIntentLock(async () => {
             const before = await loadProjects();
-            project = await addProjectService(path, { notification: 'deferred', onExisting: options.onExisting });
+            project = await addProjectService(path, {
+                notification: 'deferred',
+                onExisting: options.onExisting,
+                displayName: options.displayName,
+            });
 
             const metadataPatch: Partial<Omit<Project, 'id'>> = {};
             if (options.purpose) metadataPatch.purpose = options.purpose;

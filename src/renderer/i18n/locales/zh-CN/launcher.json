@@ -145,6 +145,7 @@
     "errors": {
       "exists": "该文件夹已经存在",
       "archived": "该文件夹已在归档中，可以从归档恢复",
+      "duplicateName": "已存在同名项目",
       "createFailed": "创建失败：{{message}}",
       "pickFailed": "选择文件夹失败：{{message}}",
       "addTemplateFailed": "添加模板失败：{{message}}",

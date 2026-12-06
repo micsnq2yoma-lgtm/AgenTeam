@@ -9,6 +9,7 @@ import WorkspaceBasicsSection from './WorkspaceBasicsSection';
 const mocks = vi.hoisted(() => ({
   patch: vi.fn(),
   refresh: vi.fn(),
+  projects: [] as Project[],
   providers: [{
     id: 'test-provider', name: 'Test Provider', vendor: 'Test', cloudProvider: 'Test',
     type: 'api', primaryModel: 'test-model', isBuiltin: false, config: {},
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/hooks/useConfig', () => ({ useConfig: () => ({
   config: {  },
+  projects: mocks.projects,
   providers: mocks.providers,
   apiKeys: { 'test-provider': 'test-only-placeholder' },
   providerVerifyStatus: {},
@@ -48,6 +50,7 @@ const agent: AgentConfig = {
 describe('Workspace basics menus', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.projects = [project];
     // jsdom has no layout. Supply a viewport and distinct row positions while
     // exercising the real shared Popover and Floating UI positioning code.
     vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024);
@@ -118,5 +121,37 @@ describe('Workspace basics menus', () => {
     ));
     fireEvent.mouseDown(document.body);
     expect(tools).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('blocks renaming to another existing project displayName and saves unique names', async () => {
+    const other: Project = {
+      id: 'other-project', name: 'daily', displayName: '日常项目', path: '/daily',
+      providerId: 'test-provider', permissionMode: 'plan',
+    };
+    mocks.projects = [project, other];
+    render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+    const input = screen.getByDisplayValue('Test Workspace');
+
+    fireEvent.change(input, { target: { value: ' 日常项目 ' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('已存在同名项目');
+    fireEvent.blur(input);
+    expect(mocks.patch).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '新项目名' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.blur(input);
+    await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith(
+      'test-agent', { name: '新项目名' }, 'test-project', { displayName: '新项目名' },
+    ));
+  });
+
+  it('does not show a false duplicate error for legacy duplicate-named projects until renamed', () => {
+    const duplicateLegacy: Project = {
+      id: 'legacy-dup', name: 'Test Workspace', path: '/legacy-dup',
+      providerId: 'test-provider', permissionMode: 'plan',
+    };
+    mocks.projects = [project, duplicateLegacy];
+    render(<WorkspaceBasicsSection project={project} agent={agent} agentDir={project.path} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

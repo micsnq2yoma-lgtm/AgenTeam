@@ -13,6 +13,11 @@ import { useConfig } from '@/hooks/useConfig';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
 import { getAllMcpServers, getEnabledMcpServerIds } from '@/config/configService';
 import { patchAgentConfig, patchAgentProjectConfig } from '@/config/services/agentConfigService';
+import { ProjectDisplayNameConflictError } from '@/config/services/projectService';
+import {
+  findProjectWithDuplicateDisplayName,
+  normalizeProjectDisplayName,
+} from '../../../shared/projectDisplayName';
 import { isProviderAvailable } from '@/config/services/providerService';
 import { CUSTOM_EVENTS } from '@/../shared/constants';
 import { applyBuiltinBrowserExecutionToolToggle } from '@/../shared/browserTools';
@@ -59,7 +64,7 @@ function permissionText(mode: string | null | undefined, t: TFunction<'settings'
 export default function WorkspaceBasicsSection({ project, agent, agentDir }: WorkspaceBasicsSectionProps) {
   const { t } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
-  const { config, providers, apiKeys, providerVerifyStatus, patchProject, refreshConfig } = useConfig();
+  const { config, projects = [], providers, apiKeys, providerVerifyStatus, patchProject, refreshConfig } = useConfig();
   // Only credentialed providers — the picker must not expose a provider
   // the user can't actually use, and must match the Chat model switcher's
   // "available" set (see useAvailableProviders for rationale).
@@ -72,6 +77,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     [project?.displayName, project?.name],
   );
   const [name, setName] = useState(canonicalName);
+  const [nameSubmitError, setNameSubmitError] = useState<string | null>(null);
   const [openPopup, setOpenPopup] = useState<'icon' | 'model' | 'effort' | 'permission' | 'mcp' | 'plugins' | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerDefinition[]>([]);
   const [globalEnabledMcp, setGlobalEnabledMcp] = useState<string[]>([]);
@@ -177,13 +183,38 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
     await refreshConfig();
   }, [agent, project, patchProject, refreshConfig]);
 
+  const duplicateNameProject = useMemo(() => {
+    if (!project) return undefined;
+    const trimmed = name.trim();
+    if (!trimmed) return undefined;
+    if (normalizeProjectDisplayName(trimmed) === normalizeProjectDisplayName(canonicalName)) {
+      return undefined;
+    }
+    return findProjectWithDuplicateDisplayName(projects, trimmed, project.id);
+  }, [canonicalName, name, project, projects]);
+
+  const nameError = duplicateNameProject
+    ? t('agentSettings.basics.duplicateNameError')
+    : nameSubmitError;
+
   const handleNameBlur = useCallback(() => {
     const trimmed = name.trim();
     const currentName = project?.displayName || project?.name || '';
-    if (trimmed && trimmed !== currentName) {
-      void saveProjectMeta({ displayName: trimmed });
+    if (!trimmed || trimmed === currentName) {
+      setNameSubmitError(null);
+      return;
     }
-  }, [name, project, saveProjectMeta]);
+    if (duplicateNameProject) {
+      return;
+    }
+    void saveProjectMeta({ displayName: trimmed }).catch((err: unknown) => {
+      if (err instanceof ProjectDisplayNameConflictError) {
+        setNameSubmitError(t('agentSettings.basics.duplicateNameError'));
+      } else {
+        throw err;
+      }
+    });
+  }, [duplicateNameProject, name, project, saveProjectMeta, t]);
 
   const handleIconSelect = useCallback((iconId: string) => {
     void saveProjectMeta({ icon: iconId || undefined });
@@ -353,35 +384,50 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   return (
     <div className="space-y-3">
       {/* Name + Icon — single row: [label] [icon] [input] */}
-      <div className="relative flex items-center gap-3">
-        <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.name')}</label>
-        <button
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-            openPopup === 'icon'
-              ? 'border-[var(--accent)] bg-[var(--accent-warm-muted)]'
-              : 'border-[var(--line)] hover:border-[var(--line-strong)]'
-          }`}
-          onClick={() => setOpenPopup(openPopup === 'icon' ? null : 'icon')}
-          title={t('agentSettings.basics.chooseIcon')}
-        >
-          <WorkspaceIcon icon={project.icon || DEFAULT_WORKSPACE_ICON} size={22} />
-        </button>
-        <input
-          className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
-          value={name}
-          onChange={e => setName(e.target.value)}
-          onBlur={handleNameBlur}
-          onKeyDown={e => { if (isImeComposingEvent(e)) return; if (e.key === 'Enter') e.currentTarget.blur(); }}
-          placeholder={t('agentSettings.basics.workspaceNamePlaceholder')}
-        />
+      <div>
+        <div className="relative flex items-center gap-3">
+          <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.name')}</label>
+          <button
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+              openPopup === 'icon'
+                ? 'border-[var(--accent)] bg-[var(--accent-warm-muted)]'
+                : 'border-[var(--line)] hover:border-[var(--line-strong)]'
+            }`}
+            onClick={() => setOpenPopup(openPopup === 'icon' ? null : 'icon')}
+            title={t('agentSettings.basics.chooseIcon')}
+          >
+            <WorkspaceIcon icon={project.icon || DEFAULT_WORKSPACE_ICON} size={22} />
+          </button>
+          <input
+            className={`flex-1 rounded-lg border bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none ${
+              nameError
+                ? 'border-[var(--error)] focus:border-[var(--error)]'
+                : 'border-[var(--line)] focus:border-[var(--accent)]'
+            }`}
+            aria-invalid={nameError ? true : undefined}
+            value={name}
+            onChange={e => {
+              setNameSubmitError(null);
+              setName(e.target.value);
+            }}
+            onBlur={handleNameBlur}
+            onKeyDown={e => { if (isImeComposingEvent(e)) return; if (e.key === 'Enter') e.currentTarget.blur(); }}
+            placeholder={t('agentSettings.basics.workspaceNamePlaceholder')}
+          />
 
-        {openPopup === 'icon' && (
-          <>
-            <div className="fixed inset-0 z-40" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpenPopup(null); }} />
-            <div className={`absolute left-20 top-10 z-50 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg ${WORKSPACE_ICON_GRID_PANEL_CLASS}`}>
-              <WorkspaceIconGrid value={project.icon} onSelect={handleIconSelect} />
-            </div>
-          </>
+          {openPopup === 'icon' && (
+            <>
+              <div className="fixed inset-0 z-40" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpenPopup(null); }} />
+              <div className={`absolute left-20 top-10 z-50 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg ${WORKSPACE_ICON_GRID_PANEL_CLASS}`}>
+                <WorkspaceIconGrid value={project.icon} onSelect={handleIconSelect} />
+              </div>
+            </>
+          )}
+        </div>
+        {nameError && (
+          <p className="mt-1 pl-[76px] text-xs text-[var(--error)]" role="alert">
+            {nameError}
+          </p>
         )}
       </div>
 

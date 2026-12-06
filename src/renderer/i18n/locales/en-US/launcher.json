@@ -145,6 +145,7 @@
     "errors": {
       "exists": "This folder already exists",
       "archived": "This folder is archived. Restore it from the archive",
+      "duplicateName": "A project with this name already exists",
       "createFailed": "Failed to create: {{message}}",
       "pickFailed": "Failed to choose folder: {{message}}",
       "addTemplateFailed": "Failed to add template: {{message}}",

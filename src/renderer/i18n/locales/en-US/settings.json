@@ -902,6 +902,7 @@
       "plugins": "Plugins",
       "status": "Status",
       "workspaceNamePlaceholder": "Project name",
+      "duplicateNameError": "A project with this name already exists",
       "chooseIcon": "Choose icon",
       "defaultIcon": "Default",
       "defaultProvider": "Default",

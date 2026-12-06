@@ -902,6 +902,7 @@
       "plugins": "插件",
       "status": "状态",
       "workspaceNamePlaceholder": "项目名称",
+      "duplicateNameError": "已存在同名项目",
       "chooseIcon": "选择图标",
       "defaultIcon": "默认",
       "defaultProvider": "默认",

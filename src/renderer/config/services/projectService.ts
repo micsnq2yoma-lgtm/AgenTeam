@@ -6,6 +6,11 @@ import { join, basename } from '@tauri-apps/api/path';
 import type { Project } from '../types';
 import { notifyConfigChanged, type ConfigChangeNotification } from './configEvents';
 import { isProjectArchived, isSystemPresetProject } from '../types';
+import {
+    findProjectWithDuplicateDisplayName,
+    normalizeProjectDisplayName,
+    resolveProjectDisplayName,
+} from '../../../shared/projectDisplayName';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 import {
     isBrowserDevMode,
@@ -60,6 +65,34 @@ export class ProjectAlreadyExistsError extends Error {
         this.project = project;
         this.archived = isProjectArchived(project);
     }
+}
+
+export class ProjectDisplayNameConflictError extends Error {
+    readonly project: Project;
+    readonly archived: boolean;
+
+    constructor(project: Project, attemptedName: string) {
+        super(`Workspace name already exists: ${attemptedName}`);
+        this.name = 'ProjectDisplayNameConflictError';
+        this.project = project;
+        this.archived = isProjectArchived(project);
+    }
+}
+
+export function assertUniqueProjectDisplayName(
+    projects: readonly Project[],
+    candidateName: string,
+    excludeProjectId?: string,
+): void {
+    const conflict = findProjectWithDuplicateDisplayName(projects, candidateName, excludeProjectId);
+    if (conflict) {
+        throw new ProjectDisplayNameConflictError(conflict, candidateName.trim());
+    }
+}
+
+function fallbackBasenameFromPath(path: string): string {
+    const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
+    return parts[parts.length - 1] || 'Unknown';
 }
 
 /**
@@ -132,7 +165,7 @@ export async function saveProjects(projects: Project[], options: { notification:
 
 export async function addProject(
     path: string,
-    options: { notification: ConfigChangeNotification; onExisting?: AddProjectExistingPolicy } = { notification: 'immediate' },
+    options: { notification: ConfigChangeNotification; onExisting?: AddProjectExistingPolicy; displayName?: string } = { notification: 'immediate' },
 ): Promise<Project> {
     console.log('[configService] addProject called with path:', path);
 
@@ -141,6 +174,11 @@ export async function addProject(
         const before = mockLoadProjects();
         const blocking = options.onExisting === 'reject' ? findBlockingProject(before, path) : undefined;
         if (blocking) throw new ProjectAlreadyExistsError(blocking);
+        const existingHidden = before.find((p) => p.hidden === true && workspacePathsEqual(p.path, path));
+        if (options.onExisting === 'reject') {
+            const intendedName = options.displayName?.trim() || existingHidden?.displayName?.trim() || existingHidden?.name?.trim() || fallbackBasenameFromPath(path);
+            assertUniqueProjectDisplayName(before, intendedName, existingHidden?.id);
+        }
         const result = mockAddProject(path);
         if (options.notification === 'immediate' && projectCatalogChanged(before, mockLoadProjects())) notifyConfigChanged('addProject');
         return result;
@@ -156,6 +194,10 @@ export async function addProject(
         // project pointing at the same directory.
         const existing = projects.find((p) => workspacePathsEqual(p.path, path));
         if (existing) {
+            if (options.onExisting === 'reject') {
+                const intendedName = options.displayName?.trim() || resolveProjectDisplayName(existing);
+                assertUniqueProjectDisplayName(projects, intendedName, existing.id);
+            }
             console.log('[configService] Project already exists, updating lastOpened');
             existing.lastOpened = new Date().toISOString();
             if (existing.name && (existing.name.includes('/') || existing.name.includes('\\'))) {
@@ -175,8 +217,12 @@ export async function addProject(
             }
         } catch (err) {
             console.warn('[configService] basename() failed, using fallback:', err);
-            const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
-            name = parts[parts.length - 1] || 'Unknown';
+            name = fallbackBasenameFromPath(path);
+        }
+
+        if (options.onExisting === 'reject') {
+            const intendedName = options.displayName?.trim() || name;
+            assertUniqueProjectDisplayName(projects, intendedName);
         }
 
         const newProject: Project = {
@@ -200,6 +246,14 @@ export async function updateProject(project: Project): Promise<void> {
         const projects = await loadProjects();
         const index = projects.findIndex((p) => p.id === project.id);
         if (index >= 0) {
+            const prev = projects[index];
+            const becomingVisible = prev.hidden === true && project.hidden !== true;
+            const prevNorm = normalizeProjectDisplayName(resolveProjectDisplayName(prev));
+            const nextDisplayName = resolveProjectDisplayName(project);
+            const nextNorm = normalizeProjectDisplayName(nextDisplayName);
+            if (project.hidden !== true && project.internal !== true && (becomingVisible || nextNorm !== prevNorm)) {
+                assertUniqueProjectDisplayName(projects, nextDisplayName, project.id);
+            }
             projects[index] = project;
             await saveProjects(projects);
         }
@@ -265,7 +319,19 @@ export async function patchProject(projectId: string, updates: Partial<Omit<Proj
         const projects = await loadProjects();
         const index = projects.findIndex((p) => p.id === projectId);
         if (index >= 0) {
-            projects[index] = applyProjectPatch(projects[index], updates);
+            const prev = projects[index];
+            const next = applyProjectPatch(prev, updates);
+            const becomingVisible = prev.hidden === true && next.hidden !== true;
+            const nameTouched = updates.displayName !== undefined || updates.name !== undefined;
+            if (next.hidden !== true && next.internal !== true && (becomingVisible || nameTouched)) {
+                const prevNorm = normalizeProjectDisplayName(resolveProjectDisplayName(prev));
+                const nextDisplayName = resolveProjectDisplayName(next);
+                const nextNorm = normalizeProjectDisplayName(nextDisplayName);
+                if (becomingVisible || nextNorm !== prevNorm) {
+                    assertUniqueProjectDisplayName(projects, nextDisplayName, projectId);
+                }
+            }
+            projects[index] = next;
             await saveProjects(projects, options);
             return projects[index];
         }
