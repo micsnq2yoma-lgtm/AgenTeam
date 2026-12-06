@@ -26,9 +26,11 @@ describe('GroupedModelList', () => {
     const view = render(<GroupedModelList {...props} />);
     expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(9);
     const current = screen.getByRole('button', { current: true });
-    expect(current.children[0]).toHaveTextContent('Model 4');
-    expect(current.children[1].tagName.toLowerCase()).toBe('svg');
-    expect(current.children[2]).toHaveTextContent('image');
+    expect(current.children[0].tagName.toLowerCase()).toBe('svg');
+    expect(current.children[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(current.children[1]).toHaveTextContent('Model 4');
+    expect(current.children[2].tagName.toLowerCase()).toBe('svg');
+    expect(current.children[3]).toHaveTextContent('image');
     await user.click(screen.getByRole('button', { name: 'Provider 2' }));
     const header = screen.getByRole('button', { expanded: true });
     expect(header).toHaveTextContent('Provider 2');
@@ -157,5 +159,37 @@ describe('GroupedModelList', () => {
     expect(updateButton.closest('button')).toBe(updateButton);
     await user.click(updateButton);
     expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('prepends vendor icons to model rows (keeping Antigravity A on Orchestrator) and omits icon on follow row', () => {
+    const groups: ModelListGroup[] = [
+      {
+        id: 'antigravity-cli',
+        name: 'Antigravity',
+        models: [
+          { id: 'gemini-4-neon', name: 'Gemini 4 Neon', select: vi.fn() },
+          { id: 'orchestrator-neon', name: 'Orchestrator (Neon)', select: vi.fn() },
+          { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', select: vi.fn() },
+          { id: 'gpt-5.4-codex', name: 'GPT-5.4 Codex', select: vi.fn() },
+          { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', select: vi.fn() },
+        ],
+      },
+    ];
+    render(
+      <GroupedModelList
+        groups={groups}
+        selectedGroupId="antigravity-cli"
+        selectedModelId="gemini-4-neon"
+        follow={{ name: 'Follow Agent', selected: false, select: vi.fn() }}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTitle('Gemini 4 Neon').querySelector('svg[data-vendor="gemini"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Orchestrator (Neon)').querySelector('svg[data-vendor="orchestrator"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Claude Opus 5.5').querySelector('svg[data-vendor="claude"]')).toBeInTheDocument();
+    expect(screen.getByTitle('GPT-5.4 Codex').querySelector('svg[data-vendor="openai"]')).toBeInTheDocument();
+    expect(screen.getByTitle('DeepSeek-V4.1-Flash').querySelector('svg[data-vendor="deepseek"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Follow Agent').querySelector('svg[data-vendor]')).toBeNull();
   });
 });

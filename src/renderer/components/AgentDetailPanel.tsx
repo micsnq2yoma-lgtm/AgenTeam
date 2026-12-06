@@ -27,6 +27,7 @@ import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomSelect from '@/components/CustomSelect';
 import type { SelectOption } from '@/components/CustomSelect';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import Markdown from '@/components/Markdown';
 import MonacoEditor from '@/components/MonacoEditor';
 import { Popover } from '@/components/ui/Popover';
@@ -311,9 +312,9 @@ const AgentDetailPanel = forwardRef<AgentDetailPanelRef, AgentDetailPanelProps>(
         // Model options for CustomSelect
         const modelOptions = useMemo<SelectOption[]>(() => [
             { value: '', label: t('agentSettings.agentDetail.inheritModel') },
-            { value: 'sonnet', label: 'Sonnet' },
-            { value: 'opus', label: 'Opus' },
-            { value: 'haiku', label: 'Haiku' },
+            { value: 'sonnet', label: 'Sonnet', icon: <ModelVendorIcon modelId="sonnet" modelName="Sonnet" /> },
+            { value: 'opus', label: 'Opus', icon: <ModelVendorIcon modelId="opus" modelName="Opus" /> },
+            { value: 'haiku', label: 'Haiku', icon: <ModelVendorIcon modelId="haiku" modelName="Haiku" /> },
         ], [t]);
 
         // Permission mode options for CustomSelect

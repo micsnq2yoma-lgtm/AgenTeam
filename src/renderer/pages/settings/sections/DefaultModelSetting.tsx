@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import CustomSelect from '@/components/CustomSelect';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
 import type { AppConfig } from '@/config/types';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
@@ -24,6 +25,7 @@ export function DefaultModelSetting({ selection, runtime, updateConfig }: Defaul
     .map(model => ({
       value: JSON.stringify([provider.id, model.model]),
       label: `${provider.name} · ${model.modelName || model.model}`,
+      icon: <ModelVendorIcon modelId={model.model} modelName={model.modelName} />,
       selection: { providerId: provider.id, model: model.model },
     })));
   const value = selection
