@@ -174,4 +174,53 @@ mod tests {
             "agenteam_question:cancel"
         );
     }
+
+    #[tokio::test]
+    async fn cross_runtime_question_cancel_posts_to_same_session_sidecar_port_and_guards_secrets() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let secret_payload: AskUserQuestionPayload = serde_json::from_value(json!({
+            "requestId": "req-agy-secret",
+            "questions": [{
+                "id": "token",
+                "header": "密钥",
+                "question": "请输入访问令牌",
+                "isSecret": true,
+                "options": []
+            }]
+        }))
+        .unwrap();
+        let private_text = format_question_content(&secret_payload, &ImSourceType::Private);
+        assert!(private_text.contains("IM 不支持安全收集"));
+        let group_text = format_question_content(&secret_payload, &ImSourceType::Group);
+        assert!(group_text.contains("群聊 不支持安全收集"));
+        assert_eq!(status_text("submitted"), "本次提问已提交");
+        assert_eq!(status_text("cancelled"), "本次提问已取消");
+        assert_eq!(status_text("expired"), "本次提问已失效");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tauri::async_runtime::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(req.starts_with("POST /api/ask-user-question/respond "));
+            let body = r#"{"success":true}"#;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            req
+        });
+        assert!(cancel_question(port, "req-agy-2").await);
+        let request = server.await.unwrap();
+        assert!(request.contains("req-agy-2") && request.contains("\"answers\":null"));
+    }
 }

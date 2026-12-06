@@ -28,6 +28,7 @@ import { managementApi } from '../utils/management-api-client';
 import { cancelTaskSessionBirth } from './task-session-birth';
 import { notifySessionActivityTransition } from './activity-reporter';
 import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import type { SessionMetadata } from '../types/session';
 import {
   legacyMetadataFromExecutionTarget,
   type ExecutionTarget,
@@ -381,6 +382,8 @@ export async function updateSessionActiveTargetAtSelector(options: {
   target: ExecutionTarget;
   nativeSessions?: NativeThreadMap;
   turnSeq?: number;
+  extraPatch?: Partial<SessionMetadata>;
+  predicate?: (current: SessionMetadata) => boolean;
 }): Promise<{
   httpStatus: number;
   body:
@@ -413,18 +416,23 @@ export async function updateSessionActiveTargetAtSelector(options: {
     : { ...(existing.nativeSessions ?? {}) };
   const legacyProjection = legacyMetadataFromExecutionTarget(options.target, mergedNativeSessions);
 
-  const updated = await updateSessionMetadata(sessionId, {
-    activeTarget: { ...options.target },
-    nativeSessions: mergedNativeSessions,
-    ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
-    runtime: legacyProjection.runtime,
-    runtimeSource: legacyProjection.runtimeSource,
-    providerId: legacyProjection.providerId,
-    model: legacyProjection.model,
-    reasoningEffort: legacyProjection.reasoningEffort,
-    sdkSessionId: legacyProjection.sdkSessionId,
-    runtimeSessionId: legacyProjection.runtimeSessionId,
-  });
+  const updated = await updateSessionMetadata(
+    sessionId,
+    {
+      ...(options.extraPatch ?? {}),
+      activeTarget: { ...options.target },
+      nativeSessions: mergedNativeSessions,
+      ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
+      runtime: legacyProjection.runtime,
+      runtimeSource: legacyProjection.runtimeSource,
+      providerId: legacyProjection.providerId,
+      model: legacyProjection.model,
+      reasoningEffort: legacyProjection.reasoningEffort,
+      sdkSessionId: legacyProjection.sdkSessionId,
+      runtimeSessionId: legacyProjection.runtimeSessionId,
+    },
+    options.predicate,
+  );
 
   if (!updated) {
     return {

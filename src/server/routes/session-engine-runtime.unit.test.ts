@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
     httpStatus: number;
     body: Record<string, unknown>;
   }>>(async () => ({ httpStatus: 200, body: { success: true, prewarmed: true } })),
+  updateSessionActiveTargetAtSelector: vi.fn<() => Promise<{
+    httpStatus: number;
+    body: Record<string, unknown>;
+  }>>(async () => ({ httpStatus: 200, body: { success: true } })),
 }));
 
 vi.mock('../session-engine', () => ({
@@ -19,6 +23,7 @@ vi.mock('../session-engine', () => ({
   getPermissionResponseEngine: () => mocks.engine,
   updateExternalRuntimeConfigAtSelector: mocks.updateExternalRuntimeConfigAtSelector,
   prewarmExternalRuntimeAtSelector: mocks.prewarmExternalRuntimeAtSelector,
+  updateSessionActiveTargetAtSelector: mocks.updateSessionActiveTargetAtSelector,
 }));
 
 import { handleSessionEngineRuntimeRoute } from './session-engine-runtime';
@@ -238,5 +243,68 @@ describe('handleSessionEngineRuntimeRoute', () => {
     expect(response?.status).toBe(200);
     expect(await readJson(response!)).toEqual({ success: true });
     expect(mocks.engine.respondPermission).toHaveBeenCalledWith('perm-1', 'allow_once', 'ok');
+  });
+
+  it('updates session activeTarget in place via POST /api/session/active-target', async () => {
+    mocks.updateSessionActiveTargetAtSelector.mockResolvedValueOnce({
+      httpStatus: 200,
+      body: {
+        success: true,
+        sessionId: 'sess-1',
+        activeTarget: {
+          executor: 'agy-acp',
+          providerId: 'antigravity-cli',
+          modelId: 'gemini-4-neon',
+          runtimeSource: 'system-cli',
+        },
+        nativeSessions: {},
+      },
+    });
+    const response = await handleSessionEngineRuntimeRoute(
+      '/api/session/active-target',
+      new Request('http://local/api/session/active-target', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: 'sess-1',
+          target: {
+            executor: 'agy-acp',
+            providerId: 'antigravity-cli',
+            modelId: 'gemini-4-neon',
+          },
+        }),
+      }),
+      deps,
+    );
+
+    expect(response?.status).toBe(200);
+    expect(await readJson(response!)).toMatchObject({
+      success: true,
+      sessionId: 'sess-1',
+      activeTarget: { executor: 'agy-acp', modelId: 'gemini-4-neon' },
+    });
+    expect(mocks.updateSessionActiveTargetAtSelector).toHaveBeenCalledWith({
+      sessionId: 'sess-1',
+      target: {
+        executor: 'agy-acp',
+        providerId: 'antigravity-cli',
+        modelId: 'gemini-4-neon',
+        runtimeSource: 'system-cli',
+      },
+    });
+  });
+
+  it('rejects invalid target payloads on POST /api/session/active-target', async () => {
+    const response = await handleSessionEngineRuntimeRoute(
+      '/api/session/active-target',
+      new Request('http://local/api/session/active-target', {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: 'sess-1', target: { executor: 'invalid-engine' } }),
+      }),
+      deps,
+    );
+
+    expect(response?.status).toBe(400);
+    expect(await readJson(response!)).toMatchObject({ success: false, error: 'Invalid or missing activeTarget' });
+    expect(mocks.updateSessionActiveTargetAtSelector).not.toHaveBeenCalled();
   });
 });

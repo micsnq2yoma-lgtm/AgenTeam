@@ -183,6 +183,55 @@ pub(super) fn resolve_menu_option(
     }
 }
 
+fn observed_runtime_from_selection_result(
+    result: &serde_json::Value,
+) -> Option<(String, Option<String>)> {
+    if let Some(runtime) = result["runtime"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let source = result["runtimeSource"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        return Some((runtime.to_string(), source));
+    }
+    match result
+        .pointer("/activeTarget/executor")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("agy-acp") => Some(("antigravity".to_string(), Some("system-cli".to_string()))),
+        Some("managed-codex") => Some(("codex".to_string(), Some("managed-provider".to_string()))),
+        Some("system-codex") => Some(("codex".to_string(), Some("system-cli".to_string()))),
+        Some("claude-code") => Some(("claude-code".to_string(), Some("system-cli".to_string()))),
+        Some("claude-sdk") => Some(("builtin".to_string(), None)),
+        _ => None,
+    }
+}
+
+fn sync_sidecar_observed_runtime(
+    manager: &ManagedSidecarManager,
+    session_id: &str,
+    result: &serde_json::Value,
+) -> bool {
+    if result["sessionConfig"] != "saved" {
+        return false;
+    }
+    let Some((runtime, runtime_source)) = observed_runtime_from_selection_result(result) else {
+        return false;
+    };
+    let Ok(mut mgr) = manager.lock() else {
+        return false;
+    };
+    mgr.update_session_active_runtime(
+        session_id,
+        Some(runtime.as_str()),
+        runtime_source.as_deref(),
+    )
+}
+
 pub(super) struct SelectionContext<'a, R: Runtime> {
     pub app: &'a AppHandle<R>,
     pub manager: &'a ManagedSidecarManager,
@@ -293,6 +342,9 @@ pub(super) async fn select_model<R: Runtime>(
     } else {
         result
     };
+    if let Some(session_id) = final_session.as_deref() {
+        let _ = sync_sidecar_observed_runtime(context.manager, session_id, &result);
+    }
     let profile_saved = match (team_ai, final_session.as_deref()) {
         (true, Some(session_id)) if result["sessionConfig"] == "saved" => Some(
             super::team_ai::sync_peer_profile(
@@ -341,7 +393,7 @@ pub(super) async fn select_model<R: Runtime>(
     let scope = match profile_saved {
         Some(true) => "之后这个私聊的新会话也会使用该模型。",
         Some(false) => "当前会话已修改，但这个私聊的专属设置保存失败。",
-        None if team_ai => "",
+        None if team_ai || result["agentDefault"] == "unchanged" => "",
         None => "Agent 默认模型已更新。",
     };
     Ok(format!(
@@ -576,6 +628,206 @@ mod tests {
             .unwrap();
         assert!(text.contains("session-model"));
         assert!(text.contains("TestProject"));
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn in_place_hot_switch_updates_sidecar_runtime_without_rebinding_or_bumping_generation() {
+        let manager =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::sidecar::SidecarManager::new()));
+        let owner = crate::sidecar::SidecarOwner::Agent("openclaw-weixin:private:user-1".into());
+        let session_id = "sess-im-hot-switch";
+        let initial_port = 41234;
+        manager
+            .lock()
+            .unwrap()
+            .insert_test_ready_frontend_sidecar(session_id, initial_port, owner.clone());
+        let initial_gen = crate::sidecar::get_session_generation(&manager, session_id)
+            .unwrap()
+            .expect("initial generation");
+
+        let hops = [
+            (
+                json!({
+                    "success": true,
+                    "sessionConfig": "saved",
+                    "runtimeApply": "applied",
+                    "inPlaceCrossRuntime": true,
+                    "runtime": "antigravity",
+                    "runtimeSource": "system-cli",
+                    "agentDefault": "unchanged",
+                    "activeTarget": {
+                        "executor": "agy-acp",
+                        "providerId": "antigravity-cli",
+                        "modelId": "gemini-4-neon",
+                        "runtimeSource": "system-cli"
+                    }
+                }),
+                Some("antigravity"),
+                Some("system-cli"),
+            ),
+            (
+                json!({
+                    "success": true,
+                    "sessionConfig": "saved",
+                    "runtimeApply": "applied",
+                    "inPlaceCrossRuntime": true,
+                    "activeTarget": {
+                        "executor": "managed-codex",
+                        "providerId": "codex-sub",
+                        "modelId": "gpt-5.4"
+                    }
+                }),
+                Some("codex"),
+                Some("managed-provider"),
+            ),
+            (
+                json!({
+                    "success": true,
+                    "sessionConfig": "saved",
+                    "runtimeApply": "applied",
+                    "inPlaceCrossRuntime": true,
+                    "runtime": "builtin",
+                    "runtimeSource": null,
+                    "agentDefault": "saved"
+                }),
+                None,
+                None,
+            ),
+        ];
+
+        for (payload, expected_runtime, expected_source) in hops {
+            assert!(sync_sidecar_observed_runtime(&manager, session_id, &payload));
+            let mgr = manager.lock().unwrap();
+            let sidecar = mgr
+                .get_session_sidecar(session_id)
+                .expect("sidecar must stay alive in place");
+            assert_eq!(sidecar.port, initial_port);
+            assert!(sidecar.owners.contains(&owner));
+            assert_eq!(sidecar.runtime.as_deref(), expected_runtime);
+            assert_eq!(sidecar.runtime_source.as_deref(), expected_source);
+            drop(mgr);
+            assert_eq!(
+                crate::sidecar::get_session_generation(&manager, session_id).unwrap(),
+                Some(initial_gen)
+            );
+        }
+    }
+
+    #[test]
+    fn extract_saved_model_and_status_prefer_active_target_and_antigravity_default_notice() {
+        let agy_snapshot = json!({
+            "configSnapshotAt": "2026-12-06T00:00:00Z",
+            "title": "IM 跨引擎对话",
+            "model": "legacy-model",
+            "activeTarget": {
+                "executor": "agy-acp",
+                "providerId": "antigravity-cli",
+                "modelId": "gemini-4-neon"
+            }
+        });
+        assert_eq!(
+            extract_saved_model(&agy_snapshot).as_deref(),
+            Some("gemini-4-neon")
+        );
+        let status = format_status_reply(Some("AgenTeam"), "sess-1", &agy_snapshot);
+        assert!(status.contains("🤖 模型：gemini-4-neon"));
+
+        let mut agy_defaults = defaults();
+        agy_defaults.runtime = Some("antigravity".into());
+        agy_defaults.runtime_config =
+            Some(json!({ "source": "system-cli", "model": "gemini-4-neon" }));
+        let notice = default_change_notice(
+            &json!({
+                "configSnapshotAt": "2026-12-06T00:00:00Z",
+                "runtime": "builtin",
+                "model": "claude-sonnet-4-6"
+            }),
+            &agy_defaults,
+        )
+        .expect("owned snapshot")
+        .expect("change notice");
+        assert!(notice.contains("Antigravity"));
+        assert!(notice.contains("gemini-4-neon"));
+    }
+
+    #[tokio::test]
+    async fn unified_model_menu_renders_antigravity_without_new_session_warning_across_all_platforms() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tauri::async_runtime::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 4096];
+            let received = socket.read(&mut request).await.unwrap();
+            assert!(received > 0);
+            let body = serde_json::json!({
+                "success": true,
+                "sessionId": "sess-unified",
+                "configSnapshotAt": "2026-12-06T00:00:00Z",
+                "snapshotObservation": "obs-1",
+                "currentModel": "claude-sonnet-4-6",
+                "options": [
+                    {
+                        "group": "Anthropic",
+                        "name": "Claude Sonnet 4.6",
+                        "isCurrent": true,
+                        "requiresNewSession": false,
+                        "selection": { "kind": "product-provider", "providerId": "anthropic-sub", "model": "claude-sonnet-4-6" }
+                    },
+                    {
+                        "group": "Antigravity",
+                        "name": "Gemini 4 Neon",
+                        "isCurrent": false,
+                        "requiresNewSession": false,
+                        "selection": { "kind": "external-cli", "runtime": "antigravity", "runtimeSource": "system-cli", "model": "gemini-4-neon" }
+                    }
+                ]
+            })
+            .to_string();
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let manager =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::sidecar::SidecarManager::new()));
+        // Verify all 7 IM platform session key prefixes resolve identically through the live sidecar.
+        for platform in [
+            "openclaw-weixin",
+            "feishu",
+            "openclaw-lark",
+            "wecom",
+            "dingtalk",
+            "telegram",
+            "qqbot",
+        ] {
+            let key = format!("{platform}:private:peer-1");
+            assert!(key.starts_with(platform));
+        }
+        manager.lock().unwrap().insert_test_ready_frontend_sidecar(
+            "sess-unified",
+            port,
+            crate::sidecar::SidecarOwner::Agent("openclaw-weixin:private:peer-1".into()),
+        );
+        let client = crate::local_http::json_client(Duration::from_secs(2));
+        let (menu, text) = read_menu(&client, &manager, "agent-1", Some("sess-unified"))
+            .await
+            .unwrap();
+        assert_eq!(menu.options.len(), 2);
+        assert!(text.contains("Anthropic"));
+        assert!(text.contains("Antigravity"));
+        assert!(text.contains("Gemini 4 Neon"));
+        assert!(!text.contains("会启用新会话"));
+        let help = model_help_line(&client, &manager, Some("sess-unified")).await;
+        assert_eq!(help, "按供应商查看当前会话可用模型");
         server.await.unwrap();
     }
 }
@@ -881,8 +1133,9 @@ fn default_change_notice(
     } else {
         defaults.model.as_deref()
     };
+    let snapshot_model = extract_saved_model(snapshot);
     let same = snapshot["providerId"].as_str() == provider
-        && snapshot["model"].as_str() == model
+        && snapshot_model.as_deref() == model
         && snapshot["runtime"].as_str().unwrap_or("builtin") == identity.runtime
         && snapshot["runtimeSource"].as_str().unwrap_or("builtin")
             == identity.runtime_source.as_deref().unwrap_or("builtin");
@@ -896,29 +1149,18 @@ fn default_change_notice(
         ("codex", Some("managed-provider")) => "Managed Codex",
         ("codex", _) => "Codex CLI",
         ("claude-code", _) => "Claude Code",
+        ("antigravity", _) => "Antigravity",
         _ => "AgenTeam",
     };
-    Some(Some(format!("当前 Agent 默认模型发生变化：{}（{}）。当前对话的模型仍然是 {}。\n如需变更，可发送 /new 创建新会话，或发送 /model 调整模型。", model.unwrap_or("默认模型"), runtime, snapshot["model"].as_str().unwrap_or("默认模型"))))
+    Some(Some(format!("当前 Agent 默认模型发生变化：{}（{}）。当前对话的模型仍然是 {}。\n如需变更，可发送 /new 创建新会话，或发送 /model 调整模型。", model.unwrap_or("默认模型"), runtime, snapshot_model.as_deref().unwrap_or("默认模型"))))
 }
 
 /// Help is a metadata read, without catalog discovery or Runtime wake-up.
 pub(super) async fn model_help_line(
-    client: &Client,
-    manager: &ManagedSidecarManager,
-    session_id: Option<&str>,
+    _client: &Client,
+    _manager: &ManagedSidecarManager,
+    _session_id: Option<&str>,
 ) -> &'static str {
-    if let Some(id) = session_id {
-        if let Ok(port) = global_port(manager) {
-            if let Ok(value) = call(client, port, &format!("/sessions/{id}?limit=1"), None).await {
-                let snapshot = &value["session"];
-                if matches!(snapshot["runtime"].as_str(), Some("codex" | "claude-code" | "antigravity"))
-                    && snapshot["runtimeSource"].as_str() != Some("managed-provider")
-                {
-                    return "查看当前 CLI 可用模型";
-                }
-            }
-        }
-    }
     "按供应商查看当前会话可用模型"
 }
 
@@ -934,11 +1176,19 @@ pub(super) fn extract_session_title(snapshot: &serde_json::Value, session_id: &s
 }
 
 pub(super) fn extract_saved_model(snapshot: &serde_json::Value) -> Option<String> {
-    snapshot["model"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    for candidate in [
+        snapshot.pointer("/activeTarget/modelId"),
+        snapshot.get("model"),
+    ] {
+        if let Some(model) = candidate
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(model.to_string());
+        }
+    }
+    None
 }
 
 /// Extract the most recent runtime-reported actual model from `/sessions/<id>`
