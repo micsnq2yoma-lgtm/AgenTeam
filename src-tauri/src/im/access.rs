@@ -251,6 +251,7 @@ pub(super) fn admit(
     let command = super::model_commands::management_command(text);
     let help = matches!(command, Some("/help" | "/start"));
     let project_cmd = command == Some("/project");
+    let session_cmd = command == Some("/session");
     // Missing persisted mode has the same effective policy as explicit whitelist.
     match snapshot.access.access_mode.unwrap_or(AccessMode::Review) {
         AccessMode::Review => {
@@ -259,8 +260,11 @@ pub(super) fn admit(
             }
         }
         AccessMode::Open => {
-            let used =
-                !help && !bind && !project_cmd && (!group || (triggered && command.is_none()));
+            let used = !help
+                && !bind
+                && !project_cmd
+                && !session_cmd
+                && (!group || (triggered && command.is_none()));
             if used {
                 valid_id(&msg.sender_id)?;
                 if msg.platform == ImPlatform::Telegram && msg.sender_id.parse::<u64>().is_err() {
@@ -1047,5 +1051,64 @@ mod tests {
             .unwrap();
         assert!(!decision.sender_is_owner);
         assert_eq!(group_open["allowedUsers"], json!([]));
+    }
+
+    #[test]
+    fn session_command_respects_owner_open_group_and_wechat_boundaries() {
+        // Open mode private /session from an unbound sender must NOT auto-register them as owner.
+        let mut open_channel = json!({"accessMode":"open", "allowedUsers":["owner-1"]});
+        let stranger = ImMessage {
+            sender_id: "stranger-2".into(),
+            ..message(ImPlatform::Feishu, false, "/session")
+        };
+        let decision = admit(&mut open_channel, &stranger, false, None)
+            .unwrap()
+            .expect("private /session reaches command dispatch to return owner-only message");
+        assert!(!decision.sender_is_owner);
+        assert_eq!(open_channel["allowedUsers"], json!(["owner-1"]));
+
+        // Bound owner gets sender_is_owner = true.
+        let owner = ImMessage {
+            sender_id: "owner-1".into(),
+            ..message(ImPlatform::Feishu, false, "/session 2")
+        };
+        let decision = admit(&mut open_channel, &owner, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(decision.sender_is_owner);
+
+        // Group /session must not auto-register sender or approve group.
+        let mut group_open = json!({"accessMode":"open", "allowedUsers":[]});
+        let group_cmd = ImMessage {
+            is_mention: true,
+            ..message(ImPlatform::Feishu, true, "/session")
+        };
+        let decision = admit(&mut group_open, &group_cmd, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(!decision.sender_is_owner);
+        assert_eq!(group_open["allowedUsers"], json!([]));
+
+        // WeChat private /session is admitted with sender_is_owner == false (QR single-owner);
+        // WeChat group /session is dropped.
+        let mut wechat = json!({});
+        let wechat_private = message(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            false,
+            "/session",
+        );
+        let wx_decision = admit(&mut wechat, &wechat_private, false, None)
+            .unwrap()
+            .expect("WeChat private /session must be admitted");
+        assert!(!wx_decision.sender_is_owner);
+
+        let wechat_group = message(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            true,
+            "/session",
+        );
+        assert!(admit(&mut wechat, &wechat_group, false, None)
+            .unwrap()
+            .is_none());
     }
 }

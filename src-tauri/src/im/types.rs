@@ -1267,6 +1267,10 @@ pub struct ChannelConfigRust {
 
     #[serde(default)]
     pub setup_completed: Option<bool>,
+
+    /// Optional existing Product Session ID to bind on a new private peer's first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_session_id: Option<String>,
 }
 
 /// Last active channel tracking for heartbeat/cron routing
@@ -1558,6 +1562,8 @@ pub struct ChannelStatus {
     pub buffered_messages: usize,
     pub bind_url: Option<String>,
     pub bind_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_session_id: Option<String>,
 }
 
 impl ChannelConfigRust {
@@ -1884,6 +1890,7 @@ mod tests {
             provider_env_json: None,
             model: None,
             setup_completed: Some(true),
+            default_session_id: None,
         }
     }
 

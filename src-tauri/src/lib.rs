@@ -724,6 +724,7 @@ pub fn run() {
             sidecar::session_lifecycle::cmd_new_desktop_session,
             im::handover::cmd_handover_session_to_channel,
             im::handover::cmd_detach_channel_session,
+            im::session_commands::cmd_rebind_agent_channel_session,
             // WeCom QR code commands (public API, not plugin gateway)
             commands::cmd_wecom_qr_generate,
             commands::cmd_wecom_qr_poll,

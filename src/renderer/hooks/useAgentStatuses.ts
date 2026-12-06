@@ -34,6 +34,7 @@ interface ChannelStatusData {
   bufferedMessages: number;
   bindUrl?: string;
   bindCode?: string;
+  defaultSessionId?: string;
 }
 
 interface AgentStatusData {

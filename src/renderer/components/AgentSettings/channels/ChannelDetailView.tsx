@@ -1,6 +1,7 @@
-import { ChannelSessionBindings } from './ChannelSessionBindings';
-import { detachChannelSession } from '@/api/sessionHandoverClient';
+import { ChannelSessionBindings, WorkspaceChannelSessionBindings } from './ChannelSessionBindings';
+import { detachChannelSession, rebindChannelSession } from '@/api/sessionHandoverClient';
 import { imPlatformCapabilities } from '../../../../shared/imPlatformCapabilities';
+import { resolveAgentWorkspaceProjections } from '../../../../shared/agentWorkspaceIdentity';
 // Channel detail view — adapted from ImBotDetail for Agent+Channel architecture.
 // Keeps: credentials, binding, groups, platform-specific options, start/stop, enable/disable.
 // Removes: workspace, MCP, heartbeat (all Agent-level).
@@ -219,6 +220,7 @@ function FeishuPermissionsButton() {
 
 interface ChannelDetailViewProps {
     agent: AgentConfig;
+    workspacePath?: string;
     channelId: string;
     onBack: () => void;
     onChanged: () => void;
@@ -226,12 +228,13 @@ interface ChannelDetailViewProps {
 
 export default function ChannelDetailView({
     agent,
+    workspacePath,
     channelId,
     onBack,
     onChanged,
 }: ChannelDetailViewProps) {
     const { t } = useTranslation('settings');
-    const { config, refreshConfig } = useConfig();
+    const { config, projects, refreshConfig } = useConfig();
     const toast = useToast();
     const toastRef = useRef(toast);
     toastRef.current = toast;
@@ -246,6 +249,14 @@ export default function ChannelDetailView({
 
     // Bot runtime status (uses channelId as botId)
     const [botStatus, setBotStatus] = useState<ChannelStatusData | null>(null);
+    const resolvedWorkspacePath = useMemo(() => {
+        if (workspacePath?.trim()) return workspacePath;
+        const projected = resolveAgentWorkspaceProjections(projects ?? [], config.agents ?? [])
+            .agentProjections
+            .find(item => item.agentId === agent.id)?.workspacePath;
+        if (projected) return projected;
+        return botStatus?.activeSessions?.[0]?.workspacePath;
+    }, [workspacePath, projects, config.agents, agent.id, botStatus?.activeSessions]);
     const [verifyStatus, setVerifyStatus] = useState<'idle' | 'verifying' | 'valid' | 'invalid'>('idle');
     const [botUsername, setBotUsername] = useState<string | undefined>();
     const [toggling, setToggling] = useState(false);
@@ -782,31 +793,92 @@ export default function ChannelDetailView({
             )}
 
             {/* Bound conversations */}
-            <ChannelSessionBindings
-                variant="card"
-                peers={botStatus?.activeSessions}
-                detach={async peer => {
-                    try {
-                        await detachChannelSession({
-                            agentId: agent.id,
-                            channelId,
-                            sessionKey: peer.sessionKey,
-                            sessionId: peer.sessionId,
-                        });
-                        onChanged();
-                        ++statusRevision.current;
-                        setBotStatus(current => current && ({
-                            ...current,
-                            activeSessions: current.activeSessions.filter(
-                                p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId,
-                            ),
-                        }));
-                        toastRef.current.success(t('agentSettings.channelDetail.sessionDetached'));
-                    } catch (error) {
-                        toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
-                    }
-                }}
-            />
+            {resolvedWorkspacePath ? (
+                <WorkspaceChannelSessionBindings
+                    variant="card"
+                    workspacePath={resolvedWorkspacePath}
+                    peers={botStatus?.activeSessions}
+                    defaultSessionId={channel.defaultSessionId}
+                    onDefaultSessionChange={async nextSessionId => {
+                        try {
+                            await patchChannel({ defaultSessionId: nextSessionId });
+                            toastRef.current.success(t('agentSettings.channelDetail.defaultSessionUpdated'));
+                        } catch (error) {
+                            toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                        }
+                    }}
+                    rebind={async (peer, targetSessionId) => {
+                        try {
+                            const result = await rebindChannelSession({
+                                agentId: agent.id,
+                                channelId,
+                                sessionKey: peer.sessionKey,
+                                targetSessionId,
+                            });
+                            onChanged();
+                            ++statusRevision.current;
+                            setBotStatus(current => current && ({
+                                ...current,
+                                activeSessions: current.activeSessions.map(p =>
+                                    p.sessionKey === peer.sessionKey
+                                        ? { ...p, sessionId: result.sessionId }
+                                        : p,
+                                ),
+                            }));
+                            toastRef.current.success(t('agentSettings.channelDetail.sessionRebound'));
+                        } catch (error) {
+                            toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                        }
+                    }}
+                    detach={async peer => {
+                        try {
+                            await detachChannelSession({
+                                agentId: agent.id,
+                                channelId,
+                                sessionKey: peer.sessionKey,
+                                sessionId: peer.sessionId,
+                            });
+                            onChanged();
+                            ++statusRevision.current;
+                            setBotStatus(current => current && ({
+                                ...current,
+                                activeSessions: current.activeSessions.filter(
+                                    p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId,
+                                ),
+                            }));
+                            toastRef.current.success(t('agentSettings.channelDetail.sessionDetached'));
+                        } catch (error) {
+                            toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                        }
+                    }}
+                />
+            ) : (
+                <ChannelSessionBindings
+                    variant="card"
+                    peers={botStatus?.activeSessions}
+                    detach={async peer => {
+                        try {
+                            await detachChannelSession({
+                                agentId: agent.id,
+                                channelId,
+                                sessionKey: peer.sessionKey,
+                                sessionId: peer.sessionId,
+                            });
+                            onChanged();
+                            ++statusRevision.current;
+                            setBotStatus(current => current && ({
+                                ...current,
+                                activeSessions: current.activeSessions.filter(
+                                    p => p.sessionKey !== peer.sessionKey || p.sessionId !== peer.sessionId,
+                                ),
+                            }));
+                            toastRef.current.success(t('agentSettings.channelDetail.sessionDetached'));
+                        } catch (error) {
+                            toastRef.current.error(t('agentSettings.channelDetail.operationFailed', { message: String(error) }));
+                        }
+                    }}
+                />
+            )}
 
             {/* Platform credentials / Plugin config */}
             <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)]">

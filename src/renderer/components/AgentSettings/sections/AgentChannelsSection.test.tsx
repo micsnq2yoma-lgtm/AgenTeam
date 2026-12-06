@@ -7,7 +7,10 @@ import { dismissTopmost } from '@/utils/closeLayer';
 import AgentChannelsSection from './AgentChannelsSection';
 import { startAndEnableAgentChannel, stopAndDisableAgentChannel } from '@/config/services/agentConfigService';
 
-vi.mock('@/hooks/useTaskCenterData', () => ({ usePassiveSessionMetadata: () => ({ title: '同名对话' }) }));
+vi.mock('@/hooks/useTaskCenterData', () => ({
+  usePassiveSessionMetadata: () => ({ title: '同名对话' }),
+  usePassiveWorkspaceSessions: () => ({ sessions: [] }),
+}));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: toastError }) }));
 
@@ -43,6 +46,7 @@ vi.mock('../channels/ChannelWizard', () => ({
 vi.mock('../channels/ChannelDetailView', () => ({ default: () => null }));
 
 vi.mock('@/config/services/agentConfigService', () => ({
+  patchAgentChannelConfig: vi.fn(),
   startAndEnableAgentChannel: vi.fn(),
   stopAndDisableAgentChannel: vi.fn(),
 }));

@@ -61,7 +61,7 @@ async fn lock_agent_channels_for_stop(
 /// Execute IM `/new` as one owner-scoped binding transaction. The Router and
 /// its health projection remain the only binding authorities; the transition
 /// snapshot exists solely for exact in-memory/disk rollback on failure.
-async fn rotate_peer_binding_for_new_command(
+pub(super) async fn rotate_peer_binding_for_new_command(
     session_key: &str,
     runtime: &str,
     router: &Arc<Mutex<SessionRouter>>,
@@ -158,6 +158,16 @@ where
         != prior.as_ref().map(|p| p.session_id.as_str())
     {
         return Err("Conversation binding changed; retry /new".into());
+    }
+    if let Some((id, _)) = prepared {
+        if router_guard
+            .peer_sessions_iter()
+            .any(|peer| peer.session_key != session_key && peer.session_id == id)
+        {
+            return Err(
+                "该对话已被当前机器人的其他聊天绑定，请先解除或选择其他对话。".into(),
+            );
+        }
     }
     let transition = match prepared {
         Some((id, _)) => router_guard.stage_materialized_session_binding(session_key, id),
@@ -1872,6 +1882,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
     // The processing loop holds a clone of this Arc and checks it after each message.
     let agent_link: SharedAgentLink = Arc::new(RwLock::new(None));
     let agent_link_for_loop = Arc::clone(&agent_link);
+    let interaction_menus = Arc::new(Mutex::new(state::InteractionMenus::default()));
+    let interaction_menus_for_loop = Arc::clone(&interaction_menus);
 
     let process_handle = tauri::async_runtime::spawn(async move {
         let mut in_flight: JoinSet<()> = JoinSet::new();
@@ -1880,8 +1892,6 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
         let mut coalescer = super::inbound_coalesce::InboundCoalescer::new();
         let mut ready_queue: std::collections::VecDeque<ImMessage> =
             std::collections::VecDeque::new();
-        let mut model_menus: HashMap<String, model_commands::ModelMenu> = HashMap::new();
-        let mut project_menus: HashMap<String, project_commands::ProjectMenu> = HashMap::new();
 
         /// Process attachments: save File types to workspace, encode Image types to base64.
         /// This is async to use non-blocking file I/O.
@@ -2317,6 +2327,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                              可用命令：\n\
                              /help — 查看所有命令\n\
                              /new — 开始新对话\n\
+                             /session — 查看和切换已有对话\n\
                              /model — 查看和切换模型\n\
                              /project — 查看和切换当前项目\n\
                              /status — 查看状态\n\n\
@@ -2344,6 +2355,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         let mut help = format!(
                             "📖 私聊命令\n\n直接发送消息即可开始对话。\n\n\
                              /new — {new_line}\n\
+                             /session — 查看当前项目可切换对话列表\n\
+                             /session <序号> — 切换到指定已有对话（仅私聊主人）\n\
                              /model — {model_line}\n\
                              /model <序号> — {select_line}\n\
                              /project — 查看可切换项目列表\n\
@@ -2385,7 +2398,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             Ok(target_id) => rotate_peer_binding_for_new_command(&session_key, &runtime, &router_clone, &health_clone, &manager_clone, &target_id, &im_consumers_for_loop).await,
                             Err(error) => Err(error),
                         };
-                        model_menus.remove(&session_key);
+                        interaction_menus_for_loop.lock().await.clear_for_peer(&session_key);
                         drop(_peer_guard);
                         adapter_for_reply.ack_clear(&chat_id, &message_id).await;
                         match result {
@@ -2440,13 +2453,180 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             .await
                             .unwrap_or_else(|error| format!("无法读取当前会话状态：{error}")),
                             None => format!(
-                                "📁 项目：{}\n当前尚未建立会话。发送消息开始对话，或发送 /model 选择模型、/project 切换项目。",
+                                "📁 项目：{}\n当前尚未建立会话。发送消息开始对话，或发送 /session 切换已有对话、/model 选择模型、/project 切换项目。",
                                 project_name
                             ),
                         };
                         adapter_for_reply.ack_clear(&chat_id, &message_id).await;
                         if let Err(e) = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await {
                             ulog_warn!("[im-cmd] send_message (/status) failed: {}", e);
+                        }
+                        continue;
+                    }
+
+                    if command == Some("/session") {
+                        if !session_commands::can_switch_session(
+                            &msg.platform,
+                            &msg.source_type,
+                            msg.access_admission.as_ref(),
+                        ) {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                session_commands::OWNER_ONLY_ERROR,
+                            )
+                            .await;
+                            continue;
+                        }
+                        let link = agent_link_for_loop.read().await.clone();
+                        let Some(link) = link else {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "当前渠道未绑定 Agent，无法切换对话。",
+                            )
+                            .await;
+                            continue;
+                        };
+                        let arg = text
+                            .split_once(char::is_whitespace)
+                            .map(|(_, arg)| arg.trim())
+                            .unwrap_or("");
+                        let (workspace, current_session_id) = {
+                            let router = router_clone.lock().await;
+                            (
+                                router
+                                    .peer_session_workspace(&session_key)
+                                    .unwrap_or_else(|| router.default_workspace_path()),
+                                router
+                                    .get_peer_session(&session_key)
+                                    .map(|peer| peer.session_id.clone()),
+                            )
+                        };
+                        if arg.is_empty() {
+                            match session_commands::build_session_menu(
+                                &workspace,
+                                current_session_id.as_deref(),
+                            ) {
+                                Ok((menu, reply)) => {
+                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply)
+                                        .await
+                                        .is_ok()
+                                    {
+                                        interaction_menus_for_loop
+                                            .lock()
+                                            .await
+                                            .session_menus
+                                            .insert(session_key.clone(), menu);
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = send_immediate_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &msg,
+                                        &error,
+                                    )
+                                    .await;
+                                }
+                            }
+                            continue;
+                        }
+                        let maybe_menu = interaction_menus_for_loop
+                            .lock()
+                            .await
+                            .session_menus
+                            .get(&session_key)
+                            .cloned();
+                        let Some(menu) = maybe_menu else {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "请先发送 /session 查看对话列表，再按序号切换。",
+                            )
+                            .await;
+                            continue;
+                        };
+                        if menu.workspace_path != workspace.to_string_lossy() {
+                            interaction_menus_for_loop
+                                .lock()
+                                .await
+                                .session_menus
+                                .remove(&session_key);
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "项目工作区已变化，请重新发送 /session 查看对话列表。",
+                            )
+                            .await;
+                            continue;
+                        }
+                        let target = match session_commands::resolve_session_menu_option(&menu, arg)
+                        {
+                            Ok(option) => option.clone(),
+                            Err(error) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &error,
+                                )
+                                .await;
+                                continue;
+                            }
+                        };
+                        adapter_for_reply.ack_processing(&chat_id, &message_id).await;
+                        let peer_lock = {
+                            let mut locks = peer_locks_for_loop.lock().await;
+                            locks
+                                .entry(session_key.clone())
+                                .or_insert_with(|| Arc::new(Mutex::new(())))
+                                .clone()
+                        };
+                        let _peer_guard = peer_lock.lock().await;
+                        let runtime = runtime_for_loop.read().await.clone();
+                        let result = session_commands::rebind_live_peer_session_locked(
+                            Some(&app_clone),
+                            &link.agent_id,
+                            &link.channel_id,
+                            &session_key,
+                            Some(&target.id),
+                            &workspace,
+                            &runtime,
+                            &router_clone,
+                            &health_clone,
+                            &manager_clone,
+                            &im_consumers_for_loop,
+                            &group_history_for_loop,
+                            &interaction_menus_for_loop,
+                        )
+                        .await;
+                        drop(_peer_guard);
+                        adapter_for_reply.ack_clear(&chat_id, &message_id).await;
+                        match result {
+                            Ok(res) => {
+                                let reply = if res.changed {
+                                    format!(
+                                        "✅ 已切换到对话「{}」({})",
+                                        target.title,
+                                        short_session_id(&res.session_id)
+                                    )
+                                } else {
+                                    format!(
+                                        "当前已绑定对话「{}」({})，无需切换。",
+                                        target.title,
+                                        short_session_id(&res.session_id)
+                                    )
+                                };
+                                let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply)
+                                    .await;
+                            }
+                            Err(error) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &format!("❌ 切换失败：{error}"),
+                                )
+                                .await;
+                            }
                         }
                         continue;
                     }
@@ -2486,7 +2666,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                         .await
                                         .is_ok()
                                     {
-                                        project_menus.insert(session_key.clone(), menu);
+                                        interaction_menus_for_loop
+                                            .lock()
+                                            .await
+                                            .project_menus
+                                            .insert(session_key.clone(), menu);
                                     }
                                 }
                                 Err(error) => {
@@ -2500,7 +2684,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             }
                             continue;
                         }
-                        let Some(menu) = project_menus.get(&session_key).cloned() else {
+                        let maybe_project_menu = interaction_menus_for_loop
+                            .lock()
+                            .await
+                            .project_menus
+                            .get(&session_key)
+                            .cloned();
+                        let Some(menu) = maybe_project_menu else {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
                                 &msg,
@@ -2521,7 +2711,11 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 continue;
                             }
                         };
-                        project_menus.remove(&session_key);
+                        interaction_menus_for_loop
+                            .lock()
+                            .await
+                            .project_menus
+                            .remove(&session_key);
                         if target.agent_id == link.agent_id {
                             let _ = send_immediate_reply(
                                 adapter_for_reply.as_ref(),
@@ -2618,12 +2812,15 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             }
                             match model_commands::read_menu(&client, &manager_clone, &link.agent_id, session_id.as_deref()).await {
                                 Ok((menu, reply)) => {
-                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await.is_ok() { model_menus.insert(session_key.clone(), menu); }
+                                    if send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await.is_ok() {
+                                        interaction_menus_for_loop.lock().await.model_menus.insert(session_key.clone(), menu);
+                                    }
                                 }
                                 Err(error) => { let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &error).await; }
                             }
                         } else {
-                            let result = match model_menus.get(&session_key).cloned() {
+                            let existing_model_menu = interaction_menus_for_loop.lock().await.model_menus.get(&session_key).cloned();
+                            let result = match existing_model_menu {
                                 Some(menu) => match model_commands::resolve_menu_option(&menu, arg) {
                                     Ok(option) => model_commands::select_model(model_commands::SelectionContext {
                                         app: &app_clone, manager: &manager_clone, router: &router_clone, health: &health_clone,
@@ -2634,7 +2831,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 },
                                 None => Err("请先发送 /model 查看列表，再按序号选择模型。".to_string()),
                             };
-                            model_menus.remove(&session_key);
+                            interaction_menus_for_loop.lock().await.model_menus.remove(&session_key);
                             let reply = result.unwrap_or_else(|error| format!("模型操作未完全成功：{error}"));
                             let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, &reply).await;
                         }
@@ -3620,6 +3817,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
         group_activation,
         group_tools_deny,
         group_history,
+        interaction_menus,
         // OpenClaw Bridge process
         bridge_process: bridge_process_handle.map(tokio::sync::Mutex::new),
         // Sidecar-stop subscriber loop — held to bot lifecycle, exits when

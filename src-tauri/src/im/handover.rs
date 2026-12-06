@@ -45,7 +45,7 @@ struct ChannelRuntimeRefs {
     consumers: ImConsumers,
 }
 
-async fn acquire_peer_operation_fence(
+pub(super) async fn acquire_peer_operation_fence(
     peer_locks: &PeerLocks,
     session_key: &str,
 ) -> tokio::sync::OwnedMutexGuard<()> {

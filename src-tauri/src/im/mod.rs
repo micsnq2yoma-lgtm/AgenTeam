@@ -30,6 +30,7 @@ mod project_commands;
 pub mod reply_router;
 pub mod router;
 pub mod runtime_change;
+pub(crate) mod session_commands;
 pub(crate) mod session_delivery;
 pub(crate) mod state;
 pub(crate) mod team_ai;
@@ -91,6 +92,7 @@ use feishu::FeishuAdapter;
 use group_history::{GroupHistoryBuffer, GroupHistoryEntry};
 use health::HealthManager;
 use router::{create_sidecar_stream_client, RouteError, SessionRouter, GLOBAL_CONCURRENCY};
+pub use session_commands::cmd_rebind_agent_channel_session;
 pub use state::{
     create_agent_state, create_im_bot_state, signal_all_agents_shutdown, signal_all_bots_shutdown,
     AgentInstance, ApprovalCallback, ChannelInstance, ImBotInstance, ManagedAgents, ManagedImBots,

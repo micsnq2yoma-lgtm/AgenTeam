@@ -1,0 +1,79 @@
+import { workspacePathsEqual } from './workspacePath';
+import type { SessionOrigin } from './session-origin';
+import type { SystemMaintenanceSessionKind } from './managedScheduledJob';
+
+export interface BindableSessionCandidate {
+  id: string;
+  agentDir: string;
+  title?: string;
+  createdAt?: string;
+  lastActiveAt?: string;
+  cronTaskId?: string;
+  systemMaintenanceKind?: SystemMaintenanceSessionKind;
+  source?: string;
+  origin?: SessionOrigin;
+  materializationState?: 'prepared';
+}
+
+const AUTOMATION_SURFACES = new Set([
+  'cron',
+  'task_run',
+  'task_notification',
+  'memory_update',
+  'channel_heartbeat',
+]);
+
+const AUTOMATION_LEGACY_SOURCES = new Set([
+  'cron',
+  'scheduled',
+  'automation',
+  'task',
+  'heartbeat',
+  'memory_update',
+]);
+
+/**
+ * Returns `true` when a session belongs to `workspacePath` and is an ordinary
+ * conversation eligible for IM channel binding (never a scheduled/automation,
+ * maintenance, or unmaterialized prepared session).
+ */
+export function isBindableChannelSession(
+  session: BindableSessionCandidate,
+  workspacePath?: string,
+): boolean {
+  if (!session.id?.trim()) return false;
+  if (session.materializationState === 'prepared') return false;
+  if (session.cronTaskId && session.cronTaskId.trim().length > 0) return false;
+  if (session.systemMaintenanceKind) return false;
+  if (session.origin?.kind === 'automation') return false;
+  if (session.origin?.surface && AUTOMATION_SURFACES.has(session.origin.surface)) {
+    return false;
+  }
+  if (session.source) {
+    const normalized = session.source.trim().toLowerCase();
+    if (AUTOMATION_LEGACY_SOURCES.has(normalized)) return false;
+  }
+  if (workspacePath !== undefined) {
+    if (!workspacePath.trim()) return false;
+    if (!workspacePathsEqual(session.agentDir, workspacePath)) return false;
+  }
+  return true;
+}
+
+/**
+ * Filter and sort ordinary bindable conversations for a given Agent workspace
+ * (most recently active first).
+ */
+export function filterBindableChannelSessions<T extends BindableSessionCandidate>(
+  sessions: readonly T[],
+  workspacePath?: string,
+): T[] {
+  return sessions
+    .filter((session) => isBindableChannelSession(session, workspacePath))
+    .sort((a, b) => {
+      const aTime = a.lastActiveAt || a.createdAt || '';
+      const bTime = b.lastActiveAt || b.createdAt || '';
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      return a.id.localeCompare(b.id);
+    });
+}
