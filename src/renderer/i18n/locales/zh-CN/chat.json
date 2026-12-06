@@ -1028,7 +1028,15 @@
       "newChat": "新建任务",
       "newChatShort": "新任务",
       "history": "历史",
-      "expandWorkspace": "展开项目"
+      "expandWorkspace": "展开项目",
+      "newTurn": "开启新轮次",
+      "newTurnConfirmTitle": "开启新轮次",
+      "newTurnConfirmAction": "开启新轮次",
+      "newTurnConfirmMessage": "将归档当前上下文并开启新轮次，员工身份、模型与 IM 绑定保持不变。",
+      "newTurnSuccess": "已开启新轮次",
+      "newTurnFailed": "开启新轮次失败",
+      "archivedTurns": "历史轮次",
+      "archivedTurnItem": "第 {{index}} 轮"
     },
     "currentChatFallback": "此任务",
     "dropZone": {

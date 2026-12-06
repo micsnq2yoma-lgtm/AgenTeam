@@ -302,11 +302,11 @@ describe('GlobalSidebar rail flyout', () => {
 
   it('opens idempotently on click even after the hover delay has elapsed', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
 
     fireEvent.pointerEnter(trigger);
     act(() => vi.advanceTimersByTime(125));
-    const region = screen.getByRole('region', { name: '项目管理' });
+    const region = screen.getByRole('region', { name: '团队管理' });
     expect(region).toBeInTheDocument();
     const shell = region.closest('[data-global-sidebar-flyout]');
     expect(shell).toHaveClass(
@@ -318,7 +318,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(shell).not.toHaveClass('bg-[var(--global-sidebar-bg)]', 'shadow-md');
 
     fireEvent.click(trigger);
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('displays the brand without opening an external website on click', () => {
@@ -333,18 +333,18 @@ describe('GlobalSidebar rail flyout', () => {
 
   it('opens immediately from keyboard focus', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
 
     fireEvent.focus(trigger);
 
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('hands Tab focus from the rail trigger into the viewport-owned flyout', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
     fireEvent.focus(trigger);
-    const region = screen.getByRole('region', { name: '项目管理' });
+    const region = screen.getByRole('region', { name: '团队管理' });
 
     fireEvent.keyDown(trigger, { key: 'Tab' });
 
@@ -357,9 +357,9 @@ describe('GlobalSidebar rail flyout', () => {
 
   it('hands Shift+Tab focus from the first flyout action back to its rail trigger', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
     fireEvent.focus(trigger);
-    const region = screen.getByRole('region', { name: '项目管理' });
+    const region = screen.getByRole('region', { name: '团队管理' });
     fireEvent.keyDown(trigger, { key: 'Tab' });
     const firstAction = within(region).getByRole('button', {
       name: String(i18n.t('app:globalSidebar.workspaceViewOptions')),
@@ -377,7 +377,7 @@ describe('GlobalSidebar rail flyout', () => {
     const onOpenWorkspace = vi.fn(async () => true);
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar({ onNewTaskInWorkspace, onOpenWorkspace });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) }));
@@ -387,26 +387,26 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onNewTaskInWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'project-1', path: '/work/project-one' }));
     expect(onOpenWorkspace).not.toHaveBeenCalled();
     expect(mocks.touchProject).toHaveBeenCalledWith('project-1');
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
   });
 
   it('closes on Escape from the rail trigger and restores trigger focus', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
     fireEvent.click(trigger);
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Escape' });
 
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
 
   it('closes on Escape from inside the viewport-owned flyout and restores trigger focus', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
     fireEvent.click(trigger);
     const workspaceToggle = screen.getByText('Project one')
       .closest('[data-global-sidebar-workspace-row]')!
@@ -415,22 +415,22 @@ describe('GlobalSidebar rail flyout', () => {
     workspaceToggle.focus();
     fireEvent.keyDown(workspaceToggle, { key: 'Escape' });
 
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
 
   it('closes after the pointer leaves an otherwise idle flyout', () => {
     renderSidebar();
-    const trigger = screen.getByRole('button', { name: '项目管理' });
+    const trigger = screen.getByRole('button', { name: '团队管理' });
     fireEvent.click(trigger);
-    const region = screen.getByRole('region', { name: '项目管理' });
+    const region = screen.getByRole('region', { name: '团队管理' });
 
     fireEvent.pointerLeave(region);
     act(() => vi.advanceTimersByTime(219));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
   });
 
   it('keeps the flyout open when collapsing a workspace only changes layout beneath the pointer', () => {
@@ -461,8 +461,8 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    const region = screen.getByRole('region', { name: '项目管理' });
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    const region = screen.getByRole('region', { name: '团队管理' });
     const flyout = region.closest('[data-global-sidebar-flyout]')!;
     const session = screen.getByRole('button', { name: /Focused session/ });
     const workspaceToggle = screen.getByText('Project one').closest('[data-global-sidebar-workspace-row]')!
@@ -481,7 +481,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(screen.getByRole('button', { name: /Focused session/, hidden: true })).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1));
 
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Focused session/ })).not.toBeInTheDocument();
   });
 
@@ -496,9 +496,9 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
-    const region = screen.getByRole('region', { name: '项目管理' });
+    const region = screen.getByRole('region', { name: '团队管理' });
     const flyout = region.closest('[data-global-sidebar-flyout]');
     expect(flyout).toHaveClass('bg-[var(--paper-elevated)]', 'shadow-xl');
     expect(flyout).toHaveClass('fixed', 'top-32', 'bottom-28');
@@ -513,19 +513,18 @@ describe('GlobalSidebar rail flyout', () => {
     }
   });
 
-  it('opens the single New Agent panel from the + button and the empty state', () => {
+  it('opens the single New Agent panel from the + button and the Scheme A dashed empty-team card', () => {
     const onNewAgentPanelOpenChange = vi.fn();
     renderSidebar({ onNewAgentPanelOpenChange });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
-    // The header "+" and the empty-state button share the "new project" name; DOM order tells them apart.
-    const [headerAdd, emptyStateAdd] = screen.getAllByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
-    expect(emptyStateAdd).toHaveTextContent(String(i18n.t('launcher:rightRail.addFolder')));
-    // Empty-state copy shares the header's 24px inset (scroll px-2 + pl-4); compact button.
-    const emptyState = document.querySelector('[data-global-sidebar-empty-projects]');
-    expect(emptyState).toHaveClass('pl-4');
-    expect(emptyState).not.toHaveClass('pl-6');
-    expect(emptyStateAdd).toHaveClass('py-1.5');
+    const headerAdd = screen.getByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
+    const emptyState = document.querySelector('[data-global-sidebar-empty-projects]') as HTMLElement;
+    const emptyStateAdd = emptyState.querySelector('[data-global-sidebar-empty-team-cta]') as HTMLElement;
+    expect(emptyStateAdd).toBeInTheDocument();
+    expect(emptyStateAdd).toHaveTextContent(String(i18n.t('app:globalSidebar.emptyCreateTeam')));
+    expect(emptyStateAdd).toHaveClass('border-dashed', 'rounded-xl', 'w-full');
+    expect(emptyState.querySelector('p')).toBeNull();
     fireEvent.click(headerAdd);
     fireEvent.click(emptyStateAdd);
 
@@ -535,7 +534,7 @@ describe('GlobalSidebar rail flyout', () => {
   it('returns focus to the + entry after the panel it opened closes', () => {
     const onNewAgentPanelOpenChange = vi.fn();
     const view = renderSidebar({ onNewAgentPanelOpenChange });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     const [addButton] = screen.getAllByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
 
     fireEvent.click(addButton);
@@ -552,7 +551,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     const onNewAgentPanelOpenChange = vi.fn();
     renderSidebar({ newAgentPanelOpen: true, onNewAgentPanelOpenChange });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     fireEvent.click(screen.getByTestId('fake-new-agent-panel'));
 
@@ -594,7 +593,7 @@ describe('GlobalSidebar rail flyout', () => {
   it('uses instant portaled tooltips for workspace header and row actions', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const addButton = screen.getByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
     const viewOptionsButton = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.workspaceViewOptions')) });
@@ -608,7 +607,7 @@ describe('GlobalSidebar rail flyout', () => {
     for (const [button, label] of [
       [addButton, String(i18n.t('launcher:newAgentPanel.title'))],
       [viewOptionsButton, '更多'],
-      [newChatButton, String(i18n.t('app:globalSidebar.newChat'))],
+      [newChatButton, String(i18n.t('app:globalSidebar.newChatHere'))],
       [moreButton, '更多'],
     ] as const) {
       expect(button).not.toHaveAttribute('title');
@@ -626,7 +625,7 @@ describe('GlobalSidebar rail flyout', () => {
     const workspacePath = 'D:\\work\\project-one';
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: workspacePath });
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(workspaceRow).toHaveClass('select-none');
@@ -674,7 +673,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const sessionRow = screen.getByText('Selectable session').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     expect(sessionRow).toHaveClass('select-none');
@@ -710,7 +709,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar({ onRenameSession });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const row = screen.getByText('Before rename').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     fireEvent.contextMenu(row);
@@ -751,7 +750,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'favorites',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const titles = Array.from(document.querySelectorAll('[data-global-sidebar-session-title]'))
       .map((element) => element.textContent);
@@ -780,7 +779,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const row = screen.getByText('Pin me').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     fireEvent.contextMenu(row);
@@ -809,7 +808,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const trigger = document.querySelector<HTMLElement>('[data-global-sidebar-session-title]')!;
     expect(trigger).not.toHaveTextContent(title);
@@ -841,7 +840,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const row = screen.getByText('Deletable session').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     fireEvent.click(within(row).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) }));
@@ -875,7 +874,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const row = screen.getByText('Protected session').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     fireEvent.click(within(row).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) }));
@@ -910,7 +909,7 @@ describe('GlobalSidebar rail flyout', () => {
       sessionView: 'all',
     }));
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const sessionRow = screen.getByText('Copyable session').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
     fireEvent.click(within(sessionRow).getByRole('button', { name: String(i18n.t('launcher:rightRail.more')) }));
@@ -932,7 +931,7 @@ describe('GlobalSidebar rail flyout', () => {
   it('reserves tooltips for non-workspace rail actions', () => {
     renderSidebar();
 
-    expect(screen.queryByRole('tooltip', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tooltip', { name: '团队管理' })).not.toBeInTheDocument();
     const taskButton = screen.getByRole('button', { name: '自动化任务' });
     fireEvent.mouseEnter(taskButton.parentElement!);
     const taskTip = screen.getByRole('tooltip', { name: '自动化任务' });
@@ -983,14 +982,14 @@ describe('GlobalSidebar rail flyout', () => {
     }));
     const onOpenSession = vi.fn(async () => false);
     renderSidebar({ onOpenSession });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Rejected session/ }));
     });
 
     expect(onOpenSession).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('keeps the workspace surface open when Session navigation throws', async () => {
@@ -1014,14 +1013,14 @@ describe('GlobalSidebar rail flyout', () => {
       throw new Error('navigation failed');
     });
     renderSidebar({ onOpenSession });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Failed session/ }));
     });
 
     expect(onOpenSession).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
     expect(errorSpy).toHaveBeenCalledWith(
       '[GlobalSidebar] Failed to open Session:',
       expect.any(Error),
@@ -1032,8 +1031,8 @@ describe('GlobalSidebar rail flyout', () => {
   it('closes the workspace surface when the authoritative active Tab changes', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     const view = renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     const activeSessionTab: Tab = {
       id: 'active-session-tab',
@@ -1049,7 +1048,7 @@ describe('GlobalSidebar rail flyout', () => {
       activeWorkspacePath: '/work/project-one',
     }));
 
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
   });
 
   it('does not let an old Session completion close a newly reopened flyout', async () => {
@@ -1073,7 +1072,7 @@ describe('GlobalSidebar rail flyout', () => {
       resolveOpen = resolve;
     }));
     const view = renderSidebar({ onOpenSession });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     fireEvent.click(screen.getByRole('button', { name: /Slow session/ }));
 
     const activeSessionTab: Tab = {
@@ -1090,17 +1089,17 @@ describe('GlobalSidebar rail flyout', () => {
       activeWorkspacePath: '/work/project-one',
       onOpenSession,
     }));
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     await act(async () => {
       resolveOpen(true);
       await Promise.resolve();
     });
 
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('does not let an old workspace completion close a newly reopened flyout', async () => {
@@ -1110,7 +1109,7 @@ describe('GlobalSidebar rail flyout', () => {
       resolveOpen = resolve;
     }));
     const view = renderSidebar({ onNewTaskInWorkspace });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.newChatHere')) }));
 
     const nextLauncherTab: Tab = {
@@ -1125,10 +1124,10 @@ describe('GlobalSidebar rail flyout', () => {
       activeWorkspacePath: '/work/project-one',
       onNewTaskInWorkspace,
     }));
-    expect(screen.queryByRole('region', { name: '项目管理' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '团队管理' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     await act(async () => {
       resolveOpen(true);
@@ -1136,7 +1135,7 @@ describe('GlobalSidebar rail flyout', () => {
     });
 
     expect(mocks.touchProject).toHaveBeenCalledWith('project-1');
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('keeps toggle, search and notification mounted across manual modes and replaces the rail website entry', () => {
@@ -1540,7 +1539,7 @@ describe('GlobalSidebar rail flyout', () => {
     });
     renderSidebar();
 
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
     const archived = screen.getByRole('button', { name: /已归档/ });
     expect(archived).toBeInTheDocument();
     fireEvent.click(archived);
@@ -1561,8 +1560,8 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();
 
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    const region = screen.getByRole('region', { name: '项目管理' });
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    const region = screen.getByRole('region', { name: '团队管理' });
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const moreButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) });
     fireEvent.click(moreButton);
@@ -1570,7 +1569,7 @@ describe('GlobalSidebar rail flyout', () => {
 
     fireEvent.pointerLeave(region);
     act(() => vi.advanceTimersByTime(220));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /取消/ }));
     expect(moreButton).toHaveFocus();
@@ -1580,8 +1579,8 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();
 
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
-    const region = screen.getByRole('region', { name: '项目管理' });
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    const region = screen.getByRole('region', { name: '团队管理' });
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const moreButton = within(workspaceRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) });
     fireEvent.click(moreButton);
@@ -1592,7 +1591,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(moreButton).toHaveFocus();
     fireEvent.pointerLeave(region);
     act(() => vi.advanceTimersByTime(220));
-    expect(screen.getByRole('region', { name: '项目管理' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '团队管理' })).toBeInTheDocument();
   });
 
   it('pages 11 sessions as 5 → 10 → 11, exposes every tag, and leaves no icon spacer for a closed session', () => {
@@ -1620,7 +1619,7 @@ describe('GlobalSidebar rail flyout', () => {
     ]);
 
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     expect(document.querySelector('[data-global-sidebar-workspace-list]')).not.toHaveClass('space-y-1');
     const workspaceRow = screen.getByText('Project one').closest('[data-global-sidebar-workspace-row]');
@@ -1788,7 +1787,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.sessions.push(session);
     mocks.activity = new Map([['pending-session', 'running'], ['waiting-session', 'waiting_for_user']]);
     const view = renderSidebar({ tabs: [launcherTab, running] });
-    if (preferredMode === 'rail') fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    if (preferredMode === 'rail') fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     const workspaceRow = (name: string) => screen.getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const indicator = (name: string) => workspaceRow(name).querySelector('[data-tab-activity-indicator]');
@@ -1868,7 +1867,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.workspaceSessionStates.set('/work/b', { isLoading: false, error: null });
 
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     expect(screen.getByText('A failed')).toBeInTheDocument();
     expect(screen.getByText('Healthy session')).toBeInTheDocument();
@@ -1878,7 +1877,7 @@ describe('GlobalSidebar rail flyout', () => {
   it('shows config loading failures with an explicit retry action', () => {
     mocks.configError = 'config unavailable';
     renderSidebar();
-    fireEvent.click(screen.getByRole('button', { name: '项目管理' }));
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
     expect(screen.getByText('config unavailable')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.retry')) }));
@@ -2266,5 +2265,41 @@ describe('Footer Plugins capsule and retired primary nav entries (req #44)', () 
     expect(toggleSlot).toHaveClass('bottom-2', 'right-2');
     expect(footerActions).toHaveClass('pl-3', 'pr-2', 'pt-0', 'pb-2');
     expect(workspaceHeader).toHaveClass('pr-2');
+  });
+
+  it('hides cronTaskId automation sessions from team employee tree and shows team settings hover trigger (ISS-005 Phase 1D)', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'team-1', name: 'AgenTeam', path: '/work/agenteam', agentId: 'agent-1' });
+    mocks.taskData.sessions.push(
+      {
+        id: 'emp-session-1',
+        agentDir: '/work/agenteam',
+        title: '员工一号',
+        createdAt: '2026-12-06T09:00:00.000Z',
+        lastActiveAt: '2026-12-06T09:30:00.000Z',
+      },
+      {
+        id: 'cron-session-1',
+        agentDir: '/work/agenteam',
+        title: '后台定时巡检',
+        cronTaskId: 'cron-job-99',
+        createdAt: '2026-12-06T09:10:00.000Z',
+        lastActiveAt: '2026-12-06T09:15:00.000Z',
+      },
+    );
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: false,
+      sessionView: 'all',
+    }));
+    renderSidebar();
+
+    expect(screen.getByText('员工一号')).toBeInTheDocument();
+    expect(screen.queryByText('后台定时巡检')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-global-sidebar-empty-team-cta]')).toBeNull();
+    expect(document.querySelector('[data-global-sidebar-team-settings-trigger]')).toBeInTheDocument();
+    expect(document.querySelector('[data-session-status-dot="idle"]')).toBeInTheDocument();
   });
 });

@@ -38,6 +38,7 @@ import { useTranslation } from 'react-i18next';
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
 import { updateSession, type SessionMetadata } from '@/api/sessionClient';
+import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
@@ -508,6 +509,21 @@ export default memo(function GlobalSidebar({
   const [expandedEarlierWorkspaces, setExpandedEarlierWorkspaces] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listEmployees()
+      .then((records) => {
+        if (!cancelled) setEmployees(records);
+      })
+      .catch(() => {
+        if (!cancelled) setEmployees([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projects.length, activeTab?.id]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1059,6 +1075,7 @@ export default memo(function GlobalSidebar({
       archivedProjects={archivedProjects}
       projectsLoading={projectsLoading}
       projectsError={projectsError}
+      employees={employees}
       taskCenterData={taskCenterData}
       tabs={tabs}
       activity={activity}
@@ -1557,6 +1574,7 @@ interface WorkspaceTreeProps {
   archivedProjects: Project[];
   projectsLoading: boolean;
   projectsError: string | null;
+  employees: readonly EmployeeRecord[];
   taskCenterData: TaskCenterData;
   tabs: readonly Tab[];
   activeTab: Tab | undefined;
@@ -1682,6 +1700,7 @@ function WorkspaceTree({
   archivedProjects,
   projectsLoading,
   projectsError,
+  employees,
   taskCenterData,
   tabs,
   activeTab,
@@ -1729,13 +1748,31 @@ function WorkspaceTree({
   const viewMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRefs = useRef(new Map<string, HTMLDivElement>());
 
+  const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
+    const byActive = new Map<string, EmployeeRecord>();
+    const archived = new Set<string>();
+    for (const emp of employees) {
+      if (emp.activeSessionId) {
+        byActive.set(emp.activeSessionId, emp);
+      }
+      for (const archivedId of emp.archivedSessionIds ?? []) {
+        archived.add(archivedId);
+      }
+    }
+    return { employeesByActiveSessionId: byActive, archivedEmployeeSessionIds: archived };
+  }, [employees]);
+
   const sessionsByWorkspace = useMemo(() => {
     const map = new Map<string, SessionMetadata[]>();
     for (const session of taskCenterData.sessions) {
-      if (!showAutomationSessions && isAutomationHistoryOrigin(session.origin, {
-        cronTaskId: session.cronTaskId,
-        source: session.source,
-      })) continue;
+      if (!showAutomationSessions && (
+        Boolean(session.cronTaskId?.trim())
+        || isAutomationHistoryOrigin(session.origin, {
+          cronTaskId: session.cronTaskId,
+          source: session.source,
+        })
+      )) continue;
+      if (archivedEmployeeSessionIds.has(session.id)) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);
       const list = map.get(key) ?? [];
@@ -1746,7 +1783,7 @@ function WorkspaceTree({
       map.set(key, sortWorkspaceSessions(list));
     }
     return map;
-  }, [sessionView, showAutomationSessions, taskCenterData.sessions]);
+  }, [archivedEmployeeSessionIds, sessionView, showAutomationSessions, taskCenterData.sessions]);
 
   const activityByWorkspace = useMemo(() => {
     const workspaceBySession = new Map<string, string>();
@@ -1920,16 +1957,15 @@ function WorkspaceTree({
             </div>
           </div>
         ) : projects.length === 0 && archivedProjects.length === 0 ? (
-          <div className="py-6 pl-4 pr-3 text-left" data-global-sidebar-empty-projects>
-            {/* Scroll container adds px-2; pl-4 lands the copy on the header's pl-6. */}
-            <p className="text-sm font-medium text-[var(--ink)]">{tLauncher('rightRail.emptyWorkspaceTitle')}</p>
+          <div className="px-2 py-2" data-global-sidebar-empty-projects>
             <button
               type="button"
               onClick={(event) => onCreateAgent(event.currentTarget)}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--button-primary-bg)] px-3 py-1.5 text-sm font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"
+              data-global-sidebar-empty-team-cta
+              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-[#cfc6b8] bg-white/30 px-3 text-sm font-medium text-[var(--ink)] transition-colors hover:border-solid hover:border-[var(--accent-warm)] hover:bg-[#efe6de] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] dark:border-[var(--line-strong)] dark:bg-[var(--paper-inset)]/40 dark:hover:border-solid dark:hover:border-[var(--accent-warm)] dark:hover:bg-[var(--paper-elevated)]"
             >
-              <PlusIcon className="h-3.5 w-3.5" />
-              <span className="global-sidebar-label">{tLauncher('rightRail.addFolder')}</span>
+              <PlusIcon className="h-4 w-4 text-[var(--accent-warm)]" />
+              <span className="global-sidebar-label">{t('globalSidebar.emptyCreateTeam')}</span>
             </button>
           </div>
         ) : (
@@ -1952,6 +1988,7 @@ function WorkspaceTree({
                 <SessionRow
                   key={session.id}
                   session={session}
+                  employee={employeesByActiveSessionId.get(session.id)}
                   project={project}
                   activity={activity.get(session.id)}
                   active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
@@ -2254,14 +2291,25 @@ function WorkspaceRow({
             <MoreIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
-        <Tip label={t('globalSidebar.newChat')} position={actionTipPosition} align="end">
+        <Tip label={t('globalSidebar.teamSettings')} position={actionTipPosition} align="end">
+          <button
+            type="button"
+            onClick={(event) => onAgentSettings(event.currentTarget)}
+            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
+            aria-label={t('globalSidebar.teamSettings')}
+            data-global-sidebar-team-settings-trigger
+          >
+            <SettingsIcon className="h-3.5 w-3.5" />
+          </button>
+        </Tip>
+        <Tip label={t('globalSidebar.newChatHere')} position={actionTipPosition} align="end">
           <button
             type="button"
             onClick={onOpenWorkspace}
             className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
             aria-label={t('globalSidebar.newChatHere')}
           >
-            <ComposeIcon className="h-3.5 w-3.5" />
+            <PlusIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
       </div>
@@ -2303,6 +2351,7 @@ function WaitingActivityDot() {
 
 interface SessionRowProps {
   session: SessionMetadata;
+  employee?: EmployeeRecord;
   project: Project;
   activity: SessionActivity | undefined;
   active: boolean;
@@ -2324,6 +2373,7 @@ interface SessionRowProps {
 
 function SessionRow({
   session,
+  employee,
   activity,
   active,
   tags,
@@ -2345,8 +2395,9 @@ function SessionRow({
   const { t } = useTranslation('app');
   const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
   const [menuOpen, setMenuOpen] = useState(false);
-  const displayTitle = getSessionDisplayText(session);
-  const fullTitle = getFullSessionDisplayText(session);
+  const displayTitle = employee?.name?.trim() || getSessionDisplayText(session);
+  const fullTitle = employee?.name?.trim() || getFullSessionDisplayText(session);
+  const hasImTag = tags.some((tag) => tag.type === 'im');
   const waiting = activity === 'waiting_for_user';
   const statusLabel = activity
     ? t(`globalSidebar.activity.${activity}`)
@@ -2401,6 +2452,18 @@ function SessionRow({
           <span
             className="h-1.5 w-1.5 rounded-full bg-[var(--error)]"
             data-session-status-dot="error"
+          />
+        )}
+        {!activity && hasImTag && (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+            data-session-status-dot="im-on-call"
+          />
+        )}
+        {!activity && !hasImTag && (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--ink-subtle)]/50"
+            data-session-status-dot="idle"
           />
         )}
       </span>
