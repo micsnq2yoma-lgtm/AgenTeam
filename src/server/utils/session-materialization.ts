@@ -47,6 +47,7 @@ export function createMaterializedSessionMetadata(params: {
   permissionPolicy?: SessionSnapshotPermissionPolicy;
   fallbackRuntime?: RuntimeType;
   title?: string;
+  titleSource?: 'default' | 'auto' | 'user';
   origin?: SessionOrigin;
 }): SessionMetadata {
   const snapshot = params.agent
@@ -64,6 +65,9 @@ export function createMaterializedSessionMetadata(params: {
   const meta = createSessionMetadata(params.agentDir, snapshot ?? fallbackSnapshot);
   meta.id = params.sessionId;
   meta.title = params.title ?? 'New Chat';
+  if (params.titleSource) {
+    meta.titleSource = params.titleSource;
+  }
   meta.origin = params.origin ?? originFromMaterializationScenario(params.scenario);
   return meta;
 }

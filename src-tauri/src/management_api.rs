@@ -473,6 +473,7 @@ pub async fn start_management_api() -> Result<u16, String> {
         // Session Event watch registration (PRD 0.2.37)
         .route("/api/session/watch", post(session_watch_handler))
         .route("/api/session/activity", post(session_activity_handler))
+        .route("/api/session/sync-config", post(session_sync_config_handler))
         // A desktop turn ended with a network error: may the Sidecar wait for
         // the network and continue it? Identity from the activity credential.
         .route(
@@ -6047,6 +6048,82 @@ async fn inbox_start_session_handler(
     };
     let outcome = crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await;
     Json(serde_json::json!({ "ok": true, "outcome": outcome }))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionSyncConfigRequest {
+    session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<String>,
+}
+
+/// `POST /api/session/sync-config` — forward live title/model/reasoningEffort
+/// updates to a running target Session Sidecar when one is active.
+async fn session_sync_config_handler(
+    Json(request): Json<SessionSyncConfigRequest>,
+) -> (HeaderMap, Json<serde_json::Value>) {
+    let Some(manager) = get_sidecar_state() else {
+        return no_store_json(serde_json::json!({
+            "ok": true,
+            "active": false,
+            "synced": false,
+        }));
+    };
+    let dispatch = match manager
+        .lock()
+        .unwrap()
+        .acquire_session_dispatch(&request.session_id)
+    {
+        Ok(Some(dispatch)) => dispatch,
+        Ok(None) | Err(_) => {
+            return no_store_json(serde_json::json!({
+                "ok": true,
+                "active": false,
+                "synced": false,
+            }));
+        }
+    };
+    let Ok(url) = dispatch.url_for_path("/api/internal/session/sync-config") else {
+        return no_store_json(serde_json::json!({
+            "ok": true,
+            "active": false,
+            "synced": false,
+        }));
+    };
+    let response = crate::local_http::json_client(std::time::Duration::from_secs(10))
+        .post(url)
+        .header(
+            crate::external_cli::INTERNAL_TOKEN_HEADER,
+            crate::external_cli::internal_token(),
+        )
+        .json(&request)
+        .send()
+        .await;
+    match response {
+        Ok(resp) if resp.status().is_success() => {
+            let synced = resp
+                .json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|value| value.get("synced").and_then(|v| v.as_bool()))
+                .unwrap_or(true);
+            no_store_json(serde_json::json!({
+                "ok": true,
+                "active": true,
+                "synced": synced,
+            }))
+        }
+        _ => no_store_json(serde_json::json!({
+            "ok": true,
+            "active": true,
+            "synced": false,
+        })),
+    }
 }
 
 /// `POST /api/session/watch` — register a one-shot cross-session watch.

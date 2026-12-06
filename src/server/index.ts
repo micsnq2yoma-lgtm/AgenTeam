@@ -1872,6 +1872,52 @@ async function routeAdminApi(
           code: result.response.error?.code,
         };
   }
+  if (route === 'session/update') {
+    const { handleAdminSessionUpdate } = await import(
+      './inbox/update-admin-handler'
+    );
+    const result = await handleAdminSessionUpdate(payload, {
+      currentSessionId: getRuntimeSessionIdForRequest(),
+      isSystemMaintenanceSession,
+      resolveBaselineSnapshot: (meta) => {
+        const agent = findProjectAgentByWorkspacePath(meta.agentDir) as
+          | AgentConfig
+          | undefined;
+        const freezeConfig = loadConfig();
+        return {
+          agent,
+          managedCodexProviderReady: isManagedCodexProviderReady(freezeConfig),
+          permissionPolicy: resolveSessionBirthPermissionPolicy(
+            meta.agentDir,
+            freezeConfig,
+          ),
+        };
+      },
+      syncCurrentSidecar: async (syncPayload) => {
+        const engine = getSessionEngine();
+        if (syncPayload.title !== undefined) {
+          broadcast('chat:session-title-changed', {
+            sessionId: syncPayload.sessionId,
+            title: syncPayload.title,
+            titleSource: 'user',
+          });
+        }
+        let synced = true;
+        if (syncPayload.model !== undefined) {
+          const modelResult = await engine.updateModel(syncPayload.model);
+          synced = synced && modelResult.success;
+        }
+        if (syncPayload.reasoningEffort !== undefined) {
+          const effortResult = await engine.updateReasoningEffort(
+            syncPayload.reasoningEffort,
+          );
+          synced = synced && effortResult.success;
+        }
+        return synced;
+      },
+    });
+    return result.response;
+  }
   if (route === 'session/send') {
     const { handleAdminInbox } = await import('./inbox/admin-handler');
     const sessionRequest = {
@@ -11201,7 +11247,8 @@ description: >
       if (
         (pathname === '/api/inbox/start' ||
           pathname === '/api/inbox/drain' ||
-          pathname === '/api/internal/session/text-page') &&
+          pathname === '/api/internal/session/text-page' ||
+          pathname === '/api/internal/session/sync-config') &&
         request.method === 'POST'
       ) {
         const { hasValidInternalCliCredential } = await import(
@@ -11254,6 +11301,61 @@ description: >
         }
       }
 
+      if (
+        pathname === '/api/internal/session/sync-config' &&
+        request.method === 'POST'
+      ) {
+        try {
+          const input = (await request.json().catch(() => null)) as {
+            sessionId?: unknown;
+            title?: unknown;
+            model?: unknown;
+            reasoningEffort?: unknown;
+          } | null;
+          const targetSessionId =
+            typeof input?.sessionId === 'string' ? input.sessionId.trim() : '';
+          const engine = getSessionEngine();
+          const currentSessionContext = engine.getCurrentSessionContext();
+          if (
+            !targetSessionId ||
+            currentSessionContext.sessionId !== targetSessionId
+          ) {
+            return jsonResponse({ ok: false, synced: false }, 409);
+          }
+          if (typeof input?.title === 'string' && input.title.trim()) {
+            broadcast('chat:session-title-changed', {
+              sessionId: targetSessionId,
+              title: input.title.trim(),
+              titleSource: 'user',
+            });
+          }
+          let synced = true;
+          if (typeof input?.model === 'string' && input.model.trim()) {
+            const modelResult = await engine.updateModel(input.model.trim());
+            synced = synced && modelResult.success;
+          }
+          if (
+            typeof input?.reasoningEffort === 'string' &&
+            input.reasoningEffort.trim()
+          ) {
+            const effortResult = await engine.updateReasoningEffort(
+              input.reasoningEffort.trim(),
+            );
+            synced = synced && effortResult.success;
+          }
+          return jsonResponse({ ok: true, synced });
+        } catch (error) {
+          return jsonResponse(
+            {
+              ok: false,
+              synced: false,
+              error: error instanceof Error ? error.message : String(error),
+            },
+            500,
+          );
+        }
+      }
+
       // POST /api/inbox/start — Fresh Session admission. Unlike ordinary
       // drain, this waits only for Runtime dispatch acceptance so prepared
       // metadata can commit/rollback atomically without waiting for terminal.
@@ -11262,11 +11364,22 @@ description: >
           const body = (await request.json().catch(() => null)) as {
             agentId?: unknown;
             message?: unknown;
+            title?: unknown;
+            model?: unknown;
+            reasoningEffort?: unknown;
           } | null;
           const agentId = typeof body?.agentId === 'string' ? body.agentId : '';
           const message = body?.message as
             | import('./inbox/types').PendingInboxMessage
             | undefined;
+          const titleOverride =
+            typeof body?.title === 'string' ? body.title : undefined;
+          const modelOverride =
+            typeof body?.model === 'string' ? body.model : undefined;
+          const reasoningEffortOverride =
+            typeof body?.reasoningEffort === 'string'
+              ? body.reasoningEffort
+              : undefined;
           if (!agentId || !message) {
             return jsonResponse(
               { accepted: false, reason: 'invalid body' },
@@ -11332,6 +11445,11 @@ description: >
                 registry.config,
                 identity.project,
               ),
+              ...(titleOverride !== undefined ? { titleOverride } : {}),
+              ...(modelOverride !== undefined ? { modelOverride } : {}),
+              ...(reasoningEffortOverride !== undefined
+                ? { reasoningEffortOverride }
+                : {}),
             },
             (text, options) =>
               engine.enqueueInboxMessage({

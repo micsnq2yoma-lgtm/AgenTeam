@@ -390,6 +390,7 @@ describe('admin-api help registry', () => {
       ['agent', 'show'],
       ['session', 'list'],
       ['session', 'start'],
+      ['session', 'update'],
       ['session', 'send'],
       ['session', 'watch'],
       ['session', 'get'],

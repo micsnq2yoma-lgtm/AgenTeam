@@ -1571,9 +1571,91 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
       prompt: 'Notify only',
       replyBack: false,
     });
+    expect(buildRequestBody('session', 'start', [], {
+      agent: 'agent-1',
+      prompt: 'Review this change',
+      title: '  Gemini 员工四号  ',
+      model: '  gemini-4-neon  ',
+      reasoningEffort: 'HIGH',
+    })).toEqual({
+      agentId: 'agent-1',
+      prompt: 'Review this change',
+      replyBack: true,
+      title: 'Gemini 员工四号',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    });
+    expect(buildRequestBody('session', 'start', [], {
+      agent: 'agent-1',
+      prompt: 'Alias effort',
+      effort: 'extra',
+    })).toEqual({
+      agentId: 'agent-1',
+      prompt: 'Alias effort',
+      replyBack: true,
+      reasoningEffort: 'xhigh',
+    });
   });
 
-  it('rejects invalid Session discovery/start inputs with exit 3', () => {
+  it('parses and validates session update flags and rejects unsafe overrides', () => {
+    expect(validateCliCommand(['session', 'update', 'session-1'])).toBeUndefined();
+    expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
+      title: 'Gemini 员工四号',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    })).toBeUndefined();
+    expect(validateInternalCliInvocation(['session', 'update', 'session-1'], {
+      permissionMode: 'fullAgency',
+    })).toMatchObject({ code: 'UNKNOWN_FLAG' });
+    expect(buildRequestBody('session', 'update', ['session-1'], {
+      title: '  重命名会话  ',
+      model: 'gemini-4-neon-high',
+      effort: 'High',
+    })).toEqual({
+      sessionId: 'session-1',
+      title: '重命名会话',
+      model: 'gemini-4-neon-high',
+      reasoningEffort: 'high',
+    });
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      printResult('session', 'start', {
+        success: true,
+        agentId: 'agent-1',
+        sessionId: 'session-new',
+        messageId: 'msg-1',
+        title: 'Gemini 员工四号',
+        model: 'gemini-4-neon-high',
+        reasoningEffort: 'high',
+        replyBack: true,
+      }, false);
+      const startOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(startOut).toContain('title:   Gemini 员工四号');
+      expect(startOut).toContain('model:   gemini-4-neon-high');
+      expect(startOut).toContain('effort:  high');
+
+      log.mockClear();
+      printResult('session', 'update', {
+        success: true,
+        session: {
+          id: 'session-1',
+          title: 'Gemini 员工四号',
+          model: 'gemini-4-neon-high',
+          reasoningEffort: 'high',
+        },
+        liveSynced: true,
+      }, false);
+      const updateOut = log.mock.calls.map(c => c.join(' ')).join('\n');
+      expect(updateOut).toContain('session updated session-1');
+      expect(updateOut).toContain('title:  Gemini 员工四号');
+      expect(updateOut).toContain('applied to running Session');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('rejects invalid Session discovery/start/update inputs with exit 3', () => {
     const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
       throw new Error(`process.exit(${code})`);
     }) as typeof process.exit);
@@ -1584,6 +1666,39 @@ describe('agenteam CLI Agent / Session collaboration contracts', () => {
         .toThrow('process.exit(3)');
       expect(() => buildRequestBody('session', 'start', [], { prompt: 'work' }))
         .toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'start', [], {
+        agent: 'agent-1',
+        prompt: 'work',
+        title: '   ',
+      })).toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'start', [], {
+        agent: 'agent-1',
+        prompt: 'work',
+        title: 'a'.repeat(121),
+      })).toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'start', [], {
+        agent: 'agent-1',
+        prompt: 'work',
+        model: '   ',
+      })).toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'start', [], {
+        agent: 'agent-1',
+        prompt: 'work',
+        reasoningEffort: 'turbo',
+      })).toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'start', [], {
+        agent: 'agent-1',
+        prompt: 'work',
+        reasoningEffort: 'high',
+        effort: 'low',
+      })).toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'update', [], { title: 'Hi' }))
+        .toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'update', ['session-1'], {}))
+        .toThrow('process.exit(3)');
+      expect(() => buildRequestBody('session', 'update', ['session-1'], {
+        reasoningEffort: 'ultra',
+      })).toThrow('process.exit(3)');
       expect(() => buildRequestBody('session', 'start', [], {
         agent: 'agent-1',
         prompt: 'line one\nline two',
@@ -2293,7 +2408,7 @@ describe('internal CLI command admission', () => {
     [[], { frobnicate: true }],
     [['session', 'get', 'session-id'], { bogusflag: true }],
     [['task', 'create-direct'], { totallyBogusFlag: 'yes' }],
-    [['session', 'start'], { model: 'ignored-model' }],
+    [['session', 'start'], { permissionMode: 'fullAgency' }],
     [['agent', 'channel'], { frobnicate: true }],
   ])('rejects silently ignored options before dispatch', (positional, flags) => {
     expect(validateInternalCliInvocation(positional as string[], flags)).toMatchObject({ code: 'UNKNOWN_FLAG' });

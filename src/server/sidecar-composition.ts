@@ -75,6 +75,7 @@ const SESSION_EXACT_PATHS = new Set([
   '/api/image',
   // Rust delegates live transcript reads to the selected Session owner.
   '/api/internal/session/text-page',
+  '/api/internal/session/sync-config',
   '/api/audio',
   '/api/interaction-scenario/set',
   '/api/mcp/set',
@@ -203,6 +204,7 @@ const COMMON_ADMIN_ROUTES = new Set([
   // what lets the authenticated Global Host serve ordinary local programs.
   'session/list',
   'session/start',
+  'session/update',
   'session/send',
   'session/get',
   'session/state',

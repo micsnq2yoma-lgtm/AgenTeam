@@ -7,11 +7,18 @@ import {
 } from '../utils/agent-workspace-identity';
 import { getSessionMetadata } from '../SessionStore';
 import { deriveCallerInboxLabel } from './admin-handler';
+import {
+  findForbiddenSessionOverrideField,
+  parseSessionOverrideFields,
+} from './session-overrides';
 
 export interface AdminSessionStartRequest extends Record<string, unknown> {
   agentId?: unknown;
   prompt?: unknown;
   replyBack?: unknown;
+  title?: unknown;
+  model?: unknown;
+  reasoningEffort?: unknown;
 }
 
 export interface AdminSessionStartResponse extends Record<string, unknown> {
@@ -21,6 +28,9 @@ export interface AdminSessionStartResponse extends Record<string, unknown> {
   sessionId?: string;
   messageId?: string;
   replyBack?: boolean;
+  title?: string;
+  model?: string;
+  reasoningEffort?: string;
   resultDelivery?: 'send.result';
   unconfirmed?: boolean;
   error?: { code: string; message: string };
@@ -32,6 +42,9 @@ interface RustFreshStartOutcome {
   sessionId: string;
   messageId: string;
   replyBack: boolean;
+  title?: string;
+  model?: string;
+  reasoningEffort?: string;
   reason?: string;
 }
 
@@ -47,17 +60,6 @@ function isFreshStartOutcome(value: unknown): value is RustFreshStartOutcome {
   );
 }
 
-const FORBIDDEN_OVERRIDE_FIELDS = [
-  'runtime',
-  'runtimeSource',
-  'model',
-  'permissionMode',
-  'providerId',
-  'runtimeConfig',
-  'mcpEnabledServers',
-  'enabledPluginIds',
-  'enabledOfficialToolIds',
-] as const;
 
 export async function handleAdminSessionStart(
   callerSessionId: string,
@@ -87,7 +89,7 @@ export async function handleAdminSessionStart(
       },
     };
   }
-  const forbidden = FORBIDDEN_OVERRIDE_FIELDS.find(field => body[field] !== undefined);
+  const forbidden = findForbiddenSessionOverrideField(body);
   if (forbidden) {
     return {
       status: 400,
@@ -100,6 +102,20 @@ export async function handleAdminSessionStart(
       },
     };
   }
+  const parsedOverrides = parseSessionOverrideFields(body);
+  if (!parsedOverrides.ok) {
+    return {
+      status: 400,
+      response: {
+        accepted: false,
+        error: {
+          code: parsedOverrides.code,
+          message: parsedOverrides.message,
+        },
+      },
+    };
+  }
+  const { title, model, reasoningEffort } = parsedOverrides.overrides;
 
   let registry: Awaited<ReturnType<typeof resolvePersistedAgentWorkspaceRegistry>>;
   try {
@@ -183,6 +199,9 @@ export async function handleAdminSessionStart(
             : { fromLabel: 'External CLI' }),
           prompt,
           replyBack,
+          ...(title !== undefined ? { title } : {}),
+          ...(model !== undefined ? { model } : {}),
+          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
         }),
       },
       // Rust owns Sidecar startup plus target dispatch acknowledgement. Keep
@@ -231,6 +250,11 @@ export async function handleAdminSessionStart(
     sessionId: outcome.sessionId,
     messageId: outcome.messageId,
     replyBack: outcome.replyBack,
+    ...(typeof outcome.title === 'string' && outcome.title ? { title: outcome.title } : {}),
+    ...(typeof outcome.model === 'string' && outcome.model ? { model: outcome.model } : {}),
+    ...(typeof outcome.reasoningEffort === 'string' && outcome.reasoningEffort
+      ? { reasoningEffort: outcome.reasoningEffort }
+      : {}),
   };
   if (outcome.status === 'accepted') {
     return {

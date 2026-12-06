@@ -91,7 +91,7 @@ describe('fresh Agent Session collaboration', () => {
       targetInjector,
     );
 
-    expect(admission).toEqual({ accepted: true });
+    expect(admission).toMatchObject({ accepted: true });
     expect(terminalReached).toBe(false);
     expect(admittedInboxMeta?.originalMessageId).toBe(request.messageId);
 
