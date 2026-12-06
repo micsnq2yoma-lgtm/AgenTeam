@@ -479,13 +479,6 @@ vi.mock('@/hooks/taskCenterStore', () => ({
   useTaskCenterNotificationCounts: () => new Map(),
 }));
 
-vi.mock('@/notifications/useNotificationCenter', () => ({
-  useNotificationCenter: () => ({
-    snapshot: { items: [], hasUnread: false },
-    acknowledgeTarget: vi.fn(),
-  }),
-}));
-
 vi.mock('@/utils/frontendLogger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/utils/frontendLogger')>();
   return {

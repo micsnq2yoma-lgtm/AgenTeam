@@ -53,7 +53,6 @@ import { registerPassiveWorkspaceSessionDemand } from '@/hooks/taskCenterStore';
 import Tip from '@/components/Tip';
 import {
   ArchiveIcon,
-  BellIcon,
   CapabilitiesIcon,
   ChevronRightIcon,
   ComposeIcon,
@@ -114,10 +113,7 @@ import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
 import { getFullSessionDisplayText } from '@/utils/sessionDisplay';
 import { copyPlainText } from '@/utils/clipboard';
 import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameTooltip';
-import NotificationCenterFlyout from '@/notifications/NotificationCenterFlyout';
-import { useNotificationCenter } from '@/notifications/useNotificationCenter';
 import AccountEntry from '@/features/account/AccountEntry';
-import type { AppRoute } from '../../../shared/appRoute';
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
 const HistorySearchOverlayContent = lazy(loadHistorySearchOverlayContent);
@@ -239,7 +235,6 @@ interface GlobalSidebarProps {
   onOpenTeamAi?: () => void;
   newAgentPurpose?: Project['purpose'];
   onTeamAiCreated?: (project: Project) => void;
-  onOpenAppRoute?: (route: AppRoute) => Promise<boolean> | boolean;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
   /** 聊天机器人: its own page, not a Settings section. */
@@ -478,7 +473,6 @@ export default memo(function GlobalSidebar({
   onOpenTeamAi,
   newAgentPurpose,
   onTeamAiCreated,
-  onOpenAppRoute,
   onOpenCapabilities,
   onOpenSettings,
   onNewTaskInWorkspace,
@@ -529,9 +523,6 @@ export default memo(function GlobalSidebar({
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [flyoutOpen, setFlyoutOpen] = useState(false);
-  const [notificationOpen, setNotificationOpen] = useState(false);
-  const notificationCenter = useNotificationCenter();
-  const refreshNotificationCenter = notificationCenter.refresh;
   const previousActiveTabIdRef = useRef(activeTab?.id ?? null);
   const activeTabIdRef = useRef(activeTab?.id ?? null);
   activeTabIdRef.current = activeTab?.id ?? null;
@@ -544,8 +535,6 @@ export default memo(function GlobalSidebar({
   const childLayerReturnFocusRef = useRef<HTMLElement | null>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const notificationTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const notificationPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [recentlyCreatedWorkspaceKey, setRecentlyCreatedWorkspaceKey] = useState<string | null>(null);
   const [projectToRemove, setProjectToRemove] = useState<Project | null>(null);
@@ -664,7 +653,6 @@ export default memo(function GlobalSidebar({
 
   const openFlyoutNow = useCallback(() => {
     clearFlyoutTimers();
-    setNotificationOpen(false);
     setSearchOpen(false);
     resourceSurfaceInteractionGenerationRef.current += 1;
     setFlyoutOpen(true);
@@ -674,7 +662,6 @@ export default memo(function GlobalSidebar({
     if (expanded || flyoutOpen) return;
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     openTimerRef.current = setTimeout(() => {
-      setNotificationOpen(false);
       setSearchOpen(false);
       resourceSurfaceInteractionGenerationRef.current += 1;
       setFlyoutOpen(true);
@@ -756,21 +743,6 @@ export default memo(function GlobalSidebar({
     if (restoreFocus) flyoutTriggerRef.current?.focus();
   }, [clearFlyoutTimers]);
 
-  const closeNotificationCenter = useCallback((restoreFocus = false) => {
-    setNotificationOpen(false);
-    if (restoreFocus) notificationTriggerRef.current?.focus();
-  }, []);
-
-  const toggleNotificationCenter = useCallback(() => {
-    closeFlyout();
-    setSearchOpen(false);
-    setNotificationOpen((open) => {
-      const next = !open;
-      if (next) refreshNotificationCenter();
-      return next;
-    });
-  }, [closeFlyout, refreshNotificationCenter]);
-
   useEffect(() => {
     const activeTabId = activeTab?.id ?? null;
     const activeTabChanged = previousActiveTabIdRef.current !== activeTabId;
@@ -778,43 +750,13 @@ export default memo(function GlobalSidebar({
     if (!activeTabChanged) return;
     setSearchOpen(false);
     closeFlyout();
-    closeNotificationCenter();
-  }, [activeTab?.id, closeFlyout, closeNotificationCenter]);
+  }, [activeTab?.id, closeFlyout]);
 
   useCloseLayer(() => {
     if (!flyoutOpen) return false;
     closeFlyout(true);
     return true;
   }, flyoutOpen ? 240 : -1);
-
-  useCloseLayer(() => {
-    if (!notificationOpen) return false;
-    closeNotificationCenter(true);
-    return true;
-  }, notificationOpen ? 245 : -1);
-
-  useEffect(() => {
-    if (!notificationOpen) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (notificationPanelRef.current?.contains(target)) return;
-      if (notificationTriggerRef.current?.contains(target)) return;
-      closeNotificationCenter();
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposingEvent(event)) return;
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      closeNotificationCenter(true);
-    };
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [closeNotificationCenter, notificationOpen]);
 
   useEffect(() => {
     if (expanded && flyoutOpen) closeFlyout();
@@ -1090,10 +1032,9 @@ export default memo(function GlobalSidebar({
   const handleSearchOpen = useCallback(() => {
     if (!isTauriEnvironment()) return;
     closeFlyout();
-    closeNotificationCenter();
     resourceSurfaceInteractionGenerationRef.current += 1;
     setSearchOpen(true);
-  }, [closeFlyout, closeNotificationCenter]);
+  }, [closeFlyout]);
 
   const handleSearchClose = useCallback(() => {
     resourceSurfaceInteractionGenerationRef.current += 1;
@@ -1105,10 +1046,9 @@ export default memo(function GlobalSidebar({
     if (!historyTagIntent || !isTauriEnvironment()) return;
     void loadHistorySearchOverlayContent();
     closeFlyout();
-    closeNotificationCenter();
     resourceSurfaceInteractionGenerationRef.current += 1;
     setSearchOpen(true);
-  }, [closeFlyout, closeNotificationCenter, historyTagIntent]);
+  }, [closeFlyout, historyTagIntent]);
 
   const activeView = activeTab?.view;
   const searchAvailable = isTauriEnvironment();
@@ -1438,56 +1378,15 @@ export default memo(function GlobalSidebar({
             }`}
             data-global-sidebar-account-row
           >
-            <div className={expanded ? 'order-1 flex min-w-0 flex-1' : 'order-3 flex w-10'}>
+            <div className={expanded ? 'order-1 flex min-w-0 flex-1' : 'order-2 flex w-10'}>
               <AccountEntry
                 expanded={expanded}
                 onOpenSurface={() => {
                   closeFlyout();
-                  closeNotificationCenter();
                 }}
               />
             </div>
             <div className={expanded ? 'order-2 flex shrink-0' : 'order-1 flex w-10'}>
-              <Tip
-                label={notificationCenter.snapshot.hasUnread
-                  ? t('notificationCenter.bellUnread')
-                  : t('notificationCenter.bell')}
-                position={expanded ? 'top' : 'right'}
-                disabled={notificationOpen}
-                className={expanded ? 'flex' : 'flex w-10'}
-              >
-                <button
-                  ref={notificationTriggerRef}
-                  type="button"
-                  onClick={toggleNotificationCenter}
-                  aria-label={notificationCenter.snapshot.hasUnread
-                    ? t('notificationCenter.bellUnread')
-                    : t('notificationCenter.bell')}
-                  aria-haspopup="dialog"
-                  aria-expanded={notificationOpen}
-                  aria-controls="global-notification-center"
-                  className={`global-sidebar-row relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    expanded ? 'global-sidebar-action-button' : 'h-8 w-10'
-                  } ${
-                    notificationOpen
-                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                  }`}
-                  data-notification-center-trigger
-                >
-                  <span className="relative flex h-4 w-4 items-center justify-center">
-                    <BellIcon className="h-4 w-4" />
-                    {notificationCenter.snapshot.hasUnread && (
-                      <span
-                        className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-[var(--accent-warm)] ring-2 ring-[var(--global-sidebar-bg)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
-                </button>
-              </Tip>
-            </div>
-            <div className={expanded ? 'order-3 flex shrink-0' : 'order-2 flex w-10'}>
               <Tip
                 label={t('globalSidebar.settings')}
                 position={expanded ? 'top' : 'right'}
@@ -1541,38 +1440,6 @@ export default memo(function GlobalSidebar({
         >
           {tree}
         </div>
-      )}
-
-      {notificationOpen && createPortal(
-        <div
-          ref={notificationPanelRef}
-          id="global-notification-center"
-          role="dialog"
-          aria-label={t('notificationCenter.title')}
-          aria-modal="false"
-          className={`fixed z-[245] ${APP_SHELL_POPOVER_CHROME}`}
-          style={{
-            // The body portal cannot inherit Shell CSS. A drag closes this
-            // outside-click layer; while open, use the same committed preference.
-            left: expanded
-              ? `calc(${preference.expandedWidth}px + var(--space-2))`
-              : 'calc(var(--global-sidebar-rail-width) + var(--space-2))',
-            bottom: 'var(--space-5)',
-            width: 'min(380px, calc(100vw - var(--global-sidebar-rail-width) - var(--space-5)))',
-              height: 'min(440px, calc(100vh - var(--space-8)))',
-          }}
-          data-notification-center-shell
-        >
-          <NotificationCenterFlyout
-            snapshot={notificationCenter.snapshot}
-            onRefresh={notificationCenter.refresh}
-            onLoadMore={notificationCenter.loadMore}
-            onMarkAllRead={notificationCenter.markAllRead}
-            onOpenAppRoute={onOpenAppRoute ?? (() => false)}
-            onClose={() => closeNotificationCenter()}
-          />
-        </div>,
-        document.body,
       )}
 
       {newAgentPanelOpen && (

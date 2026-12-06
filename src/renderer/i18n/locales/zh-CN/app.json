@@ -388,21 +388,6 @@
     "planModeBody": "AI 等待您审核方案"
   },
   "notificationCenter": {
-    "title": "消息中心",
-    "bell": "通知",
-    "bellUnread": "通知，有未读消息",
-    "markAllRead": "全部已读",
-    "loading": "正在加载通知",
-    "empty": "暂无消息",
-    "emptyHint": "本地任务收到 Agent 回复时，会在这里显示。",
-    "loadFailed": "暂时无法获取通知",
-    "loadFailedHint": "请重试读取本地任务通知。",
-    "retry": "重试",
-    "loadMore": "加载更多",
-    "taskCommentHeadline": "{{actor}} 在任务《{{task}}》中回复",
-    "read": "已读通知",
-    "unread": "未读通知",
-    "routeFailed": "暂时无法打开对应内容。",
     "routeInvalid": "这个应用内链接无法识别"
   },
   "contextUsage": {
