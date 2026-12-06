@@ -136,19 +136,15 @@ export default function AgentMemoryUpdateSection({ agent, workspacePath, onAgent
       <div className="space-y-4">
         {/* Header + Toggle */}
         <div className="flex items-center justify-between">
-          <div>
+          <div className="flex items-center gap-2">
             <h3 className="text-base font-medium text-[var(--ink)]">{t('agentSettings.memory.title')}</h3>
-            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-              {t('agentSettings.memory.descriptionPrefix')}{' '}
-              <button
-                type="button"
-                onClick={handleOpenFile}
-                className="rounded bg-[var(--paper-inset)] px-1 py-0.5 text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                UPDATE_MEMORY.md
-              </button>
-              {' '}{t('agentSettings.memory.descriptionSuffix')}
-            </p>
+            <button
+              type="button"
+              onClick={handleOpenFile}
+              className="rounded bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              UPDATE_MEMORY.md
+            </button>
           </div>
           <button
             type="button"

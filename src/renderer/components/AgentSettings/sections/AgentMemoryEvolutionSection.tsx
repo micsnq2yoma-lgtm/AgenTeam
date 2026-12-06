@@ -125,14 +125,9 @@ export default function AgentMemoryEvolutionSection({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <div className="flex-1 pr-4">
-          <h3 className="text-base font-medium text-[var(--ink)]">
-            {t('agentSettings.memoryEvolution.title')}
-          </h3>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {t('agentSettings.memoryEvolution.description')}
-          </p>
-        </div>
+        <h3 className="text-base font-medium text-[var(--ink)]">
+          {t('agentSettings.memoryEvolution.title')}
+        </h3>
         <button
           type="button"
           role="switch"

@@ -167,10 +167,7 @@ export default function KnowledgeHome({ isActive = true }: KnowledgeHomeProps) {
       data-testid="knowledge-home"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold text-[var(--ink)]">{t('knowledge.title')}</h1>
-          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{t('knowledge.subtitle')}</p>
-        </div>
+        <h1 className="min-w-0 flex-1 text-lg font-semibold text-[var(--ink)]">{t('knowledge.title')}</h1>
         {!creating && (
           <button
             type="button"
@@ -257,7 +254,6 @@ export default function KnowledgeHome({ isActive = true }: KnowledgeHomeProps) {
           >
             <BookIcon className="h-8 w-8 text-[var(--ink-muted)]" />
             <p className="text-sm font-medium text-[var(--ink)]">{t('knowledge.emptyTitle')}</p>
-            <p className="max-w-sm text-xs text-[var(--ink-muted)]">{t('knowledge.emptyHint')}</p>
           </div>
         ) : (
           <ul className="space-y-2">

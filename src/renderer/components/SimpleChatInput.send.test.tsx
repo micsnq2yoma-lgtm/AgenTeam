@@ -1146,7 +1146,7 @@ describe('SimpleChatInput send paths', () => {
     });
 
     expect(screen.getByText('Goal Mode')).toBeInTheDocument();
-    expect(screen.getByText('Enter your goal in the input box, then send it to keep working until completion')).toBeInTheDocument();
+    expect(screen.getByTitle('Exit Goal Mode')).toBeInTheDocument();
     expect(screen.queryByText(/Run every 0 minutes/)).not.toBeInTheDocument();
     expect(screen.getByText('Scheduled task running')).toBeInTheDocument();
   });
@@ -1166,7 +1166,7 @@ describe('SimpleChatInput send paths', () => {
     });
 
     expect(screen.getByText('Goal Mode')).toBeInTheDocument();
-    expect(screen.getByText('Enter your goal in the input box, then send it to keep working until completion')).toBeInTheDocument();
+    expect(screen.getByTitle('Exit Goal Mode')).toBeInTheDocument();
     expect(screen.queryByText('Legacy loop')).not.toBeInTheDocument();
   });
 
@@ -1903,7 +1903,7 @@ describe('Antigravity effective permission presentation', () => {
     expect(toolbar).toHaveTextContent(activeLabel);
     expect(toolbar).toHaveTextContent('待生效');
     fireEvent.click(toolbar);
-    expect(screen.getByText(new RegExp('当前生效：' + activeLabel + '；已选择：' + desiredLabel))).toBeInTheDocument();
+    expect(screen.getByText(new RegExp('当前生效：' + activeLabel + '，已选「' + desiredLabel + '」待生效'))).toBeInTheDocument();
     fireEvent.click(screen.getByText(desiredLabel, { exact: true }));
     expect(change).toHaveBeenCalledWith(desired);
   });

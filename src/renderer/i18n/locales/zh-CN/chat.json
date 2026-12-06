@@ -37,7 +37,6 @@
     "reasoningEffort": "推理强度",
     "reasoningModelReset": "原推理档位不适用于此模型，已切换为模型默认。",
     "reasoningDefault": "默认",
-    "reasoningRequirement": "需服务商支持该参数，以实际生效为准",
     "customModelService": "管理自定义模型服务",
     "systemBusy": "正在执行系统任务，请稍等",
     "stopping": "正在停止...",
@@ -61,16 +60,13 @@
     "toolsLabel": "工具",
     "permissionModeReading": "正在读取权限",
     "permissionModePending": "待生效",
-    "permissionModePendingDetail": "当前生效：{{current}}；已选择：{{selected}}，尚未生效，可重新选择以重试。启动时已开启完全自主的会话需在当前轮结束后收紧权限。",
-    "antigravityPermissionLive": "权限切换可立即生效，并重新评估待批准的工具请求。启动时已开启完全自主的会话需在当前轮结束后收紧权限。",
+    "permissionModePendingDetail": "当前生效：{{current}}，已选「{{selected}}」待生效",
     "runtimeConfigAfterCurrentTurn": "更改将在当前轮结束后生效。",
     "antigravityManagedTools": "由 Antigravity CLI 管理",
     "toolsHeader": "工具 (在此任务中启用)",
     "settings": "设置",
     "settingsPage": "设置页面",
-    "toolsEmptyPrefix": "在",
-    "toolsEmptyExternal": "在设置页面启用官方 CLI 工具后即可在此 runtime 使用。",
-    "toolsEmptyBuiltin": "安装开启 MCP 工具，即可使用浏览器等更多功能",
+    "toolsEmpty": "暂无工具",
     "mcpStatus": {
       "readyTools": "{{count}} 个工具已就绪",
       "needsAuth": "需要登录授权",
@@ -106,9 +102,7 @@
     "pluginLoadsMcpTitle": "启用此插件会自动加载这些 MCP server：{{names}}",
     "pluginLoadsMcp": "{{count}} 个 MCP：{{names}}",
     "managePlugins": "管理插件",
-    "noPluginsPrefix": "还没有插件。在",
-    "pluginsSettings": "设置 → 插件",
-    "noPluginsSuffix": "可以从 GitHub 或本地路径安装。",
+    "noPlugins": "暂无插件",
     "cronEnabled": "定时已启用",
     "cron": "定时任务",
     "switchModel": "切换模型",
@@ -275,7 +269,6 @@
   },
   "goalEdit": {
     "title": "编辑目标",
-    "subtitle": "更新后会通知当前会话采用新目标",
     "placeholder": "输入新的目标...",
     "update": "更新",
     "updating": "更新中...",
@@ -1033,8 +1026,7 @@
     },
     "currentChatFallback": "此任务",
     "dropZone": {
-      "message": "松手将文件加入项目",
-      "subtitle": "非图片文件将复制到 agenteam_files 并自动引用"
+      "message": "松手将文件加入项目"
     },
     "boot": {
       "loading": "AI 启动中",
@@ -1311,7 +1303,7 @@
   },
   "readOnlyHistory": {
     "title": "此对话已无法继续",
-    "description": "它使用的运行环境已不在 AgenTeam 中提供，下方以只读方式展示历史记录。如需继续，请新建对话。",
+    "description": "原运行环境已移除，仅供只读查看",
     "newSession": "新建对话",
     "export": "导出为 Markdown",
     "loading": "正在加载历史记录…",

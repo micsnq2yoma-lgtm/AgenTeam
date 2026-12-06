@@ -97,7 +97,6 @@ export function PeerDetail({ agentId, row, sessions, states, pending, note, run,
         )}
       </header>
       {note?.scope === 'access' && <p role={note.tone === 'err' ? 'alert' : 'status'} className={`mt-3 text-sm ${note.tone === 'err' ? 'text-[var(--error)]' : 'text-[var(--ink-muted)]'}`}>{note.text}</p>}
-      {peer.access === 'pending' && <p className="mt-3 text-xs text-[var(--ink-muted)]">{t('teamAi.access.pendingHint')}</p>}
       {off && (
         <div className="mt-4 flex items-center gap-2.5 rounded-[var(--radius-md)] bg-[var(--paper-inset)] px-3.5 py-2.5 text-sm text-[var(--ink-muted)]">
           <InfoIcon className="h-4 w-4 shrink-0" />
@@ -129,7 +128,6 @@ export function PeerDetail({ agentId, row, sessions, states, pending, note, run,
         <SessionList row={row} sessions={sessions} states={states} disabled={!!off || !!pending} pending={pending} note={note?.scope === 'sessions' ? note : null} run={run} onOpen={onOpen} />
       </> : <div className="mt-8 text-sm text-[var(--ink-muted)]">
         <p>{t('teamAi.access.noConversation')}</p>
-        <p className="mt-2 text-xs">{t(peer.access === 'pending' ? 'teamAi.access.waitingApproval' : 'teamAi.access.waitingMessage')}</p>
       </div>}
     </div>
   );
@@ -158,7 +156,6 @@ function ConfigSection({ agentId, row, editable, note, run, confirm }: {
       .catch(error => { if (!stale) setLoadError(error instanceof Error ? error.message : String(error)); });
     return () => { stale = true; };
   }, [agentId, channel.channelId, peer.sessionKey, peer.hasProfile, current?.configSnapshotAt, version]);
-  const kind = { context: peer.sourceType };
   const edit = async (action: TeamAction, done: string) => {
     const result = await run(action, done);
     setVersion(v => v + 1);
@@ -223,7 +220,6 @@ function ConfigSection({ agentId, row, editable, note, run, confirm }: {
                         {option === config.runtime && config.runtimeSource !== 'managed-provider' && <CheckIcon className="h-4 w-4 text-[var(--accent)]" />}
                       </button>
                     ))}
-                    <p className="mt-1 border-t border-[var(--line-subtle)] px-2.5 pt-2 pb-1 text-xs text-[var(--ink-muted)]">{t('teamAi.config.runtimeHint')}</p>
                   </>
                 )}
               </PropRow>
@@ -273,30 +269,32 @@ function ConfigSection({ agentId, row, editable, note, run, confirm }: {
                   ? <>{t('teamAi.toolsCount', { count: toolTotal(config) })}<span className="truncate text-xs text-[var(--ink-subtle)]">{t('teamAi.toolsBreakdown', { mcp: config.mcpEnabledServers?.length ?? 0, plugins: config.enabledPluginIds?.length ?? 0, official: config.enabledOfficialToolIds?.length ?? 0 })}</span></>
                   : <span className="text-[var(--ink-muted)]">{t('teamAi.toolsExternal', { runtime: runtimeName })}</span>}
               >
-                {() => <ToolsPanel view={view} runtimeName={runtimeName} edit={edit} />}
+                {() => <ToolsPanel view={view} edit={edit} />}
               </PropRow>
-              <div className="flex items-center gap-3 px-2 pt-2.5 pb-1 text-xs">
-                <span
-                  className={`min-w-0 flex-1 ${note?.tone === 'ok' ? 'text-[var(--success)]' : note?.tone === 'err' ? 'text-[var(--error)]' : 'text-[var(--ink-muted)]'}`}
-                  aria-live="polite"
-                >
-                  {note?.text ?? t(view.custom ? 'teamAi.config.customFoot' : 'teamAi.config.defaultFoot', kind)}
-                </span>
-                {view.custom && (
-                  <button
-                    className="shrink-0 text-[var(--accent-warm)] underline-offset-2 hover:underline disabled:opacity-40"
-                    disabled={!editable}
-                    onClick={() => confirm({
-                      title: t('teamAi.profile.resetTitle'),
-                      message: t('teamAi.profile.resetMessage'),
-                      confirmText: t('teamAi.profile.resetConfirm'),
-                      onConfirm: () => { void edit({ kind: 'clearProfile' }, t('teamAi.profile.resetDone')); },
-                    })}
+              {(note || view.custom) && (
+                <div className="flex items-center gap-3 px-2 pt-2.5 pb-1 text-xs">
+                  <span
+                    className={`min-w-0 flex-1 ${note?.tone === 'ok' ? 'text-[var(--success)]' : note?.tone === 'err' ? 'text-[var(--error)]' : 'text-[var(--ink-muted)]'}`}
+                    aria-live="polite"
                   >
-                    {t('teamAi.profile.reset')}
-                  </button>
-                )}
-              </div>
+                    {note?.text ?? ''}
+                  </span>
+                  {view.custom && (
+                    <button
+                      className="shrink-0 text-[var(--accent-warm)] underline-offset-2 hover:underline disabled:opacity-40"
+                      disabled={!editable}
+                      onClick={() => confirm({
+                        title: t('teamAi.profile.resetTitle'),
+                        message: t('teamAi.profile.resetMessage'),
+                        confirmText: t('teamAi.profile.resetConfirm'),
+                        onConfirm: () => { void edit({ kind: 'clearProfile' }, t('teamAi.profile.resetDone')); },
+                      })}
+                    >
+                      {t('teamAi.profile.reset')}
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -335,7 +333,7 @@ function PropRow({ label, value, disabled, children, menuClassName = '' }: { men
   );
 }
 
-function ToolsPanel({ view, runtimeName, edit }: { view: TeamPeerConfig; runtimeName: string; edit: RunTeamAction }) {
+function ToolsPanel({ view, edit }: { view: TeamPeerConfig; edit: RunTeamAction }) {
   const { t } = useTranslation('app');
   const [saving, setSaving] = useState(false);
   const canManage = view.tools.canManageExtensions;
@@ -380,9 +378,6 @@ function ToolsPanel({ view, runtimeName, edit }: { view: TeamPeerConfig; runtime
           ))}
         </div>
       ))}
-      <p className="mt-1 border-t border-[var(--line-subtle)] px-2.5 pt-2 pb-1.5 text-xs text-[var(--ink-muted)]">
-        {canManage ? t('teamAi.toolsFooter') : t('teamAi.toolsExternalFooter', { runtime: runtimeName })}
-      </p>
     </div>
   );
 }

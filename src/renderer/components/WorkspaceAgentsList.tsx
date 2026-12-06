@@ -243,9 +243,6 @@ export default function WorkspaceAgentsList({
                 <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-inset)]/30 py-8 text-center">
                     <HelperIcon className="mx-auto h-10 w-10 text-[var(--ink-muted)]/30" />
                     <p className="mt-2 text-sm text-[var(--ink-muted)]">{t('agentSettings.workspaceAgents.emptyTitle')}</p>
-                    <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                        {t('agentSettings.workspaceAgents.emptyDescription')}
-                    </p>
                 </div>
             ) : (
                 <>

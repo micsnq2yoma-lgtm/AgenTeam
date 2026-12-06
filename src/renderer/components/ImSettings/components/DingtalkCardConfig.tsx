@@ -32,14 +32,9 @@ export default function DingtalkCardConfig({
         <div className="space-y-4">
             {/* AI Card toggle */}
             <div className="flex items-center justify-between">
-                <div>
-                    <p className="text-sm font-medium text-[var(--ink)]">
-                        {t('agentSettings.imComponents.dingtalkCardTitle')}
-                    </p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                        {t('agentSettings.imComponents.dingtalkCardDescription')}
-                    </p>
-                </div>
+                <p className="text-sm font-medium text-[var(--ink)]">
+                    {t('agentSettings.imComponents.dingtalkCardTitle')}
+                </p>
                 <button
                     type="button"
                     onClick={() => onUseAiCardChange(!useAiCard)}

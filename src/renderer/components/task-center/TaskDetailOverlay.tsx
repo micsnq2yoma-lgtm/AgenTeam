@@ -950,18 +950,13 @@ export function TriggerRuntimeSection({
       className="mt-5 border-t border-[var(--line-subtle)] pt-5"
       data-testid="trigger-runtime-section"
     >
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
-            <RadioIcon className="h-4 w-4" />
-            {t("trigger.runtimeTitle")}
-            <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-              {t(`trigger.health.${health}`)}
-            </span>
-          </div>
-          <p className="mt-1.5 max-w-[65ch] text-xs leading-relaxed text-[var(--ink-muted)]">
-            {t("trigger.runtimeDescription")}
-          </p>
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+          <RadioIcon className="h-4 w-4" />
+          {t("trigger.runtimeTitle")}
+          <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+            {t(`trigger.health.${health}`)}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <ActionBtn

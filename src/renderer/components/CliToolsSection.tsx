@@ -177,16 +177,13 @@ export function CliToolsSection() {
 
     return (
         <div className="mt-9 border-t border-[var(--line)] pt-7">
-            <div className="flex items-center gap-2">
+            <div className="mb-4 flex items-center gap-2">
                 <TerminalIcon className="h-5 w-5 text-[var(--ink-muted)]" />
                 <h3 className="text-base font-semibold text-[var(--ink)]">
                     {t('toolbox.cliTools.title')}
                 </h3>
                 <span className="text-xs text-[var(--ink-muted)]">({tools.length})</span>
             </div>
-            <p className="mb-4 mt-1 text-sm text-[var(--ink-muted)]">
-                {t('toolbox.cliTools.description')}
-            </p>
 
             {!loaded ? (
                 <div className="flex items-center justify-center rounded-xl border border-dashed border-[var(--line-strong)] py-10">
@@ -197,9 +194,6 @@ export function CliToolsSection() {
                 <div className="rounded-xl border border-dashed border-[var(--line-strong)] px-8 py-12 text-center">
                     <TerminalIcon className="mx-auto mb-3 h-8 w-8 text-[var(--ink-muted)] opacity-50" />
                     <p className="mb-2 text-lg font-semibold text-[var(--ink)]">{t('toolbox.cliTools.emptyTitle')}</p>
-                    <p className="mx-auto max-w-xl text-sm leading-relaxed text-[var(--ink-muted)]">
-                        {t('toolbox.cliTools.emptyDescription')}
-                    </p>
                     <div className="mt-4 flex flex-col items-center gap-2">
                         {examplePrompts.map((prompt) => (
                             <div key={prompt} className="flex items-center gap-2">

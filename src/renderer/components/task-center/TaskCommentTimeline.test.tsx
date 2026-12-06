@@ -352,7 +352,7 @@ describe("TaskCommentTimeline", () => {
     render(<TaskCommentTimeline task={task({ sessionIds: [] })} />);
 
     expect(
-      await screen.findByText("暂无评论。可以在这里补充信息或继续跟进任务。"),
+      await screen.findByText("暂无评论"),
     ).toBeInTheDocument();
     expect(screen.queryByText("将发送到最近执行会话")).not.toBeInTheDocument();
     expect(

@@ -197,52 +197,41 @@ export default function ScheduleTypeTabs({ value, intervalMinutes, onChange, err
       </div>
 
       {/* Tab content */}
-      <div className="mt-3">
-        {/* 周期触发 — merged every + cron. The 5-chip picker inside
-            CronExpressionInput covers 固定周期 (→ CronSchedule.every)
-            plus 每天 / 工作日 / 每周 / 每月 (→ CronSchedule.cron).
-            `handleCronChange` is what emits the right `kind` based on
-            whether the expr is empty or not. */}
-        {activeKind === 'recurring' && (
-          <CronExpressionInput
-            expr={cronExpr}
-            tz={cronTz}
-            onChange={handleCronChange}
-            intervalMinutes={intervalMinutes}
-            onIntervalChange={handleIntervalChange}
-          />
-        )}
-
-        {activeKind === 'loop' && (
-          <div className="rounded-lg border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-            <p className="text-sm font-medium text-[var(--ink)]">{t('cron.scheduleTabs.loopTitle')}</p>
-            <div className="mt-1.5 space-y-1.5 text-sm leading-relaxed text-[var(--ink-muted)]">
-              {t('cron.scheduleTabs.loopDescription')
-                .split('\n\n')
-                .map(paragraph => (
-                  <p key={paragraph}>{paragraph}</p>
-                ))}
-            </div>
-          </div>
-        )}
-
-        {activeKind === 'at' && (
-          <div>
-            <input
-              type="datetime-local"
-              value={atDateTime}
-              min={minDateTime}
-              onChange={e => handleAtChange(e.target.value)}
-              className="w-full rounded-[var(--radius-sm)] border border-[var(--line)] bg-transparent px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+      {activeKind !== 'loop' && (
+        <div className="mt-3">
+          {/* 周期触发 — merged every + cron. The 5-chip picker inside
+              CronExpressionInput covers 固定周期 (→ CronSchedule.every)
+              plus 每天 / 工作日 / 每周 / 每月 (→ CronSchedule.cron).
+              `handleCronChange` is what emits the right `kind` based on
+              whether the expr is empty or not. */}
+          {activeKind === 'recurring' && (
+            <CronExpressionInput
+              expr={cronExpr}
+              tz={cronTz}
+              onChange={handleCronChange}
+              intervalMinutes={intervalMinutes}
+              onIntervalChange={handleIntervalChange}
             />
-            {atDateTime && (
-              <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-                {t('cron.scheduleTabs.approxPrefix', { distance: formatApproxFutureDistance(atDateTime, t) })}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+
+          {activeKind === 'at' && (
+            <div>
+              <input
+                type="datetime-local"
+                value={atDateTime}
+                min={minDateTime}
+                onChange={e => handleAtChange(e.target.value)}
+                className="w-full rounded-[var(--radius-sm)] border border-[var(--line)] bg-transparent px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              {atDateTime && (
+                <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
+                  {t('cron.scheduleTabs.approxPrefix', { distance: formatApproxFutureDistance(atDateTime, t) })}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <p className="mt-2 text-xs text-[var(--error)]">{error}</p>

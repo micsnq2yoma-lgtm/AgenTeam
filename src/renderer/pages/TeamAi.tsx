@@ -254,7 +254,6 @@ export default function TeamAi({
             <MessageIcon className="h-5 w-5" />
           </span>
           <h2 className="text-lg font-semibold">{t('teamAi.noChannelTitle', { name: project.displayName || project.name })}</h2>
-          <p className="mt-2 max-w-sm text-sm text-[var(--ink-muted)]">{t('teamAi.noChannelBody')}</p>
           <button className={`${primaryButton} mt-5`} onClick={() => setChannelPage({ view: 'add' })}>
             <PlusIcon className="h-4 w-4" />
             {t('teamAi.connectBot')}
@@ -409,21 +408,11 @@ function AgentSwitcher({ teams, current, onSelect, onCreate, onJoin }: {
 function Onboarding({ onCreate, onJoin }: { onCreate: () => void; onJoin: () => void }) {
   const { t } = useTranslation('app');
   return (
-    <div className="mx-auto flex max-w-[640px] flex-col items-center px-6 py-20 text-center">
+    <div className="mx-auto flex max-w-[640px] flex-col items-center px-6 py-24 text-center">
       <span className="mb-5 flex h-[52px] w-[52px] items-center justify-center rounded-[14px] bg-[var(--accent-warm-subtle)] text-[var(--accent-warm)]">
         <AtIcon className="h-6 w-6" />
       </span>
       <h1 className="text-2xl font-semibold tracking-tight">{t('teamAi.onboarding.title')}</h1>
-      <p className="mt-3 max-w-[480px] text-sm leading-relaxed text-[var(--ink-muted)]">{t('teamAi.onboarding.body')}</p>
-      <ol className="mt-8 grid w-full gap-3 text-left @[560px]:grid-cols-3 sm:grid-cols-3">
-        {[1, 2, 3].map(step => (
-          <li key={step} className="rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--paper-elevated)] p-4">
-            <span className="mb-2 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--paper-inset)] text-xs font-semibold text-[var(--ink-muted)]">{step}</span>
-            <b className="block text-sm font-semibold">{t(`teamAi.onboarding.step${step}`)}</b>
-            <span className="mt-1 block text-xs leading-relaxed text-[var(--ink-muted)]">{t(`teamAi.onboarding.step${step}Body`)}</span>
-          </li>
-        ))}
-      </ol>
       <div className="mt-8 flex gap-2">
         <button className={secondaryButton} onClick={onJoin}>{t('teamAi.join')}</button>
         <button className={primaryButton} onClick={onCreate}>

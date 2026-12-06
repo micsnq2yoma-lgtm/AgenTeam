@@ -327,9 +327,6 @@ export default function GlobalAgentsPanel({
                     <div className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--paper-inset)]/30 py-8 text-center">
                         <HelperIcon className="mx-auto h-10 w-10 text-[var(--ink-muted)]/30" />
                         <p className="mt-2 text-sm text-[var(--ink-muted)]">{t('agentSettings.globalAgents.emptyTitle')}</p>
-                        <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                            {t('agentSettings.globalAgents.emptyDescription')}
-                        </p>
                     </div>
                 )}
             </div>
@@ -384,10 +381,6 @@ export default function GlobalAgentsPanel({
                     </div>
                 </OverlayBackdrop>
             )}
-
-            <p className="text-center text-xs text-[var(--ink-muted)]">
-                {t('agentSettings.globalAgents.storageHint')}
-            </p>
         </div>
     );
 }

@@ -95,9 +95,6 @@ export default function AgentKnowledgeSection({
         <BookIcon className="h-[18px] w-[18px] text-[var(--ink-muted)]" />
         {t('agentSettings.knowledge.title')}
       </h3>
-      <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-        {t('agentSettings.knowledge.subtitle')}
-      </p>
 
       <div className="mt-3">
         {bases === null ? null : bases.length === 0 ? (

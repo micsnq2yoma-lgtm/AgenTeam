@@ -70,7 +70,7 @@ export default function CronTaskStatusBar({
     ? t('cron.statusBar.legacyLoopSchedule')
     : formatCronScheduleForStatusBar(schedule, intervalMinutes, t, locale);
   const detail = mode === 'stopped'
-    ? t('cron.statusBar.stoppedDetail')
+    ? ''
     : [
         scheduleText,
         mode === 'executing'
@@ -92,7 +92,9 @@ export default function CronTaskStatusBar({
           )}
         </span>
         <span className="shrink-0 text-sm font-medium text-[var(--heartbeat)]">{title}</span>
-        <span className="min-w-0 truncate text-sm text-[var(--ink-muted)]">{detail}</span>
+        {detail && (
+          <span className="min-w-0 truncate text-sm text-[var(--ink-muted)]">{detail}</span>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

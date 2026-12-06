@@ -134,9 +134,6 @@ export function EndConditionsEditor({
               </div>
             </div>
           </div>
-          <p className="text-sm text-[var(--ink-muted)]">
-            {t('endConditions.conditionalHint')}
-          </p>
         </>
       )}
 

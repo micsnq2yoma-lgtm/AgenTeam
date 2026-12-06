@@ -125,14 +125,9 @@ export function NotificationConfigEditor({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between rounded-[var(--radius-lg)] border border-[var(--line)] bg-[var(--paper)] px-4 py-3">
-        <div className="min-w-0 pr-3">
-          <div className="text-sm text-[var(--ink)]">
-            {t("notifications.desktopTitle")}
-          </div>
-          <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            {t("notifications.desktopDescription")}
-          </div>
-        </div>
+        <span className="min-w-0 pr-3 text-sm text-[var(--ink)]">
+          {t("notifications.desktopTitle")}
+        </span>
         <Toggle
           checked={value?.desktop !== false}
           onChange={(desktop) => patch({ desktop })}
@@ -208,9 +203,6 @@ export function NotificationConfigEditor({
             {value.error}
           </p>
         )}
-        <p className="text-xs text-[var(--ink-muted)]">
-          {t("notifications.futureOnly")}
-        </p>
       </div>
     </div>
   );

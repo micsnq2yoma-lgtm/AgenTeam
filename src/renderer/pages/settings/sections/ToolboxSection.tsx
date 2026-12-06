@@ -100,11 +100,7 @@ export function ToolboxSection({
         </button>
       </div>
 
-      <p className="mb-4 mt-1 text-sm text-[var(--ink-muted)]">
-        {t('toolbox.tools.description')}
-      </p>
-
-      <div className="grid grid-cols-2 gap-4">
+      <div className="mt-4 grid grid-cols-2 gap-4">
         {officialTools.map((tool) => {
           const isEnabled = officialEnabledIds.includes(tool.id);
           const isEnabling = officialToolEnabling[tool.id] ?? false;

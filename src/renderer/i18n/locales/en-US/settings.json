@@ -1,7 +1,6 @@
 {
   "capabilities": {
     "title": "Skills & Tools",
-    "description": "Manage the skills, plugins, and tool connections available to Agents.",
     "navigation": "Capability categories",
     "skills": "Skills",
     "plugins": "Plugins",
@@ -30,14 +29,11 @@
     }
   },
   "agentNetwork": {
-    "enableTitle": "Self-hosted AgentNet",
-    "enableDescription": "Enable calls between devices. Turning this off pauses connections and preserves their settings and device credentials."
+    "enableTitle": "Self-hosted AgentNet"
   },
   "externalCli": {
     "title": "External Calls",
-    "description": "Let local programs call AgenTeam through the agenteam CLI bundled with the app. The app must remain running.",
     "enableTitle": "AgenTeam CLI external access",
-    "enableDescription": "Off by default. When enabled, only commands in the public list with the current token are accepted.",
     "enabledToast": "CLI external access enabled",
     "disabledToast": "CLI external access disabled",
     "loadFailed": "Failed to load external access settings: {{message}}",
@@ -51,7 +47,6 @@
     "resetToken": "Reset token",
     "resetToast": "Token reset; the previous token is no longer valid",
     "usageTitle": "Prompt for another AI",
-    "usageDescription": "Copy the complete prompt to another AI on this computer. It will read the public CLI guide for this app version before invoking the absolute CLI path.",
     "promptLabel": "Prompt",
     "copyPrompt": "Copy prompt",
     "promptCopied": "Prompt copied",
@@ -64,23 +59,18 @@
   },
   "general": {
     "title": "General",
-    "description": "Configure general application behavior",
     "appearanceTitle": "Interface Appearance",
     "languageTitle": "Interface language",
-    "languageDescription": "Switch AgenTeam interface copy. This does not change AI reply language.",
     "languageChanged": "Interface language updated",
     "startupTitle": "Startup",
     "autostartTitle": "Launch at login",
-    "autostartDescription": "Run AgenTeam automatically when the system starts",
     "autostartEnabled": "Launch at login enabled",
     "autostartDisabled": "Launch at login disabled",
     "saveFailedRetry": "Failed to save. Please try again.",
     "minimizeToTrayTitle": "Minimize to tray",
-    "minimizeToTrayDescription": "Minimize to the system tray when closing the window instead of quitting",
     "minimizeToTrayEnabled": "Minimize to tray enabled",
     "minimizeToTrayDisabled": "Minimize to tray disabled",
     "taskResultPushBackTitle": "Report finished tasks in the chat",
-    "taskResultPushBackDescription": "When an assistant creates a one-off task in a chat, post its result back into that chat when it finishes. Off: only the desktop notification is shown. Closed chats are never reopened.",
     "taskResultPushBackEnabled": "Task results will be reported in the chat",
     "taskResultPushBackDisabled": "Task results will only show a desktop notification",
     "forceWakeTitle": "Always prevent sleep",
@@ -88,15 +78,11 @@
     "forceWakeEnabled": "Always-on wake lock enabled",
     "forceWakeDisabled": "Always-on wake lock disabled",
     "defaultWorkspaceTitle": "Project opened at startup",
-    "defaultWorkspaceDescription": "Default Agent project selected on the start page; the same as “Set as default” there",
     "defaultWorkspaceSaved": "Default project saved",
     "appearanceModeTitle": "Appearance mode",
-    "appearanceModeDescription": "Set the app light and dark appearance mode",
     "themeTitle": "Theme",
-    "themeDescription": "Switch the app-wide visual theme",
     "themeSaveFailed": "Failed to switch Theme: {{message}}",
     "markdownReadingSizeTitle": "Markdown reading size",
-    "markdownReadingSizeDescription": "Adjust body text, headings and spacing in AI replies and Markdown previews",
     "markdownReadingSize": {
       "large": "Large",
       "standard": "Standard"
@@ -123,19 +109,15 @@
     "queueTurn": "Per turn",
     "notificationTitle": "Task notifications",
     "notificationEnableTitle": "Enable notifications",
-    "notificationEnableDescription": "Notify when AI finishes a task or needs your confirmation",
     "notificationEnabled": "Notifications enabled",
     "notificationDisabled": "Notifications disabled",
     "notificationSoundTitle": "Notification sound",
-    "notificationSoundDescription": "Play a sound when system notifications appear",
     "notificationSoundEnabled": "Notification sound enabled",
     "notificationSoundDisabled": "Notification sound disabled",
     "notificationBadgeTitle": "Notification number badge",
-    "notificationBadgeDescription": "Show unread count on the app icon",
     "notificationBadgeEnabled": "Notification number badge enabled",
     "notificationBadgeDisabled": "Notification number badge disabled",
     "logsTitle": "Runtime logs",
-    "logsDescription": "Export logs from the last 3 days for troubleshooting",
     "logsExported": "Exported to {{path}}",
     "logsExportFailed": "Export failed",
     "logsExportFailedRetry": "Export failed. Please try again.",
@@ -146,13 +128,11 @@
     "title": "Network Proxy",
     "description": "Configure HTTP, HTTPS, or SOCKS5 proxy access for general requests, model providers, and third-party agent runtimes, and verify connectivity.",
     "enableTitle": "Enable proxy",
-    "enableDescription": "When enabled, the selected request scope uses this proxy",
     "protocol": "Protocol",
     "server": "Server",
     "port": "Port",
     "address": "Proxy address: ",
     "checking": "Checking proxy connectivity...",
-    "appliedHint": "Changes are applied automatically to running sessions",
     "probeFailed": "Proxy check failed. Please try again later.",
     "scopeTitle": "Proxy scope",
     "scopeDisabledHint": "Applies after proxy is enabled",
@@ -204,7 +184,6 @@
   },
   "shortcuts": {
     "title": "Shortcut keys",
-    "description": "Manage message sending and the global summon shortcut",
     "desktopOnly": "Desktop app only",
     "toasts": {
       "enabled": "Shortcut is active",
@@ -213,18 +192,14 @@
     },
     "messageSend": {
       "title": "Message Sending",
-      "description": "Choose how the keyboard sends messages in chats, AI Helper, and issue feedback",
       "shortcutTitle": "Send shortcut",
       "modEnterSummary": "{{mod}} + Enter sends, Enter inserts a newline",
       "enterSummary": "Enter sends, Shift + Enter inserts a newline"
     },
     "summon": {
       "title": "Global Summon Shortcut",
-      "description": "Press the shortcut from any app to bring AgenTeam forward and focus the launcher input. Press it again to hide the window.",
       "enableTitle": "Enable shortcut",
-      "enableDescription": "When disabled, this shortcut is no longer registered",
       "currentTitle": "Current shortcut",
-      "currentDescription": "Click the key combo on the right to change it",
       "resetTitle": "Restore default shortcut",
       "resetDefault": "Reset"
     },
@@ -242,7 +217,6 @@
     },
     "app": {
       "title": "App Shortcuts",
-      "description": "These shortcuts work globally inside the app and cannot be customized yet.",
       "items": {
         "new-tab": "New tab",
         "open-task-center": "Open Task Center",
@@ -293,7 +267,6 @@
       "claudeApi": "Claude (API)",
       "chatgptSubscription": "ChatGPT (Subscription)"
     },
-    "description": "Configure API keys for different model providers",
     "enableAndSort": "Enable & Sort",
     "addProvider": "Add Provider",
     "embedding": {
@@ -609,7 +582,6 @@
     },
     "defaults": {
       "title": "Custom defaults",
-      "description": "New tasks, including chat bot /new and scheduled tasks, use these defaults for model and reasoning effort when their project has no setting of its own.",
       "defaultProvider": "Use as default provider",
       "defaultModel": "Default model",
       "defaultEffort": "Default reasoning effort",
@@ -1691,7 +1663,6 @@
     "tools": {
       "title": "Tools",
       "add": "Add",
-      "description": "Tools that can be enabled in chats, including MCP standard-protocol tools and official AgenTeam CLI tools.",
       "presetBadge": "Preset",
       "freeBadge": "Free",
       "needsVisionModel": "Configure a model that supports image understanding",
@@ -1733,7 +1704,6 @@
     "dialogs": {
       "vision": {
         "title": "Image Understanding Settings",
-        "description": "Choose a configured model for image understanding; missing metadata can be inferred from the model catalogs (models.dev / LiteLLM) or confirmed by you.",
         "model": "Image understanding model",
         "selectModel": "Choose model",
         "noImageModels": "No image-capable models available",
@@ -1888,7 +1858,6 @@
     },
     "cliTools": {
       "title": "CLI Tools",
-      "description": "Command-line tools created and registered by AI. Every runtime and terminal can call them directly; the toggle controls whether AI can discover them automatically.",
       "registerPrompt": "Use tool-creator to add this CLI tool to AgenTeam Tools:",
       "toolPathPlaceholder": "tool path",
       "copy": "Copy",
@@ -1903,7 +1872,6 @@
       "deleteSuccess": "Deleted tool {{name}}",
       "deleteFailed": "Delete failed: {{message}}",
       "emptyTitle": "No CLI tools yet",
-      "emptyDescription": "Ask AI to turn repeated work into command-line tools that every session can use. Try saying:",
       "existingToolHint": "Already have a CLI tool? Send this to AI: \"{{prompt}}\"",
       "existingToolLabel": "Already have a CLI tool? Copy this and send it to AI:",
       "localKind": "Local",
@@ -1940,14 +1908,8 @@
   "plugins": {
     "title": "Plugins",
     "installButton": "Install Plugin",
-    "descriptionIntro": "AgenTeam supports the Claude Plugins protocol. A plugin can include skills, sub-agents, hooks, and MCP.",
-    "descriptionInstall": "Use Install Plugin to add one from a GitHub link or local folder.",
-    "descriptionVisibilityPrefix": "The plugin switch controls whether the plugin is ",
-    "descriptionVisibilityEmphasis": "visible in projects",
-    "descriptionVisibilitySuffix": ". To actually enable it, select it in Agent Settings or the Chat input tool menu.",
     "loading": "Loading...",
     "emptyTitle": "No plugins yet",
-    "emptyDescription": "Use Install Plugin in the upper right to add one from GitHub or a local path.",
     "errors": {
       "loadList": "Failed to load plugin list",
       "loadDetail": "Failed to load plugin details",
@@ -2164,24 +2126,17 @@
   },
   "teamAppearance": {
     "title": "Team look",
-    "description": "Choose the scenery and outfits of the pixel employees in the launcher's Team view.",
     "skinTitle": "Team skin",
-    "skinDescription": "A skin changes only the scenery, outfits and titles; employee statuses and actions keep their meaning.",
     "saveFailed": "Failed to switch the team skin: {{message}}"
   },
   "floatingBallPet": {
     "title": "Desktop Pet",
-    "description": "Use a floating desktop pet to summon AgenTeam at any moment, talk with AI, or delegate a task.",
     "enableTitle": "Enable",
-    "enableDescription": "Show the floating desktop entry point and companion window.",
     "generalTitle": "General Settings",
     "workspaceBindingTitle": "Bound Project",
-    "workspaceBindingDescription": "Follow the launcher project by default, or pin the pet to a specific project.",
     "followDefaultWorkspace": "Follow default project",
     "hoverPeekTitle": "Hover Preview Window",
-    "hoverPeekDescription": "Automatically open a translucent preview when the cursor hovers over the floating ball. When off, clicking the ball still opens it.",
     "petStyleTitle": "Pet Style",
-    "petStyleDescription": "Built-in styles and imported assets both use the Codex Pets 9-state spritesheet protocol, and the runtime switches animations based on the current Agent state.",
     "refreshImported": "Refresh imported assets",
     "dropImportTitle": "Drag to import Codex Pets assets",
     "dropImportDescription": "Drop a folder containing pet.json and spritesheet.webp/png, or a Codex Pets .zip file. Imports validate the 9-state asset size and manifest references.",
@@ -2249,29 +2204,22 @@
     "restartInstall": "Restart to Install",
     "labTitle": "Lab",
     "teamAiPanelTitle": "Team AI panel",
-    "teamAiPanelDescription": "Show the Team AI management panel under More in the sidebar. Turning this off hides the entry; existing Agents and Channels keep running.",
     "cliRegistryTitle": "CLI Tool Registry",
-    "cliRegistryDescription": "Allow AI to create and register command-line tools, then manage them in Tools. New sessions can discover enabled tools automatically. MCP and built-in agenteam CLI capabilities are not affected.",
     "desktopPetTitle": "Desktop Pet",
-    "desktopPetDescription": "Show the Desktop Pet settings on the Team look page. The floating ball itself is controlled by the Enable switch there.",
     "desktopPetEnabled": "Desktop Pet settings shown",
     "desktopPetDisabled": "Desktop Pet settings hidden",
     "desktopPetToggleFailed": "Failed to {{action}} the Desktop Pet settings: {{message}}",
     "enableAction": "enable",
     "disableAction": "disable",
     "helperTitle": "AI Helper",
-    "helperDescription": "The AI Helper can analyze local logs to answer questions, report issues, or send suggestions",
     "feedback": "Report Issue",
     "developerSection": "Developer",
     "developer": {
       "devModeTitle": "Developer Mode",
-      "devModeDescription": "Show log entry buttons on pages, such as Logs and System Info.",
       "chatHistoryEntryTitle": "Chat History Entry",
-      "chatHistoryEntryDescription": "Show the History button in the AI chat header. Global session search and project session lists remain available when this is off.",
       "codexProviderTitle": "Codex Subscription Provider",
       "codexProviderDescription": "Show the AgenTeam-managed Codex subscription entry on the Model Providers page.",
       "splitViewTitle": "Split View Preview (Experimental)",
-      "splitViewDescription": "Open file previews in a right-side split view instead of a modal.",
       "backgroundAgentPermissionTitle": "Background Agent Permissions",
       "backgroundAgentPermissionPrefix": "Background Agents started with",
       "backgroundAgentPermissionSuffix": "cannot show permission dialogs. Inherit approved only allows tools you have already marked Always Allow; others are denied with a hint. Full auto lets Background Agents use all non-interactive tools, which is broader and should be used carefully.",
@@ -2284,7 +2232,6 @@
       "daysUnit": "days",
       "buildInfoTitle": "Build Info",
       "cronTaskTitle": "Recurring Tasks",
-      "cronTaskDescription": "View and manage running recurring tasks for development debugging.",
       "openPanel": "Open Panel"
     }
   },

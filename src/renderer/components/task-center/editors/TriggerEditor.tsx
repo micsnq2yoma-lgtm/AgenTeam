@@ -178,9 +178,6 @@ export function TriggerEditor({
           {t('trigger.command')}
         </PillButton>
       </div>
-      <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-        {command ? t('trigger.commandDescription') : t('trigger.alwaysDescription')}
-      </p>
 
       {command && (
         <div className="space-y-4 border-t border-[var(--line-subtle)] pt-4">
@@ -229,9 +226,6 @@ export function TriggerEditor({
               spellCheck={false}
               className={`${INPUT_CLS} resize-y font-mono`}
             />
-            <span className="mt-1.5 block text-xs text-[var(--ink-muted)]">
-              {t('trigger.argsHint')}
-            </span>
           </label>
 
           <label className="block">
