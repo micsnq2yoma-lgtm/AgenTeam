@@ -202,7 +202,7 @@
   --global-sidebar-rail-width: 64px;
   --global-sidebar-toggle-left: 84px;
   --global-sidebar-tabbar-toggle-inset: 60px;
-  --global-sidebar-brand-icon-size: 28px;
+  --global-sidebar-brand-icon-size: 32px;
   --global-sidebar-brand-icon-left: 22px;
   --global-sidebar-rail-button-left: 12px;
   --global-sidebar-action-inset: 16px;
@@ -400,7 +400,7 @@ html[data-color-scheme='dark'] {
   );
   max-width: calc(
     var(--global-sidebar-expanded-width) - var(--global-sidebar-rail-button-left)
-    - var(--global-sidebar-action-inset) - var(--global-sidebar-action-size) - var(--space-2)
+    - var(--space-2) - var(--global-sidebar-action-size) - var(--space-2)
   );
   opacity: 1;
   transition: opacity var(--duration-normal) var(--ease-in-out);
@@ -486,7 +486,7 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 }
 
 .global-sidebar-copy .agenteam-wordmark {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
 }
 
 /* Sidebar disclosure reaches its final expanded/rail slot in one commit so Chat,

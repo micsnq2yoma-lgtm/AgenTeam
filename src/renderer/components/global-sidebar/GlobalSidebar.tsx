@@ -1141,11 +1141,76 @@ export default memo(function GlobalSidebar({
       >
         <SidebarResizeHandle expanded={expanded} width={preference.expandedWidth}
           onCommit={handleWidthCommit} onStart={handleResizeStart} />
-        <div className="custom-titlebar relative h-11 shrink-0" data-tauri-drag-region>
+        <div className="relative shrink-0" data-global-sidebar-header>
+          <div
+            className={`custom-titlebar shrink-0 ${isWindows && expanded ? 'h-2' : 'h-11'}`}
+            data-tauri-drag-region
+          />
+
+          <div
+            className="custom-titlebar global-sidebar-brand-row relative flex h-12 shrink-0 items-center"
+            data-global-sidebar-brand-row
+            data-tauri-drag-region
+          >
+            <div
+              aria-hidden={!expanded && searchAvailable}
+              inert={!expanded && searchAvailable}
+              className={`global-sidebar-brand flex h-10 items-center pr-1 text-left ${
+                expanded ? 'min-w-0' : 'w-10 overflow-hidden'
+              }`}
+              data-global-sidebar-brand
+            >
+              <img
+                src={brandMark}
+                alt=""
+                aria-hidden="true"
+                className="global-sidebar-brand-icon shrink-0"
+                data-global-sidebar-brand-icon
+              />
+              <span
+                className="theme-product-wordmark global-sidebar-copy min-w-0 truncate text-sm font-medium"
+                aria-hidden={!expanded}
+                data-global-sidebar-brand-name
+              >
+                <ProductWordmark showMark={false} />
+              </span>
+            </div>
+            {searchAvailable && (
+              <Tip label={t('globalSidebar.search')} position="right" disabled={searchOpen} className="global-sidebar-search-slot">
+                <button
+                  type="button"
+                  onPointerEnter={() => { void loadHistorySearchOverlayContent(); }}
+                  onFocus={() => { void loadHistorySearchOverlayContent(); }}
+                  onClick={handleSearchOpen}
+                  aria-label={t('globalSidebar.search')}
+                  aria-haspopup="dialog"
+                  aria-expanded={searchOpen}
+                  aria-hidden={expanded}
+                  inert={expanded}
+                  data-no-drag
+                  className={`global-sidebar-row global-sidebar-action-button flex items-center justify-center transition-[color,background-color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    expanded ? 'pointer-events-none opacity-0' : ''
+                  } ${
+                    searchOpen
+                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                  }`}
+                  data-global-sidebar-search-trigger
+                >
+                  <SearchIcon className="h-4 w-4" />
+                </button>
+              </Tip>
+            )}
+          </div>
+
           {!forceRail && (
             <div
-              className={`absolute top-1.5 ${
-                isWindows ? 'left-3' : 'left-[var(--global-sidebar-toggle-left)]'
+              className={`absolute ${
+                expanded
+                  ? 'bottom-2 right-2'
+                  : isWindows
+                    ? 'left-4 top-1.5'
+                    : 'left-[var(--global-sidebar-toggle-left)] top-1.5'
               }`}
             >
               <Tip label={expanded ? t('globalSidebar.collapse') : t('globalSidebar.expand')} position="bottom">
@@ -1161,60 +1226,6 @@ export default memo(function GlobalSidebar({
                 </button>
               </Tip>
             </div>
-          )}
-        </div>
-
-        <div
-          className="global-sidebar-brand-row relative flex h-12 shrink-0 items-center"
-          data-global-sidebar-brand-row
-        >
-          <div
-            aria-hidden={!expanded && searchAvailable}
-            inert={!expanded && searchAvailable}
-            className={`global-sidebar-brand flex h-10 items-center pr-1 text-left ${
-              expanded ? 'min-w-0' : 'w-10 overflow-hidden'
-            }`}
-            data-global-sidebar-brand
-          >
-            <img
-              src={brandMark}
-              alt=""
-              aria-hidden="true"
-              className="global-sidebar-brand-icon shrink-0"
-              data-global-sidebar-brand-icon
-            />
-            <span
-              className="theme-product-wordmark global-sidebar-copy min-w-0 truncate text-sm font-medium"
-              aria-hidden={!expanded}
-              data-global-sidebar-brand-name
-            >
-              <ProductWordmark showMark={false} />
-            </span>
-          </div>
-          {searchAvailable && (
-            <Tip label={t('globalSidebar.search')} position="right" disabled={searchOpen} className="global-sidebar-search-slot">
-              <button
-                type="button"
-                onPointerEnter={() => { void loadHistorySearchOverlayContent(); }}
-                onFocus={() => { void loadHistorySearchOverlayContent(); }}
-                onClick={handleSearchOpen}
-                aria-label={t('globalSidebar.search')}
-                aria-haspopup="dialog"
-                aria-expanded={searchOpen}
-                aria-hidden={expanded}
-                inert={expanded}
-                className={`global-sidebar-row global-sidebar-action-button flex items-center justify-center transition-[color,background-color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                  expanded ? 'pointer-events-none opacity-0' : ''
-                } ${
-                  searchOpen
-                    ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                    : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                }`}
-                data-global-sidebar-search-trigger
-              >
-                <SearchIcon className="h-4 w-4" />
-              </button>
-            </Tip>
           )}
         </div>
 
@@ -1355,7 +1366,7 @@ export default memo(function GlobalSidebar({
         )}
 
         <div
-          className={`shrink-0 pb-2 ${expanded ? 'px-2.5 pt-0' : 'global-sidebar-rail-stack pt-3'}`}
+          className={`shrink-0 pb-2 ${expanded ? 'pl-3 pr-2 pt-0' : 'global-sidebar-rail-stack pt-3'}`}
           data-global-sidebar-footer-actions
         >
           <div
