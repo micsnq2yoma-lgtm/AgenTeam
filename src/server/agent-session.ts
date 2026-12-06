@@ -2331,6 +2331,10 @@ function abortPersistentSession(options: { notifyPendingRequests?: boolean } = {
 import { buildSystemPromptAppend, type InteractionScenario } from './system-prompt';
 import { resolveNativeClaudeLayeredSoulInstructions } from './runtimes/workspace-instructions';
 import {
+  isPathWithinAllowedRoots,
+  resolveTeamWorkspacePathsForSession,
+} from './utils/team-workspace-paths';
+import {
   channelInteractionDenyReason,
   getChannelInteractionDisallowedTools,
   shouldDisallowAskUserQuestion,
@@ -11594,8 +11598,19 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       currentProductSessionMeta,
       configState.currentEnabledOfficialToolIds,
     );
-    const builtinLayeredSoulSupplement = agentDir
-      ? resolveNativeClaudeLayeredSoulInstructions(agentDir)
+    const teamPaths = agentDir
+      ? resolveTeamWorkspacePathsForSession(agentDir, {
+          sessionId,
+          employeeId: currentProductSessionMeta?.employeeId,
+        })
+      : undefined;
+    const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
+    const executionCwd = teamPaths?.executionCwd || agentDir;
+    const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
+    const builtinLayeredSoulSupplement = soulHomeDir
+      ? resolveNativeClaudeLayeredSoulInstructions(soulHomeDir, {
+          executionCwd: executionCwd ?? undefined,
+        })
       : '';
     const claudeCodeExecutable = resolveClaudeCodeCli();
     const contextPluginIds = configState.currentEnabledPluginIds !== null
@@ -11722,14 +11737,19 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             capabilityCatalogEnabled: true,
             enabledOfficialToolIds,
             knowledgeLibraries: queryKnowledgeLibraries,
-            workspacePath: agentDir ?? undefined,
+            workspacePath: soulHomeDir,
+            executionCwd: executionCwd ?? undefined,
+            additionalReadWriteDirs,
             sessionId,
             employeeId: currentProductSessionMeta?.employeeId,
           }),
           builtinLayeredSoulSupplement,
         ].filter(Boolean).join('\n\n'),
       },
-      cwd: agentDir,
+      cwd: executionCwd,
+      ...(additionalReadWriteDirs.length > 0
+        ? { additionalDirectories: additionalReadWriteDirs }
+        : {}),
       includePartialMessages: true,
       // AskUserQuestion preview: request HTML format so frontend can render rich previews
       // (markdown/code snippets, visual comparisons) when AI presents options to the user
@@ -12094,6 +12114,31 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             behavior: 'allow' as const,
             updatedInput: input as Record<string, unknown>
           };
+        }
+
+        // ISS-005 Phase 3: Auto-allow file operations inside trusted Team Soul Home
+        // and mounted working directories under `auto` mode so writing memory/drafts
+        // to `teamHomePath` never triggers permission prompts while cwd is an external repo.
+        if (
+          additionalReadWriteDirs.length > 0
+          && configState.currentPermissionMode === 'auto'
+          && !options.defaultToNo
+          && !options.suppressAlwaysAllowRule
+          && ['Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'NotebookEdit'].includes(toolName)
+        ) {
+          const inputObj = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+          const candidatePath =
+            (typeof inputObj.file_path === 'string' && inputObj.file_path)
+            || (typeof inputObj.notebook_path === 'string' && inputObj.notebook_path)
+            || (typeof inputObj.path === 'string' && inputObj.path)
+            || '';
+          if (candidatePath && isPathWithinAllowedRoots(candidatePath, additionalReadWriteDirs, executionCwd ?? undefined)) {
+            console.log(`[permission] team soul/mounted directory auto-allowed: ${toolName} -> ${candidatePath}`);
+            return {
+              behavior: 'allow' as const,
+              updatedInput: input as Record<string, unknown>,
+            };
+          }
         }
 
         const decision = await checkToolPermission(

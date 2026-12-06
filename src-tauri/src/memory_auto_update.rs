@@ -293,7 +293,9 @@ pub async fn configure_memory_auto_update_task(
     // may legitimately resolve to the same Project.path, so workspace identity
     // can serialize file IO but must never select or deduplicate Agent config.
     let _configure_lifecycle = CONFIGURE_LIFECYCLES.acquire(&[&request.agent_id]).await;
-    let request = load_authoritative_configure_request(request).await?;
+    let mut request = load_authoritative_configure_request(request).await?;
+    request.workspace_path =
+        crate::workspace_path::resolve_soul_home_dir(&request.workspace_path);
     let store =
         crate::task::get_task_store().ok_or_else(|| "task store not initialized".to_string())?;
     let mut existing = find_managed_tasks_for_agent(&request.agent_id).await;
@@ -896,7 +898,9 @@ fn collect_disk_memory_auto_update_agents(
         result.push(DiskMemoryAutoUpdateAgent {
             request: ConfigureMemoryAutoUpdateTaskRequest {
                 agent_id: agent.id,
-                workspace_path: agent.resolved_workspace_path,
+                workspace_path: crate::workspace_path::resolve_soul_home_dir(
+                    &agent.resolved_workspace_path,
+                ),
                 memory_auto_update: agent.enabled.then_some(memory_auto_update),
                 heartbeat: agent.heartbeat,
             },

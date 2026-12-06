@@ -1,3 +1,9 @@
+use std::fs;
+
+use serde::Deserialize;
+
+use crate::utils::bom::strip_bom;
+
 /// Stable lexical workspace identity shared by Rust domains.
 ///
 /// This intentionally does not canonicalize because historical tasks and
@@ -33,4 +39,188 @@ pub(crate) fn normalize_workspace_path_identity(path: &str) -> String {
         normalized.make_ascii_lowercase();
     }
     normalized
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectWorkingDirectorySlim {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectSoulPathSlim {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    team_home_path: Option<String>,
+    #[serde(default)]
+    working_directories: Vec<ProjectWorkingDirectorySlim>,
+}
+
+/// Pure resolver mapping any workspace path (team home, legacy project path, or
+/// mounted external working directory) to the team's authoritative Soul Home
+/// (`teamHomePath || project.path`).
+///
+/// Guarantees that memory, rules, and soul files (`TEAM.md`/`CLAUDE.md`,
+/// `SOUL.md`, `MEMORY.md`, `memory/`) are NEVER written into mounted external
+/// Git repositories.
+pub(crate) fn resolve_soul_home_dir_from_projects_json(
+    workspace_path: &str,
+    projects_json: &str,
+) -> String {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let needle = normalize_workspace_path_identity(trimmed);
+    let Ok(projects) = serde_json::from_str::<Vec<ProjectSoulPathSlim>>(strip_bom(projects_json))
+    else {
+        return trimmed.to_string();
+    };
+
+    for project in projects {
+        let project_path = project.path.trim();
+        let team_home = project
+            .team_home_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let matches_project = !project_path.is_empty()
+            && normalize_workspace_path_identity(project_path) == needle;
+        let matches_team_home =
+            team_home.is_some_and(|home| normalize_workspace_path_identity(home) == needle);
+        let matches_mounted_workdir = project.working_directories.iter().any(|wd| {
+            let wd_path = wd.path.trim();
+            !wd_path.is_empty() && normalize_workspace_path_identity(wd_path) == needle
+        });
+
+        if matches_project || matches_team_home || matches_mounted_workdir {
+            if let Some(home) = team_home {
+                return home.to_string();
+            }
+            if !project_path.is_empty() {
+                return project_path.to_string();
+            }
+        }
+    }
+
+    trimmed.to_string()
+}
+
+/// Resolve the authoritative Team Soul Home directory for `workspace_path` by
+/// consulting `~/.agenteam/projects.json`. Falls back to `workspace_path` when
+/// no matching project entry exists.
+pub(crate) fn resolve_soul_home_dir(workspace_path: &str) -> String {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Some(data_dir) = crate::app_dirs::agenteam_data_dir() else {
+        return trimmed.to_string();
+    };
+    let projects_path = data_dir.join("projects.json");
+    let Ok(raw) = fs::read_to_string(projects_path) else {
+        return trimmed.to_string();
+    };
+    resolve_soul_home_dir_from_projects_json(trimmed, &raw)
+}
+
+/// Canonical `workspaceId` shared by `memory_auto_update` and `memory_evolution`
+/// managed tasks so both subsystems attribute work to the same Team/Agent ID
+/// instead of splitting between `agentId` and `projectId`.
+pub(crate) fn resolve_canonical_memory_workspace_id(agent_id: &str, workspace_id: &str) -> String {
+    let agent = agent_id.trim();
+    if !agent.is_empty() {
+        return agent.to_string();
+    }
+    workspace_id.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soul_home_dir_prefers_team_home_path_and_falls_back_to_project_path() {
+        let projects = r#"[
+            {
+                "id": "p1",
+                "path": "C:\\Users\\alice\\.agenteam\\projects\\AgenTeam",
+                "teamHomePath": "C:\\Users\\alice\\.agenteam\\teams\\agenteam",
+                "workingDirectories": [
+                    { "id": "repo-main", "path": "C:\\Users\\alice\\Desktop\\AgenTeam", "primary": true }
+                ]
+            },
+            {
+                "id": "p2",
+                "path": "/home/alice/.agenteam/projects/legacy"
+            }
+        ]"#;
+
+        // Project path resolves to explicit teamHomePath
+        assert_eq!(
+            resolve_soul_home_dir_from_projects_json(
+                "c:\\users\\alice\\.agenteam\\projects\\agenteam\\",
+                projects,
+            ),
+            "C:\\Users\\alice\\.agenteam\\teams\\agenteam"
+        );
+
+        // Mounted external code repository path is redirected back to soulHomeDir (zero Git pollution)
+        assert_eq!(
+            resolve_soul_home_dir_from_projects_json(
+                "C:/Users/alice/Desktop/AgenTeam/",
+                projects,
+            ),
+            "C:\\Users\\alice\\.agenteam\\teams\\agenteam"
+        );
+
+        // Legacy project without teamHomePath falls back to project.path in place
+        assert_eq!(
+            resolve_soul_home_dir_from_projects_json(
+                "/home/alice/.agenteam/projects/legacy/",
+                projects,
+            ),
+            "/home/alice/.agenteam/projects/legacy"
+        );
+
+        // Unregistered path is preserved unchanged
+        assert_eq!(
+            resolve_soul_home_dir_from_projects_json("/tmp/unregistered", projects),
+            "/tmp/unregistered"
+        );
+    }
+
+    #[test]
+    fn soul_home_dir_redirects_external_workdir_to_project_path_when_team_home_omitted() {
+        let projects = r#"[
+            {
+                "id": "p1",
+                "path": "/Users/bob/.agenteam/projects/AgenTeam",
+                "workingDirectories": [
+                    { "id": "main", "path": "/Users/bob/code/AgenTeam", "primary": true }
+                ]
+            }
+        ]"#;
+
+        assert_eq!(
+            resolve_soul_home_dir_from_projects_json("/Users/bob/code/AgenTeam", projects),
+            "/Users/bob/.agenteam/projects/AgenTeam"
+        );
+    }
+
+    #[test]
+    fn canonical_memory_workspace_id_prefers_agent_id_with_workspace_id_fallback() {
+        assert_eq!(
+            resolve_canonical_memory_workspace_id("agent-123", "project-456"),
+            "agent-123"
+        );
+        assert_eq!(
+            resolve_canonical_memory_workspace_id("  ", "project-456"),
+            "project-456"
+        );
+    }
 }

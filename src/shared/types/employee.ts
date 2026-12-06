@@ -29,6 +29,8 @@ export interface EmployeeRecord {
   defaultTarget?: EmployeeDefaultTarget;
   /** Optional per-employee default permission mode. */
   permissionMode?: string;
+  /** Optional preferred mounted working directory ID (from `Project.workingDirectories`). */
+  workdirId?: string;
   /** Current active main conversation Session ID. */
   activeSessionId: string;
   /** Archived prior turn Session IDs preserved across turn resets. */
@@ -44,6 +46,7 @@ export interface CreateEmployeeInput {
   roleTitle?: string;
   defaultTarget?: EmployeeDefaultTarget;
   permissionMode?: string;
+  workdirId?: string;
   activeSessionId: string;
 }
 
@@ -52,6 +55,7 @@ export interface UpdateEmployeePatch {
   roleTitle?: string | null;
   defaultTarget?: EmployeeDefaultTarget | null;
   permissionMode?: string | null;
+  workdirId?: string | null;
   activeSessionId?: string;
 }
 

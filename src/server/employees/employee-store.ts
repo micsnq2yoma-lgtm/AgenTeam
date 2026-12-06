@@ -26,6 +26,7 @@ export interface EmployeeRecord {
   roleTitle?: string;
   defaultTarget?: ExecutionTarget;
   permissionMode?: string;
+  workdirId?: string;
   activeSessionId: string;
   archivedSessionIds: string[];
   createdAt: string;
@@ -111,6 +112,7 @@ function normalizeEmployeeRecord(raw: unknown): EmployeeRecord | null {
     ...(isNonEmptyString(obj.roleTitle) ? { roleTitle: obj.roleTitle.trim() } : {}),
     ...(defaultTarget ? { defaultTarget } : {}),
     ...(isNonEmptyString(obj.permissionMode) ? { permissionMode: obj.permissionMode.trim() } : {}),
+    ...(isNonEmptyString(obj.workdirId) ? { workdirId: obj.workdirId.trim() } : {}),
     activeSessionId: obj.activeSessionId.trim(),
     archivedSessionIds,
     createdAt: isNonEmptyString(obj.createdAt) ? obj.createdAt : nowIso,

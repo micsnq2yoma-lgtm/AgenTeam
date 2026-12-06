@@ -243,6 +243,8 @@ export interface ProjectSlim {
   id: string;
   name: string;
   path: string;
+  teamHomePath?: string;
+  workingDirectories?: import('../../shared/teamWorkspacePaths').TeamWorkingDirectoryMount[];
   agentId?: string;
   archivedAt?: string;
   hidden?: boolean;

@@ -99,6 +99,7 @@ import {
   resolveCodexWorkspaceInstructions,
   resolveNativeClaudeLayeredSoulInstructions,
 } from './workspace-instructions';
+import { resolveTeamWorkspacePathsForSession } from '../utils/team-workspace-paths';
 import {
   runtimeSupportsPrewarm,
   getDefaultRuntimePermissionMode,
@@ -4265,11 +4266,21 @@ async function _doStartExternalSession(options: {
     capabilityCatalogEnabled: true,
     enabledOfficialToolIds,
   } as const;
+  const teamPaths = resolveTeamWorkspacePathsForSession(options.workspacePath, {
+    sessionId: options.sessionId,
+    employeeId: existingMetadataAtStart?.employeeId,
+  });
+  const soulHomeDir = teamPaths.soulHomeDir || options.workspacePath;
+  const executionCwd = teamPaths.executionCwd || options.workspacePath;
+  const additionalReadWriteDirs = teamPaths.additionalReadWriteDirs;
+
   const sessionPromptOptions = async () => {
     const latestMeta = getExternalSessionMetadata(options.sessionId);
     return {
       ...systemPromptOptions,
-      workspacePath: options.workspacePath,
+      workspacePath: soulHomeDir,
+      executionCwd,
+      additionalReadWriteDirs,
       sessionId: options.sessionId,
       employeeId: latestMeta?.employeeId,
       knowledgeLibraries: await readSessionKnowledgeLibraries(
@@ -4290,19 +4301,20 @@ async function _doStartExternalSession(options: {
         }))
       : undefined;
 
-  // Cross-runtime workspace protocol (ISS-005 layered soul):
-  //   - Codex: L0 global USER.md + L1 TEAM.md/soul/* + deduplicated .claude/rules/*.md (CLAUDE.md loaded natively)
-  //   - Antigravity: L0 global USER.md + L1 TEAM.md/soul/* + legacy CLAUDE.md/.claude/rules/* + `<agenteam-skills>`
-  //   - Claude Code: L0 global USER.md + L1 TEAM.md/soul/* (CLAUDE.md/.claude/rules/* loaded natively)
+  // Cross-runtime workspace protocol (ISS-005 layered soul + Phase 3 dual-dir isolation):
+  //   - Codex: L0 global USER.md + L1 soulHomeDir + deduplicated external repo rules (CLAUDE.md at executionCwd loaded natively)
+  //   - Antigravity: L0 global USER.md + L1 soulHomeDir + external repo overlay + `<agenteam-skills>` (AGENTS.md/GEMINI.md at executionCwd deduplicated)
+  //   - Claude Code: L0 global USER.md + L1 soulHomeDir (external repo CLAUDE.md/.claude/rules/* at executionCwd loaded natively)
   const workspaceInstructions =
     runtimeType === 'codex'
-      ? resolveCodexWorkspaceInstructions(options.workspacePath)
+      ? resolveCodexWorkspaceInstructions(soulHomeDir, { executionCwd })
       : runtimeType === 'antigravity'
-        ? resolveAntigravityWorkspaceInstructions(options.workspacePath, {
+        ? resolveAntigravityWorkspaceInstructions(soulHomeDir, {
+            executionCwd,
             skills: antigravitySkillIndex,
           })
         : runtimeType === 'claude-code'
-          ? resolveNativeClaudeLayeredSoulInstructions(options.workspacePath)
+          ? resolveNativeClaudeLayeredSoulInstructions(soulHomeDir, { executionCwd })
           : '';
   if (workspaceInstructions) {
     console.log(
@@ -4682,7 +4694,11 @@ async function _doStartExternalSession(options: {
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
-        workspacePath: options.workspacePath,
+        workspacePath: soulHomeDir,
+        executionCwd,
+        ...(additionalReadWriteDirs.length > 0
+          ? { additionalDirectories: additionalReadWriteDirs }
+          : {}),
         // Guarded turns split process startup from prompt transport. This lets
         // Stop invalidate the promotion while initialize/resume is still
         // awaiting and before any runtime can consume the prompt.

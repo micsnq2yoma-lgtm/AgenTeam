@@ -44,7 +44,8 @@ pub struct ReadClaudeMdResult {
 
 #[tauri::command]
 pub async fn cmd_workspace_read_claude_md(workspace: String) -> Result<ReadClaudeMdResult, String> {
-    let workspace_root = validate_workspace_root(&workspace)?;
+    let soul_home = crate::workspace_path::resolve_soul_home_dir(&workspace);
+    let workspace_root = validate_workspace_root(&soul_home)?;
     let path_str = workspace_root
         .join(CLAUDE_MD_FILENAME)
         .to_string_lossy()
@@ -106,7 +107,8 @@ pub async fn cmd_workspace_write_claude_md(
     if content.len() as u64 > MAX_CONTENT_BYTES {
         return Err("Content too large".to_string());
     }
-    let workspace_root = validate_workspace_root(&workspace)?;
+    let soul_home = crate::workspace_path::resolve_soul_home_dir(&workspace);
+    let workspace_root = validate_workspace_root(&soul_home)?;
 
     // If CLAUDE.md exists as a symlink-out-of-workspace, refuse to write
     // (would corrupt the outside target). For non-existent / regular-file /

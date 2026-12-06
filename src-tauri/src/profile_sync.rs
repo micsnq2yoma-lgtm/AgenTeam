@@ -292,7 +292,11 @@ fn assistant_workspaces() -> Vec<PathBuf> {
             !agent.resolved_workspace_path.is_empty()
                 && !crate::im::is_agent_workspace_archived(agent)
         })
-        .map(|agent| PathBuf::from(agent.resolved_workspace_path))
+        .map(|agent| {
+            PathBuf::from(crate::workspace_path::resolve_soul_home_dir(
+                &agent.resolved_workspace_path,
+            ))
+        })
         .filter(|path| seen.insert(path.clone()))
         .collect()
 }

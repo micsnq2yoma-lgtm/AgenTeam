@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import { spawn, type Subprocess } from '../utils/subprocess';
 import { writeFileSync , existsSync, unlinkSync, readdirSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import type { RuntimeDetection, RuntimeModelInfo, RuntimePermissionMode, RuntimeType } from '../../shared/types/runtime';
 import { CC_PERMISSION_MODES } from '../../shared/types/runtime';
 import { isSdkEffortLevel } from '../../shared/reasoningEffort';
@@ -20,6 +20,43 @@ import { ensureDirSync } from '../utils/fs-utils';
 import { ensureShellPath } from '../utils/shell';
 import { killWithEscalation } from './utils/kill-with-escalation';
 import { withLogContext } from '../logger-context';
+
+/**
+ * Build repeated `--add-dir <dir>` CLI arguments for Claude Code so the process
+ * can read and write Team Soul Home (`teamHomePath`) and sibling mounted working
+ * directories without permission prompts while executing inside an external repo.
+ */
+export function buildClaudeCodeAdditionalDirArgs(
+  additionalDirectories: readonly string[] = [],
+  options?: { excludeDir?: string; verifyExists?: boolean },
+): string[] {
+  const verifyExists = options?.verifyExists !== false;
+  const excluded = options?.excludeDir ? resolve(options.excludeDir) : '';
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const raw of additionalDirectories) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) continue;
+    const normalized = resolve(trimmed);
+    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    if (excluded) {
+      const excludedKey = process.platform === 'win32' ? excluded.toLowerCase() : excluded;
+      if (key === excludedKey) continue;
+    }
+    if (seen.has(key)) continue;
+    if (verifyExists) {
+      try {
+        if (!statSync(normalized).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+    }
+    seen.add(key);
+    out.push('--add-dir', normalized);
+  }
+  return out;
+}
 
 /**
  * Build CC CLI message content — string for text-only, array of content blocks for images+text.
@@ -484,6 +521,16 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       }
     }
 
+    const effectiveCwd = options.executionCwd || options.workspacePath;
+
+    // Trusted extra directories (`teamHomePath` + sibling mounted repos, ISS-005 Phase 3)
+    const addDirArgs = buildClaudeCodeAdditionalDirArgs(options.additionalDirectories, {
+      excludeDir: effectiveCwd,
+    });
+    if (addDirArgs.length > 0) {
+      args.push(...addDirArgs);
+    }
+
     // Private runtime projection plugin bundles & MCP config (ISS-003 PR-2)
     if (options.pluginDirs?.length) {
       for (const dir of options.pluginDirs) {
@@ -525,10 +572,10 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     // parity (same fix applied to Codex runtime).
     await ensureShellPath();
     const ccEnv = augmentedProcessEnv('claude-code', options.envPolicy);
-    ccEnv.PWD = options.workspacePath;
+    ccEnv.PWD = effectiveCwd;
     ccEnv.AGENTEAM_SESSION_ID = options.sessionId;
     const proc = spawn([resolveCommand('claude', ccEnv), ...args], {
-      cwd: options.workspacePath,
+      cwd: effectiveCwd,
       env: ccEnv,
       stdout: 'pipe',
       stderr: 'pipe',

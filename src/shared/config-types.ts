@@ -16,6 +16,14 @@ import type {
 import type { ConnectorToolBaseline } from './connector-tool-policy';
 import type { SupportedLocale, UiLanguage } from './i18n';
 import type { OfficialToolId, OfficialToolSettings } from './official-tools';
+import type { TeamWorkingDirectoryMount } from './teamWorkspacePaths';
+export {
+  resolveTeamWorkspacePaths,
+  type ResolvedTeamWorkspacePaths,
+  type TeamWorkingDirectoryMount,
+  type TeamWorkspaceEmployeeSelector,
+  type TeamWorkspacePathSource,
+} from './teamWorkspacePaths';
 import type { SubscriptionVerifyFailureKind } from './subscription';
 import managedCodexRuntimeLock from './managed-codex-runtime.json';
 import {
@@ -650,6 +658,16 @@ export interface Project {
   agentNetworkExposureRevision?: number;
   /** Whether proactive Agent mode was enabled when the workspace was archived. */
   archivedAgentEnabledBeforeArchive?: boolean;
+  /**
+   * ISS-005 Phase 3: Authoritative Team Soul & memory home directory.
+   * Falls back to `project.path` when absent so legacy workspaces work in place.
+   */
+  teamHomePath?: string;
+  /**
+   * ISS-005 Phase 3: Optional mounted external code repositories / working directories (0..N).
+   * Runtimes execute with `cwd` inside the active working directory while soul/memory remain in `teamHomePath`.
+   */
+  workingDirectories?: TeamWorkingDirectoryMount[];
 }
 
 export type ProjectPatch = Partial<Omit<Project, 'id'>>;
