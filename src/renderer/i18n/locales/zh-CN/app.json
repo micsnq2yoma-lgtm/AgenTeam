@@ -33,7 +33,6 @@
     "resizeHint": "拖动调整宽度，双击或按 Enter 恢复默认",
     "resizeSaveFailed": "宽度已调整，但未能保存，下次启动可能恢复原设置",
     "navigation": "全局导航",
-    "openWebsite": "打开上游 MyAgents 官网",
     "collapse": "收起侧边栏",
     "expand": "展开侧边栏",
     "newChat": "创建新任务",

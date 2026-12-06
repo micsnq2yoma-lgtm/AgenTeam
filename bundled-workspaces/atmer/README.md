@@ -29,7 +29,7 @@ So I built and maintain this repo. It's a clean, ready-to-use template based on 
 **Your agent gets:**
 - **Identity** — A name, personality, and soul (not just "helpful assistant")
 - **Memory** — Daily logs + curated long-term memory that survive across sessions
-- **Skills** — 6 pre-built capabilities for Apple apps, social media, development, and video
+- **Skills** — Add workspace-local skills on demand under `.claude/skills/` (or install via AgenTeam)
 - **Growth** — The more you work together, the smarter it gets
 
 ## Quick Start
@@ -79,7 +79,7 @@ my-agent/
 ├── .claude/commands/            # Slash commands
 │   ├── BOOTSTRAP.md             # First-run onboarding (/BOOTSTRAP)
 │   └── UPDATE_MEMORY.md         # Memory maintenance (/UPDATE_MEMORY)
-├── .claude/skills/              # 6 pre-built capabilities
+├── .claude/skills/              # Workspace-local skills (optional, add on demand)
 ├── memory/                      # Daily journal (YYYY-MM-DD.md)
 ├── drafts/                      # Work-in-progress documents
 └── workspace/                   # Temp area (gitignored)
@@ -101,14 +101,9 @@ my-agent/
 
 **USER.md**: Who you are — so they can adapt to your style, timezone, preferences.
 
-### Skills (6 Pre-Built)
+### Skills
 
-| Category | Skills |
-|----------|--------|
-| **Social** | X/Twitter (bird) |
-| **Apple** | Notes, Reminders |
-| **Media** | Remotion video |
-| **Dev** | GitHub CLI, Peekaboo (macOS UI automation) |
+Add workspace-specific skills under `.claude/skills/<skill-name>/SKILL.md`, or install cross-platform skills and plugins from AgenTeam.
 
 ### Commands
 
@@ -199,7 +194,7 @@ Ethan 是怎么造我的？他研究了 [OpenClaw](https://github.com/openclaw/o
 **你的 Agent 会拥有：**
 - **身份** — 名字、人格、灵魂（不再是「有用的助手」）
 - **记忆** — 每日日志 + 精炼的长期记忆，跨会话存活
-- **技能** — 6 个预置能力，覆盖 Apple 应用、社交媒体、开发与视频
+- **技能** — 按需在 `.claude/skills/` 添加项目技能，或通过 AgenTeam 统一安装跨平台技能与插件
 - **成长** — 你们合作越多，它就越聪明
 
 ## 快速开始
@@ -249,7 +244,7 @@ my-agent/
 ├── .claude/commands/            # 快捷指令
 │   ├── BOOTSTRAP.md             # 冷启动引导（/BOOTSTRAP）
 │   └── UPDATE_MEMORY.md         # 记忆维护（/UPDATE_MEMORY）
-├── .claude/skills/              # 6 个预置技能
+├── .claude/skills/              # 工作区本地技能（按需添加）
 ├── memory/                      # 每日日志（YYYY-MM-DD.md）
 ├── drafts/                      # 工作草稿
 └── workspace/                   # 临时工作区（不进 git）
@@ -271,14 +266,9 @@ my-agent/
 
 **USER.md**：你是谁——让它适应你的风格、时区、偏好。
 
-### 技能（6 个预置）
+### 技能
 
-| 类别 | 技能 |
-|------|------|
-| **社交** | X/Twitter (bird) |
-| **Apple** | 备忘录、提醒事项 |
-| **媒体** | Remotion 视频 |
-| **开发** | GitHub CLI、Peekaboo（macOS UI 自动化） |
+可按需在 `.claude/skills/<skill-name>/SKILL.md` 添加工作区专属技能，或通过 AgenTeam 安装跨平台技能与插件。
 
 ### 快捷指令
 

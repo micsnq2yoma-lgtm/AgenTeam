@@ -598,7 +598,7 @@ export interface Project {
   enabledPluginIds?: string[];
   /** AgenTeam official CLI tools enabled for this workspace. Separate from MCP ids. */
   enabledOfficialToolIds?: OfficialToolId[];
-  /** Internal projects (e.g. ~/.myagents diagnostic workspace) hidden from Launcher */
+  /** Internal projects (e.g. ~/.agenteam diagnostic workspace) hidden from Launcher */
   internal?: boolean;
   /** Custom emoji icon for display, defaults to FolderOpen if absent */
   icon?: string;

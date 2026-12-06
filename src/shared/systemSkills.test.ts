@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
+  isLegacyBundledSeedSkipName,
   isRequiredSystemSkill,
+  isRetiredSystemSkill,
   REQUIRED_SYSTEM_SKILLS,
+  RETIRED_SYSTEM_SKILLS,
+  sanitizeSkillsConfigLists,
   SYSTEM_SKILLS_VERSION,
   TASK_ALIGNMENT_SKILL_REQUIREMENT,
   withoutRequiredSystemSkills,
@@ -56,5 +60,36 @@ describe('required system skill contract', () => {
     expect(TASK_ALIGNMENT_SKILL_REQUIREMENT.systemSkillsVersion).toBe(SYSTEM_SKILLS_VERSION);
     expect(createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('hex'))
       .toBe(TASK_ALIGNMENT_SKILL_REQUIREMENT.contentSha256);
+  });
+
+  it('tracks retired system skills and sanitizes duplicated/retired config lists', () => {
+    expect(RETIRED_SYSTEM_SKILLS.length).toBe(12);
+    for (const retired of RETIRED_SYSTEM_SKILLS) {
+      expect(isRetiredSystemSkill(retired)).toBe(true);
+      expect(isLegacyBundledSeedSkipName(retired)).toBe(true);
+    }
+    expect(isRetiredSystemSkill('agenteam-cli')).toBe(false);
+    expect(isLegacyBundledSeedSkipName('hatch-pet')).toBe(false);
+
+    const bloatedSeeded = [
+      ...Array.from({ length: 24 }, () => RETIRED_SYSTEM_SKILLS[3]),
+      'hatch-pet',
+      'hatch-pet',
+      RETIRED_SYSTEM_SKILLS[0],
+      'officecli',
+      null,
+    ];
+    const sanitized = sanitizeSkillsConfigLists({
+      seeded: bloatedSeeded,
+      disabled: ['agenteam-cli', RETIRED_SYSTEM_SKILLS[3], 'hatch-pet', 'hatch-pet'],
+    });
+    expect(sanitized).toEqual({
+      seeded: ['hatch-pet', 'officecli'],
+      disabled: ['hatch-pet'],
+      changed: true,
+    });
+
+    const cleanAgain = sanitizeSkillsConfigLists(sanitized);
+    expect(cleanAgain.changed).toBe(false);
   });
 });

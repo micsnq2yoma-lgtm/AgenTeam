@@ -64,7 +64,7 @@ export interface CompileProductExtensionSnapshotInput {
   scenario: InteractionScenario;
   enabledPluginIds?: readonly string[] | null;
   mcpServers: readonly McpServerDefinition[];
-  /** Test-only/home-independent override. Production uses ~/.myagents. */
+  /** Test-only/home-independent override. Production uses ~/.agenteam. */
   userConfigRoot?: string | null;
   /** Exact project/global winner selection resolved by the shared owner. */
   capabilitySnapshot?: EffectiveProjectCapabilitySnapshot;

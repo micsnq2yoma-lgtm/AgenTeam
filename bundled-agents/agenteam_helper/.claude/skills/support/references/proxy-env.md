@@ -7,7 +7,7 @@
 ## Ground truth
 
 - AgenTeam 有自己的代理设置，Rust 启动子进程时会注入 proxy env，并保护 localhost/127.0.0.1 不走代理。
-- `runtimeSource=system-cli` 的外部 Runtime 有 `envPolicy.proxy`：`myagents` 使用 MyAgents 设置的代理，`terminal` 尝试复现用户交互式 shell 的 proxy env。
+- `runtimeSource=system-cli` 的外部 Runtime 有 `envPolicy.proxy`：`agenteam` 使用 AgenTeam 设置的代理，`terminal` 尝试复现用户交互式 shell 的 proxy env。
 - builtin Provider 路径和 external Runtime envPolicy 不是同一套机制。
 - DSH 进程的一般出站代理与模型请求的 Provider 代理分别判断；模型设置按对应配置边界应用，进程代理不能仅凭当前全局设置推断。使用 `agenteam diagnose runtime dsh` 查看实际配置。
 - `runtimeSource=managed-provider` 的 `codex-sub` 走 Provider 管理的 runtime 链路，要同时看 Provider 状态和 `[managed-codex]` 日志，不要只按用户系统 Codex CLI 的环境判断。

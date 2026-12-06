@@ -109,6 +109,26 @@ test('runtime cleanup stops on deletion failure and cannot defer deletion until 
   assert.doesNotMatch(body, /REBOOTOK|\$PROFILE|\.myagents|RMDir \/r "\$INSTDIR"/);
 });
 
+test('NSIS install and uninstall also clean bundled resource trees safely before extraction', () => {
+  const macroName = '_AGENTEAM_REMOVE_BUNDLED_RESOURCES';
+  for (const name of ['NSIS_HOOK_PREINSTALL', 'NSIS_HOOK_PREUNINSTALL']) {
+    const body = hooks.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1];
+    assert.ok(body);
+    assert.ok(body.includes(`!insertmacro ${macroName}`), `${name} must purge obsolete bundled resource dirs`);
+    assert.ok(body.indexOf(cleanupMacro) < body.indexOf(macroName));
+  }
+  const helper = hooks.match(/!macro _AGENTEAM_REMOVE_BUNDLED_RESOURCE_DIR[\s\S]*?!macroend/)?.[0];
+  assert.ok(helper);
+  assert.match(helper, /ClearErrors[\s\S]*RMDir \/r "\$INSTDIR\\\$\{DIRNAME\}"[\s\S]*IfErrors/);
+  assert.match(helper, /SetErrorLevel 2[\s\S]*Abort/);
+  assert.doesNotMatch(helper, /REBOOTOK|\$PROFILE|\.agenteam|RMDir \/r "\$INSTDIR"/);
+  const group = hooks.match(new RegExp(`!macro ${macroName}\\n([\\s\\S]*?)!macroend`))?.[1];
+  assert.ok(group);
+  for (const dir of ['bundled-skills', 'bundled-agents', 'bundled-workspaces']) {
+    assert.ok(group.includes(`"${dir}"`), `${macroName} must remove ${dir}`);
+  }
+});
+
 test('offline reconstruction: overlay retains a nested dependency that shadows the valid new export', t => {
   const root = fixture(t);
   const old = join(root, 'installed/nodejs');

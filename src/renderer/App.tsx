@@ -4096,7 +4096,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         }
 
 
-        // Ensure ~/.myagents registered as internal project
+        // Ensure ~/.agenteam registered as internal project
         // (CLAUDE.md + skills are synced at startup via cmd_sync_admin_agent)
         const project = await ensureSelfAwarenessWorkspace(
           configProjectsRef.current,

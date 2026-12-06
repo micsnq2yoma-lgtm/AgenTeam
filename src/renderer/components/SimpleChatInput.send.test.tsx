@@ -761,7 +761,7 @@ describe('SimpleChatInput send paths', () => {
             source: 'custom',
           },
           {
-            name: 'apple-notes',
+            name: 'project-notes',
             description: 'Project Skill',
             source: 'skill',
             scope: 'project',
@@ -774,7 +774,7 @@ describe('SimpleChatInput send paths', () => {
 
       expect(await screen.findByText('/goal')).toBeInTheDocument();
       expect(screen.getByText('/ship-it')).toBeInTheDocument();
-      expect(screen.getByText('/apple-notes')).toBeInTheDocument();
+      expect(screen.getByText('/project-notes')).toBeInTheDocument();
       expect(screen.getByText('skill')).toBeInTheDocument();
       expect(screen.queryByText('plugin')).not.toBeInTheDocument();
       expect(screen.queryByText('/compact')).not.toBeInTheDocument();
@@ -797,7 +797,7 @@ describe('SimpleChatInput send paths', () => {
         { name: 'compact', description: 'SDK compact', source: 'builtin' },
         { name: 'context', description: 'SDK context', source: 'builtin' },
         { name: 'ship-it', description: 'Workspace command', source: 'custom' },
-        { name: 'apple-notes', description: 'Project Skill', source: 'skill', scope: 'project' },
+        { name: 'project-notes', description: 'Project Skill', source: 'skill', scope: 'project' },
       ],
       globalSkillFolderNames: [],
     });
@@ -825,7 +825,7 @@ describe('SimpleChatInput send paths', () => {
 
       expect(await screen.findByText('/goal')).toBeInTheDocument();
       expect(screen.getByText('/ship-it')).toBeInTheDocument();
-      expect(screen.getByText('/apple-notes')).toBeInTheDocument();
+      expect(screen.getByText('/project-notes')).toBeInTheDocument();
       expect(screen.queryByText('/compact')).not.toBeInTheDocument();
       expect(screen.queryByText('/context')).not.toBeInTheDocument();
       expect(screen.queryByText('/plugin:review')).not.toBeInTheDocument();
