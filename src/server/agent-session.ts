@@ -1,7 +1,8 @@
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
-import { readingFromClaudeRateLimit } from '../shared/subscriptionQuota';
+import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
+import { refreshSubscriptionQuotaAfterTurn } from './subscription-quota-refresh';
 import { sessionMessageToMessageWire } from './builtin-session/message-codec';
 import { projectMessagePage, type MessagePageRequest } from './session-transcript/message-page';
 import { captureChannelTurn, effectiveChannelDelivery, channelContextForInput, decorateChannelQuery, channelInputSource } from './session-core/channel-context';
@@ -12681,6 +12682,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
           console.log(`[agent][sdk] system_init: ${logStringify(safeSdkLogMessage)}`);
         } else if (sdkMessage.type === 'result') {
           console.log(`[agent][sdk] result: ${logStringify(safeSdkLogMessage)}`);
+          refreshSubscriptionQuotaAfterTurn();
         } else if (sdkMessage.type === 'rate_limit_event') {
           const rli = msg.rate_limit_info as Record<string, unknown> | undefined;
           if (rli) {
@@ -15009,4 +15011,28 @@ async function* messageGenerator(
     clearPromotedItem(item.id);
     traceBuiltinInputProgress('consumer-next', inputTrace);
   }
+}
+
+/**
+ * Read the Claude plan quota now through this Session's live SDK query
+ * (`get_usage`, the data behind `/usage`; no model call). Null when there is
+ * no live query or the Session is not on the Claude subscription login —
+ * never starts a query just to read quota.
+ */
+export async function readBuiltinSubscriptionQuota(): Promise<SubscriptionQuotaReading[] | null> {
+  const providerId = configState.currentProviderEnv?.providerId;
+  if (providerId && providerId !== 'anthropic-sub') return null;
+  const query = lifecycleState.query as unknown as {
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: { skipBehaviors?: boolean }) => Promise<unknown>;
+  } | null;
+  const read = query?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+  // The API is experimental: if a future SDK drops it, keep passive readings.
+  if (typeof read !== 'function') return null;
+  const reply = await read.call(query, { skipBehaviors: true });
+  const record = reply && typeof reply === 'object' ? reply as Record<string, unknown> : null;
+  // API key / 3P sessions: plan limits do not apply. Before the Session's
+  // first turn the CLI has no usage data yet and answers rate_limits: null
+  // (verified against CLI 2.1.330) — not a failure, just nothing to read.
+  if (record?.rate_limits_available === false || record?.rate_limits == null) return null;
+  return readingsFromClaudeUsage(reply, 'claude-sdk', Date.now());
 }

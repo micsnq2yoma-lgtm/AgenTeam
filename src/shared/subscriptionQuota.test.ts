@@ -4,6 +4,7 @@ import {
   quotaProvidersByPressure,
   quotaSeverity,
   readingFromClaudeRateLimit,
+  readingsFromClaudeUsage,
   readingsFromCodexRateLimits,
   subscriptionQuotaProviderFor,
   tightestQuotaReading,
@@ -107,5 +108,31 @@ describe('quota presentation policy', () => {
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'codex-sub' })).toBe('codex');
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'deepseek' })).toBeNull();
     expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBeNull();
+  });
+});
+
+describe('readingsFromClaudeUsage', () => {
+  it('maps get_usage windows onto the passive window keys (0-100, ISO resets)', () => {
+    const readings = readingsFromClaudeUsage({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 92, resets_at: '2026-12-06T05:00:00.000Z' },
+        seven_day: { utilization: 40.5, resets_at: null },
+        seven_day_opus: null,
+        seven_day_oauth_apps: { utilization: 10, resets_at: null },
+      },
+    }, 'claude-sdk', 1_000);
+    expect(readings.map(r => [r.windowKey, r.utilization, r.resetsAt, r.windowMinutes, r.source])).toEqual([
+      ['five_hour', 92, Date.parse('2026-12-06T05:00:00.000Z'), 300, 'claude-sdk'],
+      ['seven_day', 40.5, null, 10_080, 'claude-sdk'],
+    ]);
+    expect(readings.every(r => r.provider === 'claude' && r.observedAt === 1_000)).toBe(true);
+  });
+
+  it('marks a full window rejected and ignores missing data', () => {
+    expect(readingsFromClaudeUsage({ rate_limits: { five_hour: { utilization: 100, resets_at: null } } }, 'claude-code', 1)[0].status).toBe('rejected');
+    expect(readingsFromClaudeUsage({ rate_limits: null }, 'claude-sdk', 1)).toEqual([]);
+    expect(readingsFromClaudeUsage({ rate_limits: { five_hour: { utilization: null, resets_at: null } } }, 'claude-sdk', 1)).toEqual([]);
+    expect(readingsFromClaudeUsage(null, 'claude-sdk', 1)).toEqual([]);
   });
 });

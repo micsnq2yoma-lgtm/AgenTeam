@@ -1,4 +1,5 @@
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
+import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
 import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
 import { antigravityToolTelemetryName } from '../../shared/antigravityToolTelemetry';
 import { projectMessagePage, type MessagePageRequest } from '../session-transcript/message-page';
@@ -7524,6 +7525,16 @@ export async function retryExternalMcpServer(
  * and status projection; the runtime adapter owns the app-server protocol.
  * No user or assistant message is created for this operation.
  */
+/**
+ * Read the subscription quota now through the live runtime process. Never
+ * prewarms or spawns: without a live process the panel keeps passive readings.
+ */
+export async function readExternalSubscriptionQuota(): Promise<import('../../shared/subscriptionQuota').SubscriptionQuotaReading[] | null> {
+  const active = getExternalActivePair();
+  if (!active || active.process.exited || !active.runtime.readSubscriptionQuota) return null;
+  return active.runtime.readSubscriptionQuota(active.process);
+}
+
 export async function compactExternalContext(): Promise<{
   success: boolean;
   status?: number;
@@ -10238,6 +10249,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
     case 'turn_complete': {
       // The host owns a pending teardown, including watchdog failure.
       if (getExternalStopInProgress()) break;
+      refreshSubscriptionQuotaAfterTurn();
       // Mark turn complete — session_complete will follow for CC -p mode
       if (!hasExternalSendInFlight()) clearWatchdog();
       // Defensive fallback: Codex should emit item/started userMessage for

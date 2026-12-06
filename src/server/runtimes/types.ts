@@ -592,6 +592,13 @@ export interface AgentRuntime {
    */
   compactContext?(process: RuntimeProcess): Promise<void>;
 
+  /**
+   * Read the subscription quota now through the live runtime (no model call).
+   * Null when this process cannot answer (e.g. not on a subscription login).
+   * Never spawns a process.
+   */
+  readSubscriptionQuota?(process: RuntimeProcess): Promise<import('../../shared/subscriptionQuota').SubscriptionQuotaReading[] | null>;
+
   /** Create a runtime-native conversation branch at a stable root-turn boundary. */
   branchConversation?(
     process: RuntimeProcess,

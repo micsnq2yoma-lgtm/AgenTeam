@@ -1,3 +1,8 @@
+import { getSessionEngine as getEngineForQuota } from './selector';
+import { setSubscriptionQuotaReader } from '../subscription-quota-refresh';
+
+setSubscriptionQuotaReader(() => getEngineForQuota().readSubscriptionQuota());
+
 export {
   getAskUserQuestionResponseEngine,
   getPermissionResponseEngine,

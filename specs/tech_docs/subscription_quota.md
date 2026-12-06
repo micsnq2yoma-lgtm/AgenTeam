@@ -1,6 +1,6 @@
 # 订阅额度
 
-> 显示 Claude、Codex 订阅各额度窗口（5 小时、每周、按模型）的使用率和重置时间，并在额度紧张时提醒。读数只来自厂商随对话返回的事件，AgenTeam 不主动查询任何厂商接口。
+> 显示 Claude、Codex 订阅各额度窗口（5 小时、每周、按模型）的使用率和重置时间，并在额度紧张时提醒。读数来自厂商随对话返回的事件，以及通过当前会话已在运行的 Runtime 主动读取（不调用模型、不自行持有厂商凭据）。
 
 ## 1. Owner 与数据流
 
@@ -34,11 +34,12 @@ Sidecar 每个会话一个、生命周期短，所以读数由常驻的 Rust 进
 - 内置 SDK 只在本会话没有第三方 Provider env（或为 `anthropic-sub`）时上报；SDK 本身也只对 claude.ai 订阅登录发送该事件。
 - Claude Code 的 `rate_limit_event` 每次额度变化都会发送，**不代表请求被拒**。以前它被映射成 warn 日志「Rate limited by API」并显示在聊天日志面板，现在只作为额度读数；只有出现 `rejected` 时才记 warn 日志。
 - Codex 没有逐窗口状态，只有使用率达到 100% 才视为 `rejected`。
-- 不支持的来源（Antigravity、API key 类 Provider）不显示额度。
+- 不支持的来源（Antigravity、API key 类 Provider）不显示额度；Antigravity 的 ACP 协议没有额度接口。
 
 ## 3. 不变量
 
-1. **只用被动读数。** 不调用 `/usage`、`/wham/usage` 等接口，也不在后台运行 CLI 查询额度。
+1. **只通过活着的会话读取。** 主动读取只走当前会话已有的 Runtime：Claude 的 SDK/CLI `get_usage` 控制请求（`/usage` 同源，实验性接口），Codex 的 `account/rateLimits/read`。AgenTeam 自己不直连厂商接口、不读取登录凭据，也不为查额度启动 CLI；没有活着的会话或接口不存在时静默退回被动读数。
+1a. **读取时机与节流。** 额度卡片打开时立即读一次、开着时每 60 秒一次，每轮对话结束读一次；Sidecar 内同一订阅最多 60 秒读一次，并发请求共用一次读取（`subscription-quota-refresh.ts`，`POST /api/subscription-quota/refresh`）。读到的数据仍走同一上报通道，由 Rust 存储保存并推送。Claude 会话首轮对话前 CLI 没有额度数据（`rate_limits: null`），视为暂无可读。
 2. **每个窗口只保留最新读数。** 乱序到达的旧读数不覆盖新读数；与当前相同的读数不算变化，不推送、不写盘。
 3. **校验后才保存。** 未知 Provider、来源或状态，非法窗口名，非有限或越界的使用率，都整条丢弃。
 4. **过期读数不当成满额。** 窗口已过重置时间的读数显示为"已重置，等待新读数"，排序时排在最后。

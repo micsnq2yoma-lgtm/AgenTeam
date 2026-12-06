@@ -1,4 +1,4 @@
-import { readingsFromCodexRateLimits } from '../../shared/subscriptionQuota';
+import { readingsFromCodexRateLimits, type SubscriptionQuotaReading } from '../../shared/subscriptionQuota';
 import { parseAsyncQuestionSet } from '../../shared/asyncUserQuestions';
 // CodexRuntime — drives the Codex CLI as a subprocess via app-server (v0.1.60)
 //
@@ -4443,6 +4443,14 @@ export class CodexRuntime implements AgentRuntime {
    * out of the UnifiedEvent transcript and wait for its authoritative
    * turn/completed terminal before resolving the Session operation.
    */
+  async readSubscriptionQuota(process: RuntimeProcess): Promise<SubscriptionQuotaReading[] | null> {
+    const codexProc = process as CodexProcess;
+    if (codexProc.exited) return null;
+    // Same `{ rateLimits }` snapshot as the `account/rateLimits/updated` push.
+    const reply = await codexProc.rpc.call('account/rateLimits/read', {}, 10_000);
+    return readingsFromCodexRateLimits(reply, Date.now());
+  }
+
   async compactContext(process: RuntimeProcess): Promise<void> {
     const codexProc = process as CodexProcess;
     if (codexProc.exited) throw new Error('Codex process has exited');

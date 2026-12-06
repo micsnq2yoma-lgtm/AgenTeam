@@ -38,4 +38,57 @@ describe('runtime quota events', () => {
       readings: [expect.objectContaining({ provider: 'codex', windowKey: 'codex:primary', utilization: 64, windowMinutes: 300 })],
     });
   });
+
+  it('reads Claude Code quota over the stream-json control plane', async () => {
+    const runtime = new ClaudeCodeRuntime();
+    const internals = runtime as unknown as { parseLine(line: string): UnifiedEvent | UnifiedEvent[] | null };
+    const written: Record<string, unknown>[] = [];
+    const process = {
+      exited: false,
+      writeLine: async (line: string) => { written.push(JSON.parse(line)); },
+    } as unknown as Parameters<NonNullable<typeof runtime.readSubscriptionQuota>>[0];
+    const pending = runtime.readSubscriptionQuota(process);
+    await Promise.resolve();
+    const request = written[0] as { type: string; request_id: string; request: Record<string, unknown> };
+    expect(request.type).toBe('control_request');
+    expect(request.request).toEqual({ subtype: 'get_usage', skip_behaviors: true });
+    expect(internals.parseLine(JSON.stringify({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: request.request_id, response: {
+        rate_limits_available: true,
+        rate_limits: { five_hour: { utilization: 92, resets_at: null } },
+      } },
+    }))).toBeNull();
+    expect(await pending).toEqual([expect.objectContaining({ provider: 'claude', windowKey: 'five_hour', utilization: 92, source: 'claude-code' })]);
+  });
+
+  it('treats a Claude Code reply without usage data as nothing to read', async () => {
+    const runtime = new ClaudeCodeRuntime();
+    const internals = runtime as unknown as { parseLine(line: string): unknown };
+    const written: { request_id: string }[] = [];
+    const process = { exited: false, writeLine: async (line: string) => { written.push(JSON.parse(line)); } } as never;
+    const pending = runtime.readSubscriptionQuota(process);
+    await Promise.resolve();
+    internals.parseLine(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: written[0].request_id, response: { rate_limits_available: true, rate_limits: null } } }));
+    expect(await pending).toBeNull();
+    const failing = runtime.readSubscriptionQuota(process);
+    await Promise.resolve();
+    internals.parseLine(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: written[1].request_id, error: 'Unsupported control request' } }));
+    await expect(failing).rejects.toThrow('Unsupported control request');
+  });
+
+  it('reads the Codex rate limits on demand with the same snapshot shape', async () => {
+    const runtime = new CodexRuntime();
+    const calls: [string, unknown][] = [];
+    const process = {
+      exited: false,
+      rpc: { call: async (method: string, params: unknown) => {
+        calls.push([method, params]);
+        return { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_796_301_600 } } };
+      } },
+    } as never;
+    const readings = await runtime.readSubscriptionQuota(process);
+    expect(calls).toEqual([['account/rateLimits/read', {}]]);
+    expect(readings).toEqual([expect.objectContaining({ provider: 'codex', windowKey: 'codex:primary', utilization: 100, status: 'rejected' })]);
+  });
 });

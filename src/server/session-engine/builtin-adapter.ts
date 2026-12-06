@@ -71,6 +71,7 @@ import {
   switchToSession,
   waitForSessionIdle,
   hasBuiltinBackgroundWork,
+  readBuiltinSubscriptionQuota,
 } from '../agent-session';
 import type { MessageWire, PermissionMode } from '../agent-session';
 import type { ProviderEnv } from '../provider-types';
@@ -471,6 +472,10 @@ export function createBuiltinSessionEngine(): SessionEngine {
         deliveryMode: result.deliveryMode,
         dispatchAcceptance: result.dispatchAcceptance,
       };
+    },
+
+    readSubscriptionQuota() {
+      return readBuiltinSubscriptionQuota();
     },
 
     async compactContext() {

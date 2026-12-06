@@ -3,9 +3,10 @@
  * adapters (which observe vendor events), the Rust store (the single
  * persistence owner) and the renderer (chip, panel, warnings).
  *
- * Readings are only ever taken from events the vendor already sends with a
- * turn (Claude `rate_limit_event`, Codex `account/rateLimits/updated`). Nothing
- * here polls a vendor endpoint. See specs/tech_docs/subscription_quota.md.
+ * Readings come from events the vendor sends with a turn (Claude
+ * `rate_limit_event`, Codex `account/rateLimits/updated`) and from on-demand
+ * reads through the live runtime (Claude `get_usage`, Codex
+ * `account/rateLimits/read`). See specs/tech_docs/subscription_quota.md.
  */
 
 export type SubscriptionQuotaProvider = 'claude' | 'codex';
@@ -112,6 +113,52 @@ export function readingsFromCodexRateLimits(params: unknown, observedAt: number)
       windowMinutes: finite(w.windowDurationMins),
       observedAt,
       source: 'codex',
+    });
+  }
+  return readings;
+}
+
+/** Windows of the Claude `get_usage` control reply that map onto passive window keys. */
+const CLAUDE_USAGE_WINDOWS = ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'] as const;
+
+function isoMillis(value: unknown): number | null {
+  if (typeof value !== 'string' || !value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Claude `get_usage` control reply (`usage_EXPERIMENTAL…` in the Agent SDK,
+ * the data behind `/usage`). Unlike `rate_limit_event`, `utilization` is
+ * already 0–100 and `resets_at` is ISO 8601. Returns [] when plan limits do
+ * not apply (API key, 3P provider) or the CLI could not fetch them.
+ */
+export function readingsFromClaudeUsage(
+  reply: unknown,
+  source: 'claude-sdk' | 'claude-code',
+  observedAt: number,
+): SubscriptionQuotaReading[] {
+  if (!reply || typeof reply !== 'object') return [];
+  const limits = (reply as Record<string, unknown>).rate_limits;
+  if (!limits || typeof limits !== 'object') return [];
+  const record = limits as Record<string, unknown>;
+  const readings: SubscriptionQuotaReading[] = [];
+  for (const windowKey of CLAUDE_USAGE_WINDOWS) {
+    const window = record[windowKey];
+    if (!window || typeof window !== 'object') continue;
+    const w = window as Record<string, unknown>;
+    const used = finite(w.utilization);
+    const resetsAt = isoMillis(w.resets_at);
+    if (used === null && resetsAt === null) continue;
+    readings.push({
+      provider: 'claude',
+      windowKey,
+      utilization: used === null ? null : Math.max(0, used),
+      resetsAt,
+      status: used !== null && used >= 100 ? 'rejected' : null,
+      windowMinutes: CLAUDE_WINDOW_MINUTES[windowKey] ?? null,
+      observedAt,
+      source,
     });
   }
   return readings;
