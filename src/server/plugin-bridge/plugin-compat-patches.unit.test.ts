@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { patchChannelLifecycleSource, patchWecomCliSource } from './plugin-compat-patches';
+import { patchChannelLifecycleSource, patchInboundMediaPendingSource, patchWecomCliSource } from './plugin-compat-patches';
 
 describe('plugin compatibility without source fingerprints', () => {
   it('keeps Lark source metadata after unrelated edits and formatting changes', () => {
@@ -57,5 +57,63 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
     expect(() => validate(['-h'])).not.toThrow();
     expect(() => validate(['--help', '--config-dir=/other'])).toThrow('unsupported flag');
     expect(errorResult('failed', { code: 1 })).toEqual({ isError: true, details: { error: 'failed', code: 1 } });
+  });
+
+  it('emits inbound media-pending hints before Weixin, Lark, and QQ media downloads', async () => {
+    const hints: Array<Record<string, unknown>> = [];
+    const globals = globalThis as { __agenteamNotifyInboundMediaPending?: (opts: Record<string, unknown>) => void };
+    const previous = globals.__agenteamNotifyInboundMediaPending;
+    globals.__agenteamNotifyInboundMediaPending = opts => { hints.push(opts); };
+    try {
+      // Weixin process-message.ts
+      const wxSrc = `async function run(full, mediaItem, refMediaItem) {
+  if (mediaItem) {
+    const label = refMediaItem ? "ref" : "inbound";
+    return label;
+  }
+}`;
+      const wxPatched = patchInboundMediaPendingSource(wxSrc, 'weixin');
+      expect(wxPatched).not.toBeNull();
+      const wxRun = new Function(`${wxPatched!.replace('(globalThis as any)', 'globalThis')}; return run;`)();
+      await wxRun({ from_user_id: 'wx-u1' }, { type: 2 }, null);
+
+      // Lark enrich.js
+      const larkSrc = `async function resolveMedia(ctx, media_resolver_1) {
+    const mediaList = await (0, media_resolver_1.downloadResources)({ resources: ctx.resources });
+    return mediaList;
+}`;
+      const larkPatched = patchInboundMediaPendingSource(larkSrc, 'larkEnrich');
+      expect(larkPatched).not.toBeNull();
+      const larkRun = new Function(`${larkPatched}; return resolveMedia;`)();
+      await larkRun(
+        { chatId: 'oc_group1', senderId: 'ou_u2', chatType: 'group', resources: [{ fileKey: 'k1' }] },
+        { downloadResources: async () => [] },
+      );
+
+      // QQ gateway.ts
+      const qqSrc = `async function run(event) {
+        if (event.attachments?.length) {
+          const otherAttachments: string[] = [];
+          return otherAttachments;
+        }
+}`;
+      const qqPatched = patchInboundMediaPendingSource(qqSrc, 'qq');
+      expect(qqPatched).not.toBeNull();
+      const qqRun = new Function(
+        `${qqPatched!
+          .replace('(globalThis as any)', 'globalThis')
+          .replace('otherAttachments: string[]', 'otherAttachments')}; return run;`,
+      )();
+      await qqRun({ type: 'group', groupOpenid: 'qq-g1', senderId: 'qq-u3', attachments: [{ url: 'https://x' }] });
+
+      expect(hints).toEqual([
+        { chatId: 'wx-u1', senderId: 'wx-u1', chatType: 'direct' },
+        { chatId: 'oc_group1', senderId: 'ou_u2', chatType: 'group' },
+        { chatId: 'qq-g1', senderId: 'qq-u3', chatType: 'group' },
+      ]);
+      expect(patchInboundMediaPendingSource('function unrelated() {}', 'weixin')).toBeNull();
+    } finally {
+      globals.__agenteamNotifyInboundMediaPending = previous;
+    }
   });
 });

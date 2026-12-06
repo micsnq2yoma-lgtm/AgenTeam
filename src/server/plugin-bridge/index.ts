@@ -41,7 +41,7 @@ import {
 import { redactPluginBridgeSecrets } from './secret-redaction';
 import { sanitizeOutboundMediaFilename } from './media-filename';
 import { installLarkAdmissionRuntimeGlobals } from './lark-admission';
-import { patchLarkChatQueueSource, patchWecomChatQueueSource, patchImMonitorAdmissionSource, patchChannelLifecycleSource, patchWecomCliSource } from './plugin-compat-patches';
+import { patchLarkChatQueueSource, patchWecomChatQueueSource, patchImMonitorAdmissionSource, patchChannelLifecycleSource, patchWecomCliSource, patchInboundMediaPendingSource } from './plugin-compat-patches';
 import {
   getGeneralRequestDispatcher,
   initializeProxyStateFromCurrentSettings,
@@ -131,8 +131,14 @@ registerHooks({
       console.warn(`[plugin-bridge] ${channelPatchKind} context/delivery patch target not found; loading upstream code`);
     }
     if (channelPatched) {
+      let combined = channelPatched;
+      if (channelPatchKind === 'weixin') {
+        const mediaHintPatched = patchInboundMediaPendingSource(combined, 'weixin');
+        if (mediaHintPatched) combined = mediaHintPatched;
+        else console.warn('[plugin-bridge] weixin inbound-media-pending patch target not found; coalescer relies on base window');
+      }
       const original = next(url, context);
-      return { ...original, source: url.endsWith('.ts') ? stripTypeScriptTypes(channelPatched, { mode: 'transform', sourceUrl: url }) : channelPatched, shortCircuit: true };
+      return { ...original, source: url.endsWith('.ts') ? stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }) : combined, shortCircuit: true };
     }
     const wecomCliKind = url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/argv.js') ? 'argv'
       : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/tool.js') ? 'tool' : null;
@@ -152,9 +158,23 @@ registerHooks({
     const admissionKind = url.endsWith('/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts') ? 'weixin'
       : url.endsWith('/@sliverp/qqbot/src/gateway.ts') ? 'qq' : null;
     if (admissionKind) {
-      const patched = patchImMonitorAdmissionSource(src, admissionKind);
-      if (patched) return { ...next(url, context), source: stripTypeScriptTypes(patched, { mode: 'transform', sourceUrl: url }), shortCircuit: true };
-      console.warn(`[plugin-bridge] ${admissionKind} admission patch target not found; retaining upstream queue`);
+      let combined = patchImMonitorAdmissionSource(src, admissionKind);
+      if (!combined) {
+        console.warn(`[plugin-bridge] ${admissionKind} admission patch target not found; retaining upstream queue`);
+      }
+      if (admissionKind === 'qq') {
+        const mediaHintPatched = patchInboundMediaPendingSource(combined ?? src, 'qq');
+        if (mediaHintPatched) combined = mediaHintPatched;
+        else console.warn('[plugin-bridge] qq inbound-media-pending patch target not found; coalescer relies on base window');
+      }
+      if (combined) {
+        return { ...next(url, context), source: stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }), shortCircuit: true };
+      }
+    }
+    const isLarkEnrich = url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/enrich.js');
+    const larkEnrichPatched = isLarkEnrich ? patchInboundMediaPendingSource(src, 'larkEnrich') : null;
+    if (isLarkEnrich && !larkEnrichPatched) {
+      console.warn('[plugin-bridge] larkEnrich inbound-media-pending patch target not found; coalescer relies on base window');
     }
     const hasImportMeta = /\bimport\.meta\b/.test(src);
     // Detect CJS-style exports: top of file is `"use strict"` and file has any
@@ -170,10 +190,10 @@ registerHooks({
     if (isLarkChatQueue && !larkChatQueuePatched) {
       console.warn('[plugin-bridge] Lark admission patch target not found; retaining upstream queue');
     }
-    if (!needsCjsImportMetaPatch && !needsLarkBufferPatch && !larkChatQueuePatched) {
+    if (!needsCjsImportMetaPatch && !needsLarkBufferPatch && !larkChatQueuePatched && !larkEnrichPatched) {
       return next(url, context);
     }
-    let patched = larkChatQueuePatched ?? src;
+    let patched = larkChatQueuePatched ?? larkEnrichPatched ?? src;
     if (needsCjsImportMetaPatch) {
       patched = patched
         .replace(/\(0,\s*[\w$.]+\.fileURLToPath\)\(import\.meta\.url\)/g, '__filename')

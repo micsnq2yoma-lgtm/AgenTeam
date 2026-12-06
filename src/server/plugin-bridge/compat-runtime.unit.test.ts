@@ -428,4 +428,55 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
       counts: { final: 0 },
     });
   });
+
+  it('forwards scoped and fallback inbound media-pending hints to Rust with throttling', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/im-bridge/inbound-media-pending')) {
+        return new Response('{"ok":true}', { status: 200 });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const runtime = createCompatRuntime(31_426, 'bot-media', 'openclaw-weixin');
+    const notify = (globalThis as {
+      __agenteamNotifyInboundMediaPending?: (opts?: {
+        chatId?: string;
+        senderId?: string;
+        chatType?: string;
+        ttlMs?: number;
+      }) => void;
+    }).__agenteamNotifyInboundMediaPending;
+    expect(typeof notify).toBe('function');
+
+    notify?.({ chatId: 'user:wx-1', senderId: 'weixin:wx-1', chatType: 'direct' });
+    // Immediate duplicate within 400ms throttle window should be suppressed
+    notify?.({ chatId: 'user:wx-1', senderId: 'weixin:wx-1', chatType: 'direct' });
+    await runtime.channel.media.fetchRemoteMedia('https://example.test/photo.png');
+
+    await vi.waitFor(() => {
+      const pendingCalls = fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith('/api/im-bridge/inbound-media-pending'),
+      );
+      expect(pendingCalls).toHaveLength(2);
+    });
+
+    const pendingBodies = fetchMock.mock.calls
+      .filter(([url]) => String(url).endsWith('/api/im-bridge/inbound-media-pending'))
+      .map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+
+    expect(pendingBodies[0]).toEqual({
+      botId: 'bot-media',
+      chatId: 'wx-1',
+      senderId: 'wx-1',
+      chatType: 'direct',
+    });
+    expect(pendingBodies[1]).toEqual({
+      botId: 'bot-media',
+    });
+  });
 });

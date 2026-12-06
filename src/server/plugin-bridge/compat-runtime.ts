@@ -245,6 +245,61 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
     return message;
   }
 
+  // Fire-and-forget notification to Rust coalescer right before a plugin starts
+  // downloading inbound media (e.g. WeChat CDN decrypt, Feishu resource fetch).
+  // Throttled per (chatId, senderId) to avoid redundant HTTP calls on multi-item bursts.
+  const recentMediaPending = new Map<string, number>();
+  const notifyInboundMediaPending = (opts?: {
+    chatId?: string;
+    senderId?: string;
+    chatType?: string;
+    ttlMs?: number;
+  }): void => {
+    const rawChat = typeof opts?.chatId === 'string' ? opts.chatId.trim() : '';
+    const chatId = rawChat.includes(':') ? rawChat.split(':').slice(1).join(':') : rawChat;
+    const rawSender = typeof opts?.senderId === 'string' ? opts.senderId.trim() : '';
+    const senderId = rawSender.includes(':') ? rawSender.split(':').slice(1).join(':') : rawSender;
+    const chatType = opts?.chatType === 'group' ? 'group' : opts?.chatType ? 'direct' : undefined;
+    const throttleKey = `${chatType ?? ''}|${chatId}|${senderId}`;
+    const now = Date.now();
+    const last = recentMediaPending.get(throttleKey);
+    if (last !== undefined && now - last < 400) return;
+    recentMediaPending.set(throttleKey, now);
+    if (recentMediaPending.size > 128) {
+      for (const [key, ts] of recentMediaPending) {
+        if (now - ts > 10_000) recentMediaPending.delete(key);
+      }
+    }
+    void cancellableFetch(
+      `${rustBaseUrl}/api/im-bridge/inbound-media-pending`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.AGENTEAM_INTERNAL_CLI_TOKEN
+            ? {
+                'X-AgenTeam-Internal-Cli-Token':
+                  process.env.AGENTEAM_INTERNAL_CLI_TOKEN,
+              }
+            : {}),
+        },
+        body: JSON.stringify({
+          botId,
+          ...(chatId ? { chatId } : {}),
+          ...(senderId ? { senderId } : {}),
+          ...(chatType ? { chatType } : {}),
+          ...(typeof opts?.ttlMs === 'number' ? { ttlMs: opts.ttlMs } : {}),
+        }),
+      },
+      { timeoutMs: 1_500 },
+    ).catch(() => {
+      // Best-effort hint only; inbound delivery must never fail if this drops.
+    });
+  };
+  (globalThis as {
+    __agenteamNotifyInboundMediaPending?: typeof notifyInboundMediaPending;
+  }).__agenteamNotifyInboundMediaPending = notifyInboundMediaPending;
+
   // Shim compat version — must match the version in sdk-shim/package.json.
   // Plugins check api.runtime.version (e.g. weixin's assertHostCompatibility)
   // to verify the host supports the required SDK surface.
@@ -874,6 +929,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
       // ===== Media handling =====
       media: {
         async fetchRemoteMedia(url: string) {
+          notifyInboundMediaPending();
           try {
             const resp = await cancellableFetch(url);
             if (!resp.ok) return null;
@@ -898,6 +954,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           _maxBytes?: number,
           originalFilename?: string,
         ) {
+          notifyInboundMediaPending();
           // Sanitize subdir to prevent path traversal (strip '..', '/', '\')
           const safeSubdir = (subdir || '').replace(/\.\./g, '').replace(/[/\\]/g, '');
           const dir = join(tmpdir(), 'agenteam-media', safeSubdir);

@@ -268,6 +268,8 @@ pub struct TelegramAdapter {
     /// Whether this adapter instance has fallen back to standard mode due to draft errors.
     /// AtomicBool avoids try_lock fragility and contention issues across concurrent streams.
     draft_fallback: Arc<std::sync::atomic::AtomicBool>,
+    /// Optional non-blocking signal to extend inbound coalescing while media downloads.
+    media_pending_tx: Option<mpsc::Sender<super::inbound_coalesce::InboundMediaPending>>,
 }
 
 impl TelegramAdapter {
@@ -307,6 +309,25 @@ impl TelegramAdapter {
             group_event_tx,
             use_message_draft: config.telegram_use_draft.unwrap_or(true),
             draft_fallback: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            media_pending_tx: None,
+        }
+    }
+
+    pub(crate) fn with_media_pending_tx(
+        mut self,
+        tx: mpsc::Sender<super::inbound_coalesce::InboundMediaPending>,
+    ) -> Self {
+        self.media_pending_tx = Some(tx);
+        self
+    }
+
+    fn notify_media_pending(&self, source_type: &ImSourceType, chat_id: &str, sender_id: &str) {
+        if let Some(ref tx) = self.media_pending_tx {
+            let _ = tx.try_send(super::inbound_coalesce::InboundMediaPending::scoped(
+                source_type.clone(),
+                chat_id,
+                sender_id,
+            ));
         }
     }
 
@@ -1270,6 +1291,20 @@ impl TelegramAdapter {
         // ── Collect attachments ──
         let mut attachments: Vec<ImAttachment> = Vec::new();
         let mut text_parts: Vec<String> = Vec::new();
+
+        let has_downloadable_media = message["photo"].as_array().is_some_and(|p| !p.is_empty())
+            || message.get("voice").is_some()
+            || message.get("audio").is_some()
+            || message.get("video").is_some()
+            || message.get("video_note").is_some()
+            || message.get("document").is_some()
+            || message.get("sticker").is_some_and(|s| {
+                !s["is_animated"].as_bool().unwrap_or(false)
+                    && !s["is_video"].as_bool().unwrap_or(false)
+            });
+        if has_downloadable_media {
+            self.notify_media_pending(&source_type, &chat_id, &sender_id_str);
+        }
 
         // 1. Photo (take highest resolution = last element)
         if let Some(photos) = message["photo"].as_array() {

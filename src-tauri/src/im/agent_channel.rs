@@ -1207,29 +1207,36 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
     // Create platform adapter (implements ImAdapter + ImStreamAdapter traits)
     let (msg_tx, mut msg_rx) = tokio::sync::mpsc::channel(256);
-    let msg_tx_for_reinjection = msg_tx.clone(); // For media group merge re-injection
+    let (media_pending_tx, mut media_pending_rx) =
+        tokio::sync::mpsc::channel::<super::inbound_coalesce::InboundMediaPending>(64);
     let mut bridge_process_handle: Option<bridge::BridgeProcess> = None;
     let adapter: Arc<AnyAdapter> = match config.platform {
-        ImPlatform::Telegram => Arc::new(AnyAdapter::Telegram(Arc::new(TelegramAdapter::new(
-            &config,
-            msg_tx.clone(),
-            approval_tx.clone(),
-            question_tx.clone(),
-            group_event_tx.clone(),
-        )))),
+        ImPlatform::Telegram => Arc::new(AnyAdapter::Telegram(Arc::new(
+            TelegramAdapter::new(
+                &config,
+                msg_tx.clone(),
+                approval_tx.clone(),
+                question_tx.clone(),
+                group_event_tx.clone(),
+            )
+            .with_media_pending_tx(media_pending_tx.clone()),
+        ))),
         ImPlatform::Feishu => {
             let dedup_path = Some(match &agent_id {
                 Some(aid) => health::agent_channel_dedup_path(aid, &bot_id),
                 None => health::bot_dedup_path(&bot_id),
             });
-            Arc::new(AnyAdapter::Feishu(Arc::new(FeishuAdapter::new(
-                &config,
-                msg_tx.clone(),
-                approval_tx.clone(),
-                question_tx.clone(),
-                dedup_path,
-                group_event_tx.clone(),
-            ))))
+            Arc::new(AnyAdapter::Feishu(Arc::new(
+                FeishuAdapter::new(
+                    &config,
+                    msg_tx.clone(),
+                    approval_tx.clone(),
+                    question_tx.clone(),
+                    dedup_path,
+                    group_event_tx.clone(),
+                )
+                .with_media_pending_tx(media_pending_tx.clone()),
+            )))
         }
         ImPlatform::Dingtalk => {
             let dedup_path = Some(match &agent_id {
@@ -1281,6 +1288,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                 &channel_id,
                 msg_tx.clone(),
                 question_tx.clone(),
+                media_pending_tx.clone(),
             )
             .await;
 
@@ -1868,16 +1876,12 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
     let process_handle = tauri::async_runtime::spawn(async move {
         let mut in_flight: JoinSet<()> = JoinSet::new();
 
-        // Media group buffering (Telegram albums)
-        struct MediaGroupEntry {
-            messages: Vec<ImMessage>,
-            first_received: Instant,
-        }
-        let mut media_groups: HashMap<String, MediaGroupEntry> = HashMap::new();
+        // Cross-platform inbound burst coalescing (text + images, multi-image, Telegram albums)
+        let mut coalescer = super::inbound_coalesce::InboundCoalescer::new();
+        let mut ready_queue: std::collections::VecDeque<ImMessage> =
+            std::collections::VecDeque::new();
         let mut model_menus: HashMap<String, model_commands::ModelMenu> = HashMap::new();
         let mut project_menus: HashMap<String, project_commands::ProjectMenu> = HashMap::new();
-        const MEDIA_GROUP_TIMEOUT: Duration = Duration::from_millis(500);
-        const MEDIA_GROUP_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
         /// Process attachments: save File types to workspace, encode Image types to base64.
         /// This is async to use non-blocking file I/O.
@@ -1958,55 +1962,253 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
         }
 
         loop {
-            // Determine flush timeout for media groups
-            let flush_timeout = if media_groups.is_empty() {
-                Duration::from_secs(3600)
-            } else {
-                MEDIA_GROUP_CHECK_INTERVAL
-            };
+            let mut ready_msg = ready_queue.pop_front();
+            if ready_msg.is_none() {
+                let next_deadline = coalescer.next_deadline();
 
-            tokio::select! {
-                Some(mut msg) = msg_rx.recv() => {
-                    if msg.access_admission.is_none() {
-                        let command = model_commands::management_command(msg.text.trim());
-                        let plugin_command = matches!(adapter_for_reply.as_ref(), AnyAdapter::Bridge(bridge) if bridge.match_command(msg.text.trim()).is_some());
-                        let old_question = if command.is_none() && !plugin_command && !msg.text.trim().starts_with("BIND_") {
-                            pending_questions_for_loop.lock().await.iter().filter(|(_, pending)| pending.chat_id == msg.chat_id
-                                && pending.created_at.elapsed() < Duration::from_secs(15 * 60)
-                                && pending.requester_user_id.as_deref() == Some(msg.sender_id.as_str()))
-                                .max_by_key(|(_, pending)| pending.created_at)
-                                .map(|(rid, _)| super::access::ExistingInteraction::Question(rid.clone()))
-                        } else { None };
-                        let old_approval = if matches!(msg.text.trim(), "允许" | "同意" | "approve" | "始终允许" | "始终同意" | "always approve" | "拒绝" | "deny") {
-                            pending_approvals_for_loop.lock().await.iter().filter(|(_, pending)| pending.chat_id == msg.chat_id
-                                && pending.created_at.elapsed() < Duration::from_secs(15 * 60)
-                                && pending.requester_user_id.as_deref() == Some(msg.sender_id.as_str()))
-                                .max_by_key(|(_, pending)| pending.created_at)
-                                .map(|(rid, _)| super::access::ExistingInteraction::Approval(rid.clone()))
-                        } else { None };
-                        match super::access::admit_input(&app_clone, &bot_id_for_loop, &msg, plugin_command, old_approval.or(old_question)).await {
-                            Ok(Some(admission)) => msg.access_admission = Some(admission),
-                            Ok(None) => { complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await; continue; }
-                            Err(error) => {
-                                ulog_error!("[im] Channel input admission failed: {}", error);
-                                let _ = send_immediate_reply(adapter_for_reply.as_ref(), &msg, "渠道配置读取或登记失败，请联系管理员重试。").await;
-                                continue;
+                tokio::select! {
+                    Some(mut incoming) = msg_rx.recv() => {
+                        if incoming.access_admission.is_none() {
+                            let trimmed = incoming.text.trim();
+                            let command = model_commands::management_command(trimmed);
+                            let plugin_command = matches!(adapter_for_reply.as_ref(), AnyAdapter::Bridge(bridge) if bridge.match_command(trimmed).is_some());
+                            let old_question = if command.is_none() && !plugin_command && !trimmed.starts_with("BIND_") {
+                                pending_questions_for_loop.lock().await.iter().filter(|(_, pending)| pending.chat_id == incoming.chat_id
+                                    && pending.created_at.elapsed() < Duration::from_secs(15 * 60)
+                                    && pending.requester_user_id.as_deref() == Some(incoming.sender_id.as_str()))
+                                    .max_by_key(|(_, pending)| pending.created_at)
+                                    .map(|(rid, _)| super::access::ExistingInteraction::Question(rid.clone()))
+                            } else { None };
+                            let old_approval = if matches!(trimmed, "允许" | "同意" | "approve" | "始终允许" | "始终同意" | "always approve" | "拒绝" | "deny") {
+                                pending_approvals_for_loop.lock().await.iter().filter(|(_, pending)| pending.chat_id == incoming.chat_id
+                                    && pending.created_at.elapsed() < Duration::from_secs(15 * 60)
+                                    && pending.requester_user_id.as_deref() == Some(incoming.sender_id.as_str()))
+                                    .max_by_key(|(_, pending)| pending.created_at)
+                                    .map(|(rid, _)| super::access::ExistingInteraction::Approval(rid.clone()))
+                            } else { None };
+                            match super::access::admit_input(&app_clone, &bot_id_for_loop, &incoming, plugin_command, old_approval.or(old_question)).await {
+                                Ok(Some(admission)) => incoming.access_admission = Some(admission),
+                                Ok(None) => { complete_immediate_without_reply(adapter_for_reply.as_ref(), &incoming).await; continue; }
+                                Err(error) => {
+                                    ulog_error!("[im] Channel input admission failed: {}", error);
+                                    let _ = send_immediate_reply(adapter_for_reply.as_ref(), &incoming, "渠道配置读取或登记失败，请联系管理员重试。").await;
+                                    continue;
+                                }
+                            }
+                        }
+
+                        let trimmed = incoming.text.trim();
+                        let is_plugin_cmd = matches!(
+                            adapter_for_reply.as_ref(),
+                            AnyAdapter::Bridge(bridge) if bridge.match_command(trimmed).is_some()
+                        );
+                        let has_pending_approval = if matches!(
+                            trimmed,
+                            "允许" | "同意" | "approve" | "始终允许" | "始终同意" | "always approve" | "拒绝" | "deny"
+                        ) {
+                            let guard = pending_approvals_for_loop.lock().await;
+                            pending_approval_for_message(&incoming, &guard).is_some()
+                        } else {
+                            false
+                        };
+                        let has_pending_question = if !trimmed.is_empty() {
+                            let guard = pending_questions_for_loop.lock().await;
+                            pending_question_for_message(&incoming, &guard).is_some()
+                        } else {
+                            false
+                        };
+
+                        if super::inbound_coalesce::should_bypass_coalesce(
+                            &incoming,
+                            is_plugin_cmd,
+                            has_pending_approval,
+                            has_pending_question,
+                        ) {
+                            let key = super::inbound_coalesce::CoalesceKey::from_message(&incoming);
+                            if let Some(batch) = coalescer.flush_key(&key) {
+                                for absorbed in &batch.absorbed {
+                                    complete_immediate_without_reply(adapter_for_reply.as_ref(), absorbed).await;
+                                }
+                                ready_queue.push_back(batch.primary);
+                            }
+                            ready_queue.push_back(incoming);
+                        } else if let Some(batch) = coalescer.push(incoming, Instant::now()) {
+                            ulog_info!(
+                                "[im] Coalesced inbound burst (cap reached): chat={} sender={} parts={} attachments={} absorbed_replies={}",
+                                batch.primary.chat_id,
+                                batch.primary.sender_id,
+                                batch.primary.source_metadata.parts.len(),
+                                batch.primary.attachments.len(),
+                                batch.absorbed.len(),
+                            );
+                            for absorbed in &batch.absorbed {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), absorbed).await;
+                            }
+                            ready_queue.push_back(batch.primary);
+                        }
+                    }
+                    Some(signal) = media_pending_rx.recv() => {
+                        coalescer.note_media_pending(signal, Instant::now());
+                    }
+                    // Handle group lifecycle events (bot added/removed from groups)
+                    Some(event) = group_event_rx.recv() => {
+                        match event {
+                            GroupEvent::BotAdded { chat_id, chat_title, platform, added_by_name } => {
+                                ulog_info!("[im] Group event: BotAdded to {} ({})", chat_title, chat_id);
+                                super::peer_names::apply_peer_names(
+                                    &app_clone, &bot_id_for_loop, &group_permissions_for_loop,
+                                    vec![super::peer_names::PeerDisplayName {
+                                        id: chat_id.clone(), kind: super::peer_names::PeerKind::Group,
+                                        name: chat_title.clone(),
+                                    }],
+                                ).await;
+                                // Create pending GroupPermission
+                                let perm = GroupPermission {
+                                    group_id: chat_id.clone(),
+                                    group_name: chat_title.clone(),
+                                    platform: platform.clone(),
+                                    status: GroupPermissionStatus::Pending,
+                                    discovered_at: chrono::Utc::now().to_rfc3339(),
+                                    added_by: added_by_name.clone(),
+                                };
+                                let bid = bot_id_for_loop.clone();
+                                let saved = tokio::task::spawn_blocking(move || {
+                                    let mut snapshot = Vec::<GroupPermission>::new();
+                                    let mut notify = false;
+                                    super::commands::mutate_bot_config(&bid, |channel, _| {
+                                        let already_discovered = channel.get("groupPermissions").and_then(serde_json::Value::as_array)
+                                            .is_some_and(|groups| groups.iter().any(|group| group.get("groupId").and_then(serde_json::Value::as_str) == Some(perm.group_id.as_str())));
+                                        super::access::discover_group(channel, &perm)?;
+                                        snapshot = serde_json::from_value(channel.get("groupPermissions").cloned().unwrap_or(json!([]))).map_err(|e| e.to_string())?;
+                                        let access: super::access::ChannelAccessConfig = serde_json::from_value(channel.clone()).map_err(|e| e.to_string())?;
+                                        notify = !already_discovered && access.access_mode != Some(super::access::AccessMode::Open) && !access.blocked_group_ids.contains(&perm.group_id) && snapshot.iter().any(|group| group.group_id == perm.group_id && group.status == GroupPermissionStatus::Pending);
+                                        Ok(())
+                                    })?;
+                                    Ok::<_, String>((snapshot, notify))
+                                }).await;
+                                let notify = match saved {
+                                    Ok(Ok((snapshot, notify))) => { *group_permissions_for_loop.write().await = snapshot; notify },
+                                    _ => { ulog_error!("[im] Failed to persist discovered group"); continue; }
+                                };
+                                // Send prompt message to group
+                                let bot_name = health_clone.get_state().await.bot_username
+                                    .unwrap_or_else(|| "AI 助手".to_string());
+                                let prompt_msg = format!(
+                                    "👋 你好！我是 {}。\n群聊授权申请已发送至管理员，授权后即可使用。\n已绑定的用户可直接 @我 提问。",
+                                    bot_name,
+                                );
+                                if notify { if let Err(e) = adapter_for_reply.send_message(&chat_id, &prompt_msg).await {
+                                    ulog_warn!("[im-cmd] send_message (group auth prompt) failed: {}", e);
+                                }
+                                }
+                                // Emit Tauri events
+                                let _ = app_clone.emit("im:group-permission-changed", json!({
+                                    "botId": bot_id_for_loop,
+                                    "event": "added",
+                                    "groupName": chat_title,
+                                }));
+                                let _ = app_clone.emit("im:bot-config-changed", json!({
+                                    "botId": bot_id_for_loop,
+                                }));
+                            }
+                            GroupEvent::BotRemoved { chat_id, platform: _ } => {
+                                ulog_info!("[im] Group event: BotRemoved from {}", chat_id);
+                                // Remove group permission record
+                                {
+                                    let mut perms = group_permissions_for_loop.write().await;
+                                    perms.retain(|g| g.group_id != chat_id);
+                                }
+                                // Clean up group history
+                                {
+                                    let session_key = format!("im:{}:group:{}", platform_for_loop, chat_id);
+                                    group_history_for_loop.lock().await.clear(&session_key);
+                                }
+                                if let Err(error) = super::access::mutate(&bot_id_for_loop, super::access::AccessIntent::RemoveGroup { group_id: chat_id.clone() }).await {
+                                    ulog_error!("[im] Failed to persist group removal: {}", error);
+                                }
+                                let _ = app_clone.emit("im:group-permission-changed", json!({
+                                    "botId": bot_id_for_loop,
+                                    "event": "removed",
+                                }));
+                                let _ = app_clone.emit("im:bot-config-changed", json!({
+                                    "botId": bot_id_for_loop,
+                                }));
                             }
                         }
                     }
-
-                    // Buffer media group messages
-                    if let Some(ref group_id) = msg.media_group_id {
-                        media_groups
-                            .entry(group_id.clone())
-                            .or_insert_with(|| MediaGroupEntry {
-                                messages: Vec::new(),
-                                first_received: Instant::now(),
-                            })
-                            .messages
-                            .push(msg);
-                        continue;
+                    // Drain completed tasks (handle panics)
+                    Some(result) = in_flight.join_next(), if !in_flight.is_empty() => {
+                        if let Err(e) = result {
+                            ulog_error!("[im] Message task panicked: {}", e);
+                        }
                     }
+                    // Flush expired coalesced inbound bursts
+                    _ = async {
+                        if let Some(deadline) = next_deadline {
+                            tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    }, if next_deadline.is_some() => {
+                        for batch in coalescer.drain_expired(Instant::now()) {
+                            if batch.primary.source_metadata.parts.len() > 1 || !batch.absorbed.is_empty() {
+                                ulog_info!(
+                                    "[im] Coalesced inbound burst: chat={} sender={} parts={} attachments={} absorbed_replies={}",
+                                    batch.primary.chat_id,
+                                    batch.primary.sender_id,
+                                    batch.primary.source_metadata.parts.len(),
+                                    batch.primary.attachments.len(),
+                                    batch.absorbed.len(),
+                                );
+                            }
+                            for absorbed in &batch.absorbed {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), absorbed).await;
+                            }
+                            ready_queue.push_back(batch.primary);
+                        }
+                    }
+                    _ = process_shutdown_rx.changed() => {
+                        if *process_shutdown_rx.borrow() {
+                            ulog_info!(
+                                "[im] Processing loop shutting down, waiting for {} in-flight task(s)",
+                                in_flight.len(),
+                            );
+                            for batch in coalescer.drain_all() {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), &batch.primary).await;
+                                for absorbed in &batch.absorbed {
+                                    complete_immediate_without_reply(adapter_for_reply.as_ref(), absorbed).await;
+                                }
+                            }
+                            while let Some(queued) = ready_queue.pop_front() {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), &queued).await;
+                            }
+                            // C3 fix: cancel all ImEventConsumer tasks before exiting.
+                            // Tokio JoinHandles don't auto-cancel on drop — without
+                            // explicitly flipping `cancel: AtomicBool`, the long-poll
+                            // loops would keep reconnecting against a dead Sidecar port.
+                            {
+                                let consumers = im_consumers_for_loop.lock().await;
+                                for (key, handle) in consumers.iter() {
+                                    handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                                    ulog_debug!("[im] Cancelled ImEventConsumer for {} on shutdown", key);
+                                }
+                            }
+                            // Drain remaining in-flight tasks before exiting
+                            while let Some(result) = in_flight.join_next().await {
+                                if let Err(e) = result {
+                                    ulog_error!("[im] Task panicked during shutdown: {}", e);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                ready_msg = ready_queue.pop_front();
+            }
+
+            let Some(msg) = ready_msg else {
+                continue;
+            };
                     let session_key = {
                         let r = router_clone.lock().await;
                         r.session_key(&msg)
@@ -2344,8 +2546,29 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         });
                         match commit_rx.await {
                             Ok(project_commands::SwitchCommitSignal::Committed) => {
-                                // Settle OpenClaw request dispatcher before tearing down old Bridge,
-                                // then exit the inbound loop so stop can join process_handle cleanly.
+                                // Settle any buffered OpenClaw dispatches + this command before
+                                // tearing down the old Bridge and exiting the inbound loop.
+                                for batch in coalescer.drain_all() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &batch.primary,
+                                    )
+                                    .await;
+                                    for absorbed in &batch.absorbed {
+                                        complete_immediate_without_reply(
+                                            adapter_for_reply.as_ref(),
+                                            absorbed,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                while let Some(queued) = ready_queue.pop_front() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &queued,
+                                    )
+                                    .await;
+                                }
                                 complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
                                     .await;
                                 break;
@@ -3217,149 +3440,6 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             }
                         }
                     });
-                }
-                // Handle group lifecycle events (bot added/removed from groups)
-                Some(event) = group_event_rx.recv() => {
-                    match event {
-                        GroupEvent::BotAdded { chat_id, chat_title, platform, added_by_name } => {
-                            ulog_info!("[im] Group event: BotAdded to {} ({})", chat_title, chat_id);
-                            super::peer_names::apply_peer_names(
-                                &app_clone, &bot_id_for_loop, &group_permissions_for_loop,
-                                vec![super::peer_names::PeerDisplayName {
-                                    id: chat_id.clone(), kind: super::peer_names::PeerKind::Group,
-                                    name: chat_title.clone(),
-                                }],
-                            ).await;
-                            // Create pending GroupPermission
-                            let perm = GroupPermission {
-                                group_id: chat_id.clone(),
-                                group_name: chat_title.clone(),
-                                platform: platform.clone(),
-                                status: GroupPermissionStatus::Pending,
-                                discovered_at: chrono::Utc::now().to_rfc3339(),
-                                added_by: added_by_name.clone(),
-                            };
-                            let bid = bot_id_for_loop.clone();
-                            let saved = tokio::task::spawn_blocking(move || {
-                                let mut snapshot = Vec::<GroupPermission>::new();
-                                let mut notify = false;
-                                super::commands::mutate_bot_config(&bid, |channel, _| {
-                                    let already_discovered = channel.get("groupPermissions").and_then(serde_json::Value::as_array)
-                                        .is_some_and(|groups| groups.iter().any(|group| group.get("groupId").and_then(serde_json::Value::as_str) == Some(perm.group_id.as_str())));
-                                    super::access::discover_group(channel, &perm)?;
-                                    snapshot = serde_json::from_value(channel.get("groupPermissions").cloned().unwrap_or(json!([]))).map_err(|e| e.to_string())?;
-                                    let access: super::access::ChannelAccessConfig = serde_json::from_value(channel.clone()).map_err(|e| e.to_string())?;
-                                    notify = !already_discovered && access.access_mode != Some(super::access::AccessMode::Open) && !access.blocked_group_ids.contains(&perm.group_id) && snapshot.iter().any(|group| group.group_id == perm.group_id && group.status == GroupPermissionStatus::Pending);
-                                    Ok(())
-                                })?;
-                                Ok::<_, String>((snapshot, notify))
-                            }).await;
-                            let notify = match saved {
-                                Ok(Ok((snapshot, notify))) => { *group_permissions_for_loop.write().await = snapshot; notify },
-                                _ => { ulog_error!("[im] Failed to persist discovered group"); continue; }
-                            };
-                            // Send prompt message to group
-                            let bot_name = health_clone.get_state().await.bot_username
-                                .unwrap_or_else(|| "AI 助手".to_string());
-                            let prompt_msg = format!(
-                                "👋 你好！我是 {}。\n群聊授权申请已发送至管理员，授权后即可使用。\n已绑定的用户可直接 @我 提问。",
-                                bot_name,
-                            );
-                            if notify { if let Err(e) = adapter_for_reply.send_message(&chat_id, &prompt_msg).await {
-                                ulog_warn!("[im-cmd] send_message (group auth prompt) failed: {}", e);
-                            }
-                            }
-                            // Emit Tauri events
-                            let _ = app_clone.emit("im:group-permission-changed", json!({
-                                "botId": bot_id_for_loop,
-                                "event": "added",
-                                "groupName": chat_title,
-                            }));
-                            let _ = app_clone.emit("im:bot-config-changed", json!({
-                                "botId": bot_id_for_loop,
-                            }));
-                        }
-                        GroupEvent::BotRemoved { chat_id, platform: _ } => {
-                            ulog_info!("[im] Group event: BotRemoved from {}", chat_id);
-                            // Remove group permission record
-                            {
-                                let mut perms = group_permissions_for_loop.write().await;
-                                perms.retain(|g| g.group_id != chat_id);
-                            }
-                            // Clean up group history
-                            {
-                                let session_key = format!("im:{}:group:{}", platform_for_loop, chat_id);
-                                group_history_for_loop.lock().await.clear(&session_key);
-                            }
-                            if let Err(error) = super::access::mutate(&bot_id_for_loop, super::access::AccessIntent::RemoveGroup { group_id: chat_id.clone() }).await {
-                                ulog_error!("[im] Failed to persist group removal: {}", error);
-                            }
-                            let _ = app_clone.emit("im:group-permission-changed", json!({
-                                "botId": bot_id_for_loop,
-                                "event": "removed",
-                            }));
-                            let _ = app_clone.emit("im:bot-config-changed", json!({
-                                "botId": bot_id_for_loop,
-                            }));
-                        }
-                    }
-                }
-                // Drain completed tasks (handle panics)
-                Some(result) = in_flight.join_next(), if !in_flight.is_empty() => {
-                    if let Err(e) = result {
-                        ulog_error!("[im] Message task panicked: {}", e);
-                    }
-                }
-                // Flush expired media groups
-                _ = tokio::time::sleep(flush_timeout) => {
-                    let expired_keys: Vec<String> = media_groups
-                        .iter()
-                        .filter(|(_, entry)| entry.first_received.elapsed() >= MEDIA_GROUP_TIMEOUT)
-                        .map(|(k, _)| k.clone())
-                        .collect();
-
-                    for group_id in expired_keys {
-                        if let Some(entry) = media_groups.remove(&group_id) {
-                            let merged = merge_media_group(entry.messages);
-                            ulog_info!(
-                                "[im] Flushed media group {} ({} attachments)",
-                                group_id,
-                                merged.attachments.len(),
-                            );
-                            // Re-inject merged message into the channel
-                            if msg_tx_for_reinjection.send(merged).await.is_err() {
-                                ulog_error!("[im] Failed to re-inject merged media group");
-                            }
-                        }
-                    }
-                }
-                _ = process_shutdown_rx.changed() => {
-                    if *process_shutdown_rx.borrow() {
-                        ulog_info!(
-                            "[im] Processing loop shutting down, waiting for {} in-flight task(s)",
-                            in_flight.len(),
-                        );
-                        // C3 fix: cancel all ImEventConsumer tasks before exiting.
-                        // Tokio JoinHandles don't auto-cancel on drop — without
-                        // explicitly flipping `cancel: AtomicBool`, the long-poll
-                        // loops would keep reconnecting against a dead Sidecar port.
-                        {
-                            let consumers = im_consumers_for_loop.lock().await;
-                            for (key, handle) in consumers.iter() {
-                                handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-                                ulog_debug!("[im] Cancelled ImEventConsumer for {} on shutdown", key);
-                            }
-                        }
-                        // Drain remaining in-flight tasks before exiting
-                        while let Some(result) = in_flight.join_next().await {
-                            if let Err(e) = result {
-                                ulog_error!("[im] Task panicked during shutdown: {}", e);
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
         }
     });
 
@@ -3707,40 +3787,9 @@ pub async fn get_all_bots_status(im_state: &ManagedImBots) -> HashMap<String, Im
 }
 
 /// Merge buffered media group messages into one combined message
-fn merge_media_group(mut messages: Vec<ImMessage>) -> ImMessage {
-    messages.sort_by_key(|m| m.message_id.parse::<i64>().unwrap_or(0));
-    let parts: Vec<_> = messages
-        .iter()
-        .flat_map(|message| {
-            if message.source_metadata.parts.is_empty() {
-                vec![super::types::ImSourcePart::from_message(message)]
-            } else {
-                message.source_metadata.parts.clone()
-            }
-        })
-        .collect();
-    let mut base = messages.remove(0);
-    if parts.len() > 1 {
-        base.source_metadata.platform_message_id = None;
-        base.source_metadata.sent_at = None;
-        base.source_metadata.parts = parts;
-        // Reproject every attachment after merging, not only the first message.
-        if let Some(data) = base.source_metadata.context_data.as_mut() {
-            data["attachments"] = serde_json::json!([]);
-        }
-    }
-    // Use first non-empty text as caption
-    if base.text.is_empty() {
-        if let Some(msg_with_text) = messages.iter().find(|m| !m.text.is_empty()) {
-            base.text = msg_with_text.text.clone();
-        }
-    }
-    // Merge all attachments
-    for msg in messages {
-        base.attachments.extend(msg.attachments);
-    }
-    base.media_group_id = None; // Already merged
-    base
+#[cfg(test)]
+fn merge_media_group(messages: Vec<ImMessage>) -> ImMessage {
+    super::inbound_coalesce::merge_coalesced_messages(messages).primary
 }
 
 #[cfg(test)]
