@@ -24,7 +24,7 @@ import {
   type SubscriptionQuotaProvider,
   type SubscriptionQuotaReading,
 } from '../../shared/subscriptionQuota';
-import { formatAge, formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
+import { formatResetIn, percentText, quotaWindowLabel } from './SubscriptionQuotaIndicator';
 import Popover from './ui/Popover';
 import Tip from './Tip';
 
@@ -251,26 +251,10 @@ function UnifiedUsageRingView({
   // 中心点：上下文状态（有上下文时显示）。
   const centerContextLevel = ctxLevel;
 
-  const groups = hasQuota ? quotaProvidersByPressure(readings, now) : [];
-  const primaryGroup = quotaProvider
-    ? groups.find(g => g.provider === quotaProvider) ?? groups[0]
-    : groups[0];
-  const otherGroups = primaryGroup ? groups.filter(g => g.provider !== primaryGroup.provider) : [];
-
-  const otherSummaries = otherGroups
-    .map(group => {
-      const top = group.windows[0];
-      if (!top) return null;
-      const sev = quotaSeverity(top, now);
-      const val = sev === 'stale'
-        ? t('subscriptionQuota.staleShort')
-        : (percentText(top) ?? (top.status === 'rejected' ? t('subscriptionQuota.usedUp') : '—'));
-      return `${t(`subscriptionQuota.provider.${group.provider}`)} · ${quotaWindowLabel(top, t, true)} ${val}`;
-    })
-    .filter((item): item is string => !!item);
-
-  const latestObserved = primaryGroup
-    ? Math.max(...primaryGroup.windows.map(w => w.observedAt))
+  // Only the subscription this session draws on; other providers' quotas are
+  // not shown here (they say nothing about whether this session can continue).
+  const primaryGroup = hasQuota && quotaProvider
+    ? quotaProvidersByPressure(readings.filter(r => r.provider === quotaProvider), now)[0] ?? null
     : null;
 
   let ariaLabel: string;
@@ -412,14 +396,6 @@ function UnifiedUsageRingView({
                   <QuotaWindowBarRow key={window.windowKey} reading={window} now={now} />
                 ))}
               </ul>
-              {(otherSummaries.length > 0 || latestObserved !== null) && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--line)]/70 pt-2 text-xs tabular-nums text-[var(--ink-muted)]">
-                  <span className="truncate">{otherSummaries.join(' · ')}</span>
-                  {latestObserved !== null && (
-                    <span className="shrink-0">{formatAge(latestObserved, now, t)}</span>
-                  )}
-                </div>
-              )}
             </section>
           )}
         </div>
