@@ -11,7 +11,7 @@ const ALLOWED = new Set([
   'components/icons/AppIcons.tsx',
   'components/file-icon/FileIcon.tsx',
   'components/file-icon/fileIconGlyphs.tsx',
-  'assets/workspace-icons/glyphs.tsx',
+  'assets/workspace-icons/avatarArt.tsx',
   'components/launcher/WorkspaceIcon.tsx',
   // Data visualisations, not icons.
   'components/UsageStatsPanel.tsx',

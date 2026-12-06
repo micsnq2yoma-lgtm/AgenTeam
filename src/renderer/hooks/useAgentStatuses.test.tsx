@@ -216,7 +216,7 @@ describe('useAgentStatuses', () => {
     }];
     await act(async () => pending.resolve(online));
     expect(getSnapshot().sessions.map(session => session.id)).toEqual(['im-session']);
-    expect(getSnapshot().sessionTagsMap.get('im-session')).toEqual([{ type: 'im', platform: 'Telegram' }]);
+    expect(getSnapshot().sessionTagsMap.get('im-session')).toEqual([{ type: 'im', platform: 'Telegram', icon: expect.any(String) }]);
     vi.useFakeTimers();
     invokeMock.mockClear();
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });

@@ -421,6 +421,17 @@ export const HeartIcon = createAppIcon('heart', (
     <path d="M10 16.25s-6.25-3.6-6.25-8a3.5 3.5 0 0 1 6.25-2.15A3.5 3.5 0 0 1 16.25 8.25c0 4.4-6.25 8-6.25 8z" />
   </>
 ));
+/** Desktop pet (floating ball companion). */
+export const PawIcon = createAppIcon('paw', (
+  <>
+    <Tint d="M10 10.75c-2.4 0-4 2-4 3.6c0 1.3 1.1 2.15 2.35 1.85c.6-.15 1.1-.4 1.65-.4s1.05.25 1.65.4c1.25.3 2.35-.55 2.35-1.85c0-1.6-1.6-3.6-4-3.6z" />
+    <path d="M10 10.75c-2.4 0-4 2-4 3.6c0 1.3 1.1 2.15 2.35 1.85c.6-.15 1.1-.4 1.65-.4s1.05.25 1.65.4c1.25.3 2.35-.55 2.35-1.85c0-1.6-1.6-3.6-4-3.6z" />
+    <ellipse cx="4.6" cy="8.6" rx="1.35" ry="1.6" />
+    <ellipse cx="7.75" cy="5.35" rx="1.35" ry="1.7" />
+    <ellipse cx="12.25" cy="5.35" rx="1.35" ry="1.7" />
+    <ellipse cx="15.4" cy="8.6" rx="1.35" ry="1.6" />
+  </>
+));
 export const FlagIcon = createAppIcon('flag', (
   <>
     <Tint d="M4.75 4.25c3.5-1.75 5.5 1.75 10.25 0v7.5c-4.75 1.75-6.75-1.75-10.25 0z" />

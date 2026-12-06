@@ -12,7 +12,7 @@
 
 import { useMemo } from 'react';
 
-import { extractPlatformDisplay } from '@/utils/taskCenterUtils';
+import { extractPlatformBrand } from '@/utils/taskCenterUtils';
 import type { ActiveSessionData, AgentStatusMap, ChannelStatusData } from '@/hooks/useAgentStatuses';
 import type { CronTask } from '@/types/cronTask';
 
@@ -31,10 +31,17 @@ export interface ChannelSurface {
     sourceDisplayName?: string;
     /** Localized label, e.g. `飞书`, `Telegram`, `企业微信` */
     platformLabel: string;
+    /** Platform logo URL, when the platform has one */
+    platformIcon?: string;
     /** Connection status — only `online` and `connecting` produce surfaces */
     status: ChannelStatusData['status'];
     /** True when WeChat iLink `context_token` reply quota is exhausted until renewed. */
     deliveryWarning?: boolean;
+}
+
+function platformFields(sessionKey: string): Pick<ChannelSurface, 'platformLabel' | 'platformIcon'> {
+    const brand = extractPlatformBrand(sessionKey);
+    return { platformLabel: brand.label, platformIcon: brand.icon };
 }
 
 export interface CronSurface {
@@ -83,7 +90,7 @@ export function useSessionSurfaces(
                             sourceType: sess.sourceType,
                             sourceId: sess.sourceId,
                             sourceDisplayName: sess.sourceDisplayName,
-                            platformLabel: extractPlatformDisplay(sess.sessionKey),
+                            ...platformFields(sess.sessionKey),
                             status: ch.status,
                             ...(sess.weixinQuotaExhausted ? { deliveryWarning: true } : {}),
                         };

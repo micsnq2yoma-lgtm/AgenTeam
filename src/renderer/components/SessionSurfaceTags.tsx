@@ -38,6 +38,7 @@ export default function SessionSurfaceTags({
                     tag={{
                         type: 'im',
                         platform: channel.platformLabel,
+                        icon: channel.platformIcon,
                         ...(channel.deliveryWarning ? { warning: true } : {}),
                     }}
                 />

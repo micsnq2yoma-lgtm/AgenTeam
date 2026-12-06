@@ -239,8 +239,8 @@ describe('computeSessionTagsMap', () => {
             },
         };
         const m = computeSessionTagsMap([sess('wx-warn', 'x'), sess('wx-ok', 'y')], [], [], statuses, null);
-        expect(m.get('wx-warn')).toEqual([{ type: 'im', platform: '微信', warning: true }]);
-        expect(m.get('wx-ok')).toEqual([{ type: 'im', platform: '微信' }]);
+        expect(m.get('wx-warn')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String), warning: true }]);
+        expect(m.get('wx-ok')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String) }]);
     });
 });
 

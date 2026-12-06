@@ -763,10 +763,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
                   >
                     <WorkspaceIconGrid
                       value={page.draft.icon || undefined}
-                      onSelect={(icon) => {
-                        updateDraft({ icon });
-                        setIconPickerOpen(false);
-                      }}
+                      onSelect={(icon) => updateDraft({ icon })}
                     />
                   </Popover>
 
@@ -1257,10 +1254,7 @@ function TemplateEditPage({
           >
             <WorkspaceIconGrid
               value={edit.icon || undefined}
-              onSelect={(icon) => {
-                onChange({ ...edit, icon });
-                onIconPickerOpenChange(false);
-              }}
+              onSelect={(icon) => onChange({ ...edit, icon })}
             />
           </Popover>
           <label className="min-w-0 flex-1">

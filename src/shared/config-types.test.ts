@@ -501,13 +501,13 @@ describe('model aliases', () => {
 describe('default assistant identity', () => {
   const preset = { id: 'p', path: '/w', name: 'atmer' } as Parameters<typeof getSystemPresetProjectMetadataPatch>[0];
 
-  it('names the first-launch preset 默认项目 with the folder icon', () => {
+  it('names the first-launch preset 默认项目 with the default pixel lead avatar', () => {
     const patch = getSystemPresetProjectMetadataPatch(preset, 'atmer');
     expect(patch).toMatchObject({
       systemPresetId: 'atmer',
       templateId: 'atmer',
       displayName: '默认项目',
-      icon: 'project',
+      icon: 'pixel-lead',
     });
   });
 

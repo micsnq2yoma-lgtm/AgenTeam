@@ -704,19 +704,22 @@ export function isProjectActiveForUser(
   return isProjectVisibleToUser(project) && !isProjectArchived(project);
 }
 
-/** The default assistant's name and icon (the T from the AgenTeam wordmark). */
+/** The default assistant's name. */
 export const DEFAULT_ASSISTANT_NAME = '小 T';
-export const DEFAULT_ASSISTANT_ICON = 'agenteam-t';
 /**
  * The project created on first launch. It is the user's general-purpose
- * starting place, so it reads as a plain project (folder icon), not as the
- * assistant persona its bundled files describe.
+ * starting place, so it reads as a plain project, not as the assistant
+ * persona its bundled files describe.
  */
 export const DEFAULT_PROJECT_NAMES: Readonly<Record<SupportedLocale, string>> = {
   'zh-CN': '默认项目',
   'en-US': 'Default project',
 };
-export const DEFAULT_PROJECT_ICON = 'project';
+/**
+ * Avatar every new project and template starts with (`<style>-<character>`,
+ * see the renderer's `assets/workspace-icons`): the pixel-style lead.
+ */
+export const DEFAULT_PROJECT_ICON = 'pixel-lead';
 
 /**
  * `displayName` is persisted, not translated at render time, so callers pass
@@ -783,7 +786,7 @@ export const PRESET_TEMPLATES: WorkspaceTemplate[] = [
     name: DEFAULT_ASSISTANT_NAME,
     description:
       '能记忆、会进化的 AI Agent。从 minimal 开始，长成你想要的样子。',
-    icon: DEFAULT_ASSISTANT_ICON,
+    icon: DEFAULT_PROJECT_ICON,
     isBuiltin: true,
     agentDefaults: {
       enabled: true,

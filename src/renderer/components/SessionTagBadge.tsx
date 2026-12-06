@@ -1,66 +1,61 @@
 /**
- * SessionTagBadge - Tag badges for session sources (IM, Cron, Background)
- * Unified style: colored dot + label, matching WorkspaceCard channel tags
+ * SessionTagBadge - Tag badges for session sources (IM, Cron, Background, desktop pet).
+ *
+ * Connector-tile style: a small elevated tile showing the platform logo (or a
+ * product glyph for non-IM sources), named through `title` / `aria-label`, so
+ * session rows stay compact and match the connector settings tiles. An IM
+ * channel whose delivery needs attention (e.g. WeChat context_token quota
+ * exhausted) keeps its logo, gains a warning outline and corner dot, and
+ * explains the fix in its name.
  */
 
 import { useTranslation } from 'react-i18next';
+
+import { ClockIcon, LayersIcon, MessageCircleIcon, PawIcon, type AppIconComponent } from '@/components/icons';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 
-/** Tag color scheme: dot color + text color + bg color */
-const TAG_STYLES = {
-    /** IM Bot channels — green (matches WorkspaceCard online dot) */
-    im: {
-        dot: 'bg-[var(--success)]',
-        text: 'text-[var(--success)]',
-        bg: 'bg-[color-mix(in_srgb,var(--success)_10%,transparent)]',
-    },
-    /** IM Bot channel delivery warning (e.g. WeChat context_token quota exhausted) */
-    imWarning: {
-        dot: 'bg-[var(--warning)]',
-        text: 'text-[var(--warning)]',
-        bg: 'bg-[color-mix(in_srgb,var(--warning)_10%,transparent)]',
-    },
-    /** Cron/scheduled tasks — warm brown */
-    cron: {
-        dot: 'bg-[var(--accent-warm)]',
-        text: 'text-[var(--accent-warm)]',
-        bg: 'bg-[var(--accent-warm-subtle)]',
-    },
-    /** Background completions — muted blue */
-    background: {
-        dot: 'bg-[var(--accent)]',
-        text: 'text-[var(--accent)]',
-        bg: 'bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]',
-    },
-    /** Floating ball desktop channel — info blue（区别于 IM 绿 / 定时棕） */
-    floatingBall: {
-        dot: 'bg-[var(--info)]',
-        text: 'text-[var(--info)]',
-        bg: 'bg-[color-mix(in_srgb,var(--info)_10%,transparent)]',
-    },
-} as const;
+/** Glyph + colour for sources without a brand logo. */
+const TAG_GLYPHS: Record<SessionTag['type'], { Icon: AppIconComponent; color: string }> = {
+    /** IM platform without a known logo */
+    im: { Icon: MessageCircleIcon, color: 'text-[var(--success)]' },
+    /** Cron/scheduled tasks */
+    cron: { Icon: ClockIcon, color: 'text-[var(--accent-warm)]' },
+    /** Background completions */
+    background: { Icon: LayersIcon, color: 'text-[var(--accent)]' },
+    /** Floating ball desktop channel */
+    floatingBall: { Icon: PawIcon, color: 'text-[var(--info)]' },
+};
 
 export default function SessionTagBadge({ tag }: { tag: SessionTag }) {
     const { t } = useTranslation('app');
     const isImWarning = tag.type === 'im' && tag.warning === true;
-    const style = isImWarning ? TAG_STYLES.imWarning : (TAG_STYLES[tag.type] ?? TAG_STYLES.im);
     const label = tag.type === 'im' ? tag.platform : t(`sessionTags.${tag.type}`, { defaultValue: tag.type });
-    const title = isImWarning
-        ? t('sessionTags.imQuotaWarning', { defaultValue: '微信推送额度已耗尽，请在微信发任意消息续期' })
-        : undefined;
+    const name = isImWarning
+        ? `${label} · ${t('sessionTags.imQuotaWarning', { defaultValue: '微信推送额度已耗尽，请在微信发任意消息续期' })}`
+        : label;
+    const logo = tag.type === 'im' ? tag.icon : undefined;
+    const { Icon, color } = TAG_GLYPHS[tag.type] ?? TAG_GLYPHS.im;
 
-    // `leading-none` collapses the badge's line-box to its glyph height so
-    // `items-center` in the parent (Chat header / history row) centers the
-    // pill against the 14px title's optical baseline rather than against a
-    // taller default line-box that would visually float the pill upward.
     return (
         <span
-            title={title}
+            role="img"
+            aria-label={name}
+            title={name}
+            data-session-tag={tag.type}
             data-session-tag-warning={isImWarning ? 'true' : undefined}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-[3px] text-xs font-medium leading-none ${style.text} ${style.bg}`}
+            className={`relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border bg-[var(--paper-elevated)] shadow-[0_1px_1.5px_rgba(0,0,0,0.05)] ${
+                isImWarning ? 'border-[var(--warning)]' : 'border-[var(--line)]'
+            }`}
         >
-            <span className={`inline-block h-1.5 w-1.5 rounded-full ${style.dot}`} />
-            {label}
+            {logo
+                ? <img src={logo} alt="" draggable={false} className="h-[13px] w-[13px] rounded-[3px] object-contain" />
+                : <Icon size={13} className={color} />}
+            {isImWarning && (
+                <span
+                    aria-hidden="true"
+                    className="absolute -right-1 -top-1 h-2 w-2 rounded-full border border-[var(--paper-elevated)] bg-[var(--warning)]"
+                />
+            )}
         </span>
     );
 }

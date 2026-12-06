@@ -44,7 +44,7 @@ import { i18n } from '@/i18n';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import { extractPlatformDisplay } from '@/utils/taskCenterUtils';
+import { extractPlatformBrand, type PlatformBrand } from '@/utils/taskCenterUtils';
 import { perfMark } from '@/utils/perfMark';
 import { RENDERER_PERF_PHASE } from '../../shared/perfTrace';
 import { CUSTOM_EVENTS } from '../../shared/constants';
@@ -62,7 +62,7 @@ import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
 // ===== Public types (re-exported by useTaskCenterData for back-compat) =====
 
 export type SessionTag =
-    | { type: 'im'; platform: string; warning?: boolean }
+    | { type: 'im'; platform: string; icon?: string; warning?: boolean }
     | { type: 'cron' }
     | { type: 'background' }
     | { type: 'floatingBall' };
@@ -152,13 +152,13 @@ export function computeSessionTagsMap(
     floatingBallSessionId: string | null,
 ): Map<string, SessionTag[]> {
     const map = new Map<string, SessionTag[]>();
-    const imSessionPlatformMap = new Map<string, { platform: string; warning: boolean }>();
+    const imSessionPlatformMap = new Map<string, PlatformBrand & { warning: boolean }>();
     for (const agentStatus of Object.values(agentStatuses)) {
         for (const channel of agentStatus.channels) {
             if (channel.status !== 'online' && channel.status !== 'connecting') continue;
             for (const activeSession of (channel.activeSessions as { sessionKey: string; sessionId: string; weixinQuotaExhausted?: boolean }[])) {
                 imSessionPlatformMap.set(activeSession.sessionId, {
-                    platform: extractPlatformDisplay(activeSession.sessionKey),
+                    ...extractPlatformBrand(activeSession.sessionKey),
                     warning: activeSession.weixinQuotaExhausted === true,
                 });
             }
@@ -177,11 +177,12 @@ export function computeSessionTagsMap(
         const tags: SessionTag[] = [];
         const imBinding = imSessionPlatformMap.get(session.id);
         if (imBinding) {
-            tags.push(
-                imBinding.warning
-                    ? { type: 'im', platform: imBinding.platform, warning: true }
-                    : { type: 'im', platform: imBinding.platform },
-            );
+            tags.push({
+                type: 'im',
+                platform: imBinding.label,
+                ...(imBinding.icon ? { icon: imBinding.icon } : {}),
+                ...(imBinding.warning ? { warning: true } : {}),
+            });
         }
         if (floatingBallSessionId && session.id === floatingBallSessionId) {
             tags.push({ type: 'floatingBall' });

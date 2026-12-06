@@ -146,7 +146,7 @@ describe("unified mention picker", () => {
               );
           }}
           onKeyDown={() => {}}
-          localWorkspaceIcons={{ local: "⚡" }}
+          localWorkspaceIcons={{ local: "clay-sky" }}
         />
       );
     }
@@ -154,7 +154,7 @@ describe("unified mention picker", () => {
     await waitFor(() =>
       expect(screen.getAllByText(/^Task /)).toHaveLength(5),
     );
-    expect(screen.getByText("⚡")).toBeInTheDocument();
+    expect(document.querySelector('[data-workspace-icon="clay-sky"]')).toBeInTheDocument();
     for (const count of [10, 15, 17]) {
       fireEvent.click(screen.getByText("展开更多"));
       expect(screen.getAllByText(/^Task /)).toHaveLength(count);
@@ -202,7 +202,7 @@ describe("unified mention picker", () => {
     ).toEqual([false, true]);
   });
 
-  it.each(["lightning", "companion-star"])("uses one loading view, then renders the remote workspace icon %s", async (icon) => {
+  it.each(["oil-violet", "watercolor-rose"])("uses one loading view, then renders the remote workspace icon %s", async (icon) => {
     let resolve!: (value: unknown) => void;
     mocks.invoke.mockImplementationOnce(
       () =>
@@ -238,8 +238,8 @@ describe("unified mention picker", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([undefined, null, "future-icon", "⚡", "constructor"])(
-    "falls back to the robot for unsupported remote icon %s",
+  it.each([undefined, null, "future-icon", "lightning", "⚡", "constructor"])(
+    "shows the default avatar for unsupported remote icon %s",
     async (icon) => {
       mocks.invoke.mockResolvedValue({
         ...discovery,
@@ -259,7 +259,7 @@ describe("unified mention picker", () => {
           screen
             .getByText("Remote Agent")
             .closest("button")
-            ?.querySelector('[data-workspace-icon="robot"]'),
+            ?.querySelector('[data-workspace-icon="pixel-lead"]'),
         ).toBeInTheDocument(),
       );
     },

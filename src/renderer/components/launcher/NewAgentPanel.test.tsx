@@ -295,17 +295,21 @@ describe('NewAgentPanel new team', () => {
     expect(await screen.findByText(tl('newAgentPanel.myTemplates'))).toBeInTheDocument();
   });
 
-  it('uses the shared icon library and passes the chosen icon', async () => {
+  it('uses the shared avatar picker, keeps it open across style and character, and passes the chosen avatar', async () => {
     await openTeam('alpha');
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.changeIcon') }));
-    const fox = await screen.findByTitle('fox');
+    await waitFor(() => expect(document.querySelector('[data-avatar-style="cyber"]')).toBeInTheDocument());
     await act(async () => {
-      fireEvent.click(fox);
+      fireEvent.click(document.querySelector('[data-avatar-style="cyber"]')!);
     });
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-avatar-character="rose"]')!);
+    });
+    expect(document.querySelector('[data-avatar-character="rose"]')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(createButton());
 
     await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
-    expect(mocks.addProject.mock.calls[0][1]).toMatchObject({ icon: 'fox' });
+    expect(mocks.addProject.mock.calls[0][1]).toMatchObject({ icon: 'cyber-rose' });
   });
 });
 
@@ -325,11 +329,11 @@ describe('NewAgentPanel keyboard and busy states', () => {
   it('closes only the icon popover on the first Escape', async () => {
     await openTeam('alpha');
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.changeIcon') }));
-    await screen.findByTitle('fox');
+    await waitFor(() => expect(document.querySelector('[data-avatar-style]')).toBeInTheDocument());
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
 
-    await waitFor(() => expect(screen.queryByTitle('fox')).not.toBeInTheDocument());
+    await waitFor(() => expect(document.querySelector('[data-avatar-style]')).not.toBeInTheDocument());
     expect(createButton()).toBeInTheDocument();
   });
 

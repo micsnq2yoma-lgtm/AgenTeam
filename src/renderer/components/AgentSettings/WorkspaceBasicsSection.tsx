@@ -217,8 +217,8 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
   }, [duplicateNameProject, name, project, saveProjectMeta, t]);
 
   const handleIconSelect = useCallback((iconId: string) => {
-    void saveProjectMeta({ icon: iconId || undefined });
-    setOpenPopup(null);
+    // Stays open: the avatar is a style + character pair picked in two clicks.
+    void saveProjectMeta({ icon: iconId });
   }, [saveProjectMeta]);
 
   const handleModelSelect = useCallback((providerId: string, model: string) => {
