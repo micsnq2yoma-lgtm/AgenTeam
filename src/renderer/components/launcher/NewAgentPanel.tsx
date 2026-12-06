@@ -12,7 +12,7 @@
  * collapsible workflow prompts before one-click creation.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { basename, dirname, homeDir, join } from '@tauri-apps/api/path';
@@ -37,8 +37,11 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import PathInputDialog from '@/components/PathInputDialog';
 import { useToast } from '@/components/Toast';
 import { Popover } from '@/components/ui/Popover';
-import WorkspaceConfigPanel from '@/components/WorkspaceConfigPanel';
 import type { Project } from '@/config/types';
+
+// Lazy-load WorkspaceConfigPanel so mounting GlobalSidebar / NewAgentPanel does not
+// eagerly pull heavy editor dependencies (e.g. monaco-editor) into the shell chunk or jsdom tests.
+const LazyWorkspaceConfigPanel = lazy(() => import('@/components/WorkspaceConfigPanel'));
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '@/config/types';
 import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
 import {
@@ -624,11 +627,13 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
   if (postCreateImWizardDir) {
     return (
-      <WorkspaceConfigPanel
-        agentDir={postCreateImWizardDir}
-        initialTab="agent"
-        onClose={onClose}
-      />
+      <Suspense fallback={null}>
+        <LazyWorkspaceConfigPanel
+          agentDir={postCreateImWizardDir}
+          initialTab="agent"
+          onClose={onClose}
+        />
+      </Suspense>
     );
   }
 

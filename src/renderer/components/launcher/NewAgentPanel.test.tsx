@@ -658,8 +658,8 @@ describe('NewAgentPanel AgenTeam templates', () => {
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector('[data-mock-workspace-config-panel]')).toBeInTheDocument());
     const wizard = document.querySelector('[data-mock-workspace-config-panel]');
-    expect(wizard).toBeInTheDocument();
     expect(wizard).toHaveAttribute('data-initial-tab', 'agent');
     expect(mocks.createEmployee.mock.calls[0][0]).toMatchObject({
       name: '顾问团队负责人',
