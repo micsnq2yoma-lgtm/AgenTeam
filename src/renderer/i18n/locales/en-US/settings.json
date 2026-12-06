@@ -1929,6 +1929,13 @@
         "installed": "Installed",
         "discover": "Discover"
       },
+      "categories": {
+        "aria": "Plugin categories",
+        "all": "All",
+        "bots": "Chat Bots",
+        "extensions": "Tools & Extensions",
+        "system": "System"
+      },
       "searchPlaceholder": "Search plugins...",
       "addButton": "Add",
       "addMenu": {

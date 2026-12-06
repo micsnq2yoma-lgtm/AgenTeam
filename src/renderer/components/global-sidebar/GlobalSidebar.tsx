@@ -56,7 +56,6 @@ import {
   CapabilitiesIcon,
   ChevronRightIcon,
   ComposeIcon,
-  MessageIcon,
   MoreIcon,
   PlusIcon,
   SearchIcon,
@@ -468,7 +467,6 @@ export default memo(function GlobalSidebar({
   onNewTab,
   onOpenTaskCenter,
   onOpenTeamOffice,
-  onOpenBots,
   onCreateTask,
   onOpenTeamAi,
   newAgentPurpose,
@@ -1267,21 +1265,6 @@ export default memo(function GlobalSidebar({
             )}
           </div>
 
-          <SidebarNavButton
-            expanded={expanded}
-            active={activeView === 'capabilities'}
-            icon={<CapabilitiesIcon className="h-4 w-4" />}
-            label={t('globalSidebar.capabilities')}
-            onClick={() => onOpenCapabilities()}
-          />
-          <SidebarNavButton
-            expanded={expanded}
-            icon={<MessageIcon className="h-4 w-4" />}
-            label={t('sidebar.nav.bots', { ns: 'settings' })}
-            active={activeView === 'bots'}
-            disabled={!onOpenBots}
-            onClick={() => onOpenBots?.()}
-          />
           {config.teamAiPanelEnabled === true && onOpenTeamAi && (
             <SidebarNavButton
               expanded={expanded}
@@ -1369,24 +1352,58 @@ export default memo(function GlobalSidebar({
         )}
 
         <div
-          className={`shrink-0 pb-2 ${expanded ? 'pl-2.5 pr-[var(--global-sidebar-action-inset)] pt-0' : 'global-sidebar-rail-stack pt-3'}`}
+          className={`shrink-0 pb-2 ${expanded ? 'px-2.5 pt-0' : 'global-sidebar-rail-stack pt-3'}`}
           data-global-sidebar-footer-actions
         >
           <div
-            className={`global-sidebar-account-row flex ${
-              expanded ? 'w-full items-center gap-1' : 'flex-col items-start gap-1'
-            }`}
+            className={`global-sidebar-account-row flex ${expanded ? 'w-full items-center gap-1.5' : 'flex-col items-start gap-1'}`}
             data-global-sidebar-account-row
           >
-            <div className={expanded ? 'order-1 flex min-w-0 flex-1' : 'order-2 flex w-10'}>
+            <div className={expanded ? 'order-1 flex shrink-0 items-center' : 'order-3 flex w-10'}>
               <AccountEntry
-                expanded={expanded}
+                expanded={false}
                 onOpenSurface={() => {
                   closeFlyout();
                 }}
               />
             </div>
-            <div className={expanded ? 'order-2 flex shrink-0' : 'order-1 flex w-10'}>
+            <div className={expanded ? 'order-2 flex min-w-0 flex-1' : 'order-1 flex w-10'}>
+              <Tip
+                label={t('globalSidebar.capabilities')}
+                position="right"
+                disabled={expanded}
+                className={expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenCapabilities()}
+                  aria-current={activeView === 'capabilities' || activeView === 'bots' ? 'page' : undefined}
+                  aria-label={t('globalSidebar.capabilities')}
+                  className={expanded
+                    ? `flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border px-3 text-sm font-medium text-[var(--ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'capabilities' || activeView === 'bots'
+                          ? 'border-[#CBBDA9] bg-[#DFD7CB] dark:border-[var(--line-strong)] dark:bg-[var(--paper-elevated)]'
+                          : 'border-[#D9D1C5] bg-[#E7E1D7] hover:border-[#CBBDA9] hover:bg-[#DFD7CB] dark:border-[var(--line)] dark:bg-[var(--paper-inset)] dark:hover:border-[var(--line-strong)] dark:hover:bg-[var(--paper-elevated)]'
+                      }`
+                    : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'capabilities' || activeView === 'bots'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`}
+                  data-global-sidebar-plugins-trigger
+                >
+                  {expanded ? (
+                    <>
+                      <span className="truncate">{t('globalSidebar.capabilities')}</span>
+                      <FooterPluginsBadgeStack active={activeView === 'capabilities' || activeView === 'bots'} />
+                    </>
+                  ) : (
+                    <CapabilitiesIcon className="h-4 w-4" />
+                  )}
+                </button>
+              </Tip>
+            </div>
+            <div className={expanded ? 'order-3 flex shrink-0' : 'order-2 flex w-10'}>
               <Tip
                 label={t('globalSidebar.settings')}
                 position={expanded ? 'top' : 'right'}
@@ -1397,13 +1414,17 @@ export default memo(function GlobalSidebar({
                   onClick={() => onOpenSettings()}
                   aria-current={activeView === 'settings' ? 'page' : undefined}
                   aria-label={t('globalSidebar.settings')}
-                  className={`global-sidebar-row relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                    expanded ? 'global-sidebar-action-button' : 'h-8 w-10'
-                  } ${
-                    activeView === 'settings'
-                      ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-                  }`}
+                  className={expanded
+                    ? `global-sidebar-row global-sidebar-action-button relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'settings'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`
+                    : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        activeView === 'settings'
+                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      }`}
                   data-global-sidebar-settings-trigger
                 >
                   <SettingsIcon className="h-4 w-4" />
@@ -2549,5 +2570,41 @@ function ArchivedWorkspaceRow({ project, onUnarchive, onAgentSettings, onOpenFol
         <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
       </Popover>
     </div>
+  );
+}
+
+/**
+ * Compact 3-badge stack (Feishu, GitHub, Dropbox) inside the expanded footer
+ * Plugins capsule — Warm Stone Steps palette (Scheme A), inline SVGs only.
+ */
+function FooterPluginsBadgeStack({ active }: { active: boolean }) {
+  const badgeClass = `flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
+    active
+      ? 'border-[#D8CFC2] bg-[#FAF8F4] dark:border-[var(--line-strong)] dark:bg-[var(--paper)]'
+      : 'border-[#DED7CB] bg-[#F5F2EC] dark:border-[var(--line)] dark:bg-[var(--paper-elevated)]'
+  }`;
+
+  return (
+    <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true" data-plugins-badge-stack>
+      {/* Feishu */}
+      <span className={badgeClass}>
+        <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none">
+          <path d="M2.5 5.2L8 8.3l5.5-3.1-1.3-1.4L8 6.2 3.8 3.8 2.5 5.2z" fill="#00D6B9" />
+          <path d="M2.5 8.5L8 11.8l5.5-3.3v2.3L8 14 2.5 10.8V8.5z" fill="#3370FF" />
+        </svg>
+      </span>
+      {/* GitHub */}
+      <span className={badgeClass}>
+        <svg viewBox="0 0 16 16" className="h-3 w-3 text-[#24292F] dark:text-[var(--ink)]" fill="currentColor">
+          <path d="M8 1.5a6.5 6.5 0 0 0-2.05 12.67c.32.06.44-.14.44-.31v-1.1c-1.81.39-2.19-.87-2.19-.87-.3-.75-.72-.95-.72-.95-.59-.4.04-.39.04-.39.65.05 1 .67 1 .67.58 1 1.53.71 1.9.54.06-.42.23-.71.41-.87-1.44-.16-2.96-.72-2.96-3.22 0-.71.25-1.29.67-1.75-.07-.16-.29-.83.06-1.72 0 0 .55-.18 1.79.67a6.2 6.2 0 0 1 3.26 0c1.24-.85 1.79-.67 1.79-.67.35.89.13 1.56.06 1.72.42.46.67 1.04.67 1.75 0 2.51-1.52 3.06-2.97 3.22.23.2.44.6.44 1.21v1.79c0 .17.12.37.44.31A6.5 6.5 0 0 0 8 1.5Z" />
+        </svg>
+      </span>
+      {/* Dropbox */}
+      <span className={badgeClass}>
+        <svg viewBox="0 0 16 16" className="h-3 w-3" fill="#0061FF">
+          <path d="M4.75 2.5L1.5 4.6l3.25 2.1L8 4.6 4.75 2.5zm6.5 0L8 4.6l3.25 2.1 3.25-2.1-3.25-2.1zM1.5 8.8l3.25 2.1L8 8.8 4.75 6.7 1.5 8.8zm9.75-2.1L8 8.8l3.25 2.1 3.25-2.1-3.25-2.1zM4.75 11.6L8 13.7l3.25-2.1L8 9.5l-3.25 2.1z" />
+        </svg>
+      </span>
+    </span>
   );
 }

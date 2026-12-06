@@ -3219,10 +3219,16 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   // Open Settings as a new tab (or switch to existing one)
   // Optional initialSection parameter to open a specific section (e.g., 'providers')
   // Optional initialSelect to open a specific item's detail (skill/command/agent)
-  // 聊天机器人 is its own page; 'agent' is the retired Settings section id
-  // it used to live under, kept so any stale deep link still lands there.
+  // 聊天机器人 is unified under Plugins Hub ('capabilities' tab, 'bots' category);
+  // keep legacy 'agent' deep links routing seamlessly into Plugins -> Chat Bots.
   const handleOpenBots = useCallback(() => {
-    tabWorkspaceController.open('bots', { title: t('tabs.bots') });
+    tabWorkspaceController.open('capabilities', {
+      title: t('tabs.capabilities'),
+      navigationIntent: {
+        generation: tabWorkspaceController.nextIntentGeneration(),
+        section: 'bots',
+      },
+    });
   }, [t, tabWorkspaceController]);
 
   const handleOpenSettings = useCallback(
@@ -3252,11 +3258,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       officialToolId?: OfficialToolId,
     ) => {
       const resolvedSection: CapabilitySection =
-        initialSection === 'mcp'
-          ? 'mcp'
-          : initialSection === 'plugins'
-            ? 'plugins'
-            : 'skills';
+        initialSection === 'bots'
+          ? 'bots'
+          : initialSection === 'mcp'
+            ? 'mcp'
+            : initialSection === 'plugins'
+              ? 'plugins'
+              : 'skills';
       const hasNavigation = Boolean(
         initialSection || mcpServerId || initialSelect || officialToolId,
       );
