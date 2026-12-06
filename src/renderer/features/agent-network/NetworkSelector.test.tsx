@@ -90,3 +90,21 @@ it("retains the URL but clears enrollment material after a refused join", async 
   );
   expect(calls.accept).not.toHaveBeenCalled();
 });
+
+it("uses semantic status dot tokens for ready, connecting, and offline connections", async () => {
+  const mixedRegistry: NetworkRegistry = {
+    ...registry,
+    connections: [
+      { ...registry.connections[0], snapshot: { ...registry.connections[0].snapshot, state: "ready" } },
+      { ...registry.connections[1], snapshot: { ...registry.connections[1].snapshot, state: "connecting" } },
+      { ...registry.connections[2], snapshot: { ...registry.connections[2].snapshot, state: "disconnected" } },
+    ],
+  };
+  render(<NetworkSelector registry={mixedRegistry} />);
+  fireEvent.click(screen.getByRole("button", { name: "选择网络" }));
+  const items = await screen.findAllByRole("menuitemradio");
+  expect(items[0].querySelector(".rounded-full")).toHaveClass("bg-[var(--success)]");
+  expect(items[0].querySelector(".rounded-full")).not.toHaveClass("bg-emerald-600");
+  expect(items[1].querySelector(".rounded-full")).toHaveClass("bg-[var(--status-running)]");
+  expect(items[2].querySelector(".rounded-full")).toHaveClass("bg-[var(--ink-subtle)]");
+});

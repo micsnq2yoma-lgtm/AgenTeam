@@ -40,7 +40,7 @@ function cronStatusText(status: string, tTask: TaskT): string {
 }
 
 function cronStatusDotColor(status: string): string {
-  if (status === 'running') return 'var(--success)';
+  if (status === 'running') return 'var(--status-running)';
   return 'var(--ink-subtle)';
 }
 

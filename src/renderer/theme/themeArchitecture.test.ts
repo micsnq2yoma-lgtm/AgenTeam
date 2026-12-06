@@ -290,7 +290,6 @@ describe('Theme architecture guardrails', () => {
 
     for (const primaryAction of [
       'src/renderer/components/chat-input/SimpleChatInput.tsx',
-      'src/renderer/components/task-center/ThoughtInput.tsx',
       'src/renderer/components/task-center/editors/PanelChrome.tsx',
     ]) {
       const contents = source(primaryAction);

@@ -102,4 +102,15 @@ describe('MCP status and explicit retry', () => {
     expect(screen.getByRole('button', { name: '重试连接' })).toBeEnabled();
     expect(screen.getAllByRole('status')).toHaveLength(1);
   });
+
+  it('uses semantic status dot tokens instead of hardcoded Tailwind colors', () => {
+    const view = render(notice());
+    const warningDot = view.container.querySelector('.rounded-full');
+    expect(warningDot).toHaveClass('bg-[var(--warning)]');
+    expect(warningDot).not.toHaveClass('bg-amber-500');
+
+    view.rerender(notice({ server: { ...failed, state: 'stopped' } }));
+    const stoppedDot = view.container.querySelector('.rounded-full');
+    expect(stoppedDot).toHaveClass('bg-[var(--ink-muted)]');
+  });
 });

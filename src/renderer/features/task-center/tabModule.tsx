@@ -4,7 +4,6 @@ import type { TaskCenterSearchIntent, TaskCenterTab } from '@/features/task-cent
 import type { TabModuleDefinition } from '@/tab-workspace/contracts';
 import { PAGE_FALLBACK } from '@/tab-workspace/PageFallback';
 import type { PendingAppRoute } from '@/../shared/appRoute';
-import type { RecordingSnapshot, RecordingSourceSelection } from '@/../shared/types/record';
 
 const TaskCenter = lazy(() => import('@/pages/TaskCenter'));
 
@@ -18,9 +17,6 @@ export interface TaskCenterOpenIntent {
 }
 
 export interface TaskCenterRenderBinding {
-  activeRecordingSnapshot: RecordingSnapshot | null;
-  onStartRecording: (tabId: string, selection: RecordingSourceSelection) => Promise<void>;
-  onOpenRecord: (recordId: string, mediaMs?: number, activeRecording?: boolean) => void;
   onSearchIntentConsumed: (tabId: string, generation: number) => void;
   onRouteConsumed: (tabId: string, generation: number) => void;
 }
@@ -54,9 +50,6 @@ const TaskCenterTabRenderer = memo(function TaskCenterTabRenderer({
         currentSessionId={tab.currentSessionId}
         pendingRoute={tab.routeIntent ?? null}
         onRouteConsumed={(generation) => binding.onRouteConsumed(tab.id, generation)}
-        activeRecordingSnapshot={binding.activeRecordingSnapshot}
-        onStartRecording={(selection) => binding.onStartRecording(tab.id, selection)}
-        onOpenRecord={binding.onOpenRecord}
       />
     </Suspense>
   );

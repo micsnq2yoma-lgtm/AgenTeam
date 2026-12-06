@@ -85,9 +85,9 @@ export default function CronTaskStatusBar({
         <span className="relative shrink-0">
           <TimerIcon className={`h-4 w-4 text-[var(--heartbeat)] ${mode === 'stopped' ? 'opacity-60' : ''}`} />
           {mode === 'executing' && (
-            <span className="absolute -right-0.5 -top-0.5 h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--heartbeat)] opacity-40" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--heartbeat)]" />
+            <span className="absolute -right-0.5 -top-0.5 h-2 w-2" data-cron-running-indicator>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--status-running)] opacity-40" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--status-running)]" />
             </span>
           )}
         </span>

@@ -128,9 +128,9 @@ function GoalRuntimeStatusBar({
         <span className="relative shrink-0">
           <FlagIcon className="h-4 w-4" style={{ color }} />
           {isExecuting && !terminal && (
-            <span className="absolute -right-0.5 -top-0.5 h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-40" style={{ backgroundColor: color }} />
-              <span className="relative inline-flex h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+            <span className="absolute -right-0.5 -top-0.5 h-2 w-2" data-goal-running-indicator>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--status-running)] opacity-40" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--status-running)]" />
             </span>
           )}
         </span>

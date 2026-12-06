@@ -201,9 +201,11 @@ export default function AgentChannelsSection({
                 : chStatus?.status === 'error' ? t('agentSettings.channelDetail.statusError')
               : t('agentSettings.channelDetail.statusStopped');
             const isHealthyOnline = !setupIncomplete && chStatus?.status === 'online';
+            const isConnectingStatus = !isAwaitingQr && !setupIncomplete && chStatus?.status === 'connecting';
             const isWarningStatus = isAwaitingQr || setupIncomplete || chStatus?.status === 'connecting';
             const isErrorStatus = chStatus?.status === 'error';
             const statusDotClass = isHealthyOnline ? 'bg-[var(--success)]'
+              : isConnectingStatus ? 'bg-[var(--status-running)]'
               : isWarningStatus ? 'bg-[var(--warning)]'
               : isErrorStatus ? 'bg-[var(--error)]'
               : 'bg-[var(--ink-subtle)]';

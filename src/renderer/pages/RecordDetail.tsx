@@ -1653,9 +1653,11 @@ export default function RecordDetail({
             captureStatus === 'failed' ||
             transcriptionStatus === 'failed' || completedTranscriptionFailed
           ? 'bg-[var(--error)]'
-          : ownsCaptureSlot || processingSavedAudio
-            ? 'bg-[var(--warning)]'
-            : 'bg-[var(--success)]';
+          : processingSavedAudio
+            ? 'bg-[var(--status-running)]'
+            : ownsCaptureSlot
+              ? 'bg-[var(--warning)]'
+              : 'bg-[var(--success)]';
   const playbackDurationMs = record?.audio?.mediaDurationMs ?? 0;
   const playbackPercent = Math.min(
     100,

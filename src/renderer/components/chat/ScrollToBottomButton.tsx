@@ -44,7 +44,7 @@ const ScrollToBottomButton = memo(function ScrollToBottomButton({
           <span
             data-scroll-to-bottom-streaming-dot
             aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--paper-elevated)]"
+            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--status-running)] ring-2 ring-[var(--paper-elevated)]"
           />
         )}
       </button>

@@ -79,8 +79,8 @@ export function TaskListRow(props: TaskListRowProps) {
             data-task-running-indicator
             aria-hidden="true"
           >
-            <span className="absolute inset-0 rounded-full bg-[var(--success)]" />
-            <span className="absolute inset-0 animate-[tab-dot-pulse_1.6s_cubic-bezier(.22,.61,.36,1)_infinite] rounded-full bg-[var(--success)] motion-reduce:animate-none" />
+            <span className="absolute inset-0 rounded-full bg-[var(--status-running)]" />
+            <span className="absolute inset-0 animate-[tab-dot-pulse_1.6s_cubic-bezier(.22,.61,.36,1)_infinite] rounded-full bg-[var(--status-running)] motion-reduce:animate-none" />
           </span>
         )}
       </div>

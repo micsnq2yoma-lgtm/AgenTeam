@@ -1179,13 +1179,13 @@ export default function ChannelWizard({
                                 <img src={qrImageUrl} alt={t('agentSettings.channelWizard.qr.scanAlt')} className="h-48 w-48 rounded-xl" />
                             )}
                             {qrStatus === 'connected' && (
-                                <div className="flex h-48 w-48 items-center justify-center rounded-xl bg-[var(--accent-success-subtle)]">
-                                    <CheckIcon className="h-12 w-12 text-[var(--accent-success)]" />
+                                <div className="flex h-48 w-48 items-center justify-center rounded-xl bg-[var(--success-bg)]">
+                                    <CheckIcon className="h-12 w-12 text-[var(--success)]" />
                                 </div>
                             )}
                             {qrStatus === 'error' && (
                                 <div className="flex h-48 w-48 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--paper-inset)]">
-                                    <p className="text-sm text-[var(--accent-danger)]">{t('agentSettings.channelWizard.qr.failed')}</p>
+                                    <p className="text-sm text-[var(--error)]">{t('agentSettings.channelWizard.qr.failed')}</p>
                                     <button
                                         onClick={() => { void startQrLogin(); }}
                                         className="rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"

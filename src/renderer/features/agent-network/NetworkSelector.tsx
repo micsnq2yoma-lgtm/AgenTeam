@@ -91,7 +91,13 @@ function NetworkSwitcher({ registry }: { registry: NetworkRegistry }) {
               }}
             >
               <span
-                className={`h-2 w-2 shrink-0 rounded-full ${c.snapshot.state === "ready" && !c.removing ? "bg-emerald-600" : "bg-[var(--ink-subtle)]"}`}
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  c.snapshot.state === "ready" && !c.removing
+                    ? "bg-[var(--success)]"
+                    : c.snapshot.state === "connecting" && !c.removing
+                      ? "bg-[var(--status-running)]"
+                      : "bg-[var(--ink-subtle)]"
+                }`}
               />
               <span className="min-w-0 flex-1 truncate">
                 {c.name}

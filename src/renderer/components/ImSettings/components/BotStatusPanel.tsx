@@ -8,7 +8,7 @@ export default function BotStatusPanel({ status }: { status: ImBotStatus | null 
 
     const dotColor = {
         online: 'bg-[var(--success)]',
-        connecting: 'bg-[var(--warning)]',
+        connecting: 'bg-[var(--status-running)]',
         error: 'bg-[var(--error)]',
         stopped: 'bg-[var(--ink-subtle)]',
     }[status.status];

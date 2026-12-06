@@ -715,6 +715,9 @@ export default function ChannelDetailView({
         : botStatus?.status === 'online' ? 'var(--success)'
         : botStatus?.status === 'error' ? 'var(--error)'
         : 'var(--ink-subtle)';
+    const statusDotColor = botStatus?.status === 'connecting'
+        ? 'var(--status-running)'
+        : statusColor;
     const uptimeText = botStatus && botStatus.uptimeSeconds > 0
         ? (botStatus.uptimeSeconds >= 3600
             ? `${Math.floor(botStatus.uptimeSeconds / 3600)}h`
@@ -738,7 +741,7 @@ export default function ChannelDetailView({
                                 {resolveChannelDisplayName(channel, botStatus, platformLabel)}
                             </h2>
                             <div className="flex items-center gap-1.5">
-                                <div className="h-1.5 w-1.5 rounded-full" style={{ background: statusColor }} />
+                                <div className="h-1.5 w-1.5 rounded-full" style={{ background: statusDotColor }} />
                                 <span className="text-xs" style={{ color: statusColor }}>{statusText}</span>
                             </div>
                             {uptimeText && (
@@ -1104,7 +1107,7 @@ export default function ChannelDetailView({
                                             return (
                                                 <>
                                                     <div className="flex items-center gap-2">
-                                                        <span className="h-2 w-2 rounded-full bg-[var(--accent-success)]" />
+                                                        <span className="h-2 w-2 rounded-full bg-[var(--success)]" />
                                                         <span className="text-sm font-medium text-[var(--ink)]">{t('agentSettings.channelDetail.loggedIn')}</span>
                                                     </div>
                                                     <p className="text-xs text-[var(--ink-muted)] font-mono">{savedAccountId}</p>
@@ -1135,7 +1138,7 @@ export default function ChannelDetailView({
                                         </div>
                                     )}
                                     {qrStatus === 'connected' && (
-                                        <p className="text-sm font-medium text-[var(--accent-success)]">{t('agentSettings.channelDetail.loginSuccess')}</p>
+                                        <p className="text-sm font-medium text-[var(--success)]">{t('agentSettings.channelDetail.loginSuccess')}</p>
                                     )}
                                     {qrStatus === 'error' && (
                                         <button

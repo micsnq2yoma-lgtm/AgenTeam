@@ -1,31 +1,12 @@
 // TaskStatusBadge — precise lifecycle state shown in Task Detail.
 //
-// Rewired to match the v0.1.69 mockup:
-//   - running          → success (green)   — 进行中 (green + leading dot
-//                                            = "actively in the pipeline".
-//                                            The dot is what separates it
-//                                            from `done` below, which
-//                                            reuses the same green palette
-//                                            but without a dot)
-//   - verifying        → accent-warm       — 验收中 (orange, matches the
-//                                            mockup's "verifying" chip —
-//                                            not info, because verifying
-//                                            is AI self-checking, which
-//                                            is conceptually closer to a
-//                                            warm "attention" state than
-//                                            the cool "working" state)
-//   - done             → success (green, no dot) — 已完成
-//   - blocked          → warning (yellow)  — 已阻塞 (NOT error-red; the
-//                                            mockup uses warning for
-//                                            blocked because it's
-//                                            "stuck, needs you" not "failed")
-//   - stopped/archived → muted default
-//   - todo             → muted default     — no latent-styling trick;
-//                                            the left category chip
-//                                            already carries the mode
-//                                            distinction so todo cards
-//                                            don't need an extra visual
-//                                            downgrade
+// Status indicator palette follows DESIGN.md §5.4:
+//   - running / checking → status-running dot (amber gold) on warning surface
+//   - verifying          → accent-warm (warm attention / awaiting verification)
+//   - done               → success (forest green, no dot)
+//   - blocked / stopping → warning (amber warning)
+//   - stop_failed/deleted → error (crimson)
+//   - todo/stopped/archived → neutral muted
 //
 // List/card surfaces use their owning bucket for lifecycle scanning and keep
 // only the execution-category tag. The detail header retains this exact state.
@@ -43,9 +24,9 @@ interface StatusStyle {
 const STATUS_STYLE: Record<TaskStatus, StatusStyle> = {
   todo: { bg: 'bg-[var(--line-strong)]', fg: 'text-[var(--ink-secondary)]' },
   running: {
-    bg: 'bg-[var(--success-bg)]',
-    fg: 'text-[var(--success)]',
-    dot: 'bg-[var(--success)]',
+    bg: 'bg-[var(--warning-bg)]',
+    fg: 'text-[var(--warning)]',
+    dot: 'bg-[var(--status-running)]',
   },
   verifying: {
     bg: 'bg-[var(--accent-warm-subtle)]',
@@ -74,14 +55,14 @@ interface Props {
 
 const EXECUTION_STYLE: Record<TaskExecutionState, StatusStyle> = {
   checking: {
-    bg: 'bg-[var(--accent-soft)]',
-    fg: 'text-[var(--accent)]',
-    dot: 'bg-[var(--accent)]',
+    bg: 'bg-[var(--warning-bg)]',
+    fg: 'text-[var(--warning)]',
+    dot: 'bg-[var(--status-running)]',
   },
   running: {
-    bg: 'bg-[var(--success-bg)]',
-    fg: 'text-[var(--success)]',
-    dot: 'bg-[var(--success)]',
+    bg: 'bg-[var(--warning-bg)]',
+    fg: 'text-[var(--warning)]',
+    dot: 'bg-[var(--status-running)]',
   },
   stopping: {
     bg: 'bg-[var(--warning-bg)]',

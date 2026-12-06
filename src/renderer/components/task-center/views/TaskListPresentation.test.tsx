@@ -40,7 +40,14 @@ describe('Task list presentation', () => {
 
     expect(screen.queryByText('进行中')).not.toBeInTheDocument();
     expect(screen.getByText('周期')).toBeInTheDocument();
-    expect(container.querySelector('[data-task-running-indicator]')).not.toBeNull();
+    const runningIndicator = container.querySelector('[data-task-running-indicator]');
+    expect(runningIndicator).not.toBeNull();
+    const dotLayers = runningIndicator?.querySelectorAll('span') ?? [];
+    expect(dotLayers).toHaveLength(2);
+    for (const layer of dotLayers) {
+      expect(layer).toHaveClass('bg-[var(--status-running)]');
+      expect(layer).not.toHaveClass('bg-[var(--success)]');
+    }
 
     const sessionButton = screen.getByRole('button', { name: '查看会话详情' });
     expect(sessionButton.parentElement).toHaveClass(
