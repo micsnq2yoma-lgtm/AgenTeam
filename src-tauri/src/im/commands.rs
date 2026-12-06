@@ -1124,6 +1124,8 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
                     })?;
                     let health_state = ch.bot_instance.health.get_state().await;
                     let active_sessions = ch.bot_instance.router.lock().await.active_sessions();
+                    let default_session_id =
+                        config_store::read_channel_default_session_id(&agentId, &channelId);
                     return Ok(ChannelStatus {
                         channel_id: channelId,
                         channel_type: ch.bot_instance.config.platform.clone(),
@@ -1138,10 +1140,7 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
                         buffered_messages: health_state.buffered_messages,
                         bind_url: None,
                         bind_code: Some(ch.bot_instance.bind_code.clone()),
-                        default_session_id: config_store::read_channel_default_session_id(
-                            &agentId,
-                            &channelId,
-                        ),
+                        default_session_id,
                     });
                 }
             }

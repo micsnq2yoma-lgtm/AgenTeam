@@ -289,9 +289,11 @@ pub(super) async fn resolve_default_session_for_new_private_peer(
     }
     let occupied_by_other = {
         let router_guard = router.lock().await;
-        router_guard
+        let found = router_guard
             .peer_sessions_iter()
-            .any(|peer| peer.session_key != session_key && peer.session_id == default_session_id)
+            .any(|peer| peer.session_key != session_key && peer.session_id == default_session_id);
+        drop(router_guard);
+        found
     };
     if occupied_by_other {
         ulog_warn!(
@@ -408,11 +410,14 @@ pub(super) async fn rebind_live_peer_session_locked<R: Runtime>(
                 changed: false,
             });
         }
-        let occupied = router
-            .lock()
-            .await
-            .peer_sessions_iter()
-            .any(|peer| peer.session_key != session_key && peer.session_id == info.id);
+        let occupied = {
+            let router_guard = router.lock().await;
+            let found = router_guard
+                .peer_sessions_iter()
+                .any(|peer| peer.session_key != session_key && peer.session_id == info.id);
+            drop(router_guard);
+            found
+        };
         if occupied {
             return Err("该对话已被当前机器人的其他聊天绑定，请先解除或选择其他对话。".to_string());
         }

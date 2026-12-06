@@ -702,9 +702,11 @@ pub(super) async fn ensure_peer_snapshot(
     if target_from_default.is_some() {
         let collision = {
             let router_guard = router.lock().await;
-            router_guard
+            let found = router_guard
                 .peer_sessions_iter()
-                .any(|p| p.session_key != session_key && p.session_id == target)
+                .any(|p| p.session_key != session_key && p.session_id == target);
+            drop(router_guard);
+            found
         };
         if collision {
             ulog_warn!(
