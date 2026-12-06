@@ -31,6 +31,7 @@ import { useImagePreview } from '@/context/ImagePreviewContext';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus, getModelDisplayName } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
+import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
 import { useConfigData } from '@/config/useConfigData';
 import { resolveEnterKeyAction, sendKeyHint } from '@/utils/chatSendKey';
 import SlashCommandMenu, {
@@ -83,7 +84,13 @@ import {
   type FileMentionKind,
   type ParsedFileMention,
 } from './fileMentions';
-import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
+import {
+  MENTION_NO_MATCH_AUTO_HIDE_LENGTH,
+  shouldTerminateMentionQuery,
+  useMentionPicker,
+  type MentionOption,
+  type SessionWorkspaceMeta,
+} from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
 import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
@@ -413,10 +420,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // via @/utils/chatSendKey. Mirrored to a ref so the big handleKeyDown callback
   // reads the latest value without re-binding (its deps are intentionally pinned).
   const { config, projects, managedCodexModelCatalogStatus } = useConfigData();
-  const localWorkspaceIcons = useMemo(() => Object.fromEntries(
-    resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections
-      .map(identity => [identity.agentId, identity.project?.icon]),
-  ), [projects, config.agents]);
+  const { localWorkspaceIcons, sessionWorkspaces } = useMemo(() => {
+    const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
+    const icons = Object.fromEntries(
+      projections.map(identity => [identity.agentId, identity.project?.icon]),
+    );
+    const agentIdByProjectId = new Map<string, string>();
+    for (const identity of projections) {
+      if (identity.projectId) agentIdByProjectId.set(identity.projectId, identity.agentId);
+    }
+    const workspaces: SessionWorkspaceMeta[] = projects.map(project => ({
+      path: project.path,
+      name: (project.displayName || project.name || '').trim() || project.path,
+      agentId: agentIdByProjectId.get(project.id) ?? project.agentId,
+      archived: isProjectArchived(project),
+      visible: isProjectVisibleToUser(project),
+    }));
+    return { localWorkspaceIcons: icons, sessionWorkspaces: workspaces };
+  }, [projects, config.agents]);
   const sendShortcut = config.chatSendShortcut ?? 'enter';
   const sendShortcutRef = useRef(sendShortcut);
   sendShortcutRef.current = sendShortcut;
@@ -638,7 +659,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [atPosition, setAtPosition] = useState<number | null>(null);
-  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath, sessionId);
+  const mentionPicker = useMentionPicker(
+    showFileSearch,
+    fileSearchQuery,
+    workspacePath,
+    sessionId,
+    sessionWorkspaces,
+  );
+  const mentionAutoHidden =
+    mentionPicker.hasNoMatches &&
+    fileSearchQuery.trim().length >= MENTION_NO_MATCH_AUTO_HIDE_LENGTH;
+  const mentionPopoverOpen = showFileSearch && !mentionAutoHidden;
   const chooseMention = (option: MentionOption) => {
     if (option.kind !== 'agent' && option.kind !== 'session') {
       mentionPicker.activateControl(option);
@@ -802,7 +833,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const textarea = textareaRef.current;
     if (textarea && showFileSearch && atPosition !== null && textarea.value[atPosition] === '@') {
       const query = textarea.value.slice(atPosition + 1, textarea.selectionStart);
-      if (!/[\s]/u.test(query)) setFileSearchQuery(query);
+      if (textarea.selectionStart <= atPosition || shouldTerminateMentionQuery(query)) {
+        setShowFileSearch(false);
+        setAtPosition(null);
+      } else {
+        setFileSearchQuery(query);
+      }
     }
   }, [showFileSearch, atPosition, textareaRef]);
 
@@ -1061,14 +1097,18 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
     // Update file search query if @ is active (handles both add and delete)
     if (currentShowFileSearch && currentAtPosition !== null && !isComposingRef.current) {
-      // Check if @ was deleted
-      if (currentAtPosition >= newValue.length || newValue[currentAtPosition] !== '@') {
+      // Check if @ was deleted or caret moved before @
+      if (
+        currentAtPosition >= newValue.length ||
+        newValue[currentAtPosition] !== '@' ||
+        cursorPos <= currentAtPosition
+      ) {
         setShowFileSearch(false);
         setAtPosition(null);
       } else {
         const textAfterAt = newValue.slice(currentAtPosition + 1, cursorPos);
-        // If there's a space or newline after @, close search
-        if (textAfterAt.includes(' ') || textAfterAt.includes('\n')) {
+        // Close mention search on whitespace or sentence-level punctuation
+        if (shouldTerminateMentionQuery(textAfterAt)) {
           setShowFileSearch(false);
           setAtPosition(null);
         } else {
@@ -1367,18 +1407,20 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       }
     }
 
-    if (showFileSearch) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
-      }
-      if (event.key === 'Enter' || event.key === 'Tab') {
-        event.preventDefault(); event.stopPropagation();
-        const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey);
-        if (option) chooseMention(option);
-        return;
-      }
+    if (mentionPopoverOpen) {
       if (event.key === 'Escape') {
         event.preventDefault(); setShowFileSearch(false); setAtPosition(null); textareaRef.current?.focus(); return;
+      }
+      if (mentionPicker.allOptions.length > 0) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          event.preventDefault(); event.stopPropagation();
+          const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey);
+          if (option) chooseMention(option);
+          return;
+        }
       }
     }
 
@@ -1395,7 +1437,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       // 'newline' → fall through, the browser inserts the newline.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
-  }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
+  }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPopoverOpen, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
 
   const fileMentions = useMemo(
     () => parseInputFileMentions(inputValue, knownReferenceKinds),
@@ -1678,11 +1720,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               />
             </div>
 
-            <Popover open={showFileSearch} onClose={() => setShowFileSearch(false)} anchorRef={textareaWrapperRef}
+            <Popover open={mentionPopoverOpen} onClose={() => { setShowFileSearch(false); setAtPosition(null); }} anchorRef={textareaWrapperRef}
               placement="top-start" offset={8} closeOnEscape={false}
-              style={{ height: 'min(32rem, 65vh)', boxShadow: 'var(--shadow-md)' }}
+              style={{ boxShadow: 'var(--shadow-md)' }}
               maxHeight="min(32rem, 65vh)" viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
-              className="flex w-[25.5rem] max-w-[calc(100vw-2rem)] flex-col">
+              className="flex w-[25.5rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
               <MentionPicker localWorkspaceIcons={localWorkspaceIcons} picker={mentionPicker} query={fileSearchQuery} onChoose={chooseMention} onKeyDown={handleKeyDown} />
             </Popover>
 
