@@ -186,8 +186,10 @@
     "cancel": "Cancel"
   },
   "teamOffice": {
-    "title": "Team",
+    "title": "Team Overview",
     "legend": "Status legend",
+    "skinSwitcherLabel": "Switch scene theme",
+    "skinSaveFailed": "Could not switch theme: {{message}}",
     "status": {
       "working": "Working",
       "scheduled": "On schedule",

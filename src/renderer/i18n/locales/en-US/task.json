@@ -81,7 +81,7 @@
     "cloudCancelling": "Cancelling transcription",
     "cloudQuotaRetry": "Quota reached. Retrying at {{time}}.",
     "cloudQuota": "Transcription quota reached",
-    "cloudSpeechNotEnabled": "Cloud transcription is not enabled. Use a local model or join a team.",
+    "cloudSpeechNotEnabled": "Cloud transcription is not enabled. Use a local model or join an organization.",
     "cloudWaiting": "Waiting for the network or team Hub",
     "cloudUploading": "Uploading audio",
     "cloudRecognizing": "Transcribing in the cloud",

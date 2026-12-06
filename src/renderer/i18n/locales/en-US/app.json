@@ -15,7 +15,7 @@
     "unread": "Unread messages",
     "switchTo": "Switch to {{title}}",
     "agentNetwork": "Device Network",
-    "teamOffice": "Agent Team",
+    "teamOffice": "Team Overview",
     "bots": "Chat bots"
   },
   "globalSidebar": {
@@ -36,7 +36,7 @@
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
     "newChat": "New task",
-    "teamOffice": "Agent Team",
+    "teamOffice": "Team Overview",
     "search": "Search",
     "searchBarPlaceholder": "Search tasks",
     "tasks": "Automations",

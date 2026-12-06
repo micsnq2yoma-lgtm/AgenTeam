@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionMetadata } from '@/api/sessionClient';
+import { ToastProvider } from '@/components/Toast';
 import type { Project } from '@/config/types';
 import { i18n } from '@/i18n';
 
@@ -10,10 +11,11 @@ const store = vi.hoisted(() => ({
   sessionTagsMap: new Map(),
   paths: [] as string[][],
   skin: undefined as string | undefined,
+  updateConfig: vi.fn(),
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
-  useConfig: () => ({ config: { teamOfficeSkin: store.skin } }),
+  useConfig: () => ({ config: { teamOfficeSkin: store.skin }, updateConfig: store.updateConfig }),
 }));
 
 vi.mock('@/hooks/useTaskCenterData', () => ({
@@ -43,6 +45,8 @@ beforeEach(async () => {
   store.sessionTagsMap = new Map([['s1', [{ type: 'background' }]]]);
   store.paths = [];
   store.skin = undefined;
+  store.updateConfig.mockReset();
+  store.updateConfig.mockResolvedValue(undefined);
 });
 
 describe('TeamOffice', () => {
@@ -147,5 +151,45 @@ describe('TeamOffice', () => {
       widthSpy.mockRestore();
       heightSpy.mockRestore();
     }
+  });
+
+  it('shows the Team Overview heading and switches scene skin from the header popover', async () => {
+    render(
+      <ToastProvider>
+        <TeamOffice projects={[atmer, app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />
+      </ToastProvider>,
+    );
+
+    expect(screen.getByRole('heading', { name: '团队总览' })).toBeInTheDocument();
+
+    const trigger = document.querySelector('[data-team-office-skin-trigger]') as HTMLButtonElement;
+    expect(trigger).toHaveTextContent(tl('teamOffice.skins.office.name'));
+    fireEvent.click(trigger);
+
+    const menu = document.querySelector('[data-team-office-skin-menu]') as HTMLElement;
+    expect(menu).toBeInTheDocument();
+    expect(within(menu).getByRole('radio', { name: tl('teamOffice.skins.office.name') })).toHaveAttribute('aria-checked', 'true');
+    const starshipOption = within(menu).getByRole('radio', { name: tl('teamOffice.skins.starship.name') });
+    expect(starshipOption).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(starshipOption);
+    await waitFor(() => {
+      expect(store.updateConfig).toHaveBeenCalledWith({ teamOfficeSkin: 'starship' });
+    });
+    expect(document.querySelector('[data-team-office-skin-menu]')).not.toBeInTheDocument();
+  });
+
+  it('shows an error toast when saving the selected scene skin fails', async () => {
+    store.updateConfig.mockRejectedValueOnce(new Error('disk full'));
+    render(
+      <ToastProvider>
+        <TeamOffice projects={[atmer]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />
+      </ToastProvider>,
+    );
+
+    fireEvent.click(document.querySelector('[data-team-office-skin-trigger]')!);
+    fireEvent.click(document.querySelector('[data-team-office-skin-option="court"]')!);
+
+    expect(await screen.findByText(tl('teamOffice.skinSaveFailed', { message: 'disk full' }))).toBeInTheDocument();
   });
 });

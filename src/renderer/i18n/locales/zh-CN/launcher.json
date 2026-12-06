@@ -186,8 +186,10 @@
     "cancel": "取消"
   },
   "teamOffice": {
-    "title": "团队",
+    "title": "团队总览",
     "legend": "状态说明",
+    "skinSwitcherLabel": "切换场景皮肤",
+    "skinSaveFailed": "切换皮肤失败：{{message}}",
     "status": {
       "working": "工作中",
       "scheduled": "定时值守",

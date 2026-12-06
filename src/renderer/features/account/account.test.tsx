@@ -281,7 +281,7 @@ describe('AccountEntry', () => {
     expect(await screen.findByText('需要完成安全校验，请更新客户端后重试')).toBeInTheDocument();
 
     await user.click(sendBtn);
-    expect(await screen.findByText('该手机号或邮箱尚未受邀，请联系团队管理员')).toBeInTheDocument();
+    expect(await screen.findByText('该手机号或邮箱尚未受邀，请联系组织管理员')).toBeInTheDocument();
 
     await user.click(sendBtn);
     expect(await screen.findByText('验证码短信已发送')).toBeInTheDocument();
@@ -322,22 +322,22 @@ describe('AccountEntry', () => {
     await user.click(screen.getByRole('button', { name: '编辑资料' }));
     const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
 
-    expect(within(profileDialog).getByText('团队')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('所属组织')).toBeInTheDocument();
     expect(within(profileDialog).getByText('Acme')).toBeInTheDocument();
 
-    const teamCodeInput = within(profileDialog).getByPlaceholderText('输入团队码');
+    const teamCodeInput = within(profileDialog).getByPlaceholderText('输入组织码');
     const joinBtn = within(profileDialog).getByRole('button', { name: '加入' });
     expect(joinBtn).toBeDisabled();
 
     await user.type(teamCodeInput, 'BAD');
     await user.click(joinBtn);
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_join_team', { code: 'BAD' });
-    expect(await screen.findByText('团队码无效或已过期')).toBeInTheDocument();
+    expect(await screen.findByText('组织码无效或已过期')).toBeInTheDocument();
 
     await user.clear(teamCodeInput);
     await user.type(teamCodeInput, 'DUP');
     await user.click(joinBtn);
-    expect(await screen.findByText('已在该团队中')).toBeInTheDocument();
+    expect(await screen.findByText('已在该组织中')).toBeInTheDocument();
 
     await user.clear(teamCodeInput);
     await user.type(teamCodeInput, 'BETA-2026');
@@ -347,7 +347,7 @@ describe('AccountEntry', () => {
     expect(teamCodeInput).toHaveValue('');
 
     await user.click(within(profileDialog).getByRole('button', { name: '退出 Acme' }));
-    expect(await screen.findByText('确认退出「Acme」？退出后将无法继续同步该团队专属插件与配额。')).toBeInTheDocument();
+    expect(await screen.findByText('确认退出「Acme」？退出后将无法继续同步该组织专属插件与配额。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '退出' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_leave_team', { teamId: 'team-1' });
     await waitFor(() => {
@@ -406,7 +406,7 @@ describe('AccountEntry', () => {
     await user.type(codeInput, '123456');
     await user.click(confirmBtn);
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_delete_account', { kind: 'email', code: '123456' });
-    expect(await screen.findByText('你是团队的唯一所有者，请先移交所有权或解散团队后再注销')).toBeInTheDocument();
+    expect(await screen.findByText('你是组织的唯一所有者，请先移交所有权或解散组织后再注销')).toBeInTheDocument();
 
     await user.click(confirmBtn);
     await waitFor(() => {
