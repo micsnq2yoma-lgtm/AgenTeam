@@ -48,7 +48,7 @@ agenteam model verify <provider-id> --model <model-id> --json
 - MCP 配置变化不会进入已经开始的回合。builtin Session 通常在下一条消息触发必要的配置应用；不要承诺所有变化都只能靠新建 Session。
 - `mcp test` 会启动或连接 server；OAuth start 会打开外部授权，二者都是 active probe。
 - `enabled` 不代表 OAuth token 仍有效。
-- `codex/system-cli` 使用 Codex 自有 MCP；`codex/managed-provider` 可能注入安全兼容的 MyAgents Workspace MCP。先确认 runtimeSource 再选证据。
+- `codex/system-cli` 使用 Codex 自有 MCP；`codex/managed-provider` 可能注入安全兼容的 AgenTeam Workspace MCP。先确认 runtimeSource 再选证据。
 
 ## MCP 取证
 

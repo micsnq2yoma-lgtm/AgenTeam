@@ -1,5 +1,5 @@
 /** Version shared with Rust's SYSTEM_SKILLS_VERSION contract. */
-export const SYSTEM_SKILLS_VERSION = '88';
+export const SYSTEM_SKILLS_VERSION = '89';
 
 /**
  * Canonical Skill names that are part of AgenTeam's always-available runtime
@@ -87,8 +87,41 @@ export function assertKnownProductSystemSkillRequirement(
 
 const REQUIRED_SYSTEM_SKILL_SET = new Set<string>(REQUIRED_SYSTEM_SKILLS);
 
+/**
+ * Product-owned system skills retired after rebrand or workflow consolidation.
+ * Kept in lockstep with `RETIRED_SYSTEM_SKILLS` in `src-tauri/src/commands.rs`
+ * so both Rust startup sync and Node startup seeding/migration share one list.
+ */
+export const RETIRED_SYSTEM_SKILLS = [
+  'myagents-sensor',
+  'task-alignment',
+  'task-implement',
+  'myagents-cli',
+  'myagents-anydoc',
+  'myagents-docs',
+  'myagents-memory-update',
+  'myagents-memory-gardener',
+  'myagents-memory-molt',
+  'myagents-speech-recognition',
+  'myagents-task-alignment',
+  'myagents-task-automation',
+] as const;
+
+export type RetiredSystemSkill = typeof RETIRED_SYSTEM_SKILLS[number];
+
+const RETIRED_SYSTEM_SKILL_SET = new Set<string>(RETIRED_SYSTEM_SKILLS);
+
 export function isRequiredSystemSkill(name: string): name is RequiredSystemSkill {
   return REQUIRED_SYSTEM_SKILL_SET.has(name);
+}
+
+export function isRetiredSystemSkill(name: string): name is RetiredSystemSkill {
+  return RETIRED_SYSTEM_SKILL_SET.has(name.toLowerCase());
+}
+
+export function isLegacyBundledSeedSkipName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return RETIRED_SYSTEM_SKILL_SET.has(lower) || lower.startsWith('myagents-');
 }
 
 /** Canonicalize persisted disabled names so required contracts stay enabled. */
@@ -96,4 +129,53 @@ export function withoutRequiredSystemSkills(names: readonly unknown[]): string[]
   return names.filter((name): name is string => (
     typeof name === 'string' && !isRequiredSystemSkill(name)
   ));
+}
+
+function dedupeSkillNames(
+  names: readonly unknown[],
+  filter: (name: string) => boolean,
+): { list: string[]; changed: boolean } {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  let changed = false;
+  for (const raw of names) {
+    if (typeof raw !== 'string') {
+      changed = true;
+      continue;
+    }
+    if (!filter(raw)) {
+      changed = true;
+      continue;
+    }
+    if (seen.has(raw)) {
+      changed = true;
+      continue;
+    }
+    seen.add(raw);
+    list.push(raw);
+  }
+  return { list, changed };
+}
+
+/**
+ * Deduplicate `seeded` and `disabled` arrays in `skills-config.json` and purge
+ * retired system skill names (while preserving required system skills enabled).
+ */
+export function sanitizeSkillsConfigLists(input: {
+  seeded?: readonly unknown[];
+  disabled?: readonly unknown[];
+}): { seeded: string[]; disabled: string[]; changed: boolean } {
+  const seededResult = dedupeSkillNames(
+    Array.isArray(input.seeded) ? input.seeded : [],
+    (name) => !isRetiredSystemSkill(name) && !name.toLowerCase().startsWith('myagents-'),
+  );
+  const disabledResult = dedupeSkillNames(
+    Array.isArray(input.disabled) ? input.disabled : [],
+    (name) => !isRequiredSystemSkill(name) && !isRetiredSystemSkill(name),
+  );
+  return {
+    seeded: seededResult.list,
+    disabled: disabledResult.list,
+    changed: seededResult.changed || disabledResult.changed,
+  };
 }

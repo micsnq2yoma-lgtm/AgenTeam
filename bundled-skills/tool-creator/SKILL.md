@@ -71,7 +71,7 @@ description: 把用户的可复用需求封装成标准化的 Agent-CLI 工具�
 5. **有界运行时间。** 不准变 daemon。所有网络请求带 `AbortSignal.timeout(...)`；轮询循环必须有次数/时间上限。预期超过 30 秒的操作在 readme 里声明耗时量级。
 6. **产物文件输出绝对路径到 stdout。** 生成的文件落到当前工作区（或用户指定路径），把绝对路径作为结果打印——这是下游（预览、IM 发送）能接住产物的前提。
 7. **readme 子命令返回标准化使用文档。** 固定章节（见第 3 步），未来的 AI 第一次用这个工具前会先跑 `<tool> readme`。
-8. **依赖自检，失败要可行动。** `deps` 里声明的二进制在启动时探测（等效 `which`），缺失则按生死线 3 的错误格式给出安装指引 + 退出码 `3`——Agent 拿到的是"装 ffmpeg：brew install ffmpeg"，不是一个看不懂的崩溃栈。
+8. **依赖自检，失败要可行动。** `deps` 里声明的二进制在启动时探测（Unix 用 `which` / Windows 用 `where`），缺失则按生死线 3 的错误格式给出跨平台安装指引 + 退出码 `3`——Agent 拿到的是"装 ffmpeg：Windows `winget install Gyan.FFmpeg` / macOS `brew install ffmpeg`"，不是一个看不懂的崩溃栈。
 
 ### 三条进阶约定（让工具经得起时间）
 

@@ -15,13 +15,13 @@ const cmd = (name: string, source: SlashCommand['source']): SlashCommand => ({
 describe('filterAndSortCommands', () => {
   it('ranks /goal first, then other builtins, then user skills/commands', () => {
     const input = [
-      cmd('apple-notes', 'skill'),
+      cmd('project-notes', 'skill'),
       cmd('compact', 'builtin'),
-      cmd('bird', 'custom'),
+      cmd('release-notes', 'custom'),
       cmd('goal', 'client'),
     ];
     const out = filterAndSortCommands(input, '');
-    expect(out.map((c) => c.name)).toEqual(['goal', 'compact', 'apple-notes', 'bird']);
+    expect(out.map((c) => c.name)).toEqual(['goal', 'compact', 'project-notes', 'release-notes']);
   });
 
   it('surfaces the builtin /goal when the user types its /loop alias', () => {
@@ -66,12 +66,12 @@ describe('filterAndSortCommands', () => {
 describe('slash command source merging', () => {
   it('preserves project Skill and Command provenance behind product builtins', () => {
     const product = [cmd('compact', 'builtin')];
-    const local = [cmd('apple-notes', 'skill'), cmd('ship-it', 'custom')];
+    const local = [cmd('project-notes', 'skill'), cmd('ship-it', 'custom')];
     const out = mergeLocalSlashCommands(product, local);
 
     expect(out.map(({ name, source }) => ({ name, source }))).toEqual([
       { name: 'compact', source: 'builtin' },
-      { name: 'apple-notes', source: 'skill' },
+      { name: 'project-notes', source: 'skill' },
       { name: 'ship-it', source: 'custom' },
     ]);
   });

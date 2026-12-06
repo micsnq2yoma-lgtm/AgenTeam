@@ -271,14 +271,7 @@ test('bundled workspace templates are committed, clean, and setup-independent', 
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  assert.deepEqual(bundledSkills, [
-    'apple-notes',
-    'apple-reminders',
-    'bird',
-    'github',
-    'peekaboo',
-    'remotion-best-practices',
-  ]);
+  assert.deepEqual(bundledSkills, []);
 
   const pending = [templateRoot];
   while (pending.length > 0) {

@@ -6,9 +6,7 @@ import { normalizeImInbound } from './session-core/channel-context';
 import type { AskUserQuestionAnswers } from '../shared/types/askUserQuestion';
 import {
   appendFileSync,
-  cpSync,
   existsSync,
-  lstatSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -146,8 +144,11 @@ import {
   assertKnownProductSystemSkillRequirement,
   isRequiredSystemSkill,
   type ProductSystemSkillRequirement,
+  sanitizeSkillsConfigLists,
   withoutRequiredSystemSkills,
 } from '../shared/systemSkills';
+import { seedBundledSkillsAt } from './utils/skill-seeding';
+import { listSkillsForApi } from './utils/skills-list';
 import {
   resolveSkillUrl,
 
@@ -529,7 +530,6 @@ import {
   setProjectCapabilityEnabled,
 } from './project-capabilities';
 import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
-import { isManagedSymlink } from './utils/project-user-config-sync';
 import { managementApi } from './utils/management-api-client';
 import { snapshotForOwnedSession, snapshotForImSession } from './utils/session-snapshot';
 import { completePeerProfileSnapshot, resolvePeerProfileBirth, type PeerProfile } from './utils/peer-profile';
@@ -962,7 +962,9 @@ function writeSkillsConfig(config: SkillsConfig): void {
   const configPath = getSkillsConfigPath();
   const dir = dirname(configPath);
   ensureDirSync(dir);
-  config.disabled = withoutRequiredSystemSkills(config.disabled);
+  const sanitized = sanitizeSkillsConfigLists(config);
+  config.seeded = sanitized.seeded;
+  config.disabled = sanitized.disabled;
   // Auto-increment generation on every write — signals Tab Sidecars to re-sync symlinks
   config.generation = (config.generation || 0) + 1;
   const candidate = join(dir, `.skills-config-${randomUUID()}.tmp`);
@@ -1077,100 +1079,25 @@ function seedBundledSkills(): void {
     const bundledDir = resolveBundledSkillsDir();
     if (!bundledDir) {
       console.log('[seed] Bundled skills directory not found, skipping seed');
-      return;
     }
 
-    const config = readSkillsConfig();
     const homeDir = getHomeDirOrNull() || '';
     const userSkillsDir = join(homeDir, '.agenteam', 'skills');
 
-    ensureDirSync(userSkillsDir);
-
-    const bundledFolders = readdirSync(bundledDir, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name);
-
-    let changed = false;
-    for (const folder of bundledFolders) {
-      if (isSystemSkillName(folder)) {
-        // Owned by Rust version gate — skip silently.
-        continue;
-      }
-      const dst = join(userSkillsDir, folder);
-
-      // Detect broken symlinks at dst BEFORE any operation that resolves the
-      // path. Node v24's cpSync C++ implementation calls
-      // `std::filesystem::equivalent(src, dst)` for src/dst equality
-      // detection; on a broken symlink that throws an uncaught C++ exception
-      // (`libc++abi: ... filesystem error: in equivalent: Operation not
-      // supported`) which terminates the entire sidecar — JS try/catch
-      // cannot intercept it. existsSync follows the link and returns false,
-      // hiding the symlink from every guard below, so we must lstat first.
-      // Repro: `node -e 'fs.cpSync("/tmp/src", "/tmp/dangling", {recursive:true})'`
-      // where /tmp/dangling -> /nonexistent. Reported as user crash on v0.2.5
-      // (~/.agenteam/skills/docx pointed at a deleted target).
-      let dstLstat: ReturnType<typeof lstatSync> | null = null;
-      try {
-        dstLstat = lstatSync(dst);
-      } catch {
-        // dst doesn't exist — fall through to seed path
-      }
-      const dstExists = existsSync(dst); // follows symlinks
-      const isBrokenSymlink = dstLstat?.isSymbolicLink() && !dstExists;
-
-      if (isBrokenSymlink) {
-        try {
-          unlinkSync(dst);
-          console.warn(
-            `[seed] Removed broken symlink at ${dst} so the bundled skill can seed`,
-          );
-        } catch (err) {
-          console.warn(
-            `[seed] Failed to remove broken symlink ${dst}, skipping:`,
-            err,
-          );
-          continue;
-        }
-      }
-
-      // Re-seed if marked as seeded but directory was deleted (or was a broken symlink we just cleared)
-      if (config.seeded.includes(folder) && dstExists) continue;
-
-      const src = join(bundledDir, folder);
-      // Packaging guard (issue #321, mirrors Rust cmd_sync_system_skills):
-      // only treat a bundled folder as a seedable skill if it carries a
-      // SKILL.md. An empty / SKILL.md-less source dir is a packaging defect —
-      // seeding it would copy an empty directory that every SKILL.md-gated
-      // scanner (Settings panel, slash picker, SDK runtime) ignores, and
-      // marking it `seeded` would freeze that broken state so a corrected
-      // bundle never re-seeds. Skip without marking seeded → retries next launch.
-      if (!existsSync(join(src, 'SKILL.md'))) {
-        console.warn(
-          `[seed] Bundled skill incomplete (no SKILL.md), skipping: ${folder}`,
-        );
-        continue;
-      }
-      // Skip if destination already exists (don't overwrite user's custom content)
-      if (dstExists) {
-        config.seeded.push(folder);
-        changed = true;
-        console.log(`[seed] Skipped existing folder: ${folder}`);
-        continue;
-      }
-      try {
-        cpSync(src, dst, { recursive: true });
-        console.log(`[seed] Seeded skill: ${folder}`);
-      } catch (err) {
-        console.warn(`[seed] Failed to seed skill ${folder}:`, err);
-        continue;
-      }
-
-      config.seeded.push(folder);
-      changed = true;
+    const result = seedBundledSkillsAt({
+      bundledDir,
+      userSkillsDir,
+      readConfig: readSkillsConfig,
+      writeConfig: writeSkillsConfig,
+      isSystemSkill: isSystemSkillName,
+    });
+    if (result.skippedRetired.length > 0) {
+      console.log(
+        `[seed] Skipped retired legacy bundled skills: ${result.skippedRetired.join(', ')}`,
+      );
     }
-
-    if (changed) {
-      writeSkillsConfig(config);
+    if (result.configSanitized) {
+      console.log('[seed] Sanitized skills-config.json seeded/disabled lists');
     }
   } catch (err) {
     console.error('[seed] Error seeding bundled skills:', err);
@@ -6686,7 +6613,6 @@ async function main() {
           const queryAgentDir = url.searchParams.get('agentDir');
           const { skillsDir: effectiveSkillsDir } =
             getProjectBaseDirs(queryAgentDir);
-          const skillsConfigForList = readSkillsConfig();
           const workspacePathForList = queryAgentDir || currentAgentDir;
           const projectCapabilityEnabled = new Map<string, boolean>();
           if ((scope === 'all' || scope === 'project') && workspacePathForList) {
@@ -6702,88 +6628,17 @@ async function main() {
                   rootPath: userSkillsBaseDir,
                 })
               : null;
-          const skills: Array<{
-            name: string;
-            description: string;
-            scope: 'user' | 'project';
-            path: string;
-            folderName: string;
-            author?: string;
-            systemOwned: boolean;
-            required: boolean;
-            enabled: boolean;
-          }> = [];
-
-          const scanSkills = (dir: string, scopeType: 'user' | 'project') => {
-            if (!dir || !existsSync(dir)) return;
-            try {
-              const folders = readdirSync(dir, { withFileTypes: true });
-              for (const folder of folders) {
-                const folderPath = join(dir, folder.name);
-                if (
-                  scopeType === 'project' &&
-                  isManagedSymlink(folderPath, userSkillsBaseDir)
-                ) {
-                  continue;
-                }
-                // isDirEntry follows symlinks + Windows junctions (issue #104).
-                if (!isDirEntry(folder, folderPath)) continue;
-                const skillMdPath = join(folderPath, 'SKILL.md');
-                if (!existsSync(skillMdPath)) continue;
-
-                const content = readFileSync(skillMdPath, 'utf-8');
-                const { name, description, author } =
-                  parseSkillFrontmatter(content);
-                const systemOwned =
-                  scopeType === 'user' && isSystemSkillName(folder.name);
-                const required =
-                  scopeType === 'user' && isRequiredSystemSkill(folder.name);
-                skills.push({
-                  name: name || folder.name,
-                  description: description || '',
-                  scope: scopeType,
-                  path: skillMdPath,
-                  folderName: folder.name,
-                  author,
-                  systemOwned,
-                  required,
-                  enabled: scopeType === 'project'
-                    ? projectCapabilityEnabled.get(folder.name) === true
-                    : required || !skillsConfigForList.disabled.includes(folder.name),
-                });
-              }
-            } catch (scanError) {
-              console.warn(
-                `[api/skills] Error scanning ${scopeType} skills:`,
-                scanError,
-              );
-            }
-          };
-
           const resolvedProjectSkillsDir =
             effectiveSkillsDir || projectSkillsBaseDir;
-          if (
-            (scope === 'all' || scope === 'project') &&
-            resolvedProjectSkillsDir
-          ) {
-            scanSkills(resolvedProjectSkillsDir, 'project');
-          }
-          if (scope === 'all' || scope === 'user') {
-            for (const entry of globalSkillInventory?.entries ?? []) {
-              const systemOwned = isSystemSkillName(entry.folderName);
-              skills.push({
-                name: entry.name,
-                description: entry.description,
-                scope: 'user',
-                path: entry.skillPath,
-                folderName: entry.folderName,
-                ...(entry.author ? { author: entry.author } : {}),
-                systemOwned,
-                required: entry.required,
-                enabled: entry.enabledForProjection,
-              });
-            }
-          }
+          const skills = listSkillsForApi({
+            scope,
+            workspacePath: workspacePathForList,
+            projectSkillsDir: resolvedProjectSkillsDir,
+            userSkillsBaseDir,
+            globalSkillInventory,
+            projectCapabilityEnabled,
+            isSystemSkill: isSystemSkillName,
+          });
 
           return jsonResponse({
             success: true,
@@ -11652,6 +11507,31 @@ description: >
             console.log(
               `[migration] Runtime bindings: agents=${agentResult.migratedAgents} channels=${agentResult.migratedChannels} incompatibleAgents=${agentResult.incompatibleAgentIds.length} incompatibleChannels=${agentResult.incompatibleChannelIds.length} sessions=${sessionResult.migratedSessions} incompatibleSessions=${sessionResult.incompatibleSessions}`,
             );
+            try {
+              const { cleanupLegacySkillsAndWorkspaces } = await import(
+                './migrations/cleanup-legacy-skills'
+              );
+              const legacyCleanup = cleanupLegacySkillsAndWorkspaces({
+                bundledSkillsDir: resolveBundledSkillsDir(),
+              });
+              if (
+                legacyCleanup.removedGlobalRetiredSkills.length > 0
+                || legacyCleanup.skillsConfigSanitized
+                || legacyCleanup.removedWorkspaceRetiredLinks.length > 0
+                || legacyCleanup.removedUnmodifiedTemplateSkills.length > 0
+                || legacyCleanup.refreshedHatchPet
+                || legacyCleanup.renamedDiagnosticProjects > 0
+              ) {
+                console.log(
+                  `[migration] Legacy skills cleanup: globalRetired=${legacyCleanup.removedGlobalRetiredSkills.length} configSanitized=${legacyCleanup.skillsConfigSanitized} retiredLinks=${legacyCleanup.removedWorkspaceRetiredLinks.length} unmodifiedTemplates=${legacyCleanup.removedUnmodifiedTemplateSkills.length} preservedTemplates=${legacyCleanup.preservedModifiedTemplateSkills.length} refreshedHatchPet=${legacyCleanup.refreshedHatchPet} renamedDiagnostic=${legacyCleanup.renamedDiagnosticProjects}`,
+                );
+              }
+            } catch (err) {
+              console.warn(
+                '[migration] Legacy skills cleanup failed (non-fatal):',
+                err instanceof Error ? err.message : String(err),
+              );
+            }
             emitDeferredPhaseDone('cleanup');
           },
         },

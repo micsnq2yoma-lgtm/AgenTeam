@@ -117,7 +117,7 @@ export function trySyncProjectUserConfigFiles(
  *
  * This is the shared disk bridge used by builtin Claude SDK sessions and
  * external runtimes that want to consume the same AgenTeam-managed project
- * protocol. It only mutates symlinks that point back into ~/.myagents and
+ * protocol. It only mutates symlinks that point back into ~/.agenteam and
  * never overwrites real project skill/command entries.
  */
 export function syncProjectUserConfigFiles(

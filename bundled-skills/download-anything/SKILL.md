@@ -22,20 +22,26 @@ Find it. Download it. Any resource, any format.
 ## Toolkit
 
 ```bash
-# Install all tools at once
+# macOS / Linux: install all tools at once
 bash scripts/install-toolkit.sh
 ```
 
-| Tool | Install | Purpose |
-|------|---------|---------|
-| `yt-dlp` | `brew install yt-dlp` | Video/audio from 1800+ sites |
-| `aria2c` | `brew install aria2` | Multi-thread downloads, torrents |
-| `gallery-dl` | `pip3 install gallery-dl` | Batch image/media, 170+ sites |
-| `spotdl` | `pip3 install spotdl` | Spotify playlists → local files |
-| `wget` | `brew install wget` | Recursive downloads, site mirroring |
-| `curl` | pre-installed | HTTP requests, API calls |
-| `ffmpeg` | `brew install ffmpeg` | Media conversion |
-| `jq` | `brew install jq` | JSON parsing for automation |
+```powershell
+# Windows (PowerShell): install core CLI tools via winget + pip
+winget install yt-dlp.yt-dlp aria2.aria2 Gyan.FFmpeg jqlang.jq
+python -m pip install -U gallery-dl spotdl
+```
+
+| Tool | macOS / Linux | Windows | Purpose |
+|------|---------------|---------|---------|
+| `yt-dlp` | `brew install yt-dlp` | `winget install yt-dlp.yt-dlp` | Video/audio from 1800+ sites |
+| `aria2c` | `brew install aria2` | `winget install aria2.aria2` | Multi-thread downloads, torrents |
+| `gallery-dl` | `pip3 install gallery-dl` | `python -m pip install gallery-dl` | Batch image/media, 170+ sites |
+| `spotdl` | `pip3 install spotdl` | `python -m pip install spotdl` | Spotify playlists → local files |
+| `wget` | `brew install wget` | `winget install JernejSimoncic.Wget` (or `curl.exe` / `Invoke-WebRequest`) | Recursive downloads, site mirroring |
+| `curl` | pre-installed | pre-installed (`curl.exe`) | HTTP requests, API calls |
+| `ffmpeg` | `brew install ffmpeg` | `winget install Gyan.FFmpeg` | Media conversion |
+| `jq` | `brew install jq` | `winget install jqlang.jq` | JSON parsing for automation |
 
 ## Decision Tree
 

@@ -1011,7 +1011,7 @@ pub fn cmd_copy_folder_to_templates(
 
 // ============= Admin Agent Sync =============
 
-const ADMIN_AGENT_VERSION: &str = "32";
+const ADMIN_AGENT_VERSION: &str = "33";
 
 /// Helper-bundled paths (relative to `~/.agenteam/`) that previous versions
 /// shipped but that have since been retired.
@@ -1129,7 +1129,7 @@ fn sync_admin_agent_blocking<R: Runtime>(app_handle: AppHandle<R>) -> Result<boo
 // matching exclusion list in src/server/index.ts::seedBundledSkills
 // MUST be kept in sync (comment there points back here).
 
-const SYSTEM_SKILLS_VERSION: &str = "88";
+const SYSTEM_SKILLS_VERSION: &str = "89";
 
 /// One process-wide transaction owner for the versioned system-skill
 /// snapshot. Startup automation and ConfigProvider may request convergence at
@@ -1713,7 +1713,7 @@ mod system_skills_tests {
 
     #[test]
     fn system_skill_version_keeps_cuse_and_product_skills_aligned() {
-        assert_eq!(SYSTEM_SKILLS_VERSION, "88");
+        assert_eq!(SYSTEM_SKILLS_VERSION, "89");
         assert!(SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(!REQUIRED_SYSTEM_SKILLS.contains(&"agenteam-capability-finder"));
         assert!(SYSTEM_SKILLS.contains(&"cuse"));
@@ -1963,7 +1963,7 @@ mod system_skills_tests {
 
     #[test]
     fn helper_routes_product_knowledge_diagnosis_and_tool_install() {
-        assert_eq!(ADMIN_AGENT_VERSION, "32");
+        assert_eq!(ADMIN_AGENT_VERSION, "33");
         let helper = include_str!("../../bundled-agents/agenteam_helper/CLAUDE.md");
         let support =
             include_str!("../../bundled-agents/agenteam_helper/.claude/skills/support/SKILL.md");
@@ -2062,6 +2062,23 @@ mod system_skills_tests {
             "export const SYSTEM_SKILLS_VERSION = '{}';",
             SYSTEM_SKILLS_VERSION
         )));
+
+        let retired_body = shared_contract
+            .split_once("export const RETIRED_SYSTEM_SKILLS = [")
+            .expect("TS RETIRED_SYSTEM_SKILLS declaration")
+            .1
+            .split_once("] as const;")
+            .expect("TS RETIRED_SYSTEM_SKILLS terminator")
+            .0;
+        let ts_retired: Vec<&str> = retired_body
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                let rest = line.strip_prefix('\'')?;
+                rest.split_once('\'').map(|(name, _)| name)
+            })
+            .collect();
+        assert_eq!(ts_retired, RETIRED_SYSTEM_SKILLS);
     }
 
     #[test]
@@ -2659,7 +2676,7 @@ mod path_safety_crosscheck_tests {
 }
 
 /// Read a workspace text file. Returns content if exists, null if not.
-/// Bypasses Tauri fs plugin scope (which only covers ~/.myagents).
+/// Bypasses Tauri fs plugin scope (which only covers ~/.agenteam).
 #[tauri::command]
 pub async fn cmd_read_workspace_file(path: String) -> Result<Option<String>, String> {
     let resolved = validate_file_path(&path)?;
@@ -2671,7 +2688,7 @@ pub async fn cmd_read_workspace_file(path: String) -> Result<Option<String>, Str
 }
 
 /// Write content to a workspace text file, creating parent directories if needed.
-/// Bypasses Tauri fs plugin scope (which only covers ~/.myagents).
+/// Bypasses Tauri fs plugin scope (which only covers ~/.agenteam).
 #[tauri::command]
 pub async fn cmd_write_workspace_file(path: String, content: String) -> Result<(), String> {
     let resolved = validate_file_path(&path)?;
@@ -2686,7 +2703,7 @@ pub async fn cmd_write_workspace_file(path: String, content: String) -> Result<(
 }
 
 /// Delete a workspace file. Returns true if deleted, false if not found.
-/// Bypasses Tauri fs plugin scope (which only covers ~/.myagents).
+/// Bypasses Tauri fs plugin scope (which only covers ~/.agenteam).
 #[tauri::command]
 pub async fn cmd_delete_workspace_file(path: String) -> Result<bool, String> {
     let resolved = validate_file_path(&path)?;

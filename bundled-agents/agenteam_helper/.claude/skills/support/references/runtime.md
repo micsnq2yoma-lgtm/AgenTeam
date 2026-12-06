@@ -11,7 +11,7 @@
 - `managed-provider`：由 Provider 管理的 Runtime，典型是 `codex-sub`，由 Provider readiness 与 Managed Codex 状态控制。
 - `codex/system-cli` 与 `codex/managed-provider` 都显示 `runtime=codex`，但登录、Runtime Home、MCP、版本和恢复身份不同；必须保留 `runtimeSource`。
 - system-cli Codex 的 MCP 由 Codex 自己管理，AgenTeam 不把 Workspace MCP 注入其中。
-- managed-provider Codex 启动 app-server 时，会尝试注入当前 Workspace 中安全且兼容的 MyAgents MCP；builtin/in-process、不支持的传输或不安全配置会被跳过。因此“Codex MCP 都与 MyAgents 无关”只适用于 system-cli。
+- managed-provider Codex 启动 app-server 时，会尝试注入当前 Workspace 中安全且兼容的 AgenTeam MCP；builtin/in-process、不支持的传输或不安全配置会被跳过。因此“Codex MCP 都与 AgenTeam 无关”只适用于 system-cli。
 - 不同 Runtime 动态声明自己的 model 与 permission mode，不能套用 builtin 值域。
 - 外部 Runtime 的 env/proxy/PATH 可能与交互式终端不同，`codex --version` 只能证明终端路径的一小段。
 
@@ -48,7 +48,7 @@ agenteam runtime diagnose codex --workspacePath <absolute-workspace-path> --json
 - managed-provider 不健康：查 `[managed-codex]`、订阅状态、Provider readiness 与 `runtimeSource=managed-provider`，不要要求用户修系统 Codex Home。
 - system-cli MCP/apps 异常：看 `runtime diagnose` 的 Codex 自有状态。
 - managed-provider MCP 缺失：先确认它是否属于允许注入的 Workspace MCP，再查 app-server 启动参数与 skip 原因；不能笼统归因给 Codex 自有配置。
-- `effectiveEnv.proxyPolicy=terminal` 但 proxy 为空：说明探测到的终端环境没有这些变量，不足以证明 MyAgents 漏注入。
+- `effectiveEnv.proxyPolicy=terminal` 但 proxy 为空：说明探测到的终端环境没有这些变量，不足以证明 AgenTeam 漏注入。
 - `No conversation found` / 空成功：保留 Session runtime identity，转 `session-sidecar.md` 查错误恢复或分流。
 
 ## 修复边界

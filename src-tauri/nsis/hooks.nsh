@@ -19,6 +19,27 @@
   agenteam_node_runtime_removed:
 !macroend
 
+; Replace app-owned immutable resource trees wholesale on overlay upgrades so
+; retired bundled skills, helper files, or workspace templates never survive
+; inside $INSTDIR and get re-seeded after upgrade. These directories belong
+; strictly to the installer, never to user data.
+!macro _AGENTEAM_REMOVE_BUNDLED_RESOURCE_DIR DIRNAME LABEL
+  IfFileExists "$INSTDIR\${DIRNAME}" 0 agenteam_removed_${LABEL}
+  DetailPrint "Removing previous bundled ${DIRNAME}..."
+  ClearErrors
+  RMDir /r "$INSTDIR\${DIRNAME}"
+  IfErrors 0 agenteam_removed_${LABEL}
+    SetErrorLevel 2
+    Abort "Unable to remove bundled ${DIRNAME}. Close processes using this installation and run the installer again."
+  agenteam_removed_${LABEL}:
+!macroend
+
+!macro _AGENTEAM_REMOVE_BUNDLED_RESOURCES
+  !insertmacro _AGENTEAM_REMOVE_BUNDLED_RESOURCE_DIR "bundled-skills" "skills"
+  !insertmacro _AGENTEAM_REMOVE_BUNDLED_RESOURCE_DIR "bundled-agents" "agents"
+  !insertmacro _AGENTEAM_REMOVE_BUNDLED_RESOURCE_DIR "bundled-workspaces" "workspaces"
+!macroend
+
 ; Stop processes backed by binaries inside this installation.
 !macro _AGENTEAM_KILL_PROCESSES
   DetailPrint "Cleaning up ${PRODUCTNAME} background processes..."
@@ -36,6 +57,7 @@
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro _AGENTEAM_KILL_PROCESSES
   !insertmacro _AGENTEAM_REMOVE_NODE_RUNTIME
+  !insertmacro _AGENTEAM_REMOVE_BUNDLED_RESOURCES
 
   ; Legacy cleanup: remove orphaned bun.exe from pre-0.2.0 installs (Bun→Node migration,
   ; v0.2.0). Recent builds bundle Node, not Bun; this just sweeps any ancient leftover.
@@ -46,6 +68,7 @@
   ; Kill all AgenTeam processes before uninstall (same file-lock issue as update)
   !insertmacro _AGENTEAM_KILL_PROCESSES
   !insertmacro _AGENTEAM_REMOVE_NODE_RUNTIME
+  !insertmacro _AGENTEAM_REMOVE_BUNDLED_RESOURCES
 
   ; Legacy cleanup: remove orphaned bun.exe from pre-0.2.0 installs so it doesn't
   ; survive uninstall (the NSIS uninstaller only tracks files it installed).
