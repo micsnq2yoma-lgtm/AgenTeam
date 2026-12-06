@@ -135,6 +135,10 @@ describe('AccountEntry', () => {
     expect(onOpenSurface).toHaveBeenCalledOnce();
     const dialog = await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' });
     expect(dialog).toBeInTheDocument();
+    const logo = dialog.querySelector('img');
+    expect(logo).toBeInTheDocument();
+    expect(logo).toHaveClass('object-contain');
+    expect(logo).not.toHaveClass('rounded-lg');
     expect(within(dialog).queryByText('不离开当前页面，使用验证码快速登录')).not.toBeInTheDocument();
     expect(within(dialog).queryByText('模型 API、邮箱等密钥仍只保存在本机')).not.toBeInTheDocument();
 

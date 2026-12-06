@@ -443,7 +443,7 @@ html[data-color-scheme='dark'] {
 .global-sidebar-brand-icon {
   width: var(--global-sidebar-brand-icon-size);
   height: var(--global-sidebar-brand-icon-size);
-  border-radius: 22%;
+  object-fit: contain;
 }
 
 .agenteam-wordmark {
