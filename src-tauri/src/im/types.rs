@@ -592,6 +592,11 @@ pub struct ImActiveSession {
     #[serde(default)]
     pub metadata_indexed: bool,
     pub last_active: String,
+    /// Runtime-only flag (never persisted): true when a WeChat peer's iLink
+    /// `context_token` reply quota is exhausted until the peer sends a new
+    /// inbound message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weixin_quota_exhausted: bool,
 }
 
 /// IM Bot runtime status (returned to frontend)

@@ -622,20 +622,50 @@ async fn send_immediate_reply<A: adapter::ImStreamAdapter>(
     msg: &ImMessage,
     text: &str,
 ) -> adapter::AdapterResult<()> {
+    let chunks = if adapter.is_weixin() {
+        super::weixin_quota::split_message_by_chars(text, adapter.max_message_length())
+    } else {
+        adapter::split_message(text, adapter.max_message_length())
+    };
     if uses_openclaw_reply_protocol(msg) {
         // This helper is used only for existing management/control replies.
         adapter
             .set_reply_delivery_mode(&msg.request_id, types::ChannelDeliveryMode::Auto)
             .await?;
-        let payloads = adapter::split_message(text, adapter.max_message_length())
+        let chunk_count = chunks.len() as u32;
+        let payloads = chunks
             .into_iter()
             .map(|chunk| json!({"text":chunk}))
             .collect::<Vec<_>>();
-        return adapter
+        let admission = adapter
             .complete_reply_dispatch(&msg.request_id, &json!(payloads))
-            .await.map(|_| ());
+            .await?;
+        if matches!(admission, adapter::ReplyDispatchAdmission::Accepted) && chunk_count > 0 {
+            if let Some(channel_id) = adapter.weixin_quota_channel_id() {
+                if super::weixin_quota::record_outbound_success(
+                    channel_id,
+                    &msg.chat_id,
+                    chunk_count,
+                    false,
+                ) {
+                    super::weixin_quota::emit_quota_status_changed(channel_id, &msg.chat_id, true);
+                }
+            }
+        }
+        return Ok(());
     }
-    for chunk in adapter::split_message(text, adapter.max_message_length()) {
+    if let Some(channel_id) = adapter.weixin_quota_channel_id() {
+        super::weixin_quota::send_weixin_text_with_quota(
+            adapter,
+            channel_id,
+            &msg.chat_id,
+            text,
+            false,
+        )
+        .await?;
+        return Ok(());
+    }
+    for chunk in chunks {
         adapter.send_message(&msg.chat_id, &chunk).await?;
     }
     Ok(())
@@ -890,6 +920,9 @@ async fn shutdown_bot_instance_inner<R: Runtime>(
         instance.sidecar_stop_handle,
     )
     .await;
+
+    // Clear in-memory WeChat quota / replay state for the stopped channel
+    super::weixin_quota::clear_channel(bot_id);
 
     // Persist remaining buffered messages to disk
     if let Err(e) = instance.buffer.lock().await.save_to_disk() {
@@ -1303,6 +1336,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
             .await;
 
             let mut bridge_adapter = BridgeAdapter::new(channel_id.clone(), bp.port);
+            bridge_adapter.set_channel_id(bot_id.clone());
             bridge_adapter.sync_capabilities().await;
             // Override with user-configured tool groups (if set in channel config).
             // Auto-merge: any new groups from the plugin that aren't in the user's
@@ -2004,6 +2038,54 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     let _ = send_immediate_reply(adapter_for_reply.as_ref(), &incoming, "渠道配置读取或登记失败，请联系管理员重试。").await;
                                     continue;
                                 }
+                            }
+                        }
+
+                        // Inbound WeChat message renews the peer's server-side context_token.
+                        // Reset outbound quota immediately, restore badge state, and asynchronously
+                        // replay any buffered ret=-2 replies as 1 single merged message without
+                        // blocking the current turn.
+                        if super::weixin_quota::is_weixin_platform(&incoming.platform) {
+                            let renewal = super::weixin_quota::record_inbound(
+                                &bot_id_for_loop,
+                                &incoming.chat_id,
+                            );
+                            if renewal.was_exhausted {
+                                super::weixin_quota::emit_quota_status_changed(
+                                    &bot_id_for_loop,
+                                    &incoming.chat_id,
+                                    false,
+                                );
+                            }
+                            if let Some(replay_text) = renewal.replay_text {
+                                let replay_adapter = Arc::clone(&adapter_for_reply);
+                                let replay_channel_id = bot_id_for_loop.clone();
+                                let replay_chat_id = incoming.chat_id.clone();
+                                let replayed_count = renewal.replayed_count;
+                                tauri::async_runtime::spawn(async move {
+                                    ulog_info!(
+                                        "[weixin-quota] replaying {} buffered reply(s) after inbound renewal channel={} peer={}",
+                                        replayed_count,
+                                        replay_channel_id,
+                                        replay_chat_id,
+                                    );
+                                    if let Err(err) = super::weixin_quota::send_weixin_text_with_quota(
+                                        replay_adapter.as_ref(),
+                                        &replay_channel_id,
+                                        &replay_chat_id,
+                                        &replay_text,
+                                        true,
+                                    )
+                                    .await
+                                    {
+                                        ulog_warn!(
+                                            "[weixin-quota] failed to replay buffered replies channel={} peer={}: {}",
+                                            replay_channel_id,
+                                            replay_chat_id,
+                                            err,
+                                        );
+                                    }
+                                });
                             }
                         }
 
@@ -3903,6 +3985,11 @@ pub async fn get_im_bot_status(im_state: &ManagedImBots, bot_id: &str) -> ImBotS
         status.uptime_seconds = instance.started_at.elapsed().as_secs();
         status.buffered_messages = instance.buffer.lock().await.len();
         status.active_sessions = instance.router.lock().await.active_sessions();
+        super::weixin_quota::annotate_active_sessions(
+            bot_id,
+            &instance.platform,
+            &mut status.active_sessions,
+        );
         if status.error_message.is_none() {
             status.error_message = health::reply_handoff_warning(&instance.im_consumers).await;
         }
@@ -3947,6 +4034,11 @@ pub async fn get_all_bots_status(im_state: &ManagedImBots) -> HashMap<String, Im
         status.uptime_seconds = instance.started_at.elapsed().as_secs();
         status.buffered_messages = instance.buffer.lock().await.len();
         status.active_sessions = instance.router.lock().await.active_sessions();
+        super::weixin_quota::annotate_active_sessions(
+            bot_id,
+            &instance.platform,
+            &mut status.active_sessions,
+        );
         if status.error_message.is_none() {
             status.error_message = health::reply_handoff_warning(&instance.im_consumers).await;
         }

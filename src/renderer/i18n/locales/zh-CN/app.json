@@ -194,7 +194,8 @@
   "sessionTags": {
     "cron": "定时",
     "background": "后台",
-    "floatingBall": "桌面宠物"
+    "floatingBall": "桌面宠物",
+    "imQuotaWarning": "微信推送额度已耗尽，请在微信发任意消息续期"
   },
   "modalities": {
     "image": "图片",

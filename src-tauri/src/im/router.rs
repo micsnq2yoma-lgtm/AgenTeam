@@ -1192,6 +1192,7 @@ impl SessionRouter {
                 .and_then(|age| now_utc.checked_sub_signed(age))
                 .unwrap_or(now_utc)
                 .to_rfc3339(),
+                weixin_quota_exhausted: false,
             })
             .collect();
         sessions.sort_by(|a, b| b.last_active.cmp(&a.last_active));

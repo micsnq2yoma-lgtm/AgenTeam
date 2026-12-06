@@ -383,6 +383,7 @@ pub(super) fn rebind_persisted_peer(
         metadata_birth_pending: false,
         metadata_indexed: true,
         last_active: now.clone(),
+        weixin_quota_exhausted: false,
     });
     state.last_persisted = now;
     write_health_state(path, &state)?;
@@ -956,6 +957,7 @@ mod tests {
                 metadata_birth_pending: false,
                 metadata_indexed: true,
                 last_active: chrono::Utc::now().to_rfc3339(),
+                weixin_quota_exhausted: false,
             }])
             .await;
         let mut staged = health.get_state().await.active_sessions;
@@ -1011,6 +1013,7 @@ mod tests {
             metadata_birth_pending: false,
             metadata_indexed: true,
             last_active: chrono::Utc::now().to_rfc3339(),
+            weixin_quota_exhausted: false,
         }];
         std::fs::write(&path, serde_json::to_vec(&state).expect("serialize state"))
             .expect("write state");
@@ -1104,6 +1107,7 @@ mod tests {
                     metadata_birth_pending: false,
                     metadata_indexed: true,
                     last_active: "2026-12-06T00:00:00Z".to_string(),
+                    weixin_quota_exhausted: false,
                 },
                 ImActiveSession {
                     session_key: key_b.to_string(),
@@ -1117,6 +1121,7 @@ mod tests {
                     metadata_birth_pending: false,
                     metadata_indexed: true,
                     last_active: "2026-12-06T00:00:00Z".to_string(),
+                    weixin_quota_exhausted: false,
                 },
             ],
             ..ImHealthState::default()

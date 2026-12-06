@@ -5760,6 +5760,22 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         .routing_platform()
         .map(|p| p.to_string())
         .unwrap_or_else(|_| "unknown".to_string());
+    let is_weixin = im::weixin_quota::is_weixin_adapter(adapter.as_ref());
+
+    // WeChat iLink enforces a ~10-message outbound cap per `context_token`.
+    // Mirroring the user's own desktop prompts back to WeChat burns half the
+    // budget without adding value — skip user-role mirroring (text + images)
+    // for WeChat while keeping assistant replies, approvals, questions, and
+    // async task reports. All other platforms keep mirroring desktop prompts.
+    if should_skip_desktop_user_mirror(is_weixin, &req.role) {
+        return Json(serde_json::json!({
+            "mirrored": false,
+            "skipped": true,
+            "reason": "weixin_user_mirror_disabled",
+            "channelId": channel_id,
+            "platform": platform_label,
+        }));
+    }
 
     // ----- Body text (with prefix for user role) -----
     //
@@ -5893,10 +5909,40 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
                     .send_photo(&chat_id, bytes, &filename, caption.as_deref())
                     .await
                 {
-                    Ok(_) => sent_images += 1,
+                    Ok(_) => {
+                        sent_images += 1;
+                        if is_weixin
+                            && im::weixin_quota::record_outbound_success(
+                                &channel_id,
+                                &chat_id,
+                                1,
+                                false,
+                            )
+                        {
+                            im::weixin_quota::emit_quota_status_changed(
+                                &channel_id,
+                                &chat_id,
+                                true,
+                            );
+                        }
+                    }
                     Err(e) => {
                         let remaining = total_images.saturating_sub(idx + 1);
                         let (code, hint) = im::channel_send::classify_delivery_failure(&e);
+                        if is_weixin
+                            && code == im::channel_send::ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED
+                            && im::weixin_quota::record_context_token_exhausted(
+                                &channel_id,
+                                &chat_id,
+                                None,
+                            )
+                        {
+                            im::weixin_quota::emit_quota_status_changed(
+                                &channel_id,
+                                &chat_id,
+                                true,
+                            );
+                        }
                         ulog_warn!(
                             "[mirror] send_photo[{}] failed channel={} platform={} code={}: {} — aborting, attributing {} remaining as skipped",
                             idx,
@@ -5954,6 +6000,12 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         "errorCode": error_code,
         "hint": error_hint,
     }))
+}
+
+/// Skip mirroring desktop-originated user prompts to WeChat so the ~10-message
+/// `context_token` quota is preserved for assistant replies and notifications.
+fn should_skip_desktop_user_mirror(is_weixin: bool, role: &str) -> bool {
+    is_weixin && role == "user"
 }
 
 /// Standalone base64 decoder — keeps mirror handler dependency-free of any
@@ -6954,6 +7006,14 @@ mod tests {
         assert_eq!(title, "AgenTeam - IM 推送未送达");
         assert_eq!(body.chars().count(), 121);
         assert!(body.ends_with('…'));
+    }
+
+    #[test]
+    fn desktop_user_mirror_skipped_only_for_weixin_user_role() {
+        assert!(should_skip_desktop_user_mirror(true, "user"));
+        assert!(!should_skip_desktop_user_mirror(true, "assistant"));
+        assert!(!should_skip_desktop_user_mirror(false, "user"));
+        assert!(!should_skip_desktop_user_mirror(false, "assistant"));
     }
 
 }

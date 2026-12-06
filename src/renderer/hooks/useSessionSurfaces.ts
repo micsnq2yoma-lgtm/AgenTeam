@@ -33,6 +33,8 @@ export interface ChannelSurface {
     platformLabel: string;
     /** Connection status — only `online` and `connecting` produce surfaces */
     status: ChannelStatusData['status'];
+    /** True when WeChat iLink `context_token` reply quota is exhausted until renewed. */
+    deliveryWarning?: boolean;
 }
 
 export interface CronSurface {
@@ -83,6 +85,7 @@ export function useSessionSurfaces(
                             sourceDisplayName: sess.sourceDisplayName,
                             platformLabel: extractPlatformDisplay(sess.sessionKey),
                             status: ch.status,
+                            ...(sess.weixinQuotaExhausted ? { deliveryWarning: true } : {}),
                         };
                         break outer;
                     }

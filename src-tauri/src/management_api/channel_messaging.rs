@@ -560,13 +560,29 @@ async fn execute(headers: &HeaderMap, request: SendRequest) -> Result<Value, Str
             }
         };
         accepted += progress.accepted;
+        let is_weixin = im::weixin_quota::is_weixin_adapter(adapter.as_ref());
         match result {
             Ok(id) => {
                 accepted += 1;
                 progress.ids.extend(id);
+                if is_weixin
+                    && im::weixin_quota::record_outbound_success(&target.channel_id, &transport, 1, false)
+                {
+                    im::weixin_quota::emit_quota_status_changed(&target.channel_id, &transport, true);
+                }
                 items.push(json!({"kind":"attachment","index":index,"status":"sent","messageIds":progress.ids}));
             }
             Err(error) => {
+                if is_weixin
+                    && im::channel_send::is_weixin_context_token_error(&error)
+                    && im::weixin_quota::record_context_token_exhausted(
+                        &target.channel_id,
+                        &transport,
+                        None,
+                    )
+                {
+                    im::weixin_quota::emit_quota_status_changed(&target.channel_id, &transport, true);
+                }
                 items.push(json!({"kind":"attachment","index":index,"status":failure_status(&error),"messageIds":progress.ids,"error":error}));
                 stopped = true;
             }

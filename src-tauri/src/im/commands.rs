@@ -148,12 +148,19 @@ pub async fn cmd_im_bot_status(
                 _ => (None, None),
             };
 
+            let mut active_sessions = ch.bot_instance.router.lock().await.active_sessions();
+            super::weixin_quota::annotate_active_sessions(
+                &botId,
+                &ch.bot_instance.platform,
+                &mut active_sessions,
+            );
+
             return Ok(types::ImBotStatus {
                 bot_username: health_state.bot_username,
                 status: health_state.status,
                 uptime_seconds: ch.bot_instance.started_at.elapsed().as_secs(),
                 last_message_at: health_state.last_message_at,
-                active_sessions: ch.bot_instance.router.lock().await.active_sessions(),
+                active_sessions,
                 error_message: health_state.error_message,
                 restart_count: health_state.restart_count,
                 buffered_messages: ch.bot_instance.buffer.lock().await.len(),
@@ -1402,7 +1409,12 @@ async fn collect_channel_statuses(refs: Vec<ChannelStatusRef>) -> Vec<ChannelSta
     for r in refs {
         let health_state = r.health.get_state().await;
         let delivery_warning = health::reply_handoff_warning(&r.consumers).await;
-        let active_sessions = r.router.lock().await.active_sessions();
+        let mut active_sessions = r.router.lock().await.active_sessions();
+        super::weixin_quota::annotate_active_sessions(
+            &r.channel_id,
+            &r.channel_type,
+            &mut active_sessions,
+        );
         out.push(ChannelStatus {
             channel_id: r.channel_id,
             channel_type: r.channel_type,

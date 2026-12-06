@@ -200,6 +200,48 @@ describe('computeSessionTagsMap', () => {
         expect(m.get('fb-sid')).toEqual([{ type: 'floatingBall' }, { type: 'cron' }]);
         expect(m.has('other')).toBe(false);
     });
+    it('propagates weixinQuotaExhausted warning flag on IM session tags and clears on renewal', () => {
+        const statuses: AgentStatusMap = {
+            a1: {
+                agentId: 'a1',
+                agentName: 'Agent 1',
+                enabled: true,
+                channels: [
+                    {
+                        channelId: 'ch-wx',
+                        channelType: 'openclaw:openclaw-weixin',
+                        status: 'online',
+                        uptimeSeconds: 10,
+                        restartCount: 0,
+                        bufferedMessages: 0,
+                        activeSessions: [
+                            {
+                                sessionKey: 'agent:a1:openclaw-weixin:private:u1',
+                                sessionId: 'wx-warn',
+                                sourceType: 'private',
+                                workspacePath: '/ws',
+                                messageCount: 10,
+                                lastActive: '2026-12-06T00:00:00Z',
+                                weixinQuotaExhausted: true,
+                            },
+                            {
+                                sessionKey: 'agent:a1:openclaw-weixin:private:u2',
+                                sessionId: 'wx-ok',
+                                sourceType: 'private',
+                                workspacePath: '/ws',
+                                messageCount: 2,
+                                lastActive: '2026-12-06T00:00:00Z',
+                                weixinQuotaExhausted: false,
+                            },
+                        ],
+                    },
+                ],
+            },
+        };
+        const m = computeSessionTagsMap([sess('wx-warn', 'x'), sess('wx-ok', 'y')], [], [], statuses, null);
+        expect(m.get('wx-warn')).toEqual([{ type: 'im', platform: '微信', warning: true }]);
+        expect(m.get('wx-ok')).toEqual([{ type: 'im', platform: '微信' }]);
+    });
 });
 
 describe('resolveFloatingBallBoundSession', () => {

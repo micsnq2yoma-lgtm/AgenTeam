@@ -18,6 +18,7 @@ export interface ActiveSessionData {
   metadataBirthPending?: boolean;
   metadataIndexed?: boolean;
   lastActive: string;
+  weixinQuotaExhausted?: boolean;
 }
 
 interface ChannelStatusData {
