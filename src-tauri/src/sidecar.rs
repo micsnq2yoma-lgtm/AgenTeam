@@ -85,9 +85,9 @@ pub(crate) use runtime_identity::resolve_agent_runtime_identity_by_id_from_confi
 use runtime_identity::resolve_session_runtime_identity_from_json;
 #[allow(unused_imports)]
 use runtime_identity::{
-    distribution_default_runtime_identity, resolve_agent_runtime_identity_from_config,
-    resolve_session_runtime_identity_full_from_json, validate_sidecar_runtime_invariant,
-    RuntimeIdentity,
+    apply_session_runtime_env, distribution_default_runtime_identity,
+    resolve_agent_runtime_identity_from_config, resolve_session_runtime_identity_full_from_json,
+    validate_sidecar_runtime_invariant, RuntimeIdentity,
 };
 #[allow(unused_imports)]
 pub use runtime_identity::{
@@ -261,6 +261,9 @@ const SIDECAR_MARKER: &str = "--agenteam-sidecar";
 const LEGACY_SIDECAR_MARKER: &str = "--myagents-sidecar";
 const SESSION_DELETE_AUTHORITY_ENV: &str = "AGENTEAM_SESSION_DELETE_AUTHORITY";
 const SESSION_DELETE_AUTHORITY_HEADER: &str = "X-AgenTeam-Session-Delete-Authority";
+/// Signals that a SessionSidecar process supports in-place multi-runtime Turn routing
+/// (ISS-002 Phase 2A) rather than being locked to a single `AGENTEAM_RUNTIME`.
+pub(super) const MULTI_RUNTIME_ENABLED_ENV: &str = "AGENTEAM_MULTI_RUNTIME_ENABLED";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidecarProcessRole {
@@ -320,6 +323,9 @@ fn append_sidecar_entrypoint_args(
         .arg(port.to_string())
         .arg(SIDECAR_MARKER);
     append_sidecar_role_arg(cmd, role);
+    if role == SidecarProcessRole::Session {
+        cmd.env(MULTI_RUNTIME_ENABLED_ENV, "1");
+    }
 }
 
 // Port file for CLI discovery — written when Global Sidecar starts,
@@ -374,7 +380,7 @@ mod sidecar_process_role_tests {
     use super::{
         append_sidecar_entrypoint_args, append_sidecar_role_arg,
         configure_session_delete_authority, next_sidecar_port_candidate, SidecarProcessRole,
-        BASE_PORT, PORT_RANGE, SESSION_DELETE_AUTHORITY_ENV,
+        BASE_PORT, MULTI_RUNTIME_ENABLED_ENV, PORT_RANGE, SESSION_DELETE_AUTHORITY_ENV,
     };
     use std::path::Path;
 
@@ -466,6 +472,13 @@ mod sidecar_process_role_tests {
         assert!(session_args
             .windows(2)
             .any(|pair| pair == ["--import", "tsx/esm"]));
+        let global_envs: std::collections::HashMap<_, _> = global.get_envs().collect();
+        let session_envs: std::collections::HashMap<_, _> = session.get_envs().collect();
+        assert!(!global_envs.contains_key(std::ffi::OsStr::new(MULTI_RUNTIME_ENABLED_ENV)));
+        assert_eq!(
+            session_envs.get(std::ffi::OsStr::new(MULTI_RUNTIME_ENABLED_ENV)),
+            Some(&Some(std::ffi::OsStr::new("1"))),
+        );
     }
 
     #[test]
