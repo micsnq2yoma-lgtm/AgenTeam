@@ -1,4 +1,3 @@
-import type { TeamAiTab } from '@/features/team-ai/tabContract';
 import type { AgentNetworkTab } from '@/features/agent-network/tabContract';
 import type { TeamOfficeTab } from '@/features/team-office/tabContract';
 import type { BotsTab } from '@/features/bots/tabContract';
@@ -32,7 +31,7 @@ export type { RecordTab } from '@/features/record/tabContract';
 
 /** Closed union for the builtin AgenTeam edition. Downstream editions extend
  * their own closed union and composition explicitly. */
-export type Tab = LauncherTab | ChatTab | SettingsTab | CapabilitiesTab | TaskCenterTab | RecordTab | AgentNetworkTab | TeamAiTab | TeamOfficeTab | BotsTab;
+export type Tab = LauncherTab | ChatTab | SettingsTab | CapabilitiesTab | TaskCenterTab | RecordTab | AgentNetworkTab | TeamOfficeTab | BotsTab;
 
 export type TabKind = Tab['view'];
 export type TabOf<K extends TabKind> = Extract<Tab, { view: K }>;

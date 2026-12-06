@@ -1255,12 +1255,6 @@ pub struct ChannelConfigRust {
     #[serde(default)]
     pub overrides: Option<ChannelOverrides>,
 
-    /// Team AI peer birth templates keyed by Router sessionKey. Node owns the
-    /// value shape (`src/server/utils/peer-profile.ts`); Rust stores it opaquely
-    /// and writes it only through `team_ai::write_peer_profile` (sync / clear / invalid-birth cleanup).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub peer_profiles: std::collections::BTreeMap<String, serde_json::Value>,
-
     // Legacy root-level AI fields (written by /provider command before v0.1.45 bc06386 fix).
     // Only used as fallback in to_im_config when overrides + agent are both missing.
     #[serde(default)]
@@ -1272,6 +1266,10 @@ pub struct ChannelConfigRust {
 
     #[serde(default)]
     pub setup_completed: Option<bool>,
+
+    /// Optional persistent Employee ID whose activeSessionId this channel follows across turn resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_employee_id: Option<String>,
 
     /// Optional existing Product Session ID to bind on a new private peer's first message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1890,11 +1888,11 @@ mod tests {
             group_permissions: vec![],
             group_activation: None,
             overrides: None,
-            peer_profiles: Default::default(),
             provider_id: None,
             provider_env_json: None,
             model: None,
             setup_completed: Some(true),
+            bound_employee_id: None,
             default_session_id: None,
         }
     }

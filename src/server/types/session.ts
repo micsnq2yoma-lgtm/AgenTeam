@@ -66,6 +66,8 @@ export interface SessionMetadata {
   stats?: SessionStats;
   /** Associated cron task ID (if this session is used by a scheduled task) */
   cronTaskId?: string;
+  /** Associated ISS-005 Employee ID owning this session (used for isolated L2 persona injection). */
+  employeeId?: string;
   /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
   /** Legacy channel/source metadata; use `origin` for product/statistics origin. */

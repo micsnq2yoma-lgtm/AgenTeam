@@ -3,6 +3,10 @@ import {
   resolveAcpModelSelection,
   splitAntigravityModelSlug,
 } from '../../shared/antigravityModels';
+import {
+  canonicalToRuntimePermissionMode,
+  isCanonicalPermissionMode,
+} from '../../shared/canonicalPermission';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../shared/config-types';
 import {
   createRuntimeBackedProviderIdentity,
@@ -17,9 +21,17 @@ import {
   isSdkEffortLevel,
   REASONING_EFFORT_DEFAULT,
 } from '../../shared/reasoningEffort';
-import type { RuntimeType } from '../../shared/types/runtime';
+import {
+  coerceModelForRuntime,
+  getRuntimePermissionModes,
+  projectPermissionModeForRuntime,
+  VALID_RUNTIMES,
+  type RuntimeType,
+} from '../../shared/types/runtime';
+import { isSafeEmployeeIdentifier } from '../employees/employee-store';
 
 export const SESSION_TITLE_MAX_LENGTH = 120;
+export const SESSION_PROVIDER_ID_MAX_LENGTH = 128;
 
 export const SESSION_REASONING_EFFORT_VALUES = [
   'default',
@@ -35,14 +47,15 @@ export type SessionReasoningEffortInput = (typeof SESSION_REASONING_EFFORT_VALUE
 
 /**
  * High-risk Session/Agent fields that callers must never override through
- * `session start` or `session update`. The owning Agent/Session keeps full
- * authority over runtime, permissions, providers, MCP, plugins, tools, and workspace.
+ * `session start` or `session update`.
+ *
+ * ISS-005 unlocks heterogeneous employee creation by allowing validated
+ * `runtime`, `providerId`, `model`, `reasoningEffort`, and `permissionMode`
+ * overrides while continuing to block privilege/boundary-breaking fields
+ * (credentials, raw CLI config, workspace escape, MCP/tools/plugins/KB).
  */
 export const FORBIDDEN_SESSION_OVERRIDE_FIELDS = [
-  'runtime',
   'runtimeSource',
-  'permissionMode',
-  'providerId',
   'providerRoute',
   'providerExecutionIdentity',
   'providerEnvJson',
@@ -57,10 +70,35 @@ export const FORBIDDEN_SESSION_OVERRIDE_FIELDS = [
   'workspacePath',
 ] as const;
 
+const SAFE_PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+
+const KNOWN_PERMISSION_MODES = new Set<string>([
+  'plan',
+  'ask',
+  'auto',
+  'full_access',
+  'suggest',
+  'default',
+  'custom',
+  'fullAgency',
+  'acceptEdits',
+  'bypassPermissions',
+  'accept-edits',
+  'auto-edit',
+  'full-auto',
+  'no-restrictions',
+  'dangerously-skip-permissions',
+  ...VALID_RUNTIMES.flatMap((rt) => getRuntimePermissionModes(rt).map((mode) => mode.value)),
+]);
+
 export interface ParsedSessionOverrides {
   title?: string;
+  runtime?: RuntimeType;
+  providerId?: string;
   model?: string;
   reasoningEffort?: SessionReasoningEffortInput;
+  permissionMode?: string;
+  employeeId?: string;
 }
 
 export type ParseSessionOverridesResult =
@@ -73,6 +111,21 @@ export function findForbiddenSessionOverrideField(
   return FORBIDDEN_SESSION_OVERRIDE_FIELDS.find(field => body[field] !== undefined);
 }
 
+export function normalizeSessionRuntimeInput(value: unknown): RuntimeType | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().toLowerCase();
+  return (VALID_RUNTIMES as readonly string[]).includes(trimmed)
+    ? (trimmed as RuntimeType)
+    : undefined;
+}
+
+export function normalizeSessionPermissionModeInput(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return KNOWN_PERMISSION_MODES.has(trimmed) ? trimmed : undefined;
+}
+
 export function normalizeSessionReasoningEffortInput(
   value: unknown,
 ): SessionReasoningEffortInput | undefined {
@@ -83,6 +136,21 @@ export function normalizeSessionReasoningEffortInput(
   return (SESSION_REASONING_EFFORT_VALUES as readonly string[]).includes(canonical)
     ? (canonical as SessionReasoningEffortInput)
     : undefined;
+}
+
+export function resolvePermissionModeForRuntimeOverride(
+  mode: string,
+  runtime: RuntimeType,
+): string | undefined {
+  const trimmed = mode.trim();
+  if (!trimmed) return undefined;
+  if (isCanonicalPermissionMode(trimmed)) {
+    return canonicalToRuntimePermissionMode(runtime, trimmed);
+  }
+  const direct = projectPermissionModeForRuntime(trimmed, runtime);
+  if (direct) return direct;
+  if (runtime === 'codex' && trimmed === 'suggest') return 'suggest';
+  return undefined;
 }
 
 export function parseSessionOverrideFields(
@@ -117,6 +185,41 @@ export function parseSessionOverrideFields(
     overrides.title = trimmed;
   }
 
+  if (body.runtime !== undefined) {
+    const normalized = normalizeSessionRuntimeInput(body.runtime);
+    if (!normalized) {
+      return {
+        ok: false,
+        code: 'invalid_runtime',
+        message: `runtime must be one of: ${VALID_RUNTIMES.join(', ')}`,
+      };
+    }
+    overrides.runtime = normalized;
+  }
+
+  if (body.providerId !== undefined) {
+    if (typeof body.providerId !== 'string') {
+      return {
+        ok: false,
+        code: 'invalid_provider_id',
+        message: 'providerId must be a non-empty string',
+      };
+    }
+    const trimmed = body.providerId.trim();
+    if (
+      !trimmed
+      || trimmed.length > SESSION_PROVIDER_ID_MAX_LENGTH
+      || !SAFE_PROVIDER_ID_PATTERN.test(trimmed)
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_provider_id',
+        message: 'providerId must be a valid non-empty identifier without whitespace',
+      };
+    }
+    overrides.providerId = trimmed;
+  }
+
   if (body.model !== undefined) {
     if (typeof body.model !== 'string' || !body.model.trim()) {
       return {
@@ -140,16 +243,55 @@ export function parseSessionOverrideFields(
     overrides.reasoningEffort = normalized;
   }
 
+  if (body.permissionMode !== undefined) {
+    const normalized = normalizeSessionPermissionModeInput(body.permissionMode);
+    if (!normalized) {
+      return {
+        ok: false,
+        code: 'invalid_permission_mode',
+        message: `permissionMode '${String(body.permissionMode)}' is not a supported permission mode`,
+      };
+    }
+    overrides.permissionMode = normalized;
+  }
+
+  if (body.employeeId !== undefined) {
+    const trimmed = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
+    if (!isSafeEmployeeIdentifier(trimmed)) {
+      return {
+        ok: false,
+        code: 'invalid_employee_id',
+        message: 'employeeId must be a safe identifier (letters, digits, ., _, -)',
+      };
+    }
+    overrides.employeeId = trimmed;
+  }
+
+  if (
+    overrides.runtime !== undefined
+    && overrides.permissionMode !== undefined
+    && !resolvePermissionModeForRuntimeOverride(overrides.permissionMode, overrides.runtime)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid_permission_mode',
+      message: `Runtime '${overrides.runtime}' does not support permissionMode '${overrides.permissionMode}'`,
+    };
+  }
+
   if (
     options?.requireAtLeastOne
     && overrides.title === undefined
+    && overrides.runtime === undefined
+    && overrides.providerId === undefined
     && overrides.model === undefined
     && overrides.reasoningEffort === undefined
+    && overrides.permissionMode === undefined
   ) {
     return {
       ok: false,
       code: 'invalid_args',
-      message: 'At least one of title, model, or reasoningEffort is required',
+      message: 'At least one of title, runtime, providerId, model, reasoningEffort, or permissionMode is required',
     };
   }
 
@@ -157,12 +299,18 @@ export function parseSessionOverrideFields(
 }
 
 export interface ResolvedRuntimeSessionOverrides {
+  runtime: RuntimeType;
+  providerId?: string;
   model?: string;
   reasoningEffort?: string;
+  permissionMode?: string;
   providerRoute?: ProviderRoute;
   providerExecutionIdentity?: RuntimeBackedProviderIdentity;
+  runtimeChanged: boolean;
+  providerIdChanged: boolean;
   modelChanged: boolean;
   reasoningEffortChanged: boolean;
+  permissionModeChanged: boolean;
 }
 
 export type ResolveRuntimeOverridesResult =
@@ -170,43 +318,128 @@ export type ResolveRuntimeOverridesResult =
   | { ok: false; code: string; message: string };
 
 /**
- * Resolve optional `model` and `reasoningEffort` overrides consistently across
- * all four runtimes (builtin, antigravity, codex, claude-code).
+ * Resolve optional `runtime`, `providerId`, `model`, `reasoningEffort`, and
+ * `permissionMode` overrides consistently across all four runtimes
+ * (`builtin`, `antigravity`, `codex`, `claude-code`).
  */
 export function resolveRuntimeSessionOverrides(params: {
   runtime: RuntimeType;
   currentModel?: string;
   currentReasoningEffort?: string;
+  currentPermissionMode?: string;
   providerId?: string;
   providerExecutionIdentity?: RuntimeBackedProviderIdentity;
+  runtimeOverride?: RuntimeType;
+  providerIdOverride?: string;
   modelOverride?: string;
   reasoningEffortOverride?: SessionReasoningEffortInput;
+  permissionModeOverride?: string;
 }): ResolveRuntimeOverridesResult {
   const {
     runtime,
     currentModel,
     currentReasoningEffort,
+    currentPermissionMode,
     providerId,
     providerExecutionIdentity,
+    runtimeOverride,
+    providerIdOverride,
     modelOverride,
     reasoningEffortOverride,
+    permissionModeOverride,
   } = params;
 
-  if (modelOverride === undefined && reasoningEffortOverride === undefined) {
+  const effectiveRuntime: RuntimeType = runtimeOverride ?? runtime;
+  const runtimeChanged = runtimeOverride !== undefined && runtimeOverride !== runtime;
+
+  // Validate providerId compatibility with effectiveRuntime.
+  if (
+    providerIdOverride !== undefined
+    && effectiveRuntime !== 'builtin'
+    && !(effectiveRuntime === 'codex' && providerIdOverride === CODEX_SUBSCRIPTION_PROVIDER_ID)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid_provider_id',
+      message: `providerId '${providerIdOverride}' is only supported with runtime 'builtin' (or '${CODEX_SUBSCRIPTION_PROVIDER_ID}' with 'codex')`,
+    };
+  }
+
+  // Validate and project permissionMode override (if supplied).
+  let nextPermissionMode = currentPermissionMode;
+  let permissionModeChanged = false;
+  if (permissionModeOverride !== undefined) {
+    const projected = resolvePermissionModeForRuntimeOverride(permissionModeOverride, effectiveRuntime);
+    if (!projected) {
+      return {
+        ok: false,
+        code: 'invalid_permission_mode',
+        message: `Runtime '${effectiveRuntime}' does not support permissionMode '${permissionModeOverride}'`,
+      };
+    }
+    nextPermissionMode = projected;
+    permissionModeChanged = projected !== currentPermissionMode;
+  } else if (runtimeChanged && currentPermissionMode) {
+    const projectedExisting = projectPermissionModeForRuntime(currentPermissionMode, effectiveRuntime);
+    if (projectedExisting !== currentPermissionMode) {
+      nextPermissionMode = projectedExisting;
+      permissionModeChanged = true;
+    }
+  }
+
+  // Reject explicit cross-family model override (e.g. claude-* on codex).
+  if (modelOverride !== undefined && effectiveRuntime !== 'builtin') {
+    const coerced = coerceModelForRuntime(modelOverride, effectiveRuntime);
+    if (coerced === undefined) {
+      return {
+        ok: false,
+        code: 'invalid_model',
+        message: `Model '${modelOverride}' is incompatible with runtime '${effectiveRuntime}'`,
+      };
+    }
+  }
+
+  // When switching runtimes without an explicit modelOverride, drop obviously foreign models.
+  const inheritedModel = runtimeChanged
+    ? coerceModelForRuntime(currentModel, effectiveRuntime)
+    : currentModel;
+
+  const effectiveProviderId = effectiveRuntime === 'builtin'
+    ? (providerIdOverride ?? providerId)
+    : (effectiveRuntime === 'codex' && providerIdOverride === CODEX_SUBSCRIPTION_PROVIDER_ID
+        ? providerIdOverride
+        : undefined);
+  const providerIdChanged = effectiveProviderId !== providerId && (
+    providerIdOverride !== undefined || runtimeChanged
+  );
+
+  if (
+    !runtimeChanged
+    && providerIdOverride === undefined
+    && modelOverride === undefined
+    && reasoningEffortOverride === undefined
+    && permissionModeOverride === undefined
+  ) {
     return {
       ok: true,
       resolved: {
+        runtime: effectiveRuntime,
+        providerId: effectiveProviderId,
         model: currentModel,
         reasoningEffort: currentReasoningEffort,
+        permissionMode: nextPermissionMode,
+        runtimeChanged: false,
+        providerIdChanged: false,
         modelChanged: false,
         reasoningEffortChanged: false,
+        permissionModeChanged: false,
       },
     };
   }
 
-  if (runtime === 'antigravity') {
+  if (effectiveRuntime === 'antigravity') {
     const requestedModel = modelOverride?.trim() || undefined;
-    const baseModel = requestedModel ?? currentModel?.trim() ?? undefined;
+    const baseModel = requestedModel ?? inheritedModel?.trim() ?? undefined;
 
     if (reasoningEffortOverride !== undefined && reasoningEffortOverride !== REASONING_EFFORT_DEFAULT) {
       const agyEffort = normalizeAntigravityReasoningEffort(reasoningEffortOverride);
@@ -221,10 +454,16 @@ export function resolveRuntimeSessionOverrides(params: {
         return {
           ok: true,
           resolved: {
-            model: currentModel,
+            runtime: effectiveRuntime,
+            providerId: undefined,
+            model: inheritedModel,
             reasoningEffort: agyEffort,
-            modelChanged: false,
+            permissionMode: nextPermissionMode,
+            runtimeChanged,
+            providerIdChanged,
+            modelChanged: inheritedModel !== currentModel,
             reasoningEffortChanged: true,
+            permissionModeChanged,
           },
         };
       }
@@ -233,19 +472,20 @@ export function resolveRuntimeSessionOverrides(params: {
         model: baseModel,
         requestedEffort: agyEffort,
       });
-      // When the base/requested model is a cold slug carrying an effort suffix
-      // (e.g. `gemini-4-neon-medium`), upgrade the persisted slug to match the
-      // requested effort (`gemini-4-neon-high`). When the caller supplied a
-      // folded family id (`gemini-4-neon`), keep the family id for hot ACP
-      // model selection and persist `reasoningEffort` for `thought_level`.
       const nextModel = split.effort ? selection.coldSlug : selection.modelId;
       return {
         ok: true,
         resolved: {
+          runtime: effectiveRuntime,
+          providerId: undefined,
           model: nextModel,
           reasoningEffort: selection.thoughtLevel ?? agyEffort,
+          permissionMode: nextPermissionMode,
+          runtimeChanged,
+          providerIdChanged,
           modelChanged: nextModel !== currentModel,
           reasoningEffortChanged: true,
+          permissionModeChanged,
         },
       };
     }
@@ -261,29 +501,41 @@ export function resolveRuntimeSessionOverrides(params: {
       return {
         ok: true,
         resolved: {
+          runtime: effectiveRuntime,
+          providerId: undefined,
           model: nextModel,
           reasoningEffort: REASONING_EFFORT_DEFAULT,
+          permissionMode: nextPermissionMode,
+          runtimeChanged,
+          providerIdChanged,
           modelChanged: nextModel !== currentModel,
           reasoningEffortChanged: true,
+          permissionModeChanged,
         },
       };
     }
 
-    // Only `modelOverride` was provided (no explicit `reasoningEffortOverride`).
     const split = requestedModel ? splitAntigravityModelSlug(requestedModel) : undefined;
+    const nextModel = requestedModel ?? inheritedModel;
     const nextReasoningEffort = split?.effort ?? currentReasoningEffort;
     return {
       ok: true,
       resolved: {
-        model: requestedModel,
+        runtime: effectiveRuntime,
+        providerId: undefined,
+        model: nextModel,
         reasoningEffort: nextReasoningEffort,
-        modelChanged: requestedModel !== currentModel,
+        permissionMode: nextPermissionMode,
+        runtimeChanged,
+        providerIdChanged,
+        modelChanged: nextModel !== currentModel,
         reasoningEffortChanged: split?.effort !== undefined && split.effort !== currentReasoningEffort,
+        permissionModeChanged,
       },
     };
   }
 
-  if (runtime === 'claude-code') {
+  if (effectiveRuntime === 'claude-code') {
     let nextReasoningEffort = currentReasoningEffort;
     if (reasoningEffortOverride !== undefined) {
       if (reasoningEffortOverride === REASONING_EFFORT_DEFAULT) {
@@ -298,64 +550,88 @@ export function resolveRuntimeSessionOverrides(params: {
         nextReasoningEffort = reasoningEffortOverride;
       }
     }
-    const nextModel = modelOverride ?? currentModel;
+    const nextModel = modelOverride ?? inheritedModel;
     return {
       ok: true,
       resolved: {
+        runtime: effectiveRuntime,
+        providerId: undefined,
         model: nextModel,
         reasoningEffort: nextReasoningEffort,
-        modelChanged: modelOverride !== undefined && nextModel !== currentModel,
+        permissionMode: nextPermissionMode,
+        runtimeChanged,
+        providerIdChanged,
+        modelChanged: nextModel !== currentModel,
         reasoningEffortChanged: reasoningEffortOverride !== undefined,
+        permissionModeChanged,
       },
     };
   }
 
-  if (runtime === 'codex') {
-    const nextModel = modelOverride ?? currentModel;
+  if (effectiveRuntime === 'codex') {
+    const nextModel = modelOverride ?? inheritedModel;
     const nextReasoningEffort = reasoningEffortOverride !== undefined
       ? (reasoningEffortOverride === REASONING_EFFORT_DEFAULT
           ? REASONING_EFFORT_DEFAULT
           : coerceReasoningEffortSettingForRuntime(reasoningEffortOverride, 'codex'))
       : currentReasoningEffort;
-    const nextIdentity = modelOverride !== undefined && providerExecutionIdentity
+    const codexProviderId =
+      providerIdOverride === CODEX_SUBSCRIPTION_PROVIDER_ID
+        ? providerIdOverride
+        : providerExecutionIdentity?.providerId;
+    const nextIdentity = nextModel && codexProviderId && (modelOverride !== undefined || providerIdOverride !== undefined)
       ? createRuntimeBackedProviderIdentity({
-          providerId: providerExecutionIdentity.providerId,
-          model: modelOverride,
+          providerId: codexProviderId,
+          model: nextModel,
         })
       : undefined;
     return {
       ok: true,
       resolved: {
+        runtime: effectiveRuntime,
+        providerId: effectiveProviderId,
         model: nextModel,
         reasoningEffort: nextReasoningEffort,
+        permissionMode: nextPermissionMode,
         ...(nextIdentity ? { providerExecutionIdentity: nextIdentity } : {}),
-        modelChanged: modelOverride !== undefined && nextModel !== currentModel,
+        runtimeChanged,
+        providerIdChanged,
+        modelChanged: nextModel !== currentModel,
         reasoningEffortChanged: reasoningEffortOverride !== undefined,
+        permissionModeChanged,
       },
     };
   }
 
   // Builtin runtime (Anthropic & OpenAI-compatible providers).
-  const nextModel = modelOverride ?? currentModel;
+  const nextModel = modelOverride ?? inheritedModel;
   const nextReasoningEffort = reasoningEffortOverride !== undefined
     ? reasoningEffortOverride
     : currentReasoningEffort;
-  const effectiveProviderId =
-    providerId && providerId !== CODEX_SUBSCRIPTION_PROVIDER_ID
-      ? providerId
+  const concreteProviderId =
+    effectiveProviderId && effectiveProviderId !== CODEX_SUBSCRIPTION_PROVIDER_ID
+      ? effectiveProviderId
       : undefined;
   const nextProviderRoute =
-    modelOverride !== undefined && effectiveProviderId
-      ? createConcreteProviderRoute(effectiveProviderId, modelOverride)
+    nextModel !== undefined
+    && concreteProviderId
+    && (modelOverride !== undefined || providerIdOverride !== undefined || runtimeChanged)
+      ? createConcreteProviderRoute(concreteProviderId, nextModel)
       : undefined;
   return {
     ok: true,
     resolved: {
+      runtime: effectiveRuntime,
+      providerId: concreteProviderId,
       model: nextModel,
       reasoningEffort: nextReasoningEffort,
+      permissionMode: nextPermissionMode,
       ...(nextProviderRoute ? { providerRoute: nextProviderRoute } : {}),
-      modelChanged: modelOverride !== undefined && nextModel !== currentModel,
+      runtimeChanged,
+      providerIdChanged,
+      modelChanged: nextModel !== currentModel,
       reasoningEffortChanged: reasoningEffortOverride !== undefined,
+      permissionModeChanged,
     },
   };
 }

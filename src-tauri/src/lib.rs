@@ -23,6 +23,7 @@ pub mod device_identity;
 pub mod document_processing;
 mod durable_fs;
 mod durable_journal;
+pub mod employee_store;
 pub mod external_cli;
 mod filesystem_capacity;
 mod first_party_downloads;
@@ -568,6 +569,11 @@ pub fn run() {
             hub_account::cmd_hub_leave_team,
             hub_account::cmd_hub_send_delete_code,
             hub_account::cmd_hub_delete_account,
+            employee_store::cmd_list_employees,
+            employee_store::cmd_create_employee,
+            employee_store::cmd_update_employee,
+            employee_store::cmd_delete_employee,
+            employee_store::cmd_reset_employee_turn,
             mail_service::commands::cmd_mail_settings,
             mail_service::commands::cmd_mail_add_account,
             mail_service::commands::cmd_mail_test_connection,
@@ -716,11 +722,7 @@ pub fn run() {
             im::commands::cmd_start_agent_channel,
             im::commands::cmd_stop_agent_channel,
             im::commands::cmd_agent_channel_status,
-            im::team_ai::cmd_team_ai_channels,
-            im::team_ai::cmd_team_ai_states,
-            im::team_ai::cmd_team_ai_action,
-            im::team_ai::cmd_team_ai_sync_peer_profile,
-            im::team_ai::cmd_team_ai_peer_config,
+            im::channel_peers::cmd_im_channel_peers,
             im::commands::cmd_agent_status,
             im::commands::cmd_all_agents_status,
             im::commands::cmd_update_agent_config,

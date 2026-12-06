@@ -412,6 +412,8 @@ Commands:
   capability Optional external tools: list, check, install on the user's request
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
+  team      Manage Teams (first-class view over Workspace Agents)
+  employee  Manage durable Employees (list/show/hire/send/reset)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases
@@ -751,8 +753,8 @@ function sessionMutationReceipt(result: Record<string, unknown>): Record<string,
 export function cliRequestTimeoutMs(route: string, body: Record<string, unknown> = {}): number {
   const address = networkAddress(route, body);
   if (address) return REMOTE_DEADLINES[address.method].cli;
-  if (route === 'session/start') return 195_000;
-  if (route === 'session/send') return 40_000;
+  if (route === 'session/start' || route === 'employee/hire') return 195_000;
+  if (route === 'session/send' || route === 'employee/send') return 40_000;
   if (route === 'session/get') return 20_000;
   if (route === 'session/state') return 22_000;
   if (route === 'session/watches' || route === 'session/unwatch') return 24_000;
@@ -1214,6 +1216,99 @@ export function printResult(
       console.log('(no env vars set)');
     }
     if (result.hint) console.log(`\n${result.hint}`);
+    return;
+  }
+  if (group === 'team' && action === 'list') {
+    const teams = Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : [];
+    if (teams.length === 0) {
+      console.log('No teams found.');
+      return;
+    }
+    for (const team of teams) {
+      const marker = team.isCurrent === true ? '* ' : '  ';
+      const id = String(team.teamId ?? team.agentId ?? '?');
+      const name = String(team.name ?? '(unnamed)');
+      const count = typeof team.employeeCount === 'number' ? team.employeeCount : 0;
+      const ws = typeof team.workspacePath === 'string' && team.workspacePath ? `  ${team.workspacePath}` : '';
+      console.log(`${marker}${id}  ${name}  (employees: ${count})${ws}`);
+    }
+    return;
+  }
+  if (group === 'team' && action === 'show') {
+    const data = (result.data as Record<string, unknown> | undefined) ?? {};
+    console.log(`Team: ${String(data.name ?? '(unnamed)')}`);
+    console.log(`  teamId:    ${String(data.teamId ?? data.agentId ?? '?')}`);
+    if (typeof data.workspacePath === 'string' && data.workspacePath) {
+      console.log(`  workspace: ${data.workspacePath}`);
+    }
+    const employees = Array.isArray(data.employees) ? (data.employees as Array<Record<string, unknown>>) : [];
+    console.log(`  employees: ${employees.length}`);
+    for (const emp of employees) {
+      const role = typeof emp.roleTitle === 'string' && emp.roleTitle ? ` (${emp.roleTitle})` : '';
+      console.log(`    - ${String(emp.id ?? '?')}  ${String(emp.name ?? '?')}${role}  session:${String(emp.activeSessionId ?? '?')}`);
+    }
+    return;
+  }
+  if (group === 'employee' && action === 'list') {
+    const employees = Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : [];
+    if (employees.length === 0) {
+      console.log('No employees found.');
+      return;
+    }
+    for (const emp of employees) {
+      const role = typeof emp.roleTitle === 'string' && emp.roleTitle ? ` (${emp.roleTitle})` : '';
+      const target = emp.defaultTarget as { executor?: string; modelId?: string } | undefined;
+      const engine = target?.executor ? `  [${target.executor}${target.modelId ? `/${target.modelId}` : ''}]` : '';
+      console.log(`  ${String(emp.id ?? '?')}  ${String(emp.name ?? '?')}${role}  team:${String(emp.teamAgentId ?? '?')}${engine}  session:${String(emp.activeSessionId ?? '?')}`);
+    }
+    return;
+  }
+  if (group === 'employee' && action === 'show') {
+    const emp = (result.data as Record<string, unknown> | undefined) ?? {};
+    console.log(`Employee: ${String(emp.name ?? '(unnamed)')}`);
+    console.log(`  id:       ${String(emp.id ?? '?')}`);
+    console.log(`  teamId:   ${String(emp.teamId ?? emp.teamAgentId ?? '?')}`);
+    if (typeof emp.roleTitle === 'string' && emp.roleTitle) {
+      console.log(`  role:     ${emp.roleTitle}`);
+    }
+    console.log(`  session:  ${String(emp.activeSessionId ?? '?')}`);
+    const archived = Array.isArray(emp.archivedSessionIds) ? emp.archivedSessionIds.length : 0;
+    console.log(`  archived: ${archived}`);
+    if (typeof emp.permissionMode === 'string' && emp.permissionMode) {
+      console.log(`  mode:     ${emp.permissionMode}`);
+    }
+    const target = emp.defaultTarget as { executor?: string; providerId?: string; modelId?: string; reasoningEffort?: string } | undefined;
+    if (target?.executor) {
+      console.log(`  target:   ${target.executor}${target.providerId ? ` provider=${target.providerId}` : ''}${target.modelId ? ` model=${target.modelId}` : ''}${target.reasoningEffort ? ` effort=${target.reasoningEffort}` : ''}`);
+    }
+    return;
+  }
+  if (group === 'employee' && action === 'hire') {
+    const emp = (result.employee as Record<string, unknown> | undefined) ?? {};
+    console.log(`✓ employee hired ${String(emp.id ?? '')}`.trim());
+    console.log(`  name:    ${String(emp.name ?? '?')}`);
+    console.log(`  team:    ${String(emp.teamAgentId ?? '?')}`);
+    console.log(`  session: ${String(result.sessionId ?? emp.activeSessionId ?? '?')}`);
+    if (typeof result.personaPath === 'string' && result.personaPath) {
+      console.log(`  persona: ${result.personaPath}`);
+    }
+    if (typeof result.messageId === 'string' && result.messageId) {
+      console.log(`  message: ${result.messageId} (running asynchronously)`);
+    }
+    return;
+  }
+  if (group === 'employee' && action === 'send') {
+    const messageId = result.messageId ? ` ${String(result.messageId)}` : '';
+    console.log(`✓ employee send delivered${messageId}`);
+    console.log(`  employee: ${String(result.employeeId ?? '?')}`);
+    console.log(`  session:  ${String(result.sessionId ?? '?')}`);
+    return;
+  }
+  if (group === 'employee' && action === 'reset') {
+    const emp = (result.employee as Record<string, unknown> | undefined) ?? {};
+    console.log(`✓ employee reset ${String(emp.id ?? '')}`.trim());
+    console.log(`  previous: ${String(result.previousSessionId ?? '?')}`);
+    console.log(`  active:   ${String(result.activeSessionId ?? emp.activeSessionId ?? '?')}`);
     return;
   }
   if (group === 'agent' && action === 'show') {
@@ -3519,6 +3614,8 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'vision/readme', 'vision/models', 'vision/analyze',
   'model/list', 'model/add', 'model/remove', 'model/set-key', 'model/set-default', 'model/verify',
   'agent/list', 'agent/create', 'agent/current', 'agent/show', 'agent/enable', 'agent/disable', 'agent/archive', 'agent/unarchive',
+  'team/list', 'team/show',
+  'employee/list', 'employee/show', 'employee/hire', 'employee/send', 'employee/reset',
   'agent/set', 'agent/channel/list', 'agent/channel/add', 'agent/channel/remove', 'agent/runtime-status',
   'runtime/list', 'runtime/describe', 'runtime/diagnose', 'diagnose/runtime',
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
@@ -3539,7 +3636,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 ]);
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
-  'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
+  'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'team', 'employee', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
   'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
@@ -4463,10 +4560,26 @@ const SESSION_TITLE_MAX_LEN = 120;
 
 function resolveSessionOverrideFlags(
   flags: Record<string, unknown>,
-  commandLabel: 'session start' | 'session update',
+  commandLabel: 'session start' | 'session update' | 'employee hire',
   requireAtLeastOne: boolean,
-): { title?: string; model?: string; reasoningEffort?: string } {
-  const out: { title?: string; model?: string; reasoningEffort?: string } = {};
+): {
+  title?: string;
+  runtime?: string;
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: string;
+  employeeId?: string;
+} {
+  const out: {
+    title?: string;
+    runtime?: string;
+    providerId?: string;
+    model?: string;
+    reasoningEffort?: string;
+    permissionMode?: string;
+    employeeId?: string;
+  } = {};
 
   if (flags.title !== undefined) {
     if (typeof flags.title !== 'string' || !flags.title.trim()) {
@@ -4493,6 +4606,49 @@ function resolveSessionOverrideFlags(
       );
     }
     out.title = trimmedTitle;
+  }
+
+  if (flags.runtime !== undefined) {
+    if (typeof flags.runtime !== 'string' || !flags.runtime.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --runtime must be one of: builtin, claude-code, codex, antigravity.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    const normalizedRuntime = flags.runtime.trim().toLowerCase();
+    if (!['builtin', 'claude-code', 'codex', 'antigravity'].includes(normalizedRuntime)) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --runtime must be one of: builtin, claude-code, codex, antigravity.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.runtime = normalizedRuntime;
+  }
+
+  const rawProvider = flags.providerId !== undefined ? flags.providerId : flags.provider;
+  if (rawProvider !== undefined) {
+    if (typeof rawProvider !== 'string' || !rawProvider.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --provider must be a non-empty string.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.providerId = rawProvider.trim();
   }
 
   if (flags.model !== undefined) {
@@ -4551,17 +4707,50 @@ function resolveSessionOverrideFlags(
     out.reasoningEffort = primary ?? alias;
   }
 
+  if (flags.permissionMode !== undefined) {
+    if (typeof flags.permissionMode !== 'string' || !flags.permissionMode.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --permission-mode must be a non-empty string.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.permissionMode = flags.permissionMode.trim();
+  }
+
+  if (flags.employeeId !== undefined) {
+    if (typeof flags.employeeId !== 'string' || !flags.employeeId.trim()) {
+      return exitAgentCliError(
+        flags,
+        {
+          code: 'ARGUMENT_INVALID',
+          error: `${commandLabel} --employee-id must be a non-empty string.`,
+          suggestedCommand: `agenteam ${commandLabel} --help`,
+        },
+        3,
+      );
+    }
+    out.employeeId = flags.employeeId.trim();
+  }
+
   if (
     requireAtLeastOne
     && out.title === undefined
+    && out.runtime === undefined
+    && out.providerId === undefined
     && out.model === undefined
     && out.reasoningEffort === undefined
+    && out.permissionMode === undefined
   ) {
     return exitAgentCliError(
       flags,
       {
         code: 'ARGUMENT_INVALID',
-        error: `${commandLabel} requires at least one of --title, --model, or --reasoning-effort.`,
+        error: `${commandLabel} requires at least one of --title, --runtime, --provider, --model, --reasoning-effort, or --permission-mode.`,
         suggestedCommand: `agenteam ${commandLabel} --help`,
       },
       3,
@@ -4812,6 +5001,168 @@ export function buildRequestBody(
       return { provider, dryRun: flags.dryRun };
     }
     if (action === 'remove') return { id: rest[0] || flags.id };
+    return {};
+  }
+
+  // Team commands (ISS-005 first-class view over Workspace Agents)
+  if (group === 'team') {
+    if (action === 'list') {
+      if (flags.archived && flags.active) {
+        return exitAgentCliError(flags, {
+          code: 'ARGUMENT_INVALID',
+          error: 'team list accepts only one lifecycle filter: use --active or --archived, not both.',
+        }, 3);
+      }
+      return {
+        lifecycle: flags.archived ? 'archived' : 'active',
+        network: typeof flags.network === 'string' ? flags.network : undefined,
+      };
+    }
+    if (action === 'show') {
+      return {
+        teamId: requirePositional(
+          rest[0]
+            ?? (flags.teamId as string | undefined)
+            ?? (flags.agentId as string | undefined)
+            ?? (flags.id as string | undefined),
+          'teamId',
+          'team show',
+          'teamId',
+        ),
+      };
+    }
+    return {};
+  }
+
+  // Employee commands (ISS-005 durable employee lifecycle)
+  if (group === 'employee') {
+    if (action === 'list') {
+      const teamId =
+        typeof flags.team === 'string' && flags.team.trim()
+          ? flags.team.trim()
+          : typeof flags.teamId === 'string' && flags.teamId.trim()
+            ? flags.teamId.trim()
+            : typeof flags.teamAgentId === 'string' && flags.teamAgentId.trim()
+              ? flags.teamAgentId.trim()
+              : undefined;
+      return teamId ? { teamId } : {};
+    }
+    if (action === 'show') {
+      const employeeId = requirePositional(
+        rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId',
+        'employee show',
+        'employeeId',
+      );
+      return { employeeId };
+    }
+    if (action === 'hire') {
+      const teamId =
+        typeof flags.team === 'string' && flags.team.trim()
+          ? flags.team.trim()
+          : typeof flags.teamId === 'string' && flags.teamId.trim()
+            ? flags.teamId.trim()
+            : typeof flags.teamAgentId === 'string' && flags.teamAgentId.trim()
+              ? flags.teamAgentId.trim()
+              : '';
+      if (!teamId) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'TEAM_REQUIRED',
+            error: 'employee hire requires --team <teamId>.',
+            suggestedCommand: 'agenteam team list --json',
+          },
+          3,
+        );
+      }
+      const name = typeof flags.name === 'string' ? flags.name.trim() : '';
+      if (!name) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'NAME_REQUIRED',
+            error: 'employee hire requires --name <name>.',
+            suggestedCommand: 'agenteam employee hire --help',
+          },
+          3,
+        );
+      }
+      const roleTitle =
+        typeof flags.role === 'string' && flags.role.trim()
+          ? flags.role.trim()
+          : typeof flags.roleTitle === 'string' && flags.roleTitle.trim()
+            ? flags.roleTitle.trim()
+            : undefined;
+      if (flags.persona !== undefined && flags.personaFile !== undefined) {
+        return exitAgentCliError(
+          flags,
+          {
+            code: 'PERSONA_INPUT_CONFLICT',
+            error: '--persona and --persona-file are mutually exclusive.',
+          },
+          3,
+        );
+      }
+      let persona: string | undefined;
+      if (flags.personaFile !== undefined) {
+        if (typeof flags.personaFile !== 'string' || !flags.personaFile.trim()) {
+          return exitAgentCliError(
+            flags,
+            { code: 'PERSONA_FILE_REQUIRED', error: '--persona-file requires a file path value.' },
+            3,
+          );
+        }
+        persona = readTextFileFlag(flags.personaFile, 'persona-file', 3).trim() || undefined;
+      } else if (flags.persona !== undefined) {
+        if (typeof flags.persona !== 'string' || !flags.persona.trim()) {
+          return exitAgentCliError(
+            flags,
+            { code: 'PERSONA_INVALID', error: '--persona must be a non-empty string.' },
+            3,
+          );
+        }
+        persona = flags.persona.trim();
+      }
+      const overrides = resolveSessionOverrideFlags(flags, 'employee hire', false);
+      const hasPromptInput = flags.prompt !== undefined || flags.promptFile !== undefined;
+      const prompt = hasPromptInput ? resolveSessionPromptText(flags, 'start') : undefined;
+      return {
+        teamId,
+        name,
+        ...(roleTitle ? { roleTitle } : {}),
+        ...(overrides.runtime ? { runtime: overrides.runtime } : {}),
+        ...(overrides.providerId ? { providerId: overrides.providerId } : {}),
+        ...(overrides.model ? { model: overrides.model } : {}),
+        ...(overrides.reasoningEffort ? { reasoningEffort: overrides.reasoningEffort } : {}),
+        ...(overrides.permissionMode ? { permissionMode: overrides.permissionMode } : {}),
+        ...(overrides.employeeId ? { employeeId: overrides.employeeId } : {}),
+        ...(persona ? { persona } : {}),
+        ...(prompt ? { prompt, replyBack: !flags.noReply } : {}),
+      };
+    }
+    if (action === 'send') {
+      const employeeId = requirePositional(
+        rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId',
+        'employee send',
+        'employeeId',
+      );
+      return {
+        employeeId,
+        prompt: resolveSessionPromptText(flags, 'send'),
+        replyBack: !flags.noReply,
+      };
+    }
+    if (action === 'reset') {
+      const employeeId = requirePositional(
+        rest[0] ?? (flags.employeeId as string | undefined) ?? (flags.id as string | undefined),
+        'employeeId',
+        'employee reset',
+        'employeeId',
+      );
+      return { employeeId };
+    }
     return {};
   }
 

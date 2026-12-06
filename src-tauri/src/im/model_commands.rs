@@ -69,8 +69,22 @@ pub(super) async fn create_birth(
     birth_session_id(&create_birth_value(client, manager, birth).await?)
 }
 
+/// The single birth entry for IM-born Sessions using Agent workspace defaults.
+pub(super) async fn birth_im_session(
+    client: &Client,
+    manager: &ManagedSidecarManager,
+    workspace: &str,
+) -> Result<String, String> {
+    let birth = json!({
+        "agentDir": workspace,
+        "seedMaxPermission": true,
+        "origin": { "kind": "agent-channel", "surface": "channel_message" }
+    });
+    create_birth(client, manager, &birth).await
+}
+
 /// Full `POST /sessions` response, for callers that need birth outcomes beyond the id.
-pub(super) async fn create_birth_value(
+async fn create_birth_value(
     client: &Client,
     manager: &ManagedSidecarManager,
     birth: &serde_json::Value,
@@ -78,7 +92,7 @@ pub(super) async fn create_birth_value(
     call(client, global_port(manager)?, "/sessions", Some(birth)).await
 }
 
-pub(super) fn birth_session_id(value: &serde_json::Value) -> Result<String, String> {
+fn birth_session_id(value: &serde_json::Value) -> Result<String, String> {
     value["session"]["id"]
         .as_str()
         .map(str::to_string)
@@ -152,11 +166,9 @@ pub(super) async fn read_menu(
             }
         ));
     }
-    text.push_str(if super::config_store::agent_is_team_ai(agent_id) {
-        "\n发送 /model 序号 切换模型，之后这个私聊的新会话也会使用它。\n发送 /new 开始新会话。"
-    } else {
-        "\n发送 /model 序号 切换模型，同时更新 Agent 默认模型。\n发送 /new 使用最新默认设置开始新会话。"
-    });
+    text.push_str(
+        "\n发送 /model 序号 切换模型，同时更新 Agent 默认模型。\n发送 /new 使用最新默认设置开始新会话。",
+    );
     Ok((menu, text))
 }
 
@@ -257,13 +269,7 @@ pub(super) async fn select_model<R: Runtime>(
             .clone()
     };
     let mut fence = lock.lock_owned().await;
-    // Team AI peers own their choice: Session + peer profile, never the Agent default.
-    let team_ai = super::config_store::agent_is_team_ai(context.agent_id);
-    let selection_path = if team_ai {
-        "/api/im/session-model-selection"
-    } else {
-        "/api/im/model-selection"
-    };
+    let selection_path = "/api/im/model-selection";
     let (client, prior) = {
         let router = context.router.lock().await;
         (
@@ -345,21 +351,6 @@ pub(super) async fn select_model<R: Runtime>(
     if let Some(session_id) = final_session.as_deref() {
         let _ = sync_sidecar_observed_runtime(context.manager, session_id, &result);
     }
-    let profile_saved = match (team_ai, final_session.as_deref()) {
-        (true, Some(session_id)) if result["sessionConfig"] == "saved" => Some(
-            super::team_ai::sync_peer_profile(
-                context.manager,
-                context.agent_id,
-                context.channel_id,
-                context.session_key,
-                session_id,
-            )
-            .await
-            .map_err(|error| ulog_warn!("[im] /model peer profile not saved: {}", error))
-            .is_ok(),
-        ),
-        _ => None,
-    };
     drop(fence);
     if let Some(patch) = result.get("reloadPatch").filter(|value| value.is_object()) {
         let patch: AgentConfigPatch = serde_json::from_value(patch.clone())
@@ -390,11 +381,10 @@ pub(super) async fn select_model<R: Runtime>(
     } else {
         "当前会话模型已更新"
     };
-    let scope = match profile_saved {
-        Some(true) => "之后这个私聊的新会话也会使用该模型。",
-        Some(false) => "当前会话已修改，但这个私聊的专属设置保存失败。",
-        None if team_ai || result["agentDefault"] == "unchanged" => "",
-        None => "Agent 默认模型已更新。",
+    let scope = if result["agentDefault"] == "unchanged" {
+        ""
+    } else {
+        "Agent 默认模型已更新。"
     };
     Ok(format!(
         "{prefix}：{}\n{scope}",
@@ -522,7 +512,6 @@ mod tests {
                 unindexed,
             ]
             .into_iter(),
-            &Default::default(),
         );
         assert_eq!(
             peers
@@ -532,20 +521,6 @@ mod tests {
             vec!["one", "two"]
         );
         assert!(peers.iter().all(|peer| peer.sidecar_port == 0));
-    }
-
-    #[test]
-    fn notifications_skip_team_ai_peers_that_own_their_settings() {
-        let profiled = peer("own", ImSourceType::Private);
-        let skip = std::iter::once(profiled.session_key.clone()).collect();
-        let peers = private_notice_peers(
-            vec![profiled, peer("follows", ImSourceType::Private)].into_iter(),
-            &skip,
-        );
-        assert_eq!(
-            peers.iter().map(|peer| peer.source_id.as_str()).collect::<Vec<_>>(),
-            vec!["follows"]
-        );
     }
     #[test]
     fn notice_uses_current_session_model_and_skips_the_peer_already_on_the_default() {
@@ -852,43 +827,83 @@ pub(super) async fn ensure_peer_snapshot(
                 .map(|(agent, channel)| (agent.to_string(), channel.to_string())),
         )
     };
+    let mut target_from_default: Option<String> = None;
     if let Some(peer) = prior.as_ref() {
-        let response = client
-            .get(format!(
-                "http://127.0.0.1:{}/sessions/{}",
-                global_port(manager)?,
-                peer.session_id
-            ))
-            .send()
-            .await
-            .map_err(|_| "无法读取会话快照".to_string())?;
-        if response.status().is_success() {
-            let value: serde_json::Value = response
-                .json()
+        // When a channel is bound to a persistent Employee, follow the employee's
+        // live `activeSessionId` automatically after a turn reset.
+        if let Some((ref agent_id, ref channel_id)) = owner {
+            if let Some(employee_active_id) =
+                session_commands::resolve_bound_employee_active_session_for_private_peer(
+                    agent_id,
+                    channel_id,
+                    &workspace,
+                    session_key,
+                    router,
+                )
                 .await
-                .map_err(|_| "会话快照无效".to_string())?;
-            if value["session"]["configSnapshotAt"].is_string() {
+            {
+                if employee_active_id != peer.session_id {
+                    let check = client
+                        .get(format!(
+                            "http://127.0.0.1:{}/sessions/{}",
+                            global_port(manager)?,
+                            employee_active_id
+                        ))
+                        .send()
+                        .await;
+                    if let Ok(resp) = check {
+                        if resp.status().is_success() {
+                            ulog_info!(
+                                "[im-session-binding] Following boundEmployee activeSessionId {} -> {} for peer {}",
+                                peer.session_id,
+                                employee_active_id,
+                                session_key
+                            );
+                            target_from_default = Some(employee_active_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if target_from_default.is_none() {
+        if let Some(peer) = prior.as_ref() {
+            let response = client
+                .get(format!(
+                    "http://127.0.0.1:{}/sessions/{}",
+                    global_port(manager)?,
+                    peer.session_id
+                ))
+                .send()
+                .await
+                .map_err(|_| "无法读取会话快照".to_string())?;
+            if response.status().is_success() {
+                let value: serde_json::Value = response
+                    .json()
+                    .await
+                    .map_err(|_| "会话快照无效".to_string())?;
+                if value["session"]["configSnapshotAt"].is_string() {
+                    mark_owned_peer(router, health, session_key, &peer.session_id).await?;
+                    return Ok(());
+                }
+                let port = manager
+                    .lock()
+                    .map_err(|e| e.to_string())?
+                    .get_session_port(&peer.session_id)
+                    .ok_or_else(|| {
+                        "旧会话的执行配置无法可靠恢复，请发送 /new 开始新会话。历史记录会保留。"
+                            .to_string()
+                    })?;
+                call(&client, port, "/api/session/freeze-current", Some(&json!({"metadataBirthPending":peer.metadata_birth_pending,"metadataIndexed":peer.metadata_indexed}))).await?;
                 mark_owned_peer(router, health, session_key, &peer.session_id).await?;
                 return Ok(());
             }
-            let port = manager
-                .lock()
-                .map_err(|e| e.to_string())?
-                .get_session_port(&peer.session_id)
-                .ok_or_else(|| {
-                    "旧会话的执行配置无法可靠恢复，请发送 /new 开始新会话。历史记录会保留。"
-                        .to_string()
-                })?;
-            call(&client, port, "/api/session/freeze-current", Some(&json!({"metadataBirthPending":peer.metadata_birth_pending,"metadataIndexed":peer.metadata_indexed}))).await?;
-            mark_owned_peer(router, health, session_key, &peer.session_id).await?;
-            return Ok(());
-        }
-        if response.status() != reqwest::StatusCode::NOT_FOUND {
-            return Err("无法确认旧会话状态，请稍后重试".to_string());
+            if response.status() != reqwest::StatusCode::NOT_FOUND {
+                return Err("无法确认旧会话状态，请稍后重试".to_string());
+            }
         }
     }
-    let mut target_from_default: Option<String> = None;
-    if prior.is_none() {
+    if prior.is_none() && target_from_default.is_none() {
         if let Some((ref agent_id, ref channel_id)) = owner {
             if let Some(default_id) = session_commands::resolve_default_session_for_new_private_peer(
                 agent_id,
@@ -940,14 +955,7 @@ pub(super) async fn ensure_peer_snapshot(
     let mut target = if let Some(default_id) = target_from_default.clone() {
         default_id
     } else {
-        super::team_ai::birth_for_peer(
-            &client,
-            manager,
-            &workspace.to_string_lossy(),
-            owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())),
-            session_key,
-        )
-        .await?
+        birth_im_session(&client, manager, &workspace.to_string_lossy()).await?
     };
 
     // Guard against two concurrent private peers claiming the same defaultSessionId.
@@ -966,14 +974,7 @@ pub(super) async fn ensure_peer_snapshot(
                 target,
                 session_key
             );
-            target = super::team_ai::birth_for_peer(
-                &client,
-                manager,
-                &workspace.to_string_lossy(),
-                owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())),
-                session_key,
-            )
-            .await?;
+            target = birth_im_session(&client, manager, &workspace.to_string_lossy()).await?;
             target_from_default = None;
         }
     }
@@ -1099,12 +1100,10 @@ pub(super) async fn notify_default_change(
 /// Team AI peers in `follows_own_profile` own their settings and are not notified of Agent default changes.
 pub(super) fn private_notice_peers(
     peers: impl Iterator<Item = types::PeerSession>,
-    follows_own_profile: &std::collections::HashSet<String>,
 ) -> Vec<types::PeerSession> {
     let mut targets = std::collections::HashSet::new();
     peers
         .filter(|peer| peer.source_type == ImSourceType::Private && peer.metadata_indexed)
-        .filter(|peer| !follows_own_profile.contains(&peer.session_key))
         .filter(|peer| targets.insert(peer.source_id.clone()))
         .collect()
 }

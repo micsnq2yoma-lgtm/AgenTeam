@@ -97,6 +97,7 @@ import {
 import {
   resolveAntigravityWorkspaceInstructions,
   resolveCodexWorkspaceInstructions,
+  resolveNativeClaudeLayeredSoulInstructions,
 } from './workspace-instructions';
 import {
   runtimeSupportsPrewarm,
@@ -4264,12 +4265,18 @@ async function _doStartExternalSession(options: {
     capabilityCatalogEnabled: true,
     enabledOfficialToolIds,
   } as const;
-  const sessionPromptOptions = async () => ({
-    ...systemPromptOptions,
-    knowledgeLibraries: await readSessionKnowledgeLibraries(
-      getExternalSessionMetadata(options.sessionId)?.knowledgeBaseIds,
-    ),
-  });
+  const sessionPromptOptions = async () => {
+    const latestMeta = getExternalSessionMetadata(options.sessionId);
+    return {
+      ...systemPromptOptions,
+      workspacePath: options.workspacePath,
+      sessionId: options.sessionId,
+      employeeId: latestMeta?.employeeId,
+      knowledgeLibraries: await readSessionKnowledgeLibraries(
+        latestMeta?.knowledgeBaseIds,
+      ),
+    };
+  };
 
   const externalSkillAdmission =
     options.skillAdmission ??
@@ -4283,11 +4290,10 @@ async function _doStartExternalSession(options: {
         }))
       : undefined;
 
-  // Cross-runtime workspace protocol: append workspace instruction files
-  // so external runtimes receive the same project context as the builtin SDK.
-  //   - Codex: only .claude/rules/*.md (CLAUDE.md is loaded natively via -c flag)
-  //   - Antigravity: CLAUDE.md + .claude/rules/*.md + `<agenteam-skills>` index
-  //   - Claude Code: no injection needed (reads CLAUDE.md natively)
+  // Cross-runtime workspace protocol (ISS-005 layered soul):
+  //   - Codex: L0 global USER.md + L1 TEAM.md/soul/* + deduplicated .claude/rules/*.md (CLAUDE.md loaded natively)
+  //   - Antigravity: L0 global USER.md + L1 TEAM.md/soul/* + legacy CLAUDE.md/.claude/rules/* + `<agenteam-skills>`
+  //   - Claude Code: L0 global USER.md + L1 TEAM.md/soul/* (CLAUDE.md/.claude/rules/* loaded natively)
   const workspaceInstructions =
     runtimeType === 'codex'
       ? resolveCodexWorkspaceInstructions(options.workspacePath)
@@ -4295,7 +4301,9 @@ async function _doStartExternalSession(options: {
         ? resolveAntigravityWorkspaceInstructions(options.workspacePath, {
             skills: antigravitySkillIndex,
           })
-        : '';
+        : runtimeType === 'claude-code'
+          ? resolveNativeClaudeLayeredSoulInstructions(options.workspacePath)
+          : '';
   if (workspaceInstructions) {
     console.log(
       `[external-session] Injecting workspace instructions for ${runtimeType} (${workspaceInstructions.length} bytes)`,

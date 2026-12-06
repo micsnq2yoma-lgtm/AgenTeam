@@ -141,6 +141,8 @@ export interface ChannelConfig {
 
   // Runtime
   setupCompleted?: boolean;
+  /** Optional persistent Employee ID whose activeSessionId this channel follows across turn resets. */
+  boundEmployeeId?: string;
   /** Optional existing Product Session ID to bind on a new private peer's first message. */
   defaultSessionId?: string;
 }

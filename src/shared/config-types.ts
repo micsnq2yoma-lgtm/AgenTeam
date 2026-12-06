@@ -584,12 +584,21 @@ export interface Provider {
 /**
  * Project/workspace configuration
  */
+export type {
+  EmployeeDefaultTarget,
+  EmployeeRecord,
+  EmployeeSessionKind,
+  CreateEmployeeInput,
+  UpdateEmployeePatch,
+  SessionEmployeeLink,
+} from './types/employee';
+
 export type WorkspaceType = 'user' | 'system-preset';
 export type SystemPresetWorkspaceId = 'atmer';
 
 export interface Project {
-  /** Product usage; independent from user/system lifecycle and template provenance. */
-  purpose?: 'team-ai';
+  /** Legacy persisted field retained optional for backward-compatible reading of older projects.json. */
+  purpose?: string;
   id: string;
   name: string;
   path: string;
@@ -1070,8 +1079,6 @@ export interface AppConfig {
    *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 agenteam CLI
    *  本身以及 cron / task / widget / thought 等已发布 CLI 能力。 */
   cliToolRegistryEnabled?: boolean;
-  /** 实验室：显示 Team AI 面板入口。默认关闭；只控制导航，不停用 Agent 或 Channel。 */
-  teamAiPanelEnabled?: boolean;
   /** 隐藏开发者开关：桌面宠物功能门控。默认开；普通用户不可见。 */
   floatingBallDevGate?: boolean;
   /** 开发者：AgentNet 多网络/自部署。默认关闭；关闭保留配置与凭据并暂停自部署连接。 */
@@ -2983,7 +2990,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   showDevTools: false,
   showChatHistoryEntry: false,
   cliToolRegistryEnabled: false, // 默认关闭用户注册 CLI 工具注册表（实验室）
-  teamAiPanelEnabled: false,
   agentNetworkSelfhostDevGate: false,
   managedCodexProviderDevGate: true, // 默认开放 Codex 订阅 Provider；只有显式 true 才启用
   floatingBallDevGate: true,

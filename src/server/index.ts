@@ -1810,6 +1810,63 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleRecordCreate>[0],
     );
 
+  // Team & Employee first-class collaboration routes (ISS-005)
+  if (route === 'team/list') {
+    const { handleTeamList } = await import('./employees/admin-handlers');
+    return await handleTeamList(
+      payload as { lifecycle?: string; network?: string },
+      {
+        handleAgentList: (p) => api.handleAgentList(p),
+        handleAgentShow: (p) => api.handleAgentShow(p as Parameters<typeof api.handleAgentShow>[0]),
+      },
+    );
+  }
+  if (route === 'team/show') {
+    const { handleTeamShow } = await import('./employees/admin-handlers');
+    return await handleTeamShow(
+      payload as { teamId?: string; agentId?: string },
+      {
+        handleAgentList: (p) => api.handleAgentList(p),
+        handleAgentShow: (p) => api.handleAgentShow(p as Parameters<typeof api.handleAgentShow>[0]),
+      },
+    );
+  }
+  if (route === 'employee/list') {
+    const { handleEmployeeList } = await import('./employees/admin-handlers');
+    return handleEmployeeList(payload as { teamId?: string; teamAgentId?: string });
+  }
+  if (route === 'employee/show') {
+    const { handleEmployeeShow } = await import('./employees/admin-handlers');
+    return await handleEmployeeShow(payload as { employeeId?: string; id?: string });
+  }
+  if (route === 'employee/hire') {
+    const { handleEmployeeHire } = await import('./employees/admin-handlers');
+    return await handleEmployeeHire(payload, {
+      callerSessionId: getRuntimeSessionIdForRequest(),
+      sourceKind,
+    });
+  }
+  if (route === 'employee/send') {
+    const { handleEmployeeSend } = await import('./employees/admin-handlers');
+    return await handleEmployeeSend(
+      payload as { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
+  }
+  if (route === 'employee/reset') {
+    const { handleEmployeeReset } = await import('./employees/admin-handlers');
+    return await handleEmployeeReset(
+      payload as { employeeId?: string; id?: string },
+      {
+        callerSessionId: getRuntimeSessionIdForRequest(),
+        sourceKind,
+      },
+    );
+  }
+
   // Session Inbox (PRD 0.2.18) — `agenteam session send`
   if (route === 'session/list') {
     return await api.handleSessionList(
@@ -11330,8 +11387,12 @@ description: >
             agentId?: unknown;
             message?: unknown;
             title?: unknown;
+            runtime?: unknown;
+            providerId?: unknown;
             model?: unknown;
             reasoningEffort?: unknown;
+            permissionMode?: unknown;
+            employeeId?: unknown;
           } | null;
           const agentId = typeof body?.agentId === 'string' ? body.agentId : '';
           const message = body?.message as
@@ -11339,12 +11400,22 @@ description: >
             | undefined;
           const titleOverride =
             typeof body?.title === 'string' ? body.title : undefined;
+          const runtimeOverride =
+            typeof body?.runtime === 'string' ? body.runtime : undefined;
+          const providerIdOverride =
+            typeof body?.providerId === 'string' ? body.providerId : undefined;
           const modelOverride =
             typeof body?.model === 'string' ? body.model : undefined;
           const reasoningEffortOverride =
             typeof body?.reasoningEffort === 'string'
               ? body.reasoningEffort
               : undefined;
+          const permissionModeOverride =
+            typeof body?.permissionMode === 'string'
+              ? body.permissionMode
+              : undefined;
+          const employeeId =
+            typeof body?.employeeId === 'string' ? body.employeeId : undefined;
           if (!agentId || !message) {
             return jsonResponse(
               { accepted: false, reason: 'invalid body' },
@@ -11411,10 +11482,16 @@ description: >
                 identity.project,
               ),
               ...(titleOverride !== undefined ? { titleOverride } : {}),
+              ...(runtimeOverride !== undefined ? { runtimeOverride } : {}),
+              ...(providerIdOverride !== undefined ? { providerIdOverride } : {}),
               ...(modelOverride !== undefined ? { modelOverride } : {}),
               ...(reasoningEffortOverride !== undefined
                 ? { reasoningEffortOverride }
                 : {}),
+              ...(permissionModeOverride !== undefined
+                ? { permissionModeOverride }
+                : {}),
+              ...(employeeId !== undefined ? { employeeId } : {}),
             },
             (text, options) =>
               engine.enqueueInboxMessage({

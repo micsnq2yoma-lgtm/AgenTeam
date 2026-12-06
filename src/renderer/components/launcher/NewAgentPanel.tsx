@@ -102,7 +102,6 @@ interface TemplateEdit {
 }
 
 interface NewAgentPanelProps {
-  purpose?: Project['purpose'];
   onClose: () => void;
   /** Fired after the workspace is registered, right before the panel closes. */
   onCreated: (project: Project) => void;
@@ -149,7 +148,7 @@ async function folderLeaf(path: string): Promise<string> {
   return splitPathForDisplay(path).leaf || path;
 }
 
-export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewAgentPanelProps) {
+export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanelProps) {
   const { t } = useTranslation('launcher');
   const toast = useToast();
   const { projects, addProject } = useConfig();
@@ -473,7 +472,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
           });
         }
         project = await addProject(destPath, {
-          purpose,
           displayName,
           icon: draft.icon || undefined,
           ...(assistant
@@ -498,7 +496,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
           throw new Error('Template has no source path');
         }
         project = await addProject(destPath, {
-          purpose,
           displayName,
           icon: draft.icon || undefined,
           templateId: template.id,
@@ -523,7 +520,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated, purpose }: NewA
         setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
       }
     }
-  }, [addProject, busy, canCreate, draft, onClose, onCreated, purpose, t, template]);
+  }, [addProject, busy, canCreate, draft, onClose, onCreated, t, template]);
 
   // ---------- user templates ----------
 

@@ -96,3 +96,22 @@ describe('Session environment and desktop presentation', () => {
     expect(buildSystemPromptAppend({ type: 'desktop' }, { channelBound: false })).toContain('<agenteam-generative-ui>');
   });
 });
+
+describe('ISS-005 L2 employee persona across all 4 runtimes and hot-switch continuity', () => {
+  it.each(['builtin', 'claude-code', 'codex', 'antigravity'] as const)(
+    'injects isolated <agenteam-employee-persona> block consistently for %s runtime',
+    (runtime) => {
+      const prompt = buildSystemPromptAppend(
+        { type: 'desktop' },
+        {
+          runtime,
+          employeeId: 'emp-gemini-4',
+          employeePersona: 'You are Gemini Employee #4, focused on backend architecture.',
+        },
+      );
+      expect(prompt).toContain('<agenteam-employee-persona employee-id="emp-gemini-4" source="inline">');
+      expect(prompt).toContain('You are Gemini Employee #4, focused on backend architecture.');
+      expect(prompt).toContain('</agenteam-employee-persona>');
+    },
+  );
+});

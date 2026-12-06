@@ -100,7 +100,6 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
       onRouteConsumed: vi.fn(),
     },
     agentnetwork: { onOpenSettings: vi.fn() },
-    teamai: { onSelectProject: vi.fn(), onCreate: vi.fn(), onOpenSession: vi.fn() },
     teamoffice: { onOpenEmployee: vi.fn(), onHireEmployee: vi.fn() },
     bots: null,
     record: {

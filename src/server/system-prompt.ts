@@ -15,6 +15,7 @@ import type { RuntimeType } from '../shared/types/runtime';
 import type { OfficialToolId } from '../shared/official-tools';
 import type { HostInteractionCapability } from '../shared/types/hostInteraction';
 import { buildCliToolsAppend, buildWidgetSection, buildSessionInboxSection } from './system-prompt-cli-tools';
+import { formatEmployeePersonaBlock } from './runtimes/workspace-instructions';
 import type { SessionKnowledgeLibrary } from './utils/knowledge-bindings';
 
 // ===== Scenario types =====
@@ -134,6 +135,16 @@ export interface SystemPromptOptions {
   /** Effective AgenTeam official CLI tools enabled for this session. */
   enabledOfficialToolIds?: readonly OfficialToolId[];
   knowledgeLibraries?: readonly SessionKnowledgeLibrary[];
+  /** Workspace path for resolving L2 employee persona (`<workspace>/employees/<employeeId>/IDENTITY.md`). */
+  workspacePath?: string;
+  /** Product Session ID for resolving session-scoped persona or looking up bound employeeId. */
+  sessionId?: string;
+  /** Explicit ISS-005 employee ID owning this session. */
+  employeeId?: string;
+  /** Optional inline employee persona text (highest precedence; capped at 4 KB). */
+  employeePersona?: string;
+  /** Optional `~/.agenteam` root override (primarily for tests). */
+  homeDir?: string;
 }
 
 
@@ -215,6 +226,18 @@ export function buildSystemPromptAppend(scenario: InteractionScenario, options?:
   const identity = renderTemplate(TMPL_BASE_IDENTITY, {
     runtimeName: getRuntimeDisplayName(options?.runtime),
   });
-  return [identity, buildProductSessionPrompt(scenario, options)].filter(Boolean).join('\n\n');
+  const employeePersonaBlock =
+    options?.employeePersona || options?.employeeId || options?.sessionId || options?.workspacePath
+      ? formatEmployeePersonaBlock({
+          workspacePath: options.workspacePath,
+          sessionId: options.sessionId,
+          employeeId: options.employeeId,
+          personaText: options.employeePersona,
+          homeDir: options.homeDir,
+        })
+      : '';
+  return [identity, employeePersonaBlock, buildProductSessionPrompt(scenario, options)]
+    .filter(Boolean)
+    .join('\n\n');
 }
 

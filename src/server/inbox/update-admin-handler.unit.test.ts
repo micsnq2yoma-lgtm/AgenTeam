@@ -181,9 +181,50 @@ describe('handleAdminSessionUpdate', () => {
     });
   });
 
+  it('allows validated heterogeneous runtime, providerId, and permissionMode updates', async () => {
+    const existing = makeSession({
+      runtime: 'builtin',
+      providerId: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      permissionMode: 'auto',
+    });
+    mocks.getSessionMetadata.mockReturnValue(existing);
+    mocks.updateSessionMetadata.mockImplementation(async (_id, updates) => ({
+      ...existing,
+      ...updates,
+    }));
+    mocks.cancellableFetch.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, active: false, synced: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const updated = await handleAdminSessionUpdate(
+      {
+        sessionId: 'session-1',
+        runtime: 'codex',
+        model: 'gpt-5.3-codex',
+        permissionMode: 'full_access',
+      },
+      makeDeps(),
+    );
+
+    expect(updated.status).toBe(200);
+    expect(updated.response).toMatchObject({
+      success: true,
+      session: {
+        id: 'session-1',
+        runtime: 'codex',
+        model: 'gpt-5.3-codex',
+        permissionMode: 'no-restrictions',
+      },
+    });
+  });
+
   it('rejects forbidden overrides, empty updates, unknown sessions, and remote ma-session:1 targets', async () => {
     const forbidden = await handleAdminSessionUpdate(
-      { sessionId: 'session-1', title: 'Ok', permissionMode: 'fullAgency' },
+      { sessionId: 'session-1', title: 'Ok', workspacePath: '/etc' },
       makeDeps(),
     );
     expect(forbidden.status).toBe(400);

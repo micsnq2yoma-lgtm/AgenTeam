@@ -28,8 +28,12 @@ export interface FreshSessionStartContext {
   managedCodexProviderReady?: boolean;
   permissionPolicy?: SessionSnapshotPermissionPolicy;
   titleOverride?: string;
+  runtimeOverride?: RuntimeType | string;
+  providerIdOverride?: string;
   modelOverride?: string;
   reasoningEffortOverride?: SessionReasoningEffortInput | string;
+  permissionModeOverride?: string;
+  employeeId?: string;
 }
 
 export type FreshSessionInjector = (
@@ -46,8 +50,12 @@ export interface FreshSessionStartResponse {
   unconfirmed?: boolean;
   reason?: string;
   title?: string;
+  runtime?: RuntimeType;
+  providerId?: string;
   model?: string;
   reasoningEffort?: string;
+  permissionMode?: string;
+  employeeId?: string;
 }
 
 async function rollbackPreparedSession(sessionId: string, messageId: string): Promise<string | undefined> {
@@ -86,16 +94,34 @@ export async function handleFreshSessionStart(
 
   const parsedOverrides = parseSessionOverrideFields({
     ...(context.titleOverride !== undefined ? { title: context.titleOverride } : {}),
+    ...(context.runtimeOverride !== undefined ? { runtime: context.runtimeOverride } : {}),
+    ...(context.providerIdOverride !== undefined ? { providerId: context.providerIdOverride } : {}),
     ...(context.modelOverride !== undefined ? { model: context.modelOverride } : {}),
     ...(context.reasoningEffortOverride !== undefined
       ? { reasoningEffort: context.reasoningEffortOverride }
       : {}),
+    ...(context.permissionModeOverride !== undefined
+      ? { permissionMode: context.permissionModeOverride }
+      : {}),
+    ...(context.employeeId !== undefined ? { employeeId: context.employeeId } : {}),
   });
   if (!parsedOverrides.ok) {
     return { accepted: false, reason: parsedOverrides.message };
   }
-  const { title: explicitTitle, model: modelOverride, reasoningEffort: reasoningEffortOverride } =
-    parsedOverrides.overrides;
+  const {
+    title: explicitTitle,
+    runtime: runtimeOverride,
+    providerId: providerIdOverride,
+    model: modelOverride,
+    reasoningEffort: reasoningEffortOverride,
+    permissionMode: permissionModeOverride,
+    employeeId,
+  } = parsedOverrides.overrides;
+
+  const targetRuntime: RuntimeType = runtimeOverride ?? context.runtime;
+  const targetRuntimeSource: RuntimeSource | undefined = runtimeOverride !== undefined && runtimeOverride !== context.runtime
+    ? (runtimeOverride === 'builtin' ? undefined : 'system-cli')
+    : context.runtimeSource;
 
   const origin = { kind: 'session-inbox', surface: 'session_send' } as const;
   const metadata = createMaterializedSessionMetadata({
@@ -103,8 +129,8 @@ export async function handleFreshSessionStart(
     sessionId: context.sessionId,
     scenario: 'desktop',
     agent: context.agent,
-    runtimeOverride: context.runtime,
-    runtimeSourceOverride: context.runtimeSource,
+    runtimeOverride: targetRuntime,
+    runtimeSourceOverride: targetRuntimeSource,
     managedCodexProviderReady: context.managedCodexProviderReady,
     permissionPolicy: context.permissionPolicy,
     title: explicitTitle ?? (deriveSessionTitle(message.text, 40) || 'New Chat'),
@@ -112,25 +138,48 @@ export async function handleFreshSessionStart(
     origin,
   });
 
-  if (modelOverride !== undefined || reasoningEffortOverride !== undefined) {
-    const effectiveRuntime = (metadata.runtime ?? context.runtime) as RuntimeType;
+  if (employeeId) {
+    metadata.employeeId = employeeId;
+  }
+
+  if (
+    runtimeOverride !== undefined
+    || providerIdOverride !== undefined
+    || modelOverride !== undefined
+    || reasoningEffortOverride !== undefined
+    || permissionModeOverride !== undefined
+  ) {
+    const effectiveRuntime = (metadata.runtime ?? targetRuntime) as RuntimeType;
     const resolvedOverrides = resolveRuntimeSessionOverrides({
       runtime: effectiveRuntime,
       currentModel: metadata.model,
       currentReasoningEffort: metadata.reasoningEffort,
+      currentPermissionMode: metadata.permissionMode,
       providerId: metadata.providerId,
       providerExecutionIdentity: metadata.providerExecutionIdentity,
+      runtimeOverride,
+      providerIdOverride,
       modelOverride,
       reasoningEffortOverride,
+      permissionModeOverride,
     });
     if (!resolvedOverrides.ok) {
       return { accepted: false, reason: resolvedOverrides.message };
     }
+    metadata.runtime = resolvedOverrides.resolved.runtime;
+    if (resolvedOverrides.resolved.providerIdChanged) {
+      metadata.providerId = resolvedOverrides.resolved.providerId;
+    }
     if (resolvedOverrides.resolved.model !== undefined) {
       metadata.model = resolvedOverrides.resolved.model;
+    } else if (resolvedOverrides.resolved.modelChanged) {
+      delete metadata.model;
     }
     if (resolvedOverrides.resolved.reasoningEffort !== undefined) {
       metadata.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
+    }
+    if (resolvedOverrides.resolved.permissionMode !== undefined) {
+      metadata.permissionMode = resolvedOverrides.resolved.permissionMode;
     }
     if (resolvedOverrides.resolved.providerRoute !== undefined) {
       metadata.providerRoute = resolvedOverrides.resolved.providerRoute;
@@ -146,8 +195,14 @@ export async function handleFreshSessionStart(
 
   const effectiveReceipt = {
     ...(metadata.title ? { title: metadata.title } : {}),
+    ...(runtimeOverride !== undefined && metadata.runtime ? { runtime: metadata.runtime } : {}),
+    ...(providerIdOverride !== undefined && metadata.providerId ? { providerId: metadata.providerId } : {}),
     ...(metadata.model ? { model: metadata.model } : {}),
     ...(metadata.reasoningEffort ? { reasoningEffort: metadata.reasoningEffort } : {}),
+    ...(permissionModeOverride !== undefined && metadata.permissionMode
+      ? { permissionMode: metadata.permissionMode }
+      : {}),
+    ...(metadata.employeeId ? { employeeId: metadata.employeeId } : {}),
   };
 
   const beforeDispatch = Object.assign(
