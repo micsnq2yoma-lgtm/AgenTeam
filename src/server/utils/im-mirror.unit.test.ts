@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedImagePayload } from '../runtimes/types';
+import { _setGeneralFetchTransportForTests } from './cancellation';
 import {
   resolvedImagesToMirrorImages,
   visibleDesktopMirrorText,
@@ -9,6 +10,7 @@ import {
 
 describe('IM desktop mirror projection', () => {
   afterEach(() => {
+    _setGeneralFetchTransportForTests();
     vi.unstubAllGlobals();
     delete process.env.AGENTEAM_MANAGEMENT_PORT;
   });
@@ -71,5 +73,59 @@ describe('IM desktop mirror projection', () => {
     await mirrorIfChannelBound({ sessionId: 'session-1', role: 'assistant', text });
 
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('logs structured warning when mirror returns textFailed with weixin context_token error', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    _setGeneralFetchTransportForTests(async () =>
+      new Response(
+        JSON.stringify({
+          mirrored: false,
+          textSent: false,
+          textFailed: true,
+          imagesSent: 0,
+          imagesSkipped: 0,
+          channelId: 'ch-weixin',
+          platform: 'openclaw:openclaw-weixin',
+          error: 'Bridge send-text returned 500 Internal Server Error: {"ok":false,"error":"sendMessage ret=-2 errmsg=prepare failed"}',
+          errorCode: 'weixin_context_token_expired',
+          hint: '微信回复窗口已过期或达到单次回复上限，请在微信向机器人发送任意消息恢复同步。',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await mirrorIfChannelBound({
+      sessionId: 'session-1',
+      role: 'assistant',
+      text: 'session event reply',
+    });
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('weixin_context_token_expired');
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('ch-weixin');
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('sendMessage ret=-2');
+    warnSpy.mockRestore();
+  });
+
+  it('stays silent when session has no channel binding', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    _setGeneralFetchTransportForTests(async () =>
+      new Response(JSON.stringify({ mirrored: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await mirrorIfChannelBound({
+      sessionId: 'desktop-only-session',
+      role: 'assistant',
+      text: 'hello',
+    });
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 });

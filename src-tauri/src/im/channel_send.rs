@@ -2,11 +2,43 @@
 use super::adapter::ImStreamAdapter;
 use super::channel_messaging::ChannelTarget;
 
+pub(crate) const ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED: &str = "weixin_context_token_expired";
+pub(crate) const ERROR_CODE_DELIVERY_REJECTED: &str = "delivery_rejected";
+pub(crate) const ERROR_CODE_DELIVERY_FAILED: &str = "delivery_failed";
+
+/// Detect WeChat iLink Bot server-side `context_token` expiry / reply-quota
+/// exhaustion (`sendMessage ret=-2 errmsg=prepare failed`) or missing token.
+pub(crate) fn is_weixin_context_token_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    (lower.contains("sendmessage ret=-2") && lower.contains("prepare failed"))
+        || lower.contains("contexttoken missing")
+        || (lower.contains("context_token")
+            && (lower.contains("expired") || lower.contains("invalid")))
+}
+
+/// Classify an IM outbound delivery error into a stable diagnostic code and an
+/// optional user-facing recovery hint.
+pub(crate) fn classify_delivery_failure(error: &str) -> (&'static str, Option<&'static str>) {
+    if is_weixin_context_token_error(error) {
+        return (
+            ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED,
+            Some("微信回复窗口已过期或达到单次回复上限，请在微信向机器人发送任意消息恢复同步。"),
+        );
+    }
+    if failure_status(error) == "failed" {
+        return (ERROR_CODE_DELIVERY_REJECTED, None);
+    }
+    (ERROR_CODE_DELIVERY_FAILED, None)
+}
+
 // Adapter APIs still expose String errors. Only their explicit API rejection
 // prefixes prove non-acceptance; transport, parse and opaque plugin failures
 // remain unknown. Do not infer safety to retry from a generic exception.
 pub(crate) fn failure_status(error: &str) -> &'static str {
-    if error.starts_with("Feishu API error code ")
+    if is_weixin_context_token_error(error)
+        || error.contains("Bridge send-text returned 4")
+        || error.contains("Bridge send-media returned 4")
+        || error.starts_with("Feishu API error code ")
         || error.starts_with("API error ")
         || error.starts_with("DingTalk API HTTP 4")
         || error.starts_with("Token request ")
@@ -147,6 +179,18 @@ mod tests {
             ("Bot kicked from group", "failed"),
             ("Token unauthorized", "failed"),
             ("Rate limited, retry after 5s", "failed"),
+            (
+                "Bridge send-text returned 500 Internal Server Error: {\"ok\":false,\"error\":\"sendMessage ret=-2 errmsg=prepare failed\"}",
+                "failed",
+            ),
+            (
+                "Bridge send-text returned 400 Bad Request: invalid target",
+                "failed",
+            ),
+            (
+                "Bridge send-text returned 500 Internal Server Error: opaque upstream error",
+                "unknown",
+            ),
             ("Network timeout", "unknown"),
             ("request timed out", "unknown"),
             ("plugin returned malformed response", "unknown"),
@@ -158,6 +202,14 @@ mod tests {
             assert_eq!(failure.0.accepted, 0);
             assert_eq!(failure_status(&failure.1), state);
         }
+        let (code, hint) = classify_delivery_failure(
+            "Bridge send-text returned 500 Internal Server Error: {\"ok\":false,\"error\":\"sendMessage ret=-2 errmsg=prepare failed\"}",
+        );
+        assert_eq!(code, ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED);
+        assert!(hint.is_some());
+        let (code, hint) = classify_delivery_failure("Network timeout");
+        assert_eq!(code, ERROR_CODE_DELIVERY_FAILED);
+        assert!(hint.is_none());
         let mut parts = 0;
         let partial = send_chunks("abcdefghij", 4, None, |_| {
             parts += 1;

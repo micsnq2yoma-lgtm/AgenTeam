@@ -1317,7 +1317,9 @@ impl super::adapter::ImAdapter for DingtalkAdapter {
     }
 
     async fn send_message(&self, chat_id: &str, text: &str) -> super::adapter::AdapterResult<()> {
-        self.send_text_message(chat_id, text).await?;
+        for chunk in super::adapter::split_message(text, MAX_MESSAGE_LENGTH) {
+            self.send_text_message(chat_id, &chunk).await?;
+        }
         Ok(())
     }
 

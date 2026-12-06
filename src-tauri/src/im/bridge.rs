@@ -530,6 +530,46 @@ impl BridgeAdapter {
         }
         name
     }
+
+    async fn send_single_text_chunk(&self, chat_id: &str, text: &str) -> AdapterResult<()> {
+        ulog_info!(
+            "[bridge:{}] send_message: chatId={}, textLen={}",
+            self.plugin_id,
+            chat_id,
+            text.len()
+        );
+        let body = json!({
+            "chatId": chat_id,
+            "text": text,
+        });
+        let resp = self
+            .client
+            .post(self.url("/send-text"))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                ulog_warn!(
+                    "[bridge:{}] send_message request failed: {}",
+                    self.plugin_id,
+                    e
+                );
+                format!("Bridge send-text failed: {}", e)
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            ulog_warn!(
+                "[bridge:{}] send_message returned {}: {}",
+                self.plugin_id,
+                status,
+                text
+            );
+            return Err(format!("Bridge send-text returned {}: {}", status, text));
+        }
+        Ok(())
+    }
 }
 
 impl ImAdapter for BridgeAdapter {
@@ -756,41 +796,8 @@ impl ImAdapter for BridgeAdapter {
     }
 
     async fn send_message(&self, chat_id: &str, text: &str) -> AdapterResult<()> {
-        ulog_info!(
-            "[bridge:{}] send_message: chatId={}, textLen={}",
-            self.plugin_id,
-            chat_id,
-            text.len()
-        );
-        let body = json!({
-            "chatId": chat_id,
-            "text": text,
-        });
-        let resp = self
-            .client
-            .post(self.url("/send-text"))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                ulog_warn!(
-                    "[bridge:{}] send_message request failed: {}",
-                    self.plugin_id,
-                    e
-                );
-                format!("Bridge send-text failed: {}", e)
-            })?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            ulog_warn!(
-                "[bridge:{}] send_message returned {}: {}",
-                self.plugin_id,
-                status,
-                text
-            );
-            return Err(format!("Bridge send-text returned {}: {}", status, text));
+        for chunk in super::adapter::split_message(text, self.max_msg_length) {
+            self.send_single_text_chunk(chat_id, &chunk).await?;
         }
         Ok(())
     }
@@ -2993,5 +3000,43 @@ mod routing_identity_tests {
             registered_protocol_id(&json!({"pluginId":"wecom"})).as_deref(),
             Some("wecom")
         );
+    }
+
+    #[tokio::test]
+    async fn send_message_chunks_long_text_by_max_message_length() {
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let received_for_route = std::sync::Arc::clone(&received);
+        let service = axum::Router::new().route(
+            "/send-text",
+            axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+                let received = std::sync::Arc::clone(&received_for_route);
+                async move {
+                    received.lock().unwrap().push((
+                        body["chatId"].as_str().unwrap_or_default().to_string(),
+                        body["text"].as_str().unwrap_or_default().to_string(),
+                    ));
+                    axum::Json(json!({"ok": true, "messageId": "msg-1"}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server =
+            tauri::async_runtime::spawn(
+                async move { axum::serve(listener, service).await.unwrap() },
+            );
+
+        let mut adapter = BridgeAdapter::new("openclaw-weixin".into(), port);
+        adapter.max_msg_length = 10;
+        adapter
+            .send_message("user@im.wechat", "1234567890abcdefghij")
+            .await
+            .unwrap();
+
+        let sent = received.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], ("user@im.wechat".to_string(), "1234567890".to_string()));
+        assert_eq!(sent[1], ("user@im.wechat".to_string(), "abcdefghij".to_string()));
+        server.abort();
     }
 }

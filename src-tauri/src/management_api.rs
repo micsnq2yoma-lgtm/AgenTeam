@@ -5302,6 +5302,95 @@ struct MirrorImage {
 
 const DESKTOP_USER_PREFIX: &str = "[From: 桌面端用户消息]";
 const MIRROR_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+const MIRROR_FAILURE_NOTIFY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(600);
+
+static MIRROR_FAILURE_NOTIFIED_AT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(String, String), std::time::Instant>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct MirrorFailureNotice<'a> {
+    channel_id: &'a str,
+    session_id: &'a str,
+    workspace_path: &'a std::path::Path,
+    error_code: &'a str,
+    error: &'a str,
+    hint: Option<&'a str>,
+}
+
+fn should_emit_mirror_failure_notice(
+    map: &mut std::collections::HashMap<(String, String), std::time::Instant>,
+    channel_id: &str,
+    session_id: &str,
+    now: std::time::Instant,
+    cooldown: std::time::Duration,
+) -> bool {
+    let key = (channel_id.to_string(), session_id.to_string());
+    if let Some(last) = map.get(&key) {
+        if now.saturating_duration_since(*last) < cooldown {
+            return false;
+        }
+    }
+    map.insert(key, now);
+    true
+}
+
+fn clear_mirror_failure_cooldown(channel_id: &str, session_id: &str) {
+    if let Ok(mut map) = MIRROR_FAILURE_NOTIFIED_AT.lock() {
+        map.remove(&(channel_id.to_string(), session_id.to_string()));
+    }
+}
+
+fn format_mirror_failure_toast(
+    error_code: &str,
+    error: &str,
+    hint: Option<&str>,
+) -> (&'static str, String) {
+    if error_code == im::channel_send::ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED {
+        return (
+            "AgenTeam - 微信推送未送达",
+            hint.unwrap_or("微信回复窗口已过期或达到单次回复上限，请在微信向机器人发送任意消息恢复同步。")
+                .to_string(),
+        );
+    }
+    let summary = if let Some(h) = hint {
+        h.to_string()
+    } else {
+        let mut chars = error.chars();
+        let truncated: String = chars.by_ref().take(120).collect();
+        if chars.next().is_some() {
+            format!("{}…", truncated)
+        } else {
+            truncated
+        }
+    };
+    ("AgenTeam - IM 推送未送达", summary)
+}
+
+fn maybe_notify_mirror_failure(notice: MirrorFailureNotice<'_>) {
+    let should_emit = match MIRROR_FAILURE_NOTIFIED_AT.lock() {
+        Ok(mut map) => should_emit_mirror_failure_notice(
+            &mut map,
+            notice.channel_id,
+            notice.session_id,
+            std::time::Instant::now(),
+            MIRROR_FAILURE_NOTIFY_COOLDOWN,
+        ),
+        Err(_) => false,
+    };
+    if !should_emit {
+        return;
+    }
+    let Some(app_handle) = crate::logger::get_app_handle() else {
+        return;
+    };
+    let (title, body) = format_mirror_failure_toast(notice.error_code, notice.error, notice.hint);
+    let navigation = crate::notification::NotificationNavigation::for_session(
+        None,
+        notice.session_id.to_string(),
+        notice.workspace_path.to_string_lossy().to_string(),
+    );
+    crate::notification::show_with_navigation_target(app_handle, title, &body, navigation);
+}
 
 async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde_json::Value> {
     if !req.channel_delivery_mode.allows_automatic() {
@@ -5322,8 +5411,13 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         }
     };
     let adapter = std::sync::Arc::clone(&resolved.adapter);
-    let chat_id = resolved.chat_id.clone();
+    let chat_id = im::session_delivery::resolve_delivery_chat_id(&resolved);
     let channel_id = resolved.channel_id.clone();
+    let platform_label = resolved
+        .adapter
+        .routing_platform()
+        .map(|p| p.to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
 
     // ----- Body text (with prefix for user role) -----
     //
@@ -5347,6 +5441,9 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     let body = req.text.unwrap_or_default();
     let mut text_failed = false;
     let mut sent_text = false;
+    let mut last_error: Option<String> = None;
+    let mut error_code: Option<&'static str> = None;
+    let mut error_hint: Option<&'static str> = None;
     if !body.is_empty() {
         let result = match req.role.as_str() {
             "user" => {
@@ -5358,13 +5455,19 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         match result {
             Ok(_) => sent_text = true,
             Err(e) => {
+                let (code, hint) = im::channel_send::classify_delivery_failure(&e);
                 ulog_warn!(
-                    "[mirror] send_message failed channel={} session={}: {}",
+                    "[mirror] send_message failed channel={} platform={} session={} code={}: {}",
                     channel_id,
+                    platform_label,
                     &req.session_id[..8.min(req.session_id.len())],
+                    code,
                     e
                 );
                 text_failed = true;
+                last_error = Some(e);
+                error_code = Some(code);
+                error_hint = hint;
             }
         }
     }
@@ -5393,75 +5496,108 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         // break leaves the response's `imagesSkipped` undercounting and
         // hides "we silently dropped half the upload" from observability.
         let total_images = images.len();
-        for (idx, img) in images.into_iter().enumerate() {
-            // Whitelist MIME — the spec said PNG/JPG only.
-            let (ext, ok_mime) = match img.mime_type.as_str() {
-                "image/png" => ("png", true),
-                "image/jpeg" | "image/jpg" => ("jpg", true),
-                _ => ("bin", false),
-            };
-            if !ok_mime {
-                skipped_images += 1;
-                continue;
-            }
-            // Cheap encoded-size check BEFORE the decode allocation.
-            if img.data_base64.len() > MIRROR_IMAGE_MAX_BASE64_LEN {
-                ulog_debug!(
-                    "[mirror] skip oversize image[{}] base64Len={}",
-                    idx,
-                    img.data_base64.len()
-                );
-                skipped_images += 1;
-                continue;
-            }
-            let bytes = match base64_decode(&img.data_base64) {
-                Some(b) => b,
-                None => {
+        if error_code == Some(im::channel_send::ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED)
+            && total_images > 0
+        {
+            ulog_warn!(
+                "[mirror] skipping {} image(s) channel={} session={} after weixin context_token failure",
+                total_images,
+                channel_id,
+                &req.session_id[..8.min(req.session_id.len())]
+            );
+            skipped_images += total_images;
+        } else {
+            for (idx, img) in images.into_iter().enumerate() {
+                // Whitelist MIME — the spec said PNG/JPG only.
+                let (ext, ok_mime) = match img.mime_type.as_str() {
+                    "image/png" => ("png", true),
+                    "image/jpeg" | "image/jpg" => ("jpg", true),
+                    _ => ("bin", false),
+                };
+                if !ok_mime {
                     skipped_images += 1;
                     continue;
                 }
-            };
-            if bytes.len() > MIRROR_IMAGE_MAX_BYTES {
-                skipped_images += 1;
-                continue;
-            }
-            let filename = format!("desktop-mirror-{}.{}", idx, ext);
-            // Caption only on first image when paired with user text — keeps
-            // the prefix visible alongside the visual.
-            let caption = if req.role == "user" && !sent_text && idx == 0 {
-                Some(DESKTOP_USER_PREFIX.to_string())
-            } else {
-                None
-            };
-            match adapter
-                .send_photo(&chat_id, bytes, &filename, caption.as_deref())
-                .await
-            {
-                Ok(_) => sent_images += 1,
-                Err(e) => {
-                    let remaining = total_images.saturating_sub(idx + 1);
-                    ulog_warn!(
-                        "[mirror] send_photo[{}] failed channel={}: {} — aborting, attributing {} remaining as skipped",
+                // Cheap encoded-size check BEFORE the decode allocation.
+                if img.data_base64.len() > MIRROR_IMAGE_MAX_BASE64_LEN {
+                    ulog_debug!(
+                        "[mirror] skip oversize image[{}] base64Len={}",
                         idx,
-                        channel_id,
-                        e,
-                        remaining,
+                        img.data_base64.len()
                     );
-                    skipped_images += 1 + remaining;
-                    // Break-on-transport-error (review-by-codex M4):
-                    // adapter.send_photo failures are dominated by transport-
-                    // class problems (network drop, expired auth, rate limit).
-                    // Continuing the loop hammers the same dead leg N more
-                    // times; better to surface what we sent and let the caller
-                    // (or user) retry. Format-class errors are already
-                    // filtered upstream by MIME whitelist + size cap, so
-                    // here the failure is almost always transport. Remaining
-                    // images counted into `skipped_images` so the response's
-                    // `imagesSkipped` field stays observability-accurate.
-                    break;
+                    skipped_images += 1;
+                    continue;
+                }
+                let bytes = match base64_decode(&img.data_base64) {
+                    Some(b) => b,
+                    None => {
+                        skipped_images += 1;
+                        continue;
+                    }
+                };
+                if bytes.len() > MIRROR_IMAGE_MAX_BYTES {
+                    skipped_images += 1;
+                    continue;
+                }
+                let filename = format!("desktop-mirror-{}.{}", idx, ext);
+                // Caption only on first image when paired with user text — keeps
+                // the prefix visible alongside the visual.
+                let caption = if req.role == "user" && !sent_text && idx == 0 {
+                    Some(DESKTOP_USER_PREFIX.to_string())
+                } else {
+                    None
+                };
+                match adapter
+                    .send_photo(&chat_id, bytes, &filename, caption.as_deref())
+                    .await
+                {
+                    Ok(_) => sent_images += 1,
+                    Err(e) => {
+                        let remaining = total_images.saturating_sub(idx + 1);
+                        let (code, hint) = im::channel_send::classify_delivery_failure(&e);
+                        ulog_warn!(
+                            "[mirror] send_photo[{}] failed channel={} platform={} code={}: {} — aborting, attributing {} remaining as skipped",
+                            idx,
+                            channel_id,
+                            platform_label,
+                            code,
+                            e,
+                            remaining,
+                        );
+                        skipped_images += 1 + remaining;
+                        if last_error.is_none() {
+                            last_error = Some(e);
+                            error_code = Some(code);
+                            error_hint = hint;
+                        }
+                        // Break-on-transport-error (review-by-codex M4):
+                        // adapter.send_photo failures are dominated by transport-
+                        // class problems (network drop, expired auth, rate limit).
+                        // Continuing the loop hammers the same dead leg N more
+                        // times; better to surface what we sent and let the caller
+                        // (or user) retry. Format-class errors are already
+                        // filtered upstream by MIME whitelist + size cap, so
+                        // here the failure is almost always transport. Remaining
+                        // images counted into `skipped_images` so the response's
+                        // `imagesSkipped` field stays observability-accurate.
+                        break;
+                    }
                 }
             }
         }
+    }
+
+    if let Some(ref error) = last_error {
+        maybe_notify_mirror_failure(MirrorFailureNotice {
+            channel_id: &channel_id,
+            session_id: &req.session_id,
+            workspace_path: &resolved.workspace_path,
+            error_code: error_code.unwrap_or(im::channel_send::ERROR_CODE_DELIVERY_FAILED),
+            error,
+            hint: error_hint,
+        });
+    } else if sent_text || sent_images > 0 {
+        clear_mirror_failure_cooldown(&channel_id, &req.session_id);
     }
 
     Json(serde_json::json!({
@@ -5470,6 +5606,11 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
         "textFailed": text_failed,
         "imagesSent": sent_images,
         "imagesSkipped": skipped_images,
+        "channelId": channel_id,
+        "platform": platform_label,
+        "error": last_error,
+        "errorCode": error_code,
+        "hint": error_hint,
     }))
 }
 
@@ -6341,6 +6482,60 @@ mod tests {
         .unwrap();
         assert_eq!(lifecycle.actor, Some(task::TransitionActor::Agent));
         assert_eq!(lifecycle.source, Some(task::TransitionSource::Cli));
+    }
+
+    #[test]
+    fn mirror_failure_notice_cooldown_dedups_and_resets() {
+        let mut map = std::collections::HashMap::new();
+        let t0 = std::time::Instant::now();
+        let cooldown = std::time::Duration::from_secs(600);
+
+        assert!(should_emit_mirror_failure_notice(
+            &mut map, "ch-1", "sess-1", t0, cooldown
+        ));
+        assert!(!should_emit_mirror_failure_notice(
+            &mut map,
+            "ch-1",
+            "sess-1",
+            t0 + std::time::Duration::from_secs(30),
+            cooldown,
+        ));
+        // Different session is independent
+        assert!(should_emit_mirror_failure_notice(
+            &mut map,
+            "ch-1",
+            "sess-2",
+            t0 + std::time::Duration::from_secs(30),
+            cooldown,
+        ));
+        // After cooldown window expires, notifies again
+        assert!(should_emit_mirror_failure_notice(
+            &mut map,
+            "ch-1",
+            "sess-1",
+            t0 + std::time::Duration::from_secs(601),
+            cooldown,
+        ));
+    }
+
+    #[test]
+    fn format_mirror_failure_toast_surfaces_weixin_recovery_hint() {
+        let (title, body) = format_mirror_failure_toast(
+            im::channel_send::ERROR_CODE_WEIXIN_CONTEXT_TOKEN_EXPIRED,
+            "sendMessage ret=-2 errmsg=prepare failed",
+            Some("请在微信发送任意消息恢复"),
+        );
+        assert_eq!(title, "AgenTeam - 微信推送未送达");
+        assert_eq!(body, "请在微信发送任意消息恢复");
+
+        let (title, body) = format_mirror_failure_toast(
+            im::channel_send::ERROR_CODE_DELIVERY_FAILED,
+            &"x".repeat(150),
+            None,
+        );
+        assert_eq!(title, "AgenTeam - IM 推送未送达");
+        assert_eq!(body.chars().count(), 121);
+        assert!(body.ends_with('…'));
     }
 
 }
