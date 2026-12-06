@@ -21,7 +21,7 @@ const PREVIEW_SNAPSHOT: OfficeSnapshot = {
   at: '',
   departments: [{ id: 'preview', name: '', icon: '' }],
   people: [
-    { agentId: 'lead', departmentId: 'preview', name: '', title: '', model: '', eye: 'claude', isLead: true, anim: 'working', pendingCards: 0 },
+    { agentId: 'lead', departmentId: 'preview', name: '', title: '', model: '', eye: 'assistant', isLead: true, anim: 'working', pendingCards: 0 },
     { agentId: 'a', departmentId: 'preview', name: '', title: '', model: '', eye: 'codex', isLead: false, anim: 'working', pendingCards: 0 },
     { agentId: 'b', departmentId: 'preview', name: '', title: '', model: '', eye: 'deepseek', isLead: false, anim: 'thinking', pendingCards: 0 },
     { agentId: 'c', departmentId: 'preview', name: '', title: '', model: '', eye: 'gemini', isLead: false, anim: 'reading', pendingCards: 0 },

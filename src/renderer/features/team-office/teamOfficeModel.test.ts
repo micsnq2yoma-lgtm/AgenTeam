@@ -76,7 +76,7 @@ describe('buildTeamOffice', () => {
 
     expect(office.snapshot.departments.map((d) => d.name).sort()).toEqual(['App', 'Atmer']);
     const lead = office.snapshot.people.find((p) => p.isLead);
-    expect(lead).toMatchObject({ departmentId: 'atmer', name: 'Atmer', eye: 'claude', anim: 'idle' });
+    expect(lead).toMatchObject({ departmentId: 'atmer', name: 'Atmer', eye: 'assistant', anim: 'idle' });
     expect(office.snapshot.people.filter((p) => p.departmentId === 'app' && p.isLead)).toHaveLength(0);
 
     const coder = office.snapshot.people.find((p) => p.agentId === 'session:b1');
@@ -181,6 +181,26 @@ describe('buildTeamOffice', () => {
     }
   });
 
+  it('unifies antigravity/gemini employee sprites and keeps explicit model overrides', () => {
+    const app = project({ id: 'app', path: '/work/app', displayName: 'App', templateId: 'atmer', model: 'deepseek-v4' });
+    const office = buildTeamOffice({
+      projects: [app],
+      sessions: [
+        session({ id: 'g1', agentDir: '/work/app', title: 'Gemini 员工一号', runtime: 'antigravity', model: 'gemini-4-neon-medium' }),
+        session({ id: 'g2', agentDir: '/work/app', title: 'Gemini 员工二号', runtime: 'antigravity', model: null as unknown as string }),
+        session({ id: 'c1', agentDir: '/work/app', title: 'Claude 员工', runtime: 'antigravity', model: 'claude-sonnet-5-5' }),
+      ],
+      sessionTags: tags(),
+      now: NOW,
+    });
+
+    const lead = office.snapshot.people.find((p) => p.isLead);
+    expect(lead?.eye).toBe('assistant');
+    expect(office.snapshot.people.find((p) => p.agentId === 'session:g1')?.eye).toBe('gemini');
+    expect(office.snapshot.people.find((p) => p.agentId === 'session:g2')?.eye).toBe('gemini');
+    expect(office.snapshot.people.find((p) => p.agentId === 'session:c1')?.eye).toBe('claude');
+  });
+
   it('seats more than 8 departments up to MAX_DEPARTMENTS', () => {
     const projects = Array.from({ length: MAX_DEPARTMENTS + 3 }, (_, i) => project({
       id: `p${i}`,
@@ -255,6 +275,15 @@ describe('adaptive layoutOffice', () => {
     expect(campus.height * campus.scale).toBeLessThanOrEqual(wideShortVp.height);
   });
 
+  it('scales smoothly to fill widescreen viewports without overflowing', () => {
+    const wideVp = { width: 1440, height: 820 };
+    const dense = layoutOffice(snapshotFor(4, 3), wideVp);
+    expect(dense.density).toBe('compact');
+    expect(dense.width * dense.scale).toBeLessThanOrEqual(wideVp.width);
+    expect(dense.height * dense.scale).toBeLessThanOrEqual(wideVp.height);
+    expect((dense.width * dense.scale) / wideVp.width).toBeGreaterThan(0.8);
+  });
+
   it('produces valid normalized hit-boxes for every seated person across tiers', () => {
     const snap = snapshotFor(12, 8);
     const layout = layoutOffice(snap, { width: 1040, height: 700 });
@@ -273,8 +302,13 @@ describe('ported pixel assets', () => {
   it('recognises model families and draws every family in every action', () => {
     expect(modelFamilyFor(undefined, 'claude-opus-5')).toBe('claude');
     expect(modelFamilyFor('codex', undefined)).toBe('codex');
+    expect(modelFamilyFor('claude-code', undefined)).toBe('claude');
+    expect(modelFamilyFor('antigravity', undefined)).toBe('gemini');
+    expect(modelFamilyFor('antigravity', null)).toBe('gemini');
+    expect(modelFamilyFor('antigravity', 'gemini-4-neon-medium')).toBe('gemini');
+    expect(modelFamilyFor('antigravity', 'claude-sonnet-5-5')).toBe('claude');
     expect(modelFamilyFor(undefined, 'deepseek-v4')).toBe('deepseek');
-    for (const family of ['claude', 'codex', 'deepseek', 'gemini', 'kimi', 'glm', 'qwen', 'minimax', 'grok', 'other'] as const) {
+    for (const family of ['assistant', 'claude', 'codex', 'deepseek', 'gemini', 'kimi', 'glm', 'qwen', 'minimax', 'grok', 'other'] as const) {
       for (const action of ['idle', 'working', 'thinking', 'reading', 'paused'] as const) {
         expect(characterFrame(family, action, 1).length).toBeGreaterThan(0);
       }

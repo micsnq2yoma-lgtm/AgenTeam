@@ -58,8 +58,11 @@ describe('TeamOffice', () => {
     expect(lead).toHaveTextContent(tl('teamOffice.skins.office.lead', { name: 'Atmer' }));
     const worker = document.querySelector('[data-team-office-person="session:s1"]') as HTMLElement;
     expect(worker).toHaveAttribute('data-status', 'working');
+    expect(worker).not.toHaveAttribute('title');
+    expect(worker).toHaveAttribute('aria-label', expect.stringContaining('修登录'));
     expect(worker.querySelector('.rounded-full')).toHaveClass('bg-[var(--status-running)]');
     expect(screen.getAllByText('修登录').some((node) => node.closest('[data-team-office-bubble]'))).toBe(true);
+    expect(document.querySelector('[data-team-office] header')).not.toHaveClass('max-w-[1040px]');
   });
 
   it('opens an employee conversation and hires from a department or its assistant', () => {
@@ -123,6 +126,11 @@ describe('TeamOffice', () => {
 
       const empBtn = document.querySelector('[data-team-office-person="session:p0-s0"]') as HTMLElement;
       expect(empBtn).toBeInTheDocument();
+      // Compact/floors mode renders inline name + status dot without needing hover, and never uses native title.
+      expect(empBtn).toHaveTextContent('项目 1 任务 1');
+      expect(empBtn.querySelector('.rounded-full')).toBeInTheDocument();
+      expect(empBtn).not.toHaveAttribute('title');
+      expect(empBtn).toHaveAttribute('aria-label', expect.stringContaining('项目 1 任务 1'));
       fireEvent.mouseEnter(empBtn);
       expect(document.querySelector('[data-team-office-tooltip]')).toHaveTextContent('项目 1 任务 1');
       fireEvent.click(empBtn);

@@ -22,6 +22,7 @@ export const WHALE_BODY = [
 export const WHALE_PALETTE = { b: "#4D8FE8", d: "#2F5FB3", l: "#D6EBFF", g: "#9CC4F0" };
 
 const PALETTES: Record<ModelFamily, { main: string; shade: string; light: string; ink: string; eye: string }> = {
+  assistant: { main: "#E3876A", shade: "#B85C42", light: "#F6BEAA", ink: "#0C151D", eye: "#0C151D" },
   codex: { main: "#4F78F6", shade: "#304BBA", light: "#83A4FF", ink: "#1D285F", eye: "#86E7F1" },
   deepseek: { main: WHALE_PALETTE.b, shade: WHALE_PALETTE.d, light: WHALE_PALETTE.l, ink: "#0B1A33", eye: "#0B1A33" },
   claude: { main: "#D77757", shade: "#A9533A", light: "#EEA484", ink: "#452F2B", eye: "#1D1716" },
@@ -119,7 +120,39 @@ export function characterFrame(family: ModelFamily, action: PixelAction = "idle"
     r(left, y + (action === "working" ? p : 0), 3, 3, color);
     r(right, y + (action === "delivering" ? -2 * p : action === "working" ? 1 - p : 0), 3, 3, color);
   };
-  if (family === "codex") {
+  if (family === "assistant") {
+    // Brand-neutral AgenTeam coordinator sprite: coral-orange (#E3876A) + deep navy (#0C151D)
+    // with a three-node coordination crest and tailored collar, distinct from any specific model.
+    // Three-node coordination crest above head
+    r(18, 6, 3, 3, c.ink); r(19, 7, 1, 1, c.light);
+    r(23, 4, 3, 3, c.ink); r(24, 5, 1, 1, f % 2 === 0 && !frozen ? "#FFF3EC" : c.main);
+    r(28, 6, 3, 3, c.ink); r(29, 7, 1, 1, c.light);
+    r(20, 8, 3, 1, c.ink); r(26, 8, 3, 1, c.ink);
+    r(24, 7, 1, 4, c.ink);
+    // Rounded coordinator head
+    r(14, 10, 21, 1, c.ink);
+    r(12, 11, 25, 14, c.ink);
+    r(14, 25, 21, 1, c.ink);
+    r(14, 11, 21, 13, c.main);
+    r(13, 12, 23, 11, c.main);
+    r(15, 11, 19, 2, c.light);
+    r(14, 23, 21, 1, c.shade);
+    // Face plate
+    r(16, 15, 17, 7, "#FFF3EC");
+    r(17, 14, 15, 1, "#FFF3EC");
+    eye(20, 17); eye(28, 17);
+    r(23, 20, 3, 1, c.shade);
+    // Deep-navy coordinator jacket with coral-orange lapel badge / tie
+    r(14, 26, 21, 10, c.ink);
+    r(15, 27, 19, 8, "#162635");
+    r(21, 26, 7, 3, "#FFF3EC");
+    r(23, 27, 3, 6, c.main);
+    r(24, 28, 1, 4, c.light);
+    // Feet
+    r(16, 36, 6, 3, c.ink); r(27, 36, 6, 3, c.ink);
+    r(17, 36, 4, 2, c.shade); r(28, 36, 4, 2, c.shade);
+    arms(10, 36, 27, "#162635");
+  } else if (family === "codex") {
     // Reference: a blue puff-shaped shell, dark >_ visor, and a small laptop.
     r(13, 4, 8, 1, c.ink); r(25, 5, 7, 1, c.ink);
     r(10, 5, 13, 4, c.ink); r(23, 6, 12, 4, c.ink);
