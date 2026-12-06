@@ -29,15 +29,23 @@ vi.mock("@/features/agent-network/store", () => ({
       mocks.snapshot.networkId,
     ]),
 }));
-import { useMentionPicker } from "./useMentionPicker";
+import { useMentionPicker, type MentionOption, type SessionWorkspaceMeta } from "./useMentionPicker";
 import { MentionPicker } from "../components/MentionPicker";
-function PickerView({ query }: { query: string }) {
-  const picker = useMentionPicker(true, query, "/ws");
+function PickerView({
+  query,
+  workspaces,
+  onChoose = () => {},
+}: {
+  query: string;
+  workspaces?: readonly SessionWorkspaceMeta[];
+  onChoose?: (option: MentionOption) => void;
+}) {
+  const picker = useMentionPicker(true, query, "/ws", null, workspaces);
   return (
     <MentionPicker
       picker={picker}
       query={query}
-      onChoose={() => {}}
+      onChoose={onChoose}
       onKeyDown={() => {}}
     />
   );
@@ -424,5 +432,51 @@ describe("unified mention picker", () => {
     await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(1));
     expect(screen.getByText("暂时无法加载")).toBeInTheDocument();
     expect(screen.queryByText("没有匹配结果")).not.toBeInTheDocument();
+  });
+
+  it("shows cross-project tasks immediately with workspace attribution, filters by Chinese query, and selects with agentId", async () => {
+    const workspaces: SessionWorkspaceMeta[] = [
+      { path: "/ws", name: "当前项目", agentId: "agent-current" },
+      { path: "/other/advisor", name: "顾问团队", agentId: "agent-advisor" },
+      { path: "/other/archived", name: "已归档项目", agentId: "agent-archived", archived: true },
+    ];
+    mocks.sessions.mockResolvedValue([
+      { id: "local-1", title: "日常开发", agentDir: "/ws", lastActiveAt: "2026-12-06T01:00:00.000Z" },
+      { id: "advisor-lead", title: "顾问团队负责人", agentDir: "/other/advisor", lastActiveAt: "2026-12-06T02:00:00.000Z" },
+      { id: "archived-1", title: "归档旧任务", agentDir: "/other/archived", lastActiveAt: "2026-12-06T03:00:00.000Z" },
+    ]);
+    const onChoose = vi.fn();
+    const view = render(<PickerView query="" workspaces={workspaces} onChoose={onChoose} />);
+    await waitFor(() => expect(screen.getByText("日常开发")).toBeInTheDocument());
+    expect(screen.getByText("顾问团队负责人")).toBeInTheDocument();
+    expect(screen.queryByText("归档旧任务")).not.toBeInTheDocument();
+
+    const taskGroup = screen.getByRole("group", { name: "任务" });
+    const options = Array.from(taskGroup.querySelectorAll('[role="option"]'));
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent("日常开发");
+    expect(options[0]).toHaveTextContent("本工作区");
+    expect(options[1]).toHaveTextContent("顾问团队负责人");
+    expect(options[1]).toHaveTextContent("顾问团队");
+
+    view.rerender(<PickerView query="顾问团队负责人" workspaces={workspaces} onChoose={onChoose} />);
+    await waitFor(() => {
+      const filtered = screen.getByRole("group", { name: "任务" }).querySelectorAll('[role="option"]');
+      expect(filtered).toHaveLength(1);
+    });
+    const matchOption = screen.getByRole("group", { name: "任务" }).querySelector('[role="option"]')!;
+    fireEvent.click(matchOption);
+    expect(onChoose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "session",
+        value: expect.objectContaining({
+          id: "advisor-lead",
+          title: "顾问团队负责人",
+          workspaceName: "顾问团队",
+          sameWorkspace: false,
+          agentId: "agent-advisor",
+        }),
+      }),
+    );
   });
 });

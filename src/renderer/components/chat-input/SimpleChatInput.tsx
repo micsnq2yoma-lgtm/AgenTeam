@@ -31,6 +31,7 @@ import { useImagePreview } from '@/context/ImagePreviewContext';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { type PermissionMode, PERMISSION_MODES, type Provider, type ProviderVerifyStatus, getModelDisplayName } from '@/config/types';
 import { resolveAgentWorkspaceProjections } from '../../../shared/agentWorkspaceIdentity';
+import { isProjectArchived, isProjectVisibleToUser } from '../../../shared/config-types';
 import { useConfigData } from '@/config/useConfigData';
 import { resolveEnterKeyAction, sendKeyHint } from '@/utils/chatSendKey';
 import SlashCommandMenu, {
@@ -83,7 +84,7 @@ import {
   type FileMentionKind,
   type ParsedFileMention,
 } from './fileMentions';
-import { useMentionPicker, type MentionOption } from './hooks/useMentionPicker';
+import { useMentionPicker, type MentionOption, type SessionWorkspaceMeta } from './hooks/useMentionPicker';
 import { McpStatusNotice } from './components/McpStatusNotice';
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
 import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
@@ -413,10 +414,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // via @/utils/chatSendKey. Mirrored to a ref so the big handleKeyDown callback
   // reads the latest value without re-binding (its deps are intentionally pinned).
   const { config, projects, managedCodexModelCatalogStatus } = useConfigData();
-  const localWorkspaceIcons = useMemo(() => Object.fromEntries(
-    resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections
-      .map(identity => [identity.agentId, identity.project?.icon]),
-  ), [projects, config.agents]);
+  const { localWorkspaceIcons, sessionWorkspaces } = useMemo(() => {
+    const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
+    const icons = Object.fromEntries(
+      projections.map(identity => [identity.agentId, identity.project?.icon]),
+    );
+    const agentIdByProjectId = new Map<string, string>();
+    for (const identity of projections) {
+      if (identity.projectId) agentIdByProjectId.set(identity.projectId, identity.agentId);
+    }
+    const workspaces: SessionWorkspaceMeta[] = projects.map(project => ({
+      path: project.path,
+      name: (project.displayName || project.name || '').trim() || project.path,
+      agentId: agentIdByProjectId.get(project.id) ?? project.agentId,
+      archived: isProjectArchived(project),
+      visible: isProjectVisibleToUser(project),
+    }));
+    return { localWorkspaceIcons: icons, sessionWorkspaces: workspaces };
+  }, [projects, config.agents]);
   const sendShortcut = config.chatSendShortcut ?? 'enter';
   const sendShortcutRef = useRef(sendShortcut);
   sendShortcutRef.current = sendShortcut;
@@ -638,7 +653,13 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const [showFileSearch, setShowFileSearch] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
   const [atPosition, setAtPosition] = useState<number | null>(null);
-  const mentionPicker = useMentionPicker(showFileSearch, fileSearchQuery, workspacePath, sessionId);
+  const mentionPicker = useMentionPicker(
+    showFileSearch,
+    fileSearchQuery,
+    workspacePath,
+    sessionId,
+    sessionWorkspaces,
+  );
   const chooseMention = (option: MentionOption) => {
     if (option.kind !== 'agent' && option.kind !== 'session') {
       mentionPicker.activateControl(option);

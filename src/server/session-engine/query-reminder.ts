@@ -17,28 +17,80 @@ import {
 } from "../../shared/agentDiscovery";
 import type { DesktopMessageRequest } from "./types";
 import { getSessionMetadata } from "../SessionStore";
+import { loadConfig, loadProjects } from "../utils/admin-config";
+import { resolveAgentWorkspaceProjections } from "../../shared/agentWorkspaceIdentity";
+import {
+  normalizeWorkspacePathIdentity,
+  workspacePathsEqual,
+} from "../../shared/workspacePath";
 import {
   querySessionMentionIds,
   type SessionReference,
 } from "../../shared/sessionMentions";
 
+export interface SessionWorkspaceResolution {
+  workspaceName: string;
+  agentId?: string;
+}
+
+function folderName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).pop() ?? path;
+}
+
+function buildPersistedWorkspaceResolver(): (agentDir: string) => SessionWorkspaceResolution | null {
+  try {
+    const projects = loadProjects();
+    const config = loadConfig();
+    if (!projects.length && !(config.agents?.length)) return () => null;
+    const projections = resolveAgentWorkspaceProjections(projects, config.agents ?? []).agentProjections;
+    const byPath = new Map<string, SessionWorkspaceResolution>();
+    for (const item of projections) {
+      const key = normalizeWorkspacePathIdentity(item.workspacePath);
+      if (!key) continue;
+      const name = (item.project?.displayName || item.project?.name || item.agent.name || '').trim();
+      byPath.set(key, {
+        workspaceName: name || folderName(item.workspacePath),
+        agentId: item.agentId || undefined,
+      });
+    }
+    for (const project of projects) {
+      const key = normalizeWorkspacePathIdentity(project.path);
+      if (!key || byPath.has(key)) continue;
+      const name = (project.displayName || project.name || '').trim();
+      byPath.set(key, {
+        workspaceName: name || folderName(project.path),
+        agentId: project.agentId || undefined,
+      });
+    }
+    return (agentDir: string) => byPath.get(normalizeWorkspacePathIdentity(agentDir)) ?? null;
+  } catch {
+    return () => null;
+  }
+}
+
 /** `@Session-id:` tokens that name an existing Session become references; an
- * unknown or mistyped id stays ordinary text. The assistant still reads the
- * history through `agenteam session get`, which performs its own checks. */
+ * unknown or mistyped id stays ordinary text. The assistant still reads or
+ * messages the session through `agenteam session get/send`, which performs its own checks. */
 export function resolveSessionReferences(
   text: string,
   workspacePath: string,
   lookup: typeof getSessionMetadata = getSessionMetadata,
+  resolveWorkspace?: (agentDir: string) => SessionWorkspaceResolution | null,
 ): SessionReference[] {
-  return querySessionMentionIds(text).flatMap((sessionId) => {
+  const ids = querySessionMentionIds(text);
+  if (!ids.length) return [];
+  const workspaceLookup = resolveWorkspace ?? buildPersistedWorkspaceResolver();
+  return ids.flatMap((sessionId) => {
     const metadata = lookup(sessionId);
     if (!metadata) return [];
-    const folder = metadata.agentDir.split(/[\\/]/u).filter(Boolean).pop() ?? metadata.agentDir;
+    const resolved = workspaceLookup(metadata.agentDir);
+    const workspaceName = resolved?.workspaceName?.trim() || folderName(metadata.agentDir);
     return [{
       sessionId,
       title: metadata.title || sessionId,
-      workspaceName: folder,
-      sameWorkspace: metadata.agentDir === workspacePath,
+      workspaceName,
+      sameWorkspace: workspacePathsEqual(metadata.agentDir, workspacePath),
+      ...(resolved?.agentId ? { agentId: resolved.agentId } : {}),
     }];
   });
 }

@@ -140,7 +140,14 @@ export function MentionPicker({
                         <span className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">
                           {highlight(option.value.title)}
                         </span>
-                        <span className="max-w-[45%] truncate text-xs text-[var(--ink-muted)]">
+                        <span
+                          title={
+                            option.value.sameWorkspace
+                              ? t("input.mention.sameWorkspace")
+                              : option.value.workspaceName
+                          }
+                          className="max-w-[45%] truncate text-xs text-[var(--ink-muted)]"
+                        >
                           {option.value.sameWorkspace
                             ? t("input.mention.sameWorkspace")
                             : highlight(option.value.workspaceName)}

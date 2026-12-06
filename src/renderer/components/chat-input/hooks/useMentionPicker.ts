@@ -6,6 +6,10 @@ import {
   discoveryContext,
 } from "../../../../shared/agentDiscovery";
 import type { AgentMentionSnapshot } from "../../../../shared/agentMentions";
+import {
+  normalizeWorkspacePathIdentity,
+  workspacePathsEqual,
+} from "../../../../shared/workspacePath";
 import { getSessions } from "@/api/sessionClient";
 import {
   useAgentNetworkSnapshot,
@@ -13,6 +17,14 @@ import {
 } from "@/features/agent-network/store";
 
 export type MentionKind = "agent" | "session";
+/** Known local project metadata used to resolve display names, agent IDs, and visibility. */
+export interface SessionWorkspaceMeta {
+  path: string;
+  name: string;
+  agentId?: string;
+  archived?: boolean;
+  visible?: boolean;
+}
 /** A conversation the user can reference with `@Session-id:`. */
 export interface SessionMentionPick {
   id: string;
@@ -20,6 +32,7 @@ export interface SessionMentionPick {
   workspaceName: string;
   sameWorkspace: boolean;
   lastActiveAt: string;
+  agentId?: string;
 }
 export type MentionItem =
   | { kind: "agent"; key: string; value: AgentMentionSnapshot }
@@ -43,38 +56,60 @@ export type MentionOption =
     };
 const ORDER: MentionKind[] = ["agent", "session"];
 const SESSION_PICKER_LIMIT = 200;
+const EMPTY_WORKSPACES: readonly SessionWorkspaceMeta[] = [];
 
 function folderName(path: string): string {
   return path.split(/[\\/]/u).filter(Boolean).pop() ?? path;
 }
 
-/** Sessions of this workspace first (most recent first), then other workspaces;
- * the current conversation is never offered. Other workspaces only appear when
- * the user searches, so a reference across workspaces is always an explicit pick. */
+function matchesSessionQuery(title: string, workspaceName: string, needle: string): boolean {
+  if (!needle) return true;
+  const hayTitle = title.toLocaleLowerCase();
+  const hayWorkspace = workspaceName.toLocaleLowerCase();
+  if (hayTitle.includes(needle) || hayWorkspace.includes(needle)) return true;
+  const tokens = needle.split(/\s+/u).filter(Boolean);
+  if (tokens.length <= 1) return false;
+  return tokens.every((token) => hayTitle.includes(token) || hayWorkspace.includes(token));
+}
+
+/** Sessions of this workspace first (most recent first), then other active workspaces;
+ * the current conversation is never offered. Archived/hidden external projects are
+ * excluded so cross-project results stay clean and relevant. */
 export function sessionMentionPicks(
   sessions: readonly { id: string; agentDir: string; title: string; lastActiveAt: string }[],
   query: string,
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
+  workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
 ): SessionMentionPick[] {
   const needle = query.trim().toLocaleLowerCase();
-  const picks = sessions
-    .filter((session) => session.id !== currentSessionId && session.title.trim())
-    .map((session) => ({
+  const workspaceByPath = new Map<string, SessionWorkspaceMeta>();
+  for (const item of workspaces) {
+    const key = normalizeWorkspacePathIdentity(item.path);
+    if (key) workspaceByPath.set(key, item);
+  }
+  const picks: SessionMentionPick[] = [];
+  for (const session of sessions) {
+    if (session.id === currentSessionId || !session.title.trim()) continue;
+    const sameWorkspace = !!workspace && workspacePathsEqual(session.agentDir, workspace);
+    const meta = workspaceByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
+    if (!sameWorkspace && meta && (meta.archived || meta.visible === false)) continue;
+    const workspaceName = meta?.name.trim() || folderName(session.agentDir);
+    if (!matchesSessionQuery(session.title, workspaceName, needle)) continue;
+    picks.push({
       id: session.id,
       title: session.title,
-      workspaceName: folderName(session.agentDir),
-      sameWorkspace: !!workspace && session.agentDir === workspace,
+      workspaceName,
+      sameWorkspace,
       lastActiveAt: session.lastActiveAt,
-    }))
-    .filter((pick) =>
-      needle
-        ? pick.title.toLocaleLowerCase().includes(needle) || pick.workspaceName.toLocaleLowerCase().includes(needle)
-        : pick.sameWorkspace,
-    )
-    .sort((a, b) =>
-      Number(b.sameWorkspace) - Number(a.sameWorkspace) || b.lastActiveAt.localeCompare(a.lastActiveAt),
-    );
+      ...(meta?.agentId ? { agentId: meta.agentId } : {}),
+    });
+  }
+  picks.sort(
+    (a, b) =>
+      Number(b.sameWorkspace) - Number(a.sameWorkspace) ||
+      b.lastActiveAt.localeCompare(a.lastActiveAt),
+  );
   return picks.slice(0, SESSION_PICKER_LIMIT);
 }
 const empty = (kind: MentionKind): MentionGroup => ({
@@ -123,11 +158,31 @@ export function useMentionPicker(
   query: string,
   workspace: string | null | undefined,
   currentSessionId?: string | null,
+  workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
 ) {
   const network = useAgentNetworkSnapshot("official");
   const directoryVersion = useAgentNetworkDirectoryVersion();
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const workspacesSignature = useMemo(
+    () =>
+      workspaces
+        .map(
+          (item) =>
+            `${normalizeWorkspacePathIdentity(item.path)}\0${item.name}\0${item.agentId ?? ""}\0${item.archived ? 1 : 0}\0${item.visible === false ? 0 : 1}`,
+        )
+        .join("\n"),
+    [workspaces],
+  );
   const kinds = ORDER;
-  const scope = JSON.stringify([workspace, query, open, directoryVersion]);
+  const scope = JSON.stringify([
+    workspace,
+    currentSessionId ?? null,
+    query,
+    open,
+    directoryVersion,
+    workspacesSignature,
+  ]);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const generation = useRef(0);
@@ -234,7 +289,13 @@ export function useMentionPicker(
             },
           }));
         } else {
-          items = sessionMentionPicks(await getSessions(), query, workspace, currentSessionId).map((value) => ({
+          items = sessionMentionPicks(
+            await getSessions(),
+            query,
+            workspace,
+            currentSessionId,
+            workspacesRef.current,
+          ).map((value) => ({
             kind: "session",
             key: `session:${value.id}`,
             value,
