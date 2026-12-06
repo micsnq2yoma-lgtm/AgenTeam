@@ -117,20 +117,11 @@
     "undoReferenceOnly": "Reference removed, but file deletion failed.",
     "mention": {
       "workspaceFiles": "Project files",
-      "thoughts": "Records",
-      "switchHint": "⌘/Ctrl + ←/→ to switch",
-      "filePlaceholder": "Search Agents or thoughts…",
+      "filePlaceholder": "Search Agents or tasks…",
       "searching": "Searching...",
-      "emptyThoughts": "No records yet. Capture one in Task Center first.",
-      "noThoughtMatchesPrefix": "No records match",
-      "noThoughtMatchesSuffix": "",
-      "recentThoughts": "Recent {{count}} records",
-      "matchedThoughts": "Records matching \"{{query}}\" · {{count}}",
-      "thoughtSoftCap": "Showing the first {{count}} matches. Type a more specific keyword.",
       "group": {
         "agent": "Agent",
-        "thought": "Thoughts",
-        "session": "Conversations"
+        "session": "Tasks"
       },
       "results": "Mention options",
       "local": "Local",

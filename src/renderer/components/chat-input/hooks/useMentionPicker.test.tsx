@@ -9,8 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
-  thoughts: vi.fn(),
-  thoughtsAvailable: true,
+  sessions: vi.fn(),
   snapshot: {
     authGeneration: 0,
     principalId: null as string | null,
@@ -20,14 +19,15 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("@/api/taskCenter", () => ({
-  thoughtListPage: mocks.thoughts,
-  taskCenterAvailable: () => mocks.thoughtsAvailable,
-}));
-vi.mock("@/api/sessionClient", () => ({ getSessions: async () => [] }));
+vi.mock("@/api/sessionClient", () => ({ getSessions: mocks.sessions }));
 vi.mock("@/features/agent-network/store", () => ({
   useAgentNetworkSnapshot: () => mocks.snapshot,
-  useAgentNetworkDirectoryVersion:()=>JSON.stringify([mocks.snapshot.authGeneration,mocks.snapshot.principalId,mocks.snapshot.networkId]),
+  useAgentNetworkDirectoryVersion: () =>
+    JSON.stringify([
+      mocks.snapshot.authGeneration,
+      mocks.snapshot.principalId,
+      mocks.snapshot.networkId,
+    ]),
 }));
 import { useMentionPicker } from "./useMentionPicker";
 import { MentionPicker } from "../components/MentionPicker";
@@ -42,14 +42,12 @@ function PickerView({ query }: { query: string }) {
     />
   );
 }
-const page = <T,>(items: T[], nextCursor: string | null = null) => ({
-  items,
-  nextCursor,
-  hasMore: Boolean(nextCursor),
-  complete: !nextCursor,
-  scanLimitReached: false,
+const sessionItem = (id: string, title = id, agentDir = "/ws") => ({
+  id,
+  title,
+  agentDir,
+  lastActiveAt: "2026-12-06T00:00:00.000Z",
 });
-const thought = (id: string) => ({ id, content: id, updatedAt: "now", tags: [] as string[] });
 const discovery = {
   items: [
     {
@@ -77,13 +75,13 @@ beforeEach(() => {
     state: "signedOut",
     revision: 0,
   };
-  mocks.thoughtsAvailable = true;
   mocks.invoke.mockResolvedValue(discovery);
-  mocks.thoughts.mockResolvedValue(page([]));
+  mocks.sessions.mockResolvedValue([]);
 });
 afterEach(() => vi.clearAllMocks());
 describe("unified mention picker", () => {
-  it("offers Agents, thoughts and conversations, never files", async () => {
+  it("offers Agents and tasks only (never thoughts or files), renders separator between groups, and renames session group to 任务", async () => {
+    mocks.sessions.mockResolvedValue([sessionItem("s1", "重构账号系统")]);
     const { result, rerender } = renderHook(
       ({ query }) => useMentionPicker(true, query, "/ws"),
       { initialProps: { query: "" } },
@@ -93,28 +91,38 @@ describe("unified mention picker", () => {
     );
     expect(result.current.groups.map((group) => group.kind)).toEqual([
       "agent",
-      "thought",
       "session",
     ]);
+
+    const view = render(<PickerView query="" />);
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Agent" })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("group", { name: "任务" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "想法" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "会话" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+
+    // When only one group matches a search query, no leading separator is rendered.
+    view.rerender(<PickerView query="重构" />);
+    await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(1));
+    expect(screen.getByRole("group", { name: "任务" })).toBeInTheDocument();
+    expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+
     rerender({ query: "txt" });
     await waitFor(() =>
       expect(result.current.groups.every((group) => !group.loading)).toBe(true),
     );
     expect(result.current.groups.map((group) => group.kind)).toEqual([
       "agent",
-      "thought",
       "session",
     ]);
   });
-  it("reveals at most five more thoughts per click and preserves other groups", async () => {
-    mocks.thoughts.mockResolvedValue(
-      page(
-        Array.from({ length: 17 }, (_, i) => ({
-          id: `thought-${i}`,
-          content: `Thought ${i}`,
-          updatedAt: new Date().toISOString(),
-          tags: ["tag"],
-        })),
+
+  it("reveals at most five more tasks per click and preserves other groups", async () => {
+    mocks.sessions.mockResolvedValue(
+      Array.from({ length: 17 }, (_, i) =>
+        sessionItem(`session-${i}`, `Task ${i}`),
       ),
     );
     function View() {
@@ -136,55 +144,20 @@ describe("unified mention picker", () => {
     }
     render(<View />);
     await waitFor(() =>
-      expect(screen.getAllByText(/^Thought /)).toHaveLength(5),
+      expect(screen.getAllByText(/^Task /)).toHaveLength(5),
     );
     expect(screen.getByText("⚡")).toBeInTheDocument();
     for (const count of [10, 15, 17]) {
       fireEvent.click(screen.getByText("展开更多"));
-      expect(screen.getAllByText(/^Thought /)).toHaveLength(count);
+      expect(screen.getAllByText(/^Task /)).toHaveLength(count);
       expect(screen.getByText("Local Agent")).toBeInTheDocument();
       expect(
-        screen.queryByRole("group", { name: "文件" }),
+        screen.queryByRole("group", { name: "想法" }),
       ).not.toBeInTheDocument();
     }
     expect(screen.queryByText("展开更多")).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("收起"));
-    expect(screen.getAllByText(/^Thought /)).toHaveLength(5);
-  });
-  it("retains rows and the continuation cursor when loading more fails", async () => {
-    const items = Array.from({ length: 5 }, (_, i) => thought(`t${i}`));
-    mocks.thoughts
-      .mockResolvedValueOnce(page(items, "next"))
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce(page([thought("six")]));
-    const { result } = renderHook(() =>
-      useMentionPicker(true, "txt", "/ws"),
-    );
-    await waitFor(() => expect(result.current.groups[1].loading).toBe(false));
-    act(() =>
-      result.current.activateControl({
-        kind: "expand",
-        key: "thought:expand",
-        group: "thought",
-      }),
-    );
-    await waitFor(() => expect(result.current.groups[1].error).toBe(true));
-    expect(result.current.groups[1].visibleCount).toBe(5);
-    expect(result.current.groups[1].items).toHaveLength(5);
-    act(() =>
-      result.current.activateControl({
-        kind: "retry",
-        key: "thought:retry",
-        group: "thought",
-      }),
-    );
-    await waitFor(() => expect(result.current.groups[1].items).toHaveLength(6));
-    expect(mocks.thoughts).toHaveBeenLastCalledWith("txt", "next", 200);
-    expect(
-      result.current
-        .options(result.current.groups[1])
-        .filter((item) => item.kind === "thought"),
-    ).toHaveLength(6);
+    expect(screen.getAllByText(/^Task /)).toHaveLength(5);
   });
 
   it("publishes first pages together and keeps every choice hidden until then", async () => {
@@ -195,8 +168,8 @@ describe("unified mention picker", () => {
           resolve = r;
         }),
     );
-    mocks.thoughts.mockResolvedValue(
-      page(Array.from({ length: 8 }, (_, i) => thought(`${i}.txt`))),
+    mocks.sessions.mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) => sessionItem(`s${i}`, `alpha-${i}`)),
     );
     const { result } = renderHook(() =>
       useMentionPicker(true, "a", "/ws"),
@@ -208,17 +181,17 @@ describe("unified mention picker", () => {
     await act(async () => resolve(discovery));
     expect(result.current.loading).toBe(false);
     expect(result.current.selectedKey).toBe("agent:local");
-    act(() => result.current.select("thought:2.txt"));
+    act(() => result.current.select("session:s2"));
     const expand = result.current.allOptions.find(
       (item) => item.kind === "expand",
     )!;
     act(() => {
       if (expand.kind === "expand") result.current.activateControl(expand);
     });
-    expect(result.current.selectedKey).toBe("thought:2.txt");
+    expect(result.current.selectedKey).toBe("session:s2");
     expect(
       result.current.groups.map((group) => group.visibleCount > 5),
-    ).toEqual([false, true, false]);
+    ).toEqual([false, true]);
   });
 
   it.each(["lightning", "companion-star"])("uses one loading view, then renders the remote workspace icon %s", async (icon) => {
@@ -229,20 +202,11 @@ describe("unified mention picker", () => {
           resolve = r;
         }),
     );
-    mocks.thoughts.mockResolvedValue(
-      page([
-        {
-          id: "thought",
-          content: "Ready thought",
-          updatedAt: new Date().toISOString(),
-          tags: [],
-        },
-      ]),
-    );
+    mocks.sessions.mockResolvedValue([sessionItem("s-ready", "Ready task")]);
     render(<PickerView query="" />);
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalled());
     expect(screen.getAllByRole("status")).toHaveLength(1);
-    expect(screen.queryByText("Ready thought")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready task")).not.toBeInTheDocument();
     await act(async () =>
       resolve({
         ...discovery,
@@ -257,7 +221,7 @@ describe("unified mention picker", () => {
         ],
       }),
     );
-    expect(screen.getByText("Ready thought")).toBeInTheDocument();
+    expect(screen.getByText("Ready task")).toBeInTheDocument();
     expect(
       screen
         .getByText("Remote Agent")
@@ -367,11 +331,11 @@ describe("unified mention picker", () => {
     }
   });
 
-  it("bounds a stalled local source and rejects its late first page after a retry", async () => {
+  it("bounds a stalled task source and rejects its late first page after a retry", async () => {
     vi.useFakeTimers();
     try {
       let resolve!: (value: unknown) => void;
-      mocks.thoughts.mockImplementationOnce(
+      mocks.sessions.mockImplementationOnce(
         () =>
           new Promise((r) => {
             resolve = r;
@@ -386,60 +350,47 @@ describe("unified mention picker", () => {
         loading: false,
         error: true,
       });
-      mocks.thoughts.mockResolvedValueOnce(
-        page([{ id: "new", content: "new", tags: [], updatedAt: "now" }]),
-      );
+      mocks.sessions.mockResolvedValueOnce([sessionItem("new", "New Task")]);
       await act(async () =>
         result.current.activateControl({
           kind: "retry",
-          key: "thought:retry",
-          group: "thought",
+          key: "session:retry",
+          group: "session",
         }),
       );
-      await act(async () =>
-        resolve(
-          page([{ id: "old", content: "old", tags: [], updatedAt: "now" }]),
-        ),
-      );
+      await act(async () => resolve([sessionItem("old", "Old Task")]));
       expect(result.current.groups[1].items.map((item) => item.key)).toEqual([
-        "thought:new",
+        "session:new",
       ]);
     } finally {
       vi.useRealTimers();
     }
   });
-  it("marks unavailable sources independently and never requests their owners", async () => {
-    mocks.thoughtsAvailable = false;
-    const { result } = renderHook(() =>
-      useMentionPicker(true, "a", "/ws"),
-    );
-    await waitFor(() => expect(result.current.groups[0].loading).toBe(false));
-    expect(result.current.groups[1].unavailable).toBe(true);
-    expect(result.current.groups[0].items).toHaveLength(1);
-    expect(mocks.thoughts).not.toHaveBeenCalled();
-  });
+
   it("rejects late results from another workspace/query and resets expansion on reopening", async () => {
-    let resolve!: (value: ReturnType<typeof page<ReturnType<typeof thought>>>) => void;
-    mocks.thoughts.mockImplementationOnce(
+    let resolve!: (value: ReturnType<typeof sessionItem>[]) => void;
+    mocks.sessions.mockImplementationOnce(
       () =>
         new Promise((r) => {
           resolve = r;
         }),
     );
-    mocks.thoughts.mockResolvedValue(
-      page(Array.from({ length: 8 }, (_, i) => thought(`n${i}`))),
+    mocks.sessions.mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) =>
+        sessionItem(`n${i}`, `new-task-${i}`, "/new"),
+      ),
     );
     const { result, rerender } = renderHook(
       ({ workspace, query, open }) =>
         useMentionPicker(open, query, workspace),
       { initialProps: { workspace: "/old", query: "a", open: true } },
     );
-    await waitFor(() => expect(mocks.thoughts).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.sessions).toHaveBeenCalled());
     rerender({ workspace: "/new", query: "new", open: true });
     await waitFor(() => expect(result.current.groups[1].loading).toBe(false));
-    await act(async () => resolve(page([thought("old")])));
+    await act(async () => resolve([sessionItem("old", "old-task", "/old")]));
     expect(
-      result.current.groups[1].items.some((item) => item.key === "thought:old"),
+      result.current.groups[1].items.some((item) => item.key === "session:old"),
     ).toBe(false);
     const expand = result.current.allOptions.find(
       (item) => item.kind === "expand",
@@ -454,48 +405,24 @@ describe("unified mention picker", () => {
       result.current.groups.every((group) => group.visibleCount === 5),
     ).toBe(true);
   });
+
   it("keeps initial empty groups but shows one unified successful search miss", async () => {
     mocks.invoke.mockResolvedValue({ ...discovery, items: [] });
     const view = render(<PickerView query="" />);
-    await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(2));
     view.rerender(<PickerView query="missing" />);
     await waitFor(() => expect(screen.queryAllByRole("group")).toHaveLength(0));
     await waitFor(() =>
       expect(screen.getAllByText("没有匹配结果")).toHaveLength(1),
     );
   });
-  it("keeps failed and unavailable search groups visible independently", async () => {
+
+  it("keeps a failed search group visible independently", async () => {
     mocks.invoke.mockResolvedValue({ ...discovery, items: [] });
-    mocks.thoughtsAvailable = false;
+    mocks.sessions.mockRejectedValue(new Error("offline"));
     render(<PickerView query="missing" />);
     await waitFor(() => expect(screen.getAllByRole("group")).toHaveLength(1));
-    expect(screen.getByText("当前场景不可用")).toBeInTheDocument();
+    expect(screen.getByText("暂时无法加载")).toBeInTheDocument();
     expect(screen.queryByText("没有匹配结果")).not.toBeInTheDocument();
-  });
-  it("loads subsequent pages and exposes a scan cutoff rather than claiming all results", async () => {
-    mocks.thoughts
-      .mockResolvedValueOnce(page([thought("one")], "next"))
-      .mockResolvedValueOnce({
-        ...page([thought("two")]),
-        complete: false,
-        scanLimitReached: true,
-      });
-    const { result } = renderHook(() =>
-      useMentionPicker(true, "a", "/ws"),
-    );
-    await waitFor(() => expect(result.current.groups[1].loading).toBe(false));
-    act(() =>
-      result.current.activateControl({
-        kind: "expand",
-        key: "thought:expand",
-        group: "thought",
-      }),
-    );
-    await waitFor(() => expect(result.current.groups[1].partial).toBe(true));
-    expect(result.current.groups[1].items.map((item) => item.key)).toEqual([
-      "thought:one",
-      "thought:two",
-    ]);
-    expect(mocks.thoughts).toHaveBeenLastCalledWith("a", "next", 200);
   });
 });
