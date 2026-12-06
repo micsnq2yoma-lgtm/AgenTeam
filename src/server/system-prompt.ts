@@ -15,7 +15,10 @@ import type { RuntimeType } from '../shared/types/runtime';
 import type { OfficialToolId } from '../shared/official-tools';
 import type { HostInteractionCapability } from '../shared/types/hostInteraction';
 import { buildCliToolsAppend, buildWidgetSection, buildSessionInboxSection } from './system-prompt-cli-tools';
-import { formatEmployeePersonaBlock } from './runtimes/workspace-instructions';
+import {
+  formatDualDirectoryLayoutNotice,
+  formatEmployeePersonaBlock,
+} from './runtimes/workspace-instructions';
 import type { SessionKnowledgeLibrary } from './utils/knowledge-bindings';
 
 // ===== Scenario types =====
@@ -145,6 +148,10 @@ export interface SystemPromptOptions {
   employeePersona?: string;
   /** Optional `~/.agenteam` root override (primarily for tests). */
   homeDir?: string;
+  /** ISS-005 Phase 3: Active runtime execution directory (`cwd`) when decoupled from `workspacePath` (`soulHomeDir`). */
+  executionCwd?: string;
+  /** ISS-005 Phase 3: Additional trusted read/write directories mounted for this session. */
+  additionalReadWriteDirs?: readonly string[];
 }
 
 
@@ -236,7 +243,12 @@ export function buildSystemPromptAppend(scenario: InteractionScenario, options?:
           homeDir: options.homeDir,
         })
       : '';
-  return [identity, employeePersonaBlock, buildProductSessionPrompt(scenario, options)]
+  const dualDirectoryNotice = formatDualDirectoryLayoutNotice({
+    soulHomeDir: options?.workspacePath,
+    executionCwd: options?.executionCwd,
+    additionalReadWriteDirs: options?.additionalReadWriteDirs,
+  });
+  return [identity, employeePersonaBlock, dualDirectoryNotice, buildProductSessionPrompt(scenario, options)]
     .filter(Boolean)
     .join('\n\n');
 }

@@ -57,6 +57,8 @@ pub struct EmployeeRecord {
     pub default_target: Option<EmployeeDefaultTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdir_id: Option<String>,
     pub active_session_id: String,
     #[serde(default)]
     pub archived_session_ids: Vec<String>,
@@ -77,6 +79,8 @@ pub struct CreateEmployeeInput {
     pub default_target: Option<EmployeeDefaultTarget>,
     #[serde(default)]
     pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub workdir_id: Option<String>,
     pub active_session_id: String,
 }
 
@@ -91,6 +95,8 @@ pub struct UpdateEmployeePatch {
     pub default_target: Option<Option<EmployeeDefaultTarget>>,
     #[serde(default, deserialize_with = "deserialize_nullable_string")]
     pub permission_mode: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
+    pub workdir_id: Option<Option<String>>,
     #[serde(default)]
     pub active_session_id: Option<String>,
 }
@@ -396,6 +402,7 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
             role_title: None,
             default_target: None,
             permission_mode: None,
+            workdir_id: None,
             active_session_id: session_id.to_string(),
             archived_session_ids: Vec::new(),
             created_at,
@@ -476,6 +483,7 @@ pub fn create_employee_in_dir(
         role_title: normalize_opt_string(input.role_title),
         default_target: normalize_target(input.default_target),
         permission_mode: normalize_opt_string(input.permission_mode),
+        workdir_id: normalize_opt_string(input.workdir_id),
         active_session_id,
         archived_session_ids: Vec::new(),
         created_at: now.clone(),
@@ -521,6 +529,9 @@ pub fn update_employee_in_dir(
     }
     if let Some(permission_mode) = patch.permission_mode {
         emp.permission_mode = normalize_opt_string(permission_mode);
+    }
+    if let Some(workdir_id) = patch.workdir_id {
+        emp.workdir_id = normalize_opt_string(workdir_id);
     }
     if let Some(active_session_id) = patch.active_session_id {
         let trimmed = active_session_id.trim();
@@ -678,6 +689,7 @@ mod tests {
                     reasoning_effort: Some("medium".to_string()),
                 }),
                 permission_mode: Some("auto".to_string()),
+                workdir_id: Some("repo-main".to_string()),
                 active_session_id: "sess-turn-1".to_string(),
             },
         )
@@ -695,6 +707,7 @@ mod tests {
                 role_title: Some(Some("全栈工程师".to_string())),
                 default_target: None,
                 permission_mode: Some(Some("fullAgency".to_string())),
+                workdir_id: Some(Some("repo-hub".to_string())),
                 active_session_id: None,
             },
         )
@@ -702,6 +715,7 @@ mod tests {
         assert_eq!(updated.name, "员工一号（资深）");
         assert_eq!(updated.role_title.as_deref(), Some("全栈工程师"));
         assert_eq!(updated.permission_mode.as_deref(), Some("fullAgency"));
+        assert_eq!(updated.workdir_id.as_deref(), Some("repo-hub"));
         assert_eq!(
             updated
                 .default_target
@@ -829,6 +843,7 @@ mod tests {
                 role_title: None,
                 default_target: None,
                 permission_mode: None,
+                workdir_id: None,
                 active_session_id: "sess-im-1".to_string(),
             },
         )

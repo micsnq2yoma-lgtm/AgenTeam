@@ -55,7 +55,8 @@ pub async fn cmd_get_memory_evolution_status(
     let Some(store) = task::get_task_store() else {
         return Err("task store not initialized".to_string());
     };
-    let normalized_workspace = crate::cron_task::normalize_path(&workspace_path);
+    let soul_home = crate::workspace_path::resolve_soul_home_dir(&workspace_path);
+    let normalized_workspace = crate::cron_task::normalize_path(&soul_home);
     let records = store
         .list(TaskListFilter {
             include_deleted: Some(false),
@@ -111,11 +112,13 @@ pub async fn cmd_configure_memory_evolution_tasks(
 }
 
 pub async fn configure_memory_evolution_tasks(
-    request: ConfigureMemoryEvolutionTasksRequest,
+    mut request: ConfigureMemoryEvolutionTasksRequest,
 ) -> Result<ConfigureMemoryEvolutionTasksResult, String> {
     let Some(store) = task::get_task_store() else {
         return Err("task store not initialized".to_string());
     };
+    request.workspace_path =
+        crate::workspace_path::resolve_soul_home_dir(&request.workspace_path);
 
     if request.enabled {
         crate::workspace_files::memory_rules::ensure_memory_rule_substrate_for_workspace(
@@ -255,7 +258,10 @@ async fn ensure_job_running(
                     description: Some(
                         "System-managed long-term memory evolution task.".to_string(),
                     ),
-                    workspace_id: request.workspace_id.clone(),
+                    workspace_id: crate::workspace_path::resolve_canonical_memory_workspace_id(
+                        &request.agent_id,
+                        &request.workspace_id,
+                    ),
                     workspace_path: request.workspace_path.clone(),
                     task_md_content: spec.prompt.clone(),
                     execution_mode: TaskExecutionMode::Recurring,

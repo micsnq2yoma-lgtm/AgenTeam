@@ -74,7 +74,13 @@ export function isInlineImagePayload(img: ImagePayload): img is InlineImagePaylo
  */
 export interface SessionStartOptions {
   sessionId: string;
+  /** Team Soul & workspace registration path (`soulHomeDir`). */
   workspacePath: string;
+  /**
+   * ISS-005 Phase 3: Optional execution working directory (`cwd`) for runtimes.
+   * When omitted, runtimes execute directly in `workspacePath` (100% backward compatible).
+   */
+  executionCwd?: string;
   initialTurn?: RuntimeInitialTurn;
   systemPromptAppend?: string;
   model?: string;

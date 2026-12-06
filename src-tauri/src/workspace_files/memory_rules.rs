@@ -47,7 +47,8 @@ pub fn default_update_memory_content() -> &'static str {
 pub fn ensure_memory_rule_substrate_for_workspace(
     workspace_path: &str,
 ) -> Result<Option<MemoryRuleSubstrateResult>, String> {
-    let workspace_root = validate_workspace_root(workspace_path)?;
+    let soul_home = crate::workspace_path::resolve_soul_home_dir(workspace_path);
+    let workspace_root = validate_workspace_root(&soul_home)?;
     ensure_memory_rule_substrate(&workspace_root)
 }
 
@@ -122,8 +123,9 @@ pub async fn cmd_ensure_memory_rule_substrate(
 pub fn ensure_update_memory_file_for_workspace(
     workspace_path: &str,
 ) -> Result<UpdateMemoryFileResult, String> {
-    ensure_memory_rule_substrate_for_workspace(workspace_path)?;
-    let workspace_root = validate_workspace_root(workspace_path)?;
+    let soul_home = crate::workspace_path::resolve_soul_home_dir(workspace_path);
+    ensure_memory_rule_substrate_for_workspace(&soul_home)?;
+    let workspace_root = validate_workspace_root(&soul_home)?;
     let path = resolve_inside_workspace(&workspace_root, "UPDATE_MEMORY.md")?;
     ensure_update_memory_file_at(&path)
 }

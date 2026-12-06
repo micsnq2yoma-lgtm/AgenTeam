@@ -30,6 +30,7 @@ import {
   resolveGlobalUserProfilePath,
   resolveSessionPersonaPath,
 } from '../employees/employee-store';
+import { workspacePathsEqual } from '../../shared/workspacePath';
 
 // ─── Constants (replicated from Claude Code utils/claudemd.ts) ───
 
@@ -78,6 +79,13 @@ export interface LayeredSoulOptions {
   homeDir?: string;
   /** Override the exact L0 global owner profile path (`~/.agenteam/profile/USER.md`). */
   userProfilePath?: string;
+  /**
+   * ISS-005 Phase 3: Active runtime execution directory (`cwd`).
+   * When it differs from `soulHomeDir`, runtimes natively discover project rules
+   * inside `executionCwd` rather than `soulHomeDir`, so the full team soul from
+   * `soulHomeDir` is injected and SHA-256 deduplicated against `executionCwd`.
+   */
+  executionCwd?: string;
 }
 
 export interface EmployeePersonaResolveOptions {
@@ -573,27 +581,75 @@ export function formatAntigravitySkillsIndex(
 }
 
 /**
+ * Format an `<agenteam-workspace-layout>` prompt block when the team's Soul Home
+ * (`soulHomeDir`) is decoupled from the runtime execution working directory (`executionCwd`).
+ */
+export function formatDualDirectoryLayoutNotice(params: {
+  soulHomeDir?: string;
+  executionCwd?: string;
+  additionalReadWriteDirs?: readonly string[];
+}): string {
+  const soulHomeDir = params.soulHomeDir?.trim() ?? '';
+  const executionCwd = params.executionCwd?.trim() ?? '';
+  if (!soulHomeDir || !executionCwd || workspacePathsEqual(soulHomeDir, executionCwd)) {
+    return '';
+  }
+  const extraDirs = (params.additionalReadWriteDirs ?? [])
+    .map((dir) => dir.trim())
+    .filter((dir) => dir.length > 0 && !workspacePathsEqual(dir, executionCwd) && !workspacePathsEqual(dir, soulHomeDir));
+
+  const lines = [
+    '<agenteam-workspace-layout>',
+    `Execution Working Directory (cwd): ${executionCwd}`,
+    `Team Soul & Memory Home (trusted read/write): ${soulHomeDir}`,
+    ...(extraDirs.length > 0 ? [`Additional Mounted Directories: ${extraDirs.join(', ')}`] : []),
+    '',
+    'Directory boundary rules:',
+    '- Run repository commands (git, build, tests, code edits) directly in your current working directory (Execution Working Directory).',
+    '- Read and write team soul, memory logs (`memory/`), drafts (`drafts/`), temporary work (`workspace/`), and employee persona files ONLY inside Team Soul & Memory Home.',
+    '- NEVER write AgenTeam memory, soul, or persona files into the Execution Working Directory so external Git repositories stay 100% clean.',
+    '</agenteam-workspace-layout>',
+  ];
+  return lines.join('\n');
+}
+
+function isDualDirectoryLayout(soulHomeDir: string, executionCwd?: string): boolean {
+  const trimmedExec = executionCwd?.trim() ?? '';
+  return Boolean(trimmedExec && soulHomeDir && !workspacePathsEqual(soulHomeDir, trimmedExec));
+}
+
+function readLegacyClaudeRootFiles(workspacePath: string): WorkspaceInstruction[] {
+  const names = isInstructionDirectory(join(workspacePath, '.claude'))
+    ? ['CLAUDE.md', '.claude/CLAUDE.md']
+    : ['CLAUDE.md'];
+  return names
+    .map((name) => readIfExists(join(workspacePath, name)))
+    .filter((entry): entry is WorkspaceInstruction => entry !== null);
+}
+
+/**
  * Builtin SDK & Claude Code CLI supplement:
- * Both runtimes natively load `<workspace>/CLAUDE.md`, `.claude/CLAUDE.md`, and
- * `.claude/rules/*.md`, so we only append what they do NOT read natively:
- *   - L0 global owner profile (`~/.agenteam/profile/USER.md`)
- *   - L1 new-layout team soul (`TEAM.md`, `soul/SOUL.md`, `soul/MEMORY.md`),
- *     SHA-256 deduplicated against native Claude files.
- *
- * Returns `''` for legacy workspaces without global USER.md or new-layout files.
+ * - Single-directory mode (`soulHomeDir === executionCwd`): both runtimes natively
+ *   load `CLAUDE.md`, `.claude/CLAUDE.md`, and `.claude/rules/*.md`, so we only
+ *   append L0 global `USER.md` and L1 new-layout `TEAM.md`/`soul/*` (zero noise
+ *   for legacy workspaces).
+ * - Dual-directory mode (`soulHomeDir !== executionCwd`): native discovery runs in
+ *   `executionCwd` (external code repo), so we hash `executionCwd`'s native Claude
+ *   files to avoid duplication and inject the complete L0 + L1 Team Soul from
+ *   `soulHomeDir` (both new layout and legacy `CLAUDE.md`/`.claude/rules/*.md`).
  */
 export function resolveNativeClaudeLayeredSoulInstructions(
   workspacePath: string,
   options?: LayeredSoulOptions,
 ): string {
+  const dualMode = isDualDirectoryLayout(workspacePath, options?.executionCwd);
+  const nativeRoot = dualMode ? options!.executionCwd!.trim() : workspacePath;
+
   const nativeSeen = new Set<string>();
   const nativeClaude = [
-    readIfExists(join(workspacePath, 'CLAUDE.md')),
-    isInstructionDirectory(join(workspacePath, '.claude'))
-      ? readIfExists(join(workspacePath, '.claude', 'CLAUDE.md'))
-      : null,
-    ...readClaudeRulesOnly(workspacePath),
-  ].filter((entry): entry is WorkspaceInstruction => entry !== null);
+    ...readLegacyClaudeRootFiles(nativeRoot),
+    ...readClaudeRulesOnly(nativeRoot),
+  ];
   for (const entry of nativeClaude) {
     nativeSeen.add(sha256Text(entry.content));
   }
@@ -608,51 +664,71 @@ export function resolveNativeClaudeLayeredSoulInstructions(
   }
   candidates.push(...readNewLayoutTeamSoulFiles(workspacePath));
 
+  if (dualMode) {
+    // Native Claude discovery ran in `executionCwd`, not `soulHomeDir`; include
+    // soulHomeDir's legacy CLAUDE.md and .claude/rules/*.md so team soul is intact.
+    candidates.push(...readLegacyClaudeRootFiles(workspacePath));
+    candidates.push(
+      ...applyGlobalOwnerProfileToRules(
+        workspacePath,
+        readClaudeRulesOnly(workspacePath),
+        globalProfile,
+      ),
+    );
+  }
+
   const deduped = dedupeBySha256(candidates, nativeSeen);
   return formatInstructions(deduped);
 }
 
 /**
  * Antigravity (`agy`) resolver:
- *   - Native files `AGENTS.md` / `GEMINI.md` are hashed first for deduplication
+ *   - Native files `AGENTS.md` / `GEMINI.md` in `executionCwd` (or `soulHomeDir`) are hashed first for deduplication
  *   - L0 global owner profile (`~/.agenteam/profile/USER.md`, authoritative)
  *   - L1 new-layout team soul (`TEAM.md`, `soul/SOUL.md`, `soul/MEMORY.md`)
  *   - L1 legacy fallback (`CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md`,
  *     with `03-USER.md` deduplicated/supplemented when L0 global profile exists)
+ *   - In dual-directory mode, also overlays external repo's `CLAUDE.md`/`.claude/rules/*.md`
+ *     with SHA-256 deduplication so engineering conventions stack cleanly
  *   - Progressive-disclosure `<agenteam-skills>` index
  */
 export function resolveAntigravityWorkspaceInstructions(
   workspacePath: string,
   options?: LayeredSoulOptions & { skills?: readonly AntigravitySkillIndexEntry[] },
 ): string {
-  // Antigravity natively discovers AGENTS.md and GEMINI.md at the workspace root.
+  const dualMode = isDualDirectoryLayout(workspacePath, options?.executionCwd);
+  const nativeRoot = dualMode ? options!.executionCwd!.trim() : workspacePath;
+
+  // Antigravity natively discovers AGENTS.md and GEMINI.md at the active cwd.
   // Hash them so we skip injecting copies with identical content (saves agy's 20K rule budget).
   const seenHashes = new Set<string>();
   for (const nativeFile of ['AGENTS.md', 'GEMINI.md']) {
-    const nativeEntry = readIfExists(join(workspacePath, nativeFile));
+    const nativeEntry = readIfExists(join(nativeRoot, nativeFile));
     if (nativeEntry) seenHashes.add(sha256Text(nativeEntry.content));
   }
 
   const globalProfile = readGlobalOwnerProfile(options);
   const newLayout = readNewLayoutTeamSoulFiles(workspacePath);
-
-  const legacyNames = isInstructionDirectory(join(workspacePath, '.claude'))
-    ? ['CLAUDE.md', '.claude/CLAUDE.md']
-    : ['CLAUDE.md'];
-  const legacyRoot = legacyNames
-    .map((name) => readIfExists(join(workspacePath, name)))
-    .filter((entry): entry is WorkspaceInstruction => entry !== null);
+  const legacyRoot = readLegacyClaudeRootFiles(workspacePath);
   const legacyRules = applyGlobalOwnerProfileToRules(
     workspacePath,
     readClaudeRulesOnly(workspacePath),
     globalProfile,
   );
 
+  const externalRepoOverlay: WorkspaceInstruction[] = dualMode
+    ? [
+        ...readLegacyClaudeRootFiles(nativeRoot),
+        ...readClaudeRulesOnly(nativeRoot),
+      ]
+    : [];
+
   const candidates: WorkspaceInstruction[] = [
     ...(globalProfile ? [globalProfile] : []),
     ...newLayout,
     ...legacyRoot,
     ...legacyRules,
+    ...externalRepoOverlay,
   ];
 
   const deduped = dedupeBySha256(candidates, seenHashes);
@@ -667,29 +743,39 @@ export function resolveAntigravityWorkspaceInstructions(
 
 /**
  * Codex resolver:
- * CLAUDE.md itself is loaded natively via `-c project_doc_fallback_filenames=["CLAUDE.md"]`.
- * Injects L0 global owner profile + L1 new-layout team soul + deduplicated `.claude/rules/*.md`.
+ * CLAUDE.md at the active cwd is loaded natively via `-c project_doc_fallback_filenames=["CLAUDE.md"]`.
+ * - Single-directory mode: injects L0 + L1 new-layout + deduplicated `.claude/rules/*.md`.
+ * - Dual-directory mode: native discovery runs in `executionCwd`, so injects the full
+ *   `soulHomeDir` L0 + L1 (including `soulHomeDir/CLAUDE.md`) plus external repo's
+ *   `.claude/rules/*.md`, all SHA-256 deduplicated against `executionCwd/CLAUDE.md`.
  */
 export function resolveCodexWorkspaceInstructions(
   workspacePath: string,
   options?: LayeredSoulOptions,
 ): string {
+  const dualMode = isDualDirectoryLayout(workspacePath, options?.executionCwd);
+  const nativeRoot = dualMode ? options!.executionCwd!.trim() : workspacePath;
+
   const seenHashes = new Set<string>();
-  const nativeClaudeMd = readIfExists(join(workspacePath, 'CLAUDE.md'));
+  const nativeClaudeMd = readIfExists(join(nativeRoot, 'CLAUDE.md'));
   if (nativeClaudeMd) seenHashes.add(sha256Text(nativeClaudeMd.content));
 
   const globalProfile = readGlobalOwnerProfile(options);
   const newLayout = readNewLayoutTeamSoulFiles(workspacePath);
+  const soulLegacyRoot = dualMode ? readLegacyClaudeRootFiles(workspacePath) : [];
   const legacyRules = applyGlobalOwnerProfileToRules(
     workspacePath,
     readClaudeRulesOnly(workspacePath),
     globalProfile,
   );
+  const externalRepoRules = dualMode ? readClaudeRulesOnly(nativeRoot) : [];
 
   const candidates: WorkspaceInstruction[] = [
     ...(globalProfile ? [globalProfile] : []),
     ...newLayout,
+    ...soulLegacyRoot,
     ...legacyRules,
+    ...externalRepoRules,
   ];
 
   return formatInstructions(dedupeBySha256(candidates, seenHashes));

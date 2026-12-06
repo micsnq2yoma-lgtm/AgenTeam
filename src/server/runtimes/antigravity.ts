@@ -35,9 +35,8 @@ import { supportsHostAskUserQuestion } from "../host-interaction";
 import { classifyMcpFailure } from "../../shared/mcpFailure";
 import type { McpEffectiveServerSnapshot } from "../../shared/mcpEffectiveState";
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve as resolvePath } from "node:path";
+import { join } from "node:path";
 import type { McpServerDefinition } from "../../shared/config-types";
 import {
   createLoopbackHttpMcpGateway,
@@ -218,39 +217,8 @@ export const FORBIDDEN_ANTIGRAVITY_CLI_FLAGS = [
   "--use_stubby_auth",
 ] as const;
 
-/**
- * Build compliant launch arguments for `agy acp --process-per-session`.
- * - Never passes `--dangerously-skip-permissions` (full-access uses zero-restart host mediation).
- * - Never passes forbidden spoof/endpoint/auth flags.
- * - Deduplicates and filters `additionalDirectories` to existing directories on disk,
- *   emitting repeated `--add-dir <dir>` arguments (PoC-6).
- */
-export function buildAntigravitySpawnArgs(
-  executablePath: string,
-  additionalDirectories: readonly string[] = [],
-  directoryExists: (dir: string) => boolean = (dir) => {
-    try {
-      return existsSync(dir) && statSync(dir).isDirectory();
-    } catch {
-      return false;
-    }
-  },
-): string[] {
-  const args = [executablePath, "acp", "--process-per-session"];
-  const seen = new Set<string>();
-  const caseInsensitive = process.platform === "win32";
-  for (const rawDir of additionalDirectories) {
-    const trimmed = typeof rawDir === "string" ? rawDir.trim() : "";
-    if (!trimmed) continue;
-    const resolved = resolvePath(trimmed);
-    const dedupeKey = caseInsensitive ? resolved.toLowerCase() : resolved;
-    if (seen.has(dedupeKey)) continue;
-    if (!directoryExists(resolved)) continue;
-    seen.add(dedupeKey);
-    args.push("--add-dir", resolved);
-  }
-  return args;
-}
+import { buildAntigravitySpawnArgs } from "./antigravity-args";
+export { buildAntigravitySpawnArgs } from "./antigravity-args";
 
 /**
  * Parse `agy`'s external HTTP MCP tool naming convention `mcp_<serverName>_<toolName>` (PoC-1).
@@ -1213,8 +1181,9 @@ export class AntigravityRuntime implements AgentRuntime {
     });
   }
   async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
+    const effectiveCwd = options.executionCwd || options.workspacePath;
     const { path, env } = await executable(options.envPolicy);
-    await warmNpxMcpServers(options.mcpServers ?? [], env, options.workspacePath);
+    await warmNpxMcpServers(options.mcpServers ?? [], env, effectiveCwd);
     // PoC-3: never launch with `--dangerously-skip-permissions`. Full access is mediated
     // at 0ms over ACP (`accept-edits` + auto `allow_once`) so every mode switches with zero restart.
     const skipPermissions = false;
@@ -1225,7 +1194,7 @@ export class AntigravityRuntime implements AgentRuntime {
     const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const child = spawn(args, {
       env,
-      cwd: options.workspacePath,
+      cwd: effectiveCwd,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "ignore",
@@ -1355,7 +1324,7 @@ export class AntigravityRuntime implements AgentRuntime {
         }
       }
       const params = {
-        cwd: options.workspacePath,
+        cwd: effectiveCwd,
         mcpServers: servers,
         _meta: {
           antigravity: {

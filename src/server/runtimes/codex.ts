@@ -247,12 +247,55 @@ export function codexWorkspacePolicyFromConfig(result: {
   };
 }
 
+/**
+ * Merge `executionCwd` and additional trusted directories (such as Team Soul Home
+ * and sibling mounted working directories) into a Codex `workspaceWrite` policy,
+ * deduplicating across platform path spellings.
+ */
+export function mergeCodexWritableRoots(
+  basePolicy: CodexWorkspacePolicy | undefined,
+  executionCwd: string,
+  additionalDirectories: readonly string[] = [],
+): CodexWorkspacePolicy {
+  const roots: string[] = [];
+  const pushUnique = (raw: string | undefined): void => {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) return;
+    const normalized = resolve(trimmed);
+    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+    if (roots.some((existing) => (process.platform === 'win32' ? existing.toLowerCase() : existing) === key)) {
+      return;
+    }
+    roots.push(normalized);
+  };
+
+  for (const existing of basePolicy?.writableRoots ?? []) {
+    pushUnique(existing);
+  }
+  pushUnique(executionCwd);
+  for (const extra of additionalDirectories) {
+    pushUnique(extra);
+  }
+
+  return {
+    type: 'workspaceWrite',
+    writableRoots: roots,
+    networkAccess: basePolicy?.networkAccess ?? false,
+    excludeTmpdirEnvVar: basePolicy?.excludeTmpdirEnvVar ?? false,
+    excludeSlashTmp: basePolicy?.excludeSlashTmp ?? false,
+  };
+}
+
 function adoptCodexThreadPermissions(proc: CodexProcess, result: CodexThreadPermissionResult): void {
   proc.supportsApprovalsReviewer = typeof result.approvalsReviewer === 'string';
   if (proc.approvalsReviewer === 'auto_review' && result.approvalsReviewer !== 'auto_review') {
     throw new Error('This Codex CLI did not enable Approve for me. Update Codex or select Ask for approval / Full Access.');
   }
-  if (result.sandbox?.type === 'workspaceWrite') proc.workspacePolicy = result.sandbox;
+  if (result.sandbox?.type === 'workspaceWrite') {
+    proc.workspacePolicy = proc.additionalWritableRoots.length > 0
+      ? mergeCodexWritableRoots(result.sandbox, proc.workspacePath, proc.additionalWritableRoots)
+      : result.sandbox;
+  }
 }
 
 export const CODEX_INITIALIZE_CAPABILITIES = Object.freeze({
@@ -2754,6 +2797,7 @@ class CodexProcess implements RuntimeProcess {
   approvalsReviewer: CodexApprovalsReviewer = 'user';
   supportsApprovalsReviewer = false;
   workspacePolicy?: CodexWorkspacePolicy;
+  additionalWritableRoots: string[] = [];
   sandbox: CodexSandboxMode = 'workspace-write';
   permissionMode = '';
   defaultPermissionMode = 'full-auto';
@@ -3762,13 +3806,17 @@ export class CodexRuntime implements AgentRuntime {
       `[codex] spawn source=${runtimeSource} version=${context.version ?? 'system-cli'} ` +
       `platform=${context.platform ?? process.platform} codexHome=${context.codexHome ? '<managed>' : '<default>'}`,
     );
+    const effectiveCwd = options.executionCwd || options.workspacePath;
+    const additionalWritableRoots = (options.additionalDirectories ?? []).filter(
+      (dir): dir is string => typeof dir === 'string' && dir.trim().length > 0,
+    );
     let proc: Subprocess;
     try {
       proc = spawn(launchConfig.args, {
         stdout: 'pipe',
         stderr: 'pipe',
         stdin: 'pipe',
-        cwd: options.workspacePath,
+        cwd: effectiveCwd,
         env: codexEnv,
       // Detached → child becomes its own process-group leader on POSIX so
       // killWithEscalation({ killTree: true }) below can take down the entire
@@ -3798,7 +3846,8 @@ export class CodexRuntime implements AgentRuntime {
       extensionMaterialization.cleanup();
     };
     codexProc.sessionId = options.sessionId;
-    codexProc.workspacePath = options.workspacePath;
+    codexProc.workspacePath = effectiveCwd;
+    codexProc.additionalWritableRoots = additionalWritableRoots;
     codexProc.scenario = options.scenario;
     codexProc.runtimeSource = runtimeSource;
     codexProc.version = context.version ?? '';
@@ -4201,9 +4250,12 @@ export class CodexRuntime implements AgentRuntime {
       const defaultPermissionMode = isHeadlessAutomation ? 'no-restrictions' : 'full-auto';
       const permMode = options.permissionMode || defaultPermissionMode;
       const { approval, sandbox, reviewer } = mapPermissionMode(permMode, runtimeSource);
-      codexProc.workspacePolicy = codexWorkspacePolicyFromConfig(
-        await codexProc.rpc.call('config/read', { cwd: options.workspacePath, includeLayers: false }, 10_000) as Parameters<typeof codexWorkspacePolicyFromConfig>[0],
+      const baseWorkspacePolicy = codexWorkspacePolicyFromConfig(
+        await codexProc.rpc.call('config/read', { cwd: effectiveCwd, includeLayers: false }, 10_000) as Parameters<typeof codexWorkspacePolicyFromConfig>[0],
       );
+      codexProc.workspacePolicy = additionalWritableRoots.length > 0
+        ? mergeCodexWritableRoots(baseWorkspacePolicy, effectiveCwd, additionalWritableRoots)
+        : baseWorkspacePolicy;
       codexProc.approvalsReviewer = reviewer;
       const threadModelProvider = resolveCodexThreadModelProvider(
         launchConfig.modelProvider,
@@ -4227,7 +4279,7 @@ export class CodexRuntime implements AgentRuntime {
         // Resume existing thread
         const resumeParams = {
           threadId: options.resumeSessionId,
-          cwd: options.workspacePath,
+          cwd: effectiveCwd,
           model: options.model || null,
           ...(threadModelProvider ? { modelProvider: threadModelProvider } : {}),
           approvalPolicy: approval,
@@ -4255,7 +4307,7 @@ export class CodexRuntime implements AgentRuntime {
       } else {
         // New thread
         const startParams = {
-          cwd: options.workspacePath,
+          cwd: effectiveCwd,
           model: options.model || null,
           ...(threadModelProvider ? { modelProvider: threadModelProvider } : {}),
           approvalPolicy: approval,
@@ -4321,7 +4373,7 @@ export class CodexRuntime implements AgentRuntime {
         const turnResult = await codexProc.rpc.call('turn/start', buildCodexTurnStartParams({
           threadId: codexProc.threadId,
           input,
-          cwd: options.workspacePath,
+          cwd: effectiveCwd,
           approvalPolicy: approval,
           approvalsReviewer: reviewer,
           sandbox,
