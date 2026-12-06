@@ -1584,15 +1584,52 @@ async function routeAdminApi(
     });
   }
 
-  // OpenClaw Channel Plugin commands (npm-packaged IM channel adapters)
-  if (route === 'plugin/list') return await api.handlePluginList();
-  if (route === 'plugin/install')
-    return await api.handlePluginInstall(
-      payload as Parameters<typeof api.handlePluginInstall>[0],
+  // OpenClaw IM Channel Driver commands (migrated from legacy `plugin`, npm-packaged IM adapters)
+  if (route === 'im-driver/list') return await api.handleImDriverList();
+  if (route === 'im-driver/install')
+    return await api.handleImDriverInstall(
+      payload as Parameters<typeof api.handleImDriverInstall>[0],
+    );
+  if (route === 'im-driver/update')
+    return await api.handleImDriverUpdate(
+      payload as Parameters<typeof api.handleImDriverUpdate>[0],
+    );
+  if (route === 'im-driver/remove')
+    return await api.handleImDriverRemove(
+      payload as Parameters<typeof api.handleImDriverRemove>[0],
+    );
+
+  // Unified Plugin commands (ISS-003 PR-4) — primary surface consuming UnifiedPluginRegistry,
+  // with transparent OpenClaw IM driver sniffing compatibility for legacy scripts.
+  if (route === 'plugin/list')
+    return await api.handleUnifiedPluginList(
+      payload as Parameters<typeof api.handleUnifiedPluginList>[0],
+    );
+  if (route === 'plugin/show')
+    return await api.handleUnifiedPluginShow(
+      payload as Parameters<typeof api.handleUnifiedPluginShow>[0],
+    );
+  if (route === 'plugin/enable')
+    return await api.handleUnifiedPluginToggle({
+      ...(payload as Omit<Parameters<typeof api.handleUnifiedPluginToggle>[0], 'enabled'>),
+      enabled: true,
+    });
+  if (route === 'plugin/disable')
+    return await api.handleUnifiedPluginToggle({
+      ...(payload as Omit<Parameters<typeof api.handleUnifiedPluginToggle>[0], 'enabled'>),
+      enabled: false,
+    });
+  if (route === 'plugin/add' || route === 'plugin/install')
+    return await api.handleUnifiedPluginAdd(
+      payload as Parameters<typeof api.handleUnifiedPluginAdd>[0],
     );
   if (route === 'plugin/remove')
-    return await api.handlePluginUninstall(
-      payload as Parameters<typeof api.handlePluginUninstall>[0],
+    return await api.handleUnifiedPluginRemove(
+      payload as Parameters<typeof api.handleUnifiedPluginRemove>[0],
+    );
+  if (route === 'plugin/doctor')
+    return await api.handleUnifiedPluginDoctor(
+      payload as Parameters<typeof api.handleUnifiedPluginDoctor>[0],
     );
 
   // Claude Plugin commands (PRD 0.2.17) — Anthropic-spec plugin directories

@@ -21,8 +21,14 @@ import {
   type UnifiedPluginFeature,
   type UnifiedPluginView,
 } from '../../shared/unifiedPlugin';
-import { atomicModifyConfig, loadConfig as loadAdminConfig } from '../utils/admin-config';
-import { getAgenTeamUserDir } from '../utils/project-user-config-sync';
+import { atomicModifyConfig, loadConfig as loadAdminConfig, loadProjects } from '../utils/admin-config';
+import {
+  deriveWorkspaceProjectionKey,
+  getAgenTeamUserDir,
+  getPrivateRuntimeProjectionDir,
+  isManagedSymlink,
+} from '../utils/project-user-config-sync';
+import { isOfficialToolId, normalizeOfficialToolIds } from '../../shared/official-tools';
 import { listInstalledPlugins, togglePlugin } from './store';
 
 export type InstalledPluginItem = ReturnType<typeof listInstalledPlugins>[number];
@@ -565,6 +571,21 @@ export function listLiveUnifiedPlugins(options?: {
   const targetAgent = options?.agentId
     ? agents.find((a) => a.id === options.agentId)
     : undefined;
+  let resolvedWorkspacePath = options?.workspacePath;
+  if (!resolvedWorkspacePath && options?.agentId) {
+    try {
+      const matchedProject = loadProjects().find((p) => p.agentId === options.agentId);
+      if (matchedProject?.path) resolvedWorkspacePath = matchedProject.path;
+    } catch {
+      // Best-effort project lookup
+    }
+  }
+  if (resolvedWorkspacePath && !options?.workspacePath) {
+    projectSkills.push(
+      ...scanSkillDirectory(join(resolvedWorkspacePath, '.claude', 'skills'), 'project', disabledSet),
+      ...scanSkillDirectory(join(resolvedWorkspacePath, '.agents', 'skills'), 'project', disabledSet),
+    );
+  }
 
   const mcpServers = Array.isArray(adminConfig.mcpServers) ? adminConfig.mcpServers : [];
   const enabledMcpServerIds = Array.isArray(adminConfig.mcpEnabledServers)
@@ -582,11 +603,11 @@ export function listLiveUnifiedPlugins(options?: {
     platform: options?.platform,
     includeUnsupportedPlatforms: options?.includeUnsupportedPlatforms,
     workspaceId: targetAgent?.id ?? options?.agentId,
-    workspacePath: options?.workspacePath,
+    workspacePath: resolvedWorkspacePath,
     agentOverrides: targetAgent?.pluginOverrides,
     disabledGlobalSkills,
     enabledMcpServerIds,
-    enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds,
+    enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds ?? adminConfig.enabledOfficialToolIds,
     installedPlugins,
     skills: [...globalSkills, ...projectSkills],
     mcpServers,
@@ -630,7 +651,28 @@ export async function mutateLiveUnifiedPlugin(
     if (isLockedCore && !req.enabled) {
       return {
         success: false,
-        error: `AgenTeam core feature '${req.featureId}' is protected and cannot be disabled`,
+        error: `AgenTeam 核心子模块 '${req.featureId}' 受保护，不可禁用 (AgenTeam core feature '${req.featureId}' is protected and cannot be disabled)`,
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: true,
+      };
+    }
+    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === req.featureId);
+    if (!isLockedCore && !optionalSpec) {
+      const validIds = AGENTEAM_OPTIONAL_FEATURE_SPECS.map((spec) => spec.id).join(', ');
+      return {
+        success: false,
+        error: `未知的 AgenTeam 子模块 '${req.featureId}'。可选子模块：${validIds}`,
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: req.enabled,
+      };
+    }
+    if (isLockedCore && req.enabled) {
+      return {
+        success: true,
         pluginId,
         featureId: req.featureId,
         scope,
@@ -702,6 +744,38 @@ export async function mutateLiveUnifiedPlugin(
     };
   }
 
+  // Global toggle for AgenTeam optional sub-features
+  if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID && req.featureId) {
+    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === req.featureId);
+    if (optionalSpec) {
+      if (optionalSpec.officialToolId && isOfficialToolId(optionalSpec.officialToolId)) {
+        const officialId = optionalSpec.officialToolId;
+        await atomicModifyConfig((cfg) => {
+          const current = new Set(normalizeOfficialToolIds(cfg.enabledOfficialToolIds));
+          if (req.enabled) current.add(officialId);
+          else current.delete(officialId);
+          return { ...cfg, enabledOfficialToolIds: [...current] };
+        });
+      }
+      if (optionalSpec.skills.length > 0) {
+        const agenteamDir = getAgenTeamUserDir();
+        const disabled = new Set(readDisabledGlobalSkills(agenteamDir));
+        for (const skillName of optionalSpec.skills) {
+          if (req.enabled) disabled.delete(skillName);
+          else disabled.add(skillName);
+        }
+        writeDisabledGlobalSkills(agenteamDir, [...disabled]);
+      }
+      return {
+        success: true,
+        pluginId,
+        featureId: req.featureId,
+        scope,
+        enabled: req.enabled,
+      };
+    }
+  }
+
   // Global toggle
   const officialSpec = OFFICIAL_PLUGIN_SPECS.find((s) => s.id === pluginId);
   if (officialSpec) {
@@ -762,5 +836,245 @@ export async function mutateLiveUnifiedPlugin(
     ...(req.featureId ? { featureId: req.featureId } : {}),
     scope,
     enabled: req.enabled,
+  };
+}
+
+export interface UnifiedPluginDoctorIssue {
+  severity: 'error' | 'warning';
+  code: string;
+  pluginId?: string;
+  message: string;
+  suggestion?: string;
+}
+
+export interface RuntimeProjectionDirectoryHealth {
+  key: string;
+  path: string;
+  exists: boolean;
+  hasClaudeBundle: boolean;
+  hasSkillsDir: boolean;
+  hasCommandsDir: boolean;
+  hasMcpConfig: boolean;
+  skillCount: number;
+}
+
+export interface UnifiedPluginDoctorReport {
+  healthy: boolean;
+  platform: NodeJS.Platform;
+  checkedAt: string;
+  summary: {
+    total: number;
+    enabled: number;
+    ready: number;
+    needsConfig: number;
+    error: number;
+    disabled: number;
+  };
+  projections: {
+    rootDir: string;
+    rootExists: boolean;
+    entries: RuntimeProjectionDirectoryHealth[];
+    legacyWorkspaceSymlinkCount: number;
+  };
+  runtimes: Array<{
+    runtime: 'claude-sdk' | 'agy-acp' | 'codex' | 'claude-code';
+    projectionMechanism: string;
+    ready: boolean;
+  }>;
+  issues: UnifiedPluginDoctorIssue[];
+}
+
+function inspectProjectionEntry(key: string, dirPath: string): RuntimeProjectionDirectoryHealth {
+  const exists = existsSync(dirPath);
+  const claudeBundleDir = join(dirPath, 'claude-bundle');
+  const skillsDir = join(dirPath, 'skills');
+  const commandsDir = join(dirPath, 'commands');
+  const mcpConfigPath = join(dirPath, 'mcp.json');
+  let skillCount = 0;
+  if (exists && existsSync(skillsDir)) {
+    try {
+      skillCount = readdirSync(skillsDir, { withFileTypes: true }).filter(
+        (e) => !e.name.startsWith('.') && (e.isDirectory() || e.isSymbolicLink()),
+      ).length;
+    } catch {
+      skillCount = 0;
+    }
+  }
+  return {
+    key,
+    path: dirPath,
+    exists,
+    hasClaudeBundle: exists && existsSync(claudeBundleDir),
+    hasSkillsDir: exists && existsSync(skillsDir),
+    hasCommandsDir: exists && existsSync(commandsDir),
+    hasMcpConfig: exists && existsSync(mcpConfigPath),
+    skillCount,
+  };
+}
+
+/**
+ * Read-only health check for unified plugins and private 4-runtime projections.
+ */
+export function diagnoseLiveUnifiedPlugins(options?: {
+  agentId?: string;
+  workspacePath?: string;
+  platform?: NodeJS.Platform;
+}): UnifiedPluginDoctorReport {
+  const platform = options?.platform ?? process.platform;
+  const agenteamDir = getAgenTeamUserDir();
+  const plugins = listLiveUnifiedPlugins({
+    agentId: options?.agentId,
+    workspacePath: options?.workspacePath,
+    platform,
+  });
+
+  const issues: UnifiedPluginDoctorIssue[] = [];
+  let enabled = 0;
+  let ready = 0;
+  let needsConfig = 0;
+  let errorCount = 0;
+  let disabled = 0;
+
+  for (const plugin of plugins) {
+    if (plugin.effectiveEnabled) enabled += 1;
+    if (plugin.status === 'ready') ready += 1;
+    else if (plugin.status === 'needs_config') {
+      needsConfig += 1;
+      const missingKeys = (plugin.setup?.envFields ?? [])
+        .filter((f) => !f.configured)
+        .map((f) => f.key);
+      issues.push({
+        severity: 'warning',
+        code: 'PLUGIN_NEEDS_CONFIG',
+        pluginId: plugin.id,
+        message: missingKeys.length > 0
+          ? `插件 '${plugin.id}' 缺少必需环境变量：${missingKeys.join(', ')}`
+          : `插件 '${plugin.id}' 已启用但尚未完成配置`,
+        suggestion: `运行 agenteam plugin show ${plugin.id} 查看所需配置项。`,
+      });
+    } else if (plugin.status === 'error') {
+      errorCount += 1;
+      issues.push({
+        severity: 'error',
+        code: 'PLUGIN_ERROR',
+        pluginId: plugin.id,
+        message: `插件 '${plugin.id}' 状态异常`,
+        suggestion: `运行 agenteam plugin show ${plugin.id} 检查安装目录与配置。`,
+      });
+    } else {
+      disabled += 1;
+    }
+
+    if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID) {
+      for (const feat of plugin.features ?? []) {
+        if (feat.enabled && feat.status === 'needs_config') {
+          issues.push({
+            severity: 'warning',
+            code: 'FEATURE_NEEDS_CONFIG',
+            pluginId: `${plugin.id}.${feat.id}`,
+            message: `AgenTeam 子模块 '${feat.name}' (${feat.id}) 已开启但未完成配置`,
+            suggestion: `运行 agenteam plugin show agenteam 查看子模块配置状态。`,
+          });
+        }
+      }
+    }
+  }
+
+  const rootDir = join(agenteamDir, 'run', 'runtime-projections');
+  const rootExists = existsSync(rootDir);
+  const entries: RuntimeProjectionDirectoryHealth[] = [];
+
+  if (options?.agentId || options?.workspacePath) {
+    const key = deriveWorkspaceProjectionKey(options.workspacePath ?? '', options.agentId);
+    entries.push(inspectProjectionEntry(key, getPrivateRuntimeProjectionDir(key, agenteamDir)));
+  } else if (rootExists) {
+    try {
+      for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+        entries.push(inspectProjectionEntry(entry.name, join(rootDir, entry.name)));
+      }
+    } catch {
+      // Ignore transient FS read error
+    }
+  }
+
+  let legacyWorkspaceSymlinkCount = 0;
+  let workspaceToInspect = options?.workspacePath;
+  if (!workspaceToInspect && options?.agentId) {
+    try {
+      workspaceToInspect = loadProjects().find((p) => p.agentId === options.agentId)?.path;
+    } catch {
+      workspaceToInspect = undefined;
+    }
+  }
+  if (workspaceToInspect) {
+    const managedSkillsRoot = join(agenteamDir, 'skills');
+    const wsSkillsDir = join(workspaceToInspect, '.claude', 'skills');
+    if (existsSync(wsSkillsDir)) {
+      try {
+        for (const entry of readdirSync(wsSkillsDir, { withFileTypes: true })) {
+          if (isManagedSymlink(join(wsSkillsDir, entry.name), managedSkillsRoot)) {
+            legacyWorkspaceSymlinkCount += 1;
+          }
+        }
+      } catch {
+        // Ignore read error
+      }
+    }
+    if (legacyWorkspaceSymlinkCount > 0) {
+      issues.push({
+        severity: 'warning',
+        code: 'LEGACY_WORKSPACE_SYMLINKS',
+        message: `工作区 .claude/skills 仍存在 ${legacyWorkspaceSymlinkCount} 个旧版托管软链`,
+        suggestion: '下次会话启动或执行配置同步时将自动迁移至私有投影目录并清理。',
+      });
+    }
+  }
+
+  const hasValidProjection = entries.some((e) => e.exists && e.hasSkillsDir);
+  const runtimes: UnifiedPluginDoctorReport['runtimes'] = [
+    {
+      runtime: 'claude-sdk',
+      projectionMechanism: 'SDK local plugin bundle (claude-bundle) + in-process/stdio/HTTP MCP',
+      ready: !rootExists || entries.length === 0 || entries.some((e) => e.hasClaudeBundle || e.hasSkillsDir),
+    },
+    {
+      runtime: 'agy-acp',
+      projectionMechanism: 'LoopbackHttpMcpGateway + <agenteam-skills> prompt index + --add-dir',
+      ready: existsSync(join(agenteamDir, 'skills')),
+    },
+    {
+      runtime: 'codex',
+      projectionMechanism: 'skills/extraRoots/set (private projection skills/) + -c mcp_servers.*',
+      ready: !rootExists || entries.length === 0 || hasValidProjection,
+    },
+    {
+      runtime: 'claude-code',
+      projectionMechanism: '--plugin-dir <projection>/claude-bundle + --mcp-config <projection>/mcp.json',
+      ready: !rootExists || entries.length === 0 || entries.some((e) => e.hasClaudeBundle),
+    },
+  ];
+
+  const healthy = errorCount === 0 && !issues.some((i) => i.severity === 'error');
+  return {
+    healthy,
+    platform,
+    checkedAt: new Date().toISOString(),
+    summary: {
+      total: plugins.length,
+      enabled,
+      ready,
+      needsConfig,
+      error: errorCount,
+      disabled,
+    },
+    projections: {
+      rootDir,
+      rootExists,
+      entries,
+      legacyWorkspaceSymlinkCount,
+    },
+    runtimes,
+    issues,
   };
 }

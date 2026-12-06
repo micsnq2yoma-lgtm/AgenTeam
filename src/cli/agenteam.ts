@@ -30,6 +30,7 @@ import { REMOTE_DEADLINES } from '@myagents/agent-network-protocol';
 import { INTERNAL_CLI_FLAGS } from './internalCliFlags';
 import { buildKnowledgeInput, printKnowledgeResult, projectCurationOutput } from './knowledge';
 import { isKnowledgeCommand, KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
+import { isOpenClawImDriverSpec } from '../shared/imDriverSniffer';
 import { SKILL_INSTALL_TIMEOUT_MS } from '../shared/skillDownloadPolicy';
 
 // Long loopback operations are bounded by callApi's AbortSignal, including
@@ -147,6 +148,7 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         key === 'clear-trigger' ||
         key === 'purge' ||
         key === 'purge-data' ||
+        key === 'include-unsupported' ||
         key === 'stdin' ||
         key === 'active' ||
         key === 'archived' ||
@@ -420,8 +422,9 @@ Commands:
   im        Channel messages, session bindings and attachments (channels, bind-session, send-message)
   session   Discover, start, message, and observe Agent execution contexts
   widget    Generative UI widget design guidelines (readme)
-  plugin    Manage OpenClaw channel plugins (IM npm-packaged adapters)
-  cc-plugin Manage Claude plugins (PRD 0.2.17 — Anthropic plugin protocol)
+  plugin    Manage unified plugins (list/show/enable/disable/add/remove/doctor)
+  im-driver Manage OpenClaw IM channel driver adapters (npm)
+  cc-plugin Legacy compatibility alias for Anthropic Claude plugins (see 'agenteam plugin')
   config    Read/write application config
   status    Show app running state
   version   Show app version
@@ -513,6 +516,11 @@ Examples:
       --message "completed Space issue"
   agenteam record list
   agenteam plugin list
+  agenteam plugin show agenteam
+  agenteam plugin enable browser --agent <agentId>
+  agenteam plugin add vercel-labs/skills --dry-run
+  agenteam plugin doctor
+  agenteam im-driver list
   agenteam cc-plugin list
   agenteam cc-plugin install anthropics/example-plugin
   agenteam cc-plugin install file:///path/to/dev-plugin
@@ -756,9 +764,10 @@ export function cliRequestTimeoutMs(route: string, body: Record<string, unknown>
   if (route === 'model/verify') return 60_000;
   // Existing download/lifecycle owners already permit these longer operations.
   // skill/add and agent/archive each perform two sequential bounded requests.
-  if (route === 'skill/add') return 2 * SKILL_INSTALL_TIMEOUT_MS + 15_000;
+  if (route === 'skill/add' || route === 'plugin/add' || route === 'plugin/install') return 2 * SKILL_INSTALL_TIMEOUT_MS + 15_000;
+  if (route === 'im-driver/install' || route === 'im-driver/update') return SKILL_INSTALL_TIMEOUT_MS + 15_000;
   if (route === 'cc-plugin/install') return SKILL_INSTALL_TIMEOUT_MS + 15_000;
-  if (route === 'cc-plugin/uninstall') return 345_000;
+  if (route === 'cc-plugin/uninstall' || route === 'plugin/remove' || route === 'im-driver/remove') return 345_000;
   if (route === 'agent/archive') return 615_000;
   if (route === 'agent/unarchive' || route === 'agent/resolve-conflict'
     || route === 'agent/channel/remove') return 315_000;
@@ -1066,6 +1075,18 @@ export function printResult(
     return;
   }
   if (group === 'plugin' && action === 'list') {
+    printUnifiedPluginList(result.data as Array<Record<string, unknown>>);
+    return;
+  }
+  if (group === 'plugin' && action === 'show') {
+    printUnifiedPluginDetail(result.data as Record<string, unknown>);
+    return;
+  }
+  if (group === 'plugin' && action === 'doctor') {
+    printUnifiedPluginDoctor(result.data as Record<string, unknown>);
+    return;
+  }
+  if (group === 'im-driver' && action === 'list') {
     printPluginList(result.data as Array<Record<string, unknown>>);
     return;
   }
@@ -2441,7 +2462,7 @@ function printCcPluginList(plugins: Array<Record<string, unknown>>): void {
 
 function printPluginList(plugins: Array<Record<string, unknown>>): void {
   if (!plugins || plugins.length === 0) {
-    console.log('No plugins installed.');
+    console.log('No IM channel drivers installed.');
     return;
   }
   // Issue #149: Rust returns plugin objects with `pluginId / npmSpec /
@@ -2460,7 +2481,114 @@ function printPluginList(plugins: Array<Record<string, unknown>>): void {
     const desc = String(manifest.description ?? '');
     console.log(pad(id, 28) + pad(version, 14) + pad(name, 22) + desc);
   }
-  console.log(`\n${plugins.length} plugin(s) installed`);
+  console.log(`\n${plugins.length} IM channel driver(s) installed`);
+}
+
+export function printUnifiedPluginList(plugins: Array<Record<string, unknown>>): void {
+  if (!plugins || plugins.length === 0) {
+    console.log('No plugins found.');
+    return;
+  }
+  const pad = (s: string, n: number) => s.padEnd(n);
+  console.log(
+    pad('ID', 26)
+      + pad('Origin', 14)
+      + pad('Status', 13)
+      + pad('Enabled', 9)
+      + pad('Override', 10)
+      + 'Name',
+  );
+  for (const p of plugins) {
+    const id = String(p.id ?? '?').slice(0, 24);
+    const origin = String(p.origin ?? p.category ?? '?').slice(0, 12);
+    const status = String(p.status ?? '?').slice(0, 11);
+    const enabled = p.effectiveEnabled === false ? 'off' : 'on';
+    const overrides = p.projectOverrides as Record<string, unknown> | undefined;
+    const overrideText = overrides?.state ? String(overrides.state) : '-';
+    const name = String(p.name ?? p.id ?? '');
+    const suffix = p.protected === true ? ' [core]' : '';
+    console.log(
+      pad(id, 26)
+        + pad(origin, 14)
+        + pad(status, 13)
+        + pad(enabled, 9)
+        + pad(overrideText, 10)
+        + name
+        + suffix,
+    );
+  }
+  console.log(`\n${plugins.length} plugin(s)`);
+}
+
+export function printUnifiedPluginDetail(plugin: Record<string, unknown>): void {
+  if (!plugin) {
+    console.log('Plugin not found.');
+    return;
+  }
+  console.log(`ID:          ${String(plugin.id ?? '?')}`);
+  console.log(`Name:        ${String(plugin.name ?? '?')}`);
+  console.log(`Description: ${String(plugin.description ?? '')}`);
+  console.log(`Origin:      ${String(plugin.origin ?? '?')} (${String(plugin.category ?? '?')})`);
+  console.log(`Status:      ${String(plugin.status ?? '?')}`);
+  console.log(`Enabled:     global=${plugin.enabled === false ? 'off' : 'on'}, effective=${plugin.effectiveEnabled === false ? 'off' : 'on'}`);
+  if (plugin.protected === true) {
+    console.log('Protected:   yes (core system plugin)');
+  }
+  const overrides = plugin.projectOverrides as Record<string, unknown> | undefined;
+  if (overrides?.workspaceId || overrides?.state) {
+    console.log(`Override:    ${String(overrides.state ?? 'inherit')}${overrides.workspaceId ? ` (agent: ${String(overrides.workspaceId)})` : ''}`);
+  }
+  const caps = plugin.capabilities as Record<string, string[]> | undefined;
+  if (caps) {
+    const parts: string[] = [];
+    if (caps.skills?.length) parts.push(`skills=${caps.skills.length}`);
+    if (caps.commands?.length) parts.push(`commands=${caps.commands.length}`);
+    if (caps.mcpServers?.length) parts.push(`mcp=${caps.mcpServers.length}`);
+    if (caps.cliTools?.length) parts.push(`cli=${caps.cliTools.length}`);
+    if (caps.hooks?.length) parts.push(`hooks=${caps.hooks.length}`);
+    console.log(`Components:  ${parts.length > 0 ? parts.join(', ') : '(none)'}`);
+  }
+  const features = plugin.features as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(features) && features.length > 0) {
+    console.log('\nFeatures:');
+    for (const f of features) {
+      const lockTag = f.locked === true ? '[locked]' : f.enabled === false ? '[off]   ' : '[on]    ';
+      console.log(`  ${lockTag} ${String(f.id ?? '?').padEnd(20)} ${String(f.name ?? '')} (${String(f.status ?? '?')})`);
+    }
+  }
+}
+
+export function printUnifiedPluginDoctor(report: Record<string, unknown>): void {
+  if (!report) {
+    console.log('No diagnostic report available.');
+    return;
+  }
+  const healthy = report.healthy === true;
+  console.log(`Plugin Doctor: ${healthy ? '✓ Healthy' : '✗ Issues detected'} (${String(report.platform ?? process.platform)})`);
+  const summary = (report.summary ?? {}) as Record<string, unknown>;
+  console.log(
+    `Plugins: total=${String(summary.total ?? 0)}, enabled=${String(summary.enabled ?? 0)}, ready=${String(summary.ready ?? 0)}, needs_config=${String(summary.needsConfig ?? 0)}, error=${String(summary.error ?? 0)}, disabled=${String(summary.disabled ?? 0)}`,
+  );
+  const projections = (report.projections ?? {}) as Record<string, unknown>;
+  const entries = (projections.entries as Array<Record<string, unknown>> | undefined) ?? [];
+  console.log(`Projections: ${String(projections.rootDir ?? '(unknown)')} (${projections.rootExists ? `${entries.length} workspace(s)` : 'not initialized yet'})`);
+  const runtimes = (report.runtimes as Array<Record<string, unknown>> | undefined) ?? [];
+  if (runtimes.length > 0) {
+    console.log('\n4-Runtime Projection Status:');
+    for (const rt of runtimes) {
+      console.log(`  ${rt.ready === true ? '✓' : '!'} ${String(rt.runtime ?? '?').padEnd(13)} ${String(rt.projectionMechanism ?? '')}`);
+    }
+  }
+  const issues = (report.issues as Array<Record<string, unknown>> | undefined) ?? [];
+  if (issues.length === 0) {
+    console.log('\nNo issues found.');
+  } else {
+    console.log(`\nIssues (${issues.length}):`);
+    for (const issue of issues) {
+      console.log(`  [${String(issue.severity ?? 'warning').toUpperCase()}] ${String(issue.code ?? '')}: ${String(issue.message ?? '')}`);
+      if (issue.suggestion) console.log(`    → ${String(issue.suggestion)}`);
+    }
+  }
 }
 
 export function printSkillList(skills: Array<Record<string, unknown>>, options: { verbose?: boolean } = {}): void {
@@ -3398,7 +3526,8 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'goal/get', 'goal/create', 'goal/update',
   'im/send-media', 'im/send-message', 'im/wake', 'im/channels', 'im/bind-session', 'im/rebind-session',
   'readme/task', 'readme/cron', 'readme/im', 'readme/widget', 'readme/thought',
-  'plugin/list', 'plugin/install', 'plugin/remove',
+  'im-driver/list', 'im-driver/install', 'im-driver/update', 'im-driver/remove',
+  'plugin/list', 'plugin/show', 'plugin/enable', 'plugin/disable', 'plugin/add', 'plugin/install', 'plugin/remove', 'plugin/doctor',
   'cc-plugin/list', 'cc-plugin/show', 'cc-plugin/install', 'cc-plugin/uninstall', 'cc-plugin/enable', 'cc-plugin/disable',
   'skill/list', 'skill/info', 'skill/add', 'skill/remove', 'skill/enable', 'skill/disable', 'skill/sync',
   'config/list', 'config/get', 'config/set', 'config/unset',
@@ -3411,7 +3540,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
 
 const PUBLISHED_COMMAND_GROUPS = new Set([
   'anydoc', 'speech', 'mail', 'kb', 'mcp', 'tool', 'capability', 'vision', 'model', 'agent', 'runtime', 'diagnose', 'cron', 'goal', 'im', 'widget',
-  'plugin', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
+  'plugin', 'im-driver', 'cc-plugin', 'skill', 'config', 'task', 'thought', 'record', 'session',
   'status', 'reload', 'version',
 ]);
 
@@ -3472,6 +3601,8 @@ const DRY_RUN_PREVIEW_COMMANDS = new Set([
   'cron add',
   'skill add',
   'skill remove',
+  'plugin add',
+  'plugin install',
   'tool add',
 ]);
 
@@ -4872,10 +5003,81 @@ export function buildRequestBody(
     return { modules };
   }
 
-  // Plugin commands
-  if (group === 'plugin') {
+  // OpenClaw IM Channel Driver commands (migrated from legacy `plugin`)
+  if (group === 'im-driver') {
     if (action === 'install') return { npmSpec: rest[0] || flags.npmSpec };
+    if (action === 'update') return { npmSpec: rest[0] || flags.npmSpec, pluginId: flags.pluginId };
     if (action === 'remove') return { pluginId: rest[0] || flags.pluginId };
+    return {};
+  }
+
+  // Unified Plugin commands (ISS-003 PR-4) with OpenClaw IM driver sniffing compat
+  if (group === 'plugin') {
+    if (action === 'list') {
+      return {
+        agentId: flags.agent || flags.agentId,
+        workspacePath: flags.workspace,
+        scope: flags.scope,
+        includeUnsupported: flags.includeUnsupported === true,
+      };
+    }
+    if (action === 'show') {
+      return {
+        pluginId: rest[0] || flags.id,
+        agentId: flags.agent || flags.agentId,
+        workspacePath: flags.workspace,
+      };
+    }
+    if (action === 'enable' || action === 'disable') {
+      let pluginId = typeof rest[0] === 'string' ? rest[0] : (flags.id as string | undefined);
+      let featureId = typeof flags.feature === 'string' ? flags.feature : undefined;
+      if (!featureId && typeof pluginId === 'string' && pluginId.startsWith('agenteam.')) {
+        featureId = pluginId.slice('agenteam.'.length) || undefined;
+        pluginId = 'agenteam';
+      }
+      const agentId = (flags.agent || flags.agentId) as string | undefined;
+      const scope = (flags.scope as string | undefined) ?? (agentId ? 'project' : 'global');
+      return {
+        pluginId,
+        featureId,
+        agentId,
+        scope,
+      };
+    }
+    if (action === 'add' || action === 'install') {
+      const rawSource = (rest[0] || flags.url || flags.npmSpec) as string | undefined;
+      const legacyDriverFlag = Boolean(flags.npmSpec);
+      const isDriver = legacyDriverFlag || (typeof rawSource === 'string' && isOpenClawImDriverSpec(rawSource));
+      const normalizedSource = typeof rawSource === 'string' && !isDriver
+        ? normalizeSkillSourceForRequest(rawSource)
+        : rawSource;
+      return {
+        source: normalizedSource,
+        ...(flags.npmSpec ? { npmSpec: flags.npmSpec } : {}),
+        scope: flags.scope,
+        dryRun: !!flags.dryRun,
+        force: !!flags.force,
+        plugin: flags.plugin,
+        skill: flags.skill,
+        legacyDriverFlag,
+      };
+    }
+    if (action === 'remove') {
+      return {
+        pluginId: rest[0] || flags.pluginId || flags.id,
+        scope: flags.scope,
+        workspacePath: flags.workspace,
+        purgeData: !!flags.purgeData,
+        purge: !!flags.purge,
+        legacyDriverFlag: Boolean(flags.pluginId),
+      };
+    }
+    if (action === 'doctor') {
+      return {
+        agentId: flags.agent || flags.agentId,
+        workspacePath: flags.workspace,
+      };
+    }
     return {};
   }
 

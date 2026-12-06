@@ -24,6 +24,9 @@ import {
   printModelList,
   printGoalResult,
   printResult,
+  printUnifiedPluginList,
+  printUnifiedPluginDetail,
+  printUnifiedPluginDoctor,
   publicCliHelp,
   readWorkspaceTextFile,
   resolveCliPort,
@@ -2448,5 +2451,160 @@ describe('channel message CLI contract', () => {
       expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual(data);
       expect(error).not.toHaveBeenCalled();
     } finally {log.mockRestore();error.mockRestore();}
+  });
+});
+
+describe('ISS-003 PR-4: unified agenteam plugin CLI, im-driver split & legacy compatibility', () => {
+  it('publishes unified plugin and im-driver commands in TOP_HELP while keeping legacy facades', () => {
+    expect(TOP_HELP).toContain('plugin    Manage unified plugins (list/show/enable/disable/add/remove/doctor)');
+    expect(TOP_HELP).toContain('im-driver Manage OpenClaw IM channel driver adapters (npm)');
+    expect(TOP_HELP).toContain('agenteam plugin doctor');
+    expect(TOP_HELP).toContain('agenteam im-driver list');
+
+    for (const cmd of [
+      ['plugin', 'list'],
+      ['plugin', 'show', 'agenteam'],
+      ['plugin', 'enable', 'browser'],
+      ['plugin', 'disable', 'browser'],
+      ['plugin', 'add', 'vercel-labs/skills'],
+      ['plugin', 'install', '@openclaw/feishu'],
+      ['plugin', 'remove', 'skill:foo'],
+      ['plugin', 'doctor'],
+      ['im-driver', 'list'],
+      ['im-driver', 'install', 'openclaw-weixin'],
+      ['im-driver', 'update', 'openclaw-weixin'],
+      ['im-driver', 'remove', 'openclaw-weixin'],
+      // 100% legacy backward-compatible facades
+      ['skill', 'list'],
+      ['cc-plugin', 'list'],
+      ['mcp', 'list'],
+      ['tool', 'list'],
+      ['capability', 'list'],
+    ]) {
+      expect(validateCliCommand(cmd)).toBeUndefined();
+    }
+  });
+
+  it('builds structured request payloads for plugin list/show/enable/disable/add/remove/doctor', () => {
+    const parsedList = parseArgs(['plugin', 'list', '--agent', 'agent-1', '--scope', 'project', '--include-unsupported', '--json']);
+    expect(parsedList.positional).toEqual(['plugin', 'list']);
+    expect(validateInternalCliInvocation(parsedList.positional, parsedList.flags)).toBeUndefined();
+    expect(buildRequestBody('plugin', 'list', [], parsedList.flags)).toEqual({
+      agentId: 'agent-1',
+      workspacePath: undefined,
+      scope: 'project',
+      includeUnsupported: true,
+    });
+
+    expect(buildRequestBody('plugin', 'show', ['agenteam'], { agent: 'agent-1' })).toEqual({
+      pluginId: 'agenteam',
+      agentId: 'agent-1',
+      workspacePath: undefined,
+    });
+
+    // Supports both --feature flag and dot-notation `agenteam.knowledge`, and infers scope=project when --agent is set
+    expect(buildRequestBody('plugin', 'enable', ['agenteam'], { feature: 'vision', agent: 'agent-1' })).toEqual({
+      pluginId: 'agenteam',
+      featureId: 'vision',
+      agentId: 'agent-1',
+      scope: 'project',
+    });
+    expect(buildRequestBody('plugin', 'disable', ['agenteam.knowledge'], {})).toEqual({
+      pluginId: 'agenteam',
+      featureId: 'knowledge',
+      agentId: undefined,
+      scope: 'global',
+    });
+
+    // Relative local source normalized; dry-run admitted on plugin add
+    expect(validateDryRunSupport(['plugin', 'add', './my-plugin'], { dryRun: true })).toBeUndefined();
+    expect(buildRequestBody('plugin', 'add', ['./my-plugin'], { scope: 'project', dryRun: true })).toMatchObject({
+      source: join(process.cwd(), 'my-plugin'),
+      scope: 'project',
+      dryRun: true,
+      legacyDriverFlag: false,
+    });
+
+    // OpenClaw IM driver spec is NOT mangled as local path and flags legacyDriverFlag when --npmSpec is passed
+    expect(buildRequestBody('plugin', 'install', ['@openclaw/feishu'], {})).toMatchObject({
+      source: '@openclaw/feishu',
+      legacyDriverFlag: false,
+    });
+    expect(buildRequestBody('plugin', 'install', [], { npmSpec: 'openclaw-weixin' })).toMatchObject({
+      source: 'openclaw-weixin',
+      npmSpec: 'openclaw-weixin',
+      legacyDriverFlag: true,
+    });
+
+    expect(buildRequestBody('plugin', 'remove', ['skill:custom-lint'], { purgeData: true })).toMatchObject({
+      pluginId: 'skill:custom-lint',
+      purgeData: true,
+      legacyDriverFlag: false,
+    });
+    expect(buildRequestBody('plugin', 'doctor', [], { agent: 'agent-1' })).toEqual({
+      agentId: 'agent-1',
+      workspacePath: undefined,
+    });
+  });
+
+  it('routes im-driver commands cleanly and assigns long install/remove timeouts', () => {
+    expect(buildRoute('im-driver', 'list', [])).toBe('im-driver/list');
+    expect(buildRoute('im-driver', 'install', ['openclaw-weixin'])).toBe('im-driver/install');
+    expect(buildRoute('im-driver', 'update', ['openclaw-weixin'])).toBe('im-driver/update');
+    expect(buildRoute('im-driver', 'remove', ['openclaw-weixin'])).toBe('im-driver/remove');
+
+    expect(buildRequestBody('im-driver', 'install', ['@openclaw/lark'], {})).toEqual({ npmSpec: '@openclaw/lark' });
+    expect(buildRequestBody('im-driver', 'update', ['openclaw-weixin'], {})).toEqual({ npmSpec: 'openclaw-weixin', pluginId: undefined });
+    expect(buildRequestBody('im-driver', 'remove', ['openclaw-weixin'], {})).toEqual({ pluginId: 'openclaw-weixin' });
+
+    expect(cliRequestTimeoutMs('plugin/add')).toBeGreaterThan(2 * (2 * 600_000 + 30_000));
+    expect(cliRequestTimeoutMs('plugin/install')).toBeGreaterThan(2 * (2 * 600_000 + 30_000));
+    expect(cliRequestTimeoutMs('plugin/remove')).toBeGreaterThan(330_000);
+    expect(cliRequestTimeoutMs('im-driver/install')).toBeGreaterThan(2 * 600_000 + 30_000);
+    expect(cliRequestTimeoutMs('im-driver/update')).toBeGreaterThan(2 * 600_000 + 30_000);
+    expect(cliRequestTimeoutMs('im-driver/remove')).toBeGreaterThan(330_000);
+  });
+
+  it('formats unified plugin list, detail (with AgenTeam features), and doctor reports cleanly', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      printUnifiedPluginList([
+        { id: 'agenteam', name: 'AgenTeam', origin: 'system-core', status: 'ready', effectiveEnabled: true, protected: true, projectOverrides: { state: null } },
+        { id: 'browser', name: '浏览器自动化', origin: 'official', status: 'disabled', effectiveEnabled: false, protected: false, projectOverrides: { state: 'disabled' } },
+      ]);
+      printUnifiedPluginDetail({
+        id: 'agenteam',
+        name: 'AgenTeam',
+        description: '记忆 · 自动化 · 文档解析',
+        origin: 'system-core',
+        category: 'system',
+        status: 'ready',
+        enabled: true,
+        effectiveEnabled: true,
+        protected: true,
+        capabilities: { skills: ['agenteam-cli'], commands: [], mcpServers: [], cliTools: ['agenteam'], hooks: [] },
+        features: [
+          { id: 'core-memory', name: '记忆与画像', locked: true, enabled: true, status: 'ready' },
+          { id: 'knowledge', name: '知识库', locked: false, enabled: false, status: 'disabled' },
+        ],
+      });
+      printUnifiedPluginDoctor({
+        healthy: true,
+        platform: 'win32',
+        summary: { total: 6, enabled: 4, ready: 4, needsConfig: 0, error: 0, disabled: 2 },
+        projections: { rootDir: '/tmp/projections', rootExists: true, entries: [{ key: 'agent-1' }] },
+        runtimes: [{ runtime: 'claude-sdk', projectionMechanism: 'claude-bundle', ready: true }],
+        issues: [],
+      });
+      const output = log.mock.calls.flat().join('\n');
+      expect(output).toContain('AgenTeam [core]');
+      expect(output).toContain('浏览器自动化');
+      expect(output).toContain('[locked] core-memory');
+      expect(output).toContain('[off]    knowledge');
+      expect(output).toContain('Plugin Doctor: ✓ Healthy');
+      expect(output).toContain('4-Runtime Projection Status:');
+    } finally {
+      log.mockRestore();
+    }
   });
 });
