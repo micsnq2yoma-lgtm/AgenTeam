@@ -368,19 +368,50 @@ agenteam task delete <taskId>                           # 不可恢复地移出�
 
 **归档与删除**：`task archive` 是仅用户可执行、长期可恢复的归档状态，Agent 调用会被 Task authority 拒绝。执行 `task delete/remove` 前在对话中向用户说明具体对象并取得确认；已有明确删除授权时直接执行，CLI 不弹界面确认框。删除不可恢复，没有 30 天恢复或 undelete 承诺；它会停止调度并清平台 Trigger state/pending activation，但内部 tombstone/审计仍用于 authority 与迁移安全，工作区脚本和脚本自持状态不归 TaskStore 删除。
 
-### 社区插件（plugin）
+### 统一插件管理（plugin）— 推荐主入口
+
+所有能力（置顶受保护的系统底座 `agenteam`、`browser` / `cuse` / `office` 等官方插件、第三方 Skill、自定义 MCP 服务、Anthropic Plugin 包）均通过 `agenteam plugin` 统一管理，且均支持 `--json`：
 
 ```bash
-agenteam plugin list                                    # 已装的 OpenClaw 社区插件
-agenteam plugin install <npmSpec>                       # 从 npm 安装（如 @anthropic/wechat）
-agenteam plugin remove <pluginId>                       # 卸载
+agenteam plugin list [--agent <agentId>] [--scope global|project|all] [--json]
+                                                        # 列出当前平台可见的统一插件（含 AgenTeam 底座）
+agenteam plugin show <pluginId> [--agent <agentId>] [--json]
+                                                        # 查看插件详情、子模块、覆写态与底层组件摘要
+agenteam plugin enable <pluginId> [--feature <featureId>] [--agent <agentId>] [--json]
+agenteam plugin disable <pluginId> [--feature <featureId>] [--agent <agentId>] [--json]
+                                                        # 全局或按项目启停插件/AgenTeam 可选子模块（核心底座受保护不可禁用）
+agenteam plugin add <source> [--scope global|project] [--dry-run] [--json]
+                                                        # 多态安装：自动识别目录条目、GitHub/本地 Skill、Plugin 包或 IM 渠道驱动
+agenteam plugin remove <pluginId> [--scope global|project] [--purge-data] [--json]
+                                                        # 卸载第三方插件（禁止卸载系统底座 agenteam 及官方内置插件）
+agenteam plugin doctor [--agent <agentId>] [--json]     # 诊断 4-Runtime 私有投影健康度与缺失配置/异常插件
 ```
 
 **何时用：**
-- "装个微信插件" → `plugin install <npm 包名>`
-- 飞书可走内置 Channel 和扫码配置；只有明确需要社区实现时再查 OpenClaw 插件来源并安装，见 `/agenteam-docs`
+- "看下我装了哪些插件 / 能力" → `plugin list`（指定项目加 `--agent <agentId>`）
+- "看看 AgenTeam 内置了哪些子功能" → `plugin show agenteam`
+- "在某项目里关掉知识库或开启浏览器自动化" → `plugin disable agenteam --feature knowledge --agent <id>` / `plugin enable browser --agent <id>`（亦支持点号简写 `agenteam.knowledge`）
+- "帮我装个 GitHub Skill / 本地插件 / 能力目录工具" → `plugin add <source> --dry-run` 预览后安装
+- "插件怎么不生效 / 检查环境健康度" → `plugin doctor`
 
-安装走内置 Node.js 的 npm，可能需要 10-30 秒。卸载前会检查是否有 Channel 还在用这个插件——有的话先把 Channel 移掉。
+> 旧命令组 `skill`、`cc-plugin`、`mcp`、`tool`、`capability` 均保留 100% 向后兼容；日常新操作优先走 `agenteam plugin`。
+
+### OpenClaw IM 渠道驱动（im-driver）
+
+原占用 `agenteam plugin` 的 OpenClaw npm 渠道适配器已归位至 `agenteam im-driver`（在 `agenteam plugin install/add/remove` 中传入 `@openclaw/*` / `openclaw-*` / `qqbot` 等包名时仍会自动嗅探并兼容转发）：
+
+```bash
+agenteam im-driver list                                 # 已装的 OpenClaw IM 渠道驱动
+agenteam im-driver install <npmSpec>                    # 从 npm 安装（如 openclaw-weixin / @openclaw/feishu）
+agenteam im-driver update <npmSpec|pluginId>            # 更新已装渠道驱动
+agenteam im-driver remove <pluginId>                    # 卸载（若仍有 Channel 绑定会先拦截提示）
+```
+
+**何时用：**
+- "装个微信渠道驱动" → `im-driver install openclaw-weixin`
+- 飞书可走内置 Channel 和扫码配置；只有明确需要社区实现时再查 OpenClaw 驱动来源并安装，见 `/agenteam-docs`
+
+安装走内置 Node.js 的 npm，可能需要 10-30 秒。卸载前会检查是否有 Channel 还在用这个驱动——有的话先把 Channel 移掉。
 
 ### Claude 插件（cc-plugin） — PRD 0.2.17
 
@@ -393,7 +424,7 @@ agenteam cc-plugin disable <name>                       # 禁用
 agenteam cc-plugin show <id|name>                       # 详情（含 manifest + 组件清单）
 ```
 
-**与上面 `plugin` 的区别：** `cc-plugin` 是 Claude Plugin 协议（skills/agents/MCP/hooks），落在 `~/.agenteam/plugins/<name>/`；SDK 加载支持的组件，DSH/Managed Codex 按各自 admission 支持部分扩展，不保证 SDK hooks 等价。`plugin`（无前缀）是 OpenClaw IM 渠道插件。
+**与上面 `plugin` / `im-driver` 的关系：** `cc-plugin` 是 Claude Plugin 协议（skills/agents/MCP/hooks）的兼容别名入口，落在 `~/.agenteam/plugins/<name>/`；日常统一管理推荐使用 `agenteam plugin`，OpenClaw IM 渠道驱动使用 `agenteam im-driver`。
 
 **何时用：**
 - "粘个 GitHub URL 装个插件" → `cc-plugin install owner/repo`

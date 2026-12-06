@@ -20,7 +20,21 @@ import { CLAUDE_AGENT_SDK_IMPLEMENTATION_VERSION, RETIRED_INTEGRATED_RUNTIME_ID 
 
 import { channelExecutionConfigChangeError } from '../shared/types/agent';
 import { execFile } from 'node:child_process';
-import { lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import {
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_PLUGIN_SPECS,
+  type UnifiedPluginView,
+} from '../shared/unifiedPlugin';
+import {
+  IM_DRIVER_MIGRATION_HINT,
+  isOpenClawImDriverSpec,
+} from '../shared/imDriverSniffer';
+import {
+  diagnoseLiveUnifiedPlugins,
+  listLiveUnifiedPlugins,
+  mutateLiveUnifiedPlugin,
+} from './plugins/unified-registry';
 import { cp as fsCp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import {
@@ -3420,7 +3434,9 @@ Options for 'oauth start' (manual mode):
   --client-id      OAuth client ID (skip for auto mode)
   --client-secret  OAuth client secret
   --scopes         Scopes (comma or space separated)
-  --callback-port  Local callback port`,
+  --callback-port  Local callback port
+
+Tip: Unified plugin management (including MCP servers) is available via 'agenteam plugin --help'.`,
 
   vision: `agenteam vision — Official image-understanding helper
 
@@ -3569,15 +3585,93 @@ Examples:
   agenteam goal update --status complete
   agenteam goal update --status blocked`,
 
-  plugin: `agenteam plugin — Manage OpenClaw channel plugins (IM adapters from npm)
+  plugin: `agenteam plugin — Manage unified AgenTeam plugins (system core, official, skills, MCP, bundles)
 
 Commands:
-  list                     List installed plugins
-  install <npm-spec>       Install a plugin from npm
-  remove <plugin-id>       Uninstall a plugin
+  list [--agent <agentId>] [--scope global|project|all] [--json]
+                                              List platform-visible unified plugins (pinned AgenTeam core first)
+  show <pluginId> [--agent <agentId>] [--json]
+                                              Show plugin details, sub-features, overrides, and capabilities
+  enable <pluginId> [--feature <featureId>] [--agent <agentId>] [--scope global|project] [--json]
+                                              Enable a plugin or AgenTeam optional feature (also accepts id.feature)
+  disable <pluginId> [--feature <featureId>] [--agent <agentId>] [--scope global|project] [--json]
+                                              Disable a plugin or AgenTeam optional feature (core is protected)
+  add <source> [--scope global|project] [--dry-run] [--force] [--plugin <id>] [--skill <id>] [--json]
+                                              Install from GitHub, local folder/archive, plugin bundle, or catalog
+  remove <pluginId> [--scope global|project] [--purge-data] [--json]
+                                              Remove an installed plugin (system core & official plugins are protected)
+  doctor [--agent <agentId>] [--json]         Diagnose 4-runtime projection health and misconfigured plugins
 
-Note: for Claude plugins (Anthropic plugin protocol — skills + agents + MCP
-+ hooks bundled as a directory), use 'agenteam cc-plugin' instead.`,
+Compatibility:
+  - OpenClaw IM channel drivers (@openclaw/*, openclaw-*, qqbot) moved to 'agenteam im-driver',
+    and 'agenteam plugin install/add/remove' auto-sniffs and forwards them transparently.
+  - Legacy 'skill', 'cc-plugin', 'mcp', 'tool', and 'capability' commands remain 100% compatible.`,
+
+  'plugin/list': `agenteam plugin list — List unified plugins visible on the current OS
+
+Read-only. --agent <agentId> evaluates workspace overrides and project-local plugins.
+--scope global|project|all (default: all) filters by scope. --json returns UnifiedPluginView[].`,
+
+  'plugin/show': `agenteam plugin show <pluginId> — Inspect a unified plugin
+
+Read-only. Shows status, effective enabled state, project overrides, setup status,
+underlying components, and sub-features (for 'agenteam': 5 locked core + 4 optional).`,
+
+  'plugin/enable': `agenteam plugin enable <pluginId> [--feature <featureId>] [--agent <agentId>]
+
+Enables a plugin globally or for one Agent (--agent implies --scope project).
+For AgenTeam optional features (vision, speech, knowledge, mail), pass --feature <id>
+or dot syntax: agenteam plugin enable agenteam.knowledge --agent <agentId>.`,
+
+  'plugin/disable': `agenteam plugin disable <pluginId> [--feature <featureId>] [--agent <agentId>]
+
+Disables a plugin globally or for one Agent (--agent implies --scope project).
+Protected 'agenteam' core plugin and locked core sub-features cannot be disabled.`,
+
+  'plugin/add': `agenteam plugin add <source> [--scope global|project] [--dry-run] [--force]
+
+Polymorphic installer: automatically detects capability catalog IDs, local Anthropic
+plugin bundles (.claude-plugin/plugin.json), GitHub/local skills, and OpenClaw IM
+channel drivers (@openclaw/* / openclaw-* — transparently forwarded to im-driver).
+--dry-run previews without modifying disk.`,
+
+  'plugin/remove': `agenteam plugin remove <pluginId> [--scope global|project] [--purge-data]
+
+Removes a user-installed plugin (plugin:*, skill:*, mcp:*, tool:* or bare name).
+Protected 'agenteam' core and bundled official plugins cannot be removed.
+OpenClaw IM driver IDs are transparently forwarded to 'agenteam im-driver remove'.`,
+
+  'plugin/doctor': `agenteam plugin doctor [--agent <agentId>] [--json]
+
+Read-only diagnostic checking unified plugin readiness, missing config/env keys,
+4-runtime private projection directories (~/.agenteam/run/runtime-projections/),
+and any leftover legacy workspace symlinks.`,
+
+  'im-driver': `agenteam im-driver — Manage OpenClaw IM channel driver adapters (npm)
+
+Commands:
+  list                       List installed OpenClaw IM channel drivers
+  install <npm-spec>         Install an IM channel driver from npm (e.g. @openclaw/feishu, openclaw-weixin)
+  update <npm-spec|id>       Update an installed IM channel driver
+  remove <plugin-id>         Uninstall an IM channel driver (fails if still bound by a Channel)
+
+Note: For unified capabilities (AgenTeam core, skills, MCP, bundles), use 'agenteam plugin --help'.`,
+
+  'im-driver/list': `agenteam im-driver list — List installed OpenClaw IM channel driver adapters
+
+Read-only. Returns installed npm-packaged IM channel adapters managed by the Rust host.`,
+
+  'im-driver/install': `agenteam im-driver install <npm-spec> — Install an OpenClaw IM channel driver from npm
+
+Installs an npm-packaged IM channel adapter (e.g. openclaw-weixin, @openclaw/feishu).`,
+
+  'im-driver/update': `agenteam im-driver update <npm-spec|plugin-id> — Update an OpenClaw IM channel driver
+
+Re-installs the latest matching npm spec for an installed IM channel driver.`,
+
+  'im-driver/remove': `agenteam im-driver remove <plugin-id> — Uninstall an OpenClaw IM channel driver
+
+Removes the driver package. Fails if any Agent channel still references this driver.`,
 
   'cc-plugin': `agenteam cc-plugin — Manage Claude plugins (PRD 0.2.17)
 
@@ -3599,8 +3693,8 @@ Examples:
   agenteam cc-plugin uninstall my-plugin --purgeData
 
 Plugins land in ~/.agenteam/plugins/<name>/ and are activated on next session
-pre-warm (~1s). Different concept from OpenClaw channel plugins above —
-unrelated storage, unrelated semantics.`,
+pre-warm (~1s). Tip: Unified plugin management is available via 'agenteam plugin --help';
+for OpenClaw IM channel drivers use 'agenteam im-driver --help'.`,
 
   runtime: `agenteam runtime — Inspect Agent Runtimes (v0.1.69+)
 
@@ -4324,7 +4418,9 @@ Commands:
   disable <name>             Disable without uninstalling [--scope user|project] [--workspace <path>]
   sync [name ...]            Preview available Claude Code skills without writing
                              [--apply] imports all previewed or selected names into
-                             ~/.agenteam/skills/; new imports are disabled until enabled.`,
+                             ~/.agenteam/skills/; new imports are disabled until enabled.
+
+Tip: Unified plugin management (including skills) is available via 'agenteam plugin --help'.`,
 
   'skill/list': `agenteam skill list — Discover installed skills
 
@@ -4382,7 +4478,8 @@ Commands:
   undismiss <id>     Allow suggesting it again
 
 Use the agenteam-capability-finder Skill: ask the user before installing or
-running anything. Installed tools become available from the next message.`,
+running anything. Installed tools become available from the next message.
+Tip: Unified plugin management is also available via 'agenteam plugin --help'.`,
   'capability/install': `agenteam capability install <id> — Install a catalog entry
 
 Mutates user configuration: installs the entry's pinned Skill into
@@ -4417,7 +4514,8 @@ Notes:
     system paths on PATH) — add rejects collisions.
   - description in tool.json is capped at 800 chars (it goes into the system
     prompt of every session).
-  - Registry changes affect other sessions at their next start.`,
+  - Registry changes affect other sessions at their next start.
+  - Tip: Unified plugin management is also available via 'agenteam plugin --help'.`,
 
   diagnose: `agenteam diagnose — Diagnostic helpers
 
@@ -6971,10 +7069,12 @@ export function handleReadme(payload: {
 }
 
 // ---------------------------------------------------------------------------
-// Plugin forwarding (Admin API → Management API)
+// IM Channel Driver forwarding (Admin API → Management API)
+// Legacy `handlePluginList` / `handlePluginInstall` / `handlePluginUninstall`
+// stay exported as aliases for OpenClaw IM channel adapters.
 // ---------------------------------------------------------------------------
 
-export async function handlePluginList(): Promise<AdminResponse> {
+export async function handleImDriverList(): Promise<AdminResponse> {
   const resp = await managementApi('/api/plugin/list');
   if (resp.ok) {
     return {
@@ -6982,28 +7082,466 @@ export async function handlePluginList(): Promise<AdminResponse> {
       data: (resp as Record<string, unknown>).plugins ?? [],
     };
   }
-  return mgmtError(resp, 'Failed to list plugins');
+  return mgmtError(resp, 'Failed to list IM channel drivers');
+}
+
+export async function handleImDriverInstall(payload: {
+  npmSpec: string;
+}): Promise<AdminResponse> {
+  if (!payload.npmSpec || !payload.npmSpec.trim()) {
+    return { success: false, error: 'npmSpec is required' };
+  }
+  const resp = await managementApi('/api/plugin/install', 'POST', {
+    npmSpec: payload.npmSpec.trim(),
+  });
+  if (resp.ok) {
+    return {
+      success: true,
+      data: (resp as Record<string, unknown>).plugin,
+      hint: 'IM channel driver installed successfully.',
+    };
+  }
+  return mgmtError(resp, 'Failed to install IM channel driver');
+}
+
+export async function handleImDriverUpdate(payload: {
+  npmSpec?: string;
+  pluginId?: string;
+}): Promise<AdminResponse> {
+  const requested = (payload.npmSpec ?? payload.pluginId ?? '').trim();
+  if (!requested) {
+    return { success: false, error: 'npmSpec or pluginId is required' };
+  }
+  let targetSpec = requested;
+  // If caller passed an installed driver pluginId (without scope/tag), resolve its stored npmSpec first.
+  const listed = await handleImDriverList();
+  if (listed.success && Array.isArray(listed.data)) {
+    const matched = (listed.data as Array<Record<string, unknown>>).find(
+      (item) => item.pluginId === requested || item.npmSpec === requested,
+    );
+    if (matched && typeof matched.npmSpec === 'string' && matched.npmSpec.trim()) {
+      targetSpec = matched.npmSpec.trim();
+    }
+  }
+  const resp = await managementApi('/api/plugin/install', 'POST', { npmSpec: targetSpec });
+  if (resp.ok) {
+    return {
+      success: true,
+      data: (resp as Record<string, unknown>).plugin,
+      hint: `IM channel driver updated (${targetSpec}).`,
+    };
+  }
+  return mgmtError(resp, 'Failed to update IM channel driver');
+}
+
+export async function handleImDriverRemove(payload: {
+  pluginId: string;
+}): Promise<AdminResponse> {
+  if (!payload.pluginId || !payload.pluginId.trim()) {
+    return { success: false, error: 'pluginId is required' };
+  }
+  const resp = await managementApi('/api/plugin/uninstall', 'POST', {
+    pluginId: payload.pluginId.trim(),
+  });
+  return wrapMgmtResponse(resp);
+}
+
+export async function handlePluginList(): Promise<AdminResponse> {
+  return handleImDriverList();
 }
 
 export async function handlePluginInstall(payload: {
   npmSpec: string;
 }): Promise<AdminResponse> {
-  const resp = await managementApi('/api/plugin/install', 'POST', payload);
-  if (resp.ok) {
-    return {
-      success: true,
-      data: (resp as Record<string, unknown>).plugin,
-      hint: 'Plugin installed successfully.',
-    };
-  }
-  return mgmtError(resp, 'Failed to install plugin');
+  return handleImDriverInstall(payload);
 }
 
 export async function handlePluginUninstall(payload: {
   pluginId: string;
 }): Promise<AdminResponse> {
-  const resp = await managementApi('/api/plugin/uninstall', 'POST', payload);
-  return wrapMgmtResponse(resp);
+  return handleImDriverRemove(payload);
+}
+
+// ---------------------------------------------------------------------------
+// Unified Plugin CLI handlers (ISS-003 PR-4) — consume UnifiedPluginRegistry
+// ---------------------------------------------------------------------------
+
+function resolveUnifiedPluginLookup(
+  plugins: readonly UnifiedPluginView[],
+  rawId: string,
+): { plugin?: UnifiedPluginView; ambiguous?: string[] } {
+  const id = rawId.trim();
+  if (!id) return {};
+  const exact = plugins.find((p) => p.id === id);
+  if (exact) return { plugin: exact };
+
+  const prefixedCandidates = plugins.filter(
+    (p) =>
+      p.id === `skill:${id}`
+      || p.id === `plugin:${id}`
+      || p.id === `mcp:${id}`
+      || p.id === `tool:${id}`
+      || p.name === id,
+  );
+  if (prefixedCandidates.length === 1) {
+    return { plugin: prefixedCandidates[0] };
+  }
+  if (prefixedCandidates.length > 1) {
+    return { ambiguous: prefixedCandidates.map((p) => p.id) };
+  }
+  return {};
+}
+
+function isLocalAnthropicPluginDir(source: string): boolean {
+  const candidate = source.startsWith('file://')
+    ? (() => {
+        try {
+          return decodeURIComponent(new URL(source).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+        } catch {
+          return '';
+        }
+      })()
+    : source;
+  if (!candidate) return false;
+  try {
+    if (!existsSync(candidate) || !lstatSync(candidate).isDirectory()) return false;
+    return (
+      existsSync(join(candidate, '.claude-plugin', 'plugin.json'))
+      || existsSync(join(candidate, 'plugin.json'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function handleUnifiedPluginList(payload: {
+  agentId?: string;
+  workspacePath?: string;
+  scope?: 'global' | 'project' | 'all';
+  includeUnsupported?: boolean;
+}): Promise<AdminResponse> {
+  const scope = payload.scope ?? 'all';
+  if (scope !== 'global' && scope !== 'project' && scope !== 'all') {
+    return {
+      success: false,
+      error: `Invalid scope '${String(scope)}'. Expected: global | project | all`,
+    };
+  }
+  const allPlugins = listLiveUnifiedPlugins({
+    agentId: payload.agentId,
+    workspacePath: payload.workspacePath,
+    includeUnsupportedPlatforms: payload.includeUnsupported === true,
+  });
+  const filtered = scope === 'global'
+    ? allPlugins.filter((p) => p.origin !== 'project-local')
+    : scope === 'project'
+      ? allPlugins.filter(
+          (p) =>
+            p.origin === 'project-local'
+            || (p.projectOverrides?.state !== null && p.projectOverrides?.state !== undefined)
+            || Object.keys(p.projectOverrides?.features ?? {}).length > 0,
+        )
+      : allPlugins;
+  return {
+    success: true,
+    data: filtered,
+  };
+}
+
+export async function handleUnifiedPluginShow(payload: {
+  pluginId?: string;
+  id?: string;
+  agentId?: string;
+  workspacePath?: string;
+}): Promise<AdminResponse> {
+  const rawId = (payload.pluginId ?? payload.id ?? '').trim();
+  if (!rawId) {
+    return { success: false, error: 'pluginId is required' };
+  }
+  const plugins = listLiveUnifiedPlugins({
+    agentId: payload.agentId,
+    workspacePath: payload.workspacePath,
+  });
+  const { plugin, ambiguous } = resolveUnifiedPluginLookup(plugins, rawId);
+  if (ambiguous) {
+    return {
+      success: false,
+      error: `Plugin identifier '${rawId}' is ambiguous. Matches: ${ambiguous.join(', ')}`,
+    };
+  }
+  if (!plugin) {
+    return { success: false, error: `Plugin not found: ${rawId}` };
+  }
+  return { success: true, data: plugin };
+}
+
+export async function handleUnifiedPluginToggle(payload: {
+  pluginId?: string;
+  id?: string;
+  featureId?: string;
+  enabled: boolean;
+  scope?: 'global' | 'project';
+  agentId?: string;
+}): Promise<AdminResponse> {
+  let rawId = (payload.pluginId ?? payload.id ?? '').trim();
+  let featureId = payload.featureId?.trim() || undefined;
+  if (!rawId) {
+    return { success: false, error: 'pluginId is required' };
+  }
+  // Support convenient dot notation: `agenteam.knowledge` → pluginId='agenteam', featureId='knowledge'
+  if (!featureId && rawId.startsWith(`${AGENTEAM_SYSTEM_PLUGIN_ID}.`)) {
+    featureId = rawId.slice(`${AGENTEAM_SYSTEM_PLUGIN_ID}.`.length).trim() || undefined;
+    rawId = AGENTEAM_SYSTEM_PLUGIN_ID;
+  }
+
+  const scope: 'global' | 'project' = payload.scope ?? (payload.agentId ? 'project' : 'global');
+  if (scope !== 'global' && scope !== 'project') {
+    return { success: false, error: `Invalid scope '${String(scope)}'. Expected: global | project` };
+  }
+
+  // Resolve bare names against live unified registry when possible
+  const livePlugins = listLiveUnifiedPlugins({ agentId: payload.agentId });
+  const { plugin: matched, ambiguous } = resolveUnifiedPluginLookup(livePlugins, rawId);
+  if (ambiguous) {
+    return {
+      success: false,
+      error: `Plugin identifier '${rawId}' is ambiguous. Matches: ${ambiguous.join(', ')}`,
+    };
+  }
+  const resolvedPluginId = matched?.id ?? rawId;
+
+  if (resolvedPluginId === AGENTEAM_SYSTEM_PLUGIN_ID && !featureId && !payload.enabled) {
+    return {
+      success: false,
+      error: 'AgenTeam 核心底座插件受保护，不可禁用 (AgenTeam core system plugin cannot be disabled)',
+    };
+  }
+
+  const result = await mutateLiveUnifiedPlugin({
+    pluginId: resolvedPluginId,
+    enabled: payload.enabled,
+    featureId,
+    scope,
+    agentId: payload.agentId,
+  });
+  if (!result.success) {
+    return {
+      success: false,
+      error: result.error ?? 'Failed to update plugin state',
+      data: result,
+    };
+  }
+  void broadcastAppConfigChanged({
+    section: 'plugin',
+    action: payload.enabled ? 'enable' : 'disable',
+    id: resolvedPluginId,
+    ...(featureId ? { featureId } : {}),
+    scope,
+  });
+  return {
+    success: true,
+    data: result,
+    hint: featureId
+      ? `Updated ${resolvedPluginId}.${featureId} (${scope}) → ${payload.enabled ? 'enabled' : 'disabled'}.`
+      : `Updated ${resolvedPluginId} (${scope}) → ${payload.enabled ? 'enabled' : 'disabled'}.`,
+  };
+}
+
+export async function handleUnifiedPluginAdd(payload: {
+  source?: string;
+  url?: string;
+  npmSpec?: string;
+  scope?: 'global' | 'project' | 'user';
+  dryRun?: boolean;
+  force?: boolean;
+  plugin?: string;
+  skill?: string;
+  legacyDriverFlag?: boolean;
+}): Promise<AdminResponse> {
+  const rawSource = (payload.source ?? payload.url ?? payload.npmSpec ?? '').trim();
+  if (!rawSource) {
+    return { success: false, error: 'source is required (e.g. GitHub repo, local path, catalog id, or plugin URL)' };
+  }
+
+  // 1. OpenClaw IM channel driver backward-compatibility sniffer
+  if (payload.legacyDriverFlag || payload.npmSpec || isOpenClawImDriverSpec(rawSource)) {
+    if (payload.dryRun) {
+      return {
+        success: true,
+        dryRun: true,
+        data: {
+          routedTo: 'im-driver/install',
+          npmSpec: rawSource,
+        },
+        hint: `[dry-run] ${IM_DRIVER_MIGRATION_HINT}`,
+      };
+    }
+    const driverRes = await handleImDriverInstall({ npmSpec: rawSource });
+    return {
+      ...driverRes,
+      hint: driverRes.hint ? `${driverRes.hint}\n${IM_DRIVER_MIGRATION_HINT}` : IM_DRIVER_MIGRATION_HINT,
+    };
+  }
+
+  // 2. Capability catalog entry (e.g. `autoclip`)
+  try {
+    const { entry } = await loadCapabilityContext(rawSource);
+    if (entry) {
+      if (payload.dryRun) {
+        return {
+          success: true,
+          dryRun: true,
+          data: {
+            routedTo: 'capability/install',
+            id: entry.id,
+            summary: entry.summary,
+          },
+          hint: `[dry-run] Would install capability catalog entry '${entry.id}' (${entry.summary}).`,
+        };
+      }
+      return await handleCapabilityInstall({ id: entry.id });
+    }
+  } catch {
+    // Non-catalog source; continue polymorphic detection
+  }
+
+  // 3. Local Anthropic plugin bundle directory (.claude-plugin/plugin.json or plugin.json)
+  if (isLocalAnthropicPluginDir(rawSource)) {
+    const fileUrl = rawSource.startsWith('file://')
+      ? rawSource
+      : `file://${resolve(rawSource).replace(/\\/g, '/')}`;
+    if (payload.dryRun) {
+      return {
+        success: true,
+        dryRun: true,
+        data: {
+          routedTo: 'cc-plugin/install',
+          sourceUrl: fileUrl,
+        },
+        hint: `[dry-run] Would install Anthropic plugin bundle from ${fileUrl}.`,
+      };
+    }
+    return await handleCcPluginInstall({ sourceUrl: fileUrl });
+  }
+
+  // 4. Default polymorphic path: GitHub repo / URL / npx skills add / local SKILL.md / .zip / .skill
+  const skillScope: 'user' | 'project' = payload.scope === 'project' ? 'project' : 'user';
+  return await handleSkillAdd({
+    url: rawSource,
+    scope: skillScope,
+    plugin: payload.plugin,
+    skill: payload.skill,
+    force: payload.force,
+    dryRun: payload.dryRun,
+  });
+}
+
+export async function handleUnifiedPluginRemove(payload: {
+  pluginId?: string;
+  id?: string;
+  scope?: 'global' | 'project' | 'user';
+  workspacePath?: string;
+  purgeData?: boolean;
+  purge?: boolean;
+  legacyDriverFlag?: boolean;
+}): Promise<AdminResponse> {
+  const rawId = (payload.pluginId ?? payload.id ?? '').trim();
+  if (!rawId) {
+    return { success: false, error: 'pluginId is required' };
+  }
+
+  // Protect core AgenTeam system plugin and bundled official plugins from uninstallation.
+  if (rawId.toLowerCase() === AGENTEAM_SYSTEM_PLUGIN_ID) {
+    return {
+      success: false,
+      error: "系统底座插件 'agenteam' 受保护，不可卸载 (Protected system plugin 'agenteam' cannot be removed)",
+    };
+  }
+  if (OFFICIAL_PLUGIN_SPECS.some((spec) => spec.id === rawId)) {
+    return {
+      success: false,
+      error: `官方内置插件 '${rawId}' 不可卸载，请使用 'agenteam plugin disable ${rawId}' 停用 (Official plugin '${rawId}' cannot be uninstalled; use disable instead)`,
+    };
+  }
+
+  // OpenClaw IM channel driver compatibility sniffing
+  if (payload.legacyDriverFlag || isOpenClawImDriverSpec(rawId)) {
+    const driverRes = await handleImDriverRemove({ pluginId: rawId });
+    return {
+      ...driverRes,
+      hint: driverRes.hint ? `${driverRes.hint}\n${IM_DRIVER_MIGRATION_HINT}` : IM_DRIVER_MIGRATION_HINT,
+    };
+  }
+
+  // Explicit prefixed IDs
+  if (rawId.startsWith('plugin:')) {
+    const id = rawId.slice('plugin:'.length);
+    return await handleCcPluginUninstall({ id, purgeData: payload.purgeData === true });
+  }
+  if (rawId.startsWith('skill:')) {
+    const name = rawId.slice('skill:'.length);
+    const skillScope = payload.scope === 'project' ? 'project' : payload.scope === 'global' || payload.scope === 'user' ? 'user' : undefined;
+    return await handleSkillRemove({
+      name,
+      scope: skillScope,
+      workspacePath: payload.workspacePath,
+      purgeData: payload.purgeData === true,
+    });
+  }
+  if (rawId.startsWith('mcp:')) {
+    const id = rawId.slice('mcp:'.length);
+    return await handleMcpRemove({ id });
+  }
+  if (rawId.startsWith('tool:')) {
+    const name = rawId.slice('tool:'.length);
+    return await handleToolRemove({ name, purge: payload.purge === true || payload.purgeData === true });
+  }
+
+  // Bare ID: resolve against live unified plugins first
+  const plugins = listLiveUnifiedPlugins({ workspacePath: payload.workspacePath });
+  const { plugin: matched, ambiguous } = resolveUnifiedPluginLookup(plugins, rawId);
+  if (ambiguous) {
+    return {
+      success: false,
+      error: `Plugin identifier '${rawId}' is ambiguous. Matches: ${ambiguous.join(', ')}`,
+    };
+  }
+  if (matched) {
+    return await handleUnifiedPluginRemove({
+      ...payload,
+      pluginId: matched.id,
+    });
+  }
+
+  // Fallback compatibility: check if rawId is an installed OpenClaw IM channel driver
+  const drivers = await handleImDriverList();
+  if (
+    drivers.success
+    && Array.isArray(drivers.data)
+    && (drivers.data as Array<Record<string, unknown>>).some((d) => d.pluginId === rawId || d.npmSpec === rawId)
+  ) {
+    const driverRes = await handleImDriverRemove({ pluginId: rawId });
+    return {
+      ...driverRes,
+      hint: driverRes.hint ? `${driverRes.hint}\n${IM_DRIVER_MIGRATION_HINT}` : IM_DRIVER_MIGRATION_HINT,
+    };
+  }
+
+  return { success: false, error: `Plugin not found: ${rawId}` };
+}
+
+export async function handleUnifiedPluginDoctor(payload: {
+  agentId?: string;
+  workspacePath?: string;
+}): Promise<AdminResponse> {
+  const report = diagnoseLiveUnifiedPlugins({
+    agentId: payload.agentId,
+    workspacePath: payload.workspacePath,
+  });
+  return {
+    success: true,
+    data: report,
+  };
 }
 
 // ---------------------------------------------------------------------------
