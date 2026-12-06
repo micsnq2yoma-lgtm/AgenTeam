@@ -8,6 +8,7 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
 } from '../../shared/unifiedPlugin';
 import {
   UnifiedPluginRegistry,
@@ -26,7 +27,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     }
   });
 
-  it('pins protected AgenTeam system plugin with 5 locked core features and 4 optional features', () => {
+  it('pins protected AgenTeam system plugin with 5 locked core features and 3 optional features, and promotes mail to an official plugin', () => {
     const registry = new UnifiedPluginRegistry();
     const views = registry.build({
       platform: 'win32',
@@ -36,10 +37,11 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
         features: { 'agenteam.mail': true, 'agenteam.vision': false },
       },
       skills: [
-        // All system skills must be absorbed into `agenteam`, never duplicated as standalone plugins.
+        // All system and official skills must be absorbed, never duplicated as standalone plugins.
         { name: 'agenteam-memory-update', scope: 'global', enabled: true },
         { name: 'agenteam-task-automation', scope: 'global', enabled: true },
         { name: 'agenteam-anydoc', scope: 'global', enabled: true },
+        { name: 'agenteam-mail', scope: 'global', enabled: true },
         { name: RETIRED_SYSTEM_SKILLS[0], scope: 'global', enabled: true },
       ],
     });
@@ -54,15 +56,71 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     expect(coreFeatures.every((f) => f.enabled && f.status === 'ready')).toBe(true);
 
     const vision = views[0].features!.find((f) => f.id === 'vision')!;
-    const mail = views[0].features!.find((f) => f.id === 'mail')!;
+    expect(views[0].features!.some((f) => f.id === 'mail')).toBe(false);
     expect(vision.enabled).toBe(false);
     expect(vision.status).toBe('disabled');
-    expect(mail.enabled).toBe(true);
-    expect(mail.status).toBe('needs_config');
 
-    // Absorbed system skills and retired skills must not leak as standalone cards.
+    // Mail is a standalone official plugin that honors legacy `overrides.features['agenteam.mail']`.
+    const mailPlugin = views.find((v) => v.id === OFFICIAL_MAIL_PLUGIN_ID)!;
+    expect(mailPlugin).toBeDefined();
+    expect(mailPlugin.category).toBe('official');
+    expect(mailPlugin.origin).toBe('official');
+    expect(mailPlugin.enabled).toBe(false);
+    expect(mailPlugin.effectiveEnabled).toBe(true);
+    expect(mailPlugin.projectOverrides?.state).toBe('enabled');
+    expect(mailPlugin.status).toBe('needs_config');
+    expect(mailPlugin.setup?.authKind).toBe('mail_accounts');
+    expect(mailPlugin.capabilities.skills).toEqual(['agenteam-mail']);
+
+    // Absorbed system/official skills and retired skills must not leak as standalone cards.
     expect(views.some((v) => v.id === 'skill:agenteam-memory-update')).toBe(false);
+    expect(views.some((v) => v.id === 'skill:agenteam-mail')).toBe(false);
     expect(views.some((v) => v.id === `skill:${RETIRED_SYSTEM_SKILLS[0]}`)).toBe(false);
+  });
+
+  it('prefers explicit mail plugin override over legacy features.mail and supports global mail toggle', async () => {
+    const registry = new UnifiedPluginRegistry();
+    const views = registry.build({
+      platform: 'win32',
+      enabledOfficialToolIds: ['mail'],
+      configuredOfficialFeatures: { mail: true },
+      agentOverrides: {
+        disabled: ['mail'],
+        features: { mail: true },
+      },
+    });
+    const mail = views.find((v) => v.id === OFFICIAL_MAIL_PLUGIN_ID)!;
+    expect(mail.enabled).toBe(true);
+    expect(mail.effectiveEnabled).toBe(false);
+    expect(mail.projectOverrides?.state).toBe('disabled');
+    expect(mail.status).toBe('disabled');
+
+    // Verify global toggle updates enabledOfficialToolIds and skills-config.json
+    const tmpHome = join(tmpdir(), `agenteam-mail-plugin-${Date.now()}`);
+    tempDirs.push(tmpHome);
+    mkdirSync(join(tmpHome, '.agenteam'), { recursive: true });
+    writeFileSync(
+      join(tmpHome, '.agenteam', 'config.json'),
+      JSON.stringify({ enabledOfficialToolIds: [], agents: [{ id: 'agent-1', pluginOverrides: { features: { 'agenteam.mail': true } } }] }),
+      'utf8',
+    );
+    vi.stubEnv('HOME', tmpHome);
+    vi.stubEnv('USERPROFILE', tmpHome);
+
+    const enabledRes = await mutateLiveUnifiedPlugin({
+      pluginId: OFFICIAL_MAIL_PLUGIN_ID,
+      enabled: true,
+      scope: 'global',
+    });
+    expect(enabledRes.success).toBe(true);
+
+    const disableProjectRes = await mutateLiveUnifiedPlugin({
+      pluginId: OFFICIAL_MAIL_PLUGIN_ID,
+      enabled: false,
+      scope: 'project',
+      agentId: 'agent-1',
+    });
+    expect(disableProjectRes.success).toBe(true);
   });
 
   it('merges agenteam-browser and playwright into one official browser plugin and filters by OS platform', () => {

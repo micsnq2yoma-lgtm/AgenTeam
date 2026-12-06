@@ -9,6 +9,7 @@ import {
   AGENTEAM_CORE_FEATURE_SPECS,
   AGENTEAM_OPTIONAL_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
   isPluginSupportedOnPlatform,
   normalizeAgentPluginOverrides,
@@ -249,7 +250,7 @@ export class UnifiedPluginRegistry {
     views.push({
       id: AGENTEAM_SYSTEM_PLUGIN_ID,
       name: 'AgenTeam',
-      description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库 · 邮件',
+      description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库',
       category: 'system',
       origin: 'system-core',
       enabled: true,
@@ -282,7 +283,10 @@ export class UnifiedPluginRegistry {
       }
 
       let globalEnabled = spec.defaultEnabled;
-      if (spec.mcpServerIds.length > 0) {
+      if (spec.officialToolId) {
+        globalEnabled = enabledOfficialToolSet.has(spec.officialToolId)
+          || (input.enabledOfficialToolIds === undefined && spec.defaultEnabled);
+      } else if (spec.mcpServerIds.length > 0) {
         globalEnabled = spec.mcpServerIds.some((id) => enabledMcpSet.has(id));
       } else if (spec.skills.length > 0) {
         globalEnabled = spec.skills.every((skill) => !disabledSkillSet.has(skill));
@@ -294,6 +298,12 @@ export class UnifiedPluginRegistry {
         globalEnabled,
         overrides,
       });
+
+      const status: PluginStatus = !effectiveEnabled
+        ? 'disabled'
+        : spec.id === OFFICIAL_MAIL_PLUGIN_ID && configuredFeatures.mail === false
+          ? 'needs_config'
+          : 'ready';
 
       views.push({
         id: spec.id,
@@ -316,7 +326,7 @@ export class UnifiedPluginRegistry {
           cliTools: [...spec.cliTools],
           hooks: [],
         },
-        status: effectiveEnabled ? 'ready' : 'disabled',
+        status,
         ...(spec.setupAuthKind
           ? { setup: { authKind: spec.setupAuthKind } }
           : {}),
@@ -599,6 +609,10 @@ export function listLiveUnifiedPlugins(options?: {
     installedPlugins = [];
   }
 
+  const rawMailAccounts = (adminConfig as Record<string, unknown>).mailAccounts;
+  const hasEnabledMailAccount = Array.isArray(rawMailAccounts)
+    && rawMailAccounts.some((acc) => acc && typeof acc === 'object' && (acc as { enabled?: boolean }).enabled !== false);
+
   return unifiedPluginRegistry.build({
     platform: options?.platform,
     includeUnsupportedPlatforms: options?.includeUnsupportedPlatforms,
@@ -608,6 +622,9 @@ export function listLiveUnifiedPlugins(options?: {
     disabledGlobalSkills,
     enabledMcpServerIds,
     enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds ?? adminConfig.enabledOfficialToolIds,
+    configuredOfficialFeatures: {
+      mail: hasEnabledMailAccount,
+    },
     installedPlugins,
     skills: [...globalSkills, ...projectSkills],
     mcpServers,
@@ -622,7 +639,11 @@ export async function mutateLiveUnifiedPlugin(
   req: UnifiedPluginToggleRequest,
 ): Promise<UnifiedPluginMutationResult> {
   const scope = req.scope ?? 'global';
-  const pluginId = req.pluginId.trim();
+  const rawPluginId = req.pluginId.trim();
+  // Backward compatibility: legacy callers targeting `agenteam.mail` route to the standalone official `mail` plugin.
+  const isLegacyMailFeature = rawPluginId === AGENTEAM_SYSTEM_PLUGIN_ID && req.featureId === OFFICIAL_MAIL_PLUGIN_ID;
+  const pluginId = isLegacyMailFeature ? OFFICIAL_MAIL_PLUGIN_ID : rawPluginId;
+  const featureId = isLegacyMailFeature ? undefined : req.featureId;
   if (!pluginId) {
     return {
       success: false,
@@ -635,7 +656,7 @@ export async function mutateLiveUnifiedPlugin(
 
   // Protect core AgenTeam system plugin and locked core sub-features.
   if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID) {
-    if (!req.featureId) {
+    if (!featureId) {
       if (!req.enabled) {
         return {
           success: false,
@@ -647,25 +668,25 @@ export async function mutateLiveUnifiedPlugin(
       }
       return { success: true, pluginId, scope, enabled: true };
     }
-    const isLockedCore = AGENTEAM_CORE_FEATURE_SPECS.some((spec) => spec.id === req.featureId);
+    const isLockedCore = AGENTEAM_CORE_FEATURE_SPECS.some((spec) => spec.id === featureId);
     if (isLockedCore && !req.enabled) {
       return {
         success: false,
-        error: `AgenTeam 核心子模块 '${req.featureId}' 受保护，不可禁用 (AgenTeam core feature '${req.featureId}' is protected and cannot be disabled)`,
+        error: `AgenTeam 核心子模块 '${featureId}' 受保护，不可禁用 (AgenTeam core feature '${featureId}' is protected and cannot be disabled)`,
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: true,
       };
     }
-    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === req.featureId);
+    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === featureId);
     if (!isLockedCore && !optionalSpec) {
       const validIds = AGENTEAM_OPTIONAL_FEATURE_SPECS.map((spec) => spec.id).join(', ');
       return {
         success: false,
-        error: `未知的 AgenTeam 子模块 '${req.featureId}'。可选子模块：${validIds}`,
+        error: `未知的 AgenTeam 子模块 '${featureId}'。可选子模块：${validIds}`,
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: req.enabled,
       };
@@ -674,7 +695,7 @@ export async function mutateLiveUnifiedPlugin(
       return {
         success: true,
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: true,
       };
@@ -688,7 +709,7 @@ export async function mutateLiveUnifiedPlugin(
         success: false,
         error: 'agentId is required for project-scoped plugin overrides',
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: req.enabled,
       };
@@ -705,14 +726,22 @@ export async function mutateLiveUnifiedPlugin(
       const nextDisabled = new Set(current.disabled ?? []);
       const nextFeatures = { ...(current.features ?? {}) };
 
-      if (req.featureId) {
-        nextFeatures[`${pluginId}.${req.featureId}`] = req.enabled;
+      if (featureId) {
+        nextFeatures[`${pluginId}.${featureId}`] = req.enabled;
       } else if (req.enabled) {
         nextEnabled.add(pluginId);
         nextDisabled.delete(pluginId);
+        if (pluginId === OFFICIAL_MAIL_PLUGIN_ID) {
+          delete nextFeatures.mail;
+          delete nextFeatures[`${AGENTEAM_SYSTEM_PLUGIN_ID}.mail`];
+        }
       } else {
         nextDisabled.add(pluginId);
         nextEnabled.delete(pluginId);
+        if (pluginId === OFFICIAL_MAIL_PLUGIN_ID) {
+          delete nextFeatures.mail;
+          delete nextFeatures[`${AGENTEAM_SYSTEM_PLUGIN_ID}.mail`];
+        }
       }
 
       agent.pluginOverrides = normalizeAgentPluginOverrides({
@@ -729,7 +758,7 @@ export async function mutateLiveUnifiedPlugin(
         success: false,
         error: `Agent not found: ${req.agentId}`,
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: req.enabled,
       };
@@ -738,15 +767,15 @@ export async function mutateLiveUnifiedPlugin(
     return {
       success: true,
       pluginId,
-      ...(req.featureId ? { featureId: req.featureId } : {}),
+      ...(featureId ? { featureId } : {}),
       scope,
       enabled: req.enabled,
     };
   }
 
   // Global toggle for AgenTeam optional sub-features
-  if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID && req.featureId) {
-    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === req.featureId);
+  if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID && featureId) {
+    const optionalSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === featureId);
     if (optionalSpec) {
       if (optionalSpec.officialToolId && isOfficialToolId(optionalSpec.officialToolId)) {
         const officialId = optionalSpec.officialToolId;
@@ -769,7 +798,7 @@ export async function mutateLiveUnifiedPlugin(
       return {
         success: true,
         pluginId,
-        featureId: req.featureId,
+        featureId,
         scope,
         enabled: req.enabled,
       };
@@ -779,6 +808,25 @@ export async function mutateLiveUnifiedPlugin(
   // Global toggle
   const officialSpec = OFFICIAL_PLUGIN_SPECS.find((s) => s.id === pluginId);
   if (officialSpec) {
+    if (officialSpec.officialToolId && isOfficialToolId(officialSpec.officialToolId)) {
+      const officialId = officialSpec.officialToolId;
+      await atomicModifyConfig((cfg) => {
+        const current = new Set(normalizeOfficialToolIds(cfg.enabledOfficialToolIds));
+        if (req.enabled) current.add(officialId);
+        else current.delete(officialId);
+        return { ...cfg, enabledOfficialToolIds: [...current] };
+      });
+      if (officialSpec.skills.length > 0) {
+        const agenteamDir = getAgenTeamUserDir();
+        const disabled = new Set(readDisabledGlobalSkills(agenteamDir));
+        for (const skillName of officialSpec.skills) {
+          if (req.enabled) disabled.delete(skillName);
+          else disabled.add(skillName);
+        }
+        writeDisabledGlobalSkills(agenteamDir, [...disabled]);
+      }
+      return { success: true, pluginId, scope, enabled: req.enabled };
+    }
     if (officialSpec.mcpServerIds.length > 0) {
       await atomicModifyConfig((cfg) => {
         const enabledMcp = new Set(cfg.mcpEnabledServers ?? []);

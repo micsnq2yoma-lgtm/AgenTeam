@@ -189,7 +189,6 @@ import { useSettingsNavigation } from './hooks/useSettingsNavigation';
 import { SettingsSidebar } from './components/SettingsSidebar';
 import { ProviderDefaultsSection } from './sections/ProviderDefaultsSection';
 import { ExternalCliSettingsSection } from './sections/ExternalCliSettingsSection';
-import { MailAccountsSection } from './sections/MailAccountsSection';
 import { PluginsHubPage } from '@/features/plugins/PluginsHubPage';
 import codexModelSelectorOnboarding from '@/assets/onboarding/codex-model-selector.png';
 
@@ -4481,8 +4480,6 @@ export default function Settings({
 
         {activeSection === 'external-cli' && <ExternalCliSettingsSection />}
 
-        {mode === 'settings' && activeSection === 'mail-accounts' && <MailAccountsSection />}
-
         {mode === 'settings' && activeSection === 'agent-network' && (
           <AgentNetworkSettingsSection isActive={isActive} />
         )}
@@ -4663,7 +4660,7 @@ export default function Settings({
 
         {/* Other sections use narrower layout */}
         <div
-          className={`mx-auto max-w-xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network', 'mail-accounts'].includes(activeSection) ? 'hidden' : ''}`}
+          className={`mx-auto max-w-xl px-8 py-8 ${mode === 'capabilities' || ['skills', 'agents', 'plugins', 'providers', 'mcp', 'desktop-pet', 'external-cli', 'agent-network'].includes(activeSection) ? 'hidden' : ''}`}
         >
           {activeSection === 'shortcuts' && (
             <div className="space-y-6">

@@ -66,7 +66,7 @@ export interface PluginsHubPageProps {
   onToggleOfficialTool?: (toolId: OfficialToolId, enabled: boolean) => void | Promise<void>;
   onOpenOfficialToolSettings?: (toolId: OfficialToolId) => void;
   onInstallBrowserResource?: () => void;
-  onNavigateSettingsSection?: (section: 'mail-accounts' | 'general') => void;
+  onNavigateSettingsSection?: (section: 'general') => void;
 }
 
 /**
@@ -106,7 +106,7 @@ function buildFallbackUnifiedPlugins(
   const systemPlugin: UnifiedPluginView = {
     id: AGENTEAM_SYSTEM_PLUGIN_ID,
     name: 'AgenTeam',
-    description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库 · 邮件',
+    description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库',
     category: 'system',
     origin: 'system-core',
     enabled: true,
@@ -124,27 +124,31 @@ function buildFallbackUnifiedPlugins(
     developerMeta: { wrapperKind: 'system' },
   };
 
-  const officialPlugins: UnifiedPluginView[] = OFFICIAL_PLUGIN_SPECS.map((spec) => ({
-    id: spec.id,
-    name: spec.name,
-    description: spec.description,
-    category: 'official',
-    origin: 'official',
-    ...(spec.platforms ? { platforms: [...spec.platforms] } : {}),
-    enabled: spec.defaultEnabled,
-    effectiveEnabled: spec.defaultEnabled,
-    protected: false,
-    capabilities: {
-      skills: [...spec.skills],
-      commands: [],
-      mcpServers: [...spec.mcpServerIds],
-      cliTools: [...spec.cliTools],
-      hooks: [],
-    },
-    status: spec.defaultEnabled ? 'ready' : 'disabled',
-    ...(spec.setupAuthKind ? { setup: { authKind: spec.setupAuthKind } } : {}),
-    developerMeta: { wrapperKind: 'bundle' },
-  }));
+  const officialPlugins: UnifiedPluginView[] = OFFICIAL_PLUGIN_SPECS.map((spec) => {
+    const enabled = spec.officialToolId ? enabledOfficial.has(spec.officialToolId) : spec.defaultEnabled;
+    const needsConfig = spec.officialToolId ? Boolean(officialToolNeedsConfig?.[spec.officialToolId]) : false;
+    return {
+      id: spec.id,
+      name: spec.name,
+      description: spec.description,
+      category: 'official',
+      origin: 'official',
+      ...(spec.platforms ? { platforms: [...spec.platforms] } : {}),
+      enabled,
+      effectiveEnabled: enabled,
+      protected: false,
+      capabilities: {
+        skills: [...spec.skills],
+        commands: [],
+        mcpServers: [...spec.mcpServerIds],
+        cliTools: [...spec.cliTools],
+        hooks: [],
+      },
+      status: !enabled ? 'disabled' : needsConfig ? 'needs_config' : 'ready',
+      ...(spec.setupAuthKind ? { setup: { authKind: spec.setupAuthKind } } : {}),
+      developerMeta: { wrapperKind: 'bundle' },
+    };
+  });
 
   return [systemPlugin, ...officialPlugins];
 }
@@ -400,24 +404,16 @@ export function PluginsHubPage({
         onOpenOfficialToolSettings('speech-recognition');
         return;
       }
-      if (feature.configKind === 'mail-accounts') {
+      if (feature.configKind === 'knowledge-bases') {
         if (onNavigateSettingsSection) {
-          onNavigateSettingsSection('mail-accounts');
+          onNavigateSettingsSection('general');
         } else {
           window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-              detail: { section: 'mail-accounts' },
+              detail: { section: 'general' },
             }),
           );
         }
-        return;
-      }
-      if (feature.configKind === 'knowledge-bases') {
-        window.dispatchEvent(
-          new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-            detail: { section: 'general' },
-          }),
-        );
       }
     },
     [onNavigateSettingsSection, onOpenOfficialToolSettings],
@@ -883,6 +879,10 @@ export function PluginsHubPage({
           onConfigureFeature={handleConfigureFeature}
           onSetWorkspaceOverride={handleSetWorkspaceOverride}
           onInstallBrowserResource={onInstallBrowserResource}
+          onMailAccountsChanged={() => {
+            void refreshConfig();
+            void loadPlugins();
+          }}
           onEditMcp={onEditMcp}
           onUninstall={handleUninstall}
         />
