@@ -41,10 +41,12 @@ describe('modelDisplayName & Antigravity casing consistency', () => {
     expect(formatAntigravityModelDisplayName('gemini-pro-orchestrator-neon')).toBe('Orchestrator (Neon)');
     expect(formatAntigravityModelDisplayName('gemini-pro-orchestrator')).toBe('Orchestrator (Carbon)');
     expect(formatAntigravityModelDisplayName('gemini-pro-orchestrator-argon')).toBe('Orchestrator (Argon)');
-    // Future unknown families still format cleanly without leaking bare lowercase slugs
+    // Future unknown official families still format cleanly without leaking bare lowercase slugs
     expect(formatAntigravityModelDisplayName('gemini-4-xenon-high')).toBe('Gemini 4 Xenon');
     expect(formatAntigravityModelDisplayName('gemini-pro-orchestrator-xenon')).toBe('Orchestrator (Xenon)');
     expect(formatAntigravityModelDisplayName('claude-opus-6-0-medium')).toBe('Claude Opus 6.0');
+    // Arbitrary unknown placeholder/custom IDs are preserved verbatim
+    expect(formatAntigravityModelDisplayName('saved-model')).toBe('saved-model');
   });
 
   it('never leaks bare lowercase slugs from stripAntigravityEffortDisplaySuffix', () => {

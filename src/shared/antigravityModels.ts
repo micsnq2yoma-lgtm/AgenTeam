@@ -146,6 +146,9 @@ const ANTIGRAVITY_TOKEN_CASING: Readonly<Record<string, string>> = {
   argon: 'Argon',
 };
 
+const KNOWN_ANTIGRAVITY_PREFIX_RE =
+  /^(?:gemini-|claude-|gpt-|deepseek-|qwen-|kimi-|glm-|minimax-|o\d(?:[-.]|$))/i;
+
 function titleCaseToken(token: string): string {
   const lower = token.toLowerCase();
   if (ANTIGRAVITY_TOKEN_CASING[lower]) {
@@ -189,8 +192,8 @@ export function formatAntigravityModelDisplayName(rawModelId: string): string {
     return `Claude ${titleCaseToken(claudeVersionMatch[1])} ${claudeVersionMatch[2]}.${claudeVersionMatch[3]}`;
   }
 
-  // Generic hyphen-delimited slug -> Title Case with known brand acronyms
-  if (familyId.includes('-')) {
+  // Known model family slugs (e.g. future `gemini-4-xenon-high` -> `Gemini 4 Xenon`)
+  if (KNOWN_ANTIGRAVITY_PREFIX_RE.test(lowerFamily) && familyId.includes('-')) {
     return familyId
       .split('-')
       .filter(Boolean)
