@@ -86,6 +86,12 @@ import OverlayBackdrop from '@/components/OverlayBackdrop';
 import MessageList from '@/components/MessageList';
 import type { Message as MessageType } from '@/types/chat';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
+import EmployeeTurnControls from '@/components/chat/EmployeeTurnControls';
+import {
+  listEmployees,
+  resetEmployeeTurn,
+  type EmployeeRecord,
+} from '@/config/services/employeeService';
 import SessionSurfaceTags from '@/components/SessionSurfaceTags';
 import SessionMenuButton, {
   type BotChannelCandidate,
@@ -6355,6 +6361,47 @@ export default function Chat({
     [onNewSession, resetSession],
   );
 
+  const [activeEmployee, setActiveEmployee] = useState<EmployeeRecord | null>(null);
+
+  useEffect(() => {
+    if (!sessionId || isPendingSessionId(sessionId)) {
+      setActiveEmployee(null);
+      return;
+    }
+    let cancelled = false;
+    void listEmployees()
+      .then((employees) => {
+        if (cancelled) return;
+        const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+        setActiveEmployee(matched);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveEmployee(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const handleResetEmployeeTurn = useCallback(
+    async (employee: EmployeeRecord) => {
+      try {
+        const created = await resetSession({ onNewSidecar: onNewSession });
+        if (!created) return;
+        const nextSessionId = sessionIdRef.current;
+        if (!nextSessionId || nextSessionId === employee.activeSessionId) return;
+        const updated = await resetEmployeeTurn(employee.id, nextSessionId);
+        setActiveEmployee(updated);
+        taskCenterActions.refreshSessions();
+        toastRef.current.success(t('shell.header.newTurnSuccess'));
+      } catch (error) {
+        console.error('[Chat] Failed to reset employee turn:', error);
+        toastRef.current.error(t('shell.header.newTurnFailed'));
+      }
+    },
+    [onNewSession, resetSession, t],
+  );
+
   // Continue in a fresh conversation (same workspace, provider and runtime
   // choices): the new composer is prefilled with an `@Session-id:` reference,
   // so the assistant reads this conversation on demand. The user can edit the
@@ -6521,6 +6568,15 @@ export default function Chat({
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <EmployeeTurnControls
+                employee={activeEmployee}
+                compact={Boolean(splitFile)}
+                disabled={isLoading || isSessionLoading}
+                onResetTurn={handleResetEmployeeTurn}
+                onOpenArchivedSession={(archivedId) =>
+                  handleSelectSession(archivedId, activeEmployee?.name ?? '', 'chat_dropdown')
+                }
+              />
               {/* New Session button - before History */}
               <button
                 type="button"
