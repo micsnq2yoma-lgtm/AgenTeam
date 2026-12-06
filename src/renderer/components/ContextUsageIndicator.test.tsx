@@ -126,8 +126,10 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
     const claudeSection = screen.getByRole('region', { name: 'Claude' });
     expect(within(claudeSection).getByText('Claude 额度')).toBeInTheDocument();
     expect(within(claudeSection).getByText('77% · 4 天后重置')).toBeInTheDocument();
-    expect(within(claudeSection).getByText('Codex · 周 18%')).toBeInTheDocument();
-    expect(within(claudeSection).getByText('2 分钟前读取')).toBeInTheDocument();
+    // Other subscriptions are not summarised in this session's panel.
+    expect(screen.queryByText(/Codex/)).not.toBeInTheDocument();
+    expect(screen.queryByText('18%')).not.toBeInTheDocument();
+    expect(screen.queryByText('2 分钟前读取')).not.toBeInTheDocument();
 
     const documentClick = vi.fn();
     document.addEventListener('click', documentClick);
