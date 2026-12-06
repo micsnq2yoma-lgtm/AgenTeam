@@ -19,9 +19,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ArrowLeftIcon, PlusIcon } from '@/components/icons';
+import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, PaletteIcon, PlusIcon } from '@/components/icons';
+import { useToastOptional } from '@/components/Toast';
+import { Popover } from '@/components/ui/Popover';
 import type { SessionMetadata } from '@/api/sessionClient';
-import { normalizeTeamOfficeSkin, type Project } from '@/config/types';
+import { normalizeTeamOfficeSkin, TEAM_OFFICE_SKIN_IDS, type Project, type TeamOfficeSkinId } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { useResolvedTheme } from '@/theme';
@@ -52,9 +54,13 @@ interface TeamOfficeProps {
 export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmployee }: TeamOfficeProps) {
   const { t } = useTranslation('launcher');
   const resolvedTheme = useResolvedTheme();
-  const { config } = useConfig();
+  const { config, updateConfig } = useConfig();
+  const toast = useToastOptional();
   const skin = normalizeTeamOfficeSkin(config.teamOfficeSkin);
   const words = `teamOffice.skins.${skin}`;
+  const skinButtonRef = useRef<HTMLButtonElement>(null);
+  const [skinMenuOpen, setSkinMenuOpen] = useState(false);
+  const [savingSkin, setSavingSkin] = useState(false);
   const projectPaths = useMemo(() => projects.map((project) => project.path), [projects]);
   const data = usePassiveWorkspaceSessions(projectPaths);
 
@@ -146,6 +152,20 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
     else onHireEmployee(entry.project);
   }, [office.entries, onHireEmployee, onOpenEmployee]);
 
+  const handleSelectSkin = useCallback(async (nextSkin: TeamOfficeSkinId) => {
+    setSkinMenuOpen(false);
+    if (nextSkin === skin || savingSkin || !updateConfig) return;
+    setSavingSkin(true);
+    try {
+      await updateConfig({ teamOfficeSkin: nextSkin });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      toast?.error(t('teamOffice.skinSaveFailed', { message }));
+    } finally {
+      setSavingSkin(false);
+    }
+  }, [savingSkin, skin, t, toast, updateConfig]);
+
   const hitTest = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
@@ -202,14 +222,67 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
             {t(`${words}.summary`, office.counts)}
           </p>
         </div>
-        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)]" aria-label={t('teamOffice.legend')}>
-          {STATUS_ORDER.map((status) => (
-            <li key={status} className="inline-flex items-center gap-1.5">
-              <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} aria-hidden="true" />
-              {statusText(status)}
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-muted)]" aria-label={t('teamOffice.legend')}>
+            {STATUS_ORDER.map((status) => (
+              <li key={status} className="inline-flex items-center gap-1.5">
+                <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} aria-hidden="true" />
+                {statusText(status)}
+              </li>
+            ))}
+          </ul>
+          <button
+            ref={skinButtonRef}
+            type="button"
+            disabled={savingSkin}
+            onClick={() => setSkinMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={skinMenuOpen}
+            aria-label={t('teamOffice.skinSwitcherLabel')}
+            data-team-office-skin-trigger
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60"
+          >
+            <PaletteIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>{t(`${words}.name`)}</span>
+            <ChevronDownIcon className={`h-3 w-3 shrink-0 transition-transform ${skinMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
+          <Popover
+            open={skinMenuOpen}
+            onClose={() => setSkinMenuOpen(false)}
+            anchorRef={skinButtonRef}
+            placement="bottom-end"
+            className="min-w-[148px] p-1"
+          >
+            <div
+              role="radiogroup"
+              aria-label={t('teamOffice.skinSwitcherLabel')}
+              className="flex flex-col gap-0.5"
+              data-team-office-skin-menu
+            >
+              {TEAM_OFFICE_SKIN_IDS.map((id) => {
+                const active = skin === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-team-office-skin-option={id}
+                    onClick={() => void handleSelectSkin(id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      active
+                        ? 'bg-[var(--paper-inset)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--ink-muted)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <span>{t(`teamOffice.skins.${id}.name`)}</span>
+                    {active ? <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </Popover>
+        </div>
       </header>
 
       {projects.length === 0 ? (

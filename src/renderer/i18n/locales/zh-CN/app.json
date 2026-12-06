@@ -16,7 +16,7 @@
     "switchTo": "切换到 {{title}}",
     "agentNetwork": "设备组网",
     "teamAi": "Team AI",
-    "teamOffice": "智能体团队",
+    "teamOffice": "团队总览",
     "bots": "聊天机器人"
   },
   "globalSidebar": {
@@ -36,7 +36,7 @@
     "collapse": "收起侧边栏",
     "expand": "展开侧边栏",
     "newChat": "创建新任务",
-    "teamOffice": "智能体团队",
+    "teamOffice": "团队总览",
     "search": "搜索",
     "searchBarPlaceholder": "搜索任务",
     "tasks": "自动化任务",

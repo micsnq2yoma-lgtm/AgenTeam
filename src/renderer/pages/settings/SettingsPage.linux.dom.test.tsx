@@ -199,11 +199,11 @@ describe('Ubuntu settings availability', () => {
     expect(settingsMocks.invoke.mock.calls.filter(([command]) => String(command).startsWith('cmd_managed_codex'))).toHaveLength(0);
   });
 
-  it('keeps the normal update and desktop-pet controls on supported platforms', async () => {
+  it('keeps the normal update controls and omits the retired Team Look top-level settings tab on supported platforms', async () => {
     settingsMocks.linux = false;
     render(<ToastProvider><Settings mode="settings" initialSection="about" isActive /></ToastProvider>);
     await waitFor(() => expect(screen.getByRole('button', { name: String(i18n.t('about.checkUpdates', { ns: 'settings' })) })).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: String(i18n.t('sidebar.nav.floatingBall', { ns: 'settings' })) })).toBeInTheDocument();
+    expect(within(screen.getByRole('navigation')).queryByRole('button', { name: String(i18n.t('sidebar.nav.floatingBall', { ns: 'settings' })) })).not.toBeInTheDocument();
     expect(screen.queryByText(String(i18n.t('about.manualLinuxUpdate', { ns: 'settings' })))).not.toBeInTheDocument();
   });
 

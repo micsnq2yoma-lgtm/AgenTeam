@@ -73,7 +73,7 @@ describe('HubSkillsPanel', () => {
     expect(screen.getByRole('button', { name: '安装 notes' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '更新 extra' })).toBeEnabled();
     expect(screen.getByText('已安装 v1，可更新到 v2')).toBeInTheDocument();
-    expect(screen.getByText('本机已有同名技能（非团队安装），未覆盖')).toBeInTheDocument();
+    expect(screen.getByText('本机已有同名技能（非组织安装），未覆盖')).toBeInTheDocument();
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_hub_skills_sync');
   });
 
@@ -119,7 +119,7 @@ describe('HubSkillsPanel', () => {
       throw new Error(cmd);
     });
     renderPanel();
-    expect(await screen.findByRole('alert')).toHaveTextContent('尚未内置团队技能签名公钥');
+    expect(await screen.findByRole('alert')).toHaveTextContent('尚未内置组织专属技能签名公钥');
     expect(screen.getByRole('button', { name: '安装 invoice' })).toBeDisabled();
   });
 
@@ -130,7 +130,7 @@ describe('HubSkillsPanel', () => {
       throw new Error(cmd);
     });
     renderPanel();
-    expect(await screen.findByText('团队还没有发布技能。')).toBeInTheDocument();
+    expect(await screen.findByText('所属组织还没有发布技能。')).toBeInTheDocument();
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_skills_sync');
     await waitFor(() => expect(mocks.listener).toBeDefined());
     act(() => mocks.listener?.({ payload: state([skill({})]) }));

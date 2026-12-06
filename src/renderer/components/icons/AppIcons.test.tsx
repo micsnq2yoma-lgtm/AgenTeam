@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import * as Icons from './AppIcons';
-import { CheckIcon, PinIcon, StarIcon, TasksIcon } from './AppIcons';
+import { CheckIcon, PinIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
 
 const iconEntries = Object.entries(Icons).filter(([name]) => name.endsWith('Icon'));
 
@@ -47,5 +47,24 @@ describe('AppIcons', () => {
 
     expect(tint).toHaveAttribute('stroke', 'none');
     expect(tint.style.opacity).toBe('var(--app-icon-tint, 0)');
+  });
+
+  it('draws SettingsIcon as a straight, centered 8-tooth precision gear', () => {
+    const { container } = render(<SettingsIcon />);
+    const svg = container.querySelector('svg')!;
+    const tint = svg.querySelector('.app-icon-tint') as SVGPathElement;
+    const outline = svg.querySelector('path:not(.app-icon-tint)') as SVGPathElement;
+    const centerHole = svg.querySelector('circle') as SVGCircleElement;
+
+    expect(tint).not.toBeNull();
+    expect(outline).not.toBeNull();
+    expect(outline.getAttribute('d')).toBe(tint.getAttribute('d'));
+    // Cardinal teeth use straight horizontal/vertical tops aligned symmetrically around (10, 10).
+    expect(outline.getAttribute('d')).toContain('L8.95 2.75 L11.05 2.75');
+    expect(outline.getAttribute('d')).toContain('L17.25 8.95 L17.25 11.05');
+    expect(outline.getAttribute('d')).toContain('L11.05 17.25 L8.95 17.25');
+    expect(outline.getAttribute('d')).toContain('L2.75 11.05 L2.75 8.95');
+    expect(centerHole).toHaveAttribute('cx', '10');
+    expect(centerHole).toHaveAttribute('cy', '10');
   });
 });

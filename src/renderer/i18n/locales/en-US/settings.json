@@ -2350,7 +2350,7 @@
     "revokeSpeechConsent": "Withdraw permission to upload audio for transcription",
     "speechConsentRevoked": "Audio upload permission withdrawn",
     "speechConsentSaveFailed": "Could not save your permission setting. Please try again.",
-    "intro": "Sign in to your AgenTeam account to show your name and avatar in the sidebar, use cloud transcription and install required team skills automatically. Model API keys, mail credentials and other secrets stay on this computer.",
+    "intro": "Sign in to your AgenTeam account to show your name and avatar in the sidebar, use cloud transcription and install required organization skills automatically. Model API keys, mail credentials and other secrets stay on this computer.",
     "loadFailed": "Could not read the account status",
     "accountTitle": "AgenTeam account",
     "signedInTitle": "Signed in",
@@ -2370,7 +2370,7 @@
     "codeSentEmail": "Verification code sent by email",
     "errors": {
       "invalid_code": "The code is wrong or has expired",
-      "not_invited": "This phone number or email has not been invited. Contact your team admin.",
+      "not_invited": "This phone number or email has not been invited. Contact your organization admin.",
       "upgrade_required": "Please update AgenTeam to the latest version and try again.",
       "unsupported_email_domain": "This email domain is not supported. Use a regular email address.",
       "invalid_challenge": "Security verification failed. Please try again.",
@@ -2386,7 +2386,7 @@
       "generic": "Something went wrong. Try again later."
     },
     "skills": {
-      "title": "Team skills",
+      "title": "Organization skills",
       "description": "Required skills install and update automatically; others can be installed on demand. Signatures are verified before installing.",
       "checkNow": "Check for updates",
       "checking": "Checking…",
@@ -2395,8 +2395,8 @@
       "update": "Update",
       "installNamed": "Install {{name}}",
       "updateNamed": "Update {{name}}",
-      "empty": "Your team has not published any skills yet.",
-      "loadFailed": "Could not load team skills. Try “Check for updates” later.",
+      "empty": "Your organization has not published any skills yet.",
+      "loadFailed": "Could not load organization skills. Try “Check for updates” later.",
       "policy": {
         "required": "Required",
         "recommended": "Recommended",
@@ -2406,11 +2406,11 @@
         "installed": "Installed {{installed}}",
         "updateAvailable": "Installed {{installed}}, update to {{current}} available",
         "notInstalled": "Not installed (latest {{current}})",
-        "conflict": "A skill with this name already exists on this computer (not from your team); not overwritten",
-        "notInCatalog": "Installed {{installed}}; no longer offered by your team"
+        "conflict": "A skill with this name already exists on this computer (not from your organization); not overwritten",
+        "notInCatalog": "Installed {{installed}}; no longer offered by your organization"
       },
       "errors": {
-        "no_trusted_keys": "This app version has no team skill signing key yet, so team skills cannot be installed.",
+        "no_trusted_keys": "This app version has no organization skill signing key yet, so organization skills cannot be installed.",
         "untrusted_key": "The skill was signed with an untrusted key; install refused",
         "invalid_signature": "The skill signature did not verify; install refused",
         "bundle_mismatch": "The downloaded skill does not match the catalog; install refused",
@@ -2515,17 +2515,17 @@
       "privacy": "Privacy Policy"
     },
     "teams": {
-      "title": "Teams",
-      "codePlaceholder": "Enter team code",
+      "title": "Organizations",
+      "codePlaceholder": "Enter org code",
       "join": "Join",
       "leave": "Leave",
-      "joined": "Joined team",
-      "left": "Left team",
-      "leaveConfirmTitle": "Leave team",
-      "leaveConfirmMessage": "Leave \"{{name}}\"? You will lose access to this team's private plugins and quota.",
+      "joined": "Joined organization",
+      "left": "Left organization",
+      "leaveConfirmTitle": "Leave organization",
+      "leaveConfirmMessage": "Leave \"{{name}}\"? You will lose access to this organization's private plugins and quota.",
       "errors": {
-        "invalid_team_code": "Invalid or expired team code",
-        "already_team_member": "Already a member of this team",
+        "invalid_team_code": "Invalid or expired org code",
+        "already_team_member": "Already a member of this organization",
         "rate_limited": "Too many attempts. Try again later.",
         "needs_relogin": "Your sign-in has expired. Sign in again.",
         "network": "Cannot reach the AgenTeam server. Check your network or proxy."
@@ -2538,7 +2538,7 @@
       "cancel": "Cancel",
       "deleted": "Account deleted",
       "errors": {
-        "sole_team_owner": "You are the sole owner of a team. Transfer ownership or disband the team first.",
+        "sole_team_owner": "You are the sole owner of an organization. Transfer ownership or disband the organization first.",
         "invalid_code": "The code is wrong or has expired",
         "rate_limited": "Too many attempts. Try again in {{seconds}}s.",
         "too_many_attempts": "Too many failed attempts. Try again later.",
