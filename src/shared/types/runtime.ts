@@ -549,7 +549,7 @@ export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
   { value: ANTIGRAVITY_FULL_ACCESS, label: '完全自主', icon: '🔓', description: '无需审批即可访问文件和网络' },
   // Existing sessions retain their original native policy until the user changes it.
   { value: 'default', label: '请求批准', icon: '🛡', description: '按 Antigravity 的权限设置审批', hidden: true },
-  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行', hidden: true },
+  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
 ];
 
 // ─── Codex permission modes (pre-defined for v2) ───
@@ -695,7 +695,7 @@ export function getMaxPermissionForRuntime(runtime: RuntimeType): string {
   switch (runtime) {
     case 'builtin':     return 'fullAgency';
     case 'claude-code': return 'bypassPermissions';
-    case 'antigravity': return 'auto';
+    case 'antigravity': return ANTIGRAVITY_FULL_ACCESS;
     case 'codex':       return 'no-restrictions';
     default:            return 'fullAgency';
   }

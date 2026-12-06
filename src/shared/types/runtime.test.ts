@@ -5,6 +5,7 @@ import {
   coercePermissionModeForRuntime,
   getDefaultRuntimePermissionMode,
   getMaxPermissionForRuntime,
+  getRuntimePermissionModes,
   isRuntimePermissionMode,
   projectPermissionModeForRuntime,
   modelLooksLikeRuntime,
@@ -245,8 +246,9 @@ describe('getMaxPermissionForRuntime — unattended max-agency mode per runtime'
   // non-bypass mode, /api/memory/update on that runtime would hang to its 60-min
   // timeout instead of completing. (memory-update external-routing fix.)
   test('maps each runtime to its bypass / full-access mode', () => {
-    expect(getMaxPermissionForRuntime('antigravity')).toBe('auto');
+    expect(getMaxPermissionForRuntime('antigravity')).toBe('dangerously-skip-permissions');
     expect(getDefaultRuntimePermissionMode('antigravity')).toBe('accept-edits');
+    expect(getRuntimePermissionModes('antigravity').find((m) => m.value === 'plan')?.hidden).toBeUndefined();
     expect(getMaxPermissionForRuntime('builtin')).toBe('fullAgency');
     expect(getMaxPermissionForRuntime('claude-code')).toBe('bypassPermissions');
     expect(getMaxPermissionForRuntime('codex')).toBe('no-restrictions');

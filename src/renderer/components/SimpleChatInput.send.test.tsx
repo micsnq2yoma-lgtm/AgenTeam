@@ -505,19 +505,26 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.getByText('完全自主')).toBeInTheDocument();
   });
 
-  it('shows only the three Antigravity choices and sends their own permission values', async () => {
+  it('shows the four Antigravity choices including plan and sends their own permission values', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     const onPermissionModeChange = vi.fn();
     renderInput({ runtime: 'antigravity', runtimePermissionModes: ANTIGRAVITY_PERMISSION_MODES,
-      permissionMode: 'plan' as PermissionMode, onPermissionModeChange });
-    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('规划模式');
-    for (const choice of ANTIGRAVITY_PERMISSION_MODES.filter(mode => !mode.hidden)) {
+      permissionMode: 'default' as PermissionMode, onPermissionModeChange });
+    expect(screen.getByTitle('切换执行模式')).toHaveTextContent('请求批准');
+    const visibleChoices = ANTIGRAVITY_PERMISSION_MODES.filter(mode => !mode.hidden);
+    expect(visibleChoices.map(mode => mode.value)).toEqual([
+      'accept-edits',
+      'auto',
+      'dangerously-skip-permissions',
+      'plan',
+    ]);
+    for (const choice of visibleChoices) {
       await user.click(screen.getByTitle('切换执行模式'));
       expect(screen.queryByText('Default')).not.toBeInTheDocument();
-      expect(screen.getAllByText('规划模式')).toHaveLength(1);
-      expect(screen.getByText(choice.description)).toBeInTheDocument();
-      await user.click(screen.getByText(choice.label));
+      const desc = screen.getByText(choice.description);
+      expect(desc).toBeInTheDocument();
+      await user.click(desc.closest('button')!);
       expect(onPermissionModeChange).toHaveBeenLastCalledWith(choice.value);
     }
   });

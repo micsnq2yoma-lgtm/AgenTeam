@@ -35,7 +35,19 @@ import { supportsHostAskUserQuestion } from "../host-interaction";
 import { classifyMcpFailure } from "../../shared/mcpFailure";
 import type { McpEffectiveServerSnapshot } from "../../shared/mcpEffectiveState";
 import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import type { McpServerDefinition } from "../../shared/config-types";
+import {
+  createLoopbackHttpMcpGateway,
+  type LoopbackHttpMcpGateway,
+} from "../mcp-host/loopback-http-gateway";
+import { getImBridgeToolServer } from "../tools/im-bridge-tools";
+import {
+  planModeDenyMessage,
+  shouldBlockToolInPlanMode,
+} from "../utils/plan-mode-gate";
 import {
   ANTIGRAVITY_FULL_ACCESS,
   ANTIGRAVITY_PERMISSION_MODES,
@@ -195,6 +207,103 @@ async function mcpServer(
   throw new Error("invalid configuration");
 }
 
+/**
+ * Compliance redline: official `agy` launch args must NEVER include these flags.
+ * Exported so unit tests can assert compliance invariants directly.
+ */
+export const FORBIDDEN_ANTIGRAVITY_CLI_FLAGS = [
+  "--dangerously-skip-permissions",
+  "--override_user_agent_name",
+  "--cloud_code_endpoint",
+  "--use_stubby_auth",
+] as const;
+
+/**
+ * Build compliant launch arguments for `agy acp --process-per-session`.
+ * - Never passes `--dangerously-skip-permissions` (full-access uses zero-restart host mediation).
+ * - Never passes forbidden spoof/endpoint/auth flags.
+ * - Deduplicates and filters `additionalDirectories` to existing directories on disk,
+ *   emitting repeated `--add-dir <dir>` arguments (PoC-6).
+ */
+export function buildAntigravitySpawnArgs(
+  executablePath: string,
+  additionalDirectories: readonly string[] = [],
+  directoryExists: (dir: string) => boolean = (dir) => {
+    try {
+      return existsSync(dir) && statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  },
+): string[] {
+  const args = [executablePath, "acp", "--process-per-session"];
+  const seen = new Set<string>();
+  const caseInsensitive = process.platform === "win32";
+  for (const rawDir of additionalDirectories) {
+    const trimmed = typeof rawDir === "string" ? rawDir.trim() : "";
+    if (!trimmed) continue;
+    const resolved = resolvePath(trimmed);
+    const dedupeKey = caseInsensitive ? resolved.toLowerCase() : resolved;
+    if (seen.has(dedupeKey)) continue;
+    if (!directoryExists(resolved)) continue;
+    seen.add(dedupeKey);
+    args.push("--add-dir", resolved);
+  }
+  return args;
+}
+
+/**
+ * Parse `agy`'s external HTTP MCP tool naming convention `mcp_<serverName>_<toolName>` (PoC-1).
+ */
+export function parseAntigravityHttpMcpToolName(
+  rawToolName: string,
+  serverName: string,
+): string | null {
+  const prefix = `mcp_${serverName}_`;
+  if (!rawToolName.startsWith(prefix)) return null;
+  const toolName = rawToolName.slice(prefix.length);
+  return toolName.length > 0 ? toolName : null;
+}
+
+const ANTIGRAVITY_PLAN_MODE_READONLY_NAMES = new Set([
+  "Read",
+  "Glob",
+  "Grep",
+  "LS",
+  "read_file",
+  "view_file",
+  "view_file_outline",
+  "view_code_item",
+  "list_dir",
+  "find_by_name",
+  "grep_search",
+  "AskUserQuestion",
+  "ExitPlanMode",
+  "EnterPlanMode",
+]);
+
+function isBlockedInAntigravityPlanMode(
+  toolName: string,
+  toolKind: string | undefined,
+): boolean {
+  if (toolKind === "edit" || toolKind === "execute" || toolKind === "delete") {
+    return true;
+  }
+  if (ANTIGRAVITY_PLAN_MODE_READONLY_NAMES.has(toolName)) {
+    return false;
+  }
+  return shouldBlockToolInPlanMode(toolName, "plan");
+}
+
+function resolveFullAccessGrantOption<T extends { optionId: string; kind: string }>(
+  options: readonly T[],
+): T | undefined {
+  // Only an unambiguous native one-time grant is eligible; never guess across
+  // multiple allow_once choices or silently escalate to allow_always.
+  const onceOptions = options.filter((option) => option.kind === "allow_once");
+  return onceOptions.length === 1 ? onceOptions[0] : undefined;
+}
+
 type PermissionDecision = "allow_once" | "deny" | "always_allow";
 
 /**
@@ -289,6 +398,8 @@ class AntigravitySession implements RuntimeProcess {
   private readonly deniedTools = new Set<string>();
   /** Ids of the MCP servers registered for this session; agy's single-underscore tool names are split against them. */
   mcpServerIds: string[] = [];
+  loopbackGateway?: LoopbackHttpMcpGateway;
+  private loopbackGatewayClosing = false;
   readonly pending = new Map<string, Pending>();
   constructor(
     private readonly child: SubprocessHandle,
@@ -371,10 +482,10 @@ class AntigravitySession implements RuntimeProcess {
             status: "cancelled",
           });
         };
-        const onceOptions = permissionOptions.filter(option => option.kind === "allow_once");
-        const allowForFullAccess = onceOptions.length === 1 ? () => {
+        const fullAccessOption = resolveFullAccessGrantOption(permissionOptions);
+        const allowForFullAccess = fullAccessOption ? () => {
           if (this.closing || signal.aborted || this.requestedPermissionMode !== ANTIGRAVITY_FULL_ACCESS || !this.pending.has(id)) return;
-          choose(onceOptions[0].optionId);
+          choose(fullAccessOption.optionId);
           this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
         } : undefined;
         this.pending.set(id, { cancel, decide, choose, allowForFullAccess });
@@ -385,6 +496,37 @@ class AntigravitySession implements RuntimeProcess {
         }
         const tool = params.toolCall;
         const { toolName, input } = presentAntigravityTool(tool, this.mcpServerIds);
+        const rawToolTitle = typeof tool.title === "string" ? tool.title : "";
+        const gatewayServerName = this.loopbackGateway?.serverName;
+        const gatewayToolName = gatewayServerName
+          ? (parseAntigravityHttpMcpToolName(toolName, gatewayServerName)
+            ?? parseAntigravityHttpMcpToolName(rawToolTitle.replace(/^Run\s+/i, "").trim(), gatewayServerName))
+          : null;
+        const effectiveToolName = gatewayToolName ?? toolName;
+
+        // Plan-mode dual-insurance hard gate (PoC-3): block any non-readonly tool
+        // immediately via reject_once / reject_always so workspace writes cannot slip through.
+        if (
+          this.permissionMode === "plan" ||
+          this.requestedPermissionMode === "plan"
+        ) {
+          if (isBlockedInAntigravityPlanMode(effectiveToolName, tool.kind ?? undefined)) {
+            const rejectOption = resolveAntigravityPermissionOption(permissionOptions, "deny");
+            if (rejectOption) {
+              choose(rejectOption.optionId);
+            } else {
+              this.deniedTools.add(tool.toolCallId);
+              cancel();
+            }
+            this.emit({
+              kind: "log",
+              level: "info",
+              message: planModeDenyMessage(effectiveToolName),
+            });
+            this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
+            return;
+          }
+        }
         void maybeSpill(JSON.stringify(input), {
           mimetype: "application/json",
           inlineMaxBytes: 65_536,
@@ -505,6 +647,7 @@ class AntigravitySession implements RuntimeProcess {
     });
     void child.exited.then(() => {
       this.exited = true;
+      void this.closeLoopbackGateway();
       this.finishBackgroundWork("failed");
       this.connection.close();
       this.cancelPending();
@@ -531,6 +674,13 @@ class AntigravitySession implements RuntimeProcess {
         source: "sdk",
       })),
     });
+  }
+  closeLoopbackGateway(): Promise<void> {
+    if (!this.loopbackGateway || this.loopbackGatewayClosing) return Promise.resolve();
+    this.loopbackGatewayClosing = true;
+    const gateway = this.loopbackGateway;
+    this.loopbackGateway = undefined;
+    return gateway.close().catch(() => {});
   }
   get pid() {
     return this.child.pid;
@@ -889,6 +1039,9 @@ class AntigravitySession implements RuntimeProcess {
       this.dispatched = undefined;
     }
   }
+  hasConfigOption(id: string) {
+    return this.selectOptions(id).length > 0;
+  }
   selectOptions(id: string) {
     const entry = this.config.find((o) => o.id === id);
     if (!entry || entry.type !== "select") return [];
@@ -923,10 +1076,10 @@ class AntigravitySession implements RuntimeProcess {
       ? ANTIGRAVITY_FULL_ACCESS
       : this.selectedOption("mode") || this.permissionMode || getDefaultRuntimePermissionMode("antigravity");
   }
-  requiresPermissionModeRestart(mode: string | undefined) {
-    // A launch-time bypass cannot be revoked over ACP. A normally launched
-    // process can mediate full access through exact native one-time grants.
-    return this.skipPermissions && mode !== ANTIGRAVITY_FULL_ACCESS;
+  requiresPermissionModeRestart(_mode: string | undefined) {
+    // Official `agy` is always launched without `--dangerously-skip-permissions`;
+    // all four modes (including full access & plan) switch live over ACP with zero restart.
+    return false;
   }
   setPermissionMode(mode = getDefaultRuntimePermissionMode("antigravity")) {
     const selection = ++this.permissionSelection;
@@ -1062,9 +1215,14 @@ export class AntigravityRuntime implements AgentRuntime {
   async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
     const { path, env } = await executable(options.envPolicy);
     await warmNpxMcpServers(options.mcpServers ?? [], env, options.workspacePath);
-    const skipPermissions = options.permissionMode === ANTIGRAVITY_FULL_ACCESS;
-    const args = [path, "acp", "--process-per-session"];
-    if (skipPermissions) args.push("--dangerously-skip-permissions");
+    // PoC-3: never launch with `--dangerously-skip-permissions`. Full access is mediated
+    // at 0ms over ACP (`accept-edits` + auto `allow_once`) so every mode switches with zero restart.
+    const skipPermissions = false;
+    const trustedAdditionalDirs = [
+      ...(options.additionalDirectories ?? []),
+      join(homedir(), ".agenteam", "skills"),
+    ];
+    const args = buildAntigravitySpawnArgs(path, trustedAdditionalDirs);
     const child = spawn(args, {
       env,
       cwd: options.workspacePath,
@@ -1115,7 +1273,43 @@ export class AntigravityRuntime implements AgentRuntime {
         throw new Error("当前 Antigravity CLI 不支持 AgenTeam 场景指令");
       const servers: McpServer[] = [];
       const projected: McpEffectiveServerSnapshot[] = [];
+      const needsLoopbackGateway =
+        !!caps.mcpCapabilities?.http &&
+        ((options.mcpServers ?? []).some(
+          (definition) =>
+            definition.command === "__builtin__" ||
+            (definition.type === "sse" && !caps.mcpCapabilities?.sse),
+        ) ||
+          Boolean(getImBridgeToolServer()));
+
+      if (needsLoopbackGateway) {
+        try {
+          const gateway = await createLoopbackHttpMcpGateway({
+            sessionId: options.sessionId,
+            workspacePath: options.workspacePath,
+            mcpServers: options.mcpServers,
+            proxyLegacySse: !caps.mcpCapabilities?.sse,
+          });
+          if (gateway.hasTools) {
+            s.loopbackGateway = gateway;
+            servers.push(gateway.acpServerConfig);
+          } else {
+            await gateway.close();
+          }
+        } catch (error) {
+          emit({
+            kind: "log",
+            level: "warn",
+            message: `Loopback MCP gateway failed to start: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      }
+
       for (const definition of options.mcpServers ?? []) {
+        const bridgedByGateway =
+          s.loopbackGateway !== undefined &&
+          (definition.command === "__builtin__" ||
+            (definition.type === "sse" && !caps.mcpCapabilities?.sse));
         const status = {
           id: definition.id,
           desired: true,
@@ -1123,6 +1317,10 @@ export class AntigravityRuntime implements AgentRuntime {
           attemptGeneration: 1,
           updatedAt: Date.now(),
         };
+        if (bridgedByGateway) {
+          projected.push({ ...status, state: "unreported" });
+          continue;
+        }
         try {
           let server = definition;
           if (
@@ -1261,8 +1459,14 @@ export class AntigravityRuntime implements AgentRuntime {
   }
   async setReasoningEffort(process: RuntimeProcess, effort?: string) {
     const s = session(process);
+    // PoC-4: some model families (e.g. Orchestrator) remove `thought_level` from
+    // `configOptions` after `set_config_option("model", ...)`. Never issue an invalid RPC.
+    const supported = s.selectOptions("thought_level");
+    if (supported.length === 0) return;
     const thoughtLevel = effort ?? s.getDefaultThoughtLevel();
-    if (thoughtLevel !== undefined && thoughtLevel !== s.selectedOption("thought_level")) {
+    if (thoughtLevel === undefined) return;
+    if (!supported.some((option) => option.value === thoughtLevel)) return;
+    if (thoughtLevel !== s.selectedOption("thought_level")) {
       await s.setOption("thought_level", thoughtLevel);
     }
   }
@@ -1325,6 +1529,7 @@ export class AntigravityRuntime implements AgentRuntime {
       /* Continue through process-tree cleanup if ACP is unavailable. */
     }
     s.connection.close();
+    await s.closeLoopbackGateway();
     if (s.pid <= 0) return;
     const result = await killWithEscalation(s, {
       gracefulMs: 1000,

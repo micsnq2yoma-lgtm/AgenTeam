@@ -18,6 +18,7 @@
 //   - File count / per-file size / total size caps to prevent prompt inflation attacks
 //     and excessive context usage.
 
+import { createHash } from 'crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync, type Dirent } from 'fs';
 import { join, extname, relative } from 'path';
 
@@ -241,12 +242,77 @@ function formatInstructions(instructions: WorkspaceInstruction[]): string {
  * CLAUDE.md itself is handled by Codex's native file discovery via
  * `-c 'project_doc_fallback_filenames=["CLAUDE.md"]'` CLI arg.
  */
-export function resolveAntigravityWorkspaceInstructions(workspacePath: string): string {
-  const names = isInstructionDirectory(join(workspacePath, '.claude')) ? ['CLAUDE.md', '.claude/CLAUDE.md'] : ['CLAUDE.md'];
-  const instructions = names
-    .map(name => readIfExists(join(workspacePath, name)))
-    .filter((entry): entry is WorkspaceInstruction => entry !== null);
-  return formatInstructions([...instructions, ...readClaudeRulesOnly(workspacePath)]);
+export interface AntigravitySkillIndexEntry {
+  name: string;
+  description?: string;
+  skillMdPath: string;
+}
+
+function sha256Text(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * Format an `<agenteam-skills>` progressive-disclosure index for Antigravity
+ * `systemPrompt.append` without writing any files into the user's workspace.
+ */
+export function formatAntigravitySkillsIndex(
+  skills: readonly AntigravitySkillIndexEntry[],
+): string {
+  const entries = skills.filter(
+    (skill) => skill.name.trim().length > 0 && skill.skillMdPath.trim().length > 0,
+  );
+  if (entries.length === 0) return '';
+  const lines = entries.map((skill) => {
+    const desc = skill.description?.trim();
+    return desc
+      ? `- ${skill.name.trim()} (${skill.skillMdPath.trim()}): ${desc}`
+      : `- ${skill.name.trim()} (${skill.skillMdPath.trim()})`;
+  });
+  return [
+    '<agenteam-skills>',
+    'Active AgenTeam skills available on demand (read the referenced SKILL.md when a task matches):',
+    ...lines,
+    '</agenteam-skills>',
+  ].join('\n');
+}
+
+export function resolveAntigravityWorkspaceInstructions(
+  workspacePath: string,
+  options?: { skills?: readonly AntigravitySkillIndexEntry[] },
+): string {
+  // Antigravity natively discovers AGENTS.md and GEMINI.md at the workspace root.
+  // Hash them so we skip injecting CLAUDE.md copies with identical content (saves agy's 20K rule budget).
+  const seenHashes = new Set<string>();
+  for (const nativeFile of ['AGENTS.md', 'GEMINI.md']) {
+    const nativeEntry = readIfExists(join(workspacePath, nativeFile));
+    if (nativeEntry) seenHashes.add(sha256Text(nativeEntry.content));
+  }
+
+  const names = isInstructionDirectory(join(workspacePath, '.claude'))
+    ? ['CLAUDE.md', '.claude/CLAUDE.md']
+    : ['CLAUDE.md'];
+  const candidates: WorkspaceInstruction[] = [
+    ...names
+      .map(name => readIfExists(join(workspacePath, name)))
+      .filter((entry): entry is WorkspaceInstruction => entry !== null),
+    ...readClaudeRulesOnly(workspacePath),
+  ];
+
+  const deduped: WorkspaceInstruction[] = [];
+  for (const entry of candidates) {
+    const hash = sha256Text(entry.content);
+    if (seenHashes.has(hash)) continue;
+    seenHashes.add(hash);
+    deduped.push(entry);
+  }
+
+  const sections: string[] = [];
+  const formattedRules = formatInstructions(deduped);
+  if (formattedRules) sections.push(formattedRules);
+  const skillsIndex = options?.skills ? formatAntigravitySkillsIndex(options.skills) : '';
+  if (skillsIndex) sections.push(skillsIndex);
+  return sections.join('\n\n');
 }
 
 export function resolveCodexWorkspaceInstructions(workspacePath: string): string {

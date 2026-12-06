@@ -31,7 +31,7 @@ describe('getDefaultNewSessionPermissionMode', () => {
     expect(getDefaultNewSessionPermissionMode('builtin', 'plan')).toBe('plan');
     expect(getDefaultNewSessionPermissionMode('claude-code', 'plan')).toBe('plan');
     expect(getDefaultNewSessionPermissionMode('codex', 'plan')).toBe('auto-edit');
-    expect(getDefaultNewSessionPermissionMode('antigravity', 'plan')).toBe('accept-edits');
+    expect(getDefaultNewSessionPermissionMode('antigravity', 'plan')).toBe('plan');
   });
 });
 
@@ -57,7 +57,7 @@ describe('mapPermissionModeAcrossRuntimes', () => {
 
   it('preserves plan, ask-approval, and auto-approve semantics across runtimes', () => {
     expect(mapPermissionModeAcrossRuntimes('plan', 'codex')).toBe('auto-edit');
-    expect(mapPermissionModeAcrossRuntimes('plan', 'antigravity')).toBe('accept-edits');
+    expect(mapPermissionModeAcrossRuntimes('plan', 'antigravity')).toBe('plan');
     expect(mapPermissionModeAcrossRuntimes('plan', 'claude-code')).toBe('plan');
 
     expect(mapPermissionModeAcrossRuntimes('auto-edit', 'antigravity')).toBe('accept-edits');
