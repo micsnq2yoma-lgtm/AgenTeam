@@ -2626,6 +2626,9 @@ export async function updateSessionMetadata(
         | 'materializationSourceSessionId'
         | 'sdkResumeSessionAt'
         | 'pendingContinueAfterAbort'
+        | 'activeTarget'
+        | 'nativeSessions'
+        | 'turnSeq'
     >> & {
         /** Pin intent. SessionStore owns the canonical ordering timestamp. */
         pinned?: boolean;

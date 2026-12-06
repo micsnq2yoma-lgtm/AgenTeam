@@ -27,6 +27,12 @@ import type { TurnOwner } from '../session-core/turn-queue';
 import { managementApi } from '../utils/management-api-client';
 import { cancelTaskSessionBirth } from './task-session-birth';
 import { notifySessionActivityTransition } from './activity-reporter';
+import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import {
+  legacyMetadataFromExecutionTarget,
+  type ExecutionTarget,
+  type NativeThreadMap,
+} from '../../shared/executionTarget';
 
 /** Deliver a workspace instruction change notice with the first admitted turn after it. */
 async function withMemoryRefresh<T>(
@@ -363,4 +369,78 @@ export function getAskUserQuestionResponseEngine(requestId: string): SessionEngi
 export function getPlanApprovalResponseEngine(requestId: string): SessionEngine {
   if (!shouldUseExternalRuntime()) return builtinEngine;
   return hasPendingExternalPlanApproval(requestId) ? externalEngine : builtinEngine;
+}
+
+/**
+ * Updates a session's `activeTarget` (and optional `nativeSessions` / `turnSeq`)
+ * in place without recreating the session or restarting the sidecar.
+ * Also writes backward-compatible legacy fields via `legacyMetadataFromExecutionTarget`.
+ */
+export async function updateSessionActiveTargetAtSelector(options: {
+  sessionId: string;
+  target: ExecutionTarget;
+  nativeSessions?: NativeThreadMap;
+  turnSeq?: number;
+}): Promise<{
+  httpStatus: number;
+  body:
+    | {
+        success: true;
+        sessionId: string;
+        activeTarget: ExecutionTarget;
+        nativeSessions: NativeThreadMap;
+        turnSeq?: number;
+      }
+    | { success: false; error: string };
+}> {
+  const sessionId = options.sessionId?.trim();
+  if (!sessionId) {
+    return {
+      httpStatus: 400,
+      body: { success: false, error: 'sessionId is required' },
+    };
+  }
+  const existing = getSessionMetadata(sessionId);
+  if (!existing) {
+    return {
+      httpStatus: 404,
+      body: { success: false, error: `Session not found: ${sessionId}` },
+    };
+  }
+
+  const mergedNativeSessions: NativeThreadMap = options.nativeSessions
+    ? { ...options.nativeSessions }
+    : { ...(existing.nativeSessions ?? {}) };
+  const legacyProjection = legacyMetadataFromExecutionTarget(options.target, mergedNativeSessions);
+
+  const updated = await updateSessionMetadata(sessionId, {
+    activeTarget: { ...options.target },
+    nativeSessions: mergedNativeSessions,
+    ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
+    runtime: legacyProjection.runtime,
+    runtimeSource: legacyProjection.runtimeSource,
+    providerId: legacyProjection.providerId,
+    model: legacyProjection.model,
+    reasoningEffort: legacyProjection.reasoningEffort,
+    sdkSessionId: legacyProjection.sdkSessionId,
+    runtimeSessionId: legacyProjection.runtimeSessionId,
+  });
+
+  if (!updated) {
+    return {
+      httpStatus: 409,
+      body: { success: false, error: `Failed to update activeTarget for session ${sessionId}` },
+    };
+  }
+
+  return {
+    httpStatus: 200,
+    body: {
+      success: true,
+      sessionId,
+      activeTarget: { ...options.target },
+      nativeSessions: mergedNativeSessions,
+      ...(options.turnSeq !== undefined ? { turnSeq: options.turnSeq } : {}),
+    },
+  };
 }
