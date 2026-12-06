@@ -893,7 +893,8 @@
     "providerLimits": "{{provider}} 额度",
     "provider": {
       "claude": "Claude",
-      "codex": "Codex"
+      "codex": "Codex",
+      "antigravity": "Antigravity"
     },
     "window": {
       "five_hour": "5 小时额度",
@@ -902,6 +903,10 @@
       "seven_day_sonnet": "每周 · Sonnet",
       "seven_day_overage_included": "每周（含超额）",
       "overage": "超额用量",
+      "gemini-5h": "Gemini · 5 小时额度",
+      "gemini-weekly": "Gemini · 每周额度",
+      "3p-5h": "Claude / GPT · 5 小时额度",
+      "3p-weekly": "Claude / GPT · 每周额度",
       "hours": "{{count}} 小时额度"
     },
     "windowShort": {
@@ -911,6 +916,10 @@
       "seven_day_sonnet": "周·Sonnet",
       "seven_day_overage_included": "周",
       "overage": "超额",
+      "gemini-5h": "Gemini 5h",
+      "gemini-weekly": "Gemini 周",
+      "3p-5h": "3P 5h",
+      "3p-weekly": "3P 周",
       "hours": "{{count}}h"
     },
     "resetsInMinutes": "{{count}} 分钟后重置",

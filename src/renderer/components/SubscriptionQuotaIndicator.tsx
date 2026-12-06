@@ -40,10 +40,14 @@ const SEVERITY_BAR: Record<QuotaSeverity, string> = {
 };
 
 const CLAUDE_WINDOWS = new Set(['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet', 'seven_day_overage_included', 'overage']);
+const ANTIGRAVITY_WINDOWS = new Set(['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']);
 
 export function quotaWindowLabel(reading: SubscriptionQuotaReading, t: TFunction, short = false): string {
   const prefix = short ? 'subscriptionQuota.windowShort' : 'subscriptionQuota.window';
   if (reading.provider === 'claude' && CLAUDE_WINDOWS.has(reading.windowKey)) {
+    return t(`${prefix}.${reading.windowKey}`);
+  }
+  if (reading.provider === 'antigravity' && ANTIGRAVITY_WINDOWS.has(reading.windowKey)) {
     return t(`${prefix}.${reading.windowKey}`);
   }
   const minutes = reading.windowMinutes;

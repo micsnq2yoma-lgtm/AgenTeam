@@ -107,4 +107,36 @@ describe('subscription quota UI', () => {
     await act(async () => {});
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
+
+  it('renders Antigravity provider and Gemini / 3P window labels cleanly', () => {
+    render(
+      <SubscriptionQuotaPanel
+        now={NOW}
+        readings={[
+          reading({
+            provider: 'antigravity',
+            windowKey: 'gemini-5h',
+            utilization: 35,
+            resetsAt: null,
+            status: 'allowed',
+            windowMinutes: 300,
+            source: 'antigravity-cli',
+          }),
+          reading({
+            provider: 'antigravity',
+            windowKey: '3p-weekly',
+            utilization: 85,
+            resetsAt: NOW + 24 * 60 * 60_000,
+            status: 'warning',
+            windowMinutes: 10_080,
+            source: 'antigravity-cli',
+          }),
+        ]}
+      />,
+    );
+    const section = screen.getByRole('region', { name: 'Antigravity' });
+    expect(within(section).getByText('Gemini · 5 小时额度')).toBeInTheDocument();
+    expect(within(section).getByText('Claude / GPT · 每周额度')).toBeInTheDocument();
+    expect(within(section).getByText('35%')).toBeInTheDocument();
+  });
 });

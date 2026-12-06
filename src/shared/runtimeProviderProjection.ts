@@ -8,8 +8,8 @@ import { resolveEffectiveRuntime, type RuntimeType, type RuntimeSource } from '.
  * `preserveHiddenProviderSettings`, so nothing is deleted); the Antigravity CLI
  * runtime is the supported way to use a Google Gemini subscription.
  */
-const ALWAYS_HIDDEN_PROVIDER_IDS = [ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID];
-const LINUX_HIDDEN_PROVIDER_IDS = [CODEX_SUBSCRIPTION_PROVIDER_ID, ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID];
+export const ALWAYS_HIDDEN_PROVIDER_IDS = [ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID] as const;
+const LINUX_HIDDEN_PROVIDER_IDS = [CODEX_SUBSCRIPTION_PROVIDER_ID, ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID] as const;
 export function platformHiddenProviderIds(platform: string): readonly string[] {
   return platform === 'linux' || platform.startsWith('linux-') ? LINUX_HIDDEN_PROVIDER_IDS : ALWAYS_HIDDEN_PROVIDER_IDS;
 }

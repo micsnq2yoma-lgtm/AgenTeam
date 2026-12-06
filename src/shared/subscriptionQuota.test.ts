@@ -4,6 +4,7 @@ import {
   quotaProvidersByPressure,
   quotaSeverity,
   readingFromClaudeRateLimit,
+  readingsFromAntigravityUsage,
   readingsFromClaudeUsage,
   readingsFromCodexRateLimits,
   subscriptionQuotaProviderFor,
@@ -107,7 +108,132 @@ describe('quota presentation policy', () => {
     expect(subscriptionQuotaProviderFor({ runtime: 'codex' })).toBe('codex');
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'codex-sub' })).toBe('codex');
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'deepseek' })).toBeNull();
-    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'antigravity-cli' })).toBe('antigravity');
+  });
+});
+
+describe('readingsFromAntigravityUsage (Phase 0 PoC-5 schema)', () => {
+  it('inverts remaining_fraction, filters 1970 sentinel reset_time, and maps windows and statuses', () => {
+    const readings = readingsFromAntigravityUsage({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          description: 'Current usage',
+          groups: [
+            {
+              name: 'Gemini Models',
+              description: 'Gemini 4 family',
+              buckets: [
+                {
+                  id: 'gemini-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 0.8,
+                  reset_time: '2026-12-12T00:00:00Z',
+                },
+                {
+                  id: 'gemini-5h',
+                  name: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining_fraction: 1,
+                  reset_time: '1970-01-01T00:00:00Z',
+                },
+              ],
+            },
+            {
+              name: 'Claude and GPT models',
+              description: '3P models',
+              buckets: [
+                {
+                  id: '3p-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 0.15,
+                  reset_time: '2026-12-10T12:00:00Z',
+                },
+                {
+                  id: '3p-5h',
+                  name: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining_fraction: 0,
+                  reset_time: '2026-12-06T15:00:00Z',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }, NOW);
+
+    expect(readings).toEqual([
+      {
+        provider: 'antigravity',
+        windowKey: 'gemini-weekly',
+        utilization: 20,
+        resetsAt: Date.parse('2026-12-12T00:00:00Z'),
+        status: 'allowed',
+        windowMinutes: 10_080,
+        observedAt: NOW,
+        source: 'antigravity-cli',
+      },
+      {
+        provider: 'antigravity',
+        windowKey: 'gemini-5h',
+        utilization: 0,
+        resetsAt: null,
+        status: 'allowed',
+        windowMinutes: 300,
+        observedAt: NOW,
+        source: 'antigravity-cli',
+      },
+      {
+        provider: 'antigravity',
+        windowKey: '3p-weekly',
+        utilization: 85,
+        resetsAt: Date.parse('2026-12-10T12:00:00Z'),
+        status: 'warning',
+        windowMinutes: 10_080,
+        observedAt: NOW,
+        source: 'antigravity-cli',
+      },
+      {
+        provider: 'antigravity',
+        windowKey: '3p-5h',
+        utilization: 100,
+        resetsAt: Date.parse('2026-12-06T15:00:00Z'),
+        status: 'rejected',
+        windowMinutes: 300,
+        observedAt: NOW,
+        source: 'antigravity-cli',
+      },
+    ]);
+  });
+
+  it('clamps out-of-range remaining_fraction and rejects non-SUCCESS or malformed payloads', () => {
+    const clamped = readingsFromAntigravityUsage({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [{
+            buckets: [
+              { id: 'over', window: '5h', remaining_fraction: 1.25, reset_time: '1970-01-02T00:00:00Z' },
+              { id: 'under', window: 'weekly', remaining_fraction: -0.2, reset_time: '2026-12-09T00:00:00Z' },
+            ],
+          }],
+        },
+      },
+    }, NOW);
+    expect(clamped).toEqual([
+      expect.objectContaining({ windowKey: 'over', utilization: 0, resetsAt: null, status: 'allowed', windowMinutes: 300 }),
+      expect.objectContaining({ windowKey: 'under', utilization: 100, status: 'rejected', windowMinutes: 10_080 }),
+    ]);
+
+    expect(readingsFromAntigravityUsage({ status: 'ERROR', command: { data: { groups: [] } } }, NOW)).toEqual([]);
+    expect(readingsFromAntigravityUsage(null, NOW)).toEqual([]);
+    expect(readingsFromAntigravityUsage({}, NOW)).toEqual([]);
   });
 });
 
