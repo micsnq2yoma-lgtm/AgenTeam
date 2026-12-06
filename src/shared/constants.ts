@@ -78,6 +78,8 @@ export const CUSTOM_EVENTS = {
     PROJECT_CAPABILITIES_CHANGED: 'project-capabilities-changed',
     /** Fired to open Settings page with optional section (e.g., 'mcp', 'providers') */
     OPEN_SETTINGS: 'open-settings',
+    /** Fired to open the in-place AgenTeam account LoginDialog from anywhere in the app. */
+    OPEN_ACCOUNT_LOGIN: 'open-account-login',
     /** Fired to open the Task Center singleton tab. Optional payload:
      *  `{ autofocusSearch?: boolean }` — when true, the Task list panel
      *  opens its search input and focuses it (used by Launcher 「我的

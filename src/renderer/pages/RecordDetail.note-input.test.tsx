@@ -1391,20 +1391,27 @@ describe('RecordDetail note input', () => {
       if (loginRequired) mocks.account.mockResolvedValue({ state: scenario });
       if (scenario === 'save failure') mocks.updateConfig.mockRejectedValueOnce(new Error());
       render(<RecordDetail recordId={RECORD.id} isActive={false} />);
-      fireEvent.click(await screen.findByRole('button', { name: /开始转录|Start transcription/ }));
-      if (loginRequired) {
-        await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalled());
-        expect(mocks.updateConfig).not.toHaveBeenCalled();
-      } else {
-        const confirm = await screen.findByRole('button', { name: /允许上传并转写|Allow upload and transcribe/ });
-        expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
-        fireEvent.click(scenario === 'decline' ? screen.getByRole('button', { name: /取消|Cancel/ }) : confirm);
-        if (scenario === 'decline') expect(mocks.updateConfig).not.toHaveBeenCalled();
-        else await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: true }));
-        if (scenario === 'save failure') await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+      const loginRequested = vi.fn();
+      window.addEventListener('open-account-login', loginRequested);
+      try {
+        fireEvent.click(await screen.findByRole('button', { name: /开始转录|Start transcription/ }));
+        if (loginRequired) {
+          await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalled());
+          expect(loginRequested).toHaveBeenCalledOnce();
+          expect(mocks.updateConfig).not.toHaveBeenCalled();
+        } else {
+          const confirm = await screen.findByRole('button', { name: /允许上传并转写|Allow upload and transcribe/ });
+          expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
+          fireEvent.click(scenario === 'decline' ? screen.getByRole('button', { name: /取消|Cancel/ }) : confirm);
+          if (scenario === 'decline') expect(mocks.updateConfig).not.toHaveBeenCalled();
+          else await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: true }));
+          if (scenario === 'save failure') await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+        }
+        if (scenario === 'confirm') await waitFor(() => expect(mocks.recordStartTranscription).toHaveBeenCalledOnce());
+        else expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('open-account-login', loginRequested);
       }
-      if (scenario === 'confirm') await waitFor(() => expect(mocks.recordStartTranscription).toHaveBeenCalledOnce());
-      else expect(mocks.recordStartTranscription).not.toHaveBeenCalled();
     },
   );
 

@@ -79,6 +79,7 @@ describe('HubSkillsPanel', () => {
 
   it('installs on request through Rust and shows the result', async () => {
     const user = userEvent.setup();
+    const onInstalled = vi.fn();
     mocks.invoke.mockImplementation(async (cmd: string, args?: { name?: string }) => {
       if (cmd === 'cmd_hub_skills_state')
         return state([skill({ name: 'notes', policy: 'recommended', installedVersion: null, status: 'notInstalled' })]);
@@ -88,9 +89,14 @@ describe('HubSkillsPanel', () => {
       }
       throw new Error(cmd);
     });
-    renderPanel();
+    render(
+      <ToastProvider>
+        <HubSkillsPanel onSkillInstalled={onInstalled} />
+      </ToastProvider>,
+    );
     await user.click(await screen.findByRole('button', { name: '安装 notes' }));
     expect(await screen.findByText('已安装 20261202-a1b2c3d')).toBeInTheDocument();
+    expect(onInstalled).toHaveBeenCalledOnce();
   });
 
   it('explains a refused install', async () => {

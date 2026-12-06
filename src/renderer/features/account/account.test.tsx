@@ -8,6 +8,8 @@ import { i18n } from '@/i18n';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   listener: undefined as undefined | ((event: { payload: unknown }) => void),
+  consent: true,
+  updateConfig: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
@@ -18,7 +20,14 @@ vi.mock('@/utils/tauriListen', () => ({
     return { unlisten: vi.fn(), isRegistered: () => true };
   },
 }));
+vi.mock('@/hooks/useConfig', () => ({
+  useConfig: () => ({
+    config: { cloudSpeechUploadConsent: mocks.consent },
+    updateConfig: mocks.updateConfig,
+  }),
+}));
 
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import AccountEntry from './AccountEntry';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
 import { __resetAccountStoreForTest, getAccountSnapshot, retainAccountProjection } from './accountStore';
@@ -46,6 +55,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   __resetAccountStoreForTest();
   mocks.listener = undefined;
+  mocks.consent = true;
+  mocks.updateConfig.mockResolvedValue(undefined);
   await i18n.changeLanguage('zh-CN');
 });
 
@@ -96,22 +107,20 @@ describe('accountStore', () => {
 });
 
 describe('AccountEntry', () => {
-  function renderEntry(options: { expanded?: boolean; onOpen?: ReturnType<typeof vi.fn>; onOpenSurface?: ReturnType<typeof vi.fn> } = {}) {
-    const onOpen = options.onOpen ?? vi.fn();
+  function renderEntry(options: { expanded?: boolean; onOpenSurface?: ReturnType<typeof vi.fn> } = {}) {
     const onOpenSurface = options.onOpenSurface ?? vi.fn();
     render(
       <ToastProvider>
         <AccountEntry
           expanded={options.expanded ?? true}
-          onOpenAccountSettings={onOpen}
           onOpenSurface={onOpenSurface}
         />
       </ToastProvider>,
     );
-    return { onOpen, onOpenSurface };
+    return { onOpenSurface };
   }
 
-  it('opens the centered login dialog in place for a signed-out user and signs in without leaving', async () => {
+  it('defaults to phone login, isolates phone/email inputs across tab switches, omits redundant hints, and signs in in place', async () => {
     const user = userEvent.setup();
     mocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'cmd_hub_account_status') return signedOut;
@@ -119,16 +128,34 @@ describe('AccountEntry', () => {
       if (cmd === 'cmd_hub_verify_code') return { ...signedIn, displayName: '爱丽丝' };
       return null;
     });
-    const { onOpen, onOpenSurface } = renderEntry();
+    const { onOpenSurface } = renderEntry();
     const trigger = await screen.findByRole('button', { name: '登录' });
     await user.click(trigger);
 
-    expect(onOpen).not.toHaveBeenCalled();
     expect(onOpenSurface).toHaveBeenCalledOnce();
     const dialog = await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' });
     expect(dialog).toBeInTheDocument();
+    expect(within(dialog).queryByText('不离开当前页面，使用验证码快速登录')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('模型 API、邮箱等密钥仍只保存在本机')).not.toBeInTheDocument();
+
+    const radios = within(dialog).getAllByRole('radio');
+    expect(radios.map((radio) => radio.textContent)).toEqual(['手机号', '邮箱']);
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+
+    // Type phone + code, switch to email: input and code must not bleed across tabs.
+    await user.type(within(dialog).getByLabelText('手机号'), '13800001111');
+    await user.type(within(dialog).getByLabelText('验证码'), '9999');
+    await user.click(within(dialog).getByRole('radio', { name: '邮箱' }));
+    expect(within(dialog).getByLabelText('邮箱')).toHaveValue('');
+    expect(within(dialog).getByLabelText('验证码')).toHaveValue('');
 
     await user.type(within(dialog).getByLabelText('邮箱'), 'alice@example.com');
+    // Switching back to phone restores only the phone value.
+    await user.click(within(dialog).getByRole('radio', { name: '手机号' }));
+    expect(within(dialog).getByLabelText('手机号')).toHaveValue('13800001111');
+    await user.click(within(dialog).getByRole('radio', { name: '邮箱' }));
+    expect(within(dialog).getByLabelText('邮箱')).toHaveValue('alice@example.com');
+
     await user.click(within(dialog).getByRole('button', { name: '获取验证码' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_send_code', { kind: 'email', identifier: 'alice@example.com' });
 
@@ -146,18 +173,27 @@ describe('AccountEntry', () => {
     expect(await screen.findByRole('button', { name: '爱丽丝' })).toBeInTheDocument();
   });
 
-  it('stays accessible in rail mode and opens the login dialog from the rail avatar', async () => {
-    const user = userEvent.setup();
+  it('opens LoginDialog in place when receiving OPEN_ACCOUNT_LOGIN event', async () => {
     mocks.invoke.mockResolvedValue(signedOut);
-    const { onOpen } = renderEntry({ expanded: false });
-    const railTrigger = await screen.findByRole('button', { name: '登录' });
-    expect(railTrigger).toHaveAttribute('data-global-account-trigger');
-    await user.click(railTrigger);
-    expect(onOpen).not.toHaveBeenCalled();
+    renderEntry();
+    await screen.findByRole('button', { name: '登录' });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_ACCOUNT_LOGIN));
+    });
     expect(await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
   });
 
-  it('shows the signed-in name, opens account settings from the menu, and signs out', async () => {
+  it('stays accessible in rail mode and opens the login dialog from the rail avatar', async () => {
+    const user = userEvent.setup();
+    mocks.invoke.mockResolvedValue(signedOut);
+    renderEntry({ expanded: false });
+    const railTrigger = await screen.findByRole('button', { name: '登录' });
+    expect(railTrigger).toHaveAttribute('data-global-account-trigger');
+    await user.click(railTrigger);
+    expect(await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' })).toBeInTheDocument();
+  });
+
+  it('consolidates profile, identities, cloud speech consent, and logout in the sidebar account panel without settings nav', async () => {
     const user = userEvent.setup();
     mocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'cmd_hub_account_status') return { ...signedIn, displayName: '爱丽丝' };
@@ -165,12 +201,18 @@ describe('AccountEntry', () => {
       if (cmd === 'cmd_hub_logout') return { ...signedOut, generation: 2 };
       return null;
     });
-    const { onOpen } = renderEntry();
+    renderEntry();
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_refresh_profile');
     expect(await screen.findByRole('dialog', { name: '账号菜单' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '账号设置' }));
-    expect(onOpen).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: '账号设置' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '编辑资料' }));
+    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+    expect(within(profileDialog).getByText('138****5678')).toBeInTheDocument();
+    await user.click(within(profileDialog).getByRole('button', { name: '撤回云转写音频上传授权' }));
+    await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: false }));
+    await user.click(within(profileDialog).getByRole('button', { name: '关闭' }));
 
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     await user.click(screen.getByRole('button', { name: '退出登录' }));
@@ -181,9 +223,8 @@ describe('AccountEntry', () => {
   it('opens the relogin dialog directly when the session has expired', async () => {
     const user = userEvent.setup();
     mocks.invoke.mockResolvedValue({ ...signedIn, state: 'needsRelogin' });
-    const { onOpen } = renderEntry();
+    renderEntry();
     await user.click(await screen.findByRole('button', { name: '重新登录' }));
-    expect(onOpen).not.toHaveBeenCalled();
     expect(await screen.findByRole('dialog', { name: '重新验证 AgenTeam 账号' })).toBeInTheDocument();
     expect(screen.getByText('登录已失效，请重新获取验证码登录。')).toBeInTheDocument();
   });

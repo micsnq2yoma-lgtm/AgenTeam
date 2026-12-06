@@ -775,9 +775,7 @@ export default function RecordDetail({
       if ((await getHubAccountStatus()).state !== 'signedIn') {
         setSpeechConsentFor(null);
         toast.info(t('records.cloudSpeechLogin'));
-        window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-          detail: { section: 'hub-account' },
-        }));
+        window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_ACCOUNT_LOGIN));
         return;
       }
       if (confirmUpload) {

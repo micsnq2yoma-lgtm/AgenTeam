@@ -39,7 +39,7 @@ export function LoginDialog({
         aria-label={title}
         data-account-login-dialog
       >
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
             <img
               src={brandMark}
@@ -47,10 +47,7 @@ export function LoginDialog({
               aria-hidden="true"
               className="h-8 w-8 shrink-0 rounded-lg"
             />
-            <div className="min-w-0">
-              <h2 className="truncate text-base font-semibold leading-tight text-[var(--ink)]">{title}</h2>
-              <p className="mt-0.5 text-xs text-[var(--ink-muted)]">{t('account.loginDialogSubtitle')}</p>
-            </div>
+            <h2 className="min-w-0 truncate text-base font-semibold leading-tight text-[var(--ink)]">{title}</h2>
           </div>
           <button
             type="button"
@@ -71,10 +68,6 @@ export function LoginDialog({
             onBusyChange={setBusy}
             onSignedIn={onClose}
           />
-        </div>
-
-        <div className="border-t border-[var(--line)] bg-[var(--paper)]/45 px-5 py-2.5 text-center text-xs text-[var(--ink-muted)]">
-          {t('account.loginPrivacyHint')}
         </div>
       </div>
     </OverlayBackdrop>,
