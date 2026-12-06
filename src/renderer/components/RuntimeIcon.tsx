@@ -12,7 +12,7 @@ export default function RuntimeIcon({ type, size = 20 }: { type: RuntimeType; si
   return (
     <span aria-hidden="true" className="relative inline-block shrink-0 align-middle" style={{ width: size * 1.74, height: size }}>
       <span className="absolute left-0 top-0 overflow-hidden bg-[#212121]" style={{ ...tileStyle, transform: 'rotate(-5deg)' }}>
-        <img src={icon} alt="" className="h-full w-full object-contain" draggable={false} />
+        <img src={icon} alt="" className="h-full w-full object-contain p-[8%]" draggable={false} />
       </span>
       <span
         className={`absolute top-0 z-[1] flex items-center justify-center overflow-hidden ${type === 'builtin' ? 'bg-[#e9704b]' : 'bg-[#e9e9e7]'}`}

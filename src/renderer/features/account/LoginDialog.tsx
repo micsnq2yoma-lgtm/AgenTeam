@@ -45,7 +45,8 @@ export function LoginDialog({
               src={brandMark}
               alt=""
               aria-hidden="true"
-              className="h-8 w-8 shrink-0 rounded-lg"
+              draggable={false}
+              className="h-8 w-8 shrink-0 object-contain"
             />
             <h2 className="min-w-0 truncate text-base font-semibold leading-tight text-[var(--ink)]">{title}</h2>
           </div>
