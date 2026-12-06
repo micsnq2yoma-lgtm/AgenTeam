@@ -26,6 +26,10 @@ import type {
   EffectiveRuntimeBinding,
   RuntimeBindingCompatibility,
 } from '../../shared/integrated-runtimes/identity';
+import type {
+  ExecutionTarget,
+  NativeThreadMap,
+} from '../../shared/executionTarget';
 import {
   legacyProjectionForBinding,
   resolvePersistedRuntimeBinding,
@@ -111,6 +115,12 @@ export interface SessionMetadata {
   /** Runtime's own session/thread ID (Codex: threadId, CC: session_id from hook).
    *  Different from our session `id` — used for resume across Sidecar restarts. */
   runtimeSessionId?: string;
+  /** ISS-002: Active per-turn execution target decoupled from ProductSession identity. */
+  activeTarget?: ExecutionTarget;
+  /** ISS-002: Per-executor native thread cursors enabling prompt-cache resume and delta handoff. */
+  nativeSessions?: NativeThreadMap;
+  /** ISS-002: Monotonic completed-turn sequence used for cross-runtime delta sync and rewind invalidation. */
+  turnSeq?: number;
   /** Crash-recoverable, bounded commit intent for a conversation rewind. */
   pendingConversationMutation?: PendingConversationMutation;
   /** Runtime-level cumulative usage totals for restore-safe delta calculation. */
