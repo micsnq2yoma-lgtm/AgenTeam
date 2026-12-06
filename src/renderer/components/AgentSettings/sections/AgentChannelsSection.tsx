@@ -1,18 +1,23 @@
-import { ChannelSessionBindings } from '../channels/ChannelSessionBindings';
+import { ChannelSessionBindings, WorkspaceChannelSessionBindings } from '../channels/ChannelSessionBindings';
 // Agent channels section: list channels, add/remove, start/stop, configure
 // All channel operations open in a unified overlay panel (same size as WorkspaceConfigPanel)
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
-import { useState, useCallback, useRef, useEffect, type ReactNode } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { PlusIcon, CloseIcon, LoaderIcon } from '@/components/icons';
 import type { AgentConfig, ChannelConfig, ChannelType } from '../../../../shared/types/agent';
 import type { AgentStatusData, ChannelStatusData } from '@/hooks/useAgentStatuses';
+import { rebindChannelSession } from '@/api/sessionHandoverClient';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useToast } from '@/components/Toast';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { dismissTopmost } from '@/utils/closeLayer';
-import { startAndEnableAgentChannel, stopAndDisableAgentChannel } from '@/config/services/agentConfigService';
+import {
+  patchAgentChannelConfig,
+  startAndEnableAgentChannel,
+  stopAndDisableAgentChannel,
+} from '@/config/services/agentConfigService';
 import ChannelPlatformSelect from '../channels/ChannelPlatformSelect';
 import ChannelWizard from '../channels/ChannelWizard';
 import ChannelDetailView from '../channels/ChannelDetailView';
@@ -21,6 +26,7 @@ import { resolveChannelDisplayName } from '@/utils/channelDisplayName';
 
 interface AgentChannelsSectionProps {
   agent: AgentConfig;
+  workspacePath?: string;
   status?: AgentStatusData;
   onAgentChanged: () => void;
   /** Settings registry deep link. It opens this exact wizard once and returns
@@ -88,6 +94,7 @@ function ChannelOverlayPanel({
 
 export default function AgentChannelsSection({
   agent,
+  workspacePath,
   status,
   onAgentChanged,
   initialAddPlatform,
@@ -100,6 +107,11 @@ export default function AgentChannelsSection({
     initialAddPlatform ? { view: 'add', platform: initialAddPlatform } : null
   ));
   const isMountedRef = useRef(true);
+
+  const resolvedWorkspacePath = useMemo(() => {
+    if (workspacePath?.trim()) return workspacePath;
+    return status?.channels.flatMap(ch => ch.activeSessions ?? []).find(p => p.workspacePath)?.workspacePath;
+  }, [workspacePath, status]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -226,7 +238,38 @@ export default function AgentChannelsSection({
                       </span>
                     </div>
                   </div>
-                  <ChannelSessionBindings peers={chStatus?.activeSessions} />
+                  {resolvedWorkspacePath ? (
+                    <WorkspaceChannelSessionBindings
+                      workspacePath={resolvedWorkspacePath}
+                      peers={chStatus?.activeSessions}
+                      defaultSessionId={channel.defaultSessionId}
+                      rebind={async (peer, targetSessionId) => {
+                        try {
+                          await rebindChannelSession({
+                            agentId: agent.id,
+                            channelId: channel.id,
+                            sessionKey: peer.sessionKey,
+                            targetSessionId,
+                          });
+                          onAgentChanged();
+                          toast.success?.(t('agentSettings.channelDetail.sessionRebound'));
+                        } catch (e) {
+                          toast.error(t('agentSettings.channelDetail.operationFailed', { message: String(e) }));
+                        }
+                      }}
+                      onDefaultSessionChange={async (nextSessionId) => {
+                        try {
+                          await patchAgentChannelConfig(agent.id, channel.id, { defaultSessionId: nextSessionId });
+                          onAgentChanged();
+                          toast.success?.(t('agentSettings.channelDetail.defaultSessionUpdated'));
+                        } catch (e) {
+                          toast.error(t('agentSettings.channelDetail.operationFailed', { message: String(e) }));
+                        }
+                      }}
+                    />
+                  ) : (
+                    <ChannelSessionBindings peers={chStatus?.activeSessions} />
+                  )}
                 </div>
                 <button
                   className={`flex-shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
@@ -253,7 +296,15 @@ export default function AgentChannelsSection({
       </div>
 
       {/* === Unified Overlay Panel === */}
-      {overlay && <ChannelOverlay agent={agent} entry={overlay} onClose={closeOverlay} onChanged={onAgentChanged} />}
+      {overlay && (
+        <ChannelOverlay
+          agent={agent}
+          workspacePath={resolvedWorkspacePath}
+          entry={overlay}
+          onClose={closeOverlay}
+          onChanged={onAgentChanged}
+        />
+      )}
     </>
   );
 }
@@ -264,8 +315,9 @@ export default function AgentChannelsSection({
  * returns to wherever it was opened from. A wizard entered directly (with a platform)
  * closes on cancel; one reached from the picker goes back to the picker.
  */
-export function ChannelOverlay({ agent, entry, onClose, onChanged }: {
+export function ChannelOverlay({ agent, workspacePath, entry, onClose, onChanged }: {
   agent: AgentConfig;
+  workspacePath?: string;
   entry: ChannelOverlayEntry;
   onClose: () => void;
   onChanged: () => void;
@@ -281,6 +333,7 @@ export function ChannelOverlay({ agent, entry, onClose, onChanged }: {
       {view.view === 'add' && view.platform && (
         <ChannelWizard
           agent={agent}
+          workspacePath={workspacePath}
           platform={view.platform}
           dismissRef={dismissRef}
           onDismiss={onClose}
@@ -289,7 +342,13 @@ export function ChannelOverlay({ agent, entry, onClose, onChanged }: {
         />
       )}
       {view.view === 'detail' && (
-        <ChannelDetailView agent={agent} channelId={view.channelId} onBack={onClose} onChanged={onChanged} />
+        <ChannelDetailView
+          agent={agent}
+          workspacePath={workspacePath}
+          channelId={view.channelId}
+          onBack={onClose}
+          onChanged={onChanged}
+        />
       )}
     </ChannelOverlayPanel>
   );

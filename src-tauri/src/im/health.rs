@@ -291,6 +291,104 @@ pub(super) fn detach_persisted_peer(
     write_health_state(path, &state)
 }
 
+/// Rebind a persisted peer route while its channel runtime is stopped.
+///
+/// Rejects binding a `target_session_id` already held by another peer on the
+/// same channel, returns `Ok((false, None))` when the peer already points at
+/// `target_session_id`, and returns `Ok((true, old_session_id))` when the route
+/// was created or updated.
+pub(super) fn rebind_persisted_peer(
+    path: &Path,
+    key: &str,
+    target_session_id: &str,
+    workspace_path: &str,
+) -> Result<(bool, Option<String>), String> {
+    let mut state: ImHealthState = match std::fs::read_to_string(path) {
+        Ok(contents) => serde_json::from_str(strip_bom(&contents)).map_err(|e| e.to_string())?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => ImHealthState::default(),
+        Err(err) => return Err(err.to_string()),
+    };
+    if state
+        .active_sessions
+        .iter()
+        .any(|peer| peer.session_key != key && peer.session_id == target_session_id)
+    {
+        return Err("该对话已被当前机器人的其他聊天绑定，请先解除或选择其他对话。".to_string());
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    if let Some(peer) = state
+        .active_sessions
+        .iter_mut()
+        .find(|peer| peer.session_key == key)
+    {
+        if peer.session_id == target_session_id {
+            return Ok((false, None));
+        }
+        let old_session_id = peer.session_id.clone();
+        let should_archive = peer.metadata_indexed || !peer.metadata_birth_pending;
+        let peer_source_type = peer.source_type.clone();
+        let peer_source_id = peer
+            .source_id
+            .clone()
+            .unwrap_or_else(|| super::router::parse_session_key(key).1);
+        let peer_display_name = peer.source_display_name.clone();
+        let peer_workspace = peer.workspace_path.clone();
+
+        peer.session_id = target_session_id.to_string();
+        peer.workspace_path = workspace_path.to_string();
+        peer.metadata_birth_pending = false;
+        peer.metadata_indexed = true;
+        peer.last_active = now.clone();
+
+        if should_archive {
+            if let Some(entry) = state
+                .peer_session_history
+                .iter_mut()
+                .find(|entry| entry.session_key == key)
+            {
+                if !entry.session_ids.contains(&old_session_id) {
+                    entry.session_ids.push(old_session_id.clone());
+                }
+            } else {
+                state
+                    .peer_session_history
+                    .push(super::types::PeerSessionHistory {
+                        session_key: key.to_string(),
+                        source_type: peer_source_type,
+                        source_id: peer_source_id,
+                        source_display_name: peer_display_name,
+                        workspace_path: peer_workspace,
+                        session_ids: vec![old_session_id.clone()],
+                        user_id: None,
+                        user_username: None,
+                        last_announced_context: None,
+                    });
+            }
+        }
+        state.last_persisted = now;
+        write_health_state(path, &state)?;
+        return Ok((true, Some(old_session_id)));
+    }
+
+    let (source_type, source_id) = super::router::parse_session_key(key);
+    state.active_sessions.push(ImActiveSession {
+        session_key: key.to_string(),
+        session_id: target_session_id.to_string(),
+        source_type,
+        source_id: Some(source_id),
+        source_display_name: None,
+        last_sender_name: None,
+        workspace_path: workspace_path.to_string(),
+        message_count: 0,
+        metadata_birth_pending: false,
+        metadata_indexed: true,
+        last_active: now.clone(),
+    });
+    state.last_persisted = now;
+    write_health_state(path, &state)?;
+    Ok((true, None))
+}
+
 fn summarize_active_sessions(sessions: &[ImActiveSession]) -> String {
     sessions
         .iter()
@@ -984,5 +1082,75 @@ mod tests {
                 vec![first, second]
             );
         }
+    }
+
+    #[test]
+    fn rebind_persisted_peer_updates_target_preserves_history_and_blocks_cross_peer_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let key_a = "agent:a:feishu:private:u1";
+        let key_b = "agent:a:feishu:group:g1";
+        let initial = ImHealthState {
+            active_sessions: vec![
+                ImActiveSession {
+                    session_key: key_a.to_string(),
+                    session_id: "sess-old".to_string(),
+                    source_type: ImSourceType::Private,
+                    source_id: Some("u1".to_string()),
+                    source_display_name: Some("Alice".to_string()),
+                    last_sender_name: None,
+                    workspace_path: "/tmp/ws".to_string(),
+                    message_count: 3,
+                    metadata_birth_pending: false,
+                    metadata_indexed: true,
+                    last_active: "2026-12-06T00:00:00Z".to_string(),
+                },
+                ImActiveSession {
+                    session_key: key_b.to_string(),
+                    session_id: "sess-group".to_string(),
+                    source_type: ImSourceType::Group,
+                    source_id: Some("g1".to_string()),
+                    source_display_name: Some("Dev Group".to_string()),
+                    last_sender_name: None,
+                    workspace_path: "/tmp/ws".to_string(),
+                    message_count: 1,
+                    metadata_birth_pending: false,
+                    metadata_indexed: true,
+                    last_active: "2026-12-06T00:00:00Z".to_string(),
+                },
+            ],
+            ..ImHealthState::default()
+        };
+        std::fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
+
+        // Collision with another peer on the same channel must be rejected.
+        let err = super::rebind_persisted_peer(&path, key_a, "sess-group", "/tmp/ws").unwrap_err();
+        assert!(err.contains("其他聊天绑定"));
+
+        // Rebinding to a new existing session archives old session and updates binding.
+        let (changed, replaced) =
+            super::rebind_persisted_peer(&path, key_a, "sess-target", "/tmp/ws").unwrap();
+        assert!(changed);
+        assert_eq!(replaced.as_deref(), Some("sess-old"));
+
+        // Idempotent repeat returns Ok((false, None)).
+        let (changed_again, repeated) =
+            super::rebind_persisted_peer(&path, key_a, "sess-target", "/tmp/ws").unwrap();
+        assert!(!changed_again);
+        assert_eq!(repeated, None);
+
+        let saved: ImHealthState = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let peer_a = saved
+            .active_sessions
+            .iter()
+            .find(|p| p.session_key == key_a)
+            .unwrap();
+        assert_eq!(peer_a.session_id, "sess-target");
+        assert!(peer_a.metadata_indexed);
+        assert!(!peer_a.metadata_birth_pending);
+        assert_eq!(
+            saved.peer_session_history[0].session_ids,
+            vec!["sess-old".to_string()]
+        );
     }
 }

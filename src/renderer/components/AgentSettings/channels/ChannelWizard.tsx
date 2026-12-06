@@ -37,7 +37,11 @@ import BindCodePanel from '../../ImSettings/components/BindCodePanel';
 import WhitelistManager from '../../ImSettings/components/WhitelistManager';
 import { imPlatformCapabilities } from '../../../../shared/imPlatformCapabilities';
 import { ChannelAccessMode } from './ChannelAccessPanel';
+import { DefaultSessionSelector } from './ChannelSessionBindings';
 import { mutateChannelAccess } from '@/config/services/agentConfigService';
+import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
+import { filterBindableChannelSessions } from '../../../../shared/bindableSessions';
+import { resolveAgentWorkspaceProjections } from '../../../../shared/agentWorkspaceIdentity';
 import type { AgentConfig, ChannelConfig, ChannelType } from '../../../../shared/types/agent';
 import type { InstalledPlugin } from '../../../../shared/types/im';
 import type { ChannelStatusData } from '@/hooks/useAgentStatuses';
@@ -176,6 +180,7 @@ export const FEISHU_PERMISSIONS_JSON = `{
 
 interface ChannelWizardProps {
     agent: AgentConfig;
+    workspacePath?: string;
     platform: ChannelType;
     onComplete: (channelId: string) => void;
     onCancel: () => void;
@@ -187,6 +192,7 @@ const MAX_CREDENTIAL_QR_REFRESHES = 5;
 
 export default function ChannelWizard({
     agent,
+    workspacePath,
     platform,
     onComplete,
     onCancel,
@@ -197,8 +203,15 @@ export default function ChannelWizard({
     const toast = useToast();
     const toastRef = useRef(toast);
     toastRef.current = toast;
-    const { config, refreshConfig } = useConfig();
+    const { config, projects, refreshConfig } = useConfig();
     const isMountedRef = useRef(true);
+    const resolvedWorkspacePath = useMemo(() => {
+        if (workspacePath?.trim()) return workspacePath;
+        return resolveAgentWorkspaceProjections(projects ?? [], config.agents ?? [])
+            .agentProjections
+            .find(item => item.agentId === agent.id)?.workspacePath;
+    }, [workspacePath, projects, config.agents, agent.id]);
+    const [defaultSessionId, setDefaultSessionId] = useState<string | undefined>(undefined);
 
     const isFeishu = platform === 'feishu';
     const isDingtalk = platform === 'dingtalk';
@@ -583,6 +596,7 @@ export default function ChannelWizard({
                 openclawNpmSpec: installedPlugin?.npmSpec,
                 openclawPluginConfig: Object.keys(mergedConfig).length > 0 ? mergedConfig : undefined,
                 openclawEnabledToolGroups: allToolGroups,
+                ...(defaultSessionId ? { defaultSessionId } : {}),
             };
         }
         return {
@@ -598,8 +612,9 @@ export default function ChannelWizard({
             ...(accessMode ? { accessMode } : {}),
             allowedUsers: [],
             setupCompleted: false,
+            ...(defaultSessionId ? { defaultSessionId } : {}),
         };
-    }, [accessMode, channelId, platform, isFeishu, isDingtalk, isOpenClaw, isDualConfig, dualConfigMode, provisionedConfigValues, provisionedAllowedUserId, botToken, feishuAppId, feishuAppSecret, dingtalkClientId, dingtalkClientSecret, openclawPluginId, promoted, installedPlugin, buildOpenclawConfig]);
+    }, [accessMode, channelId, platform, isFeishu, isDingtalk, isOpenClaw, isDualConfig, dualConfigMode, provisionedConfigValues, provisionedAllowedUserId, botToken, feishuAppId, feishuAppSecret, dingtalkClientId, dingtalkClientSecret, openclawPluginId, promoted, installedPlugin, buildOpenclawConfig, defaultSessionId]);
 
     // Start channel via shared utility (resolves MCP + overrides)
     const startChannel = useCallback(async (channelCfg: ChannelConfig) => {
@@ -1907,6 +1922,24 @@ export default function ChannelWizard({
                             setAccessMode(mode); await refreshConfig();
                         }).catch(error => { toastRef.current.error(String(error)); }).finally(() => { setAccessSaving(false); });
                     }} />}
+                    {/* Default target conversation selector (all 7 platforms) */}
+                    {resolvedWorkspacePath && (
+                        <WizardDefaultSessionCard
+                            workspacePath={resolvedWorkspacePath}
+                            value={defaultSessionId}
+                            disabled={accessSaving}
+                            onChange={async nextSessionId => {
+                                setDefaultSessionId(nextSessionId);
+                                if (!channelCreatedRef.current) return;
+                                try {
+                                    await patchAgentChannelConfig(agent.id, channelId, { defaultSessionId: nextSessionId });
+                                    await refreshConfig();
+                                } catch (error) {
+                                    toastRef.current.error(String(error));
+                                }
+                            }}
+                        />
+                    )}
                     {/* Action bar at top */}
                     {renderActionBar({
                         nextDisabled: accessSaving,
@@ -1964,6 +1997,36 @@ export default function ChannelWizard({
                     )}
                 </fieldset>
             )}
+        </div>
+    );
+}
+
+function WizardDefaultSessionCard({
+    workspacePath,
+    value,
+    disabled,
+    onChange,
+}: {
+    workspacePath: string;
+    value?: string;
+    disabled?: boolean;
+    onChange: (sessionId: string | undefined) => Promise<void>;
+}) {
+    const workspacePaths = useMemo(() => [workspacePath], [workspacePath]);
+    const taskCenterData = usePassiveWorkspaceSessions(workspacePaths);
+    const bindableSessions = useMemo(
+        () => filterBindableChannelSessions(taskCenterData.sessions, workspacePath),
+        [taskCenterData.sessions, workspacePath],
+    );
+
+    return (
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
+            <DefaultSessionSelector
+                value={value}
+                sessions={bindableSessions}
+                disabled={disabled}
+                onChange={onChange}
+            />
         </div>
     );
 }

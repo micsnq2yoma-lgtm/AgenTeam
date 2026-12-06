@@ -11,6 +11,10 @@ pub(crate) struct ChannelDiscoveryConfig {
     pub platform: ImPlatform,
     pub openclaw_plugin_id: Option<String>,
     pub name: Option<String>,
+    #[serde(default)]
+    pub default_session_id: Option<String>,
+    #[serde(skip)]
+    pub agent_id: Option<String>,
     #[serde(skip)]
     pub agent_name: Option<String>,
 }
@@ -35,6 +39,10 @@ pub(crate) fn read_channel_discovery_configs(
             if let Ok(mut metadata) =
                 serde_json::from_value::<ChannelDiscoveryConfig>(channel.clone())
             {
+                metadata.agent_id = agent
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
                 metadata.agent_name = agent
                     .get("name")
                     .and_then(serde_json::Value::as_str)
@@ -381,6 +389,84 @@ pub(super) fn channel_owner_agent_in_value(
     None
 }
 
+pub(crate) fn find_channel_owner_agent(
+    channel_id: &str,
+) -> Option<(AgentConfigRust, ChannelConfigRust)> {
+    for agent in read_agent_configs_from_disk() {
+        if let Some(channel) = agent.channels.iter().find(|ch| ch.id == channel_id).cloned() {
+            return Some((agent, channel));
+        }
+    }
+    None
+}
+
+pub(crate) fn read_channel_default_session_id(agent_id: &str, channel_id: &str) -> Option<String> {
+    read_agent_configs_from_disk()
+        .into_iter()
+        .find(|agent| agent.id == agent_id)
+        .and_then(|agent| {
+            agent
+                .channels
+                .into_iter()
+                .find(|ch| ch.id == channel_id)
+                .and_then(|ch| ch.default_session_id)
+        })
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+pub(crate) fn set_channel_default_session_id_in_value(
+    config: &mut serde_json::Value,
+    agent_id: &str,
+    channel_id: &str,
+    default_session_id: Option<&str>,
+) -> Result<(), String> {
+    let agents = config
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| "配置中未找到 Agent 列表".to_string())?;
+    let agent = agents
+        .iter_mut()
+        .find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(agent_id))
+        .ok_or_else(|| format!("未找到 Agent '{agent_id}'"))?;
+    let channels = agent
+        .get_mut("channels")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| format!("Agent '{agent_id}' 未配置渠道"))?;
+    let channel = channels
+        .iter_mut()
+        .find(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
+        .ok_or_else(|| format!("未找到渠道 '{channel_id}'"))?;
+    let obj = channel
+        .as_object_mut()
+        .ok_or_else(|| "渠道配置格式无效".to_string())?;
+    match default_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            obj.insert(
+                "defaultSessionId".to_string(),
+                serde_json::Value::String(id.to_string()),
+            );
+        }
+        None => {
+            obj.remove("defaultSessionId");
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn set_channel_default_session_id(
+    agent_id: &str,
+    channel_id: &str,
+    default_session_id: Option<&str>,
+) -> Result<(), String> {
+    let home = dirs::home_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
+    let config_path = home.join(".agenteam").join("config.json");
+    with_config_lock(&config_path, true, |config| {
+        set_channel_default_session_id_in_value(config, agent_id, channel_id, default_session_id)
+    })
+    .map(|_| ())
+}
+
 fn non_empty_str_field<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value
         .get(key)
@@ -554,10 +640,11 @@ pub(super) fn move_channel_between_agents_in_value(
         }
     }
 
-    // Drop source-scoped Team AI peerProfiles; keep all channel transport/access/delivery config
+    // Drop source-scoped Team AI peerProfiles and defaultSessionId; keep all channel transport/access/delivery config
     let mut moved_channel = channel_entry;
     if let Some(obj) = moved_channel.as_object_mut() {
         obj.remove("peerProfiles");
+        obj.remove("defaultSessionId");
     }
 
     // Append to target agent (do not copy lastActivePrivateTarget)

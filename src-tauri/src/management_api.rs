@@ -388,6 +388,7 @@ pub async fn start_management_api() -> Result<u16, String> {
             post(remove_mcp_references_handler),
         )
         .route("/api/im/channels", get(list_im_channels_handler))
+        .route("/api/im/bind-session", post(bind_channel_session_handler))
         .route("/api/im/wake", post(wake_bot_handler))
         .route("/api/im/send-media", post(send_media_handler))
         .route("/api/im/send-message", post(send_channel_message_handler))
@@ -3214,8 +3215,38 @@ struct ChannelSnapshot {
     platform: Option<String>,
     plugin_id: Option<String>,
     name: String,
+    agent_id: Option<String>,
     agent_name: Option<String>,
+    default_session_id: Option<String>,
     health: Option<std::sync::Arc<im::health::HealthManager>>,
+    router: Option<std::sync::Arc<tokio::sync::Mutex<im::router::SessionRouter>>>,
+    health_path: Option<std::path::PathBuf>,
+}
+
+fn project_bound_sessions(sessions: &[im::types::ImActiveSession]) -> Vec<serde_json::Value> {
+    sessions
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "sessionKey": s.session_key,
+                "sessionId": s.session_id,
+                "chatType": s.source_type,
+                "sourceType": s.source_type,
+                "sourceId": s.source_id,
+                "sourceDisplayName": s.source_display_name,
+                "lastActive": s.last_active,
+            })
+        })
+        .collect()
+}
+
+fn read_persisted_active_sessions(path: &std::path::Path) -> Vec<im::types::ImActiveSession> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<im::types::ImHealthState>(crate::utils::bom::strip_bom(&content))
+        .map(|state| state.active_sessions)
+        .unwrap_or_default()
 }
 
 /// Config identifies the installation; a running adapter identifies its protocol.
@@ -3239,6 +3270,18 @@ fn channel_discovery_identity(
 /// Uses snapshot-then-await pattern to avoid holding ManagedAgents/ManagedImBots lock across awaits.
 async fn list_im_channels_handler() -> Json<serde_json::Value> {
     let mut snapshots: Vec<ChannelSnapshot> = Vec::new();
+
+    // Metadata reads must not run the startup reader's persistent migrations.
+    let configured = dirs::home_dir()
+        .and_then(|home| {
+            im::config_store::read_channel_discovery_configs(&home.join(".agenteam/config.json"))
+                .ok()
+        })
+        .unwrap_or_default();
+    let default_session_by_channel: std::collections::HashMap<String, Option<String>> = configured
+        .iter()
+        .map(|ch| (ch.id.clone(), ch.default_session_id.clone()))
+        .collect();
 
     // Snapshot from ManagedAgents (primary path after v0.1.41) — lock dropped before await
     if let Some(agents) = get_agents() {
@@ -3266,8 +3309,18 @@ async fn list_im_channels_handler() -> Json<serde_json::Value> {
                     platform,
                     plugin_id,
                     name,
+                    agent_id: Some(agent.agent_id.clone()),
                     agent_name: Some(agent.config.name.clone()),
+                    default_session_id: default_session_by_channel
+                        .get(ch_id)
+                        .cloned()
+                        .flatten(),
                     health: Some(std::sync::Arc::clone(&ch_inst.bot_instance.health)),
+                    router: Some(std::sync::Arc::clone(&ch_inst.bot_instance.router)),
+                    health_path: Some(im::health::agent_channel_health_path(
+                        &agent.agent_id,
+                        ch_id,
+                    )),
                 });
             }
         }
@@ -3296,19 +3349,19 @@ async fn list_im_channels_handler() -> Json<serde_json::Value> {
                 platform,
                 plugin_id,
                 name,
+                agent_id: None,
                 agent_name: None,
+                default_session_id: default_session_by_channel
+                    .get(bot_id)
+                    .cloned()
+                    .flatten(),
                 health: Some(std::sync::Arc::clone(&instance.health)),
+                router: Some(std::sync::Arc::clone(&instance.router)),
+                health_path: Some(im::health::bot_health_path(bot_id)),
             });
         }
     } // bots_guard dropped here
 
-    // Metadata reads must not run the startup reader's persistent migrations.
-    let configured = dirs::home_dir()
-        .and_then(|home| {
-            im::config_store::read_channel_discovery_configs(&home.join(".agenteam/config.json"))
-                .ok()
-        })
-        .unwrap_or_default();
     for channel in configured {
         if snapshots
             .iter()
@@ -3321,13 +3374,22 @@ async fn list_im_channels_handler() -> Json<serde_json::Value> {
             channel.openclaw_plugin_id.as_deref(),
             None,
         );
+        let health_path = channel
+            .agent_id
+            .as_deref()
+            .map(|aid| im::health::agent_channel_health_path(aid, &channel.id))
+            .or_else(|| Some(im::health::bot_health_path(&channel.id)));
         snapshots.push(ChannelSnapshot {
             name: channel.name.unwrap_or_else(|| channel.id.clone()),
             bot_id: channel.id,
             platform,
             plugin_id,
+            agent_id: channel.agent_id,
             agent_name: channel.agent_name,
+            default_session_id: channel.default_session_id,
             health: None,
+            router: None,
+            health_path,
         });
     }
 
@@ -3338,18 +3400,249 @@ async fn list_im_channels_handler() -> Json<serde_json::Value> {
             Some(health) => health.get_state().await.status,
             None => im::types::ImStatus::Stopped,
         };
+        let active_sessions = if let Some(router) = snap.router {
+            router.lock().await.active_sessions()
+        } else if let Some(path) = snap.health_path.as_deref() {
+            read_persisted_active_sessions(path)
+        } else {
+            Vec::new()
+        };
+        let bound_sessions = project_bound_sessions(&active_sessions);
         channels.push(serde_json::json!({
             "botId": snap.bot_id,
             "channelId": snap.bot_id,
             "platform": snap.platform,
             "pluginId": snap.plugin_id,
             "name": snap.name,
+            "agentId": snap.agent_id,
             "agentName": snap.agent_name,
             "status": status,
+            "defaultSessionId": snap.default_session_id,
+            "boundSessions": bound_sessions,
         }));
     }
 
     Json(serde_json::json!({ "ok": true, "channels": channels }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BindChannelSessionRequest {
+    channel_id: String,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    session_key: Option<String>,
+    #[serde(default)]
+    set_default: bool,
+    #[serde(default)]
+    clear_default: bool,
+}
+
+/// POST /api/im/bind-session — Rebind an IM channel peer to an existing Session, or update its defaultSessionId.
+async fn bind_channel_session_handler(
+    Json(req): Json<BindChannelSessionRequest>,
+) -> Json<serde_json::Value> {
+    let channel_id = req.channel_id.trim();
+    if channel_id.is_empty() {
+        return Json(serde_json::json!({
+            "ok": false,
+            "error": "channelId is required",
+        }));
+    }
+    let Some((agent_cfg, _channel_cfg)) = im::config_store::find_channel_owner_agent(channel_id)
+    else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "code": "CHANNEL_NOT_FOUND",
+            "error": format!("未找到渠道 '{channel_id}'"),
+        }));
+    };
+    let agent_id = agent_cfg.id.clone();
+    let workspace = std::path::PathBuf::from(&agent_cfg.resolved_workspace_path);
+
+    if req.clear_default {
+        if let Err(error) =
+            im::config_store::set_channel_default_session_id(&agent_id, channel_id, None)
+        {
+            return Json(serde_json::json!({ "ok": false, "error": error }));
+        }
+        if let Some(app_handle) = crate::logger::get_app_handle() {
+            let _ = app_handle.emit("app:config-changed", ());
+            let _ = app_handle.emit(
+                "agent:status-changed",
+                serde_json::json!({ "agentId": agent_id, "channelId": channel_id, "event": "config_updated" }),
+            );
+        }
+        return Json(serde_json::json!({
+            "ok": true,
+            "mode": "default",
+            "agentId": agent_id,
+            "channelId": channel_id,
+            "defaultSessionId": serde_json::Value::Null,
+        }));
+    }
+
+    let session_id = req
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(target_session_id) = session_id else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "error": "sessionId is required unless --clear-default is specified",
+        }));
+    };
+
+    if let Err(error) =
+        im::session_commands::validate_bindable_session_for_workspace(&workspace, target_session_id)
+    {
+        return Json(serde_json::json!({
+            "ok": false,
+            "code": "INVALID_TARGET_SESSION",
+            "error": error,
+        }));
+    }
+
+    let explicit_key = req
+        .session_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if req.set_default && explicit_key.is_none() {
+        if let Err(error) = im::config_store::set_channel_default_session_id(
+            &agent_id,
+            channel_id,
+            Some(target_session_id),
+        ) {
+            return Json(serde_json::json!({ "ok": false, "error": error }));
+        }
+        if let Some(app_handle) = crate::logger::get_app_handle() {
+            let _ = app_handle.emit("app:config-changed", ());
+            let _ = app_handle.emit(
+                "agent:status-changed",
+                serde_json::json!({ "agentId": agent_id, "channelId": channel_id, "event": "config_updated" }),
+            );
+        }
+        return Json(serde_json::json!({
+            "ok": true,
+            "mode": "default",
+            "agentId": agent_id,
+            "channelId": channel_id,
+            "defaultSessionId": target_session_id,
+        }));
+    }
+
+    let Some(agents) = get_agents() else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "error": "Agent state not available",
+        }));
+    };
+    let Some(sidecar_manager) = get_sidecar_state() else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "error": "Sidecar state not available",
+        }));
+    };
+
+    let resolved_session_key: String = if let Some(key) = explicit_key {
+        key.to_string()
+    } else {
+        let live_router = {
+            let agents_guard = agents.lock().await;
+            agents_guard
+                .get(&agent_id)
+                .and_then(|a| a.channels.get(channel_id))
+                .map(|ch| std::sync::Arc::clone(&ch.bot_instance.router))
+        };
+        let bound = if let Some(router) = live_router {
+            router.lock().await.active_sessions()
+        } else {
+            read_persisted_active_sessions(&im::health::agent_channel_health_path(
+                &agent_id, channel_id,
+            ))
+        };
+        match bound.len() {
+            0 => {
+                if let Err(error) = im::config_store::set_channel_default_session_id(
+                    &agent_id,
+                    channel_id,
+                    Some(target_session_id),
+                ) {
+                    return Json(serde_json::json!({ "ok": false, "error": error }));
+                }
+                if let Some(app_handle) = crate::logger::get_app_handle() {
+                    let _ = app_handle.emit("app:config-changed", ());
+                    let _ = app_handle.emit(
+                        "agent:status-changed",
+                        serde_json::json!({ "agentId": agent_id, "channelId": channel_id, "event": "config_updated" }),
+                    );
+                }
+                return Json(serde_json::json!({
+                    "ok": true,
+                    "mode": "default",
+                    "agentId": agent_id,
+                    "channelId": channel_id,
+                    "defaultSessionId": target_session_id,
+                    "message": "该渠道尚未建立活跃绑定，已设置为默认绑定对话（下次私聊首条消息生效）。",
+                }));
+            }
+            1 => bound[0].session_key.clone(),
+            _ => {
+                return Json(serde_json::json!({
+                    "ok": false,
+                    "code": "AMBIGUOUS_SESSION_KEY",
+                    "error": "该渠道存在多条已绑定对话，请使用 --session-key 指定要切换的会话键。",
+                    "boundSessions": project_bound_sessions(&bound),
+                }));
+            }
+        }
+    };
+
+    if req.set_default {
+        if let Err(error) = im::config_store::set_channel_default_session_id(
+            &agent_id,
+            channel_id,
+            Some(target_session_id),
+        ) {
+            return Json(serde_json::json!({ "ok": false, "error": error }));
+        }
+        if let Some(app_handle) = crate::logger::get_app_handle() {
+            let _ = app_handle.emit("app:config-changed", ());
+        }
+    }
+
+    let app_handle = crate::logger::get_app_handle();
+    match im::session_commands::rebind_channel_session(
+        app_handle,
+        agents,
+        sidecar_manager,
+        &agent_id,
+        channel_id,
+        &resolved_session_key,
+        Some(target_session_id),
+    )
+    .await
+    {
+        Ok(result) => Json(serde_json::json!({
+            "ok": true,
+            "mode": "rebind",
+            "agentId": result.agent_id,
+            "channelId": result.channel_id,
+            "sessionKey": result.session_key,
+            "sessionId": result.session_id,
+            "previousSessionId": result.previous_session_id,
+            "changed": result.changed,
+            "defaultSessionId": if req.set_default { Some(target_session_id) } else { None },
+        })),
+        Err(error) => Json(serde_json::json!({
+            "ok": false,
+            "error": error,
+        })),
+    }
 }
 
 async fn wake_bot_handler(Json(payload): Json<WakeRequest>) -> Json<serde_json::Value> {

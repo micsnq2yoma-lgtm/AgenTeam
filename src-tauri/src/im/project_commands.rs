@@ -133,7 +133,7 @@ pub(super) fn migrate_openclaw_state_dir(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ProjectMenu {
+pub(crate) struct ProjectMenu {
     pub source_agent_id: String,
     pub source_channel_id: String,
     pub options: Vec<SwitchableProjectInfo>,

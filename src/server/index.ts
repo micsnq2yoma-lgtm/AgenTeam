@@ -1631,6 +1631,10 @@ async function routeAdminApi(
       payload as Parameters<typeof api.handleImWake>[0],
     );
   if (route === 'im/channels') return await api.handleImChannels();
+  if (route === 'im/bind-session' || route === 'im/rebind-session')
+    return await api.handleImBindSession(
+      payload as Parameters<typeof api.handleImBindSession>[0],
+    );
 
   // Tool readme — progressive-disclosure helpers for external runtimes
   if (

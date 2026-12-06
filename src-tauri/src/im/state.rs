@@ -84,6 +84,24 @@ pub(crate) struct ImConsumerHandle {
 
 pub(crate) type ImConsumers = Arc<Mutex<HashMap<String, ImConsumerHandle>>>;
 
+/// Transient per-peer interactive slash-command menus (`/model`, `/project`, `/session`).
+/// Shared between the channel inbound loop and external rebind primitives so switching
+/// a peer's conversation from desktop/CLI clears stale menus immediately.
+#[derive(Default)]
+pub(crate) struct InteractionMenus {
+    pub(crate) model_menus: HashMap<String, model_commands::ModelMenu>,
+    pub(crate) project_menus: HashMap<String, project_commands::ProjectMenu>,
+    pub(crate) session_menus: HashMap<String, session_commands::SessionMenu>,
+}
+
+impl InteractionMenus {
+    pub(crate) fn clear_for_peer(&mut self, session_key: &str) {
+        self.model_menus.remove(session_key);
+        self.project_menus.remove(session_key);
+        self.session_menus.remove(session_key);
+    }
+}
+
 /// Admission boundary for model-bound work owned by one IM channel. Proxy
 /// reconnect closes the gate, waits for admitted work plus ReplyRouter slots
 /// to drain, then uses the normal channel lifecycle.
@@ -884,6 +902,8 @@ pub struct ImBotInstance {
     pub(crate) group_activation: Arc<tokio::sync::RwLock<GroupActivation>>,
     pub(crate) group_tools_deny: Arc<tokio::sync::RwLock<Vec<String>>>,
     pub(crate) group_history: Arc<Mutex<GroupHistoryBuffer>>,
+    /// Shared transient slash-command menus (`/model`, `/project`, `/session`).
+    pub(crate) interaction_menus: Arc<Mutex<InteractionMenus>>,
     // ===== Agent link (v0.1.41) =====
     /// Set after the bot is moved into an AgentInstance; the processing loop sees updates via Arc.
     pub(crate) agent_link: SharedAgentLink,

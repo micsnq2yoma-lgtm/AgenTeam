@@ -4,7 +4,7 @@ use super::*;
 use tauri::Manager;
 
 #[derive(Clone)]
-pub(super) struct ModelMenu {
+pub(crate) struct ModelMenu {
     pub session_id: Option<String>,
     pub snapshot_at: Option<String>,
     pub observation: Option<String>,
@@ -14,9 +14,8 @@ pub(super) struct ModelMenu {
 pub(super) fn management_command(text: &str) -> Option<&str> {
     let name = text.split_whitespace().next()?.split('@').next()?;
     match name {
-        "/new" | "/model" | "/project" | "/provider" | "/mode" | "/status" | "/help" | "/start" => {
-            Some(name)
-        }
+        "/new" | "/model" | "/project" | "/session" | "/provider" | "/mode" | "/status"
+        | "/help" | "/start" => Some(name),
         _ => None,
     }
 }
@@ -363,10 +362,15 @@ mod tests {
         assert_eq!(management_command("/project"), Some("/project"));
         assert_eq!(management_command("/project 2"), Some("/project"));
         assert_eq!(management_command("/project@my_bot 3"), Some("/project"));
+        assert_eq!(management_command("/session"), Some("/session"));
+        assert_eq!(management_command("/session 2"), Some("/session"));
+        assert_eq!(management_command("/session@my_bot 3"), Some("/session"));
+        assert_eq!(management_command("/sessionXYZ"), None);
         assert_eq!(management_command("/projectXYZ"), None);
         assert_eq!(management_command("/modelXYZ"), None);
         assert_eq!(management_command("please /model 2"), None);
         assert_eq!(management_command("please /project 2"), None);
+        assert_eq!(management_command("please /session 2"), None);
         assert_eq!(management_command("/start"), Some("/start"));
     }
 
@@ -631,14 +635,97 @@ pub(super) async fn ensure_peer_snapshot(
             return Err("无法确认旧会话状态，请稍后重试".to_string());
         }
     }
-    let target = super::team_ai::birth_for_peer(
-        &client,
-        manager,
-        &workspace.to_string_lossy(),
-        owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())),
-        session_key,
-    )
-    .await?;
+    let mut target_from_default: Option<String> = None;
+    if prior.is_none() {
+        if let Some((ref agent_id, ref channel_id)) = owner {
+            if let Some(default_id) = session_commands::resolve_default_session_for_new_private_peer(
+                agent_id,
+                channel_id,
+                &workspace,
+                session_key,
+                router,
+            )
+            .await
+            {
+                let check = client
+                    .get(format!(
+                        "http://127.0.0.1:{}/sessions/{}",
+                        global_port(manager)?,
+                        default_id
+                    ))
+                    .send()
+                    .await;
+                match check {
+                    Ok(resp) if resp.status().is_success() => {
+                        ulog_info!(
+                            "[im-session-binding] Binding new private peer {} to configured defaultSessionId={}",
+                            session_key,
+                            default_id
+                        );
+                        target_from_default = Some(default_id);
+                    }
+                    Ok(resp) => {
+                        ulog_warn!(
+                            "[im-session-binding] Configured defaultSessionId={} not ready (HTTP {}); falling back to new session for {}",
+                            default_id,
+                            resp.status(),
+                            session_key
+                        );
+                    }
+                    Err(err) => {
+                        ulog_warn!(
+                            "[im-session-binding] Failed to verify defaultSessionId={} ({}); falling back to new session for {}",
+                            default_id,
+                            err,
+                            session_key
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let mut target = if let Some(default_id) = target_from_default.clone() {
+        default_id
+    } else {
+        super::team_ai::birth_for_peer(
+            &client,
+            manager,
+            &workspace.to_string_lossy(),
+            owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())),
+            session_key,
+        )
+        .await?
+    };
+
+    // Guard against two concurrent private peers claiming the same defaultSessionId.
+    if target_from_default.is_some() {
+        let collision = {
+            let router_guard = router.lock().await;
+            let found = router_guard
+                .peer_sessions_iter()
+                .any(|p| p.session_key != session_key && p.session_id == target);
+            drop(router_guard);
+            found
+        };
+        if collision {
+            ulog_warn!(
+                "[im-session-binding] defaultSessionId={} claimed concurrently by another peer; falling back to new session for {}",
+                target,
+                session_key
+            );
+            target = super::team_ai::birth_for_peer(
+                &client,
+                manager,
+                &workspace.to_string_lossy(),
+                owner.as_ref().map(|(a, c)| (a.as_str(), c.as_str())),
+                session_key,
+            )
+            .await?;
+            target_from_default = None;
+        }
+    }
+
     let _projection = health.lock_active_sessions_projection().await;
     let mut router = router.lock().await;
     if router
@@ -648,6 +735,13 @@ pub(super) async fn ensure_peer_snapshot(
         != prior.as_ref().map(|p| p.session_id.as_str())
     {
         return Err("会话绑定已变化".to_string());
+    }
+    if target_from_default.is_some()
+        && router
+            .peer_sessions_iter()
+            .any(|p| p.session_key != session_key && p.session_id == target)
+    {
+        return Err("默认绑定对话已被其他聊天占用，请重试。".to_string());
     }
     let transition = router.stage_materialized_session_binding(session_key, &target);
     if let Err(error) = health

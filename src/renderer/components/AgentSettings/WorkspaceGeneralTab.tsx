@@ -126,6 +126,7 @@ export default function WorkspaceGeneralTab({
           {agent && (
             <AgentChannelsSection
               agent={agent}
+              workspacePath={project?.path ?? agentDir}
               status={status}
               onAgentChanged={handleAgentChanged}
               initialAddPlatform={initialAddChannelPlatform}

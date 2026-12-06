@@ -140,6 +140,8 @@ export interface ChannelConfig {
 
   // Runtime
   setupCompleted?: boolean;
+  /** Optional existing Product Session ID to bind on a new private peer's first message. */
+  defaultSessionId?: string;
 }
 
 /**

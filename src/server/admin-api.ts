@@ -4215,10 +4215,35 @@ channelId 表示 Bot 连接 ID，不是群聊 ID。已有绑定时只能使用�
 
 Full reference: agenteam im readme`,
 
+  'im/bind-session': `agenteam im bind-session — Bind or rebind an IM channel conversation to an existing Session
+
+Usage:
+  agenteam im bind-session --channel <channelId> --session <sessionId> [--session-key <sessionKey>] [--default] [--json]
+  agenteam im bind-session --channel <channelId> --clear-default [--json]
+  (Alias: agenteam im rebind-session)
+
+Options:
+  --channel <channelId>         IM channel ID (discover with \`agenteam im channels --json\`)
+  --session <sessionId>         Existing Product Session ID belonging to the channel's Agent
+                                (scheduled/automation sessions are rejected)
+  --session-key <sessionKey>    Exact peer conversation key when the channel has multiple bound chats
+  --default                     Set the channel's defaultSessionId for new private chats
+  --clear-default               Clear the channel's defaultSessionId (revert to creating new chats)
+  --json                        Machine-readable JSON output
+
+Behavior when --session-key is omitted (without --default/--clear-default):
+  - 1 bound conversation: rebinds that conversation in-place without restarting the bot.
+  - 0 bound conversations: sets the channel's defaultSessionId for the next private chat.
+  - >1 bound conversations: returns AMBIGUOUS_SESSION_KEY listing available sessionKeys.`,
+
+  'im/rebind-session': `Alias for \`agenteam im bind-session\`. Run \`agenteam im bind-session --help\`.`,
+
   im: `agenteam im — IM Bot capabilities (run 'agenteam im readme' for long-form docs)
 
 Commands:
-  channels                            Discover Agent connections, target types and default target
+  channels                            Discover Agent connections, defaultSessionId, boundSessions and target types
+  bind-session --channel <id> --session <sid> [--session-key <key>] [--default]
+                                      Bind/rebind a channel conversation to an existing Session (alias: rebind-session)
   send-message --input-file <path> | --input-json <json>
                                       Send text and/or local attachments; - reads stdin
   send-media --file <path> [--caption <text>]
@@ -6446,6 +6471,58 @@ export async function handleImSendMessage(payload: unknown): Promise<AdminRespon
 /** Published compatibility alias. Resolution, validation and transport are shared. */
 export async function handleImSendMedia(payload: { filePath?: string; caption?: string }): Promise<AdminResponse> {
   return handleImSendMessage({ attachments: [{ path: payload.filePath, caption: payload.caption }] });
+}
+
+export async function handleImBindSession(payload: {
+  channelId?: string;
+  sessionId?: string;
+  sessionKey?: string;
+  setDefault?: boolean;
+  clearDefault?: boolean;
+}): Promise<AdminResponse> {
+  const channelId = typeof payload.channelId === 'string' ? payload.channelId.trim() : '';
+  if (!channelId) {
+    return {
+      success: false,
+      error: 'Missing required --channel <channelId>. Discover channels with `agenteam im channels --json`.',
+    };
+  }
+  const clearDefault = payload.clearDefault === true;
+  const setDefault = payload.setDefault === true;
+  const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+  const sessionKey = typeof payload.sessionKey === 'string' ? payload.sessionKey.trim() : '';
+  if (!clearDefault && !sessionId) {
+    return {
+      success: false,
+      error: 'Missing required --session <sessionId> (or pass --clear-default).',
+    };
+  }
+  const resp = await managementApi('/api/im/bind-session', 'POST', {
+    channelId,
+    ...(sessionId ? { sessionId } : {}),
+    ...(sessionKey ? { sessionKey } : {}),
+    ...(setDefault ? { setDefault: true } : {}),
+    ...(clearDefault ? { clearDefault: true } : {}),
+  });
+  if (!resp.ok) {
+    return {
+      success: false,
+      error: String(resp.error ?? 'Failed to bind channel session'),
+      ...(resp.code || resp.boundSessions
+        ? {
+            data: {
+              ...(resp.code ? { code: resp.code } : {}),
+              ...(resp.boundSessions ? { boundSessions: resp.boundSessions } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+  return {
+    success: true,
+    data: resp,
+    ...(typeof resp.message === 'string' ? { hint: resp.message } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------

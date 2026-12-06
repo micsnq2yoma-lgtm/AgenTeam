@@ -5,7 +5,10 @@ import ChannelDetailView from './ChannelDetailView';
 import BindCodePanel from '../../ImSettings/components/BindCodePanel';
 import BindQrPanel from '../../ImSettings/components/BindQrPanel';
 
-vi.mock('@/hooks/useTaskCenterData', () => ({ usePassiveSessionMetadata: () => ({ title: 'fixture title' }) }));
+vi.mock('@/hooks/useTaskCenterData', () => ({
+  usePassiveSessionMetadata: () => ({ title: 'fixture title' }),
+  usePassiveWorkspaceSessions: () => ({ sessions: [] }),
+}));
 const mocks = vi.hoisted(() => ({ tauri: false, invoke: vi.fn(), mutate: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), invoke: mocks.invoke }));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));

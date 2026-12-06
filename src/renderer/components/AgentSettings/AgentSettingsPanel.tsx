@@ -82,7 +82,7 @@ export default function AgentSettingsPanel({ agentId }: AgentSettingsPanelProps)
 
       {/* Channels */}
       <div className="border-b border-[var(--line)] pb-6 pt-6">
-        <AgentChannelsSection agent={agent} status={status} onAgentChanged={handleAgentChanged} />
+        <AgentChannelsSection agent={agent} workspacePath={workspacePath} status={status} onAgentChanged={handleAgentChanged} />
       </div>
 
       {/* MCP Tools */}

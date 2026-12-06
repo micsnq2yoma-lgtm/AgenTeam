@@ -105,3 +105,40 @@ export async function detachChannelSession(args: DetachChannelSessionArgs): Prom
         sessionId: args.sessionId,
     });
 }
+
+export interface RebindChannelSessionArgs {
+    agentId: string;
+    channelId: string;
+    sessionKey: string;
+    /** Target existing Product Session ID, or null/undefined to create a fresh Session. */
+    targetSessionId?: string | null;
+}
+
+export interface RebindChannelSessionResult {
+    ok: boolean;
+    agentId: string;
+    channelId: string;
+    sessionKey: string;
+    sessionId: string;
+    previousSessionId?: string;
+    changed: boolean;
+}
+
+/**
+ * Atomically rebind an IM channel peer to another existing Product Session (or a fresh Session)
+ * without restarting the bot.
+ */
+export async function rebindChannelSession(
+    args: RebindChannelSessionArgs,
+): Promise<RebindChannelSessionResult> {
+    if (!isTauriEnvironment()) {
+        throw new Error('Rebind channel session is only available in Tauri environment');
+    }
+    const invoke = await getInvoke();
+    return invoke<RebindChannelSessionResult>('cmd_rebind_agent_channel_session', {
+        agentId: args.agentId,
+        channelId: args.channelId,
+        sessionKey: args.sessionKey,
+        targetSessionId: args.targetSessionId ?? null,
+    });
+}

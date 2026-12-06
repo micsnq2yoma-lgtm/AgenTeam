@@ -1124,6 +1124,8 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
                     })?;
                     let health_state = ch.bot_instance.health.get_state().await;
                     let active_sessions = ch.bot_instance.router.lock().await.active_sessions();
+                    let default_session_id =
+                        config_store::read_channel_default_session_id(&agentId, &channelId);
                     return Ok(ChannelStatus {
                         channel_id: channelId,
                         channel_type: ch.bot_instance.config.platform.clone(),
@@ -1138,6 +1140,7 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
                         buffered_messages: health_state.buffered_messages,
                         bind_url: None,
                         bind_code: Some(ch.bot_instance.bind_code.clone()),
+                        default_session_id,
                     });
                 }
             }
@@ -1311,6 +1314,7 @@ pub(super) async fn start_agent_channel_with_lock_held<R: Runtime>(
         buffered_messages: bot_status.buffered_messages,
         bind_url: bot_status.bind_url,
         bind_code: bot_status.bind_code,
+        default_session_id: channelConfig.default_session_id,
     };
 
     let _ = app_handle.emit(
@@ -1389,6 +1393,7 @@ struct ChannelStatusRef {
     router: Arc<Mutex<SessionRouter>>,
     started_at: Instant,
     bind_code: String,
+    default_session_id: Option<String>,
 }
 
 /// Collect channel status from pre-cloned refs (no Mutex held).
@@ -1412,6 +1417,7 @@ async fn collect_channel_statuses(refs: Vec<ChannelStatusRef>) -> Vec<ChannelSta
             buffered_messages: health_state.buffered_messages,
             bind_url: None,
             bind_code: Some(r.bind_code),
+            default_session_id: r.default_session_id,
         });
     }
     out
@@ -1454,6 +1460,7 @@ pub(super) fn configured_channel_status_from_state(
         buffered_messages: health_state.buffered_messages,
         bind_url: None,
         bind_code: None,
+        default_session_id: channel_cfg.default_session_id.clone(),
     })
 }
 
@@ -1516,6 +1523,7 @@ pub async fn cmd_agent_channel_status(
     agentId: String,
     channelId: String,
 ) -> Result<Option<ChannelStatus>, String> {
+    let default_session_id = config_store::read_channel_default_session_id(&agentId, &channelId);
     let snapshot = {
         let agents_guard = agentState.lock().await;
         agents_guard.get(&agentId).and_then(|agent| {
@@ -1531,6 +1539,7 @@ pub async fn cmd_agent_channel_status(
                     router: Arc::clone(&ch_inst.bot_instance.router),
                     started_at: ch_inst.bot_instance.started_at,
                     bind_code: ch_inst.bot_instance.bind_code.clone(),
+                    default_session_id: default_session_id.clone(),
                 })
         })
     }; // agents_guard dropped
@@ -1584,6 +1593,12 @@ pub async fn cmd_agent_status(
                     router: Arc::clone(&ch_inst.bot_instance.router),
                     started_at: ch_inst.bot_instance.started_at,
                     bind_code: ch_inst.bot_instance.bind_code.clone(),
+                    default_session_id: disk_agent.and_then(|a| {
+                        a.channels
+                            .iter()
+                            .find(|c| c.id == *ch_id)
+                            .and_then(|c| c.default_session_id.clone())
+                    }),
                 })
                 .collect();
             (
@@ -1655,6 +1670,14 @@ pub async fn cmd_all_agents_status(
                         router: Arc::clone(&ch_inst.bot_instance.router),
                         started_at: ch_inst.bot_instance.started_at,
                         bind_code: ch_inst.bot_instance.bind_code.clone(),
+                        default_session_id: agent_config_by_id
+                            .get(agent_id.as_str())
+                            .and_then(|a| {
+                                a.channels
+                                    .iter()
+                                    .find(|c| c.id == *ch_id)
+                                    .and_then(|c| c.default_session_id.clone())
+                            }),
                     })
                     .collect();
                 (

@@ -153,7 +153,8 @@ export function parseArgs(args: string[]): { positional: string[]; flags: Record
         key === 'all' ||
         key === 'wait' ||
         key === 'apply' ||
-        (positional[0] === 'mail' && key === 'unseen')
+        (positional[0] === 'mail' && key === 'unseen') ||
+        (positional[0] === 'im' && (key === 'default' || key === 'clear-default'))
       ) {
         if (key === 'unseen' && inlineValue !== undefined) {
           flags.unseenInvalidValue = inlineValue;
@@ -416,7 +417,7 @@ Commands:
   task      Manage Task Center and scheduled automation tasks
   record    Manage unified text and audio Records (list/create)
   thought   Legacy compatibility alias for text Record list/create
-  im        Channel messages and local attachments (send-message)
+  im        Channel messages, session bindings and attachments (channels, bind-session, send-message)
   session   Discover, start, message, and observe Agent execution contexts
   widget    Generative UI widget design guidelines (readme)
   plugin    Manage OpenClaw channel plugins (IM npm-packaged adapters)
@@ -1301,6 +1302,49 @@ export function printResult(
     console.log(`  target: ${result.targetSessionId ?? '(unknown)'}`);
     console.log(`  state:  ${result.targetStateAtRegistration ?? 'unknown'}`);
     console.log('  result: AgenTeam will push a <agenteam-session-event type="watch.completed"> block when the target finishes.');
+    return;
+  }
+  if (group === 'im' && action === 'channels') {
+    const data = (result.data as Record<string, unknown> | undefined) ?? {};
+    const channels = Array.isArray(data.channels) ? (data.channels as Array<Record<string, unknown>>) : [];
+    if (channels.length === 0) {
+      console.log('No IM channels configured.');
+    } else {
+      for (const ch of channels) {
+        const id = String(ch.channelId ?? ch.botId ?? '?');
+        const platform = String(ch.platform ?? ch.pluginId ?? 'unknown');
+        const name = ch.name ? ` (${String(ch.name)})` : '';
+        const status = ch.status ? ` [${String(ch.status)}]` : '';
+        const agent = ch.agentName ? ` · Agent: ${String(ch.agentName)}` : '';
+        console.log(`${id}  ${platform}${name}${status}${agent}`);
+        if (ch.defaultSessionId) {
+          console.log(`  defaultSessionId: ${String(ch.defaultSessionId)}`);
+        }
+        const bound = Array.isArray(ch.boundSessions) ? (ch.boundSessions as Array<Record<string, unknown>>) : [];
+        if (bound.length > 0) {
+          for (const b of bound) {
+            const kind = String(b.chatType ?? b.sourceType ?? 'private');
+            const label = b.sourceDisplayName ? ` (${String(b.sourceDisplayName)})` : '';
+            console.log(`  bound [${kind}${label}]: ${String(b.sessionKey ?? '')} -> ${String(b.sessionId ?? '')}`);
+          }
+        }
+      }
+    }
+    if (result.hint) console.log(`\n${result.hint}`);
+    return;
+  }
+  if (group === 'im' && (action === 'bind-session' || action === 'rebind-session')) {
+    const data = (result.data as Record<string, unknown> | undefined) ?? {};
+    if (data.mode === 'default') {
+      const target = data.defaultSessionId ? String(data.defaultSessionId) : '(cleared)';
+      console.log(`✓ Updated default session binding for channel ${String(data.channelId ?? '')}: ${target}`);
+    } else {
+      console.log(`✓ Rebound channel ${String(data.channelId ?? '')} (${String(data.sessionKey ?? '')}) -> ${String(data.sessionId ?? '')}`);
+      if (data.previousSessionId) {
+        console.log(`  previous: ${String(data.previousSessionId)}`);
+      }
+    }
+    if (result.hint) console.log(`  ${result.hint}`);
     return;
   }
   if (group === 'help') {
@@ -3323,7 +3367,7 @@ const PUBLISHED_ADMIN_ROUTES = new Set([
   'cron/list', 'cron/add', 'cron/start', 'cron/run-now', 'cron/stop', 'cron/remove', 'cron/update', 'cron/runs',
   'cron/status', 'cron/exit',
   'goal/get', 'goal/create', 'goal/update',
-  'im/send-media', 'im/send-message', 'im/wake', 'im/channels',
+  'im/send-media', 'im/send-message', 'im/wake', 'im/channels', 'im/bind-session', 'im/rebind-session',
   'readme/task', 'readme/cron', 'readme/im', 'readme/widget', 'readme/thought',
   'plugin/list', 'plugin/install', 'plugin/remove',
   'cc-plugin/list', 'cc-plugin/show', 'cc-plugin/install', 'cc-plugin/uninstall', 'cc-plugin/enable', 'cc-plugin/disable',
@@ -4645,6 +4689,15 @@ export function buildRequestBody(
     }
     if (action === 'channels') {
       return {};
+    }
+    if (action === 'bind-session' || action === 'rebind-session') {
+      return {
+        channelId: flags.channel ?? flags.channelId ?? flags.botId,
+        sessionId: flags.session ?? flags.sessionId,
+        sessionKey: flags.sessionKey,
+        setDefault: flags.default === true || flags.setDefault === true,
+        clearDefault: flags.clearDefault === true,
+      };
     }
     if (action === 'readme') {
       return {};
