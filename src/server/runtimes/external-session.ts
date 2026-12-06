@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
 import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
@@ -4270,14 +4271,31 @@ async function _doStartExternalSession(options: {
     ),
   });
 
+  const externalSkillAdmission =
+    options.skillAdmission ??
+    buildCurrentExternalSkillAdmission(options.workspacePath);
+  const antigravitySkillIndex =
+    runtimeType === 'antigravity'
+      ? externalSkillAdmission.globalSkillInventory.projectableEntries.map((entry) => ({
+          name: entry.name,
+          description: entry.description,
+          skillMdPath: join(externalSkillAdmission.globalSkillInventory.rootPath, entry.folderName, 'SKILL.md'),
+        }))
+      : undefined;
+
   // Cross-runtime workspace protocol: append workspace instruction files
   // so external runtimes receive the same project context as the builtin SDK.
   //   - Codex: only .claude/rules/*.md (CLAUDE.md is loaded natively via -c flag)
+  //   - Antigravity: CLAUDE.md + .claude/rules/*.md + `<agenteam-skills>` index
   //   - Claude Code: no injection needed (reads CLAUDE.md natively)
   const workspaceInstructions =
     runtimeType === 'codex'
       ? resolveCodexWorkspaceInstructions(options.workspacePath)
-      : runtimeType === 'antigravity' ? resolveAntigravityWorkspaceInstructions(options.workspacePath) : '';
+      : runtimeType === 'antigravity'
+        ? resolveAntigravityWorkspaceInstructions(options.workspacePath, {
+            skills: antigravitySkillIndex,
+          })
+        : '';
   if (workspaceInstructions) {
     console.log(
       `[external-session] Injecting workspace instructions for ${runtimeType} (${workspaceInstructions.length} bytes)`,
@@ -4338,9 +4356,6 @@ async function _doStartExternalSession(options: {
         }).mcpServers)
       : undefined;
   if (acpConfig?.selectedMcpServerIds) antigravityMcpIds = [...acpConfig.selectedMcpServerIds];
-  const externalSkillAdmission =
-    options.skillAdmission ??
-    buildCurrentExternalSkillAdmission(options.workspacePath);
   let managedCodexExtensionSnapshot =
     runtimeType === 'codex' && runtimeSource === 'managed-provider'
       ? buildCurrentManagedCodexExtensionSnapshot({

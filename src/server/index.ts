@@ -173,6 +173,10 @@ import {
   getPluginDetail,
   PluginStoreError,
 } from './plugins/store';
+import {
+  listLiveUnifiedPlugins,
+  mutateLiveUnifiedPlugin,
+} from './plugins/unified-registry';
 import { shouldLogHttpRequest } from './http-log-policy';
 
 /**
@@ -8201,6 +8205,75 @@ async function main() {
       // collapse to a single keyword segment so there's no `/:id` wildcard
       // collision. Detail-by-id intentionally uses a query parameter for the
       // same reason — keeps route matching unambiguous.
+
+      // GET /api/plugins/unified - unified plugin list or single detail (?id=...)
+      if (pathname === '/api/plugins/unified' && request.method === 'GET') {
+        try {
+          const agentId = url.searchParams.get('agentId') || undefined;
+          const workspacePath = url.searchParams.get('workspacePath') || undefined;
+          const includeUnsupportedPlatforms = url.searchParams.get('includeUnsupported') === 'true';
+          const detailId = url.searchParams.get('id') || undefined;
+          const plugins = listLiveUnifiedPlugins({
+            agentId,
+            workspacePath,
+            includeUnsupportedPlatforms,
+          });
+          if (detailId) {
+            const plugin = plugins.find((item) => item.id === detailId);
+            if (!plugin) {
+              return jsonResponse({ success: false, error: `Plugin not found: ${detailId}` }, 404);
+            }
+            return jsonResponse({ success: true, plugin, platform: process.platform });
+          }
+          return jsonResponse({ success: true, plugins, platform: process.platform });
+        } catch (error) {
+          console.error('[api/plugins/unified] Error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to list unified plugins',
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/plugins/unified/toggle - global/project toggle or AgenTeam feature toggle
+      if (pathname === '/api/plugins/unified/toggle' && request.method === 'POST') {
+        try {
+          const body = (await request.json()) as {
+            pluginId?: unknown;
+            enabled?: unknown;
+            featureId?: unknown;
+            scope?: unknown;
+            agentId?: unknown;
+          };
+          if (typeof body.pluginId !== 'string' || typeof body.enabled !== 'boolean') {
+            return jsonResponse(
+              { success: false, error: 'pluginId (string) and enabled (boolean) are required' },
+              400,
+            );
+          }
+          const scope = body.scope === 'project' ? 'project' : 'global';
+          const result = await mutateLiveUnifiedPlugin({
+            pluginId: body.pluginId,
+            enabled: body.enabled,
+            featureId: typeof body.featureId === 'string' ? body.featureId : undefined,
+            scope,
+            agentId: typeof body.agentId === 'string' ? body.agentId : undefined,
+          });
+          return jsonResponse(result, result.success ? 200 : 400);
+        } catch (error) {
+          console.error('[api/plugins/unified/toggle] Error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to update unified plugin',
+            },
+            500,
+          );
+        }
+      }
 
       // GET /api/plugin/list - list installed plugins with status
       if (pathname === '/api/cc-plugin/list' && request.method === 'GET') {

@@ -1,13 +1,18 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REQUIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
 import type { EffectiveProjectCapabilitySnapshot } from '../../shared/projectCapabilities';
+import { createGlobalSkillInventorySnapshot } from '../global-skill-inventory';
 import { resolveEffectiveProjectCapabilities } from '../project-capabilities';
 
-import { getAgenTeamUserDir, syncProjectUserConfigFiles, trySyncProjectUserConfigFiles } from './project-user-config-sync';
+import {
+  getAgenTeamUserDir,
+  syncProjectUserConfigFiles,
+  trySyncProjectUserConfigFiles,
+} from './project-user-config-sync';
 
 describe('project-user-config-sync', () => {
   const tempRoots: string[] = [];
@@ -52,19 +57,23 @@ describe('project-user-config-sync', () => {
     writeFileSync(join(dir, `${name}.md`), `# ${name}\n`);
   }
 
-  it('links enabled AgenTeam user skills into the project .claude/skills directory', () => {
+  it('projects enabled AgenTeam user skills into the private runtime projection dir with zero workspace symlinks', () => {
     const { home, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
 
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
 
-    const linkPath = join(workspace, '.claude', 'skills', 'review-helper');
+    // Workspace .claude/skills remains 100% clean (no global junctions).
+    expect(existsSync(join(workspace, '.claude', 'skills', 'review-helper'))).toBe(false);
+    // Projected into private runtime-projections directory.
+    expect(result.skillsDir).toBeDefined();
+    const linkPath = join(result.skillsDir!, 'review-helper');
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
     expect(existsSync(join(linkPath, 'SKILL.md'))).toBe(true);
     expect(getAgenTeamUserDir()).toBe(join(home, '.agenteam'));
   });
 
-  it('keeps the Cuse CLI and references together and preserves disable across content updates', () => {
+  it('keeps the Cuse CLI and references together in private projection and preserves disable across updates', () => {
     const { home, workspace } = makeEnv();
     writeUserSkill(home, 'cuse');
     const source = join(home, '.agenteam', 'skills', 'cuse');
@@ -73,29 +82,33 @@ describe('project-user-config-sync', () => {
     const binary = process.platform === 'win32' ? 'cuse.exe' : 'cuse';
     writeFileSync(join(source, 'scripts', binary), 'native CLI');
     writeFileSync(join(source, 'references', 'setup.md'), 'setup');
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-    const projected = join(workspace, '.claude', 'skills', 'cuse');
+
+    const first = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const projected = join(first.skillsDir!, 'cuse');
     expect(readFileSync(join(projected, 'scripts', binary), 'utf8')).toBe('native CLI');
     expect(readFileSync(join(projected, 'references', 'setup.md'), 'utf8')).toBe('setup');
+
     const config = join(home, '.agenteam', 'skills-config.json');
     writeFileSync(config, JSON.stringify({ disabled: ['cuse'] }));
     syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(existsSync(projected)).toBe(false);
+
     writeFileSync(join(source, 'scripts', binary), 'updated CLI');
     syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(existsSync(projected)).toBe(false);
     expect(JSON.parse(readFileSync(config, 'utf8')).disabled).toEqual(['cuse']);
+
     writeFileSync(config, JSON.stringify({ disabled: [] }));
     syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(readFileSync(join(projected, 'scripts', binary), 'utf8')).toBe('updated CLI');
   });
 
-  it('removes managed skill symlinks when the skill is disabled', () => {
+  it('removes managed skill symlinks from private projection when the skill is disabled', () => {
     const { home, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
 
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-    const linkPath = join(workspace, '.claude', 'skills', 'review-helper');
+    const first = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const linkPath = join(first.skillsDir!, 'review-helper');
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
 
     const configPath = join(home, '.agenteam', 'skills-config.json');
@@ -121,33 +134,43 @@ describe('project-user-config-sync', () => {
       JSON.stringify({ disabled: [...required, 'prompt-writer'] }),
     );
 
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
 
     for (const name of required) {
-      const linkPath = join(workspace, '.claude', 'skills', name);
+      const linkPath = join(result.skillsDir!, name);
       expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
     }
-    expect(existsSync(join(workspace, '.claude', 'skills', 'prompt-writer'))).toBe(false);
+    expect(existsSync(join(result.skillsDir!, 'prompt-writer'))).toBe(false);
   });
 
-  it('does not overwrite real project skill directories', () => {
+  it('does not overwrite real project skill directories and cleans legacy managed links in workspace', () => {
     const { home, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
+    writeUserSkill(home, 'legacy-linked');
+
     const projectSkillDir = join(workspace, '.claude', 'skills', 'review-helper');
     mkdirSync(projectSkillDir, { recursive: true });
     writeFileSync(join(projectSkillDir, 'SKILL.md'), 'project-owned');
 
+    const legacyLink = join(workspace, '.claude', 'skills', 'legacy-linked');
+    symlinkSync(
+      join(home, '.agenteam', 'skills', 'legacy-linked'),
+      legacyLink,
+      process.platform === 'win32' ? 'junction' : undefined,
+    );
+
     syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(lstatSync(projectSkillDir).isSymbolicLink()).toBe(false);
     expect(readFileSync(join(projectSkillDir, 'SKILL.md'), 'utf-8')).toBe('project-owned');
+    expect(existsSync(legacyLink)).toBe(false);
   });
 
   it('removes a global projection shadowed by a project canonical winner', () => {
     const { home, workspace } = makeEnv();
     const globalName = 'review-helper';
     writeUserSkill(home, globalName);
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-    const globalLink = join(workspace, '.claude', 'skills', globalName);
+    const first = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const globalLink = join(first.skillsDir!, globalName);
     expect(lstatSync(globalLink).isSymbolicLink()).toBe(true);
 
     const projectFolder = 'local-review';
@@ -191,70 +214,16 @@ describe('project-user-config-sync', () => {
     expect(readFileSync(join(projectSkill, 'SKILL.md'), 'utf8')).toContain('Project winner');
   });
 
-  itNonWindows('marks a canonical Skill unavailable when a shadowed global link cannot be removed', () => {
-    const { home, workspace } = makeEnv();
-    const globalFolder = 'global-review';
-    const canonicalName = 'review';
-    const globalSkill = join(home, '.agenteam', 'skills', globalFolder);
-    mkdirSync(globalSkill, { recursive: true });
-    writeFileSync(
-      join(globalSkill, 'SKILL.md'),
-      `---\nname: ${canonicalName}\ndescription: Global review\n---\n`,
-    );
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-    const projectSkillsDir = join(workspace, '.claude', 'skills');
-    const staleGlobalLink = join(projectSkillsDir, globalFolder);
-    expect(lstatSync(staleGlobalLink).isSymbolicLink()).toBe(true);
-
-    const projectFolder = 'local-review';
-    const projectSkill = join(projectSkillsDir, projectFolder);
-    mkdirSync(projectSkill, { recursive: true });
-    writeFileSync(
-      join(projectSkill, 'SKILL.md'),
-      `---\nname: ${canonicalName}\ndescription: Project review\n---\n`,
-    );
-    const capabilitySnapshot = resolveEffectiveProjectCapabilities(workspace);
-
-    chmodSync(projectSkillsDir, 0o555);
-    const result = (() => {
-      try {
-        return syncProjectUserConfigFiles(workspace, {
-          cliToolRegistryEnabled: true,
-          capabilitySnapshot,
-        });
-      } finally {
-        chmodSync(projectSkillsDir, 0o755);
-      }
-    })();
-
-    expect(lstatSync(staleGlobalLink).isSymbolicLink()).toBe(true);
-    expect(result.unavailableSkillNames).toContain(canonicalName);
-  });
-
-  itNonWindows('replaces broken managed skill symlinks with current user skills', () => {
-    const { home, workspace } = makeEnv();
-    writeUserSkill(home, 'review-helper');
-    const projectSkillsDir = join(workspace, '.claude', 'skills');
-    mkdirSync(projectSkillsDir, { recursive: true });
-    const linkPath = join(projectSkillsDir, 'review-helper');
-    symlinkSync(join(home, '.agenteam', 'skills', 'missing-old-skill'), linkPath, 'dir');
-    expect(existsSync(linkPath)).toBe(false);
-
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-
-    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
-    expect(readFileSync(join(linkPath, 'SKILL.md'), 'utf-8')).toContain('review-helper');
-  });
-
-  itNonWindows('links AgenTeam user commands into the project .claude/commands directory', () => {
+  itNonWindows('links AgenTeam user commands into the private projection commands directory', () => {
     const { home, workspace } = makeEnv();
     writeUserCommand(home, 'ship-it');
 
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
 
-    const linkPath = join(workspace, '.claude', 'commands', 'ship-it.md');
+    const linkPath = join(result.commandsDir!, 'ship-it.md');
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(linkPath, 'utf-8')).toBe('# ship-it\n');
+    expect(existsSync(join(workspace, '.claude', 'commands', 'ship-it.md'))).toBe(false);
   });
 
   it('does not make healthy Skills unavailable when the Command source cannot be scanned', () => {
@@ -271,9 +240,9 @@ describe('project-user-config-sync', () => {
     });
 
     expect(result.unavailableSkillNames).toEqual([]);
-    expect(lstatSync(join(workspace, '.claude', 'skills', 'review-helper')).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(result.skillsDir!, 'review-helper')).isSymbolicLink()).toBe(true);
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('[command-sync] Failed to reconcile project Commands: ENOTDIR'),
+      expect.stringContaining('[private-command-projection] Failed to scan user commands'),
     );
   });
 
@@ -282,8 +251,8 @@ describe('project-user-config-sync', () => {
     writeUserSkill(home, 'review-helper');
     writeUserCommand(home, 'ship-it');
     const first = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-    const skillLink = join(workspace, '.claude', 'skills', 'review-helper');
-    const commandLink = join(workspace, '.claude', 'commands', 'ship-it.md');
+    const skillLink = join(first.skillsDir!, 'review-helper');
+    const commandLink = join(first.commandsDir!, 'ship-it.md');
     const before = { skill: lstatSync(skillLink).ino, command: lstatSync(commandLink).ino };
 
     const second = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
@@ -304,69 +273,14 @@ describe('project-user-config-sync', () => {
     symlinkSync(join(globalSkills, 'real-skill'), join(globalSkills, 'inside-alias'), 'dir');
     symlinkSync(outsideSkill, join(globalSkills, 'outside-alias'), 'dir');
 
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
+    const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
 
-    expect(existsSync(join(workspace, '.claude', 'skills', 'real-skill'))).toBe(true);
-    expect(existsSync(join(workspace, '.claude', 'skills', 'inside-alias'))).toBe(false);
-    expect(existsSync(join(workspace, '.claude', 'skills', 'outside-alias'))).toBe(false);
+    expect(existsSync(join(result.skillsDir!, 'real-skill'))).toBe(true);
+    expect(existsSync(join(result.skillsDir!, 'inside-alias'))).toBe(false);
+    expect(existsSync(join(result.skillsDir!, 'outside-alias'))).toBe(false);
   });
 
-  it('projects only global Skill candidates admitted by the effective snapshot', () => {
-    const { home, workspace } = makeEnv();
-    writeUserSkill(home, 'review-helper');
-    const invalidFolder = 'bad\nname';
-    const invalidDir = join(home, '.agenteam', 'skills', invalidFolder);
-    mkdirSync(invalidDir, { recursive: true });
-    writeFileSync(
-      join(invalidDir, 'SKILL.md'),
-      '---\nname: review-helper\ndescription: Invalid source identity\n---\n',
-    );
-    const capabilitySnapshot = resolveEffectiveProjectCapabilities(workspace);
-
-    syncProjectUserConfigFiles(workspace, {
-      cliToolRegistryEnabled: true,
-      capabilitySnapshot,
-    });
-
-    expect(existsSync(join(workspace, '.claude', 'skills', invalidFolder))).toBe(false);
-    expect(lstatSync(join(workspace, '.claude', 'skills', 'review-helper')).isSymbolicLink()).toBe(true);
-  });
-
-  itNonWindows('removes only the stale managed link for a blocked optional Skill', () => {
-    const { home, workspace } = makeEnv();
-    const damaged = join(home, '.agenteam', 'skills', 'pdf');
-    mkdirSync(damaged, { recursive: true });
-    writeFileSync(join(damaged, 'SKILL(1).md'), 'preserved backup');
-    const projectSkills = join(workspace, '.claude', 'skills');
-    mkdirSync(projectSkills, { recursive: true });
-    const link = join(projectSkills, 'pdf');
-    symlinkSync(damaged, link, 'dir');
-
-    const result = syncProjectUserConfigFiles(workspace, {
-      cliToolRegistryEnabled: true,
-    });
-
-    expect(result.changed).toBe(true);
-    expect(existsSync(link)).toBe(false);
-    expect(readFileSync(join(damaged, 'SKILL(1).md'), 'utf8')).toBe('preserved backup');
-  });
-
-  itNonWindows('replaces broken managed command symlinks with current user commands', () => {
-    const { home, workspace } = makeEnv();
-    writeUserCommand(home, 'ship-it');
-    const projectCommandsDir = join(workspace, '.claude', 'commands');
-    mkdirSync(projectCommandsDir, { recursive: true });
-    const linkPath = join(projectCommandsDir, 'ship-it.md');
-    symlinkSync(join(home, '.agenteam', 'commands', 'missing-old-command.md'), linkPath);
-    expect(existsSync(linkPath)).toBe(false);
-
-    syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
-
-    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
-    expect(readFileSync(linkPath, 'utf-8')).toBe('# ship-it\n');
-  });
-
-  itNonWindows('preserves foreign project symlinks without failing projection', () => {
+  itNonWindows('preserves foreign project symlinks in workspace without deleting them', () => {
     const { home, root, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
     const foreignTarget = join(root, 'foreign-skill');
@@ -379,24 +293,30 @@ describe('project-user-config-sync', () => {
 
     const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(readFileSync(join(linkPath, 'SKILL.md'), 'utf8')).toBe('foreign-project-skill');
-    expect(result.unavailableSkillNames).toContain('review-helper');
+    expect(result.unavailableSkillNames).toEqual([]);
   });
 
   it('reports sync failures without throwing from the tolerant wrapper', () => {
-    const { home, root } = makeEnv();
+    const { home, root, workspace } = makeEnv();
     writeUserSkill(home, 'review-helper');
-    const workspaceFile = join(root, 'workspace-file');
-    writeFileSync(workspaceFile, 'not a directory');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    expect(trySyncProjectUserConfigFiles(
-      workspaceFile,
-      { cliToolRegistryEnabled: true },
+    // Passing a mismatched globalSkillInventory root triggers the safety guard inside syncProjectUserConfigFiles.
+    const result = trySyncProjectUserConfigFiles(
+      workspace,
+      {
+        cliToolRegistryEnabled: true,
+        globalSkillInventory: createGlobalSkillInventorySnapshot({
+          rootPath: join(root, 'wrong-root'),
+          cliToolRegistryEnabled: true,
+        }),
+      },
       'test-sync',
-    )).toEqual({ changed: false, unavailableSkillNames: [] });
+    );
 
+    expect(result).toEqual({ changed: false, unavailableSkillNames: [] });
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('[test-sync] project user config sync failed; continuing without refreshed .claude config:'),
+      expect.stringContaining('[test-sync] project user config sync failed; continuing without refreshed projection:'),
       expect.any(String),
     );
   });

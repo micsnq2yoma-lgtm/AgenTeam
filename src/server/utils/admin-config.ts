@@ -219,6 +219,7 @@ export interface AgentConfigSlim {
   /** PRD 0.2.17 — plugins this Agent enables (subset of globally-visible). */
   enabledPluginIds?: string[];
   enabledOfficialToolIds?: OfficialToolId[];
+  pluginOverrides?: AgentConfig['pluginOverrides'];
   [key: string]: unknown;
 }
 
