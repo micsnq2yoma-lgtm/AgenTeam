@@ -335,28 +335,19 @@ describe('App Shell chrome contract', () => {
     expect(workspaceStyles).not.toContain('transition: width');
   });
 
-  it('lets the capabilities heading scroll away while only its subtabs stick', () => {
+  it('renders the unified Plugins hub with a sticky single topbar inside the scrollable capabilities surface', () => {
     const settings = source('src/renderer/pages/settings/SettingsPage.tsx');
-    const pageHeaderIndex = settings.indexOf('data-capabilities-page-header');
-    const stickyTabsIndex = settings.indexOf('data-capabilities-sticky-tabs');
+    const pluginsHub = source('src/renderer/features/plugins/PluginsHubPage.tsx');
+    const topbarIndex = pluginsHub.indexOf('data-plugins-hub-topbar');
 
-    expect(pageHeaderIndex).toBeGreaterThan(-1);
-    expect(stickyTabsIndex).toBeGreaterThan(pageHeaderIndex);
-    expect(
-      settings.slice(pageHeaderIndex - 160, pageHeaderIndex),
-    ).not.toContain('sticky');
-    expect(settings.slice(stickyTabsIndex - 180, stickyTabsIndex)).toContain(
-      'sticky top-0',
-    );
-    // Tab labels share the 32px inset of the header and section bodies:
-    // the sticky bar adds no padding, the nav adds 16px, each tab 16px.
-    const stickyClass = settings.slice(stickyTabsIndex - 180, stickyTabsIndex);
-    expect(stickyClass).not.toContain('px-8');
-    expect(settings.slice(stickyTabsIndex, stickyTabsIndex + 400)).toContain(
-      'className="mx-auto flex max-w-4xl gap-1 px-4"',
-    );
+    expect(settings).toContain('<PluginsHubPage');
+    expect(settings).not.toContain('data-capabilities-sticky-tabs');
     expect(settings).toContain(
       'className="h-full min-w-0 flex-1 overflow-y-auto overscroll-contain"',
+    );
+    expect(topbarIndex).toBeGreaterThan(-1);
+    expect(pluginsHub.slice(topbarIndex - 180, topbarIndex)).toContain(
+      'sticky top-0',
     );
   });
 

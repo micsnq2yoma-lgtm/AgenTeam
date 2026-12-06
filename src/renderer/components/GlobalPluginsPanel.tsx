@@ -659,12 +659,16 @@ type DialogView =
       results: BatchResult[];
     };
 
-function PluginInstallDialog({
+export function PluginInstallDialog({
   onClose,
   onInstalled,
+  titleOverride,
+  placeholderOverride,
 }: {
   onClose: () => void;
   onInstalled: () => void;
+  titleOverride?: string;
+  placeholderOverride?: string;
 }) {
   const { t } = useTranslation('settings');
   const toast = useToast();
@@ -868,6 +872,8 @@ function PluginInstallDialog({
             submitting={submitting}
             phase={phase}
             phaseMsg={phaseMsg}
+            titleOverride={titleOverride}
+            placeholderOverride={placeholderOverride}
             onClose={onClose}
             onSubmit={handleSubmit}
           />
@@ -921,6 +927,8 @@ function InputView({
   submitting,
   phase,
   phaseMsg,
+  titleOverride,
+  placeholderOverride,
   onClose,
   onSubmit,
 }: {
@@ -929,6 +937,8 @@ function InputView({
   submitting: boolean;
   phase: InstallPhase | null;
   phaseMsg: string;
+  titleOverride?: string;
+  placeholderOverride?: string;
   onClose: () => void;
   onSubmit: () => void;
 }) {
@@ -936,7 +946,7 @@ function InputView({
   return (
     <>
       <div className="border-b border-[var(--line)] px-5 py-4">
-        <h2 className="text-lg font-semibold text-[var(--ink)]">{t('plugins.install.input.title')}</h2>
+        <h2 className="text-lg font-semibold text-[var(--ink)]">{titleOverride || t('plugins.install.input.title')}</h2>
         <p className="mt-1 text-xs text-[var(--ink-muted)]">
           {t('plugins.install.input.supportsGithub')}
           <code className="text-xs">owner/repo</code>
@@ -960,7 +970,7 @@ function InputView({
             value={sourceUrl}
             onChange={(e) => setSourceUrl(e.target.value)}
             disabled={submitting}
-            placeholder={t('plugins.install.input.sourcePlaceholder')}
+            placeholder={placeholderOverride || t('plugins.install.input.sourcePlaceholder')}
             className="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 disabled:opacity-60"
             autoFocus
             onKeyDown={(e) => {
