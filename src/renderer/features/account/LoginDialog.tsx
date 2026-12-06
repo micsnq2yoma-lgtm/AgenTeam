@@ -6,8 +6,12 @@ import brandMark from '@/assets/brand/agenteam-mark.svg';
 import { CloseIcon } from '@/components/icons';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
+import { openExternal } from '@/utils/openExternal';
 
 import { HubLoginForm } from './HubLoginForm';
+
+export const HUB_TERMS_URL = 'https://agenteamhub.com/terms';
+export const HUB_PRIVACY_URL = 'https://agenteamhub.com/privacy';
 
 /**
  * Centered sign-in modal opened directly from the sidebar account trigger so
@@ -69,6 +73,25 @@ export function LoginDialog({
             onBusyChange={setBusy}
             onSignedIn={onClose}
           />
+        </div>
+
+        <div className="border-t border-[var(--line)] px-5 py-3 text-center text-xs text-[var(--ink-muted)]">
+          <span>{t('account.legal.prefix')} </span>
+          <button
+            type="button"
+            onClick={() => void openExternal(HUB_TERMS_URL)}
+            className="underline transition-colors hover:text-[var(--ink)]"
+          >
+            {t('account.legal.terms')}
+          </button>
+          <span> {t('account.legal.and')} </span>
+          <button
+            type="button"
+            onClick={() => void openExternal(HUB_PRIVACY_URL)}
+            className="underline transition-colors hover:text-[var(--ink)]"
+          >
+            {t('account.legal.privacy')}
+          </button>
         </div>
       </div>
     </OverlayBackdrop>,
