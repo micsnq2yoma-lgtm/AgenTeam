@@ -58,7 +58,7 @@ export function isOpenClawImDriverSpec(raw: string | undefined | null): boolean 
   const normalized = stripNpmVersionTag(trimmed).toLowerCase();
   if (!normalized) return false;
 
-  // Scoped OpenClaw packages: `@openclaw/*`, `@tencent-weixin/openclaw-*`, `@myagents/openclaw-*`, `@agenteam/openclaw-*`
+  // Scoped OpenClaw packages: `@openclaw/*`, `@tencent-weixin/openclaw-*`, `@agenteam/openclaw-*`, etc.
   if (normalized.startsWith('@openclaw/')) return true;
   if (/^@[a-z0-9._-]+\/openclaw-[a-z0-9._-]+$/i.test(normalized)) return true;
 
