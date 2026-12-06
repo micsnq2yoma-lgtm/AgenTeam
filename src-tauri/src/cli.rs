@@ -1,9 +1,12 @@
 //! CLI mode and launcher authority for the `agenteam` command.
 //!
 //! The app bundle is the only owner of CLI business code. The files under
-//! `~/.agenteam/bin/` are deterministic thin launchers that re-enter the
-//! current AgenTeam executable with [`CLI_BOOTSTRAP_ARG`]; this module then
-//! runs the bundled Node.js runtime against the bundled `cli/agenteam.cjs`.
+//! `~/.agenteam/bin/` are deterministic thin launchers: POSIX launchers
+//! re-enter the current AgenTeam executable with [`CLI_BOOTSTRAP_ARG`], while
+//! Windows `.cmd` launchers invoke the validated bundled console-subsystem
+//! Node.js runtime and `cli/agenteam.cjs` directly (falling back to the app
+//! binary if the installation moved) so PowerShell, `cmd.exe`, and piped child
+//! processes reliably capture stdout/stderr and exit codes.
 //! No CLI business payload is copied into the user's home directory.
 
 use std::fmt;
@@ -137,17 +140,11 @@ fn forwarded_cli_args(args: &[String]) -> &[String] {
 
 /// Run the bundled CLI and return its process exit code.
 pub fn run(args: &[String]) -> i32 {
-    // On Windows, re-attach to the parent console so CLI stdout/stderr are visible.
+    // On Windows, attach to the parent console only for missing standard
+    // handles so piped/redirected stdout/stderr are never overwritten by
+    // AttachConsole(ATTACH_PARENT_PROCESS).
     #[cfg(windows)]
-    {
-        extern "system" {
-            fn AttachConsole(dw_process_id: u32) -> i32;
-        }
-        const ATTACH_PARENT_PROCESS: u32 = 0xFFFFFFFF;
-        unsafe {
-            AttachConsole(ATTACH_PARENT_PROCESS);
-        }
-    }
+    attach_parent_console_preserving_redirection();
 
     // A terminal launcher is a separate process from the desktop and cannot
     // inherit the desktop monitor's last successful observation.
@@ -194,6 +191,47 @@ pub fn run(args: &[String]) -> i32 {
                 )
             );
             1
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attach_parent_console_preserving_redirection() {
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    let is_valid = |handle: HANDLE| !handle.is_null() && handle != INVALID_HANDLE_VALUE;
+
+    unsafe {
+        // GUI executables launched with redirected pipes or files already carry
+        // valid standard handles in the PEB. AttachConsole(ATTACH_PARENT_PROCESS)
+        // resets all three standard handles to CONIN$/CONOUT$, which silently
+        // drops redirected output under PowerShell and cmd.exe.
+        let orig_in = GetStdHandle(STD_INPUT_HANDLE);
+        let orig_out = GetStdHandle(STD_OUTPUT_HANDLE);
+        let orig_err = GetStdHandle(STD_ERROR_HANDLE);
+
+        let in_valid = is_valid(orig_in);
+        let out_valid = is_valid(orig_out);
+        let err_valid = is_valid(orig_err);
+
+        if in_valid && out_valid && err_valid {
+            return;
+        }
+
+        if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+            if in_valid {
+                SetStdHandle(STD_INPUT_HANDLE, orig_in);
+            }
+            if out_valid {
+                SetStdHandle(STD_OUTPUT_HANDLE, orig_out);
+            }
+            if err_valid {
+                SetStdHandle(STD_ERROR_HANDLE, orig_err);
+            }
         }
     }
 }
@@ -254,7 +292,7 @@ pub(crate) fn ensure_launcher() -> Result<bool, String> {
 
     #[cfg(not(test))]
     {
-        resolve_cli_runtime().map_err(|error| error.to_string())?;
+        let runtime = resolve_cli_runtime().map_err(|error| error.to_string())?;
         let executable = std::env::current_exe().map_err(|error| {
             CliBootstrapError::new(
                 "CLI_EXECUTABLE_RESOLVE_FAILED",
@@ -295,14 +333,20 @@ pub(crate) fn ensure_launcher() -> Result<bool, String> {
                 )
                 .to_string()
             })?;
-        reconcile_launchers(&data_dir, &executable, CliPlatform::current())
-            .map_err(|error| error.to_string())
+        reconcile_launchers(
+            &data_dir,
+            &executable,
+            Some(&runtime),
+            CliPlatform::current(),
+        )
+        .map_err(|error| error.to_string())
     }
 }
 
 fn reconcile_launchers(
     data_dir: &Path,
     executable: &Path,
+    runtime: Option<&CliRuntimePaths>,
     platform: CliPlatform,
 ) -> Result<bool, CliBootstrapError> {
     let bin_dir = data_dir.join("bin");
@@ -317,8 +361,42 @@ fn reconcile_launchers(
             "app executable path is not valid Unicode",
         )
     })?;
+    let windows_runtime = if platform == CliPlatform::Windows {
+        match runtime {
+            Some(runtime) => {
+                let normalized_node = crate::sidecar::normalize_external_path(runtime.node.clone());
+                let normalized_script =
+                    crate::sidecar::normalize_external_path(runtime.script.clone());
+                let node_text = normalized_node.to_str().ok_or_else(|| {
+                    CliBootstrapError::new(
+                        "CLI_RUNTIME_ENCODING_UNSUPPORTED",
+                        "validate",
+                        Some(normalized_node.clone()),
+                        "bundled Node.js path is not valid Unicode",
+                    )
+                })?;
+                let script_text = normalized_script.to_str().ok_or_else(|| {
+                    CliBootstrapError::new(
+                        "CLI_RUNTIME_ENCODING_UNSUPPORTED",
+                        "validate",
+                        Some(normalized_script.clone()),
+                        "bundled CLI script path is not valid Unicode",
+                    )
+                })?;
+                Some((node_text.to_string(), script_text.to_string()))
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
     let posix = build_posix_launcher(executable_text, platform);
-    let windows = build_windows_launcher(executable_text);
+    let windows = build_windows_launcher(
+        executable_text,
+        windows_runtime
+            .as_ref()
+            .map(|(node, script)| (node.as_str(), script.as_str())),
+    );
 
     // Install the extensionless entry first. If the second rename fails, an
     // old Windows .cmd will try to parse this shell launcher as JavaScript and
@@ -466,17 +544,53 @@ fn build_posix_launcher(executable: &str, platform: CliPlatform) -> String {
     )
 }
 
-fn build_windows_launcher(executable: &str) -> String {
+fn escape_cmd_value(value: &str) -> String {
     // `%` is variable syntax in cmd.exe even inside quotes. Doubling it keeps
     // a literal percent sign in an otherwise valid Windows path.
-    let executable = executable.replace('%', "%%");
+    value.replace('%', "%%")
+}
+
+fn build_windows_launcher(executable: &str, runtime: Option<(&str, &str)>) -> String {
+    let executable = escape_cmd_value(executable);
+    let Some((node, script)) = runtime else {
+        return format!(
+            "@echo off\r\n\
+             :: Generated by AgenTeam; this is a thin launcher, not CLI business code.\r\n\
+             setlocal DisableDelayedExpansion\r\n\
+             \"{executable}\" {bootstrap} %*\r\n\
+             exit /b %ERRORLEVEL%\r\n",
+            bootstrap = CLI_BOOTSTRAP_ARG,
+        );
+    };
+
+    let node = escape_cmd_value(node);
+    let script = escape_cmd_value(script);
+    let no_proxy = escape_cmd_value(crate::proxy_config::LOCALHOST_NO_PROXY);
+
+    // Invoke the bundled console-subsystem Node.js directly so PowerShell 5.1,
+    // cmd.exe, and piped child processes reliably capture stdout/stderr and
+    // wait for exit. Fall back to the app binary if the installation moved.
     format!(
         "@echo off\r\n\
          :: Generated by AgenTeam; this is a thin launcher, not CLI business code.\r\n\
          setlocal DisableDelayedExpansion\r\n\
-         \"{}\" {} %*\r\n\
+         set \"NO_PROXY={no_proxy}\"\r\n\
+         if defined AGENTEAM_SESSION_ID goto :run\r\n\
+         if not defined AGENTEAM_PORT goto :read_port\r\n\
+         for /f \"tokens=1\" %%A in (\"%AGENTEAM_PORT%\") do goto :run\r\n\
+         :read_port\r\n\
+         set \"AGENTEAM_PORT=\"\r\n\
+         if not exist \"%~dp0..\\sidecar.port\" goto :run\r\n\
+         for /f \"usebackq tokens=1\" %%P in (\"%~dp0..\\sidecar.port\") do if not defined AGENTEAM_PORT set \"AGENTEAM_PORT=%%P\"\r\n\
+         :run\r\n\
+         if not exist \"{node}\" goto :fallback\r\n\
+         if not exist \"{script}\" goto :fallback\r\n\
+         \"{node}\" \"{script}\" %*\r\n\
+         exit /b %ERRORLEVEL%\r\n\
+         :fallback\r\n\
+         \"{executable}\" {bootstrap} %*\r\n\
          exit /b %ERRORLEVEL%\r\n",
-        executable, CLI_BOOTSTRAP_ARG,
+        bootstrap = CLI_BOOTSTRAP_ARG,
     )
 }
 
@@ -926,7 +1040,7 @@ mod tests {
     fn launchers_only_reenter_the_app_binary() {
         let executable = Path::new("/Applications/My Agents.app/Contents/MacOS/AgenTeam");
         let posix = build_posix_launcher(executable.to_str().unwrap(), CliPlatform::Macos);
-        let windows = build_windows_launcher(r"C:\Program Files\MyAgents 100%\MyAgents.exe");
+        let windows = build_windows_launcher(r"C:\Program Files\MyAgents 100%\MyAgents.exe", None);
 
         assert!(posix.contains("exec '/Applications/My Agents.app/Contents/MacOS/AgenTeam'"));
         assert!(posix.contains(CLI_BOOTSTRAP_ARG));
@@ -936,6 +1050,132 @@ mod tests {
         assert!(!windows.contains("node.exe"));
         assert!(windows.contains(" %*\r\n"));
         assert!(windows.contains("exit /b %ERRORLEVEL%"));
+    }
+
+    #[test]
+    fn windows_launcher_prefers_bundled_console_node_with_fallback() {
+        let windows = build_windows_launcher(
+            r"C:\Program Files (x86)\AgenTeam 100%\AgenTeam.exe",
+            Some((
+                r"C:\Program Files (x86)\AgenTeam 100%\nodejs\node.exe",
+                r"C:\Program Files (x86)\AgenTeam 100%\cli\agenteam.cjs",
+            )),
+        );
+
+        assert!(windows.contains(&format!(
+            "set \"NO_PROXY={}\"\r\n",
+            crate::proxy_config::LOCALHOST_NO_PROXY
+        )));
+        assert!(windows.contains("if defined AGENTEAM_SESSION_ID goto :run\r\n"));
+        assert!(windows.contains("if not exist \"%~dp0..\\sidecar.port\" goto :run\r\n"));
+        assert!(windows.contains(
+            r#""C:\Program Files (x86)\AgenTeam 100%%\nodejs\node.exe" "C:\Program Files (x86)\AgenTeam 100%%\cli\agenteam.cjs" %*"#
+        ));
+        assert!(windows.contains(":fallback\r\n"));
+        assert!(windows.contains(&format!(
+            r#""C:\Program Files (x86)\AgenTeam 100%%\AgenTeam.exe" {} %*"#,
+            CLI_BOOTSTRAP_ARG
+        )));
+        assert!(!windows.contains("if ("));
+        assert!(windows.contains("exit /b %ERRORLEVEL%\r\n"));
+    }
+
+    #[test]
+    fn reconcile_launchers_writes_bundled_node_into_windows_shim() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join(".agenteam");
+        let install_dir = temp.path().join("AgenTeam");
+        write_runtime(&install_dir, CliPlatform::Windows);
+        let executable = install_dir.join("AgenTeam.exe");
+        fs::write(&executable, b"exe").unwrap();
+
+        let runtime =
+            resolve_cli_runtime_from_executable(&executable, CliPlatform::Windows, None).unwrap();
+        assert!(
+            reconcile_launchers(&data_dir, &executable, Some(&runtime), CliPlatform::Windows)
+                .unwrap()
+        );
+
+        let shim = fs::read_to_string(data_dir.join("bin").join("agenteam.cmd")).unwrap();
+        assert!(!shim.contains(r"\\?\"));
+        assert!(shim.contains("node.exe"));
+        assert!(shim.contains("agenteam.cjs"));
+        assert!(shim.contains(":fallback\r\n"));
+        assert!(shim.contains(CLI_BOOTSTRAP_ARG));
+        assert!(
+            !reconcile_launchers(&data_dir, &executable, Some(&runtime), CliPlatform::Windows)
+                .unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_launcher_captures_piped_stdout_stderr_env_and_exit_code() {
+        use std::process::{Command, Stdio};
+
+        let Ok(node) = which::which("node") else {
+            return;
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join(".agenteam");
+        let bin_dir = data_dir.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::write(data_dir.join("sidecar.port"), b"54321\r\n").unwrap();
+
+        let script = temp.path().join("cli").join("agenteam.cjs");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(
+            &script,
+            "process.stdout.write(JSON.stringify({\n\
+               argv: process.argv.slice(2),\n\
+               port: process.env.AGENTEAM_PORT ?? null,\n\
+               noProxy: process.env.NO_PROXY ?? process.env.no_proxy ?? null,\n\
+             }));\n\
+             process.stderr.write('stderr-line\\n');\n\
+             process.exit(23);\n",
+        )
+        .unwrap();
+
+        let launcher = bin_dir.join("agenteam.cmd");
+        let normalized_node = crate::sidecar::normalize_external_path(node);
+        let normalized_script = crate::sidecar::normalize_external_path(script);
+        fs::write(
+            &launcher,
+            build_windows_launcher(
+                r"C:\Program Files\AgenTeam\AgenTeam.exe",
+                Some((
+                    normalized_node.to_str().unwrap(),
+                    normalized_script.to_str().unwrap(),
+                )),
+            ),
+        )
+        .unwrap();
+
+        #[allow(clippy::disallowed_methods)]
+        let output = Command::new("cmd.exe")
+            .args([
+                "/d",
+                "/c",
+                launcher.to_str().unwrap(),
+                "space value",
+                "中文",
+            ])
+            .env_remove("AGENTEAM_PORT")
+            .env_remove("AGENTEAM_SESSION_ID")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(23));
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), "stderr-line\n");
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(payload["port"], "54321");
+        assert_eq!(payload["noProxy"], crate::proxy_config::LOCALHOST_NO_PROXY);
+        assert_eq!(payload["argv"][0], "space value");
+        assert_eq!(payload["argv"][1], "中文");
     }
 
     #[cfg(unix)]
@@ -1108,7 +1348,7 @@ mod tests {
         fs::write(bin_dir.join(".myagents.tmp.new"), b"partial legacy write").unwrap();
 
         let executable = Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam");
-        assert!(reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap());
+        assert!(reconcile_launchers(&data_dir, executable, None, CliPlatform::Macos).unwrap());
         assert!(!data_dir.join(".cli-version").exists());
         let launcher = fs::read_to_string(bin_dir.join("agenteam")).unwrap();
         assert!(launcher.contains(CLI_BOOTSTRAP_ARG));
@@ -1123,7 +1363,7 @@ mod tests {
             fs::read(bin_dir.join(".myagents.tmp.new")).unwrap(),
             b"partial legacy write",
         );
-        assert!(!reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap());
+        assert!(!reconcile_launchers(&data_dir, executable, None, CliPlatform::Macos).unwrap());
     }
 
     #[test]
@@ -1134,12 +1374,13 @@ mod tests {
         fs::write(data_dir.join("bin"), b"not a directory").unwrap();
 
         let executable = Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam");
-        let error = reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap_err();
+        let error =
+            reconcile_launchers(&data_dir, executable, None, CliPlatform::Macos).unwrap_err();
         assert_eq!(error.code, "CLI_LAUNCHER_DIR_UNSAFE");
         assert!(!data_dir.join(".cli-version").exists());
 
         fs::remove_file(data_dir.join("bin")).unwrap();
-        assert!(reconcile_launchers(&data_dir, executable, CliPlatform::Macos).unwrap());
+        assert!(reconcile_launchers(&data_dir, executable, None, CliPlatform::Macos).unwrap());
     }
 
     #[test]
@@ -1174,6 +1415,7 @@ mod tests {
         reconcile_launchers(
             &data_dir,
             Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam"),
+            None,
             CliPlatform::Macos,
         )
         .unwrap();
@@ -1201,6 +1443,7 @@ mod tests {
         let error = reconcile_launchers(
             &data_dir,
             Path::new("/Applications/AgenTeam.app/Contents/MacOS/AgenTeam"),
+            None,
             CliPlatform::Macos,
         )
         .unwrap_err();
