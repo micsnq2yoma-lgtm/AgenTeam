@@ -1403,7 +1403,6 @@ mod workspace_projection_tests {
                 agent_id: project["agentId"].as_str().map(str::to_owned),
                 path: project["path"].as_str().map(str::to_owned),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             })
             .collect::<Vec<_>>();
@@ -1467,7 +1466,6 @@ mod workspace_projection_tests {
             agent_id: Some("selected".to_string()),
             path: Some("/repo/current".to_string()),
             archived_at: None,
-            purpose: None,
             ..Default::default()
         }];
 
@@ -1495,7 +1493,6 @@ mod workspace_projection_tests {
                 agent_id: Some("conflict".to_string()),
                 path: Some("/repo/a".to_string()),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             },
             PartialProjectEntry {
@@ -1503,7 +1500,6 @@ mod workspace_projection_tests {
                 agent_id: Some("conflict".to_string()),
                 path: Some("/repo/b".to_string()),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             },
         ];
@@ -1530,7 +1526,6 @@ mod workspace_projection_tests {
                 agent_id: Some("conflict-a".to_string()),
                 path: Some("C:\\Repo".to_string()),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             },
             PartialProjectEntry {
@@ -1538,7 +1533,6 @@ mod workspace_projection_tests {
                 agent_id: Some("conflict-b".to_string()),
                 path: Some("c:/repo/".to_string()),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             },
             PartialProjectEntry {
@@ -1546,7 +1540,6 @@ mod workspace_projection_tests {
                 agent_id: Some("healthy".to_string()),
                 path: Some("/repo/healthy".to_string()),
                 archived_at: None,
-                purpose: None,
                 ..Default::default()
             },
         ];
@@ -1568,7 +1561,6 @@ mod workspace_projection_tests {
             agent_id: Some("new".to_string()),
             path: Some("/repo/new".to_string()),
             archived_at: None,
-            purpose: None,
             ..Default::default()
         }];
 
