@@ -251,12 +251,67 @@ describe('handleAdminSessionStart', () => {
     expect(mocks.cancellableFetch).not.toHaveBeenCalled();
   });
 
+  it('allows validated heterogeneous employee overrides (runtime, providerId, permissionMode, employeeId) and rejects invalid values', async () => {
+    mocks.cancellableFetch.mockResolvedValue(new Response(JSON.stringify({
+      ok: true,
+      outcome: {
+        status: 'accepted',
+        agentId: 'agent-1',
+        sessionId: 'fresh-session',
+        messageId: 'message-1',
+        replyBack: true,
+        runtime: 'antigravity',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+        permissionMode: 'full_access',
+        employeeId: 'emp-gemini-4',
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+
+    const result = await handleAdminSessionStart('source-session', {
+      agentId: 'agent-1',
+      prompt: 'Review this',
+      runtime: 'antigravity',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      permissionMode: 'full_access',
+      employeeId: 'emp-gemini-4',
+    }, 'internal-session');
+
+    expect(result.status).toBe(200);
+    expect(result.response).toMatchObject({
+      accepted: true,
+      runtime: 'antigravity',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      permissionMode: 'full_access',
+      employeeId: 'emp-gemini-4',
+    });
+    const request = mocks.cancellableFetch.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(request.body))).toMatchObject({
+      runtime: 'antigravity',
+      permissionMode: 'full_access',
+      employeeId: 'emp-gemini-4',
+    });
+
+    for (const badOverride of [
+      { agentId: 'agent-1', prompt: 'Review', runtime: 'unknown-runtime' },
+      { agentId: 'agent-1', prompt: 'Review', permissionMode: 'godMode' },
+      { agentId: 'agent-1', prompt: 'Review', providerId: 'has spaces' },
+      { agentId: 'agent-1', prompt: 'Review', employeeId: '../escape' },
+    ]) {
+      const bad = await handleAdminSessionStart('source-session', badOverride, 'internal-session');
+      expect(bad.status).toBe(400);
+      expect(bad.response.accepted).toBe(false);
+    }
+  });
+
   it('rejects privileged caller configuration overrides before delivery', async () => {
     for (const field of [
-      'runtime',
       'runtimeSource',
-      'permissionMode',
-      'providerId',
+      'providerRoute',
+      'providerExecutionIdentity',
+      'providerEnvJson',
       'runtimeConfig',
       'mcp',
       'mcpEnabledServers',
@@ -264,6 +319,7 @@ describe('handleAdminSessionStart', () => {
       'enabledOfficialToolIds',
       'plugins',
       'enabledPluginIds',
+      'knowledgeBaseIds',
       'workspacePath',
     ]) {
       const result = await handleAdminSessionStart('source-session', {

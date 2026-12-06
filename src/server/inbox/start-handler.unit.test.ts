@@ -392,6 +392,60 @@ describe('handleFreshSessionStart', () => {
     expect(ccBad.reason).toContain('Claude Code does not support');
   });
 
+  it('applies heterogeneous runtime, providerId, permissionMode, and employeeId overrides during fresh start', async () => {
+    const inject = vi.fn<FreshSessionInjector>(async (_text, options) => {
+      const acceptance = await options.beforeDispatch();
+      return {
+        queued: true,
+        queueId: options.queueId,
+        dispatchAcceptance: Promise.resolve(acceptance),
+      };
+    });
+    mocks.createMaterializedSessionMetadata.mockReturnValueOnce({
+      id: 'fresh-session',
+      agentDir: '/target/workspace',
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      permissionMode: 'auto',
+      title: 'DeepSeek Employee',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      lastActiveAt: '2026-08-01T00:00:00.000Z',
+    });
+
+    const result = await handleFreshSessionStart(
+      message,
+      {
+        ...context,
+        runtimeOverride: 'builtin',
+        providerIdOverride: 'deepseek',
+        modelOverride: 'deepseek-reasoner',
+        permissionModeOverride: 'full_access',
+        employeeId: 'emp-ds-1',
+      },
+      inject,
+    );
+
+    expect(result).toMatchObject({
+      accepted: true,
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-reasoner',
+      permissionMode: 'fullAgency',
+      employeeId: 'emp-ds-1',
+    });
+    expect(mocks.saveSessionMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'fresh-session',
+        employeeId: 'emp-ds-1',
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-reasoner',
+        permissionMode: 'fullAgency',
+      }),
+    );
+  });
+
   it('rejects a pre-existing target Session without modifying persistence', async () => {
     mocks.getSessionMetadata.mockReturnValue({ id: 'fresh-session' });
     const inject = vi.fn<FreshSessionInjector>();

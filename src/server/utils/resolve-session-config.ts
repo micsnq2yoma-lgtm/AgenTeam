@@ -43,8 +43,18 @@ export interface ResolvedSessionConfig {
  */
 export type SessionOwnerKind = 'im' | 'owned';
 
+export interface EmployeeSessionConfigOverride {
+  runtime?: RuntimeType;
+  runtimeSource?: RuntimeSource;
+  providerId?: string;
+  model?: string;
+  permissionMode?: string;
+}
+
 export interface ResolveSessionConfigOptions {
   managedCodexProviderReady?: boolean;
+  /** Optional ISS-005 employee-level heterogeneous overrides (applied when session snapshot does not already pin the field). */
+  employeeOverride?: EmployeeSessionConfigOverride;
 }
 
 /**
@@ -119,13 +129,17 @@ export function resolveSessionConfig(
   // Agent defaults (#395/#396), because that makes old conversations drift when
   // the Agent template changes.
   const snapshotOwnsConfig = Boolean(meta?.configSnapshotAt);
+  const employeeOverride = options.employeeOverride;
   const agentUsesManagedProvider = Boolean(agent && agentUsesManagedCodexProvider(agent))
     && managedCodexProviderReady
     && typeof agent?.model === 'string'
     && agent.model.trim().length > 0;
   const runtime = meta?.runtimeBinding
     ? runtimeTypeForBinding(meta.runtimeBinding)
-    : meta?.runtime ?? (agentUsesManagedProvider ? 'codex' : agent?.runtime) ?? 'builtin';
+    : meta?.runtime
+      ?? (!snapshotOwnsConfig ? employeeOverride?.runtime : undefined)
+      ?? (agentUsesManagedProvider ? 'codex' : agent?.runtime)
+      ?? 'builtin';
   const runtimeSource = meta?.runtimeBinding
     ? runtimeSourceForBinding(meta.runtimeBinding)
     : runtime === 'builtin'
@@ -134,7 +148,9 @@ export function resolveSessionConfig(
       ? (meta.runtimeSource
         ?? meta.providerExecutionIdentity?.runtimeSource
         ?? 'system-cli')
-      : (agentUsesManagedProvider ? 'managed-provider' : agent?.runtimeConfig?.source ?? 'system-cli'));
+      : (!snapshotOwnsConfig && employeeOverride?.runtime
+        ? (employeeOverride.runtimeSource ?? 'system-cli')
+        : (agentUsesManagedProvider ? 'managed-provider' : agent?.runtimeConfig?.source ?? 'system-cli')));
   const managedCodexSession = runtime === 'codex' && runtimeSource === 'managed-provider';
   // Snapshot vs agent-fallback for model. For external runtimes the snapshot
   // and agent fallback target different fields — snapshot holds the runtime
@@ -145,10 +161,10 @@ export function resolveSessionConfig(
   // hand it to Codex → 400 (issue #224).
   const usesIntegratedProvider = runtime === 'builtin';
   const rawModel = usesIntegratedProvider
-    ? (snapshotOwnsConfig ? meta?.model : (meta?.model ?? agent?.model))
+    ? (snapshotOwnsConfig ? meta?.model : (meta?.model ?? employeeOverride?.model ?? agent?.model))
     : (snapshotOwnsConfig
       ? meta?.model
-      : (meta?.model ?? (agentUsesManagedProvider ? agent?.model : agent?.runtimeConfig?.model)));
+      : (meta?.model ?? employeeOverride?.model ?? (agentUsesManagedProvider ? agent?.model : agent?.runtimeConfig?.model)));
   // Coerce obviously-foreign models out before they reach the runtime CLI.
   // Heals existing stale snapshots written by the pre-fix snapshot helper
   // (e.g. cron tasks created on App ≤ 0.2.19 with runtime=codex but
@@ -169,10 +185,14 @@ export function resolveSessionConfig(
   }
 
   const rawPermissionMode = usesIntegratedProvider
-    ? (snapshotOwnsConfig ? meta?.permissionMode : (meta?.permissionMode ?? agent?.permissionMode))
-    : (meta ? meta.permissionMode : (managedCodexSession
-      ? agent?.permissionMode
-      : agent?.runtimeConfig?.permissionMode));
+    ? (snapshotOwnsConfig
+      ? meta?.permissionMode
+      : (meta?.permissionMode ?? employeeOverride?.permissionMode ?? agent?.permissionMode))
+    : (meta
+      ? (meta.permissionMode ?? (!snapshotOwnsConfig ? employeeOverride?.permissionMode : undefined))
+      : (employeeOverride?.permissionMode ?? (managedCodexSession
+        ? agent?.permissionMode
+        : agent?.runtimeConfig?.permissionMode)));
   const projectedPermissionMode = managedCodexSession
     ? (projectManagedCodexPermissionToRuntime(rawPermissionMode) ?? 'auto-edit')
     : projectPermissionModeForRuntime(rawPermissionMode, runtime);
@@ -193,7 +213,7 @@ export function resolveSessionConfig(
     permissionMode,
     mcpEnabledServers: snapshotOwnsConfig ? meta?.mcpEnabledServers : (meta?.mcpEnabledServers ?? agent?.mcpEnabledServers),
     providerId: usesIntegratedProvider
-      ? (snapshotOwnsConfig ? meta?.providerId : (meta?.providerId ?? agent?.providerId))
+      ? (snapshotOwnsConfig ? meta?.providerId : (meta?.providerId ?? employeeOverride?.providerId ?? agent?.providerId))
       : undefined,
     providerRoute: usesIntegratedProvider && snapshotOwnsConfig ? meta?.providerRoute : undefined,
     providerEnvJson: usesIntegratedProvider

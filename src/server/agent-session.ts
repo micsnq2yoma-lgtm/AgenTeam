@@ -2329,6 +2329,7 @@ function abortPersistentSession(options: { notifyPendingRequests?: boolean } = {
 
 // ===== Interaction Scenario (unified system prompt) =====
 import { buildSystemPromptAppend, type InteractionScenario } from './system-prompt';
+import { resolveNativeClaudeLayeredSoulInstructions } from './runtimes/workspace-instructions';
 import {
   channelInteractionDenyReason,
   getChannelInteractionDisallowedTools,
@@ -11587,11 +11588,15 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     const sdkEffort = configState.currentProviderEnv?.apiProtocol === 'openai'
       ? 'high' as const
       : isSdkEffortLevel(configState.currentReasoningEffort) ? configState.currentReasoningEffort : undefined;
+    const currentProductSessionMeta = getCurrentProductSessionMetadata();
     const enabledOfficialToolIds = getEffectiveOfficialToolIdsForSession(
       agentDir,
-      getCurrentProductSessionMetadata(),
+      currentProductSessionMeta,
       configState.currentEnabledOfficialToolIds,
     );
+    const builtinLayeredSoulSupplement = agentDir
+      ? resolveNativeClaudeLayeredSoulInstructions(agentDir)
+      : '';
     const claudeCodeExecutable = resolveClaudeCodeCli();
     const contextPluginIds = configState.currentEnabledPluginIds !== null
       ? configState.currentEnabledPluginIds
@@ -11703,20 +11708,26 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         preset: 'claude_code' as const,
         // Product append changes take effect at Query replacement, including resume.
         snapshot: false,
-        append: buildSystemPromptAppend(currentScenario, {
-          // agent-session.ts is the builtin Claude Agent SDK path by definition.
-          runtime: 'builtin',
-          // Universal CLI capability surface (cron / IM media). Was external-runtime
-          // only when builtin still had `cron-tools` / `im-cron` / `im-media` MCPs;
-          // those got dropped in favour of `agenteam` CLI calls so builtin needs the
-          // same prompt now. Single CLI, single source of truth across all runtimes.
-          cliToolsEnabled: true,
-          ...await readChannelPromptOptions(),
-          userCliToolsEnabled: cliToolRegistryEnabled,
-          capabilityCatalogEnabled: true,
-          enabledOfficialToolIds,
-          knowledgeLibraries: queryKnowledgeLibraries,
-        }),
+        append: [
+          buildSystemPromptAppend(currentScenario, {
+            // agent-session.ts is the builtin Claude Agent SDK path by definition.
+            runtime: 'builtin',
+            // Universal CLI capability surface (cron / IM media). Was external-runtime
+            // only when builtin still had `cron-tools` / `im-cron` / `im-media` MCPs;
+            // those got dropped in favour of `agenteam` CLI calls so builtin needs the
+            // same prompt now. Single CLI, single source of truth across all runtimes.
+            cliToolsEnabled: true,
+            ...await readChannelPromptOptions(),
+            userCliToolsEnabled: cliToolRegistryEnabled,
+            capabilityCatalogEnabled: true,
+            enabledOfficialToolIds,
+            knowledgeLibraries: queryKnowledgeLibraries,
+            workspacePath: agentDir ?? undefined,
+            sessionId,
+            employeeId: currentProductSessionMeta?.employeeId,
+          }),
+          builtinLayeredSoulSupplement,
+        ].filter(Boolean).join('\n\n'),
       },
       cwd: agentDir,
       includePartialMessages: true,

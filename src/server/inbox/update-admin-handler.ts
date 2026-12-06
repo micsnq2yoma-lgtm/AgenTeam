@@ -15,15 +15,21 @@ import {
 export interface AdminSessionUpdateRequest extends Record<string, unknown> {
   sessionId?: unknown;
   title?: unknown;
+  runtime?: unknown;
+  providerId?: unknown;
   model?: unknown;
   reasoningEffort?: unknown;
+  permissionMode?: unknown;
 }
 
 export interface LiveSessionConfigSyncPayload {
   sessionId: string;
   title?: string;
+  runtime?: RuntimeType;
+  providerId?: string;
   model?: string;
   reasoningEffort?: string;
+  permissionMode?: string;
 }
 
 export interface AdminSessionUpdateDeps {
@@ -44,8 +50,10 @@ export interface AdminSessionUpdateResponse extends Record<string, unknown> {
     title: string;
     titleSource?: SessionMetadata['titleSource'];
     runtime?: SessionMetadata['runtime'];
+    providerId?: string;
     model?: string;
     reasoningEffort?: string;
+    permissionMode?: string;
   };
   liveSynced?: boolean;
   code?: string;
@@ -111,7 +119,7 @@ export async function handleAdminSessionUpdate(
       response: {
         success: false,
         code: 'target_config_override_forbidden',
-        error: `session update does not accept caller override '${forbidden}'; only title, model, and reasoningEffort may be updated.`,
+        error: `session update does not accept caller override '${forbidden}'; only title, runtime, providerId, model, reasoningEffort, and permissionMode may be updated.`,
       },
     };
   }
@@ -128,11 +136,21 @@ export async function handleAdminSessionUpdate(
     };
   }
 
-  const { title, model: modelOverride, reasoningEffort: reasoningEffortOverride } = parsed.overrides;
+  const {
+    title,
+    runtime: runtimeOverride,
+    providerId: providerIdOverride,
+    model: modelOverride,
+    reasoningEffort: reasoningEffortOverride,
+    permissionMode: permissionModeOverride,
+  } = parsed.overrides;
 
   let updated: SessionMetadata | null = null;
+  let resolvedRuntimeToSync: RuntimeType | undefined;
+  let resolvedProviderIdToSync: string | undefined;
   let resolvedModelToSync: string | undefined;
   let resolvedEffortToSync: string | undefined;
+  let resolvedPermissionModeToSync: string | undefined;
   let sawExistingSession = false;
   let sawSnapshotCasChange = false;
 
@@ -179,6 +197,7 @@ export async function handleAdminSessionUpdate(
     const effectiveRuntime = (existingMeta.runtime ?? baseSnapshot?.runtime ?? 'builtin') as RuntimeType;
     const currentModel = existingMeta.model ?? baseSnapshot?.model;
     const currentReasoningEffort = existingMeta.reasoningEffort ?? baseSnapshot?.reasoningEffort;
+    const currentPermissionMode = existingMeta.permissionMode ?? baseSnapshot?.permissionMode;
     const currentProviderId = existingMeta.providerId ?? baseSnapshot?.providerId;
     const currentProviderExecutionIdentity =
       existingMeta.providerExecutionIdentity ?? baseSnapshot?.providerExecutionIdentity;
@@ -187,10 +206,14 @@ export async function handleAdminSessionUpdate(
       runtime: effectiveRuntime,
       currentModel,
       currentReasoningEffort,
+      currentPermissionMode,
       providerId: currentProviderId,
       providerExecutionIdentity: currentProviderExecutionIdentity,
+      runtimeOverride,
+      providerIdOverride,
       modelOverride,
       reasoningEffortOverride,
+      permissionModeOverride,
     });
     if (!resolvedOverrides.ok) {
       return {
@@ -209,16 +232,27 @@ export async function handleAdminSessionUpdate(
       updates.title = title;
       updates.titleSource = 'user';
     }
+    if (resolvedOverrides.resolved.runtimeChanged) {
+      updates.runtime = resolvedOverrides.resolved.runtime;
+      updates.runtimeSource = resolvedOverrides.resolved.runtime === 'builtin'
+        ? undefined
+        : 'system-cli';
+    }
 
     const snapshotPayload: {
-      model?: string;
+      providerId?: string | null;
+      model?: string | null;
       reasoningEffort?: string;
-      providerRoute?: SessionMetadata['providerRoute'];
-      providerExecutionIdentity?: SessionMetadata['providerExecutionIdentity'];
+      permissionMode?: string | null;
+      providerRoute?: SessionMetadata['providerRoute'] | null;
+      providerExecutionIdentity?: SessionMetadata['providerExecutionIdentity'] | null;
     } = {};
 
-    if (resolvedOverrides.resolved.modelChanged && resolvedOverrides.resolved.model !== undefined) {
-      snapshotPayload.model = resolvedOverrides.resolved.model;
+    if (resolvedOverrides.resolved.providerIdChanged) {
+      snapshotPayload.providerId = resolvedOverrides.resolved.providerId ?? null;
+    }
+    if (resolvedOverrides.resolved.modelChanged) {
+      snapshotPayload.model = resolvedOverrides.resolved.model ?? null;
     }
     if (
       resolvedOverrides.resolved.reasoningEffortChanged
@@ -226,14 +260,19 @@ export async function handleAdminSessionUpdate(
     ) {
       snapshotPayload.reasoningEffort = resolvedOverrides.resolved.reasoningEffort;
     }
+    if (resolvedOverrides.resolved.permissionModeChanged) {
+      snapshotPayload.permissionMode = resolvedOverrides.resolved.permissionMode ?? null;
+    }
     if (resolvedOverrides.resolved.providerRoute !== undefined) {
       snapshotPayload.providerRoute = resolvedOverrides.resolved.providerRoute;
+    } else if (resolvedOverrides.resolved.runtimeChanged && resolvedOverrides.resolved.runtime !== 'builtin') {
+      snapshotPayload.providerRoute = null;
     }
     if (resolvedOverrides.resolved.providerExecutionIdentity !== undefined) {
       snapshotPayload.providerExecutionIdentity = resolvedOverrides.resolved.providerExecutionIdentity;
     }
 
-    if (Object.keys(snapshotPayload).length > 0) {
+    if (Object.keys(snapshotPayload).length > 0 || resolvedOverrides.resolved.runtimeChanged) {
       Object.assign(
         updates,
         buildSessionSnapshotPatchUpdates({
@@ -243,6 +282,12 @@ export async function handleAdminSessionUpdate(
           nowIso,
         }),
       );
+      if (resolvedOverrides.resolved.runtimeChanged) {
+        updates.runtime = resolvedOverrides.resolved.runtime;
+        updates.runtimeSource = resolvedOverrides.resolved.runtime === 'builtin'
+          ? undefined
+          : 'system-cli';
+      }
     }
 
     const expectedConfigSnapshotAt = existingMeta.configSnapshotAt;
@@ -252,11 +297,20 @@ export async function handleAdminSessionUpdate(
       current => current.configSnapshotAt === expectedConfigSnapshotAt,
     );
     if (updated) {
+      resolvedRuntimeToSync = resolvedOverrides.resolved.runtimeChanged
+        ? resolvedOverrides.resolved.runtime
+        : undefined;
+      resolvedProviderIdToSync = resolvedOverrides.resolved.providerIdChanged
+        ? resolvedOverrides.resolved.providerId
+        : undefined;
       resolvedModelToSync = resolvedOverrides.resolved.modelChanged
         ? resolvedOverrides.resolved.model
         : undefined;
       resolvedEffortToSync = resolvedOverrides.resolved.reasoningEffortChanged
         ? resolvedOverrides.resolved.reasoningEffort
+        : undefined;
+      resolvedPermissionModeToSync = resolvedOverrides.resolved.permissionModeChanged
+        ? resolvedOverrides.resolved.permissionMode
         : undefined;
       break;
     }
@@ -293,8 +347,11 @@ export async function handleAdminSessionUpdate(
   const syncPayload: LiveSessionConfigSyncPayload = {
     sessionId,
     ...(title !== undefined ? { title: updated.title } : {}),
+    ...(resolvedRuntimeToSync !== undefined ? { runtime: resolvedRuntimeToSync } : {}),
+    ...(resolvedProviderIdToSync !== undefined ? { providerId: resolvedProviderIdToSync } : {}),
     ...(resolvedModelToSync !== undefined ? { model: resolvedModelToSync } : {}),
     ...(resolvedEffortToSync !== undefined ? { reasoningEffort: resolvedEffortToSync } : {}),
+    ...(resolvedPermissionModeToSync !== undefined ? { permissionMode: resolvedPermissionModeToSync } : {}),
   };
 
   let liveSynced = false;
@@ -313,8 +370,10 @@ export async function handleAdminSessionUpdate(
         title: updated.title,
         ...(updated.titleSource ? { titleSource: updated.titleSource } : {}),
         ...(updated.runtime ? { runtime: updated.runtime } : {}),
+        ...(updated.providerId ? { providerId: updated.providerId } : {}),
         ...(updated.model ? { model: updated.model } : {}),
         ...(updated.reasoningEffort ? { reasoningEffort: updated.reasoningEffort } : {}),
+        ...(updated.permissionMode ? { permissionMode: updated.permissionMode } : {}),
       },
       liveSynced,
     },
