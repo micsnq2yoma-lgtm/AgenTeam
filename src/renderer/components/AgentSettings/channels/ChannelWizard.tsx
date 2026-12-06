@@ -19,6 +19,7 @@ import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import { copyPlainText } from '@/utils/clipboard';
 import { useToast } from '@/components/Toast';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { useConfig } from '@/hooks/useConfig';
 import {
     applyAgentChannelCredentialProvisioning,
@@ -189,6 +190,7 @@ interface ChannelWizardProps {
 }
 
 const MAX_CREDENTIAL_QR_REFRESHES = 5;
+const QR_AUTO_ADVANCE_DELAY_MS = 700;
 
 export default function ChannelWizard({
     agent,
@@ -265,6 +267,13 @@ export default function ChannelWizard({
     const [botStatus, setBotStatus] = useState<ChannelStatusData | null>(null);
     const [permJsonCopied, setPermJsonCopied] = useState(false);
     const copyTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const dualAutoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const dualAutoAdvancedRef = useRef(false);
+    const qrAutoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const [pendingLeaveAction, setPendingLeaveAction] = useState<'cancel' | 'dismiss' | null>(null);
+    const stepRef = useRef(step);
+    stepRef.current = step;
+    const platformLabelRef = useRef('');
 
     // QR Login state
     const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -345,6 +354,8 @@ export default function ChannelWizard({
             qrAbortRef.current = true;
             credentialQrRunIdRef.current += 1;
             if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+            if (dualAutoAdvanceTimerRef.current) clearTimeout(dualAutoAdvanceTimerRef.current);
+            if (qrAutoAdvanceTimerRef.current) clearTimeout(qrAutoAdvanceTimerRef.current);
             if (
                 !setupCompletedRef.current
                 && !cancelRequestedRef.current
@@ -403,6 +414,15 @@ export default function ChannelWizard({
                 credentialQrCompletedRef.current = true;
                 if (result.result.allowedUserId) setAllowedUsers([result.result.allowedUserId]);
                 setCredentialQrStatus('success');
+                if (!dualAutoAdvancedRef.current) {
+                    if (dualAutoAdvanceTimerRef.current) clearTimeout(dualAutoAdvanceTimerRef.current);
+                    dualAutoAdvanceTimerRef.current = setTimeout(() => {
+                        dualAutoAdvanceTimerRef.current = undefined;
+                        if (!isMountedRef.current || cancelRequestedRef.current) return;
+                        dualAutoAdvancedRef.current = true;
+                        setStep(prev => (prev === 1 ? 2 : prev));
+                    }, QR_AUTO_ADVANCE_DELAY_MS);
+                }
                 return;
             }
             setCredentialQrRefreshCount(result.refreshCount);
@@ -416,6 +436,11 @@ export default function ChannelWizard({
     // Reset QR state when switching to QR mode (always re-trigger, even after prior success)
     const handleDualModeSwitch = useCallback((mode: 'qr' | 'config') => {
         credentialQrRunIdRef.current += 1;
+        if (dualAutoAdvanceTimerRef.current) {
+            clearTimeout(dualAutoAdvanceTimerRef.current);
+            dualAutoAdvanceTimerRef.current = undefined;
+        }
+        dualAutoAdvancedRef.current = false;
         setDualConfigMode(mode);
         setCredentialQrStatus('idle');
         setCredentialQrImageUrl(null);
@@ -734,11 +759,15 @@ export default function ChannelWizard({
                         }
                         if (!isMountedRef.current || qrAbortRef.current) return;
                         setQrStatus('connected');
-                        setQrMessage(t('agentSettings.channelWizard.qr.loginSuccessStarting'));
+                        setQrMessage(t('agentSettings.channelWizard.qr.loginSuccessAdvancing'));
                         if (isMountedRef.current) {
                             track('agent_channel_create', { source: 'desktop', platform });
-                            toastRef.current.success(t('agentSettings.channelWizard.toast.scanLoginSuccess'));
-                            setStep(2);
+                            if (qrAutoAdvanceTimerRef.current) clearTimeout(qrAutoAdvanceTimerRef.current);
+                            qrAutoAdvanceTimerRef.current = setTimeout(() => {
+                                qrAutoAdvanceTimerRef.current = undefined;
+                                if (!isMountedRef.current || qrAbortRef.current) return;
+                                setStep(prev => (prev === 1 ? 2 : prev));
+                            }, QR_AUTO_ADVANCE_DELAY_MS);
                         }
                         return;
                     }
@@ -804,8 +833,13 @@ export default function ChannelWizard({
 
     // Handle "Next" for all steps
     const handleNext = useCallback(async () => {
+        if (dualAutoAdvanceTimerRef.current) {
+            clearTimeout(dualAutoAdvanceTimerRef.current);
+            dualAutoAdvanceTimerRef.current = undefined;
+        }
         // OpenClaw step 1 → step 2: just advance (validation is on the button disabled state)
         if (isOpenClaw && step === 1) {
+            dualAutoAdvancedRef.current = true;
             setStep(2);
             return;
         }
@@ -922,15 +956,24 @@ export default function ChannelWizard({
             setupCompletedRef.current = true;
             await refreshConfig();
             track('agent_channel_create', { source: 'desktop', platform });
+            toastRef.current.success(t('agentSettings.channelWizard.toast.bindSuccess', { platform: platformLabelRef.current }));
             if (isMountedRef.current) onComplete(channelId);
         } catch (error) { toastRef.current.error(String(error)); }
         finally { if (isMountedRef.current) setAccessSaving(false); }
-    }, [accessSaving, agent.id, channelId, platform, onComplete, refreshConfig]);
+    }, [accessSaving, agent.id, channelId, platform, onComplete, refreshConfig, t]);
 
     // Cancel wizard - wait for any in-flight save, then remove desired config before stopping runtime.
     const cancelSetup = useCallback(async (afterRemoval: () => void) => {
         cancelRequestedRef.current = true;
         qrAbortRef.current = true;
+        if (dualAutoAdvanceTimerRef.current) {
+            clearTimeout(dualAutoAdvanceTimerRef.current);
+            dualAutoAdvanceTimerRef.current = undefined;
+        }
+        if (qrAutoAdvanceTimerRef.current) {
+            clearTimeout(qrAutoAdvanceTimerRef.current);
+            qrAutoAdvanceTimerRef.current = undefined;
+        }
         try {
             if (channelSaveInFlightRef.current) {
                 await channelSaveInFlightRef.current.catch(() => undefined);
@@ -945,22 +988,53 @@ export default function ChannelWizard({
             }
         }
     }, [agent.id, channelId, refreshConfig, t]);
-    const handleCancel = () => cancelSetup(onCancel);
+
+    const performLeave = useCallback((action: 'cancel' | 'dismiss') => {
+        const after = action === 'dismiss' && onDismiss ? onDismiss : onCancel;
+        if (setupCompletedRef.current) {
+            after();
+            return;
+        }
+        if (isQrLogin || channelCreatedRef.current || channelSaveInFlightRef.current) {
+            void cancelSetup(after);
+            return;
+        }
+        credentialQrRunIdRef.current += 1;
+        if (dualAutoAdvanceTimerRef.current) {
+            clearTimeout(dualAutoAdvanceTimerRef.current);
+            dualAutoAdvanceTimerRef.current = undefined;
+        }
+        after();
+    }, [cancelSetup, isQrLogin, onCancel, onDismiss]);
+
+    const requestLeave = useCallback((action: 'cancel' | 'dismiss') => {
+        if (setupCompletedRef.current) {
+            performLeave(action);
+            return;
+        }
+        const hasUnfinishedAuthProgress = credentialQrCompletedRef.current
+            || (!isQrLogin && (channelCreatedRef.current || Boolean(channelSaveInFlightRef.current) || stepRef.current > 1));
+        if (hasUnfinishedAuthProgress) {
+            setPendingLeaveAction(action);
+            return;
+        }
+        performLeave(action);
+    }, [isQrLogin, performLeave]);
+
+    const handleConfirmDiscardLeave = useCallback(() => {
+        const action = pendingLeaveAction ?? 'cancel';
+        setPendingLeaveAction(null);
+        performLeave(action);
+    }, [pendingLeaveAction, performLeave]);
+
+    const handleCancel = useCallback(() => requestLeave('cancel'), [requestLeave]);
     useEffect(() => {
         if (!dismissRef || !onDismiss) return;
         dismissRef.current = () => {
-            if (setupCompletedRef.current) {
-                onDismiss();
-                return;
-            }
-            if (isQrLogin || channelCreatedRef.current || channelSaveInFlightRef.current) {
-                void cancelSetup(onDismiss);
-                return;
-            }
-            onDismiss();
+            requestLeave('dismiss');
         };
         return () => { dismissRef.current = null; };
-    }, [cancelSetup, dismissRef, isQrLogin, onDismiss]);
+    }, [dismissRef, onDismiss, requestLeave]);
 
     const handleCopyPermJson = useCallback(async () => {
         try {
@@ -988,6 +1062,7 @@ export default function ChannelWizard({
             : isFeishu
                 ? t('agentSettings.channelWizard.platform.feishu')
                 : t('agentSettings.channelWizard.platform.telegram');
+    platformLabelRef.current = platformLabel;
 
     // Platform icon for header
     const platformIcon = (() => {
@@ -998,69 +1073,96 @@ export default function ChannelWizard({
         return undefined;
     })();
 
-    const stepLabel = (() => {
+    const wizardSteps = (() => {
         if (isQrLogin) {
-            if (step === 1) return t('agentSettings.channelWizard.steps.qrLogin');
-            return t('agentSettings.channelWizard.steps.bindUser');
+            return [
+                { number: 1, label: t('agentSettings.channelWizard.steps.qrLogin') },
+                { number: 2, label: t('agentSettings.channelWizard.steps.completeBinding') },
+            ];
+        }
+        if (isDualConfig) {
+            return [
+                {
+                    number: 1,
+                    label: dualConfigMode === 'qr'
+                        ? t('agentSettings.channelWizard.steps.scanCreate')
+                        : t('agentSettings.channelWizard.steps.configureCredentials'),
+                },
+                { number: 2, label: t('agentSettings.channelWizard.steps.confirmAndStart') },
+                { number: 3, label: t('agentSettings.channelWizard.steps.completeBinding') },
+            ];
         }
         if (isOpenClaw) {
-            if (step === 1) return t('agentSettings.channelWizard.steps.configurePlugin');
-            if (step === 2) return t('agentSettings.channelWizard.steps.confirmAndStart');
-            return t('agentSettings.channelWizard.steps.bindUser');
+            return [
+                { number: 1, label: t('agentSettings.channelWizard.steps.configurePlugin') },
+                { number: 2, label: t('agentSettings.channelWizard.steps.confirmAndStart') },
+                { number: 3, label: t('agentSettings.channelWizard.steps.completeBinding') },
+            ];
         }
         if (isDingtalk) {
-            if (step === 1) return t('agentSettings.channelWizard.steps.configureCredentials');
-            if (step === 2) return t('agentSettings.channelWizard.steps.configurePermissionsCapabilities');
-            return t('agentSettings.channelWizard.steps.bindDingtalk');
+            return [
+                { number: 1, label: t('agentSettings.channelWizard.steps.configureCredentials') },
+                { number: 2, label: t('agentSettings.channelWizard.steps.configurePermissionsCapabilities') },
+                { number: 3, label: t('agentSettings.channelWizard.steps.completeBinding') },
+            ];
         }
         if (isFeishu) {
-            if (step === 1) return t('agentSettings.channelWizard.steps.configureCredentials');
-            if (step === 2) return t('agentSettings.channelWizard.steps.configurePermissionsEvents');
-            return t('agentSettings.channelWizard.steps.bindFeishu');
+            return [
+                { number: 1, label: t('agentSettings.channelWizard.steps.configureCredentials') },
+                { number: 2, label: t('agentSettings.channelWizard.steps.configurePermissionsEvents') },
+                { number: 3, label: t('agentSettings.channelWizard.steps.completeBinding') },
+            ];
         }
-        if (step === 1) return t('agentSettings.channelWizard.steps.configureBotToken');
-        return t('agentSettings.channelWizard.steps.bindTelegram');
+        return [
+            { number: 1, label: t('agentSettings.channelWizard.steps.configureBotToken') },
+            { number: 2, label: t('agentSettings.channelWizard.steps.completeBinding') },
+        ];
     })();
 
-    // Reusable action bar for each step
+    // Reusable bottom action bar for each step
     const renderActionBar = (props: {
         onBack?: () => void;
         backLabel?: string;
-        onNext: () => void;
-        nextLabel: string;
+        onNext?: () => void;
+        nextLabel?: string;
         nextDisabled?: boolean;
         nextLoading?: boolean;
         nextIcon?: React.ReactNode;
     }) => (
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between border-t border-[var(--line)] pt-4">
             {props.onBack ? (
                 <button
+                    type="button"
                     onClick={props.onBack}
-                    className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)]"
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
                 >
                     <ArrowLeftIcon className="h-4 w-4" />
                     {props.backLabel || t('agentSettings.channelWizard.nav.back')}
                 </button>
             ) : (
                 <button
+                    type="button"
                     onClick={handleCancel}
-                    className="rounded-lg border border-[var(--line)] px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)]"
+                    className="rounded-lg border border-[var(--line)] px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
                 >
                     {t('agentSettings.channelWizard.nav.cancel')}
                 </button>
             )}
-            <button
-                onClick={props.onNext}
-                disabled={props.nextDisabled}
-                className="flex items-center gap-2 rounded-lg bg-[var(--button-primary-bg)] px-4 py-2 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
-            >
-                {props.nextLabel}
-                {props.nextLoading ? (
-                    <LoaderIcon className="h-4 w-4 animate-spin" />
-                ) : props.nextIcon ? (
-                    props.nextIcon
-                ) : null}
-            </button>
+            {props.onNext && props.nextLabel && (
+                <button
+                    type="button"
+                    onClick={props.onNext}
+                    disabled={props.nextDisabled}
+                    className="flex items-center gap-2 rounded-lg bg-[var(--button-primary-bg)] px-5 py-2 text-sm font-semibold text-[var(--button-primary-text)] shadow-xs transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-45"
+                >
+                    {props.nextLabel}
+                    {props.nextLoading ? (
+                        <LoaderIcon className="h-4 w-4 animate-spin" />
+                    ) : props.nextIcon ? (
+                        props.nextIcon
+                    ) : null}
+                </button>
+            )}
         </div>
     );
 
@@ -1113,41 +1215,73 @@ export default function ChannelWizard({
 
     return (
         <div className="space-y-6">
-            {/* Header: platform badge + title + step indicator */}
+            {/* Header: platform badge + title + horizontal stepper */}
             <div className="space-y-4">
                 <div className="flex items-center gap-3">
                     {platformIcon && (
                         <img src={platformIcon} alt={platformLabel} className="h-8 w-8 rounded-lg" />
                     )}
-                    <div>
-                        <h2 className="text-lg font-semibold text-[var(--ink)]">
-                            {t('agentSettings.channelWizard.header.title', { platform: platformLabel })}
-                        </h2>
-                        <p className="text-xs text-[var(--ink-muted)]">
-                            {t('agentSettings.channelWizard.header.stepIndicator', { step, total: totalSteps, label: stepLabel })}
-                        </p>
-                    </div>
+                    <h2 className="text-lg font-semibold text-[var(--ink)]">
+                        {t('agentSettings.channelWizard.header.title', { platform: platformLabel })}
+                    </h2>
                 </div>
-                <div className="flex gap-1">
-                    {Array.from({ length: totalSteps }, (_, i) => (
-                        <div
-                            key={i}
-                            className={`h-1 flex-1 rounded-full ${step >= i + 1 ? 'bg-[var(--button-primary-bg)]' : 'bg-[var(--line)]'}`}
-                        />
-                    ))}
-                </div>
+                <ol
+                    aria-label={t('agentSettings.channelWizard.steps.progressLabel')}
+                    className="flex items-center"
+                >
+                    {wizardSteps.map((item, idx) => {
+                        const isCompleted = step > item.number;
+                        const isCurrent = step === item.number;
+                        const stepState = isCompleted ? 'completed' : isCurrent ? 'current' : 'upcoming';
+                        return (
+                            <li
+                                key={item.number}
+                                data-step={item.number}
+                                data-step-state={stepState}
+                                aria-current={isCurrent ? 'step' : undefined}
+                                className={`flex items-center ${idx < wizardSteps.length - 1 ? 'flex-1' : ''}`}
+                            >
+                                <div className="flex items-center gap-2">
+                                    <span
+                                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                                            isCompleted
+                                                ? 'bg-[var(--success)] text-[var(--on-success)]'
+                                                : isCurrent
+                                                    ? 'bg-[var(--accent)] text-[var(--on-accent)]'
+                                                    : 'border border-[var(--line-strong)] bg-[var(--paper-inset)] text-[var(--ink-subtle)]'
+                                        }`}
+                                    >
+                                        {isCompleted ? <CheckIcon className="h-3.5 w-3.5" /> : item.number}
+                                    </span>
+                                    <span
+                                        className={`whitespace-nowrap text-xs transition-colors ${
+                                            isCurrent
+                                                ? 'font-semibold text-[var(--ink)]'
+                                                : isCompleted
+                                                    ? 'font-medium text-[var(--ink-secondary)]'
+                                                    : 'font-medium text-[var(--ink-subtle)]'
+                                        }`}
+                                    >
+                                        {item.label}
+                                    </span>
+                                </div>
+                                {idx < wizardSteps.length - 1 && (
+                                    <div
+                                        aria-hidden="true"
+                                        className={`mx-3 h-0.5 flex-1 rounded-full transition-colors ${
+                                            isCompleted ? 'bg-[var(--success)]' : 'bg-[var(--line)]'
+                                        }`}
+                                    />
+                                )}
+                            </li>
+                        );
+                    })}
+                </ol>
             </div>
 
             {/* Step 1: QR Login (for plugins that use QR code authentication) */}
             {step === 1 && isQrLogin && (
                 <div className="space-y-6">
-                    {/* Action bar — must use handleCancel to stop Bridge + remove config */}
-                    {renderActionBar({
-                        onNext: () => { qrAbortRef.current = true; handleCancel(); },
-                        nextLabel: t('agentSettings.channelWizard.nav.cancel'),
-                        nextIcon: undefined,
-                    })}
-
                     {/* Plugin info card */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                         <div className="flex items-start gap-4">
@@ -1179,14 +1313,16 @@ export default function ChannelWizard({
                                 <img src={qrImageUrl} alt={t('agentSettings.channelWizard.qr.scanAlt')} className="h-48 w-48 rounded-xl" />
                             )}
                             {qrStatus === 'connected' && (
-                                <div className="flex h-48 w-48 items-center justify-center rounded-xl bg-[var(--success-bg)]">
+                                <div className="flex h-48 w-48 flex-col items-center justify-center gap-2 rounded-xl border border-[var(--success)] bg-[var(--success-bg)]">
                                     <CheckIcon className="h-12 w-12 text-[var(--success)]" />
+                                    <p className="text-sm font-medium text-[var(--success)]">{t('agentSettings.channelWizard.dual.scanSuccess')}</p>
                                 </div>
                             )}
                             {qrStatus === 'error' && (
                                 <div className="flex h-48 w-48 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--paper-inset)]">
                                     <p className="text-sm text-[var(--error)]">{t('agentSettings.channelWizard.qr.failed')}</p>
                                     <button
+                                        type="button"
                                         onClick={() => { void startQrLogin(); }}
                                         className="rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)]"
                                     >
@@ -1197,20 +1333,28 @@ export default function ChannelWizard({
                             <p className="text-sm text-[var(--ink-muted)]">{qrMessage}</p>
                         </div>
                     </div>
+
+                    {renderActionBar(
+                        qrStatus === 'connected'
+                            ? {
+                                onNext: () => {
+                                    if (qrAutoAdvanceTimerRef.current) {
+                                        clearTimeout(qrAutoAdvanceTimerRef.current);
+                                        qrAutoAdvanceTimerRef.current = undefined;
+                                    }
+                                    setStep(2);
+                                },
+                                nextLabel: t('agentSettings.channelWizard.nav.continueNow'),
+                                nextIcon: <ArrowRightIcon className="h-4 w-4" />,
+                            }
+                            : {},
+                    )}
                 </div>
             )}
 
-            {/* Step 1: DualConfig — QR scan OR manual config (WeCom) */}
+            {/* Step 1: DualConfig — QR scan OR manual config (WeCom / Feishu) */}
             {step === 1 && isDualConfig && (
                 <div className="space-y-6">
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        onNext: handleNext,
-                        nextLabel: t('agentSettings.channelWizard.nav.next'),
-                        nextDisabled: !hasCredentials,
-                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
-                    })}
-
                     {/* Plugin info card */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                         <div className="flex items-center gap-4">
@@ -1283,10 +1427,14 @@ export default function ChannelWizard({
                                     </div>
                                 )}
                                 {credentialQrStatus === 'success' && (
-                                    <div className="flex h-[200px] w-[200px] flex-col items-center justify-center rounded-xl border border-[var(--success)] bg-[var(--success-bg)]">
+                                    <div className="flex h-[200px] w-[200px] flex-col items-center justify-center rounded-xl border border-[var(--success)] bg-[var(--success-bg)] px-3 text-center">
                                         <CheckIcon className="h-8 w-8 text-[var(--success)]" />
                                         <p className="mt-2 text-sm font-medium text-[var(--success)]">{t('agentSettings.channelWizard.dual.scanSuccess')}</p>
-                                        <p className="mt-1 text-xs text-[var(--success)]">{t('agentSettings.channelWizard.dual.credentialsReceived')}</p>
+                                        <p className="mt-1 text-xs text-[var(--success)]">
+                                            {dualAutoAdvancedRef.current
+                                                ? t('agentSettings.channelWizard.dual.credentialsReceived')
+                                                : t('agentSettings.channelWizard.dual.advancingNext')}
+                                        </p>
                                     </div>
                                 )}
                                 {credentialQrStatus === 'error' && (
@@ -1295,8 +1443,14 @@ export default function ChannelWizard({
                                             {t(credentialQrFailureMessageKey(credentialQrErrorReason))}
                                         </p>
                                         <button
+                                            type="button"
                                             onClick={() => {
                                                 credentialQrRunIdRef.current += 1;
+                                                if (dualAutoAdvanceTimerRef.current) {
+                                                    clearTimeout(dualAutoAdvanceTimerRef.current);
+                                                    dualAutoAdvanceTimerRef.current = undefined;
+                                                }
+                                                dualAutoAdvancedRef.current = false;
                                                 credentialQrCompletedRef.current = false;
                                                 setCredentialQrStatus('idle');
                                                 setCredentialQrErrorReason(undefined);
@@ -1320,7 +1474,9 @@ export default function ChannelWizard({
                                         ? t('agentSettings.channelWizard.dual.qrExpiredRefreshing', { current: credentialQrRefreshCount, max: MAX_CREDENTIAL_QR_REFRESHES })
                                         : t('agentSettings.channelWizard.qr.loading'))}
                                     {credentialQrStatus === 'waiting' && t('agentSettings.channelWizard.dual.scanWithApp', { app: promoted?.name ?? openclawPluginName })}
-                                    {credentialQrStatus === 'success' && t('agentSettings.channelWizard.dual.credentialsReady')}
+                                    {credentialQrStatus === 'success' && (dualAutoAdvancedRef.current
+                                        ? t('agentSettings.channelWizard.dual.credentialsReady')
+                                        : t('agentSettings.channelWizard.dual.advancingNext'))}
                                     {credentialQrStatus === 'error' && (credentialQrErrorReason === 'expired'
                                         ? t('agentSettings.channelWizard.dual.qrExpiredRetry')
                                         : t('agentSettings.channelWizard.dual.qrRetryHint'))}
@@ -1393,20 +1549,21 @@ export default function ChannelWizard({
                             {renderPromotedSetupGuide()}
                         </div>
                     )}
+
+                    {renderActionBar({
+                        onNext: handleNext,
+                        nextLabel: dualConfigMode === 'qr' && credentialQrStatus === 'success'
+                            ? t('agentSettings.channelWizard.nav.nextConfirmStart')
+                            : t('agentSettings.channelWizard.nav.next'),
+                        nextDisabled: !hasCredentials,
+                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
+                    })}
                 </div>
             )}
 
             {/* Step 1: Credentials / OpenClaw Config */}
             {step === 1 && isOpenClaw && !isQrLogin && !isDualConfig && (
                 <div className="space-y-6">
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        onNext: handleNext,
-                        nextLabel: t('agentSettings.channelWizard.nav.next'),
-                        nextDisabled: openclawHasIncompleteFields || openclawHasIncompleteSchema,
-                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
-                    })}
-
                     {/* Plugin info card */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                         <div className="flex items-start gap-4">
@@ -1533,21 +1690,19 @@ export default function ChannelWizard({
 
                     {/* Step-by-step image guide (promoted plugins only) */}
                     {renderPromotedSetupGuide()}
+
+                    {renderActionBar({
+                        onNext: handleNext,
+                        nextLabel: t('agentSettings.channelWizard.nav.next'),
+                        nextDisabled: openclawHasIncompleteFields || openclawHasIncompleteSchema,
+                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
+                    })}
                 </div>
             )}
 
             {/* Step 1: Credentials (built-in platforms) */}
             {step === 1 && !isOpenClaw && (
                 <div className="space-y-6">
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        onNext: handleNext,
-                        nextLabel: t('agentSettings.channelWizard.nav.next'),
-                        nextDisabled: !hasCredentials || starting,
-                        nextLoading: starting,
-                        nextIcon: !starting ? <ArrowRightIcon className="h-4 w-4" /> : undefined,
-                    })}
-
                     {isDingtalk ? (
                         <div className="space-y-6">
                             <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
@@ -1644,20 +1799,20 @@ export default function ChannelWizard({
                             </div>
                         </>
                     )}
+
+                    {renderActionBar({
+                        onNext: handleNext,
+                        nextLabel: t('agentSettings.channelWizard.nav.next'),
+                        nextDisabled: !hasCredentials || starting,
+                        nextLoading: starting,
+                        nextIcon: !starting ? <ArrowRightIcon className="h-4 w-4" /> : undefined,
+                    })}
                 </div>
             )}
 
             {/* Step 2 (DingTalk): Permissions & Capabilities guide */}
             {isDingtalk && step === 2 && (
                 <div className="space-y-6">
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        onBack: () => setStep(1),
-                        onNext: handleNext,
-                        nextLabel: t('agentSettings.channelWizard.nav.next'),
-                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
-                    })}
-
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
                         <h3 className="text-sm font-medium text-[var(--ink)]">
                             {t('agentSettings.channelWizard.guides.dingtalk.addBotTitle')}
@@ -1694,20 +1849,19 @@ export default function ChannelWizard({
                         </ol>
                         <img src={dingtalkStep2PublishImg} alt={t('agentSettings.channelWizard.guides.dingtalk.altPublish')} className="mt-4 w-full rounded-lg border border-[var(--line)]" />
                     </div>
-                </div>
-            )}
 
-            {/* Step 2 (Feishu): Permissions & Events guide */}
-            {isFeishu && step === 2 && (
-                <div className="space-y-6">
-                    {/* Action bar at top */}
                     {renderActionBar({
                         onBack: () => setStep(1),
                         onNext: handleNext,
                         nextLabel: t('agentSettings.channelWizard.nav.next'),
                         nextIcon: <ArrowRightIcon className="h-4 w-4" />,
                     })}
+                </div>
+            )}
 
+            {/* Step 2 (Feishu): Permissions & Events guide */}
+            {isFeishu && step === 2 && (
+                <div className="space-y-6">
                     {/* Status strip: credential verified, what's next */}
                     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-inset)] px-4 py-3">
                         <div className="flex items-center gap-2 text-sm text-[var(--ink)]">
@@ -1769,6 +1923,13 @@ export default function ChannelWizard({
                         </ol>
                         <img src={feishuStep2PublishImg} alt={t('agentSettings.channelWizard.guides.feishu.altPublish')} className="mt-4 w-full rounded-lg border border-[var(--line)]" />
                     </div>
+
+                    {renderActionBar({
+                        onBack: () => setStep(1),
+                        onNext: handleNext,
+                        nextLabel: t('agentSettings.channelWizard.nav.next'),
+                        nextIcon: <ArrowRightIcon className="h-4 w-4" />,
+                    })}
                 </div>
             )}
 
@@ -1776,17 +1937,15 @@ export default function ChannelWizard({
             {/* Skip for QR login plugins — they go directly from scan (step 1) to binding (step 2) */}
             {isOpenClaw && !isQrLogin && step === 2 && (
                 <div className="space-y-6">
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        onBack: () => setStep(1),
-                        onNext: handleOpenClawStart,
-                        nextLabel: starting
-                            ? t('agentSettings.channelWizard.nav.starting')
-                            : t('agentSettings.channelWizard.nav.startChannel'),
-                        nextDisabled: starting,
-                        nextLoading: starting,
-                        nextIcon: !starting ? <CheckIcon className="h-4 w-4" /> : undefined,
-                    })}
+                    {/* Status strip (dualConfig QR non-lark, e.g. WeCom): confirm credentials received */}
+                    {isDualConfig && dualConfigMode === 'qr' && promoted?.pluginId !== 'openclaw-lark' && (
+                        <div className="rounded-xl border border-[var(--success)]/40 bg-[var(--success-bg)] px-4 py-3">
+                            <div className="flex items-center gap-2 text-sm font-medium text-[var(--success)]">
+                                <CheckIcon className="h-4 w-4 shrink-0" />
+                                <span>{t('agentSettings.channelWizard.openclaw.botProvisioned', { name: openclawPluginName })}</span>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Status strip (lark): show credentials + what's next */}
                     {promoted?.pluginId === 'openclaw-lark' && (
@@ -1908,12 +2067,31 @@ export default function ChannelWizard({
                             </div>
                         </div>
                     )}
+
+                    {renderActionBar({
+                        onBack: () => setStep(1),
+                        onNext: handleOpenClawStart,
+                        nextLabel: starting
+                            ? t('agentSettings.channelWizard.nav.starting')
+                            : t('agentSettings.channelWizard.nav.startChannel'),
+                        nextDisabled: starting,
+                        nextLoading: starting,
+                        nextIcon: !starting ? <ArrowRightIcon className="h-4 w-4" /> : undefined,
+                    })}
                 </div>
             )}
 
             {/* Binding step (all platforms) */}
             {step === bindingStep && (
                 <fieldset disabled={accessSaving} className="space-y-6">
+                    {isQrLogin && (
+                        <div className="rounded-xl border border-[var(--success)]/40 bg-[var(--success-bg)] px-4 py-3">
+                            <div className="flex items-center gap-2 text-sm font-medium text-[var(--success)]">
+                                <CheckIcon className="h-4 w-4 shrink-0" />
+                                <span>{t('agentSettings.channelWizard.qr.connectedBanner')}</span>
+                            </div>
+                        </div>
+                    )}
                     {supportsAccessControl && <ChannelAccessMode platform={platform} value={accessMode} disabled={accessSaving} onChange={mode => {
                         if (accessSaving) return;
                         if (!channelCreatedRef.current) { setAccessMode(mode); return; }
@@ -1940,14 +2118,6 @@ export default function ChannelWizard({
                             }}
                         />
                     )}
-                    {/* Action bar at top */}
-                    {renderActionBar({
-                        nextDisabled: accessSaving,
-                        onBack: isQrLogin ? undefined : () => setStep((isFeishu || isDingtalk || isOpenClaw) ? 2 : 1),
-                        onNext: handleComplete,
-                        nextLabel: t('agentSettings.channelWizard.nav.finish'),
-                        nextIcon: <CheckIcon className="h-4 w-4" />,
-                    })}
 
                     {accessMode !== 'open' && ((isFeishu || isDingtalk || (isOpenClaw && !isQrLogin)) ? (
                         botStatus?.bindCode && (
@@ -1995,7 +2165,28 @@ export default function ChannelWizard({
                             />
                         </div>
                     )}
+
+                    {renderActionBar({
+                        nextDisabled: accessSaving,
+                        onBack: isQrLogin ? undefined : () => setStep((isFeishu || isDingtalk || isOpenClaw) ? 2 : 1),
+                        onNext: handleComplete,
+                        nextLabel: t('agentSettings.channelWizard.nav.finish'),
+                        nextIcon: <CheckIcon className="h-4 w-4" />,
+                    })}
                 </fieldset>
+            )}
+
+            {pendingLeaveAction && (
+                <ConfirmDialog
+                    title={t('agentSettings.channelWizard.leaveConfirm.title')}
+                    message={t('agentSettings.channelWizard.leaveConfirm.message')}
+                    cancelText={t('agentSettings.channelWizard.leaveConfirm.continueBinding')}
+                    confirmText={t('agentSettings.channelWizard.leaveConfirm.discard')}
+                    confirmVariant="danger"
+                    disableEnterShortcut
+                    onCancel={() => setPendingLeaveAction(null)}
+                    onConfirm={handleConfirmDiscardLeave}
+                />
             )}
         </div>
     );

@@ -1,14 +1,27 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '../../../../shared/types/agent';
 import ChannelWizard from './ChannelWizard';
-import { modifyAgentChannelConfig, mutateChannelAccess } from '@/config/services/agentConfigService';
+import {
+  applyAgentChannelCredentialProvisioning,
+  invokeStartAgentChannel,
+  modifyAgentChannelConfig,
+  mutateChannelAccess,
+} from '@/config/services/agentConfigService';
 
 const runtime = vi.hoisted(() => ({ tauri: false, invoke: vi.fn() }));
+const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), invoke: runtime.invoke }));
 vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn() }));
-beforeEach(() => { runtime.tauri = false; runtime.invoke.mockReset(); });
+vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,dGVzdA==') } }));
+beforeEach(() => {
+  runtime.tauri = false;
+  runtime.invoke.mockReset();
+  toastMocks.success.mockReset();
+  toastMocks.error.mockReset();
+  toastMocks.info.mockReset();
+});
 afterEach(() => { Reflect.deleteProperty(window, '__TAURI_INTERNALS__'); });
 
 const savedChannel = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -16,7 +29,7 @@ const savedChannel = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('@/analytics', () => ({ track: vi.fn() }));
 vi.mock('@/utils/browserMock', () => ({ isTauriEnvironment: () => runtime.tauri }));
 vi.mock('@/components/Toast', () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
+  useToast: () => toastMocks,
 }));
 vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({
@@ -25,13 +38,31 @@ vi.mock('@/hooks/useConfig', () => ({
   }),
 }));
 vi.mock('@/config/services/agentConfigService', () => ({
+  applyAgentChannelCredentialProvisioning: vi.fn(async (
+    _agentId,
+    _channelId,
+    configValues,
+    allowedUserId,
+    initialChannel,
+    _guard,
+    onPersisted,
+  ) => {
+    const base = (savedChannel.current ?? initialChannel ?? {}) as Record<string, unknown>;
+    savedChannel.current = {
+      ...base,
+      openclawPluginConfig: { ...((base.openclawPluginConfig as Record<string, unknown>) ?? {}), ...configValues },
+      allowedUsers: allowedUserId ? [allowedUserId] : (base.allowedUsers ?? []),
+    };
+    onPersisted?.();
+    return savedChannel.current;
+  }),
   modifyAgentChannelConfig: vi.fn(async (_agentId, _channelId, modify, initialChannel, onPersisted) => {
     savedChannel.current = modify(savedChannel.current ?? initialChannel);
     onPersisted?.();
     return savedChannel.current;
   }),
   removeAgentChannelConfig: vi.fn(async () => { savedChannel.current = undefined; }),
-  invokeStartAgentChannel: vi.fn(),
+  invokeStartAgentChannel: vi.fn().mockResolvedValue({ status: 'online' }),
   completeChannelQrLogin: vi.fn().mockResolvedValue(undefined),
   patchAgentChannelOpenClawConfig: vi.fn().mockResolvedValue(undefined),
   mutateChannelAccess: vi.fn().mockResolvedValue(undefined),
@@ -274,7 +305,7 @@ describe('ChannelWizard QR-bound WeChat', () => {
     await waitFor(() => expect(savedChannel.current).toBeUndefined());
   });
 
-  it('cleans up an unfinished non-QR draft when the overlay is dismissed before finishing', async () => {
+  it('guards and cleans up an unfinished non-QR draft when the overlay is dismissed before finishing', async () => {
     savedChannel.current = undefined;
     const dismissRef = { current: null as (() => void) | null };
     const onDismiss = vi.fn();
@@ -294,8 +325,178 @@ describe('ChannelWizard QR-bound WeChat', () => {
     fireEvent.click(screen.getByRole('button', { name: /下一步/ }));
     await waitFor(() => expect(savedChannel.current).toMatchObject({ setupCompleted: false }));
 
+    // Dismissing before finishing opens the accidental-close guard instead of silently deleting the draft.
     dismissRef.current?.();
+    expect(await screen.findByText('尚未完成绑定')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续绑定' }));
+    expect(screen.queryByText('尚未完成绑定')).not.toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(savedChannel.current).toMatchObject({ setupCompleted: false });
+
+    // Confirming discard cleans up the unfinished draft and dismisses the overlay.
+    dismissRef.current?.();
+    expect(await screen.findByText('尚未完成绑定')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }));
     await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
     expect(savedChannel.current).toBeUndefined();
+  });
+});
+
+describe('ChannelWizard UX flow, stepper, auto-advance & close guard', () => {
+  it('renders a single Cancel button while WeChat QR is waiting and advances smoothly after scan with stepper progress', async () => {
+    runtime.tauri = true;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
+    savedChannel.current = undefined;
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_list_openclaw_plugins') return [];
+      if (command === 'cmd_plugin_qr_login_start') return { ok: true, qrDataUrl: 'data:image/png;base64,AA==', sessionKey: 'wx-session' };
+      if (command === 'cmd_plugin_qr_login_wait') return { ok: true, connected: true, accountId: 'wx-account' };
+      return null;
+    });
+    const onComplete = vi.fn();
+    render(<ChannelWizard agent={agent} platform="openclaw:openclaw-weixin" onComplete={onComplete} onCancel={vi.fn()} />);
+
+    // Step 1 shows the named stepper and only a single Cancel button (no duplicate Cancel CTA).
+    const stepper = screen.getByRole('list', { name: '绑定步骤' });
+    const stepItems = within(stepper).getAllByRole('listitem');
+    expect(stepItems).toHaveLength(2);
+    expect(stepItems[0]).toHaveAttribute('data-step-state', 'current');
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'upcoming');
+    expect(screen.getAllByRole('button', { name: '取消' })).toHaveLength(1);
+
+    // After QR confirmation, shows clear success feedback and auto-advances to Step 2.
+    expect(await screen.findByText('已扫码登录成功', {}, { timeout: 4500 })).toBeVisible();
+    expect(stepItems[0]).toHaveAttribute('data-step-state', 'completed');
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'current');
+
+    fireEvent.click(screen.getByRole('button', { name: '完成绑定' }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
+    expect(toastMocks.success).toHaveBeenCalledWith('微信 机器人已绑定并启动');
+  });
+
+  it('auto-advances WeCom dualConfig after QR scan, persists on Start, and finishes with success toast', async () => {
+    runtime.tauri = true;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
+    savedChannel.current = undefined;
+    vi.mocked(applyAgentChannelCredentialProvisioning).mockClear();
+    vi.mocked(invokeStartAgentChannel).mockClear();
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_list_openclaw_plugins') return [{ pluginId: 'wecom-openclaw-plugin' }];
+      if (command === 'cmd_channel_credential_qr_start') {
+        return { sessionKey: 'wecom-sess', qrUrl: 'https://work.weixin.qq.com/qr/1', pollIntervalMs: 10, expiresInMs: 60_000 };
+      }
+      if (command === 'cmd_channel_credential_qr_poll') {
+        return {
+          status: 'success',
+          configValues: { botId: 'bot-123', secret: 'sec-456' },
+          allowedUserId: 'wecom-user-1',
+        };
+      }
+      return null;
+    });
+
+    const onComplete = vi.fn();
+    render(
+      <ChannelWizard
+        agent={agent}
+        platform="openclaw:wecom-openclaw-plugin"
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const stepper = screen.getByRole('list', { name: '绑定步骤' });
+    const stepItems = within(stepper).getAllByRole('listitem');
+    expect(stepItems).toHaveLength(3);
+    expect(stepItems[0]).toHaveAttribute('data-step-state', 'current');
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'upcoming');
+    expect(stepItems[2]).toHaveAttribute('data-step-state', 'upcoming');
+
+    // Step 1 shows scan confirmation first, then auto-advances to Step 2 after ~700ms.
+    expect(await screen.findByText('扫码成功')).toBeVisible();
+    expect(await screen.findByText('企业微信 机器人已创建，凭证已就绪', {}, { timeout: 2500 })).toBeVisible();
+    expect(stepItems[0]).toHaveAttribute('data-step-state', 'completed');
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'current');
+
+    // Step 2 -> Step 3: Start and persist channel.
+    fireEvent.click(screen.getByRole('button', { name: '启动并继续' }));
+    await waitFor(() => expect(applyAgentChannelCredentialProvisioning).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(invokeStartAgentChannel).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole('button', { name: '完成绑定' })).toBeVisible();
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'completed');
+    expect(stepItems[2]).toHaveAttribute('data-step-state', 'current');
+
+    // Final completion marks setupCompleted and shows completion toast.
+    fireEvent.click(screen.getByRole('button', { name: '完成绑定' }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
+    expect(savedChannel.current).toMatchObject({ setupCompleted: true });
+    expect(toastMocks.success).toHaveBeenCalledWith('企业微信 机器人已绑定并启动');
+  });
+
+  it('guards against accidental close after dualConfig QR scan before final completion', async () => {
+    runtime.tauri = true;
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: { invoke: runtime.invoke } });
+    savedChannel.current = undefined;
+    runtime.invoke.mockImplementation(async command => {
+      if (command === 'cmd_list_openclaw_plugins') return [{ pluginId: 'openclaw-lark' }];
+      if (command === 'cmd_channel_credential_qr_start') {
+        return { sessionKey: 'lark-sess', qrUrl: 'https://open.feishu.cn/qr/1', pollIntervalMs: 10, expiresInMs: 60_000 };
+      }
+      if (command === 'cmd_channel_credential_qr_poll') {
+        return {
+          status: 'success',
+          configValues: { appId: 'cli_1', appSecret: 'sec_1' },
+        };
+      }
+      return null;
+    });
+
+    const dismissRef = { current: null as (() => void) | null };
+    const onDismiss = vi.fn();
+    render(
+      <ChannelWizard
+        agent={agent}
+        platform="openclaw:openclaw-lark"
+        dismissRef={dismissRef}
+        onDismiss={onDismiss}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    // Wait until QR credentials are received (still on Step 1 before auto-advance or right after).
+    expect(await screen.findByText('扫码成功')).toBeVisible();
+
+    dismissRef.current?.();
+    expect(await screen.findByText('尚未完成绑定')).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Choosing "Continue binding" keeps the wizard open.
+    fireEvent.click(screen.getByRole('button', { name: '继续绑定' }));
+    expect(screen.queryByText('尚未完成绑定')).not.toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Choosing "Discard" closes the wizard.
+    dismissRef.current?.();
+    expect(await screen.findByText('尚未完成绑定')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }));
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
+  });
+
+  it('shows 2-step progress for Telegram and guards Cancel once bot credentials advance to binding', async () => {
+    savedChannel.current = undefined;
+    const onCancel = vi.fn();
+    render(<ChannelWizard agent={agent} platform="telegram" onComplete={vi.fn()} onCancel={onCancel} />);
+
+    const stepper = screen.getByRole('list', { name: '绑定步骤' });
+    const stepItems = within(stepper).getAllByRole('listitem');
+    expect(stepItems).toHaveLength(2);
+    expect(stepItems[0]).toHaveAttribute('data-step-state', 'current');
+    expect(stepItems[1]).toHaveAttribute('data-step-state', 'upcoming');
+
+    // Blank Step 1 Cancel exits immediately without a confirmation dialog.
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未完成绑定')).not.toBeInTheDocument();
   });
 });

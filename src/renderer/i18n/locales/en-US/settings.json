@@ -1307,6 +1307,7 @@
         "channelStarted": "Channel started. Complete user binding.",
         "startFailed": "Failed to start: {{message}}",
         "scanLoginSuccess": "QR login successful",
+        "bindSuccess": "{{platform}} bot bound and running",
         "verificationFailed": "Verification failed: {{message}}"
       },
       "validation": {
@@ -1323,6 +1324,8 @@
         "loadFailed": "Failed to get QR code",
         "scanWith": "Scan the QR code with {{name}}",
         "loginSuccessStarting": "Login successful. Starting...",
+        "loginSuccessAdvancing": "Scan confirmed. Continuing...",
+        "connectedBanner": "QR login connected",
         "maxRetries": "Maximum retry count reached ({{count}}). Retry manually.",
         "loginFailed": "Login failed: {{message}}",
         "refreshed": "QR code refreshed ({{current}}/{{max}}). Scan it.",
@@ -1339,25 +1342,36 @@
         "wecom": "WeCom"
       },
       "steps": {
-        "qrLogin": "Scan to log in",
+        "progressLabel": "Binding steps",
+        "qrLogin": "Scan QR",
+        "scanCreate": "Scan to create",
         "bindUser": "Bind user",
-        "configurePlugin": "Configure plugin",
-        "confirmAndStart": "Confirm and start",
-        "configureCredentials": "Configure app credentials",
-        "configurePermissionsCapabilities": "Configure permissions and capabilities",
-        "configurePermissionsEvents": "Configure permissions and events",
-        "bindDingtalk": "Bind your DingTalk account",
-        "bindFeishu": "Bind your Feishu account",
-        "configureBotToken": "Configure Bot Token",
-        "bindTelegram": "Bind your Telegram account"
+        "completeBinding": "Complete",
+        "configurePlugin": "Credentials",
+        "confirmAndStart": "Confirm & start",
+        "configureCredentials": "Credentials",
+        "configurePermissionsCapabilities": "Permissions",
+        "configurePermissionsEvents": "Permissions",
+        "bindDingtalk": "Complete",
+        "bindFeishu": "Complete",
+        "configureBotToken": "Bot Token",
+        "bindTelegram": "Complete"
       },
       "nav": {
         "back": "Back",
         "cancel": "Cancel",
         "next": "Next",
-        "finish": "Finish",
+        "nextConfirmStart": "Next: Confirm & start",
+        "continueNow": "Continue now",
+        "finish": "Complete binding",
         "starting": "Starting...",
-        "startChannel": "Start Channel"
+        "startChannel": "Start & continue"
+      },
+      "leaveConfirm": {
+        "title": "Binding incomplete",
+        "message": "Leaving will discard this unfinished binding.",
+        "continueBinding": "Continue binding",
+        "discard": "Discard"
       },
       "header": {
         "title": "Add {{platform}} Channel",
@@ -1371,7 +1385,8 @@
         "scanDescription": "Scan the QR code below with the {{app}} app to create a bot and fetch credentials automatically.",
         "scanAlt": "Scan with {{app}} to create a bot",
         "scanSuccess": "Scan successful",
-        "credentialsReceived": "App credentials received securely",
+        "advancingNext": "Advancing to next step...",
+        "credentialsReceived": "Credentials ready",
         "qrPollFailed": "Could not check scan status. Scan a new QR code.",
         "qrInvalidResponse": "The QR service returned incomplete data. Please retry.",
         "qrRetryHint": "Retry or switch to manual setup.",
@@ -1405,9 +1420,10 @@
       },
       "openclaw": {
         "credentialsEntered": "{{name}} credentials entered",
+        "botProvisioned": "{{name}} bot created and credentials ready",
         "larkBotProvisioned": "Feishu bot created and app credentials are ready",
-        "larkProvisionedNextHint": "QR provisioning completed the bot capability and app setup. Click Start Channel above to verify and connect.",
-        "larkNextHint": "Complete permissions, event subscription, and bot capability in Feishu Open Platform using the three steps below. Then click Start Channel above to verify and start.",
+        "larkProvisionedNextHint": "QR setup configured the app and bot. Click Start & continue below to connect.",
+        "larkNextHint": "Finish the three steps below in Feishu Open Platform, then click Start & continue.",
         "confirmTitle": "Confirm configuration",
         "confirmDescription": "After completing the settings above, click Start Channel.",
         "configItems": "Config items",
@@ -1478,7 +1494,7 @@
           "altCredentials": "Feishu Open Platform - credentials and basic info",
           "credentialVerified": "Credentials verified",
           "credentialVerifiedWithName": "Credentials verified: {{name}}",
-          "nextHint": "Complete permissions, event subscription, and version release in Feishu Open Platform using the three steps below. Then click Next above to continue binding.",
+          "nextHint": "Finish the three steps below in Feishu Open Platform, then click Next below to continue.",
           "permissionsTitle": "{{step}}. Configure permissions",
           "permissionsStep1Prefix": "Open ",
           "permissionManagement": "Permission Management",

@@ -1307,6 +1307,7 @@
         "channelStarted": "Channel 启动成功，请完成用户绑定",
         "startFailed": "启动失败: {{message}}",
         "scanLoginSuccess": "扫码登录成功",
+        "bindSuccess": "{{platform}} 机器人已绑定并启动",
         "verificationFailed": "验证失败: {{message}}"
       },
       "validation": {
@@ -1323,6 +1324,8 @@
         "loadFailed": "获取二维码失败",
         "scanWith": "请使用{{name}}扫描二维码",
         "loginSuccessStarting": "登录成功！正在启动...",
+        "loginSuccessAdvancing": "扫码成功，正在进入完成页…",
+        "connectedBanner": "已扫码登录成功",
         "maxRetries": "超过最大重试次数 ({{count}})，请手动重试",
         "loginFailed": "登录失败: {{message}}",
         "refreshed": "二维码已刷新 ({{current}}/{{max}})，请扫描",
@@ -1339,25 +1342,36 @@
         "wecom": "企业微信"
       },
       "steps": {
-        "qrLogin": "扫码登录",
+        "progressLabel": "绑定步骤",
+        "qrLogin": "扫码授权",
+        "scanCreate": "扫码建机器人",
         "bindUser": "绑定用户",
-        "configurePlugin": "配置插件",
+        "completeBinding": "完成绑定",
+        "configurePlugin": "配置凭证",
         "confirmAndStart": "确认并启动",
-        "configureCredentials": "配置应用凭证",
-        "configurePermissionsCapabilities": "配置权限与能力",
-        "configurePermissionsEvents": "配置权限与事件",
-        "bindDingtalk": "绑定你的钉钉账号",
-        "bindFeishu": "绑定你的飞书账号",
-        "configureBotToken": "配置 Bot Token",
-        "bindTelegram": "绑定你的 Telegram 账号"
+        "configureCredentials": "配置凭证",
+        "configurePermissionsCapabilities": "权限与能力",
+        "configurePermissionsEvents": "权限与事件",
+        "bindDingtalk": "完成绑定",
+        "bindFeishu": "完成绑定",
+        "configureBotToken": "配置 Token",
+        "bindTelegram": "完成绑定"
       },
       "nav": {
         "back": "上一步",
         "cancel": "取消",
         "next": "下一步",
-        "finish": "完成",
+        "nextConfirmStart": "下一步：确认并启动",
+        "continueNow": "立即继续",
+        "finish": "完成绑定",
         "starting": "启动中…",
-        "startChannel": "启动 Channel"
+        "startChannel": "启动并继续"
+      },
+      "leaveConfirm": {
+        "title": "尚未完成绑定",
+        "message": "离开将放弃当前未完成的绑定。",
+        "continueBinding": "继续绑定",
+        "discard": "放弃"
       },
       "header": {
         "title": "添加 {{platform}} Channel",
@@ -1371,7 +1385,8 @@
         "scanDescription": "使用 {{app}} App 扫描下方二维码，一键创建机器人并自动获取凭证",
         "scanAlt": "使用 {{app}} 扫码创建机器人",
         "scanSuccess": "扫码成功",
-        "credentialsReceived": "应用凭证已安全获取",
+        "advancingNext": "正在进入下一步…",
+        "credentialsReceived": "凭证已就绪",
         "qrPollFailed": "查询扫码状态失败，请重新扫码",
         "qrInvalidResponse": "扫码服务返回的数据不完整，请重试",
         "qrRetryHint": "请重试，或切换到手动配置",
@@ -1405,9 +1420,10 @@
       },
       "openclaw": {
         "credentialsEntered": "已填入 {{name}} 凭证",
+        "botProvisioned": "{{name}} 机器人已创建，凭证已就绪",
         "larkBotProvisioned": "飞书机器人已创建，应用凭证已就绪",
-        "larkProvisionedNextHint": "扫码创建流程已完成机器人能力与应用配置，点击上方「启动 Channel」验证并连接。",
-        "larkNextHint": "按照下面 3 步在飞书开放平台完成权限、事件订阅、添加机器人能力，全部完成后点上方「启动 Channel」验证并启动。",
+        "larkProvisionedNextHint": "扫码创建已完成应用配置，点击下方「启动并继续」验证并连接。",
+        "larkNextHint": "按下方 3 步完成权限、事件订阅与机器人能力，再点击下方「启动并继续」。",
         "confirmTitle": "确认配置",
         "confirmDescription": "确认以上设置完成后，点击「启动 Channel」",
         "configItems": "配置项",
@@ -1478,7 +1494,7 @@
           "altCredentials": "飞书开放平台 - 凭证与基础信息",
           "credentialVerified": "凭证已验证",
           "credentialVerifiedWithName": "凭证已验证：{{name}}",
-          "nextHint": "按照下面 3 步在飞书开放平台完成权限、事件订阅、版本发布，然后点上方「下一步」继续绑定。",
+          "nextHint": "按下方 3 步完成权限、事件订阅与版本发布，再点击下方「下一步」继续绑定。",
           "permissionsTitle": "{{step}}. 配置权限",
           "permissionsStep1Prefix": "左侧菜单进入 ",
           "permissionManagement": "权限管理",
