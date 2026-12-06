@@ -1,14 +1,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Project, WorkspaceTemplate } from '@/config/types';
+import type { AppConfig, Project, Provider } from '@/config/types';
 import { ProjectAlreadyExistsError } from '@/config/services/projectService';
 import { i18n } from '@/i18n';
 
 const mocks = vi.hoisted(() => ({
+  config: { agents: [], defaultProviderId: 'anthropic' } as unknown as AppConfig,
   projects: [] as Project[],
-  userTemplates: [] as WorkspaceTemplate[],
+  providers: [] as Provider[],
+  apiKeys: {} as Record<string, string>,
+  providerVerifyStatus: {} as Record<string, { status: 'valid' | 'invalid'; verifiedAt: string }>,
   addProject: vi.fn(),
+  refreshConfig: vi.fn(),
   openDialog: vi.fn(),
   saveDialog: vi.fn(),
   invoke: vi.fn(),
@@ -17,11 +21,20 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   track: vi.fn(),
   existingPaths: new Set<string>(),
-  updateUserTemplate: vi.fn(),
+  createEmployee: vi.fn(),
+  atomicModifyConfig: vi.fn(),
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
-  useConfig: () => ({ projects: mocks.projects, addProject: mocks.addProject }),
+  useConfig: () => ({
+    config: mocks.config,
+    projects: mocks.projects,
+    providers: mocks.providers,
+    apiKeys: mocks.apiKeys,
+    providerVerifyStatus: mocks.providerVerifyStatus,
+    addProject: mocks.addProject,
+    refreshConfig: mocks.refreshConfig,
+  }),
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: mocks.openDialog, save: mocks.saveDialog }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
@@ -32,12 +45,6 @@ vi.mock('@tauri-apps/api/path', () => ({
   homeDir: async () => '/Users/me',
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ exists: async (path: string) => mocks.existingPaths.has(path) }));
-vi.mock('@/config/services/templateService', () => ({
-  loadUserTemplates: async () => mocks.userTemplates,
-  addUserTemplate: vi.fn(),
-  removeUserTemplate: vi.fn(),
-  updateUserTemplate: mocks.updateUserTemplate,
-}));
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
   useWorkspaceFileService: () => ({ checkPaths: mocks.checkPaths, openPathExternal: mocks.openPathExternal }),
 }));
@@ -45,7 +52,25 @@ vi.mock('@/components/Toast', () => ({
   useToast: () => ({ error: mocks.toastError, success: vi.fn(), info: vi.fn(), warning: vi.fn() }),
 }));
 vi.mock('@/analytics', () => ({ track: mocks.track }));
-vi.mock('@/utils/browserMock', () => ({ isBrowserDevMode: () => false, pickFolderForDialog: vi.fn() }));
+vi.mock('@/utils/browserMock', () => ({ isBrowserDevMode: () => false, isTauriEnvironment: () => true, pickFolderForDialog: vi.fn() }));
+vi.mock('@/config/services/employeeService', () => ({
+  createEmployee: (...args: unknown[]) => mocks.createEmployee(...args),
+}));
+vi.mock('@/config/services/appConfigService', () => ({
+  atomicModifyConfig: (modifier: (cfg: AppConfig) => AppConfig) => mocks.atomicModifyConfig(modifier),
+}));
+vi.mock('@/config/services/agentConfigService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config/services/agentConfigService')>();
+  return {
+    ...actual,
+    reconcilePersistedAgentWorkspaceIdentities: vi.fn().mockResolvedValue({ projects: [], agentProjections: [] }),
+  };
+});
+vi.mock('@/components/WorkspaceConfigPanel', () => ({
+  default: ({ agentDir, initialTab }: { agentDir: string; initialTab?: string }) => (
+    <div data-mock-workspace-config-panel data-agent-dir={agentDir} data-initial-tab={initialTab} />
+  ),
+}));
 
 import NewAgentPanel from './NewAgentPanel';
 
@@ -67,10 +92,38 @@ function createButton() {
 }
 
 beforeEach(() => {
+  mocks.config = { agents: [], defaultProviderId: 'anthropic' } as unknown as AppConfig;
   mocks.projects = [];
-  mocks.userTemplates = [];
+  mocks.providers = [
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      vendor: 'Anthropic',
+      cloudProvider: 'Anthropic',
+      type: 'api',
+      primaryModel: 'claude-sonnet-4-5',
+      models: [
+        { model: 'claude-sonnet-4-5', modelName: 'Claude Sonnet 4.5', modelSeries: 'claude' },
+        { model: 'claude-opus-4-6', modelName: 'Claude Opus 4.6', modelSeries: 'claude' },
+      ],
+    },
+    {
+      id: 'google',
+      name: 'Google',
+      vendor: 'Google',
+      cloudProvider: 'Google',
+      type: 'api',
+      primaryModel: 'gemini-3-pro',
+      models: [
+        { model: 'gemini-3-pro', modelName: 'Gemini 3 Pro', modelSeries: 'gemini' },
+      ],
+    },
+  ] as Provider[];
+  mocks.apiKeys = { anthropic: 'sk-ant', google: 'sk-goog' };
+  mocks.providerVerifyStatus = {};
   mocks.existingPaths = new Set();
-  mocks.addProject.mockReset().mockImplementation(async (path: string) => project({ id: 'new', path }));
+  mocks.addProject.mockReset().mockImplementation(async (path: string) => project({ id: 'new', agentId: 'agent-new', path }));
+  mocks.refreshConfig.mockReset().mockResolvedValue(undefined);
   mocks.openDialog.mockReset();
   mocks.saveDialog.mockReset();
   mocks.invoke.mockReset().mockResolvedValue(undefined);
@@ -78,22 +131,49 @@ beforeEach(() => {
   mocks.openPathExternal.mockReset();
   mocks.toastError.mockReset();
   mocks.track.mockReset();
-  mocks.updateUserTemplate.mockReset().mockResolvedValue(undefined);
+  let empSeq = 0;
+  mocks.createEmployee.mockReset().mockImplementation(async (input: Record<string, unknown>) => {
+    empSeq += 1;
+    return {
+      id: `emp-${empSeq}`,
+      teamAgentId: input.teamAgentId,
+      name: input.name,
+      roleTitle: input.roleTitle,
+      defaultTarget: input.defaultTarget,
+      permissionMode: input.permissionMode,
+      activeSessionId: `sess-${empSeq}`,
+      archivedSessionIds: [],
+      createdAt: '2026-12-06T00:00:00Z',
+      updatedAt: '2026-12-06T00:00:00Z',
+    };
+  });
+  mocks.atomicModifyConfig.mockReset().mockImplementation(async (modifier: (cfg: AppConfig) => AppConfig) => {
+    mocks.config = modifier(mocks.config);
+    return mocks.config;
+  });
 });
 
 describe('NewAgentPanel list', () => {
-  it('offers one "new team" entry, then my templates and the add-template row', async () => {
-    mocks.userTemplates = [{ id: 'research', name: '研究助手', description: '', isBuiltin: false, path: '/t/research', icon: 'book' }];
+  it('removes My templates / Add template and shows Blank Team + 2 built-in AgenTeam Templates', async () => {
     renderPanel();
 
-    const list = await screen.findByText('研究助手').then((node) => node.closest('[data-new-agent-panel-list]') as HTMLElement);
-    const labels = within(list).getAllByRole('button').map((button) => button.textContent ?? '');
-    expect(labels).toHaveLength(3);
-    expect(labels[0]).toContain(tl('newAgentPanel.team.panelTitle'));
-    expect(labels[1]).toBe('研究助手');
-    expect(labels[2]).toContain(tl('newAgentPanel.addTemplate'));
+    const list = document.querySelector('[data-new-agent-panel-list]') as HTMLElement;
+    expect(list).toBeInTheDocument();
+    const buttons = within(list).getAllByRole('button');
+    expect(buttons).toHaveLength(3);
+    expect(buttons[0]).toHaveTextContent(tl('newAgentPanel.team.blankTeamTitle'));
+    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.name'));
+    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.leadTag'));
+    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.memberTag'));
+    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.imBindLeadTag'));
+    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.name'));
+    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.leadTag'));
+    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.memberTag'));
+
+    expect(within(list).getByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'))).toBeInTheDocument();
+    expect(within(list).queryByText(tl('newAgentPanel.myTemplates'))).not.toBeInTheDocument();
+    expect(within(list).queryByText(tl('newAgentPanel.addTemplate'))).not.toBeInTheDocument();
     expect(within(list).queryByText(tl('newAgentPanel.atmer.title'))).not.toBeInTheDocument();
-    expect(within(list).getByText(tl('newAgentPanel.myTemplates'))).toBeInTheDocument();
   });
 
   it('is as tall as its content (only the window caps it), so the new-project page needs no scrolling', async () => {
@@ -113,7 +193,7 @@ describe('NewAgentPanel list', () => {
 
 async function openTeam(name?: string) {
   const handlers = renderPanel();
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(tl('newAgentPanel.team.panelTitle')) }));
+  fireEvent.click(document.querySelector('[data-new-agent-blank-team]')!);
   const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
   if (name !== undefined) fireEvent.change(nameInput, { target: { value: name } });
   return { ...handlers, nameInput };
@@ -295,7 +375,7 @@ describe('NewAgentPanel new team', () => {
     expect(createButton()).toBeDisabled();
 
     fireEvent.keyDown(nameInput, { key: 'Escape' });
-    expect(await screen.findByText(tl('newAgentPanel.myTemplates'))).toBeInTheDocument();
+    expect(await screen.findByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'))).toBeInTheDocument();
   });
 
   it('uses the shared avatar picker, keeps it open across style and character, and passes the chosen avatar', async () => {
@@ -322,7 +402,7 @@ describe('NewAgentPanel keyboard and busy states', () => {
     (document.activeElement as HTMLElement | null)?.blur();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(await screen.findByText(tl('newAgentPanel.myTemplates'))).toBeInTheDocument();
+    expect(await screen.findByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'))).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -405,77 +485,190 @@ describe('NewAgentPanel keyboard and busy states', () => {
   });
 });
 
-describe('NewAgentPanel user template', () => {
-  it('shows detected template contents and copies the template on create', async () => {
-    mocks.userTemplates = [{ id: 'research', name: '研究助手', description: '读论文', isBuiltin: false, path: '/t/research', icon: 'book' }];
-    mocks.checkPaths.mockResolvedValue({ results: {
-      'CLAUDE.md': { exists: true, type: 'file' },
-      '.claude/skills': { exists: true, type: 'dir' },
-    } });
-    renderPanel();
+describe('NewAgentPanel AgenTeam templates', () => {
+  it('configures per-member model/effort/permission, adds/removes members, binds idle IM bot to team lead, and provisions end-to-end', async () => {
+    mocks.config = {
+      defaultProviderId: 'anthropic',
+      agents: [
+        {
+          id: 'agent-idle',
+          name: '备用空间',
+          enabled: true,
+          channels: [
+            {
+              id: 'ch-wx-1',
+              type: 'openclaw:openclaw-weixin',
+              name: '微信工作号',
+              openclawPluginId: 'openclaw-weixin',
+              enabled: false,
+              setupCompleted: true,
+            },
+          ],
+        },
+        {
+          id: 'agent-new',
+          name: '项目执行团队',
+          enabled: true,
+          channels: [],
+        },
+      ],
+    } as unknown as AppConfig;
 
-    fireEvent.click(await screen.findByRole('button', { name: /研究助手/ }));
-    expect(await screen.findByText('.claude/skills/')).toBeInTheDocument();
-    expect(screen.getByText('CLAUDE.md')).toBeInTheDocument();
-    expect(screen.getByText('读论文')).toBeInTheDocument();
+    const { onCreated, onClose } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+
+    const view = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+    expect(view).toHaveValue('项目执行团队');
+
+    // Default 2 members: 项目负责人 + 员工一号
+    expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(2);
+    expect(document.querySelector('[data-template-member-card="project-lead"]')).toHaveTextContent(
+      tl('newAgentPanel.agenteamTemplates.config.imDefaultReceiver'),
+    );
+
+    // Add a 3rd member (员工二号), then add a 4th and remove the 4th.
+    fireEvent.click(document.querySelector('[data-template-add-member]')!);
+    expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(3);
+    fireEvent.click(document.querySelector('[data-template-add-member]')!);
+    expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(4);
+    const removeButtons = document.querySelectorAll('[data-template-member-remove]');
+    fireEvent.click(removeButtons[removeButtons.length - 1]);
+    expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(3);
+
+    // Switch lead model to Gemini 3 Pro via the GroupedModelList popover.
+    fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Gemini 3 Pro/ }));
+    expect(document.querySelector('[data-template-member-model-trigger="project-lead"]')).toHaveTextContent('Gemini 3 Pro');
+
+    // Change lead reasoning effort to High and permission to Full Access.
+    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortAria', { name: '项目负责人' }) }));
+    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortOption', { level: 'High' }) }));
+
+    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }));
+    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionOption', { level: 'Full Access' }) }));
+
+    // Edit lead IDENTITY.md inline.
+    fireEvent.click(document.querySelector('[data-template-member-identity-toggle="project-lead"]')!);
+    const identityArea = screen.getByRole('textbox', {
+      name: tl('newAgentPanel.agenteamTemplates.config.identityTextareaAria', { name: '项目负责人' }),
+    });
+    fireEvent.change(identityArea, { target: { value: '# 自定义负责人职责' } });
+
+    // Bind idle WeChat IM bot -> defaults to team lead.
+    fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
+    fireEvent.click(document.querySelector('[data-template-im-option="agent-idle:ch-wx-1"]')!);
+    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent('项目负责人');
+
+    // Expand workflow prompts and customize TEAM.md.
+    fireEvent.click(document.querySelector('[data-template-workflow-toggle]')!);
+    const teamMdArea = screen.getByRole('textbox', { name: 'TEAM.md' });
+    fireEvent.change(teamMdArea, { target: { value: '# TEAM.md 自定义工作流' } });
+
+    // Create team!
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Verified team folder prep & registration.
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_prepare_team_folder', {
+      destPath: '/Users/me/.agenteam/projects/项目执行团队',
+      adoptExisting: false,
+      assistantTemplateId: 'atmer',
+    });
+    expect(mocks.addProject).toHaveBeenCalledWith('/Users/me/.agenteam/projects/项目执行团队', expect.objectContaining({
+      displayName: '项目执行团队',
+      templateId: 'project-execution',
+      templateSource: 'builtin',
+    }));
+
+    // Verified TEAM.md & soul files written.
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_workspace_save_file', expect.objectContaining({
+      workspace: '/Users/me/.agenteam/projects/项目执行团队',
+      path: 'TEAM.md',
+      content: '# TEAM.md 自定义工作流',
+    }));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_workspace_write_claude_md', expect.objectContaining({
+      workspace: '/Users/me/.agenteam/projects/项目执行团队',
+      content: '# TEAM.md 自定义工作流',
+    }));
+
+    // Verified 3 employees created with per-member targets & permissions.
+    expect(mocks.createEmployee).toHaveBeenCalledTimes(3);
+    expect(mocks.createEmployee.mock.calls[0][0]).toEqual({
+      teamAgentId: 'agent-new',
+      name: '项目负责人',
+      roleTitle: '负责人',
+      defaultTarget: {
+        runtime: 'builtin',
+        providerId: 'google',
+        model: 'gemini-3-pro',
+        reasoningEffort: 'high',
+      },
+      permissionMode: 'fullAgency',
+    });
+    expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
+      teamAgentId: 'agent-new',
+      name: '员工一号',
+      roleTitle: '执行员工',
+      permissionMode: 'auto',
+    });
+    expect(mocks.createEmployee.mock.calls[2][0]).toMatchObject({
+      teamAgentId: 'agent-new',
+      name: '员工二号',
+      roleTitle: '执行员工',
+    });
+
+    // Verified L2 IDENTITY.md written under employees/<id>/IDENTITY.md (never .claude/rules/).
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_workspace_save_file', expect.objectContaining({
+      workspace: '/Users/me/.agenteam/projects/项目执行团队',
+      path: 'employees/emp-1/IDENTITY.md',
+      content: '# 自定义负责人职责\n',
+    }));
+
+    // Verified IM bot bound automatically to lead employee (emp-1 / sess-1).
+    expect(mocks.atomicModifyConfig).toHaveBeenCalledTimes(1);
+    const updatedTargetAgent = mocks.config.agents?.find((a) => a.id === 'agent-new');
+    expect(updatedTargetAgent?.channels).toHaveLength(1);
+    expect(updatedTargetAgent?.channels?.[0]).toMatchObject({
+      id: 'ch-wx-1',
+      boundEmployeeId: 'emp-1',
+      defaultSessionId: 'sess-1',
+    });
+    const oldOwnerAgent = mocks.config.agents?.find((a) => a.id === 'agent-idle');
+    expect(oldOwnerAgent?.channels).toHaveLength(0);
+    expect(mocks.refreshConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens Advisory Team template with read-only defaults and opens IM wizard after create when requested', async () => {
+    const { onCreated, onClose } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="advisory-team"]')!);
+
+    expect(await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') })).toHaveValue('顾问团队');
+    expect(document.querySelector('[data-template-member-card="advisory-lead"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-template-member-card="senior-advisor-1"]')).toBeInTheDocument();
+
+    // Select "open IM wizard after create"
+    fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
+    fireEvent.click(document.querySelector('[data-template-im-wizard-option]')!);
+    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent('顾问团队负责人');
 
     fireEvent.click(createButton());
-    await waitFor(() => expect(mocks.addProject).toHaveBeenCalled());
-    expect(mocks.invoke).toHaveBeenCalledWith('cmd_create_workspace_from_template', {
-      sourcePath: '/t/research',
-      destPath: '/Users/me/.agenteam/projects/研究助手',
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+    const wizard = document.querySelector('[data-mock-workspace-config-panel]');
+    expect(wizard).toBeInTheDocument();
+    expect(wizard).toHaveAttribute('data-initial-tab', 'agent');
+    expect(mocks.createEmployee.mock.calls[0][0]).toMatchObject({
+      name: '顾问团队负责人',
+      permissionMode: 'plan',
     });
-    expect(mocks.addProject.mock.calls[0][1]).toMatchObject({
-      displayName: '研究助手',
-      templateId: 'research',
-      templateSource: 'user',
-      agentDefaults: undefined,
+    expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
+      name: '资深顾问',
+      permissionMode: 'plan',
+      defaultTarget: expect.objectContaining({ reasoningEffort: 'high' }),
     });
-  });
-});
-
-describe('NewAgentPanel template editing page', () => {
-  async function openTemplate() {
-    mocks.userTemplates = [{ id: 'tftpboot', name: 'tftpboot', description: '', isBuiltin: false, path: '/t/tftpboot', icon: '' }];
-    const handlers = renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: /tftpboot/ }));
-    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
-    return handlers;
-  }
-
-  it('opens as its own page from the more menu and saves back to the detail page', async () => {
-    await openTemplate();
-    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.template.more') }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.template.edit') }));
-
-    expect(await screen.findByText(tl('newAgentPanel.template.editTitle'))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: tl('newAgentPanel.team.createButton') })).not.toBeInTheDocument();
-    const description = screen.getByPlaceholderText(tl('newAgentPanel.template.descriptionPlaceholder'));
-    expect(screen.getByPlaceholderText(tl('newAgentPanel.template.namePlaceholder'))).toHaveValue('tftpboot');
-
-    fireEvent.change(description, { target: { value: '  TFTP 启动服务  ' } });
-    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.template.save') }));
-
-    await waitFor(() => expect(mocks.updateUserTemplate).toHaveBeenCalledWith('tftpboot', {
-      name: 'tftpboot',
-      description: 'TFTP 启动服务',
-      icon: '',
-    }));
-    expect(await screen.findByText('TFTP 启动服务')).toBeInTheDocument();
-    expect(createButton()).toBeInTheDocument();
-  });
-
-  it('opens from the more menu, blocks an empty name, and returns on Escape', async () => {
-    await openTemplate();
-    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.template.more') }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.template.edit') }));
-
-    const name = await screen.findByPlaceholderText(tl('newAgentPanel.template.namePlaceholder'));
-    fireEvent.change(name, { target: { value: '  ' } });
-    expect(screen.getByRole('button', { name: tl('newAgentPanel.template.save') })).toBeDisabled();
-
-    fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(await screen.findByRole('button', { name: tl('newAgentPanel.team.createButton') })).toBeInTheDocument();
-    expect(mocks.updateUserTemplate).not.toHaveBeenCalled();
   });
 });

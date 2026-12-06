@@ -1,18 +1,19 @@
 /**
  * NewAgentPanel — the single "New Team" surface (list → detail in one dialog).
  *
- * Every "add workspace" entry opens this one instance. The list offers one
- * "New team" entry plus the user's own templates. Every team is created with
- * team soul and memory enabled by default; the user picks its location
- * (default / new folder / existing folder) and `cmd_prepare_team_folder`
- * prepares the folder cleanly. Workspace registration always goes through
- * `ConfigProvider.addProject` with the create-only policy, so an already
- * registered folder is reported instead of silently re-labelled.
+ * Step 1 offers "New blank team" plus built-in "AgenTeam Templates" (Project
+ * Execution Team & Advisory Team). Legacy "My templates / Add template" UI is
+ * removed while keeping `templateService.ts` and backend commands intact for
+ * backward compatibility.
+ *
+ * Step 2 for an AgenTeam template renders `TemplateConfigView` to configure
+ * team name, optional linked working directory, per-member model / reasoning /
+ * permission / IDENTITY.md, IM bot binding (defaulting to the team lead), and
+ * collapsible workflow prompts before one-click creation.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { basename, dirname, homeDir, join } from '@tauri-apps/api/path';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
@@ -26,45 +27,56 @@ import {
   FileCheckIcon,
   FolderIcon,
   LoaderIcon,
-  MoreIcon,
-  PackageIcon,
   PlusIcon,
+  ShieldCheckIcon,
   TeamIcon,
-  TrashIcon,
-  FolderOpenIcon,
 } from '@/components/icons';
 import { track } from '@/analytics';
-import ConfirmDialog from '@/components/ConfirmDialog';
+import { resolveInitialHelperModel } from '@/components/HelperModelPicker';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import PathInputDialog from '@/components/PathInputDialog';
 import { useToast } from '@/components/Toast';
-import { MenuItem } from '@/components/ui/MenuItem';
 import { Popover } from '@/components/ui/Popover';
-import type { Project, WorkspaceTemplate } from '@/config/types';
+import WorkspaceConfigPanel from '@/components/WorkspaceConfigPanel';
+import type { Project } from '@/config/types';
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '@/config/types';
 import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
 import {
   findProjectWithDuplicateDisplayName,
   suggestUniqueProjectDisplayName,
 } from '../../../shared/projectDisplayName';
-import { addUserTemplate, loadUserTemplates, removeUserTemplate, updateUserTemplate } from '@/config/services/templateService';
+import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useConfig } from '@/hooks/useConfig';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import { isBrowserDevMode, pickFolderForDialog } from '@/utils/browserMock';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { shortenPathForDisplay } from '@/utils/pathDetection';
+import {
+  BUILTIN_TEAM_TEMPLATES,
+  createDraftMembersFromTemplate,
+  createExtraDraftMember,
+  getBuiltinTeamTemplate,
+  resolvePromptLocale,
+  type BuiltinTeamTemplate,
+  type DefaultModelSelection,
+} from '@/features/team-templates/builtinTemplates';
+import {
+  collectBindableImBots,
+  provisionTeamFromTemplate,
+} from '@/features/team-templates/templateProvisioner';
+import TemplateConfigView, {
+  type TemplateConfigDraft,
+} from '@/features/team-templates/TemplateConfigView';
 import WorkspaceIcon from './WorkspaceIcon';
 import WorkspaceIconGrid, { WORKSPACE_ICON_GRID_PANEL_CLASS } from './WorkspaceIconGrid';
 import {
   classifyFolderConflict,
   deriveWorkspaceFolderName,
   detectProjectInstructionFile,
-  detectTemplateContents,
   displaySeparator,
   PROJECT_INSTRUCTION_FILES,
   splitPathForDisplay,
-  TEMPLATE_CONTENT_ENTRIES,
   type CheckedPaths,
 } from './newAgentPanelModel';
 
@@ -85,19 +97,12 @@ interface TeamDraft {
   icon: string;
 }
 
-type Draft =
-  | TeamDraft
-  | { kind: 'template'; templateId: string; name: string; icon: string; parentDir: string };
+type Page =
+  | { view: 'list' }
+  | { view: 'team'; draft: TeamDraft }
+  | { view: 'template'; draft: TemplateConfigDraft; parentDir: string };
 
-type Page = { view: 'list' } | { view: 'detail'; draft: Draft };
-
-type Busy = 'picking' | 'creating' | 'adding-template' | 'saving-template' | null;
-
-interface TemplateEdit {
-  name: string;
-  description: string;
-  icon: string;
-}
+type Busy = 'picking' | 'creating' | null;
 
 interface NewAgentPanelProps {
   onClose: () => void;
@@ -109,7 +114,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Destination for a template copy: `<dir>/<name>`, then `<name>-2` … on collision. */
+/** Destination for a new team folder: `<dir>/<name>`, then `<name>-2` … on collision. */
 async function findAvailablePath(dir: string, name: string): Promise<string> {
   const first = await join(dir, name);
   if (!(await exists(first))) return first;
@@ -147,27 +152,30 @@ async function folderLeaf(path: string): Promise<string> {
 }
 
 export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanelProps) {
-  const { t } = useTranslation('launcher');
+  const { t, i18n } = useTranslation('launcher');
   const toast = useToast();
-  const { projects, addProject } = useConfig();
+  const {
+    config,
+    projects,
+    providers = [],
+    apiKeys = {},
+    providerVerifyStatus = {},
+    addProject,
+    refreshConfig,
+  } = useConfig();
 
   const [page, setPage] = useState<Page>({ view: 'list' });
   const [pageEnter, setPageEnter] = useState<'forward' | 'back' | null>(null);
-  const [userTemplates, setUserTemplates] = useState<WorkspaceTemplate[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [templateEdit, setTemplateEdit] = useState<TemplateEdit | null>(null);
-  const [templateIconPickerOpen, setTemplateIconPickerOpen] = useState(false);
-  const [templateToDelete, setTemplateToDelete] = useState<WorkspaceTemplate | null>(null);
+  const [childPopoverOpen, setChildPopoverOpen] = useState(false);
   const [pathDialog, setPathDialog] = useState<{ folderName: string; defaultPath: string } | null>(null);
   const [detection, setDetection] = useState<{ root: string; results: CheckedPaths } | null>(null);
   const [resolvedFolder, setResolvedFolder] = useState<{ parentDir: string; folderName: string; leaf: string } | null>(null);
+  const [postCreateImWizardDir, setPostCreateImWizardDir] = useState<string | null>(null);
 
   const avatarRef = useRef<HTMLButtonElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const templateIconRef = useRef<HTMLButtonElement>(null);
   const pathResolverRef = useRef<((path: string | null) => void) | null>(null);
   const mountedRef = useRef(false);
   const projectsRef = useRef(projects);
@@ -184,37 +192,44 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    void loadUserTemplates()
-      .then((templates) => {
-        if (!cancelled) setUserTemplates(templates);
-      })
-      .catch((err: unknown) => console.warn('[NewAgentPanel] Failed to load templates:', err));
-    return () => {
-      cancelled = true;
+  const defaultModelSelection = useMemo<DefaultModelSelection>(() => {
+    const initial = resolveInitialHelperModel(
+      providers,
+      apiKeys,
+      providerVerifyStatus,
+      {
+        providerId: config?.defaultProviderId ?? undefined,
+        model: undefined,
+      },
+    );
+    if (!initial.providerId || !initial.model) return {};
+    const provider = providers.find((item) => item.id === initial.providerId);
+    return {
+      runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
+      providerId: initial.providerId,
+      model: initial.model,
     };
-  }, []);
+  }, [apiKeys, config?.defaultProviderId, providerVerifyStatus, providers]);
 
-  const templates = useMemo(() => [...PRESET_TEMPLATES, ...userTemplates], [userTemplates]);
-  const draft = page.view === 'detail' ? page.draft : null;
-  const template = draft?.kind === 'template' ? templates.find((item) => item.id === draft.templateId) ?? null : null;
+  const imBotCandidates = useMemo(
+    () => collectBindableImBots(config, projects, i18n.language),
+    [config, i18n.language, projects],
+  );
+
+  const teamDraft = page.view === 'team' ? page.draft : null;
+  const templateDraft = page.view === 'template' ? page.draft : null;
+  const activeBuiltinTemplate = useMemo(
+    () => (templateDraft ? getBuiltinTeamTemplate(templateDraft.templateId) : null),
+    [templateDraft],
+  );
 
   // ---------- navigation ----------
 
   const resetDetailLayers = useCallback(() => {
     setIconPickerOpen(false);
-    setMoreMenuOpen(false);
-    setTemplateEdit(null);
-    setTemplateIconPickerOpen(false);
+    setChildPopoverOpen(false);
     setError(null);
   }, []);
-
-  const openDetail = useCallback((next: Draft) => {
-    resetDetailLayers();
-    setPageEnter('forward');
-    setPage({ view: 'detail', draft: next });
-  }, [resetDetailLayers]);
 
   const goBack = useCallback(() => {
     resetDetailLayers();
@@ -222,9 +237,16 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     setPage({ view: 'list' });
   }, [resetDetailLayers]);
 
-  const updateDraft = useCallback((patch: Partial<Draft>) => {
-    setPage((current) => (current.view === 'detail'
-      ? { view: 'detail', draft: { ...current.draft, ...patch } as Draft }
+  const updateTeamDraft = useCallback((patch: Partial<TeamDraft>) => {
+    setPage((current) => (current.view === 'team'
+      ? { view: 'team', draft: { ...current.draft, ...patch } }
+      : current));
+  }, []);
+
+  const updateTemplateDraft = useCallback((updater: (prev: TemplateConfigDraft) => TemplateConfigDraft) => {
+    setError(null);
+    setPage((current) => (current.view === 'template'
+      ? { ...current, draft: updater(current.draft) }
       : current));
   }, []);
 
@@ -234,6 +256,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   }, [busy, onClose]);
 
   useCloseLayer(() => {
+    if (postCreateImWizardDir) return false;
     requestClose();
     return true;
   }, PANEL_Z);
@@ -276,22 +299,85 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     if (busy) return;
     const defaultParentDir = await resolveDefaultParentDir();
     if (!mountedRef.current) return;
-    openDetail({
-      kind: 'team',
-      location: 'default',
-      folderPath: '',
-      parentDir: defaultParentDir,
-      defaultParentDir,
-      name: '',
-      icon: '',
+    resetDetailLayers();
+    setPageEnter('forward');
+    setPage({
+      view: 'team',
+      draft: {
+        kind: 'team',
+        location: 'default',
+        folderPath: '',
+        parentDir: defaultParentDir,
+        defaultParentDir,
+        name: '',
+        icon: '',
+      },
     });
-  }, [busy, openDetail]);
+  }, [busy, resetDetailLayers]);
+
+  const handleOpenBuiltinTemplate = useCallback(async (tpl: BuiltinTeamTemplate) => {
+    if (busy) return;
+    const parentDir = await resolveDefaultParentDir();
+    if (!mountedRef.current) return;
+    const locale = resolvePromptLocale(i18n.language);
+    const suggestedName = suggestUniqueProjectDisplayName(projectsRef.current, t(tpl.defaultTeamNameKey));
+    const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language);
+    resetDetailLayers();
+    setPageEnter('forward');
+    setPage({
+      view: 'template',
+      parentDir,
+      draft: {
+        templateId: tpl.id,
+        teamName: suggestedName,
+        linkedWorkDir: '',
+        members,
+        imBinding: { kind: 'none' },
+        teamMd: tpl.defaultTeamMd[locale],
+        soulMd: tpl.defaultSoulMd[locale],
+        memoryMd: tpl.defaultMemoryMd[locale],
+      },
+    });
+  }, [busy, defaultModelSelection, i18n.language, resetDetailLayers, t]);
+
+  const handlePickTemplateWorkDir = useCallback(async () => {
+    if (busy || page.view !== 'template') return;
+    setBusy('picking');
+    try {
+      const selected = await pickFolder(t('dialogs.pickProjectFolder'));
+      if (selected && mountedRef.current) {
+        updateTemplateDraft((prev) => ({ ...prev, linkedWorkDir: selected }));
+      }
+    } catch (err) {
+      toastRef.current.error(t('newAgentPanel.errors.pickFailed', { message: errorMessage(err) }));
+    } finally {
+      if (mountedRef.current) setBusy(null);
+    }
+  }, [busy, page.view, pickFolder, t, updateTemplateDraft]);
+
+  const handleAddTemplateMember = useCallback(() => {
+    if (!activeBuiltinTemplate) return;
+    updateTemplateDraft((prev) => ({
+      ...prev,
+      members: [
+        ...prev.members,
+        createExtraDraftMember(activeBuiltinTemplate, prev.members, defaultModelSelection, i18n.language),
+      ],
+    }));
+  }, [activeBuiltinTemplate, defaultModelSelection, i18n.language, updateTemplateDraft]);
+
+  const handleRemoveTemplateMember = useCallback((localId: string) => {
+    updateTemplateDraft((prev) => ({
+      ...prev,
+      members: prev.members.filter((item) => item.localId !== localId),
+    }));
+  }, [updateTemplateDraft]);
 
   /** Switch (or re-pick) the team location; a cancelled picker keeps the previous choice. */
   const handleSelectLocation = useCallback(async (location: TeamLocation) => {
-    if (busy || draft?.kind !== 'team') return;
+    if (busy || !teamDraft) return;
     if (location === 'default') {
-      updateDraft({ location });
+      updateTeamDraft({ location });
       return;
     }
     setBusy('picking');
@@ -301,22 +387,19 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         if (!path || !mountedRef.current) return;
         const leaf = await folderLeaf(path);
         setPage((current) => {
-          if (current.view !== 'detail' || current.draft.kind !== 'team') return current;
-          // Keep a name the user typed; otherwise suggest a non-conflicting name from the folder.
+          if (current.view !== 'team') return current;
           const name = current.draft.name.trim()
             ? current.draft.name
             : suggestUniqueProjectDisplayName(projectsRef.current, leaf);
-          return { view: 'detail', draft: { ...current.draft, location, folderPath: path, name } };
+          return { view: 'team', draft: { ...current.draft, location, folderPath: path, name } };
         });
       } else if (isBrowserDevMode()) {
         const parent = await pickFolder(t('newAgentPanel.pickParentDirTitle'));
         if (!parent || !mountedRef.current) return;
-        updateDraft({ location, parentDir: parent, folderPath: '' });
+        updateTeamDraft({ location, parentDir: parent, folderPath: '' });
       } else {
-        // A save-style dialog lets the user type the name of a folder that does
-        // not exist yet; a folder picker only accepts existing folders.
-        const baseDir = draft.parentDir || draft.defaultParentDir;
-        const suggested = deriveWorkspaceFolderName(draft.name) || t('newAgentPanel.newFolderDefaultName');
+        const baseDir = teamDraft.parentDir || teamDraft.defaultParentDir;
+        const suggested = deriveWorkspaceFolderName(teamDraft.name) || t('newAgentPanel.newFolderDefaultName');
         const target = await saveDialog({
           title: t('newAgentPanel.pickNewFolderTitle'),
           defaultPath: baseDir ? await join(baseDir, suggested) : suggested,
@@ -335,11 +418,11 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         const leaf = await folderLeaf(target);
         if (!mountedRef.current) return;
         setPage((current) => {
-          if (current.view !== 'detail' || current.draft.kind !== 'team') return current;
+          if (current.view !== 'team') return current;
           const name = current.draft.name.trim()
             ? current.draft.name
             : suggestUniqueProjectDisplayName(projectsRef.current, leaf);
-          return { view: 'detail', draft: { ...current.draft, location, parentDir: parent, folderPath: target, name } };
+          return { view: 'team', draft: { ...current.draft, location, parentDir: parent, folderPath: target, name } };
         });
       }
     } catch (err) {
@@ -347,51 +430,19 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     } finally {
       if (mountedRef.current) setBusy(null);
     }
-  }, [busy, draft, pickFolder, pickLocalFolder, t, updateDraft]);
+  }, [busy, pickFolder, pickLocalFolder, t, teamDraft, updateTeamDraft]);
 
-  const handleOpenTemplate = useCallback(async (tpl: WorkspaceTemplate) => {
-    if (busy) return;
-    const parentDir = await resolveDefaultParentDir();
-    if (!mountedRef.current) return;
-    const baseName = tpl.isBuiltin ? tpl.id : tpl.name;
-    openDetail({
-      kind: 'template',
-      templateId: tpl.id,
-      // Builtin template ids are folder-safe; their display names (小 T) are not.
-      name: suggestUniqueProjectDisplayName(projectsRef.current, baseName),
-      icon: tpl.icon ?? '',
-      parentDir,
-    });
-  }, [busy, openDetail]);
+  // ---------- detection & path preview (blank team) ----------
 
-  const handleChangeParentDir = useCallback(async () => {
-    if (busy || isBrowserDevMode()) return;
-    try {
-      const selected = await openDialog({ directory: true, multiple: false, title: t('newAgentPanel.pickParentDirTitle') });
-      if (typeof selected === 'string' && mountedRef.current) updateDraft({ parentDir: selected });
-    } catch (err) {
-      toastRef.current.error(t('newAgentPanel.errors.pickFailed', { message: errorMessage(err) }));
-    }
-  }, [busy, t, updateDraft]);
-
-  // ---------- detection & path preview ----------
-
-  const adoptingFolder = draft?.kind === 'team' && draft.location === 'existing' && !!draft.folderPath;
-  const detectionRoot = adoptingFolder && draft?.kind === 'team'
-    ? draft.folderPath
-    : template && !template.isBuiltin && template.path ? template.path : null;
-  const detectionKind = adoptingFolder ? 'local' : draft?.kind === 'template' ? 'template' : null;
+  const adoptingFolder = teamDraft !== null && teamDraft.location === 'existing' && !!teamDraft.folderPath;
+  const detectionRoot = adoptingFolder && teamDraft ? teamDraft.folderPath : null;
   const fileService = useWorkspaceFileService(detectionRoot);
-  const { checkPaths, openPathExternal } = fileService;
+  const { checkPaths } = fileService;
 
   useEffect(() => {
-    if (!detectionRoot || !detectionKind) return;
+    if (!detectionRoot) return;
     let cancelled = false;
-    const paths = detectionKind === 'local'
-      ? [...PROJECT_INSTRUCTION_FILES]
-      : TEMPLATE_CONTENT_ENTRIES.map((entry) => entry.path);
-    // Detection is advisory: any failure renders as "nothing detected".
-    checkPaths({ paths })
+    checkPaths({ paths: [...PROJECT_INSTRUCTION_FILES] })
       .then((result) => {
         if (!cancelled) setDetection({ root: detectionRoot, results: result?.results ?? {} });
       })
@@ -401,23 +452,21 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     return () => {
       cancelled = true;
     };
-  }, [checkPaths, detectionKind, detectionRoot]);
+  }, [checkPaths, detectionRoot]);
 
   const detected = detection && detection.root === detectionRoot ? detection.results : null;
 
-  const templateParentDir = draft?.kind === 'template'
-    ? draft.parentDir
-    : draft?.kind === 'team' ? teamParentDir(draft) ?? '' : '';
-  const templateFolderName = templateParentDir && draft ? deriveWorkspaceFolderName(draft.name) : '';
+  const blankTeamParentDir = teamDraft ? teamParentDir(teamDraft) ?? '' : '';
+  const blankTeamFolderName = blankTeamParentDir && teamDraft ? deriveWorkspaceFolderName(teamDraft.name) : '';
 
   useEffect(() => {
-    if (!templateParentDir || !templateFolderName) return;
+    if (!blankTeamParentDir || !blankTeamFolderName) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      findAvailablePath(templateParentDir, templateFolderName)
+      findAvailablePath(blankTeamParentDir, blankTeamFolderName)
         .then(async (path) => {
           const leaf = await folderLeaf(path);
-          if (!cancelled) setResolvedFolder({ parentDir: templateParentDir, folderName: templateFolderName, leaf });
+          if (!cancelled) setResolvedFolder({ parentDir: blankTeamParentDir, folderName: blankTeamFolderName, leaf });
         })
         .catch(() => {
           // Preview falls back to the derived name; creation re-resolves the path.
@@ -427,77 +476,61 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [templateFolderName, templateParentDir]);
+  }, [blankTeamFolderName, blankTeamParentDir]);
 
   // ---------- create ----------
 
+  const activeName = teamDraft ? teamDraft.name : templateDraft ? templateDraft.teamName : '';
   const duplicateNameProject = useMemo(
-    () => (draft ? findProjectWithDuplicateDisplayName(projects, draft.name) : undefined),
-    [draft, projects],
+    () => (activeName ? findProjectWithDuplicateDisplayName(projects, activeName) : undefined),
+    [activeName, projects],
   );
 
-  const canCreate = !!draft
-    && draft.name.trim().length > 0
+  const canCreateBlankTeam = !!teamDraft
+    && teamDraft.name.trim().length > 0
     && !duplicateNameProject
-    && (draft.kind === 'team'
-      ? (draft.location === 'existing' || (draft.location === 'new' && !!draft.folderPath)
-        ? !!draft.folderPath
-        : templateFolderName.length > 0 && templateParentDir.length > 0)
-      : (templateFolderName.length > 0 && templateParentDir.length > 0 && !!template));
+    && (teamDraft.location === 'existing' || (teamDraft.location === 'new' && !!teamDraft.folderPath)
+      ? !!teamDraft.folderPath
+      : blankTeamFolderName.length > 0 && blankTeamParentDir.length > 0);
 
-  const handleCreate = useCallback(async () => {
-    if (!draft || busy || !canCreate) return;
-    const displayName = draft.name.trim();
+  const templateFolderName = templateDraft ? deriveWorkspaceFolderName(templateDraft.teamName) : '';
+  const canCreateTemplateTeam = page.view === 'template'
+    && !!activeBuiltinTemplate
+    && page.draft.teamName.trim().length > 0
+    && !duplicateNameProject
+    && templateFolderName.length > 0
+    && page.parentDir.length > 0
+    && page.draft.members.some((m) => m.name.trim().length > 0);
+
+  const handleCreateBlankTeam = useCallback(async () => {
+    if (!teamDraft || busy || !canCreateBlankTeam) return;
+    const displayName = teamDraft.name.trim();
     setBusy('creating');
     setError(null);
     try {
-      let project: Project;
-      if (draft.kind === 'team') {
-        const adopt = draft.location === 'existing';
-        const parentDir = teamParentDir(draft);
-        // 'new' with a typed folder creates exactly that folder.
-        const destPath = adopt || !parentDir || (draft.location === 'new' && draft.folderPath)
-          ? draft.folderPath
-          : await findAvailablePath(parentDir, deriveWorkspaceFolderName(displayName));
-        const assistant = ASSISTANT_TEMPLATE ?? null;
-        await invoke('cmd_prepare_team_folder', {
-          destPath,
-          adoptExisting: adopt,
-          assistantTemplateId: assistant?.id ?? null,
-        });
-        project = await addProject(destPath, {
-          displayName,
-          icon: draft.icon || undefined,
-          ...(assistant
-            ? { templateId: assistant.id, templateSource: 'builtin' as const, agentDefaults: assistant.agentDefaults }
-            : {}),
-          onExisting: 'reject',
-        });
-        track('workspace_create', { source: 'team', location: draft.location, assistant: true });
-        if (adopt && isBrowserDevMode()) {
-          // Browser dev mode remembers the parent for its next path suggestion.
-          const { parent } = splitPathForDisplay(draft.folderPath.replace(/\\/g, '/'));
-          if (parent) window.localStorage.setItem('agenteam:lastProjectDir', parent.replace(/\/$/, ''));
-        }
-      } else {
-        if (!template) throw new Error('Template not found');
-        const destPath = await findAvailablePath(draft.parentDir, deriveWorkspaceFolderName(displayName));
-        if (template.isBuiltin) {
-          await invoke('cmd_create_workspace_from_bundled_template', { templateId: template.id, destPath });
-        } else if (template.path) {
-          await invoke('cmd_create_workspace_from_template', { sourcePath: template.path, destPath });
-        } else {
-          throw new Error('Template has no source path');
-        }
-        project = await addProject(destPath, {
-          displayName,
-          icon: draft.icon || undefined,
-          templateId: template.id,
-          templateSource: template.isBuiltin ? 'builtin' : 'user',
-          agentDefaults: template.isBuiltin ? template.agentDefaults : undefined,
-          onExisting: 'reject',
-        });
-        track('workspace_create', { source: 'template', templateSource: template.isBuiltin ? 'builtin' : 'user' });
+      const adopt = teamDraft.location === 'existing';
+      const parentDir = teamParentDir(teamDraft);
+      const destPath = adopt || !parentDir || (teamDraft.location === 'new' && teamDraft.folderPath)
+        ? teamDraft.folderPath
+        : await findAvailablePath(parentDir, deriveWorkspaceFolderName(displayName));
+      const assistant = ASSISTANT_TEMPLATE ?? null;
+      await invoke('cmd_prepare_team_folder', {
+        destPath,
+        adoptExisting: adopt,
+        assistantTemplateId: assistant?.id ?? null,
+      });
+      const project = await addProject(destPath, {
+        displayName,
+        icon: teamDraft.icon || undefined,
+        ...(assistant
+          ? { templateId: assistant.id, templateSource: 'builtin' as const, agentDefaults: assistant.agentDefaults }
+          : {}),
+        onExisting: 'reject',
+      });
+      track('workspace_create', { source: 'team', location: teamDraft.location, assistant: true });
+      if (adopt && isBrowserDevMode()) {
+        const { parent } = splitPathForDisplay(teamDraft.folderPath.replace(/\\/g, '/'));
+        if (parent) window.localStorage.setItem('agenteam:lastProjectDir', parent.replace(/\/$/, ''));
       }
       if (!mountedRef.current) return;
       setBusy(null);
@@ -514,103 +547,69 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
       }
     }
-  }, [addProject, busy, canCreate, draft, onClose, onCreated, t, template]);
+  }, [addProject, busy, canCreateBlankTeam, onClose, onCreated, t, teamDraft]);
 
-  // ---------- user templates ----------
-
-  const handleAddTemplate = useCallback(async () => {
-    if (busy || isBrowserDevMode()) return;
-    setBusy('adding-template');
+  const handleCreateTemplateTeam = useCallback(async () => {
+    if (page.view !== 'template' || !activeBuiltinTemplate || busy || !canCreateTemplateTeam) return;
+    const displayName = page.draft.teamName.trim();
+    setBusy('creating');
+    setError(null);
     try {
-      const selected = await openDialog({ directory: true, multiple: false, title: t('newAgentPanel.pickTemplateDirTitle') });
-      if (typeof selected !== 'string') return;
-      const folderName = await basename(selected);
-      const destPath: string = await invoke('cmd_copy_folder_to_templates', { sourcePath: selected, templateName: folderName });
-      const added = await addUserTemplate({ id: await basename(destPath), name: folderName, description: '', path: destPath });
-      if (mountedRef.current) setUserTemplates((current) => [...current.filter((item) => item.id !== added.id), added]);
-    } catch (err) {
-      toastRef.current.error(t('newAgentPanel.errors.addTemplateFailed', { message: errorMessage(err) }));
-    } finally {
-      if (mountedRef.current) setBusy(null);
-    }
-  }, [busy, t]);
-
-  const endTemplateEdit = useCallback(() => {
-    setPageEnter('back');
-    setTemplateEdit(null);
-    setTemplateIconPickerOpen(false);
-  }, []);
-
-  const handleSaveTemplateEdit = useCallback(async () => {
-    if (!template || template.isBuiltin || !templateEdit || busy) return;
-    const name = templateEdit.name.trim();
-    if (!name) return;
-    const updates = { name, description: templateEdit.description.trim(), icon: templateEdit.icon };
-    setBusy('saving-template');
-    try {
-      await updateUserTemplate(template.id, updates);
+      const destPath = await findAvailablePath(page.parentDir, deriveWorkspaceFolderName(displayName));
+      const result = await provisionTeamFromTemplate({
+        template: activeBuiltinTemplate,
+        destPath,
+        displayName,
+        icon: activeBuiltinTemplate.icon,
+        linkedWorkDir: page.draft.linkedWorkDir || undefined,
+        teamMd: page.draft.teamMd,
+        soulMd: page.draft.soulMd,
+        memoryMd: page.draft.memoryMd,
+        members: page.draft.members,
+        selectedImBot: page.draft.imBinding.kind === 'existing' ? page.draft.imBinding.candidate : null,
+        language: i18n.language,
+        addProject,
+        refreshConfig,
+      });
+      track('workspace_create', {
+        source: 'template',
+        templateSource: 'builtin',
+        templateId: activeBuiltinTemplate.id,
+        memberCount: result.employees.length,
+        imBound: Boolean(result.boundChannel),
+      });
       if (!mountedRef.current) return;
-      setUserTemplates((current) => current.map((item) => (item.id === template.id ? { ...item, ...updates } : item)));
-      endTemplateEdit();
+      setBusy(null);
+      onCreated(result.project);
+      if (page.draft.imBinding.kind === 'wizard') {
+        setPostCreateImWizardDir(result.project.path);
+      } else {
+        onClose();
+      }
     } catch (err) {
-      toastRef.current.error(t('newAgentPanel.errors.updateTemplateFailed', { message: errorMessage(err) }));
-    } finally {
-      if (mountedRef.current) setBusy(null);
-    }
-  }, [busy, endTemplateEdit, t, template, templateEdit]);
-
-  const handleConfirmDeleteTemplate = useCallback(async () => {
-    const target = templateToDelete;
-    if (!target) return;
-    setTemplateToDelete(null);
-    try {
-      // Folder first, then metadata — a failed folder delete keeps the template usable.
-      if (target.path) await invoke('cmd_remove_template_folder', { templatePath: target.path });
-      await removeUserTemplate(target.id);
       if (!mountedRef.current) return;
-      setUserTemplates((current) => current.filter((item) => item.id !== target.id));
-      goBack();
-    } catch (err) {
-      toastRef.current.error(t('newAgentPanel.errors.deleteTemplateFailed', { message: errorMessage(err) }));
+      setBusy(null);
+      if (err instanceof ProjectAlreadyExistsError) {
+        toastRef.current.error(err.archived ? t('newAgentPanel.errors.archived') : t('newAgentPanel.errors.exists'));
+      } else if (err instanceof ProjectDisplayNameConflictError) {
+        setError(t('newAgentPanel.errors.duplicateName'));
+      } else {
+        setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
+      }
     }
-  }, [goBack, t, templateToDelete]);
-
-  const handleRevealTemplate = useCallback(() => {
-    setMoreMenuOpen(false);
-    if (!template?.path) return;
-    void openPathExternal({ fullPath: template.path }).catch((err: unknown) => {
-      toastRef.current.error(errorMessage(err));
-    });
-  }, [openPathExternal, template]);
-
-  const startTemplateEdit = useCallback(() => {
-    if (!template || template.isBuiltin) return;
-    setMoreMenuOpen(false);
-    setPageEnter('forward');
-    setTemplateEdit({ name: template.name, description: template.description ?? '', icon: template.icon ?? '' });
-  }, [template]);
+  }, [activeBuiltinTemplate, addProject, busy, canCreateTemplateTeam, i18n.language, onClose, onCreated, page, refreshConfig, t]);
 
   // ---------- keyboard ----------
 
-  // Document-level, like ConfirmDialog / Popover: closing a child layer (icon
-  // popover, edit card, confirm) unmounts the focused element and drops focus
-  // to <body>, where a dialog-scoped onKeyDown would never see Escape again.
   const handleEscapeKey = useCallback((event: KeyboardEvent) => {
     if (isImeComposingEvent(event) || event.key !== 'Escape') return;
-    // Child layers (popovers, path / confirm dialogs) own their own Escape.
-    if (pathDialog || templateToDelete || iconPickerOpen || moreMenuOpen || templateIconPickerOpen) return;
+    if (postCreateImWizardDir || pathDialog || iconPickerOpen || childPopoverOpen) return;
     event.preventDefault();
-    if (busy === 'creating' || busy === 'saving-template') return;
-    if (templateEdit) {
-      endTemplateEdit();
-      return;
-    }
-    if (page.view === 'detail') goBack();
+    if (busy === 'creating') return;
+    if (page.view !== 'list') goBack();
     else onClose();
-  }, [busy, endTemplateEdit, goBack, iconPickerOpen, moreMenuOpen, onClose, page.view, pathDialog, templateEdit, templateIconPickerOpen, templateToDelete]);
+  }, [busy, childPopoverOpen, goBack, iconPickerOpen, onClose, page.view, pathDialog, postCreateImWizardDir]);
 
-  // Child layers close themselves on the same keydown; the latest committed
-  // handler still sees them open and yields, so one Escape closes one layer.
   const escapeHandlerRef = useRef(handleEscapeKey);
   useLayoutEffect(() => {
     escapeHandlerRef.current = handleEscapeKey;
@@ -623,12 +622,23 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
   // ---------- render ----------
 
+  if (postCreateImWizardDir) {
+    return (
+      <WorkspaceConfigPanel
+        agentDir={postCreateImWizardDir}
+        initialTab="agent"
+        onClose={onClose}
+      />
+    );
+  }
+
   const creating = busy === 'creating';
-  const teamDraft = page.view === 'detail' && page.draft.kind === 'team' ? page.draft : null;
-  const editingTemplate = templateEdit && template && !template.isBuiltin ? template : null;
-  const pageKey = page.view === 'detail'
-    ? `detail:${page.draft.kind}:${page.draft.kind === 'team' ? 'team' : page.draft.templateId}${editingTemplate ? ':edit' : ''}`
-    : 'list';
+  const pageKey = page.view === 'list'
+    ? 'list'
+    : page.view === 'team'
+      ? 'detail:team'
+      : `detail:template:${page.draft.templateId}`;
+  const dialogWidthClass = page.view === 'template' ? 'w-[680px]' : 'w-[540px]';
 
   return (
     <OverlayBackdrop onClose={creating ? undefined : onClose} className="z-[250] px-4" portal>
@@ -637,31 +647,38 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         aria-modal="true"
         aria-label={t('newAgentPanel.team.panelTitle')}
         data-new-agent-panel
-        className="flex max-h-[calc(100vh-48px)] w-[540px] max-w-full flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl"
+        className={`flex max-h-[calc(100vh-48px)] ${dialogWidthClass} max-w-full flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl`}
       >
         <div key={pageKey} className="new-agent-panel-page flex min-h-0 flex-1 flex-col" data-enter={pageEnter ?? undefined}>
           {page.view === 'list' ? (
             <ListPage
-              userTemplates={userTemplates}
               busy={busy}
               onClose={onClose}
-              onOpenTeam={handleOpenTeam}
-              onOpenTemplate={handleOpenTemplate}
-              onAddTemplate={handleAddTemplate}
+              onOpenTeam={() => void handleOpenTeam()}
+              onOpenBuiltinTemplate={(tpl) => void handleOpenBuiltinTemplate(tpl)}
             />
-          ) : editingTemplate && templateEdit ? (
-            <TemplateEditPage
-              edit={templateEdit}
-              saving={busy === 'saving-template'}
-              iconRef={templateIconRef}
-              iconPickerOpen={templateIconPickerOpen}
-              onIconPickerOpenChange={setTemplateIconPickerOpen}
-              onChange={setTemplateEdit}
-              onSave={() => void handleSaveTemplateEdit()}
-              onBack={endTemplateEdit}
+          ) : page.view === 'template' && activeBuiltinTemplate ? (
+            <TemplateConfigView
+              template={activeBuiltinTemplate}
+              draft={page.draft}
+              duplicateName={Boolean(duplicateNameProject)}
+              canCreate={canCreateTemplateTeam}
+              creating={creating}
+              error={error}
+              providers={providers}
+              apiKeys={apiKeys}
+              verifyStatus={providerVerifyStatus}
+              imBotCandidates={imBotCandidates}
+              onChangeDraft={updateTemplateDraft}
+              onAddMember={handleAddTemplateMember}
+              onRemoveMember={handleRemoveTemplateMember}
+              onPickWorkDir={() => void handlePickTemplateWorkDir()}
+              onBack={goBack}
               onClose={onClose}
+              onCreate={() => void handleCreateTemplateTeam()}
+              onChildPopoverOpenChange={setChildPopoverOpen}
             />
-          ) : (
+          ) : teamDraft ? (
             <>
               {/* Header */}
               <div className="flex shrink-0 items-center gap-1 py-3 pl-3 pr-3">
@@ -675,45 +692,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                   <ChevronLeftIcon className="h-4 w-4" />
                 </button>
                 <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-muted)]">
-                  {page.draft.kind === 'team'
-                    ? t('newAgentPanel.team.panelTitle')
-                    : template?.isBuiltin
-                      ? builtinTitle(template, t)
-                      : t('newAgentPanel.template.detailTitle', { name: template?.name ?? '' })}
+                  {t('newAgentPanel.team.blankTeamTitle')}
                 </h2>
-                {template && !template.isBuiltin && (
-                  <>
-                    <button
-                      ref={moreRef}
-                      type="button"
-                      onClick={() => setMoreMenuOpen((open) => !open)}
-                      disabled={creating}
-                      aria-label={t('newAgentPanel.template.more')}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50"
-                    >
-                      <MoreIcon className="h-4 w-4" />
-                    </button>
-                    <Popover
-                      open={moreMenuOpen}
-                      onClose={() => setMoreMenuOpen(false)}
-                      anchorRef={moreRef}
-                      placement="bottom-end"
-                      className="w-44 py-1"
-                    >
-                      <MenuItem icon={<EditIcon className="h-3.5 w-3.5" />} label={t('newAgentPanel.template.edit')} onClick={startTemplateEdit} />
-                      <MenuItem icon={<FolderOpenIcon className="h-3.5 w-3.5" />} label={t('workspaceCard.openFolder')} onClick={handleRevealTemplate} />
-                      <MenuItem
-                        icon={<TrashIcon className="h-3.5 w-3.5" />}
-                        label={t('newAgentPanel.template.delete')}
-                        tone="danger"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          setTemplateToDelete(template);
-                        }}
-                      />
-                    </Popover>
-                  </>
-                )}
                 <button
                   type="button"
                   onClick={onClose}
@@ -727,7 +707,6 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
               {/* Body */}
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 pt-1">
-                {/* Identity */}
                 <div className="flex items-center gap-4">
                   <button
                     ref={avatarRef}
@@ -738,7 +717,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                     title={t('newAgentPanel.changeIcon')}
                     className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--paper)] transition-colors hover:border-[var(--line-strong)]"
                   >
-                    <WorkspaceIcon icon={page.draft.icon || undefined} size={44} />
+                    <WorkspaceIcon icon={teamDraft.icon || undefined} size={44} />
                     <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] shadow-sm">
                       <EditIcon className="h-3 w-3" />
                     </span>
@@ -753,8 +732,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                     className={`rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg ${WORKSPACE_ICON_GRID_PANEL_CLASS}`}
                   >
                     <WorkspaceIconGrid
-                      value={page.draft.icon || undefined}
-                      onSelect={(icon) => updateDraft({ icon })}
+                      value={teamDraft.icon || undefined}
+                      onSelect={(icon) => updateTeamDraft({ icon })}
                     />
                   </Popover>
 
@@ -769,18 +748,18 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                       <input
                         type="text"
                         autoFocus
-                        value={page.draft.name}
+                        value={teamDraft.name}
                         disabled={creating}
                         aria-invalid={duplicateNameProject ? true : undefined}
                         onChange={(event) => {
                           setError(null);
-                          updateDraft({ name: event.target.value });
+                          updateTeamDraft({ name: event.target.value });
                         }}
                         onKeyDown={(event) => {
                           if (isImeComposingEvent(event)) return;
                           if (event.key === 'Enter') {
                             event.preventDefault();
-                            void handleCreate();
+                            void handleCreateBlankTeam();
                           }
                         }}
                         placeholder={t('newAgentPanel.team.namePlaceholder')}
@@ -796,33 +775,27 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                       </p>
                     )}
                     <PathLine
-                      draft={page.draft}
+                      draft={teamDraft}
                       previewLeaf={resolvedFolder
-                        && resolvedFolder.parentDir === templateParentDir
-                        && resolvedFolder.folderName === templateFolderName
+                        && resolvedFolder.parentDir === blankTeamParentDir
+                        && resolvedFolder.folderName === blankTeamFolderName
                         ? resolvedFolder.leaf
-                        : templateFolderName}
+                        : blankTeamFolderName}
                       disabled={!!busy}
-                      onChange={teamDraft
-                        ? (teamDraft.location === 'default' ? undefined : () => void handleSelectLocation(teamDraft.location))
-                        : handleChangeParentDir}
+                      onChange={teamDraft.location === 'default'
+                        ? undefined
+                        : () => void handleSelectLocation(teamDraft.location)}
                     />
                   </div>
                 </div>
 
-                {teamDraft && (
-                  <TeamOptions
-                    draft={teamDraft}
-                    disabled={!!busy}
-                    onSelectLocation={(location) => void handleSelectLocation(location)}
-                  />
-                )}
-
-                <DetailIntro
-                  draft={page.draft}
-                  template={template}
-                  detected={detected}
+                <TeamOptions
+                  draft={teamDraft}
+                  disabled={!!busy}
+                  onSelectLocation={(location) => void handleSelectLocation(location)}
                 />
+
+                <BlankTeamInstructionNotice draft={teamDraft} detected={detected} />
               </div>
 
               {/* Footer */}
@@ -832,8 +805,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
               <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
                 <button
                   type="button"
-                  onClick={() => void handleCreate()}
-                  disabled={!canCreate || !!busy}
+                  onClick={() => void handleCreateBlankTeam()}
+                  disabled={!canCreateBlankTeam || !!busy}
                   className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-5 py-2.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
                 >
                   {creating ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <PlusIcon className="h-3.5 w-3.5" />}
@@ -841,7 +814,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
                 </button>
               </div>
             </>
-          )}
+          ) : null}
         </div>
 
         {/* Browser dev mode has no native picker; reuse the shared path input. */}
@@ -852,48 +825,27 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
           onConfirm={(path) => settlePathDialog(path)}
           onCancel={() => settlePathDialog(null)}
         />
-
-        {templateToDelete && (
-          <ConfirmDialog
-            title={t('newAgentPanel.template.deleteDialogTitle')}
-            message={t('newAgentPanel.template.deleteDialogMessage', { name: templateToDelete.name })}
-            confirmText={t('rightRail.delete')}
-            cancelText={t('newAgentPanel.template.cancel')}
-            confirmVariant="danger"
-            onConfirm={() => void handleConfirmDeleteTemplate()}
-            onCancel={() => setTemplateToDelete(null)}
-          />
-        )}
       </div>
     </OverlayBackdrop>
   );
 });
 
-type TFn = TFunction<'launcher'>;
-
-function builtinTitle(tpl: WorkspaceTemplate, t: TFn): string {
-  return tpl.id === DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID ? t('newAgentPanel.atmer.title') : tpl.name;
-}
-
-// ---------- list page ----------
+// ---------- Step 1 list page ----------
 
 function ListPage({
-  userTemplates,
   busy,
   onClose,
   onOpenTeam,
-  onOpenTemplate,
-  onAddTemplate,
+  onOpenBuiltinTemplate,
 }: {
-  userTemplates: WorkspaceTemplate[];
   busy: Busy;
   onClose: () => void;
   onOpenTeam: () => void;
-  onOpenTemplate: (tpl: WorkspaceTemplate) => void;
-  onAddTemplate: () => void;
+  onOpenBuiltinTemplate: (tpl: BuiltinTeamTemplate) => void;
 }) {
   const { t } = useTranslation('launcher');
   const disabled = busy !== null;
+
   return (
     <>
       <div className="flex shrink-0 items-center justify-between py-4 pl-6 pr-4">
@@ -907,107 +859,86 @@ function ListPage({
           <CloseIcon className="h-4 w-4" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4" data-new-agent-panel-list>
-        <PanelRow
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pb-5" data-new-agent-panel-list>
+        {/* Blank Team Entry */}
+        <button
+          type="button"
           autoFocus
           disabled={disabled}
           onClick={onOpenTeam}
-          icon={(
-            <span className="flex h-[42px] w-[42px] items-center justify-center rounded-xl bg-[var(--accent-warm-subtle)] text-[var(--accent)]">
-              <TeamIcon className="h-5 w-5" />
-            </span>
-          )}
-          title={t('newAgentPanel.team.panelTitle')}
-        />
+          data-new-agent-blank-team
+          className="flex w-full items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-inset)] text-[var(--ink-muted)]">
+            <PlusIcon className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">
+            {t('newAgentPanel.team.blankTeamTitle')}
+          </span>
+          <ChevronRightIcon className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+        </button>
 
-        <div className="px-3 pb-1 pt-4 text-xs font-medium text-[var(--ink-subtle)]">{t('newAgentPanel.myTemplates')}</div>
-        {userTemplates.map((tpl) => (
-          <PanelRow
-            key={tpl.id}
-            disabled={disabled}
-            onClick={() => onOpenTemplate(tpl)}
-            icon={<TemplateGlyph icon={tpl.icon} />}
-            title={tpl.name}
-            description={tpl.description || undefined}
-          />
-        ))}
-        <PanelRow
-          disabled={disabled}
-          busy={busy === 'adding-template'}
-          onClick={onAddTemplate}
-          trailing={false}
-          muted
-          icon={(
-            <span className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border-[1.5px] border-dashed border-[var(--line-strong)] text-[var(--ink-muted)]">
-              <PlusIcon className="h-4 w-4" />
+        {/* Built-in AgenTeam Templates */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-medium text-[var(--ink-muted)]">
+              {t('newAgentPanel.agenteamTemplates.sectionTitle')}
             </span>
-          )}
-          title={t('newAgentPanel.addTemplate')}
-        />
+            <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+              {t('newAgentPanel.agenteamTemplates.builtinCountBadge', { count: BUILTIN_TEAM_TEMPLATES.length })}
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {BUILTIN_TEAM_TEMPLATES.map((tpl) => {
+              const isExecution = tpl.cardIcon === 'team';
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onOpenBuiltinTemplate(tpl)}
+                  data-agenteam-template-card={tpl.id}
+                  className="flex w-full items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60"
+                >
+                  <span
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                      isExecution
+                        ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                        : 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                    }`}
+                  >
+                    {isExecution ? <TeamIcon className="h-5 w-5" /> : <ShieldCheckIcon className="h-5 w-5" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-[var(--ink)]">
+                      {t(tpl.nameKey)}
+                    </span>
+                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+                        {t(tpl.leadTagKey)}
+                      </span>
+                      <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                        {t(tpl.memberTagKey)}
+                      </span>
+                      <span className="rounded-full bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]">
+                        {t(tpl.imTagKey)}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRightIcon className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </>
   );
 }
 
-function TemplateGlyph({ icon }: { icon?: string }) {
-  return (
-    <span className="flex h-[42px] w-[42px] items-center justify-center rounded-xl bg-[var(--paper-inset)]">
-      <WorkspaceIcon icon={icon} size={24} />
-    </span>
-  );
-}
-
-function PanelRow({
-  icon,
-  title,
-  badge,
-  description,
-  onClick,
-  disabled,
-  busy,
-  trailing = true,
-  muted,
-  autoFocus,
-}: {
-  icon: ReactNode;
-  title: string;
-  badge?: string;
-  description?: ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-  busy?: boolean;
-  trailing?: boolean;
-  muted?: boolean;
-  autoFocus?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      autoFocus={autoFocus}
-      onClick={onClick}
-      disabled={disabled}
-      className="group/row flex w-full items-center gap-3.5 rounded-xl p-3 text-left transition-colors hover:bg-[var(--hover-bg)] focus-visible:bg-[var(--hover-bg)] focus-visible:outline-none disabled:cursor-default disabled:hover:bg-transparent"
-    >
-      {icon}
-      <span className="min-w-0 flex-1">
-        <span className={`flex items-center gap-1.5 text-sm font-semibold ${muted ? 'font-medium text-[var(--ink-muted)] group-hover/row:text-[var(--ink)]' : 'text-[var(--ink)]'}`}>
-          <span className="truncate">{title}</span>
-          {badge && (
-            <span className="shrink-0 rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-px text-xs font-medium text-[var(--accent)]">{badge}</span>
-          )}
-        </span>
-        {description && (
-          <span className="mt-0.5 block truncate text-xs text-[var(--ink-muted)]">{description}</span>
-        )}
-      </span>
-      {busy
-        ? <LoaderIcon className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-subtle)]" />
-        : trailing && <ChevronRightIcon className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />}
-    </button>
-  );
-}
-
-// ---------- detail pieces ----------
+// ---------- blank team detail pieces ----------
 
 function PathLine({
   draft,
@@ -1015,17 +946,16 @@ function PathLine({
   disabled,
   onChange,
 }: {
-  draft: Draft;
+  draft: TeamDraft;
   previewLeaf: string;
   disabled: boolean;
-  /** Omitted when the location has nothing to change (the default location). */
   onChange?: () => void;
 }) {
   const { t } = useTranslation('launcher');
   let parent: string;
   let leaf: string;
-  const fixedFolder = draft.kind === 'team' && draft.location !== 'default' && draft.folderPath ? draft.folderPath : null;
-  const parentDir = draft.kind === 'team' ? teamParentDir(draft) ?? '' : draft.parentDir;
+  const fixedFolder = draft.location !== 'default' && draft.folderPath ? draft.folderPath : null;
+  const parentDir = teamParentDir(draft) ?? '';
   if (fixedFolder !== null) {
     ({ parent, leaf } = splitPathForDisplay(shortenPathForDisplay(fixedFolder)));
   } else {
@@ -1102,177 +1032,23 @@ function TeamOptions({
   );
 }
 
-function DetailIntro({
+function BlankTeamInstructionNotice({
   draft,
-  template,
   detected,
 }: {
-  draft: Draft;
-  template: WorkspaceTemplate | null;
+  draft: TeamDraft;
   detected: CheckedPaths | null;
 }) {
   const { t } = useTranslation('launcher');
-  const iconClass = 'h-4 w-4';
-
-  if (draft.kind === 'team') {
-    const adopting = draft.location === 'existing' && !!draft.folderPath;
-    const instructionFile = adopting && detected ? detectProjectInstructionFile(detected) : null;
-    if (!instructionFile) return null;
-    return (
-      <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
-        <FileCheckIcon className={`${iconClass} shrink-0 text-[var(--success)]`} />
-        <span className="text-sm font-medium text-[var(--success)]">
-          {t('newAgentPanel.local.capInstructionsFoundTitle', { file: instructionFile })}
-        </span>
-      </div>
-    );
-  }
-
-  const intro = template?.description?.trim() ? template.description : null;
-  const contents = !template?.isBuiltin && detected ? detectTemplateContents(detected) : [];
-  if (!intro && contents.length === 0) return null;
-
+  const adopting = draft.location === 'existing' && !!draft.folderPath;
+  const instructionFile = adopting && detected ? detectProjectInstructionFile(detected) : null;
+  if (!instructionFile) return null;
   return (
-    <>
-      {intro && <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">{intro}</p>}
-      {contents.length > 0 && (
-        <div className="mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
-            <PackageIcon className={iconClass} />
-            <span>{t('newAgentPanel.template.capContentsTitle')}</span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {contents.map((label) => (
-              <span key={label} className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 font-mono text-xs text-[var(--ink-muted)]">{label}</span>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
-
-/** Third page of the dialog: edits the user template itself, not the Agent being created. */
-function TemplateEditPage({
-  edit,
-  saving,
-  iconRef,
-  iconPickerOpen,
-  onIconPickerOpenChange,
-  onChange,
-  onSave,
-  onBack,
-  onClose,
-}: {
-  edit: TemplateEdit;
-  saving: boolean;
-  iconRef: React.RefObject<HTMLButtonElement | null>;
-  iconPickerOpen: boolean;
-  onIconPickerOpenChange: (open: boolean) => void;
-  onChange: (edit: TemplateEdit) => void;
-  onSave: () => void;
-  onBack: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation('launcher');
-  const canSave = edit.name.trim().length > 0 && !saving;
-  const headerButtonClass = 'flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50';
-  return (
-    <>
-      <div className="flex shrink-0 items-center gap-1 py-3 pl-3 pr-3">
-        <button type="button" onClick={onBack} disabled={saving} aria-label={t('newAgentPanel.back')} className={headerButtonClass}>
-          <ChevronLeftIcon className="h-4 w-4" />
-        </button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-muted)]">{t('newAgentPanel.template.editTitle')}</h2>
-        <button type="button" onClick={onClose} disabled={saving} aria-label={t('newAgentPanel.close')} className={headerButtonClass}>
-          <CloseIcon className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 pt-1" data-new-agent-panel-template-edit>
-        <div className="flex items-center gap-4">
-          <button
-            ref={iconRef}
-            type="button"
-            onClick={() => onIconPickerOpenChange(!iconPickerOpen)}
-            disabled={saving}
-            aria-label={t('newAgentPanel.template.changeIcon')}
-            title={t('newAgentPanel.template.changeIcon')}
-            className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--paper)] transition-colors hover:border-[var(--line-strong)]"
-          >
-            <WorkspaceIcon icon={edit.icon || undefined} size={44} />
-            <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink-muted)] shadow-sm">
-              <EditIcon className="h-3 w-3" />
-            </span>
-          </button>
-          <Popover
-            open={iconPickerOpen}
-            onClose={() => onIconPickerOpenChange(false)}
-            anchorRef={iconRef}
-            placement="bottom-start"
-            offset={6}
-            unstyled
-            className={`rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-lg ${WORKSPACE_ICON_GRID_PANEL_CLASS}`}
-          >
-            <WorkspaceIconGrid
-              value={edit.icon || undefined}
-              onSelect={(icon) => onChange({ ...edit, icon })}
-            />
-          </Popover>
-          <label className="min-w-0 flex-1">
-            <span className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]">{t('newAgentPanel.template.nameLabel')}</span>
-            <input
-              type="text"
-              autoFocus
-              value={edit.name}
-              disabled={saving}
-              onChange={(event) => onChange({ ...edit, name: event.target.value })}
-              onKeyDown={(event) => {
-                if (isImeComposingEvent(event)) return;
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  if (canSave) onSave();
-                }
-              }}
-              placeholder={t('newAgentPanel.template.namePlaceholder')}
-              spellCheck={false}
-              className="h-[42px] w-full rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-base font-semibold text-[var(--ink)] outline-none transition-colors placeholder:font-normal placeholder:text-[var(--ink-subtle)] hover:border-[var(--ink-subtle)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)] focus:ring-[3px] focus:ring-[var(--accent-warm-subtle)]"
-            />
-          </label>
-        </div>
-
-        <label className="mt-6 block">
-          <span className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]">{t('newAgentPanel.template.descriptionLabel')}</span>
-          <textarea
-            value={edit.description}
-            disabled={saving}
-            onChange={(event) => onChange({ ...edit, description: event.target.value })}
-            placeholder={t('newAgentPanel.template.descriptionPlaceholder')}
-            rows={4}
-            className="w-full resize-none rounded-[10px] border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2.5 text-sm leading-relaxed text-[var(--ink)] outline-none transition-colors placeholder:text-[var(--ink-subtle)] hover:border-[var(--ink-subtle)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)] focus:ring-[3px] focus:ring-[var(--accent-warm-subtle)]"
-          />
-        </label>
-      </div>
-
-      <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={saving}
-          className="shrink-0 rounded-full px-4 py-2.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
-        >
-          {t('newAgentPanel.template.cancel')}
-        </button>
-        <button
-          type="button"
-          onClick={onSave}
-          disabled={!canSave}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-5 py-2.5 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
-        >
-          {saving && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
-          {t('newAgentPanel.template.save')}
-        </button>
-      </div>
-    </>
+    <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3.5 py-2.5">
+      <FileCheckIcon className="h-4 w-4 shrink-0 text-[var(--success)]" />
+      <span className="text-sm font-medium text-[var(--success)]">
+        {t('newAgentPanel.local.capInstructionsFoundTitle', { file: instructionFile })}
+      </span>
+    </div>
   );
 }
