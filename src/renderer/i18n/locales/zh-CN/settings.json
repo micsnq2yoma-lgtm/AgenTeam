@@ -914,10 +914,10 @@
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
       },
-      "ownerProfileButton": "老板画像 USER.md",
+      "ownerProfileButton": "用户画像 USER.md",
       "backToSoul": "返回团队灵魂",
       "openFile": "打开文件",
-      "ownerProfileEmpty": "暂无全局老板画像",
+      "ownerProfileEmpty": "暂无全局用户画像",
       "saveSuccess": "{{file}} 已保存"
     },
     "employees": {

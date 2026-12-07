@@ -91,7 +91,7 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
     const [exists, setExists] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // L0 global owner profile (USER.md) viewer state
+    // L0 global user profile (USER.md) viewer state
     const [ownerProfileOpen, setOwnerProfileOpen] = useState(false);
     const [ownerProfileLoading, setOwnerProfileLoading] = useState(false);
     const [ownerProfilePath, setOwnerProfilePath] = useState<string | null>(null);

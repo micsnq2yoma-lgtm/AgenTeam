@@ -98,9 +98,9 @@ describe('ISS-005 Phase 3: Dual-directory isolation across all 4 runtimes', () =
     const externalRepo = await mkdtemp(join(tmpdir(), 'p3-4rt-repo-'));
     tempDirs.push(homeDir, soulHome, externalRepo);
 
-    // L0 Global Owner Profile
+    // L0 Global User Profile
     await mkdir(join(homeDir, 'profile'), { recursive: true });
-    await writeFile(join(homeDir, 'profile', 'USER.md'), 'L0 Boss Rule: always verify tests.');
+    await writeFile(join(homeDir, 'profile', 'USER.md'), 'L0 User Rule: always verify tests.');
 
     // L1 Team Soul (mix of new-layout and legacy rules inside soulHomeDir)
     await mkdir(join(soulHome, 'soul'), { recursive: true });
@@ -122,7 +122,7 @@ describe('ISS-005 Phase 3: Dual-directory isolation across all 4 runtimes', () =
       homeDir,
       executionCwd: externalRepo,
     });
-    expect(claudeSupplement).toContain('L0 Boss Rule: always verify tests.');
+    expect(claudeSupplement).toContain('L0 User Rule: always verify tests.');
     expect(claudeSupplement).toContain('L1 Team Charter from soulHomeDir.');
     expect(claudeSupplement).toContain('L1 Team Soul from soulHomeDir.');
     expect(claudeSupplement).toContain('L1 Long-Term Memory from soulHomeDir.');
@@ -145,7 +145,7 @@ describe('ISS-005 Phase 3: Dual-directory isolation across all 4 runtimes', () =
       homeDir,
       executionCwd: externalRepo,
     });
-    expect(agySupplement).toContain('L0 Boss Rule: always verify tests.');
+    expect(agySupplement).toContain('L0 User Rule: always verify tests.');
     expect(agySupplement).toContain('L1 Team Charter from soulHomeDir.');
     expect(agySupplement).toContain('L1 Long-Term Memory from soulHomeDir.');
     // AGENTS.md in externalRepo has identical SHA-256 to CLAUDE.md, so not duplicated
@@ -160,7 +160,7 @@ describe('ISS-005 Phase 3: Dual-directory isolation across all 4 runtimes', () =
       homeDir,
       executionCwd: externalRepo,
     });
-    expect(codexSupplement).toContain('L0 Boss Rule: always verify tests.');
+    expect(codexSupplement).toContain('L0 User Rule: always verify tests.');
     expect(codexSupplement).toContain('L1 Team Charter from soulHomeDir.');
     expect(codexSupplement).toContain('L1 Long-Term Memory from soulHomeDir.');
     expect(codexSupplement).not.toContain('Repo Engineering Convention: strict TypeScript.');
