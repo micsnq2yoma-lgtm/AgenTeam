@@ -33,7 +33,6 @@ interface WorkspaceIconGridProps {
 export default memo(function WorkspaceIconGrid({ value, onSelect }: WorkspaceIconGridProps) {
   const { t } = useTranslation('settings');
   const current = resolveWorkspaceAvatar(value);
-  const defaultAvatar = resolveWorkspaceAvatar(DEFAULT_WORKSPACE_ICON);
   const isDefault = current.id === DEFAULT_WORKSPACE_ICON;
 
   return (
@@ -104,12 +103,6 @@ export default memo(function WorkspaceIconGrid({ value, onSelect }: WorkspaceIco
           );
         })}
       </div>
-      <p className="mt-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
-        {t('agentSettings.basics.iconHint', {
-          style: t(`agentSettings.basics.avatarStyles.${defaultAvatar.style}`),
-          character: t(`agentSettings.basics.avatarCharacters.${defaultAvatar.character.id}`),
-        })}
-      </p>
     </div>
   );
 });

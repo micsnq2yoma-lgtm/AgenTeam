@@ -956,7 +956,6 @@
       "avatarStyle": "风格",
       "avatarCharacter": "头像",
       "resetIcon": "恢复默认",
-      "iconHint": "新建团队默认是{{style}}风「{{character}}」。这里的修改只影响当前团队。",
       "avatarStyles": {
         "pixel": "像素",
         "line": "线描",

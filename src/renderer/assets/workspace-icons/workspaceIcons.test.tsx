@@ -98,6 +98,7 @@ describe('workspace avatars', () => {
     expect(container.querySelector('[data-avatar-style="pixel"]')).toHaveAttribute('aria-pressed', 'true');
     expect(container.querySelector('[data-avatar-character="lead"]')).toHaveAttribute('aria-pressed', 'true');
     expect(container).not.toHaveTextContent('agentSettings.basics.resetIcon');
+    expect(container.querySelector('p')).toBeNull();
 
     fireEvent.click(container.querySelector('[data-avatar-style="clay"]')!);
     expect(onSelect).toHaveBeenLastCalledWith('clay-lead');
@@ -116,7 +117,7 @@ describe('workspace avatars', () => {
   });
 
   it('defines every line colour token for both color schemes', () => {
-    const css = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8');
+    const css = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8').replace(/\r\n/g, '\n');
     for (const scheme of [':root', "html[data-color-scheme='dark']"]) {
       const start = css.indexOf(`${scheme} {\n  /* agent-avatar line colours */`);
       expect(start, scheme).toBeGreaterThanOrEqual(0);
