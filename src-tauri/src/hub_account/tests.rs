@@ -54,6 +54,7 @@ struct FakeHub {
     display_name: Mutex<Option<String>>,
     avatar: Mutex<Option<Vec<u8>>>,
     avatar_gets: AtomicU32,
+    avatar_reject_413: AtomicBool,
 }
 
 type Shared = Arc<FakeHub>;
@@ -284,6 +285,9 @@ async fn put_avatar(State(hub): State<Shared>, h: HeaderMap, body: axum::body::B
     }
     if hub.speech_not_enabled.load(Ordering::SeqCst) {
         return error(StatusCode::FORBIDDEN, "speech_not_enabled");
+    }
+    if hub.avatar_reject_413.load(Ordering::SeqCst) {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let declared = h
         .get("content-type")
@@ -877,6 +881,21 @@ async fn avatar_upload_is_normalized_cached_and_cleared() {
     let s = m.clear_avatar().await.unwrap();
     assert_eq!(s.avatar_sha256, None);
     assert_eq!(m.avatar_data_url().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn avatar_upload_empty_413_maps_to_payload_too_large() {
+    let f = Fixture::new().await;
+    let m = f.signed_in().await;
+    f.hub.avatar_reject_413.store(true, Ordering::SeqCst);
+
+    let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([10, 120, 200, 255]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let err = m.set_avatar_from_image(png.into_inner()).await.unwrap_err();
+    assert_eq!(err.code, codes::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]

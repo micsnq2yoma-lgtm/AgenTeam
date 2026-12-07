@@ -329,6 +329,10 @@ impl HubAccountManager {
                 message: body.error.message,
                 retry_after_seconds: body.error.retry_after_seconds,
             },
+            Err(_) if status == StatusCode::PAYLOAD_TOO_LARGE => HubAccountError::new(
+                codes::PAYLOAD_TOO_LARGE,
+                "图片体积过大，请换一张更小的图片",
+            ),
             Err(_) => HubAccountError::new(
                 codes::INVALID_RESPONSE,
                 format!("Hub 返回 HTTP {}", status.as_u16()),

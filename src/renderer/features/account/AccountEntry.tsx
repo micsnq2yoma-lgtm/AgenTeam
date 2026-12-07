@@ -19,6 +19,7 @@ import { AccountAvatar } from './AccountAvatar';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
 import { accountActions } from './accountStore';
 import { LoginDialog } from './LoginDialog';
+import { OrgEmblem } from './OrgEmblem';
 import { ProfileDialog } from './ProfileDialog';
 import { useAccount } from './useAccount';
 
@@ -263,6 +264,40 @@ export default function AccountEntry({
                 </span>
                 <EditIcon className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               </button>
+              {(status.teams?.length ?? 0) > 0 && (() => {
+                const primaryTeam = status.teams![0];
+                const extraCount = (status.teams?.length ?? 0) - 1;
+                const roleKey = primaryTeam.role === 'owner' || primaryTeam.role === 'admin' ? primaryTeam.role : 'member';
+                return (
+                  <button
+                    type="button"
+                    data-account-menu-org-strip
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setProfileOpen(true);
+                    }}
+                    className="mt-1.5 flex w-full min-w-0 items-center gap-2 rounded-lg border border-[var(--line-subtle)] bg-[var(--paper-inset)]/65 px-2 py-1.5 text-left transition-colors hover:bg-[var(--hover-bg)]"
+                  >
+                    <OrgEmblem
+                      name={primaryTeam.name}
+                      slug={primaryTeam.slug}
+                      seed={primaryTeam.slug || primaryTeam.id}
+                      size="sm"
+                    />
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--ink)]">
+                      {primaryTeam.name}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[var(--success)]/12 px-1.5 py-0.5 text-xs font-medium leading-none text-[var(--success)]">
+                      {t(`account.teams.roles.${roleKey}`)}
+                    </span>
+                    {extraCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[var(--paper-elevated)] px-1.5 py-0.5 text-xs font-medium leading-none text-[var(--ink-muted)]">
+                        +{extraCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
             <button
               type="button"

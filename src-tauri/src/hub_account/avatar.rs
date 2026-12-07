@@ -17,6 +17,9 @@ use super::types::{codes, HubAccountError};
 
 /// Hub's upper bound for a stored avatar (bytes).
 pub const MAX_AVATAR_BYTES: usize = 256 * 1024;
+/// Upper bound for lossless WebP before switching to compact JPEG quality 88.
+/// Keeps photographic avatars around 20–45 KiB instead of 150–220 KiB lossless WebP.
+const WEBP_LOSSLESS_BUDGET_BYTES: usize = 48 * 1024;
 /// Upper bound for a local image the user picks.
 pub const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
 const SIDE: u32 = 256;
@@ -50,16 +53,17 @@ pub fn normalize(source: &[u8]) -> Result<EncodedAvatar, HubAccountError> {
     image::codecs::webp::WebPEncoder::new_lossless(&mut webp)
         .encode(&square, SIDE, SIDE, image::ExtendedColorType::Rgba8)
         .map_err(|_| invalid())?;
-    if webp.len() <= MAX_AVATAR_BYTES {
+    if webp.len() <= WEBP_LOSSLESS_BUDGET_BYTES {
         return Ok(EncodedAvatar {
             mime: "image/webp",
             bytes: webp,
         });
     }
-    // Very noisy photos can make lossless WebP too large; JPEG always fits.
+    // Photographic / noisy images make lossless WebP bulky (150–220 KiB);
+    // compact JPEG q=88 keeps them ~20–45 KiB and well below Hub & proxy limits.
     let rgb = image::DynamicImage::ImageRgba8(square).to_rgb8();
     let mut jpeg = Cursor::new(Vec::new());
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
         .encode_image(&rgb)
         .map_err(|_| invalid())?;
     let jpeg = jpeg.into_inner();
@@ -171,7 +175,20 @@ mod tests {
             .write_to(&mut src, image::ImageFormat::Png)
             .unwrap();
         let out = normalize(&src.into_inner()).unwrap();
+        assert_eq!(out.mime, "image/jpeg");
         assert!(out.bytes.len() <= MAX_AVATAR_BYTES);
+    }
+
+    #[test]
+    fn simple_solid_icon_keeps_compact_lossless_webp() {
+        let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([35, 107, 88, 255]));
+        let mut src = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut src, image::ImageFormat::Png)
+            .unwrap();
+        let out = normalize(&src.into_inner()).unwrap();
+        assert_eq!(out.mime, "image/webp");
+        assert!(out.bytes.len() <= WEBP_LOSSLESS_BUDGET_BYTES);
     }
 
     #[test]

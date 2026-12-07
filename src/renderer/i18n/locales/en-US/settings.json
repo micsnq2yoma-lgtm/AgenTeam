@@ -2579,6 +2579,7 @@
     "loginPrivacyHint": "Model API and mail keys stay on this device",
     "codePlaceholder": "Enter verification code",
     "menu": "Account menu",
+    "profileTitle": "Profile",
     "editProfile": "Edit profile",
     "settings": "Account settings",
     "displayName": "Display name",
@@ -2591,6 +2592,21 @@
     "nameSaved": "Display name saved",
     "close": "Close",
     "saveName": "Save",
+    "cloudSpeechAuth": "Cloud speech authorization",
+    "avatarCrop": {
+      "title": "Adjust avatar",
+      "livePreview": "Preview",
+      "previewCard": "Profile",
+      "previewSidebar": "Sidebar",
+      "zoom": "Zoom",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "rotate": "Rotate 90°",
+      "reset": "Reset",
+      "repick": "Choose another",
+      "cancel": "Cancel",
+      "apply": "Use avatar"
+    },
     "legal": {
       "prefix": "By signing in you agree to the",
       "terms": "Terms of Service",
@@ -2599,6 +2615,15 @@
     },
     "teams": {
       "title": "Organizations",
+      "verified": "Verified",
+      "addAnother": "Join another organization",
+      "collapseJoin": "Collapse",
+      "speechQuotaDaily": "Speech {{minutes}}m/day",
+      "roles": {
+        "owner": "Owner",
+        "admin": "Admin",
+        "member": "Member"
+      },
       "codePlaceholder": "Enter org code",
       "join": "Join",
       "leave": "Leave",

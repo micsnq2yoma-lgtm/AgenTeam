@@ -141,6 +141,7 @@ pub mod codes {
     pub const NEEDS_RELOGIN: &str = "needs_relogin";
     pub const INTERNAL: &str = "internal";
     pub const INVALID_AVATAR: &str = "invalid_avatar";
+    pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     pub const INVALID_PROFILE: &str = "invalid_profile";
 }
 

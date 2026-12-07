@@ -3,7 +3,15 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { LoaderIcon } from '@/components/icons';
+import {
+  CameraIcon,
+  CloseIcon,
+  LoaderIcon,
+  MailIcon,
+  MicIcon,
+  PlusIcon,
+  SmartphoneIcon,
+} from '@/components/icons';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import { useToast } from '@/components/Toast';
 import {
@@ -13,7 +21,7 @@ import {
   joinHubTeam,
   leaveHubTeam,
   sendHubDeleteCode,
-  setHubAvatar,
+  setHubAvatarBytes,
   updateHubProfile,
   type HubAccountStatus,
   type HubLoginKind,
@@ -25,8 +33,11 @@ import { useConfig } from '@/hooks/useConfig';
 import { AccountAvatar } from './AccountAvatar';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
 import { accountActions } from './accountStore';
+import { AvatarCropDialog } from './AvatarCropDialog';
+import { OrgEmblem } from './OrgEmblem';
 
 const MAX_NAME = 32;
+const MAX_AVATAR_SOURCE_BYTES = 20 * 1024 * 1024;
 
 const TEAM_KNOWN_ERRORS = new Set([
   'invalid_team_code',
@@ -247,7 +258,7 @@ function DeleteAccountDialog({
   );
 }
 
-/** Edit display name, avatar, teams, cloud speech consent, and account deletion. */
+/** Edit display name, avatar (with circular crop), organizations, cloud speech consent, and account deletion. */
 export function ProfileDialog({
   status,
   avatarUrl,
@@ -260,14 +271,24 @@ export function ProfileDialog({
   const { t } = useTranslation('settings');
   const toast = useToast();
   const { config, updateConfig } = useConfig();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const joinInputRef = useRef<HTMLInputElement>(null);
+
   const [name, setName] = useState(status.displayName ?? '');
   const [teamCode, setTeamCode] = useState('');
+  const [joinExpanded, setJoinExpanded] = useState(false);
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | 'name' | 'avatar' | 'speech' | 'team'>(null);
   const [confirmSpeech, setConfirmSpeech] = useState(false);
   const [confirmLeaveTeam, setConfirmLeaveTeam] = useState<HubTeamView | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
-  const hasSubModal = confirmSpeech || confirmLeaveTeam !== null || deleteDialogOpen;
+  const hasSubModal =
+    confirmSpeech ||
+    confirmLeaveTeam !== null ||
+    deleteDialogOpen ||
+    cropImageSrc !== null;
+
   useCloseLayer(() => {
     if (!busy && !hasSubModal) onClose();
     return true;
@@ -299,17 +320,38 @@ export function ProfileDialog({
     );
   };
 
-  const pickAvatar = async () => {
-    const { open } = await import('@tauri-apps/plugin-dialog');
-    const picked = await open({
-      multiple: false,
-      directory: false,
-      filters: [{ name: t('account.imageFilter'), extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
-    });
-    if (typeof picked !== 'string') return;
+  const triggerAvatarPick = () => {
+    if (busy !== null) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleAvatarFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_AVATAR_SOURCE_BYTES) {
+      toast.error(t('account.profileErrors.payload_too_large'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCropImageSrc(reader.result);
+      } else {
+        toast.error(t('account.profileErrors.invalid_avatar'));
+      }
+    };
+    reader.onerror = () => {
+      toast.error(t('account.profileErrors.invalid_avatar'));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleConfirmCroppedAvatar = async (base64DataUrl: string) => {
     setBusy('avatar');
     try {
-      accountActions.apply(await setHubAvatar(picked));
+      accountActions.apply(await setHubAvatarBytes(base64DataUrl));
+      setCropImageSrc(null);
       toast.success(t('account.avatarSaved'));
     } catch (error) {
       fail(error);
@@ -336,6 +378,7 @@ export function ProfileDialog({
     try {
       accountActions.apply(await joinHubTeam(trimmedCode));
       setTeamCode('');
+      setJoinExpanded(false);
       toast.success(t('account.teams.joined'));
     } catch (error) {
       failTeam(error);
@@ -358,8 +401,9 @@ export function ProfileDialog({
   };
 
   const trimmed = name.trim();
+  const nameLength = Array.from(trimmed).length;
   const nameChanged = trimmed !== (status.displayName ?? '');
-  const nameTooLong = Array.from(trimmed).length > MAX_NAME;
+  const nameTooLong = nameLength > MAX_NAME;
 
   const saveName = async () => {
     setBusy('name');
@@ -376,52 +420,125 @@ export function ProfileDialog({
 
   const teams = status.teams ?? [];
   const shownName = accountDisplayName(status, t('account.signIn'));
+  const showJoinForm = teams.length === 0 || joinExpanded;
+  const speechEnabled = Boolean(config.cloudSpeechUploadConsent);
 
   return createPortal(
     <OverlayBackdrop onClose={busy || hasSubModal ? undefined : onClose} className="z-[300] px-4">
-      <div className="glass-panel w-full max-w-sm" role="dialog" aria-label={t('account.editProfile')}>
-        <div className="border-b border-[var(--line)] px-5 py-4">
-          <div className="text-lg font-semibold text-[var(--ink)]">{t('account.editProfile')}</div>
+      <div
+        className="glass-panel w-full max-w-[436px] overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('account.profileTitle')}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+          <div className="text-base font-semibold text-[var(--ink)]">{t('account.profileTitle')}</div>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={onClose}
+            aria-label={t('account.close')}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
         </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          aria-label={t('account.changeAvatar')}
+          onChange={handleAvatarFileSelected}
+          className="hidden"
+          data-avatar-file-input
+        />
+
         <div className="space-y-4 px-5 py-4">
-          <div className="flex items-center gap-4">
-            <AccountAvatar name={shownName} url={avatarUrl} size={56} />
-            <div className="flex flex-wrap gap-2">
+          {/* Identity header card (Plan A) */}
+          <div className="flex items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper-inset)]/55 p-3.5">
+            <div className="relative shrink-0">
+              <AccountAvatar name={shownName} url={avatarUrl} size={60} />
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => void pickAvatar()}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                onClick={triggerAvatarPick}
+                aria-label={t('account.changeAvatar')}
+                data-avatar-camera-trigger
+                className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--paper)] shadow-sm ring-2 ring-[var(--paper-elevated)] transition-transform hover:scale-105 disabled:opacity-50"
               >
-                {busy === 'avatar' && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
-                {t('account.changeAvatar')}
+                {busy === 'avatar' ? (
+                  <LoaderIcon className="h-3 w-3 animate-spin" />
+                ) : (
+                  <CameraIcon className="h-3 w-3" />
+                )}
               </button>
-              {status.avatarSha256 && (
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void removeAvatar()}
-                  className="rounded-lg px-3 py-1.5 text-sm text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
-                >
-                  {t('account.removeAvatar')}
-                </button>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-base font-semibold leading-tight text-[var(--ink)]">
+                {shownName}
+              </div>
+              {status.identities.length > 0 && (
+                <div className="mt-1 space-y-0.5">
+                  {status.identities.map((identity) => (
+                    <div
+                      key={`${identity.kind}:${identity.value}`}
+                      className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)]"
+                    >
+                      {identity.kind === 'phone' ? (
+                        <SmartphoneIcon className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <MailIcon className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="truncate font-medium">{maskIdentity(identity)}</span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
+
+            {status.avatarSha256 && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void removeAvatar()}
+                className="shrink-0 self-start rounded-md px-2 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--error)] disabled:opacity-50"
+              >
+                {t('account.removeAvatar')}
+              </button>
+            )}
           </div>
 
+          {/* Display name with inline live character counter */}
           <div>
-            <label htmlFor="account-display-name" className="text-sm font-medium text-[var(--ink)]">
+            <label htmlFor="account-display-name" className="text-xs font-medium text-[var(--ink-secondary)]">
               {t('account.displayName')}
             </label>
-            <input
-              id="account-display-name"
-              value={name}
-              autoFocus
-              maxLength={64}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t('account.displayNamePlaceholder')}
-              className="mt-2 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="account-display-name"
+                value={name}
+                autoFocus
+                maxLength={64}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('account.displayNamePlaceholder')}
+                className={`w-full rounded-lg border bg-[var(--paper)] py-2 pl-3 pr-12 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none ${
+                  nameTooLong
+                    ? 'border-[var(--error)] focus:border-[var(--error)]'
+                    : 'border-[var(--line)] focus:border-[var(--accent)]'
+                }`}
+              />
+              <span
+                data-display-name-counter
+                className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-xs ${
+                  nameTooLong ? 'font-semibold text-[var(--error)]' : 'text-[var(--ink-subtle)]'
+                }`}
+              >
+                {nameLength}/{MAX_NAME}
+              </span>
+            </div>
             {nameTooLong && (
               <p className="mt-1 text-xs text-[var(--error)]">
                 {t('account.displayNameHint', { max: MAX_NAME })}
@@ -429,94 +546,185 @@ export function ProfileDialog({
             )}
           </div>
 
-          {status.identities.length > 0 && (
-            <ul className="space-y-1 border-t border-[var(--line)] pt-3.5 text-sm text-[var(--ink-secondary)]">
-              {status.identities.map((identity) => (
-                <li key={`${identity.kind}:${identity.value}`} className="flex items-center justify-between gap-3">
-                  <span className="text-[var(--ink-muted)]">
-                    {t(identity.kind === 'phone' ? 'hubAccount.phone' : 'hubAccount.email')}
-                  </span>
-                  <span className="truncate font-medium text-[var(--ink)]">{maskIdentity(identity)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {/* Organizations section (Plan A) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                {t('account.teams.title')}
+              </span>
+              {teams.length > 0 && (
+                <span className="text-xs font-medium text-[var(--success)]" data-org-verified-label>
+                  {t('account.teams.verified')}
+                </span>
+              )}
+            </div>
 
-          <div className="space-y-2.5 border-t border-[var(--line)] pt-3.5">
-            <div className="text-sm font-medium text-[var(--ink)]">{t('account.teams.title')}</div>
             {teams.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {teams.map((team) => (
-                  <span
-                    key={team.id}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper-inset)] px-2.5 py-1 text-xs text-[var(--ink)]"
-                  >
-                    <span>{team.name}</span>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => setConfirmLeaveTeam(team)}
-                      aria-label={`${t('account.teams.leave')} ${team.name}`}
-                      className="text-[var(--ink-muted)] transition-colors hover:text-[var(--error)] disabled:opacity-50"
+              <div className="space-y-2">
+                {teams.map((team) => {
+                  const roleKey = team.role === 'owner' || team.role === 'admin' ? team.role : 'member';
+                  const roleBadgeClass =
+                    roleKey === 'owner' || roleKey === 'admin'
+                      ? 'bg-[var(--accent)]/12 text-[var(--accent)]'
+                      : 'bg-[var(--success)]/12 text-[var(--success)]';
+                  return (
+                    <div
+                      key={team.id}
+                      data-org-card={team.slug || team.id}
+                      className="flex items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5"
                     >
-                      {t('account.teams.leave')}
-                    </button>
-                  </span>
-                ))}
+                      <OrgEmblem
+                        name={team.name}
+                        slug={team.slug}
+                        seed={team.slug || team.id}
+                        size="md"
+                        verified
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-[var(--ink)]">
+                            {team.name}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs font-medium leading-none ${roleBadgeClass}`}
+                          >
+                            {t(`account.teams.roles.${roleKey}`)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {status.speechQuota?.enabled && (
+                            <span
+                              data-org-speech-quota
+                              className="inline-flex items-center gap-1 rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 text-xs text-[var(--ink-secondary)]"
+                            >
+                              <MicIcon className="h-3 w-3 text-[var(--ink-muted)]" />
+                              {t('account.teams.speechQuotaDaily', {
+                                minutes: status.speechQuota.dailyMinutes,
+                              })}
+                            </span>
+                          )}
+                          {team.slug && (
+                            <span className="rounded-md bg-[var(--paper-inset)] px-1.5 py-0.5 font-mono text-xs text-[var(--ink-muted)]">
+                              @{team.slug}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => setConfirmLeaveTeam(team)}
+                        aria-label={`${t('account.teams.leave')} ${team.name}`}
+                        className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--error-bg)] hover:text-[var(--error)] disabled:opacity-50"
+                      >
+                        {t('account.teams.leave')}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
-            <div className="flex gap-2">
-              <input
-                aria-label={t('account.teams.codePlaceholder')}
-                value={teamCode}
-                disabled={busy !== null}
-                onChange={(e) => setTeamCode(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleJoinTeam();
-                  }
-                }}
-                placeholder={t('account.teams.codePlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
-              />
+
+            {showJoinForm ? (
+              <div className="flex items-center gap-2" data-org-join-form>
+                <input
+                  ref={joinInputRef}
+                  aria-label={t('account.teams.codePlaceholder')}
+                  value={teamCode}
+                  disabled={busy !== null}
+                  onChange={(e) => setTeamCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleJoinTeam();
+                    }
+                  }}
+                  placeholder={t('account.teams.codePlaceholder')}
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={busy !== null || teamCode.trim() === ''}
+                  onClick={() => void handleJoinTeam()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busy === 'team' && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
+                  {t('account.teams.join')}
+                </button>
+                {teams.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setJoinExpanded(false);
+                      setTeamCode('');
+                    }}
+                    className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
+                  >
+                    {t('account.teams.collapseJoin')}
+                  </button>
+                )}
+              </div>
+            ) : (
               <button
                 type="button"
-                disabled={busy !== null || teamCode.trim() === ''}
-                onClick={() => void handleJoinTeam()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={busy !== null}
+                data-org-add-another
+                onClick={() => {
+                  setJoinExpanded(true);
+                  window.requestAnimationFrame(() => joinInputRef.current?.focus());
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--line-strong)] py-2 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
               >
-                {busy === 'team' && <LoaderIcon className="h-3.5 w-3.5 animate-spin" />}
-                {t('account.teams.join')}
+                <PlusIcon className="h-3.5 w-3.5" />
+                {t('account.teams.addAnother')}
               </button>
-            </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t border-[var(--line)] pt-3">
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => (config.cloudSpeechUploadConsent ? void setSpeechConsent(false) : setConfirmSpeech(true))}
-              className="text-sm text-[var(--ink-secondary)] underline transition-colors hover:text-[var(--ink)] disabled:opacity-50"
-            >
-              {t(config.cloudSpeechUploadConsent ? 'hubAccount.revokeSpeechConsent' : 'hubAccount.allowSpeechConsent')}
-            </button>
+          {/* Bottom control strip: Cloud speech Switch + Delete account */}
+          <div className="flex items-center justify-between gap-3 border-t border-[var(--line)] pt-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="text-sm font-medium text-[var(--ink-secondary)]">
+                {t('account.cloudSpeechAuth')}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={speechEnabled}
+                aria-label={t('account.cloudSpeechAuth')}
+                disabled={busy !== null}
+                onClick={() => (speechEnabled ? void setSpeechConsent(false) : setConfirmSpeech(true))}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  speechEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                    speechEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
             <button
               type="button"
               disabled={busy !== null}
               onClick={() => setDeleteDialogOpen(true)}
-              className="shrink-0 text-sm text-[var(--error)] transition-colors hover:underline disabled:opacity-50"
+              className="shrink-0 text-sm font-medium text-[var(--error)] transition-colors hover:underline disabled:opacity-50"
             >
               {t('account.deleteAccount.trigger')}
             </button>
           </div>
         </div>
+
+        {/* Footer */}
         <div className="flex justify-end gap-2 border-t border-[var(--line)] px-5 py-3">
           <button
             type="button"
             onClick={onClose}
             disabled={busy !== null}
-            className="rounded-full bg-[var(--button-secondary-bg)] px-4 py-1.5 text-sm font-semibold text-[var(--button-secondary-text)] hover:bg-[var(--button-secondary-bg-hover)] disabled:opacity-50"
+            className="rounded-full bg-[var(--button-secondary-bg)] px-4 py-1.5 text-sm font-semibold text-[var(--button-secondary-text)] transition-colors hover:bg-[var(--button-secondary-bg-hover)] disabled:opacity-50"
           >
             {t('account.close')}
           </button>
@@ -524,13 +732,23 @@ export function ProfileDialog({
             type="button"
             onClick={() => void saveName()}
             disabled={busy !== null || !nameChanged || nameTooLong}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-4 py-1.5 text-sm font-semibold text-[var(--button-primary-text)] hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-4 py-1.5 text-sm font-semibold text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
           >
             {busy === 'name' && <LoaderIcon className="h-3 w-3 animate-spin" />}
             {t('account.saveName')}
           </button>
         </div>
       </div>
+
+      {cropImageSrc && (
+        <AvatarCropDialog
+          imageSrc={cropImageSrc}
+          saving={busy === 'avatar'}
+          onCancel={() => setCropImageSrc(null)}
+          onRepick={triggerAvatarPick}
+          onConfirm={handleConfirmCroppedAvatar}
+        />
+      )}
 
       {confirmSpeech && (
         <ConfirmDialog

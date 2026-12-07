@@ -1174,3 +1174,10 @@ export const BackgroundCompleteIcon = createAppIcon('background-complete', (
     />
   </>
 ));
+
+export const SmartphoneIcon = createAppIcon('smartphone', (
+  <>
+    <rect x="5.75" y="2.75" width="8.5" height="14.5" rx="2" />
+    <path d="M9.5 14.25h1" />
+  </>
+));

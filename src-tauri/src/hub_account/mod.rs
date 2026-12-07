@@ -191,6 +191,48 @@ pub async fn cmd_hub_set_avatar(path: String) -> Result<HubAccountStatus, HubAcc
     ready().await?.set_avatar_from_image(bytes).await
 }
 
+/// Upload cropped/encoded image bytes (base64, optionally with a `data:` URL prefix)
+/// as the user's avatar. Validates size <= `MAX_SOURCE_BYTES` and normalizes via
+/// the same `avatar::normalize` pipeline as `cmd_hub_set_avatar`.
+#[tauri::command]
+pub async fn cmd_hub_set_avatar_bytes(
+    base64_data: String,
+) -> Result<HubAccountStatus, HubAccountError> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine as _;
+        let payload = base64_data
+            .trim()
+            .split_once(";base64,")
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(|| base64_data.trim());
+        // Rough pre-check before allocating the decoded buffer.
+        if (payload.len() as u64).saturating_mul(3) / 4 > avatar::MAX_SOURCE_BYTES {
+            return Err(HubAccountError::new(
+                codes::PAYLOAD_TOO_LARGE,
+                "图片体积过大，请换一张更小的图片",
+            ));
+        }
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|_| {
+                HubAccountError::new(
+                    codes::INVALID_AVATAR,
+                    "无法读取这张图片，请换一张 PNG、JPEG 或 WebP",
+                )
+            })?;
+        if decoded.len() as u64 > avatar::MAX_SOURCE_BYTES {
+            return Err(HubAccountError::new(
+                codes::PAYLOAD_TOO_LARGE,
+                "图片体积过大，请换一张更小的图片",
+            ));
+        }
+        Ok::<Vec<u8>, HubAccountError>(decoded)
+    })
+    .await
+    .map_err(|_| HubAccountError::new(codes::INTERNAL, "头像处理失败"))??;
+    ready().await?.set_avatar_from_image(bytes).await
+}
+
 #[tauri::command]
 pub async fn cmd_hub_clear_avatar() -> Result<HubAccountStatus, HubAccountError> {
     ready().await?.clear_avatar().await
