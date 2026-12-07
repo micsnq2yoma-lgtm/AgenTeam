@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPopoverChrome';
+import {
+  SIDEBAR_FOOTER_TOOLBAR_ACTIVE,
+  SIDEBAR_FOOTER_TOOLBAR_BASE,
+  SIDEBAR_FOOTER_TOOLBAR_IDLE,
+} from '@/components/global-sidebar/footerToolbarStyles';
 import { EditIcon, LoaderIcon, LogOutIcon, UserIcon } from '@/components/icons';
 import Tip from '@/components/Tip';
 import { useToast } from '@/components/Toast';
@@ -25,9 +30,11 @@ import { useAccount } from './useAccount';
  */
 export default function AccountEntry({
   expanded,
+  appearance = 'default',
   onOpenSurface,
 }: {
   expanded: boolean;
+  appearance?: 'default' | 'toolbar';
   onOpenSurface?: () => void;
 }) {
   const { t } = useTranslation('settings');
@@ -121,8 +128,18 @@ export default function AccountEntry({
     }
   };
 
-  const avatarSize = expanded ? 28 : 22;
-  const avatarGlyph = signedIn ? (
+  const isToolbar = appearance === 'toolbar';
+  const isOpen = signedIn ? menuOpen : loginOpen;
+  const avatarSize = isToolbar ? 20 : expanded ? 28 : 22;
+  const avatarGlyph = isToolbar ? (
+    signedIn ? (
+      <AccountAvatar name={name} url={avatarUrl} size={avatarSize} />
+    ) : initialLoading ? (
+      <LoaderIcon className="h-4 w-4 shrink-0 animate-spin" />
+    ) : (
+      <UserIcon className="h-4 w-4 shrink-0" />
+    )
+  ) : signedIn ? (
     <AccountAvatar name={name} url={avatarUrl} size={avatarSize} />
   ) : initialLoading ? (
     <span
@@ -146,6 +163,20 @@ export default function AccountEntry({
     </span>
   );
 
+  const triggerClassName = isToolbar
+    ? `global-sidebar-row relative flex w-8 shrink-0 items-center justify-center ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
+        isOpen ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE : SIDEBAR_FOOTER_TOOLBAR_IDLE
+      } ${needsRelogin && !isOpen ? 'text-[var(--warning)]' : ''} disabled:cursor-wait`
+    : `global-sidebar-row relative flex items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait ${
+        expanded
+          ? 'h-10 w-full min-w-0 gap-2.5 px-2'
+          : 'h-8 w-10 justify-center'
+      } ${
+        isOpen
+          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+      }`;
+
   const triggerButton = (
     <button
       ref={triggerRef}
@@ -154,18 +185,11 @@ export default function AccountEntry({
       onClick={click}
       aria-label={primaryLabel}
       aria-haspopup="dialog"
-      aria-expanded={signedIn ? menuOpen : loginOpen}
+      aria-expanded={isOpen}
       title={expanded && needsRelogin ? t('account.needsReloginHint') : undefined}
-      className={`global-sidebar-row relative flex items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait ${
-        expanded
-          ? 'h-10 w-full min-w-0 gap-2.5 px-2'
-          : 'h-8 w-10 justify-center'
-      } ${
-        (signedIn ? menuOpen : loginOpen)
-          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-      }`}
+      className={triggerClassName}
       data-global-account-trigger
+      data-global-sidebar-footer-button={isToolbar ? '' : undefined}
     >
       <span className="relative flex shrink-0 items-center justify-center">
         {avatarGlyph}
@@ -176,7 +200,7 @@ export default function AccountEntry({
           />
         )}
       </span>
-      {expanded && (
+      {expanded && !isToolbar && (
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium leading-tight text-[var(--ink)]">
             {primaryLabel}
@@ -199,9 +223,9 @@ export default function AccountEntry({
     <>
       <Tip
         label={needsRelogin ? t('account.needsReloginHint') : primaryLabel}
-        position="right"
-        disabled={expanded || menuOpen || loginOpen}
-        className={expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
+        position={isToolbar ? 'top' : 'right'}
+        disabled={(!isToolbar && expanded) || menuOpen || loginOpen}
+        className={isToolbar ? 'flex' : expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
       >
         {triggerButton}
       </Tip>
@@ -209,7 +233,7 @@ export default function AccountEntry({
         open={menuOpen && signedIn}
         onClose={closeMenu}
         anchorRef={triggerRef}
-        placement={expanded ? 'top-start' : 'right-end'}
+        placement={expanded || isToolbar ? 'top-start' : 'right-end'}
         offset={8}
         zIndex={200}
         className={`${APP_SHELL_POPOVER_CHROME} w-[280px] max-w-[calc(100vw-16px)] p-2`}

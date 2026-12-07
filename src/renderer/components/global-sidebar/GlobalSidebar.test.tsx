@@ -1282,7 +1282,8 @@ describe('GlobalSidebar rail flyout', () => {
       expect(action).not.toHaveClass('h-9', 'h-10');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
-    expect(footerPluginsButton).toHaveClass('h-9', 'rounded-full');
+    expect(footerPluginsButton).toHaveClass('h-8', 'rounded-lg', 'border', 'flex-1');
+    expect(footerPluginsButton).not.toHaveClass('h-9', 'rounded-full');
 
     const activeRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -1297,7 +1298,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton).toHaveClass('global-sidebar-action-button');
+    expect(settingsButton).toHaveClass('w-8', 'h-8', 'rounded-lg', 'border');
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
@@ -1316,12 +1317,8 @@ describe('GlobalSidebar rail flyout', () => {
     // section title, instead of stacking a fade below an unchanged gap.
     const workspaceSectionHeader = screen.getByText(String(i18n.t('app:globalSidebar.workspaceSection'))).closest('div');
     expect(workspaceSectionHeader).toHaveClass('h-8', 'pl-6', 'pr-2');
-    // The fade must consume the spacing directly above the notification entry:
-    // the expanded footer drops its top padding so the scroller edge (and the
-    // fade) reach the notification button, instead of stacking an extra
-    // gradient band on top of an unchanged gap.
     const footerActions = document.querySelector<HTMLElement>('[data-global-sidebar-footer-actions]');
-    expect(footerActions).toHaveClass('pt-0', 'pb-2');
+    expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
     const workspaceToggle = within(inactiveRow).getAllByRole('button')[0];
     const workspaceActions = inactiveRow.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]');
     expect(inactiveRow).toHaveClass('relative');
@@ -2213,9 +2210,17 @@ describe('GlobalSidebar rail flyout', () => {
   });
 });
 
-describe('Footer Plugins capsule and retired primary nav entries (req #44)', () => {
+describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries (req #44)', () => {
   beforeEach(() => { vi.useRealTimers(); vi.clearAllMocks(); mocks.projects = []; window.localStorage.clear(); });
-  it('moves Plugins into the Warm Stone Steps footer capsule and removes standalone Chat Bots from primary nav', () => {
+  it('renders Account, Plugins, and Settings as one symmetric Plan D toolbar without legacy badge stack or dashed avatar', () => {
+    mocks.forcedRail = false;
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
     const onOpenSettings = vi.fn();
     const onOpenCapabilities = vi.fn();
     const settingsTab: Tab = { id: 'settings-tab', view: 'settings', title: 'Settings' };
@@ -2226,11 +2231,32 @@ describe('Footer Plugins capsule and retired primary nav entries (req #44)', () 
     expect(within(primaryNav).queryByRole('button', { name: '插件' })).not.toBeInTheDocument();
 
     const footer = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const accountBtn = footer.querySelector('[data-global-account-trigger]') as HTMLElement;
     const pluginsBtn = footer.querySelector('[data-global-sidebar-plugins-trigger]') as HTMLElement;
     const settingsBtn = footer.querySelector('[data-global-sidebar-settings-trigger]') as HTMLElement;
-    expect(pluginsBtn).toBeInTheDocument();
-    expect(pluginsBtn.querySelector('[data-plugins-badge-stack]')).toBeInTheDocument();
+    const toolbarButtons = footer.querySelectorAll('[data-global-sidebar-footer-button]');
+
+    expect(toolbarButtons).toHaveLength(3);
+    for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
+      expect(button).toHaveAttribute('data-global-sidebar-footer-button');
+      expect(button).toHaveClass('h-8', 'rounded-lg', 'border');
+      expect(button).not.toHaveClass('rounded-full');
+    }
+
+    // Left (Account) and Right (Settings) are mirror-symmetric 32x32 buttons.
+    expect(accountBtn).toHaveClass('w-8', 'h-8', 'rounded-lg');
+    expect(accountBtn.querySelector('.border-dashed')).toBeNull();
+    expect(settingsBtn).toHaveClass('w-8', 'h-8', 'rounded-lg');
+    expect(settingsBtn.querySelector('.app-icon-settings')).toBeInTheDocument();
     expect(settingsBtn).toHaveAttribute('aria-current', 'page');
+    expect(settingsBtn).toHaveClass('border-[var(--line-strong)]', 'bg-[var(--paper-elevated)]', 'shadow-xs');
+
+    // Center (Plugins) fills remaining width with centered icon + label, no legacy 3-badge stack.
+    expect(pluginsBtn).toHaveClass('flex-1', 'min-w-0', 'justify-center');
+    expect(pluginsBtn.querySelector('.app-icon-capabilities')).toBeInTheDocument();
+    expect(pluginsBtn).toHaveTextContent('插件');
+    expect(pluginsBtn.querySelector('[data-plugins-badge-stack]')).toBeNull();
+    expect(footer.querySelector('[data-plugins-badge-stack]')).toBeNull();
 
     fireEvent.click(pluginsBtn);
     expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
@@ -2240,7 +2266,29 @@ describe('Footer Plugins capsule and retired primary nav entries (req #44)', () 
     expect(onOpenSettings).toHaveBeenLastCalledWith();
   });
 
-  it('places expanded collapse toggle on the brand row right edge and aligns footer settings to the same right inset (req #46)', () => {
+  it('keeps rail footer buttons stacked vertically without expanded toolbar framing', () => {
+    mocks.forcedRail = true;
+    const onOpenSettings = vi.fn();
+    const onOpenCapabilities = vi.fn();
+    renderSidebar({ onOpenSettings, onOpenCapabilities });
+
+    const footer = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const accountBtn = footer.querySelector('[data-global-account-trigger]') as HTMLElement;
+    const pluginsBtn = footer.querySelector('[data-global-sidebar-plugins-trigger]') as HTMLElement;
+    const settingsBtn = footer.querySelector('[data-global-sidebar-settings-trigger]') as HTMLElement;
+
+    expect(footer.querySelectorAll('[data-global-sidebar-footer-button]')).toHaveLength(0);
+    expect(accountBtn).toHaveClass('w-10', 'h-8');
+    expect(pluginsBtn).toHaveClass('w-10', 'h-9');
+    expect(settingsBtn).toHaveClass('w-10', 'h-8');
+
+    fireEvent.click(pluginsBtn);
+    fireEvent.click(settingsBtn);
+    expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('places expanded collapse toggle on the brand row right edge and aligns symmetric footer toolbar with nav horizontal inset', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
       version: 1,
@@ -2263,7 +2311,7 @@ describe('Footer Plugins capsule and retired primary nav entries (req #44)', () 
     expect(brandRow).toHaveAttribute('data-tauri-drag-region');
     expect(toggle).toHaveAttribute('data-no-drag');
     expect(toggleSlot).toHaveClass('bottom-2', 'right-2');
-    expect(footerActions).toHaveClass('pl-3', 'pr-2', 'pt-0', 'pb-2');
+    expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
     expect(workspaceHeader).toHaveClass('pr-2');
   });
 
