@@ -32,10 +32,10 @@ const darken = (c: string, t: number) => mix(c, '#000000', t);
 const roundedRect = (x: number, y: number, w: number, h: number, r: number) =>
   `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 
-// ── shared head and face geometry (64-unit grid) ──────────────────────────
-const HEAD = roundedRect(7, 12, 50, 44, 15);
-const EYE_Y = 27.5;
-const MOUTH_Y = 45.5;
+// ── shared head and face geometry (64-unit grid, vertically centered at y=32) ──
+const HEAD = roundedRect(7, 10, 50, 44, 15);
+const EYE_Y = 25.5;
+const MOUTH_Y = 43.5;
 const EYE_W = 6.4;
 const EYE_H = 11;
 const EYE_L = 24;
@@ -89,9 +89,9 @@ function Face({ c, color, strokeWidth = 2.8, highlight, mouth = c.mouth }: {
   );
 }
 
-// ── pixel: 16×16 cells, one per device pixel at 16px ──────────────────────
+// ── pixel: 16×16 cells, one per device pixel at 16px (y=2..13 → centered at 8.0) ──
 const inPixelHead = (x: number, y: number) =>
-  x >= 1 && x <= 14 && y >= 3 && y <= 14 && !((x === 1 || x === 14) && (y === 3 || y === 14));
+  x >= 1 && x <= 14 && y >= 2 && y <= 13 && !((x === 1 || x === 14) && (y === 2 || y === 13));
 
 function pixelCells(c: WorkspaceAvatarCharacter): Map<string, string> {
   const grid: (string | null)[][] = Array.from({ length: 16 }, () => Array<string | null>(16).fill(null));
@@ -107,24 +107,24 @@ function pixelCells(c: WorkspaceAvatarCharacter): Map<string, string> {
       set(x, y, edge ? outline : !inPixelHead(x, y + 2) ? darken(c.base, 0.16) : c.base);
     }
   }
-  for (const [x, y] of [[4, 4], [5, 4], [3, 5], [3, 6]]) set(x, y, lighten(c.base, 0.38));
+  for (const [x, y] of [[4, 3], [5, 3], [3, 4], [3, 5]]) set(x, y, lighten(c.base, 0.38));
   const tallEye = (xs: number[], top: number, h: number) => {
     for (let y = top; y < top + h; y++) for (const x of xs) set(x, y, ink);
     set(xs[0], top, '#ffffff');
   };
   const cells = (points: number[][]) => points.forEach(([x, y]) => set(x, y, ink));
   switch (c.eyes) {
-    case 'pill': tallEye([5, 6], 7, 3); tallEye([9, 10], 7, 3); break;
-    case 'round': tallEye([5, 6], 8, 2); tallEye([9, 10], 8, 2); break;
-    case 'happy': cells([[4, 9], [5, 8], [6, 8], [7, 9], [8, 9], [9, 8], [10, 8], [11, 9]]); break;
-    case 'wink': tallEye([5, 6], 7, 3); cells([[9, 8], [10, 8]]); break;
-    case 'sleepy': cells([[4, 8], [5, 9], [6, 9], [7, 8], [8, 8], [9, 9], [10, 9], [11, 8]]); break;
+    case 'pill': tallEye([5, 6], 6, 3); tallEye([9, 10], 6, 3); break;
+    case 'round': tallEye([5, 6], 7, 2); tallEye([9, 10], 7, 2); break;
+    case 'happy': cells([[4, 8], [5, 7], [6, 7], [7, 8], [8, 8], [9, 7], [10, 7], [11, 8]]); break;
+    case 'wink': tallEye([5, 6], 6, 3); cells([[9, 7], [10, 7]]); break;
+    case 'sleepy': cells([[4, 7], [5, 8], [6, 8], [7, 7], [8, 7], [9, 8], [10, 8], [11, 7]]); break;
   }
-  if (c.mouth === 'smile') cells([[6, 11], [7, 12], [8, 12], [9, 11]]);
-  if (c.mouth === 'o') cells([[7, 11], [8, 11], [7, 12], [8, 12]]);
+  if (c.mouth === 'smile') cells([[6, 10], [7, 11], [8, 11], [9, 10]]);
+  if (c.mouth === 'o') cells([[7, 10], [8, 10], [7, 11], [8, 11]]);
   if (c.eyes === 'happy' || c.mouth === 'smile') {
-    set(3, 10, lighten(c.base, 0.55));
-    set(12, 10, lighten(c.base, 0.55));
+    set(3, 9, lighten(c.base, 0.55));
+    set(12, 9, lighten(c.base, 0.55));
   }
   // One path per colour keeps the DOM small in long project lists.
   const byColour = new Map<string, string>();
@@ -182,7 +182,7 @@ function clay(c: WorkspaceAvatarCharacter, uid: string): AvatarArt {
           </radialGradient>
           <filter id={`${uid}soft`}><feGaussianBlur stdDeviation={1.6} /></filter>
         </defs>
-        <ellipse cx={32} cy={59.5} rx={22} ry={3.6} fill={`url(#${uid}s)`} />
+        <ellipse cx={32} cy={57.5} rx={22} ry={3.6} fill={`url(#${uid}s)`} />
         <path d={HEAD} fill={`url(#${uid}g)`} />
         <path d={HEAD} fill="none" stroke={darken(b, 0.45)} strokeOpacity={0.3} strokeWidth={1} />
         <ellipse cx={20} cy={EYE_Y - 8} rx={7} ry={3.4} fill="#fff" opacity={0.45} filter={`url(#${uid}soft)`} />
@@ -275,11 +275,11 @@ function oil(c: WorkspaceAvatarCharacter, uid: string): AvatarArt {
           <path d={HEAD} fill={`url(#${uid}g)`} />
           <g clipPath={`url(#${uid}clip)`}>
             {strokes([
-              ['M8 20c10-4 24-4 34 1', lighten(b, 0.35), 4.5, 0.8],
-              ['M10 27c9-3 20-3 28 0', lighten(b, 0.2), 4, 0.7],
-              ['M46 22c5 4 8 10 8 18', darken(b, 0.18), 5, 0.7],
-              ['M10 44c8 6 24 9 40 4', darken(b, 0.25), 5, 0.65],
-              ['M14 33c4-1 8 0 10 2', lighten(b, 0.5), 2.5, 0.6],
+              ['M8 18c10-4 24-4 34 1', lighten(b, 0.35), 4.5, 0.8],
+              ['M10 25c9-3 20-3 28 0', lighten(b, 0.2), 4, 0.7],
+              ['M46 20c5 4 8 10 8 18', darken(b, 0.18), 5, 0.7],
+              ['M10 42c8 6 24 9 40 4', darken(b, 0.25), 5, 0.65],
+              ['M14 31c4-1 8 0 10 2', lighten(b, 0.5), 2.5, 0.6],
             ])}
           </g>
           <path d={HEAD} fill="none" stroke={darken(b, 0.55)} strokeWidth={2} strokeOpacity={0.7} />
@@ -311,12 +311,12 @@ function watercolor(c: WorkspaceAvatarCharacter, uid: string): AvatarArt {
         </defs>
         <g filter={`url(#${uid}wash)`} opacity={0.85}>
           <path d={HEAD} fill={lighten(b, 0.25)} />
-          <path d="M12 22c8-6 26-8 40-2" stroke={lighten(b, 0.55)} strokeWidth={6} fill="none" opacity={0.7} />
-          <path d="M12 48c10 5 28 5 40-1" stroke={darken(b, 0.12)} strokeWidth={6} fill="none" opacity={0.55} />
+          <path d="M12 20c8-6 26-8 40-2" stroke={lighten(b, 0.55)} strokeWidth={6} fill="none" opacity={0.7} />
+          <path d="M12 46c10 5 28 5 40-1" stroke={darken(b, 0.12)} strokeWidth={6} fill="none" opacity={0.55} />
         </g>
         <g filter={`url(#${uid}rough)`}>
           <path d={HEAD} fill="none" stroke={pencil} strokeWidth={1.6} />
-          <path d={HEAD} transform="translate(.8 -.6) rotate(.6 32 34)" fill="none" stroke={pencil} strokeWidth={0.9} opacity={0.6} />
+          <path d={HEAD} transform="translate(.8 -.6) rotate(.6 32 32)" fill="none" stroke={pencil} strokeWidth={0.9} opacity={0.6} />
           <Face c={c} color={pencil} strokeWidth={2.4} />
           <path d={`M12 ${MOUTH_Y - 1}l3-1.5M49 ${MOUTH_Y - 2.5}l3 1.5`} stroke="#e07a7a" strokeWidth={1.6} strokeLinecap="round" opacity={0.8} />
         </g>
