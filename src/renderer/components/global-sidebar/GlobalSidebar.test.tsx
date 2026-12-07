@@ -607,10 +607,14 @@ describe('GlobalSidebar rail flyout', () => {
 
     expect(Boolean(viewOptionsButton.compareDocumentPosition(addButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(moreButton.compareDocumentPosition(newChatButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(viewOptionsButton).toHaveAttribute('aria-label', '筛选');
+    expect(String(i18n.t('app:globalSidebar.workspaceViewOptions', { lng: 'en-US' }))).toBe('Filter');
+    expect(viewOptionsButton.querySelector('.app-icon-list-filter')).toBeInTheDocument();
+    expect(viewOptionsButton.querySelector('.app-icon-more')).toBeNull();
 
     for (const [button, label] of [
       [addButton, String(i18n.t('launcher:newAgentPanel.title'))],
-      [viewOptionsButton, '更多'],
+      [viewOptionsButton, '筛选'],
       [newChatButton, String(i18n.t('app:globalSidebar.newChatHere'))],
       [moreButton, '更多'],
     ] as const) {

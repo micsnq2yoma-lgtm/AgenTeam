@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import * as Icons from './AppIcons';
-import { CheckIcon, PinIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
+import { CheckIcon, ListFilterIcon, PinIcon, SettingsIcon, StarIcon, TasksIcon } from './AppIcons';
 
 const iconEntries = Object.entries(Icons).filter(([name]) => name.endsWith('Icon'));
 
@@ -66,5 +66,14 @@ describe('AppIcons', () => {
     expect(outline.getAttribute('d')).toContain('L2.75 11.05 L2.75 8.95');
     expect(centerHole).toHaveAttribute('cx', '10');
     expect(centerHole).toHaveAttribute('cy', '10');
+  });
+
+  it('draws ListFilterIcon as centered 3-bar descending Lucide list-filter geometry', () => {
+    const { container } = render(<ListFilterIcon />);
+    const svg = container.querySelector('svg')!;
+    const paths = [...svg.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+
+    expect(svg).toHaveClass('app-icon', 'app-icon-list-filter');
+    expect(paths).toEqual(['M3.5 5.5h13', 'M6 10h8', 'M8 14.5h4']);
   });
 });
