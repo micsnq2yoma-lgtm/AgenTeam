@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import {
   ChatModelPickerPopover,
-  FAVORITE_MODELS_STORAGE_KEY,
   type ChatModelPickerPopoverProps,
   type ModelPickerGroup,
 } from './ChatModelPickerPopover';
@@ -115,10 +114,9 @@ function buildGroups(onSelect: ReturnType<typeof vi.fn>): ModelPickerGroup[] {
 function PickerHarness(
   props: Omit<ChatModelPickerPopoverProps, 'anchorRef' | 'open' | 'onClose'> & {
     initialOpen?: boolean;
-    onCloseSpy?: () => void;
   },
 ) {
-  const { initialOpen = true, onCloseSpy, ...rest } = props;
+  const { initialOpen = true, ...rest } = props;
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(initialOpen);
   return (
@@ -130,10 +128,7 @@ function PickerHarness(
         {...rest}
         open={open}
         anchorRef={anchorRef}
-        onClose={() => {
-          setOpen(false);
-          onCloseSpy?.();
-        }}
+        onClose={() => setOpen(false)}
       />
     </div>
   );
@@ -142,11 +137,10 @@ function PickerHarness(
 describe('ChatModelPickerPopover', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    window.localStorage.clear();
     await i18n.changeLanguage('zh-CN');
   });
 
-  it('switches providers via left rail, folds >5 models with show more, and updates right reasoning column live', async () => {
+  it('switches providers via left rail without favorites, folds >5 models, and updates right reasoning column live', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     const onEffort = vi.fn();
@@ -166,6 +160,9 @@ describe('ChatModelPickerPopover', () => {
 
     const panel = document.querySelector('[data-model-picker-panel]')!;
     expect(panel).toHaveAttribute('data-right-column', 'open');
+
+    // Favorites button and star buttons are completely absent
+    expect(screen.queryByRole('button', { name: /收藏/ })).not.toBeInTheDocument();
 
     // Default shows first 5 models and hides the 6th behind "展开更多"
     await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Opus 4.6' })).toBeVisible());
@@ -229,7 +226,6 @@ describe('ChatModelPickerPopover', () => {
     );
 
     const search = screen.getByRole('searchbox', { name: '搜索模型…' });
-    // Search matches folded 6th model + cross-provider Kimi model
     await user.type(search, 'kimi');
     expect(screen.getByRole('button', { name: 'Kimi K2' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Kimi K2.5' })).toBeVisible();
@@ -243,57 +239,6 @@ describe('ChatModelPickerPopover', () => {
     // Searching by folded model ID finds it even when collapsed
     await user.type(search, 'claude-3-5-haiku');
     expect(screen.getByRole('button', { name: 'Claude 3.5 Haiku' })).toBeVisible();
-  });
-
-  it('pins and persists favorite models across remounts without closing the picker', async () => {
-    const user = userEvent.setup();
-    const onSelect = vi.fn();
-    const onCloseSpy = vi.fn();
-    const groups = buildGroups(onSelect);
-
-    const { unmount } = render(
-      <PickerHarness
-        groups={groups}
-        selectedGroupId="anthropic-sub"
-        selectedModelId="claude-opus-4-6"
-        reasoningEffort="default"
-        onReasoningEffortChange={vi.fn()}
-        onCloseSpy={onCloseSpy}
-      />,
-    );
-
-    // Pin Claude Opus 4.6
-    const pinButtons = screen.getAllByRole('button', { name: '收藏模型' });
-    await user.click(pinButtons[0]!);
-    expect(onCloseSpy).not.toHaveBeenCalled();
-
-    // Switch to OpenAI and pin GPT-5.4
-    await user.click(screen.getByRole('button', { name: 'OpenAI' }));
-    await user.click(screen.getByRole('button', { name: '收藏模型' }));
-
-    // Verify localStorage persistence
-    const saved = JSON.parse(window.localStorage.getItem(FAVORITE_MODELS_STORAGE_KEY) || '[]');
-    expect(saved).toEqual(['anthropic-sub::claude-opus-4-6', 'openai-api::gpt-5.4']);
-
-    // Switch to Favorites tab and see both cross-provider models
-    await user.click(screen.getByRole('button', { name: '常用收藏' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Opus 4.6' })).toBeVisible());
-    expect(screen.getByRole('button', { name: 'GPT-5.4' })).toBeVisible();
-
-    // Remount and confirm persisted favorites reload automatically
-    unmount();
-    render(
-      <PickerHarness
-        groups={groups}
-        selectedGroupId="anthropic-sub"
-        selectedModelId="claude-opus-4-6"
-        reasoningEffort="default"
-        onReasoningEffortChange={vi.fn()}
-        initialTab="favorites"
-      />,
-    );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Opus 4.6' })).toBeVisible());
-    expect(screen.getByRole('button', { name: 'GPT-5.4' })).toBeVisible();
   });
 
   it('supports Ctrl+1..4 quick selection while open and triggers provider settings from left rail', async () => {
@@ -359,12 +304,10 @@ describe('ChatModelPickerPopover', () => {
       />,
     );
 
-    // Urgent update banner visible immediately
     await waitFor(() => expect(screen.getByText('需更新')).toBeVisible());
     await user.click(screen.getByRole('button', { name: '更新' }));
     expect(onUpdate).toHaveBeenCalledOnce();
 
-    // Switching to Antigravity tab reveals auth_required notice
     await user.click(screen.getByRole('button', { name: 'Antigravity' }));
     expect(screen.getByText('未登录')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '登录' }));

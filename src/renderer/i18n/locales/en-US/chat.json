@@ -47,16 +47,11 @@
       "max": "Max"
     },
     "modelPicker": {
-      "favorites": "Favorites",
-      "favoritesEmpty": "No favorite models yet",
       "searchPlaceholder": "Search models…",
-      "searchAllPlaceholder": "Search all configured models…",
       "clearSearch": "Clear search",
       "noMatches": "No matching models",
       "showMore": "Show more",
       "showLess": "Show less",
-      "pinFavorite": "Add to favorites",
-      "unpinFavorite": "Remove from favorites",
       "providersRail": "Model providers"
     },
     "customModelService": "Manage custom model services",

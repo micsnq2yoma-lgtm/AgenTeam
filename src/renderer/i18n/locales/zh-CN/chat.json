@@ -47,16 +47,11 @@
       "max": "最高"
     },
     "modelPicker": {
-      "favorites": "常用收藏",
-      "favoritesEmpty": "暂无收藏模型",
       "searchPlaceholder": "搜索模型…",
-      "searchAllPlaceholder": "搜索全部已配置模型…",
       "clearSearch": "清空搜索",
       "noMatches": "未找到匹配模型",
       "showMore": "展开更多",
       "showLess": "收起",
-      "pinFavorite": "收藏模型",
-      "unpinFavorite": "取消收藏",
       "providersRail": "模型供应商"
     },
     "customModelService": "管理自定义模型服务",

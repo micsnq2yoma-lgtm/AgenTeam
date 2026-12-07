@@ -17,7 +17,6 @@ import {
   CloseIcon,
   SearchIcon,
   SlidersIcon,
-  StarIcon,
 } from '@/components/icons';
 import { ModalityBadges } from '@/components/ModalityBadges';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
@@ -26,8 +25,6 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
 
-export const FAVORITE_MODELS_STORAGE_KEY = 'agenteam:favorite-models:v1';
-const FAVORITES_TAB_ID = '__favorites__';
 const DEFAULT_VISIBLE_MODEL_LIMIT = 5;
 const QUICK_SHORTCUT_COUNT = 4;
 
@@ -90,36 +87,12 @@ export interface ChatModelPickerPopoverProps {
   onOpenProviderSettings?: () => void;
   /** Fallback CTA when zero providers are available. */
   onSetupProvider?: () => void;
-  /** Optional initial view tab override (used by tests / visual preview). */
-  initialTab?: 'favorites' | string;
   /** Render inline without Popover portal (used by visual preview harness). */
   inlinePreview?: boolean;
 }
 
-export function favoriteModelKey(groupId: string, modelId: string): string {
+function modelItemKey(groupId: string, modelId: string): string {
   return `${groupId}::${modelId}`;
-}
-
-export function loadFavoriteModelKeys(): string[] {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return [];
-    const raw = window.localStorage.getItem(FAVORITE_MODELS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is string => typeof item === 'string' && item.includes('::'));
-  } catch {
-    return [];
-  }
-}
-
-export function saveFavoriteModelKeys(keys: readonly string[]): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(FAVORITE_MODELS_STORAGE_KEY, JSON.stringify(keys));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
 }
 
 export function formatReasoningEffortLabel(
@@ -175,18 +148,14 @@ function ChatModelPickerContent({
   showProviderSettings = false,
   onOpenProviderSettings,
   onSetupProvider,
-  initialTab,
   inlinePreview = false,
 }: Omit<ChatModelPickerPopoverProps, 'open'>) {
   const { t } = useTranslation('chat');
   const isMac = useMemo(() => detectIsMac(), []);
 
-  const [favoriteKeys, setFavoriteKeys] = useState<string[]>(() => loadFavoriteModelKeys());
   const [activeTabId, setActiveTabId] = useState<string>(() => {
-    if (initialTab === 'favorites') return FAVORITES_TAB_ID;
-    if (initialTab && groups.some(g => g.id === initialTab)) return initialTab;
     if (selectedGroupId && groups.some(g => g.id === selectedGroupId)) return selectedGroupId;
-    return groups[0]?.id ?? FAVORITES_TAB_ID;
+    return groups[0]?.id ?? '';
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
@@ -231,22 +200,19 @@ function ChatModelPickerContent({
   const itemByKey = useMemo(() => {
     const map = new Map<string, ModelPickerItem>();
     for (const item of allItems) {
-      map.set(favoriteModelKey(item.groupId, item.id), item);
+      map.set(modelItemKey(item.groupId, item.id), item);
     }
     return map;
   }, [allItems]);
 
-  const favoriteKeySet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
-
   const resolvedTabId = useMemo(() => {
-    if (activeTabId === FAVORITES_TAB_ID) return FAVORITES_TAB_ID;
     if (groups.some(g => g.id === activeTabId)) return activeTabId;
     if (selectedGroupId && groups.some(g => g.id === selectedGroupId)) return selectedGroupId;
-    return groups[0]?.id ?? FAVORITES_TAB_ID;
+    return groups[0]?.id ?? '';
   }, [activeTabId, groups, selectedGroupId]);
 
   const activeGroup = useMemo(
-    () => (resolvedTabId === FAVORITES_TAB_ID ? undefined : groups.find(g => g.id === resolvedTabId)),
+    () => groups.find(g => g.id === resolvedTabId),
     [groups, resolvedTabId],
   );
 
@@ -262,15 +228,6 @@ function ChatModelPickerContent({
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
-  const favoriteItems = useMemo(() => {
-    const resolved: ModelPickerItem[] = [];
-    for (const key of favoriteKeys) {
-      const item = itemByKey.get(key);
-      if (item) resolved.push(item);
-    }
-    return resolved;
-  }, [favoriteKeys, itemByKey]);
-
   const { visibleItems, hiddenCount, isGroupExpanded } = useMemo(() => {
     if (isSearching) {
       const matched = allItems.filter(item =>
@@ -279,9 +236,6 @@ function ChatModelPickerContent({
         || item.groupName.toLowerCase().includes(trimmedQuery),
       );
       return { visibleItems: matched, hiddenCount: 0, isGroupExpanded: true };
-    }
-    if (resolvedTabId === FAVORITES_TAB_ID) {
-      return { visibleItems: favoriteItems, hiddenCount: 0, isGroupExpanded: true };
     }
     const groupModels = activeGroup?.models ?? [];
     const selectedIndex = selectedGroupId === activeGroup?.id && selectedModelId
@@ -296,7 +250,7 @@ function ChatModelPickerContent({
       hiddenCount: groupModels.length - DEFAULT_VISIBLE_MODEL_LIMIT,
       isGroupExpanded: false,
     };
-  }, [activeGroup, allItems, expandedGroups, favoriteItems, isSearching, resolvedTabId, selectedGroupId, selectedModelId, trimmedQuery]);
+  }, [activeGroup, allItems, expandedGroups, isSearching, selectedGroupId, selectedModelId, trimmedQuery]);
 
   // Center the selected model row inside the scroll list once on open.
   useLayoutEffect(() => {
@@ -315,16 +269,6 @@ function ChatModelPickerContent({
       centeredOnOpenRef.current = true;
     }
   }, [visibleItems]);
-
-  const toggleFavorite = useCallback((groupId: string, modelId: string) => {
-    const key = favoriteModelKey(groupId, modelId);
-    setFavoriteKeys(prev => {
-      const exists = prev.includes(key);
-      const next = exists ? prev.filter(k => k !== key) : [...prev, key];
-      saveFavoriteModelKeys(next);
-      return next;
-    });
-  }, []);
 
   const commitModelSelect = useCallback((item: ModelPickerItem) => {
     anchorRef.current?.focus({ preventScroll: true });
@@ -410,9 +354,9 @@ function ChatModelPickerContent({
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (visibleItems.length === 0) return;
       event.preventDefault();
-      const currentKey = keyboardHighlightKey ?? (selectedItem ? favoriteModelKey(selectedItem.groupId, selectedItem.id) : null);
+      const currentKey = keyboardHighlightKey ?? (selectedItem ? modelItemKey(selectedItem.groupId, selectedItem.id) : null);
       const currentIdx = currentKey
-        ? visibleItems.findIndex(item => favoriteModelKey(item.groupId, item.id) === currentKey)
+        ? visibleItems.findIndex(item => modelItemKey(item.groupId, item.id) === currentKey)
         : -1;
       const delta = event.key === 'ArrowDown' ? 1 : -1;
       const nextIdx = currentIdx < 0
@@ -420,7 +364,7 @@ function ChatModelPickerContent({
         : Math.max(0, Math.min(visibleItems.length - 1, currentIdx + delta));
       const nextItem = visibleItems[nextIdx];
       if (nextItem) {
-        const nextKey = favoriteModelKey(nextItem.groupId, nextItem.id);
+        const nextKey = modelItemKey(nextItem.groupId, nextItem.id);
         setKeyboardHighlightKey(nextKey);
         setHoveredKey(null);
         const btn = listRef.current?.querySelector<HTMLButtonElement>(`[data-model-key="${escapeAttrValue(nextKey)}"]`);
@@ -430,7 +374,7 @@ function ChatModelPickerContent({
     }
     if (event.key === 'Enter' && document.activeElement === searchInputRef.current) {
       const targetKey = keyboardHighlightKey;
-      const target = (targetKey && visibleItems.find(item => favoriteModelKey(item.groupId, item.id) === targetKey))
+      const target = (targetKey && visibleItems.find(item => modelItemKey(item.groupId, item.id) === targetKey))
         ?? visibleItems[0];
       if (target) {
         event.preventDefault();
@@ -568,47 +512,13 @@ function ChatModelPickerContent({
         showRightColumn ? 'w-[536px]' : 'w-[342px]'
       }`}
     >
-      {/* Left Rail: Favorites + Official Vendor/Runtime Icons + Provider Settings */}
+      {/* Left Rail: Official Vendor/Runtime Icons + Provider Settings */}
       <div
         role="toolbar"
         aria-orientation="vertical"
         aria-label={t('input.modelPicker.providersRail')}
         className="flex w-12 shrink-0 flex-col items-center border-r border-[var(--line)] bg-[var(--paper-inset)]/45 py-2"
       >
-        <div className="relative flex w-full shrink-0 justify-center">
-          <button
-            type="button"
-            aria-pressed={!isSearching && resolvedTabId === FAVORITES_TAB_ID}
-            aria-label={t('input.modelPicker.favorites')}
-            title={t('input.modelPicker.favorites')}
-            onClick={(e) => {
-              e.stopPropagation();
-              setSearchQuery('');
-              setActiveTabId(FAVORITES_TAB_ID);
-              setHoveredKey(null);
-              setKeyboardHighlightKey(null);
-            }}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
-              !isSearching && resolvedTabId === FAVORITES_TAB_ID
-                ? 'text-[var(--accent)]'
-                : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-            }`}
-          >
-            <StarIcon
-              className="h-4 w-4"
-              fill={!isSearching && resolvedTabId === FAVORITES_TAB_ID ? 'currentColor' : 'none'}
-            />
-          </button>
-          {!isSearching && resolvedTabId === FAVORITES_TAB_ID && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute right-0 top-1.5 bottom-1.5 w-[2.5px] rounded-l-full bg-[var(--accent)]"
-            />
-          )}
-        </div>
-
-        <div aria-hidden="true" className="my-1.5 h-px w-[22px] shrink-0 bg-[var(--line-strong)]" />
-
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {groups.map(group => {
             const isTabActive = !isSearching && resolvedTabId === group.id;
@@ -686,11 +596,7 @@ function ChatModelPickerContent({
               setSearchQuery(e.target.value);
               setKeyboardHighlightKey(null);
             }}
-            placeholder={
-              resolvedTabId === FAVORITES_TAB_ID
-                ? t('input.modelPicker.searchAllPlaceholder')
-                : t('input.modelPicker.searchPlaceholder')
-            }
+            placeholder={t('input.modelPicker.searchPlaceholder')}
             aria-label={t('input.modelPicker.searchPlaceholder')}
             className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
           />
@@ -734,14 +640,13 @@ function ChatModelPickerContent({
           {/* Model rows */}
           <div className="flex flex-col gap-0.5">
             {visibleItems.map((item, index) => {
-              const key = favoriteModelKey(item.groupId, item.id);
+              const key = modelItemKey(item.groupId, item.id);
               const isSelected = Boolean(
                 selectedItem
                 && item.groupId === selectedItem.groupId
                 && isSameModelId(item.id, selectedItem.id),
               );
               const isHighlighted = hoveredKey === key || keyboardHighlightKey === key;
-              const isFavorite = favoriteKeySet.has(key);
               const showShortcut = index < QUICK_SHORTCUT_COUNT;
               const showGroupHint = isSearching && groups.length > 1;
 
@@ -752,7 +657,7 @@ function ChatModelPickerContent({
                     setHoveredKey(key);
                     setKeyboardHighlightKey(null);
                   }}
-                  className={`group/mrow flex h-9 items-center gap-1 rounded-lg px-2 transition-colors ${
+                  className={`flex h-9 items-center gap-1.5 rounded-lg px-2 transition-colors ${
                     isSelected || isHighlighted
                       ? 'bg-[var(--hover-bg)]'
                       : 'hover:bg-[var(--hover-bg)]'
@@ -792,24 +697,6 @@ function ChatModelPickerContent({
                     </span>
                   )}
 
-                  <button
-                    type="button"
-                    aria-label={isFavorite ? t('input.modelPicker.unpinFavorite') : t('input.modelPicker.pinFavorite')}
-                    aria-pressed={isFavorite}
-                    title={isFavorite ? t('input.modelPicker.unpinFavorite') : t('input.modelPicker.pinFavorite')}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleFavorite(item.groupId, item.id);
-                    }}
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-opacity ${
-                      isFavorite
-                        ? 'text-[#D98A2B] opacity-100'
-                        : 'text-[var(--ink-subtle)] opacity-0 hover:text-[var(--ink)] focus:opacity-100 group-hover/mrow:opacity-100'
-                    }`}
-                  >
-                    <StarIcon className="h-3.5 w-3.5" fill={isFavorite ? 'currentColor' : 'none'} />
-                  </button>
-
                   {showShortcut && (
                     <kbd
                       aria-hidden="true"
@@ -823,16 +710,10 @@ function ChatModelPickerContent({
             })}
           </div>
 
-          {/* Empty states */}
+          {/* Empty search state */}
           {isSearching && visibleItems.length === 0 && (
             <div className="px-2.5 py-6 text-center text-xs text-[var(--ink-muted)]">
               {t('input.modelPicker.noMatches')}
-            </div>
-          )}
-
-          {!isSearching && resolvedTabId === FAVORITES_TAB_ID && visibleItems.length === 0 && (
-            <div className="px-2.5 py-6 text-center text-xs text-[var(--ink-muted)]">
-              {t('input.modelPicker.favoritesEmpty')}
             </div>
           )}
 
