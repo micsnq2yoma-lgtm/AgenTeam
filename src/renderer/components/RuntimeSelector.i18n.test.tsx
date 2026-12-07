@@ -25,14 +25,24 @@ describe('RuntimeSelector launcher trigger', () => {
     expect(container.querySelectorAll('svg')).toHaveLength(0);
   });
 
-  it('opens the runtime list when the name itself is clicked', async () => {
+  it('opens the runtime list when the name itself is clicked and keeps unified ghost hover/open styling', async () => {
     const user = userEvent.setup();
     render(<RuntimeSelector value="builtin" detections={detections} onChange={vi.fn()} variant="launcher" />);
 
     const trigger = screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
+    expect(trigger.className).toContain('h-[30px]');
+    expect(trigger.className).toContain('rounded-[8px]');
+    expect(trigger.className).toContain('px-2');
+    expect(trigger.className).not.toContain('border ');
+    expect(trigger.className).toContain('hover:bg-[var(--hover-bg)]');
+    expect(trigger.className).toContain('hover:[--runtime-icon-surface:var(--hover-bg)]');
+
     await user.click(trigger);
 
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger.className).toContain('bg-[var(--hover-bg)]');
+    expect(trigger.className).toContain('text-[var(--ink)]');
+    expect(trigger.className).toContain('[--runtime-icon-surface:var(--hover-bg)]');
     expect(screen.getByRole('button', { name: /Codex CLI/ })).toBeInTheDocument();
   });
 });

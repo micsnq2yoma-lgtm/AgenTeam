@@ -158,13 +158,15 @@ export default memo(function RuntimeSelector({
           setOpen(!menuOpen);
         }}
         className={`${variant === 'panel'
-          ? 'flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
-          // Launcher context header: inline text control inside the composer.
+          ? 'flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
+          // Launcher toolbar control: borderless ghost pill aligned with +, Permission, Tools, and Model.
           // No chevron — the whole name is the click target that opens the list.
-          : 'inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-sm font-medium text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
+          : 'inline-flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
         } transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${disabled
           ? 'cursor-not-allowed opacity-50'
-          : 'hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] hover:[--runtime-icon-surface:var(--hover-bg)]'
+          : menuOpen
+            ? 'bg-[var(--hover-bg)] text-[var(--ink)] [--runtime-icon-surface:var(--hover-bg)]'
+            : `${variant === 'panel' ? 'bg-transparent ' : ''}hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] hover:[--runtime-icon-surface:var(--hover-bg)]`
         }`}
         title={disabled ? disabledReason : `Runtime: ${valueLabel ?? currentOption.name}`}
       >

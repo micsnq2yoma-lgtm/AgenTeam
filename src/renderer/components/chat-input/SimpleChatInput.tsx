@@ -1777,7 +1777,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 `ml-auto` on the right group instead of `justify-between` so
                 the send button stays right-aligned even when the left strip
                 is removed from the flex flow. */}
-            <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
+            <div className="flex items-center gap-1 min-w-0 flex-nowrap">
               {/* Optional prefix (e.g., workspace selector in launcher mode) */}
               {toolbarPrefix}
 
@@ -1793,10 +1793,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowToolMenu(false);
                   setShowPlusMenu(!showPlusMenu);
                 }}
-                className={`inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border border-[var(--line-strong)] transition-colors ${
+                className={`inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] transition-colors ${
                   showPlusMenu
                     ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
-                    : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                    : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={t('input.addContext')}
               >
@@ -1925,12 +1925,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowPlusMenu(false);
                   setShowToolMenu(false);
                 }}
-                className={`flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] px-2.5 text-sm font-medium transition-colors ${
+                className={`flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium transition-colors ${
                   configControlsLocked
-                    ? 'cursor-not-allowed bg-[var(--paper)] text-[var(--ink-muted)] opacity-50'
+                    ? 'cursor-not-allowed text-[var(--ink-muted)] opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]'
                     : modeMenuOpen
                       ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
-                      : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={configControlLockTitle ?? t('input.permissionModeTitle')}
               >
@@ -1984,12 +1984,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowModelMenu(false);
                   setShowPlusMenu(false);
                 }}
-                className={`flex h-[30px] shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] px-2.5 text-sm font-medium transition-colors ${
+                className={`flex h-[30px] shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium transition-colors ${
                   configControlsLocked
-                    ? 'cursor-not-allowed bg-[var(--paper)] text-[var(--ink-muted)] opacity-50'
+                    ? 'cursor-not-allowed text-[var(--ink-muted)] opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]'
                     : toolMenuOpen
                       ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
-                      : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={configControlLockTitle ?? t('input.toolsTitle')}
               >
