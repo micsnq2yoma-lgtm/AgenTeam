@@ -247,7 +247,7 @@
     "cancel": "Cancel"
   },
   "teamOffice": {
-    "title": "Team Overview",
+    "title": "Agent Overview",
     "legend": "Status legend",
     "skinSwitcherLabel": "Switch scene theme",
     "skinSaveFailed": "Could not switch theme: {{message}}",
@@ -268,30 +268,30 @@
     },
     "backToOverview": "Back to overview",
     "zoomDepartment": "Inspect {{project}}",
+    "memoryBoard": "Team memory",
+    "memoryBoardOf": "Open team memory for {{project}}",
+    "closeMemoryBoard": "Close",
     "emptyTitle": "No teams yet",
-    "emptyDescription": "Create a team and its employees will show up for work here.",
+    "emptyDescription": "Create a team and its agents will show up for work here.",
     "skins": {
       "office": {
         "name": "Modern office",
-        "description": "Departments, desks and monitors — the default team look.",
-        "summary": "{{projects}} departments · {{employees}} employees · {{working}} working",
-        "lead": "Assistant · {{name}}",
-        "hire": "New employee",
-        "hireIn": "Add a new employee to {{project}}"
+        "description": "Hanging department plaques, memory blackboards and desks — the default look.",
+        "summary": "{{projects}} teams · {{employees}} agents · {{working}} working",
+        "hire": "New agent",
+        "hireIn": "Add a new agent to {{project}}"
       },
       "court": {
         "name": "Imperial court",
-        "description": "Vermilion walls, gilt plaques and memorials; the assistant is chancellor and employees wear official caps.",
+        "description": "Vermilion walls, gilt plaques, memory slates and memorials; agents wear official caps.",
         "summary": "{{projects}} ministries · {{employees}} officials · {{working}} on duty",
-        "lead": "Chancellor · {{name}}",
         "hire": "Recruit",
         "hireIn": "Recruit an official for {{project}}"
       },
       "starship": {
         "name": "Starship",
-        "description": "Stars drift past the viewports; the assistant is captain and the crew wear headsets.",
+        "description": "Stars drift past viewports with glowing bay plaques and tactical boards; crew wear headsets.",
         "summary": "{{projects}} decks · {{employees}} crew · {{working}} on duty",
-        "lead": "Captain · {{name}}",
         "hire": "Enlist",
         "hireIn": "Enlist crew for {{project}}"
       }

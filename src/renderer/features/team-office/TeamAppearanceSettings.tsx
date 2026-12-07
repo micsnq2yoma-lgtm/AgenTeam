@@ -16,14 +16,13 @@ import { useResolvedTheme } from '@/theme';
 import { OfficeRenderer, layoutOffice, type OfficeSnapshot } from './pixel/office';
 import { OFFICE_SKINS } from './pixel/skins';
 
-/** One department: the assistant at the head desk and three employees at work. */
+/** One team room: hanging signboard, memory blackboard and three seated agents. */
 const PREVIEW_SNAPSHOT: OfficeSnapshot = {
   at: '',
-  departments: [{ id: 'preview', name: '', icon: '' }],
+  departments: [{ id: 'preview', name: 'AgenTeam', icon: '' }],
   people: [
-    { agentId: 'lead', departmentId: 'preview', name: '', title: '', model: '', eye: 'assistant', isLead: true, anim: 'working', pendingCards: 0 },
-    { agentId: 'a', departmentId: 'preview', name: '', title: '', model: '', eye: 'codex', isLead: false, anim: 'working', pendingCards: 0 },
-    { agentId: 'b', departmentId: 'preview', name: '', title: '', model: '', eye: 'deepseek', isLead: false, anim: 'thinking', pendingCards: 0 },
+    { agentId: 'a', departmentId: 'preview', name: '', title: '', model: '', eye: 'claude', isLead: false, anim: 'working', pendingCards: 0 },
+    { agentId: 'b', departmentId: 'preview', name: '', title: '', model: '', eye: 'codex', isLead: false, anim: 'thinking', pendingCards: 0 },
     { agentId: 'c', departmentId: 'preview', name: '', title: '', model: '', eye: 'gemini', isLead: false, anim: 'reading', pendingCards: 0 },
   ],
 };

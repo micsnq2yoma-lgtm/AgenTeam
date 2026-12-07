@@ -27,6 +27,13 @@ vi.mock('@/hooks/useTaskCenterData', () => ({
 vi.mock('@/theme', () => ({
   useResolvedTheme: () => ({ resolvedColorScheme: 'light' }),
 }));
+vi.mock('@/components/TeamSoulPanel', () => ({
+  default: ({ agentDir, initialDoc }: { agentDir: string; initialDoc?: string }) => (
+    <div data-mock-team-soul-panel data-agent-dir={agentDir} data-initial-doc={initialDoc}>
+      Team Memory Editor
+    </div>
+  ),
+}));
 
 import TeamOffice from './TeamOffice';
 
@@ -35,8 +42,8 @@ const tl = (key: string, options?: Record<string, unknown>) => String(i18n.t(`la
 const atmer: Project = { id: 'atmer', name: 'atmer', path: '/home/atmer', displayName: 'Atmer', templateId: 'atmer', providerId: null, permissionMode: null };
 const app: Project = { id: 'app', name: 'app', path: '/work/app', displayName: 'App', providerId: null, permissionMode: null };
 
-function session(id: string, agentDir: string, title: string): SessionMetadata {
-  return { id, agentDir, title, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() };
+function session(id: string, agentDir: string, title: string, extra: Partial<SessionMetadata> = {}): SessionMetadata {
+  return { id, agentDir, title, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString(), ...extra };
 }
 
 beforeEach(async () => {
@@ -50,29 +57,43 @@ beforeEach(async () => {
 });
 
 describe('TeamOffice', () => {
-  it('seats each project as a department with its assistant and employees', () => {
+  it('renders hanging department signboards, memory blackboards and agents without any assistant seat', () => {
     render(<TeamOffice projects={[atmer, app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
 
     expect(store.paths.at(-1)).toEqual(['/home/atmer', '/work/app']);
     expect(screen.getByText(tl('teamOffice.skins.office.summary', { projects: 2, employees: 2, working: 1 }))).toBeInTheDocument();
-    expect(document.querySelector('[data-team-office-department="atmer"]')).toHaveTextContent('Atmer');
-    expect(document.querySelector('[data-team-office-department="app"]')).toHaveTextContent('App');
 
-    const lead = document.querySelector('[data-team-office-person="lead:atmer"]') as HTMLElement;
-    expect(lead).toHaveTextContent(tl('teamOffice.skins.office.lead', { name: 'Atmer' }));
+    // Hanging signboards hold each team name
+    expect(document.querySelector('[data-team-office-signboard="atmer"]')).toHaveTextContent('Atmer');
+    expect(document.querySelector('[data-team-office-signboard="app"]')).toHaveTextContent('App');
+
+    // Memory blackboards exist for every team
+    expect(document.querySelector('[data-team-office-blackboard="atmer"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-blackboard="app"]')).toBeInTheDocument();
+
+    // No assistant / lead character exists anywhere
+    expect(document.querySelector('[data-team-office-person="lead:atmer"]')).not.toBeInTheDocument();
+
     const worker = document.querySelector('[data-team-office-person="session:s1"]') as HTMLElement;
     expect(worker).toHaveAttribute('data-status', 'working');
     expect(worker).not.toHaveAttribute('title');
     expect(worker).toHaveAttribute('aria-label', expect.stringContaining('修登录'));
     expect(worker.querySelector('.rounded-full')).toHaveClass('bg-[var(--status-running)]');
     expect(screen.getAllByText('修登录').some((node) => node.closest('[data-team-office-bubble]'))).toBe(true);
-    expect(document.querySelector('[data-team-office] header')).not.toHaveClass('max-w-[1040px]');
   });
 
-  it('opens an employee conversation and hires from a department or its assistant', () => {
+  it('opens an agent conversation, creates a new agent, and interacts with the memory blackboard', () => {
     const onOpenEmployee = vi.fn();
     const onHireEmployee = vi.fn();
-    render(<TeamOffice projects={[atmer, app]} onOpenEmployee={onOpenEmployee} onHireEmployee={onHireEmployee} />);
+    const onOpenTeamMemory = vi.fn();
+    render(
+      <TeamOffice
+        projects={[atmer, app]}
+        onOpenEmployee={onOpenEmployee}
+        onHireEmployee={onHireEmployee}
+        onOpenTeamMemory={onOpenTeamMemory}
+      />,
+    );
 
     fireEvent.click(document.querySelector('[data-team-office-person="session:s1"]')!);
     expect(onOpenEmployee).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }), app);
@@ -81,16 +102,55 @@ describe('TeamOffice', () => {
     fireEvent.click(within(department).getByRole('button', { name: tl('teamOffice.skins.office.hireIn', { project: 'App' }) }));
     expect(onHireEmployee).toHaveBeenLastCalledWith(app);
 
-    fireEvent.click(document.querySelector('[data-team-office-person="lead:atmer"]')!);
-    expect(onHireEmployee).toHaveBeenLastCalledWith(atmer);
+    fireEvent.click(document.querySelector('[data-team-office-blackboard="atmer"]')!);
+    expect(onOpenTeamMemory).toHaveBeenCalledWith(atmer);
   });
 
-  it('speaks the chosen skin, falling back to the office for unknown values', () => {
+  it('opens the built-in team memory modal focused on memory doc when clicking a blackboard without external callback', () => {
+    render(<TeamOffice projects={[atmer]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
+
+    fireEvent.click(document.querySelector('[data-team-office-blackboard="atmer"]')!);
+
+    const dialog = document.querySelector('[data-team-office-memory-dialog="atmer"]') as HTMLElement;
+    expect(dialog).toBeInTheDocument();
+    const soulPanel = dialog.querySelector('[data-mock-team-soul-panel]') as HTMLElement;
+    expect(soulPanel).toHaveAttribute('data-agent-dir', '/home/atmer');
+    expect(soulPanel).toHaveAttribute('data-initial-doc', 'memory');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: tl('teamOffice.closeMemoryBoard') }));
+    expect(document.querySelector('[data-team-office-memory-dialog="atmer"]')).not.toBeInTheDocument();
+  });
+
+  it('hides finished automation runs while displaying running automation tasks and ordinary agents with cronTaskId', () => {
+    store.sessions = [
+      session('ordinary', '/work/app', '项目负责人', {
+        origin: { kind: 'desktop', surface: 'new_chat_button' },
+        cronTaskId: 'attached-cron',
+      }),
+      session('cron-done', '/work/app', '已结束巡检', {
+        origin: { kind: 'automation', surface: 'cron' },
+        cronTaskId: 'cron-1',
+      }),
+      session('cron-live', '/work/app', '运行中巡检', {
+        origin: { kind: 'automation', surface: 'cron' },
+        cronTaskId: 'cron-2',
+      }),
+    ];
+    store.sessionTagsMap = new Map([['cron-live', [{ type: 'cron' }]]]);
+
+    render(<TeamOffice projects={[app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
+
+    expect(document.querySelector('[data-team-office-person="session:ordinary"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-person="session:cron-live"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-person="session:cron-done"]')).not.toBeInTheDocument();
+  });
+
+  it('speaks the chosen skin without assistant copy and falls back to office for unknown values', () => {
     store.skin = 'court';
     const { container, unmount } = render(<TeamOffice projects={[atmer, app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
     expect(container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-skin', 'court');
     expect(screen.getByText(tl('teamOffice.skins.court.summary', { projects: 2, employees: 2, working: 1 }))).toBeInTheDocument();
-    expect(document.querySelector('[data-team-office-person="lead:atmer"]')).toHaveTextContent(tl('teamOffice.skins.court.lead', { name: 'Atmer' }));
+    expect(document.querySelector('[data-team-office-person="lead:atmer"]')).not.toBeInTheDocument();
     const department = document.querySelector('[data-team-office-department="app"]') as HTMLElement;
     expect(within(department).getByRole('button', { name: tl('teamOffice.skins.court.hireIn', { project: 'App' }) })).toBeInTheDocument();
     unmount();
@@ -100,12 +160,26 @@ describe('TeamOffice', () => {
     expect(fallback.container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-skin', 'office');
   });
 
-  it('explains the empty office when there are no projects', () => {
+  it('explains the empty overview when there are no teams', () => {
     render(<TeamOffice projects={[]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
     expect(screen.getByText(tl('teamOffice.emptyTitle'))).toBeInTheDocument();
   });
 
-  it('adapts to multi-floor mode on large teams and lets users zoom into a department', () => {
+  it('fills the measured viewport cleanly without leaving blank margins', () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280);
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720);
+    try {
+      render(<TeamOffice projects={[app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
+      const stage = document.querySelector('[data-team-office-stage]') as HTMLElement;
+      expect(stage.style.width).toBe('1280px');
+      expect(stage.style.height).toBe('720px');
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
+  it('adapts to multi-floor mode on large teams and lets users zoom into a team by clicking its signboard', () => {
     const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1040);
     const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
     try {
@@ -113,12 +187,12 @@ describe('TeamOffice', () => {
         id: `p${i}`,
         name: `p${i}`,
         path: `/work/p${i}`,
-        displayName: `项目 ${i + 1}`,
+        displayName: `团队 ${i + 1}`,
         providerId: null,
         permissionMode: null,
       }));
       store.sessions = manyProjects.flatMap((p) =>
-        Array.from({ length: 4 }, (_, j) => session(`${p.id}-s${j}`, p.path, `${p.displayName} 任务 ${j + 1}`)),
+        Array.from({ length: 4 }, (_, j) => session(`${p.id}-s${j}`, p.path, `${p.displayName} 智能体 ${j + 1}`)),
       );
       const onOpenEmployee = vi.fn();
       const { container } = render(
@@ -130,20 +204,24 @@ describe('TeamOffice', () => {
 
       const empBtn = document.querySelector('[data-team-office-person="session:p0-s0"]') as HTMLElement;
       expect(empBtn).toBeInTheDocument();
-      // Compact/floors mode renders inline name + status dot without needing hover, and never uses native title.
-      expect(empBtn).toHaveTextContent('项目 1 任务 1');
+      expect(empBtn).toHaveTextContent('团队 1 智能体 1');
       expect(empBtn.querySelector('.rounded-full')).toBeInTheDocument();
       expect(empBtn).not.toHaveAttribute('title');
-      expect(empBtn).toHaveAttribute('aria-label', expect.stringContaining('项目 1 任务 1'));
+      expect(empBtn).toHaveAttribute('aria-label', expect.stringContaining('团队 1 智能体 1'));
       fireEvent.mouseEnter(empBtn);
-      expect(document.querySelector('[data-team-office-tooltip]')).toHaveTextContent('项目 1 任务 1');
+      expect(document.querySelector('[data-team-office-tooltip]')).toHaveTextContent('团队 1 智能体 1');
       fireEvent.click(empBtn);
       expect(onOpenEmployee).toHaveBeenCalledWith(expect.objectContaining({ id: 'p0-s0' }), manyProjects[0]);
 
-      const dept = document.querySelector('[data-team-office-department="p0"]') as HTMLElement;
-      fireEvent.click(within(dept).getByRole('button', { name: /^项目 1$|^放大查看「项目 1」$/ }));
+      const signboard = document.querySelector('[data-team-office-signboard="p0"]') as HTMLElement;
+      const beforeZoomIds = Array.from(document.querySelectorAll('[data-team-office-person^="session:p0-"]'))
+        .map((node) => node.getAttribute('data-team-office-person'));
+      fireEvent.click(within(signboard).getByRole('button', { name: /^团队 1$|^放大查看「团队 1」$/ }));
       expect(container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-tier', 'room');
       expect(document.querySelector('[data-team-office-back]')).toBeInTheDocument();
+      const afterZoomIds = Array.from(document.querySelectorAll('[data-team-office-person^="session:p0-"]'))
+        .map((node) => node.getAttribute('data-team-office-person'));
+      expect(afterZoomIds).toEqual(beforeZoomIds);
 
       fireEvent.click(document.querySelector('[data-team-office-back]')!);
       expect(container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-tier', 'floors');
@@ -153,14 +231,14 @@ describe('TeamOffice', () => {
     }
   });
 
-  it('shows the Team Overview heading and switches scene skin from the header popover', async () => {
+  it('shows the Agent Overview heading and switches scene skin from the header popover', async () => {
     render(
       <ToastProvider>
         <TeamOffice projects={[atmer, app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />
       </ToastProvider>,
     );
 
-    expect(screen.getByRole('heading', { name: '团队总览' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '智能体总览' })).toBeInTheDocument();
 
     const trigger = document.querySelector('[data-team-office-skin-trigger]') as HTMLButtonElement;
     expect(trigger).toHaveTextContent(tl('teamOffice.skins.office.name'));

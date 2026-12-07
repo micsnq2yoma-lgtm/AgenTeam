@@ -1,14 +1,15 @@
 // Pixel office canvas, ported from AgenTeam packages/pixel-office/src/index.ts
-// (MIT, see THIRD_PARTY_NOTICES.md). Departments become projects and people are
-// the project's assistant (lead) and conversations (employees).
+// (MIT, see THIRD_PARTY_NOTICES.md). Departments represent teams, each with a
+// hanging department signboard, a wall-mounted team memory blackboard, and
+// seated agents (conversations).
 //
-// Adaptive layout ("growing building"): as projects and staff grow, layoutOffice
+// Adaptive layout ("growing building"): as teams and agents grow, layoutOffice
 // steps through 5 tiers — room → dense → floors → tower → campus — choosing the
-// first tier that fits inside the viewport without scrolling.
+// first tier that fits inside the viewport without scrolling, and then expands
+// room/backdrop geometry so the scene fills the entire viewport cleanly.
 import {
   characterFrame,
   FRAME_MS,
-  modelFamilyColors,
   SPRITE_HEIGHT,
   SPRITE_WIDTH,
   type PixelAction,
@@ -47,6 +48,13 @@ export interface OfficeViewport {
   height: number;
 }
 
+export interface ZoneRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export function lerpColor(a: string, b: string, t: number): string {
   const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [x, y] = [p(a), p(b)];
@@ -55,21 +63,20 @@ export function lerpColor(a: string, b: string, t: number): string {
 
 export const WORLD_H = 228;
 export const ZONE_W = 240;
-const TOP = 46;
-const LEAD_DESK_Y = TOP + 46;
-const ROW_GAP = 100;
+const TOP = 54;
+const FIRST_DESK_OFF = 48;
+const ROW_GAP = 94;
 // The desk hides the seated character's lower body; walking sprites use all 44px.
 const SEATED_BASELINE = 32;
 
 interface DensitySpec {
   density: OfficeDensity;
   top: number;
-  leadDeskOff: number;
+  firstDeskOff: number;
   rowGap: number;
   padX: number;
   pitch: number;
   deskW: number;
-  leadDeskW: number;
   bottomPad: number;
   minHeight: number;
   spriteScale: number;
@@ -80,12 +87,11 @@ interface DensitySpec {
 const FULL_SPEC: DensitySpec = {
   density: "full",
   top: TOP,
-  leadDeskOff: LEAD_DESK_Y - TOP,
+  firstDeskOff: FIRST_DESK_OFF,
   rowGap: ROW_GAP,
   padX: 16,
   pitch: 74,
   deskW: 34,
-  leadDeskW: 40,
   bottomPad: 36,
   minHeight: WORLD_H,
   spriteScale: 1,
@@ -96,36 +102,48 @@ const FULL_SPEC: DensitySpec = {
 function compactSpec(cols: number): DensitySpec {
   return {
     density: "compact",
-    top: 24,
-    leadDeskOff: 26,
-    rowGap: 52,
+    top: 30,
+    firstDeskOff: 26,
+    rowGap: 50,
     padX: 8,
     pitch: 46,
     deskW: 17,
-    leadDeskW: 20,
     bottomPad: 18,
-    minHeight: 116,
+    minHeight: 118,
     spriteScale: 0.5,
     seatedBaseline: 16,
     cols,
   };
 }
 
+const MINI_SPRITE_SCALE = 0.25;
+
 const MINI_SPEC: DensitySpec = {
   density: "mini",
-  top: 12,
-  leadDeskOff: 12,
-  rowGap: 18,
+  top: 16,
+  firstDeskOff: 14,
+  rowGap: 20,
   padX: 4,
-  pitch: 14,
-  deskW: 10,
-  leadDeskW: 12,
-  bottomPad: 8,
-  minHeight: 46,
-  spriteScale: 0,
-  seatedBaseline: 7,
+  pitch: 16,
+  deskW: 12,
+  bottomPad: 9,
+  minHeight: 54,
+  spriteScale: MINI_SPRITE_SCALE,
+  seatedBaseline: 9,
   cols: 6,
 };
+
+/**
+ * Backing-store pixel multiplier so scaled-down sprites in compact (0.5x) and
+ * mini/tower (0.25x) views still render their authentic model pixel artwork
+ * (Gemini 4-color star, DeepSeek whale, Claude coral, etc.) crisply.
+ */
+export function canvasBackingScale(density: OfficeDensity, width: number, height: number): number {
+  if (density === "full") return 1;
+  if (density === "compact") return 2;
+  const maxDim = Math.max(1, width, height);
+  return Math.max(2, Math.min(4, Math.floor(3200 / maxDim)));
+}
 
 interface ShellMetrics {
   shaftW: number;
@@ -141,11 +159,10 @@ const SHELL_METRICS: Record<BuildingShell, ShellMetrics> = {
   tower: { shaftW: 16, rightW: 4, roofH: 24, slabH: 3, groundH: 12 },
 };
 
-const SCALE_BOUNDS_FULL = { min: 2, max: 5 } as const;
-const SCALE_BOUNDS_COMPACT = { min: 1.5, max: 4 } as const;
-const SCALE_BOUNDS_MINI = { min: 1, max: 4 } as const;
-const SCALE_QUANTUM = 4; // 0.25 increments fill the viewport smoothly while keeping pixel grids tidy
-const VIEWPORT_PAD = 12;
+const SCALE_BOUNDS_FULL = { min: 1.75, max: 3.75 } as const;
+const SCALE_BOUNDS_COMPACT = { min: 1.5, max: 3.5 } as const;
+const SCALE_BOUNDS_MINI = { min: 1, max: 3.5 } as const;
+const SCALE_QUANTUM = 4; // 0.25 increments keep pixel grids crisp while fitting cleanly
 const BUILDING_GAP = 14;
 const MAX_TOWER_ZONES_PER_FLOOR = 5;
 const MAX_CAMPUS_BUILDINGS = 5;
@@ -162,6 +179,10 @@ export interface LayoutZone {
   /** 0-based floor index from bottom (0 = 1F). */
   floor: number;
   hasDivider: boolean;
+  /** Hanging department signboard bounds in world coordinates. */
+  signboard: ZoneRect;
+  /** Wall-mounted team memory blackboard bounds in world coordinates. */
+  blackboard: ZoneRect;
 }
 
 export interface LayoutFloor {
@@ -215,7 +236,6 @@ export interface Layout {
 interface DeptGroup {
   id: string;
   name: string;
-  lead: OfficePerson | null;
   staff: OfficePerson[];
 }
 
@@ -225,15 +245,12 @@ function groupDepartments(snapshot: OfficeSnapshot): DeptGroup[] {
     zoneIds.push("__none");
   }
   return zoneIds.map((id) => {
-    const people = snapshot.people.filter(
+    const staff = snapshot.people.filter(
       (p) => (p.departmentId && zoneIds.includes(p.departmentId) ? p.departmentId : "__none") === id,
     );
-    const lead = people.find((p) => p.isLead) ?? null;
-    const staff = people.filter((p) => p !== lead);
     return {
       id,
       name: snapshot.departments.find((d) => d.id === id)?.name ?? "其他",
-      lead,
       staff,
     };
   });
@@ -245,12 +262,79 @@ function zoneWidth(spec: DensitySpec): number {
 }
 
 function zoneHeight(dept: DeptGroup, spec: DensitySpec): number {
-  const leadRows = dept.lead ? 1 : 0;
   const staffRows = dept.staff.length > 0 ? Math.ceil(dept.staff.length / spec.cols) : 0;
-  const totalRows = leadRows + staffRows;
-  if (totalRows === 0) return spec.minHeight;
-  const lastDeskY = spec.top + spec.leadDeskOff + (totalRows - 1) * spec.rowGap;
+  if (staffRows === 0) return spec.minHeight;
+  const lastDeskY = spec.top + spec.firstDeskOff + (staffRows - 1) * spec.rowGap;
   return Math.max(spec.minHeight, lastDeskY + spec.bottomPad);
+}
+
+function computeZoneWallFixtures(
+  zx: number,
+  zy: number,
+  zw: number,
+  topH: number,
+  density: OfficeDensity,
+): { signboard: ZoneRect; blackboard: ZoneRect } {
+  if (density === "full") {
+    const boardW = Math.min(72, Math.max(48, Math.round(zw * 0.21)));
+    const boardH = 28;
+    const boardX = zx + zw - boardW - 14;
+    const boardY = zy + 11;
+
+    // Leave space for the left window (34px + 10px margin) and the right memory blackboard.
+    const leftGuard = zx + 50;
+    const rightGuard = boardX - 8;
+    const maxSignW = Math.max(68, rightGuard - leftGuard);
+    const signW = Math.min(168, Math.max(88, Math.min(Math.round(zw * 0.42), maxSignW)));
+    const signH = 21;
+    const centeredX = zx + Math.round((zw - signW) / 2);
+    const signX = Math.max(leftGuard, Math.min(rightGuard - signW, centeredX));
+    const signY = zy + 8;
+
+    return {
+      signboard: { x: signX, y: signY, w: signW, h: signH },
+      blackboard: { x: boardX, y: boardY, w: boardW, h: boardH },
+    };
+  }
+
+  if (density === "compact") {
+    const boardW = Math.min(40, Math.max(24, Math.round(zw * 0.2)));
+    const boardH = 16;
+    const boardX = zx + zw - boardW - 6;
+    const boardY = zy + 6;
+
+    const leftGuard = zx + 22;
+    const rightGuard = boardX - 4;
+    const maxSignW = Math.max(44, rightGuard - leftGuard);
+    const signW = Math.min(116, Math.max(50, Math.min(Math.round(zw * 0.48), maxSignW)));
+    const signH = 14;
+    const centeredX = zx + Math.round((zw - signW) / 2);
+    const signX = Math.max(leftGuard, Math.min(rightGuard - signW, centeredX));
+    const signY = zy + 4;
+
+    return {
+      signboard: { x: signX, y: signY, w: signW, h: signH },
+      blackboard: { x: boardX, y: boardY, w: boardW, h: boardH },
+    };
+  }
+
+  // Mini density
+  const boardW = Math.min(16, Math.max(11, Math.round(zw * 0.16)));
+  const boardH = Math.max(8, topH - 6);
+  const boardX = zx + zw - boardW - 3;
+  const boardY = zy + 2;
+
+  const leftGuard = zx + 3;
+  const rightGuard = boardX - 3;
+  const signW = Math.max(24, Math.min(Math.round(zw * 0.62), rightGuard - leftGuard));
+  const signH = Math.max(9, topH - 5);
+  const signX = Math.max(leftGuard, Math.min(rightGuard - signW, zx + Math.round((zw - signW) / 2)));
+  const signY = zy + 2;
+
+  return {
+    signboard: { x: signX, y: signY, w: signW, h: signH },
+    blackboard: { x: boardX, y: boardY, w: boardW, h: boardH },
+  };
 }
 
 interface BuildingPlan {
@@ -278,50 +362,90 @@ function planBuilding(depts: DeptGroup[], spec: DensitySpec, zonesPerFloor: numb
   return { w, h, shell, spec, rows };
 }
 
-function materializeLayout(tier: OfficeTier, scale: number, plans: BuildingPlan[]): Layout {
-  const totalH = Math.max(1, ...plans.map((p) => p.h));
-  const totalW = plans.length === 0
+function materializeLayout(
+  tier: OfficeTier,
+  scale: number,
+  plans: BuildingPlan[],
+  viewport?: OfficeViewport | null,
+): Layout {
+  const baseH = Math.max(1, ...plans.map((p) => p.h));
+  const baseW = plans.length === 0
     ? ZONE_W
     : plans.reduce((acc, p, idx) => acc + p.w + (idx > 0 ? BUILDING_GAP : 0), 0);
+
+  const hasViewport = Boolean(viewport && viewport.width > 0 && viewport.height > 0);
+  const vpWorldW = hasViewport ? Math.floor(viewport!.width / scale) : baseW;
+  const vpWorldH = hasViewport ? Math.floor(viewport!.height / scale) : baseH;
+  const totalW = Math.max(baseW, vpWorldW);
+  const totalH = Math.max(baseH, vpWorldH);
 
   const zones: LayoutZone[] = [];
   const buildings: LayoutBuilding[] = [];
   const seats: Seat[] = [];
   const density = plans[0]?.spec.density ?? "full";
 
-  let bx = 0;
+  // When rendering an indoor single-tier room/dense layout, stretch rooms and
+  // floor height to fill the entire viewport so there are no empty margins.
+  const expandSingleIndoor = plans.length === 1 && plans[0]!.shell === "none";
+  // When rendering a single multi-floor building or tower with extra horizontal
+  // space, widen rooms proportionally so the building feels full and balanced.
+  const singleFloorsExtra = plans.length === 1 && plans[0]!.shell !== "none" && totalW > baseW
+    ? Math.floor((totalW - baseW) * 0.85)
+    : 0;
+
+  const effectiveTotalContentW = baseW + singleFloorsExtra;
+  let bx = expandSingleIndoor ? 0 : Math.max(0, Math.floor((totalW - effectiveTotalContentW) / 2));
+
   plans.forEach((plan, bi) => {
     const m = SHELL_METRICS[plan.shell];
-    const by = totalH - plan.h;
-    const zw = zoneWidth(plan.spec);
+    const baseZw = zoneWidth(plan.spec);
+    const planW = expandSingleIndoor
+      ? totalW
+      : plan.w + (bi === 0 ? singleFloorsExtra : 0);
+    const planH = expandSingleIndoor ? totalH : plan.h;
+    const by = totalH - planH;
+
     const floors: LayoutFloor[] = [];
     let fy = by + m.roofH;
 
     plan.rows.forEach((row, ri) => {
       const floorNum = plan.rows.length - 1 - ri;
-      floors.push({ building: bi, floor: floorNum, y: fy, h: row.h });
+      const rowH = expandSingleIndoor && plan.rows.length === 1 ? totalH : row.h;
+      floors.push({ building: bi, floor: floorNum, y: fy, h: rowH });
 
+      const innerW = planW - m.shaftW - m.rightW;
+      const colCount = Math.max(1, row.depts.length);
+      const stretchedZw = Math.max(baseZw, Math.floor(innerW / colCount));
+      const remainderW = Math.max(0, innerW - stretchedZw * colCount);
+
+      let zx = bx + m.shaftW;
       row.depts.forEach((dept, ci) => {
-        const zx = bx + m.shaftW + ci * zw;
+        const zw = stretchedZw + (ci === colCount - 1 ? remainderW : 0);
         const zoneIndex = zones.length;
+        const fixtures = computeZoneWallFixtures(zx, fy, zw, plan.spec.top, plan.spec.density);
+
         zones.push({
           id: dept.id,
           name: dept.name,
           x: zx,
           y: fy,
           w: zw,
-          h: row.h,
+          h: rowH,
           topH: plan.spec.top,
           building: bi,
           floor: floorNum,
           hasDivider: ci > 0,
+          signboard: fixtures.signboard,
+          blackboard: fixtures.blackboard,
         });
 
         const spec = plan.spec;
-        const pushSeat = (person: OfficePerson, deskX: number, deskY: number, isLead: boolean) => {
-          const deskW = isLead ? spec.leadDeskW : spec.deskW;
+        const pushSeat = (person: OfficePerson, deskX: number, deskY: number) => {
+          const deskW = spec.deskW;
           if (spec.density === "mini") {
-            const sx = deskX + Math.round((deskW - 8) / 2);
+            const spriteW = SPRITE_WIDTH * spec.spriteScale;
+            const spriteH = SPRITE_HEIGHT * spec.spriteScale;
+            const sx = deskX + (deskW - spriteW) / 2;
             const sy = deskY - spec.seatedBaseline;
             seats.push({
               agentId: person.agentId,
@@ -330,11 +454,11 @@ function materializeLayout(tier: OfficeTier, scale: number, plans: BuildingPlan[
               deskX,
               deskY,
               deskW,
-              hitX: deskX - 1,
-              hitY: sy - 2,
-              hitW: deskW + 2,
-              hitH: spec.seatedBaseline + 7,
-              isLead,
+              hitX: Math.min(sx, deskX) - 1,
+              hitY: sy - 1,
+              hitW: Math.max(spriteW, deskW) + 2,
+              hitH: Math.max(spriteH, spec.seatedBaseline + 6),
+              isLead: false,
               zone: zoneIndex,
             });
             return;
@@ -354,37 +478,53 @@ function materializeLayout(tier: OfficeTier, scale: number, plans: BuildingPlan[
             hitY: sy,
             hitW: Math.max(spriteW, deskW),
             hitH: Math.max(spriteH, deskY + 14 * spec.spriteScale - sy),
-            isLead,
+            isLead: false,
             zone: zoneIndex,
           });
         };
 
-        if (dept.lead) {
-          const deskX = zx + Math.round((zw - spec.leadDeskW) / 2);
-          const deskY = fy + spec.top + spec.leadDeskOff;
-          pushSeat(dept.lead, deskX, deskY, true);
-        }
+        // Distribute desks cleanly inside the (possibly stretched) room width
+        // and gently centre rows vertically inside generous floor height.
+        const maxRoomCols = spec.density === "full"
+          ? Math.max(spec.cols, Math.floor((zw - spec.padX * 2) / spec.pitch))
+          : spec.cols;
+        const effectiveCols = Math.max(1, Math.min(maxRoomCols, Math.max(spec.cols, dept.staff.length || spec.cols)));
+        const rowCount = dept.staff.length > 0 ? Math.ceil(dept.staff.length / effectiveCols) : 0;
+        const neededFloorH = rowCount > 0
+          ? spec.firstDeskOff + (rowCount - 1) * spec.rowGap + spec.bottomPad
+          : 0;
+        const extraFloorH = Math.max(0, rowH - spec.top - neededFloorH);
+        const verticalOffset = Math.min(Math.round(extraFloorH * 0.35), spec.density === "full" ? 42 : 18);
+
+        const extraW = Math.max(0, zw - (spec.padX * 2 + effectiveCols * spec.pitch));
+        const pitchBoost = effectiveCols > 1
+          ? Math.min(Math.round(spec.pitch * 0.35), Math.floor(extraW / effectiveCols))
+          : 0;
+        const effectivePitch = spec.pitch + pitchBoost;
 
         dept.staff.forEach((person, si) => {
-          const col = si % spec.cols;
-          const staffRow = Math.floor(si / spec.cols);
-          const deskX = spec.density === "full"
-            ? zx + spec.padX + col * spec.pitch
-            : zx + spec.padX + col * spec.pitch + Math.round((spec.pitch - spec.deskW) / 2);
-          const deskY = fy + spec.top + spec.leadDeskOff + (staffRow + (dept.lead ? 1 : 0)) * spec.rowGap;
-          pushSeat(person, deskX, deskY, false);
+          const staffRow = Math.floor(si / effectiveCols);
+          const col = si % effectiveCols;
+          const itemsInThisRow = Math.min(effectiveCols, dept.staff.length - staffRow * effectiveCols);
+          const rowSpanW = (itemsInThisRow - 1) * effectivePitch + spec.deskW;
+          const rowStartX = zx + Math.max(spec.padX, Math.round((zw - rowSpanW) / 2));
+          const deskX = rowStartX + col * effectivePitch;
+          const deskY = fy + spec.top + spec.firstDeskOff + verticalOffset + staffRow * spec.rowGap;
+          pushSeat(person, deskX, deskY);
         });
+
+        zx += zw;
       });
 
-      fy += row.h + m.slabH;
+      fy += rowH + m.slabH;
     });
 
     buildings.push({
       index: bi,
       x: bx,
       y: by,
-      w: plan.w,
-      h: plan.h,
+      w: planW,
+      h: planH,
       shell: plan.shell,
       shaftW: m.shaftW,
       roofH: m.roofH,
@@ -392,7 +532,7 @@ function materializeLayout(tier: OfficeTier, scale: number, plans: BuildingPlan[
       slabH: m.slabH,
       floors,
     });
-    bx += plan.w + BUILDING_GAP;
+    bx += planW + BUILDING_GAP;
   });
 
   return { tier, density, scale, width: totalW, height: totalH, zones, buildings, seats };
@@ -413,15 +553,16 @@ function fitScale(
 
 /**
  * Pure layout: places departments and seats into a growing building that
- * adapts to the viewport (`room → dense → floors → tower → campus`).
- * When `viewport` is omitted (e.g. unmeasured DOM or legacy callers), falls back
+ * adapts to the viewport (`room → dense → floors → tower → campus`) and expands
+ * its scene geometry to fill the measured viewport without blank side margins.
+ * When `viewport` is omitted (e.g. unmeasured DOM or preview cards), falls back
  * to the single-row full-density `room` layout at scale 2.
  */
 export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport | null): Layout {
   const depts = groupDepartments(snapshot);
   if (depts.length === 0) {
     const emptyPlan = planBuilding([], FULL_SPEC, 1, "none");
-    return materializeLayout("room", 2, [emptyPlan]);
+    return materializeLayout("room", 2, [emptyPlan], viewport);
   }
 
   const hasViewport = Boolean(viewport && viewport.width > 0 && viewport.height > 0);
@@ -430,17 +571,17 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
     return materializeLayout("room", 2, [plan]);
   }
 
-  const availW = Math.max(120, viewport!.width - VIEWPORT_PAD);
-  const availH = Math.max(120, viewport!.height - VIEWPORT_PAD);
+  const availW = Math.max(120, viewport!.width);
+  const availH = Math.max(120, viewport!.height);
   const maxStaff = Math.max(0, ...depts.map((d) => d.staff.length));
   const compactCols = maxStaff > 6 ? 4 : 3;
   const cmpSpec = compactSpec(compactCols);
 
-  // 1. Single-row full office (inline nameplates, crisp scale ≥ 2).
+  // 1. Single-row full office (crisp hanging plaques, full memory blackboards).
   {
     const plan = planBuilding(depts, FULL_SPEC, depts.length, "none");
     const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_FULL);
-    if (s > 0) return materializeLayout("room", s, [plan]);
+    if (s > 0) return materializeLayout("room", s, [plan], viewport);
   }
 
   // 2. Single-row compact office (higher density before stacking floors).
@@ -448,7 +589,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
     const singleCompactCols = depts.length === 1 && maxStaff > 9 ? 5 : compactCols;
     const plan = planBuilding(depts, compactSpec(singleCompactCols), depts.length, "none");
     const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_COMPACT);
-    if (s > 0) return materializeLayout("dense", s, [plan]);
+    if (s > 0) return materializeLayout("dense", s, [plan], viewport);
   }
 
   // 3. Multi-floor compact building (2+ floors with elevator shaft & roof).
@@ -461,7 +602,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
         best = { s, plan, floors: plan.rows.length };
       }
     }
-    if (best) return materializeLayout("floors", best.s, [best.plan]);
+    if (best) return materializeLayout("floors", best.s, [best.plan], viewport);
   }
 
   // 4. Single office tower (mini sprites, 6 columns per room, max 5 rooms per floor).
@@ -477,7 +618,7 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
         best = { s, plan, aspectDiff };
       }
     }
-    if (best) return materializeLayout("tower", best.s, [best.plan]);
+    if (best) return materializeLayout("tower", best.s, [best.plan], viewport);
   }
 
   // 5. Campus (2..5 towers side by side).
@@ -502,16 +643,16 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
         fallback = { s: continuous, plans, tier: "campus" };
       }
     }
-    if (best) return materializeLayout("campus", best.s, best.plans);
+    if (best) return materializeLayout("campus", best.s, best.plans, viewport);
   }
 
   // Extreme small viewport fallback: fit single tower or campus continuously.
   const singleTower = planBuilding(depts, MINI_SPEC, Math.max(1, Math.ceil(Math.sqrt(depts.length))), "tower");
   const singleScale = Math.max(0.5, Math.min(availW / singleTower.w, availH / singleTower.h));
   if (!fallback || singleScale >= fallback.s) {
-    return materializeLayout("tower", singleScale, [singleTower]);
+    return materializeLayout("tower", singleScale, [singleTower], viewport);
   }
-  return materializeLayout(fallback.tier, fallback.s, fallback.plans);
+  return materializeLayout(fallback.tier, fallback.s, fallback.plans, viewport);
 }
 
 export interface Label {
@@ -536,8 +677,7 @@ export interface Label {
 
 /**
  * Label positions for seated people, derived from the pure layout so React can
- * render overlays without reading back from the canvas renderer. Matches
- * `OfficeRenderer.labels()` for anyone not on a delivery walk.
+ * render overlays without reading back from the canvas renderer.
  */
 export function seatedLabels(snapshot: OfficeSnapshot, layout: Layout): Label[] {
   return snapshot.people.flatMap((p) => {
@@ -560,12 +700,10 @@ export function seatedLabels(snapshot: OfficeSnapshot, layout: Layout): Label[] 
       hitTop: seat.hitY / layout.height,
       hitWidth: seat.hitW / layout.width,
       hitHeight: seat.hitH / layout.height,
-      isLead: p.isLead,
+      isLead: false,
     }];
   });
 }
-
-type Walker = { agentId: string; path: Array<[number, number]>; i: number; x: number; y: number; back: boolean };
 
 const MINI_DIGITS: Record<string, readonly string[]> = {
   "0": ["111", "101", "101", "101", "111"],
@@ -592,9 +730,6 @@ export class OfficeRenderer {
   private viewport: OfficeViewport | null = null;
   private layout: Layout = layoutOffice(this.snapshot);
   private raf = 0;
-  private last = 0;
-  private walkers = new Map<string, Walker>();
-  private seenWalk = new Set<string>();
   selected: string | null = null;
   reducedMotion = false;
   private skin: OfficeSkin = OFFICE_SKINS.office;
@@ -631,17 +766,15 @@ export class OfficeRenderer {
     if (viewport !== undefined) this.viewport = viewport;
     this.layout = layoutOffice(s, this.viewport);
     this.syncBackingSize();
-    this.syncWalkers(s);
   }
 
   setLayout(layout: Layout) {
     this.layout = layout;
     this.syncBackingSize();
-    this.syncWalkers(this.snapshot);
   }
 
   private backingScale(): number {
-    return this.layout.density === "compact" ? 2 : 1;
+    return canvasBackingScale(this.layout.density, this.layout.width, this.layout.height);
   }
 
   private syncBackingSize() {
@@ -654,72 +787,8 @@ export class OfficeRenderer {
     }
   }
 
-  private syncWalkers(s: OfficeSnapshot) {
-    const allowWalk = this.layout.density === "full" && !this.reducedMotion;
-    for (const id of this.seenWalk) {
-      if (!allowWalk || !s.people.some((p) => p.agentId === id && p.anim === "walk_to_lead")) {
-        this.seenWalk.delete(id);
-        this.walkers.delete(id);
-      }
-    }
-    if (!allowWalk) return;
-    // one-off delivery walk to the lead
-    for (const p of s.people) {
-      if (p.anim !== "walk_to_lead") {
-        this.seenWalk.delete(p.agentId);
-        continue;
-      }
-      if (this.seenWalk.has(p.agentId)) continue;
-      this.seenWalk.add(p.agentId);
-      const seat = this.layout.seats.find((x) => x.agentId === p.agentId);
-      const lead = this.layout.seats.find((x) => x.isLead && x.zone === seat?.zone);
-      const zone = seat ? this.layout.zones[seat.zone] : null;
-      if (seat && lead && zone) {
-        const midY = lead.deskY + 22;
-        const aisleX = Math.min(seat.deskX + 42, zone.x + zone.w - SPRITE_WIDTH - 2);
-        const approach: Array<[number, number]> = seat.deskY === lead.deskY + ROW_GAP
-          ? [[seat.x, midY]]
-          : [[aisleX, seat.y], [aisleX, midY]];
-        const path: Array<[number, number]> = [
-          [seat.x, seat.y],
-          ...approach,
-          [lead.x, midY],
-          [lead.x, lead.deskY + 14],
-        ];
-        this.walkers.set(p.agentId, { agentId: p.agentId, path, i: 1, x: seat.x, y: seat.y, back: false });
-      }
-    }
-  }
-
   labels(): Label[] {
-    return this.snapshot.people.map((p) => {
-      const seat = this.layout.seats.find((s) => s.agentId === p.agentId);
-      const w = this.walkers.get(p.agentId);
-      const y = w ? w.y : (seat?.y ?? 0);
-      const hitX = w ? w.x : (seat?.hitX ?? 0);
-      const hitY = w ? w.y : (seat?.hitY ?? 0);
-      const hitW = w ? SPRITE_WIDTH : (seat?.hitW ?? SPRITE_WIDTH);
-      const hitH = w ? SPRITE_HEIGHT : (seat?.hitH ?? SPRITE_HEIGHT);
-      return {
-        agentId: p.agentId,
-        name: p.name,
-        model: p.model,
-        title: p.title,
-        anim: p.anim,
-        bubble: p.bubble ?? null,
-        pendingCards: p.pendingCards,
-        left: (hitX + hitW / 2) / this.layout.width,
-        top: (w || !seat
-          ? y + SPRITE_HEIGHT + 5
-          : this.layout.density === "full" ? seat.deskY + 18 : hitY + hitH) / this.layout.height,
-        bubbleTop: Math.max(4, hitY - 6) / this.layout.height,
-        hitLeft: hitX / this.layout.width,
-        hitTop: hitY / this.layout.height,
-        hitWidth: hitW / this.layout.width,
-        hitHeight: hitH / this.layout.height,
-        isLead: p.isLead,
-      };
-    });
+    return seatedLabels(this.snapshot, this.layout);
   }
 
   zoneLabels() {
@@ -731,14 +800,14 @@ export class OfficeRenderer {
     const x = fx * this.layout.width;
     const y = fy * this.layout.height;
     for (const s of this.layout.seats) {
-      const w = this.walkers.get(s.agentId);
-      if (w) {
-        if (x >= w.x && x <= w.x + SPRITE_WIDTH && y >= w.y && y <= w.y + SPRITE_HEIGHT) return s.agentId;
-        continue;
-      }
       if (x >= s.hitX && x <= s.hitX + s.hitW && y >= s.hitY && y <= s.hitY + s.hitH) return s.agentId;
     }
     return null;
+  }
+
+  /** Render one frame immediately (useful for deterministic previews/tests). */
+  renderFrame(t = 0) {
+    this.frame(t);
   }
 
   start() {
@@ -779,9 +848,6 @@ export class OfficeRenderer {
   }
 
   private frame(t: number) {
-    const dt = Math.min(64, t - (this.last || t));
-    this.last = t;
-    if (!this.reducedMotion) this.stepWalkers(dt);
     if (this.reducedMotion) t = 0;
 
     const backing = this.backingScale();
@@ -795,7 +861,7 @@ export class OfficeRenderer {
     if (hasShell) {
       this.drawBackdrop(W, H, t);
     } else {
-      this.ctx.clearRect(0, 0, W, H);
+      this.px(P.floorA, 0, 0, W, H);
     }
 
     for (const b of buildings) {
@@ -803,33 +869,26 @@ export class OfficeRenderer {
     }
 
     for (let zi = 0; zi < zones.length; zi++) {
-      this.drawZone(zones[zi]!, zi, density, t);
+      this.drawZone(zones[zi]!, density, t);
     }
 
     const byId = new Map(this.snapshot.people.map((p) => [p.agentId, p]));
     for (const s of this.layout.seats) {
       const p = byId.get(s.agentId);
       if (!p) continue;
-      const walking = this.walkers.has(s.agentId);
       if (density === "mini") {
         this.drawMiniSeat(s, p, t);
       } else if (density === "compact") {
         this.drawCompactSeat(s, p, t);
       } else {
         this.px(P.chair, s.deskX + 12, s.deskY - 20, 18, 21);
-        if (!walking) this.drawRobot(s.x, s.y, p, t);
-        this.drawDesk(s.deskX, s.deskY, walking ? "idle" : p.anim, t, s.isLead);
+        this.drawRobot(s.x, s.y, p, t);
+        this.drawDesk(s.deskX, s.deskY, p.anim, t);
       }
-    }
-
-    for (const w of this.walkers.values()) {
-      const p = byId.get(w.agentId);
-      if (p) this.drawRobot(w.x, w.y, p, t, true);
     }
 
     if (this.selected) {
       const s = this.layout.seats.find((x) => x.agentId === this.selected);
-      const w = this.walkers.get(this.selected ?? "");
       if (s) {
         const b = this.reducedMotion ? 0 : Math.floor(t / 300) % 2;
         if (density === "mini") {
@@ -840,11 +899,9 @@ export class OfficeRenderer {
           this.px(P.accent, cx - 2, s.hitY - 5 + b, 4, 1);
           this.px(P.accent, cx - 1, s.hitY - 4 + b, 2, 1);
         } else {
-          const x = w ? w.x : s.x;
-          const y = w ? w.y : s.y;
-          this.px(P.accent, x + 21, y - 10 + b, 6, 2);
-          this.px(P.accent, x + 22, y - 8 + b, 4, 1);
-          this.px(P.accent, x + 23, y - 7 + b, 2, 1);
+          this.px(P.accent, s.x + 21, s.y - 10 + b, 6, 2);
+          this.px(P.accent, s.x + 22, s.y - 8 + b, 4, 1);
+          this.px(P.accent, s.x + 23, s.y - 7 + b, 2, 1);
         }
       }
     }
@@ -857,14 +914,13 @@ export class OfficeRenderer {
       : this.dark ? lerpColor(P.wall, P.sky, 0.35) : lerpColor(P.wall, P.sky, 0.45);
     this.px(sky, 0, 0, W, H);
     if (this.skin.id === "starship") {
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 32; i++) {
         const sx = (i * 53 + Math.floor(t / 300)) % Math.max(1, W);
         const sy = (i * 29) % Math.max(1, H - 12);
         this.px("#ffffff", sx, sy, 1, 1);
       }
     } else if (!this.dark) {
-      // subtle drifting pixel clouds in daylight
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         const cx = ((i * 97 + Math.floor(t / 400)) % (W + 30)) - 15;
         const cy = 4 + (i % 2) * 8;
         this.px("#ffffff", cx, cy, 12, 2);
@@ -897,7 +953,6 @@ export class OfficeRenderer {
       const wing = String.fromCharCode(65 + (b.index % 5));
       this.drawMiniText(wing, signX + Math.floor((signW - 3) / 2), signY + 2, P.accent);
     } else {
-      // decorative glowing bar on rooftop sign
       this.px(P.accent, signX + 4, signY + 3, signW - 8, 2);
     }
 
@@ -918,7 +973,6 @@ export class OfficeRenderer {
       const tx = b.x + Math.max(1, Math.floor((b.shaftW - textW) / 2));
       const floorLabelColor = this.dark ? lerpColor(P.trim, P.code, 0.55) : P.desk;
       this.drawMiniText(label, tx, f.y + 3, floorLabelColor);
-      // Elevator door near bottom of floor
       const doorH = Math.min(f.h - 10, b.shell === "tower" ? 10 : 16);
       const doorW = Math.min(b.shaftW - 6, b.shell === "tower" ? 8 : 10);
       if (doorH >= 6 && doorW >= 6) {
@@ -943,7 +997,7 @@ export class OfficeRenderer {
     this.px(P.trim, lobbyX + Math.floor(lobbyW / 2), gy + 3, 1, b.groundH - 3);
   }
 
-  private drawZone(z: LayoutZone, zi: number, density: OfficeDensity, t: number) {
+  private drawZone(z: LayoutZone, density: OfficeDensity, t: number) {
     const P = this.palette;
     const skin = this.skin;
     const d = this.painter;
@@ -961,64 +1015,68 @@ export class OfficeRenderer {
       }
     }
 
-    // Wall
+    // Wall + skin scenery + hanging department signboard + team memory blackboard
+    const signLocalX = z.signboard.x - z.x;
+    const signLocalY = z.signboard.y - z.y;
+    const boardLocalX = z.blackboard.x - z.x;
+    const boardLocalY = z.blackboard.y - z.y;
+
     if (density === "full") {
-      this.px(P.wall, z.x, z.y, z.w, 38);
-      this.px(P.wallDark, z.x, z.y + 36, z.w, 8);
-      this.px(P.trim, z.x, z.y + 44, z.w, 2);
-      if (z.hasDivider) this.px(P.trim, z.x, z.y + topH, 1, z.h - topH);
+      this.px(P.wall, z.x, z.y, z.w, topH - 10);
+      this.px(P.wallDark, z.x, z.y + topH - 10, z.w, 8);
+      this.px(P.trim, z.x, z.y + topH - 2, z.w, 2);
+      if (z.hasDivider) {
+        this.px(P.wallDark, z.x - 1, z.y, 1, topH);
+        this.px(P.trim, z.x, z.y, 1, z.h);
+      }
+
       this.ctx.save();
       this.ctx.translate(z.x, z.y);
-      [14, 104].forEach((wx, i) => skin.window(d, P, wx, t, i));
-      skin.centerpiece(d, P, 58, t);
+      // Left window
+      skin.window(d, P, 12, t, 0);
+      // Extra decorative window / wall centerpiece on wide stretched rooms without colliding with plaque or blackboard
+      if (signLocalX >= 96) {
+        skin.centerpiece(d, P, 54, t);
+      }
+      const rightMidStart = signLocalX + z.signboard.w + 10;
+      if (boardLocalX - rightMidStart >= 38) {
+        skin.window(d, P, rightMidStart + Math.floor((boardLocalX - rightMidStart - 30) / 2), t, 1);
+      }
+      // Hanging department signboard (centered)
+      skin.signboard(d, P, signLocalX, signLocalY, z.signboard.w, z.signboard.h, t);
+      // Team memory blackboard (right wall)
+      skin.blackboard(d, P, boardLocalX, boardLocalY, z.blackboard.w, z.blackboard.h, t);
+      // Corner floor prop (top-right floor corner)
       skin.corner(d, P, z.w - 14, topH + 4, t);
       this.ctx.restore();
     } else if (density === "compact") {
-      this.px(P.wall, z.x, z.y, z.w, 19);
-      this.px(P.wallDark, z.x, z.y + 18, z.w, 4);
-      this.px(P.trim, z.x, z.y + 22, z.w, 2);
-      if (z.hasDivider) this.px(P.trim, z.x, z.y + topH, 1, z.h - topH);
+      this.px(P.wall, z.x, z.y, z.w, topH - 6);
+      this.px(P.wallDark, z.x, z.y + topH - 6, z.w, 4);
+      this.px(P.trim, z.x, z.y + topH - 2, z.w, 2);
+      if (z.hasDivider) this.px(P.trim, z.x, z.y, 1, z.h);
+
       this.ctx.save();
       this.ctx.translate(z.x, z.y);
+      // Scaled window on left + full-crisp signboard & blackboard in zone coordinates
+      this.ctx.save();
       this.ctx.scale(0.5, 0.5);
-      const scaledW = z.w * 2;
-      skin.window(d, P, 14, t, 0);
-      if (scaledW >= 180) skin.centerpiece(d, P, Math.round(scaledW / 2 - 16), t);
-      if (scaledW >= 240) skin.window(d, P, scaledW - 50, t, 1);
-      skin.corner(d, P, scaledW - 16, topH * 2 + 4, t);
+      skin.window(d, P, 8, t, 0);
+      skin.corner(d, P, z.w * 2 - 14, topH * 2 + 4, t);
+      this.ctx.restore();
+      skin.signboard(d, P, signLocalX, signLocalY, z.signboard.w, z.signboard.h, t);
+      skin.blackboard(d, P, boardLocalX, boardLocalY, z.blackboard.w, z.blackboard.h, t);
       this.ctx.restore();
     } else {
       this.px(P.wall, z.x, z.y, z.w, topH - 2);
       this.px(P.wallDark, z.x, z.y + topH - 2, z.w, 1);
       this.px(P.trim, z.x, z.y + topH - 1, z.w, 1);
-      if (z.hasDivider) this.px(P.trim, z.x, z.y + topH, 1, z.h - topH);
-    }
+      if (z.hasDivider) this.px(P.trim, z.x, z.y, 1, z.h);
 
-    // Lead rug
-    const lead = this.layout.seats.find((s) => s.isLead && s.zone === zi);
-    if (lead) {
-      if (density === "full") {
-        const rx = lead.deskX - 8, ry = lead.deskY - 22, rw = 56, rh = 40;
-        this.px(P.rug, rx, ry, rw, rh);
-        for (let i = 0; i < rw; i++) {
-          const c = lerpColor(skin.leadOutline[0], skin.leadOutline[1], i / (rw - 1));
-          this.px(c, rx + i, ry - 3, 1, 3);
-          this.px(c, rx + i, ry + rh, 1, 3);
-        }
-        for (let j = -3; j < rh + 3; j++) {
-          const frac = (j + 3) / (rh + 5);
-          this.px(lerpColor(skin.leadOutline[0], skin.leadOutline[1], frac * 0.5), rx - 3, ry + j, 3, 1);
-          this.px(lerpColor(skin.leadOutline[0], skin.leadOutline[1], 0.5 + frac * 0.5), rx + rw, ry + j, 3, 1);
-        }
-      } else if (density === "compact") {
-        const rx = lead.deskX - 5, ry = lead.deskY - 12, rw = lead.deskW + 10, rh = 22;
-        this.px(skin.leadOutline[0], rx - 1, ry - 1, rw + 2, rh + 2);
-        this.px(P.rug, rx, ry, rw, rh);
-      } else {
-        const rx = lead.deskX - 2, ry = lead.deskY - 8, rw = lead.deskW + 4, rh = 13;
-        this.px(skin.leadOutline[0], rx - 1, ry - 1, rw + 2, rh + 2);
-        this.px(P.rug, rx, ry, rw, rh);
-      }
+      this.ctx.save();
+      this.ctx.translate(z.x, z.y);
+      skin.signboard(d, P, signLocalX, signLocalY, z.signboard.w, z.signboard.h, t);
+      skin.blackboard(d, P, boardLocalX, boardLocalY, z.blackboard.w, z.blackboard.h, t);
+      this.ctx.restore();
     }
   }
 
@@ -1039,35 +1097,29 @@ export class OfficeRenderer {
     this.ctx.save();
     this.ctx.translate(s.deskX, s.deskY);
     this.ctx.scale(0.5, 0.5);
-    this.drawDesk(0, 0, p.anim, t, s.isLead);
+    this.drawDesk(0, 0, p.anim, t);
     this.ctx.restore();
   }
 
   private drawMiniSeat(s: Seat, p: OfficePerson, t: number) {
     const P = this.palette;
-    const pal = modelFamilyColors(p.eye);
-    const resting = p.anim === "paused";
     const working = p.anim === "working";
+    const resting = p.anim === "paused";
     const blink = !this.reducedMotion && Math.floor(t / 450 + s.deskX) % 2 === 1;
 
-    // Mini character (8×7)
+    // Chair behind the mini sprite
+    this.px(P.chair, s.deskX + 2, s.deskY - 6, Math.max(6, s.deskW - 4), 6);
+
+    // Render the exact same authentic model pixel sprite (Gemini 4-color star,
+    // DeepSeek whale, Claude coral, etc.) used in room/compact views so tower
+    // and campus buildings always match room details 1:1.
     this.ctx.save();
-    if (resting) this.ctx.globalAlpha = 0.45;
-    this.px(pal.main, s.x + 1, s.y, 6, 5);
-    this.px(pal.shade, s.x + 2, s.y + 5, 4, 2);
-    this.px(pal.eye, s.x + 2, s.y + 2, 1, 1);
-    this.px(pal.eye, s.x + 5, s.y + 2, 1, 1);
-    if (s.isLead) {
-      this.px(this.skin.leadOutline[0], s.x + 2, s.y - 2, 4, 2);
-    } else if (this.skin.id === "court") {
-      this.px("#1B1714", s.x, s.y - 1, 8, 1);
-      this.px("#1B1714", s.x + 2, s.y - 2, 4, 1);
-    } else if (this.skin.id === "starship") {
-      this.px(P.accent, s.x + 6, s.y - 2, 1, 2);
-    }
+    this.ctx.translate(s.x, s.y);
+    this.ctx.scale(MINI_SPRITE_SCALE, MINI_SPRITE_SCALE);
+    this.drawRobot(0, 0, p, t);
     this.ctx.restore();
 
-    // Mini desk & status-colored monitor
+    // Mini desk & status-colored monitor in front of the seated sprite
     let screen = P.screenIdle;
     if (working) screen = blink ? P.screenOn : P.code;
     else if (p.anim === "thinking") screen = "#D9A441";
@@ -1080,56 +1132,24 @@ export class OfficeRenderer {
     this.px(P.desk, s.deskX, s.deskY + 2, s.deskW, 2);
   }
 
-  private drawRobot(x: number, y: number, p: OfficeSnapshot["people"][number], t: number, walking = false) {
+  private drawRobot(x: number, y: number, p: OfficeSnapshot["people"][number], t: number) {
     const frame = this.reducedMotion ? 0 : Math.floor(t / FRAME_MS);
-    const action = walking ? "walk_to_lead" : p.anim;
     let top = SPRITE_HEIGHT;
-    for (const [dx, dy, w, h, color] of characterFrame(p.eye, action, frame)) {
+    for (const [dx, dy, w, h, color] of characterFrame(p.eye, p.anim, frame)) {
       this.px(color, x + dx, y + dy, w, h);
       if (dy < top) top = dy;
     }
-    this.skin.headwear?.(this.painter, this.palette, x + SPRITE_WIDTH / 2, y + top, t, p.isLead);
+    this.skin.headwear?.(this.painter, this.palette, x + SPRITE_WIDTH / 2, y + top, t, false);
   }
 
-  private drawDesk(dx: number, dy: number, anim: PixelAction, t: number, isLead: boolean) {
+  private drawDesk(dx: number, dy: number, anim: PixelAction, t: number) {
     const P = this.palette;
-    const w = isLead ? 40 : 34;
+    const w = 34;
     this.px(P.deskTop, dx, dy, w, 4);
     this.px(P.desk, dx, dy + 4, w, 7);
     this.px(P.deskLeg, dx, dy + 10, w, 1);
     this.px(P.deskLeg, dx + 1, dy + 11, 3, 3);
     this.px(P.deskLeg, dx + w - 4, dy + 11, 3, 3);
-    this.skin.deskProps(this.painter, P, dx, dy, anim, t, isLead);
-  }
-
-  private stepWalkers(dt: number) {
-    for (const [id, w] of this.walkers) {
-      let budget = dt * 0.05;
-      while (budget > 0 && w.i < w.path.length) {
-        const [tx, ty] = w.path[w.i]!;
-        const dx = tx - w.x;
-        const dy = ty - w.y;
-        const d = Math.hypot(dx, dy);
-        if (d <= budget) {
-          w.x = tx;
-          w.y = ty;
-          w.i++;
-          budget -= d;
-        } else {
-          w.x += (dx / d) * budget;
-          w.y += (dy / d) * budget;
-          budget = 0;
-        }
-      }
-      if (w.i >= w.path.length) {
-        if (w.back) this.walkers.delete(id);
-        else {
-          // walk back to the seat
-          w.path = [...w.path].reverse();
-          w.i = 1;
-          w.back = true;
-        }
-      }
-    }
+    this.skin.deskProps(this.painter, P, dx, dy, anim, t, false);
   }
 }

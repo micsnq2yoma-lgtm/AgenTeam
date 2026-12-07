@@ -247,7 +247,7 @@
     "cancel": "取消"
   },
   "teamOffice": {
-    "title": "团队总览",
+    "title": "智能体总览",
     "legend": "状态说明",
     "skinSwitcherLabel": "切换场景皮肤",
     "skinSaveFailed": "切换皮肤失败：{{message}}",
@@ -260,38 +260,38 @@
     },
     "more": "+{{count}}",
     "tiers": {
-      "room": "一间办公室",
-      "dense": "密排办公室",
-      "floors": "多层办公室",
-      "tower": "办公楼",
+      "room": "单层办公区",
+      "dense": "紧凑办公区",
+      "floors": "多层办公楼",
+      "tower": "高层办公楼",
       "campus": "办公园区"
     },
     "backToOverview": "返回全景",
     "zoomDepartment": "放大查看「{{project}}」",
+    "memoryBoard": "团队记忆",
+    "memoryBoardOf": "查看「{{project}}」团队记忆",
+    "closeMemoryBoard": "关闭",
     "emptyTitle": "还没有团队",
-    "emptyDescription": "新建一个团队后，它的员工会在这里上班。",
+    "emptyDescription": "新建一个团队后，它的智能体会在这里上班。",
     "skins": {
       "office": {
         "name": "现代办公室",
-        "description": "项目部、工位和电脑，默认的团队形象。",
-        "summary": "{{projects}} 个项目部 · {{employees}} 名员工 · {{working}} 名工作中",
-        "lead": "助理 · {{name}}",
-        "hire": "新员工",
-        "hireIn": "在「{{project}}」添加新员工"
+        "description": "部门挂牌、记忆黑板与工位电脑，默认的团队形象。",
+        "summary": "{{projects}} 个团队 · {{employees}} 个智能体 · {{working}} 个工作中",
+        "hire": "新建智能体",
+        "hireIn": "在「{{project}}」新建智能体"
       },
       "court": {
         "name": "朝堂",
-        "description": "红墙金匾、案几奏折，助理是丞相，员工戴乌纱帽上朝。",
+        "description": "红墙金匾、记事黑板与案几奏折，智能体戴乌纱帽当值。",
         "summary": "{{projects}} 个衙门 · {{employees}} 位官员 · {{working}} 位当值",
-        "lead": "丞相 · {{name}}",
         "hire": "招贤",
         "hireIn": "为「{{project}}」招贤纳士"
       },
       "starship": {
         "name": "星舰",
-        "description": "舷窗外星河流动，助理是舰长，员工戴通讯耳机执勤。",
+        "description": "舷窗外星河流动、舱壁铭牌与战术黑板，智能体戴通讯耳机执勤。",
         "summary": "{{projects}} 个舱段 · {{employees}} 名舰员 · {{working}} 名执勤中",
-        "lead": "舰长 · {{name}}",
         "hire": "招募",
         "hireIn": "为「{{project}}」招募舰员"
       }
