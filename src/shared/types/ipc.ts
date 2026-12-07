@@ -33,7 +33,7 @@ export interface SendMessagePayload {
   /** Stable session birth origin, present only when this send materializes a new session. */
   birthOrigin?: SessionOrigin;
   /** Permission mode to use for this message */
-  permissionMode?: 'auto' | 'plan' | 'fullAgency' | 'custom';
+  permissionMode?: 'auto' | 'smartAuto' | 'plan' | 'fullAgency' | 'custom';
   /** Background-agent permission policy (#264); echoed from global AppConfig. */
   backgroundAgentPermissionMode?: 'inherit' | 'fullAgency';
   /** Provider environment variables (baseUrl, apiKey, authType) for third-party providers */

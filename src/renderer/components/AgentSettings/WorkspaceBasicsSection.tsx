@@ -59,7 +59,7 @@ interface WorkspaceBasicsSectionProps {
 }
 
 function permissionText(mode: string | null | undefined, t: TFunction<'settings'>): PermissionModeMenuItem {
-  const value = mode === 'fullAgency' || mode === 'auto' || mode === 'plan' ? mode : 'plan';
+  const value = mode === 'fullAgency' || mode === 'smartAuto' || mode === 'auto' || mode === 'plan' ? mode : 'plan';
   const icon = PERMISSION_MODES.find(item => item.value === value)?.icon;
   return {
     value,
@@ -637,6 +637,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           <span className="flex items-center gap-1.5">
             <PermissionModeIcon
               value={permissionMode.value}
+              runtime={currentRuntime}
               fallback={permissionMode.icon}
               className="h-4 w-4 shrink-0"
             />
@@ -655,6 +656,7 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           <PermissionModeMenuContent
             items={permissionModeChoices.filter(mode => !('hidden' in mode && mode.hidden))}
             selectedValue={permissionMode.value}
+            runtime={currentRuntime}
             header={tChat('input.permissionModeHeader')}
             onSelect={handlePermissionSelect}
           />

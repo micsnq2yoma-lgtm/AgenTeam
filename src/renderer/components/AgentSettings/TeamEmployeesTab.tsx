@@ -74,6 +74,7 @@ const PERMISSION_OPTIONS = [
   { value: '', labelKey: 'agentSettings.employees.inheritTeam' },
   { value: 'plan', labelKey: 'agentSettings.permission.plan' },
   { value: 'auto', labelKey: 'agentSettings.permission.auto' },
+  { value: 'smartAuto', labelKey: 'agentSettings.permission.smartAuto' },
   { value: 'fullAgency', labelKey: 'agentSettings.permission.fullAgency' },
 ] as const;
 
@@ -626,7 +627,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               const modelSummary = [runtimeLabel, formattedModel, emp.defaultTarget?.reasoningEffort]
                 .filter(Boolean)
                 .join(' · ');
-              const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'fullAgency'
+              const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'smartAuto' || emp.permissionMode === 'fullAgency'
                 ? t(`agentSettings.permission.${emp.permissionMode}`)
                 : emp.permissionMode || t('agentSettings.employees.inheritTeam');
 

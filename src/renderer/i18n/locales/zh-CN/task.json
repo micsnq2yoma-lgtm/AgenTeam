@@ -626,11 +626,13 @@
         "default": "每次工具调用都需要确认",
         "plan": "规划模式，只读不执行",
         "acceptEdits": "自动接受文件编辑，其他需确认",
+        "auto": "由 Claude Code 自动判断工具权限",
         "bypassPermissions": "跳过所有权限确认",
         "dontAsk": "不弹出权限确认，未授权操作直接拒绝"
       },
       "builtin": {
         "auto": "默认模式，工具按需申请权限",
+        "smartAuto": "自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认",
         "plan": "规划模式，只读不执行",
         "fullAgency": "跳过所有权限确认（Cron 任务默认）",
         "custom": "用户自定义的权限规则"

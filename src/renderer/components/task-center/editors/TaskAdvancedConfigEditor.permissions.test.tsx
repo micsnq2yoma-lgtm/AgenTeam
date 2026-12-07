@@ -50,33 +50,32 @@ describe('Task Codex permissions', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('offers only native presets for the external CLI', () => {
+  it('offers the unified four presets for the external CLI', () => {
     const setPermissionMode = renderSource('system-cli');
     openPermissions();
+    expect(screen.getByRole('button', { name: /^规划模式/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^请求批准/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^完全自主/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^规划模式/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Suggest/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^智能批准/ }));
     expect(setPermissionMode).toHaveBeenCalledWith('full-auto');
   });
 
-  it('displays historical read-only task truthfully without adding a fourth selectable preset', () => {
+  it('displays read-only suggest task with unified 规划模式 label', () => {
     renderSource('system-cli', 'suggest');
     const trigger = openPermissions();
     expect(trigger).toHaveTextContent('规划模式');
-    expect(trigger).toHaveTextContent('只读');
     expect(trigger).not.toHaveTextContent('Suggest');
     expect(trigger).not.toHaveTextContent('最大权限');
-    expect(screen.queryByRole('button', { name: /^规划模式/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^规划模式/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^请求批准/ })).toBeInTheDocument();
   });
 
   it.each([
-    ['builtin', ['请求批准', '规划模式', '完全自主', '自定义']],
-    ['antigravity', ['请求批准', '智能批准', '完全自主']],
-    ['claude-code', ['请求批准', '完全自主', '拒绝未授权']],
-    ['codex', ['请求批准', '智能批准', '完全自主']],
+    ['builtin', ['规划模式', '请求批准', '智能批准', '完全自主']],
+    ['antigravity', ['规划模式', '请求批准', '智能批准', '完全自主']],
+    ['claude-code', ['规划模式', '请求批准', '智能批准', '完全自主']],
+    ['codex', ['规划模式', '请求批准', '智能批准', '完全自主']],
   ] as const)('renders unified Chinese labels without duplicates for %s', (runtime, expectedPrefixes) => {
     render(<TaskAdvancedConfigEditor runtime={runtime} runtimeConfig={runtime === 'codex' ? { source: 'system-cli' } : undefined}
       setRuntime={vi.fn()} setProviderId={vi.fn()} setModel={vi.fn()} setRuntimeConfig={vi.fn()}

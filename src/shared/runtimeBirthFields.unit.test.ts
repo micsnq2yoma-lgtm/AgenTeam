@@ -27,10 +27,17 @@ describe('getDefaultNewSessionPermissionMode', () => {
     expect(getDefaultNewSessionPermissionMode('claude-code', 'auto')).toBe('manual');
   });
 
+  it('maps global smartAuto preference to each runtime smart-approval equivalent', () => {
+    expect(getDefaultNewSessionPermissionMode('builtin', 'smartAuto')).toBe('smartAuto');
+    expect(getDefaultNewSessionPermissionMode('claude-code', 'smartAuto')).toBe('auto');
+    expect(getDefaultNewSessionPermissionMode('codex', 'smartAuto')).toBe('full-auto');
+    expect(getDefaultNewSessionPermissionMode('antigravity', 'smartAuto')).toBe('auto');
+  });
+
   it('maps global plan preference to plan or the strictest visible mode per runtime', () => {
     expect(getDefaultNewSessionPermissionMode('builtin', 'plan')).toBe('plan');
     expect(getDefaultNewSessionPermissionMode('claude-code', 'plan')).toBe('plan');
-    expect(getDefaultNewSessionPermissionMode('codex', 'plan')).toBe('auto-edit');
+    expect(getDefaultNewSessionPermissionMode('codex', 'plan')).toBe('suggest');
     expect(getDefaultNewSessionPermissionMode('antigravity', 'plan')).toBe('plan');
   });
 });
@@ -56,13 +63,18 @@ describe('mapPermissionModeAcrossRuntimes', () => {
   });
 
   it('preserves plan, ask-approval, and auto-approve semantics across runtimes', () => {
-    expect(mapPermissionModeAcrossRuntimes('plan', 'codex')).toBe('auto-edit');
+    expect(mapPermissionModeAcrossRuntimes('plan', 'codex')).toBe('suggest');
+    expect(mapPermissionModeAcrossRuntimes('suggest', 'builtin')).toBe('plan');
     expect(mapPermissionModeAcrossRuntimes('plan', 'antigravity')).toBe('plan');
     expect(mapPermissionModeAcrossRuntimes('plan', 'claude-code')).toBe('plan');
 
     expect(mapPermissionModeAcrossRuntimes('auto-edit', 'antigravity')).toBe('accept-edits');
     expect(mapPermissionModeAcrossRuntimes('accept-edits', 'codex')).toBe('auto-edit');
     expect(mapPermissionModeAcrossRuntimes('full-auto', 'antigravity')).toBe('auto');
+    expect(mapPermissionModeAcrossRuntimes('full-auto', 'builtin')).toBe('smartAuto');
+    expect(mapPermissionModeAcrossRuntimes('smartAuto', 'codex')).toBe('full-auto');
+    expect(mapPermissionModeAcrossRuntimes('smartAuto', 'claude-code')).toBe('auto');
+    expect(mapPermissionModeAcrossRuntimes('smartAuto', 'antigravity')).toBe('auto');
     expect(mapPermissionModeAcrossRuntimes('auto', 'codex')).toBe('full-auto');
     expect(mapPermissionModeAcrossRuntimes('acceptEdits', 'builtin')).toBe('auto');
   });

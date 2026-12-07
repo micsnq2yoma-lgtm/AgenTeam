@@ -404,7 +404,7 @@ describe('SimpleChatInput send paths', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('uses stable line icons for the three builtin permission modes', async () => {
+  it('uses stable line icons for the four builtin permission modes', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     renderInput({
@@ -414,13 +414,14 @@ describe('SimpleChatInput send paths', () => {
     });
 
     const modeButton = screen.getByTitle('切换执行模式');
-    expect(modeButton.querySelector('.app-icon-lock-open')).toBeInTheDocument();
+    expect(modeButton.querySelector('.app-icon-zap')).toBeInTheDocument();
 
     await user.click(modeButton);
 
+    expect(document.querySelector('.app-icon-clipboard-list')).toBeInTheDocument();
+    expect(document.querySelector('.app-icon-hand')).toBeInTheDocument();
     expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
-    expect(document.querySelector('.app-icon-eye')).toBeInTheDocument();
-    expect(document.querySelectorAll('.app-icon-lock-open')).toHaveLength(2);
+    expect(document.querySelectorAll('.app-icon-zap')).toHaveLength(2);
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
   });
 
@@ -429,13 +430,13 @@ describe('SimpleChatInput send paths', () => {
       name: 'Claude Code',
       runtime: 'claude-code' as const,
       modes: CC_PERMISSION_MODES,
-      expectedIcons: ['file-edit', 'lock-open', 'ban'],
+      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'zap'],
     },
     {
       name: 'Codex',
       runtime: 'codex' as const,
       modes: CODEX_PERMISSION_MODES,
-      expectedIcons: ['file-edit', 'shield-check', 'lock-open'],
+      expectedIcons: ['clipboard-list', 'hand', 'shield-check', 'zap'],
     },
   ])('maps $name permission boundaries to the shared line icon vocabulary', async ({ runtime, modes, expectedIcons }) => {
     await i18n.changeLanguage('zh-CN');
@@ -450,20 +451,22 @@ describe('SimpleChatInput send paths', () => {
     if (runtime === 'claude-code') {
       expect(screen.queryByText('Manual')).not.toBeInTheDocument();
       expect(screen.queryByText('行动')).not.toBeInTheDocument();
-      expect(screen.queryByText('规划模式')).not.toBeInTheDocument();
       expect(screen.queryByText('Accept Edits')).not.toBeInTheDocument();
       expect(screen.queryByText('Bypass Permissions')).not.toBeInTheDocument();
       expect(screen.queryByText("Don't Ask")).not.toBeInTheDocument();
+      expect(screen.queryByText('拒绝未授权')).not.toBeInTheDocument();
+      expect(screen.getAllByText('规划模式')).toHaveLength(2);
+      expect(screen.getByText('请求批准')).toBeInTheDocument();
+      expect(screen.getByText('智能批准')).toBeInTheDocument();
       expect(screen.getByText('完全自主')).toBeInTheDocument();
-      expect(screen.getByText('拒绝未授权')).toBeInTheDocument();
     }
   });
 
   it('cycles Claude Code choices without returning to hidden modes', () => {
     const onPermissionModeChange = vi.fn();
-    renderInput({ runtime: 'claude-code', runtimePermissionModes: CC_PERMISSION_MODES, permissionMode: 'dontAsk' as PermissionMode, onPermissionModeChange });
+    renderInput({ runtime: 'claude-code', runtimePermissionModes: CC_PERMISSION_MODES, permissionMode: 'bypassPermissions' as PermissionMode, onPermissionModeChange });
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab', shiftKey: true });
-    expect(onPermissionModeChange).toHaveBeenCalledWith('acceptEdits');
+    expect(onPermissionModeChange).toHaveBeenCalledWith('plan');
   });
 
   it('keeps the English launcher permission label on one line and exposes its full name', async () => {
@@ -514,10 +517,10 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.getByTitle('切换执行模式')).toHaveTextContent('请求批准');
     const visibleChoices = ANTIGRAVITY_PERMISSION_MODES.filter(mode => !mode.hidden);
     expect(visibleChoices.map(mode => mode.value)).toEqual([
+      'plan',
       'accept-edits',
       'auto',
       'dangerously-skip-permissions',
-      'plan',
     ]);
     for (const choice of visibleChoices) {
       await user.click(screen.getByTitle('切换执行模式'));
@@ -529,7 +532,7 @@ describe('SimpleChatInput send paths', () => {
     }
   });
 
-  it('offers native Codex three choices and keeps the legacy read-only caption truthful', async () => {
+  it('offers native Codex four unified choices including read-only plan mode', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     const onPermissionModeChange = vi.fn();
@@ -539,7 +542,7 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.getByText('请求批准')).toBeInTheDocument();
     expect(screen.getByText('完全自主')).toBeInTheDocument();
     expect(screen.queryByText('Suggest')).not.toBeInTheDocument();
-    expect(screen.getAllByText('规划模式')).toHaveLength(1);
+    expect(screen.getAllByText('规划模式')).toHaveLength(2);
     await user.click(screen.getByText('智能批准'));
     expect(onPermissionModeChange).toHaveBeenCalledWith('full-auto');
   });
@@ -551,7 +554,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'zh-CN' as const,
       triggerTitle: '切换执行模式',
-      expected: [['auto', '请求批准'], ['plan', '规划模式'], ['fullAgency', '完全自主']],
+      expected: [['plan', '规划模式'], ['auto', '请求批准'], ['smartAuto', '智能批准'], ['fullAgency', '完全自主']],
     },
     {
       runtime: 'builtin' as const,
@@ -559,7 +562,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'en-US' as const,
       triggerTitle: 'Switch execution mode',
-      expected: [['auto', 'Ask'], ['plan', 'Plan'], ['fullAgency', 'Full Auto']],
+      expected: [['plan', 'Plan'], ['auto', 'Ask'], ['smartAuto', 'Auto'], ['fullAgency', 'Full Auto']],
     },
     {
       runtime: 'antigravity' as const,
@@ -567,7 +570,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'zh-CN' as const,
       triggerTitle: '切换执行模式',
-      expected: [['accept-edits', '请求批准'], ['auto', '智能批准'], ['dangerously-skip-permissions', '完全自主']],
+      expected: [['plan', '规划模式'], ['accept-edits', '请求批准'], ['auto', '智能批准'], ['dangerously-skip-permissions', '完全自主']],
     },
     {
       runtime: 'antigravity' as const,
@@ -575,7 +578,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'en-US' as const,
       triggerTitle: 'Switch execution mode',
-      expected: [['accept-edits', 'Ask'], ['auto', 'Auto'], ['dangerously-skip-permissions', 'Full Auto']],
+      expected: [['plan', 'Plan'], ['accept-edits', 'Ask'], ['auto', 'Auto'], ['dangerously-skip-permissions', 'Full Auto']],
     },
     {
       runtime: 'claude-code' as const,
@@ -583,7 +586,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'zh-CN' as const,
       triggerTitle: '切换执行模式',
-      expected: [['acceptEdits', '请求批准'], ['bypassPermissions', '完全自主'], ['dontAsk', '拒绝未授权']],
+      expected: [['plan', '规划模式'], ['acceptEdits', '请求批准'], ['auto', '智能批准'], ['bypassPermissions', '完全自主']],
     },
     {
       runtime: 'claude-code' as const,
@@ -591,7 +594,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'plan',
       locale: 'en-US' as const,
       triggerTitle: 'Switch execution mode',
-      expected: [['acceptEdits', 'Ask'], ['bypassPermissions', 'Full Auto'], ['dontAsk', "Don't Ask"]],
+      expected: [['plan', 'Plan'], ['acceptEdits', 'Ask'], ['auto', 'Auto'], ['bypassPermissions', 'Full Auto']],
     },
     {
       runtime: 'codex' as const,
@@ -599,7 +602,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'suggest',
       locale: 'zh-CN' as const,
       triggerTitle: '切换执行模式',
-      expected: [['auto-edit', '请求批准'], ['full-auto', '智能批准'], ['no-restrictions', '完全自主']],
+      expected: [['suggest', '规划模式'], ['auto-edit', '请求批准'], ['full-auto', '智能批准'], ['no-restrictions', '完全自主']],
     },
     {
       runtime: 'codex' as const,
@@ -607,7 +610,7 @@ describe('SimpleChatInput send paths', () => {
       initial: 'suggest',
       locale: 'en-US' as const,
       triggerTitle: 'Switch execution mode',
-      expected: [['auto-edit', 'Ask'], ['full-auto', 'Auto'], ['no-restrictions', 'Full Auto']],
+      expected: [['suggest', 'Plan'], ['auto-edit', 'Ask'], ['full-auto', 'Auto'], ['no-restrictions', 'Full Auto']],
     },
   ] as const)('unifies visible permission labels in $locale for $runtime while keeping native values', async ({ runtime, modes, initial, locale, triggerTitle, expected }) => {
     const language = i18n.language;

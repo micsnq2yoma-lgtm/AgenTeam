@@ -765,6 +765,24 @@ export const ListIcon = createAppIcon('list', (
     <circle cx="3.9" cy="14.25" r="1" fill="currentColor" stroke="none" />
   </>
 ));
+export const ClipboardListIcon = createAppIcon('clipboard-list', (
+  <>
+    <rect x="6.75" y="2.75" width="6.5" height="3" rx="1" />
+    <path d="M13.25 4.25h1.5a1.75 1.75 0 0 1 1.75 1.75v9.5a1.75 1.75 0 0 1-1.75 1.75h-9.5a1.75 1.75 0 0 1-1.75-1.75V6a1.75 1.75 0 0 1 1.75-1.75h1.5" />
+    <path d="M9.75 9.25h3.5" />
+    <path d="M9.75 12.75h3.5" />
+    <circle cx="7" cy="9.25" r="0.75" fill="currentColor" stroke="none" />
+    <circle cx="7" cy="12.75" r="0.75" fill="currentColor" stroke="none" />
+  </>
+));
+export const HandIcon = createAppIcon('hand', (
+  <>
+    <path d="M14.2 9.3V5.8a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4" />
+    <path d="M11.4 8.6V4.4a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4v1.4" />
+    <path d="M8.6 8.95V5.8a1.4 1.4 0 0 0-1.4-1.4 1.4 1.4 0 0 0-1.4 1.4v5.6" />
+    <path d="M14.2 7.2a1.4 1.4 0 1 1 2.8 0v4.2a5.6 5.6 0 0 1-5.6 5.6H10c-1.96 0-3.15-.6-4.19-1.64l-2.52-2.52a1.4 1.4 0 0 1 1.98-1.97L6.5 12.1" />
+  </>
+));
 export const PlayIcon = createAppIcon('play', (
   <>
     <Tint d="M6.5 4.9a1 1 0 0 1 1.5-.85l7.6 5.1a1 1 0 0 1 0 1.7l-7.6 5.1a1 1 0 0 1-1.5-.85z" />

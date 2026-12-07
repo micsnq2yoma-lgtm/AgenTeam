@@ -467,25 +467,10 @@ export interface RuntimeInfo {
 
 export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
   {
-    value: 'manual',
-    hidden: true,
-    label: 'Ask',
-    icon: '\u{1F6E1}',  // 🛡
-    description: '每次工具调用都需要确认',
-  },
-  {
-    value: 'auto',
-    label: 'Auto',
-    icon: '\u2728',      // ✨
-    description: '由 Claude Code 自动判断工具权限',
-    hidden: true,
-  },
-  {
     value: 'plan',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
     description: '规划模式，只读不执行',
-    hidden: true,
   },
   {
     value: 'acceptEdits',
@@ -494,13 +479,28 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     description: '自动接受文件编辑，其他需确认',
   },
   {
+    value: 'auto',
+    label: 'Auto',
+    icon: '\u2728',      // ✨
+    description: '由 Claude Code 自动判断工具权限',
+  },
+  {
     value: 'bypassPermissions',
     label: 'Full Auto',
     icon: '\u26A1',      // ⚡
     description: '跳过所有权限确认',
   },
+  // Legacy modes kept hidden so existing sessions remain valid without cluttering the 4-tier picker.
+  {
+    value: 'manual',
+    hidden: true,
+    label: 'Ask',
+    icon: '\u{1F6E1}',  // 🛡
+    description: '每次工具调用都需要确认',
+  },
   {
     value: 'dontAsk',
+    hidden: true,
     label: "Don't Ask",
     icon: '\u{1F6AB}',  // 🚫
     description: '不弹出权限确认，未授权操作直接拒绝',
@@ -510,12 +510,18 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
 // ─── Built-in Claude Agent SDK permission modes ───
 //
 // These mirror the `PermissionMode` string union in `src/server/agent-session.ts`
-// (`'auto' | 'plan' | 'fullAgency' | 'custom'`). Exposing them here lets
+// (`'plan' | 'auto' | 'smartAuto' | 'fullAgency' | 'custom'`). Exposing them here lets
 // `agenteam runtime describe builtin` show the same allowlist other runtimes
 // expose — otherwise the discovery flow returns an empty permissionModes list
 // for builtin and the AI caller has no way to know what values `--permissionMode`
 // accepts without reading source code.
 export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
+  {
+    value: 'plan',
+    label: 'Plan',
+    icon: '\u{1F4CB}',  // 📋
+    description: '规划模式，只读不执行',
+  },
   {
     value: 'auto',
     label: 'Ask',
@@ -523,10 +529,10 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
     description: '默认模式，工具按需申请权限',
   },
   {
-    value: 'plan',
-    label: 'Plan',
-    icon: '\u{1F4CB}',  // 📋
-    description: '规划模式，只读不执行',
+    value: 'smartAuto',
+    label: 'Auto',
+    icon: '\u2728',      // ✨
+    description: '自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认',
   },
   {
     value: 'fullAgency',
@@ -536,6 +542,7 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
   },
   {
     value: 'custom',
+    hidden: true,
     label: 'Custom',
     icon: '\u{1F527}',  // 🔧
     description: '用户自定义的权限规则',
@@ -544,17 +551,23 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
 
 export const ANTIGRAVITY_FULL_ACCESS = 'dangerously-skip-permissions';
 export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
+  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
   { value: 'accept-edits', label: '请求批准', icon: '🛡', description: '自动批准工作区内的文件编辑，终端命令仍按权限规则处理' },
   { value: 'auto', label: '智能批准', icon: '⚡', description: '自动批准文件编辑和安全命令，仅遇到不可逆操作时询问' },
   { value: ANTIGRAVITY_FULL_ACCESS, label: '完全自主', icon: '🔓', description: '无需审批即可访问文件和网络' },
   // Existing sessions retain their original native policy until the user changes it.
   { value: 'default', label: '请求批准', icon: '🛡', description: '按 Antigravity 的权限设置审批', hidden: true },
-  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
 ];
 
 // ─── Codex permission modes (pre-defined for v2) ───
 
 export const CODEX_PERMISSION_MODES: RuntimePermissionMode[] = [
+  {
+    value: 'suggest',
+    label: 'Plan',
+    icon: '\u{1F4CB}',  // 📋
+    description: '只读规划模式，仅研究信息不执行修改',
+  },
   {
     value: 'auto-edit',
     label: 'Ask',

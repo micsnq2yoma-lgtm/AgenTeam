@@ -626,11 +626,13 @@
         "default": "Confirm every tool call",
         "plan": "Planning mode; read-only and does not execute",
         "acceptEdits": "Automatically accept file edits; confirm other actions",
+        "auto": "Claude Code automatically decides tool permissions",
         "bypassPermissions": "Skip all permission confirmations",
         "dontAsk": "Never prompt for permission; deny unapproved actions"
       },
       "builtin": {
         "auto": "Default mode; tools request permission as needed",
+        "smartAuto": "Auto-approve workspace edits and safe read-only commands; ask before destructive or out-of-workspace actions",
         "plan": "Planning mode; read-only and does not execute",
         "fullAgency": "Skip all permission confirmations (Cron task default)",
         "custom": "User-defined permission rules"

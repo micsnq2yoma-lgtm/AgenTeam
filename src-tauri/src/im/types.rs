@@ -1497,7 +1497,7 @@ pub(crate) fn project_permission_for_provider(
     let trimmed = permission_mode.trim();
     match trimmed {
         "suggest" | "auto-edit" | "no-restrictions" => trimmed.to_string(),
-        "auto" => "auto-edit".to_string(),
+        "auto" | "smartAuto" => "auto-edit".to_string(),
         "plan" => "suggest".to_string(),
         "fullAgency" => "no-restrictions".to_string(),
         _ => "auto-edit".to_string(),

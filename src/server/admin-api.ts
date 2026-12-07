@@ -2629,7 +2629,7 @@ type ConfigSettableKey = typeof CONFIG_SETTABLE_KEYS[number];
 const CONFIG_SETTABLE_VALUES: Partial<Record<ConfigSettableKey, readonly unknown[]>> = {
   appearanceMode: ['system', 'light', 'dark'],
   uiLanguage: ['system', 'zh-CN', 'en-US'],
-  defaultPermissionMode: ['auto', 'plan', 'fullAgency'],
+  defaultPermissionMode: ['plan', 'auto', 'smartAuto', 'fullAgency'],
   chatSendShortcut: ['enter', 'modEnter'],
   chatQueueResponseMode: ['realtime', 'turn'],
 };

@@ -33,7 +33,7 @@ describe('canonicalPermission contract', () => {
   });
 
   it.each<[ExecutorKind, Record<CanonicalPermissionMode, string>]>([
-    ['claude-sdk', { plan: 'plan', ask: 'auto', auto: 'auto', full_access: 'fullAgency' }],
+    ['claude-sdk', { plan: 'plan', ask: 'auto', auto: 'smartAuto', full_access: 'fullAgency' }],
     ['agy-acp', { plan: 'plan', ask: 'accept-edits', auto: 'auto', full_access: ANTIGRAVITY_NATIVE_FULL_ACCESS }],
     ['managed-codex', { plan: 'suggest', ask: 'auto-edit', auto: 'full-auto', full_access: 'no-restrictions' }],
     ['system-codex', { plan: 'suggest', ask: 'auto-edit', auto: 'full-auto', full_access: 'no-restrictions' }],
@@ -45,7 +45,7 @@ describe('canonicalPermission contract', () => {
   });
 
   it('round-trips every 4-level executor losslessly between canonical and native values', () => {
-    const fourLevelExecutors: ExecutorKind[] = ['agy-acp', 'managed-codex', 'system-codex', 'claude-code'];
+    const fourLevelExecutors: ExecutorKind[] = ['claude-sdk', 'agy-acp', 'managed-codex', 'system-codex', 'claude-code'];
     for (const executor of fourLevelExecutors) {
       for (const mode of CANONICAL_PERMISSION_MODES) {
         const nativeMode = canonicalToNativePermissionMode(executor, mode);

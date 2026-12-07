@@ -68,6 +68,10 @@ describe('Agent function settings', () => {
     expect(updateConfig).toHaveBeenLastCalledWith({ defaultPermissionMode: 'auto' });
     expect(trigger).toHaveTextContent('请求批准');
     await user.click(trigger);
+    await user.click(await screen.findByRole('button', { name: '智能批准' }));
+    expect(updateConfig).toHaveBeenLastCalledWith({ defaultPermissionMode: 'smartAuto' });
+    expect(trigger).toHaveTextContent('智能批准');
+    await user.click(trigger);
     await user.click(await screen.findByRole('button', { name: '规划模式' }));
     expect(updateConfig).toHaveBeenLastCalledWith({ defaultPermissionMode: 'plan' });
     expect(trigger).toHaveTextContent('规划模式');

@@ -159,6 +159,32 @@
         "description": "Plan before executing a task."
       }
     },
+    "claudeCodePermissionModes": {
+      "plan": {
+        "label": "Plan",
+        "description": "Read-only planning mode"
+      },
+      "acceptEdits": {
+        "label": "Ask",
+        "description": "Automatically accept file edits; ask for other actions"
+      },
+      "auto": {
+        "label": "Auto",
+        "description": "Claude Code automatically decides tool permissions"
+      },
+      "bypassPermissions": {
+        "label": "Full Auto",
+        "description": "Skip all permission prompts"
+      },
+      "manual": {
+        "label": "Ask",
+        "description": "Ask before each tool call"
+      },
+      "dontAsk": {
+        "label": "Don't Ask",
+        "description": "Never prompt for permission; deny unapproved actions"
+      }
+    },
     "permissionModes": {
       "approval-required": {
         "label": "Ask",
@@ -175,6 +201,10 @@
       "auto": {
         "label": "Ask",
         "description": "Work in the project; ask before using tools"
+      },
+      "smartAuto": {
+        "label": "Auto",
+        "description": "Auto-approve workspace edits and safe read-only commands; ask before destructive or out-of-workspace actions"
       },
       "plan": {
         "label": "Plan",

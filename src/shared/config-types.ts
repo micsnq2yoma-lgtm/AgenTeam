@@ -41,7 +41,7 @@ import {
 /**
  * Permission mode for agent behavior
  */
-export type PermissionMode = 'auto' | 'plan' | 'fullAgency'
+export type PermissionMode = 'auto' | 'smartAuto' | 'plan' | 'fullAgency'
   | 'approval-required' | 'workspace-autonomous' | 'full-autonomous';
 
 /**
@@ -71,6 +71,13 @@ export const PERMISSION_MODES: {
   sdkValue: string;
 }[] = [
   {
+    value: 'plan',
+    label: '规划模式',
+    icon: '📋',
+    description: 'Agent 仅研究信息并与您讨论规划',
+    sdkValue: 'plan',
+  },
+  {
     value: 'auto',
     label: '请求批准',
     icon: '⚡',
@@ -78,11 +85,11 @@ export const PERMISSION_MODES: {
     sdkValue: 'acceptEdits',
   },
   {
-    value: 'plan',
-    label: '规划模式',
-    icon: '📋',
-    description: 'Agent 仅研究信息并与您讨论规划',
-    sdkValue: 'plan',
+    value: 'smartAuto',
+    label: '智能批准',
+    icon: '🛡',
+    description: '自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认',
+    sdkValue: 'acceptEdits',
   },
   {
     value: 'fullAgency',

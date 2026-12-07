@@ -12,8 +12,11 @@ import {
 } from './reasoningEffort';
 
 /** App-wide preferences use the Claude Agent SDK labels and storage keys. */
-export function normalizeDefaultSessionPermissionMode(mode: unknown): 'auto' | 'plan' | 'fullAgency' {
+export function normalizeDefaultSessionPermissionMode(
+  mode: unknown,
+): 'plan' | 'auto' | 'smartAuto' | 'fullAgency' {
   if (mode === 'plan') return 'plan';
+  if (mode === 'smartAuto') return 'smartAuto';
   return mode === undefined || mode === 'fullAgency' ? 'fullAgency' : 'auto';
 }
 
@@ -31,7 +34,7 @@ function planModeForRuntime(runtime: RuntimeType): string {
   switch (runtime) {
     case 'builtin': return 'plan';
     case 'claude-code': return 'plan';
-    case 'codex': return 'auto-edit';
+    case 'codex': return 'suggest';
     case 'antigravity': return 'plan';
     default: return getDefaultRuntimePermissionMode(runtime);
   }
@@ -49,8 +52,8 @@ function askApprovalModeForRuntime(runtime: RuntimeType): string {
 
 function autoApproveModeForRuntime(runtime: RuntimeType): string {
   switch (runtime) {
-    case 'builtin': return 'auto';
-    case 'claude-code': return 'acceptEdits';
+    case 'builtin': return 'smartAuto';
+    case 'claude-code': return 'auto';
     case 'codex': return 'full-auto';
     case 'antigravity': return 'auto';
     default: return getDefaultRuntimePermissionMode(runtime);
@@ -87,13 +90,14 @@ export function mapPermissionModeAcrossRuntimes(
       return planModeForRuntime(targetRuntime);
     case 'auto-edit':
     case 'accept-edits':
+    case 'acceptEdits':
     case 'manual':
     case 'default':
     case 'dontAsk':
       return askApprovalModeForRuntime(targetRuntime);
+    case 'smartAuto':
     case 'auto':
     case 'full-auto':
-    case 'acceptEdits':
       return autoApproveModeForRuntime(targetRuntime);
     default:
       return undefined;
@@ -108,6 +112,7 @@ export function getDefaultNewSessionPermissionMode(
   const normalized = normalizeDefaultSessionPermissionMode(preference);
   if (runtime === 'builtin') return normalized;
   if (normalized === 'fullAgency') return fullAutonomyModeForRuntime(runtime);
+  if (normalized === 'smartAuto') return autoApproveModeForRuntime(runtime);
   if (normalized === 'plan') return planModeForRuntime(runtime);
   return getDefaultRuntimePermissionMode(runtime);
 }

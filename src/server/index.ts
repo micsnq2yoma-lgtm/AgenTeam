@@ -655,7 +655,7 @@ import {
 import { stripHeartbeatToken } from './utils/heartbeat-response';
 import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
 
-type PermissionMode = 'auto' | 'plan' | 'fullAgency' | 'custom';
+type PermissionMode = 'auto' | 'smartAuto' | 'plan' | 'fullAgency' | 'custom';
 
 function getRuntimeSessionIdForRequest(): string {
   return getSessionEngine().getRuntimeIdentity().sessionId;
