@@ -252,9 +252,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 }, ref) {
   const { t } = useTranslation('chat');
   const isLauncherMode = mode === 'launcher';
-  const effectiveQuotaProviderId = activeProviderGroupId ?? provider?.id;
   // The subscription plan this session draws on (null for API-key and other providers).
-  const quotaProvider = subscriptionQuotaProviderFor({ runtime, providerId: effectiveQuotaProviderId });
+  // When an explicit in-place target group is active (`activeProviderGroupId`),
+  // resolve strictly from that target so switching an external-runtime session
+  // in-place to an API-key provider or another subscription does not keep
+  // showing the old runtime's quota. Otherwise pass `runtime` + fallback
+  // `provider?.id` so explicit external runtimes always win over a stale
+  // builtin default provider.
+  const explicitActiveGroupId = activeProviderGroupId?.trim() || undefined;
+  const quotaProvider = explicitActiveGroupId
+    ? subscriptionQuotaProviderFor({ providerId: explicitActiveGroupId })
+    : subscriptionQuotaProviderFor({ runtime, providerId: provider?.id });
   const isAntigravityActive =
     runtime === 'antigravity' || activeProviderGroupId === ANTIGRAVITY_CLI_PROVIDER_ID;
   // Launcher-vs-Chat minimum row count, referenced by both the auto-resize

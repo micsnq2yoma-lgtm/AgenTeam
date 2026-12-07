@@ -102,14 +102,37 @@ describe('quota presentation policy', () => {
     expect(quotaProvidersByPressure(readings, NOW)[1].windows.at(-1)?.windowKey).toBe('seven_day_opus');
   });
 
-  it('maps a session to the subscription it draws on', () => {
+  it('maps a session to the subscription it draws on and lets explicit external runtimes win over stale builtin providers', () => {
+    // Builtin / unspecified runtime resolves from providerId.
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'anthropic-sub' })).toBe('claude');
-    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code' })).toBe('claude');
-    expect(subscriptionQuotaProviderFor({ runtime: 'codex' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'claude-code-cli' })).toBe('claude');
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'codex-sub' })).toBe('codex');
-    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'deepseek' })).toBeNull();
-    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'codex-cli' })).toBe('codex');
     expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'antigravity-cli' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: 'deepseek' })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ runtime: 'builtin', providerId: null })).toBeNull();
+    expect(subscriptionQuotaProviderFor({ providerId: 'codex-sub' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ providerId: 'codex-cli' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ providerId: 'antigravity-cli' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ providerId: 'anthropic-sub' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ providerId: 'claude-code-cli' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ providerId: 'deepseek' })).toBeNull();
+
+    // Explicit external runtimes always win over any stale fallback builtin providerId.
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity', providerId: 'codex-sub' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity', providerId: 'anthropic-sub' })).toBe('antigravity');
+    expect(subscriptionQuotaProviderFor({ runtime: 'antigravity', providerId: 'deepseek' })).toBe('antigravity');
+
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex', providerId: 'antigravity-cli' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex', providerId: 'anthropic-sub' })).toBe('codex');
+    expect(subscriptionQuotaProviderFor({ runtime: 'codex', providerId: 'deepseek' })).toBe('codex');
+
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', providerId: 'codex-sub' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', providerId: 'antigravity-cli' })).toBe('claude');
+    expect(subscriptionQuotaProviderFor({ runtime: 'claude-code', providerId: 'deepseek' })).toBe('claude');
   });
 });
 

@@ -2200,6 +2200,153 @@ describe('Quota card switch-model integration', () => {
     expect(screen.queryByRole('button', { name: 'GPT-5.3 Codex' })).not.toBeInTheDocument();
     expect(await screen.findByText('定时任务运行中，暂不可切换模型')).toBeInTheDocument();
   });
+
+  it.each(['launcher', 'chat'] as const)(
+    'shows Antigravity quota instead of leaking Codex quota in %s when runtime is antigravity and fallback provider is codex-sub',
+    async (mode) => {
+      await i18n.changeLanguage('zh-CN');
+      const now = Date.now();
+      workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+        if (cmd === 'cmd_subscription_quota_state') {
+          return {
+            readings: [
+              {
+                provider: 'codex',
+                windowKey: 'codex:secondary',
+                utilization: 100,
+                resetsAt: now + 3 * 24 * 60 * 60_000,
+                status: 'rejected',
+                windowMinutes: 10_080,
+                observedAt: now - 30_000,
+                source: 'codex',
+              },
+              {
+                provider: 'antigravity',
+                windowKey: 'gemini-weekly',
+                utilization: 20,
+                resetsAt: now + 5 * 24 * 60 * 60_000,
+                status: 'allowed',
+                windowMinutes: 10_080,
+                observedAt: now - 30_000,
+                source: 'antigravity-cli',
+              },
+            ],
+          };
+        }
+        return {};
+      });
+
+      const staleCodexProvider = {
+        id: 'codex-sub',
+        name: 'Codex 订阅',
+        vendor: 'OpenAI',
+        cloudProvider: '模型官方',
+        type: 'subscription',
+        primaryModel: 'gpt-5.4-codex',
+        isBuiltin: true,
+        config: {},
+        models: [{ model: 'gpt-5.4-codex', modelName: 'GPT-5.4 Codex' }],
+      } as Provider;
+
+      renderInput({
+        mode,
+        runtime: 'antigravity',
+        provider: staleCodexProvider,
+        providers: [staleCodexProvider],
+        availableProviderIds: ['codex-sub'],
+        selectedModel: 'gemini-4-neon',
+        runtimeModels: [{ value: 'gemini-4-neon', displayName: 'Gemini 4 Neon', isDefault: true }],
+      });
+
+      const quotaTrigger = await screen.findByRole('button', { name: /查看全部订阅额度/ });
+      expect(quotaTrigger).toBeVisible();
+      expect(quotaTrigger.getAttribute('aria-label')).toContain('Antigravity');
+      expect(quotaTrigger.getAttribute('aria-label')).toContain('20%');
+      expect(quotaTrigger.getAttribute('aria-label')).not.toContain('Codex');
+    },
+  );
+
+  it('hides the quota ring when an external-runtime session switches in-place to an API-key provider', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const now = Date.now();
+    workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_subscription_quota_state') {
+        return {
+          readings: [
+            {
+              provider: 'antigravity',
+              windowKey: 'gemini-weekly',
+              utilization: 25,
+              resetsAt: now + 5 * 24 * 60 * 60_000,
+              status: 'allowed',
+              windowMinutes: 10_080,
+              observedAt: now - 30_000,
+              source: 'antigravity-cli',
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    renderInput({
+      mode: 'chat',
+      runtime: 'antigravity',
+      activeProviderGroupId: 'deepseek',
+      selectedModel: 'deepseek-chat',
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /查看全部订阅额度/ })).not.toBeInTheDocument();
+    });
+  });
+
+  it('switches the quota ring to the active target when an external-runtime session switches in-place to another CLI subscription', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const now = Date.now();
+    workspaceMocks.discovery.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_subscription_quota_state') {
+        return {
+          readings: [
+            {
+              provider: 'antigravity',
+              windowKey: 'gemini-weekly',
+              utilization: 25,
+              resetsAt: now + 5 * 24 * 60 * 60_000,
+              status: 'allowed',
+              windowMinutes: 10_080,
+              observedAt: now - 30_000,
+              source: 'antigravity-cli',
+            },
+            {
+              provider: 'claude',
+              windowKey: 'five_hour',
+              utilization: 60,
+              resetsAt: now + 2 * 60 * 60_000,
+              status: 'allowed',
+              windowMinutes: 300,
+              observedAt: now - 30_000,
+              source: 'claude-code',
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    renderInput({
+      mode: 'chat',
+      runtime: 'antigravity',
+      activeProviderGroupId: 'claude-code-cli',
+      selectedModel: 'claude-sonnet-4-6',
+    });
+
+    const claudeTrigger = await screen.findByRole('button', { name: /查看全部订阅额度/ });
+    expect(claudeTrigger).toBeVisible();
+    expect(claudeTrigger.getAttribute('aria-label')).toContain('Claude');
+    expect(claudeTrigger.getAttribute('aria-label')).toContain('60%');
+    expect(claudeTrigger.getAttribute('aria-label')).not.toContain('Antigravity');
+  });
 });
 
 describe('Mention popup auto-dismiss and compact sizing', () => {
