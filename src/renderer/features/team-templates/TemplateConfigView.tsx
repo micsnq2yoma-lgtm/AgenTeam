@@ -1,10 +1,10 @@
 /**
- * Step 2 configuration view for built-in AgenTeam templates (Req #48).
+ * Step 2 configuration view for built-in AgenTeam templates (Req #48 / #65).
  *
- * Lets the user customize team name, optional linked working directory,
- * per-member model / reasoning effort / permission / IDENTITY.md prompt,
- * optional IM bot binding (defaulting to the team lead), and collapsible
- * workflow prompts (TEAM.md + SOUL.md) before one-click creation.
+ * Minimalist single-row aligned layout: team name + optional working directory,
+ * unified agent table with fixed-width reasoning-effort & permission selectors,
+ * collapsible per-agent IDENTITY.md editor, compact 2-column Chatbot + Team
+ * Prompts bar, and clean footer actions.
  */
 
 import { useMemo, useRef, useState } from 'react';
@@ -16,7 +16,10 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
+  DocumentIcon,
+  EditIcon,
   FolderOpenIcon,
   LoaderIcon,
   MessageCircleIcon,
@@ -81,17 +84,17 @@ interface TemplateConfigViewProps {
   onChildPopoverOpenChange?: (open: boolean) => void;
 }
 
-const EFFORT_LABELS: Record<TemplateReasoningEffort, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
+const EFFORT_LABEL_KEYS: Record<TemplateReasoningEffort, string> = {
+  low: 'newAgentPanel.agenteamTemplates.config.effortLow',
+  medium: 'newAgentPanel.agenteamTemplates.config.effortMedium',
+  high: 'newAgentPanel.agenteamTemplates.config.effortHigh',
 };
 
-const PERMISSION_LABELS: Record<TemplatePermissionMode, string> = {
-  plan: 'Plan',
-  ask: 'Ask',
-  auto: 'Auto',
-  full_access: 'Full Access',
+const PERMISSION_LABEL_KEYS: Record<TemplatePermissionMode, string> = {
+  plan: 'newAgentPanel.agenteamTemplates.config.permissionPlan',
+  ask: 'newAgentPanel.agenteamTemplates.config.permissionAsk',
+  auto: 'newAgentPanel.agenteamTemplates.config.permissionAuto',
+  full_access: 'newAgentPanel.agenteamTemplates.config.permissionFullAccess',
 };
 
 function MemberModelPicker({
@@ -145,7 +148,7 @@ function MemberModelPicker({
         onClick={() => setOpen(!open)}
         aria-label={t('newAgentPanel.agenteamTemplates.config.modelAria', { name: member.name })}
         data-template-member-model-trigger={member.localId}
-        className="flex w-full items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 py-2 text-left text-xs transition-colors hover:border-[var(--ink-subtle)] disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 text-left text-xs transition-colors hover:border-[var(--ink-subtle)] disabled:cursor-not-allowed disabled:opacity-60"
       >
         {member.model ? (
           <ModelVendorIcon modelId={member.model} modelName={displayName} className="h-3.5 w-3.5 shrink-0" />
@@ -153,7 +156,7 @@ function MemberModelPicker({
         <span className={`min-w-0 flex-1 truncate ${member.model ? 'font-medium text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
           {displayName}
         </span>
-        <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       <Popover
         open={open && !disabled}
@@ -212,16 +215,10 @@ export default function TemplateConfigView({
     [apiKeys, providers, verifyStatus],
   );
 
-  const leadMember = useMemo(
-    () => draft.members.find((m) => m.imDefaultReceiver || m.roleKind === 'lead') ?? draft.members[0],
-    [draft.members],
-  );
-  const leadName = leadMember?.name.trim() || t('newAgentPanel.agenteamTemplates.config.leadFallback');
-
   const effortOptions = useMemo<SelectOption[]>(
     () => TEMPLATE_REASONING_EFFORTS.map((level) => ({
       value: level,
-      label: t('newAgentPanel.agenteamTemplates.config.effortOption', { level: EFFORT_LABELS[level] }),
+      label: t(EFFORT_LABEL_KEYS[level]),
     })),
     [t],
   );
@@ -229,7 +226,7 @@ export default function TemplateConfigView({
   const permissionOptions = useMemo<SelectOption[]>(
     () => TEMPLATE_PERMISSION_MODES.map((mode) => ({
       value: mode,
-      label: t('newAgentPanel.agenteamTemplates.config.permissionOption', { level: PERMISSION_LABELS[mode] }),
+      label: t(PERMISSION_LABEL_KEYS[mode]),
     })),
     [t],
   );
@@ -267,9 +264,17 @@ export default function TemplateConfigView({
       ...prev,
       imBinding: { kind: 'none' },
     }));
+    toggleImMenu(false);
   };
 
   const hasImBinding = draft.imBinding.kind !== 'none';
+  const imStatusLabel = draft.imBinding.kind === 'existing'
+    ? t('newAgentPanel.agenteamTemplates.config.imBoundSummary', {
+      bot: `${formatImPlatformLabel(draft.imBinding.candidate.channel, i18n.language)} · ${draft.imBinding.candidate.displayName}`,
+    })
+    : draft.imBinding.kind === 'wizard'
+      ? t('newAgentPanel.agenteamTemplates.config.imWizardPending')
+      : t('newAgentPanel.agenteamTemplates.config.imUnbound');
 
   return (
     <>
@@ -284,12 +289,9 @@ export default function TemplateConfigView({
         >
           <ChevronLeftIcon className="h-4 w-4" />
         </button>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h2 className="truncate text-base font-semibold text-[var(--ink)]">{t(template.nameKey)}</h2>
-          <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-            {t('newAgentPanel.agenteamTemplates.sectionTitle')}
-          </span>
-        </div>
+        <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[var(--ink)]">
+          {t(template.nameKey)}
+        </h2>
         <button
           type="button"
           onClick={onClose}
@@ -303,7 +305,7 @@ export default function TemplateConfigView({
 
       {/* Body */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4" data-template-config-view>
-        {/* Basic Info: Team Name + Optional Linked Work Dir */}
+        {/* Basic Info: Team Name + Working Directory */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="template-team-name" className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]">
@@ -326,7 +328,7 @@ export default function TemplateConfigView({
               }}
               placeholder={t('newAgentPanel.team.namePlaceholder')}
               spellCheck={false}
-              className={`h-10 w-full rounded-xl border bg-[var(--paper)] px-3 text-sm font-medium text-[var(--ink)] outline-none transition-colors placeholder:font-normal placeholder:text-[var(--ink-subtle)] ${
+              className={`h-9 w-full rounded-xl border bg-[var(--paper)] px-3 text-sm font-medium text-[var(--ink)] outline-none transition-colors placeholder:font-normal placeholder:text-[var(--ink-subtle)] ${
                 duplicateName
                   ? 'border-[var(--error)] focus:border-[var(--error)]'
                   : 'border-[var(--line-strong)] hover:border-[var(--ink-subtle)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)]'
@@ -340,15 +342,10 @@ export default function TemplateConfigView({
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-medium text-[var(--ink-muted)]">
-                {t('newAgentPanel.agenteamTemplates.config.linkedWorkDirLabel')}
-              </span>
-              <span className="text-[var(--ink-subtle)]">
-                {t('newAgentPanel.agenteamTemplates.config.optionalTag')}
-              </span>
-            </div>
-            <div className="flex h-10 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] pl-3 pr-2">
+            <span className="mb-1.5 block text-xs font-medium text-[var(--ink-muted)]">
+              {t('newAgentPanel.agenteamTemplates.config.linkedWorkDirLabel')}
+            </span>
+            <div className="flex h-9 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] pl-3 pr-1.5">
               <FolderOpenIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
               <span
                 className={`min-w-0 flex-1 truncate text-xs ${draft.linkedWorkDir ? 'text-[var(--ink)]' : 'text-[var(--ink-subtle)]'}`}
@@ -382,96 +379,55 @@ export default function TemplateConfigView({
           </div>
         </div>
 
-        {/* Members & Per-Member Model Parameters */}
-        <section className="space-y-2.5" aria-label={t('newAgentPanel.agenteamTemplates.config.membersTitle')}>
+        {/* Agents Table — Single-Row Aligned Controls */}
+        <section
+          className="space-y-2"
+          aria-label={t('newAgentPanel.agenteamTemplates.config.membersTitle', { count: draft.members.length })}
+        >
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-medium text-[var(--ink-muted)]">
-              {t('newAgentPanel.agenteamTemplates.config.membersTitle')}
+              {t('newAgentPanel.agenteamTemplates.config.membersTitle', { count: draft.members.length })}
             </h3>
-            <span className="text-xs text-[var(--ink-subtle)]">
-              {t('newAgentPanel.agenteamTemplates.config.memberCount', { count: draft.members.length })}
-            </span>
+            <button
+              type="button"
+              disabled={creating}
+              onClick={onAddMember}
+              data-template-add-member
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-warm-subtle)] disabled:opacity-50"
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>{t(template.addMemberButtonKey)}</span>
+            </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--paper)]">
             {draft.members.map((member) => {
               const identityExpanded = Boolean(expandedIdentityIds[member.localId]);
               const isLead = member.roleKind === 'lead';
               return (
-                <div
-                  key={member.localId}
-                  data-template-member-card={member.localId}
-                  className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5"
-                >
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-semibold ${
-                          isLead
-                            ? 'bg-[var(--accent)] text-[var(--on-accent)]'
-                            : 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                        }`}
-                      >
-                        {member.avatarBadge}
-                      </span>
-                      <input
-                        type="text"
-                        value={member.name}
-                        disabled={creating}
-                        onChange={(event) => updateMember(member.localId, { name: event.target.value })}
-                        aria-label={t('newAgentPanel.agenteamTemplates.config.memberNameAria', { role: member.roleTitle })}
-                        spellCheck={false}
-                        className="w-32 min-w-0 rounded-md border border-transparent bg-transparent px-1 py-0.5 text-sm font-semibold text-[var(--ink)] outline-none transition-colors hover:border-[var(--line)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)]"
-                      />
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                          isLead
-                            ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                            : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
-                        }`}
-                      >
-                        {member.roleTitle}
-                      </span>
-                      {member.imDefaultReceiver && (
-                        <span className="shrink-0 rounded-full bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]">
-                          {t('newAgentPanel.agenteamTemplates.config.imDefaultReceiver')}
-                        </span>
-                      )}
-                    </div>
+                <div key={member.localId} data-template-member-card={member.localId} className="px-3 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-semibold ${
+                        isLead
+                          ? 'bg-[var(--accent)] text-[var(--on-accent)]'
+                          : 'bg-[var(--paper-inset)] text-[var(--ink)]'
+                      }`}
+                    >
+                      {member.avatarBadge}
+                    </span>
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={creating}
-                        onClick={() => setExpandedIdentityIds((prev) => ({
-                          ...prev,
-                          [member.localId]: !prev[member.localId],
-                        }))}
-                        aria-expanded={identityExpanded}
-                        data-template-member-identity-toggle={member.localId}
-                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                      >
-                        <span>{t('newAgentPanel.agenteamTemplates.config.editIdentity')}</span>
-                        <ChevronDownIcon className={`h-3 w-3 transition-transform ${identityExpanded ? 'rotate-180' : ''}`} />
-                      </button>
-                      {member.removable && (
-                        <button
-                          type="button"
-                          disabled={creating}
-                          onClick={() => onRemoveMember(member.localId)}
-                          aria-label={t('newAgentPanel.agenteamTemplates.config.removeMemberAria', { name: member.name })}
-                          data-template-member-remove={member.localId}
-                          className="rounded-md p-1 text-[var(--ink-subtle)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--error)]"
-                        >
-                          <TrashIcon className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                    <input
+                      type="text"
+                      value={member.name}
+                      disabled={creating}
+                      onChange={(event) => updateMember(member.localId, { name: event.target.value })}
+                      aria-label={t('newAgentPanel.agenteamTemplates.config.memberNameAria', { role: member.roleTitle })}
+                      spellCheck={false}
+                      className="w-24 shrink-0 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-medium text-[var(--ink)] outline-none transition-colors hover:border-[var(--line)] focus:border-[var(--accent)] focus:bg-[var(--paper-elevated)]"
+                    />
 
-                  {/* Model + Reasoning Effort + Permission */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)]">
                     <MemberModelPicker
                       member={member}
                       availableProviders={availableProviders}
@@ -479,25 +435,66 @@ export default function TemplateConfigView({
                       onOpenChange={onChildPopoverOpenChange}
                       onSelect={(selection) => updateMember(member.localId, selection)}
                     />
+
                     <CustomSelect
                       value={member.reasoningEffort}
                       options={effortOptions}
                       onChange={(value) => updateMember(member.localId, { reasoningEffort: value as TemplateReasoningEffort })}
                       disabled={creating}
+                      compact
+                      popoverMinWidth={112}
                       ariaLabel={t('newAgentPanel.agenteamTemplates.config.effortAria', { name: member.name })}
-                      className="w-full"
+                      className="w-[76px] shrink-0"
                     />
+
                     <CustomSelect
                       value={member.permissionMode}
                       options={permissionOptions}
                       onChange={(value) => updateMember(member.localId, { permissionMode: value as TemplatePermissionMode })}
                       disabled={creating}
+                      compact
+                      popoverMinWidth={128}
                       ariaLabel={t('newAgentPanel.agenteamTemplates.config.permissionAria', { name: member.name })}
-                      className="w-full"
+                      className="w-[76px] shrink-0"
                     />
+
+                    <button
+                      type="button"
+                      disabled={creating}
+                      onClick={() => setExpandedIdentityIds((prev) => ({
+                        ...prev,
+                        [member.localId]: !prev[member.localId],
+                      }))}
+                      aria-expanded={identityExpanded}
+                      aria-label={t('newAgentPanel.agenteamTemplates.config.editIdentity')}
+                      title={t('newAgentPanel.agenteamTemplates.config.editIdentity')}
+                      data-template-member-identity-toggle={member.localId}
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ${
+                        identityExpanded
+                          ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
+                          : 'text-[var(--ink-subtle)] hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <EditIcon className="h-3.5 w-3.5" />
+                    </button>
+
+                    {member.removable ? (
+                      <button
+                        type="button"
+                        disabled={creating}
+                        onClick={() => onRemoveMember(member.localId)}
+                        aria-label={t('newAgentPanel.agenteamTemplates.config.removeMemberAria', { name: member.name })}
+                        title={t('newAgentPanel.agenteamTemplates.config.removeMemberAria', { name: member.name })}
+                        data-template-member-remove={member.localId}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ink-subtle)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--error)] disabled:opacity-50"
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+                    )}
                   </div>
 
-                  {/* Collapsible IDENTITY.md editor */}
                   {identityExpanded && (
                     <div className="mt-2.5 border-t border-[var(--line)] pt-2.5">
                       <textarea
@@ -514,187 +511,134 @@ export default function TemplateConfigView({
               );
             })}
           </div>
-
-          <button
-            type="button"
-            disabled={creating}
-            onClick={onAddMember}
-            data-template-add-member
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--line-strong)] bg-transparent py-2.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--paper)] hover:text-[var(--ink)] disabled:opacity-50"
-          >
-            <PlusIcon className="h-3.5 w-3.5" />
-            <span>{t(template.addMemberButtonKey)}</span>
-          </button>
         </section>
 
-        {/* IM Bot Binding Section */}
-        <section
-          className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5"
-          aria-label={t('newAgentPanel.agenteamTemplates.config.imSectionTitle')}
-          data-template-im-section
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <MessageCircleIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
-              <span className="text-sm font-medium text-[var(--ink)]">
-                {t('newAgentPanel.agenteamTemplates.config.imSectionTitle')}
-              </span>
-              <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
-                {t('newAgentPanel.agenteamTemplates.config.imDefaultTarget', { name: leadName })}
-              </span>
-            </div>
-
-            <button
-              ref={imButtonRef}
-              type="button"
-              disabled={creating}
-              onClick={() => toggleImMenu(!imMenuOpen)}
-              aria-haspopup="menu"
-              aria-expanded={imMenuOpen}
-              data-template-im-bind-button
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] disabled:opacity-50"
-            >
-              <PlusIcon className="h-3.5 w-3.5" />
-              <span>{t('newAgentPanel.agenteamTemplates.config.imBindButton')}</span>
-            </button>
-
-            <Popover
-              open={imMenuOpen && !creating}
-              onClose={() => toggleImMenu(false)}
-              anchorRef={imButtonRef}
-              placement="bottom-end"
-              className="w-72 p-1.5"
-            >
-              <div className="flex flex-col gap-0.5" data-template-im-menu>
-                {imBotCandidates.length > 0 ? (
-                  imBotCandidates.map((candidate) => {
-                    const selected = draft.imBinding.kind === 'existing'
-                      && draft.imBinding.candidate.key === candidate.key;
-                    const platformLabel = formatImPlatformLabel(candidate.channel, i18n.language);
-                    return (
-                      <button
-                        key={candidate.key}
-                        type="button"
-                        onClick={() => handleSelectExistingBot(candidate)}
-                        data-template-im-option={candidate.key}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-                          selected
-                            ? 'bg-[var(--paper-inset)] font-medium text-[var(--ink)]'
-                            : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">
-                            {platformLabel} · {candidate.displayName}
-                          </span>
-                          <span className="block truncate text-xs text-[var(--ink-subtle)]">
-                            {candidate.isIdle
-                              ? t('newAgentPanel.agenteamTemplates.config.imBotIdle')
-                              : t('newAgentPanel.agenteamTemplates.config.imBotOwner', { team: candidate.sourceTeamName })}
-                          </span>
-                        </span>
-                        {selected && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
-                      </button>
-                    );
-                  })
-                ) : (
-                  <div className="px-2.5 py-2 text-xs text-[var(--ink-subtle)]">
-                    {t('newAgentPanel.agenteamTemplates.config.imNoIdleBots')}
-                  </div>
-                )}
-                <div className="my-1 border-t border-[var(--line)]" />
-                <button
-                  type="button"
-                  onClick={handleSelectWizard}
-                  data-template-im-wizard-option
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--paper-inset)]"
-                >
-                  <PlusIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t('newAgentPanel.agenteamTemplates.config.imOpenWizard')}</span>
-                </button>
-              </div>
-            </Popover>
-          </div>
-
-          {draft.imBinding.kind === 'existing' && (
-            <div
-              className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--success)]/25 bg-[var(--success-bg)] px-3 py-2 text-xs"
-              data-template-im-selected
-            >
-              <div className="flex min-w-0 items-center gap-2 text-[var(--ink)]">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--success)]" aria-hidden="true" />
-                <span className="truncate font-medium">
-                  {t('newAgentPanel.agenteamTemplates.config.imBoundSummary', {
-                    bot: `${formatImPlatformLabel(draft.imBinding.candidate.channel, i18n.language)} · ${draft.imBinding.candidate.displayName}`,
-                    lead: leadName,
-                  })}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => toggleImMenu(true)}
-                  className="text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
-                >
-                  {t('newAgentPanel.agenteamTemplates.config.imChange')}
-                </button>
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={handleClearImBinding}
-                  className="text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--error)]"
-                >
-                  {t('newAgentPanel.agenteamTemplates.config.imUnbind')}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {draft.imBinding.kind === 'wizard' && (
-            <div
-              className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--success)]/25 bg-[var(--success-bg)] px-3 py-2 text-xs"
-              data-template-im-selected
-            >
-              <div className="flex min-w-0 items-center gap-2 text-[var(--ink)]">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--success)]" aria-hidden="true" />
-                <span className="truncate font-medium">
-                  {t('newAgentPanel.agenteamTemplates.config.imWizardPending', { lead: leadName })}
-                </span>
-              </div>
+        {/* Bottom 2-Column Compact Bar: Chatbots + Team Prompts */}
+        <div className="space-y-2.5" data-template-workflow-section>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* Chatbots */}
+            <div data-template-im-section>
               <button
+                ref={imButtonRef}
                 type="button"
                 disabled={creating}
-                onClick={handleClearImBinding}
-                className="shrink-0 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--error)]"
+                onClick={() => toggleImMenu(!imMenuOpen)}
+                aria-haspopup="menu"
+                aria-expanded={imMenuOpen}
+                data-template-im-bind-button
+                className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)] disabled:opacity-50"
               >
-                {t('newAgentPanel.agenteamTemplates.config.imUnbind')}
+                <span className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--ink)]">
+                  <MessageCircleIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                  <span>{t('newAgentPanel.agenteamTemplates.config.imSectionTitle')}</span>
+                </span>
+                <span
+                  className={`flex min-w-0 items-center gap-1.5 text-xs ${
+                    hasImBinding ? 'font-medium text-[var(--ink)]' : 'text-[var(--ink-subtle)]'
+                  }`}
+                  data-template-im-selected={hasImBinding ? '' : undefined}
+                >
+                  {hasImBinding && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--success)]" aria-hidden="true" />}
+                  <span className="truncate">{imStatusLabel}</span>
+                  <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${imMenuOpen ? 'rotate-180' : ''}`} />
+                </span>
               </button>
-            </div>
-          )}
-        </section>
 
-        {/* Collapsible Workflow Prompts (TEAM.md + SOUL.md) */}
-        <section className="rounded-xl border border-[var(--line)] bg-[var(--paper)]" data-template-workflow-section>
-          <button
-            type="button"
-            disabled={creating}
-            onClick={() => setWorkflowOpen((prev) => !prev)}
-            aria-expanded={workflowOpen}
-            data-template-workflow-toggle
-            className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--hover-bg)]"
-          >
-            <span className="text-xs font-semibold text-[var(--ink)]">
-              {t('newAgentPanel.agenteamTemplates.config.workflowTitle')}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-              <span>{t('newAgentPanel.agenteamTemplates.config.workflowPresetBadge')}</span>
-              <ChevronDownIcon className={`h-3.5 w-3.5 transition-transform ${workflowOpen ? 'rotate-180' : ''}`} />
-            </span>
-          </button>
+              <Popover
+                open={imMenuOpen && !creating}
+                onClose={() => toggleImMenu(false)}
+                anchorRef={imButtonRef}
+                placement="bottom-start"
+                className="w-72 p-1.5"
+              >
+                <div className="flex flex-col gap-0.5" data-template-im-menu>
+                  {imBotCandidates.length > 0 ? (
+                    imBotCandidates.map((candidate) => {
+                      const selected = draft.imBinding.kind === 'existing'
+                        && draft.imBinding.candidate.key === candidate.key;
+                      const platformLabel = formatImPlatformLabel(candidate.channel, i18n.language);
+                      return (
+                        <button
+                          key={candidate.key}
+                          type="button"
+                          onClick={() => handleSelectExistingBot(candidate)}
+                          data-template-im-option={candidate.key}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                            selected
+                              ? 'bg-[var(--paper-inset)] font-medium text-[var(--ink)]'
+                              : 'text-[var(--ink)] hover:bg-[var(--paper-inset)]'
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">
+                              {platformLabel} · {candidate.displayName}
+                            </span>
+                            <span className="block truncate text-xs text-[var(--ink-subtle)]">
+                              {candidate.isIdle
+                                ? t('newAgentPanel.agenteamTemplates.config.imBotIdle')
+                                : t('newAgentPanel.agenteamTemplates.config.imBotOwner', { team: candidate.sourceTeamName })}
+                            </span>
+                          </span>
+                          {selected && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div className="px-2.5 py-2 text-xs text-[var(--ink-subtle)]">
+                      {t('newAgentPanel.agenteamTemplates.config.imNoIdleBots')}
+                    </div>
+                  )}
+                  <div className="my-1 border-t border-[var(--line)]" />
+                  <button
+                    type="button"
+                    onClick={handleSelectWizard}
+                    data-template-im-wizard-option
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--paper-inset)]"
+                  >
+                    <PlusIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('newAgentPanel.agenteamTemplates.config.imOpenWizard')}</span>
+                  </button>
+                  {hasImBinding && (
+                    <button
+                      type="button"
+                      onClick={handleClearImBinding}
+                      data-template-im-unbind
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--error)]"
+                    >
+                      <CloseIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t('newAgentPanel.agenteamTemplates.config.imUnbind')}</span>
+                    </button>
+                  )}
+                </div>
+              </Popover>
+            </div>
+
+            {/* Team Prompts */}
+            <button
+              type="button"
+              disabled={creating}
+              onClick={() => setWorkflowOpen((prev) => !prev)}
+              aria-expanded={workflowOpen}
+              data-template-workflow-toggle
+              className={`flex h-10 w-full items-center justify-between gap-2 rounded-xl border px-3 text-left transition-colors disabled:opacity-50 ${
+                workflowOpen
+                  ? 'border-[var(--accent)] bg-[var(--paper-elevated)]'
+                  : 'border-[var(--line)] bg-[var(--paper)] hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)]'
+              }`}
+            >
+              <span className="flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--ink)]">
+                <DocumentIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                <span>{t('newAgentPanel.agenteamTemplates.config.workflowTitle')}</span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--ink-subtle)]">
+                <span>{t('newAgentPanel.agenteamTemplates.config.workflowEditAction')}</span>
+                <ChevronRightIcon className={`h-3 w-3 transition-transform ${workflowOpen ? 'rotate-90' : ''}`} />
+              </span>
+            </button>
+          </div>
 
           {workflowOpen && (
-            <div className="border-t border-[var(--line)] px-3.5 pb-3.5 pt-2.5">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3">
               <div className="mb-2 flex items-center gap-1">
                 {(['team', 'soul'] as const).map((tab) => {
                   const active = workflowTab === tab;
@@ -717,7 +661,7 @@ export default function TemplateConfigView({
               <textarea
                 value={workflowTab === 'team' ? draft.teamMd : draft.soulMd}
                 disabled={creating}
-                rows={7}
+                rows={6}
                 aria-label={workflowTab === 'team' ? 'TEAM.md' : 'SOUL.md'}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -729,38 +673,31 @@ export default function TemplateConfigView({
               />
             </div>
           )}
-        </section>
+        </div>
       </div>
 
       {/* Footer */}
       {error && (
         <p className="shrink-0 break-words px-6 pb-2 text-xs text-[var(--error)]" role="alert">{error}</p>
       )}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--line)] px-6 py-4">
-        <span className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
-          {hasImBinding
-            ? t('newAgentPanel.agenteamTemplates.config.footerSummaryWithIm', { count: draft.members.length })
-            : t('newAgentPanel.agenteamTemplates.config.footerSummary', { count: draft.members.length })}
-        </span>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={creating}
-            className="rounded-full px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
-          >
-            {t('newAgentPanel.template.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={onCreate}
-            disabled={!canCreate || creating}
-            className="flex items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-5 py-2 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
-          >
-            {creating ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <PlusIcon className="h-3.5 w-3.5" />}
-            <span>{t('newAgentPanel.team.createButton')}</span>
-          </button>
-        </div>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--line)] px-6 py-3.5">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={creating}
+          className="rounded-full px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
+        >
+          {t('newAgentPanel.template.cancel')}
+        </button>
+        <button
+          type="button"
+          onClick={onCreate}
+          disabled={!canCreate || creating}
+          className="flex items-center gap-1.5 rounded-full bg-[var(--button-primary-bg)] px-5 py-2 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+        >
+          {creating ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : <PlusIcon className="h-3.5 w-3.5" />}
+          <span>{t('newAgentPanel.team.createButton')}</span>
+        </button>
       </div>
     </>
   );

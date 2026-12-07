@@ -20,6 +20,7 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import { exists } from '@tauri-apps/plugin-fs';
 
 import {
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -28,8 +29,6 @@ import {
   FolderIcon,
   LoaderIcon,
   PlusIcon,
-  ShieldCheckIcon,
-  TeamIcon,
 } from '@/components/icons';
 import { track } from '@/analytics';
 import { resolveInitialHelperModel } from '@/components/HelperModelPicker';
@@ -71,6 +70,7 @@ import {
 import TemplateConfigView, {
   type TemplateConfigDraft,
 } from '@/features/team-templates/TemplateConfigView';
+import { TemplatePixelScene } from '@/features/team-templates/TemplatePixelScene';
 import WorkspaceIcon from './WorkspaceIcon';
 import WorkspaceIconGrid, { WORKSPACE_ICON_GRID_PANEL_CLASS } from './WorkspaceIconGrid';
 import {
@@ -643,7 +643,11 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     : page.view === 'team'
       ? 'detail:team'
       : `detail:template:${page.draft.templateId}`;
-  const dialogWidthClass = page.view === 'template' ? 'w-[680px]' : 'w-[540px]';
+  const dialogWidthClass = page.view === 'template'
+    ? 'w-[680px]'
+    : page.view === 'list'
+      ? 'w-[560px]'
+      : 'w-[540px]';
 
   return (
     <OverlayBackdrop onClose={creating ? undefined : onClose} className="z-[250] px-4" portal>
@@ -837,6 +841,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
 // ---------- Step 1 list page ----------
 
+type ListSelection = 'blank' | BuiltinTeamTemplate['id'];
+
 function ListPage({
   busy,
   onClose,
@@ -850,10 +856,64 @@ function ListPage({
 }) {
   const { t } = useTranslation('launcher');
   const disabled = busy !== null;
+  const defaultTemplateId: BuiltinTeamTemplate['id'] = BUILTIN_TEAM_TEMPLATES[0]?.id ?? 'project-execution';
+  const [selectedOption, setSelectedOption] = useState<ListSelection>(defaultTemplateId);
+  const [hoveredId, setHoveredId] = useState<BuiltinTeamTemplate['id'] | null>(null);
+
+  const selectionOrder = useMemo<ListSelection[]>(
+    () => ['blank', ...BUILTIN_TEAM_TEMPLATES.map((tpl) => tpl.id)],
+    [],
+  );
+
+  const selectedTemplate = useMemo(
+    () => BUILTIN_TEAM_TEMPLATES.find((tpl) => tpl.id === selectedOption) ?? null,
+    [selectedOption],
+  );
+
+  const selectedLabel = selectedOption === 'blank'
+    ? t('newAgentPanel.team.blankTeamTitle')
+    : selectedTemplate
+      ? t(selectedTemplate.nameKey)
+      : '';
+
+  const handleNext = useCallback(() => {
+    if (disabled) return;
+    if (selectedOption === 'blank') {
+      onOpenTeam();
+      return;
+    }
+    if (selectedTemplate) {
+      onOpenBuiltinTemplate(selectedTemplate);
+    }
+  }, [disabled, onOpenBuiltinTemplate, onOpenTeam, selectedOption, selectedTemplate]);
+
+  const handleRadioKeyDown = useCallback((event: React.KeyboardEvent) => {
+    if (isImeComposingEvent(event) || disabled) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      handleNext();
+      return;
+    }
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      const idx = selectionOrder.indexOf(selectedOption);
+      const next = selectionOrder[(idx + 1) % selectionOrder.length];
+      if (next) setSelectedOption(next);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const idx = selectionOrder.indexOf(selectedOption);
+      const prev = selectionOrder[(idx - 1 + selectionOrder.length) % selectionOrder.length];
+      if (prev) setSelectedOption(prev);
+    }
+  }, [disabled, handleNext, selectedOption, selectionOrder]);
+
+  const blankSelected = selectedOption === 'blank';
 
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between py-4 pl-6 pr-4">
+      <div className="flex shrink-0 items-center justify-between border-b border-[var(--line)] py-4 pl-6 pr-4">
         <h2 className="text-lg font-semibold text-[var(--ink)]">{t('newAgentPanel.team.panelTitle')}</h2>
         <button
           type="button"
@@ -865,28 +925,55 @@ function ListPage({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pb-5" data-new-agent-panel-list>
-        {/* Blank Team Entry */}
+      <div
+        role="radiogroup"
+        aria-label={t('newAgentPanel.team.panelTitle')}
+        onKeyDown={handleRadioKeyDown}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-5"
+        data-new-agent-panel-list
+      >
+        {/* Blank Team Radio Row */}
         <button
           type="button"
-          autoFocus
+          role="radio"
+          aria-checked={blankSelected}
           disabled={disabled}
-          onClick={onOpenTeam}
+          onClick={() => setSelectedOption('blank')}
+          onDoubleClick={onOpenTeam}
           data-new-agent-blank-team
-          className="flex w-full items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60"
+          className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60 ${
+            blankSelected
+              ? 'border-[var(--accent)] bg-[var(--accent-warm-subtle)] ring-2 ring-[var(--accent-warm-subtle)]'
+              : 'border-[var(--line)] bg-[var(--paper)] hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)]'
+          }`}
         >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--paper-inset)] text-[var(--ink-muted)]">
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              blankSelected
+                ? 'bg-[var(--accent)] text-[var(--on-accent)]'
+                : 'bg-[var(--paper-inset)] text-[var(--ink-muted)]'
+            }`}
+          >
             <PlusIcon className="h-4 w-4" />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">
             {t('newAgentPanel.team.blankTeamTitle')}
           </span>
-          <ChevronRightIcon className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+          <span
+            aria-hidden="true"
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+              blankSelected
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
+                : 'border-[var(--line-strong)] bg-transparent'
+            }`}
+          >
+            {blankSelected && <CheckIcon className="h-3 w-3" strokeWidth={2.5} />}
+          </span>
         </button>
 
-        {/* Built-in AgenTeam Templates */}
+        {/* Built-in AgenTeam Templates — Side-by-Side Pixel Cards */}
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
+          <div className="flex items-center justify-between px-0.5">
             <span className="text-xs font-medium text-[var(--ink-muted)]">
               {t('newAgentPanel.agenteamTemplates.sectionTitle')}
             </span>
@@ -895,48 +982,93 @@ function ListPage({
             </span>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-3">
             {BUILTIN_TEAM_TEMPLATES.map((tpl) => {
-              const isExecution = tpl.cardIcon === 'team';
+              const isSelected = selectedOption === tpl.id;
+              const isActiveScene = isSelected || hoveredId === tpl.id;
               return (
                 <button
                   key={tpl.id}
                   type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  autoFocus={tpl.id === defaultTemplateId}
                   disabled={disabled}
-                  onClick={() => onOpenBuiltinTemplate(tpl)}
+                  onClick={() => setSelectedOption(tpl.id)}
+                  onDoubleClick={() => onOpenBuiltinTemplate(tpl)}
+                  onMouseEnter={() => setHoveredId(tpl.id)}
+                  onMouseLeave={() => setHoveredId((prev) => (prev === tpl.id ? null : prev))}
                   data-agenteam-template-card={tpl.id}
-                  className="flex w-full items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3.5 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60"
+                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-default disabled:opacity-60 ${
+                    isSelected
+                      ? 'border-[var(--accent)] bg-[var(--paper-elevated)] ring-2 ring-[var(--accent-warm-subtle)]'
+                      : 'border-[var(--line)] bg-[var(--paper)] hover:border-[var(--line-strong)] hover:bg-[var(--hover-bg)]'
+                  }`}
                 >
-                  <span
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                      isExecution
-                        ? 'bg-[var(--accent-warm-subtle)] text-[var(--accent)]'
-                        : 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                    }`}
-                  >
-                    {isExecution ? <TeamIcon className="h-5 w-5" /> : <ShieldCheckIcon className="h-5 w-5" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-[var(--ink)]">
+                  {/* Full-bleed pixel animation header */}
+                  <div className="relative aspect-[128/76] w-full overflow-hidden border-b border-[var(--line)] bg-[var(--paper-inset)]">
+                    <TemplatePixelScene
+                      scene={tpl.id}
+                      active={isActiveScene}
+                      className="block h-full w-full"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`absolute right-2.5 top-2.5 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
+                        isSelected
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)] shadow-sm'
+                          : 'border-[var(--line-strong)] bg-[var(--paper-elevated)]/85'
+                      }`}
+                    >
+                      {isSelected && <CheckIcon className="h-3 w-3" strokeWidth={2.5} />}
+                    </span>
+                  </div>
+
+                  {/* Card body: title + 2 concise capability pills */}
+                  <div className="flex flex-1 flex-col gap-2 px-3.5 py-3">
+                    <span className="truncate text-sm font-semibold text-[var(--ink)]">
                       {t(tpl.nameKey)}
                     </span>
-                    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
                         {t(tpl.leadTagKey)}
                       </span>
                       <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
                         {t(tpl.memberTagKey)}
                       </span>
-                      <span className="rounded-full bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]">
-                        {t(tpl.imTagKey)}
-                      </span>
                     </span>
-                  </span>
-                  <ChevronRightIcon className="h-4 w-4 shrink-0 text-[var(--ink-subtle)]" />
+                  </div>
                 </button>
               );
             })}
           </div>
+        </div>
+      </div>
+
+      {/* Unified Footer */}
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--line)] px-6 py-3.5">
+        <span className="min-w-0 truncate text-xs text-[var(--ink-muted)]" data-new-agent-selected-summary>
+          {t('newAgentPanel.team.selectedLabel', { name: selectedLabel })}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={disabled}
+            className="rounded-full px-4 py-2 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:opacity-50"
+          >
+            {t('newAgentPanel.template.cancel')}
+          </button>
+          <button
+            type="button"
+            onClick={handleNext}
+            disabled={disabled}
+            data-new-agent-next
+            className="flex items-center gap-1 rounded-full bg-[var(--button-primary-bg)] px-5 py-2 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50"
+          >
+            <span>{t('newAgentPanel.team.nextButton')}</span>
+            <ChevronRightIcon className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </>
