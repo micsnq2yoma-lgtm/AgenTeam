@@ -89,7 +89,7 @@
     "hideArchived": "Hide archived teams",
     "archivedCount": "{{count}} archived",
     "archivedBadge": "Archived",
-    "agentSettings": "Agent settings",
+    "agentSettings": "Team Settings",
     "openFolder": "Open containing folder",
     "remove": "Remove"
   },

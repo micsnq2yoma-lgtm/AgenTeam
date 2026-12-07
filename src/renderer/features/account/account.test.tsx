@@ -110,12 +110,19 @@ describe('accountStore', () => {
 });
 
 describe('AccountEntry', () => {
-  function renderEntry(options: { expanded?: boolean; onOpenSurface?: ReturnType<typeof vi.fn> } = {}) {
+  function renderEntry(
+    options: {
+      expanded?: boolean;
+      appearance?: 'default' | 'toolbar';
+      onOpenSurface?: ReturnType<typeof vi.fn>;
+    } = {},
+  ) {
     const onOpenSurface = options.onOpenSurface ?? vi.fn();
     render(
       <ToastProvider>
         <AccountEntry
           expanded={options.expanded ?? true}
+          appearance={options.appearance}
           onOpenSurface={onOpenSurface}
         />
       </ToastProvider>,
@@ -414,5 +421,45 @@ describe('AccountEntry', () => {
       expect(screen.queryByRole('dialog', { name: '编辑资料' })).not.toBeInTheDocument();
     });
     expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
+  });
+
+  it('renders a symmetric 32x32 toolbar button without dashed border when signed out and centers a 20px round avatar when signed in', async () => {
+    const user = userEvent.setup();
+    mocks.invoke.mockResolvedValue(signedOut);
+    renderEntry({ expanded: false, appearance: 'toolbar' });
+
+    const signedOutTrigger = await screen.findByRole('button', { name: '登录' });
+    expect(signedOutTrigger).toHaveAttribute('data-global-sidebar-footer-button');
+    expect(signedOutTrigger).toHaveClass('w-8', 'h-8', 'rounded-lg', 'border');
+    expect(signedOutTrigger.querySelector('.border-dashed')).toBeNull();
+    expect(signedOutTrigger.querySelector('.app-icon-user')).toHaveClass('h-4', 'w-4');
+
+    await user.click(signedOutTrigger);
+    const loginDialog = await screen.findByRole('dialog', { name: '登录 AgenTeam 账号' });
+    expect(loginDialog).toBeInTheDocument();
+    expect(signedOutTrigger).toHaveClass('border-[var(--line-strong)]', 'bg-[var(--paper-elevated)]', 'shadow-xs');
+    await user.click(within(loginDialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '登录 AgenTeam 账号' })).not.toBeInTheDocument();
+    });
+    expect(signedOutTrigger).toHaveFocus();
+
+    // Transition to signed-in account and verify compact centered round avatar + menu focus restore.
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_hub_refresh_profile') return { ...signedIn, displayName: '鲁杰' };
+      return null;
+    });
+    act(() => mocks.listener?.({ payload: { ...signedIn, displayName: '鲁杰' } }));
+
+    const signedInTrigger = await screen.findByRole('button', { name: '鲁杰' });
+    expect(signedInTrigger).toHaveClass('w-8', 'h-8', 'rounded-lg', 'border');
+    const avatar = signedInTrigger.querySelector('.rounded-full') as HTMLElement;
+    expect(avatar).toBeInTheDocument();
+    expect(avatar).toHaveStyle({ width: '20px', height: '20px' });
+    expect(avatar).toHaveTextContent('鲁');
+
+    await user.click(signedInTrigger);
+    expect(await screen.findByRole('dialog', { name: '账号菜单' })).toBeInTheDocument();
+    expect(signedInTrigger).toHaveClass('border-[var(--line-strong)]', 'bg-[var(--paper-elevated)]', 'shadow-xs');
   });
 });

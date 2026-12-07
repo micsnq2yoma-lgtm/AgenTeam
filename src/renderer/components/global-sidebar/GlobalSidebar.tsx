@@ -43,6 +43,11 @@ import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPopoverChrome';
+import {
+  SIDEBAR_FOOTER_TOOLBAR_ACTIVE,
+  SIDEBAR_FOOTER_TOOLBAR_BASE,
+  SIDEBAR_FOOTER_TOOLBAR_IDLE,
+} from '@/components/global-sidebar/footerToolbarStyles';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
@@ -56,9 +61,6 @@ import {
   CapabilitiesIcon,
   ChevronRightIcon,
   ComposeIcon,
-  DropboxBrandMarkIcon,
-  FeishuBrandMarkIcon,
-  GitHubBrandMarkIcon,
   MoreIcon,
   PlusIcon,
   SearchIcon,
@@ -1358,14 +1360,14 @@ export default memo(function GlobalSidebar({
 
         {expanded && (
           <div
-            className="mx-3 mb-1.5 h-px shrink-0 bg-[var(--line)] opacity-70"
+            className="mx-3 h-px shrink-0 bg-[var(--line)] opacity-70"
             aria-hidden="true"
             data-global-sidebar-footer-divider
           />
         )}
 
         <div
-          className={`shrink-0 pb-2 ${expanded ? 'pl-3 pr-2 pt-0' : 'global-sidebar-rail-stack pt-3'}`}
+          className={`shrink-0 ${expanded ? 'px-3 pt-2 pb-2.5' : 'global-sidebar-rail-stack pb-2 pt-3'}`}
           data-global-sidebar-footer-actions
         >
           <div
@@ -1375,6 +1377,7 @@ export default memo(function GlobalSidebar({
             <div className={expanded ? 'order-1 flex shrink-0 items-center' : 'order-3 flex w-10'}>
               <AccountEntry
                 expanded={false}
+                appearance={expanded ? 'toolbar' : 'default'}
                 onOpenSurface={() => {
                   closeFlyout();
                 }}
@@ -1393,10 +1396,10 @@ export default memo(function GlobalSidebar({
                   aria-current={activeView === 'capabilities' || activeView === 'bots' ? 'page' : undefined}
                   aria-label={t('globalSidebar.capabilities')}
                   className={expanded
-                    ? `flex h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-full border px-3 text-sm font-medium text-[var(--ink)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    ? `global-sidebar-row relative flex min-w-0 flex-1 items-center justify-center gap-1.5 px-2.5 text-sm font-medium ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
                         activeView === 'capabilities' || activeView === 'bots'
-                          ? 'border-[#CBBDA9] bg-[#DFD7CB] dark:border-[var(--line-strong)] dark:bg-[var(--paper-elevated)]'
-                          : 'border-[#D9D1C5] bg-[#E7E1D7] hover:border-[#CBBDA9] hover:bg-[#DFD7CB] dark:border-[var(--line)] dark:bg-[var(--paper-inset)] dark:hover:border-[var(--line-strong)] dark:hover:bg-[var(--paper-elevated)]'
+                          ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE
+                          : SIDEBAR_FOOTER_TOOLBAR_IDLE
                       }`
                     : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'capabilities' || activeView === 'bots'
@@ -1404,11 +1407,12 @@ export default memo(function GlobalSidebar({
                           : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                       }`}
                   data-global-sidebar-plugins-trigger
+                  data-global-sidebar-footer-button={expanded ? '' : undefined}
                 >
                   {expanded ? (
                     <>
+                      <CapabilitiesIcon className="h-4 w-4 shrink-0" />
                       <span className="truncate">{t('globalSidebar.capabilities')}</span>
-                      <FooterPluginsBadgeStack active={activeView === 'capabilities' || activeView === 'bots'} />
                     </>
                   ) : (
                     <CapabilitiesIcon className="h-4 w-4" />
@@ -1428,10 +1432,10 @@ export default memo(function GlobalSidebar({
                   aria-current={activeView === 'settings' ? 'page' : undefined}
                   aria-label={t('globalSidebar.settings')}
                   className={expanded
-                    ? `global-sidebar-row global-sidebar-action-button relative flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    ? `global-sidebar-row relative flex w-8 shrink-0 items-center justify-center text-sm font-medium ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
                         activeView === 'settings'
-                          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-                          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                          ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE
+                          : SIDEBAR_FOOTER_TOOLBAR_IDLE
                       }`
                     : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'settings'
@@ -1439,6 +1443,7 @@ export default memo(function GlobalSidebar({
                           : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                       }`}
                   data-global-sidebar-settings-trigger
+                  data-global-sidebar-footer-button={expanded ? '' : undefined}
                 >
                   <SettingsIcon className="h-4 w-4" />
                 </button>
@@ -2288,17 +2293,6 @@ function WorkspaceRow({
             <MoreIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
-        <Tip label={t('globalSidebar.teamSettings')} position={actionTipPosition} align="end">
-          <button
-            type="button"
-            onClick={(event) => onAgentSettings(event.currentTarget)}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
-            aria-label={t('globalSidebar.teamSettings')}
-            data-global-sidebar-team-settings-trigger
-          >
-            <SettingsIcon className="h-3.5 w-3.5" />
-          </button>
-        </Tip>
         <Tip label={t('globalSidebar.newChatHere')} position={actionTipPosition} align="end">
           <button
             type="button"
@@ -2625,31 +2619,5 @@ function ArchivedWorkspaceRow({ project, onUnarchive, onAgentSettings, onOpenFol
         <MenuItem icon={<TrashIcon className="h-3.5 w-3.5" />} label={tLauncher('workspaceCard.remove')} tone="danger" onClick={() => { setMenu(false); onRemove(menuRef.current); }} />
       </Popover>
     </div>
-  );
-}
-
-/**
- * Compact 3-badge stack (Feishu, GitHub, Dropbox) inside the expanded footer
- * Plugins capsule — Warm Stone Steps palette (Scheme A), inline SVGs only.
- */
-function FooterPluginsBadgeStack({ active }: { active: boolean }) {
-  const badgeClass = `flex h-5 w-5 items-center justify-center rounded-md border transition-colors ${
-    active
-      ? 'border-[#D8CFC2] bg-[#FAF8F4] dark:border-[var(--line-strong)] dark:bg-[var(--paper)]'
-      : 'border-[#DED7CB] bg-[#F5F2EC] dark:border-[var(--line)] dark:bg-[var(--paper-elevated)]'
-  }`;
-
-  return (
-    <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true" data-plugins-badge-stack>
-      <span className={badgeClass}>
-        <FeishuBrandMarkIcon className="h-3 w-3" />
-      </span>
-      <span className={badgeClass}>
-        <GitHubBrandMarkIcon className="h-3 w-3 text-[#24292F] dark:text-[var(--ink)]" />
-      </span>
-      <span className={badgeClass}>
-        <DropboxBrandMarkIcon className="h-3 w-3" />
-      </span>
-    </span>
   );
 }
