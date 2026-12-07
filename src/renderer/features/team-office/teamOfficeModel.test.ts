@@ -305,7 +305,7 @@ describe('adaptive layoutOffice', () => {
     expect((small.width * small.scale) / vp.width).toBeGreaterThan(0.95);
     expect((small.height * small.scale) / vp.height).toBeGreaterThan(0.95);
 
-    const medium = layoutOffice(snapshotFor(4, 3), vp);
+    const medium = layoutOffice(snapshotFor(1, 10), vp);
     expect(medium.tier).toBe('dense');
     expect(medium.density).toBe('compact');
     expect(medium.width * medium.scale).toBeLessThanOrEqual(vp.width);
