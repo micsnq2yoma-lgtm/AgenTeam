@@ -113,12 +113,12 @@ describe('Launcher runtime display', () => {
 
   async function pickCodexModel() {
     fireEvent.click(await screen.findByTitle('Switch model'));
-    fireEvent.click(await screen.findByText('Codex (订阅)'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Codex (订阅)' }));
     fireEvent.click(await screen.findByText('Codex One'));
   }
   async function pickDeepseekModel() {
     fireEvent.click(await screen.findByTitle('Switch model'));
-    const group = screen.queryByText('DeepSeek V4 Pro') ?? (fireEvent.click(await screen.findByText('DeepSeek')), await screen.findByText('DeepSeek V4 Pro'));
+    const group = screen.queryByText('DeepSeek V4 Pro') ?? (fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek' })), await screen.findByText('DeepSeek V4 Pro'));
     fireEvent.click(group);
   }
 
