@@ -300,79 +300,57 @@ describe('SimpleChatInput send paths', () => {
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'future-tier', description: 'Native future tier' }] }] } as Provider;
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange });
     fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.mouseEnter(screen.getByText('推理强度').parentElement!);
-    expect(screen.getAllByText('默认 (low)').length).toBeGreaterThan(0);
-    expect(screen.queryByText('minimal')).not.toBeInTheDocument();
-    expect(screen.queryByText('max')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('future-tier'));
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    expect(within(choices).getByRole('button', { name: /默认.*低/ })).toBeInTheDocument();
+    expect(within(choices).queryByText('极低')).not.toBeInTheDocument();
+    expect(within(choices).queryByText('最高')).not.toBeInTheDocument();
+    fireEvent.click(within(choices).getByText('future-tier'));
     expect(onReasoningEffortChange).toHaveBeenCalledWith('future-tier');
   });
 
-  it.each(['launcher', 'chat'] as const)('keeps the %s reasoning flyout open on hover followed by click and selects through its portal', async (mode) => {
+  it.each(['launcher', 'chat'] as const)('shows the %s reasoning column directly inside the three-column picker and selects immediately', async (mode) => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     const onReasoningEffortChange = vi.fn();
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', supportedReasoningEfforts: [{ reasoningEffort: 'high', description: 'Deep thinking' }] }] } as Provider;
     renderInput({ mode, runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange });
     await user.click(screen.getByTitle('切换模型'));
-    const row = screen.getByRole('button', { name: /推理强度.*默认/ });
-    fireEvent.mouseEnter(row);
-    await user.click(row);
-    const option = screen.getByRole('button', { name: /high.*Deep thinking/ });
-    expect(row).toHaveAttribute('aria-expanded', 'true');
-    const modelPopup = document.querySelector('[data-model-list]')!.closest('[style*="z-index"]')!;
-    expect(modelPopup.contains(option)).toBe(false);
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    const option = within(choices).getByRole('button', { name: '高' });
+    expect(option).toHaveAttribute('title', 'Deep thinking');
+    const pickerPanel = document.querySelector('[data-model-picker-panel]')!;
+    expect(pickerPanel.contains(option)).toBe(true);
     await user.click(option);
     expect(onReasoningEffortChange).toHaveBeenCalledOnce();
     expect(onReasoningEffortChange).toHaveBeenCalledWith('high');
-    expect(screen.queryByRole('button', { name: /推理强度.*默认/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
   });
 
-  it('keeps the reasoning flyout while crossing the gap and retires it on Escape or outside click', async () => {
+  it('closes the three-column picker on Escape or outside click and restores trigger focus', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] } as Provider;
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange: vi.fn() });
-    await user.click(screen.getByTitle('切换模型'));
-    const row = screen.getByRole('button', { name: /推理强度.*默认/ });
-    fireEvent.mouseEnter(row);
+    const trigger = screen.getByTitle('切换模型');
+    await user.click(trigger);
     const choices = screen.getByRole('group', { name: '推理强度' });
-    fireEvent.mouseLeave(row.parentElement!);
-    fireEvent.mouseEnter(choices);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
-    expect(within(choices).getByText('high')).toBeVisible();
+    expect(within(choices).getByText('高')).toBeVisible();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
-    const nextRow = screen.getByRole('button', { name: /推理强度.*默认/ });
-    expect(nextRow).toHaveFocus();
-    await user.keyboard('{Escape}');
-    expect(screen.getByTitle('切换模型')).toHaveFocus();
-    expect(nextRow).not.toBeInTheDocument();
-    await user.click(screen.getByTitle('切换模型'));
-    screen.getByRole('button', { name: /推理强度.*默认/ }).focus();
-    await user.keyboard('{Enter}');
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
     expect(screen.getByRole('group', { name: '推理强度' })).toBeVisible();
     await user.click(document.body);
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
-    await user.click(screen.getByTitle('切换模型'));
-    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
   });
 
-  it('retains the long flyout while the pointer enters its outer scroll container', async () => {
+  it('keeps long reasoning effort lists scrollable inside the right column', async () => {
     await i18n.changeLanguage('zh-CN');
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', supportedReasoningEfforts: Array.from({ length: 30 }, (_, index) => ({ reasoningEffort: `tier-${index}` })) }] } as Provider;
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', onReasoningEffortChange: vi.fn() });
     fireEvent.click(screen.getByTitle('切换模型'));
-    const row = screen.getByRole('button', { name: /推理强度.*默认/ });
-    fireEvent.mouseEnter(row);
     const choices = screen.getByRole('group', { name: '推理强度' });
-    fireEvent.mouseLeave(row.parentElement!);
-    // The popup border/scrollbar belongs to the outer scroller, outside the group.
-    fireEvent.mouseEnter(choices.parentElement!);
-    fireEvent.mouseEnter(choices);
-    fireEvent.mouseLeave(choices, { relatedTarget: choices.parentElement! });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
-    expect(screen.getByRole('group', { name: '推理强度' })).toBeInTheDocument();
+    expect(choices).toBeInTheDocument();
     expect(within(choices).getByText('tier-29')).toBeInTheDocument();
   });
 
@@ -381,11 +359,12 @@ describe('SimpleChatInput send paths', () => {
     const onReasoningEffortChange = vi.fn();
     const provider = { id: 'codex-sub', name: 'Codex', primaryModel: 'sol', models: [{ model: 'sol', modelName: 'Sol', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'new-only-tier' }] }] } as Provider;
     renderInput({ runtime: 'builtin', provider, providers: [provider], selectedModel: 'sol', reasoningEffort: 'high', managedReasoningModel: null, onReasoningEffortChange });
+    // Trigger badge keeps showing the user's current non-default effort without borrowing global tiers.
+    expect(screen.getByTitle('切换模型')).toHaveTextContent('高');
     fireEvent.click(screen.getByTitle('切换模型'));
-    fireEvent.mouseEnter(screen.getByText('推理强度').parentElement!);
-    expect(screen.queryByText('new-only-tier')).not.toBeInTheDocument();
-    expect(screen.queryByText('默认 (low)')).not.toBeInTheDocument();
-    expect(screen.getByText('high')).toBeInTheDocument();
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    expect(within(choices).queryByText('new-only-tier')).not.toBeInTheDocument();
+    expect(within(choices).queryByText('低')).not.toBeInTheDocument();
     expect(onReasoningEffortChange).not.toHaveBeenCalled();
   });
 
@@ -2035,13 +2014,12 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(screen.getByTitle('Gemini 4 Carbon')).toBeVisible();
     expect(screen.getByTitle('Gemini Pro Orchestrator')).toBeVisible();
     expect(screen.queryByTitle('Gemini 4 Neon (High)')).not.toBeInTheDocument();
-    // 4-tier family shows reasoning effort selector with 4 real tiers
-    fireEvent.mouseEnter(screen.getByText('推理强度').parentElement!);
+    // 4-tier family shows reasoning effort right column directly with 4 real tiers
     const choices = await screen.findByRole('group', { name: '推理强度' });
-    await waitFor(() => expect(within(choices).getByText('low')).toBeVisible());
-    expect(within(choices).getByText('medium')).toBeVisible();
-    expect(within(choices).getByText('high')).toBeVisible();
-    expect(within(choices).getByText('xhigh')).toBeVisible();
+    await waitFor(() => expect(within(choices).getByText('低')).toBeVisible());
+    expect(within(choices).getByText('中')).toBeVisible();
+    expect(within(choices).getByText('高')).toBeVisible();
+    expect(within(choices).getByText('超高')).toBeVisible();
 
     // Switch to 0-tier Orchestrator family -> reasoning effort selector is hidden
     view.rerender(
