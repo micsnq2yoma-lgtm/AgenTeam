@@ -1,14 +1,13 @@
 /**
  * Crisp pixel-art animated stage for built-in AgenTeam templates:
- *   - 'project-execution': AgenTeam Lead commanding at whiteboard + 3 refined
- *     agent workstations (Claude, GPT, Gemini) below
+ *   - 'project-execution': Pixel-lead commander at whiteboard + 3 refined
+ *     agent workstations (Claude, Codex, Gemini) below
  *   - 'advisory-team': 4 distinct brand pixel sprites (Claude, DeepSeek,
- *     Gemini, GPT) seated around a wooden roundtable taking turns speaking
+ *     Gemini, Codex) seated around a wooden roundtable taking turns speaking
  *
  * Shares sprite art & pixel aesthetics with `features/team-office/pixel/characters.ts`
- * so the launcher cards and Agent Overview share one cohesive pixel world.
- * Supports light & dark themes, respects `prefers-reduced-motion`, and cleans up
- * all timers/observers on unmount.
+ * and `assets/workspace-icons/avatarArt.tsx` (`pixel-lead`) so the launcher cards,
+ * workspace icons, and Agent Overview share one cohesive pixel world.
  */
 
 import { memo, useEffect, useRef } from 'react';
@@ -131,85 +130,84 @@ function getPalette(dark: boolean, active: boolean): ScenePalette {
 }
 
 /**
- * Classic black-and-white OpenAI / GPT pixel sprite with six-petal blossom knot
- * emblem on the same 48×44 integer grid and animation cadence as `characters.ts`.
+ * Project Lead sprite: 1:1 pixel replica of the canonical `pixel-lead` avatar
+ * from `assets/workspace-icons/avatarArt.tsx` (`base: '#E3876A'`, `eyes: 'pill'`,
+ * `mouth: null`, 16×16 chamfered coral square at 2× integer cell scale) paired
+ * with a compact navy commander jacket so it stays in proportion with the
+ * 48×44 model sprites below.
  */
-function gptSpriteFrame(action: PixelAction, frame: number): Pixel[] {
+const PIXEL_LEAD_BASE = '#E3876A';
+const PIXEL_LEAD_OUTLINE = '#724435'; // darken('#E3876A', 0.5)
+const PIXEL_LEAD_SHADE = '#BF7159';   // darken('#E3876A', 0.16)
+const PIXEL_LEAD_HI = '#EEB5A3';      // lighten('#E3876A', 0.38)
+const PIXEL_LEAD_INK = '#1b1715';
+
+function inPixelLeadHead(x: number, y: number): boolean {
+  return x >= 1 && x <= 14 && y >= 3 && y <= 14 && !((x === 1 || x === 14) && (y === 3 || y === 14));
+}
+
+function leadSpriteFrame(frame: number): Pixel[] {
   const f = ((Math.floor(frame) % 4) + 4) % 4;
-  const p = f % 2;
-  const bob = action === 'delivering' ? [0, -1, -2, -1][f] : action === 'working' ? -p : f === 2 ? -1 : 0;
-  const ink = '#14181F';
-  const body = '#F7F9FC';
-  const shade = '#DCE3EC';
-  const hi = '#FFFFFF';
-  const knot = '#181D26';
-  const teal = '#10A37F';
+  const bob = f === 2 ? -1 : 0;
+  const blinking = f === 3;
   const pixels: Pixel[] = [];
   const r = (x: number, y: number, w: number, h: number, color: string) => {
     pixels.push([x, y + bob, w, h, color]);
   };
 
-  // Rounded crisp monochrome capsule head/body (classic OpenAI black & white aesthetic)
-  r(16, 7, 16, 1, ink);
-  r(13, 8, 22, 1, ink);
-  r(11, 9, 26, 2, ink);
-  r(10, 11, 28, 19, ink);
-  r(11, 30, 26, 2, ink);
-  r(13, 32, 22, 1, ink);
-  r(16, 33, 16, 1, ink);
-
-  // Inner white body + top highlight + bottom subtle shading
-  r(16, 8, 16, 1, hi);
-  r(13, 9, 22, 2, hi);
-  r(12, 11, 24, 18, body);
-  r(11, 12, 26, 16, body);
-  r(12, 27, 24, 3, shade);
-  r(14, 30, 20, 2, shade);
-  r(16, 32, 16, 1, shade);
-
-  // Six-petal OpenAI blossom knot crest on forehead
-  const knotRows = [
-    '..kk..kk..',
-    '.k..kk..k.',
-    'k.k.tt.k.k',
-    '.k..kk..k.',
-    '..kk..kk..',
-  ];
-  const knotPalette: Record<string, string> = {
-    k: knot,
-    t: f % 2 === 0 ? teal : '#22C59E',
-  };
-  knotRows.forEach((row, j) => {
-    [...row].forEach((ch, i) => {
-      if (knotPalette[ch]) r(19 + i, 10 + j, 1, 1, knotPalette[ch]);
-    });
-  });
-
-  // Dark visor-band / expressive eyes matching characters.ts charm
-  r(14, 18, 20, 9, ink);
-  r(15, 19, 18, 7, '#1F2633');
-  if (action === 'idle' && f === 3) {
-    r(18, 22, 3, 1, hi);
-    r(27, 22, 3, 1, hi);
-  } else if (action === 'delivering') {
-    r(19, 21, 1, 1, hi); r(18, 22, 1, 1, hi); r(20, 22, 1, 1, hi);
-    r(28, 21, 1, 1, hi); r(27, 22, 1, 1, hi); r(29, 22, 1, 1, hi);
-    r(23, 24, 2, 1, teal);
-  } else {
-    r(19, 21, 2, 3, hi);
-    r(27, 21, 2, 3, hi);
-    r(23, 24, 2, 1, '#94A3B8');
+  // 16×16 `pixel-lead` head rendered at exact 2× cell size (width 28px, height 24px)
+  // centered inside the 48×44 sprite frame (ox = 8, oy = -2 → x: 10..37, y: 4..27).
+  const cell = 2;
+  const headOx = 8;
+  const headOy = -2;
+  for (let gy = 0; gy < 16; gy++) {
+    for (let gx = 0; gx < 16; gx++) {
+      if (!inPixelLeadHead(gx, gy)) continue;
+      const edge = !inPixelLeadHead(gx - 1, gy)
+        || !inPixelLeadHead(gx + 1, gy)
+        || !inPixelLeadHead(gx, gy - 1)
+        || !inPixelLeadHead(gx, gy + 1);
+      const col = edge
+        ? PIXEL_LEAD_OUTLINE
+        : !inPixelLeadHead(gx, gy + 2)
+          ? PIXEL_LEAD_SHADE
+          : PIXEL_LEAD_BASE;
+      r(headOx + gx * cell, headOy + gy * cell, cell, cell, col);
+    }
   }
 
-  // Little monochrome shoes & animated arms
-  r(15, 34, 6, 4, ink);
-  r(27, 34, 6, 4, ink);
-  r(16, 34, 4, 3, '#2B3340');
-  r(28, 34, 4, 3, '#2B3340');
-  r(7, 22 + (action === 'working' ? p : 0), 3, 4, ink);
-  r(8, 23 + (action === 'working' ? p : 0), 2, 2, body);
-  r(38, 22 + (action === 'delivering' ? -2 * p : action === 'working' ? 1 - p : 0), 3, 4, ink);
-  r(38, 23 + (action === 'delivering' ? -2 * p : action === 'working' ? 1 - p : 0), 2, 2, body);
+  // Exact top-left highlight cells from avatarArt.tsx
+  for (const [gx, gy] of [[4, 4], [5, 4], [3, 5], [3, 6]]) {
+    r(headOx + gx * cell, headOy + gy * cell, cell, cell, PIXEL_LEAD_HI);
+  }
+
+  // Exact vertical pill eyes ([5..6, 7..9] and [9..10, 7..9]) with top-left white specular
+  if (blinking) {
+    r(headOx + 5 * cell, headOy + 8 * cell, 2 * cell, cell, PIXEL_LEAD_INK);
+    r(headOx + 9 * cell, headOy + 8 * cell, 2 * cell, cell, PIXEL_LEAD_INK);
+  } else {
+    for (const ex of [5, 9]) {
+      r(headOx + ex * cell, headOy + 7 * cell, 2 * cell, 3 * cell, PIXEL_LEAD_INK);
+      r(headOx + ex * cell, headOy + 7 * cell, cell, cell, '#ffffff');
+    }
+  }
+
+  // Compact navy commander jacket, coral tie, arms & shoes beneath the pixel-lead head
+  r(14, 28, 20, 9, '#0C151D');
+  r(15, 28, 18, 8, '#162635');
+  r(21, 28, 6, 3, '#FFF3EC');
+  r(23, 29, 2, 5, PIXEL_LEAD_BASE);
+  r(23, 29, 1, 3, PIXEL_LEAD_HI);
+  // Arms
+  r(10, 29, 4, 4, '#0C151D');
+  r(11, 30, 2, 2, '#162635');
+  r(34, 29, 4, 4, '#0C151D');
+  r(35, 30, 2, 2, '#162635');
+  // Shoes
+  r(16, 37, 6, 3, '#0C151D');
+  r(26, 37, 6, 3, '#0C151D');
+  r(17, 37, 4, 2, PIXEL_LEAD_SHADE);
+  r(27, 37, 4, 2, PIXEL_LEAD_SHADE);
 
   return pixels;
 }
@@ -231,14 +229,14 @@ function drawPixels(
 
 function drawSprite(
   ctx: CanvasRenderingContext2D,
-  kind: ModelFamily | 'gpt',
+  kind: ModelFamily | 'pixel-lead',
   action: PixelAction,
   animFrame: number,
   ox: number,
   oy: number,
 ): void {
-  const pixels = kind === 'gpt'
-    ? gptSpriteFrame(action, animFrame)
+  const pixels = kind === 'pixel-lead'
+    ? leadSpriteFrame(animFrame)
     : characterFrame(kind, action, animFrame, false);
   drawPixels(ctx, pixels, ox, oy);
 }
@@ -353,18 +351,18 @@ function renderExecutionScene(
     const phase = (t * 2 + idx * 0.33) % 1;
     const kx = 128 + (tx - 128) * phase;
     const ky = 64 + (86 - 64) * phase;
-    const packetColor = idx === 0 ? '#D77757' : idx === 1 ? '#10A37F' : '#4387F7';
+    const packetColor = idx === 0 ? '#D77757' : idx === 1 ? '#4F78F6' : '#4387F7';
     px(kx - 2, ky - 2, 4, 4, packetColor);
     px(kx - 1, ky - 1, 2, 2, '#FFFFFF');
   });
 
-  // AgenTeam Lead coordinator sprite (clean commanding stance in front of board)
-  drawSprite(ctx, 'assistant', 'idle', animStep, 104, 24);
+  // Project Lead sprite matching canonical `pixel-lead` avatar
+  drawSprite(ctx, 'pixel-lead', 'idle', animStep, 104, 24);
 
-  // Bottom 3 agent workstations: Claude, GPT (OpenAI), Gemini
-  const stations: Array<{ x: number; kind: ModelFamily | 'gpt'; accent: string; codeColor: string }> = [
+  // Bottom 3 agent workstations: Claude, Codex (GPT), Gemini
+  const stations: Array<{ x: number; kind: ModelFamily; accent: string; codeColor: string }> = [
     { x: 22, kind: 'claude', accent: '#D77757', codeColor: '#FDBA74' },
-    { x: 104, kind: 'gpt', accent: '#10A37F', codeColor: '#6EE7B7' },
+    { x: 104, kind: 'codex', accent: '#4F78F6', codeColor: '#86E7F1' },
     { x: 186, kind: 'gemini', accent: '#4387F7', codeColor: '#93C5FD' },
   ];
 
@@ -499,7 +497,7 @@ function renderRoundtableScene(
   px(tx + tw - 24, ty + 20, 7, 2, '#94A3B8');
 
   // Center crystal / consensus beacon pulsing in speaker's brand color
-  const speakerColors = ['#D77757', '#4387F7', '#10A37F', '#4D8FE8'];
+  const speakerColors = ['#D77757', '#4387F7', '#4F78F6', '#4D8FE8'];
   const activeColor = speakerColors[speaker];
   px(122, 82, 12, 12, dark ? '#3B3027' : '#A67C55');
   px(124, 84, 8, 8, activeColor);
@@ -509,7 +507,7 @@ function renderRoundtableScene(
   const speakerOrigins: ReadonlyArray<readonly [number, number]> = [
     [128, 62],  // Claude (North)
     [182, 88],  // Gemini (East)
-    [128, 114], // GPT (South)
+    [128, 114], // Codex (South)
     [74, 88],   // DeepSeek (West)
   ];
   const [ox, oy] = speakerOrigins[speaker];
@@ -518,8 +516,8 @@ function renderRoundtableScene(
   px(sx - 2, sy - 2, 5, 5, activeColor);
   px(sx - 1, sy - 1, 3, 3, '#FFFFFF');
 
-  // South advisor: GPT / OpenAI (classic black-and-white 6-petal knot sprite, in front of south edge)
-  drawSprite(ctx, 'gpt', speaker === 2 ? 'delivering' : 'idle', (animStep + 3) % 4, 104, 102);
+  // South advisor: Codex / OpenAI native blue robot sprite, in front of south edge
+  drawSprite(ctx, 'codex', 'idle', (animStep + 3) % 4, 104, 102 + (speaker === 2 ? speakerHop : 0));
 
   // Crisp speech bubble next to active speaker
   const dotStep = Math.floor(frame / 3) % 3;
@@ -528,7 +526,7 @@ function renderRoundtableScene(
   } else if (speaker === 1) {
     drawSpeechBubble(ctx, 192, 46, p, '#4387F7', dotStep, 'center');
   } else if (speaker === 2) {
-    drawSpeechBubble(ctx, 149, 108, p, '#10A37F', dotStep, 'left');
+    drawSpeechBubble(ctx, 149, 108, p, '#4F78F6', dotStep, 'left');
   } else {
     drawSpeechBubble(ctx, 20, 46, p, '#4D8FE8', dotStep, 'right');
   }
