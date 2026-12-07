@@ -989,7 +989,7 @@ impl HubAccountManager {
         if code.is_empty() || code.len() > 64 || code.chars().any(char::is_control) {
             return Err(HubAccountError::new(
                 "invalid_team_code",
-                "请输入有效的团队码",
+                "请输入有效的组织码",
             ));
         }
         let _: Value = self
@@ -1011,7 +1011,7 @@ impl HubAccountManager {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
-            return Err(HubAccountError::new("invalid_request", "无效的团队标识"));
+            return Err(HubAccountError::new("invalid_request", "无效的组织标识"));
         }
         let _: Value = self
             .authorized(

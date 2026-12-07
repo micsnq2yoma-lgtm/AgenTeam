@@ -77,8 +77,8 @@
     "forceWakeDescription": "When enabled, this computer will not automatically sleep even when no AI task is running. Closing the lid still sleeps the computer and battery drains faster.",
     "forceWakeEnabled": "Always-on wake lock enabled",
     "forceWakeDisabled": "Always-on wake lock disabled",
-    "defaultWorkspaceTitle": "Project opened at startup",
-    "defaultWorkspaceSaved": "Default project saved",
+    "defaultWorkspaceTitle": "Team opened at startup",
+    "defaultWorkspaceSaved": "Default team saved",
     "appearanceModeTitle": "Appearance mode",
     "themeTitle": "Theme",
     "themeSaveFailed": "Failed to switch Theme: {{message}}",
@@ -98,7 +98,7 @@
     "defaultSessionModeTitle": "Default session mode",
     "defaultSessionModeDescription": "Applies to new conversations without a separate permission setting.",
     "defaultModelTitle": "Default model",
-    "defaultModelDescription": "Used for new tasks when neither the Agent nor the project specifies a model.",
+    "defaultModelDescription": "Used for new conversations when the team does not specify a model.",
     "defaultModelAutomatic": "Select automatically",
     "defaultModelUnavailable": "Selected model unavailable",
     "defaultModelNoProviders": "Set up a provider that works with the default Agent environment.",
@@ -602,18 +602,18 @@
   },
   "agentSettings": {
     "identity": {
-      "title": "Agent project ownership conflict",
-      "description": "Multiple projects claim this Agent, so its channels cannot start. Choose which project keeps the original Agent.",
-      "choose": "Choose the project that keeps this Agent",
-      "consequences": "The selected project keeps the original configuration, channels and credentials. Other projects receive independent configurations without copying this Agent's channels. Files and session history are not deleted or moved.",
+      "title": "Team ownership conflict",
+      "description": "Multiple teams claim this Agent identity, so its channels cannot start. Choose which team keeps the original configuration.",
+      "choose": "Choose the team that keeps this configuration",
+      "consequences": "The selected team keeps the original configuration, channels and credentials. Other teams receive independent configurations without copying channels. Files and session history are not deleted or moved.",
       "defaults": "Independent configurations use existing settings or standard template defaults (小 T may enable proactive features). Repair stops the related Agent runtime. Restart the app before continuing existing sessions.",
       "hidden": "Hidden",
       "archived": "Archived",
       "cancel": "Cancel",
       "confirm": "Confirm repair",
       "repairing": "Repairing…",
-      "success": "Project ownership repaired. Restart the app before continuing existing sessions.",
-      "failed": "Repair is incomplete. Refresh to check project ownership."
+      "success": "Team ownership repaired. Restart the app before continuing existing sessions.",
+      "failed": "Repair is incomplete. Refresh to check team ownership."
     },
     "panel": {
       "title": "Agent Settings",
@@ -658,14 +658,14 @@
     },
     "capabilities": {
       "scopeUser": "Global",
-      "scopeProject": "Project",
+      "scopeProject": "Team",
       "enabledHint": "This Agent is enabled. AI will decide when to use it.",
       "settings": "Settings",
       "refresh": "Refresh",
       "syncToGlobal": "Sync to global skills",
       "title": "Agent Capabilities",
       "titleWithCount": "Agent Capabilities ({{count}})",
-      "emptyDescription": "Configure Agent capabilities in project settings"
+      "emptyDescription": "Configure team capabilities in team settings"
     },
     "workspaceAgents": {
       "title": "Sub-Agents",
@@ -707,7 +707,7 @@
       "conflictMessage": "{{count}} Agent(s) already exist. Choose how to proceed:",
       "skipExisting": "Skip existing",
       "overwriteAll": "Overwrite all",
-      "storageHint": "User Agents are stored in ~/.agenteam/agents/ and apply to all projects."
+      "storageHint": "User Agents are stored in ~/.agenteam/agents/ and apply to all teams."
     },
     "agentDetail": {
       "inheritModel": "Inherit main model (inherit)",
@@ -721,7 +721,7 @@
       "toolsBadge": "Tools: {{count}}",
       "noSystemPrompt": "No System Prompt yet",
       "deleteTitle": "Delete Agent",
-      "deleteUserMessage": "Delete \"{{name}}\"? Projects that reference this Agent will be affected. This cannot be undone.",
+      "deleteUserMessage": "Delete \"{{name}}\"? Teams that reference it will be affected. This cannot be undone.",
       "deleteProjectMessage": "Delete \"{{name}}\"? This cannot be undone.",
       "editSubAgent": "Edit Sub-Agent",
       "namePlaceholder": "Agent name",
@@ -752,13 +752,13 @@
       "newRulePlaceholder": "File name",
       "ruleTooltip": "Rule files are automatically included in the system prompt.",
       "emptyTitle": "No CLAUDE.md yet",
-      "emptyDescription": "The system prompt defines how the Agent behaves in this project. Choose how to start:",
+      "emptyDescription": "The system prompt defines how the team behaves. Choose how to start:",
       "generateTitle": "Generate with AI",
       "recommended": "Recommended",
       "generateDescriptionPrefix": "Let AI analyze the current project and generate a tailored CLAUDE.md (runs ",
       "generateDescriptionSuffix": ")",
       "templateTitle": "Add from Template Library",
-      "templateDescription": "Choose a built-in or custom Agent template and merge it into this project. Matching files are overwritten.",
+      "templateDescription": "Choose a built-in or custom template and merge it into this team. Matching files are overwritten.",
       "manualTitle": "Create Manually",
       "manualDescription": "Write CLAUDE.md yourself and start from a blank editor.",
       "ruleMissingTitle": "{{filename}} does not exist",
@@ -767,15 +767,15 @@
       "deleteTitle": "Delete Rule File",
       "deleteMessage": "Delete {{filename}}? This cannot be undone.",
       "fileDeleted": "File deleted",
-      "templateApplied": "Template applied to this project"
+      "templateApplied": "Template applied to this team"
     },
     "templateApply": {
       "back": "Back",
       "close": "Close",
-      "pickTitle": "Apply a template to the current project",
+      "pickTitle": "Apply a template to the current team",
       "confirmTitle": "Confirm apply",
       "builtin": "Built-in",
-      "confirmMerge": "Merge the \"{{name}}\" template into the current project. Matching files will be overwritten; other files in the project stay unchanged.",
+      "confirmMerge": "Merge the \"{{name}}\" template into the current team. Matching files will be overwritten; other files stay unchanged.",
       "overwriteFiles": "Will overwrite {{count}} file(s)",
       "addFiles": "Will add {{count}} file(s)",
       "empty": "This template is empty. No files can be applied.",
@@ -816,15 +816,15 @@
         "inventory_unstable": "The folder changed during inspection, so the Skill is not loaded from this snapshot. Refresh and try again.",
         "missing_required_skill": "A required AgenTeam system Skill is missing; that Skill will not load, while other capabilities remain available."
       },
-      "projectSkillsTitle": "Project Skills",
+      "projectSkillsTitle": "Team Skills",
       "skillsTitle": "Skills",
-      "emptyProjectSkills": "No project skills yet",
+      "emptyProjectSkills": "No team skills yet",
       "emptySkills": "No skills yet",
       "emptySkillsDescription": "Create your first skill to extend Claude.",
       "viewUserSkills": "View User Skills",
-      "projectCommandsTitle": "Project Commands",
+      "projectCommandsTitle": "Team Commands",
       "commandsTitle": "Commands",
-      "emptyProjectCommands": "No project commands yet",
+      "emptyProjectCommands": "No team commands yet",
       "emptyCommands": "No commands yet",
       "emptyCommandsDescription": "Create your first command to define a workflow.",
       "viewUserCommands": "View User Commands",
@@ -843,7 +843,7 @@
       "emptyUserSkills": "No user skills yet",
       "userCommandsTitle": "User Commands",
       "emptyUserCommands": "No user commands yet",
-      "userStorageHint": "User skills and commands are stored in ~/.agenteam/ and apply to all projects."
+      "userStorageHint": "User skills and commands are stored in ~/.agenteam/ and apply to all teams."
     },
     "skillDialogs": {
       "namePlaceholder": "Example: my-skill",
@@ -896,12 +896,12 @@
       "install": "Install"
     },
     "general": {
-      "missingWorkspace": "Project configuration not found",
+      "missingWorkspace": "Team configuration not found",
       "basicsTitle": "Basic Settings",
       "overviewTitle": "Overview & Directory",
       "proactiveTitle": "Proactive Agent Mode",
       "heartbeatAndMemoryTitle": "Heartbeat & Memory Evolution",
-      "proactiveDescription": "Enable heartbeat, nightly memory updates, and long-term memory evolution together so AI can continuously maintain this project.",
+      "proactiveDescription": "Enable heartbeat, nightly memory updates, and long-term memory evolution together so AI can continuously maintain this team.",
       "enabled": "Proactive Agent Mode enabled",
       "disabled": "Proactive Agent Mode disabled",
       "heartbeatAndMemoryEnabled": "Heartbeat & Memory Evolution enabled",
@@ -940,7 +940,7 @@
     "basics": {
       "basicInfo": "Basic info",
       "name": "Name",
-      "workspace": "Project",
+      "workspace": "Team",
       "runtime": "Runtime",
       "networkProxy": "Network proxy",
       "model": "Model",
@@ -949,14 +949,14 @@
       "tools": "Tools",
       "plugins": "Plugins",
       "status": "Status",
-      "workspaceNamePlaceholder": "Project name",
-      "duplicateNameError": "A project with this name already exists",
+      "workspaceNamePlaceholder": "Team name",
+      "duplicateNameError": "A team with this name already exists",
       "chooseIcon": "Choose icon",
       "defaultIcon": "Default",
       "avatarStyle": "Style",
       "avatarCharacter": "Avatar",
       "resetIcon": "Reset to default",
-      "iconHint": "New projects start as {{character}} in {{style}} style. Changes here apply only to this project.",
+      "iconHint": "New teams start as {{character}} in {{style}} style. Changes here apply only to this team.",
       "avatarStyles": {
         "pixel": "Pixel",
         "line": "Line",
@@ -989,7 +989,7 @@
       "openProviderSettings": "Open Model Provider settings →",
       "runtimeChanged": "Switched to {{label}}. New tabs will use it.",
       "antigravityNotice": "Sessions use the account signed in to agy on this computer. Set model and permission defaults for new sessions here. Use the chat composer to change the current session’s model, permissions and MCP servers.",
-      "externalRuntimeNotice": "This Agent project now uses {{runtime}}. Conversations from AgenTeam or bound Channels will call the locally installed {{runtime}} directly, just like using it in a terminal. Provider settings, supported models, MCP tools, and permission rules are managed by {{runtime}} itself. Change them in that runtime's own settings.",
+      "externalRuntimeNotice": "This team now uses {{runtime}}. Conversations from AgenTeam or bound Channels will call the locally installed {{runtime}} directly, just like using it in a terminal. Provider settings, supported models, MCP tools, and permission rules are managed by {{runtime}} itself. Change them in that runtime's own settings.",
       "proxyAgenTeam": "AgenTeam proxy",
       "proxyAgenTeamHint": "Follow the AgenTeam proxy settings for this runtime (default)",
       "proxyTerminal": "Follow terminal",
@@ -1118,7 +1118,7 @@
       "saveFailed": "Could not save knowledge base bindings; please try again"
     },
     "agentList": {
-      "empty": "No Agents yet. Upgrade a project to an Agent from project settings.",
+      "empty": "No teams yet. Create a team first and configure channels in team settings.",
       "disabled": "Disabled",
       "defaultModel": "Default model",
       "online": "{{online}}/{{total}} online",
@@ -1126,18 +1126,18 @@
       "channels_other": "{{count}} channels"
     },
     "upgrade": {
-      "title": "Upgrade to Agent",
-      "description": "After upgrading this project to an Agent, you can add IM Channels such as Feishu, Telegram, or DingTalk, so AI can interact with users through multiple channels while sharing the same project and tool configuration.",
-      "benefitShared": "Multiple Channels share one project and MCP tool set",
+      "title": "Enable team channels",
+      "description": "Add IM bots (WeChat, Feishu, WeCom, DingTalk, Telegram, etc.) to this team sharing the same team soul and tool configuration.",
+      "benefitShared": "Multiple channels share one team and MCP tool set",
       "benefitOverrides": "Independent AI model and permission override configuration",
       "benefitUnified": "Unified heartbeat and scheduled task management",
       "benefitRouting": "Smart proactive message routing",
-      "action": "Upgrade to Agent"
+      "action": "Enable team channels"
     },
     "workspaceSelect": {
-      "title": "Select project",
-      "description": "Select a project that has not been upgraded and convert it to an Agent.",
-      "empty": "All projects have been upgraded to Agents."
+      "title": "Select team",
+      "description": "Select a team to configure channels and capabilities.",
+      "empty": "All teams are already enabled."
     },
     "toolGroups": {
       "title": "Tool groups",
@@ -1170,11 +1170,11 @@
       "installPlaceholder": "npm package name, e.g. @openclaw/plugin-xxx",
       "install": "Install",
       "cancel": "Cancel",
-      "addToWorkspace": "Add to project",
-      "selectWorkspaceTitle": "Select Agent project",
-      "selectWorkspaceDescription": "The selected project will open directly in bot setup.",
-      "noWorkspaceAvailable": "No available projects",
-      "openWorkspaceFailed": "Could not open bot setup for this project. Refresh and try again.",
+      "addToWorkspace": "Add to team",
+      "selectWorkspaceTitle": "Select team",
+      "selectWorkspaceDescription": "The selected team will open directly in bot setup.",
+      "noWorkspaceAvailable": "No available teams",
+      "openWorkspaceFailed": "Could not open bot setup for this team. Refresh and try again.",
       "uninstallConfirmTitle": "Uninstall plugin",
       "uninstallConfirmMessage": "Uninstall \"{{name}}\"? Channels using this plugin will not be able to start.",
       "uninstallConfirm": "Uninstall"
@@ -2082,7 +2082,7 @@
         "optionalModules": "Optional modules",
         "coreBase": "Core base (always on)",
         "configSection": "Configuration",
-        "projectScope": "Active projects",
+        "projectScope": "Active teams",
         "advancedComponents": "Advanced components",
         "openFolder": "Open folder",
         "uninstall": "Uninstall plugin",
@@ -2090,14 +2090,14 @@
       }
     },
     "workspace": {
-      "localTitle": "Project local plugins",
+      "localTitle": "Team local plugins",
       "addLocal": "New local skill",
-      "localEmpty": "No project-local plugins",
-      "overridesTitle": "Project overrides",
+      "localEmpty": "No team-local plugins",
+      "overridesTitle": "Team overrides",
       "addOverride": "Add override",
       "overridesEmpty": "Using global plugin settings",
-      "enableHere": "Enable here",
-      "disableHere": "Disable here",
+      "enableHere": "Enable for this team",
+      "disableHere": "Disable for this team",
       "overriddenEnabled": "Override: On",
       "overriddenDisabled": "Override: Off",
       "resetOverride": "Reset"
@@ -2112,7 +2112,7 @@
       "uninstall": "Uninstall failed"
     },
     "toasts": {
-      "hidden": "Hidden {{name}}. It is no longer selectable in projects.",
+      "hidden": "Hidden {{name}}. It is no longer selectable in teams.",
       "shown": "Shown {{name}}. Enable it from Agent Settings or the Chat tool menu.",
       "uninstalled": "Uninstalled {{name}}",
       "uninstalledWithWarning": "Uninstalled {{name}} (⚠ {{warning}})"
@@ -2123,14 +2123,14 @@
       "confirm": "Uninstall"
     },
     "card": {
-      "hideTitle": "Hide from projects",
-      "showTitle": "Show so projects can select it",
+      "hideTitle": "Hide from teams",
+      "showTitle": "Show so teams can select it",
       "noDescription": "No description"
     },
     "detail": {
       "back": "Back to list",
-      "hide": "Hide from projects",
-      "show": "Show so projects can select it",
+      "hide": "Hide from teams",
+      "show": "Show so teams can select it",
       "openDirectory": "Open Directory",
       "uninstall": "Uninstall",
       "metadata": "Metadata",
@@ -2328,8 +2328,8 @@
     "title": "Desktop Pet",
     "enableTitle": "Enable",
     "generalTitle": "General Settings",
-    "workspaceBindingTitle": "Bound Project",
-    "followDefaultWorkspace": "Follow default project",
+    "workspaceBindingTitle": "Bound Team",
+    "followDefaultWorkspace": "Follow default team",
     "hoverPeekTitle": "Hover Preview Window",
     "petStyleTitle": "Pet Style",
     "refreshImported": "Refresh imported assets",
@@ -2380,7 +2380,7 @@
       "petdexUrlRequired": "Enter a Petdex link",
       "importPetdexFailed": "Failed to import Petdex link: {{message}}",
       "chooseFileFailed": "Failed to choose file: {{message}}",
-      "workspaceBindingUpdated": "Project binding updated",
+      "workspaceBindingUpdated": "Team binding updated",
       "hoverPeekEnabled": "Hover preview window enabled",
       "hoverPeekDisabled": "Hover preview window disabled"
     }

@@ -619,7 +619,7 @@ describe('Task Center UX refinements', () => {
 
     const name = screen.getByText('任务名称');
     const taskDemand = screen.getByText('任务需求 Task.md');
-    const workspace = screen.getByText('Agent 项目');
+    const workspace = screen.getByText('所属团队');
     expect(screen.queryByText('验收清单')).not.toBeInTheDocument();
 
     await waitFor(() => {
@@ -677,7 +677,7 @@ describe('Task Center UX refinements', () => {
     expect(screen.queryByText('标签')).not.toBeInTheDocument();
 
     const taskDocument = screen.getByText('task.md · 执行 Prompt');
-    const workspace = screen.getByText('Agent 项目');
+    const workspace = screen.getByText('所属团队');
     const advanced = screen.getAllByText('高级配置')[0];
     expect(
       taskDocument.compareDocumentPosition(workspace) &
@@ -706,7 +706,7 @@ describe('Task Center UX refinements', () => {
       await screen.findByDisplayValue('# Task body');
       fireEvent.click(screen.getByRole('button', { name: /Model Provider.*Example Model/ }));
       expect(screen.getByRole('button', { current: true })).toHaveTextContent('Example Model');
-      fireEvent.click(screen.getByRole('button', { name: '跟随 Agent 项目' }));
+      fireEvent.click(screen.getByRole('button', { name: '跟随团队默认' }));
       expect(taskApiMocks.taskUpdate).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: action }));
       if (action === '取消') expect(taskApiMocks.taskUpdate).not.toHaveBeenCalled();
@@ -839,13 +839,13 @@ describe('Task Center UX refinements', () => {
       },
     );
     fireEvent.click(screen.getByText('高级配置'));
-    fireEvent.click(screen.getByRole('button', { name: '跟随 Agent 项目' }));
+    fireEvent.click(screen.getByRole('button', { name: '跟随团队默认' }));
     const taskName = screen.getByDisplayValue('整理交付清单');
     fireEvent.mouseDown(taskName.closest('[data-overlay-backdrop]')!);
     expect(screen.queryByRole('button', { name: 'Example Model' })).toBeNull();
     expect(taskName).toHaveValue('整理交付清单');
-    fireEvent.click(screen.getByRole('button', { name: '跟随 Agent 项目' }));
-    expect(screen.getByRole('button', { current: true })).toHaveTextContent('跟随 Agent');
+    fireEvent.click(screen.getByRole('button', { name: '跟随团队默认' }));
+    expect(screen.getByRole('button', { current: true })).toHaveTextContent('跟随团队');
     fireEvent.click(screen.getByRole('button', { name: 'Example Model' }));
     expect(taskApiMocks.taskCreateDirect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '创建任务' }));

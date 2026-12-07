@@ -22,6 +22,6 @@ describe('WorkspaceSelector (launcher variant)', () => {
 
   it('keeps the same alignment when there is no project yet', () => {
     render(<WorkspaceSelector projects={[]} selectedProject={null} onSelect={vi.fn()} onAddFolder={vi.fn()} />);
-    expect(screen.getByRole('button', { name: '选择项目' })).toHaveClass('-ml-1.5');
+    expect(screen.getByRole('button', { name: '选择团队' })).toHaveClass('-ml-1.5');
   });
 });

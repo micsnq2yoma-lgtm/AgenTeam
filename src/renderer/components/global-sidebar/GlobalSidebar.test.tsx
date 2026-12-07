@@ -518,7 +518,7 @@ describe('GlobalSidebar rail flyout', () => {
     renderSidebar({ onNewAgentPanelOpenChange });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
 
-    const headerAdd = screen.getByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
+    const [headerAdd] = screen.getAllByRole('button', { name: String(i18n.t('launcher:newAgentPanel.title')) });
     const emptyState = document.querySelector('[data-global-sidebar-empty-projects]') as HTMLElement;
     const emptyStateAdd = emptyState.querySelector('[data-global-sidebar-empty-team-cta]') as HTMLElement;
     expect(emptyStateAdd).toBeInTheDocument();

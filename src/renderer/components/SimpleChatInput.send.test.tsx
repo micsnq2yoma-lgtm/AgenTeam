@@ -660,19 +660,19 @@ describe('SimpleChatInput send paths', () => {
   it.each([
     ['launcher', true],
     ['chat', false],
-  ] as const)('offers 创建项目 in the plus menu only on the Launcher (%s mode)', async (mode, expected) => {
+  ] as const)('offers 新建团队 in the plus menu only on the Launcher (%s mode)', async (mode, expected) => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     renderInput({ mode });
 
     await user.click(screen.getByTitle('添加上下文'));
 
-    // The menu is open in both modes; only the project-creation entry differs.
+    // The menu is open in both modes; only the team-creation entry differs.
     expect(screen.getByRole('button', { name: '上传文件' })).toBeInTheDocument();
     if (expected) {
-      expect(screen.getByRole('button', { name: '创建项目' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '新建团队' })).toBeInTheDocument();
     } else {
-      expect(screen.queryByRole('button', { name: '创建项目' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '新建团队' })).not.toBeInTheDocument();
     }
   });
 
@@ -691,7 +691,7 @@ describe('SimpleChatInput send paths', () => {
     }
   });
 
-  it('opens the 新建项目 panel from the + menu', async () => {
+  it('opens the 新建团队 panel from the + menu', async () => {
     await i18n.changeLanguage('zh-CN');
     const user = userEvent.setup();
     const onOpenNewProject = vi.fn();
@@ -700,7 +700,7 @@ describe('SimpleChatInput send paths', () => {
       renderInput({ mode: 'launcher' });
       await user.click(screen.getByTitle('添加上下文'));
       expect(screen.getByRole('button', { name: '选文件夹' })).toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: '创建项目' }));
+      await user.click(screen.getByRole('button', { name: '新建团队' }));
       expect(onOpenNewProject).toHaveBeenCalledTimes(1);
       expect(document.querySelectorAll('.composer-toolbar-menu-enter')).toHaveLength(0);
     } finally {

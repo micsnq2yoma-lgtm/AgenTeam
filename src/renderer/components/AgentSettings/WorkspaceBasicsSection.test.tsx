@@ -133,7 +133,7 @@ describe('Workspace basics menus', () => {
     const input = screen.getByDisplayValue('Test Workspace');
 
     fireEvent.change(input, { target: { value: ' 日常项目 ' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('已存在同名项目');
+    expect(screen.getByRole('alert')).toHaveTextContent('已存在同名团队');
     fireEvent.blur(input);
     expect(mocks.patch).not.toHaveBeenCalled();
 

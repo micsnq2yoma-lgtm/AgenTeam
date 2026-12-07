@@ -77,8 +77,8 @@
     "forceWakeDescription": "开启后即使 AI 没有在运行，电脑也不会自动睡眠。注意：合上盖子仍会睡眠，且会更快消耗电池。",
     "forceWakeEnabled": "已开启常开阻睡",
     "forceWakeDisabled": "已关闭常开阻睡",
-    "defaultWorkspaceTitle": "启动时打开的项目",
-    "defaultWorkspaceSaved": "已设置默认项目",
+    "defaultWorkspaceTitle": "启动时打开的团队",
+    "defaultWorkspaceSaved": "已设置默认团队",
     "appearanceModeTitle": "外观模式",
     "themeTitle": "主题",
     "themeSaveFailed": "切换主题失败：{{message}}",
@@ -98,7 +98,7 @@
     "defaultSessionModeTitle": "默认会话模式",
     "defaultSessionModeDescription": "用于未单独设置权限的新会话。",
     "defaultModelTitle": "默认模型",
-    "defaultModelDescription": "新建任务时，Agent 和项目均未指定模型则使用这里的选择。",
+    "defaultModelDescription": "新建员工或对话时，团队未指定模型则使用这里的选择。",
     "defaultModelAutomatic": "自动选择",
     "defaultModelUnavailable": "已选模型不可用",
     "defaultModelNoProviders": "请先在模型设置中配置与默认运行环境兼容的服务商。",
@@ -602,18 +602,18 @@
   },
   "agentSettings": {
     "identity": {
-      "title": "Agent 项目归属冲突",
-      "description": "多个项目关联了同一个 Agent，相关渠道暂时无法启动。请选择保留原 Agent 的项目。",
-      "choose": "选择保留原 Agent 的项目",
-      "consequences": "所选项目保留原 Agent 的全部配置、渠道和凭据。其他项目恢复独立配置，不复制这个 Agent 的渠道。文件和历史会话不会删除或迁移。",
+      "title": "团队身份归属冲突",
+      "description": "多个团队关联了同一个 Agent 身份，相关渠道暂时无法启动。请选择保留原配置的团队。",
+      "choose": "选择保留原配置的团队",
+      "consequences": "所选团队保留全部配置、渠道和凭据。其他团队恢复独立配置，不复制渠道。文件和历史会话不会删除或迁移。",
       "defaults": "独立配置沿用既有配置或标准模板默认值（例如小 T 可能启用主动能力）。修复会停止相关 Agent 的运行；完成后请重启应用再继续已有会话。",
       "hidden": "已隐藏",
       "archived": "已归档",
       "cancel": "取消",
       "confirm": "确认修复",
       "repairing": "正在修复…",
-      "success": "项目归属已修复。请重启应用后继续已有会话。",
-      "failed": "修复未完成，请刷新后检查项目归属。"
+      "success": "团队归属已修复。请重启应用后继续已有会话。",
+      "failed": "修复未完成，请刷新后检查团队归属。"
     },
     "panel": {
       "title": "Agent 设置",
@@ -658,14 +658,14 @@
     },
     "capabilities": {
       "scopeUser": "全局",
-      "scopeProject": "项目",
+      "scopeProject": "团队",
       "enabledHint": "该 Agent 已启用，AI 自主判断使用时机",
       "settings": "设置",
       "refresh": "刷新",
       "syncToGlobal": "同步至全局技能",
       "title": "Agent 能力",
       "titleWithCount": "Agent 能力 ({{count}})",
-      "emptyDescription": "在项目设置中配置 Agent 能力"
+      "emptyDescription": "在团队设置中配置团队能力"
     },
     "workspaceAgents": {
       "title": "Sub-Agents",
@@ -707,7 +707,7 @@
       "conflictMessage": "以下 {{count}} 个 Agent 已存在，请选择处理方式：",
       "skipExisting": "跳过已存在",
       "overwriteAll": "全部覆盖",
-      "storageHint": "用户 Agent 存储在 ~/.agenteam/agents/ 目录下，对所有项目生效"
+      "storageHint": "用户 Agent 存储在 ~/.agenteam/agents/ 目录下，对所有团队生效"
     },
     "agentDetail": {
       "inheritModel": "继承主模型 (inherit)",
@@ -721,7 +721,7 @@
       "toolsBadge": "工具: {{count}}",
       "noSystemPrompt": "暂无 System Prompt",
       "deleteTitle": "删除 Agent",
-      "deleteUserMessage": "确定要删除 \"{{name}}\" 吗？引用此 Agent 的项目将受到影响，此操作不可恢复。",
+      "deleteUserMessage": "确定要删除 \"{{name}}\" 吗？引用此配置的团队将受到影响，此操作不可恢复。",
       "deleteProjectMessage": "确定要删除 \"{{name}}\" 吗？此操作不可恢复。",
       "editSubAgent": "编辑子 Agent",
       "namePlaceholder": "Agent 名称",
@@ -752,13 +752,13 @@
       "newRulePlaceholder": "文件名",
       "ruleTooltip": "添加的规则文件均会自动加载到系统提示词 System Prompt 里面",
       "emptyTitle": "还没有 CLAUDE.md",
-      "emptyDescription": "系统提示词决定 Agent 在项目里的行为风格——选一种方式开始：",
+      "emptyDescription": "系统提示词决定团队的行为风格——选一种方式开始：",
       "generateTitle": "智能生成",
       "recommended": "推荐",
       "generateDescriptionPrefix": "AI 分析当前项目结构，自动生成贴合的 CLAUDE.md（运行 ",
       "generateDescriptionSuffix": "）",
       "templateTitle": "从模板库添加",
-      "templateDescription": "挑一个内置或自定义的 Agent 模板，合并到当前项目（同名文件覆盖）",
+      "templateDescription": "挑一个内置或自定义的模板，合并到当前团队（同名文件覆盖）",
       "manualTitle": "手动创建",
       "manualDescription": "自己写一份 CLAUDE.md，进入编辑器从空白开始",
       "ruleMissingTitle": "{{filename}} 文件不存在",
@@ -767,15 +767,15 @@
       "deleteTitle": "删除规则文件",
       "deleteMessage": "确认删除 {{filename}}？此操作不可恢复。",
       "fileDeleted": "文件已删除",
-      "templateApplied": "模板已应用到当前项目"
+      "templateApplied": "模板已应用到当前团队"
     },
     "templateApply": {
       "back": "返回",
       "close": "关闭",
-      "pickTitle": "选择模板应用到当前项目",
+      "pickTitle": "选择模板应用到当前团队",
       "confirmTitle": "确认应用",
       "builtin": "内置",
-      "confirmMerge": "将「{{name}}」模板的内容合并到当前项目。同名文件会被覆盖，项目中其它文件保留不变。",
+      "confirmMerge": "将「{{name}}」模板的内容合并到当前团队。同名文件会被覆盖，团队中其它文件保留不变。",
       "overwriteFiles": "将覆盖 {{count}} 个文件",
       "addFiles": "将新增 {{count}} 个文件",
       "empty": "模板为空，无文件可应用。",
@@ -816,15 +816,15 @@
         "inventory_unstable": "扫描期间目录发生变化，当前不会加载该技能。请稍后刷新。",
         "missing_required_skill": "AgenTeam 必需的系统技能缺失；该技能不会加载，其他能力可继续使用。"
       },
-      "projectSkillsTitle": "项目可用技能",
+      "projectSkillsTitle": "团队可用技能",
       "skillsTitle": "技能 Skills",
-      "emptyProjectSkills": "还没有项目技能",
+      "emptyProjectSkills": "还没有团队技能",
       "emptySkills": "还没有技能",
       "emptySkillsDescription": "创建你的第一个技能来扩展 Claude 的能力",
       "viewUserSkills": "查看用户技能",
-      "projectCommandsTitle": "项目可用指令",
+      "projectCommandsTitle": "团队可用指令",
       "commandsTitle": "指令 Commands",
-      "emptyProjectCommands": "还没有项目指令",
+      "emptyProjectCommands": "还没有团队指令",
       "emptyCommands": "还没有指令",
       "emptyCommandsDescription": "创建你的第一个指令来定义工作流",
       "viewUserCommands": "查看用户指令",
@@ -843,7 +843,7 @@
       "emptyUserSkills": "还没有用户技能",
       "userCommandsTitle": "用户指令",
       "emptyUserCommands": "还没有用户指令",
-      "userStorageHint": "用户技能和指令存储在 ~/.agenteam/ 目录下，对所有项目生效"
+      "userStorageHint": "用户技能和指令存储在 ~/.agenteam/ 目录下，对所有团队生效"
     },
     "skillDialogs": {
       "namePlaceholder": "例如：my-skill",
@@ -896,12 +896,12 @@
       "install": "安装"
     },
     "general": {
-      "missingWorkspace": "未找到项目配置",
+      "missingWorkspace": "未找到团队配置",
       "basicsTitle": "基础设置",
       "overviewTitle": "概览与工作目录",
       "proactiveTitle": "主动 Agent 模式",
       "heartbeatAndMemoryTitle": "主动心跳与记忆进化",
-      "proactiveDescription": "统一开启心跳感知、夜间记忆更新和长期记忆进化，让 AI 持续感知并维护项目。",
+      "proactiveDescription": "统一开启心跳感知、夜间记忆更新和长期记忆进化，让 AI 持续感知并维护团队。",
       "enabled": "主动 Agent 模式已开启",
       "disabled": "主动 Agent 模式已关闭",
       "heartbeatAndMemoryEnabled": "主动心跳与记忆进化已开启",
@@ -940,7 +940,7 @@
     "basics": {
       "basicInfo": "基础信息",
       "name": "名称",
-      "workspace": "项目",
+      "workspace": "团队",
       "runtime": "运行环境",
       "networkProxy": "网络代理",
       "model": "模型",
@@ -949,14 +949,14 @@
       "tools": "工具",
       "plugins": "插件",
       "status": "状态",
-      "workspaceNamePlaceholder": "项目名称",
-      "duplicateNameError": "已存在同名项目",
+      "workspaceNamePlaceholder": "团队名称",
+      "duplicateNameError": "已存在同名团队",
       "chooseIcon": "选择图标",
       "defaultIcon": "默认",
       "avatarStyle": "风格",
       "avatarCharacter": "头像",
       "resetIcon": "恢复默认",
-      "iconHint": "新建项目默认是{{style}}风「{{character}}」。这里的修改只影响当前项目。",
+      "iconHint": "新建团队默认是{{style}}风「{{character}}」。这里的修改只影响当前团队。",
       "avatarStyles": {
         "pixel": "像素",
         "line": "线描",
@@ -989,7 +989,7 @@
       "openProviderSettings": "打开模型供应商设置 →",
       "runtimeChanged": "已切换为 {{label}}，新开 Tab 后生效",
       "antigravityNotice": "会话使用本机 agy 的登录账号。这里设置新会话的模型和权限默认值，当前会话可在聊天输入栏调整模型、权限和会话 MCP。",
-      "externalRuntimeNotice": "当前 Agent 项目的运行环境已设置为 {{runtime}}。无论你在 AgenTeam 客户端或通过绑定的聊天机器人与 AI 对话，均将直接调用本机已安装的 {{runtime}} 来执行，效果等同于在终端中使用。因此供应商配置、支持的模型、MCP 工具、权限规则等均由 {{runtime}} 自身管理，如需调整请在其设置中修改。",
+      "externalRuntimeNotice": "当前团队的运行环境已设置为 {{runtime}}。无论你在 AgenTeam 客户端或通过绑定的聊天机器人与 AI 对话，均将直接调用本机已安装的 {{runtime}} 来执行，效果等同于在终端中使用。因此供应商配置、支持的模型、MCP 工具、权限规则等均由 {{runtime}} 自身管理，如需调整请在其设置中修改。",
       "proxyAgenTeam": "AgenTeam 代理",
       "proxyAgenTeamHint": "遵循 AgenTeam 为此运行环境设置的代理策略（默认）",
       "proxyTerminal": "跟随终端",
@@ -1118,7 +1118,7 @@
       "saveFailed": "未能保存知识库绑定，请重试"
     },
     "agentList": {
-      "empty": "尚未创建 Agent。在项目设置中可以将项目升级为 Agent。",
+      "empty": "尚未创建团队。请先新建团队并在团队设置中配置渠道。",
       "disabled": "已禁用",
       "defaultModel": "默认模型",
       "online": "{{online}}/{{total}} 在线",
@@ -1126,18 +1126,18 @@
       "channels_other": "{{count}} 渠道"
     },
     "upgrade": {
-      "title": "升级为 Agent",
-      "description": "将此项目升级为 Agent 后，可以添加 IM Channel（飞书、Telegram、钉钉等），让 AI 通过多个渠道与用户交互，共享同一份项目和工具配置。",
-      "benefitShared": "多个 Channel 共享一个项目和 MCP 工具",
+      "title": "启用团队渠道能力",
+      "description": "启用后可为此团队添加 IM 机器人（微信、飞书、企微、钉钉、Telegram 等），共享同一份团队灵魂与工具配置。",
+      "benefitShared": "多个渠道共享同一个团队与 MCP 工具",
       "benefitOverrides": "独立的 AI 模型和权限覆盖配置",
       "benefitUnified": "统一的心跳和定时任务管理",
       "benefitRouting": "智能主动消息路由",
-      "action": "升级为 Agent"
+      "action": "启用团队渠道"
     },
     "workspaceSelect": {
-      "title": "选择项目",
-      "description": "选择一个尚未升级的项目，将其转化为 Agent。",
-      "empty": "所有项目已升级为 Agent。"
+      "title": "选择团队",
+      "description": "选择一个团队以配置渠道与能力。",
+      "empty": "所有团队均已启用。"
     },
     "toolGroups": {
       "title": "工具组",
@@ -1170,11 +1170,11 @@
       "installPlaceholder": "npm 包名，例如 @openclaw/plugin-xxx",
       "install": "安装",
       "cancel": "取消",
-      "addToWorkspace": "添加到项目",
-      "selectWorkspaceTitle": "选择 Agent 项目",
-      "selectWorkspaceDescription": "选择后将直接打开该项目的机器人配置。",
-      "noWorkspaceAvailable": "暂无可用项目",
-      "openWorkspaceFailed": "无法打开该项目的机器人配置，请刷新后重试",
+      "addToWorkspace": "添加到团队",
+      "selectWorkspaceTitle": "选择团队",
+      "selectWorkspaceDescription": "选择后将直接打开该团队的机器人配置。",
+      "noWorkspaceAvailable": "暂无可用团队",
+      "openWorkspaceFailed": "无法打开该团队的机器人配置，请刷新后重试",
       "uninstallConfirmTitle": "卸载插件",
       "uninstallConfirmMessage": "确定要卸载「{{name}}」吗？使用此插件的渠道将无法启动。",
       "uninstallConfirm": "卸载"
@@ -2082,7 +2082,7 @@
         "optionalModules": "可选功能模块",
         "coreBase": "核心底座 (始终启用)",
         "configSection": "配置与连接",
-        "projectScope": "生效项目",
+        "projectScope": "生效团队",
         "advancedComponents": "高级组件",
         "openFolder": "打开目录",
         "uninstall": "卸载插件",
@@ -2090,14 +2090,14 @@
       }
     },
     "workspace": {
-      "localTitle": "本项目本地插件",
+      "localTitle": "本团队本地插件",
       "addLocal": "新建本地技能",
-      "localEmpty": "暂无项目本地插件",
-      "overridesTitle": "本项目特例覆写",
+      "localEmpty": "暂无团队本地插件",
+      "overridesTitle": "本团队特例覆写",
       "addOverride": "添加特例",
       "overridesEmpty": "全部沿用全局插件配置",
-      "enableHere": "仅本项目开启",
-      "disableHere": "仅本项目停用",
+      "enableHere": "仅本团队开启",
+      "disableHere": "仅本团队停用",
       "overriddenEnabled": "已覆写：开启",
       "overriddenDisabled": "已覆写：停用",
       "resetOverride": "恢复默认"
@@ -2112,7 +2112,7 @@
       "uninstall": "卸载失败"
     },
     "toasts": {
-      "hidden": "已隐藏 {{name}}（各项目不再可选）",
+      "hidden": "已隐藏 {{name}}（各团队不再可选）",
       "shown": "已显示 {{name}}（可在 Agent / Chat 工具菜单里勾选启用）",
       "uninstalled": "已卸载 {{name}}",
       "uninstalledWithWarning": "已卸载 {{name}}（⚠ {{warning}}）"
@@ -2123,14 +2123,14 @@
       "confirm": "卸载"
     },
     "card": {
-      "hideTitle": "隐藏（不在项目里出现）",
-      "showTitle": "显示（可被项目选择）",
+      "hideTitle": "隐藏（不在团队里出现）",
+      "showTitle": "显示（可被团队选择）",
       "noDescription": "暂无描述"
     },
     "detail": {
       "back": "返回列表",
-      "hide": "隐藏（不再各项目可见）",
-      "show": "显示（可被项目选择）",
+      "hide": "隐藏（不再各团队可见）",
+      "show": "显示（可被团队选择）",
       "openDirectory": "打开目录",
       "uninstall": "卸载",
       "metadata": "元数据",
@@ -2328,8 +2328,8 @@
     "title": "桌面宠物",
     "enableTitle": "启用",
     "generalTitle": "通用设置",
-    "workspaceBindingTitle": "绑定项目",
-    "followDefaultWorkspace": "跟随默认项目",
+    "workspaceBindingTitle": "绑定团队",
+    "followDefaultWorkspace": "跟随默认团队",
     "hoverPeekTitle": "悬停预览浮窗",
     "petStyleTitle": "宠物样式",
     "refreshImported": "刷新导入素材",
@@ -2380,7 +2380,7 @@
       "petdexUrlRequired": "请输入 Petdex 链接",
       "importPetdexFailed": "Petdex 链接导入失败：{{message}}",
       "chooseFileFailed": "选择文件失败：{{message}}",
-      "workspaceBindingUpdated": "项目绑定已更新",
+      "workspaceBindingUpdated": "团队绑定已更新",
       "hoverPeekEnabled": "已开启悬停预览浮窗",
       "hoverPeekDisabled": "已关闭悬停预览浮窗"
     }

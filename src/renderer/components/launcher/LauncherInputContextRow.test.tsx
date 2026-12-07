@@ -28,7 +28,7 @@ describe('LauncherInputContextRow', () => {
     await i18n.changeLanguage('en-US');
     renderRow();
 
-    expect(screen.getByRole('group', { name: 'Project' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Team' })).toBeInTheDocument();
   });
 
   it('renders as a labelled header row separated from the message body by a bottom hairline', () => {
@@ -39,9 +39,9 @@ describe('LauncherInputContextRow', () => {
     // No floating-chip chrome from the previous below-input design.
     expect(header.innerHTML).not.toContain('shadow-xs');
 
-    // The field is still labelled for assistive tech, but shows no visible "项目" caption.
-    const projectGroup = screen.getByRole('group', { name: '项目' });
-    expect(projectGroup).not.toHaveTextContent('项目');
+    // The field is still labelled for assistive tech, but shows no visible "团队" caption.
+    const projectGroup = screen.getByRole('group', { name: '团队' });
+    expect(projectGroup).not.toHaveTextContent('团队');
     expect(projectGroup).toContainElement(screen.getByRole('button', { name: 'Workspace' }));
   });
 

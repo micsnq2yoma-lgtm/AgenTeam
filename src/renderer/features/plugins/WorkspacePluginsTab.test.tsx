@@ -135,9 +135,9 @@ describe('WorkspacePluginsTab', () => {
     });
 
     // Project-local plugin is shown
-    expect(screen.getByText('本项目本地插件')).toBeInTheDocument();
+    expect(screen.getByText('本团队本地插件')).toBeInTheDocument();
     // Explicitly overridden plugin (`browser`) is shown under overrides
-    expect(screen.getByText('本项目特例覆写')).toBeInTheDocument();
+    expect(screen.getByText('本团队特例覆写')).toBeInTheDocument();
     expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
     // Inherited global plugin (`feishu`) is NOT duplicated into the project view
     expect(screen.queryByText('飞书')).not.toBeInTheDocument();
