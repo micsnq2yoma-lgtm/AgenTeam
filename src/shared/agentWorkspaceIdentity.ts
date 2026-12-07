@@ -509,15 +509,19 @@ export function buildAgentForProject(
   options: BuildAgentForProjectOptions = {},
 ): AgentConfig {
   const agentDefaults = options.agentDefaults ?? resolveAgentDefaultsForProject(project, options.templates);
+  const effectivePermissionMode = agentDefaults?.permissionMode ?? project.permissionMode ?? undefined;
   return {
     id: options.agentId ?? crypto.randomUUID(),
     name: project.displayName || project.name,
     icon: project.icon,
     enabled: agentDefaults?.enabled ?? false,
     channels: [],
-    providerId: project.providerId ?? undefined,
-    model: project.model ?? undefined,
-    ...(project.permissionMode ? { permissionMode: project.permissionMode } : {}),
+    ...(agentDefaults?.runtime ? { runtime: agentDefaults.runtime } : {}),
+    ...(agentDefaults?.runtimeConfig ? { runtimeConfig: { ...agentDefaults.runtimeConfig } } : {}),
+    providerId: agentDefaults?.providerId ?? project.providerId ?? undefined,
+    model: agentDefaults?.model ?? project.model ?? undefined,
+    ...(agentDefaults?.reasoningEffort ? { reasoningEffort: agentDefaults.reasoningEffort } : {}),
+    ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
     mcpEnabledServers: project.mcpEnabledServers,
     enabledPluginIds: project.enabledPluginIds,
     enabledOfficialToolIds: project.enabledOfficialToolIds,

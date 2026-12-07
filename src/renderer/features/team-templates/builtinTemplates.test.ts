@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AppConfig, Project } from '@/config/types';
+import { buildAgentForProject } from '../../../shared/agentWorkspaceIdentity';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../../shared/config-types';
+import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
 import {
   BUILTIN_TEAM_TEMPLATES,
   buildTeamMdWithWorkDir,
@@ -8,8 +16,13 @@ import {
   createExtraDraftMember,
   getBuiltinTeamTemplate,
   mapTemplatePermissionToEmployeeMode,
+  type TemplateMemberDraft,
 } from './builtinTemplates';
-import { collectBindableImBots } from './templateProvisioner';
+import {
+  buildEmployeeDefaultTarget,
+  buildTemplateTeamAgentDefaults,
+  collectBindableImBots,
+} from './templateProvisioner';
 
 describe('builtinTemplates', () => {
   it('defines exactly 2 built-in AgenTeam templates with generic, privacy-free workflow prompts', () => {
@@ -143,5 +156,130 @@ describe('collectBindableImBots', () => {
     expect(bots[1].channel.id).toBe('ch-feishu');
     expect(bots[1].isIdle).toBe(false);
     expect(bots[1].sourceTeamName).toBe('现有团队');
+  });
+});
+
+describe('templateProvisioner Antigravity & CLI target persistence and session inheritance', () => {
+  const baseLead: TemplateMemberDraft = {
+    localId: 'project-lead',
+    roleKind: 'lead',
+    name: '项目负责人',
+    roleTitle: '负责人',
+    avatarBadge: '负',
+    imDefaultReceiver: true,
+    removable: false,
+    runtime: 'antigravity',
+    providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+    model: 'gemini-4-neon',
+    reasoningEffort: 'high',
+    permissionMode: 'full_access',
+    identityPrompt: '# Lead',
+  };
+
+  it('normalizes canonical providerId and runtime in buildEmployeeDefaultTarget for local CLI runtimes', () => {
+    expect(buildEmployeeDefaultTarget({ ...baseLead, providerId: '' })).toEqual({
+      runtime: 'antigravity',
+      providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    });
+
+    expect(buildEmployeeDefaultTarget({
+      ...baseLead,
+      runtime: 'claude-code',
+      providerId: '',
+      model: 'sonnet',
+    })).toEqual({
+      runtime: 'claude-code',
+      providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+      model: 'sonnet',
+      reasoningEffort: 'high',
+    });
+
+    expect(buildEmployeeDefaultTarget({
+      ...baseLead,
+      runtime: 'codex',
+      providerId: '',
+      model: 'gpt-5.3-codex',
+    })).toEqual({
+      runtime: 'codex',
+      providerId: SYSTEM_CODEX_PROVIDER_ID,
+      model: 'gpt-5.3-codex',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('propagates Antigravity lead execution defaults onto AgentConfig cleanly without falling back to builtin', () => {
+    const agentDefaults = buildTemplateTeamAgentDefaults(
+      { enabled: true, heartbeat: { enabled: true, intervalMinutes: 30 } },
+      baseLead,
+    );
+
+    expect(agentDefaults).toEqual({
+      enabled: true,
+      heartbeat: { enabled: true, intervalMinutes: 30 },
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'high',
+        permissionMode: ANTIGRAVITY_FULL_ACCESS,
+      },
+    });
+
+    const project: Project = {
+      id: 'proj-agy',
+      name: '项目执行团队',
+      path: '/Users/me/.agenteam/projects/项目执行团队',
+      providerId: null,
+      permissionMode: null,
+    };
+    const agent = buildAgentForProject(project, { agentId: 'agent-agy', agentDefaults });
+
+    expect(agent.runtime).toBe('antigravity');
+    expect(agent.runtimeConfig).toEqual({
+      source: 'system-cli',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      permissionMode: ANTIGRAVITY_FULL_ACCESS,
+    });
+    expect(agent.providerId).toBeUndefined();
+    expect(agent.model).toBeUndefined();
+  });
+
+  it('propagates Managed Codex and Builtin API lead execution defaults onto AgentConfig cleanly', () => {
+    const managedDefaults = buildTemplateTeamAgentDefaults(undefined, {
+      ...baseLead,
+      runtime: 'codex',
+      providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+      model: 'gpt-5.4',
+      permissionMode: 'auto',
+    });
+    expect(managedDefaults).toEqual({
+      runtime: 'builtin',
+      providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+      model: 'gpt-5.4',
+      permissionMode: 'auto',
+      runtimeConfig: {
+        source: 'managed-provider',
+        model: 'gpt-5.4',
+        reasoningEffort: 'high',
+      },
+    });
+
+    const builtinDefaults = buildTemplateTeamAgentDefaults(undefined, {
+      ...baseLead,
+      runtime: 'builtin',
+      providerId: 'google',
+      model: 'gemini-3-pro',
+      permissionMode: 'plan',
+    });
+    expect(builtinDefaults).toEqual({
+      runtime: 'builtin',
+      providerId: 'google',
+      model: 'gemini-3-pro',
+      reasoningEffort: 'high',
+      permissionMode: 'plan',
+    });
   });
 });

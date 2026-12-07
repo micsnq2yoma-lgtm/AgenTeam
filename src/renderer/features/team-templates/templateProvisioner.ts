@@ -23,19 +23,28 @@ import {
 } from '@/config/services/employeeService';
 import type { AddProjectOptions } from '@/config/ConfigProvider';
 import {
+  CODEX_SUBSCRIPTION_PROVIDER_ID,
   DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID,
   PRESET_TEMPLATES,
   type AppConfig,
   type Project,
+  type WorkspaceTemplateAgentDefaults,
 } from '@/config/types';
 import { resolveChannelDisplayName } from '@/utils/channelDisplayName';
 import { isBrowserDevMode } from '@/utils/browserMock';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
 import type { ChannelConfig, ChannelType } from '../../../shared/types/agent';
+import { ANTIGRAVITY_FULL_ACCESS, type RuntimeType } from '../../../shared/types/runtime';
 import {
   buildTeamMdWithWorkDir,
   mapTemplatePermissionToEmployeeMode,
   type BuiltinTeamTemplate,
   type TemplateMemberDraft,
+  type TemplatePermissionMode,
 } from './builtinTemplates';
 
 export interface BindableImBotCandidate {
@@ -181,12 +190,159 @@ export async function writeWorkspaceTextFile(
   });
 }
 
-function buildEmployeeDefaultTarget(member: TemplateMemberDraft): EmployeeDefaultTarget | undefined {
+function runtimePermissionForTemplate(
+  mode: TemplatePermissionMode,
+  runtime: RuntimeType,
+): string {
+  switch (runtime) {
+    case 'antigravity':
+      switch (mode) {
+        case 'plan':
+          return 'plan';
+        case 'ask':
+          return 'accept-edits';
+        case 'auto':
+          return 'auto';
+        case 'full_access':
+          return ANTIGRAVITY_FULL_ACCESS;
+      }
+      break;
+    case 'claude-code':
+      switch (mode) {
+        case 'plan':
+          return 'plan';
+        case 'ask':
+          return 'default';
+        case 'auto':
+          return 'acceptEdits';
+        case 'full_access':
+          return 'bypassPermissions';
+      }
+      break;
+    case 'codex':
+      switch (mode) {
+        case 'plan':
+        case 'ask':
+          return 'auto-edit';
+        case 'auto':
+          return 'full-auto';
+        case 'full_access':
+          return 'no-restrictions';
+      }
+      break;
+    case 'builtin':
+    default:
+      switch (mode) {
+        case 'plan':
+          return 'plan';
+        case 'ask':
+        case 'auto':
+          return 'auto';
+        case 'full_access':
+          return 'fullAgency';
+      }
+  }
+}
+
+export function buildTemplateTeamAgentDefaults(
+  baseDefaults: WorkspaceTemplateAgentDefaults | undefined,
+  leadMember: TemplateMemberDraft | undefined,
+): WorkspaceTemplateAgentDefaults | undefined {
+  if (!leadMember) return baseDefaults;
+
+  const runtime = leadMember.runtime.trim();
+  const providerId = leadMember.providerId.trim();
+  const model = leadMember.model.trim();
+  const reasoningEffort = leadMember.reasoningEffort.trim();
+
+  if (runtime === 'antigravity' || providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return {
+      ...baseDefaults,
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'antigravity'),
+      },
+    };
+  }
+
+  if (runtime === 'claude-code' || providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    return {
+      ...baseDefaults,
+      runtime: 'claude-code',
+      runtimeConfig: {
+        source: 'system-cli',
+        ...(model ? { model } : {}),
+        permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'claude-code'),
+      },
+    };
+  }
+
+  if (providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+    return {
+      ...baseDefaults,
+      runtime: 'builtin',
+      providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+      ...(model ? { model } : {}),
+      permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'builtin'),
+      runtimeConfig: {
+        source: 'managed-provider',
+        ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      },
+    };
+  }
+
+  if (runtime === 'codex' || providerId === SYSTEM_CODEX_PROVIDER_ID) {
+    return {
+      ...baseDefaults,
+      runtime: 'codex',
+      runtimeConfig: {
+        source: 'system-cli',
+        ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'codex'),
+      },
+    };
+  }
+
+  if (providerId || model) {
+    return {
+      ...baseDefaults,
+      runtime: 'builtin',
+      ...(providerId ? { providerId } : {}),
+      ...(model ? { model } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'builtin'),
+    };
+  }
+
+  return baseDefaults;
+}
+
+export function buildEmployeeDefaultTarget(member: TemplateMemberDraft): EmployeeDefaultTarget | undefined {
+  let runtime = member.runtime.trim();
+  let providerId = member.providerId.trim();
+  const model = member.model.trim();
+  const reasoningEffort = member.reasoningEffort.trim();
+
+  if (runtime === 'antigravity' && !providerId) providerId = ANTIGRAVITY_CLI_PROVIDER_ID;
+  else if (runtime === 'claude-code' && !providerId) providerId = CLAUDE_CODE_CLI_PROVIDER_ID;
+  else if (runtime === 'codex' && !providerId) providerId = SYSTEM_CODEX_PROVIDER_ID;
+
+  if (!runtime) {
+    if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) runtime = 'antigravity';
+    else if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) runtime = 'claude-code';
+    else if (providerId === SYSTEM_CODEX_PROVIDER_ID || providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) runtime = 'codex';
+  }
+
   const target: EmployeeDefaultTarget = {};
-  if (member.runtime.trim()) target.runtime = member.runtime.trim();
-  if (member.providerId.trim()) target.providerId = member.providerId.trim();
-  if (member.model.trim()) target.model = member.model.trim();
-  if (member.reasoningEffort.trim()) target.reasoningEffort = member.reasoningEffort.trim();
+  if (runtime) target.runtime = runtime;
+  if (providerId) target.providerId = providerId;
+  if (model) target.model = model;
+  if (reasoningEffort) target.reasoningEffort = reasoningEffort;
   return Object.keys(target).length > 0 ? target : undefined;
 }
 
@@ -306,12 +462,16 @@ export async function provisionTeamFromTemplate(
     assistantTemplateId: DEFAULT_ASSISTANT_TEMPLATE?.id ?? null,
   });
 
+  const leadDraft =
+    members.find((member) => member.name.trim() && (member.imDefaultReceiver || member.roleKind === 'lead'))
+    ?? members.find((member) => member.name.trim());
+
   const project = await addProject(destPath, {
     displayName,
     icon: icon || template.icon || undefined,
     templateId: template.id,
     templateSource: 'builtin',
-    agentDefaults: DEFAULT_ASSISTANT_TEMPLATE?.agentDefaults,
+    agentDefaults: buildTemplateTeamAgentDefaults(DEFAULT_ASSISTANT_TEMPLATE?.agentDefaults, leadDraft),
     onExisting: 'reject',
   });
 

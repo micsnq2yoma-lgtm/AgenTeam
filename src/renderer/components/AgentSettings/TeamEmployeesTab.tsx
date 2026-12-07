@@ -14,6 +14,26 @@ import {
   type EmployeeRecord,
 } from '@/config/services/employeeService';
 import { useConfig } from '@/hooks/useConfig';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
+import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
+import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
+import {
+  ANTIGRAVITY_INSTALL_DOCS_URL,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import {
+  resolveAntigravityModelDisplayName,
+  resolveProviderModelDisplayName,
+  resolveRuntimeModelDisplayName,
+} from '@/utils/modelDisplayName';
+import { openExternal } from '@/utils/openExternal';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
+import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
+import { CC_MODELS, type RuntimeType } from '../../../shared/types/runtime';
 import { workspacePathsEqual } from '../../../shared/workspacePath';
 
 interface TeamEmployeesTabProps {
@@ -64,11 +84,22 @@ const EFFORT_OPTIONS = [
   { value: 'high', label: 'High' },
 ] as const;
 
+const CLAUDE_CODE_SUGGESTIONS = CC_MODELS
+  .filter((item) => item.value.trim().length > 0)
+  .map((item) => ({ value: item.value, label: item.displayName || item.value }));
+
 function buildDefaultTarget(form: EmployeeFormState): EmployeeDefaultTarget | undefined {
   const target: EmployeeDefaultTarget = {};
+  const model = form.model.trim();
   if (form.runtime) target.runtime = form.runtime;
-  if (form.providerId) target.providerId = form.providerId;
-  if (form.model.trim()) target.model = form.model.trim();
+  if (form.providerId) {
+    target.providerId = form.providerId;
+  } else if (model && form.runtime === 'antigravity') {
+    target.providerId = ANTIGRAVITY_CLI_PROVIDER_ID;
+  } else if (model && form.runtime === 'claude-code') {
+    target.providerId = CLAUDE_CODE_CLI_PROVIDER_ID;
+  }
+  if (model) target.model = model;
   if (form.reasoningEffort) target.reasoningEffort = form.reasoningEffort;
   return Object.keys(target).length > 0 ? target : undefined;
 }
@@ -85,6 +116,7 @@ function formatRuntimeLabel(runtime?: string): string {
 
 export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   const { t } = useTranslation('settings');
+  const { t: tChat } = useTranslation('chat');
   const { projects, providers } = useConfig();
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -219,6 +251,83 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [providers, form.providerId],
   );
 
+  const runtimeDetection = useRuntimeDetections(formOpen);
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: runtimeDetection.detections.antigravity,
+    enabled: formOpen && form.runtime === 'antigravity' && runtimeDetection.detections.antigravity.installed,
+    onRedetect: runtimeDetection.retry,
+  });
+  const codexCatalog = useRuntimeModelCatalog(
+    'codex',
+    formOpen && form.runtime === 'codex' && !selectedProvider,
+  );
+  const normalizedAgyModels = useMemo(
+    () => normalizeAntigravityRuntimeModels(antigravityCatalog.models),
+    [antigravityCatalog.models],
+  );
+
+  const modelSuggestions = useMemo<Array<{ value: string; label: string }>>(() => {
+    if (form.runtime === 'antigravity') {
+      return normalizedAgyModels.map((item) => ({
+        value: item.value,
+        label: item.displayName,
+      }));
+    }
+    if (form.runtime === 'claude-code') {
+      return CLAUDE_CODE_SUGGESTIONS;
+    }
+    if (form.runtime === 'codex') {
+      if (selectedProvider?.models && selectedProvider.models.length > 0) {
+        return selectedProvider.models.map((item) => ({
+          value: item.model,
+          label: item.modelName || item.model,
+        }));
+      }
+      return codexCatalog.models.map((item) => ({
+        value: item.value,
+        label: item.displayName || item.value,
+      }));
+    }
+    if (selectedProvider?.models && selectedProvider.models.length > 0) {
+      return selectedProvider.models.map((item) => ({
+        value: item.model,
+        label: item.modelName || item.model,
+      }));
+    }
+    return [];
+  }, [codexCatalog.models, form.runtime, normalizedAgyModels, selectedProvider]);
+
+  const handleRuntimeChange = useCallback((value: string) => {
+    setForm((prev) => {
+      let nextProviderId = prev.providerId;
+      if (value === 'antigravity') {
+        nextProviderId = prev.providerId === ANTIGRAVITY_CLI_PROVIDER_ID ? prev.providerId : '';
+      } else if (value === 'claude-code') {
+        nextProviderId = prev.providerId === CLAUDE_CODE_CLI_PROVIDER_ID ? prev.providerId : '';
+      } else if (value === 'codex') {
+        const currentProvider = providers.find((item) => item.id === prev.providerId);
+        if (
+          prev.providerId
+          && prev.providerId !== SYSTEM_CODEX_PROVIDER_ID
+          && !isRuntimeBackedProvider(currentProvider)
+        ) {
+          nextProviderId = '';
+        }
+      } else if (
+        prev.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+        || prev.providerId === CLAUDE_CODE_CLI_PROVIDER_ID
+        || prev.providerId === SYSTEM_CODEX_PROVIDER_ID
+      ) {
+        nextProviderId = '';
+      }
+      return {
+        ...prev,
+        runtime: value,
+        providerId: nextProviderId,
+      };
+    });
+  }, [providers]);
+
   const runtimeSelectOptions = useMemo<SelectOption[]>(
     () => RUNTIME_OPTIONS.map((opt) => ({
       value: opt.value,
@@ -235,13 +344,19 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [t],
   );
 
-  const providerSelectOptions = useMemo<SelectOption[]>(
-    () => [
-      { value: '', label: t('agentSettings.employees.inheritTeam') },
+  const providerSelectOptions = useMemo<SelectOption[]>(() => {
+    const base: SelectOption[] = [{ value: '', label: t('agentSettings.employees.inheritTeam') }];
+    if (form.runtime === 'antigravity') {
+      return [...base, { value: ANTIGRAVITY_CLI_PROVIDER_ID, label: 'Antigravity' }];
+    }
+    if (form.runtime === 'claude-code') {
+      return [...base, { value: CLAUDE_CODE_CLI_PROVIDER_ID, label: 'Claude Code' }];
+    }
+    return [
+      ...base,
       ...providers.map((provider) => ({ value: provider.id, label: provider.name })),
-    ],
-    [providers, t],
-  );
+    ];
+  }, [form.runtime, providers, t]);
 
   const effortSelectOptions = useMemo<SelectOption[]>(
     () => EFFORT_OPTIONS.map((opt) => ({
@@ -336,7 +451,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 <CustomSelect
                   value={form.runtime}
                   options={runtimeSelectOptions}
-                  onChange={(value) => setForm((prev) => ({ ...prev, runtime: value }))}
+                  onChange={handleRuntimeChange}
                   disabled={saving}
                   ariaLabel={t('agentSettings.basics.runtime')}
                   className="w-full"
@@ -371,11 +486,12 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 />
               </div>
 
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
+              <div className="block">
+                <label htmlFor="employee-model-input" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                   {t('agentSettings.basics.model')}
-                </span>
+                </label>
                 <input
+                  id="employee-model-input"
                   type="text"
                   list="employee-model-suggestions"
                   value={form.model}
@@ -384,14 +500,63 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                   disabled={saving}
                   className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
                 />
-                {selectedProvider?.models && selectedProvider.models.length > 0 && (
+                {modelSuggestions.length > 0 && (
                   <datalist id="employee-model-suggestions">
-                    {selectedProvider.models.map((item) => (
-                      <option key={item.model} value={item.model} />
+                    {modelSuggestions.map((item) => (
+                      <option key={item.value} value={item.value} label={item.label}>
+                        {item.label}
+                      </option>
                     ))}
                   </datalist>
                 )}
-              </label>
+                {form.runtime === 'antigravity' && antigravityCatalog.readiness === 'auth_required' && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]" role="status">
+                    <span>{tChat('input.antigravityStatus.notLoggedIn')}</span>
+                    <button
+                      type="button"
+                      className="shrink-0 text-[var(--accent)] hover:underline"
+                      onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
+                    >
+                      {tChat('input.antigravityStatus.loginAction')}
+                    </button>
+                  </div>
+                )}
+                {form.runtime === 'antigravity' && antigravityCatalog.readiness === 'protocol_outdated' && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--warning)]" role="status">
+                    <span>{tChat('input.antigravityStatus.needsUpdate')}</span>
+                    <button
+                      type="button"
+                      className="shrink-0 text-[var(--accent)] hover:underline"
+                      onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
+                    >
+                      {tChat('input.antigravityStatus.updateAction')}
+                    </button>
+                  </div>
+                )}
+                {((form.runtime === 'antigravity' && antigravityCatalog.loading && modelSuggestions.length === 0)
+                  || (form.runtime === 'codex' && !selectedProvider && codexCatalog.loading && modelSuggestions.length === 0)) && (
+                  <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]" role="status">
+                    <LoaderIcon aria-hidden="true" className="h-3 w-3 animate-spin" />
+                    <span>{tChat('input.modelCatalogLoading')}</span>
+                  </div>
+                )}
+                {((form.runtime === 'antigravity' && antigravityCatalog.error && modelSuggestions.length === 0)
+                  || (form.runtime === 'codex' && !selectedProvider && codexCatalog.error && modelSuggestions.length === 0)) && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]" role="status">
+                    <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+                    <button
+                      type="button"
+                      className="shrink-0 text-[var(--accent)] hover:underline"
+                      onClick={() => {
+                        if (form.runtime === 'antigravity') antigravityCatalog.refresh();
+                        else codexCatalog.retry();
+                      }}
+                    >
+                      {tChat('input.refreshModelCatalog')}
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <div className="block">
                 <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
@@ -443,7 +608,22 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           <div className="space-y-2.5">
             {employees.map((emp) => {
               const runtimeLabel = emp.defaultTarget?.runtime ? formatRuntimeLabel(emp.defaultTarget.runtime) : '';
-              const modelSummary = [runtimeLabel, emp.defaultTarget?.model, emp.defaultTarget?.reasoningEffort]
+              const empProvider = emp.defaultTarget?.providerId
+                ? providers.find((p) => p.id === emp.defaultTarget?.providerId)
+                : undefined;
+              const formattedModel = emp.defaultTarget?.model
+                ? emp.defaultTarget.runtime === 'antigravity' || emp.defaultTarget.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+                  ? resolveAntigravityModelDisplayName(normalizedAgyModels, emp.defaultTarget.model, emp.defaultTarget.model)
+                  : emp.defaultTarget.runtime === 'claude-code' || emp.defaultTarget.runtime === 'codex'
+                    ? resolveRuntimeModelDisplayName(
+                        emp.defaultTarget.runtime === 'claude-code' ? CC_MODELS : codexCatalog.models,
+                        emp.defaultTarget.model,
+                        emp.defaultTarget.model,
+                        emp.defaultTarget.runtime as RuntimeType,
+                      )
+                    : resolveProviderModelDisplayName(empProvider, emp.defaultTarget.model, emp.defaultTarget.model)
+                : '';
+              const modelSummary = [runtimeLabel, formattedModel, emp.defaultTarget?.reasoningEffort]
                 .filter(Boolean)
                 .join(' · ');
               const permissionLabel = emp.permissionMode === 'plan' || emp.permissionMode === 'auto' || emp.permissionMode === 'fullAgency'
