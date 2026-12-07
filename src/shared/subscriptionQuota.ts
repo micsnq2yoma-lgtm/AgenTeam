@@ -313,18 +313,25 @@ export function quotaProvidersByPressure(
 }
 
 /**
- * Which subscription quota a session draws on. Claude subscription work runs
- * either on the builtin SDK with the native Claude login (no provider env /
- * `anthropic-sub`) or on the Claude Code runtime; Codex work on either Codex
- * runtime source or the managed `codex-sub` provider.
+ * Which subscription quota a session draws on.
+ *
+ * Explicit external runtimes (`claude-code`, `codex`, `antigravity`) always
+ * take precedence over any fallback builtin `providerId` (for example, when a
+ * user switches Launcher or Chat to Antigravity CLI while their previous
+ * builtin default provider was `codex-sub`). Only when `runtime` is omitted or
+ * `'builtin'` does `providerId` resolve the quota source.
  */
 export function subscriptionQuotaProviderFor(input: {
   runtime?: string | null;
   providerId?: string | null;
 }): SubscriptionQuotaProvider | null {
   if (input.runtime === 'claude-code') return 'claude';
-  if (input.runtime === 'codex' || input.providerId === 'codex-sub') return 'codex';
-  if (input.runtime === 'antigravity' || input.providerId === 'antigravity-cli') return 'antigravity';
-  if ((!input.runtime || input.runtime === 'builtin') && input.providerId === 'anthropic-sub') return 'claude';
+  if (input.runtime === 'codex') return 'codex';
+  if (input.runtime === 'antigravity') return 'antigravity';
+  if (!input.runtime || input.runtime === 'builtin') {
+    if (input.providerId === 'codex-sub' || input.providerId === 'codex-cli') return 'codex';
+    if (input.providerId === 'antigravity-cli') return 'antigravity';
+    if (input.providerId === 'anthropic-sub' || input.providerId === 'claude-code-cli') return 'claude';
+  }
   return null;
 }
