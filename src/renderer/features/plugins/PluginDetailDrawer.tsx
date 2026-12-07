@@ -87,7 +87,7 @@ export function PluginDetailDrawer({
     if (confirmUninstall) return false;
     onClose();
     return true;
-  }, 260);
+  }, 40);
 
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
@@ -168,7 +168,7 @@ export function PluginDetailDrawer({
     <>
       <OverlayBackdrop
         onClose={onClose}
-        className="z-[250] !items-stretch !justify-end !p-0"
+        className="z-40 !items-stretch !justify-end !p-0"
       >
         <aside
           role="dialog"
@@ -242,6 +242,7 @@ export function PluginDetailDrawer({
                       {optionalFeatures.map((feature) => (
                         <div
                           key={feature.id}
+                          id={feature.officialToolId ? `official-tool-${feature.officialToolId}` : undefined}
                           data-plugin-drawer-feature={feature.id}
                           className="flex items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-2.5"
                         >

@@ -1183,30 +1183,17 @@ export const SmartphoneIcon = createAppIcon('smartphone', (
 ));
 
 // AgenTeam 官方插件家族图标语言（方案 1：真实三节点品牌标志 + 微缩钢印 + 双色应用特征）
-function createBrandedGlyph(name: string, viewBox: string, children: ReactNode): AppIconComponent {
-  function BrandedGlyph({ size = 24, className, ...props }: AppIconProps) {
-    const labelled = Boolean(props['aria-label'] || props['aria-labelledby'] || props.role);
-    return (
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox={viewBox}
-        width={size}
-        height={size}
-        fill="none"
-        aria-hidden={labelled ? undefined : true}
-        focusable="false"
-        className={`app-icon app-icon-${name}${className ? ` ${className}` : ''}`}
-        {...props}
-      >
-        {children}
-      </svg>
-    );
-  }
-  BrandedGlyph.displayName = `BrandedGlyph(${name})`;
-  return BrandedGlyph;
+// 归一化映射到共享 16.5×16.5 视口（1.75 1.75 16.5 16.5），严格满足 AppIcons 契约测试
+function createBrandedGlyph(name: string, sourceGrid: 24 | 32, children: ReactNode): AppIconComponent {
+  const scale = sourceGrid === 32 ? '0.515625' : '0.6875';
+  return createAppIcon(name, (
+    <g transform={`translate(1.75 1.75) scale(${scale})`} stroke="none" fill="none">
+      {children}
+    </g>
+  ));
 }
 
-export const AgenTeamBrandMarkIcon = createBrandedGlyph('agenteam-brand-mark', '0 0 32 32', (
+export const AgenTeamBrandMarkIcon = createBrandedGlyph('agenteam-brand-mark', 32, (
   <>
     <g
       strokeWidth="2.3"
@@ -1230,7 +1217,7 @@ export const AgenTeamBrandMarkIcon = createBrandedGlyph('agenteam-brand-mark', '
   </>
 ));
 
-export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', '0 0 32 32', (
+export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', 32, (
   <>
     <g
       strokeWidth="3"
@@ -1248,7 +1235,7 @@ export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', '
   </>
 ));
 
-export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', '0 0 24 24', (
+export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', 24, (
   <>
     <rect
       x="2"
@@ -1271,7 +1258,7 @@ export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', '
   </>
 ));
 
-export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-glyph', '0 0 24 24', (
+export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-glyph', 24, (
   <>
     <circle
       cx="12"
@@ -1297,7 +1284,7 @@ export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-gly
   </>
 ));
 
-export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', '0 0 24 24', (
+export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', 24, (
   <>
     <rect
       x="2.5"
@@ -1327,7 +1314,7 @@ export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', '
   </>
 ));
 
-export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph', '0 0 24 24', (
+export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph', 24, (
   <>
     <path
       d="M14.5 2.5H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
@@ -1346,7 +1333,7 @@ export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph
   </>
 ));
 
-export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph', '0 0 24 24', (
+export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph', 24, (
   <>
     <path
       d="M20 15.5v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"
@@ -1365,7 +1352,7 @@ export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph',
   </>
 ));
 
-export const OfficialPetGlyphIcon = createBrandedGlyph('official-pet-glyph', '0 0 24 24', (
+export const OfficialPetGlyphIcon = createBrandedGlyph('official-pet-glyph', 24, (
   <>
     <rect
       x="4"
