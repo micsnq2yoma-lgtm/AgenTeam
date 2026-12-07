@@ -60,6 +60,27 @@ vi.mock('@/features/bots/BotsPage', () => ({
   ),
 }));
 
+vi.mock('./OrgPluginsSection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./OrgPluginsSection')>();
+  return {
+    ...actual,
+    OrgPluginsSection: ({
+      searchQuery,
+      onOrgPluginCountChange,
+    }: {
+      searchQuery?: string;
+      onOrgPluginCountChange?: (count: number | null) => void;
+    }) => (
+      <div data-testid="mock-org-plugins-section">
+        <span>OrgPlugins:{searchQuery ?? ''}</span>
+        <button type="button" onClick={() => onOrgPluginCountChange?.(2)}>
+          report-org-count
+        </button>
+      </div>
+    ),
+  };
+});
+
 vi.mock('@/api/unifiedPlugins', () => ({
   fetchUnifiedPlugins: (...args: unknown[]) => mocks.fetchUnifiedPlugins(...args),
   toggleUnifiedPlugin: (...args: unknown[]) => mocks.toggleUnifiedPlugin(...args),
@@ -193,6 +214,25 @@ function buildSamplePlugins(): UnifiedPluginView[] {
       developerMeta: { wrapperKind: 'bundle' },
     },
     {
+      id: 'mail',
+      name: '邮箱连接器',
+      description: 'IMAP/SMTP · 抽屉内管理多账号',
+      category: 'official',
+      origin: 'official',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['mail'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'bundle' },
+    },
+    {
       id: 'feishu',
       name: '飞书',
       description: '文档、日历与消息协作',
@@ -283,10 +323,17 @@ describe('PluginsHubPage', () => {
       expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
     });
 
-    // Sticky topbar + segmented switch
+    // Sticky topbar + two-tier segmented switch: 团队插件 | 组织插件
     expect(document.querySelector('[data-plugins-hub-topbar]')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /已安装/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: '发现' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: /团队插件/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /组织插件/ })).toHaveAttribute('aria-selected', 'false');
+
+    // Official plugins section includes official badge (including future standalone mail plugin)
+    const officialSection = document.querySelector('[data-plugins-official-section]') as HTMLElement;
+    expect(officialSection).toBeInTheDocument();
+    expect(within(officialSection).getByText('浏览器自动化')).toBeInTheDocument();
+    expect(within(officialSection).getByText('邮箱连接器')).toBeInTheDocument();
+    expect(within(officialSection).getAllByText('官方').length).toBe(2);
 
     // Pinned AgenTeam system card + vision deep-link anchor
     const systemCard = document.querySelector('[data-plugin-card="agenteam"]') as HTMLElement;
@@ -305,7 +352,7 @@ describe('PluginsHubPage', () => {
     expect(document.querySelector('[data-plugin-card="paused-plugin"] .bg-\\[var\\(--ink-subtle\\)\\]')).toBeInTheDocument();
   });
 
-  it('switches between Installed and Discover views and filters by search query', async () => {
+  it('switches between Team Plugins and Org Plugins tabs, hides + Add in Org view, and filters search independently', async () => {
     const user = userEvent.setup();
     render(
       <PluginsHubPage
@@ -320,15 +367,27 @@ describe('PluginsHubPage', () => {
       expect(screen.getByText('飞书')).toBeInTheDocument();
     });
 
-    const searchInput = screen.getByRole('searchbox', { name: '搜索插件...' });
-    await user.type(searchInput, '飞书');
+    const teamSearchInput = screen.getByRole('searchbox', { name: '搜索团队插件...' });
+    await user.type(teamSearchInput, '飞书');
     expect(screen.getByText('飞书')).toBeInTheDocument();
     expect(screen.queryByText('浏览器自动化')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: '发现' }));
+    // Secondary pill "发现市场" embeds compact PluginMarketplaceSection with team search query
+    await user.click(document.querySelector('[data-plugins-category="discover"]') as HTMLElement);
     const marketplace = screen.getByTestId('mock-marketplace');
     expect(marketplace).toHaveAttribute('data-compact', 'true');
     expect(marketplace).toHaveTextContent('Marketplace:飞书');
+
+    // Switching to top-level "组织插件" hides "+ 添加", switches search placeholder, and shows OrgPluginsSection
+    await user.click(screen.getByRole('tab', { name: /组织插件/ }));
+    expect(screen.queryByRole('button', { name: '添加' })).not.toBeInTheDocument();
+    const orgSearchInput = screen.getByRole('searchbox', { name: '搜索组织插件...' });
+    await user.type(orgSearchInput, '麻醉');
+    expect(screen.getByTestId('mock-org-plugins-section')).toHaveTextContent('OrgPlugins:麻醉');
+
+    // Reporting org plugin count displays count badge on top-level "组织插件" tab
+    await user.click(screen.getByRole('button', { name: 'report-org-count' }));
+    expect(screen.getByRole('tab', { name: /组织插件/ })).toHaveTextContent('2');
   });
 
   it('opens the + Add dropdown with 3 entries and dispatches custom service callback', async () => {
@@ -418,7 +477,7 @@ describe('PluginsHubPage', () => {
     expect(within(drawer).queryByRole('button', { name: '卸载插件' })).not.toBeInTheDocument();
   });
 
-  it('includes Chat Bots category filter and supports initialCategory="bots" navigation', async () => {
+  it('supports all 6 Team Plugin secondary category filters and initialCategory="bots" navigation', async () => {
     const user = userEvent.setup();
     render(
       <PluginsHubPage
@@ -434,20 +493,42 @@ describe('PluginsHubPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
     });
+    expect(screen.getByRole('tab', { name: /团队插件/ })).toHaveAttribute('aria-selected', 'true');
     expect(document.querySelector('[data-plugins-category="bots"]')).toHaveAttribute('aria-selected', 'true');
     expect(document.querySelector('[data-plugin-card="agenteam"]')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-grid]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-extensions-section]')).not.toBeInTheDocument();
 
-    // Switching to "全部" displays system card, chat bots section, and extensions grid together.
+    // Switching to "全部" displays system card, chat bots, official plugins, and extensions sections together.
     await user.click(document.querySelector('[data-plugins-category="all"]') as HTMLElement);
     expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
     expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-grid]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-official-section]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-extensions-section]')).toBeInTheDocument();
 
     // Switching to "系统内置" shows only AgenTeam system card.
     await user.click(document.querySelector('[data-plugins-category="system"]') as HTMLElement);
     expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
     expect(screen.queryByTestId('bots-management-section')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-grid]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
+
+    // Switching to "官方插件" shows only category === 'official' plugins.
+    await user.click(document.querySelector('[data-plugins-category="official"]') as HTMLElement);
+    expect(document.querySelector('[data-plugins-official-section]')).toBeInTheDocument();
+    expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
+    expect(screen.getByText('邮箱连接器')).toBeInTheDocument();
+    expect(screen.queryByText('飞书')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="agenteam"]')).not.toBeInTheDocument();
+
+    // Switching to "扩展与社区" shows only community/custom plugins.
+    await user.click(document.querySelector('[data-plugins-category="extensions"]') as HTMLElement);
+    expect(document.querySelector('[data-plugins-extensions-section]')).toBeInTheDocument();
+    expect(screen.getByText('飞书')).toBeInTheDocument();
+    expect(screen.getByText('Broken Connector')).toBeInTheDocument();
+    expect(screen.queryByText('浏览器自动化')).not.toBeInTheDocument();
+
+    // Switching to "发现市场" shows compact marketplace.
+    await user.click(document.querySelector('[data-plugins-category="discover"]') as HTMLElement);
+    expect(screen.getByTestId('mock-marketplace')).toHaveAttribute('data-compact', 'true');
   });
 });

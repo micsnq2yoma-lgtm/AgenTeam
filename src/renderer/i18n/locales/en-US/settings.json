@@ -2004,19 +2004,50 @@
   "plugins": {
     "title": "Plugins",
     "hub": {
-      "tabsAria": "Plugin views",
+      "tabsAria": "Plugin categories",
       "tabs": {
         "installed": "Installed",
-        "discover": "Discover"
+        "discover": "Discover",
+        "team": "Team Plugins",
+        "org": "Org Plugins"
       },
       "categories": {
-        "aria": "Plugin categories",
+        "aria": "Team plugin categories",
         "all": "All",
+        "system": "System",
         "bots": "Chat Bots",
-        "extensions": "Tools & Extensions",
-        "system": "System"
+        "official": "Official",
+        "extensions": "Extensions",
+        "discover": "Marketplace"
       },
       "searchPlaceholder": "Search plugins...",
+      "searchTeamPlaceholder": "Search team plugins...",
+      "searchOrgPlaceholder": "Search org plugins...",
+      "officialBadge": "Official",
+      "org": {
+        "joinCardTitle": "Enter an organization code to unlock org plugins",
+        "loginRequiredBadge": "Sign in required",
+        "loginButton": "Sign in",
+        "reloginButton": "Sign in again",
+        "codePlaceholder": "XXXX-XXXX-XXXX",
+        "codeInputAria": "Organization code",
+        "joinButton": "Join org",
+        "joining": "Joining…",
+        "addOrgCode": "Enter org code",
+        "cancelAddCode": "Cancel",
+        "filterAria": "Filter by organization",
+        "allOrgs": "All orgs",
+        "installedBadge": "Installed",
+        "getButton": "Get",
+        "updateButton": "Update",
+        "installing": "Installing…",
+        "loading": "Loading…",
+        "empty": "No organization plugins published yet",
+        "emptySearch": "No matching org plugins",
+        "toggleAria": "Toggle {{name}}",
+        "getNamed": "Get {{name}}",
+        "updateNamed": "Update {{name}}"
+      },
       "addButton": "Add",
       "addMenu": {
         "fromUrl": "Install from URL or GitHub",

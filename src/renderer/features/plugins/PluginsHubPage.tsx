@@ -49,9 +49,25 @@ import {
   type WorkspaceScopeOption,
 } from './PluginDetailDrawer';
 import { BotsManagementSection } from '@/features/bots/BotsPage';
+import {
+  getHubAccountStatus,
+  getHubSkillsState,
+} from '@/config/services/hubAccountService';
+import { isTauriEnvironment } from '@/utils/browserMock';
+import {
+  filterOrgExclusiveSkills,
+  OrgPluginsSection,
+  type OrgHubSkill,
+} from './OrgPluginsSection';
 
-type HubView = 'installed' | 'discover';
-export type PluginHubCategory = 'all' | 'bots' | 'extensions' | 'system';
+type HubView = 'team' | 'org';
+export type PluginHubCategory =
+  | 'all'
+  | 'system'
+  | 'bots'
+  | 'official'
+  | 'extensions'
+  | 'discover';
 type AddDialogMode = null | 'url' | 'local';
 
 export interface PluginsHubPageProps {
@@ -176,13 +192,15 @@ export function PluginsHubPage({
 
   const { config, projects, refreshConfig } = useConfig();
 
-  const [view, setView] = useState<HubView>('installed');
+  const [view, setView] = useState<HubView>('team');
   const [category, setCategory] = useState<PluginHubCategory>(initialCategory ?? 'all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [teamSearchQuery, setTeamSearchQuery] = useState('');
+  const [orgSearchQuery, setOrgSearchQuery] = useState('');
+  const [orgPluginCount, setOrgPluginCount] = useState<number | null>(null);
 
   useEffect(() => {
     if (initialCategory) {
-      setView('installed');
+      setView('team');
       setCategory(initialCategory);
     }
   }, [initialCategory, navigationNonce]);
@@ -229,6 +247,32 @@ export function PluginsHubPage({
     return () => window.removeEventListener('agenteam:plugins-changed', onChanged);
   }, [loadPlugins]);
 
+  // Pre-fetch org plugin count on desktop so the topbar badge reflects joined orgs immediately.
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const account = await getHubAccountStatus();
+        if (cancelled) return;
+        const teams = account.state === 'signedIn' ? (account.teams ?? []) : [];
+        if (teams.length === 0) {
+          setOrgPluginCount(null);
+          return;
+        }
+        const state = await getHubSkillsState();
+        if (cancelled) return;
+        const orgItems = filterOrgExclusiveSkills((state.skills ?? []) as OrgHubSkill[], teams);
+        setOrgPluginCount(orgItems.length);
+      } catch {
+        // Non-blocking badge hint; OrgPluginsSection handles full fetch on tab switch.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Synchronize official tool enabled state from config into the AgenTeam system plugin
   // so toggling Vision / Speech / Knowledge / Mail reflects immediately.
   const enrichedPlugins = useMemo(() => {
@@ -250,7 +294,7 @@ export function PluginsHubPage({
     });
   }, [officialEnabledIds, officialToolNeedsConfig, plugins]);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const normalizedQuery = teamSearchQuery.trim().toLowerCase();
 
   const systemPlugin = useMemo(
     () => enrichedPlugins.find((p) => p.id === AGENTEAM_SYSTEM_PLUGIN_ID) ?? null,
@@ -262,15 +306,37 @@ export function PluginsHubPage({
     [enrichedPlugins],
   );
 
-  const filteredRegularPlugins = useMemo(() => {
-    if (!normalizedQuery) return regularPlugins;
-    return regularPlugins.filter(
-      (plugin) =>
+  const officialPlugins = useMemo(
+    () => regularPlugins.filter((p) => p.category === 'official'),
+    [regularPlugins],
+  );
+
+  const extensionPlugins = useMemo(
+    () => regularPlugins.filter((p) => p.category === 'community' || p.category === 'custom'),
+    [regularPlugins],
+  );
+
+  const matchesSearch = useCallback(
+    (plugin: UnifiedPluginView) => {
+      if (!normalizedQuery) return true;
+      return (
         plugin.name.toLowerCase().includes(normalizedQuery) ||
         plugin.description.toLowerCase().includes(normalizedQuery) ||
-        plugin.id.toLowerCase().includes(normalizedQuery),
-    );
-  }, [normalizedQuery, regularPlugins]);
+        plugin.id.toLowerCase().includes(normalizedQuery)
+      );
+    },
+    [normalizedQuery],
+  );
+
+  const filteredOfficialPlugins = useMemo(
+    () => officialPlugins.filter(matchesSearch),
+    [matchesSearch, officialPlugins],
+  );
+
+  const filteredExtensionPlugins = useMemo(
+    () => extensionPlugins.filter(matchesSearch),
+    [extensionPlugins, matchesSearch],
+  );
 
   const showSystemPlugin = useMemo(() => {
     if (!systemPlugin) return false;
@@ -293,7 +359,9 @@ export function PluginsHubPage({
   );
 
   const showBotsSection = category === 'all' || category === 'bots';
+  const showOfficialSection = category === 'all' || category === 'official';
   const showExtensionsSection = category === 'all' || category === 'extensions';
+  const showDiscoverSection = category === 'discover';
 
   const selectedPlugin = useMemo(
     () => enrichedPlugins.find((p) => p.id === selectedPluginId) ?? null,
@@ -496,6 +564,71 @@ export function PluginsHubPage({
   );
 
   const installedCount = enrichedPlugins.length;
+  const activeSearchQuery = view === 'team' ? teamSearchQuery : orgSearchQuery;
+  const searchPlaceholder =
+    view === 'team'
+      ? t('plugins.hub.searchTeamPlaceholder')
+      : t('plugins.hub.searchOrgPlaceholder');
+
+  const renderPluginCard = (plugin: UnifiedPluginView, showOfficialBadge = false) => {
+    const isDisabled = !plugin.enabled;
+    const needsConfig = plugin.status === 'needs_config';
+    const hasError = plugin.status === 'error';
+    return (
+      <div
+        key={plugin.id}
+        role="button"
+        tabIndex={0}
+        data-plugin-card={plugin.id}
+        onClick={() => setSelectedPluginId(plugin.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setSelectedPluginId(plugin.id);
+          }
+        }}
+        className={`group flex cursor-pointer items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3 transition-shadow hover:shadow-sm ${
+          isDisabled ? 'opacity-65' : ''
+        }`}
+      >
+        <PluginAvatar plugin={plugin} size="sm" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{plugin.name}</h3>
+            {showOfficialBadge && (
+              <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                {t('plugins.hub.officialBadge')}
+              </span>
+            )}
+            <span
+              data-plugin-status-dot={plugin.status}
+              className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
+              aria-hidden="true"
+            />
+            {needsConfig && (
+              <span className="shrink-0 text-xs font-medium text-[var(--warning)]">
+                {t('plugins.hub.status.needsConfig')}
+              </span>
+            )}
+            {hasError && (
+              <span className="shrink-0 text-xs font-medium text-[var(--error)]">
+                {t('plugins.hub.status.error')}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
+            {plugin.description || t('plugins.card.noDescription')}
+          </p>
+        </div>
+        <PluginSwitch
+          checked={plugin.enabled}
+          disabled={busyIds.has(plugin.id)}
+          ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
+          onChange={(next) => void handleToggleGlobal(plugin, next)}
+        />
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-full" data-plugins-hub-page>
@@ -505,7 +638,7 @@ export function PluginsHubPage({
         data-plugins-hub-topbar
       >
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-8 py-3.5">
-          {/* Segmented switch: 已安装 (N) | 发现 */}
+          {/* Top-level segmented switch: 团队插件 (N) | 组织插件 (M) */}
           <div
             role="tablist"
             aria-label={t('plugins.hub.tabsAria')}
@@ -514,15 +647,16 @@ export function PluginsHubPage({
             <button
               type="button"
               role="tab"
-              aria-selected={view === 'installed'}
-              onClick={() => setView('installed')}
+              aria-selected={view === 'team'}
+              data-plugins-hub-tab="team"
+              onClick={() => setView('team')}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                view === 'installed'
+                view === 'team'
                   ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
-              <span>{t('plugins.hub.tabs.installed')}</span>
+              <span>{t('plugins.hub.tabs.team')}</span>
               <span className="text-xs tabular-nums text-[var(--ink-muted)]">
                 {installedCount}
               </span>
@@ -530,19 +664,25 @@ export function PluginsHubPage({
             <button
               type="button"
               role="tab"
-              aria-selected={view === 'discover'}
-              onClick={() => setView('discover')}
-              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                view === 'discover'
+              aria-selected={view === 'org'}
+              data-plugins-hub-tab="org"
+              onClick={() => setView('org')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                view === 'org'
                   ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
-              {t('plugins.hub.tabs.discover')}
+              <span>{t('plugins.hub.tabs.org')}</span>
+              {orgPluginCount !== null && orgPluginCount > 0 && (
+                <span className="text-xs tabular-nums text-[var(--ink-muted)]">
+                  {orgPluginCount}
+                </span>
+              )}
             </button>
           </div>
 
-          {/* Search + single primary "+ 添加" dropdown */}
+          {/* Search + primary "+ 添加" dropdown (team tab only) */}
           <div className="flex items-center gap-2">
             <div className="relative">
               <SearchIcon
@@ -551,85 +691,92 @@ export function PluginsHubPage({
               />
               <input
                 type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('plugins.hub.searchPlaceholder')}
-                aria-label={t('plugins.hub.searchPlaceholder')}
+                value={activeSearchQuery}
+                onChange={(e) => {
+                  if (view === 'team') setTeamSearchQuery(e.target.value);
+                  else setOrgSearchQuery(e.target.value);
+                }}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
                 className="h-8 w-48 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] pl-8 pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent)] focus:outline-none sm:w-56"
               />
             </div>
 
-            <button
-              ref={addButtonRef}
-              type="button"
-              aria-expanded={showAddMenu}
-              aria-haspopup="menu"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowAddMenu((open) => !open);
-              }}
-              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
-            >
-              <PlusIcon className="h-3.5 w-3.5" />
-              <span>{t('plugins.hub.addButton')}</span>
-              <ChevronDownIcon className="h-3 w-3 opacity-80" />
-            </button>
+            {view === 'team' && (
+              <>
+                <button
+                  ref={addButtonRef}
+                  type="button"
+                  aria-expanded={showAddMenu}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowAddMenu((open) => !open);
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--button-primary-bg)] px-3 text-sm font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+                >
+                  <PlusIcon className="h-3.5 w-3.5" />
+                  <span>{t('plugins.hub.addButton')}</span>
+                  <ChevronDownIcon className="h-3 w-3 opacity-80" />
+                </button>
 
-            <Popover
-              open={showAddMenu}
-              onClose={() => setShowAddMenu(false)}
-              anchorRef={addButtonRef}
-              placement="bottom-end"
-              className="w-56 p-1"
-            >
-              <div role="menu" className="space-y-0.5">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowAddMenu(false);
-                    setAddDialogMode('url');
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                <Popover
+                  open={showAddMenu}
+                  onClose={() => setShowAddMenu(false)}
+                  anchorRef={addButtonRef}
+                  placement="bottom-end"
+                  className="w-56 p-1"
                 >
-                  <LinkIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
-                  <span className="truncate">{t('plugins.hub.addMenu.fromUrl')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowAddMenu(false);
-                    setAddDialogMode('local');
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-                >
-                  <FolderUpIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
-                  <span className="truncate">{t('plugins.hub.addMenu.fromLocal')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowAddMenu(false);
-                    onAddCustomMcp();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
-                >
-                  <PlugIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
-                  <span className="truncate">{t('plugins.hub.addMenu.customService')}</span>
-                </button>
-              </div>
-            </Popover>
+                  <div role="menu" className="space-y-0.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        setAddDialogMode('url');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                    >
+                      <LinkIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+                      <span className="truncate">{t('plugins.hub.addMenu.fromUrl')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        setAddDialogMode('local');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                    >
+                      <FolderUpIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+                      <span className="truncate">{t('plugins.hub.addMenu.fromLocal')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        onAddCustomMcp();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+                    >
+                      <PlugIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+                      <span className="truncate">{t('plugins.hub.addMenu.customService')}</span>
+                    </button>
+                  </div>
+                </Popover>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* Main Content */}
       <div className="mx-auto max-w-4xl px-8 py-6">
-        {view === 'installed' ? (
+        {view === 'team' ? (
           <div className="space-y-4">
-              {/* Compact Category Filter Pills */}
+              {/* Compact Secondary Category Filter Pills */}
               <div
                 className="flex flex-wrap items-center gap-2"
                 role="tablist"
@@ -639,6 +786,9 @@ export function PluginsHubPage({
                 {(
                   [
                     { id: 'all' as const, label: t('plugins.hub.categories.all') },
+                    ...(systemPlugin
+                      ? [{ id: 'system' as const, label: `${t('plugins.hub.categories.system')} · 1` }]
+                      : []),
                     {
                       id: 'bots' as const,
                       label:
@@ -647,12 +797,23 @@ export function PluginsHubPage({
                           : t('plugins.hub.categories.bots'),
                     },
                     {
-                      id: 'extensions' as const,
-                      label: `${t('plugins.hub.categories.extensions')} · ${regularPlugins.length}`,
+                      id: 'official' as const,
+                      label:
+                        officialPlugins.length > 0
+                          ? `${t('plugins.hub.categories.official')} · ${officialPlugins.length}`
+                          : t('plugins.hub.categories.official'),
                     },
-                    ...(systemPlugin
-                      ? [{ id: 'system' as const, label: `${t('plugins.hub.categories.system')} · 1` }]
-                      : []),
+                    {
+                      id: 'extensions' as const,
+                      label:
+                        extensionPlugins.length > 0
+                          ? `${t('plugins.hub.categories.extensions')} · ${extensionPlugins.length}`
+                          : t('plugins.hub.categories.extensions'),
+                    },
+                    {
+                      id: 'discover' as const,
+                      label: t('plugins.hub.categories.discover'),
+                    },
                   ] as const
                 ).map((item) => {
                   const active = category === item.id;
@@ -676,7 +837,15 @@ export function PluginsHubPage({
                 })}
               </div>
 
-              {/* Pinned AgenTeam System Plugin Card */}
+              {showDiscoverSection ? (
+                <PluginMarketplaceSection
+                  compact
+                  searchQuery={teamSearchQuery}
+                  onCatalogChanged={() => void loadPlugins()}
+                />
+              ) : (
+                <>
+                  {/* Pinned AgenTeam System Plugin Card */}
               {showSystemPlugin && systemPlugin && (
                 <section
                   data-plugin-card="agenteam"
@@ -779,88 +948,57 @@ export function PluginsHubPage({
                 </section>
               )}
 
-              {/* User & Official Optional Plugins — 2-column compact marketplace cards */}
-              {showExtensionsSection && (
-                filteredRegularPlugins.length > 0 ? (
-                  <section className="space-y-3">
-                    {category === 'all' && (
-                      <h3 className="text-sm font-semibold text-[var(--ink)]">
-                        {t('plugins.hub.categories.extensions')}
-                      </h3>
-                    )}
-                    <div className="grid grid-cols-2 gap-3" data-plugins-grid>
-                      {filteredRegularPlugins.map((plugin) => {
-                        const isDisabled = !plugin.enabled;
-                        const needsConfig = plugin.status === 'needs_config';
-                        const hasError = plugin.status === 'error';
-                        return (
-                          <div
-                            key={plugin.id}
-                            role="button"
-                            tabIndex={0}
-                            data-plugin-card={plugin.id}
-                            onClick={() => setSelectedPluginId(plugin.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setSelectedPluginId(plugin.id);
-                              }
-                            }}
-                            className={`group flex cursor-pointer items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3 transition-shadow hover:shadow-sm ${
-                              isDisabled ? 'opacity-65' : ''
-                            }`}
-                          >
-                            <PluginAvatar plugin={plugin} size="sm" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <h3 className="truncate text-sm font-semibold text-[var(--ink)]">
-                                  {plugin.name}
-                                </h3>
-                                <span
-                                  data-plugin-status-dot={plugin.status}
-                                  className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
-                                  aria-hidden="true"
-                                />
-                                {needsConfig && (
-                                  <span className="shrink-0 text-xs font-medium text-[var(--warning)]">
-                                    {t('plugins.hub.status.needsConfig')}
-                                  </span>
-                                )}
-                                {hasError && (
-                                  <span className="shrink-0 text-xs font-medium text-[var(--error)]">
-                                    {t('plugins.hub.status.error')}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                                {plugin.description || t('plugins.card.noDescription')}
-                              </p>
-                            </div>
-                            <PluginSwitch
-                              checked={plugin.enabled}
-                              disabled={busyIds.has(plugin.id)}
-                              ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
-                              onChange={(next) => void handleToggleGlobal(plugin, next)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ) : (
-                  !showSystemPlugin && !showBotsSection && (
-                    <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-                      {t('plugins.hub.emptySearch')}
-                    </div>
-                  )
-                )
+              {/* Official Plugins Section */}
+              {showOfficialSection && filteredOfficialPlugins.length > 0 && (
+                <section className="space-y-3" data-plugins-official-section>
+                  {category === 'all' && (
+                    <h3 className="text-sm font-semibold text-[var(--ink)]">
+                      {t('plugins.hub.categories.official')}
+                    </h3>
+                  )}
+                  <div className="grid grid-cols-2 gap-3" data-plugins-grid="official">
+                    {filteredOfficialPlugins.map((plugin) => renderPluginCard(plugin, true))}
+                  </div>
+                </section>
+              )}
+
+              {/* Community & Custom Extensions Section */}
+              {showExtensionsSection && filteredExtensionPlugins.length > 0 && (
+                <section className="space-y-3" data-plugins-extensions-section>
+                  {category === 'all' && (
+                    <h3 className="text-sm font-semibold text-[var(--ink)]">
+                      {t('plugins.hub.categories.extensions')}
+                    </h3>
+                  )}
+                  <div className="grid grid-cols-2 gap-3" data-plugins-grid="extensions">
+                    {filteredExtensionPlugins.map((plugin) => renderPluginCard(plugin, false))}
+                  </div>
+                </section>
+              )}
+
+              {/* Empty state when active team filter/search has no matching cards */}
+              {!showSystemPlugin &&
+                !showBotsSection &&
+                !(showOfficialSection && filteredOfficialPlugins.length > 0) &&
+                !(showExtensionsSection && filteredExtensionPlugins.length > 0) && (
+                  <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
+                    {t('plugins.hub.emptySearch')}
+                  </div>
+                )}
+                </>
               )}
             </div>
         ) : (
-          <PluginMarketplaceSection
-            compact
-            searchQuery={searchQuery}
-            onCatalogChanged={() => void loadPlugins()}
+          <OrgPluginsSection
+            searchQuery={orgSearchQuery}
+            installedPlugins={enrichedPlugins}
+            busyIds={busyIds}
+            onTogglePlugin={handleToggleGlobal}
+            onPluginCatalogChanged={() => {
+              void refreshConfig();
+              void loadPlugins();
+            }}
+            onOrgPluginCountChange={setOrgPluginCount}
           />
         )}
       </div>

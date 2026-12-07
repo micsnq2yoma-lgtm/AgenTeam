@@ -257,7 +257,7 @@ describe('Ubuntu settings availability', () => {
     await waitFor(() => expect(consumed).toHaveBeenCalledOnce());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.querySelector('[data-plugins-hub-page]')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: new RegExp(String(i18n.t('plugins.hub.tabs.installed', { ns: 'settings' }))) }))
+    expect(screen.getByRole('tab', { name: new RegExp(String(i18n.t('plugins.hub.tabs.team', { ns: 'settings' }))) }))
       .toHaveAttribute('aria-selected', 'true');
   });
 
