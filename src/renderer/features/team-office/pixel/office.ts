@@ -163,6 +163,12 @@ const SCALE_BOUNDS_FULL = { min: 1.75, max: 3.75 } as const;
 const SCALE_BOUNDS_COMPACT = { min: 1.5, max: 3.5 } as const;
 const SCALE_BOUNDS_MINI = { min: 1, max: 3.5 } as const;
 const SCALE_QUANTUM = 4; // 0.25 increments keep pixel grids crisp while fitting cleanly
+/**
+ * Maximum acceptable vertical stretch (`availH / (plan.h * scale)`) for a
+ * single-row layout (`room` on 3+ teams, or `dense` on 2+ teams) when a
+ * multi-floor `floors` building can fill the viewport with better balance.
+ */
+const SINGLE_ROW_MAX_VERTICAL_STRETCH = 1.75;
 const BUILDING_GAP = 14;
 const MAX_TOWER_ZONES_PER_FLOOR = 5;
 const MAX_CAMPUS_BUILDINGS = 5;
@@ -577,32 +583,70 @@ export function layoutOffice(snapshot: OfficeSnapshot, viewport?: OfficeViewport
   const compactCols = maxStaff > 6 ? 4 : 3;
   const cmpSpec = compactSpec(compactCols);
 
-  // 1. Single-row full office (crisp hanging plaques, full memory blackboards).
-  {
-    const plan = planBuilding(depts, FULL_SPEC, depts.length, "none");
-    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_FULL);
-    if (s > 0) return materializeLayout("room", s, [plan], viewport);
-  }
-
-  // 2. Single-row compact office (higher density before stacking floors).
-  {
-    const singleCompactCols = depts.length === 1 && maxStaff > 9 ? 5 : compactCols;
-    const plan = planBuilding(depts, compactSpec(singleCompactCols), depts.length, "none");
-    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_COMPACT);
-    if (s > 0) return materializeLayout("dense", s, [plan], viewport);
-  }
-
-  // 3. Multi-floor compact building (2+ floors with elevator shaft & roof).
+  // Precompute the best multi-floor compact candidate (2+ floors with elevator
+  // shaft & roof) so single-row `room` (on 3+ teams) and `dense` (on 2+ teams)
+  // never win greedily when stacking floors yields larger sprites or avoids
+  // excessive empty vertical floor space on wide fullscreen viewports.
+  let bestFloors: { s: number; plan: BuildingPlan; floors: number } | null = null;
   if (depts.length > 1) {
-    let best: { s: number; plan: BuildingPlan; floors: number } | null = null;
     for (let perFloor = depts.length - 1; perFloor >= 1; perFloor--) {
       const plan = planBuilding(depts, cmpSpec, perFloor, "floors");
       const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_COMPACT);
-      if (s > 0 && (!best || s > best.s || (s === best.s && plan.rows.length < best.floors))) {
-        best = { s, plan, floors: plan.rows.length };
+      if (s > 0 && (!bestFloors || s > bestFloors.s || (s === bestFloors.s && plan.rows.length < bestFloors.floors))) {
+        bestFloors = { s, plan, floors: plan.rows.length };
       }
     }
-    if (best) return materializeLayout("floors", best.s, [best.plan], viewport);
+  }
+
+  // 1. Single-row full office (crisp hanging plaques, full memory blackboards).
+  // For 1-2 teams, always prefer the spacious full room when it fits. For 3+
+  // teams on wide/tall viewports, prefer a balanced multi-floor building when
+  // `floors` achieves a generous scale (or avoids vertical empty floor stretch)
+  // so 3-4+ team workspaces stay consistent across windowed and fullscreen views.
+  {
+    const plan = planBuilding(depts, FULL_SPEC, depts.length, "none");
+    const s = fitScale(plan.w, plan.h, availW, availH, SCALE_BOUNDS_FULL);
+    if (s > 0) {
+      const roomVerticalStretch = availH / (plan.h * s);
+      const floorsVerticalStretch = bestFloors
+        ? availH / (bestFloors.plan.h * bestFloors.s)
+        : Number.POSITIVE_INFINITY;
+      const preferFloorsOverRoom =
+        depts.length >= 3 &&
+        Boolean(bestFloors) &&
+        (bestFloors!.s >= 2.25 ||
+          (roomVerticalStretch > SINGLE_ROW_MAX_VERTICAL_STRETCH &&
+            floorsVerticalStretch < roomVerticalStretch));
+      if (!preferFloorsOverRoom) {
+        return materializeLayout("room", s, [plan], viewport);
+      }
+    }
+  }
+
+  // 2 & 3. Compare single-row compact (`dense`) against multi-floor (`floors`).
+  // Both use compact density; prefer the higher scale (larger, clearer sprites
+  // and wider rooms that do not truncate names). On a scale tie, prefer
+  // `floors` when single-row `dense` would stretch vertically into empty floor.
+  {
+    const singleCompactCols = depts.length === 1 && maxStaff > 9 ? 5 : compactCols;
+    const densePlan = planBuilding(depts, compactSpec(singleCompactCols), depts.length, "none");
+    const denseS = fitScale(densePlan.w, densePlan.h, availW, availH, SCALE_BOUNDS_COMPACT);
+
+    if (denseS > 0 && bestFloors) {
+      const denseStretch = availH / (densePlan.h * denseS);
+      const floorsStretch = availH / (bestFloors.plan.h * bestFloors.s);
+      const preferFloors =
+        bestFloors.s > denseS ||
+        (bestFloors.s === denseS &&
+          denseStretch > SINGLE_ROW_MAX_VERTICAL_STRETCH &&
+          floorsStretch < denseStretch);
+      if (preferFloors) {
+        return materializeLayout("floors", bestFloors.s, [bestFloors.plan], viewport);
+      }
+      return materializeLayout("dense", denseS, [densePlan], viewport);
+    }
+    if (denseS > 0) return materializeLayout("dense", denseS, [densePlan], viewport);
+    if (bestFloors) return materializeLayout("floors", bestFloors.s, [bestFloors.plan], viewport);
   }
 
   // 4. Single office tower (mini sprites, 6 columns per room, max 5 rooms per floor).
