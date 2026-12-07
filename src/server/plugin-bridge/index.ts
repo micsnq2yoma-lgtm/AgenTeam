@@ -122,7 +122,10 @@ registerHooks({
     } catch {
       return next(url, context);
     }
-    const channelPatchKind = url.endsWith('/@tencent-weixin/openclaw-weixin/src/messaging/process-message.ts') ? 'weixin'
+    const isWeixinProcessMessage =
+      url.endsWith('/@tencent-weixin/openclaw-weixin/src/messaging/process-message.ts') ||
+      url.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/messaging/process-message.js');
+    const channelPatchKind = isWeixinProcessMessage ? 'weixin'
       : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/monitor.js') ? 'wecom'
       : url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch-builders.js') ? 'lark'
       : url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/dispatch.js') ? 'larkDispatch' : null;
@@ -130,15 +133,15 @@ registerHooks({
     if (channelPatchKind && !channelPatched) {
       console.warn(`[plugin-bridge] ${channelPatchKind} context/delivery patch target not found; loading upstream code`);
     }
-    if (channelPatched) {
-      let combined = channelPatched;
-      if (channelPatchKind === 'weixin') {
-        const mediaHintPatched = patchInboundMediaPendingSource(combined, 'weixin');
-        if (mediaHintPatched) combined = mediaHintPatched;
-        else console.warn('[plugin-bridge] weixin inbound-media-pending patch target not found; coalescer relies on base window');
-      }
+    let channelCombined = channelPatched;
+    if (isWeixinProcessMessage) {
+      const mediaHintPatched = patchInboundMediaPendingSource(channelCombined ?? src, 'weixin');
+      if (mediaHintPatched) channelCombined = mediaHintPatched;
+      else console.warn('[plugin-bridge] weixin inbound-media-pending patch target not found; coalescer relies on base window');
+    }
+    if (channelCombined) {
       const original = next(url, context);
-      return { ...original, source: url.endsWith('.ts') ? stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }) : combined, shortCircuit: true };
+      return { ...original, source: url.endsWith('.ts') ? stripTypeScriptTypes(channelCombined, { mode: 'transform', sourceUrl: url }) : channelCombined, shortCircuit: true };
     }
     const wecomCliKind = url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/argv.js') ? 'argv'
       : url.endsWith('/@wecom/wecom-openclaw-plugin/dist/src/cli/tool.js') ? 'tool' : null;
@@ -155,12 +158,20 @@ registerHooks({
       }
       console.warn('[plugin-bridge] WeCom admission patch target not found; retaining upstream queue; subsequent input waits for reply completion');
     }
-    const admissionKind = url.endsWith('/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts') ? 'weixin'
+    const isWeixinMonitor =
+      url.endsWith('/@tencent-weixin/openclaw-weixin/src/monitor/monitor.ts') ||
+      url.endsWith('/@tencent-weixin/openclaw-weixin/dist/src/monitor/monitor.js');
+    const admissionKind = isWeixinMonitor ? 'weixin'
       : url.endsWith('/@sliverp/qqbot/src/gateway.ts') ? 'qq' : null;
     if (admissionKind) {
       let combined = patchImMonitorAdmissionSource(src, admissionKind);
       if (!combined) {
         console.warn(`[plugin-bridge] ${admissionKind} admission patch target not found; retaining upstream queue`);
+      }
+      if (admissionKind === 'weixin') {
+        const mediaHintPatched = patchInboundMediaPendingSource(combined ?? src, 'weixinMonitor');
+        if (mediaHintPatched) combined = mediaHintPatched;
+        else console.warn('[plugin-bridge] weixinMonitor inbound-media-pending patch target not found; coalescer relies on base window');
       }
       if (admissionKind === 'qq') {
         const mediaHintPatched = patchInboundMediaPendingSource(combined ?? src, 'qq');
@@ -168,7 +179,7 @@ registerHooks({
         else console.warn('[plugin-bridge] qq inbound-media-pending patch target not found; coalescer relies on base window');
       }
       if (combined) {
-        return { ...next(url, context), source: stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }), shortCircuit: true };
+        return { ...next(url, context), source: url.endsWith('.ts') ? stripTypeScriptTypes(combined, { mode: 'transform', sourceUrl: url }) : combined, shortCircuit: true };
       }
     }
     const isLarkEnrich = url.endsWith('/@larksuite/openclaw-lark/src/messaging/inbound/enrich.js');

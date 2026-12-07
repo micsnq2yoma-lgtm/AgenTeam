@@ -25,12 +25,13 @@
 //!    `CoalescedBatch::absorbed` so the caller immediately settles them with an
 //!    empty no-reply completion (`complete_immediate_without_reply`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::access::InputAdmission;
 use super::model_commands;
 use super::types::{ImDeliveryProtocol, ImMessage, ImPlatform, ImSourcePart, ImSourceType};
+use super::weixin_quota::is_weixin_platform;
 
 /// Short wait for a plain-text message to catch a paired image/attachment or
 /// immediate follow-up text split by the IM client (~0.2–1.3s `sentAt` skew).
@@ -38,6 +39,17 @@ pub(crate) const TEXT_BURST_WINDOW: Duration = Duration::from_millis(1500);
 /// Wait after an image/file arrives first (user sending image → caption, or
 /// selecting multiple images in sequence).
 pub(crate) const MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(1500);
+/// Adaptive wait for WeChat (`openclaw-weixin` / `weixin`), where the desktop
+/// and mobile clients upload paired images to Tencent CDN before emitting the
+/// image event (3.1–3.8s `sentAt` skew is common even before plugin download).
+/// Once both real text and media arrive, the batch still flushes quickly after
+/// `SETTLE_AFTER_TEXT_AND_MEDIA` (700ms).
+pub(crate) const WEIXIN_TEXT_BURST_WINDOW: Duration = Duration::from_millis(4200);
+/// Adaptive follow-up wait for WeChat when media lands before trailing text.
+pub(crate) const WEIXIN_MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(4200);
+/// Secondary coalescing window while messages wait in the Rust busy-session
+/// queue for an in-flight turn to finish.
+pub(crate) const QUEUED_COALESCE_WINDOW: Duration = Duration::from_millis(15_000);
 /// Baseline window for Telegram `media_group_id` albums.
 pub(crate) const TELEGRAM_ALBUM_WINDOW: Duration = Duration::from_millis(800);
 /// Sliding extension when another media item arrives while still waiting for
@@ -226,6 +238,8 @@ impl InboundCoalescer {
         let msg_has_attachments = !msg.attachments.is_empty();
         let msg_has_real_text = message_has_real_text(&msg);
         let msg_is_album = msg.media_group_id.is_some();
+        let text_burst_window = base_text_burst_window(&msg.platform);
+        let media_followup_window = base_media_followup_window(&msg.platform);
 
         // Check whether a media download for this sender was already reported in
         // flight before this message arrived (handles race where image download
@@ -255,11 +269,11 @@ impl InboundCoalescer {
 
             let wait = if entry.messages.len() == 1 {
                 if msg_is_album {
-                    TELEGRAM_ALBUM_WINDOW.max(MEDIA_FOLLOWUP_WINDOW)
+                    TELEGRAM_ALBUM_WINDOW.max(media_followup_window)
                 } else if msg_has_attachments {
-                    MEDIA_FOLLOWUP_WINDOW
+                    media_followup_window
                 } else {
-                    TEXT_BURST_WINDOW
+                    text_burst_window
                 }
             } else if entry.has_real_text && entry.total_attachments > 0 {
                 // Both text and media are now present: keep a brief settle
@@ -268,7 +282,7 @@ impl InboundCoalescer {
             } else if msg_has_attachments || msg_is_album {
                 SLIDE_AFTER_MEDIA_WINDOW
             } else {
-                TEXT_BURST_WINDOW
+                text_burst_window
             };
 
             let hard_cap = entry.first_received + MAX_COALESCE_WAIT;
@@ -378,6 +392,128 @@ impl InboundCoalescer {
             (None, Some(b)) => Some(b),
             (None, None) => None,
         }
+    }
+}
+
+fn base_text_burst_window(platform: &ImPlatform) -> Duration {
+    if is_weixin_platform(platform) {
+        WEIXIN_TEXT_BURST_WINDOW
+    } else {
+        TEXT_BURST_WINDOW
+    }
+}
+
+fn base_media_followup_window(platform: &ImPlatform) -> Duration {
+    if is_weixin_platform(platform) {
+        WEIXIN_MEDIA_FOLLOWUP_WINDOW
+    } else {
+        MEDIA_FOLLOWUP_WINDOW
+    }
+}
+
+struct QueuedSessionEntry {
+    key: CoalesceKey,
+    msg: ImMessage,
+    last_updated: Instant,
+    message_count: usize,
+}
+
+/// Secondary coalescing queue for ordinary IM messages that arrive while the
+/// target `session_key` already has an active turn in flight.
+///
+/// Adjacent queued messages from the same `(is_group, chat_id, sender_id)` that
+/// arrive within `QUEUED_COALESCE_WINDOW` are merged into one pending turn
+/// before being dispatched to `/api/im/enqueue`. Absorbed `OpenClawReply`
+/// messages are returned immediately so the caller settles them cleanly via
+/// `complete_immediate_without_reply` while the latest `request_id` owns the
+/// eventual reply.
+pub(crate) struct BusySessionQueue {
+    queues: HashMap<String, VecDeque<QueuedSessionEntry>>,
+}
+
+impl BusySessionQueue {
+    pub(crate) fn new() -> Self {
+        Self {
+            queues: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queues.is_empty()
+    }
+
+    pub(crate) fn has_pending(&self, session_key: &str) -> bool {
+        self.queues
+            .get(session_key)
+            .is_some_and(|q| !q.is_empty())
+    }
+
+    pub(crate) fn session_keys(&self) -> Vec<String> {
+        self.queues.keys().cloned().collect()
+    }
+
+    /// Enqueue a message for a busy `session_key`, coalescing it into the tail
+    /// entry when the sender matches within `QUEUED_COALESCE_WINDOW` and caps
+    /// allow. Returns any absorbed `OpenClawReply` stubs that must be settled
+    /// immediately with an empty no-reply completion.
+    pub(crate) fn enqueue(
+        &mut self,
+        session_key: String,
+        msg: ImMessage,
+        now: Instant,
+    ) -> Vec<ImMessage> {
+        let key = CoalesceKey::from_message(&msg);
+        let queue = self.queues.entry(session_key).or_default();
+
+        let can_merge_with_tail = queue.back().is_some_and(|tail| {
+            tail.key == key
+                && now.saturating_duration_since(tail.last_updated) <= QUEUED_COALESCE_WINDOW
+                && tail.message_count < MAX_COALESCE_MESSAGES
+                && tail.msg.attachments.len() + msg.attachments.len() <= MAX_COALESCE_ATTACHMENTS
+        });
+
+        if let Some(mut tail) = can_merge_with_tail.then(|| queue.pop_back()).flatten() {
+            let merged = merge_coalesced_messages(vec![tail.msg, msg]);
+            tail.msg = merged.primary;
+            tail.last_updated = now;
+            tail.message_count += 1;
+            queue.push_back(tail);
+            return merged.absorbed;
+        }
+
+        queue.push_back(QueuedSessionEntry {
+            key,
+            msg,
+            last_updated: now,
+            message_count: 1,
+        });
+        Vec::new()
+    }
+
+    /// Pop the next ready message for `session_key` once its in-flight turn
+    /// completes.
+    pub(crate) fn pop_ready(&mut self, session_key: &str) -> Option<ImMessage> {
+        let msg = self
+            .queues
+            .get_mut(session_key)
+            .and_then(VecDeque::pop_front)
+            .map(|entry| entry.msg);
+        if self.queues.get(session_key).is_some_and(VecDeque::is_empty) {
+            self.queues.remove(session_key);
+        }
+        msg
+    }
+
+    /// Drain all queued messages across every session (used on shutdown or
+    /// project switch so every pending `OpenClawReply` dispatch is settled).
+    pub(crate) fn drain_all(&mut self) -> Vec<ImMessage> {
+        let mut drained = Vec::new();
+        for (_, mut queue) in self.queues.drain() {
+            while let Some(entry) = queue.pop_front() {
+                drained.push(entry.msg);
+            }
+        }
+        drained
     }
 }
 
@@ -747,6 +883,77 @@ mod tests {
         let mut coalescer = InboundCoalescer::new();
         let t0 = Instant::now();
         let text_msg = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Private,
+            "ou-user-1",
+            "ou-user-1",
+            "fs-1",
+            "你好",
+            0,
+            None,
+        );
+        assert!(coalescer.push(text_msg, t0).is_none());
+        assert!(coalescer
+            .drain_expired(t0 + TEXT_BURST_WINDOW - Duration::from_millis(1))
+            .is_empty());
+        let batches = coalescer.drain_expired(t0 + TEXT_BURST_WINDOW);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].primary.text, "你好");
+        assert!(batches[0].absorbed.is_empty());
+    }
+
+    #[test]
+    fn weixin_text_then_slow_image_3400ms_without_media_pending_coalesces_and_settles_fast() {
+        let mut coalescer = InboundCoalescer::new();
+        let t0 = Instant::now();
+
+        // Exact reproduction of real WeChat CDN upload skew: text arrives at t=0,
+        // image arrives 3.38s later without any prior InboundMediaPending hint.
+        let text_msg = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-text",
+            "看下这张图",
+            0,
+            Some("req-text"),
+        );
+        assert!(coalescer.push(text_msg, t0).is_none());
+
+        // Still buffered at t=3300ms (within WEIXIN_TEXT_BURST_WINDOW = 4200ms)
+        assert!(coalescer
+            .drain_expired(t0 + Duration::from_millis(3300))
+            .is_empty());
+
+        let t_img = t0 + Duration::from_millis(3380);
+        let img_msg = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-img",
+            "[图片]",
+            1,
+            Some("req-img"),
+        );
+        assert!(coalescer.push(img_msg, t_img).is_none());
+
+        // Once both text & image are present, flushes quickly after 700ms settle
+        let batches = coalescer.drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].primary.text, "看下这张图");
+        assert_eq!(batches[0].primary.attachments.len(), 1);
+        assert_eq!(batches[0].primary.request_id, "req-img");
+        assert_eq!(batches[0].absorbed.len(), 1);
+        assert_eq!(batches[0].absorbed[0].request_id, "req-text");
+    }
+
+    #[test]
+    fn weixin_plain_text_flushes_at_adaptive_window() {
+        let mut coalescer = InboundCoalescer::new();
+        let t0 = Instant::now();
+        let text_msg = make_msg(
             ImPlatform::OpenClaw("openclaw-weixin".into()),
             ImSourceType::Private,
             "wx-user-1",
@@ -758,12 +965,48 @@ mod tests {
         );
         assert!(coalescer.push(text_msg, t0).is_none());
         assert!(coalescer
-            .drain_expired(t0 + TEXT_BURST_WINDOW - Duration::from_millis(1))
+            .drain_expired(t0 + WEIXIN_TEXT_BURST_WINDOW - Duration::from_millis(1))
             .is_empty());
-        let batches = coalescer.drain_expired(t0 + TEXT_BURST_WINDOW);
+        let batches = coalescer.drain_expired(t0 + WEIXIN_TEXT_BURST_WINDOW);
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].primary.text, "你好");
         assert!(batches[0].absorbed.is_empty());
+    }
+
+    #[test]
+    fn weixin_image_first_then_delayed_text_coalesces_and_settles_fast() {
+        let mut coalescer = InboundCoalescer::new();
+        let t0 = Instant::now();
+        let img_msg = make_msg(
+            ImPlatform::OpenClaw("weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-img",
+            "[图片]",
+            1,
+            Some("req-img"),
+        );
+        assert!(coalescer.push(img_msg, t0).is_none());
+        let t_text = t0 + Duration::from_millis(3400);
+        let text_msg = make_msg(
+            ImPlatform::OpenClaw("weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-text",
+            "帮我解释这张图",
+            0,
+            Some("req-text"),
+        );
+        assert!(coalescer.push(text_msg, t_text).is_none());
+        let batches = coalescer.drain_expired(t_text + SETTLE_AFTER_TEXT_AND_MEDIA);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].primary.text, "帮我解释这张图");
+        assert_eq!(batches[0].primary.attachments.len(), 1);
+        assert_eq!(batches[0].primary.request_id, "req-text");
+        assert_eq!(batches[0].absorbed.len(), 1);
+        assert_eq!(batches[0].absorbed[0].request_id, "req-img");
     }
 
     #[test]
@@ -998,7 +1241,7 @@ mod tests {
         );
         coalescer.push(literal, t0);
         coalescer.push(follow, t0 + Duration::from_millis(200));
-        let batches = coalescer.drain_expired(t0 + Duration::from_secs(3));
+        let batches = coalescer.drain_expired(t0 + Duration::from_secs(5));
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].primary.text, "[图片]\n帮我把上面这个字样去掉");
     }
@@ -1088,5 +1331,107 @@ mod tests {
             .is_empty());
         let batches = coalescer.drain_expired(t0 + Duration::from_millis(3500));
         assert_eq!(batches.len(), 1);
+    }
+
+    #[test]
+    fn busy_session_queue_coalesces_same_sender_text_and_media_and_returns_absorbed() {
+        let mut queue = BusySessionQueue::new();
+        let t0 = Instant::now();
+        let session_key = "im:openclaw-weixin:private:wx-user-1".to_string();
+
+        let text_msg = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "m-text",
+            "上一轮跑完后帮我看这张图",
+            0,
+            Some("req-q1"),
+        );
+        let absorbed1 = queue.enqueue(session_key.clone(), text_msg, t0);
+        assert!(absorbed1.is_empty());
+        assert!(queue.has_pending(&session_key));
+
+        // 6 seconds later (past initial coalesce window), image arrives while session is still busy
+        let img_msg = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "m-img",
+            "[图片]",
+            1,
+            Some("req-q2"),
+        );
+        let absorbed2 = queue.enqueue(session_key.clone(), img_msg, t0 + Duration::from_secs(6));
+        assert_eq!(absorbed2.len(), 1);
+        assert_eq!(absorbed2[0].request_id, "req-q1");
+
+        let ready = queue.pop_ready(&session_key).expect("merged message ready");
+        assert_eq!(ready.text, "上一轮跑完后帮我看这张图");
+        assert_eq!(ready.attachments.len(), 1);
+        assert_eq!(ready.request_id, "req-q2");
+        assert_eq!(ready.source_metadata.parts.len(), 2);
+        assert!(!queue.has_pending(&session_key));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn busy_session_queue_isolates_different_senders_and_respects_window_and_drain() {
+        let mut queue = BusySessionQueue::new();
+        let t0 = Instant::now();
+        let session_key = "im:feishu:group:g1".to_string();
+
+        let alice = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Group,
+            "g1",
+            "alice",
+            "m1",
+            "alice text",
+            0,
+            None,
+        );
+        let bob = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Group,
+            "g1",
+            "bob",
+            "m2",
+            "bob text",
+            0,
+            None,
+        );
+        let bob_late = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Group,
+            "g1",
+            "bob",
+            "m3",
+            "bob after window",
+            0,
+            None,
+        );
+
+        assert!(queue.enqueue(session_key.clone(), alice, t0).is_empty());
+        assert!(queue
+            .enqueue(session_key.clone(), bob, t0 + Duration::from_secs(1))
+            .is_empty());
+        assert!(queue
+            .enqueue(
+                session_key.clone(),
+                bob_late,
+                t0 + Duration::from_secs(1) + QUEUED_COALESCE_WINDOW + Duration::from_secs(1),
+            )
+            .is_empty());
+
+        let first = queue.pop_ready(&session_key).unwrap();
+        assert_eq!(first.sender_id, "alice");
+        let drained = queue.drain_all();
+        assert_eq!(drained.len(), 2);
+        assert_eq!(drained[0].text, "bob text");
+        assert_eq!(drained[1].text, "bob after window");
+        assert!(queue.is_empty());
     }
 }

@@ -224,12 +224,29 @@ const INBOUND_MEDIA_PENDING_PATCHES = {
     before: `  if (mediaItem) {
     const label = refMediaItem ? "ref" : "inbound";`,
     after: `  if (mediaItem) {
-    (globalThis as any).__agenteamNotifyInboundMediaPending?.({
+    globalThis.__agenteamNotifyInboundMediaPending?.({
       chatId: full.from_user_id ?? "",
       senderId: full.from_user_id ?? "",
       chatType: "direct",
     });
     const label = refMediaItem ? "ref" : "inbound";`,
+  },
+  weixinMonitor: {
+    before: `const list = resp.msgs ?? [];`,
+    after: `const list = resp.msgs ?? [];
+      for (const previewMsg of list) {
+        const previewHasMedia = Array.isArray(previewMsg?.item_list) && previewMsg.item_list.some((item) =>
+          item?.type === 2 || item?.type === 3 || item?.type === 4 || item?.type === 5
+            || Boolean(item?.ref_msg?.message_item)
+        );
+        if (previewHasMedia && previewMsg?.from_user_id) {
+          globalThis.__agenteamNotifyInboundMediaPending?.({
+            chatId: previewMsg.from_user_id,
+            senderId: previewMsg.from_user_id,
+            chatType: "direct",
+          });
+        }
+      }`,
   },
   larkEnrich: {
     before: `    const mediaList = await (0, media_resolver_1.downloadResources)({`,
