@@ -37,6 +37,23 @@
     "reasoningEffort": "Reasoning effort",
     "reasoningModelReset": "The previous reasoning effort is unavailable for this model. Using the model default.",
     "reasoningDefault": "Default",
+    "reasoningEffortLevels": {
+      "none": "Off",
+      "minimal": "Minimal",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "XHigh",
+      "max": "Max"
+    },
+    "modelPicker": {
+      "searchPlaceholder": "Search models…",
+      "clearSearch": "Clear search",
+      "noMatches": "No matching models",
+      "showMore": "Show more",
+      "showLess": "Show less",
+      "providersRail": "Model providers"
+    },
     "customModelService": "Manage custom model services",
     "systemBusy": "A system task is running. Please wait.",
     "stopping": "Stopping...",
