@@ -53,30 +53,35 @@ The sidebar lists **teams → Agents**. In the **Agent Overview**, each team han
 **Added**
 
 - Teams and Agents: the sidebar is now "team → Agent"; a new team gets a Team Soul and an Agent roster, and each Agent can pick its own Runtime and model; two built-in templates, Project Execution Team and Advisory Team, with chat bots bound to the lead by default.
-- Agent Overview: department signs and a memory blackboard; finished automations no longer take up desks.
 - Plugins hub: split into Team Plugins and Org Plugins (unlocked with an organisation code); chat bots now live here too; built-in OAuth connectors (Slack, Google and more); destructive calls need confirmation and tool changes are quarantined for review.
 - Mail is now an official plugin: Gmail (OAuth) and IMAP mailboxes are configured in the plugin; Agents get exactly four abilities: search, read, save attachments and save reply drafts.
-- Four permission modes, unified across the built-in SDK, Claude Code, Codex and Antigravity.
-- Chat bots: messages sent from the desktop get delivery receipts and safe retries; incoming messages get received, typing and reaction feedback.
 - AgenTeam account: sign in with an SMS or email code, subscribe to team skills that update automatically; recordings now use cloud transcription.
 - The Antigravity CLI Runtime, and Claude / Codex subscription quota beside the composer.
 - @ another conversation or task output and continue it in a new conversation.
-- Team avatars: each team picks its own style and character, defaulting to the pixel-style Lead; session tags are now connector-style logo tiles, and background sessions show a progress ring and a done check.
-- Model vendor icons now use the official @lobehub icons.
+- Team avatars: each team picks its own style and character, defaulting to the pixel-style Lead; session tags are now connector-style logo tiles.
+- Switch models across Runtimes: `/model` on the desktop and in IM moves the conversation to another engine in place.
 - Capability catalog: recommends and installs optional external tools on demand (`agenteam capability`).
 
 **Removed**
 
 - The DeepSeek Harness Runtime: retired; earlier sessions can still be opened read-only.
 - Local speech recognition models: replaced by cloud transcription; document OCR stays.
-- The TokenDance, OpenCode Go and Antigravity subscription model providers; saved settings are kept.
+- The TokenDance, OpenCode Go and Antigravity subscription model providers: keys and selections for the first two are purged on startup, and Agents that used them need a new model.
 - The legacy Team AI: replaced by Team Soul and the Agent roster.
 - The old project icon library: existing teams show the default avatar, and config files are not rewritten.
 
 **Renamed**
 
-- Interface wording: project → team, employee → Agent.
 - The remaining internal MyAgents identifiers (environment variables, protocols, storage keys and more) are now AgenTeam, and old values are still read; `myagents_files` in your workspaces is renamed to `agenteam_files` automatically.
+
+**Merged into main, not yet released**
+
+- Four permission modes (Plan, Ask, Auto, Full Auto) unified across Runtimes.
+- Chat bot delivery receipts and safe retries; incoming messages get received, typing and reaction feedback.
+- Agent Overview rework: department signs and a memory blackboard; finished automations no longer take up desks.
+- Interface wording unified to Agent; model vendor icons use the official @lobehub icons; background sessions show a progress ring and a done check.
+
+The full record is in the [CHANGELOG](CHANGELOG.md).
 
 ## Memory: how a team remembers you
 
