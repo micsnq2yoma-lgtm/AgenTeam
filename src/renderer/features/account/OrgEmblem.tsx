@@ -108,7 +108,7 @@ export function OrgEmblem({
       <span>{monogram}</span>
       {verified && !isSm && (
         <span
-          className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--success)] text-white ring-2 ring-[var(--paper-elevated)]"
+          className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--success)] text-[var(--on-success)] ring-2 ring-[var(--paper-elevated)]"
           data-org-verified-dot
         >
           <CheckIcon className="h-2 w-2" strokeWidth={3} />
