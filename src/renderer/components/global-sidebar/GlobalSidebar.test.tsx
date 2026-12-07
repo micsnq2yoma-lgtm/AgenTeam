@@ -2385,9 +2385,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const teamRow = screen.getByText('AgenTeam').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const hoverActions = teamRow.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]')!;
     expect(within(hoverActions).getAllByRole('button').map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      String(i18n.t('launcher:workspaceCard.more')),
-      String(i18n.t('app:globalSidebar.newChatHere')),
+      '更多',
+      '新建员工',
     ]);
+    expect(String(i18n.t('app:globalSidebar.newChatHere', { lng: 'en-US' }))).toBe('New employee');
 
     // Team Settings is consolidated as the first entry in the ... menu.
     fireEvent.click(within(hoverActions).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) }));
