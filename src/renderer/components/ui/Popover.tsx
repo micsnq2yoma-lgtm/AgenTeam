@@ -216,7 +216,10 @@ export function Popover({
         style={{
           ...floatingStyles,
           zIndex,
-          overflowY: "auto",
+          // Unstyled callers paint their own rounded card + box-shadow on a child;
+          // forcing overflowY:auto on this square wrapper would implicitly clip
+          // overflow-x and slice child shadows into four corner triangles.
+          ...(unstyled ? {} : { overflowY: "auto" }),
           ...contentStyle,
           // Preserve existing caller autofocus while masking zero-coordinate paint.
           opacity: isPositioned ? contentStyle.opacity : 0,
