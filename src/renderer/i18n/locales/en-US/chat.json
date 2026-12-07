@@ -37,6 +37,7 @@
     "reasoningEffort": "Reasoning effort",
     "reasoningModelReset": "The previous reasoning effort is unavailable for this model. Using the model default.",
     "reasoningDefault": "Default",
+    "reasoningUnavailable": "Not configurable",
     "reasoningEffortLevels": {
       "none": "Off",
       "minimal": "Minimal",
