@@ -1,7 +1,7 @@
 // Cross-Runtime Workspace Instructions & Layered Soul Assembly (ISS-005)
 //
 // Reads layered instruction files uniformly across all four runtimes:
-//   - L0 Global Owner Profile: ~/.agenteam/profile/USER.md (falls back to
+//   - L0 Global User Profile: ~/.agenteam/profile/USER.md (falls back to
 //     .claude/rules/03-USER.md when absent; deduplicates when both exist)
 //   - L1 Team Soul: <workspace>/TEAM.md + soul/SOUL.md + soul/MEMORY.md
 //     (100% backward-compatible with CLAUDE.md + .claude/CLAUDE.md + .claude/rules/*.md)
@@ -39,9 +39,9 @@ const MEMORY_INSTRUCTION_PROMPT =
   'IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written.';
 
 const PROJECT_DESCRIPTION = '(project instructions, checked into the codebase)';
-const GLOBAL_OWNER_DESCRIPTION = '(global owner profile, authoritative across all teams)';
+const GLOBAL_OWNER_DESCRIPTION = '(global user profile, authoritative across all teams)';
 const TEAM_USER_SUPPLEMENT_DESCRIPTION =
-  '(team-specific owner observations supplementing the global owner profile)';
+  '(team-specific user observations supplementing the global user profile)';
 
 // ─── Resource limits (security hardening) ───
 //
@@ -77,7 +77,7 @@ interface CollectBudget {
 export interface LayeredSoulOptions {
   /** Override `~/.agenteam` root directory (for tests or custom installations). */
   homeDir?: string;
-  /** Override the exact L0 global owner profile path (`~/.agenteam/profile/USER.md`). */
+  /** Override the exact L0 global user profile path (`~/.agenteam/profile/USER.md`). */
   userProfilePath?: string;
   /**
    * ISS-005 Phase 3: Active runtime execution directory (`cwd`).
@@ -242,7 +242,7 @@ function collectRuleFiles(
   }
 }
 
-// ─── L0 Global Owner Profile + L1 Team Soul helpers ───
+// ─── L0 Global User Profile + L1 Team Soul helpers ───
 
 function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
@@ -321,7 +321,7 @@ function readClaudeRulesOnly(workspacePath: string): WorkspaceInstruction[] {
 }
 
 /**
- * Merge L0 global owner profile with legacy `.claude/rules/*.md`:
+ * Merge L0 global user profile with legacy `.claude/rules/*.md`:
  * - If global `USER.md` exists, place it first and reduce workspace `03-USER.md`
  *   to team-specific unique supplement (or drop it completely if duplicated).
  * - If global `USER.md` does not exist, preserve workspace `03-USER.md` verbatim.
@@ -657,7 +657,7 @@ export function resolveNativeClaudeLayeredSoulInstructions(
   const globalProfile = readGlobalOwnerProfile(options);
   const candidates: WorkspaceInstruction[] = [];
   if (globalProfile) {
-    // Always inject the global owner profile when present, even if workspace
+    // Always inject the global user profile when present, even if workspace
     // 03-USER.md is absent or differs, and explicitly mark it authoritative.
     candidates.push(globalProfile);
     nativeSeen.delete(sha256Text(globalProfile.content));
@@ -684,7 +684,7 @@ export function resolveNativeClaudeLayeredSoulInstructions(
 /**
  * Antigravity (`agy`) resolver:
  *   - Native files `AGENTS.md` / `GEMINI.md` in `executionCwd` (or `soulHomeDir`) are hashed first for deduplication
- *   - L0 global owner profile (`~/.agenteam/profile/USER.md`, authoritative)
+ *   - L0 global user profile (`~/.agenteam/profile/USER.md`, authoritative)
  *   - L1 new-layout team soul (`TEAM.md`, `soul/SOUL.md`, `soul/MEMORY.md`)
  *   - L1 legacy fallback (`CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/*.md`,
  *     with `03-USER.md` deduplicated/supplemented when L0 global profile exists)

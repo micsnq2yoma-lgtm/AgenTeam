@@ -30,7 +30,7 @@ vi.mock('@/hooks/useWorkspaceFileService', () => ({
 }));
 
 vi.mock('@tauri-apps/api/path', () => ({
-  homeDir: async () => '/Users/boss',
+  homeDir: async () => '/Users/demo',
   join: async (...parts: string[]) => parts.join('/'),
 }));
 
@@ -66,7 +66,7 @@ describe('TeamSoulPanel', () => {
     }));
     mocks.writeClaudeMd.mockResolvedValue(undefined);
     mocks.saveFile.mockResolvedValue(undefined);
-    mocks.readLocalPreview.mockResolvedValue({ content: '# Global Owner Profile', name: 'USER.md', size: 22 });
+    mocks.readLocalPreview.mockResolvedValue({ content: '# Global User Profile', name: 'USER.md', size: 21 });
   });
 
   it('resolves legacy CLAUDE.md / 02-SOUL.md / 04-MEMORY.md paths when modern paths are absent', () => {
@@ -90,7 +90,7 @@ describe('TeamSoulPanel', () => {
   });
 
   it('edits and saves TEAM.md (writing back CLAUDE.md when compatible) and switches to SOUL.md / MEMORY.md', async () => {
-    render(<TeamSoulPanel agentDir="/Users/boss/.agenteam/projects/alpha" />);
+    render(<TeamSoulPanel agentDir="/Users/demo/.agenteam/projects/alpha" />);
 
     expect(await screen.findByText('# Legacy Team Guide')).toBeInTheDocument();
     expect(document.querySelector('[data-team-soul-path]')?.textContent).toBe('CLAUDE.md');
@@ -109,12 +109,12 @@ describe('TeamSoulPanel', () => {
     expect(await screen.findByText('# Content of .claude/rules/04-MEMORY.md')).toBeInTheDocument();
   });
 
-  it('opens the L0 global owner profile USER.md from the top bar', async () => {
-    render(<TeamSoulPanel agentDir="/Users/boss/.agenteam/projects/alpha" />);
+  it('opens the L0 global user profile USER.md from the top bar', async () => {
+    render(<TeamSoulPanel agentDir="/Users/demo/.agenteam/projects/alpha" />);
     await screen.findByText('# Legacy Team Guide');
 
-    fireEvent.click(screen.getByRole('button', { name: '老板画像 USER.md' }));
-    expect(await screen.findByText('# Global Owner Profile')).toBeInTheDocument();
-    expect(mocks.readLocalPreview).toHaveBeenCalledWith({ fullPath: '/Users/boss/.agenteam/profile/USER.md' });
+    fireEvent.click(screen.getByRole('button', { name: '用户画像 USER.md' }));
+    expect(await screen.findByText('# Global User Profile')).toBeInTheDocument();
+    expect(mocks.readLocalPreview).toHaveBeenCalledWith({ fullPath: '/Users/demo/.agenteam/profile/USER.md' });
   });
 });

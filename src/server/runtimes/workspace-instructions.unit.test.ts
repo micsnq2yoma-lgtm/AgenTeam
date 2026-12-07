@@ -83,7 +83,7 @@ it('generates progressive-disclosure <agenteam-skills> index without writing .ag
   expect(formatAntigravitySkillsIndex([])).toBe('');
 });
 
-describe('ISS-005 layered soul assembly (L0 global owner + L1 team soul + L2 employee persona)', () => {
+describe('ISS-005 layered soul assembly (L0 global user + L1 team soul + L2 employee persona)', () => {
   it('prefers L0 global USER.md, deduplicates workspace 03-USER.md, and falls back when global is absent', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'soul-ws-'));
     const home = await mkdtemp(join(tmpdir(), 'soul-home-'));
@@ -135,7 +135,7 @@ describe('ISS-005 layered soul assembly (L0 global owner + L1 team soul + L2 emp
     roots.push(workspace, home);
 
     await mkdir(join(home, 'profile'), { recursive: true });
-    await writeFile(join(home, 'profile', 'USER.md'), 'L0 global boss preference');
+    await writeFile(join(home, 'profile', 'USER.md'), 'L0 global user preference');
     await mkdir(join(workspace, 'soul'), { recursive: true });
     await mkdir(join(workspace, '.claude', 'rules'), { recursive: true });
     await writeFile(join(workspace, 'TEAM.md'), 'L1 Team Charter');
@@ -146,14 +146,14 @@ describe('ISS-005 layered soul assembly (L0 global owner + L1 team soul + L2 emp
 
     // Builtin SDK & Claude Code supplement: includes L0 + L1 new-layout, skips native CLAUDE.md and duplicate 02-SOUL.md
     const nativeClaude = resolveNativeClaudeLayeredSoulInstructions(workspace, { homeDir: home });
-    expect(nativeClaude).toContain('L0 global boss preference');
+    expect(nativeClaude).toContain('L0 global user preference');
     expect(nativeClaude).toContain('L1 Team Charter');
     expect(nativeClaude).toContain('L1 Team Memory');
     expect(nativeClaude).not.toContain('Legacy CLAUDE guide');
 
     // Antigravity: includes L0 + L1 new-layout + legacy CLAUDE.md, deduplicates 02-SOUL.md
     const agy = resolveAntigravityWorkspaceInstructions(workspace, { homeDir: home });
-    expect(agy).toContain('L0 global boss preference');
+    expect(agy).toContain('L0 global user preference');
     expect(agy).toContain('L1 Team Charter');
     expect(agy).toContain('L1 Team Soul');
     expect(agy).toContain('L1 Team Memory');
@@ -162,7 +162,7 @@ describe('ISS-005 layered soul assembly (L0 global owner + L1 team soul + L2 emp
 
     // Codex: includes L0 + L1 new-layout + rules (CLAUDE.md loaded natively)
     const codex = resolveCodexWorkspaceInstructions(workspace, { homeDir: home });
-    expect(codex).toContain('L0 global boss preference');
+    expect(codex).toContain('L0 global user preference');
     expect(codex).toContain('L1 Team Charter');
     expect(codex).toContain('L1 Team Soul');
     expect(codex).toContain('L1 Team Memory');

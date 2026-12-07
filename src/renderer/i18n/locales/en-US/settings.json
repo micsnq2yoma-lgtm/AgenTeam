@@ -914,10 +914,10 @@
         "soul": "SOUL.md",
         "memory": "MEMORY.md"
       },
-      "ownerProfileButton": "Owner Profile (USER.md)",
+      "ownerProfileButton": "User Profile (USER.md)",
       "backToSoul": "Back to Team Soul",
       "openFile": "Open file",
-      "ownerProfileEmpty": "No global owner profile yet",
+      "ownerProfileEmpty": "No global user profile yet",
       "saveSuccess": "Saved {{file}}"
     },
     "employees": {
