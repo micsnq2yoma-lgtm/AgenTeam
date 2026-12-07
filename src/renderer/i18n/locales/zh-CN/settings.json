@@ -98,7 +98,7 @@
     "defaultSessionModeTitle": "默认会话模式",
     "defaultSessionModeDescription": "用于未单独设置权限的新会话。",
     "defaultModelTitle": "默认模型",
-    "defaultModelDescription": "新建员工或对话时，团队未指定模型则使用这里的选择。",
+    "defaultModelDescription": "新建智能体或对话时，团队未指定模型则使用这里的选择。",
     "defaultModelAutomatic": "自动选择",
     "defaultModelUnavailable": "已选模型不可用",
     "defaultModelNoProviders": "请先在模型设置中配置与默认运行环境兼容的服务商。",
@@ -625,7 +625,7 @@
         "skills": "插件",
         "teamOverview": "概览与工作目录",
         "teamSoul": "团队灵魂",
-        "employees": "员工名册",
+        "employees": "智能体名册",
         "teamPlugins": "团队插件"
       },
       "unsavedWarning": "请先保存或取消编辑",
@@ -921,21 +921,21 @@
       "saveSuccess": "{{file}} 已保存"
     },
     "employees": {
-      "title": "员工名册",
-      "add": "新建员工",
-      "createTitle": "新建员工",
-      "editTitle": "编辑员工",
-      "nameLabel": "员工姓名",
+      "title": "智能体名册",
+      "add": "新建智能体",
+      "createTitle": "新建智能体",
+      "editTitle": "编辑智能体",
+      "nameLabel": "智能体名称",
       "namePlaceholder": "例如：研发专员",
       "roleTitleLabel": "岗位头衔",
       "roleTitlePlaceholder": "可选，例如：架构师",
       "providerLabel": "模型供应商",
       "inheritTeam": "跟随团队默认",
-      "empty": "暂无在编员工",
-      "created": "员工已创建",
-      "updated": "员工已更新",
-      "deleteTitle": "删除员工",
-      "deleteMessage": "确定要删除员工「{{name}}」吗？"
+      "empty": "暂无智能体",
+      "created": "智能体已创建",
+      "updated": "智能体已更新",
+      "deleteTitle": "删除智能体",
+      "deleteMessage": "确定要删除智能体「{{name}}」吗？"
     },
     "basics": {
       "basicInfo": "基础信息",
@@ -1479,7 +1479,7 @@
           "publishStep3Prefix": "设置 ",
           "appAvailableScope": "应用可用范围",
           "publishStep3Middle": "（建议选择",
-          "allEmployees": "全部员工",
+          "allEmployees": "全部智能体",
           "publishStep3Suffix": "或目标范围）",
           "publishStep4": "保存后提交发布，管理员审批通过后即可使用",
           "altPublish": "钉钉版本管理与发布"

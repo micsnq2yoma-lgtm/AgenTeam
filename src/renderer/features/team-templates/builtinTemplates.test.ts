@@ -49,19 +49,19 @@ describe('builtinTemplates', () => {
     const execTpl = getBuiltinTeamTemplate('project-execution');
     const defaults = { runtime: 'builtin', providerId: 'anthropic', model: 'claude-sonnet-4-5' };
     const initial = createDraftMembersFromTemplate(execTpl, defaults, 'zh-CN');
-    expect(initial.map((m) => m.name)).toEqual(['项目负责人', '员工一号']);
+    expect(initial.map((m) => m.name)).toEqual(['项目负责人', '智能体一号']);
     expect(initial[0].imDefaultReceiver).toBe(true);
     expect(initial[0].removable).toBe(false);
     expect(initial[1].removable).toBe(false);
 
     const extra2 = createExtraDraftMember(execTpl, initial, defaults, 'zh-CN');
-    expect(extra2.name).toBe('员工二号');
+    expect(extra2.name).toBe('智能体二号');
     expect(extra2.removable).toBe(true);
     expect(extra2.providerId).toBe('anthropic');
     expect(extra2.model).toBe('claude-sonnet-4-5');
 
     const extra3 = createExtraDraftMember(execTpl, [...initial, extra2], defaults, 'zh-CN');
-    expect(extra3.name).toBe('员工三号');
+    expect(extra3.name).toBe('智能体三号');
 
     const advisoryTpl = getBuiltinTeamTemplate('advisory-team');
     const advInitial = createDraftMembersFromTemplate(advisoryTpl, defaults, 'zh-CN');

@@ -16,7 +16,7 @@
     "cancel": "取消回答"
   },
   "input": {
-    "placeholder": "输入消息，使用 @ 提及 Agent，/ 使用技能...",
+    "placeholder": "派发任务，使用 @ 指定智能体",
     "companionPlaceholder": "问问小 T，或者派个活…",
     "addScreenshot": "添加屏幕截图",
     "send": "发送",
@@ -117,7 +117,7 @@
     "undoReferenceOnly": "已移除引用，但文件删除失败",
     "mention": {
       "workspaceFiles": "项目文件",
-      "filePlaceholder": "搜索 Agent 或任务…",
+      "filePlaceholder": "搜索智能体或任务…",
       "searching": "搜索中...",
       "group": {
         "agent": "Agent",
@@ -1032,7 +1032,7 @@
       "newTurn": "开启新轮次",
       "newTurnConfirmTitle": "开启新轮次",
       "newTurnConfirmAction": "开启新轮次",
-      "newTurnConfirmMessage": "将归档当前上下文并开启新轮次，员工身份、模型与 IM 绑定保持不变。",
+      "newTurnConfirmMessage": "将归档当前上下文并开启新轮次，智能体身份、模型与 IM 绑定保持不变。",
       "newTurnSuccess": "已开启新轮次",
       "newTurnFailed": "开启新轮次失败",
       "archivedTurns": "历史轮次",

@@ -175,8 +175,8 @@
         "name": "项目执行团队",
         "defaultTeamName": "项目执行团队",
         "leadTag": "项目负责人 × 1",
-        "memberTag": "员工 × 1",
-        "addMember": "添加更多员工"
+        "memberTag": "智能体 × 1",
+        "addMember": "添加更多智能体"
       },
       "advisoryTeam": {
         "name": "顾问团队",
@@ -219,8 +219,8 @@
         "imUnbind": "解绑",
         "workflowTitle": "工作流提示词（TEAM.md + SOUL.md）",
         "workflowPresetBadge": "已预置 · 展开微调",
-        "footerSummary": "创建后自动生成团队灵魂与 {{count}} 名员工",
-        "footerSummaryWithIm": "创建后自动生成团队灵魂、{{count}} 名员工与 IM 绑定"
+        "footerSummary": "创建后自动生成团队灵魂与 {{count}} 个智能体",
+        "footerSummaryWithIm": "创建后自动生成团队灵魂、{{count}} 个智能体与 IM 绑定"
       }
     }
   },

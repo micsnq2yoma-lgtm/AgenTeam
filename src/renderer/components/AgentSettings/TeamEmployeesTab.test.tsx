@@ -97,8 +97,8 @@ describe('TeamEmployeesTab', () => {
     expect(mocks.listEmployees).toHaveBeenCalledWith('team-agent-1');
 
     // Create new employee
-    fireEvent.click(screen.getByRole('button', { name: '新建员工' }));
-    fireEvent.change(screen.getByLabelText('员工姓名'), { target: { value: '员工二号' } });
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: '员工二号' } });
     fireEvent.change(screen.getByLabelText('岗位头衔'), { target: { value: '架构师' } });
     fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
     fireEvent.click(screen.getByRole('button', { name: 'Codex' }));

@@ -625,7 +625,7 @@
         "skills": "Plugins",
         "teamOverview": "Overview & Directory",
         "teamSoul": "Team Soul",
-        "employees": "Employees",
+        "employees": "Agents",
         "teamPlugins": "Team Plugins"
       },
       "unsavedWarning": "Save or cancel editing first",
@@ -921,21 +921,21 @@
       "saveSuccess": "Saved {{file}}"
     },
     "employees": {
-      "title": "Employees",
-      "add": "Add Employee",
-      "createTitle": "New Employee",
-      "editTitle": "Edit Employee",
+      "title": "Agents",
+      "add": "New Agent",
+      "createTitle": "New Agent",
+      "editTitle": "Edit Agent",
       "nameLabel": "Name",
       "namePlaceholder": "e.g. Engineer",
       "roleTitleLabel": "Role Title",
       "roleTitlePlaceholder": "Optional, e.g. Architect",
       "providerLabel": "Provider",
       "inheritTeam": "Team default",
-      "empty": "No employees yet",
-      "created": "Employee created",
-      "updated": "Employee updated",
-      "deleteTitle": "Delete Employee",
-      "deleteMessage": "Delete employee \"{{name}}\"?"
+      "empty": "No agents yet",
+      "created": "Agent created",
+      "updated": "Agent updated",
+      "deleteTitle": "Delete Agent",
+      "deleteMessage": "Delete agent \"{{name}}\"?"
     },
     "basics": {
       "basicInfo": "Basic info",
@@ -1479,7 +1479,7 @@
           "publishStep3Prefix": "Set ",
           "appAvailableScope": "App availability scope",
           "publishStep3Middle": " (choose ",
-          "allEmployees": "All employees",
+          "allEmployees": "All agents",
           "publishStep3Suffix": " or a target scope)",
           "publishStep4": "Save, submit for release, and use it after admin approval",
           "altPublish": "DingTalk version management and release"

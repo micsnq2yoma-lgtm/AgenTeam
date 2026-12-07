@@ -520,13 +520,13 @@ describe('NewAgentPanel AgenTeam templates', () => {
     const view = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
     expect(view).toHaveValue('项目执行团队');
 
-    // Default 2 members: 项目负责人 + 员工一号
+    // Default 2 members: 项目负责人 + 智能体一号
     expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(2);
     expect(document.querySelector('[data-template-member-card="project-lead"]')).toHaveTextContent(
       tl('newAgentPanel.agenteamTemplates.config.imDefaultReceiver'),
     );
 
-    // Add a 3rd member (员工二号), then add a 4th and remove the 4th.
+    // Add a 3rd member (智能体二号), then add a 4th and remove the 4th.
     fireEvent.click(document.querySelector('[data-template-add-member]')!);
     expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(3);
     fireEvent.click(document.querySelector('[data-template-add-member]')!);
@@ -610,14 +610,14 @@ describe('NewAgentPanel AgenTeam templates', () => {
     });
     expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
       teamAgentId: 'agent-new',
-      name: '员工一号',
-      roleTitle: '执行员工',
+      name: '智能体一号',
+      roleTitle: '执行智能体',
       permissionMode: 'auto',
     });
     expect(mocks.createEmployee.mock.calls[2][0]).toMatchObject({
       teamAgentId: 'agent-new',
-      name: '员工二号',
-      roleTitle: '执行员工',
+      name: '智能体二号',
+      roleTitle: '执行智能体',
     });
 
     // Verified L2 IDENTITY.md written under employees/<id>/IDENTITY.md (never .claude/rules/).

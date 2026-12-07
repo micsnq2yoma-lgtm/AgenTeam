@@ -100,7 +100,7 @@ const PROJECT_EXECUTION_TEAM_MD_ZH = `# TEAM.md — 项目执行团队工作流
 
 ## 1. 标准交付闭环
 1. **需求拆解与方案确认**：先厘清目标、边界、验收标准与改动范围，再派发执行。
-2. **隔离分支 / 工作区并行开发**：每位执行员工在独立分支或工作区内开发，互不踩踏文件，不直接污染主分支。
+2. **隔离分支 / 工作区并行开发**：每位执行智能体在独立分支或工作区内开发，互不踩踏文件，不直接污染主分支。
 3. **静态检查与自动化测试全绿**：提交前完成类型检查、Lint 与相关单测/集成测试，推送后盯守 CI 至全绿。
 4. **跨模块联调与横向排查**：修复单点缺陷时，同步检查同类渠道、同类组件或同类运行环境是否存在同样隐患。
 5. **汇报证据与交付验收**：基于实际执行结果与日志证据回报结论，不凭记忆或臆测报喜。
@@ -177,8 +177,8 @@ const PROJECT_LEAD_IDENTITY_ZH = `# IDENTITY.md — 项目负责人
 - **角色**：项目负责人（总控协调）
 - **职责边界**：
   - 负责需求拆解、方案设计、明确文件边界、任务派发、进度盯守、跨模块交叉复核与向用户统一汇报。
-  - **不直接修改业务代码，也不直接执行合并操作**；所有编码、修复、测试与合并清理通过 \`agenteam employee\` 派发给对应执行员工完成。
-  - 汇总员工交付结果时，必须复核改动范围、测试证据与 CI 状态，并按需横向检查关联模块是否受影响。
+  - **不直接修改业务代码，也不直接执行合并操作**；所有编码、修复、测试与合并清理通过 \`agenteam employee\` 派发给对应执行智能体完成。
+  - 汇总智能体交付结果时，必须复核改动范围、测试证据与 CI 状态，并按需横向检查关联模块是否受影响。
   - 涉及合并、发版、删除或对外发送等不可逆操作前，整理清晰清单请用户确认后再放行。
 `;
 
@@ -192,9 +192,9 @@ const PROJECT_LEAD_IDENTITY_EN = `# IDENTITY.md — Project Lead
   - Obtain explicit user approval before authorizing irreversible actions (merges, releases, deletions, external sends).
 `;
 
-const PROJECT_EXECUTOR_IDENTITY_ZH = `# IDENTITY.md — 执行员工
+const PROJECT_EXECUTOR_IDENTITY_ZH = `# IDENTITY.md — 执行智能体
 
-- **角色**：执行员工
+- **角色**：执行智能体
 - **职责边界**：
   - 负责在隔离分支/工作区内完成指定需求开发、缺陷修复与对应自动化测试补充。
   - 严守任务分配的文件与模块边界，不越界改动其他成员负责的目录或公共工作区。
@@ -359,8 +359,8 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
       {
         id: 'executor-1',
         roleKind: 'member',
-        defaultName: { 'zh-CN': '员工一号', 'en-US': 'Engineer #1' },
-        roleTitle: { 'zh-CN': '执行员工', 'en-US': 'Executor' },
+        defaultName: { 'zh-CN': '智能体一号', 'en-US': 'Agent #1' },
+        roleTitle: { 'zh-CN': '执行智能体', 'en-US': 'Executor' },
         avatarBadge: { 'zh-CN': '员', 'en-US': 'E' },
         defaultEffort: 'medium',
         defaultPermission: 'auto',
@@ -476,8 +476,8 @@ export function createExtraDraftMember(
   let name: string;
   if (template.id === 'project-execution') {
     name = locale === 'zh-CN'
-      ? `员工${formatChineseOrdinal(nextNumber)}号`
-      : `Engineer #${nextNumber}`;
+      ? `智能体${formatChineseOrdinal(nextNumber)}号`
+      : `Agent #${nextNumber}`;
   } else {
     name = locale === 'zh-CN'
       ? `资深顾问 ${nextNumber}`
@@ -490,7 +490,7 @@ export function createExtraDraftMember(
   while (existingNames.has(name)) {
     suffix += 1;
     name = template.id === 'project-execution'
-      ? (locale === 'zh-CN' ? `员工${formatChineseOrdinal(suffix)}号` : `Engineer #${suffix}`)
+      ? (locale === 'zh-CN' ? `智能体${formatChineseOrdinal(suffix)}号` : `Agent #${suffix}`)
       : (locale === 'zh-CN' ? `资深顾问 ${suffix}` : `Senior Advisor #${suffix}`);
   }
 

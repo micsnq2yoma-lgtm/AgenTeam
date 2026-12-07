@@ -16,7 +16,7 @@
     "cancel": "Cancel answer"
   },
   "input": {
-    "placeholder": "Message AgenTeam, use @ for Agents and / for skills...",
+    "placeholder": "Dispatch a task, use @ to specify an agent",
     "companionPlaceholder": "Ask 小 T or delegate a task...",
     "addScreenshot": "Add screenshot",
     "send": "Send",
@@ -117,7 +117,7 @@
     "undoReferenceOnly": "Reference removed, but file deletion failed.",
     "mention": {
       "workspaceFiles": "Project files",
-      "filePlaceholder": "Search Agents or tasks…",
+      "filePlaceholder": "Search agents or tasks…",
       "searching": "Searching...",
       "group": {
         "agent": "Agent",
@@ -1032,7 +1032,7 @@
       "newTurn": "New turn",
       "newTurnConfirmTitle": "Start new turn",
       "newTurnConfirmAction": "Start new turn",
-      "newTurnConfirmMessage": "Archive current context and start a new turn. Employee identity, model, and IM bindings stay intact.",
+      "newTurnConfirmMessage": "Archive current context and start a new turn. Agent identity, model, and IM bindings stay intact.",
       "newTurnSuccess": "Started new turn",
       "newTurnFailed": "Failed to start new turn",
       "archivedTurns": "Past turns",
