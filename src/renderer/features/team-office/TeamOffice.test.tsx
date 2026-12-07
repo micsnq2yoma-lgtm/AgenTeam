@@ -214,9 +214,14 @@ describe('TeamOffice', () => {
       expect(onOpenEmployee).toHaveBeenCalledWith(expect.objectContaining({ id: 'p0-s0' }), manyProjects[0]);
 
       const signboard = document.querySelector('[data-team-office-signboard="p0"]') as HTMLElement;
+      const beforeZoomIds = Array.from(document.querySelectorAll('[data-team-office-person^="session:p0-"]'))
+        .map((node) => node.getAttribute('data-team-office-person'));
       fireEvent.click(within(signboard).getByRole('button', { name: /^团队 1$|^放大查看「团队 1」$/ }));
       expect(container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-tier', 'room');
       expect(document.querySelector('[data-team-office-back]')).toBeInTheDocument();
+      const afterZoomIds = Array.from(document.querySelectorAll('[data-team-office-person^="session:p0-"]'))
+        .map((node) => node.getAttribute('data-team-office-person'));
+      expect(afterZoomIds).toEqual(beforeZoomIds);
 
       fireEvent.click(document.querySelector('[data-team-office-back]')!);
       expect(container.querySelector('[data-team-office]')).toHaveAttribute('data-team-office-tier', 'floors');

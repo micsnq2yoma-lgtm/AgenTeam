@@ -5,7 +5,7 @@ import type { Project } from '@/config/types';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 
 import { characterFrame } from './pixel/characters';
-import { layoutOffice, seatedLabels } from './pixel/office';
+import { canvasBackingScale, layoutOffice, OfficeRenderer, seatedLabels } from './pixel/office';
 import { modelFamilyFor } from './pixel/types';
 import {
   buildTeamOffice,
@@ -370,6 +370,61 @@ describe('adaptive layoutOffice', () => {
       expect(label.hitLeft + label.hitWidth).toBeLessThanOrEqual(1);
       expect(label.hitTop + label.hitHeight).toBeLessThanOrEqual(1);
     }
+  });
+
+  it('renders authentic distinct model sprites (not identical blue squares) even in mini tower view', () => {
+    const projects = Array.from({ length: 16 }, (_, i) => project({
+      id: `p${i}`,
+      path: `/work/p${i}`,
+      displayName: `团队 ${i + 1}`,
+    }));
+    const sessions = [
+      session({ id: 'gem', agentDir: '/work/p0', title: 'Gemini 智能体', runtime: 'antigravity', model: 'gemini-3-pro' }),
+      session({ id: 'ds', agentDir: '/work/p0', title: 'DeepSeek 智能体', model: 'deepseek-v4' }),
+      ...projects.slice(1).flatMap((p) =>
+        Array.from({ length: 6 }, (_, j) => session({ id: `${p.id}-s${j}`, agentDir: p.path, title: `智能体 ${j + 1}` })),
+      ),
+    ];
+    const built = buildTeamOffice({ projects, sessions, sessionTags: tags(), now: NOW });
+    const vp = { width: 960, height: 600 };
+    const layout = layoutOffice(built.snapshot, vp);
+    expect(layout.density).toBe('mini');
+    expect(canvasBackingScale(layout.density, layout.width, layout.height)).toBeGreaterThanOrEqual(3);
+
+    const paintedColors = new Set<string>();
+    const ctxStub = {
+      fillStyle: '',
+      imageSmoothingEnabled: true,
+      fillRect() { paintedColors.add(String(ctxStub.fillStyle).toLowerCase()); },
+      clearRect() {},
+      save() {},
+      restore() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      translate() {},
+      scale() {},
+      setTransform() {},
+    };
+    const fakeCtx = ctxStub as unknown as CanvasRenderingContext2D;
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+
+    const renderer = new OfficeRenderer(fakeCanvas);
+    renderer.reducedMotion = true;
+    renderer.setSnapshot(built.snapshot, vp);
+    renderer.renderFrame(0);
+
+    // Gemini 4-color sprite paints its signature red/yellow/green accents,
+    // and DeepSeek whale paints its signature pale belly (#d6ebff).
+    const geminiPalette = new Set(characterFrame('gemini', 'idle', 0).map((px) => px[4].toLowerCase()));
+    const deepseekPalette = new Set(characterFrame('deepseek', 'idle', 0).map((px) => px[4].toLowerCase()));
+    const geminiOnly = [...geminiPalette].filter((c) => !deepseekPalette.has(c));
+    expect(geminiOnly.some((c) => paintedColors.has(c))).toBe(true);
+    expect(paintedColors.has('#d6ebff')).toBe(true);
   });
 });
 

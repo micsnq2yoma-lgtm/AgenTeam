@@ -25,7 +25,14 @@ import { useConfig } from '@/hooks/useConfig';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { useResolvedTheme } from '@/theme';
 
-import { layoutOffice, OfficeRenderer, seatedLabels, type OfficeSnapshot, type OfficeViewport } from './pixel/office';
+import {
+  canvasBackingScale,
+  layoutOffice,
+  OfficeRenderer,
+  seatedLabels,
+  type OfficeSnapshot,
+  type OfficeViewport,
+} from './pixel/office';
 import { OFFICE_SKINS } from './pixel/skins';
 import { buildTeamOffice, type EmployeeStatus } from './teamOfficeModel';
 
@@ -219,7 +226,7 @@ export default memo(function TeamOffice({
   const scaleX = width / layout.width;
   const scaleY = height / layout.height;
 
-  const backing = layout.density === 'compact' ? 2 : 1;
+  const backing = canvasBackingScale(layout.density, layout.width, layout.height);
   const isCompact = layout.density !== 'full';
   const isMini = layout.density === 'mini';
   const statusText = (status: EmployeeStatus) => t(`teamOffice.status.${status}`);

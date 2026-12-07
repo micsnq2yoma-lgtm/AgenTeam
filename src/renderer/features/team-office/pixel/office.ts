@@ -10,7 +10,6 @@
 import {
   characterFrame,
   FRAME_MS,
-  modelFamilyColors,
   SPRITE_HEIGHT,
   SPRITE_WIDTH,
   type PixelAction,
@@ -117,20 +116,34 @@ function compactSpec(cols: number): DensitySpec {
   };
 }
 
+const MINI_SPRITE_SCALE = 0.25;
+
 const MINI_SPEC: DensitySpec = {
   density: "mini",
   top: 16,
-  firstDeskOff: 12,
-  rowGap: 18,
+  firstDeskOff: 14,
+  rowGap: 20,
   padX: 4,
-  pitch: 14,
-  deskW: 10,
-  bottomPad: 8,
-  minHeight: 50,
-  spriteScale: 0,
-  seatedBaseline: 7,
+  pitch: 16,
+  deskW: 12,
+  bottomPad: 9,
+  minHeight: 54,
+  spriteScale: MINI_SPRITE_SCALE,
+  seatedBaseline: 9,
   cols: 6,
 };
+
+/**
+ * Backing-store pixel multiplier so scaled-down sprites in compact (0.5x) and
+ * mini/tower (0.25x) views still render their authentic model pixel artwork
+ * (Gemini 4-color star, DeepSeek whale, Claude coral, etc.) crisply.
+ */
+export function canvasBackingScale(density: OfficeDensity, width: number, height: number): number {
+  if (density === "full") return 1;
+  if (density === "compact") return 2;
+  const maxDim = Math.max(1, width, height);
+  return Math.max(2, Math.min(4, Math.floor(3200 / maxDim)));
+}
 
 interface ShellMetrics {
   shaftW: number;
@@ -374,10 +387,10 @@ function materializeLayout(
   // When rendering an indoor single-tier room/dense layout, stretch rooms and
   // floor height to fill the entire viewport so there are no empty margins.
   const expandSingleIndoor = plans.length === 1 && plans[0]!.shell === "none";
-  // When rendering a single multi-floor building with extra horizontal space,
-  // gently widen each room (up to 1.4x) before centering on the sky backdrop.
-  const singleFloorsExtra = plans.length === 1 && plans[0]!.shell === "floors" && totalW > baseW
-    ? Math.min(Math.floor((totalW - baseW) * 0.65), Math.floor(baseW * 0.4))
+  // When rendering a single multi-floor building or tower with extra horizontal
+  // space, widen rooms proportionally so the building feels full and balanced.
+  const singleFloorsExtra = plans.length === 1 && plans[0]!.shell !== "none" && totalW > baseW
+    ? Math.floor((totalW - baseW) * 0.85)
     : 0;
 
   const effectiveTotalContentW = baseW + singleFloorsExtra;
@@ -430,7 +443,9 @@ function materializeLayout(
         const pushSeat = (person: OfficePerson, deskX: number, deskY: number) => {
           const deskW = spec.deskW;
           if (spec.density === "mini") {
-            const sx = deskX + Math.round((deskW - 8) / 2);
+            const spriteW = SPRITE_WIDTH * spec.spriteScale;
+            const spriteH = SPRITE_HEIGHT * spec.spriteScale;
+            const sx = deskX + (deskW - spriteW) / 2;
             const sy = deskY - spec.seatedBaseline;
             seats.push({
               agentId: person.agentId,
@@ -439,10 +454,10 @@ function materializeLayout(
               deskX,
               deskY,
               deskW,
-              hitX: deskX - 1,
-              hitY: sy - 2,
-              hitW: deskW + 2,
-              hitH: spec.seatedBaseline + 7,
+              hitX: Math.min(sx, deskX) - 1,
+              hitY: sy - 1,
+              hitW: Math.max(spriteW, deskW) + 2,
+              hitH: Math.max(spriteH, spec.seatedBaseline + 6),
               isLead: false,
               zone: zoneIndex,
             });
@@ -759,7 +774,7 @@ export class OfficeRenderer {
   }
 
   private backingScale(): number {
-    return this.layout.density === "compact" ? 2 : 1;
+    return canvasBackingScale(this.layout.density, this.layout.width, this.layout.height);
   }
 
   private syncBackingSize() {
@@ -1088,27 +1103,23 @@ export class OfficeRenderer {
 
   private drawMiniSeat(s: Seat, p: OfficePerson, t: number) {
     const P = this.palette;
-    const pal = modelFamilyColors(p.eye);
-    const resting = p.anim === "paused";
     const working = p.anim === "working";
+    const resting = p.anim === "paused";
     const blink = !this.reducedMotion && Math.floor(t / 450 + s.deskX) % 2 === 1;
 
-    // Mini character (8×7)
+    // Chair behind the mini sprite
+    this.px(P.chair, s.deskX + 2, s.deskY - 6, Math.max(6, s.deskW - 4), 6);
+
+    // Render the exact same authentic model pixel sprite (Gemini 4-color star,
+    // DeepSeek whale, Claude coral, etc.) used in room/compact views so tower
+    // and campus buildings always match room details 1:1.
     this.ctx.save();
-    if (resting) this.ctx.globalAlpha = 0.45;
-    this.px(pal.main, s.x + 1, s.y, 6, 5);
-    this.px(pal.shade, s.x + 2, s.y + 5, 4, 2);
-    this.px(pal.eye, s.x + 2, s.y + 2, 1, 1);
-    this.px(pal.eye, s.x + 5, s.y + 2, 1, 1);
-    if (this.skin.id === "court") {
-      this.px("#1B1714", s.x, s.y - 1, 8, 1);
-      this.px("#1B1714", s.x + 2, s.y - 2, 4, 1);
-    } else if (this.skin.id === "starship") {
-      this.px(P.accent, s.x + 6, s.y - 2, 1, 2);
-    }
+    this.ctx.translate(s.x, s.y);
+    this.ctx.scale(MINI_SPRITE_SCALE, MINI_SPRITE_SCALE);
+    this.drawRobot(0, 0, p, t);
     this.ctx.restore();
 
-    // Mini desk & status-colored monitor
+    // Mini desk & status-colored monitor in front of the seated sprite
     let screen = P.screenIdle;
     if (working) screen = blink ? P.screenOn : P.code;
     else if (p.anim === "thinking") screen = "#D9A441";
