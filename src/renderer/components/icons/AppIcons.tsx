@@ -1173,26 +1173,6 @@ export const BackgroundProgressIcon = createAppIcon('background-progress', (
   </>
 ));
 
-export const BackgroundCompleteIcon = createAppIcon('background-complete', (
-  <>
-    <circle
-      cx="10"
-      cy="10"
-      r="7.75"
-      stroke="none"
-      className="fill-[#16A34A] dark:fill-[#22C55E]"
-    />
-    <path
-      d="M6.75 10.15L8.95 12.35L13.35 7.75"
-      fill="none"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="stroke-white dark:stroke-[#052E16]"
-    />
-  </>
-));
-
 export const SmartphoneIcon = createAppIcon('smartphone', (
   <>
     <rect x="5.75" y="2.75" width="8.5" height="14.5" rx="2" />

@@ -64,7 +64,6 @@ import {
     resolveFloatingBallBoundSession,
     resolveSessionTagsWithActivity,
     markBackgroundSessionCompleted,
-    getCompletedBackgroundSessionIds,
     getSnapshot,
     subscribe,
     subscribeAgentStatuses,
@@ -183,21 +182,18 @@ describe('computeSessionTagsMap', () => {
         expect(m.get('s-at')).toEqual([{ type: 'background', status: 'running' }]);
         expect(m.has('s-none')).toBe(false);
     });
-    it('tags explicit background session ids as running and completed ids as completed', () => {
+    it('tags only active background session ids as running', () => {
         const m = computeSessionTagsMap(
-            [sess('bg-run', 'x'), sess('bg-done', 'y'), sess('bg-restart', 'z')],
+            [sess('bg-run', 'x'), sess('bg-idle', 'y')],
             [],
-            ['bg-run', 'bg-restart'],
+            ['bg-run'],
             noStatuses,
             null,
-            { completedBackgroundSessionIds: ['bg-done', 'bg-restart'] },
         );
         expect(m.get('bg-run')).toEqual([{ type: 'background', status: 'running' }]);
-        expect(m.get('bg-done')).toEqual([{ type: 'background', status: 'completed' }]);
-        // Active running id takes precedence over stale completed id
-        expect(m.get('bg-restart')).toEqual([{ type: 'background', status: 'running' }]);
+        expect(m.has('bg-idle')).toBe(false);
     });
-    it('marks finished one-shot (at) tasks as background completed without tagging errored or unexecuted tasks', () => {
+    it('omits background tags for finished, errored, or unexecuted one-shot (at) tasks', () => {
         const sessions = [sess('at-done', 'x'), sess('at-err', 'y'), sess('at-never', 'z')];
         const crons = [
             { status: 'stopped', sessionId: 'at-done', schedule: { kind: 'at' }, executionCount: 1 },
@@ -205,33 +201,38 @@ describe('computeSessionTagsMap', () => {
             { status: 'stopped', sessionId: 'at-never', schedule: { kind: 'at' }, executionCount: 0 },
         ] as unknown as CronTask[];
         const m = computeSessionTagsMap(sessions, crons, [], noStatuses, null);
-        expect(m.get('at-done')).toEqual([{ type: 'background', status: 'completed' }]);
+        expect(m.has('at-done')).toBe(false);
         expect(m.has('at-err')).toBe(false);
         expect(m.has('at-never')).toBe(false);
     });
-    it('reconciles background status against live sessionActivity immediately', () => {
+    it('clears background tags immediately when live sessionActivity becomes completed', () => {
         const activity = new Map([
             ['bg-just-finished', 'completed' as const],
-            ['bg-restarted', 'running' as const],
+            ['bg-still-running', 'running' as const],
         ]);
         const m = computeSessionTagsMap(
-            [sess('bg-just-finished', 'x'), sess('bg-restarted', 'y')],
+            [sess('bg-just-finished', 'x'), sess('bg-still-running', 'y')],
             [],
-            ['bg-just-finished'],
+            ['bg-just-finished', 'bg-still-running'],
             noStatuses,
             null,
-            { completedBackgroundSessionIds: ['bg-restarted'], sessionActivity: activity },
+            { sessionActivity: activity },
         );
-        expect(m.get('bg-just-finished')).toEqual([{ type: 'background', status: 'completed' }]);
-        expect(m.get('bg-restarted')).toEqual([{ type: 'background', status: 'running' }]);
+        expect(m.has('bg-just-finished')).toBe(false);
+        expect(m.get('bg-still-running')).toEqual([{ type: 'background', status: 'running' }]);
 
-        const runningTags = [{ type: 'background' as const, status: 'running' as const }];
+        const runningTags = [
+            { type: 'im' as const, platform: 'Telegram' },
+            { type: 'background' as const, status: 'running' as const },
+        ];
         expect(resolveSessionTagsWithActivity(runningTags, 'running')).toBe(runningTags);
         expect(resolveSessionTagsWithActivity(runningTags, 'completed')).toEqual([
-            { type: 'background', status: 'completed' },
+            { type: 'im', platform: 'Telegram' },
         ]);
+        const nonBgTags = [{ type: 'cron' as const }];
+        expect(resolveSessionTagsWithActivity(nonBgTags, 'completed')).toBe(nonBgTags);
     });
-    it('markBackgroundSessionCompleted flips store snapshot tag from running to completed', async () => {
+    it('markBackgroundSessionCompleted removes background tag from store snapshot immediately', async () => {
         sessionClientMocks.getSessions.mockResolvedValueOnce([sess('bg-live', '2026-12-06T00:00:00Z')]);
         cronTaskMocks.getBackgroundSessions.mockResolvedValueOnce(['bg-live']);
         const unsub = subscribe(() => undefined);
@@ -242,10 +243,7 @@ describe('computeSessionTagsMap', () => {
                 ]);
             });
             markBackgroundSessionCompleted('bg-live');
-            expect(getCompletedBackgroundSessionIds()).toContain('bg-live');
-            expect(getSnapshot().sessionTagsMap.get('bg-live')).toEqual([
-                { type: 'background', status: 'completed' },
-            ]);
+            expect(getSnapshot().sessionTagsMap.has('bg-live')).toBe(false);
         } finally {
             unsub();
         }

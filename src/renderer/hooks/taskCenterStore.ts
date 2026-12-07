@@ -62,7 +62,7 @@ import type { SessionActivity } from '@/hooks/useSessionActivity';
 
 // ===== Public types (re-exported by useTaskCenterData for back-compat) =====
 
-export type BackgroundTagStatus = 'running' | 'completed';
+export type BackgroundTagStatus = 'running';
 
 export type SessionTag =
     | { type: 'im'; platform: string; icon?: string; warning?: boolean }
@@ -71,7 +71,6 @@ export type SessionTag =
     | { type: 'floatingBall' };
 
 export interface ComputeSessionTagsOptions {
-    completedBackgroundSessionIds?: ReadonlySet<string> | readonly string[];
     sessionActivity?: ReadonlyMap<string, SessionActivity>;
 }
 
@@ -174,30 +173,23 @@ export function computeSessionTagsMap(
         }
     }
     const cronSessionIds = new Set<string>();
-    const bgStatusMap = new Map<string, BackgroundTagStatus>();
-    if (options?.completedBackgroundSessionIds) {
-        for (const sid of options.completedBackgroundSessionIds) {
-            if (sid) bgStatusMap.set(sid, 'completed');
-        }
-    }
+    const bgRunningSessionIds = new Set<string>();
     for (const t of cronTasks) {
         if (isManagedScheduledJob(t)) continue;
         const sid = t.internalSessionId || t.sessionId;
         if (t.status === 'running') {
-            if (t.schedule?.kind === 'at') bgStatusMap.set(sid, 'running');
+            if (t.schedule?.kind === 'at') bgRunningSessionIds.add(sid);
             else cronSessionIds.add(sid);
-        } else if (t.schedule?.kind === 'at' && (t.executionCount ?? 0) > 0 && !t.lastError) {
-            if (bgStatusMap.get(sid) !== 'running') bgStatusMap.set(sid, 'completed');
         }
     }
     for (const sid of backgroundSessionIds) {
-        if (sid) bgStatusMap.set(sid, 'running');
+        if (sid) bgRunningSessionIds.add(sid);
     }
     if (options?.sessionActivity) {
-        for (const sid of bgStatusMap.keys()) {
-            const liveActivity = options.sessionActivity.get(sid);
-            if (liveActivity === 'completed') bgStatusMap.set(sid, 'completed');
-            else if (liveActivity === 'running') bgStatusMap.set(sid, 'running');
+        for (const sid of [...bgRunningSessionIds]) {
+            if (options.sessionActivity.get(sid) === 'completed') {
+                bgRunningSessionIds.delete(sid);
+            }
         }
     }
     for (const session of sessions) {
@@ -215,8 +207,7 @@ export function computeSessionTagsMap(
             tags.push({ type: 'floatingBall' });
         }
         if (cronSessionIds.has(session.id)) tags.push({ type: 'cron' });
-        const bgStatus = bgStatusMap.get(session.id);
-        if (bgStatus) tags.push({ type: 'background', status: bgStatus });
+        if (bgRunningSessionIds.has(session.id)) tags.push({ type: 'background', status: 'running' });
         if (tags.length > 0) map.set(session.id, tags);
     }
     return map;
@@ -224,21 +215,23 @@ export function computeSessionTagsMap(
 
 /**
  * Reconcile a session's computed tags with its live `SessionActivity` so
- * `background` badges flip immediately between `running` and `completed`
+ * `background` badges disappear immediately when the session finishes
  * without waiting for debounced background-session polling. Pure.
  */
 export function resolveSessionTagsWithActivity(
     tags: readonly SessionTag[],
     activity: SessionActivity | undefined,
 ): readonly SessionTag[] {
-    if (!activity || (activity !== 'running' && activity !== 'completed')) return tags;
+    if (activity === 'completed') {
+        if (!tags.some((tag) => tag.type === 'background')) return tags;
+        return tags.filter((tag) => tag.type !== 'background');
+    }
+    if (activity !== 'running') return tags;
     let changed = false;
     const next = tags.map((tag) => {
-        if (tag.type !== 'background') return tag;
-        const desired: BackgroundTagStatus = activity === 'completed' ? 'completed' : 'running';
-        if (tag.status === desired) return tag;
+        if (tag.type !== 'background' || tag.status === 'running') return tag;
         changed = true;
-        return { ...tag, status: desired };
+        return { ...tag, status: 'running' as const };
     });
     return changed ? next : tags;
 }
@@ -260,14 +253,11 @@ function filterManagedCronTasks(data: CronTask[]): CronTask[] {
 
 // ===== Store internals =====
 
-const MAX_COMPLETED_BACKGROUND_SESSIONS = 100;
-
 interface StoreState {
     sessions: SessionMetadata[];
     cronTasks: CronTask[];
     deleteProtectedSessionIds: string[];
     backgroundSessionIds: string[];
-    completedBackgroundSessionIds: string[];
     agentStatuses: AgentStatusMap;
     agents: AgentConfig[];
     /** 悬浮球渠道当前绑定的 session（gate-aware，见 resolveFloatingBallBoundSession）。 */
@@ -284,7 +274,6 @@ let state: StoreState = {
     cronTasks: [],
     deleteProtectedSessionIds: [],
     backgroundSessionIds: [],
-    completedBackgroundSessionIds: [],
     agentStatuses: {},
     agents: [],
     floatingBallSessionId: null,
@@ -356,7 +345,6 @@ let mapsCache: {
     sessions: SessionMetadata[];
     cronTasks: CronTask[];
     backgroundSessionIds: string[];
-    completedBackgroundSessionIds: string[];
     agentStatuses: AgentStatusMap;
     agents: AgentConfig[];
     floatingBallSessionId: string | null;
@@ -372,7 +360,6 @@ function buildSnapshot(): TaskCenterData {
         mapsCache.sessions !== state.sessions ||
         mapsCache.cronTasks !== state.cronTasks ||
         mapsCache.backgroundSessionIds !== state.backgroundSessionIds ||
-        mapsCache.completedBackgroundSessionIds !== state.completedBackgroundSessionIds ||
         mapsCache.agentStatuses !== state.agentStatuses ||
         mapsCache.agents !== state.agents ||
         mapsCache.floatingBallSessionId !== state.floatingBallSessionId
@@ -381,7 +368,6 @@ function buildSnapshot(): TaskCenterData {
             sessions: state.sessions,
             cronTasks: state.cronTasks,
             backgroundSessionIds: state.backgroundSessionIds,
-            completedBackgroundSessionIds: state.completedBackgroundSessionIds,
             agentStatuses: state.agentStatuses,
             agents: state.agents,
             floatingBallSessionId: state.floatingBallSessionId,
@@ -391,7 +377,6 @@ function buildSnapshot(): TaskCenterData {
                 state.backgroundSessionIds,
                 state.agentStatuses,
                 state.floatingBallSessionId,
-                { completedBackgroundSessionIds: state.completedBackgroundSessionIds },
             ),
             cronBotInfoMap: computeCronBotInfoMap(state.agents),
         };
@@ -416,13 +401,6 @@ function setState(patch: Partial<StoreState>): void {
     if (patch.agentStatuses) {
         patch = { ...patch, agentStatuses: shareEqualJson(state.agentStatuses, patch.agentStatuses) };
     }
-    if (patch.backgroundSessionIds && state.completedBackgroundSessionIds.length > 0 && !patch.completedBackgroundSessionIds) {
-        const runningSet = new Set(patch.backgroundSessionIds);
-        const remainingCompleted = state.completedBackgroundSessionIds.filter((id) => !runningSet.has(id));
-        if (remainingCompleted.length !== state.completedBackgroundSessionIds.length) {
-            patch = { ...patch, completedBackgroundSessionIds: remainingCompleted };
-        }
-    }
     if (Object.entries(patch).every(([key, value]) => state[key as keyof StoreState] === value)) return;
     state = { ...state, ...patch };
     snapshot = buildSnapshot();
@@ -433,24 +411,13 @@ function setState(patch: Partial<StoreState>): void {
 
 /**
  * Record that a background session has finished so all surfaces (sidebar,
- * history dropdown, history search) transition its badge to `completed`.
+ * history dropdown, history search) clear its running badge immediately.
  */
 export function markBackgroundSessionCompleted(sessionId: string | undefined): void {
-    if (!sessionId) return;
-    const nextRunning = state.backgroundSessionIds.includes(sessionId)
-        ? state.backgroundSessionIds.filter((id) => id !== sessionId)
-        : state.backgroundSessionIds;
-    const withoutExisting = state.completedBackgroundSessionIds.filter((id) => id !== sessionId);
-    const nextCompleted = [sessionId, ...withoutExisting].slice(0, MAX_COMPLETED_BACKGROUND_SESSIONS);
+    if (!sessionId || !state.backgroundSessionIds.includes(sessionId)) return;
     setState({
-        backgroundSessionIds: nextRunning,
-        completedBackgroundSessionIds: nextCompleted,
+        backgroundSessionIds: state.backgroundSessionIds.filter((id) => id !== sessionId),
     });
-}
-
-/** Read the shared set of sessions that recently finished in the background. */
-export function getCompletedBackgroundSessionIds(): readonly string[] {
-    return state.completedBackgroundSessionIds;
 }
 
 function publishAgentStatusSnapshot(): void {
@@ -1212,7 +1179,7 @@ export function getSnapshot(): TaskCenterData {
 export function __resetTaskCenterStoreForTest(): void {
     onDemandGeneration++;
     lifecycleGen++;
-    state = { sessions: [], cronTasks: [], deleteProtectedSessionIds: [], backgroundSessionIds: [], completedBackgroundSessionIds: [], agentStatuses: {}, agents: [], floatingBallSessionId: null, isLoading: true, isSessionsLoading: true, error: null, sessionsError: null, workspaceSessionStates: new Map() };
+    state = { sessions: [], cronTasks: [], deleteProtectedSessionIds: [], backgroundSessionIds: [], agentStatuses: {}, agents: [], floatingBallSessionId: null, isLoading: true, isSessionsLoading: true, error: null, sessionsError: null, workspaceSessionStates: new Map() };
     listeners.clear();
     passiveListeners.clear();
     agentStatusListeners.clear();

@@ -12,7 +12,6 @@
 import { useTranslation } from 'react-i18next';
 
 import {
-    BackgroundCompleteIcon,
     BackgroundProgressIcon,
     ClockIcon,
     MessageCircleIcon,
@@ -42,9 +41,7 @@ export default function SessionTagBadge({ tag }: { tag: SessionTag }) {
     const label = tag.type === 'im'
         ? tag.platform
         : tag.type === 'background'
-            ? backgroundStatus === 'completed'
-                ? t('sessionTags.backgroundCompleted', { defaultValue: '后台已完成' })
-                : t('sessionTags.backgroundRunning', { defaultValue: '后台运行中' })
+            ? t('sessionTags.backgroundRunning', { defaultValue: '后台运行中' })
             : t(`sessionTags.${tag.type}`, { defaultValue: tag.type });
     const name = isImWarning
         ? `${label} · ${t('sessionTags.imQuotaWarning', { defaultValue: '微信推送额度已耗尽，请在微信发任意消息续期' })}`
@@ -67,9 +64,7 @@ export default function SessionTagBadge({ tag }: { tag: SessionTag }) {
             {logo ? (
                 <img src={logo} alt="" draggable={false} className="h-[13px] w-[13px] rounded-[3px] object-contain" />
             ) : tag.type === 'background' ? (
-                backgroundStatus === 'completed'
-                    ? <BackgroundCompleteIcon size={14} />
-                    : <BackgroundProgressIcon size={14} className="animate-spin motion-reduce:animate-none" />
+                <BackgroundProgressIcon size={14} className="animate-spin motion-reduce:animate-none" />
             ) : standardGlyph ? (
                 <standardGlyph.Icon size={13} className={standardGlyph.color} />
             ) : null}
