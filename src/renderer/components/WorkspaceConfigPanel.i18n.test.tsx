@@ -183,7 +183,7 @@ describe('WorkspaceConfigPanel i18n', () => {
     expect(screen.getByRole('heading', { name: 'Team Settings' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Overview & Directory' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Team Soul' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Employees' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Team Plugins' })).toBeInTheDocument();
 
     expect(screen.getByRole('heading', { name: 'Overview & Directory' })).toBeInTheDocument();

@@ -82,6 +82,10 @@ Builtin SDK 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一�
 
 **不要在界面添加冗余的解释性描述文本，这会弄脏 UI 界面，还会浪费用户的注意力。** 界面靠清晰的控件标签、排版层级与状态自解释，禁止堆砌副标题、大段说明文字与多余提示语；仅在必要报错、异常状态或高风险确认边界保留极简提示。详见 `specs/DESIGN.md`。
 
+### 官方图标硬规范
+
+凡是模型厂商、IM 平台、第三方服务或标准 UI 语义存在官方品牌图标或权威开源标准图标库（如 `@lobehub/icons-static-svg`、Lucide / `AppIcons.tsx` 仓库标准图标）的场景，一律直接引入正版官方/标准图标并补充开源许可署名（`THIRD_PARTY_NOTICES.md`），严禁自行创作或手写近似 SVG；同时确保单色品牌标在浅色与深色模式下均清晰可见。详见 `specs/DESIGN.md`。
+
 ## 按任务加载文档
 
 满足以下任一条件时先读 `specs/ARCHITECTURE.md`：设计 / 评估 / 规划 / 重构；跨模块或跨进程；修改 Sidecar / Session / owner / pre-warm；新增通信模式、Runtime、MCP server 或 Channel；无法判断功能应落在哪条现有路径。先读“项目定位 / 全景架构图 / 核心抽象”，再读命中的模块章节；只有真正的全系统问题才展开全文。

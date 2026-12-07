@@ -175,8 +175,8 @@
         "name": "Project Execution Team",
         "defaultTeamName": "Project Execution Team",
         "leadTag": "Project Lead × 1",
-        "memberTag": "Engineer × 1",
-        "addMember": "Add more engineers"
+        "memberTag": "Agent × 1",
+        "addMember": "Add more agents"
       },
       "advisoryTeam": {
         "name": "Advisory Team",
@@ -219,8 +219,8 @@
         "imUnbind": "Unbind",
         "workflowTitle": "Workflow prompts (TEAM.md + SOUL.md)",
         "workflowPresetBadge": "Preset · expand to edit",
-        "footerSummary": "Creates team soul and {{count}} members",
-        "footerSummaryWithIm": "Creates team soul, {{count}} members, and IM binding"
+        "footerSummary": "Creates team soul and {{count}} agents",
+        "footerSummaryWithIm": "Creates team soul, {{count}} agents, and IM binding"
       }
     }
   },

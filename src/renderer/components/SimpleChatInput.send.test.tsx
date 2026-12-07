@@ -713,7 +713,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     renderInput();
 
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     await user.type(textarea, '@');
 
     const emptySearchHint = await screen.findByRole('listbox', { name: '提及选项' });
@@ -769,7 +769,7 @@ describe('SimpleChatInput send paths', () => {
         ],
       });
 
-      const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+      const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
       await user.type(textarea, '/');
 
       expect(await screen.findByText('/goal')).toBeInTheDocument();
@@ -948,7 +948,7 @@ describe('SimpleChatInput send paths', () => {
           source: 'client',
         }],
       });
-      const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+      const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
       await user.type(textarea, '/');
       await user.click(await screen.findByText('/compact'));
 
@@ -968,7 +968,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     const onSend = renderInput();
 
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     await user.type(textarea, 'chat hello');
     await user.click(screen.getByTitle(/发送/));
 
@@ -1223,7 +1223,7 @@ describe('SimpleChatInput send paths', () => {
       },
     });
 
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     await user.type(textarea, 'subscription hello');
     await user.click(screen.getByTitle(/发送/));
 
@@ -1507,7 +1507,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     const onSend = renderInput({ mode: 'launcher' });
 
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     await user.type(textarea, 'launcher hello');
     await user.click(screen.getByTitle(/发送/));
 
@@ -1519,7 +1519,7 @@ describe('SimpleChatInput send paths', () => {
     const user = userEvent.setup();
     renderInput({ mode: 'launcher', providerAvailable: true });
 
-    expect(screen.getByPlaceholderText('Message AgenTeam, use @ for Agents and / for skills...')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Dispatch a task, use @ to specify an agent')).toBeInTheDocument();
     expect(screen.getByTitle('Add context')).toBeInTheDocument();
     expect(screen.getByTitle('Switch execution mode')).toBeInTheDocument();
     expect(screen.getByTitle('Switch model')).toBeInTheDocument();
@@ -1539,7 +1539,7 @@ describe('SimpleChatInput send paths', () => {
 
   it('accepts pasted image attachments without routing through workspace file IO for external runtimes', async () => {
     renderInput({ mode: 'launcher' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     const image = new File(['png'], 'clip.png', { type: 'image/png' });
 
     fireEvent.paste(textarea, {
@@ -1562,7 +1562,7 @@ describe('SimpleChatInput send paths', () => {
   it('opens the image preview with a single click on a pasted attachment', async () => {
     const user = userEvent.setup();
     renderInput({ mode: 'launcher' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     const image = new File(['png'], 'clip.png', { type: 'image/png' });
 
     fireEvent.paste(textarea, {
@@ -1584,7 +1584,7 @@ describe('SimpleChatInput send paths', () => {
 
   it('accepts up to eight pasted image attachments', async () => {
     renderInput({ mode: 'launcher' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     const images = Array.from(
       { length: 9 },
       (_, index) => new File(['png'], `clip-${index + 1}.png`, { type: 'image/png' }),
@@ -1605,7 +1605,7 @@ describe('SimpleChatInput send paths', () => {
 
   it('pastes non-image attachments as workspace file references', async () => {
     renderInput({ mode: 'launcher', workspacePath: '/workspace' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     const file = new File(['hello'], 'pasted.txt', { type: 'text/plain' });
 
     fireEvent.paste(textarea, {
@@ -1755,7 +1755,7 @@ describe('SimpleChatInput send paths', () => {
     );
 
     renderInput({ mode: 'launcher', workspacePath: '/workspace' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
     const file = new File(['hello'], 'pasted.txt', { type: 'text/plain' });
 
     fireEvent.paste(textarea, {
@@ -1785,7 +1785,7 @@ describe('SimpleChatInput send paths', () => {
   it('copies dropped filesystem paths as workspace file references through the imperative handle', async () => {
     const ref = createRef<SimpleChatInputHandle>();
     renderInput({ mode: 'launcher', ref, workspacePath: '/workspace' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
 
     await act(async () => {
       const handle = ref.current;
@@ -1812,7 +1812,7 @@ describe('SimpleChatInput send paths', () => {
     );
 
     renderInput({ mode: 'launcher', ref, workspacePath: '/workspace' });
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
 
     const handle = ref.current;
     if (!handle?.processDroppedFilePaths) throw new Error('SimpleChatInput ref was not mounted');
@@ -1855,7 +1855,7 @@ describe('SimpleChatInput send paths', () => {
       </ToastProvider>
     );
     const view = render(renderComposer('/workspace-a'));
-    const textarea = screen.getByPlaceholderText('输入消息，使用 @ 提及 Agent，/ 使用技能...');
+    const textarea = screen.getByPlaceholderText('派发任务，使用 @ 指定智能体');
 
     const handle = ref.current;
     if (!handle?.processDroppedFilePaths) throw new Error('SimpleChatInput ref was not mounted');
