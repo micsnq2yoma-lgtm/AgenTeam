@@ -74,8 +74,26 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
 }`;
       const wxPatched = patchInboundMediaPendingSource(wxSrc, 'weixin');
       expect(wxPatched).not.toBeNull();
-      const wxRun = new Function(`${wxPatched!.replace('(globalThis as any)', 'globalThis')}; return run;`)();
+      const wxRun = new Function(`${wxPatched}; return run;`)();
       await wxRun({ from_user_id: 'wx-u1' }, { type: 2 }, null);
+
+      // Weixin monitor.ts batch pre-scan (emits before processing text in same getUpdates batch)
+      const wxMonitorSrc = `function poll(resp, handled) {
+      const list = resp.msgs ?? [];
+      for (const full of list) { handled.push(full.message_id); }
+}`;
+      const wxMonitorPatched = patchInboundMediaPendingSource(wxMonitorSrc, 'weixinMonitor');
+      expect(wxMonitorPatched).not.toBeNull();
+      const wxMonitorRun = new Function(`${wxMonitorPatched}; return poll;`)();
+      const handled: string[] = [];
+      wxMonitorRun({
+        msgs: [
+          { message_id: 'm-text', from_user_id: 'wx-u-batch', item_list: [{ type: 1 }] },
+          { message_id: 'm-img', from_user_id: 'wx-u-batch', item_list: [{ type: 2 }] },
+          { message_id: 'm-plain', from_user_id: 'wx-u-plain', item_list: [{ type: 1 }] },
+        ],
+      }, handled);
+      expect(handled).toEqual(['m-text', 'm-img', 'm-plain']);
 
       // Lark enrich.js
       const larkSrc = `async function resolveMedia(ctx, media_resolver_1) {
@@ -108,6 +126,7 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
 
       expect(hints).toEqual([
         { chatId: 'wx-u1', senderId: 'wx-u1', chatType: 'direct' },
+        { chatId: 'wx-u-batch', senderId: 'wx-u-batch', chatType: 'direct' },
         { chatId: 'oc_group1', senderId: 'ou_u2', chatType: 'group' },
         { chatId: 'qq-g1', senderId: 'qq-u3', chatType: 'group' },
       ]);

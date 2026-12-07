@@ -1926,6 +1926,37 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
         let mut coalescer = super::inbound_coalesce::InboundCoalescer::new();
         let mut ready_queue: std::collections::VecDeque<ImMessage> =
             std::collections::VecDeque::new();
+        // Secondary coalescing queue for messages arriving while a session turn is in flight.
+        let mut busy_queue = super::inbound_coalesce::BusySessionQueue::new();
+        let mut dispatching_sessions: HashMap<String, usize> = HashMap::new();
+        let (session_idle_tx, mut session_idle_rx) =
+            tokio::sync::mpsc::unbounded_channel::<String>();
+        let (dispatch_done_tx, mut dispatch_done_rx) =
+            tokio::sync::mpsc::unbounded_channel::<String>();
+
+        struct DispatchSessionGuard {
+            session_key: String,
+            tx: tokio::sync::mpsc::UnboundedSender<String>,
+        }
+        impl Drop for DispatchSessionGuard {
+            fn drop(&mut self) {
+                let _ = self.tx.send(self.session_key.clone());
+            }
+        }
+
+        async fn session_has_active_slots(consumers: &ImConsumers, session_key: &str) -> bool {
+            let router_opt = {
+                let guard = consumers.lock().await;
+                guard
+                    .get(session_key)
+                    .filter(|h| !h.cancel.load(std::sync::atomic::Ordering::SeqCst))
+                    .map(|h| Arc::clone(&h.reply_router))
+            };
+            match router_opt {
+                Some(router) => router.lock().await.slot_count() > 0,
+                None => false,
+            }
+        }
 
         /// Process attachments: save File types to workspace, encode Image types to base64.
         /// This is async to use non-blocking file I/O.
@@ -2234,6 +2265,38 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             ulog_error!("[im] Message task panicked: {}", e);
                         }
                     }
+                    // Release next busy-queued batch when an in-flight turn finishes
+                    Some(idle_key) = session_idle_rx.recv() => {
+                        if dispatching_sessions.get(&idle_key).copied().unwrap_or(0) == 0
+                            && !session_has_active_slots(&im_consumers_for_loop, &idle_key).await
+                        {
+                            ready_queue.extend(busy_queue.pop_ready(&idle_key));
+                        }
+                    }
+                    // Decrement in-flight enqueue counter and release queued batch if idle
+                    Some(done_key) = dispatch_done_rx.recv() => {
+                        if let Some(count) = dispatching_sessions.get_mut(&done_key) {
+                            *count = count.saturating_sub(1);
+                            if *count == 0 {
+                                dispatching_sessions.remove(&done_key);
+                            }
+                        }
+                        if dispatching_sessions.get(&done_key).copied().unwrap_or(0) == 0
+                            && !session_has_active_slots(&im_consumers_for_loop, &done_key).await
+                        {
+                            ready_queue.extend(busy_queue.pop_ready(&done_key));
+                        }
+                    }
+                    // Safety fallback sweep in case a turn completed concurrently with queueing
+                    _ = tokio::time::sleep(Duration::from_millis(500)), if !busy_queue.is_empty() => {
+                        for key in busy_queue.session_keys() {
+                            if dispatching_sessions.get(&key).copied().unwrap_or(0) == 0
+                                && !session_has_active_slots(&im_consumers_for_loop, &key).await
+                            {
+                                ready_queue.extend(busy_queue.pop_ready(&key));
+                            }
+                        }
+                    }
                     // Flush expired coalesced inbound bursts
                     _ = async {
                         if let Some(deadline) = next_deadline {
@@ -2272,6 +2335,9 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 }
                             }
                             while let Some(queued) = ready_queue.pop_front() {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), &queued).await;
+                            }
+                            for queued in busy_queue.drain_all() {
                                 complete_immediate_without_reply(adapter_for_reply.as_ref(), &queued).await;
                             }
                             // C3 fix: cancel all ImEventConsumer tasks before exiting.
@@ -2842,6 +2908,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     )
                                     .await;
                                 }
+                                for queued in busy_queue.drain_all() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &queued,
+                                    )
+                                    .await;
+                                }
                                 complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
                                     .await;
                                 break;
@@ -3125,6 +3198,38 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         }
                     }
 
+                    // Secondary coalescing when the target session already has an active turn
+                    // in flight: stage & coalesce same-sender text+media messages in Rust
+                    // before calling `/api/im/enqueue`, settling absorbed OpenClawReply slots
+                    // immediately so the next turn receives one unified batch.
+                    let session_is_busy = dispatching_sessions
+                        .get(&session_key)
+                        .copied()
+                        .unwrap_or(0)
+                        > 0
+                        || busy_queue.has_pending(&session_key)
+                        || session_has_active_slots(&im_consumers_for_loop, &session_key).await;
+                    if session_is_busy {
+                        let absorbed = busy_queue.enqueue(session_key.clone(), msg, Instant::now());
+                        if !absorbed.is_empty() {
+                            ulog_info!(
+                                "[im] Coalesced queued message while session busy: session_key={} absorbed_replies={}",
+                                session_key,
+                                absorbed.len(),
+                            );
+                            for abs in &absorbed {
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), abs)
+                                    .await;
+                            }
+                        } else {
+                            ulog_debug!(
+                                "[im] Staged message in busy-session queue: session_key={}",
+                                session_key,
+                            );
+                        }
+                        continue;
+                    }
+
                     let Some(active_work_guard) = model_work_gate_for_loop.try_enter() else {
                         let _ = abort_immediate_reply(
                             adapter_for_reply.as_ref(),
@@ -3161,9 +3266,16 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                     let task_consumers = Arc::clone(&im_consumers_for_loop);
                     let task_model_work_gate = Arc::clone(&model_work_gate_for_loop);
                     let task_shutdown = process_shutdown_rx.clone();
+                    let task_session_idle_tx = session_idle_tx.clone();
+                    let task_dispatch_done_tx = dispatch_done_tx.clone();
+                    *dispatching_sessions.entry(session_key.clone()).or_insert(0) += 1;
 
                     in_flight.spawn(async move {
                         let _active_work_guard = active_work_guard;
+                        let _dispatch_guard = DispatchSessionGuard {
+                            session_key: session_key.clone(),
+                            tx: task_dispatch_done_tx,
+                        };
                         // Pattern A — Per-Request Identity: assign request_id at the dispatch
                         // boundary so every log line and downstream RPC carries the same trace
                         // ID. Empty default from adapters means "not yet assigned"; generate
@@ -3295,6 +3407,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             let admitted_session_id = sidecar_session_id_initial.clone();
                             let source_type_cap = msg.source_type.clone();
                             let model_work_gate = Arc::clone(&task_model_work_gate);
+                            let session_idle_tx_cap = task_session_idle_tx.clone();
                             Arc::new(move |req_id: String, outcome: reply_router::TerminalOutcome| {
                                 let terminal_work_guard = model_work_gate.begin_handoff();
                                 let router = Arc::clone(&router);
@@ -3304,6 +3417,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 let session_key = session_key_cap.clone();
                                 let admitted_session_id = admitted_session_id.clone();
                                 let source_type = source_type_cap.clone();
+                                let session_idle_tx_inner = session_idle_tx_cap.clone();
                                 let announced_context = outcome.announced_context;
                                 tauri::async_runtime::spawn(async move {
                                     let _terminal_work_guard = terminal_work_guard;
@@ -3367,6 +3481,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                             );
                                         }
                                     }
+                                    let _ = session_idle_tx_inner.send(session_key);
                                 });
                             })
                         };
