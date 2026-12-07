@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -242,7 +242,7 @@ describe('Model trigger button display name consistency', () => {
     expect(screen.getByTitle('切换模型').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
   });
 
-  it('uses 3-row chat height, unified 30px bordered toolbar pills with terracotta tool badge, and circular send/stop controls', () => {
+  it('uses 3-row chat height, unified 30px borderless ghost toolbar buttons with terracotta tool badge, and circular send/stop controls', () => {
     const { rerender } = render(
       <ToastProvider>
         <ImagePreviewProvider>
@@ -269,16 +269,35 @@ describe('Model trigger button display name consistency', () => {
     const plusBtn = screen.getByTitle('添加上下文');
     const modeBtn = screen.getByTitle('切换执行模式');
     const toolBtn = screen.getByTitle('使用工具');
+    expect(plusBtn.parentElement?.className).toContain('gap-1');
+    expect(plusBtn.parentElement?.className).not.toContain('gap-1.5');
+
     for (const btn of [plusBtn, modeBtn, toolBtn]) {
       expect(btn.className).toContain('h-[30px]');
       expect(btn.className).toContain('rounded-[8px]');
-      expect(btn.className).toContain('border-[var(--line-strong)]');
+      expect(btn.className).not.toContain('border-[var(--line-strong)]');
+      expect(btn.className).not.toContain('bg-[var(--paper)]');
+      expect(btn.className).toContain('text-[var(--ink-muted)]');
+      expect(btn.className).toContain('hover:bg-[var(--hover-bg)]');
+      expect(btn.className).toContain('hover:text-[var(--ink)]');
+    }
+    expect(modeBtn.className).toContain('px-2');
+    expect(toolBtn.className).toContain('px-2');
+
+    // Expanding each left toolbar button uses the same hover/open highlight as Runtime & Model buttons.
+    for (const btn of [plusBtn, modeBtn, toolBtn]) {
+      fireEvent.click(btn);
+      expect(btn.className).toContain('bg-[var(--hover-bg)]');
+      expect(btn.className).toContain('text-[var(--ink)]');
+      fireEvent.click(btn);
     }
 
     const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
     expect(toolBadge).toBeInTheDocument();
     expect(toolBadge).toHaveTextContent('2');
     expect(toolBadge?.className).toContain('rounded-full');
+    expect(toolBadge?.className).toContain('bg-[var(--accent)]/15');
+    expect(toolBadge?.className).toContain('text-[var(--accent)]');
 
     const sendBtn = screen.getByTitle(/发送/);
     expect(sendBtn.className).toContain('rounded-full');
@@ -290,15 +309,25 @@ describe('Model trigger button display name consistency', () => {
           <SimpleChatInput
             mode="chat"
             isLoading
+            providerAvailable
             onSend={vi.fn()}
             onStop={vi.fn()}
             provider={builtinProvider}
             providers={[builtinProvider]}
             selectedModel="claude-opus-4-6"
+            composerConfigLockedReason="配置已锁定"
           />
         </ImagePreviewProvider>
       </ToastProvider>,
     );
+    const lockedButtons = screen.getAllByTitle('配置已锁定');
+    expect(lockedButtons.length).toBeGreaterThanOrEqual(2);
+    for (const lockedBtn of lockedButtons) {
+      expect(lockedBtn.className).not.toContain('border-[var(--line-strong)]');
+      expect(lockedBtn.className).not.toContain('bg-[var(--paper)]');
+      expect(lockedBtn.className).toContain('cursor-not-allowed');
+      expect(lockedBtn.className).toContain('hover:bg-transparent');
+    }
     const stopBtn = screen.getByTitle('停止');
     expect(stopBtn.className).toContain('rounded-full');
     expect(stopBtn.querySelector('[data-stop-square]')).toBeInTheDocument();
