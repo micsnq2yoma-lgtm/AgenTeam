@@ -185,11 +185,11 @@ describe('GroupedModelList', () => {
       />,
     );
 
-    expect(screen.getByTitle('Gemini 4 Neon').querySelector('svg[data-vendor="gemini"]')).toBeInTheDocument();
-    expect(screen.getByTitle('Orchestrator (Neon)').querySelector('svg[data-vendor="orchestrator"]')).toBeInTheDocument();
-    expect(screen.getByTitle('Claude Opus 5.5').querySelector('svg[data-vendor="claude"]')).toBeInTheDocument();
-    expect(screen.getByTitle('GPT-5.4 Codex').querySelector('svg[data-vendor="openai"]')).toBeInTheDocument();
-    expect(screen.getByTitle('DeepSeek-V4.1-Flash').querySelector('svg[data-vendor="deepseek"]')).toBeInTheDocument();
-    expect(screen.getByTitle('Follow Agent').querySelector('svg[data-vendor]')).toBeNull();
+    expect(screen.getByTitle('Gemini 4 Neon').querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Orchestrator (Neon)').querySelector('[data-vendor="orchestrator"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Claude Opus 5.5').querySelector('[data-vendor="claude"]')).toBeInTheDocument();
+    expect(screen.getByTitle('GPT-5.4 Codex').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
+    expect(screen.getByTitle('DeepSeek-V4.1-Flash').querySelector('[data-vendor="deepseek"]')).toBeInTheDocument();
+    expect(screen.getByTitle('Follow Agent').querySelector('[data-vendor]')).toBeNull();
   });
 });

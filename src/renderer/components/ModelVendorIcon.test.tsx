@@ -5,7 +5,7 @@ import { ModelVendorIcon, resolveModelVendor, type ModelVendor } from './ModelVe
 
 describe('resolveModelVendor', () => {
   it.each<[string, string | undefined, ModelVendor]>([
-    // Orchestrator / Antigravity keeps Antigravity A mark (takes precedence over Gemini)
+    // Orchestrator / Antigravity keeps Antigravity mark (takes precedence over Gemini)
     ['orchestrator-neon', 'Orchestrator (Neon)', 'orchestrator'],
     ['MODEL_PLACEHOLDER_M99', 'Orchestrator (Carbon)', 'orchestrator'],
     ['antigravity-default', 'Antigravity', 'orchestrator'],
@@ -53,7 +53,29 @@ describe('resolveModelVendor', () => {
     // Grok / xAI
     ['grok-4.5', 'Grok 4.5', 'grok'],
     ['xai/grok-composer-2.5-fast', undefined, 'grok'],
-    // Unknown custom fallback (must NOT false-match o-series / k-series)
+    // Meta / Llama
+    ['meta-llama/llama-4-maverick', 'Llama 4 Maverick', 'meta'],
+    ['codellama-70b', undefined, 'meta'],
+    // Mistral
+    ['mistral-large-latest', 'Mistral Large', 'mistral'],
+    ['codestral-2501', undefined, 'mistral'],
+    ['mixtral-8x22b', undefined, 'mistral'],
+    // Perplexity
+    ['perplexity/sonar-pro', 'Sonar Pro', 'perplexity'],
+    ['sonar-reasoning', undefined, 'perplexity'],
+    // StepFun
+    ['step-2-16k', '阶跃星辰 Step-2', 'stepfun'],
+    ['stepfun/step-1v', undefined, 'stepfun'],
+    // Hunyuan
+    ['hunyuan-turbos', '腾讯混元 TurboS', 'hunyuan'],
+    // Spark
+    ['spark-4.0-ultra', '讯飞星火 4.0', 'spark'],
+    // Baichuan
+    ['baichuan4-air', '百川 4 Air', 'baichuan'],
+    // Cohere
+    ['cohere/command-r-plus', 'Command R+', 'cohere'],
+    ['command-a-03-2025', undefined, 'cohere'],
+    // Unknown custom fallback (must NOT false-match o-series / k-series / step-)
     ['mimo-v2.5-pro', 'MiMo V2.5 Pro', 'generic'],
     ['custom-local-llm', 'Custom Model', 'generic'],
   ])('maps (%s, %s) -> %s', (modelId, modelName, expected) => {
@@ -74,28 +96,53 @@ describe('ModelVendorIcon', () => {
     ['MiniMax-M3', 'MiniMax M3', 'minimax'],
     ['doubao-seed-2.0', 'Doubao Seed 2.0', 'doubao'],
     ['grok-4.5', 'Grok 4.5', 'grok'],
+    ['meta-llama/llama-4-maverick', 'Llama 4', 'meta'],
+    ['mistral-large', 'Mistral Large', 'mistral'],
+    ['perplexity/sonar-pro', 'Sonar Pro', 'perplexity'],
+    ['step-2-16k', 'Step-2', 'stepfun'],
+    ['hunyuan-turbos', 'Hunyuan', 'hunyuan'],
+    ['spark-4.0-ultra', 'Spark 4.0', 'spark'],
+    ['baichuan4-air', 'Baichuan 4', 'baichuan'],
+    ['cohere/command-r-plus', 'Command R+', 'cohere'],
     ['custom-model', 'Custom Model', 'generic'],
   ];
 
-  it.each(cases)('renders an aria-hidden SVG with data-vendor=%s for %s', (modelId, modelName, expected) => {
+  it.each(cases)('renders an aria-hidden icon with data-vendor=%s for %s', (modelId, modelName, expected) => {
     const { container } = render(<ModelVendorIcon modelId={modelId} modelName={modelName} />);
-    const svg = container.querySelector('svg');
-    expect(svg).not.toBeNull();
-    expect(svg).toHaveAttribute('aria-hidden', 'true');
-    expect(svg).toHaveAttribute('data-vendor', expected);
-    expect(svg).toHaveClass('h-4', 'w-4', 'shrink-0');
+    const el = container.querySelector(`[data-vendor="${expected}"]`);
+    expect(el).not.toBeNull();
+    expect(el).toHaveAttribute('aria-hidden', 'true');
+    expect(el).toHaveClass('h-4', 'w-4', 'shrink-0');
   });
 
-  it('uses unique linearGradient IDs across multiple Gemini icons', () => {
-    const { container } = render(
-      <>
-        <ModelVendorIcon modelId="gemini-4-neon" modelName="Gemini 4 Neon" />
-        <ModelVendorIcon modelId="gemini-4-carbon" modelName="Gemini 4 Carbon" />
-      </>,
-    );
-    const gradients = Array.from(container.querySelectorAll('linearGradient'));
-    expect(gradients).toHaveLength(2);
-    expect(gradients[0].id).not.toBe('');
-    expect(gradients[0].id).not.toBe(gradients[1].id);
+  it('applies dark:invert to monochrome dark brand marks (OpenAI and Grok)', () => {
+    for (const [modelId, vendor] of [
+      ['gpt-5.4-codex', 'openai'],
+      ['grok-4.5', 'grok'],
+    ] as const) {
+      const { container } = render(<ModelVendorIcon modelId={modelId} />);
+      const img = container.querySelector(`img[data-vendor="${vendor}"]`);
+      expect(img).not.toBeNull();
+      expect(img).toHaveClass('dark:invert');
+    }
+  });
+
+  it('keeps Kimi brand blue dot while adapting K glyph via currentColor', () => {
+    const { container } = render(<ModelVendorIcon modelId="kimi-k3" />);
+    const svg = container.querySelector('svg[data-vendor="kimi"]');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveClass('text-[var(--ink)]');
+    const paths = svg?.querySelectorAll('path');
+    expect(paths).toHaveLength(2);
+    expect(paths?.[0]).toHaveAttribute('fill', '#1783FF');
+    expect(paths?.[1]).toHaveAttribute('fill', 'currentColor');
+  });
+
+  it('uses the Antigravity PNG asset for Orchestrator without raw letter A SVG', () => {
+    const { container } = render(<ModelVendorIcon modelId="orchestrator-neon" modelName="Orchestrator (Neon)" />);
+    const img = container.querySelector('img[data-vendor="orchestrator"]');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBeTruthy();
+    expect(container.querySelector('svg')).toBeNull();
   });
 });
