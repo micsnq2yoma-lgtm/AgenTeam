@@ -355,13 +355,6 @@ function createReplyDispatcherWithTyping(options = {}) {
   const dispatchIdle = () => {
     typingController?.markDispatchIdle?.();
     const idleResult = resolvedOnIdle?.();
-    if (resolvedOnCleanup && resolvedOnCleanup !== resolvedOnIdle) {
-      try {
-        resolvedOnCleanup();
-      } catch {
-        // Best-effort typing cleanup must never break dispatcher settlement.
-      }
-    }
     observeIdleCompletion(dispatcher, idleResult);
     return idleResult;
   };

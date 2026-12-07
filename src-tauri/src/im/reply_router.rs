@@ -500,14 +500,9 @@ impl ReplyRouter {
                     slot.delivery_protocol,
                     Some(ImDeliveryProtocol::OpenClawReply)
                 ) {
-                    let outcome = self.dispatch_openclaw_terminal(event, &request_id, adapter).await;
-                    if outcome.is_some() {
-                        adapter::ImAdapter::ack_clear(adapter, &chat_id, &message_id).await;
-                    }
-                    return outcome;
+                    return self.dispatch_openclaw_terminal(event, &request_id, adapter).await;
                 }
                 slot.is_done = true;
-                adapter::ImAdapter::ack_clear(adapter, &chat_id, &message_id).await;
                 return Some(TerminalOutcome {
                     session_id: event
                         .pointer("/data/sessionId")
