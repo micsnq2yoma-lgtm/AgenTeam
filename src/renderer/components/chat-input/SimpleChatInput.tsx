@@ -1938,6 +1938,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               >
                 <PermissionModeIcon
                   value={currentModeDisplay?.value}
+                  runtime={runtime}
                   fallback={currentModeDisplay?.icon}
                   className="h-3.5 w-3.5 shrink-0"
                 />
@@ -1955,6 +1956,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <PermissionModeMenuContent
                   items={displayPermissionModes.filter(m => !m.hidden)}
                   selectedValue={permissionMode}
+                  runtime={runtime}
                   header={t('input.permissionModeHeader')}
                   headerAction={onOpenAgentSettings ? {
                     label: t('input.agentSettings'),

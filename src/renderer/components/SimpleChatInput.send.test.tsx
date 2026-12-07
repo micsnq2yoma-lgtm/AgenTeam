@@ -414,13 +414,13 @@ describe('SimpleChatInput send paths', () => {
     });
 
     const modeButton = screen.getByTitle('切换执行模式');
-    expect(modeButton.querySelector('.app-icon-lock-open')).toBeInTheDocument();
+    expect(modeButton.querySelector('.app-icon-zap')).toBeInTheDocument();
 
     await user.click(modeButton);
 
-    expect(document.querySelector('.app-icon-shield-check')).toBeInTheDocument();
-    expect(document.querySelector('.app-icon-eye')).toBeInTheDocument();
-    expect(document.querySelectorAll('.app-icon-lock-open')).toHaveLength(2);
+    expect(document.querySelector('.app-icon-clipboard-list')).toBeInTheDocument();
+    expect(document.querySelector('.app-icon-hand')).toBeInTheDocument();
+    expect(document.querySelectorAll('.app-icon-zap')).toHaveLength(2);
     expect(screen.queryByText(/⚡|📋|🚀/u)).not.toBeInTheDocument();
   });
 
@@ -429,13 +429,13 @@ describe('SimpleChatInput send paths', () => {
       name: 'Claude Code',
       runtime: 'claude-code' as const,
       modes: CC_PERMISSION_MODES,
-      expectedIcons: ['file-edit', 'lock-open', 'ban'],
+      expectedIcons: ['hand', 'zap', 'ban'],
     },
     {
       name: 'Codex',
       runtime: 'codex' as const,
       modes: CODEX_PERMISSION_MODES,
-      expectedIcons: ['file-edit', 'shield-check', 'lock-open'],
+      expectedIcons: ['hand', 'shield-check', 'zap'],
     },
   ])('maps $name permission boundaries to the shared line icon vocabulary', async ({ runtime, modes, expectedIcons }) => {
     await i18n.changeLanguage('zh-CN');
@@ -514,10 +514,10 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.getByTitle('切换执行模式')).toHaveTextContent('请求批准');
     const visibleChoices = ANTIGRAVITY_PERMISSION_MODES.filter(mode => !mode.hidden);
     expect(visibleChoices.map(mode => mode.value)).toEqual([
+      'plan',
       'accept-edits',
       'auto',
       'dangerously-skip-permissions',
-      'plan',
     ]);
     for (const choice of visibleChoices) {
       await user.click(screen.getByTitle('切换执行模式'));

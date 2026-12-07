@@ -1,12 +1,18 @@
 import {
   BanIcon,
-  EyeIcon,
-  FileEditIcon,
-  LockOpenIcon,
+  CheckIcon,
+  ClipboardListIcon,
+  HandIcon,
   ShieldCheckIcon,
-  ShieldQuestionIcon,
-  type AppIconComponent,
+  WrenchIcon,
+  ZapIcon,
 } from '@/components/icons';
+import {
+  executorForPermissionRuntime,
+  tryNativeToCanonicalPermissionMode,
+  type CanonicalPermissionMode,
+} from '../../shared/canonicalPermission';
+import type { RuntimeType } from '../../shared/types/runtime';
 
 export interface PermissionModeMenuItem {
   value: string;
@@ -15,52 +21,88 @@ export interface PermissionModeMenuItem {
   icon?: string;
 }
 
-const PERMISSION_MODE_ICONS: Partial<Record<string, AppIconComponent>> = {
-  auto: ShieldCheckIcon,
-  plan: EyeIcon,
-  fullAgency: LockOpenIcon,
-  'approval-required': ShieldQuestionIcon,
-  'workspace-autonomous': ShieldCheckIcon,
-  'full-autonomous': LockOpenIcon,
-  default: ShieldQuestionIcon,
-  manual: ShieldQuestionIcon,
-  dontAsk: BanIcon,
-  acceptEdits: FileEditIcon,
-  'accept-edits': ShieldQuestionIcon,
-  'dangerously-skip-permissions': LockOpenIcon,
-  bypassPermissions: LockOpenIcon,
-  suggest: ShieldQuestionIcon,
-  'auto-edit': FileEditIcon,
-  'full-auto': ShieldCheckIcon,
-  'no-restrictions': LockOpenIcon,
+export type PermissionModeIconKind = CanonicalPermissionMode | 'dontAsk' | 'custom';
+
+const FALLBACK_PERMISSION_MODE_ICON_KINDS: Partial<Record<string, PermissionModeIconKind>> = {
+  plan: 'plan',
+  suggest: 'plan',
+  ask: 'ask',
+  'accept-edits': 'ask',
+  'auto-edit': 'ask',
+  acceptEdits: 'ask',
+  default: 'ask',
+  'approval-required': 'ask',
+  manual: 'ask',
+  auto: 'auto',
+  'full-auto': 'auto',
+  'workspace-autonomous': 'auto',
+  full_access: 'full_access',
+  'dangerously-skip-permissions': 'full_access',
+  'no-restrictions': 'full_access',
+  bypassPermissions: 'full_access',
+  fullAgency: 'full_access',
+  'full-autonomous': 'full_access',
+  dontAsk: 'dontAsk',
+  custom: 'custom',
 };
+
+export function resolvePermissionModeIconKind(
+  value: string | undefined,
+  runtime?: RuntimeType,
+): PermissionModeIconKind | undefined {
+  if (!value) return undefined;
+  if (value === 'dontAsk') return 'dontAsk';
+  if (value === 'custom') return 'custom';
+  if (runtime) {
+    const canonical = tryNativeToCanonicalPermissionMode(
+      executorForPermissionRuntime(runtime),
+      value,
+    );
+    if (canonical) return canonical;
+  }
+  return FALLBACK_PERMISSION_MODE_ICON_KINDS[value];
+}
 
 export function PermissionModeIcon({
   value,
+  runtime,
   fallback,
   className,
 }: {
   value: string | undefined;
+  runtime?: RuntimeType;
   fallback?: string;
   className: string;
 }) {
-  if (value) {
-    const Icon = PERMISSION_MODE_ICONS[value];
-    if (Icon) return <Icon aria-hidden="true" className={className} strokeWidth={1.75} />;
+  switch (resolvePermissionModeIconKind(value, runtime)) {
+    case 'plan':
+      return <ClipboardListIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    case 'ask':
+      return <HandIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    case 'auto':
+      return <ShieldCheckIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    case 'full_access':
+      return <ZapIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    case 'dontAsk':
+      return <BanIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    case 'custom':
+      return <WrenchIcon aria-hidden="true" className={className} strokeWidth={1.75} />;
+    default:
+      return fallback ? <span>{fallback}</span> : null;
   }
-
-  return fallback ? <span>{fallback}</span> : null;
 }
 
 export function PermissionModeMenuContent({
   items,
   selectedValue,
+  runtime,
   onSelect,
   header,
   headerAction,
 }: {
   items: readonly PermissionModeMenuItem[];
   selectedValue: string | undefined;
+  runtime?: RuntimeType;
   onSelect: (value: string) => void;
   header: string;
   headerAction?: { label: string; onClick: () => void };
@@ -82,35 +124,55 @@ export function PermissionModeMenuContent({
           </button>
         )}
       </div>
-      {items.map(item => {
-        const selected = selectedValue === item.value;
-        return (
-          <button
-            key={item.value}
-            type="button"
-            aria-current={selected ? 'true' : undefined}
-            onClick={(event) => {
-              event.stopPropagation();
-              onSelect(item.value);
-            }}
-            className={`flex w-full flex-col items-start px-3 py-2 text-left transition-colors ${
-              selected ? 'bg-[var(--accent)]/10' : 'hover:bg-[var(--hover-bg)]'
-            }`}
-          >
-            <span className={`flex items-center gap-1.5 text-sm font-medium ${
-              selected ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
-            }`}>
-              <PermissionModeIcon
-                value={item.value}
-                fallback={item.icon}
-                className="h-4 w-4 shrink-0"
-              />
-              {item.label}
-            </span>
-            <span className="mt-0.5 text-xs text-[var(--ink-muted)]">{item.description}</span>
-          </button>
-        );
-      })}
+      <div className="py-1">
+        {items.map(item => {
+          const selected = selectedValue === item.value;
+          return (
+            <button
+              key={item.value}
+              type="button"
+              aria-current={selected ? 'true' : undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelect(item.value);
+              }}
+              className={`flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors ${
+                selected ? 'bg-[var(--accent)]/10' : 'hover:bg-[var(--hover-bg)]'
+              }`}
+            >
+              <span
+                data-permission-mode-icon-tray={selected ? 'selected' : 'default'}
+                className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md transition-colors ${
+                  selected
+                    ? 'bg-[var(--paper-elevated)] text-[var(--accent)]'
+                    : 'bg-[var(--paper)] text-[var(--ink-muted)]'
+                }`}
+              >
+                <PermissionModeIcon
+                  value={item.value}
+                  runtime={runtime}
+                  fallback={item.icon}
+                  className="h-3.5 w-3.5 shrink-0"
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate text-sm font-medium ${
+                  selected ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
+                }`}>
+                  {item.label}
+                </span>
+                <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">{item.description}</span>
+              </span>
+              {selected && (
+                <CheckIcon
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
     </>
   );
 }

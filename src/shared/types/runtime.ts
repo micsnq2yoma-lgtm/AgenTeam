@@ -467,20 +467,6 @@ export interface RuntimeInfo {
 
 export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
   {
-    value: 'manual',
-    hidden: true,
-    label: 'Ask',
-    icon: '\u{1F6E1}',  // 🛡
-    description: '每次工具调用都需要确认',
-  },
-  {
-    value: 'auto',
-    label: 'Auto',
-    icon: '\u2728',      // ✨
-    description: '由 Claude Code 自动判断工具权限',
-    hidden: true,
-  },
-  {
     value: 'plan',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
@@ -488,10 +474,24 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     hidden: true,
   },
   {
+    value: 'manual',
+    hidden: true,
+    label: 'Ask',
+    icon: '\u{1F6E1}',  // 🛡
+    description: '每次工具调用都需要确认',
+  },
+  {
     value: 'acceptEdits',
     label: 'Ask',
     icon: '\u{1F4DD}',  // 📝
     description: '自动接受文件编辑，其他需确认',
+  },
+  {
+    value: 'auto',
+    label: 'Auto',
+    icon: '\u2728',      // ✨
+    description: '由 Claude Code 自动判断工具权限',
+    hidden: true,
   },
   {
     value: 'bypassPermissions',
@@ -517,16 +517,16 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
 // accepts without reading source code.
 export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
   {
-    value: 'auto',
-    label: 'Ask',
-    icon: '\u{1F916}',  // 🤖
-    description: '默认模式，工具按需申请权限',
-  },
-  {
     value: 'plan',
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
     description: '规划模式，只读不执行',
+  },
+  {
+    value: 'auto',
+    label: 'Ask',
+    icon: '\u{1F916}',  // 🤖
+    description: '默认模式，工具按需申请权限',
   },
   {
     value: 'fullAgency',
@@ -544,12 +544,12 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
 
 export const ANTIGRAVITY_FULL_ACCESS = 'dangerously-skip-permissions';
 export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
+  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
   { value: 'accept-edits', label: '请求批准', icon: '🛡', description: '自动批准工作区内的文件编辑，终端命令仍按权限规则处理' },
   { value: 'auto', label: '智能批准', icon: '⚡', description: '自动批准文件编辑和安全命令，仅遇到不可逆操作时询问' },
   { value: ANTIGRAVITY_FULL_ACCESS, label: '完全自主', icon: '🔓', description: '无需审批即可访问文件和网络' },
   // Existing sessions retain their original native policy until the user changes it.
   { value: 'default', label: '请求批准', icon: '🛡', description: '按 Antigravity 的权限设置审批', hidden: true },
-  { value: 'plan', label: '规划模式', icon: '📋', description: '先规划再执行' },
 ];
 
 // ─── Codex permission modes (pre-defined for v2) ───

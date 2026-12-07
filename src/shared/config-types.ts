@@ -71,18 +71,18 @@ export const PERMISSION_MODES: {
   sdkValue: string;
 }[] = [
   {
-    value: 'auto',
-    label: '请求批准',
-    icon: '⚡',
-    description: 'Agent 在项目内行动，使用工具需确认',
-    sdkValue: 'acceptEdits',
-  },
-  {
     value: 'plan',
     label: '规划模式',
     icon: '📋',
     description: 'Agent 仅研究信息并与您讨论规划',
     sdkValue: 'plan',
+  },
+  {
+    value: 'auto',
+    label: '请求批准',
+    icon: '⚡',
+    description: 'Agent 在项目内行动，使用工具需确认',
+    sdkValue: 'acceptEdits',
   },
   {
     value: 'fullAgency',
