@@ -294,13 +294,13 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
   });
 
   it.each([
-    ['builtin', 'fullAgency', 'auto', 'plan'],
-    ['antigravity', 'dangerously-skip-permissions', 'accept-edits', 'plan'],
-    ['claude-code', 'bypassPermissions', 'manual', 'plan'],
-    ['codex', 'no-restrictions', 'full-auto', 'auto-edit'],
+    ['builtin', 'fullAgency', 'auto', 'smartAuto', 'plan'],
+    ['antigravity', 'dangerously-skip-permissions', 'accept-edits', 'auto', 'plan'],
+    ['claude-code', 'bypassPermissions', 'manual', 'auto', 'plan'],
+    ['codex', 'no-restrictions', 'full-auto', 'full-auto', 'suggest'],
   ] as const)(
     'inherits global defaultPermissionMode for %s when agent does not override permissionMode',
-    (runtime, fullMode, autoMode, planMode) => {
+    (runtime, fullMode, autoMode, smartAutoMode, planMode) => {
       const agent = makeAgent({
         runtime,
         permissionMode: undefined,
@@ -314,6 +314,10 @@ describe('snapshotForOwnedSession — reasoning effort capture (#324)', () => {
         runtimeOverride: runtime,
         permissionPolicy: { defaultPermissionMode: 'auto' },
       }).permissionMode).toBe(autoMode);
+      expect(snapshotForOwnedSession(agent, {
+        runtimeOverride: runtime,
+        permissionPolicy: { defaultPermissionMode: 'smartAuto' },
+      }).permissionMode).toBe(smartAutoMode);
       expect(snapshotForOwnedSession(agent, {
         runtimeOverride: runtime,
         permissionPolicy: { defaultPermissionMode: 'plan' },
