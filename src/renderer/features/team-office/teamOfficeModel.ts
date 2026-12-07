@@ -66,7 +66,7 @@ export function employeeStatus(
   tags: readonly SessionTag[] | undefined,
   now: number,
 ): EmployeeStatus {
-  if (tags?.some((tag) => tag.type === 'background' && tag.status !== 'completed')) return 'working';
+  if (tags?.some((tag) => tag.type === 'background')) return 'working';
   if (tags?.some((tag) => tag.type === 'cron')) return 'scheduled';
   if (tags?.some((tag) => tag.type === 'im')) return 'on-call';
   const lastActive = Date.parse(session.lastActiveAt);

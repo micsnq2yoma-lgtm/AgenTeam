@@ -39,7 +39,6 @@ export {
     TASK_CENTER_FRESHNESS_TTL_MS,
     resolveSessionTagsWithActivity,
     markBackgroundSessionCompleted,
-    getCompletedBackgroundSessionIds,
 } from '@/hooks/taskCenterStore';
 
 interface UseTaskCenterDataOptions {

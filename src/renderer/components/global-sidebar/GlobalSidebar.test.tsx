@@ -1623,7 +1623,11 @@ describe('GlobalSidebar rail flyout', () => {
       { type: 'cron' },
       { type: 'background', status: 'running' },
     ]);
+    mocks.taskData.sessionTagsMap.set('session-2', [
+      { type: 'background', status: 'running' },
+    ]);
     mocks.activity.set('session-1', 'completed');
+    mocks.activity.set('session-2', 'running');
 
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
@@ -1638,18 +1642,24 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
     expect(within(firstSession).getByRole('img', { name: 'Telegram' })).toHaveAttribute('data-session-tag', 'im');
     expect(within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.cron')) })).toHaveAttribute('data-session-tag', 'cron');
-    const bgBadge = within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundCompleted')) });
-    expect(bgBadge).toHaveAttribute('data-session-tag', 'background');
-    expect(bgBadge).toHaveAttribute('data-session-tag-status', 'completed');
-    expect(bgBadge.querySelector('svg.app-icon-background-complete')).not.toBeNull();
+    // Completed background session removes its background badge immediately while keeping status dot intact.
+    expect(firstSession.querySelector('[data-session-tag="background"]')).toBeNull();
+    const secondSession = screen.getByRole('button', { name: /Session 2/ });
+    const runningBgBadge = within(secondSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundRunning')) });
+    expect(runningBgBadge).toHaveAttribute('data-session-tag', 'background');
+    expect(runningBgBadge).toHaveAttribute('data-session-tag-status', 'running');
+    expect(runningBgBadge.querySelector('svg.app-icon-background-progress')).toHaveClass('animate-spin');
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
     expect(firstSessionRow).toHaveClass('h-8', 'pl-3');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
+    expect(firstSessionRow?.querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).toHaveClass('text-sm');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
     expect(screen.getByRole('img', { name: 'Telegram' })).toHaveClass('h-5', 'w-5', 'rounded-md');
     expect(firstSession).toHaveClass('w-full');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
+    const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
+    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'w-[50px]');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('absolute', 'justify-end');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('pointer-events-none');
     const sessionDate = firstSessionRow?.querySelector('[data-global-sidebar-session-date]');
@@ -1757,6 +1767,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(activeRow).toHaveAttribute('data-session-activity', 'waiting_for_user');
     expect(within(activeRow).getByText('待确认')).toBeInTheDocument();
     expect(activeRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-16');
+    expect(activeRow.querySelector('[data-global-sidebar-session-date-text]')).toBeNull();
     expect(within(activeRow).getByRole('button', { name: /Active session/ })).toHaveAccessibleDescription('需要你处理');
     expect(rowFor('Open session').querySelector('[data-tab-activity-indicator]')).toBeNull();
 
@@ -1976,6 +1987,14 @@ describe('GlobalSidebar rail flyout', () => {
     expect(removeFavBtn).toHaveAttribute('aria-pressed', 'true');
     // Favorited star is always visible (opacity-100); unfavorited star reveals on hover/focus.
     expect(removeFavBtn.className).toContain('opacity-100');
+    const favRow = screen.getByText('Fav').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(favRow.querySelector('[data-global-sidebar-session-date]')).toHaveClass('pr-8');
+    expect(favRow.querySelector('[data-global-sidebar-session-date-text]')).toHaveClass(
+      'inline-block',
+      'whitespace-nowrap',
+      'text-right',
+      'w-[50px]',
+    );
 
     await act(async () => {
       fireEvent.click(addFavBtn);

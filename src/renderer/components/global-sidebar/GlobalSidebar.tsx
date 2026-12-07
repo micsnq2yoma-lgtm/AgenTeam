@@ -2507,7 +2507,16 @@ function SessionRow({
             <span className="rounded bg-[var(--accent-warm-subtle)] px-1 font-medium text-[var(--ink)]">
               {t('globalSidebar.activity.waitingLabel')}
             </span>
-          ) : formatTime(session.lastActiveAt, new Date(), locale)}
+          ) : (
+            <span
+              className={`inline-block whitespace-nowrap text-right ${
+                locale === 'zh-CN' ? 'w-[50px]' : 'w-[64px]'
+              }`}
+              data-global-sidebar-session-date-text
+            >
+              {formatTime(session.lastActiveAt, new Date(), locale)}
+            </span>
+          )}
         </span>
       </button>
       <div

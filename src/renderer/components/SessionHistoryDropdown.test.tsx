@@ -210,7 +210,7 @@ describe('SessionHistoryDropdown row actions', () => {
         expect(mocks.getSessions).toHaveBeenCalledTimes(2);
     });
 
-    it('transitions background badge from running progress ring to completed check on completion', async () => {
+    it('removes the running background badge when background execution completes', async () => {
         mocks.isTauri = true;
         mocks.getBackgroundSessions
             .mockResolvedValueOnce([SESSION.id])
@@ -226,8 +226,8 @@ describe('SessionHistoryDropdown row actions', () => {
         const callbacks = mocks.listeners.get('session:background-complete') ?? [];
         callbacks[0]?.({ payload: { sessionId: SESSION.id, sidecarStopped: true } });
 
-        const completedBadge = await screen.findByRole('img', { name: '后台已完成' });
-        expect(completedBadge).toHaveAttribute('data-session-tag-status', 'completed');
-        expect(completedBadge.querySelector('svg.app-icon-background-complete')).not.toBeNull();
+        await vi.waitFor(() => {
+            expect(document.querySelector('[data-session-tag="background"]')).toBeNull();
+        });
     });
 });
