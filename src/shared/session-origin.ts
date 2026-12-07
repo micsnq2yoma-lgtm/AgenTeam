@@ -223,19 +223,55 @@ export function originFromTurnAttribution(input: {
   }
 }
 
+const AUTOMATION_LEGACY_SOURCES = new Set([
+  'cron',
+  'scheduled',
+  'automation',
+  'task',
+  'heartbeat',
+  'memory_update',
+]);
+
+export function isLegacyImChannelSource(source: unknown): boolean {
+  if (typeof source !== 'string') return false;
+  const lower = source.trim().toLowerCase();
+  if (!lower || AUTOMATION_LEGACY_SOURCES.has(lower)) return false;
+  return (
+    lower === 'im'
+    || lower === 'agent-channel'
+    || lower.includes('_private')
+    || lower.includes('_group')
+    || lower.includes('weixin')
+    || lower.includes('wecom')
+    || lower.includes('feishu')
+    || lower.includes('telegram')
+    || lower.includes('dingtalk')
+    || lower.includes('qqbot')
+    || lower.includes('discord')
+    || lower.includes('slack')
+    || lower.includes('whatsapp')
+  );
+}
+
 export function isAutomationHistoryOrigin(
   origin: unknown,
   legacy?: { cronTaskId?: string | null; source?: string | null },
 ): boolean {
   const normalized = normalizeSessionOrigin(origin);
-  if (normalized) {
+  if (normalized && normalized.kind !== 'unknown') {
     return normalized.kind === 'automation'
       && (normalized.surface === 'cron' || normalized.surface === 'task_run');
   }
 
+  if (typeof legacy?.source === 'string') {
+    const lower = legacy.source.trim().toLowerCase();
+    if (AUTOMATION_LEGACY_SOURCES.has(lower)) return true;
+    if (isLegacyImChannelSource(lower)) return false;
+  }
+
   // Legacy best-effort only. Do not infer from titles; absence of a durable
   // signal should keep old sessions visible instead of accidentally hiding them.
-  return Boolean(legacy?.cronTaskId || legacy?.source === 'cron');
+  return Boolean(legacy?.cronTaskId?.trim());
 }
 
 export function originFromSessionMetadataLike(meta: unknown): SessionOrigin {
@@ -246,11 +282,17 @@ export function originFromSessionMetadataLike(meta: unknown): SessionOrigin {
     source?: unknown;
   };
   const normalized = normalizeSessionOrigin(candidate.origin);
-  if (normalized) return normalized;
-  if (typeof candidate.cronTaskId === 'string' && candidate.cronTaskId) {
-    return { kind: 'automation', surface: 'cron' };
+  if (normalized && normalized.kind !== 'unknown') return normalized;
+  if (typeof candidate.source === 'string') {
+    const lower = candidate.source.trim().toLowerCase();
+    if (lower === 'cron') {
+      return { kind: 'automation', surface: 'cron' };
+    }
+    if (isLegacyImChannelSource(lower)) {
+      return { kind: 'agent-channel', surface: 'channel_message' };
+    }
   }
-  if (candidate.source === 'cron') {
+  if (typeof candidate.cronTaskId === 'string' && candidate.cronTaskId.trim()) {
     return { kind: 'automation', surface: 'cron' };
   }
   return UNKNOWN_SESSION_ORIGIN;

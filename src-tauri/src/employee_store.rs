@@ -891,4 +891,96 @@ mod tests {
         assert!(list.is_empty());
         assert!(dir.path().join("employees.json.corrupt").exists());
     }
+
+    #[test]
+    fn ensure_migrated_promotes_ordinary_sessions_with_crontaskid_and_backfills_existing_store() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("projects.json"),
+            serde_json::to_string(&serde_json::json!([
+                {
+                    "id": "proj-1",
+                    "agentId": "agent-team-1",
+                    "name": "AgenTeam",
+                    "path": "/work/agenteam"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Pre-seed an existing employees.json (simulating a machine that already migrated on v0.8.0
+        // before this fix, where the two sessions with attached cronTaskId were previously skipped).
+        create_employee_in_dir(
+            dir.path(),
+            CreateEmployeeInput {
+                id: Some("sess-existing".to_string()),
+                team_agent_id: "agent-team-1".to_string(),
+                name: "已有员工".to_string(),
+                role_title: None,
+                default_target: None,
+                permission_mode: None,
+                workdir_id: None,
+                active_session_id: "sess-existing".to_string(),
+            },
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string(&serde_json::json!([
+                {
+                    "id": "sess-existing",
+                    "agentDir": "/work/agenteam",
+                    "title": "已有员工",
+                    "origin": { "kind": "desktop", "surface": "new_chat_button" }
+                },
+                {
+                    "id": "sess-im-lead",
+                    "agentDir": "/work/agenteam",
+                    "title": "项目负责人",
+                    "origin": { "kind": "agent-channel", "surface": "channel_message" },
+                    "source": "openclaw-weixin_private",
+                    "cronTaskId": "e2c78b00-attached"
+                },
+                {
+                    "id": "sess-desktop-emp6",
+                    "agentDir": "/work/agenteam",
+                    "title": "Gemini 员工六号",
+                    "origin": { "kind": "desktop", "surface": "launcher_input" },
+                    "cronTaskId": "41e89bf6-attached"
+                },
+                {
+                    "id": "sess-true-auto",
+                    "agentDir": "/work/agenteam",
+                    "title": "真正自动化任务",
+                    "origin": { "kind": "automation", "surface": "task_run" },
+                    "cronTaskId": "auto-task-1"
+                },
+                {
+                    "id": "sess-legacy-cron",
+                    "agentDir": "/work/agenteam",
+                    "title": "旧版定时任务",
+                    "cronTaskId": "legacy-task-1"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let promoted = ensure_migrated_in_dir(dir.path()).unwrap();
+        assert_eq!(promoted, 2);
+
+        let employees = list_employees_in_dir(dir.path(), Some("agent-team-1")).unwrap();
+        let ids: HashSet<&str> = employees.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(employees.len(), 3);
+        assert!(ids.contains("sess-existing"));
+        assert!(ids.contains("sess-im-lead"));
+        assert!(ids.contains("sess-desktop-emp6"));
+        assert!(!ids.contains("sess-true-auto"));
+        assert!(!ids.contains("sess-legacy-cron"));
+
+        // Second run is idempotent.
+        assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+    }
 }

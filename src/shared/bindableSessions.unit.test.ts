@@ -73,4 +73,35 @@ describe('bindableSessions', () => {
     expect(isBindableChannelSession(sessions[3], ws)).toBe(false);
     expect(isBindableChannelSession(sessions[7], ws)).toBe(false);
   });
+
+  it('keeps ordinary desktop and IM employee sessions bindable even when they carry an attached cronTaskId', () => {
+    const imLead: BindableSessionCandidate = {
+      id: 'sess-im-lead',
+      agentDir: ws,
+      title: '项目负责人',
+      origin: { kind: 'agent-channel', surface: 'channel_message' },
+      source: 'openclaw-weixin_private',
+      cronTaskId: 'e2c78b00-attached',
+      lastActiveAt: '2026-12-06T06:00:00Z',
+    };
+    const desktopEmp: BindableSessionCandidate = {
+      id: 'sess-desktop-emp',
+      agentDir: ws,
+      title: 'Gemini 员工六号',
+      origin: { kind: 'desktop', surface: 'launcher_input' },
+      cronTaskId: '41e89bf6-attached',
+      lastActiveAt: '2026-12-06T05:30:00Z',
+    };
+    const legacyIm: BindableSessionCandidate = {
+      id: 'sess-legacy-im',
+      agentDir: ws,
+      title: '旧版微信员工',
+      source: 'openclaw-weixin_private',
+      cronTaskId: 'attached-legacy',
+      lastActiveAt: '2026-12-06T05:00:00Z',
+    };
+    expect(isBindableChannelSession(imLead, ws)).toBe(true);
+    expect(isBindableChannelSession(desktopEmp, ws)).toBe(true);
+    expect(isBindableChannelSession(legacyIm, ws)).toBe(true);
+  });
 });
