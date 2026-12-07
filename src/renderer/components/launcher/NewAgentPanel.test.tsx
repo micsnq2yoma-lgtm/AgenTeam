@@ -154,21 +154,38 @@ beforeEach(() => {
 });
 
 describe('NewAgentPanel list', () => {
-  it('removes My templates / Add template and shows Blank Team + 2 built-in AgenTeam Templates', async () => {
+  it('removes My templates / Add template and shows Blank Team + 2 side-by-side pixel AgenTeam Templates with unified Next footer', async () => {
     renderPanel();
 
     const list = document.querySelector('[data-new-agent-panel-list]') as HTMLElement;
     expect(list).toBeInTheDocument();
-    const buttons = within(list).getAllByRole('button');
-    expect(buttons).toHaveLength(3);
-    expect(buttons[0]).toHaveTextContent(tl('newAgentPanel.team.blankTeamTitle'));
-    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.name'));
-    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.leadTag'));
-    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.memberTag'));
-    expect(buttons[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.imBindLeadTag'));
-    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.name'));
-    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.leadTag'));
-    expect(buttons[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.memberTag'));
+    const radios = within(list).getAllByRole('radio');
+    expect(radios).toHaveLength(3);
+    expect(radios[0]).toHaveTextContent(tl('newAgentPanel.team.blankTeamTitle'));
+    expect(radios[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.name'));
+    expect(radios[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.leadTag'));
+    expect(radios[1]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.projectExecution.memberTag'));
+    expect(radios[1]).not.toHaveTextContent(tl('newAgentPanel.agenteamTemplates.imBindLeadTag'));
+    expect(radios[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.name'));
+    expect(radios[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.leadTag'));
+    expect(radios[2]).toHaveTextContent(tl('newAgentPanel.agenteamTemplates.advisoryTeam.memberTag'));
+
+    // Default selection is Project Execution Team; pixel canvases render for both templates.
+    expect(radios[1]).toHaveAttribute('aria-checked', 'true');
+    expect(document.querySelector('[data-template-pixel-scene="project-execution"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-template-pixel-scene="advisory-team"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-new-agent-selected-summary]')).toHaveTextContent(
+      tl('newAgentPanel.agenteamTemplates.projectExecution.name'),
+    );
+
+    // Selecting Blank Team updates radio state & footer summary without immediately navigating.
+    fireEvent.click(radios[0]);
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+    expect(radios[1]).toHaveAttribute('aria-checked', 'false');
+    expect(document.querySelector('[data-new-agent-selected-summary]')).toHaveTextContent(
+      tl('newAgentPanel.team.blankTeamTitle'),
+    );
+    expect(document.querySelector('[data-new-agent-next]')).toBeInTheDocument();
 
     expect(within(list).getByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'))).toBeInTheDocument();
     expect(within(list).queryByText(tl('newAgentPanel.myTemplates'))).not.toBeInTheDocument();
@@ -194,6 +211,7 @@ describe('NewAgentPanel list', () => {
 async function openTeam(name?: string) {
   const handlers = renderPanel();
   fireEvent.click(document.querySelector('[data-new-agent-blank-team]')!);
+  fireEvent.click(document.querySelector('[data-new-agent-next]')!);
   const nameInput = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
   if (name !== undefined) fireEvent.change(nameInput, { target: { value: name } });
   return { ...handlers, nameInput };
@@ -516,15 +534,15 @@ describe('NewAgentPanel AgenTeam templates', () => {
 
     const { onCreated, onClose } = renderPanel();
     fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
 
     const view = await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
     expect(view).toHaveValue('项目执行团队');
 
-    // Default 2 members: 项目负责人 + 智能体一号
+    // Default 2 members: 项目负责人 + 智能体一号; section heading uses 智能体 terminology.
     expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(2);
-    expect(document.querySelector('[data-template-member-card="project-lead"]')).toHaveTextContent(
-      tl('newAgentPanel.agenteamTemplates.config.imDefaultReceiver'),
-    );
+    expect(screen.getByText(tl('newAgentPanel.agenteamTemplates.config.membersTitle', { count: 2 }))).toBeInTheDocument();
+    expect(screen.getByText(tl('newAgentPanel.agenteamTemplates.config.imSectionTitle'))).toBeInTheDocument();
 
     // Add a 3rd member (智能体二号), then add a 4th and remove the 4th.
     fireEvent.click(document.querySelector('[data-template-add-member]')!);
@@ -543,10 +561,10 @@ describe('NewAgentPanel AgenTeam templates', () => {
 
     // Change lead reasoning effort to High and permission to Full Access.
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortAria', { name: '项目负责人' }) }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortOption', { level: 'High' }) }));
+    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortHigh') }));
 
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionOption', { level: 'Full Access' }) }));
+    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionFullAccess') }));
 
     // Edit lead IDENTITY.md inline.
     fireEvent.click(document.querySelector('[data-template-member-identity-toggle="project-lead"]')!);
@@ -555,10 +573,10 @@ describe('NewAgentPanel AgenTeam templates', () => {
     });
     fireEvent.change(identityArea, { target: { value: '# 自定义负责人职责' } });
 
-    // Bind idle WeChat IM bot -> defaults to team lead.
+    // Bind idle WeChat chatbot -> defaults to team lead.
     fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
     fireEvent.click(document.querySelector('[data-template-im-option="agent-idle:ch-wx-1"]')!);
-    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent('项目负责人');
+    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent('微信工作号');
 
     // Expand workflow prompts and customize TEAM.md.
     fireEvent.click(document.querySelector('[data-template-workflow-toggle]')!);
@@ -641,18 +659,30 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(mocks.refreshConfig).toHaveBeenCalledTimes(1);
   });
 
-  it('opens Advisory Team template with read-only defaults and opens IM wizard after create when requested', async () => {
+  it('opens Advisory Team template on double-click with read-only defaults and opens IM wizard after create when requested', async () => {
     const { onCreated, onClose } = renderPanel();
-    fireEvent.click(document.querySelector('[data-agenteam-template-card="advisory-team"]')!);
+    fireEvent.doubleClick(document.querySelector('[data-agenteam-template-card="advisory-team"]')!);
 
     expect(await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') })).toHaveValue('顾问团队');
     expect(document.querySelector('[data-template-member-card="advisory-lead"]')).toBeInTheDocument();
     expect(document.querySelector('[data-template-member-card="senior-advisor-1"]')).toBeInTheDocument();
 
-    // Select "open IM wizard after create"
+    // Select "open IM wizard after create", verify unbind works, then re-select wizard.
     fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
     fireEvent.click(document.querySelector('[data-template-im-wizard-option]')!);
-    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent('顾问团队负责人');
+    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent(
+      tl('newAgentPanel.agenteamTemplates.config.imWizardPending'),
+    );
+
+    fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
+    fireEvent.click(document.querySelector('[data-template-im-unbind]')!);
+    expect(document.querySelector('[data-template-im-selected]')).toBeNull();
+
+    fireEvent.click(document.querySelector('[data-template-im-bind-button]')!);
+    fireEvent.click(document.querySelector('[data-template-im-wizard-option]')!);
+    expect(document.querySelector('[data-template-im-selected]')).toHaveTextContent(
+      tl('newAgentPanel.agenteamTemplates.config.imWizardPending'),
+    );
 
     fireEvent.click(createButton());
 
