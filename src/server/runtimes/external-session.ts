@@ -9540,9 +9540,11 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           ? { asyncQuestions: event.asyncQuestions }
           : {}),
       });
-      const activeAssistantMsgId = getCurrentExternalAssistantMessageId();
-      if (activeAssistantMsgId) {
-        fireExternalImCallback('assistant-message-id', activeAssistantMsgId);
+      {
+        const activeAssistantMsgId = getCurrentExternalAssistantMessageId();
+        if (activeAssistantMsgId) {
+          fireExternalImCallback('assistant-message-id', activeAssistantMsgId);
+        }
       }
       fireExternalImCallback('block-end', '');
       break;
