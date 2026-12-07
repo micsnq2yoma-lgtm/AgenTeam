@@ -33,7 +33,14 @@ import { CUSTOM_EVENTS } from '../../../shared/constants';
 import AccountEntry from './AccountEntry';
 import { accountDisplayName, maskIdentity } from './accountDisplay';
 import { __resetAccountStoreForTest, getAccountSnapshot, retainAccountProjection } from './accountStore';
+import {
+  AvatarCropDialog,
+  clampCropOffset,
+  computeBaseScale,
+  rotatedDimensions,
+} from './AvatarCropDialog';
 import { HUB_PRIVACY_URL, HUB_TERMS_URL } from './LoginDialog';
+import { extractOrgMonogram, OrgEmblem, resolveOrgPalette } from './OrgEmblem';
 
 const signedOut = {
   baseUrl: 'https://api.agenteamhub.com',
@@ -222,11 +229,14 @@ describe('AccountEntry', () => {
     expect(screen.queryByRole('button', { name: '账号设置' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '编辑资料' }));
-    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+    const profileDialog = await screen.findByRole('dialog', { name: '个人资料' });
     expect(within(profileDialog).getByText('138****5678')).toBeInTheDocument();
-    await user.click(within(profileDialog).getByRole('button', { name: '撤回云转写音频上传授权' }));
+    const speechSwitch = within(profileDialog).getByRole('switch', { name: '云端语音授权' });
+    expect(speechSwitch).toHaveAttribute('aria-checked', 'true');
+    await user.click(speechSwitch);
     await waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith({ cloudSpeechUploadConsent: false }));
-    await user.click(within(profileDialog).getByRole('button', { name: '关闭' }));
+    const closeButtons = within(profileDialog).getAllByRole('button', { name: '关闭' });
+    await user.click(closeButtons[closeButtons.length - 1]);
 
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     await user.click(screen.getByRole('button', { name: '退出登录' }));
@@ -299,18 +309,19 @@ describe('AccountEntry', () => {
     const initialStatus = {
       ...signedIn,
       displayName: '爱丽丝',
-      teams: [{ id: 'team-1', name: 'Acme', role: 'member' }],
+      teams: [{ id: 'team-1', slug: 'eentmzk', name: 'EENT 麻醉科', role: 'member', joinedAt: '2026-12-06T00:00:00Z' }],
+      speechQuota: { enabled: true, dailyMinutes: 120, monthlyMinutes: 1800 },
     };
     const joinedStatus = {
       ...initialStatus,
       teams: [
-        { id: 'team-1', name: 'Acme', role: 'member' },
-        { id: 'team-2', name: 'Beta', role: 'member' },
+        { id: 'team-1', slug: 'eentmzk', name: 'EENT 麻醉科', role: 'member', joinedAt: '2026-12-06T00:00:00Z' },
+        { id: 'team-2', slug: 'beta', name: 'Beta', role: 'admin', joinedAt: '2026-12-07T00:00:00Z' },
       ],
     };
     const leftStatus = {
       ...initialStatus,
-      teams: [{ id: 'team-2', name: 'Beta', role: 'member' }],
+      teams: [{ id: 'team-2', slug: 'beta', name: 'Beta', role: 'admin', joinedAt: '2026-12-07T00:00:00Z' }],
     };
 
     mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
@@ -326,11 +337,22 @@ describe('AccountEntry', () => {
 
     renderEntry();
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
-    await user.click(screen.getByRole('button', { name: '编辑资料' }));
-    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+    // Sidebar account popover shows the organization badge strip when signed in with teams.
+    const menuOrgStrip = document.querySelector('[data-account-menu-org-strip]') as HTMLElement;
+    expect(menuOrgStrip).toBeInTheDocument();
+    expect(within(menuOrgStrip).getByText('EENT 麻醉科')).toBeInTheDocument();
+    await user.click(menuOrgStrip);
 
+    const profileDialog = await screen.findByRole('dialog', { name: '个人资料' });
     expect(within(profileDialog).getByText('所属组织')).toBeInTheDocument();
-    expect(within(profileDialog).getByText('Acme')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('已认证')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('EENT 麻醉科')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('语音 120分/日')).toBeInTheDocument();
+    expect(within(profileDialog).getByText('@eentmzk')).toBeInTheDocument();
+
+    // When teams exist, join form is collapsed behind "+ 加入其他组织".
+    expect(within(profileDialog).queryByPlaceholderText('输入组织码')).not.toBeInTheDocument();
+    await user.click(within(profileDialog).getByRole('button', { name: '加入其他组织' }));
 
     const teamCodeInput = within(profileDialog).getByPlaceholderText('输入组织码');
     const joinBtn = within(profileDialog).getByRole('button', { name: '加入' });
@@ -351,14 +373,13 @@ describe('AccountEntry', () => {
     await user.click(joinBtn);
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_join_team', { code: 'BETA-2026' });
     expect(await within(profileDialog).findByText('Beta')).toBeInTheDocument();
-    expect(teamCodeInput).toHaveValue('');
 
-    await user.click(within(profileDialog).getByRole('button', { name: '退出 Acme' }));
-    expect(await screen.findByText('确认退出「Acme」？退出后将无法继续同步该组织专属插件与配额。')).toBeInTheDocument();
+    await user.click(within(profileDialog).getByRole('button', { name: '退出 EENT 麻醉科' }));
+    expect(await screen.findByText('确认退出「EENT 麻醉科」？退出后将无法继续同步该组织专属插件与配额。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '退出' }));
     expect(mocks.invoke).toHaveBeenCalledWith('cmd_hub_leave_team', { teamId: 'team-1' });
     await waitFor(() => {
-      expect(within(profileDialog).queryByText('Acme')).not.toBeInTheDocument();
+      expect(within(profileDialog).queryByText('EENT 麻醉科')).not.toBeInTheDocument();
     });
     expect(within(profileDialog).getByText('Beta')).toBeInTheDocument();
   });
@@ -391,7 +412,7 @@ describe('AccountEntry', () => {
     renderEntry();
     await user.click(await screen.findByRole('button', { name: '爱丽丝' }));
     await user.click(screen.getByRole('button', { name: '编辑资料' }));
-    const profileDialog = await screen.findByRole('dialog', { name: '编辑资料' });
+    const profileDialog = await screen.findByRole('dialog', { name: '个人资料' });
 
     await user.click(within(profileDialog).getByRole('button', { name: '注销账号' }));
     const deleteDialog = await screen.findByRole('dialog', { name: '注销账号' });
@@ -418,7 +439,7 @@ describe('AccountEntry', () => {
     await user.click(confirmBtn);
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '注销账号' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: '编辑资料' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '个人资料' })).not.toBeInTheDocument();
     });
     expect(await screen.findByRole('button', { name: '登录' })).toBeInTheDocument();
   });
@@ -461,5 +482,97 @@ describe('AccountEntry', () => {
     await user.click(signedInTrigger);
     expect(await screen.findByRole('dialog', { name: '账号菜单' })).toBeInTheDocument();
     expect(signedInTrigger).toHaveClass('border-[var(--line-strong)]', 'bg-[var(--paper-elevated)]', 'shadow-xs');
+  });
+});
+
+describe('OrgEmblem', () => {
+  it('derives deterministic monograms and palettes for mixed Latin, CJK, and fallback names', () => {
+    expect(extractOrgMonogram('EENT 麻醉科', 'eentmzk')).toBe('EE');
+    expect(extractOrgMonogram('核心团队', 'core')).toBe('核心');
+    expect(extractOrgMonogram('A', 'a')).toBe('A');
+    expect(extractOrgMonogram('   ', 'ops-team')).toBe('OP');
+    expect(resolveOrgPalette('eentmzk').id).toBe('jade');
+    expect(resolveOrgPalette('core-dev')).toEqual(resolveOrgPalette('core-dev'));
+  });
+
+  it('renders sm and md sizes with optional verified checkmark dot', () => {
+    const { container: smContainer } = render(<OrgEmblem name="EENT 麻醉科" slug="eentmzk" size="sm" />);
+    const smBadge = smContainer.querySelector('[data-org-emblem]') as HTMLElement;
+    expect(smBadge).toHaveStyle({ width: '22px', height: '22px' });
+    expect(smBadge).toHaveTextContent('EE');
+    expect(smContainer.querySelector('[data-org-verified-dot]')).toBeNull();
+
+    const { container: mdContainer } = render(<OrgEmblem name="核心团队" slug="core-dev" size="md" verified />);
+    const mdBadge = mdContainer.querySelector('[data-org-emblem]') as HTMLElement;
+    expect(mdBadge).toHaveStyle({ width: '42px', height: '42px' });
+    expect(mdBadge).toHaveTextContent('核心');
+    expect(mdContainer.querySelector('[data-org-verified-dot]')).toBeInTheDocument();
+  });
+});
+
+describe('AvatarCropDialog', () => {
+  it('computes rotation-aware cover scales and clamps pan offsets inside the crop circle', () => {
+    expect(rotatedDimensions({ width: 400, height: 200 }, 0)).toEqual({ width: 400, height: 200 });
+    expect(rotatedDimensions({ width: 400, height: 200 }, 90)).toEqual({ width: 200, height: 400 });
+    expect(computeBaseScale({ width: 400, height: 200 }, 0, 200)).toBe(1);
+    expect(clampCropOffset({ x: 500, y: 500 }, { width: 400, height: 200 }, 1, 0, 200)).toEqual({ x: 100, y: 0 });
+    expect(clampCropOffset({ x: 500, y: -500 }, { width: 400, height: 200 }, 1, 90, 200)).toEqual({ x: 0, y: -100 });
+  });
+
+  it('supports zoom, 90° rotation, reset, and canvas export via onConfirm', async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const onRepick = vi.fn();
+
+    const fakeCtx = {
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+      save: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      drawImage: vi.fn(),
+      restore: vi.fn(),
+    };
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(fakeCtx as unknown as CanvasRenderingContext2D);
+    const toBlobSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((cb) => {
+        cb(new Blob(['fake-webp'], { type: 'image/webp' }));
+      });
+
+    render(
+      <AvatarCropDialog
+        imageSrc="data:image/png;base64,iVBORw0KGgo="
+        onCancel={onCancel}
+        onRepick={onRepick}
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '调整头像' });
+    const viewportImg = dialog.querySelector('[data-avatar-crop-viewport] img') as HTMLImageElement;
+    Object.defineProperty(viewportImg, 'naturalWidth', { value: 400, configurable: true });
+    Object.defineProperty(viewportImg, 'naturalHeight', { value: 400, configurable: true });
+    act(() => {
+      viewportImg.dispatchEvent(new Event('load'));
+    });
+
+    expect(dialog.querySelector('[data-avatar-crop-zoom-value]')).toHaveTextContent('1.00×');
+    await user.click(within(dialog).getByRole('button', { name: '放大' }));
+    expect(dialog.querySelector('[data-avatar-crop-zoom-value]')).toHaveTextContent('1.15×');
+
+    await user.click(within(dialog).getByRole('button', { name: '旋转 90°' }));
+    await user.click(within(dialog).getByRole('button', { name: '重置' }));
+    expect(dialog.querySelector('[data-avatar-crop-zoom-value]')).toHaveTextContent('1.00×');
+
+    await user.click(within(dialog).getByRole('button', { name: '使用此头像' }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(onConfirm.mock.calls[0][0]).toMatch(/^data:image\/webp;base64,/);
+
+    getContextSpy.mockRestore();
+    toBlobSpy.mockRestore();
   });
 });

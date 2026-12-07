@@ -563,6 +563,7 @@ pub fn run() {
             hub_account::cmd_hub_refresh_profile,
             hub_account::cmd_hub_update_profile,
             hub_account::cmd_hub_set_avatar,
+            hub_account::cmd_hub_set_avatar_bytes,
             hub_account::cmd_hub_clear_avatar,
             hub_account::cmd_hub_avatar,
             hub_account::cmd_hub_join_team,

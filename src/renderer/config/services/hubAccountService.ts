@@ -80,6 +80,10 @@ export const updateHubProfile = (displayName: string | null) =>
 /** Rust reads, crops and uploads the image at `path`. */
 export const setHubAvatar = (path: string) => invoke<HubAccountStatus>('cmd_hub_set_avatar', { path });
 
+/** Upload pre-cropped avatar image bytes encoded as base64 (optionally with a `data:` prefix). */
+export const setHubAvatarBytes = (base64Data: string) =>
+  invoke<HubAccountStatus>('cmd_hub_set_avatar_bytes', { base64Data });
+
 export const clearHubAvatar = () => invoke<HubAccountStatus>('cmd_hub_clear_avatar');
 
 /** The avatar as a `data:` URL, or `null`. */
