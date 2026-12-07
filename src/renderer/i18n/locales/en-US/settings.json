@@ -956,7 +956,6 @@
       "avatarStyle": "Style",
       "avatarCharacter": "Avatar",
       "resetIcon": "Reset to default",
-      "iconHint": "New teams start as {{character}} in {{style}} style. Changes here apply only to this team.",
       "avatarStyles": {
         "pixel": "Pixel",
         "line": "Line",
