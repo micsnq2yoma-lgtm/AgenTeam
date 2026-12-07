@@ -78,9 +78,7 @@ export function createReplyPrefixContext(_params) {
   };
 }
 
-export function createTypingCallbacks(_params) {
-  return { onReplyStart: async () => {}, onIdle: () => {}, onCleanup: () => {} };
-}
+export { createTypingCallbacks } from './channel-runtime.js';
 
 export function logTypingFailure(_params) {}
 

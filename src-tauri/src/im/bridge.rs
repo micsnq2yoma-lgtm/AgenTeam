@@ -837,19 +837,27 @@ impl ImAdapter for BridgeAdapter {
     }
 
     async fn ack_received(&self, _chat_id: &str, _message_id: &str) {
-        // No-op
+        // OpenClaw plugins using the OpenClawReply protocol (e.g. openclaw-weixin,
+        // openclaw-lark) drive native typing/reaction feedback via `createTypingCallbacks`
+        // once `start_reply_dispatch` fires on `delivery-policy` admission.
+        // Never simulate receipt with extra outbound text messages (WeChat enforces
+        // a strict 10-message `context_token` outbound quota).
     }
 
     async fn ack_processing(&self, _chat_id: &str, _message_id: &str) {
-        // No-op
+        // Driven by OpenClaw plugin `onReplyStart()` via `/start-dispatch`
+        // (WeChat iLink `sendTyping`, Lark native `Typing` reaction).
     }
 
     async fn ack_clear(&self, _chat_id: &str, _message_id: &str) {
-        // No-op
+        // Driven by OpenClaw plugin `onIdle()` / `onCleanup()` when
+        // `/complete-dispatch` or `/abort-dispatch` settles the dispatcher.
     }
 
     async fn send_typing(&self, _chat_id: &str) {
-        // No-op
+        // Keepalive typing for OpenClawReply plugins (e.g. WeChat 5s iLink
+        // `sendTyping` refresh) is managed inside the plugin bridge's
+        // `createTypingCallbacks` timer and stopped automatically on idle.
     }
 }
 

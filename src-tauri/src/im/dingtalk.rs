@@ -1324,19 +1324,20 @@ impl super::adapter::ImAdapter for DingtalkAdapter {
     }
 
     async fn ack_received(&self, _chat_id: &str, _message_id: &str) {
-        // DingTalk has no reaction/ack mechanism
+        // DingTalk Open Platform has no native message reaction API for bots;
+        // processing feedback is surfaced via AI Card streaming thinking state.
     }
 
     async fn ack_processing(&self, _chat_id: &str, _message_id: &str) {
-        // DingTalk has no reaction/ack mechanism
+        // DingTalk has no native reaction/ack API; AI Card streaming shows THINKING_PLACEHOLDER.
     }
 
     async fn ack_clear(&self, _chat_id: &str, _message_id: &str) {
-        // DingTalk has no reaction/ack mechanism
+        // DingTalk has no native reaction/ack API; AI Card finalizes in post_stream_cleanup().
     }
 
     async fn send_typing(&self, _chat_id: &str) {
-        // DingTalk has no typing indicator
+        // DingTalk Open Platform has no native typing indicator API.
     }
 }
 

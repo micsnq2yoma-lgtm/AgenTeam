@@ -90,13 +90,7 @@ export function createReplyPrefixContext(_params) {
 
 // ===== channels/typing =====
 
-export function createTypingCallbacks(_params) {
-  return {
-    onReplyStart: async () => {},
-    onIdle: () => {},
-    onCleanup: () => {},
-  };
-}
+export { createTypingCallbacks } from './channel-runtime.js';
 
 // ===== config/runtime-group-policy =====
 
