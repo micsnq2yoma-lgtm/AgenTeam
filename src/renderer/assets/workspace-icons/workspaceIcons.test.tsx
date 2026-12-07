@@ -116,6 +116,40 @@ describe('workspace avatars', () => {
     expect(onSelect).toHaveBeenLastCalledWith(DEFAULT_WORKSPACE_ICON);
   });
 
+  it('vertically centers pixel heads symmetrically (y=2..13, center=8.0) and renders all six styles', () => {
+    for (const character of WORKSPACE_AVATAR_CHARACTERS) {
+      const { container, unmount } = render(<WorkspaceIcon icon={`pixel-${character.id}`} size={16} />);
+      const ys: number[] = [];
+      for (const path of container.querySelectorAll('path')) {
+        const d = path.getAttribute('d') ?? '';
+        for (const match of d.matchAll(/M(\d+) (\d+)h1v1h-1z/g)) {
+          ys.push(Number(match[2]));
+        }
+      }
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      expect(minY, character.id).toBe(2);
+      expect(maxY, character.id).toBe(13);
+      // Cell row span [2, 14) has exact geometric center (2 + 14) / 2 === 8.0 in 16×16 viewBox.
+      expect((minY + (maxY + 1)) / 2, character.id).toBe(8);
+      unmount();
+    }
+
+    // All 6 styles render cleanly and vector head paths start at y=10 (top 10, bottom 10 → center 32.0).
+    for (const style of WORKSPACE_AVATAR_STYLES) {
+      const { container, unmount } = render(<WorkspaceIcon icon={`${style}-lead`} size={16} />);
+      const svg = container.querySelector('svg');
+      expect(svg, style).not.toBeNull();
+      expect(svg!.querySelectorAll('path').length, style).toBeGreaterThan(0);
+      if (style !== 'pixel') {
+        expect(svg, style).toHaveAttribute('viewBox', '0 0 64 64');
+        const headPath = [...svg!.querySelectorAll('path')].find((p) => (p.getAttribute('d') ?? '').startsWith('M22 10H42'));
+        expect(headPath, `${style} centered HEAD path`).toBeDefined();
+      }
+      unmount();
+    }
+  });
+
   it('defines every line colour token for both color schemes', () => {
     const css = readFileSync(resolve(import.meta.dirname, '../../index.css'), 'utf8').replace(/\r\n/g, '\n');
     for (const scheme of [':root', "html[data-color-scheme='dark']"]) {
