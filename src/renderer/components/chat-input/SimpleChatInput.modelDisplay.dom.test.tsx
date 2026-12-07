@@ -212,4 +212,95 @@ describe('Model trigger button display name consistency', () => {
     expect(screen.getByText('Gemini 4 Neon')).toBeInTheDocument();
     expect(screen.queryByText(/gemini-4-neon/i)).not.toBeInTheDocument();
   });
+
+  it('renders official ModelVendorIcon beside the composer model trigger and shows compact effort without divider', () => {
+    const { unmount } = renderChatInput({
+      runtime: 'builtin',
+      usesExternalRuntimeControls: false,
+      provider: builtinProvider,
+      providers: [builtinProvider],
+      selectedModel: 'claude-opus-4-6',
+      reasoningEffort: 'high',
+      onReasoningEffortChange: vi.fn(),
+      onModelChange: vi.fn(),
+    });
+    const trigger = screen.getByTitle('切换模型');
+    expect(trigger.querySelector('[data-vendor="claude"]')).toBeInTheDocument();
+    expect(trigger).toHaveTextContent('Claude Opus 4.6');
+    expect(trigger).toHaveTextContent('高');
+    expect(trigger.querySelector('.border-l')).toBeNull();
+    unmount();
+
+    // External runtime fallback without explicit model still renders official runtime brand icon.
+    renderChatInput({
+      runtime: 'codex',
+      usesExternalRuntimeControls: true,
+      selectedModel: undefined,
+      runtimeModels: [],
+      onModelChange: vi.fn(),
+    });
+    expect(screen.getByTitle('切换模型').querySelector('[data-vendor="openai"]')).toBeInTheDocument();
+  });
+
+  it('uses 3-row chat height, unified 30px bordered toolbar pills with terracotta tool badge, and circular send/stop controls', () => {
+    const { rerender } = render(
+      <ToastProvider>
+        <ImagePreviewProvider>
+          <SimpleChatInput
+            mode="chat"
+            isLoading={false}
+            providerAvailable
+            onSend={vi.fn()}
+            onStop={vi.fn()}
+            provider={builtinProvider}
+            providers={[builtinProvider]}
+            selectedModel="claude-opus-4-6"
+            mcpServers={[{ id: 'mcp-a', name: 'MCP A' } as never, { id: 'mcp-b', name: 'MCP B' } as never]}
+            globalMcpEnabled={['mcp-a', 'mcp-b']}
+            workspaceMcpEnabled={['mcp-a', 'mcp-b']}
+          />
+        </ImagePreviewProvider>
+      </ToastProvider>,
+    );
+
+    const textarea = screen.getByRole('textbox');
+    expect(textarea).toHaveAttribute('rows', '3');
+
+    const plusBtn = screen.getByTitle('添加上下文');
+    const modeBtn = screen.getByTitle('切换执行模式');
+    const toolBtn = screen.getByTitle('使用工具');
+    for (const btn of [plusBtn, modeBtn, toolBtn]) {
+      expect(btn.className).toContain('h-[30px]');
+      expect(btn.className).toContain('rounded-[8px]');
+      expect(btn.className).toContain('border-[var(--line-strong)]');
+    }
+
+    const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
+    expect(toolBadge).toBeInTheDocument();
+    expect(toolBadge).toHaveTextContent('2');
+    expect(toolBadge?.className).toContain('rounded-full');
+
+    const sendBtn = screen.getByTitle(/发送/);
+    expect(sendBtn.className).toContain('rounded-full');
+    expect(sendBtn.querySelector('.app-icon-arrow-up')).toBeInTheDocument();
+
+    rerender(
+      <ToastProvider>
+        <ImagePreviewProvider>
+          <SimpleChatInput
+            mode="chat"
+            isLoading
+            onSend={vi.fn()}
+            onStop={vi.fn()}
+            provider={builtinProvider}
+            providers={[builtinProvider]}
+            selectedModel="claude-opus-4-6"
+          />
+        </ImagePreviewProvider>
+      </ToastProvider>,
+    );
+    const stopBtn = screen.getByTitle('停止');
+    expect(stopBtn.className).toContain('rounded-full');
+    expect(stopBtn.querySelector('[data-stop-square]')).toBeInTheDocument();
+  });
 });

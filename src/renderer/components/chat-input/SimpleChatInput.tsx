@@ -4,14 +4,13 @@ import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
+  ArrowUpIcon,
   SlashCommandIcon,
   ChevronUpIcon,
   LoaderIcon,
   AttachIcon,
   PlusIcon,
-  SendIcon,
   SlidersIcon,
-  StopIcon,
   TimerIcon,
   WrenchIcon,
   CloseIcon,
@@ -88,6 +87,7 @@ import type {
 } from './types';
 import {
   BUILTIN_FALLBACK_SLASH_COMMANDS,
+  CHAT_MIN_LINES,
   LAUNCHER_MIN_LINES,
   LINE_HEIGHT,
   MAX_LINES,
@@ -261,7 +261,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // effect and the textarea `rows` / min/max style props. Keep as a single
   // derived constant so a later tweak (e.g. bump to 4) propagates everywhere
   // without the three-site scan the prior duplicated ternary required.
-  const effectiveMinLines = isLauncherMode ? LAUNCHER_MIN_LINES : 2;
+  const effectiveMinLines = isLauncherMode ? LAUNCHER_MIN_LINES : CHAT_MIN_LINES;
   const isExternalRuntime = usesExternalRuntimeControls;
   const usesProductMcp = !isExternalRuntime || runtime === 'antigravity';
   const overlayRootRef = useRef<HTMLDivElement>(null);
@@ -1642,7 +1642,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
           <FileMentionChips mentions={fileMentions} onRemove={handleRemoveFileMention} />
 
           {/* Textarea area */}
-          <div ref={textareaWrapperRef} className="relative px-4 pt-3">
+          <div ref={textareaWrapperRef} className="relative px-4 pb-1 pt-3.5">
             <div className="relative">
               {showInlineFileHighlight && (
                 <div
@@ -1756,12 +1756,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               In thought mode (PRD §4.2) the left-side action strip collapses so
               the input reads as a pure note-taking box; the right-side send
               button remains so users can commit the thought with a click. */}
-          <div className="toolbar-menus flex items-center px-3 pb-2 pt-1 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
+          <div className="toolbar-menus flex items-center px-3 pb-2.5 pt-1.5 flex-nowrap min-w-0" style={{ containerType: 'inline-size' }}>
             {/* Left side - action buttons (hidden in thought mode). Uses
                 `ml-auto` on the right group instead of `justify-between` so
                 the send button stays right-aligned even when the left strip
                 is removed from the flex flow. */}
-            <div className="flex items-center gap-1 min-w-0 flex-nowrap">
+            <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
               {/* Optional prefix (e.g., workspace selector in launcher mode) */}
               {toolbarPrefix}
 
@@ -1777,7 +1777,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowToolMenu(false);
                   setShowPlusMenu(!showPlusMenu);
                 }}
-                className="shrink-0 rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
+                className={`inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] border border-[var(--line-strong)] transition-colors ${
+                  showPlusMenu
+                    ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
+                    : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+                }`}
                 title={t('input.addContext')}
               >
                 <PlusIcon className="h-4 w-4" />
@@ -1905,8 +1909,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowPlusMenu(false);
                   setShowToolMenu(false);
                 }}
-                className={`flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] ${
-                  configControlsLocked ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]' : ''
+                className={`flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] px-2.5 text-sm font-medium transition-colors ${
+                  configControlsLocked
+                    ? 'cursor-not-allowed bg-[var(--paper)] text-[var(--ink-muted)] opacity-50'
+                    : modeMenuOpen
+                      ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
+                      : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={configControlLockTitle ?? t('input.permissionModeTitle')}
               >
@@ -1958,15 +1966,22 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowModelMenu(false);
                   setShowPlusMenu(false);
                 }}
-                className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] ${
-                  configControlsLocked ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]' : ''
+                className={`flex h-[30px] shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--line-strong)] px-2.5 text-sm font-medium transition-colors ${
+                  configControlsLocked
+                    ? 'cursor-not-allowed bg-[var(--paper)] text-[var(--ink-muted)] opacity-50'
+                    : toolMenuOpen
+                      ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
+                      : 'bg-[var(--paper)] text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={configControlLockTitle ?? t('input.toolsTitle')}
               >
-                <WrenchIcon className="h-3.5 w-3.5" />
+                <WrenchIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {enabledToolEntryCount > 0 && (
-                  <span className="text-xs text-[var(--ink-muted)]">
+                  <span
+                    data-tool-count-badge
+                    className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--accent)]/15 px-1 text-xs font-semibold leading-none text-[var(--accent)]"
+                  >
                     {enabledToolEntryCount}
                   </span>
                 )}
@@ -2336,19 +2351,33 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   setShowPlusMenu(false);
                   setShowToolMenu(false);
                 }}
-                className={`flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] ${
-                  configControlsLocked ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]' : ''
+                className={`flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium transition-colors ${
+                  configControlsLocked
+                    ? 'cursor-not-allowed text-[var(--ink-muted)] opacity-50 hover:bg-transparent hover:text-[var(--ink-muted)]'
+                    : modelMenuOpen
+                      ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
+                      : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
                 }`}
                 title={configControlLockTitle ?? t('input.switchModel')}
               >
                 <ModelVendorIcon
-                  modelId={isAntigravityActive ? (selectedModel ?? 'antigravity') : (selectedModel ?? currentModelId ?? provider?.vendor ?? provider?.name ?? '')}
+                  modelId={
+                    isAntigravityActive
+                      ? (selectedModel ?? 'antigravity')
+                      : (selectedModel
+                        ?? currentModelId
+                        ?? (runtime === 'claude-code'
+                          ? 'claude'
+                          : runtime === 'codex'
+                            ? 'openai'
+                            : `${provider?.vendor ?? ''} ${provider?.name ?? ''}`))
+                  }
                   modelName={currentModelName}
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-[15px] w-[15px] shrink-0"
                 />
                 <span className="max-w-[140px] truncate">{currentModelName}</span>
                 {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
-                  <span className="shrink-0 border-l border-[var(--line-strong)] pl-1.5 text-xs font-semibold text-[var(--accent)]">
+                  <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
                     {formatReasoningEffortLabel(reasoningEffort, t)}
                   </span>
                 )}
@@ -2740,17 +2769,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   disabled
-                  className="shrink-0 rounded-lg bg-[var(--ink-muted)]/15 p-2 text-[var(--ink-muted)]/60"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]/60"
                   title={t('input.systemBusy')}
                 >
-                  <SendIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4" />
                 </button>
               ) : isLoading && sessionState === 'stopping' ? (
                 // Stop in progress - waiting for confirmation
                 <button
                   type="button"
                   disabled
-                  className="shrink-0 rounded-lg bg-[var(--ink-muted)]/15 p-2 text-[var(--ink-muted)]"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink-muted)]/15 text-[var(--ink-muted)]"
                   title={t('input.stopping')}
                 >
                   <LoaderIcon className="h-4 w-4 animate-spin" />
@@ -2765,22 +2794,22 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <button
                   type="button"
                   onClick={onStop}
-                  className="shrink-0 rounded-lg bg-[var(--error)] p-2 text-[var(--on-error)] transition-colors hover:brightness-110"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85"
                   title={systemStatus?.startsWith('api_retry:') ? t('input.stopRetry') : t('input.stop')}
                 >
-                  <StopIcon className="h-4 w-4" />
+                  <span aria-hidden="true" data-stop-square className="h-2.5 w-2.5 rounded-[2px] bg-current" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={handleSend}
                   disabled={!canSendMessage || (!inputValue.trim() && images.length === 0)}
-                  className="shrink-0 rounded-lg bg-[var(--button-primary-bg)] p-2 text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--paper-elevated)] transition-opacity hover:opacity-85 disabled:bg-[var(--ink-muted)]/15 disabled:text-[var(--ink-muted)]/60 disabled:hover:opacity-100"
                   title={!canSendMessage
                     ? (providerUnavailableMessage ?? t(managedModelSelectionMissing ? 'input.selectModel' : 'input.providerUnavailableDefault'))
                     : `${t('input.send')} (${sendKeyHint(sendShortcut, isMac).shortcut})`}
                 >
-                  <SendIcon className="h-4 w-4" />
+                  <ArrowUpIcon className="h-4 w-4" />
                 </button>
               )}
             </div>
