@@ -62,6 +62,29 @@ describe('session-origin', () => {
     expect(isAutomationHistoryOrigin(undefined, { cronTaskId: 'task-1' })).toBe(true);
     expect(isAutomationHistoryOrigin(undefined, { source: 'cron' })).toBe(true);
     expect(isAutomationHistoryOrigin(undefined, { source: 'desktop' })).toBe(false);
+    // Explicit desktop / agent-channel birth origins must NOT be hidden when a single-session task attaches cronTaskId.
+    expect(isAutomationHistoryOrigin(
+      { kind: 'agent-channel', surface: 'channel_message' },
+      { cronTaskId: 'e2c78b00-attached', source: 'openclaw-weixin_private' },
+    )).toBe(false);
+    expect(isAutomationHistoryOrigin(
+      { kind: 'desktop', surface: 'launcher_input' },
+      { cronTaskId: '41e89bf6-attached' },
+    )).toBe(false);
+    // Unknown/missing origin with explicit IM channel source must also stay visible.
+    expect(isAutomationHistoryOrigin(
+      { kind: 'unknown', surface: 'unknown' },
+      { cronTaskId: 'task-attached', source: 'openclaw-weixin_private' },
+    )).toBe(false);
+    expect(isAutomationHistoryOrigin(
+      undefined,
+      { cronTaskId: 'task-attached', source: 'feishu_private' },
+    )).toBe(false);
+    // Unknown origin with legacy cronTaskId and no IM source remains automation.
+    expect(isAutomationHistoryOrigin(
+      { kind: 'unknown', surface: 'unknown' },
+      { cronTaskId: 'legacy-task' },
+    )).toBe(true);
   });
 
   it('hides only explicitly marked system maintenance sessions', () => {
@@ -78,6 +101,14 @@ describe('session-origin', () => {
     expect(originFromSessionMetadataLike({ source: 'cron' })).toEqual({
       kind: 'automation',
       surface: 'cron',
+    });
+    expect(originFromSessionMetadataLike({
+      origin: { kind: 'unknown', surface: 'unknown' },
+      source: 'openclaw-weixin_private',
+      cronTaskId: 'attached-task',
+    })).toEqual({
+      kind: 'agent-channel',
+      surface: 'channel_message',
     });
     expect(originFromSessionMetadataLike({ title: '定时任务' })).toEqual({
       kind: 'unknown',

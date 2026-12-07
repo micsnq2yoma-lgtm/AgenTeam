@@ -5626,6 +5626,8 @@ struct TaskIdApiRequest {
 struct MirrorRequest {
     session_id: String,
     #[serde(default)]
+    message_id: Option<String>,
+    #[serde(default)]
     channel_delivery_mode: im::types::ChannelDeliveryMode,
     /// "user" | "assistant"
     role: String,
@@ -5797,6 +5799,34 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
     //     (confirmed by dogfood: the user said the user-mirror bubble was
     //     correct, only the assistant-mirror needed CardKit treatment).
     let body = req.text.unwrap_or_default();
+    let receipt_message_id = req
+        .message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let receipt_channel_name = if receipt_message_id.is_some() {
+        im::delivery_receipts::resolve_channel_display_name(&channel_id)
+    } else {
+        None
+    };
+    if let Some(ref msg_id) = receipt_message_id {
+        im::delivery_receipts::record_and_emit(im::delivery_receipts::DeliveryRecordInput {
+            session_id: req.session_id.clone(),
+            message_id: msg_id.clone(),
+            channel_id: channel_id.clone(),
+            platform: platform_label.clone(),
+            channel_name: receipt_channel_name.clone(),
+            status: im::delivery_receipts::ImDeliveryStatus::Sending,
+            error: None,
+            retry_role: Some(req.role.clone()),
+            retry_text: if body.trim().is_empty() {
+                None
+            } else {
+                Some(body.clone())
+            },
+        });
+    }
     let mut text_failed = false;
     let mut sent_text = false;
     let mut last_error: Option<String> = None;
@@ -5972,6 +6002,43 @@ async fn mirror_to_channel_handler(Json(req): Json<MirrorRequest>) -> Json<serde
                     }
                 }
             }
+        }
+    }
+
+    if let Some(ref msg_id) = receipt_message_id {
+        let delivery_failed = text_failed || last_error.is_some();
+        if delivery_failed {
+            im::delivery_receipts::record_and_emit(im::delivery_receipts::DeliveryRecordInput {
+                session_id: req.session_id.clone(),
+                message_id: msg_id.clone(),
+                channel_id: channel_id.clone(),
+                platform: platform_label.clone(),
+                channel_name: receipt_channel_name.clone(),
+                status: im::delivery_receipts::ImDeliveryStatus::Failed,
+                error: last_error.clone().or_else(|| Some("发送失败".to_string())),
+                retry_role: Some(req.role.clone()),
+                retry_text: if body.trim().is_empty() {
+                    None
+                } else {
+                    Some(body.clone())
+                },
+            });
+        } else if sent_text || sent_images > 0 {
+            im::delivery_receipts::record_and_emit(im::delivery_receipts::DeliveryRecordInput {
+                session_id: req.session_id.clone(),
+                message_id: msg_id.clone(),
+                channel_id: channel_id.clone(),
+                platform: platform_label.clone(),
+                channel_name: receipt_channel_name.clone(),
+                status: im::delivery_receipts::ImDeliveryStatus::Sent,
+                error: None,
+                retry_role: Some(req.role.clone()),
+                retry_text: if body.trim().is_empty() {
+                    None
+                } else {
+                    Some(body.clone())
+                },
+            });
         }
     }
 

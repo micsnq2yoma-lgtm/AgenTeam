@@ -1770,13 +1770,10 @@ function WorkspaceTree({
   const sessionsByWorkspace = useMemo(() => {
     const map = new Map<string, SessionMetadata[]>();
     for (const session of taskCenterData.sessions) {
-      if (!showAutomationSessions && (
-        Boolean(session.cronTaskId?.trim())
-        || isAutomationHistoryOrigin(session.origin, {
-          cronTaskId: session.cronTaskId,
-          source: session.source,
-        })
-      )) continue;
+      if (!showAutomationSessions && isAutomationHistoryOrigin(session.origin, {
+        cronTaskId: session.cronTaskId,
+        source: session.source,
+      })) continue;
       if (archivedEmployeeSessionIds.has(session.id)) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);

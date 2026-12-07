@@ -41,8 +41,105 @@ function createReplyPrefixOptions(_params) {
 
 // --- Re-exports from channels/typing ---
 
-function createTypingCallbacks(_params) {
-  return { onReplyStart: async () => {}, onIdle: () => {}, onCleanup: () => {} };
+const DEFAULT_TYPING_MAX_DURATION_MS = 10 * 60 * 1000;
+
+function createTypingCallbacks(params = {}) {
+  const start = typeof params?.start === 'function' ? params.start : undefined;
+  const stop = typeof params?.stop === 'function' ? params.stop : undefined;
+  const onStartError = typeof params?.onStartError === 'function' ? params.onStartError : undefined;
+  const onStopError = typeof params?.onStopError === 'function' ? params.onStopError : undefined;
+  const keepaliveIntervalMs =
+    typeof params?.keepaliveIntervalMs === 'number' && Number.isFinite(params.keepaliveIntervalMs) && params.keepaliveIntervalMs > 0
+      ? params.keepaliveIntervalMs
+      : 0;
+  const maxDurationMs =
+    typeof params?.maxDurationMs === 'number' && Number.isFinite(params.maxDurationMs) && params.maxDurationMs > 0
+      ? params.maxDurationMs
+      : DEFAULT_TYPING_MAX_DURATION_MS;
+
+  let stopped = false;
+  let startAttempted = false;
+  let stopSent = false;
+  let keepaliveTimer = null;
+  let deadlineTimer = null;
+
+  const clearTimers = () => {
+    if (keepaliveTimer !== null) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
+    }
+    if (deadlineTimer !== null) {
+      clearTimeout(deadlineTimer);
+      deadlineTimer = null;
+    }
+  };
+
+  const fireStart = async () => {
+    if (!start || stopped) return;
+    try {
+      await start();
+    } catch (err) {
+      try {
+        onStartError?.(err);
+      } catch {
+        // Best-effort typing error hook must never break reply delivery.
+      }
+    }
+  };
+
+  const stopTyping = async () => {
+    stopped = true;
+    clearTimers();
+    if (stopSent || !startAttempted) return;
+    stopSent = true;
+    if (!stop) return;
+    try {
+      await stop();
+    } catch (err) {
+      try {
+        onStopError?.(err);
+      } catch {
+        // Best-effort typing error hook must never break reply cleanup.
+      }
+    }
+  };
+
+  const onReplyStart = async () => {
+    if (stopped) return;
+    const isFirstStart = !startAttempted;
+    startAttempted = true;
+    await fireStart();
+    if (stopped) {
+      clearTimers();
+      return;
+    }
+    if (isFirstStart && keepaliveIntervalMs > 0 && keepaliveTimer === null) {
+      keepaliveTimer = setInterval(() => {
+        if (stopped) {
+          clearTimers();
+          return;
+        }
+        void fireStart();
+      }, keepaliveIntervalMs);
+      keepaliveTimer.unref?.();
+    }
+    if (isFirstStart && maxDurationMs > 0 && deadlineTimer === null) {
+      deadlineTimer = setTimeout(() => {
+        void stopTyping();
+      }, maxDurationMs);
+      deadlineTimer.unref?.();
+    }
+  };
+
+  return {
+    onReplyStart,
+    onIdle: () => {
+      void stopTyping();
+    },
+    onCleanup: () => {
+      void stopTyping();
+    },
+  };
 }
 
 // --- Re-exports from channels/plugins/normalize/signal ---

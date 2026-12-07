@@ -23,12 +23,16 @@ use std::panic::AssertUnwindSafe;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::Mutex;
 
-use super::adapter::ImStreamAdapter;
+use super::adapter::{ImAdapter, ImStreamAdapter};
 use super::reply_router::{ReplyRouter, TerminalOutcome};
 use crate::{ulog_info, ulog_warn};
 
 const RECONNECT_INITIAL_MS: u64 = 200;
 const RECONNECT_MAX_MS: u64 = 5_000;
+/// Periodic typing indicator refresh interval for long-running turns.
+/// Telegram expires `sendChatAction("typing")` after ~5s; refreshing every 4s
+/// keeps the indicator continuous without leaking separate background tasks.
+const TYPING_KEEPALIVE_INTERVAL_SECS: u64 = 4;
 
 /// Shared cancellation flag handed to the consumer task. The owner (mod.rs
 /// spawn or peer_session lifecycle) flips it via `cancel.store(true,
@@ -81,6 +85,11 @@ where
         let mut backoff_ms = RECONNECT_INITIAL_MS;
         let mut reconcile_tick = tokio::time::interval(Duration::from_secs(15));
         reconcile_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut typing_tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(TYPING_KEEPALIVE_INTERVAL_SECS),
+            Duration::from_secs(TYPING_KEEPALIVE_INTERVAL_SECS),
+        );
+        typing_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         let consume = AssertUnwindSafe(async {
             'consume: loop {
@@ -166,6 +175,13 @@ where
                         }
                         _ = reconcile_tick.tick() => {
                             reconcile_requests(&client, sidecar_port, &router, adapter.as_ref(), &on_terminal).await;
+                            continue 'inner;
+                        }
+                        _ = typing_tick.tick() => {
+                            let chat_ids = router.lock().await.active_typing_chat_ids();
+                            for chat_id in chat_ids {
+                                adapter.send_typing(&chat_id).await;
+                            }
                             continue 'inner;
                         }
                         res = byte_stream.next() => res,
@@ -284,6 +300,7 @@ where
             });
             // Native platform I/O has no idempotent terminal contract. If it
             // was interrupted, keep the execution result and do not replay it.
+            let target_for_ack_clear = pending.slot_message_target(&request_id);
             let result = if replay_terminal {
                 tokio::time::timeout(
                     Duration::from_secs(10),
@@ -293,6 +310,11 @@ where
                 .await
                 .ok()
             } else {
+                if let Some((ref chat_id, ref message_id)) = target_for_ack_clear {
+                    if !message_id.is_empty() {
+                        adapter.ack_clear(chat_id, message_id).await;
+                    }
+                }
                 None
             };
             if !matches!(result, Some(Ok(Some(_)))) {

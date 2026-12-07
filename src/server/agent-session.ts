@@ -451,6 +451,7 @@ import {
   setCurrentTurnInboxMeta,
   setCurrentTurnImTerminalEmitted,
   setCurrentTurnProviderAnalytics,
+  setCurrentOutputOwnerAssistantMessageId,
   stageCurrentOutputOwnerAssistantChannelBlock,
   clearCurrentOutputOwnerAssistantChannelBlocks,
   type PendingOutputOwner,
@@ -1050,7 +1051,11 @@ function maybeAccumulateChannelDeliveryChunk(index: number, chunk: string): void
   pendingTextBlockTexts.set(index, prev + chunk);
 }
 
-function deliverSessionBoundDesktopUser(content: string, images: MirrorImage[] | undefined): void {
+function deliverSessionBoundDesktopUser(
+  content: string,
+  images: MirrorImage[] | undefined,
+  messageId?: string | null,
+): void {
   // Only fire if there's a chance an IM channel is bound. Rust silently
   // no-ops if not, but skipping the round-trip when content is trivially
   // empty avoids needless network chatter.
@@ -1060,6 +1065,7 @@ function deliverSessionBoundDesktopUser(content: string, images: MirrorImage[] |
   appendChannelDelivery('user', () => mirrorIfChannelBound({
     sessionId: deliverySessionId,
     role: 'user',
+    ...(messageId ? { messageId } : {}),
     text: visibleContent,
     images,
   }));
@@ -1234,8 +1240,15 @@ function preserveInFlightAfterTerminalBoundary(reason: string): void {
 }
 
 /** Stage one completed top-level assistant text block on the current yield. */
-function stageSessionBoundAssistantBlock(text: string | (() => string | undefined)): void {
-  stageCurrentOutputOwnerAssistantChannelBlock(text);
+function stageSessionBoundAssistantBlock(
+  text: string | (() => string | undefined),
+  messageId?: string | null,
+): void {
+  const resolvedId = messageId ?? getBuiltinProductContent()?.currentAssistantId ?? getLastAssistantMessageId();
+  if (resolvedId) {
+    setCurrentOutputOwnerAssistantMessageId(resolvedId);
+  }
+  stageCurrentOutputOwnerAssistantChannelBlock(text, resolvedId);
 }
 
 let isApiRetrying = false;  // Track api_retry state to clear when streaming resumes
@@ -1512,13 +1525,19 @@ function completeOutputOwnerAfterPersistence(
         await mirrorIfChannelBound({
           sessionId: owner.channelSessionId,
           role: 'assistant',
+          ...(owner.assistantMessageId ? { messageId: owner.assistantMessageId } : {}),
           text,
         });
       });
     }
   }
   void persistence.then(
-    () => finalizeOutputOwnerRequest(owner, 'complete', 'completed', data),
+    () => {
+      if (owner.requestId && owner.assistantMessageId) {
+        imEventBus.emit(owner.requestId, 'assistant-message-id', owner.assistantMessageId);
+      }
+      finalizeOutputOwnerRequest(owner, 'complete', 'completed', data);
+    },
     (error) => finalizeOutputOwnerRequest(
       owner,
       'error',
@@ -1575,10 +1594,14 @@ function getBuiltinTranscriptPresentation(): TranscriptPresentation | undefined 
         instanceId: product.writer.status.instanceId, operation: projected,
       });
     }, target => {
+      if (target.messageId) {
+        setCurrentOutputOwnerAssistantMessageId(target.messageId);
+        emitImEvent('assistant-message-id', target.messageId);
+      }
       stageSessionBoundAssistantBlock(() => {
         const text = product.readBlock(target)?.text;
         return typeof text === 'string' ? text : undefined;
-      });
+      }, target.messageId);
     });
   }
   return builtinTranscriptPresentation;
@@ -13435,6 +13458,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             });
             // IM stream: signal text block end via event bus (Pattern B)
             if (imTextBlockIndices.has(streamEvent.index)) {
+              const activeAssistantId = getBuiltinProductContent()?.currentAssistantId ?? getLastAssistantMessageId();
+              if (activeAssistantId) {
+                setCurrentOutputOwnerAssistantMessageId(activeAssistantId);
+                emitImEvent('assistant-message-id', activeAssistantId);
+              }
               emitImEvent('block-end', '');
               imTextBlockIndices.delete(streamEvent.index);
             }
@@ -13442,7 +13470,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             const mirroredBlockText = pendingTextBlockTexts.get(streamEvent.index);
             if (mirroredBlockText !== undefined) {
               pendingTextBlockTexts.delete(streamEvent.index);
-              if (!getBuiltinProductContent()) stageSessionBoundAssistantBlock(mirroredBlockText);
+              if (!getBuiltinProductContent()) stageSessionBoundAssistantBlock(mirroredBlockText, getLastAssistantMessageId());
             }
             getBuiltinTranscriptPresentation()?.endNativeBlock(streamEvent.index);
           }
@@ -15040,7 +15068,11 @@ async function* messageGenerator(
       imEventBus.emit(item.requestId, 'delivery-policy');
     }
     if (item.channelDelivery.user === 'session-binding' && item.channelDelivery.mode !== 'tool_only') {
-      deliverSessionBoundDesktopUser(item.messageText, item.mirrorImages);
+      deliverSessionBoundDesktopUser(
+        item.messageText,
+        item.mirrorImages,
+        item.surfacedUserMessageId,
+      );
     }
     pushPendingOutputOwner(item);
 

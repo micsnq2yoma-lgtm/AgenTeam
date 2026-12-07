@@ -65,17 +65,32 @@ pub(super) fn can_switch_session(
     admission.sender_is_owner
 }
 
+fn is_legacy_im_channel_source(lower: &str) -> bool {
+    if lower.is_empty() {
+        return false;
+    }
+    matches!(lower, "im" | "agent-channel")
+        || lower.contains("_private")
+        || lower.contains("_group")
+        || lower.contains("weixin")
+        || lower.contains("wecom")
+        || lower.contains("feishu")
+        || lower.contains("telegram")
+        || lower.contains("dingtalk")
+        || lower.contains("qqbot")
+        || lower.contains("discord")
+        || lower.contains("slack")
+        || lower.contains("whatsapp")
+}
+
 /// Returns `true` when a persisted `sessions.json` record is a scheduled,
 /// automation, or internal maintenance session that must never be bound to an
-/// IM channel conversation.
+/// IM channel conversation or promoted to an employee.
+///
+/// Birth `origin` is authoritative over `cronTaskId`: an ordinary desktop or
+/// IM employee session that was once targeted by a `single-session` scheduled
+/// task carries `cronTaskId` as a historical attachment, not as its birth kind.
 pub(crate) fn is_automation_or_maintenance_session(session: &Value) -> bool {
-    if session
-        .get("cronTaskId")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.trim().is_empty())
-    {
-        return true;
-    }
     if session
         .get("systemMaintenanceKind")
         .and_then(Value::as_str)
@@ -83,17 +98,39 @@ pub(crate) fn is_automation_or_maintenance_session(session: &Value) -> bool {
     {
         return true;
     }
+
     if let Some(origin) = session.get("origin").and_then(Value::as_object) {
-        if origin.get("kind").and_then(Value::as_str) == Some("automation") {
+        let kind = origin
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let surface = origin
+            .get("surface")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if kind == Some("automation")
+            || matches!(
+                surface,
+                Some(
+                    "cron"
+                        | "task_run"
+                        | "task_notification"
+                        | "memory_update"
+                        | "channel_heartbeat"
+                )
+            )
+        {
             return true;
         }
-        if matches!(
-            origin.get("surface").and_then(Value::as_str),
-            Some("cron" | "task_run" | "task_notification" | "memory_update" | "channel_heartbeat")
-        ) {
-            return true;
+
+        if kind.is_some_and(|k| k != "unknown") {
+            return false;
         }
     }
+
     if let Some(source) = session.get("source").and_then(Value::as_str) {
         let lower = source.trim().to_ascii_lowercase();
         if matches!(
@@ -102,8 +139,15 @@ pub(crate) fn is_automation_or_maintenance_session(session: &Value) -> bool {
         ) {
             return true;
         }
+        if is_legacy_im_channel_source(&lower) {
+            return false;
+        }
     }
-    false
+
+    session
+        .get("cronTaskId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
 }
 
 /// Returns `true` when a `sessions.json` record belongs to `expected_workspace`
@@ -820,5 +864,44 @@ mod tests {
         assert!(resolve_session_menu_option(&menu, "0").is_err());
         assert!(resolve_session_menu_option(&menu, "3").is_err());
         assert!(resolve_session_menu_option(&menu, "abc").is_err());
+    }
+
+    #[test]
+    fn ordinary_sessions_with_attached_cron_task_id_are_not_treated_as_automation() {
+        let im_lead = json!({
+            "id": "5e2a9865-28b3-4846-8d50-c3dda95a7a9a",
+            "origin": { "kind": "agent-channel", "surface": "channel_message" },
+            "source": "openclaw-weixin_private",
+            "cronTaskId": "e2c78b00-1111-2222-3333-444444444444"
+        });
+        assert!(!is_automation_or_maintenance_session(&im_lead));
+
+        let desktop_emp = json!({
+            "id": "3cb59054-7bad-4fb9-890f-d571eafe4536",
+            "origin": { "kind": "desktop", "surface": "launcher_input" },
+            "cronTaskId": "41e89bf6-1111-2222-3333-444444444444"
+        });
+        assert!(!is_automation_or_maintenance_session(&desktop_emp));
+
+        let legacy_im = json!({
+            "id": "legacy-im-1",
+            "origin": { "kind": "unknown", "surface": "unknown" },
+            "source": "openclaw-weixin_private",
+            "cronTaskId": "task-attached"
+        });
+        assert!(!is_automation_or_maintenance_session(&legacy_im));
+
+        let true_automation = json!({
+            "id": "auto-1",
+            "origin": { "kind": "automation", "surface": "task_run" },
+            "cronTaskId": "task-auto"
+        });
+        assert!(is_automation_or_maintenance_session(&true_automation));
+
+        let legacy_cron = json!({
+            "id": "legacy-cron-1",
+            "cronTaskId": "task-legacy"
+        });
+        assert!(is_automation_or_maintenance_session(&legacy_cron));
     }
 }

@@ -3182,6 +3182,13 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             msg.text.len(),
                         );
 
+                        // 0. Immediate inbound receipt ACK (best-effort, before waiting on
+                        // per-peer lock or sidecar cold-start) so users know the bot
+                        // received their message right away.
+                        if !message_id.is_empty() {
+                            task_adapter.ack_received(&chat_id, &message_id).await;
+                        }
+
                         // 1. Acquire per-peer lock FIRST (serialize requests to same Sidecar).
                         let peer_lock = {
                             let mut locks = task_locks.lock().await;
@@ -3197,6 +3204,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             Ok(p) => p,
                             Err(_) => {
                                 ulog_error!("[im] Semaphore closed");
+                                task_adapter.ack_clear(&chat_id, &message_id).await;
                                 let _ = abort_immediate_reply(
                                     task_adapter.as_ref(),
                                     &task_bot_id,
@@ -3214,6 +3222,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
 
                         if let Err(error) = model_commands::ensure_peer_snapshot(&task_router, &task_health, &task_manager, &session_key).await {
+                            task_adapter.ack_clear(&chat_id, &message_id).await;
                             let _ = abort_immediate_reply(task_adapter.as_ref(),
                                     &task_bot_id, &msg, "session_snapshot_unavailable", &error).await;
                             return;
@@ -3453,6 +3462,23 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                                 reply_router_arc.lock().await.set_pending_delivery_mode(&buf_request_id,
                                     super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                                {
+                                    let receipt_platform = task_adapter
+                                        .routing_platform()
+                                        .map(|p| p.to_string())
+                                        .unwrap_or_else(|_| "unknown".to_string());
+                                    let receipt_channel_name =
+                                        super::delivery_receipts::resolve_channel_display_name(
+                                            &task_bot_id,
+                                        );
+                                    reply_router_arc.lock().await.set_receipt_context(
+                                        &buf_request_id,
+                                        sidecar_session_id_initial.clone(),
+                                        task_bot_id.clone(),
+                                        receipt_platform,
+                                        receipt_channel_name,
+                                    );
+                                }
                                 attach_private_context_banner_if_needed(
                                     &buf_msg.source_type,
                                     &reply_router_arc,
@@ -3601,6 +3627,23 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                         reply_router_arc.lock().await.set_pending_delivery_mode(&request_id,
                             super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                        {
+                            let receipt_platform = task_adapter
+                                .routing_platform()
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|_| "unknown".to_string());
+                            let receipt_channel_name =
+                                super::delivery_receipts::resolve_channel_display_name(
+                                    &task_bot_id,
+                                );
+                            reply_router_arc.lock().await.set_receipt_context(
+                                &request_id,
+                                sidecar_session_id_initial.clone(),
+                                task_bot_id.clone(),
+                                receipt_platform,
+                                receipt_channel_name,
+                            );
+                        }
                         attach_private_context_banner_if_needed(
                             &msg.source_type,
                             &reply_router_arc,

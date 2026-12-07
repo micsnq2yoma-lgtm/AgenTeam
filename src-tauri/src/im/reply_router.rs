@@ -28,8 +28,8 @@ use super::types::{
     AnnouncedReplyContext, AskUserQuestionPayload, ImDeliveryProtocol, ImSourceType,
 };
 use super::{
-    finalize_block, format_draft_text, has_sentence_boundary, GroupStreamContext, PendingApproval,
-    PendingApprovals, PendingQuestion, PendingQuestions, THINKING_PLACEHOLDER,
+    finalize_block_with_result, format_draft_text, has_sentence_boundary, GroupStreamContext,
+    PendingApproval, PendingApprovals, PendingQuestion, PendingQuestions, THINKING_PLACEHOLDER,
 };
 use crate::{ulog_error, ulog_info, ulog_warn};
 
@@ -169,6 +169,11 @@ pub struct ReplySlot {
     context_banner: Option<ReplyContextBanner>,
     banner_prepended: bool,
     active_stream_has_banner: bool,
+    receipt_session_id: Option<String>,
+    receipt_channel_id: Option<String>,
+    receipt_platform: Option<String>,
+    receipt_channel_name: Option<String>,
+    assistant_message_id: Option<String>,
 }
 
 impl ReplySlot {
@@ -212,6 +217,11 @@ impl ReplySlot {
             context_banner: None,
             banner_prepended: false,
             active_stream_has_banner: false,
+            receipt_session_id: None,
+            receipt_channel_id: None,
+            receipt_platform: None,
+            receipt_channel_name: None,
+            assistant_message_id: None,
         }
     }
 }
@@ -253,6 +263,55 @@ impl ReplyRouter {
                 slot.context_banner = Some(banner);
             }
         }
+    }
+
+    pub(crate) fn set_receipt_context(
+        &mut self,
+        request_id: &str,
+        session_id: String,
+        channel_id: String,
+        platform: String,
+        channel_name: Option<String>,
+    ) {
+        if let Some(slot) = self.slots.get_mut(request_id) {
+            slot.receipt_session_id = Some(session_id);
+            slot.receipt_channel_id = Some(channel_id);
+            slot.receipt_platform = Some(platform);
+            slot.receipt_channel_name = channel_name;
+        }
+    }
+
+    fn emit_slot_delivery_receipt(
+        slot: &ReplySlot,
+        status: super::delivery_receipts::ImDeliveryStatus,
+        error: Option<String>,
+        retry_text: Option<&str>,
+    ) {
+        let (Some(session_id), Some(channel_id), Some(message_id)) = (
+            slot.receipt_session_id.as_ref(),
+            slot.receipt_channel_id.as_ref(),
+            slot.assistant_message_id.as_ref(),
+        ) else {
+            return;
+        };
+        let platform = slot
+            .receipt_platform
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string());
+        super::delivery_receipts::record_and_emit(super::delivery_receipts::DeliveryRecordInput {
+            session_id: session_id.clone(),
+            message_id: message_id.clone(),
+            channel_id: channel_id.clone(),
+            platform,
+            channel_name: slot.receipt_channel_name.clone(),
+            status,
+            error,
+            retry_role: Some("assistant".to_string()),
+            retry_text: retry_text
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string),
+        });
     }
 
     fn effective_banner<'a>(
@@ -339,6 +398,33 @@ impl ReplyRouter {
         }
     }
 
+    /// Return deduplicated chat IDs that currently have an admitted, in-flight
+    /// automatic turn needing periodic native typing keepalive.
+    /// OpenClawReply slots are excluded because their plugins manage typing
+    /// keepalive natively via `createTypingCallbacks`.
+    pub(crate) fn active_typing_chat_ids(&self) -> Vec<String> {
+        let mut chats: Vec<String> = Vec::new();
+        for slot in self.slots.values() {
+            if slot.policy_admitted
+                && !slot.is_done
+                && slot.delivery_mode.allows_automatic()
+                && !matches!(slot.delivery_protocol, Some(ImDeliveryProtocol::OpenClawReply))
+                && !chats.iter().any(|c| c == &slot.chat_id)
+            {
+                chats.push(slot.chat_id.clone());
+            }
+        }
+        chats
+    }
+
+    /// Return `(chat_id, message_id)` for a registered slot, used to guarantee
+    /// best-effort `ack_clear` on consumer shutdown when terminal replay is skipped.
+    pub(crate) fn slot_message_target(&self, request_id: &str) -> Option<(String, String)> {
+        self.slots
+            .get(request_id)
+            .map(|slot| (slot.chat_id.clone(), slot.message_id.clone()))
+    }
+
     /// Dispatch a single event from /api/im/events to the matching slot.
     ///
     /// Returns `Some(TerminalOutcome)` when the slot reaches a terminal state
@@ -416,14 +502,28 @@ impl ReplyRouter {
             let slot = self.slots.get_mut(&request_id)?;
             slot.delivery_mode = mode;
         }
+        if event_type == "assistant-message-id" {
+            if let Some(id) = event
+                .get("data")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if let Some(slot) = self.slots.get_mut(&request_id) {
+                    slot.assistant_message_id = Some(id.to_string());
+                }
+            }
+            return None;
+        }
         if event_type == "delivery-policy" {
             let slot = self.slots.get_mut(&request_id)?;
             if !slot.policy_admitted {
                 slot.policy_admitted = true;
-                if matches!(
+                let is_openclaw_reply = matches!(
                     slot.delivery_protocol,
                     Some(ImDeliveryProtocol::OpenClawReply)
-                ) {
+                );
+                if is_openclaw_reply {
                     if let Err(error) = adapter
                         .set_reply_delivery_mode(&request_id, slot.delivery_mode)
                         .await
@@ -436,6 +536,20 @@ impl ReplyRouter {
                     }
                 }
                 if slot.delivery_mode.allows_automatic() {
+                    if is_openclaw_reply && !slot.reply_dispatch_started {
+                        // Start the plugin's reply dispatcher immediately on admission so
+                        // `onReplyStart()` (e.g. WeChat iLink sendTyping / Lark Typing reaction)
+                        // fires before the model emits its first token.
+                        if let Err(error) = adapter.start_reply_dispatch(&request_id).await {
+                            ulog_error!(
+                                "[reply-router] OpenClaw run start failed on delivery-policy requestId={}: {}",
+                                request_id,
+                                error
+                            );
+                        } else {
+                            slot.reply_dispatch_started = true;
+                        }
+                    }
                     adapter.ack_processing(&chat_id, &message_id).await;
                     adapter.send_typing(&chat_id).await;
                 }
@@ -750,7 +864,37 @@ impl ReplyRouter {
                     } else {
                         final_text.clone()
                     };
-                    finalize_block(adapter, &chat_id, slot.draft_id.clone(), &rendered).await;
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Sending,
+                        None,
+                        Some(&rendered),
+                    );
+                    match finalize_block_with_result(
+                        adapter,
+                        &chat_id,
+                        slot.draft_id.clone(),
+                        &rendered,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sent,
+                                None,
+                                Some(&rendered),
+                            );
+                        }
+                        Err(e) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Failed,
+                                Some(e),
+                                Some(&rendered),
+                            );
+                        }
+                    }
                     slot.any_text_sent = true;
                 }
                 slot.last_block_text = std::mem::take(&mut slot.block_text);
@@ -807,7 +951,13 @@ impl ReplyRouter {
                             combined
                         };
                         if let Some(channel_id) = adapter.weixin_quota_channel_id() {
-                            if let Err(e) = super::weixin_quota::send_weixin_text_with_quota(
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sending,
+                                None,
+                                Some(&rendered),
+                            );
+                            match super::weixin_quota::send_weixin_text_with_quota(
                                 adapter,
                                 channel_id,
                                 &chat_id,
@@ -816,10 +966,50 @@ impl ReplyRouter {
                             )
                             .await
                             {
-                                ulog_warn!("[im-stream] send_weixin_text_with_quota failed: {}", e);
+                                Ok(_) => {
+                                    Self::emit_slot_delivery_receipt(
+                                        slot,
+                                        super::delivery_receipts::ImDeliveryStatus::Sent,
+                                        None,
+                                        Some(&rendered),
+                                    );
+                                }
+                                Err(e) => {
+                                    ulog_warn!("[im-stream] send_weixin_text_with_quota failed: {}", e);
+                                    Self::emit_slot_delivery_receipt(
+                                        slot,
+                                        super::delivery_receipts::ImDeliveryStatus::Failed,
+                                        Some(e),
+                                        Some(&rendered),
+                                    );
+                                }
                             }
                         } else {
-                            finalize_block(adapter, &chat_id, None, &rendered).await;
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sending,
+                                None,
+                                Some(&rendered),
+                            );
+                            match finalize_block_with_result(adapter, &chat_id, None, &rendered).await
+                            {
+                                Ok(()) => {
+                                    Self::emit_slot_delivery_receipt(
+                                        slot,
+                                        super::delivery_receipts::ImDeliveryStatus::Sent,
+                                        None,
+                                        Some(&rendered),
+                                    );
+                                }
+                                Err(e) => {
+                                    Self::emit_slot_delivery_receipt(
+                                        slot,
+                                        super::delivery_receipts::ImDeliveryStatus::Failed,
+                                        Some(e),
+                                        Some(&rendered),
+                                    );
+                                }
+                            }
                         }
                         slot.any_text_sent = true;
                     }
@@ -834,7 +1024,37 @@ impl ReplyRouter {
                     } else {
                         slot.block_text.clone()
                     };
-                    finalize_block(adapter, &chat_id, slot.draft_id.clone(), &rendered).await;
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Sending,
+                        None,
+                        Some(&rendered),
+                    );
+                    match finalize_block_with_result(
+                        adapter,
+                        &chat_id,
+                        slot.draft_id.clone(),
+                        &rendered,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sent,
+                                None,
+                                Some(&rendered),
+                            );
+                        }
+                        Err(e) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Failed,
+                                Some(e),
+                                Some(&rendered),
+                            );
+                        }
+                    }
                     slot.any_text_sent = true;
                 } else if let Some(ref did) = slot.draft_id {
                     let _ = adapter.delete_message(&chat_id, did).await;
@@ -1209,6 +1429,33 @@ impl ReplyRouter {
                 }
             }
         }
+        let openclaw_receipt_text = if event_type == "complete" && automatic && has_visible_text {
+            let joined = payloads
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.get("text").and_then(Value::as_str))
+                        .filter(|t| !is_silent_or_empty_reply_text(t))
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                })
+                .unwrap_or_default();
+            if joined.trim().is_empty() {
+                None
+            } else {
+                Some(joined)
+            }
+        } else {
+            None
+        };
+        if let Some(ref receipt_text) = openclaw_receipt_text {
+            Self::emit_slot_delivery_receipt(
+                slot,
+                super::delivery_receipts::ImDeliveryStatus::Sending,
+                None,
+                Some(receipt_text),
+            );
+        }
         let admission = if event_type == "complete" {
             adapter.complete_reply_dispatch(request_id, &payloads).await
         } else {
@@ -1223,16 +1470,40 @@ impl ReplyRouter {
         };
         let accepted = match admission {
             Err(error) => {
+                if let Some(ref receipt_text) = openclaw_receipt_text {
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Failed,
+                        Some(error.clone()),
+                        Some(receipt_text),
+                    );
+                }
                 ulog_warn!("[reply-router] OpenClaw terminal handoff pending requestId={} terminal={}: {}; retaining original outcome for recovery",
                     request_id, event_type, error);
                 return None;
             }
             Ok(adapter::ReplyDispatchAdmission::DispatchMissing) => {
+                if let Some(ref receipt_text) = openclaw_receipt_text {
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Failed,
+                        Some("渠道投递会话已失效，请重试".to_string()),
+                        Some(receipt_text),
+                    );
+                }
                 ulog_warn!("[reply-router] OpenClaw delivery unknown requestId={} terminal={}: original dispatcher no longer exists",
                     request_id, event_type);
                 false
             }
             Ok(adapter::ReplyDispatchAdmission::Accepted) => {
+                if let Some(ref receipt_text) = openclaw_receipt_text {
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Sent,
+                        None,
+                        Some(receipt_text),
+                    );
+                }
                 ulog_info!(
                     "[reply-router] OpenClaw terminal handoff accepted requestId={} terminal={}",
                     request_id,
@@ -1401,13 +1672,36 @@ impl ReplyRouter {
                     } else {
                         final_text.clone()
                     };
-                    if let Some(ref sid) = slot.stream_id {
-                        let _ = adapter.finalize_stream(&chat_id, sid, &rendered).await;
-                        slot.any_text_sent = true;
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Sending,
+                        None,
+                        Some(&rendered),
+                    );
+                    let send_result = if let Some(ref sid) = slot.stream_id {
+                        adapter.finalize_stream(&chat_id, sid, &rendered).await
                     } else {
-                        let _ = adapter.send_message(&chat_id, &rendered).await;
-                        slot.any_text_sent = true;
+                        adapter.send_message(&chat_id, &rendered).await
+                    };
+                    match send_result {
+                        Ok(()) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sent,
+                                None,
+                                Some(&rendered),
+                            );
+                        }
+                        Err(e) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Failed,
+                                Some(e),
+                                Some(&rendered),
+                            );
+                        }
                     }
+                    slot.any_text_sent = true;
                 } else if let Some(ref sid) = slot.stream_id {
                     let _ = adapter.abort_stream(&chat_id, sid).await;
                 }
@@ -1455,10 +1749,34 @@ impl ReplyRouter {
                     } else {
                         slot.block_text.clone()
                     };
-                    if let Some(ref sid) = slot.stream_id {
-                        let _ = adapter.finalize_stream(&chat_id, sid, &rendered).await;
+                    Self::emit_slot_delivery_receipt(
+                        slot,
+                        super::delivery_receipts::ImDeliveryStatus::Sending,
+                        None,
+                        Some(&rendered),
+                    );
+                    let stream_send_result = if let Some(ref sid) = slot.stream_id {
+                        adapter.finalize_stream(&chat_id, sid, &rendered).await
                     } else {
-                        let _ = adapter.send_message(&chat_id, &rendered).await;
+                        adapter.send_message(&chat_id, &rendered).await
+                    };
+                    match stream_send_result {
+                        Ok(()) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Sent,
+                                None,
+                                Some(&rendered),
+                            );
+                        }
+                        Err(e) => {
+                            Self::emit_slot_delivery_receipt(
+                                slot,
+                                super::delivery_receipts::ImDeliveryStatus::Failed,
+                                Some(e),
+                                Some(&rendered),
+                            );
+                        }
                     }
                     slot.any_text_sent = true;
                 } else if let Some(ref sid) = slot.stream_id {
@@ -4105,5 +4423,130 @@ mod tests {
         assert!(!out.silent);
         let sent = adapter.sent.lock().unwrap().clone();
         assert_eq!(sent, vec!["正在查询…\n\n查询完成，结果如下。".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn openclaw_delivery_policy_starts_reply_dispatch_immediately_and_once() {
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let adapter = RecordingAdapter::default();
+        assert!(router.register(
+            "oc-req-1".into(),
+            "peer@im.wechat".into(),
+            "msg-1".into(),
+            ImSourceType::Private,
+            Some("user-1".into()),
+            None,
+            Some(ImDeliveryProtocol::OpenClawReply),
+        ));
+
+        // Delivery policy admission must immediately trigger start_reply_dispatch
+        // so plugin typing/reaction hooks fire before the first token arrives.
+        router
+            .dispatch(
+                &json!({
+                    "requestId": "oc-req-1",
+                    "type": "delivery-policy",
+                    "channelDeliveryMode": "auto"
+                }),
+                &adapter,
+                1,
+            )
+            .await;
+
+        let ops_after_policy = adapter.reply_operations();
+        assert_eq!(
+            ops_after_policy
+                .iter()
+                .filter(|op| op["kind"] == "start")
+                .count(),
+            1
+        );
+        // OpenClawReply slots delegate typing keepalive to plugin-bridge timers,
+        // so native active_typing_chat_ids must exclude them.
+        assert!(router.active_typing_chat_ids().is_empty());
+
+        // Subsequent delta must NOT call start_reply_dispatch a second time.
+        router
+            .dispatch(
+                &json!({
+                    "requestId": "oc-req-1",
+                    "type": "delta",
+                    "data": "你好"
+                }),
+                &adapter,
+                1,
+            )
+            .await;
+        assert_eq!(
+            adapter
+                .reply_operations()
+                .iter()
+                .filter(|op| op["kind"] == "start")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn native_active_typing_chat_ids_tracks_admitted_slots_until_terminal() {
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let adapter = RecordingAdapter::default();
+        assert!(router.register(
+            "tg-1".into(),
+            "chat-42".into(),
+            "m-1".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None,
+        ));
+        assert!(router.register(
+            "tg-2".into(),
+            "chat-42".into(),
+            "m-2".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None,
+        ));
+
+        // Not yet admitted -> empty
+        assert!(router.active_typing_chat_ids().is_empty());
+
+        for req in ["tg-1", "tg-2"] {
+            router
+                .dispatch(
+                    &json!({
+                        "requestId": req,
+                        "type": "delivery-policy",
+                        "channelDeliveryMode": "auto"
+                    }),
+                    &adapter,
+                    1,
+                )
+                .await;
+        }
+        // Deduplicated by chat_id
+        assert_eq!(router.active_typing_chat_ids(), vec!["chat-42".to_string()]);
+
+        // Completing one slot keeps typing active for the other in-flight slot
+        let _ = router
+            .dispatch(
+                &json!({"requestId": "tg-1", "type": "complete", "data": {}}),
+                &adapter,
+                1,
+            )
+            .await;
+        assert_eq!(router.active_typing_chat_ids(), vec!["chat-42".to_string()]);
+
+        // Completing the last slot clears typing keepalive
+        let _ = router
+            .dispatch(
+                &json!({"requestId": "tg-2", "type": "complete", "data": {}}),
+                &adapter,
+                1,
+            )
+            .await;
+        assert!(router.active_typing_chat_ids().is_empty());
     }
 }

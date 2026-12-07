@@ -2315,7 +2315,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(workspaceHeader).toHaveClass('pr-2');
   });
 
-  it('hides cronTaskId automation sessions from team employee tree and consolidates Team Settings under the more menu (#60 / ISS-005)', () => {
+  it('hides automation sessions while keeping ordinary desktop and IM employees with attached cronTaskId visible, and consolidates Team Settings under the more menu (#56, #60)', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'team-1', name: 'AgenTeam', path: '/work/agenteam', agentId: 'agent-1' });
     mocks.taskData.sessions.push(
@@ -2327,12 +2327,40 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         lastActiveAt: '2026-12-06T09:30:00.000Z',
       },
       {
+        id: 'emp-im-lead',
+        agentDir: '/work/agenteam',
+        title: '项目负责人',
+        origin: { kind: 'agent-channel', surface: 'channel_message' },
+        source: 'openclaw-weixin_private',
+        cronTaskId: 'e2c78b00-attached',
+        createdAt: '2026-12-06T09:01:00.000Z',
+        lastActiveAt: '2026-12-06T09:29:00.000Z',
+      },
+      {
+        id: 'emp-desktop-6',
+        agentDir: '/work/agenteam',
+        title: 'Gemini 员工六号',
+        origin: { kind: 'desktop', surface: 'launcher_input' },
+        cronTaskId: '41e89bf6-attached',
+        createdAt: '2026-12-06T09:02:00.000Z',
+        lastActiveAt: '2026-12-06T09:28:00.000Z',
+      },
+      {
         id: 'cron-session-1',
         agentDir: '/work/agenteam',
         title: '后台定时巡检',
         cronTaskId: 'cron-job-99',
         createdAt: '2026-12-06T09:10:00.000Z',
         lastActiveAt: '2026-12-06T09:15:00.000Z',
+      },
+      {
+        id: 'auto-session-1',
+        agentDir: '/work/agenteam',
+        title: '自动化任务流水',
+        origin: { kind: 'automation', surface: 'task_run' },
+        cronTaskId: 'cron-job-100',
+        createdAt: '2026-12-06T09:11:00.000Z',
+        lastActiveAt: '2026-12-06T09:16:00.000Z',
       },
     );
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
@@ -2345,7 +2373,10 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     renderSidebar();
 
     expect(screen.getByText('员工一号')).toBeInTheDocument();
+    expect(screen.getByText('项目负责人')).toBeInTheDocument();
+    expect(screen.getByText('Gemini 员工六号')).toBeInTheDocument();
     expect(screen.queryByText('后台定时巡检')).not.toBeInTheDocument();
+    expect(screen.queryByText('自动化任务流水')).not.toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-empty-team-cta]')).toBeNull();
     expect(document.querySelector('[data-session-status-dot="idle"]')).toBeInTheDocument();
 
