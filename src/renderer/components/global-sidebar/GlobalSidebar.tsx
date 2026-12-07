@@ -1155,7 +1155,8 @@ export default memo(function GlobalSidebar({
           onCommit={handleWidthCommit} onStart={handleResizeStart} />
         <div className="relative shrink-0" data-global-sidebar-header>
           <div
-            className={`custom-titlebar shrink-0 ${isWindows && expanded ? 'h-2' : 'h-11'}`}
+            className="custom-titlebar h-11 shrink-0"
+            data-global-sidebar-titlebar-spacer
             data-tauri-drag-region
           />
 
