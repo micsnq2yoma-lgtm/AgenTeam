@@ -324,7 +324,23 @@
       "sessionReferences": "引用会话"
     },
     "systemInfo": "系统信息",
-    "expand": "展开"
+    "expand": "展开",
+    "imDelivery": {
+      "sending": "正在发送至 {{channel}}…",
+      "sent": "已发送至 {{channel}}",
+      "sentAt": "已发送至 {{channel}} · {{time}}",
+      "failed": "发送至 {{channel}} 失败",
+      "failedWithReason": "发送至 {{channel}} 失败：{{reason}}",
+      "retry": "重试发送",
+      "platforms": {
+        "weixin": "微信",
+        "feishu": "飞书",
+        "lark": "飞书",
+        "telegram": "Telegram",
+        "dingtalk": "钉钉",
+        "unknown": "IM"
+      }
+    }
   },
   "fileActions": {
     "checking": "正在检查文件",

@@ -50,6 +50,7 @@ export type PendingOutputOwner = {
   assistantChannelDelivery: AssistantChannelDelivery;
   channelSessionId: string;
   assistantChannelTextBlocks: Array<string | (() => string | undefined)>;
+  assistantMessageId?: string;
 };
 
 // One owner per user message yielded to SDK stdin. A null requestId is
@@ -472,9 +473,19 @@ export function hasPendingOutputOwnerByQueueId(queueId: string | null | undefine
   return Boolean(queueId && pendingOutputOwners.some(owner => owner.queueId === queueId));
 }
 
-export function stageCurrentOutputOwnerAssistantChannelBlock(text: string | (() => string | undefined)): boolean {
+export function setCurrentOutputOwnerAssistantMessageId(messageId: string | null | undefined): void {
+  const owner = pendingOutputOwners[0];
+  if (!owner || !messageId) return;
+  owner.assistantMessageId = messageId;
+}
+
+export function stageCurrentOutputOwnerAssistantChannelBlock(
+  text: string | (() => string | undefined),
+  messageId?: string | null,
+): boolean {
   const owner = pendingOutputOwners[0];
   if (!owner || owner.assistantChannelDelivery !== 'session-binding' || !text) return false;
+  if (messageId) owner.assistantMessageId = messageId;
   owner.assistantChannelTextBlocks.push(text);
   return true;
 }

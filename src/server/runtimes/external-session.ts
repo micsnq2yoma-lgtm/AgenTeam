@@ -1170,7 +1170,7 @@ function surfaceRealtimeSteeredUserMessage(
           kind: 'deliver-session-bound-user',
           waitForPersistence: persistence,
           deliverUser: () =>
-            deliverExternalSessionBoundUser(entry.sessionId, userProjection),
+            deliverExternalSessionBoundUser(entry.sessionId, userProjection, userMsg.id),
         }
       : { kind: 'skip' },
   );
@@ -1315,13 +1315,21 @@ function getTranscriptPresentation(): TranscriptPresentation | undefined {
       },
       (target) => {
         const sessionId = content.writer.status.sessionId;
+        if (target.messageId) {
+          fireExternalImCallback('assistant-message-id', target.messageId);
+        }
         // Eligibility belongs to the channel owner at this block's completion.
         // Resolve its text only when the terminal owner releases delivery, so
         // complete-frame corrections/retractions cannot send the stale partial.
         stageExternalAssistantChannelDelivery(async () => {
           const text = content.readBlock(target)?.text;
           if (typeof text === 'string' && text)
-            await mirrorIfChannelBound({ sessionId, role: 'assistant', text });
+            await mirrorIfChannelBound({
+              sessionId,
+              role: 'assistant',
+              ...(target.messageId ? { messageId: target.messageId } : {}),
+              text,
+            });
         });
       },
     );
@@ -1912,16 +1920,30 @@ function projectExternalUserChannelAdmission(
     : { kind: 'skip' };
 }
 
+function getCurrentExternalAssistantMessageId(): string | undefined {
+  const fromProduct = getExternalProductContent()?.currentAssistantId;
+  if (fromProduct) return fromProduct;
+  const messages = getExternalSessionMessagesSnapshot();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'assistant' && messages[i]?.id) {
+      return messages[i].id;
+    }
+  }
+  return undefined;
+}
+
 function deliverExternalSessionBoundUser(
   sessionId: string,
   projection: Extract<
     ExternalUserChannelProjection,
     { kind: 'deliver-session-bound-user' }
   >,
+  messageId?: string | null,
 ): Promise<void> {
   return mirrorIfChannelBound({
     sessionId,
     role: 'user',
+    ...(messageId ? { messageId } : {}),
     text: projection.text,
     images: projection.images,
   });
@@ -1950,10 +1972,15 @@ function flushPendingText(
   if (!flushExternalPendingTextBlock(asyncQuestions)) return;
   if (disposition === 'skip-incomplete-block' || !completedText) return;
   const sessionId = getExternalLifecycleSessionId();
+  const assistantMessageId = getCurrentExternalAssistantMessageId();
+  if (assistantMessageId) {
+    fireExternalImCallback('assistant-message-id', assistantMessageId);
+  }
   stageExternalAssistantChannelDelivery(() =>
     mirrorIfChannelBound({
       sessionId,
       role: 'assistant',
+      ...(assistantMessageId ? { messageId: assistantMessageId } : {}),
       text: completedText,
     }),
   );
@@ -2079,7 +2106,7 @@ async function persistExternalUserMessageAdmission(params: {
           kind: 'deliver-session-bound-user',
           waitForPersistence: Promise.resolve(true),
           deliverUser: () =>
-            deliverExternalSessionBoundUser(params.sessionId, userProjection),
+            deliverExternalSessionBoundUser(params.sessionId, userProjection, userMsg.id),
         };
   admitExternalTurnChannelDelivery(params.channelDelivery, userAdmission);
 }
@@ -8888,6 +8915,10 @@ async function persistTurnResult(
     // Preserve the existing running/Stop surface while AGY still owns work.
     setExternalSessionState(getExternalActiveProcess()?.hasPendingBackgroundWork?.() ? 'running' : 'idle');
     if (finalizedTurnSucceeded) {
+      const assistantMessageId = getCurrentExternalAssistantMessageId();
+      if (assistantMessageId) {
+        fireExternalImCallback('assistant-message-id', assistantMessageId);
+      }
       fireExternalImCallback(
         'complete',
         buildImCompletePayload(
@@ -9509,6 +9540,10 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
           ? { asyncQuestions: event.asyncQuestions }
           : {}),
       });
+      const activeAssistantMsgId = getCurrentExternalAssistantMessageId();
+      if (activeAssistantMsgId) {
+        fireExternalImCallback('assistant-message-id', activeAssistantMsgId);
+      }
       fireExternalImCallback('block-end', '');
       break;
 

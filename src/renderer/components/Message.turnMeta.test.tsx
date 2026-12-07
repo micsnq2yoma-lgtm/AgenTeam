@@ -145,4 +145,51 @@ describe('Message — assistant turn meta footer', () => {
     render(<Message message={message} />);
     expect(screen.getByRole('button', { name: /本轮编辑 1 个文件/ })).toBeInTheDocument();
   });
+
+  it('renders IM delivery receipts on user and assistant rows without noise on plain rows', () => {
+    const uMsg = userMsg();
+    const { container, rerender } = render(<Message message={uMsg} />);
+    expect(container.querySelector('[data-im-delivery-status]')).toBeNull();
+
+    rerender(
+      <Message
+        message={uMsg}
+        imDeliveryReceipts={[
+          {
+            sessionId: 'sess-1',
+            messageId: uMsg.id,
+            channelId: 'ch-fs',
+            platform: 'feishu',
+            status: 'sent',
+            updatedAt: new Date(2026, 11, 7, 10, 15, 0).toISOString(),
+            canRetry: false,
+          },
+        ]}
+      />,
+    );
+    expect(container.querySelector('[data-im-delivery-status="sent"]')).toBeInTheDocument();
+
+    const aMsg = assistantMsg();
+    const onRetryImDelivery = vi.fn();
+    rerender(
+      <Message
+        message={aMsg}
+        imDeliveryReceipts={[
+          {
+            sessionId: 'sess-1',
+            messageId: aMsg.id,
+            channelId: 'ch-wx',
+            platform: 'openclaw:openclaw-weixin',
+            status: 'failed',
+            error: '网络超时',
+            updatedAt: new Date(2026, 11, 7, 10, 16, 0).toISOString(),
+            canRetry: true,
+          },
+        ]}
+        onRetryImDelivery={onRetryImDelivery}
+      />,
+    );
+    expect(container.querySelector('[data-im-delivery-status="failed"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试发送' })).toBeInTheDocument();
+  });
 });

@@ -702,6 +702,8 @@ pub fn run() {
 
             // IM Bot commands (non-deprecated survivors)
             im::commands::cmd_im_conversations,
+            im::commands::cmd_get_im_delivery_receipts,
+            im::commands::cmd_retry_im_delivery,
             // Group permission commands (v0.1.28)
             im::access::cmd_channel_access,
             im::commands::cmd_approve_group,

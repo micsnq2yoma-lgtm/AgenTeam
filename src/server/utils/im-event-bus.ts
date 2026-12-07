@@ -19,6 +19,7 @@
 import { imRequestRegistry } from './im-request-registry';
 export type ImEventType =
   | 'delivery-policy'
+  | 'assistant-message-id' // desktop transcript assistant message id for delivery receipts (#55)
   | 'delta'              // streaming text fragment
   | 'block-end'          // a complete text block boundary
   | 'complete'           // turn finished (success)

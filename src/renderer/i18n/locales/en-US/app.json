@@ -325,7 +325,23 @@
       "sessionReferences": "Conversation"
     },
     "systemInfo": "System info",
-    "expand": "Expand"
+    "expand": "Expand",
+    "imDelivery": {
+      "sending": "Sending to {{channel}}…",
+      "sent": "Sent to {{channel}}",
+      "sentAt": "Sent to {{channel}} · {{time}}",
+      "failed": "Failed to send to {{channel}}",
+      "failedWithReason": "Failed to send to {{channel}}: {{reason}}",
+      "retry": "Retry delivery",
+      "platforms": {
+        "weixin": "WeChat",
+        "feishu": "Feishu",
+        "lark": "Lark",
+        "telegram": "Telegram",
+        "dingtalk": "DingTalk",
+        "unknown": "IM"
+      }
+    }
   },
   "fileActions": {
     "checking": "Checking file",

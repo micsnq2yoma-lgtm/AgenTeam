@@ -41,6 +41,8 @@ export interface MirrorImage {
 export interface MirrorPayload {
     sessionId: string;
     role: 'user' | 'assistant';
+    /** Transcript message id used to associate IM delivery receipts (#55). */
+    messageId?: string;
     /** Frozen by the execution owner; never read mutable settings in transport. */
     channelDeliveryMode?: 'auto' | 'tool_only';
     text?: string;

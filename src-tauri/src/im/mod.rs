@@ -1,4 +1,5 @@
 pub(crate) mod channel_send;
+pub(crate) mod delivery_receipts;
 pub(crate) mod task_notification;
 // IM Bot integration module
 // Manages the Telegram Bot lifecycle, routing IM messages to AI Sidecars.
@@ -69,13 +70,13 @@ pub(crate) use commands::reload_agent_config_from_disk;
 #[allow(unused_imports, deprecated)]
 pub use commands::{
     cmd_add_im_bot_config, cmd_agent_channel_status, cmd_agent_status, cmd_all_agents_status,
-    cmd_approve_group, cmd_get_im_bot_runtime_config, cmd_im_all_bots_status, cmd_im_bot_status,
-    cmd_im_conversations, cmd_install_openclaw_plugin, cmd_list_openclaw_plugins,
-    cmd_plugin_qr_login_start, cmd_plugin_qr_login_wait, cmd_plugin_restart_gateway,
-    cmd_reject_group, cmd_remove_group, cmd_remove_im_bot_config,
-    cmd_restart_channels_using_plugin, cmd_start_agent_channel, cmd_start_im_bot,
-    cmd_stop_agent_channel, cmd_stop_im_bot, cmd_uninstall_openclaw_plugin,
-    cmd_update_agent_config, cmd_update_im_bot_config,
+    cmd_approve_group, cmd_get_im_bot_runtime_config, cmd_get_im_delivery_receipts,
+    cmd_im_all_bots_status, cmd_im_bot_status, cmd_im_conversations,
+    cmd_install_openclaw_plugin, cmd_list_openclaw_plugins, cmd_plugin_qr_login_start,
+    cmd_plugin_qr_login_wait, cmd_plugin_restart_gateway, cmd_reject_group, cmd_remove_group,
+    cmd_remove_im_bot_config, cmd_restart_channels_using_plugin, cmd_retry_im_delivery,
+    cmd_start_agent_channel, cmd_start_im_bot, cmd_stop_agent_channel, cmd_stop_im_bot,
+    cmd_uninstall_openclaw_plugin, cmd_update_agent_config, cmd_update_im_bot_config,
 };
 pub(crate) use config_store::{
     agent_id_for_project, is_agent_workspace_archived, project_id_for_agent,
@@ -245,15 +246,22 @@ pub(crate) async fn finalize_block<A: adapter::ImStreamAdapter>(
     draft_id: Option<String>,
     text: &str,
 ) {
+    let _ = finalize_block_with_result(adapter, chat_id, draft_id, text).await;
+}
+
+pub(crate) async fn finalize_block_with_result<A: adapter::ImStreamAdapter>(
+    adapter: &A,
+    chat_id: &str,
+    draft_id: Option<String>,
+    text: &str,
+) -> Result<(), String> {
     if text.is_empty() {
-        return;
+        return Ok(());
     }
     let is_draft_id = draft_id
         .as_ref()
         .map_or(false, |id| id.starts_with("draft:"));
     if is_draft_id {
-        // Draft mode: delete draft (no-op for draft: IDs) + send permanent message.
-        // `sendMessageDraft` cannot be "committed" — only `sendMessage` creates a real message.
         if let Some(ref did) = draft_id {
             if let Err(e) = adapter.delete_message(chat_id, did).await {
                 ulog_warn!("[im-stream] delete_message (draft finalize) failed: {}", e);
@@ -261,9 +269,10 @@ pub(crate) async fn finalize_block<A: adapter::ImStreamAdapter>(
         }
         if let Err(e) = adapter.send_message(chat_id, text).await {
             ulog_warn!("[im-stream] send_message (draft finalize) failed: {}", e);
+            return Err(e.to_string());
         }
+        Ok(())
     } else {
-        // Standard mode: edit-in-place or delete+send
         let max_len = adapter.max_message_length();
         if let Some(ref did) = draft_id {
             if text.len() <= max_len {
@@ -274,22 +283,26 @@ pub(crate) async fn finalize_block<A: adapter::ImStreamAdapter>(
                             "[im-stream] send_message (finalize fallback) failed: {}",
                             e2
                         );
+                        return Err(e2.to_string());
                     }
                 }
+                Ok(())
             } else {
-                // Too long for edit: delete draft → send_message (auto-splits)
                 if let Err(e) = adapter.delete_message(chat_id, did).await {
                     ulog_warn!("[im-stream] delete_message (too-long draft) failed: {}", e);
                 }
                 if let Err(e) = adapter.send_message(chat_id, text).await {
                     ulog_warn!("[im-stream] send_message (too-long split) failed: {}", e);
+                    return Err(e.to_string());
                 }
+                Ok(())
             }
         } else {
-            // No draft created (very fast response) → send directly
             if let Err(e) = adapter.send_message(chat_id, text).await {
                 ulog_warn!("[im-stream] send_message (no-draft direct) failed: {}", e);
+                return Err(e.to_string());
             }
+            Ok(())
         }
     }
 }

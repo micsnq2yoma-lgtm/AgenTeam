@@ -2233,6 +2233,61 @@ pub(crate) async fn reload_agent_config_from_disk<R: Runtime>(
     Ok(())
 }
 
+/// Return all persisted IM outbound delivery receipts for a session (#55).
+#[tauri::command]
+pub async fn cmd_get_im_delivery_receipts(
+    session_id: String,
+) -> Result<Vec<super::delivery_receipts::ImDeliveryReceipt>, String> {
+    Ok(super::delivery_receipts::list_session_receipts(&session_id))
+}
+
+/// Retry one failed IM outbound delivery for a session message (#55).
+///
+/// Only entries currently in `failed` status with a stored payload are eligible;
+/// already-sent or in-flight entries are rejected to prevent duplicate sends.
+#[tauri::command]
+pub async fn cmd_retry_im_delivery(
+    agent_state: tauri::State<'_, ManagedAgents>,
+    im_state: tauri::State<'_, ManagedImBots>,
+    session_id: String,
+    message_id: String,
+    channel_id: String,
+) -> Result<super::delivery_receipts::ImDeliveryReceipt, String> {
+    let job = super::delivery_receipts::begin_retry(&session_id, &message_id, &channel_id)?;
+
+    let (bindings, _) = super::session_delivery::exact_live_bindings(
+        Some(agent_state.inner()),
+        Some(im_state.inner()),
+        &session_id,
+    )
+    .await;
+    let target = bindings
+        .into_iter()
+        .find(|item| item.channel_id == channel_id);
+
+    let Some(target) = target else {
+        let receipt = super::delivery_receipts::finish_retry(
+            &session_id,
+            &message_id,
+            &channel_id,
+            Err("渠道离线".to_string()),
+        );
+        return Ok(receipt);
+    };
+
+    let outcome = if job.role == "user" {
+        let chat_id = super::session_delivery::resolve_delivery_chat_id(&target);
+        let payload = format!("[From: 桌面端用户消息]\n{}", job.text);
+        super::adapter::ImAdapter::send_message(target.adapter.as_ref(), &chat_id, &payload).await
+    } else {
+        super::session_delivery::push_assistant_text(&target, &job.text).await
+    };
+
+    let receipt =
+        super::delivery_receipts::finish_retry(&session_id, &message_id, &channel_id, outcome);
+    Ok(receipt)
+}
+
 // HOME isolates config IO on Unix; Windows resolves the profile through Known Folders.
 // Platform-independent access policy coverage lives in im::access.
 #[cfg(all(test, unix))]
