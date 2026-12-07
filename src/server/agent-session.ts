@@ -61,6 +61,7 @@ import {
   terminalEventMatchesInFlight,
   type InFlightAsyncCancelResult,
 } from './utils/inflight-terminal';
+import { isSmartAutoSafeBashCommand } from './utils/smart-auto-policy';
 import { shouldBlockToolInPlanMode, planModeDenyMessage, isPlanModeInEffect, PLAN_MODE_READONLY_TOOLS, PLAN_MODE_HOST_INTERACTION_TOOLS, applyPermissionModeSelection, computePlanExitState, computeRestoredPlanState } from './utils/plan-mode-gate';
 import { planRetraction } from './utils/message-retraction';
 import type { TransientProviderTextRetryDecision } from './session-core/turn-result-policy';
@@ -741,6 +742,7 @@ type SessionState = 'idle' | 'starting' | 'running' | 'error';
 function mapToSdkPermissionMode(mode: PermissionMode): 'acceptEdits' | 'plan' | 'bypassPermissions' | 'default' {
   switch (mode) {
     case 'auto':
+    case 'smartAuto':
       return 'acceptEdits';
     case 'plan':
       return 'plan';
@@ -4755,6 +4757,21 @@ function getPermissionRules(mode: PermissionMode): PermissionRules {
         ],
         deniedTools: [],
         // Bash, Task (sub-agent launcher), WebFetch, WebSearch, mcp__* → need confirmation
+      };
+    case 'smartAuto':
+      return {
+        allowedTools: [
+          'Read', 'Glob', 'Grep', 'LS',
+          'Edit', 'Write', 'MultiEdit',
+          'NotebookEdit', 'TodoRead', 'TodoWrite',
+          'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList',
+          'Skill',
+          'WebSearch', 'WebFetch',                 // Read-only research tools auto-approved in smartAuto
+        ],
+        deniedTools: [],
+        // Non-destructive local Bash commands are evaluated in canUseTool via
+        // isSmartAutoSafeBashCommand; destructive/out-of-workspace commands and
+        // third-party mutating MCP tools still prompt the user for approval.
       };
     case 'plan':
       return {
@@ -12002,6 +12019,17 @@ async function startStreamingSession(preWarm = false): Promise<void> {
               updatedInput: input as Record<string, unknown>
             };
           }
+
+          if (
+            configState.currentPermissionMode === 'smartAuto'
+            && isSmartAutoSafeBashCommand(cmd)
+          ) {
+            console.log(`[permission] smartAuto safe Bash auto-allowed: ${cmd}`);
+            return {
+              behavior: 'allow' as const,
+              updatedInput: input as Record<string, unknown>
+            };
+          }
         }
 
         // Headless IM fast-path: IM bridges (Telegram/Dingtalk builtin + all OpenClaw plugins
@@ -12140,11 +12168,11 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         }
 
         // ISS-005 Phase 3: Auto-allow file operations inside trusted Team Soul Home
-        // and mounted working directories under `auto` mode so writing memory/drafts
-        // to `teamHomePath` never triggers permission prompts while cwd is an external repo.
+        // and mounted working directories under `auto` / `smartAuto` mode so writing
+        // memory/drafts to `teamHomePath` never triggers permission prompts while cwd is an external repo.
         if (
           additionalReadWriteDirs.length > 0
-          && configState.currentPermissionMode === 'auto'
+          && (configState.currentPermissionMode === 'auto' || configState.currentPermissionMode === 'smartAuto')
           && !options.defaultToNo
           && !options.suppressAlwaysAllowRule
           && ['Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'NotebookEdit'].includes(toolName)

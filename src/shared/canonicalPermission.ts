@@ -74,7 +74,7 @@ const CANONICAL_TO_NATIVE: Record<ExecutorKind, Record<CanonicalPermissionMode, 
   'claude-sdk': {
     plan: 'plan',
     ask: 'auto',
-    auto: 'auto',
+    auto: 'smartAuto',
     full_access: 'fullAgency',
   },
   'agy-acp': {
@@ -108,6 +108,7 @@ const NATIVE_TO_CANONICAL: Record<ExecutorKind, Readonly<Record<string, Canonica
     plan: 'plan',
     auto: 'ask',
     ask: 'ask',
+    smartAuto: 'auto',
     acceptEdits: 'ask',
     default: 'ask',
     custom: 'ask',

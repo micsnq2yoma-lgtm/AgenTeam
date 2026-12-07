@@ -4,9 +4,9 @@ import { buildCodexTurnStartParams, codexProxyProbeIssue, CodexRuntime, codexWor
 import type { RuntimeProcess } from '../runtimes/types';
 
 describe('Codex native permission presets', () => {
-  it('offers exactly the native three choices while preserving historical read-only sessions', () => {
+  it('offers the unified four choices including native read-only suggest', () => {
     expect(CODEX_PERMISSION_MODES.map(mode => mode.label)).toEqual([
-      'Ask', 'Auto', 'Full Auto',
+      'Plan', 'Ask', 'Auto', 'Full Auto',
     ]);
     expect(projectPermissionModeForRuntime('suggest', 'codex')).toBe('suggest');
   });

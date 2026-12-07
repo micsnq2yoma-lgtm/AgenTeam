@@ -52,6 +52,7 @@ function nonEmpty(value: string | null | undefined): string | undefined {
 
 const MANAGED_CODEX_PROVIDER_PERMISSION_TO_RUNTIME: Partial<Record<PermissionMode, string>> = {
   auto: 'auto-edit',
+  smartAuto: 'auto-edit',
   plan: 'suggest',
   fullAgency: 'no-restrictions',
 };
@@ -187,7 +188,7 @@ export function managedCodexRuntimePermissionToProviderPermission(
 ): PermissionMode | undefined {
   const mode = nonEmpty(permissionMode);
   if (!mode) return undefined;
-  if (mode === 'auto' || mode === 'plan' || mode === 'fullAgency') return mode;
+  if (mode === 'auto' || mode === 'smartAuto' || mode === 'plan' || mode === 'fullAgency') return mode;
   return MANAGED_CODEX_RUNTIME_PERMISSION_TO_PROVIDER[mode];
 }
 

@@ -471,14 +471,6 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     label: 'Plan',
     icon: '\u{1F4CB}',  // 📋
     description: '规划模式，只读不执行',
-    hidden: true,
-  },
-  {
-    value: 'manual',
-    hidden: true,
-    label: 'Ask',
-    icon: '\u{1F6E1}',  // 🛡
-    description: '每次工具调用都需要确认',
   },
   {
     value: 'acceptEdits',
@@ -491,7 +483,6 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     label: 'Auto',
     icon: '\u2728',      // ✨
     description: '由 Claude Code 自动判断工具权限',
-    hidden: true,
   },
   {
     value: 'bypassPermissions',
@@ -499,8 +490,17 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
     icon: '\u26A1',      // ⚡
     description: '跳过所有权限确认',
   },
+  // Legacy modes kept hidden so existing sessions remain valid without cluttering the 4-tier picker.
+  {
+    value: 'manual',
+    hidden: true,
+    label: 'Ask',
+    icon: '\u{1F6E1}',  // 🛡
+    description: '每次工具调用都需要确认',
+  },
   {
     value: 'dontAsk',
+    hidden: true,
     label: "Don't Ask",
     icon: '\u{1F6AB}',  // 🚫
     description: '不弹出权限确认，未授权操作直接拒绝',
@@ -510,7 +510,7 @@ export const CC_PERMISSION_MODES: RuntimePermissionMode[] = [
 // ─── Built-in Claude Agent SDK permission modes ───
 //
 // These mirror the `PermissionMode` string union in `src/server/agent-session.ts`
-// (`'auto' | 'plan' | 'fullAgency' | 'custom'`). Exposing them here lets
+// (`'plan' | 'auto' | 'smartAuto' | 'fullAgency' | 'custom'`). Exposing them here lets
 // `agenteam runtime describe builtin` show the same allowlist other runtimes
 // expose — otherwise the discovery flow returns an empty permissionModes list
 // for builtin and the AI caller has no way to know what values `--permissionMode`
@@ -529,6 +529,12 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
     description: '默认模式，工具按需申请权限',
   },
   {
+    value: 'smartAuto',
+    label: 'Auto',
+    icon: '\u2728',      // ✨
+    description: '自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认',
+  },
+  {
     value: 'fullAgency',
     label: 'Full Auto',
     icon: '\u26A1',      // ⚡
@@ -536,6 +542,7 @@ export const BUILTIN_PERMISSION_MODES: RuntimePermissionMode[] = [
   },
   {
     value: 'custom',
+    hidden: true,
     label: 'Custom',
     icon: '\u{1F527}',  // 🔧
     description: '用户自定义的权限规则',
@@ -555,6 +562,12 @@ export const ANTIGRAVITY_PERMISSION_MODES: RuntimePermissionMode[] = [
 // ─── Codex permission modes (pre-defined for v2) ───
 
 export const CODEX_PERMISSION_MODES: RuntimePermissionMode[] = [
+  {
+    value: 'suggest',
+    label: 'Plan',
+    icon: '\u{1F4CB}',  // 📋
+    description: '只读规划模式，仅研究信息不执行修改',
+  },
   {
     value: 'auto-edit',
     label: 'Ask',

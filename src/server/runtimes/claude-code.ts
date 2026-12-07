@@ -288,6 +288,7 @@ const MODEL_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 function mapPermissionModeToCc(mode: string): string {
   switch (mode) {
     case 'plan': return 'plan';
+    case 'smartAuto': return 'auto';
     case 'fullAgency': return 'bypassPermissions';
     case 'auto':
     case 'manual':

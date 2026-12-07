@@ -41,7 +41,7 @@ import {
 /**
  * Permission mode for agent behavior
  */
-export type PermissionMode = 'auto' | 'plan' | 'fullAgency'
+export type PermissionMode = 'auto' | 'smartAuto' | 'plan' | 'fullAgency'
   | 'approval-required' | 'workspace-autonomous' | 'full-autonomous';
 
 /**
@@ -82,6 +82,13 @@ export const PERMISSION_MODES: {
     label: '请求批准',
     icon: '⚡',
     description: 'Agent 在项目内行动，使用工具需确认',
+    sdkValue: 'acceptEdits',
+  },
+  {
+    value: 'smartAuto',
+    label: '智能批准',
+    icon: '🛡',
+    description: '自动批准工作区编辑与安全只读命令，破坏性或越界操作需确认',
     sdkValue: 'acceptEdits',
   },
   {

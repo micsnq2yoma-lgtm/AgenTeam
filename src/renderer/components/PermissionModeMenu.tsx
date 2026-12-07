@@ -34,6 +34,7 @@ const FALLBACK_PERMISSION_MODE_ICON_KINDS: Partial<Record<string, PermissionMode
   'approval-required': 'ask',
   manual: 'ask',
   auto: 'auto',
+  smartAuto: 'auto',
   'full-auto': 'auto',
   'workspace-autonomous': 'auto',
   full_access: 'full_access',

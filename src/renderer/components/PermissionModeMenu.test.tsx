@@ -35,6 +35,7 @@ describe('PermissionModeIcon', () => {
     ['antigravity', 'default', 'hand'],
     ['builtin', 'plan', 'clipboard-list'],
     ['builtin', 'auto', 'hand'],
+    ['builtin', 'smartAuto', 'shield-check'],
     ['builtin', 'fullAgency', 'zap'],
     ['builtin', 'custom', 'wrench'],
     ['codex', 'suggest', 'clipboard-list'],
@@ -43,6 +44,7 @@ describe('PermissionModeIcon', () => {
     ['codex', 'no-restrictions', 'zap'],
     ['claude-code', 'plan', 'clipboard-list'],
     ['claude-code', 'acceptEdits', 'hand'],
+    ['claude-code', 'auto', 'shield-check'],
     ['claude-code', 'bypassPermissions', 'zap'],
     ['claude-code', 'dontAsk', 'ban'],
   ] as const)('maps %s / %s to app-icon-%s', (runtime, value, expectedGlyph) => {
@@ -54,33 +56,36 @@ describe('PermissionModeIcon', () => {
 });
 
 describe('PermissionModeMenuContent (Option 3 monochrome linear style & monotonic order)', () => {
-  it('orders Antigravity, Builtin, Codex, and Claude Code visible modes monotonically from restrictive to autonomous', () => {
+  it('orders Antigravity, Builtin, Codex, and Claude Code visible modes identically in 4 monotonic tiers', () => {
     expect(ANTIGRAVITY_PERMISSION_MODES.filter(m => !m.hidden).map(m => m.value)).toEqual([
       'plan',
       'accept-edits',
       'auto',
       'dangerously-skip-permissions',
     ]);
-    expect(BUILTIN_PERMISSION_MODES.map(m => m.value)).toEqual([
+    expect(BUILTIN_PERMISSION_MODES.filter(m => !m.hidden).map(m => m.value)).toEqual([
       'plan',
       'auto',
+      'smartAuto',
       'fullAgency',
-      'custom',
     ]);
     expect(PERMISSION_MODES.map(m => m.value)).toEqual([
       'plan',
       'auto',
+      'smartAuto',
       'fullAgency',
     ]);
-    expect(CODEX_PERMISSION_MODES.map(m => m.value)).toEqual([
+    expect(CODEX_PERMISSION_MODES.filter(m => !m.hidden).map(m => m.value)).toEqual([
+      'suggest',
       'auto-edit',
       'full-auto',
       'no-restrictions',
     ]);
     expect(CC_PERMISSION_MODES.filter(m => !m.hidden).map(m => m.value)).toEqual([
+      'plan',
       'acceptEdits',
+      'auto',
       'bypassPermissions',
-      'dontAsk',
     ]);
   });
 

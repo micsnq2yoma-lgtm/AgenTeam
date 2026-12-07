@@ -1005,9 +1005,11 @@
     },
     "permission": {
       "auto": "Ask",
+      "smartAuto": "Auto",
       "plan": "Plan",
       "fullAgency": "Full Auto",
       "autoDescription": "Work in the project; ask before using tools",
+      "smartAutoDescription": "Auto-approve workspace edits and safe read-only commands; ask before destructive or out-of-workspace actions",
       "planDescription": "Agent only researches information and discusses plans with you",
       "fullAgencyDescription": "Unrestricted computer and internet access; no approval needed"
     },

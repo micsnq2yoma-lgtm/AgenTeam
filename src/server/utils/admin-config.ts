@@ -1787,6 +1787,7 @@ export interface WorkspaceResolvedConfig {
 
 const BUILTIN_PERMISSION_MODES = new Set([
   'auto',
+  'smartAuto',
   'plan',
   'fullAgency',
   'custom',

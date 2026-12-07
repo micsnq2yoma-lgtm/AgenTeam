@@ -76,6 +76,7 @@ const KNOWN_PERMISSION_MODES = new Set<string>([
   'plan',
   'ask',
   'auto',
+  'smartAuto',
   'full_access',
   'suggest',
   'default',

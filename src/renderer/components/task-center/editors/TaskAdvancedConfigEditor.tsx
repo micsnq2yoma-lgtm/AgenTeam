@@ -424,16 +424,22 @@ export function TaskAdvancedConfigEditor(props: Props) {
     () => [
       { value: FOLLOW_VALUE, label: t('advanced.permissionFollow') },
       ...(effectiveRuntime === 'codex' && effectiveRuntimeSource === 'managed-provider'
-        ? getRuntimePermissionModes('builtin').flatMap((m) => {
-          const value = managedCodexProviderPermissionToRuntimePermission(m.value);
-          return value ? [{
-            ...m, value,
-            label: t(`chat:input.permissionModes.${m.value}.label`, { defaultValue: m.label }),
-            description: m.value === 'auto'
-              ? t('chat:input.permissionModes.full-auto.description')
-              : t(`chat:input.permissionModes.${m.value}.description`, { defaultValue: m.description }),
-          }] : [];
-        })
+        ? (() => {
+          const seen = new Set<string>();
+          return getRuntimePermissionModes('builtin').flatMap((m) => {
+            if (m.hidden) return [];
+            const value = managedCodexProviderPermissionToRuntimePermission(m.value);
+            if (!value || seen.has(value)) return [];
+            seen.add(value);
+            return [{
+              ...m, value,
+              label: t(`chat:input.permissionModes.${m.value}.label`, { defaultValue: m.label }),
+              description: m.value === 'auto'
+                ? t('chat:input.permissionModes.full-auto.description')
+                : t(`chat:input.permissionModes.${m.value}.description`, { defaultValue: m.description }),
+            }];
+          });
+        })()
         : getRuntimePermissionModes(effectiveRuntime))
         .filter((m) => !m.hidden && isPermissionModeForRuntimeIdentity(
           m.value,
@@ -447,7 +453,11 @@ export function TaskAdvancedConfigEditor(props: Props) {
           }
           const label = effectiveRuntimeSource === 'managed-provider'
             ? m.label
-            : t(`chat:input.permissionModes.${m.value}.label`, { defaultValue: m.label });
+            : effectiveRuntime === 'claude-code'
+              ? t(`chat:input.claudeCodePermissionModes.${m.value}.label`, {
+                defaultValue: t(`chat:input.permissionModes.${m.value}.label`, { defaultValue: m.label }),
+              })
+              : t(`chat:input.permissionModes.${m.value}.label`, { defaultValue: m.label });
           return {
             value: m.value,
             label: m.description
