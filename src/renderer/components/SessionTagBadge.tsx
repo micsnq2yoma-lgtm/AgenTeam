@@ -11,7 +11,7 @@
 
 import { useTranslation } from 'react-i18next';
 
-import { ClockIcon, LayersIcon, MessageCircleIcon, PawIcon, type AppIconComponent } from '@/components/icons';
+import { ActivityIcon, ClockIcon, MessageCircleIcon, PawIcon, type AppIconComponent } from '@/components/icons';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 
 /** Glyph + colour for sources without a brand logo. */
@@ -21,7 +21,7 @@ const TAG_GLYPHS: Record<SessionTag['type'], { Icon: AppIconComponent; color: st
     /** Cron/scheduled tasks */
     cron: { Icon: ClockIcon, color: 'text-[var(--accent-warm)]' },
     /** Background completions */
-    background: { Icon: LayersIcon, color: 'text-[var(--accent)]' },
+    background: { Icon: ActivityIcon, color: 'text-[var(--accent)]' },
     /** Floating ball desktop channel */
     floatingBall: { Icon: PawIcon, color: 'text-[var(--info)]' },
 };

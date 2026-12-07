@@ -27,7 +27,7 @@ describe('SessionTagBadge', () => {
   it.each([
     [{ type: 'im', platform: 'Matrix' }, 'Matrix', 'message-circle'],
     [{ type: 'cron' }, 'cron', 'clock'],
-    [{ type: 'background' }, 'background', 'layers'],
+    [{ type: 'background' }, 'background', 'activity'],
     [{ type: 'floatingBall' }, 'floatingBall', 'paw'],
   ] as const)('uses a product glyph for %o', (tag, name, glyph) => {
     render(<SessionTagBadge tag={tag} />);
