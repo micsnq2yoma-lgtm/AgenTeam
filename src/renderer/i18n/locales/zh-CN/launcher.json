@@ -89,7 +89,7 @@
     "hideArchived": "收起归档 Agent 项目",
     "archivedCount": "{{count}} 个已归档",
     "archivedBadge": "已归档",
-    "agentSettings": "Agent 设置",
+    "agentSettings": "团队设置",
     "openFolder": "打开所在文件夹",
     "remove": "移除"
   },

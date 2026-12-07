@@ -2296,17 +2296,6 @@ function WorkspaceRow({
             <MoreIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
-        <Tip label={t('globalSidebar.teamSettings')} position={actionTipPosition} align="end">
-          <button
-            type="button"
-            onClick={(event) => onAgentSettings(event.currentTarget)}
-            className={`global-sidebar-action-button flex items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] ${menuOpen ? 'pointer-events-auto' : 'pointer-events-none group-hover/workspace:pointer-events-auto group-focus-within/workspace:pointer-events-auto'}`}
-            aria-label={t('globalSidebar.teamSettings')}
-            data-global-sidebar-team-settings-trigger
-          >
-            <SettingsIcon className="h-3.5 w-3.5" />
-          </button>
-        </Tip>
         <Tip label={t('globalSidebar.newChatHere')} position={actionTipPosition} align="end">
           <button
             type="button"

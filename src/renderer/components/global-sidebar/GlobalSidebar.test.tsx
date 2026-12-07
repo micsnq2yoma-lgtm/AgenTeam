@@ -2315,7 +2315,7 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(workspaceHeader).toHaveClass('pr-2');
   });
 
-  it('hides cronTaskId automation sessions from team employee tree and shows team settings hover trigger (ISS-005 Phase 1D)', () => {
+  it('hides cronTaskId automation sessions from team employee tree and consolidates Team Settings under the more menu (#60 / ISS-005)', () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'team-1', name: 'AgenTeam', path: '/work/agenteam', agentId: 'agent-1' });
     mocks.taskData.sessions.push(
@@ -2347,7 +2347,24 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(screen.getByText('员工一号')).toBeInTheDocument();
     expect(screen.queryByText('后台定时巡检')).not.toBeInTheDocument();
     expect(document.querySelector('[data-global-sidebar-empty-team-cta]')).toBeNull();
-    expect(document.querySelector('[data-global-sidebar-team-settings-trigger]')).toBeInTheDocument();
     expect(document.querySelector('[data-session-status-dot="idle"]')).toBeInTheDocument();
+
+    // No standalone hover gear button on the team row; keep only More (...) and New (+).
+    expect(document.querySelector('[data-global-sidebar-team-settings-trigger]')).toBeNull();
+    const teamRow = screen.getByText('AgenTeam').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+    const hoverActions = teamRow.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]')!;
+    expect(within(hoverActions).getAllByRole('button').map((btn) => btn.getAttribute('aria-label'))).toEqual([
+      String(i18n.t('launcher:workspaceCard.more')),
+      String(i18n.t('app:globalSidebar.newChatHere')),
+    ]);
+
+    // Team Settings is consolidated as the first entry in the ... menu.
+    fireEvent.click(within(hoverActions).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) }));
+    const teamSettingsItem = screen.getByRole('button', { name: '团队设置' });
+    expect(teamSettingsItem).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Agent 设置' })).not.toBeInTheDocument();
+    fireEvent.click(teamSettingsItem);
+    // Clicking closes the menu cleanly after dispatching onAgentSettings.
+    expect(screen.queryByRole('button', { name: '团队设置' })).not.toBeInTheDocument();
   });
 });
