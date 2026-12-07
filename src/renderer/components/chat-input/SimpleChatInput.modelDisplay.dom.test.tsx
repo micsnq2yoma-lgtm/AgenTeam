@@ -332,4 +332,63 @@ describe('Model trigger button display name consistency', () => {
     expect(stopBtn.className).toContain('rounded-full');
     expect(stopBtn.querySelector('[data-stop-square]')).toBeInTheDocument();
   });
+
+  it('hosts the Launcher runtime switcher inside the model picker header and keeps the bottom bar free of a standalone runtime button', async () => {
+    const user = userEvent.setup();
+    const onRuntimeChange = vi.fn();
+    const onRuntimeDetectAgain = vi.fn();
+
+    render(
+      <ThemeRuntimeProvider
+        selection={{ themeId: DEFAULT_THEME_ID, appearanceMode: DEFAULT_APPEARANCE_MODE }}
+      >
+        <ToastProvider>
+          <ImagePreviewProvider>
+            <BrandSection
+              isActive
+              projects={[]}
+              selectedProject={null}
+              onSelectWorkspace={vi.fn()}
+              onAddFolder={vi.fn()}
+              onSend={vi.fn()}
+              provider={builtinProvider}
+              providers={[builtinProvider]}
+              selectedModel="claude-sonnet-4-6"
+              onModelChange={vi.fn()}
+              runtimeSelectorAvailable
+              activeRuntime="builtin"
+              savedRuntime="builtin"
+              runtimeDetections={{
+                builtin: { installed: true },
+                antigravity: { installed: true },
+                'claude-code': { installed: true, version: '1.0.0' },
+                codex: { installed: true, version: '1.0.0' },
+              }}
+              onRuntimeDetectAgain={onRuntimeDetectAgain}
+              onRuntimeChange={onRuntimeChange}
+            />
+          </ImagePreviewProvider>
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+
+    // Bottom toolbar has no standalone runtime button
+    expect(screen.queryByTitle('Runtime: AgenTeam (Claude Agent SDK)')).not.toBeInTheDocument();
+
+    // Opening the model picker reveals the runtime switcher in place of the removed search box
+    await user.click(screen.getByTitle('切换模型'));
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+
+    const runtimeTrigger = screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
+    expect(runtimeTrigger).toBeVisible();
+
+    await user.click(runtimeTrigger);
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(onRuntimeChange).toHaveBeenCalledExactlyOnceWith('codex');
+    // Outer model picker remains open after switching runtime
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '重新检测' }));
+    expect(onRuntimeDetectAgain).toHaveBeenCalledOnce();
+  });
 });

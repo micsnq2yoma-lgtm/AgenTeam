@@ -12,8 +12,7 @@
 // project. An explicit label plus placement inside the frame make the row read
 // as "where this message goes". The trigger has no chevron; the name itself is
 // the click target that opens the existing picker list. The runtime picker
-// lives in the toolbar next to Tools (LauncherRuntimeToolbarControl), because
-// it governs the same things the toolbar does: tools, permissions and models.
+// lives inside the model picker popover header so the toolbar stays uncluttered.
 //
 // The label uses the meta tier (`text-xs`), the value the ui tier (`text-sm`),
 // per DESIGN.md §3.3. The row's bottom hairline separates context from the

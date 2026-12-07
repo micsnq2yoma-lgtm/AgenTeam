@@ -8,6 +8,7 @@ import {
   ChatModelPickerPopover,
   type ChatModelPickerPopoverProps,
   type ModelPickerGroup,
+  type ModelPickerRuntimeControl,
 } from './ChatModelPickerPopover';
 
 function buildGroups(onSelect: ReturnType<typeof vi.fn>): ModelPickerGroup[] {
@@ -161,6 +162,10 @@ describe('ChatModelPickerPopover', () => {
     const panel = document.querySelector('[data-model-picker-panel]')!;
     expect(panel).toHaveAttribute('data-right-column', 'open');
 
+    // Model search box and runtime header are absent when runtimeControl is not provided
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-runtime-picker-header]')).not.toBeInTheDocument();
+
     // Favorites button and star buttons are completely absent
     expect(screen.queryByRole('button', { name: /收藏/ })).not.toBeInTheDocument();
 
@@ -286,35 +291,129 @@ describe('ChatModelPickerPopover', () => {
     expect(onEffort).toHaveBeenCalledWith('low');
   });
 
-  it('searches across all providers by model name, id, or provider name and restores tab on clear', async () => {
+  it('renders runtime switcher in the center header instead of model search, switches runtime without closing picker, and handles Escape layers cleanly', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
+    const onRuntimeChange = vi.fn();
+    const onRuntimeDetectAgain = vi.fn();
     const groups = buildGroups(onSelect);
+    const runtimeDetections: ModelPickerRuntimeControl['runtimeDetections'] = {
+      builtin: { installed: true },
+      antigravity: { installed: true },
+      'claude-code': { installed: true, version: '1.0.0' },
+      codex: { installed: true, version: '1.0.0' },
+    };
 
+    function SwitchablePickerHarness() {
+      const anchorRef = useRef<HTMLButtonElement>(null);
+      const [open, setOpen] = useState(true);
+      const [runtime, setRuntime] = useState<ModelPickerRuntimeControl['runtime']>('builtin');
+      const activeGroups: ModelPickerGroup[] = runtime === 'codex'
+        ? [
+            {
+              id: 'system-codex',
+              name: 'Codex CLI',
+              iconVendorHint: 'openai',
+              models: [
+                {
+                  id: 'gpt-5.4',
+                  name: 'GPT-5.4 Codex',
+                  groupId: 'system-codex',
+                  groupName: 'Codex CLI',
+                  effortChoices: ['low', 'high'],
+                  select: () => onSelect('system-codex', 'gpt-5.4'),
+                },
+              ],
+            },
+            ...groups,
+          ]
+        : groups;
+      return (
+        <div>
+          <button ref={anchorRef} type="button" onClick={() => setOpen(v => !v)}>
+            Trigger
+          </button>
+          <ChatModelPickerPopover
+            open={open}
+            anchorRef={anchorRef}
+            onClose={() => setOpen(false)}
+            groups={activeGroups}
+            selectedGroupId={runtime === 'codex' ? 'system-codex' : 'anthropic-sub'}
+            selectedModelId={runtime === 'codex' ? 'gpt-5.4' : 'claude-opus-4-6'}
+            reasoningEffort="default"
+            onReasoningEffortChange={vi.fn()}
+            runtimeControl={{
+              runtime,
+              runtimeDetections,
+              onRuntimeDetectAgain,
+              onRuntimeChange: (next) => {
+                onRuntimeChange(next);
+                setRuntime(next);
+              },
+            }}
+          />
+        </div>
+      );
+    }
+
+    render(<SwitchablePickerHarness />);
+
+    // Search input is completely removed
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+
+    // Runtime header replaces search bar in the center column
+    const runtimeHeader = document.querySelector('[data-runtime-picker-header]') as HTMLElement;
+    expect(runtimeHeader).toBeInTheDocument();
+    const runtimeTrigger = within(runtimeHeader).getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
+    expect(runtimeTrigger).toHaveTextContent('Claude Agent SDK');
+
+    // Compact re-detect icon button works without closing the picker
+    await user.click(within(runtimeHeader).getByRole('button', { name: '重新检测' }));
+    expect(onRuntimeDetectAgain).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+
+    // Opening runtime menu and pressing Escape closes only the inner runtime menu
+    await user.click(runtimeTrigger);
+    expect(screen.getByText('内置 Agent 运行环境')).toBeVisible();
+    expect(screen.getByText('外部 CLI')).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('外部 CLI')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+
+    // Selecting Codex CLI switches runtime, keeps model picker open, and updates visible models immediately
+    await user.click(runtimeTrigger);
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(onRuntimeChange).toHaveBeenCalledExactlyOnceWith('codex');
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'GPT-5.4 Codex' })).toBeVisible());
+
+    // Pressing Escape when runtime dropdown is closed dismisses the outer model picker
+    await user.keyboard('{Escape}');
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
+  });
+
+  it('keeps the runtime switcher accessible when the active runtime has zero provider groups', async () => {
     render(
       <PickerHarness
-        groups={groups}
-        selectedGroupId="anthropic-sub"
-        selectedModelId="claude-opus-4-6"
+        groups={[]}
         reasoningEffort="default"
-        onReasoningEffortChange={vi.fn()}
+        onSetupProvider={vi.fn()}
+        runtimeControl={{
+          runtime: 'builtin',
+          runtimeDetections: {
+            builtin: { installed: true },
+            antigravity: { installed: true },
+            'claude-code': { installed: false },
+            codex: { installed: false },
+          },
+          onRuntimeChange: vi.fn(),
+        }}
       />,
     );
 
-    const search = screen.getByRole('searchbox', { name: '搜索模型…' });
-    await user.type(search, 'kimi');
-    expect(screen.getByRole('button', { name: 'Kimi K2' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Kimi K2.5' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Claude Opus 4.6' })).not.toBeInTheDocument();
-
-    // Clear restores original Claude tab
-    await user.click(screen.getByRole('button', { name: '清空搜索' }));
-    expect(screen.getByRole('button', { name: 'Claude Opus 4.6' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Kimi K2' })).not.toBeInTheDocument();
-
-    // Searching by folded model ID finds it even when collapsed
-    await user.type(search, 'claude-3-5-haiku');
-    expect(screen.getByRole('button', { name: 'Claude 3.5 Haiku' })).toBeVisible();
+    expect(document.querySelector('[data-runtime-picker-header]')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)')).toBeVisible());
+    expect(screen.getByRole('button', { name: '请先设置模型服务 →' })).toBeVisible();
   });
 
   it('supports Ctrl+1..4 quick selection while open and triggers provider settings from left rail', async () => {

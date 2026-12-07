@@ -37,7 +37,7 @@ import CronTaskSettingsModal, {
   type CronSettingsResult,
 } from '@/components/cron/CronTaskSettingsModal';
 import LauncherInputContextRow from './LauncherInputContextRow';
-import LauncherRuntimeToolbarControl from './LauncherRuntimeToolbarControl';
+import type { ModelPickerRuntimeControl } from '@/components/chat-input/ChatModelPickerPopover';
 import type { RuntimeDetections } from '../../../shared/types/runtime';
 import type { AntigravityCatalogView } from '@/utils/antigravityCatalog';
 import { useToast } from '@/components/Toast';
@@ -473,21 +473,32 @@ export default memo(function BrandSection({
     onSetDefaultWorkspace,
   ]);
 
-  // Runtime picker sits in the toolbar next to Tools; same memo rationale.
-  const runtimeToolbarControl = useMemo(() => (
-    runtimeSelectorAvailable && activeRuntime && runtimeDetections && onRuntimeChange ? (
-      <LauncherRuntimeToolbarControl
-        runtime={activeRuntime}
-        runtimeDetections={runtimeDetections}
-        runtimeDetecting={runtimeDetecting}
-        runtimeDetectionFailed={runtimeDetectionFailed}
-        onRuntimeDetectAgain={onRuntimeDetectAgain}
-        runtimeLabel={activeRuntimeLabel}
-        savedRuntime={savedRuntime}
-        onRuntimeChange={onRuntimeChange}
-      />
-    ) : null
-  ), [runtimeSelectorAvailable, activeRuntime, activeRuntimeLabel, savedRuntime, runtimeDetections, runtimeDetecting, runtimeDetectionFailed, onRuntimeDetectAgain, onRuntimeChange]);
+  // Runtime switcher lives inside the model picker popover header so the
+  // launcher composer toolbar stays uncluttered and never truncates model names.
+  const runtimeControl = useMemo<ModelPickerRuntimeControl | undefined>(() => (
+    runtimeSelectorAvailable && activeRuntime && runtimeDetections && onRuntimeChange
+      ? {
+          runtime: activeRuntime,
+          runtimeDetections,
+          runtimeDetecting,
+          runtimeDetectionFailed,
+          onRuntimeDetectAgain,
+          runtimeLabel: activeRuntimeLabel,
+          savedRuntime,
+          onRuntimeChange,
+        }
+      : undefined
+  ), [
+    runtimeSelectorAvailable,
+    activeRuntime,
+    activeRuntimeLabel,
+    savedRuntime,
+    runtimeDetections,
+    runtimeDetecting,
+    runtimeDetectionFailed,
+    onRuntimeDetectAgain,
+    onRuntimeChange,
+  ]);
 
   const handleSlashAction = useCallback((name: string) => {
     if (name !== 'goal' && name !== 'loop') return;
@@ -582,9 +593,10 @@ export default memo(function BrandSection({
                 activeProviderGroupId={activeProviderGroupId}
                 runtimePermissionModes={runtimePermissionModes}
                 /* Project lives in the composer's context header (first row
-                 * inside the frame); runtime sits in the toolbar after Tools. */
+                 * inside the frame); runtime switching lives inside the model
+                 * picker popover header. */
                 contextHeader={contextHeader}
-                toolbarSuffix={runtimeToolbarControl}
+                runtimeControl={runtimeControl}
               />
               <DropZoneOverlay isVisible={showInputDropOverlay} />
             </div>

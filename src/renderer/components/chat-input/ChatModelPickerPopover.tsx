@@ -14,16 +14,17 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
-  CloseIcon,
-  SearchIcon,
+  RefreshIcon,
   SlidersIcon,
 } from '@/components/icons';
 import { ModalityBadges } from '@/components/ModalityBadges';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import RuntimeSelector from '@/components/RuntimeSelector';
 import { Popover } from '@/components/ui/Popover';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
+import type { RuntimeDetections, RuntimeType } from '../../../shared/types/runtime';
 
 const DEFAULT_VISIBLE_MODEL_LIMIT = 5;
 const QUICK_SHORTCUT_COUNT = 4;
@@ -68,6 +69,17 @@ export interface ModelPickerGroup {
   models: ModelPickerItem[];
 }
 
+export interface ModelPickerRuntimeControl {
+  runtime: RuntimeType;
+  runtimeDetections: RuntimeDetections;
+  runtimeDetecting?: boolean;
+  runtimeDetectionFailed?: boolean;
+  onRuntimeDetectAgain?: () => void;
+  runtimeLabel?: string;
+  savedRuntime?: RuntimeType;
+  onRuntimeChange: (runtime: RuntimeType) => void;
+}
+
 export interface ChatModelPickerPopoverProps {
   open: boolean;
   onClose: () => void;
@@ -82,6 +94,8 @@ export interface ChatModelPickerPopoverProps {
   activeDefaultReasoningEffort?: string;
   activeEffortDescriptions?: Readonly<Record<string, string>>;
   activeModelDisplayName?: string;
+  /** Optional runtime switcher rendered in the center column header (Launcher). */
+  runtimeControl?: ModelPickerRuntimeControl;
   /** Show bottom provider-settings icon in left rail (builtin runtime). */
   showProviderSettings?: boolean;
   onOpenProviderSettings?: () => void;
@@ -145,11 +159,17 @@ function ChatModelPickerContent({
   activeDefaultReasoningEffort,
   activeEffortDescriptions,
   activeModelDisplayName,
+  runtimeControl,
+  runtimeMenuOpen,
+  onRuntimeMenuOpenChange,
   showProviderSettings = false,
   onOpenProviderSettings,
   onSetupProvider,
   inlinePreview = false,
-}: Omit<ChatModelPickerPopoverProps, 'open'>) {
+}: Omit<ChatModelPickerPopoverProps, 'open'> & {
+  runtimeMenuOpen: boolean;
+  onRuntimeMenuOpenChange: (open: boolean) => void;
+}) {
   const { t } = useTranslation('chat');
   const isMac = useMemo(() => detectIsMac(), []);
 
@@ -157,7 +177,6 @@ function ChatModelPickerContent({
     if (selectedGroupId && groups.some(g => g.id === selectedGroupId)) return selectedGroupId;
     return groups[0]?.id ?? '';
   });
-  const [searchQuery, setSearchQuery] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     const targetGroup = groups.find(g => g.id === selectedGroupId);
@@ -172,7 +191,6 @@ function ChatModelPickerContent({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [keyboardHighlightKey, setKeyboardHighlightKey] = useState<string | null>(null);
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const centeredOnOpenRef = useRef(false);
@@ -237,18 +255,7 @@ function ChatModelPickerContent({
     return allItems.find(m => isSameModelId(m.id, selectedModelId));
   }, [allItems, groups, selectedGroupId, selectedModelId]);
 
-  const trimmedQuery = searchQuery.trim().toLowerCase();
-  const isSearching = trimmedQuery.length > 0;
-
   const { visibleItems, hiddenCount, isGroupExpanded } = useMemo(() => {
-    if (isSearching) {
-      const matched = allItems.filter(item =>
-        item.name.toLowerCase().includes(trimmedQuery)
-        || item.id.toLowerCase().includes(trimmedQuery)
-        || item.groupName.toLowerCase().includes(trimmedQuery),
-      );
-      return { visibleItems: matched, hiddenCount: 0, isGroupExpanded: true };
-    }
     const groupModels = activeGroup?.models ?? [];
     const selectedIndex = selectedGroupId === activeGroup?.id && selectedModelId
       ? groupModels.findIndex(m => isSameModelId(m.id, selectedModelId))
@@ -262,7 +269,7 @@ function ChatModelPickerContent({
       hiddenCount: groupModels.length - DEFAULT_VISIBLE_MODEL_LIMIT,
       isGroupExpanded: false,
     };
-  }, [activeGroup, allItems, expandedGroups, isSearching, selectedGroupId, selectedModelId, trimmedQuery]);
+  }, [activeGroup, expandedGroups, selectedGroupId, selectedModelId]);
 
   // Center the selected model row inside the scroll list once on open.
   useLayoutEffect(() => {
@@ -338,14 +345,22 @@ function ChatModelPickerContent({
     return activeEffortChoices !== null && activeEffortChoices !== undefined && reasoningEffort !== REASONING_EFFORT_DEFAULT;
   }, [activeEffortChoices, allItems, onReasoningEffortChange, reasoningEffort, selectedItem]);
 
+  const handleRuntimeChange = useCallback((nextRuntime: RuntimeType) => {
+    setActiveTabId('');
+    setHoveredKey(null);
+    setKeyboardHighlightKey(null);
+    centeredOnOpenRef.current = false;
+    runtimeControl?.onRuntimeChange(nextRuntime);
+  }, [runtimeControl]);
+
   const crossGroupUrgentBanners = useMemo(
-    () => groups.filter(g => g.urgentBanner && (isSearching || g.id !== resolvedTabId)),
-    [groups, isSearching, resolvedTabId],
+    () => groups.filter(g => g.urgentBanner && g.id !== resolvedTabId),
+    [groups, resolvedTabId],
   );
 
   // Scoped quick-select hotkeys (Ctrl+1..4 / ⌘1..4) active ONLY while the picker is open.
   useEffect(() => {
-    if (inlinePreview) return;
+    if (inlinePreview || runtimeMenuOpen) return;
     const handleWindowKeyDown = (event: KeyboardEvent) => {
       if (isImeComposingEvent(event)) return;
       const mod = isMac ? event.metaKey : event.ctrlKey;
@@ -361,21 +376,21 @@ function ChatModelPickerContent({
     };
     window.addEventListener('keydown', handleWindowKeyDown, true);
     return () => window.removeEventListener('keydown', handleWindowKeyDown, true);
-  }, [commitModelSelect, inlinePreview, isMac, visibleItems]);
+  }, [commitModelSelect, inlinePreview, isMac, runtimeMenuOpen, visibleItems]);
 
   const handleContainerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (isImeComposingEvent(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      if (searchQuery) {
-        setSearchQuery('');
-        searchInputRef.current?.focus();
-      } else {
-        dismissAndRestoreFocus();
+      if (runtimeMenuOpen) {
+        onRuntimeMenuOpenChange(false);
+        return;
       }
+      dismissAndRestoreFocus();
       return;
     }
+    if (runtimeMenuOpen) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (visibleItems.length === 0) return;
       event.preventDefault();
@@ -397,17 +412,15 @@ function ChatModelPickerContent({
       }
       return;
     }
-    if (event.key === 'Enter' && document.activeElement === searchInputRef.current) {
-      const targetKey = keyboardHighlightKey;
-      const target = (targetKey && visibleItems.find(item => modelItemKey(item.groupId, item.id) === targetKey))
-        ?? visibleItems[0];
+    if (event.key === 'Enter' && keyboardHighlightKey && !(event.target instanceof HTMLButtonElement)) {
+      const target = visibleItems.find(item => modelItemKey(item.groupId, item.id) === keyboardHighlightKey);
       if (target) {
         event.preventDefault();
         event.stopPropagation();
         commitModelSelect(target);
       }
     }
-  }, [commitModelSelect, dismissAndRestoreFocus, keyboardHighlightKey, searchQuery, selectedItem, visibleItems]);
+  }, [commitModelSelect, dismissAndRestoreFocus, keyboardHighlightKey, onRuntimeMenuOpenChange, runtimeMenuOpen, selectedItem, visibleItems]);
 
   const handleEffortClick = useCallback((level: string) => {
     if (!onReasoningEffortChange) return;
@@ -505,6 +518,46 @@ function ChatModelPickerContent({
     </div>
   ) : null;
 
+  const runtimeHeaderNode = runtimeControl ? (
+    <div
+      role="group"
+      aria-label={t('runtime.header')}
+      data-runtime-picker-header
+      className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--line)] px-2.5"
+    >
+      <RuntimeSelector
+        value={runtimeControl.runtime}
+        detections={runtimeControl.runtimeDetections}
+        detecting={runtimeControl.runtimeDetecting}
+        detectionFailed={runtimeControl.runtimeDetectionFailed}
+        valueLabel={runtimeControl.runtimeLabel}
+        markedValue={runtimeControl.savedRuntime}
+        onChange={handleRuntimeChange}
+        open={runtimeMenuOpen}
+        onOpenChange={onRuntimeMenuOpenChange}
+        variant="picker"
+      />
+      {runtimeControl.onRuntimeDetectAgain && (
+        <button
+          type="button"
+          aria-label={t('runtime.detectAgain')}
+          title={t('runtime.detectAgain')}
+          disabled={runtimeControl.runtimeDetecting}
+          onClick={(e) => {
+            e.stopPropagation();
+            runtimeControl.onRuntimeDetectAgain?.();
+          }}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <RefreshIcon
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 ${runtimeControl.runtimeDetecting ? 'animate-spin' : ''}`}
+          />
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (groups.length === 0) {
     return (
       <div
@@ -516,18 +569,21 @@ function ChatModelPickerContent({
         onKeyDown={handleContainerKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
-        <div data-model-list className={`flex min-w-0 flex-1 flex-col p-2 ${showRightColumn ? 'border-r border-[var(--line)]' : ''}`}>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-              onSetupProvider?.();
-            }}
-            className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)]"
-          >
-            {t('input.setupModelProvider')}
-          </button>
+        <div className={`flex min-w-0 flex-1 flex-col ${showRightColumn ? 'border-r border-[var(--line)]' : ''}`}>
+          {runtimeHeaderNode}
+          <div data-model-list className="flex min-w-0 flex-1 flex-col p-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+                onSetupProvider?.();
+              }}
+              className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)]"
+            >
+              {t('input.setupModelProvider')}
+            </button>
+          </div>
         </div>
         {rightColumnNode}
       </div>
@@ -554,7 +610,7 @@ function ChatModelPickerContent({
       >
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {groups.map(group => {
-            const isTabActive = !isSearching && resolvedTabId === group.id;
+            const isTabActive = resolvedTabId === group.id;
             return (
               <div key={group.id} className="relative flex w-full shrink-0 justify-center">
                 <button
@@ -564,7 +620,6 @@ function ChatModelPickerContent({
                   title={group.name}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSearchQuery('');
                     setActiveTabId(group.id);
                     setHoveredKey(null);
                     setKeyboardHighlightKey(null);
@@ -617,37 +672,9 @@ function ChatModelPickerContent({
         )}
       </div>
 
-      {/* Center Column: Global Search + Model List */}
+      {/* Center Column: Optional Runtime Switcher + Model List */}
       <div className={`flex min-w-0 flex-1 flex-col ${showRightColumn ? 'border-r border-[var(--line)]' : ''}`}>
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--line)] px-3.5">
-          <SearchIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setKeyboardHighlightKey(null);
-            }}
-            placeholder={t('input.modelPicker.searchPlaceholder')}
-            aria-label={t('input.modelPicker.searchPlaceholder')}
-            className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              aria-label={t('input.modelPicker.clearSearch')}
-              onClick={(e) => {
-                e.stopPropagation();
-                setSearchQuery('');
-                searchInputRef.current?.focus();
-              }}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--ink-subtle)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
-            >
-              <CloseIcon className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        {runtimeHeaderNode}
 
         <div
           ref={listRef}
@@ -655,7 +682,7 @@ function ChatModelPickerContent({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [overflow-anchor:none]"
         >
           {/* Minimal group kicker for provider clarity */}
-          {!isSearching && activeGroup && (
+          {activeGroup && (
             <div className="flex items-center justify-between gap-2 px-2.5 pb-1 pt-0.5">
               <span className="truncate text-xs font-semibold text-[var(--ink-subtle)]">
                 {activeGroup.name}
@@ -665,7 +692,7 @@ function ChatModelPickerContent({
           )}
 
           {/* Active group runtime/provider notice (loading / error / auth_required / protocol_outdated / empty) */}
-          {!isSearching && activeGroup?.notice && (
+          {activeGroup?.notice && (
             <div className="mb-1">{activeGroup.notice}</div>
           )}
 
@@ -680,7 +707,6 @@ function ChatModelPickerContent({
               );
               const isHighlighted = hoveredKey === key || keyboardHighlightKey === key;
               const showShortcut = index < QUICK_SHORTCUT_COUNT;
-              const showGroupHint = isSearching && groups.length > 1;
 
               return (
                 <div
@@ -723,12 +749,6 @@ function ChatModelPickerContent({
                     )}
                   </button>
 
-                  {showGroupHint && (
-                    <span className="max-w-[72px] shrink-0 truncate text-xs text-[var(--ink-subtle)]">
-                      {item.groupName}
-                    </span>
-                  )}
-
                   {showShortcut && (
                     <kbd
                       aria-hidden="true"
@@ -742,15 +762,8 @@ function ChatModelPickerContent({
             })}
           </div>
 
-          {/* Empty search state */}
-          {isSearching && visibleItems.length === 0 && (
-            <div className="px-2.5 py-6 text-center text-xs text-[var(--ink-muted)]">
-              {t('input.modelPicker.noMatches')}
-            </div>
-          )}
-
           {/* Expand / collapse secondary models when a provider has > 5 models */}
-          {!isSearching && activeGroup && (hiddenCount > 0 || (isGroupExpanded && activeGroup.models.length > DEFAULT_VISIBLE_MODEL_LIMIT)) && (
+          {activeGroup && (hiddenCount > 0 || (isGroupExpanded && activeGroup.models.length > DEFAULT_VISIBLE_MODEL_LIMIT)) && (
             <button
               type="button"
               onClick={(e) => {
@@ -792,7 +805,9 @@ function ChatModelPickerContent({
 
 export function ChatModelPickerPopover(props: ChatModelPickerPopoverProps) {
   const { open, onClose, anchorRef, inlinePreview = false } = props;
+  const [runtimeMenuOpen, setRuntimeMenuOpen] = useState(false);
   const dismissAndRestoreFocus = useCallback(() => {
+    setRuntimeMenuOpen(false);
     onClose();
     anchorRef.current?.focus({ preventScroll: true });
   }, [anchorRef, onClose]);
@@ -800,7 +815,13 @@ export function ChatModelPickerPopover(props: ChatModelPickerPopoverProps) {
   if (!open) return null;
 
   if (inlinePreview) {
-    return <ChatModelPickerContent {...props} />;
+    return (
+      <ChatModelPickerContent
+        {...props}
+        runtimeMenuOpen={runtimeMenuOpen}
+        onRuntimeMenuOpenChange={setRuntimeMenuOpen}
+      />
+    );
   }
 
   return (
@@ -811,10 +832,14 @@ export function ChatModelPickerPopover(props: ChatModelPickerPopoverProps) {
       placement="top-end"
       offset={8}
       maxHeight="min(384px, calc(100dvh - 24px))"
-      closeOnEscape={false}
+      closeOnEscape={!runtimeMenuOpen}
       unstyled
     >
-      <ChatModelPickerContent {...props} />
+      <ChatModelPickerContent
+        {...props}
+        runtimeMenuOpen={runtimeMenuOpen}
+        onRuntimeMenuOpenChange={setRuntimeMenuOpen}
+      />
     </Popover>
   );
 }
