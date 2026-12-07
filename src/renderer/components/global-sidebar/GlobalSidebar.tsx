@@ -61,6 +61,7 @@ import {
   CapabilitiesIcon,
   ChevronRightIcon,
   ComposeIcon,
+  ListFilterIcon,
   MoreIcon,
   PlusIcon,
   SearchIcon,
@@ -1873,7 +1874,7 @@ function WorkspaceTree({
             </button>
           </Tip>
         )}
-        <Tip label={tLauncher('workspaceCard.more')} position="bottom" align="end" disabled={viewMenuOpen}>
+        <Tip label={t('globalSidebar.workspaceViewOptions')} position="bottom" align="end" disabled={viewMenuOpen}>
           <button
             ref={viewMenuRef}
             type="button"
@@ -1881,7 +1882,7 @@ function WorkspaceTree({
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             aria-label={t('globalSidebar.workspaceViewOptions')}
           >
-            <MoreIcon className="h-3.5 w-3.5" />
+            <ListFilterIcon className="h-3.5 w-3.5" />
           </button>
         </Tip>
         <Popover

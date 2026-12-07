@@ -471,6 +471,14 @@ export const SlidersIcon = createAppIcon('sliders', (
     <circle cx="8.5" cy="13.75" r="2" />
   </>
 ));
+// Adapted from Lucide's standard `list-filter` (ISC license) onto the shared 20×20 grid.
+export const ListFilterIcon = createAppIcon('list-filter', (
+  <>
+    <path d="M3.5 5.5h13" />
+    <path d="M6 10h8" />
+    <path d="M8 14.5h4" />
+  </>
+));
 export const ZoomInIcon = createAppIcon('zoom-in', (
   <>
     <circle cx="8.75" cy="8.75" r="5" />

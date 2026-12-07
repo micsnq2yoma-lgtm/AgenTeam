@@ -46,7 +46,7 @@
     "settings": "Settings",
     "workspaces": "Teams",
     "workspaceSection": "Teams",
-    "workspaceViewOptions": "Team & agent filter",
+    "workspaceViewOptions": "Filter",
     "allSessions": "All agents",
     "favoriteSessions": "Favorites only",
     "showAutomationHistory": "Show automation history",
