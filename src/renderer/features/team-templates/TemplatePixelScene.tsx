@@ -1,13 +1,19 @@
 /**
  * Crisp pixel-art animated stage for built-in AgenTeam templates:
- *   - 'project-execution': Team Lead commanding at whiteboard + 3 agent desks below
- *   - 'advisory-team': 4 agents seated around a wooden roundtable discussing in turns
+ *   - 'project-execution': AgenTeam Lead commanding at whiteboard + 3 refined
+ *     agent workstations (Claude, GPT, Gemini) below
+ *   - 'advisory-team': 4 distinct brand pixel sprites (Claude, DeepSeek,
+ *     Gemini, GPT) seated around a wooden roundtable taking turns speaking
  *
+ * Shares sprite art & pixel aesthetics with `features/team-office/pixel/characters.ts`
+ * so the launcher cards and Agent Overview share one cohesive pixel world.
  * Supports light & dark themes, respects `prefers-reduced-motion`, and cleans up
  * all timers/observers on unmount.
  */
 
 import { memo, useEffect, useRef } from 'react';
+import { characterFrame, type Pixel, type PixelAction } from '@/features/team-office/pixel/characters';
+import type { ModelFamily } from '@/features/team-office/pixel/types';
 import type { TeamTemplateId } from './builtinTemplates';
 
 interface TemplatePixelSceneProps {
@@ -16,10 +22,12 @@ interface TemplatePixelSceneProps {
   className?: string;
 }
 
-const CANVAS_W = 128;
-const CANVAS_H = 76;
+// 256×152 preserves exact 128:76 (32:19) aspect ratio while giving 48×44 sprites
+// full 1:1 native pixel fidelity with zero downscaling blur.
+const CANVAS_W = 256;
+const CANVAS_H = 152;
 const TOTAL_FRAMES = 48;
-const ACTIVE_FRAME_MS = 95;
+const ACTIVE_FRAME_MS = 100;
 const IDLE_FRAME_MS = 280;
 
 interface ScenePalette {
@@ -33,95 +41,242 @@ interface ScenePalette {
   windowGlass: string;
   boardFrame: string;
   boardBg: string;
-  boardTray: string;
-  frameOuter: string;
-  frameInner: string;
   deskTop: string;
+  deskEdge: string;
   deskFront: string;
   deskLeg: string;
-  chair: string;
   monitorFrame: string;
   monitorScreen: string;
-  shadow: string;
-  routeDot: string;
-  bubbleBg: string;
-  bubbleBorder: string;
+  frameOuter: string;
+  frameInner: string;
   tableRim: string;
   tableTop: string;
-  tableHighlight: string;
-  tablePedestal: string;
-  tableFoot: string;
-  docBg: string;
-  centerIdleOuter: string;
+  tableHi: string;
+  tableLeg: string;
+  bubbleBg: string;
+  bubbleBorder: string;
+  bubbleDot: string;
+  packetLead: string;
+  potTerracotta: string;
+  leafDark: string;
+  leafLight: string;
 }
 
 function getPalette(dark: boolean, active: boolean): ScenePalette {
   if (dark) {
     return {
-      wall: active ? '#27231F' : '#23201D',
-      wallTrim: '#3C352E',
-      floorA: active ? '#201D1A' : '#1D1B18',
-      floorB: active ? '#26221E' : '#221F1C',
-      carpetOuter: active ? '#352B23' : '#2D2722',
-      carpetInner: active ? '#3E3228' : '#332C26',
-      windowFrame: '#4A4239',
-      windowGlass: '#263847',
-      boardFrame: '#6E5A44',
-      boardBg: '#192E28',
-      boardTray: '#534333',
-      frameOuter: '#4A4239',
-      frameInner: '#2F2A25',
-      deskTop: '#7D6D5D',
-      deskFront: '#38332E',
-      deskLeg: '#1C1917',
-      chair: '#524D47',
-      monitorFrame: '#18181B',
-      monitorScreen: active ? '#0F172A' : '#1E293B',
-      shadow: 'rgba(0,0,0,0.34)',
-      routeDot: 'rgba(232,126,90,0.42)',
-      bubbleBg: '#2F2B27',
-      bubbleBorder: '#575049',
-      tableRim: '#8C6542',
-      tableTop: '#A47952',
-      tableHighlight: '#BA8F68',
-      tablePedestal: '#5E442E',
-      tableFoot: '#473322',
-      docBg: '#D6D0C7',
-      centerIdleOuter: '#5C4A3A',
+      wall: active ? '#272320' : '#22201E',
+      wallTrim: '#35302B',
+      floorA: active ? '#2B2724' : '#252321',
+      floorB: active ? '#25211E' : '#211F1D',
+      carpetOuter: active ? '#3B2C24' : '#302A26',
+      carpetInner: active ? '#49362C' : '#37302B',
+      windowFrame: '#453F3A',
+      windowGlass: '#323E4D',
+      boardFrame: '#4E463F',
+      boardBg: '#1D2F2A',
+      deskTop: '#7B6148',
+      deskEdge: '#5D4734',
+      deskFront: '#473628',
+      deskLeg: '#33271D',
+      monitorFrame: '#161B24',
+      monitorScreen: '#1E293B',
+      frameOuter: '#4A433C',
+      frameInner: '#2A2724',
+      tableRim: '#5C432D',
+      tableTop: '#8A6748',
+      tableHi: '#A47D5B',
+      tableLeg: '#433020',
+      bubbleBg: '#2F2C29',
+      bubbleBorder: '#57504A',
+      bubbleDot: '#E8A88A',
+      packetLead: '#E8906C',
+      potTerracotta: '#9A543B',
+      leafDark: '#2F7D4E',
+      leafLight: '#49A96E',
     };
   }
+
   return {
-    wall: active ? '#F5EFE6' : '#F2EFEA',
-    wallTrim: '#DDD4C6',
-    floorA: active ? '#FAF7F1' : '#F7F5F0',
-    floorB: active ? '#F2ECE1' : '#EFECE6',
-    carpetOuter: active ? '#EFE1D4' : '#EAE4DC',
-    carpetInner: active ? '#F7EDE3' : '#F2EEE8',
-    windowFrame: '#DFD7CA',
-    windowGlass: '#E9F2F7',
-    boardFrame: '#8C765C',
-    boardBg: '#233B34',
-    boardTray: '#6E5A44',
-    frameOuter: '#D8CFC2',
-    frameInner: '#FAF8F4',
-    deskTop: '#C8B9A6',
-    deskFront: '#44403C',
-    deskLeg: '#292524',
-    chair: '#57534E',
-    monitorFrame: '#27272A',
-    monitorScreen: active ? '#1E293B' : '#334155',
-    shadow: 'rgba(60,48,36,0.16)',
-    routeDot: 'rgba(200,103,71,0.28)',
+    wall: active ? '#F5F0E7' : '#F2EFEA',
+    wallTrim: '#E2DACD',
+    floorA: active ? '#FBF9F4' : '#F7F5F1',
+    floorB: active ? '#F3EEE5' : '#EFECE6',
+    carpetOuter: active ? '#F0DFD0' : '#E7E3DC',
+    carpetInner: active ? '#F7ECE2' : '#EFECE6',
+    windowFrame: '#D6CEC2',
+    windowGlass: '#DCEAF8',
+    boardFrame: '#8E7861',
+    boardBg: '#274038',
+    deskTop: '#C9A882',
+    deskEdge: '#AE8B66',
+    deskFront: '#967452',
+    deskLeg: '#71563B',
+    monitorFrame: '#29303D',
+    monitorScreen: '#1E293B',
+    frameOuter: '#C9BFA9',
+    frameInner: '#FCFBF8',
+    tableRim: '#8C6744',
+    tableTop: '#C69F76',
+    tableHi: '#DAB790',
+    tableLeg: '#6E4F33',
     bubbleBg: '#FFFFFF',
-    bubbleBorder: '#D6CEC2',
-    tableRim: '#B5885E',
-    tableTop: '#CDA074',
-    tableHighlight: '#DDB48B',
-    tablePedestal: '#7C5D41',
-    tableFoot: '#644931',
-    docBg: '#FAF8F4',
-    centerIdleOuter: '#E7D5C0',
+    bubbleBorder: '#C7BFB2',
+    bubbleDot: '#C86747',
+    packetLead: '#D97757',
+    potTerracotta: '#BD6949',
+    leafDark: '#3E8E5A',
+    leafLight: '#5DB87B',
   };
+}
+
+/**
+ * Classic black-and-white OpenAI / GPT pixel sprite with six-petal blossom knot
+ * emblem on the same 48×44 integer grid and animation cadence as `characters.ts`.
+ */
+function gptSpriteFrame(action: PixelAction, frame: number): Pixel[] {
+  const f = ((Math.floor(frame) % 4) + 4) % 4;
+  const p = f % 2;
+  const bob = action === 'delivering' ? [0, -1, -2, -1][f] : action === 'working' ? -p : f === 2 ? -1 : 0;
+  const ink = '#14181F';
+  const body = '#F7F9FC';
+  const shade = '#DCE3EC';
+  const hi = '#FFFFFF';
+  const knot = '#181D26';
+  const teal = '#10A37F';
+  const pixels: Pixel[] = [];
+  const r = (x: number, y: number, w: number, h: number, color: string) => {
+    pixels.push([x, y + bob, w, h, color]);
+  };
+
+  // Rounded crisp monochrome capsule head/body (classic OpenAI black & white aesthetic)
+  r(16, 7, 16, 1, ink);
+  r(13, 8, 22, 1, ink);
+  r(11, 9, 26, 2, ink);
+  r(10, 11, 28, 19, ink);
+  r(11, 30, 26, 2, ink);
+  r(13, 32, 22, 1, ink);
+  r(16, 33, 16, 1, ink);
+
+  // Inner white body + top highlight + bottom subtle shading
+  r(16, 8, 16, 1, hi);
+  r(13, 9, 22, 2, hi);
+  r(12, 11, 24, 18, body);
+  r(11, 12, 26, 16, body);
+  r(12, 27, 24, 3, shade);
+  r(14, 30, 20, 2, shade);
+  r(16, 32, 16, 1, shade);
+
+  // Six-petal OpenAI blossom knot crest on forehead
+  const knotRows = [
+    '..kk..kk..',
+    '.k..kk..k.',
+    'k.k.tt.k.k',
+    '.k..kk..k.',
+    '..kk..kk..',
+  ];
+  const knotPalette: Record<string, string> = {
+    k: knot,
+    t: f % 2 === 0 ? teal : '#22C59E',
+  };
+  knotRows.forEach((row, j) => {
+    [...row].forEach((ch, i) => {
+      if (knotPalette[ch]) r(19 + i, 10 + j, 1, 1, knotPalette[ch]);
+    });
+  });
+
+  // Dark visor-band / expressive eyes matching characters.ts charm
+  r(14, 18, 20, 9, ink);
+  r(15, 19, 18, 7, '#1F2633');
+  if (action === 'idle' && f === 3) {
+    r(18, 22, 3, 1, hi);
+    r(27, 22, 3, 1, hi);
+  } else if (action === 'delivering') {
+    r(19, 21, 1, 1, hi); r(18, 22, 1, 1, hi); r(20, 22, 1, 1, hi);
+    r(28, 21, 1, 1, hi); r(27, 22, 1, 1, hi); r(29, 22, 1, 1, hi);
+    r(23, 24, 2, 1, teal);
+  } else {
+    r(19, 21, 2, 3, hi);
+    r(27, 21, 2, 3, hi);
+    r(23, 24, 2, 1, '#94A3B8');
+  }
+
+  // Little monochrome shoes & animated arms
+  r(15, 34, 6, 4, ink);
+  r(27, 34, 6, 4, ink);
+  r(16, 34, 4, 3, '#2B3340');
+  r(28, 34, 4, 3, '#2B3340');
+  r(7, 22 + (action === 'working' ? p : 0), 3, 4, ink);
+  r(8, 23 + (action === 'working' ? p : 0), 2, 2, body);
+  r(38, 22 + (action === 'delivering' ? -2 * p : action === 'working' ? 1 - p : 0), 3, 4, ink);
+  r(38, 23 + (action === 'delivering' ? -2 * p : action === 'working' ? 1 - p : 0), 2, 2, body);
+
+  return pixels;
+}
+
+function drawPixels(
+  ctx: CanvasRenderingContext2D,
+  pixels: readonly Pixel[],
+  ox: number,
+  oy: number,
+): void {
+  const rx = Math.round(ox);
+  const ry = Math.round(oy);
+  for (let i = 0; i < pixels.length; i++) {
+    const [x, y, w, h, color] = pixels[i];
+    ctx.fillStyle = color;
+    ctx.fillRect(rx + x, ry + y, w, h);
+  }
+}
+
+function drawSprite(
+  ctx: CanvasRenderingContext2D,
+  kind: ModelFamily | 'gpt',
+  action: PixelAction,
+  animFrame: number,
+  ox: number,
+  oy: number,
+): void {
+  const pixels = kind === 'gpt'
+    ? gptSpriteFrame(action, animFrame)
+    : characterFrame(kind, action, animFrame, false);
+  drawPixels(ctx, pixels, ox, oy);
+}
+
+function drawSpeechBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  p: ScenePalette,
+  accentColor: string,
+  dotStep: number,
+  tailSide: 'left' | 'right' | 'center' = 'center',
+): void {
+  const bx = Math.round(x);
+  const by = Math.round(y);
+  const bw = 20;
+  const bh = 11;
+  ctx.fillStyle = p.bubbleBorder;
+  ctx.fillRect(bx + 1, by, bw - 2, 1);
+  ctx.fillRect(bx + 1, by + bh - 1, bw - 2, 1);
+  ctx.fillRect(bx, by + 1, 1, bh - 2);
+  ctx.fillRect(bx + bw - 1, by + 1, 1, bh - 2);
+  ctx.fillStyle = p.bubbleBg;
+  ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+
+  // Tail
+  const tx = tailSide === 'left' ? bx + 4 : tailSide === 'right' ? bx + bw - 7 : bx + 8;
+  ctx.fillStyle = p.bubbleBorder;
+  ctx.fillRect(tx, by + bh, 3, 2);
+  ctx.fillStyle = p.bubbleBg;
+  ctx.fillRect(tx + 1, by + bh - 1, 2, 2);
+
+  // 3 animated typing dots
+  for (let i = 0; i < 3; i++) {
+    const activeDot = i === dotStep % 3;
+    ctx.fillStyle = activeDot ? accentColor : p.bubbleBorder;
+    ctx.fillRect(bx + 4 + i * 5, by + (activeDot ? 4 : 5), 2, 2);
+  }
 }
 
 function renderExecutionScene(
@@ -137,153 +292,124 @@ function renderExecutionScene(
   };
 
   const t = frame / TOTAL_FRAMES;
+  const animStep = Math.floor(frame / 3) % 4;
 
-  // Studio wall & checkered floor
-  px(0, 0, CANVAS_W, 28, p.wall);
-  px(0, 28, CANVAS_W, 2, p.wallTrim);
-  for (let y = 30; y < CANVAS_H; y += 6) {
-    for (let x = 0; x < CANVAS_W; x += 6) {
-      const alt = ((x / 6) + (y / 6)) % 2 === 0;
-      px(x, y, 6, 6, alt ? p.floorA : p.floorB);
+  // Wall & checkered floor
+  px(0, 0, CANVAS_W, 44, p.wall);
+  px(0, 44, CANVAS_W, 3, p.wallTrim);
+  for (let y = 47; y < CANVAS_H; y += 12) {
+    for (let x = 0; x < CANVAS_W; x += 12) {
+      const alt = ((x / 12) + ((y - 47) / 12)) % 2 === 0;
+      px(x, y, 12, 12, alt ? p.floorA : p.floorB);
     }
   }
 
-  // Left window
-  px(6, 5, 16, 13, p.windowFrame);
-  px(7, 6, 14, 11, p.windowGlass);
-  px(13, 6, 2, 11, p.windowFrame);
-  px(7, 11, 14, 1, p.windowFrame);
+  // Left sunlit window
+  px(14, 8, 30, 24, p.windowFrame);
+  px(16, 10, 12, 9, p.windowGlass);
+  px(30, 10, 12, 9, p.windowGlass);
+  px(16, 21, 12, 9, p.windowGlass);
+  px(30, 21, 12, 9, p.windowGlass);
 
-  // Right wall plant
-  px(112, 20, 6, 6, '#C87D55');
-  px(111, 19, 8, 2, '#B66B44');
-  px(113, 14, 4, 5, '#4A9E62');
-  px(111, 16, 3, 3, '#3D8853');
-  px(116, 15, 3, 4, '#5CB474');
+  // Command whiteboard / task board
+  px(76, 6, 104, 34, p.boardFrame);
+  px(79, 9, 98, 28, p.boardBg);
+  // Task rows on board
+  px(85, 14, 30, 3, '#E8906C');
+  px(85, 20, 44, 2, '#94A3B8');
+  px(85, 26, 26, 2, '#64748B');
+  // Animated kanban progress chips
+  const chipCols = ['#22C55E', '#38BDF8', '#F59E0B'];
+  chipCols.forEach((col, i) => {
+    const lit = (Math.floor(frame / 6) + i) % 3 === 0;
+    px(142 + i * 11, 14, 8, 5, lit ? col : dark ? '#334155' : '#3C5A4F');
+  });
+  px(142, 23, 28, 2, '#4ADE80');
+  px(142, 28, 20, 2, '#60A5FA');
 
-  // Command Whiteboard
-  px(38, 4, 52, 20, p.boardFrame);
-  px(39, 5, 50, 18, p.boardBg);
-  const step = Math.floor(t * 6);
-  px(43, 8, 16, 2, '#E9E2D0');
-  px(43, 12, 22, 2, '#9EC5B3');
-  px(43, 16, 14, 2, '#9EC5B3');
-  px(70, 8, 4, 3, step >= 1 ? '#4ADE80' : '#F59E0B');
-  px(76, 8, 4, 3, step >= 3 ? '#4ADE80' : '#F59E0B');
-  px(82, 8, 4, 3, step >= 5 ? '#4ADE80' : '#F59E0B');
-  px(41, 23, 46, 1, p.boardTray);
+  // Potted office plant (positioned left of top-right radio circle)
+  px(196, 33, 12, 11, p.potTerracotta);
+  px(195, 31, 14, 3, '#A25338');
+  px(198, 22, 8, 9, p.leafDark);
+  px(194, 25, 5, 6, p.leafLight);
+  px(205, 24, 5, 6, p.leafLight);
+  px(200, 18, 4, 5, p.leafLight);
 
-  // Lead platform rug
-  px(49, 29, 30, 8, p.carpetOuter);
-  px(50, 30, 28, 6, p.carpetInner);
+  // Carpet beneath commander
+  px(88, 56, 80, 20, p.carpetOuter);
+  px(92, 59, 72, 14, p.carpetInner);
 
-  // Team Lead commanding with baton
-  const leadBob = Math.sin(t * Math.PI * 4) > 0.4 ? -1 : 0;
-  const lx = 60;
-  const ly = 19 + leadBob;
-  px(59, 34, 10, 2, p.shadow);
-  px(lx + 1, ly + 8, 6, 6, '#C86747');
-  px(lx + 3, ly + 8, 2, 5, '#FDFCF9');
-  px(lx + 2, ly + 14, 2, 2, '#3A3530');
-  px(lx + 5, ly + 14, 2, 2, '#3A3530');
-  px(lx, ly + 1, 8, 7, '#F3C5A2');
-  px(lx, ly, 8, 2, '#3B2F2A');
-  px(lx + 2, ly + 4, 1, 2, '#241E1B');
-  px(lx + 5, ly + 4, 1, 2, '#241E1B');
-
-  const wave = Math.round(Math.sin(t * Math.PI * 4) * 2);
-  px(lx + 7, ly + 8 - Math.max(0, wave), 3, 2, '#C86747');
-  px(lx + 9, ly + 6 - wave, 2, 1, '#EAB308');
-  px(lx + 11, ly + 5 - wave, 2, 1, '#FACC15');
-  if (active && frame % 7 < 4) {
-    px(lx + 3, ly - 4, 2, 2, '#F59E0B');
-    px(lx + 2, ly - 3, 4, 1, '#FDE047');
-  }
-
-  // Flying command packets from Lead -> 3 desks
-  const desks: ReadonlyArray<{ x: number; kind: 'claude' | 'gemini' | 'deepseek' }> = [
-    { x: 18, kind: 'claude' },
-    { x: 56, kind: 'gemini' },
-    { x: 94, kind: 'deepseek' },
-  ];
-
-  desks.forEach((d, idx) => {
-    const startX = 64;
-    const startY = 35;
-    const endX = d.x + 8;
-    const endY = 50;
-    for (let s = 1; s <= 5; s++) {
-      const f = s / 6;
-      px(startX + (endX - startX) * f, startY + (endY - startY) * f, 1, 1, p.routeDot);
+  // Dotted dispatch paths from lead to 3 agent desks
+  const targets = [46, 128, 210];
+  targets.forEach((tx, idx) => {
+    const steps = 6;
+    for (let s = 1; s < steps; s++) {
+      const f = s / steps;
+      const sx = 128 + (tx - 128) * f;
+      const sy = 64 + (86 - 64) * f;
+      px(sx - 1, sy, 2, 2, p.wallTrim);
     }
+    // Traveling task packet
     const phase = (t * 2 + idx * 0.33) % 1;
-    if (active && phase < 0.65) {
-      const f = phase / 0.65;
-      const sx = startX + (endX - startX) * f;
-      const sy = startY + (endY - startY) * f - Math.sin(f * Math.PI) * 3;
-      px(sx - 1, sy - 1, 3, 3, '#F59E0B');
-      px(sx, sy, 1, 1, '#FFFBEB');
-    }
+    const kx = 128 + (tx - 128) * phase;
+    const ky = 64 + (86 - 64) * phase;
+    const packetColor = idx === 0 ? '#D77757' : idx === 1 ? '#10A37F' : '#4387F7';
+    px(kx - 2, ky - 2, 4, 4, packetColor);
+    px(kx - 1, ky - 1, 2, 2, '#FFFFFF');
   });
 
-  // 3 executor agents at desks
-  desks.forEach((d, idx) => {
-    const dx = d.x;
-    const dy = 48;
-    const typing = (frame + idx * 3) % 4 < 2;
-    const donePulse = (t + idx * 0.33) % 1 > 0.72;
+  // AgenTeam Lead coordinator sprite (clean commanding stance in front of board)
+  drawSprite(ctx, 'assistant', 'idle', animStep, 104, 24);
 
-    px(dx + 4, dy + 1, 8, 9, p.chair);
-    const bob = typing ? 0 : 1;
-    if (d.kind === 'claude') {
-      px(dx + 4, dy + 1 + bob, 8, 7, '#D97757');
-      px(dx + 5, dy + 2 + bob, 6, 4, '#E89578');
-      px(dx + 5, dy + 4 + bob, 1, 1, '#292524');
-      px(dx + 10, dy + 4 + bob, 1, 1, '#292524');
-    } else if (d.kind === 'gemini') {
-      px(dx + 4, dy + 1 + bob, 8, 7, '#4285F4');
-      px(dx + 6, dy + bob, 4, 2, '#EA4335');
-      px(dx + 3, dy + 3 + bob, 2, 2, '#FBBC04');
-      px(dx + 11, dy + 3 + bob, 2, 2, '#34A853');
-      px(dx + 6, dy + 4 + bob, 1, 1, '#1E293B');
-      px(dx + 9, dy + 4 + bob, 1, 1, '#1E293B');
-    } else {
-      px(dx + 3, dy + 2 + bob, 10, 6, '#3B66F5');
-      px(dx + 5, dy + 5 + bob, 6, 3, '#DBEAFE');
-      px(dx + 12, dy + 1 + bob, 2, 3, '#2563EB');
-      px(dx + 5, dy + 4 + bob, 1, 1, '#0F172A');
-      if (active && typing) {
-        px(dx + 7, dy - 1, 1, 2, '#93C5FD');
-        px(dx + 6, dy - 2, 3, 1, '#93C5FD');
-      }
-    }
+  // Bottom 3 agent workstations: Claude, GPT (OpenAI), Gemini
+  const stations: Array<{ x: number; kind: ModelFamily | 'gpt'; accent: string; codeColor: string }> = [
+    { x: 22, kind: 'claude', accent: '#D77757', codeColor: '#FDBA74' },
+    { x: 104, kind: 'gpt', accent: '#10A37F', codeColor: '#6EE7B7' },
+    { x: 186, kind: 'gemini', accent: '#4387F7', codeColor: '#93C5FD' },
+  ];
 
-    // Desk
-    px(dx, dy + 9, 16, 4, p.deskTop);
-    px(dx, dy + 13, 16, 5, p.deskFront);
-    px(dx + 1, dy + 18, 2, 3, p.deskLeg);
-    px(dx + 13, dy + 18, 2, 3, p.deskLeg);
+  stations.forEach((st, idx) => {
+    // Refined 48×44 sprite seated cleanly behind workstation (desk provides laptop/monitor)
+    const bobOffset = active && ((frame + idx * 4) % 8 < 4) ? -1 : 0;
+    drawSprite(ctx, st.kind, 'idle', (animStep + idx) % 4, st.x, 79 + bobOffset);
 
-    // Monitor with scrolling code lines
-    px(dx + 3, dy + 6, 9, 6, p.monitorFrame);
-    px(dx + 4, dy + 7, 7, 4, p.monitorScreen);
-    if (active) {
-      px(dx + 5, dy + 8, typing ? 5 : 3, 1, '#38BDF8');
-      px(dx + 5, dy + 10, typing ? 3 : 5, 1, '#4ADE80');
-    }
+    // Wooden desk overlapping sprite feet (same seated baseline convention as team-office)
+    const dx = st.x - 6;
+    const dy = 114;
+    px(dx, dy, 60, 7, p.deskTop);
+    px(dx, dy + 7, 60, 2, p.deskEdge);
+    px(dx + 2, dy + 9, 56, 13, p.deskFront);
+    px(dx + 3, dy + 22, 5, 7, p.deskLeg);
+    px(dx + 52, dy + 22, 5, 7, p.deskLeg);
 
-    // Desk LED
-    px(dx + 7, dy + 15, 2, 2, donePulse ? '#22C55E' : '#F59E0B');
+    // Compact angled workstation monitor on right side of desk (never obscures sprite face)
+    const mx = dx + 38;
+    const my = dy - 9;
+    px(mx, my, 18, 13, p.monitorFrame);
+    px(mx + 2, my + 2, 14, 9, p.monitorScreen);
+    px(mx + 7, my + 13, 4, 2, p.monitorFrame);
+    px(mx + 5, my + 15, 8, 1, p.monitorFrame);
+    // Animated typing code lines on monitor
+    const lineW = 4 + ((frame + idx * 5) % 8);
+    px(mx + 4, my + 4, lineW, 2, st.codeColor);
+    px(mx + 4, my + 7, 5 + ((frame + idx * 3) % 6), 2, st.accent);
 
-    // Done checkmark bubble
-    if (active && donePulse) {
-      px(dx + 11, dy - 5, 7, 6, p.bubbleBg);
-      px(dx + 11, dy - 5, 7, 1, dark ? '#166534' : '#BBF7D0');
-      px(dx + 11, dy, 7, 1, dark ? '#166534' : '#BBF7D0');
-      px(dx + 13, dy - 2, 1, 1, '#22C55E');
-      px(dx + 14, dy - 1, 1, 1, '#22C55E');
-      px(dx + 15, dy - 2, 1, 1, '#22C55E');
-      px(dx + 16, dy - 3, 1, 1, '#22C55E');
+    // Keyboard & coffee mug on desk
+    px(dx + 14, dy + 2, 18, 3, dark ? '#334155' : '#E5E7EB');
+    px(dx + 5, dy + 1, 5, 4, st.accent);
+    px(dx + 6, dy + 2, 3, 2, '#FFFFFF');
+
+    // Delivery checkmark badge on active completion pulse
+    if (idx === 2 && ((frame + 10) % 24 < 10)) {
+      px(st.x + 36, 72, 14, 11, p.bubbleBg);
+      px(st.x + 36, 72, 14, 1, dark ? '#166534' : '#86EFAC');
+      px(st.x + 36, 82, 14, 1, dark ? '#166534' : '#86EFAC');
+      px(st.x + 36, 72, 1, 11, dark ? '#166534' : '#86EFAC');
+      px(st.x + 49, 72, 1, 11, dark ? '#166534' : '#86EFAC');
+      px(st.x + 40, 77, 2, 2, '#22C55E');
+      px(st.x + 42, 79, 2, 2, '#22C55E');
+      px(st.x + 44, 77, 2, 2, '#22C55E');
+      px(st.x + 46, 75, 2, 2, '#22C55E');
     }
   });
 }
@@ -300,142 +426,112 @@ function renderRoundtableScene(
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   };
 
-  const t = frame / TOTAL_FRAMES;
+  const animStep = Math.floor(frame / 3) % 4;
+  // Active speaker rotates smoothly around the 4 advisors: 0=Claude, 1=Gemini, 2=GPT, 3=DeepSeek
+  const speaker = Math.floor(frame / 12) % 4;
+  const subProgress = (frame % 12) / 12;
 
-  // Conference room wall & checkered floor
-  px(0, 0, CANVAS_W, 20, p.wall);
-  px(0, 20, CANVAS_W, 2, p.wallTrim);
-  for (let y = 22; y < CANVAS_H; y += 6) {
-    for (let x = 0; x < CANVAS_W; x += 6) {
-      const alt = ((x / 6) + (y / 6)) % 2 === 0;
-      px(x, y, 6, 6, alt ? p.floorA : p.floorB);
+  // Conference room wall & warm checkered floor
+  px(0, 0, CANVAS_W, 38, p.wall);
+  px(0, 38, CANVAS_W, 3, p.wallTrim);
+  for (let y = 41; y < CANVAS_H; y += 12) {
+    for (let x = 0; x < CANVAS_W; x += 12) {
+      const alt = ((x / 12) + ((y - 41) / 12)) % 2 === 0;
+      px(x, y, 12, 12, alt ? p.floorA : p.floorB);
     }
   }
 
-  // Rug under roundtable
-  px(36, 28, 56, 38, p.carpetOuter);
-  px(32, 33, 64, 28, p.carpetOuter);
-  px(40, 31, 48, 32, p.carpetInner);
+  // Left & mid-right framed wall art (kept clear of top-right selection badge)
+  px(16, 8, 34, 21, p.frameOuter);
+  px(18, 10, 30, 17, p.frameInner);
+  px(22, 14, 18, 3, '#D77757');
+  px(22, 19, 12, 3, '#94A3B8');
+  px(38, 19, 6, 4, '#10A37F');
 
-  // Decorative wall frames
-  px(10, 5, 18, 11, p.frameOuter);
-  px(11, 6, 16, 9, p.frameInner);
-  px(13, 8, 12, 2, '#C86747');
-  px(13, 11, 8, 2, '#94A3B8');
+  px(168, 8, 34, 21, p.frameOuter);
+  px(170, 10, 30, 17, p.frameInner);
+  px(174, 14, 7, 9, '#4387F7');
+  px(183, 16, 7, 7, '#4D8FE8');
+  px(192, 13, 4, 10, '#F6CF52');
 
-  px(82, 5, 18, 11, p.frameOuter);
-  px(83, 6, 16, 9, p.frameInner);
-  px(85, 8, 5, 5, '#4285F4');
-  px(92, 9, 5, 4, '#22C55E');
+  // Large rounded warm rug beneath the roundtable
+  px(52, 50, 152, 86, p.carpetOuter);
+  px(44, 58, 168, 70, p.carpetOuter);
+  px(58, 56, 140, 74, p.carpetInner);
+  px(50, 64, 156, 58, p.carpetInner);
 
-  // 4-phase clockwise speaking turns + central consensus flash
-  const speaker = Math.floor(t * 4) % 4;
-  const sub = (t * 4) % 1;
-  const consensus = active && frame % 14 >= 10;
+  const speakerHop = [0, -1, -2, -1][animStep];
 
-  const drawAdvisor = (
-    x: number,
-    y: number,
-    kind: 'claude' | 'gemini' | 'openai' | 'deepseek',
-    speaking: boolean,
-  ) => {
-    const bob = speaking && frame % 4 < 2 ? -1 : 0;
-    const yy = y + bob;
-    px(x + 1, y + 12, 10, 2, p.shadow);
-    px(x + 2, yy + 8, 8, 4, p.chair);
-    if (kind === 'claude') {
-      px(x + 1, yy + 1, 10, 8, '#D97757');
-      px(x + 3, yy + 2, 6, 5, '#F2B299');
-      px(x + 3, yy + 4, 1, 2, '#292524');
-      px(x + 8, yy + 4, 1, 2, '#292524');
-    } else if (kind === 'gemini') {
-      px(x + 1, yy + 1, 10, 8, '#4285F4');
-      px(x + 4, yy, 4, 2, '#EA4335');
-      px(x, yy + 4, 2, 2, '#FBBC04');
-      px(x + 10, yy + 4, 2, 2, '#34A853');
-      px(x + 4, yy + 4, 1, 2, '#0F172A');
-      px(x + 7, yy + 4, 1, 2, '#0F172A');
-    } else if (kind === 'openai') {
-      px(x + 1, yy + 1, 10, 8, '#27272A');
-      px(x + 3, yy + 2, 6, 5, '#F4F4F5');
-      px(x + 4, yy + 4, 1, 2, '#18181B');
-      px(x + 7, yy + 4, 1, 2, '#18181B');
-    } else {
-      px(x + 1, yy + 2, 10, 7, '#3B66F5');
-      px(x + 3, yy + 5, 6, 4, '#DBEAFE');
-      px(x + 4, yy + 4, 1, 2, '#0F172A');
-      px(x + 7, yy + 4, 1, 2, '#0F172A');
-    }
+  // North advisor: Claude (warm coral 4-legged pixel sprite, behind table north edge)
+  drawSprite(ctx, 'claude', 'idle', animStep, 104, 27 + (speaker === 0 ? speakerHop : 0));
 
-    if (active && speaking) {
-      const bx = x + 1;
-      const by = yy - 10;
-      px(bx, by, 12, 7, p.bubbleBg);
-      px(bx + 1, by - 1, 10, 1, p.bubbleBorder);
-      px(bx + 1, by + 7, 10, 1, p.bubbleBorder);
-      px(bx - 1, by + 1, 1, 5, p.bubbleBorder);
-      px(bx + 12, by + 1, 1, 5, p.bubbleBorder);
-      px(bx + 4, by + 8, 2, 1, p.bubbleBg);
-      if (sub < 0.55) {
-        const dotCount = 1 + (frame % 3);
-        for (let d = 0; d < dotCount; d++) {
-          px(bx + 2 + d * 3, by + 3, 2, 2, '#C86747');
-        }
-      } else {
-        px(bx + 5, by + 1, 2, 3, '#F59E0B');
-        px(bx + 4, by + 2, 4, 2, '#FACC15');
-        px(bx + 5, by + 5, 2, 1, '#78716C');
-      }
-    }
-  };
+  // West advisor: DeepSeek (spouting blue whale pixel sprite)
+  drawSprite(ctx, 'deepseek', 'idle', (animStep + 1) % 4, 30, 62 + (speaker === 3 ? speakerHop : 0));
 
-  drawAdvisor(58, 16, 'claude', speaker === 0);
-  drawAdvisor(22, 36, 'deepseek', speaker === 3);
-  drawAdvisor(94, 36, 'gemini', speaker === 1);
+  // East advisor: Gemini (4-color Google concave star pixel sprite)
+  drawSprite(ctx, 'gemini', 'idle', (animStep + 2) % 4, 178, 62 + (speaker === 1 ? speakerHop : 0));
 
-  // Wooden pixel roundtable
-  px(44, 53, 40, 6, p.shadow);
-  px(58, 52, 12, 6, p.tablePedestal);
-  px(55, 57, 18, 2, p.tableFoot);
-  px(46, 33, 36, 20, p.tableRim);
-  px(42, 36, 44, 14, p.tableRim);
-  px(47, 34, 34, 17, p.tableTop);
-  px(44, 37, 40, 11, p.tableTop);
-  px(49, 35, 30, 2, p.tableHighlight);
+  // Central octagonal wooden roundtable
+  const tx = 84;
+  const ty = 66;
+  const tw = 88;
+  const th = 44;
+  // Table shadow
+  px(tx + 8, ty + th, tw - 16, 5, dark ? '#1B1815' : '#DDD4C6');
+  // Rim & top wood surface
+  px(tx + 8, ty, tw - 16, th, p.tableRim);
+  px(tx + 2, ty + 6, tw - 4, th - 12, p.tableRim);
+  px(tx, ty + 11, tw, th - 22, p.tableRim);
+  px(tx + 10, ty + 3, tw - 20, th - 6, p.tableTop);
+  px(tx + 4, ty + 8, tw - 8, th - 16, p.tableTop);
+  px(tx + 2, ty + 13, tw - 4, th - 26, p.tableTop);
+  // Subtle wood grain highlight on top edge
+  px(tx + 14, ty + 5, tw - 28, 3, p.tableHi);
+  px(tx + 12, ty + 10, 18, 2, p.tableHi);
+  // Table legs peeking underneath
+  px(tx + 14, ty + th - 2, 6, 7, p.tableLeg);
+  px(tx + tw - 20, ty + th - 2, 6, 7, p.tableLeg);
 
-  // Table documents
-  px(48, 41, 6, 4, p.docBg);
-  px(49, 42, 4, 1, '#94A3B8');
-  px(74, 41, 6, 4, p.docBg);
-  px(75, 42, 4, 1, '#94A3B8');
+  // Discussion artifacts on the table: notes & central glowing consensus hub
+  px(tx + 14, ty + 18, 12, 8, '#FAF7F0');
+  px(tx + 16, ty + 20, 7, 2, '#94A3B8');
+  px(tx + tw - 26, ty + 18, 12, 8, '#FAF7F0');
+  px(tx + tw - 24, ty + 20, 7, 2, '#94A3B8');
 
-  // Central consensus beacon
-  if (consensus) {
-    px(60, 39, 8, 6, '#FEF3C7');
-    px(61, 38, 6, 8, '#FDE68A');
-    px(62, 40, 4, 4, '#F59E0B');
-    px(63, 41, 2, 2, '#FFFBEB');
+  // Center crystal / consensus beacon pulsing in speaker's brand color
+  const speakerColors = ['#D77757', '#4387F7', '#10A37F', '#4D8FE8'];
+  const activeColor = speakerColors[speaker];
+  px(122, 82, 12, 12, dark ? '#3B3027' : '#A67C55');
+  px(124, 84, 8, 8, activeColor);
+  px(126, 86, 4, 4, '#FFFFFF');
+
+  // Traveling idea spark from current speaker to center beacon
+  const speakerOrigins: ReadonlyArray<readonly [number, number]> = [
+    [128, 62],  // Claude (North)
+    [182, 88],  // Gemini (East)
+    [128, 114], // GPT (South)
+    [74, 88],   // DeepSeek (West)
+  ];
+  const [ox, oy] = speakerOrigins[speaker];
+  const sx = ox + (128 - ox) * subProgress;
+  const sy = oy + (88 - oy) * subProgress;
+  px(sx - 2, sy - 2, 5, 5, activeColor);
+  px(sx - 1, sy - 1, 3, 3, '#FFFFFF');
+
+  // South advisor: GPT / OpenAI (classic black-and-white 6-petal knot sprite, in front of south edge)
+  drawSprite(ctx, 'gpt', speaker === 2 ? 'delivering' : 'idle', (animStep + 3) % 4, 104, 102);
+
+  // Crisp speech bubble next to active speaker
+  const dotStep = Math.floor(frame / 3) % 3;
+  if (speaker === 0) {
+    drawSpeechBubble(ctx, 146, 26, p, '#D77757', dotStep, 'left');
+  } else if (speaker === 1) {
+    drawSpeechBubble(ctx, 192, 46, p, '#4387F7', dotStep, 'center');
+  } else if (speaker === 2) {
+    drawSpeechBubble(ctx, 149, 108, p, '#10A37F', dotStep, 'left');
   } else {
-    px(61, 40, 6, 4, p.centerIdleOuter);
-    px(62, 41, 4, 2, '#C86747');
+    drawSpeechBubble(ctx, 20, 46, p, '#4D8FE8', dotStep, 'right');
   }
-
-  // Idea spark traveling from speaker toward center
-  if (active && sub > 0.3 && sub < 0.85) {
-    const origins: ReadonlyArray<readonly [number, number]> = [
-      [64, 28],
-      [94, 42],
-      [64, 60],
-      [34, 42],
-    ];
-    const [ox, oy] = origins[speaker];
-    const progress = (sub - 0.3) / 0.55;
-    const sx = ox + (64 - ox) * progress;
-    const sy = oy + (42 - oy) * progress;
-    px(sx - 1, sy - 1, 2, 2, '#F59E0B');
-  }
-
-  drawAdvisor(58, 56, 'openai', speaker === 2);
 }
 
 export const TemplatePixelScene = memo(function TemplatePixelScene({
