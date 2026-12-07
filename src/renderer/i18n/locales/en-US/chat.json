@@ -48,9 +48,6 @@
       "max": "Max"
     },
     "modelPicker": {
-      "searchPlaceholder": "Search models…",
-      "clearSearch": "Clear search",
-      "noMatches": "No matching models",
       "showMore": "Show more",
       "showLess": "Show less",
       "providersRail": "Model providers"

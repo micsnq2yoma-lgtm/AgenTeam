@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -111,29 +111,38 @@ describe('Launcher runtime display', () => {
     setup();
   });
 
+  async function openModelPickerIfClosed() {
+    if (!document.querySelector('[data-model-picker-panel]')) {
+      fireEvent.click(await screen.findByTitle('Switch model'));
+    }
+  }
+  async function findRuntimeTriggerInPicker(pattern: RegExp) {
+    await openModelPickerIfClosed();
+    return screen.findByTitle(pattern);
+  }
   async function pickCodexModel() {
-    fireEvent.click(await screen.findByTitle('Switch model'));
+    await openModelPickerIfClosed();
     fireEvent.click(await screen.findByRole('button', { name: 'Codex (订阅)' }));
     fireEvent.click(await screen.findByText('Codex One'));
   }
   async function pickDeepseekModel() {
-    fireEvent.click(await screen.findByTitle('Switch model'));
+    await openModelPickerIfClosed();
     const group = screen.queryByText('DeepSeek V4 Pro') ?? (fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek' })), await screen.findByText('DeepSeek V4 Pro'));
     fireEvent.click(group);
   }
 
   it('L1/L2: a Codex model shows the real executor with a single toast, keeps the saved preference, and returns on an ordinary model', async () => {
     renderLauncher();
-    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+    await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
     await pickCodexModel();
-    expect(await screen.findByTitle(/Runtime: .*Codex/)).toBeInTheDocument();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Codex/)).toBeInTheDocument();
     expect(await screen.findByText(/only runs on .*Codex/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument(); // no persistent label: the selector itself shows the executor
     expect(mocks.patchAgentConfig).not.toHaveBeenCalled();
     expect(mocks.patchAgentProjectConfig).not.toHaveBeenCalled();
 
     await pickDeepseekModel();
-    expect(await screen.findByTitle(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
     expect(await screen.findByText(/Back to .*your saved Runtime/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
     expect(mocks.patchAgentConfig).not.toHaveBeenCalled();
@@ -141,10 +150,11 @@ describe('Launcher runtime display', () => {
 
   it('the runtime menu keeps marking the SAVED runtime while a Codex model shows Managed Codex on the button', async () => {
     renderLauncher();
-    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+    await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
     await pickCodexModel();
-    fireEvent.click(await screen.findByTitle(/Runtime: .*Codex/));
-    const rows = (await screen.findAllByRole('button')).filter(b => b.hasAttribute('aria-pressed'));
+    fireEvent.click(await findRuntimeTriggerInPicker(/Runtime: .*Codex/));
+    const runtimeMenu = document.querySelector('[data-runtime-selector-menu]') as HTMLElement;
+    const rows = within(runtimeMenu).getAllByRole('button').filter(b => b.hasAttribute('aria-pressed'));
     const marked = rows.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
     expect(marked).toHaveLength(1);
     expect(marked[0]).toMatch(/Claude Agent SDK/);
@@ -153,10 +163,10 @@ describe('Launcher runtime display', () => {
 
   it('L4: clicking the saved runtime while a model pins another executor explains it and rewrites nothing', async () => {
     renderLauncher();
-    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+    await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
     await pickCodexModel();
     await screen.findByText(/only runs on .*Codex/);
-    fireEvent.click(screen.getByTitle(/Runtime: .*Codex/));
+    fireEvent.click(await findRuntimeTriggerInPicker(/Runtime: .*Codex/));
     const items = await screen.findAllByText(/Claude Agent SDK/);
     fireEvent.click(items[items.length - 1]);
     expect(await screen.findByText(/already Claude Agent SDK|already .*Claude Agent SDK/)).toBeInTheDocument();
@@ -167,32 +177,32 @@ describe('Launcher runtime display', () => {
   it('L8: an external CLI preference is displayed as saved', async () => {
     setup({ runtime: 'claude-code', runtimePreference: { family: 'external', id: 'claude-code' }, providerId: undefined, model: undefined });
     renderLauncher();
-    expect(await screen.findByTitle(/Runtime: .*Claude/)).toBeInTheDocument();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
   });
 
   it('L6: an inherited default Codex model shows the executor in the selector without any toast or label', async () => {
     setup({ providerId: 'codex-sub', model: 'gpt-codex-1' });
     renderLauncher();
-    expect(await screen.findByTitle(/Runtime: .*Codex/)).toBeInTheDocument();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Codex/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
     expect(screen.queryByText(/only runs on/)).not.toBeInTheDocument();
   });
 
   it('switches to the knowledge page from the top switch and keeps the chat composer mounted for when you return', async () => {
     renderLauncher();
-    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+    await screen.findByTitle('Switch model');
     fireEvent.click(screen.getByRole('tab', { name: 'Knowledge' }));
     expect(await screen.findByTestId('knowledge-home')).toBeInTheDocument();
-    // The runtime picker lives in the (hidden, still mounted) composer: a draft there is not thrown away.
-    expect(screen.getByTitle(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+    // The chat composer stays mounted (hidden) so a draft there is not thrown away.
+    expect(screen.getByTitle('Switch model')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
     expect(screen.queryByTestId('knowledge-home')).not.toBeInTheDocument();
   });
 
   it('renders the saved Integrated preference', async () => {
     renderLauncher();
-    expect(await screen.findByTitle(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
     expect(screen.queryByTestId('launcher-runtime-execution-note')).not.toBeInTheDocument();
   });
 
@@ -211,7 +221,7 @@ describe('Launcher runtime display', () => {
         <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
       </ImagePreviewProvider></ToastProvider>,
     );
-    await screen.findByTitle(/Runtime: .*Claude Agent SDK/);
+    await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
 
     // Simulate switching the workspace runtime (which scrubs per-runtime runtimeConfig fields).
     setup(

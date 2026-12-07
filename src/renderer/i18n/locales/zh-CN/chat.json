@@ -48,9 +48,6 @@
       "max": "最高"
     },
     "modelPicker": {
-      "searchPlaceholder": "搜索模型…",
-      "clearSearch": "清空搜索",
-      "noMatches": "未找到匹配模型",
       "showMore": "展开更多",
       "showLess": "收起",
       "providersRail": "模型供应商"

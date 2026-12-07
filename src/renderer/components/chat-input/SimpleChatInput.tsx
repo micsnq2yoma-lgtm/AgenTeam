@@ -230,6 +230,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   contextIndicator,
   onCompactContext,
   active = true,
+  runtimeControl,
   runtime = 'builtin',
   usesExternalRuntimeControls = runtime !== 'builtin',
   runtimeModels,
@@ -2393,7 +2394,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   modelName={currentModelName}
                   className="h-[15px] w-[15px] shrink-0"
                 />
-                <span className="max-w-[140px] truncate">{currentModelName}</span>
+                <span className="max-w-[180px] truncate">{currentModelName}</span>
                 {effortChoices !== null && reasoningEffort !== REASONING_EFFORT_DEFAULT && (
                   <span className="shrink-0 text-xs font-medium text-[var(--accent)]">
                     {formatReasoningEffortLabel(reasoningEffort, t)}
@@ -2756,6 +2757,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                     activeDefaultReasoningEffort={reportedDefaultEffort}
                     activeEffortDescriptions={activeEffortDescriptions}
                     activeModelDisplayName={currentModelName}
+                    runtimeControl={runtimeControl}
                     showProviderSettings={!isExternalRuntime}
                     onOpenProviderSettings={() => {
                       window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {

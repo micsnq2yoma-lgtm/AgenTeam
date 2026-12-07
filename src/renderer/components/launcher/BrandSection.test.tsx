@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps, ReactNode } from 'react';
-import { forwardRef, useImperativeHandle } from 'react';
+import { forwardRef, useEffect, useImperativeHandle } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SimpleChatInputHandle } from '@/components/SimpleChatInput';
+import type { ModelPickerRuntimeControl } from '@/components/chat-input/ChatModelPickerPopover';
 import { MANAGED_CODEX_PROVIDER, type Project } from '@/config/types';
 import { i18n } from '@/i18n';
 import { ThemeRegistry, ThemeRuntimeProvider } from '@/theme';
@@ -51,6 +52,9 @@ const nativeFileDrop = vi.hoisted(() => ({
 }));
 
 const taskCenterMock = vi.hoisted(() => ({ available: false }));
+const capturedRuntimeControl = vi.hoisted(() => ({
+  current: undefined as ModelPickerRuntimeControl | undefined,
+}));
 
 vi.mock('@/components/SimpleChatInput', () => ({
   default: forwardRef<
@@ -61,17 +65,23 @@ vi.mock('@/components/SimpleChatInput', () => ({
       showBuiltinSdkSlashCommands?: boolean;
       contextHeader?: ReactNode;
       toolbarSuffix?: ReactNode;
+      runtimeControl?: ModelPickerRuntimeControl;
     }
   >(function SimpleChatInputMock(
-    { active, onSlashAction, showBuiltinSdkSlashCommands, contextHeader, toolbarSuffix },
+    { active, onSlashAction, showBuiltinSdkSlashCommands, contextHeader, toolbarSuffix, runtimeControl },
     _ref,
   ) {
+    useEffect(() => {
+      capturedRuntimeControl.current = runtimeControl;
+    }, [runtimeControl]);
     useImperativeHandle(_ref, () => simpleInputHandle, []);
     return (
       <div
         data-testid="launcher-input"
         data-active={String(active)}
         data-show-builtin-sdk-commands={String(showBuiltinSdkSlashCommands)}
+        data-has-runtime-control={String(Boolean(runtimeControl))}
+        data-runtime-control-value={runtimeControl?.runtime ?? ''}
       >
         {contextHeader}
         input
@@ -124,12 +134,6 @@ vi.mock('@/components/cron/CronTaskSettingsModal', () => ({
 
 vi.mock('./LauncherInputContextRow', () => ({
   default: () => <div data-testid="launcher-context-row">context row</div>,
-}));
-
-vi.mock('./LauncherRuntimeToolbarControl', () => ({
-  default: ({ runtime }: { runtime: string }) => (
-    <div data-testid="launcher-runtime-control">{runtime}</div>
-  ),
 }));
 
 vi.mock('@/components/Toast', () => ({
@@ -195,6 +199,7 @@ describe('BrandSection', () => {
     nativeFileDrop.registerZone.mockClear();
     nativeFileDrop.unregisterZone.mockClear();
     taskCenterMock.available = false;
+    capturedRuntimeControl.current = undefined;
   });
 
   it('routes native file paths dropped on the task input to the existing input import pipeline', () => {
@@ -248,7 +253,9 @@ describe('BrandSection', () => {
     expect(screen.getByTestId('launcher-input')).toHaveAttribute('data-active', 'true');
   });
 
-  it('puts the runtime picker in the toolbar after Tools only when selection is available', () => {
+  it('passes runtimeControl into the model picker instead of rendering a standalone toolbar runtime button', () => {
+    const onRuntimeChange = vi.fn();
+    const onRuntimeDetectAgain = vi.fn();
     const runtimeDetections = {
       builtin: { installed: true },
       dsh: { installed: false }, antigravity: { installed: false },
@@ -258,20 +265,28 @@ describe('BrandSection', () => {
     const { unmount } = renderBrandSection({
       runtimeSelectorAvailable: true,
       activeRuntime: 'builtin',
+      savedRuntime: 'builtin',
       runtimeDetections,
-      onRuntimeChange: vi.fn(),
+      onRuntimeDetectAgain,
+      onRuntimeChange,
     });
 
-    expect(screen.getByTestId('launcher-toolbar-suffix')).toContainElement(
-      screen.getByTestId('launcher-runtime-control'),
-    );
-    expect(screen.getByTestId('launcher-context-row')).not.toContainElement(
-      screen.getByTestId('launcher-runtime-control'),
-    );
+    expect(screen.getByTestId('launcher-toolbar-suffix')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('launcher-input')).toHaveAttribute('data-has-runtime-control', 'true');
+    expect(screen.getByTestId('launcher-input')).toHaveAttribute('data-runtime-control-value', 'builtin');
+    expect(capturedRuntimeControl.current).toMatchObject({
+      runtime: 'builtin',
+      savedRuntime: 'builtin',
+      runtimeDetections,
+      onRuntimeDetectAgain,
+      onRuntimeChange,
+    });
     unmount();
 
     renderBrandSection({ runtimeSelectorAvailable: false, activeRuntime: 'builtin', runtimeDetections });
-    expect(screen.queryByTestId('launcher-runtime-control')).not.toBeInTheDocument();
+    expect(screen.getByTestId('launcher-toolbar-suffix')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('launcher-input')).toHaveAttribute('data-has-runtime-control', 'false');
+    expect(capturedRuntimeControl.current).toBeUndefined();
   });
 
   it('renders the project context inside the composer, not as a row below it', () => {

@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/types/runtime';
 import type { McpEffectiveSnapshot } from '../../../shared/mcpEffectiveState';
 import type { AntigravityCatalogView } from '@/utils/antigravityCatalog';
+import type { ModelPickerRuntimeControl } from './ChatModelPickerPopover';
 
 export interface ImageAttachment {
   id: string;
@@ -162,6 +163,8 @@ export interface SimpleChatInputProps {
   contextIndicator?: React.ReactNode;
   /** Trigger manual context compaction inside the unified usage ring popover. */
   onCompactContext?: () => void;
+  /** Optional runtime switcher rendered at the top of the model picker popover (Launcher). */
+  runtimeControl?: ModelPickerRuntimeControl;
   runtime?: RuntimeType;
   /** True only for user-managed CLI controls; Integrated DSH keeps Product provider/tool controls. */
   usesExternalRuntimeControls?: boolean;

@@ -4,6 +4,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckIcon,
+  ChevronDownIcon,
   ChevronUpIcon,
   HelpIcon,
   SettingsIcon,
@@ -83,7 +84,9 @@ interface RuntimeSelectorProps {
    *  while `value` shows who really executes: a Managed Codex model under a DSH preference shows Codex on the
    *  button, but the menu must keep marking DSH, not the external Codex CLI row that shares the 'codex' type. */
   markedValue?: RuntimeType;
-  variant?: 'launcher' | 'panel';
+  variant?: 'launcher' | 'panel' | 'picker';
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onOpenSettings?: () => void;
   disabled?: boolean;
   disabledReason?: string;
@@ -102,6 +105,8 @@ export default memo(function RuntimeSelector({
   valueLabel,
   markedValue,
   variant = 'launcher',
+  open: controlledOpen,
+  onOpenChange,
   onOpenSettings,
   disabled = false,
   disabledReason,
@@ -110,30 +115,44 @@ export default memo(function RuntimeSelector({
   integratedOnly = false,
 }: RuntimeSelectorProps) {
   const { t } = useTranslation('chat');
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  const setOpenState = useCallback((next: boolean) => {
+    if (controlledOpen === undefined) {
+      setUncontrolledOpen(next);
+    }
+    onOpenChangeRef.current?.(next);
+  }, [controlledOpen]);
 
   useEffect(() => {
     if (!disabled || !open) return;
-    const timer = window.setTimeout(() => setOpen(false), 0);
+    const timer = window.setTimeout(() => setOpenState(false), 0);
     return () => window.clearTimeout(timer);
-  }, [disabled, open]);
+  }, [disabled, open, setOpenState]);
 
   const menuOpen = open && !disabled;
+  const isPickerVariant = variant === 'picker';
+  const popoverZIndex = isPickerVariant ? 270 : 260;
 
-  // Register with close layer system so Cmd+W dismisses dropdown before closing Tab
+  // Register with close layer system so Cmd+W dismisses dropdown before closing outer layers/Tab
   useCloseLayer(() => {
-    if (menuOpen) { setOpen(false); return true; }
+    if (menuOpen) { setOpenState(false); return true; }
     return false;
-  }, menuOpen ? 10 : -1);
+  }, menuOpen ? (isPickerVariant ? popoverZIndex : 10) : -1);
 
   const handleSelect = useCallback((type: RuntimeType) => {
     if (disabled) return;
     const detection = detections[type];
     if (!detection?.installed) return; // Can't select uninstalled runtime
-    setOpen(false);
+    setOpenState(false);
     onChange(type);
-  }, [detections, onChange, disabled]);
+  }, [detections, onChange, disabled, setOpenState]);
 
   const availableOptions = RUNTIME_OPTIONS.filter(option =>
     (!integratedOnly || option.group === 'integrated') &&
@@ -150,18 +169,20 @@ export default memo(function RuntimeSelector({
         aria-disabled={disabled}
         aria-expanded={menuOpen}
         onClick={(event) => {
-          if (variant === 'launcher') event.stopPropagation();
+          if (variant === 'launcher' || isPickerVariant) event.stopPropagation();
           if (disabled) {
             onDisabledClick?.();
             return;
           }
-          setOpen(!menuOpen);
+          setOpenState(!menuOpen);
         }}
         className={`${variant === 'panel'
           ? 'flex w-full min-w-0 items-center justify-between gap-3 rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
-          // Launcher toolbar control: borderless ghost pill aligned with +, Permission, Tools, and Model.
-          // No chevron — the whole name is the click target that opens the list.
-          : 'inline-flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
+          : isPickerVariant
+            ? 'inline-flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 text-left text-sm font-medium text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
+            // Launcher toolbar control: borderless ghost pill aligned with +, Permission, Tools, and Model.
+            // No chevron — the whole name is the click target that opens the list.
+            : 'inline-flex h-[30px] min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-sm font-medium text-[var(--ink)] [--runtime-icon-surface:var(--paper-elevated)]'
         } transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${disabled
           ? 'cursor-not-allowed opacity-50'
           : menuOpen
@@ -177,21 +198,29 @@ export default memo(function RuntimeSelector({
         {variant === 'panel' && (
           <ChevronUpIcon className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${menuOpen ? '' : 'rotate-180'}`} />
         )}
+        {isPickerVariant && (
+          <ChevronDownIcon className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+        )}
       </button>
       <Popover
         open={menuOpen}
-        onClose={() => setOpen(false)}
+        onClose={() => setOpenState(false)}
         anchorRef={triggerRef}
-        placement="top-start"
+        placement={isPickerVariant ? 'bottom-start' : 'top-start'}
+        zIndex={popoverZIndex}
         maxHeight="min(540px, 75dvh)"
         className="w-88 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl py-2"
       >
-        <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-1">
+        <div data-runtime-selector-menu>
+        <div
+          className="flex items-center justify-between gap-2 px-3 pb-1 pt-1"
+          onClick={(event) => { if (isPickerVariant) event.stopPropagation(); }}
+        >
           <span className="text-xs font-semibold text-[var(--ink-muted)]">{t('runtime.header')}</span>
           {onOpenSettings && (
             <button
               type="button"
-              onClick={(event) => { event.stopPropagation(); setOpen(false); onOpenSettings(); }}
+              onClick={(event) => { event.stopPropagation(); setOpenState(false); onOpenSettings(); }}
               className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
             >
               <SettingsIcon className="h-3 w-3" />
@@ -265,6 +294,7 @@ export default memo(function RuntimeSelector({
             </button>
           </div>
         )}
+        </div>
       </Popover>
     </>
   );

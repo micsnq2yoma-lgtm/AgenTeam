@@ -1251,7 +1251,7 @@ export default function Launcher({
               ? launcherRuntimePermissionModes
               : undefined
           }
-          /* Runtime selector lives in the composer's context header (LauncherInputContextRow). */
+          /* Runtime selector lives inside the model picker popover header. */
           runtimeSelectorAvailable={runtimeSelectorAvailable}
           runtimeDetections={runtimeDetections}
           runtimeDetecting={runtimeDetection.detecting}

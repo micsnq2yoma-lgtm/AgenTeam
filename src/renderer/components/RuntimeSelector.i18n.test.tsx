@@ -45,6 +45,32 @@ describe('RuntimeSelector launcher trigger', () => {
     expect(trigger.className).toContain('[--runtime-icon-surface:var(--hover-bg)]');
     expect(screen.getByRole('button', { name: /Codex CLI/ })).toBeInTheDocument();
   });
+
+  it('supports compact picker variant with chevron and open-state callback for nested model picker usage', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <RuntimeSelector
+        value="builtin"
+        detections={detections}
+        onChange={onChange}
+        onOpenChange={onOpenChange}
+        variant="picker"
+      />,
+    );
+
+    const trigger = screen.getByTitle('Runtime: AgenTeam (Claude Agent SDK)');
+    expect(trigger.className).toContain('h-8');
+    expect(trigger.querySelector('svg')).toBeInTheDocument();
+
+    await user.click(trigger);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    await user.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('codex');
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
 });
 
 describe('RuntimeSelector i18n', () => {
