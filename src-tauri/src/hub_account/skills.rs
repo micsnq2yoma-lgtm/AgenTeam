@@ -493,7 +493,7 @@ impl HubSkills {
         let Some(entry) = catalog.iter().find(|e| e.name == name) else {
             return Err(HubAccountError::new(
                 skill_codes::NOT_IN_CATALOG,
-                "团队目录中没有这个技能",
+                "组织目录中没有这个技能",
             ));
         };
         // An explicit request may retry a previous conflict check.

@@ -96,8 +96,8 @@ describe('BotPlatformRegistry', () => {
     await waitFor(() => {
       expect(within(promotedCard('企业微信')).getByRole('button', { name: '安装中' })).toBeDisabled();
       expect(within(promotedCard('微信')).getByText('v1.0.0')).toBeInTheDocument();
-      expect(within(promotedCard('微信')).getByRole('button', { name: '添加到项目' })).toBeEnabled();
-      expect(screen.queryByRole('heading', { name: '选择项目' })).not.toBeInTheDocument();
+      expect(within(promotedCard('微信')).getByRole('button', { name: '添加到团队' })).toBeEnabled();
+      expect(screen.queryByRole('heading', { name: '选择团队' })).not.toBeInTheDocument();
     });
 
     wecomInstall.resolve(plugin('wecom-openclaw-plugin', '@wecom/wecom-openclaw-plugin'));
@@ -129,9 +129,9 @@ describe('BotPlatformRegistry', () => {
       />,
     );
 
-    await waitFor(() => expect(within(promotedCard('Telegram')).getByRole('button', { name: '添加到项目' })).toBeEnabled());
-    fireEvent.click(within(promotedCard('Telegram')).getByRole('button', { name: '添加到项目' }));
-    expect(screen.getByRole('heading', { name: '选择 Agent 项目' })).toBeInTheDocument();
+    await waitFor(() => expect(within(promotedCard('Telegram')).getByRole('button', { name: '添加到团队' })).toBeEnabled());
+    fireEvent.click(within(promotedCard('Telegram')).getByRole('button', { name: '添加到团队' }));
+    expect(screen.getByRole('heading', { name: '选择团队' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /atmer/u }));
 
     expect(onAddToWorkspace).toHaveBeenCalledWith('telegram', project);

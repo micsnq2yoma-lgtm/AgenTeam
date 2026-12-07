@@ -97,7 +97,7 @@
     "recordCloseStatusFailed": "暂时无法确认录音状态，记录页没有关闭。",
     "recordStopFailed": "录音尚未安全停止，记录页没有关闭。",
     "recordRestoreMissing": "记录已不存在，已返回记录列表。",
-    "noWorkspaceForDiscussion": "还没有项目，无法开始 AI 讨论",
+    "noWorkspaceForDiscussion": "还没有团队，无法开始 AI 讨论",
     "noModelProviderForDiscussion": "未配置可用模型供应商，无法开始 AI 讨论",
     "taskDiscussionContentRequired": "请输入任务目标与需求",
     "taskDiscussionStartFailed": "无法开始任务讨论",
@@ -136,8 +136,8 @@
     "replyFailed": "回复出错了",
     "agentErrorOpenMainWindow": "Agent 出错了，点 ↗ 去主窗口查看",
     "sessionExpiredNewChat": "上一个任务已失效，已为你开启新任务",
-    "noWorkspace": "没有可用的项目——请先在 AgenTeam 中完成初始化",
-    "switchWorkspaceFailed": "切换项目失败，请重试",
+    "noWorkspace": "没有可用的团队——请先在 AgenTeam 中完成初始化",
+    "switchWorkspaceFailed": "切换团队失败，请重试",
     "newConversationFailed": "新建任务失败，请重试",
     "engineNotReady": "AI 引擎尚未就绪，稍等片刻再试",
     "confirmSendFailed": "确认发送失败，请重试",
@@ -237,7 +237,7 @@
   },
   "workspaceFile": {
     "desktopOnly": "项目文件操作仅在桌面应用中可用。当前为浏览器开发模式。",
-    "selectWorkspaceFirst": "请先选择项目"
+    "selectWorkspaceFirst": "请先选择团队"
   },
   "browserPanel": {
     "urlPlaceholder": "输入网址或本地文件路径…",
@@ -483,7 +483,7 @@
       "all": "全部",
       "favorite": "收藏"
     },
-    "allWorkspaces": "全部项目",
+    "allWorkspaces": "全部团队",
     "deleted": "已删除",
     "deleteFailedRetry": "删除失败，请重试",
     "deleteFailed": "删除失败",
@@ -663,8 +663,8 @@
     "guide": {
       "step1Title": "让设备加入网络",
       "step1Body": "在每台设备上加入同一个自建 AgentNet 网络，再选择要参与协作的设备。",
-      "step2Title": "开放 Agent 项目",
-      "step2Body": "加入后项目默认关闭，只开放你希望被调用的 Agent，并写一句简介。",
+      "step2Title": "开放团队",
+      "step2Body": "加入后团队默认关闭，只开放你希望被调用的团队，并写一句简介。",
       "step3Title": "照常对话",
       "step3Body": "告诉当前 Agent 要做什么；需要时它会联络另一台设备上的 Agent，或用 @ 指定。"
     },
@@ -676,7 +676,7 @@
     "offlineSince": "离线 · 最后在线 {{time}}",
     "syncing": "同步中",
     "notJoined": "未加入网络",
-    "notJoinedHint": "这台设备尚未加入网络。加入后，可以选择开放哪些项目。",
+    "notJoinedHint": "这台设备尚未加入网络。加入后，可以选择开放哪些团队。",
     "local": "本机",
     "copyDeviceId": "复制 Device ID",
     "renameDevice": "设备重命名",
@@ -691,7 +691,7 @@
     "noOpenAgents": "还没有开放任何 Agent",
     "unsyncedShort": "尚未同步 Agent 目录",
     "unsynced": "这台设备尚未同步 Agent 目录，设备上线后会自动出现。",
-    "noAgents": "暂无可管理的 Agent 项目",
+    "noAgents": "暂无可管理的团队",
     "noDevices": "登录的设备会自动显示在这里",
     "partial": "列表过大，当前仅显示部分结果。",
     "openDevice": "查看 {{name}} 的设备详情",
@@ -703,7 +703,7 @@
     "leaveTitle": "退出网络？",
     "leaveMessage": "退出后，这台设备的所有 Agent 将停止在当前网络中开放。重新加入后，需要重新开启。",
     "leaveConfirm": "退出网络",
-    "agents": "Agent 项目",
+    "agents": "团队列表",
     "opened": "已开放",
     "deviceInfo": "设备信息",
     "system": "系统",

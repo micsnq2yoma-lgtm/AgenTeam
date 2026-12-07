@@ -50,7 +50,7 @@ enum Operation<'a> {
 }
 
 fn denied() -> HubAccountError {
-    HubAccountError::new("speech_consent_required", "请先确认上传音频至团队 Hub")
+    HubAccountError::new("speech_consent_required", "请先确认上传音频至 AgenTeam Hub")
 }
 
 fn invalid() -> HubAccountError {
@@ -133,7 +133,7 @@ impl HubAccountManager {
                 Operation::Poll(id) => self.http.get(format!("{base}/v1/speech/jobs/{id}")),
                 Operation::Delete(id) => self.http.delete(format!("{base}/v1/speech/jobs/{id}")),
             };
-            let network = || HubAccountError::new(codes::NETWORK, "无法连接团队 Hub");
+            let network = || HubAccountError::new(codes::NETWORK, "无法连接 AgenTeam Hub");
             let mut resp = request
                 .bearer_auth(&token)
                 .send()
@@ -191,7 +191,7 @@ impl HubAccountManager {
                 _ => return Err(invalid()),
             };
             let message = if code == "speech_not_enabled" {
-                "未开通云转写，请使用本地模型或加入团队"
+                "未开通云转写，请使用本地模型或加入组织"
             } else {
                 "Hub 未完成语音请求"
             };
