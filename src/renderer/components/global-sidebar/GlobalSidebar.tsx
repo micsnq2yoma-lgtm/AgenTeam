@@ -97,7 +97,7 @@ import { useConfig } from '@/hooks/useConfig';
 import { useSessionDeletion } from '@/context/SessionDeletionContext';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useGlobalSidebarTaskCenterData, type SessionTag, type TaskCenterData } from '@/hooks/useTaskCenterData';
-import { ensureWorkspaceSessions } from '@/hooks/taskCenterStore';
+import { ensureWorkspaceSessions, resolveSessionTagsWithActivity } from '@/hooks/taskCenterStore';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import type { Tab, InitialMessage } from '@/types/tab';
 import { isSupportedLocale } from '../../../shared/i18n';
@@ -2388,7 +2388,11 @@ function SessionRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const displayTitle = employee?.name?.trim() || getSessionDisplayText(session);
   const fullTitle = employee?.name?.trim() || getFullSessionDisplayText(session);
-  const hasImTag = tags.some((tag) => tag.type === 'im');
+  const resolvedTags = useMemo(
+    () => resolveSessionTagsWithActivity(tags, activity),
+    [tags, activity],
+  );
+  const hasImTag = resolvedTags.some((tag) => tag.type === 'im');
   const waiting = activity === 'waiting_for_user';
   const statusLabel = activity
     ? t(`globalSidebar.activity.${activity}`)
@@ -2481,7 +2485,7 @@ function SessionRow({
             data-global-sidebar-session-pinned
           />
         )}
-        {tags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
+        {resolvedTags.map((tag, index) => <SessionTagBadge key={`${tag.type}-${index}`} tag={tag} />)}
         {!activity && (
           <UnreadNotificationIndicator count={unreadNotificationCount} label={statusLabel} />
         )}

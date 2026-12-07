@@ -475,6 +475,7 @@ vi.mock('@/features/agent-network/store', () => ({
 vi.mock('@/hooks/taskCenterStore', () => ({
   ensureWorkspaceSessions: vi.fn(),
   getTaskCenterSnapshot: () => ({ sessions: [], tasks: [] }),
+  markBackgroundSessionCompleted: vi.fn(),
   refreshTaskCenterData: vi.fn(async () => undefined),
   useTaskCenterNotificationCounts: () => new Map(),
 }));

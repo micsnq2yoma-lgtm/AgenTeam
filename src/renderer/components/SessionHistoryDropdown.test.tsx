@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
     isTauri: false,
     invoke: vi.fn(),
     listenWithCleanup: vi.fn(),
-    listeners: new Map<string, Array<() => void>>(),
+    listeners: new Map<string, Array<(event?: { payload?: unknown }) => void>>(),
 }));
 
 vi.mock('@/api/sessionClient', () => ({
@@ -42,6 +42,7 @@ vi.mock('@/utils/tauriListen', () => ({
 }));
 
 import SessionHistoryDropdown from './SessionHistoryDropdown';
+import { __resetTaskCenterStoreForTest } from '@/hooks/taskCenterStore';
 
 const SESSION: SessionMetadata = {
     id: 'd1f5c0a2-0000-4000-8000-000000000001',
@@ -78,6 +79,7 @@ function renderDropdown(
 
 describe('SessionHistoryDropdown row actions', () => {
     beforeEach(() => {
+        __resetTaskCenterStoreForTest();
         vi.clearAllMocks();
         window.localStorage.removeItem('agenteam.chat.showAutomationHistorySessions');
         mocks.getSessions.mockResolvedValue([SESSION]);
@@ -86,11 +88,11 @@ describe('SessionHistoryDropdown row actions', () => {
         mocks.updateSession.mockResolvedValue({ ...SESSION, favorite: true });
         mocks.isTauri = false;
         mocks.invoke.mockResolvedValue({});
-        mocks.listenWithCleanup.mockImplementation((event: string, callback: () => void) => {
+        mocks.listenWithCleanup.mockImplementation((event: string, callback: (event?: { payload?: unknown }) => void) => {
             const list = mocks.listeners.get(event) ?? [];
             list.push(callback);
             mocks.listeners.set(event, list);
-            return Promise.resolve(() => {});
+            return Promise.resolve({ unlisten: () => {}, isRegistered: () => true });
         });
         mocks.listeners.clear();
     });
@@ -206,5 +208,26 @@ describe('SessionHistoryDropdown row actions', () => {
         expect(screen.queryByText('My session')).toBeNull();
         expect(mocks.getBackgroundSessions).toHaveBeenCalledTimes(2);
         expect(mocks.getSessions).toHaveBeenCalledTimes(2);
+    });
+
+    it('transitions background badge from running progress ring to completed check on completion', async () => {
+        mocks.isTauri = true;
+        mocks.getBackgroundSessions
+            .mockResolvedValueOnce([SESSION.id])
+            .mockResolvedValueOnce([]);
+
+        renderDropdown(vi.fn());
+        await screen.findByText('My session');
+
+        const runningBadge = await screen.findByRole('img', { name: '后台运行中' });
+        expect(runningBadge).toHaveAttribute('data-session-tag-status', 'running');
+        expect(runningBadge.querySelector('svg.app-icon-background-progress')).not.toBeNull();
+
+        const callbacks = mocks.listeners.get('session:background-complete') ?? [];
+        callbacks[0]?.({ payload: { sessionId: SESSION.id, sidecarStopped: true } });
+
+        const completedBadge = await screen.findByRole('img', { name: '后台已完成' });
+        expect(completedBadge).toHaveAttribute('data-session-tag-status', 'completed');
+        expect(completedBadge.querySelector('svg.app-icon-background-complete')).not.toBeNull();
     });
 });

@@ -61,10 +61,14 @@ vi.mock('@/hooks/useTaskCenterData', () => ({
   useGlobalSidebarTaskCenterData: () => mocks.taskData,
 }));
 
-vi.mock('@/hooks/taskCenterStore', () => ({
-  ensureWorkspaceSessions: vi.fn(),
-  registerPassiveWorkspaceSessionDemand: vi.fn(() => () => undefined),
-}));
+vi.mock('@/hooks/taskCenterStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/taskCenterStore')>();
+  return {
+    ...actual,
+    ensureWorkspaceSessions: vi.fn(),
+    registerPassiveWorkspaceSessionDemand: vi.fn(() => () => undefined),
+  };
+});
 vi.mock('@/hooks/useSessionActivity', () => ({ useSessionActivity: () => mocks.activity }));
 
 vi.mock('@/hooks/useWorkspaceFileService', () => ({
@@ -1613,7 +1617,9 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.taskData.sessionTagsMap.set('session-1', [
       { type: 'im', platform: 'Telegram' },
       { type: 'cron' },
+      { type: 'background', status: 'running' },
     ]);
+    mocks.activity.set('session-1', 'completed');
 
     renderSidebar({ activeWorkspacePath: '/work/project-one' });
     fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
@@ -1628,6 +1634,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSession.firstElementChild?.textContent).toBe('Session 1');
     expect(within(firstSession).getByRole('img', { name: 'Telegram' })).toHaveAttribute('data-session-tag', 'im');
     expect(within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.cron')) })).toHaveAttribute('data-session-tag', 'cron');
+    const bgBadge = within(firstSession).getByRole('img', { name: String(i18n.t('app:sessionTags.backgroundCompleted')) });
+    expect(bgBadge).toHaveAttribute('data-session-tag', 'background');
+    expect(bgBadge).toHaveAttribute('data-session-tag-status', 'completed');
+    expect(bgBadge.querySelector('svg.app-icon-background-complete')).not.toBeNull();
     const firstSessionRow = firstSession.closest('[data-global-sidebar-session-row]');
     expect(firstSessionRow).toHaveClass('h-8', 'pl-3');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');

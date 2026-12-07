@@ -1126,3 +1126,43 @@ export const LockOpenIcon = createAppIcon('lock-open', (
     <path d="M7 9V6.5a3 3 0 0 1 5.85-.95" />
   </>
 ));
+// 后台会话状态徽章图标（运行中旋转进度圈 + 已完成实心绿圆白勾）
+export const BackgroundProgressIcon = createAppIcon('background-progress', (
+  <>
+    <circle
+      cx="10"
+      cy="10"
+      r="6.75"
+      fill="none"
+      strokeWidth="2.1"
+      className="stroke-[#E5DFD5] dark:stroke-[#3F3F46]"
+    />
+    <path
+      d="M10 3.25A6.75 6.75 0 0 1 16.52 11.75"
+      fill="none"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      className="stroke-[#3B82F6] dark:stroke-[#60A5FA]"
+    />
+  </>
+));
+
+export const BackgroundCompleteIcon = createAppIcon('background-complete', (
+  <>
+    <circle
+      cx="10"
+      cy="10"
+      r="7.75"
+      stroke="none"
+      className="fill-[#16A34A] dark:fill-[#22C55E]"
+    />
+    <path
+      d="M6.75 10.15L8.95 12.35L13.35 7.75"
+      fill="none"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-white dark:stroke-[#052E16]"
+    />
+  </>
+));

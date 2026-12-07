@@ -99,6 +99,7 @@ import { COLD_RENDERER_ATTACHMENT, type RendererAttachment } from '@/utils/mainR
 import { useRecordTabLifecycle } from '@/features/record/useRecordTabLifecycle';
 import { useTabCloseController } from '@/tab-workspace/useTabCloseController';
 import { useAcknowledgeActiveSessionResult } from '@/hooks/useSessionActivity';
+import { markBackgroundSessionCompleted } from '@/hooks/taskCenterStore';
 import {
   buildRestoredTabs,
   serializeTabs,
@@ -1086,6 +1087,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         (event) => {
           if (!mountedRef.current) return;
           const { sessionId, sidecarStopped } = event.payload;
+          markBackgroundSessionCompleted(sessionId);
           console.log(
             `[App] Background session completion finished: session=${sessionId}, sidecarStopped=${sidecarStopped}`,
           );
