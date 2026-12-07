@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   existingPaths: new Set<string>(),
   createEmployee: vi.fn(),
   atomicModifyConfig: vi.fn(),
+  apiFetch: vi.fn(),
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
@@ -66,6 +67,9 @@ vi.mock('@/config/services/agentConfigService', async (importOriginal) => {
     reconcilePersistedAgentWorkspaceIdentities: vi.fn().mockResolvedValue({ projects: [], agentProjections: [] }),
   };
 });
+vi.mock('@/api/apiFetch', () => ({
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+}));
 vi.mock('@/components/WorkspaceConfigPanel', () => ({
   default: ({ agentDir, initialTab }: { agentDir: string; initialTab?: string }) => (
     <div data-mock-workspace-config-panel data-agent-dir={agentDir} data-initial-tab={initialTab} />
@@ -150,6 +154,12 @@ beforeEach(() => {
   mocks.atomicModifyConfig.mockReset().mockImplementation(async (modifier: (cfg: AppConfig) => AppConfig) => {
     mocks.config = modifier(mocks.config);
     return mocks.config;
+  });
+  mocks.apiFetch.mockReset().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ models: [] }),
+    text: async () => '{"models":[]}',
   });
 });
 
@@ -700,5 +710,218 @@ describe('NewAgentPanel AgenTeam templates', () => {
       permissionMode: 'plan',
       defaultTarget: expect.objectContaining({ reasoningEffort: 'high' }),
     });
+  });
+
+  it('lists local Antigravity models in Step 2 picker, shows normalized label & vendor icon, and persists Antigravity defaults end-to-end', async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_detect_runtimes') {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: true, version: '2.4.0' },
+          'claude-code': { installed: false },
+          codex: { installed: false },
+        };
+      }
+      return undefined;
+    });
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('type=antigravity')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+              { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+              { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator' },
+            ],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ models: [] }), text: async () => '' };
+    });
+
+    const { onCreated } = renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+
+    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+
+    // Open lead model picker — Antigravity group appears with normalized models.
+    const leadTrigger = document.querySelector('[data-template-member-model-trigger="project-lead"]')!;
+    fireEvent.click(leadTrigger);
+    const agyGroupBtn = await screen.findByRole('button', { name: 'Antigravity' });
+    fireEvent.click(agyGroupBtn);
+    const neonOption = await screen.findByRole('button', { name: /Gemini 4 Neon/ });
+    fireEvent.click(neonOption);
+
+    expect(leadTrigger).toHaveTextContent('Gemini 4 Neon');
+    expect(leadTrigger.querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
+
+    // Create team and verify both AgentConfig defaults and EmployeeRecord defaultTarget use Antigravity.
+    fireEvent.click(createButton());
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+
+    const [, projectOpts] = mocks.addProject.mock.calls[0];
+    expect(projectOpts.agentDefaults).toMatchObject({
+      runtime: 'antigravity',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+        permissionMode: 'auto',
+      },
+    });
+    expect(mocks.createEmployee.mock.calls[0][0]).toEqual({
+      teamAgentId: 'agent-new',
+      name: '项目负责人',
+      roleTitle: '负责人',
+      defaultTarget: {
+        runtime: 'antigravity',
+        providerId: 'antigravity-cli',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'medium',
+      },
+      permissionMode: 'auto',
+    });
+  });
+
+  it('auto-selects Antigravity default model when defaultIntegratedRuntime is antigravity or when no API provider is configured', async () => {
+    mocks.providers = [];
+    mocks.apiKeys = {};
+    mocks.config = { agents: [], defaultIntegratedRuntime: 'antigravity' } as unknown as AppConfig;
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_detect_runtimes') {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: true, version: '2.4.0' },
+          'claude-code': { installed: false },
+          codex: { installed: false },
+        };
+      }
+      return undefined;
+    });
+    mocks.apiFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        models: [
+          { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator', isCurrent: true },
+        ],
+      }),
+      text: async () => '',
+    });
+
+    renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+
+    const leadTrigger = await waitFor(() => {
+      const el = document.querySelector('[data-template-member-model-trigger="project-lead"]');
+      expect(el).toHaveTextContent('Antigravity Orchestrator');
+      return el!;
+    });
+    expect(leadTrigger.querySelector('[data-vendor="orchestrator"]')).toBeInTheDocument();
+
+    // Opening picker does not show empty no-models state.
+    fireEvent.click(leadTrigger);
+    expect(screen.queryByText(tl('newAgentPanel.agenteamTemplates.config.noModelsAvailable'))).not.toBeInTheDocument();
+  });
+
+  it('renders Antigravity auth_required notice and Codex CLI error retry action in Step 2 model picker', async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_detect_runtimes') {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: true, version: '2.4.0' },
+          'claude-code': { installed: false },
+          codex: { installed: true },
+        };
+      }
+      return undefined;
+    });
+    let codexCalls = 0;
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('type=antigravity')) {
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ error: 'Not authenticated: please run agy login' }),
+          text: async () => JSON.stringify({ error: 'Not authenticated: please run agy login' }),
+        };
+      }
+      if (String(path).includes('type=codex')) {
+        codexCalls += 1;
+        if (codexCalls === 1) {
+          return {
+            ok: false,
+            status: 500,
+            json: async () => ({ error: 'codex failed' }),
+            text: async () => 'codex failed',
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [{ value: 'gpt-5.3-codex', displayName: 'GPT-5.3-Codex', isDefault: true }],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ models: [] }), text: async () => '' };
+    });
+
+    renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+
+    fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    expect(await screen.findByText(String(i18n.t('chat:input.antigravityStatus.notLoggedIn')))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: String(i18n.t('chat:input.antigravityStatus.loginAction')) })).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Codex CLI' }));
+    const retryBtn = await screen.findByRole('button', { name: String(i18n.t('chat:input.refreshModelCatalog')) });
+    fireEvent.click(retryBtn);
+    expect(await screen.findByRole('button', { name: /GPT-5\.3-Codex/ })).toBeInTheDocument();
+  });
+
+  it('includes installed Claude Code and non-duplicate Codex CLI groups in Step 2 model picker', async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'cmd_detect_runtimes') {
+        return {
+          builtin: { installed: true },
+          antigravity: { installed: false },
+          'claude-code': { installed: true },
+          codex: { installed: true },
+        };
+      }
+      return undefined;
+    });
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('type=codex')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [{ value: 'gpt-5.3-codex', displayName: 'GPT-5.3-Codex', isDefault: true }],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ models: [] }), text: async () => '' };
+    });
+
+    renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+
+    fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
+    expect(await screen.findByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Codex CLI' })).toBeInTheDocument();
   });
 });

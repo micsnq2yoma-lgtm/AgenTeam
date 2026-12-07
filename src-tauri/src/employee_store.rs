@@ -81,6 +81,7 @@ pub struct CreateEmployeeInput {
     pub permission_mode: Option<String>,
     #[serde(default)]
     pub workdir_id: Option<String>,
+    #[serde(default)]
     pub active_session_id: String,
 }
 
@@ -461,10 +462,14 @@ pub fn create_employee_in_dir(
     if name.is_empty() {
         return Err("员工姓名不能为空".to_string());
     }
-    let active_session_id = input.active_session_id.trim().to_string();
-    if active_session_id.is_empty() {
-        return Err("activeSessionId 不能为空".to_string());
-    }
+    let active_session_id = {
+        let trimmed = input.active_session_id.trim();
+        if trimmed.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
     let id = normalize_opt_string(input.id).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     let _guard = store_lock()
@@ -982,5 +987,38 @@ mod tests {
 
         // Second run is idempotent.
         assert_eq!(ensure_migrated_in_dir(dir.path()).unwrap(), 0);
+    }
+
+    #[test]
+    fn create_employee_generates_session_id_when_omitted_and_persists_antigravity_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let input: CreateEmployeeInput = serde_json::from_value(json!({
+            "teamAgentId": "team-agy",
+            "name": "项目负责人",
+            "roleTitle": "负责人",
+            "defaultTarget": {
+                "runtime": "antigravity",
+                "providerId": "antigravity-cli",
+                "model": "gemini-4-neon",
+                "reasoningEffort": "medium"
+            },
+            "permissionMode": "auto"
+        }))
+        .unwrap();
+
+        let created = create_employee_in_dir(dir.path(), input).unwrap();
+        assert!(!created.active_session_id.is_empty());
+        assert_eq!(
+            created.default_target.as_ref().and_then(|t| t.runtime.as_deref()),
+            Some("antigravity")
+        );
+        assert_eq!(
+            created.default_target.as_ref().and_then(|t| t.provider_id.as_deref()),
+            Some("antigravity-cli")
+        );
+        assert_eq!(
+            created.default_target.as_ref().and_then(|t| t.model.as_deref()),
+            Some("gemini-4-neon")
+        );
     }
 }

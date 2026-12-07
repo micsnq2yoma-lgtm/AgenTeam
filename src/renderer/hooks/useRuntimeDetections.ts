@@ -9,7 +9,7 @@ const DEFAULT_DETECTIONS: RuntimeDetections = {
   codex: { installed: false },
 };
 
-export function useRuntimeDetections() {
+export function useRuntimeDetections(enabled = true) {
   const [request, setRequest] = useState(0);
   const [snapshot, setSnapshot] = useState<{
     request: number;
@@ -17,6 +17,7 @@ export function useRuntimeDetections() {
   }>();
   const retry = useCallback(() => setRequest(value => value + 1), []);
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     void invoke<RuntimeDetections>('cmd_detect_runtimes')
       .then(detections => {
@@ -26,11 +27,11 @@ export function useRuntimeDetections() {
         if (!cancelled) setSnapshot({ request });
       });
     return () => { cancelled = true; };
-  }, [request]);
+  }, [enabled, request]);
   return {
     detections: snapshot?.detections ?? DEFAULT_DETECTIONS,
-    detecting: snapshot?.request !== request,
-    detectionFailed: snapshot?.request === request && !snapshot.detections,
+    detecting: enabled && snapshot?.request !== request,
+    detectionFailed: enabled && snapshot?.request === request && !snapshot.detections,
     retry,
   };
 }

@@ -12,6 +12,16 @@ const mocks = vi.hoisted(() => ({
   deleteEmployee: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  invoke: vi.fn(),
+  apiFetch: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mocks.invoke(...args),
+}));
+
+vi.mock('@/api/apiFetch', () => ({
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
 }));
 
 vi.mock('@/config/services/employeeService', () => ({
@@ -87,6 +97,38 @@ describe('TeamEmployeesTab', () => {
       permissionMode: patch.permissionMode ?? undefined,
     }));
     mocks.deleteEmployee.mockResolvedValue(true);
+    mocks.invoke.mockResolvedValue({
+      builtin: { installed: true },
+      antigravity: { installed: true, version: '2.4.0' },
+      'claude-code': { installed: false },
+      codex: { installed: true },
+    });
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('type=antigravity')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+              { value: 'gemini-pro-orchestrator', displayName: 'Antigravity Orchestrator' },
+            ],
+          }),
+          text: async () => '',
+        };
+      }
+      if (String(path).includes('type=codex')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [{ value: 'gpt-5.3-codex', displayName: 'GPT-5.3-Codex', isDefault: true }],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ models: [] }), text: async () => '' };
+    });
   });
 
   it('lists employees and creates, edits, and deletes an employee via employeeService', async () => {
@@ -94,6 +136,7 @@ describe('TeamEmployeesTab', () => {
 
     expect(await screen.findByText('员工一号')).toBeInTheDocument();
     expect(screen.getByText('前端工程')).toBeInTheDocument();
+    expect(screen.getByText(/Gemini 4 Neon/)).toBeInTheDocument();
     expect(mocks.listEmployees).toHaveBeenCalledWith('team-agent-1');
 
     // Create new employee
@@ -131,5 +174,53 @@ describe('TeamEmployeesTab', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     await waitFor(() => expect(mocks.deleteEmployee).toHaveBeenCalledWith('emp-1'));
     expect(screen.queryByText('员工一号')).not.toBeInTheDocument();
+  });
+
+  it('populates dynamic Antigravity and Codex model suggestions when selecting CLI runtimes in the employee form', async () => {
+    render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
+    expect(await screen.findByText('员工一号')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: 'Antigravity 研发' } });
+    fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI' }));
+
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll('#employee-model-suggestions option'));
+      expect(options.map((opt) => opt.getAttribute('value'))).toEqual([
+        'gemini-4-neon',
+        'gemini-pro-orchestrator',
+      ]);
+      expect(options.map((opt) => opt.getAttribute('label'))).toEqual([
+        'Gemini 4 Neon',
+        'Antigravity Orchestrator',
+      ]);
+    });
+
+    fireEvent.change(
+      screen.getByLabelText(String(i18n.t('settings:agentSettings.basics.model'))),
+      { target: { value: 'gemini-4-neon' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith({
+      teamAgentId: 'team-agent-1',
+      name: 'Antigravity 研发',
+      defaultTarget: {
+        runtime: 'antigravity',
+        providerId: 'antigravity-cli',
+        model: 'gemini-4-neon',
+      },
+    }));
+
+    // Verify Codex runtime also discovers dynamic models when no static provider is selected.
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
+
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll('#employee-model-suggestions option'));
+      expect(options.map((opt) => opt.getAttribute('value'))).toEqual(['gpt-5.3-codex']);
+    });
   });
 });

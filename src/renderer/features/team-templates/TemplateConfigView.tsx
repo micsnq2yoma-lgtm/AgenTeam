@@ -11,7 +11,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
-import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
+import { GroupedModelList, providerModelGroups, type ModelListGroup } from '@/components/GroupedModelList';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -30,10 +30,33 @@ import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { Popover } from '@/components/ui/Popover';
 import { isProviderAvailable } from '@/config/configService';
 import type { Provider, ProviderVerifyStatus } from '@/config/types';
-import { resolveProviderModelDisplayName } from '@/utils/modelDisplayName';
+import {
+  ANTIGRAVITY_INSTALL_DOCS_URL,
+  filterVisibleProvidersForModelMenu,
+  findAntigravityRuntimeModel,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import type { AntigravityReadinessState } from '../../../shared/antigravityModels';
+import {
+  findRuntimeModel,
+  resolveAntigravityModelDisplayName,
+  resolveProviderModelDisplayName,
+  resolveRuntimeModelDisplayName,
+} from '@/utils/modelDisplayName';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
+import { openExternal } from '@/utils/openExternal';
 import { shortenPathForDisplay } from '@/utils/pathDetection';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
+import {
+  CC_MODELS,
+  type RuntimeDetections,
+  type RuntimeModelInfo,
+} from '../../../shared/types/runtime';
 import {
   TEMPLATE_PERMISSION_MODES,
   TEMPLATE_REASONING_EFFORTS,
@@ -63,6 +86,23 @@ export interface TemplateConfigDraft {
   memoryMd: string;
 }
 
+export interface TemplateAntigravityCatalog {
+  readiness: AntigravityReadinessState;
+  models: RuntimeModelInfo[];
+  loading: boolean;
+  error: boolean;
+  onRetry?: () => void;
+  onLogin?: () => void;
+  onUpdate?: () => void;
+}
+
+export interface TemplateExternalCliCatalog {
+  models: RuntimeModelInfo[];
+  loading: boolean;
+  error: boolean;
+  onRetry?: () => void;
+}
+
 interface TemplateConfigViewProps {
   template: BuiltinTeamTemplate;
   draft: TemplateConfigDraft;
@@ -73,6 +113,9 @@ interface TemplateConfigViewProps {
   providers: readonly Provider[];
   apiKeys: Record<string, string>;
   verifyStatus: Record<string, ProviderVerifyStatus>;
+  runtimeDetections?: RuntimeDetections;
+  antigravityCatalog?: TemplateAntigravityCatalog;
+  codexCliCatalog?: TemplateExternalCliCatalog;
   imBotCandidates: readonly BindableImBotCandidate[];
   onChangeDraft: (updater: (prev: TemplateConfigDraft) => TemplateConfigDraft) => void;
   onAddMember: () => void;
@@ -97,20 +140,29 @@ const PERMISSION_LABEL_KEYS: Record<TemplatePermissionMode, string> = {
   full_access: 'newAgentPanel.agenteamTemplates.config.permissionFullAccess',
 };
 
+const CLAUDE_CODE_SELECTABLE_MODELS = CC_MODELS.filter((m) => m.value.trim().length > 0);
+
 function MemberModelPicker({
   member,
   availableProviders,
+  runtimeDetections,
+  antigravityCatalog,
+  codexCliCatalog,
   disabled,
   onSelect,
   onOpenChange,
 }: {
   member: TemplateMemberDraft;
   availableProviders: readonly Provider[];
+  runtimeDetections?: RuntimeDetections;
+  antigravityCatalog?: TemplateAntigravityCatalog;
+  codexCliCatalog?: TemplateExternalCliCatalog;
   disabled: boolean;
   onSelect: (selection: { runtime: string; providerId: string; model: string }) => void;
   onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation('launcher');
+  const { t: tChat } = useTranslation('chat');
   const [open, setOpenState] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -119,25 +171,265 @@ function MemberModelPicker({
     onOpenChange?.(next);
   };
 
+  const normalizedAgyModels = useMemo(
+    () => normalizeAntigravityRuntimeModels(antigravityCatalog?.models ?? []),
+    [antigravityCatalog?.models],
+  );
+  const codexCliModels = useMemo(
+    () => codexCliCatalog?.models ?? [],
+    [codexCliCatalog?.models],
+  );
+
+  const isAntigravityMember =
+    member.runtime === 'antigravity' || member.providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
+  const isClaudeCodeMember =
+    member.runtime === 'claude-code' || member.providerId === CLAUDE_CODE_CLI_PROVIDER_ID;
+  const isSystemCodexMember =
+    member.providerId === SYSTEM_CODEX_PROVIDER_ID
+    || (member.runtime === 'codex' && !availableProviders.some((p) => p.id === member.providerId));
+
   const selectedProvider = availableProviders.find((p) => p.id === member.providerId);
   const displayName = useMemo(() => {
-    if (selectedProvider && member.model) {
+    if (!member.model) {
+      return t('newAgentPanel.agenteamTemplates.config.defaultModel');
+    }
+    if (isAntigravityMember) {
+      return resolveAntigravityModelDisplayName(normalizedAgyModels, member.model, member.model);
+    }
+    if (isClaudeCodeMember) {
+      return resolveRuntimeModelDisplayName(
+        CLAUDE_CODE_SELECTABLE_MODELS,
+        member.model,
+        member.model,
+        'claude-code',
+      );
+    }
+    if (isSystemCodexMember) {
+      return resolveRuntimeModelDisplayName(codexCliModels, member.model, member.model, 'codex');
+    }
+    if (selectedProvider) {
       return resolveProviderModelDisplayName(selectedProvider, member.model, member.model);
     }
-    if (member.model) return member.model;
-    return t('newAgentPanel.agenteamTemplates.config.defaultModel');
-  }, [member.model, selectedProvider, t]);
+    return member.model;
+  }, [
+    codexCliModels,
+    isAntigravityMember,
+    isClaudeCodeMember,
+    isSystemCodexMember,
+    member.model,
+    normalizedAgyModels,
+    selectedProvider,
+    t,
+  ]);
 
-  const groups = useMemo(
-    () => providerModelGroups(availableProviders, (providerId, model) => {
+  const groups = useMemo<ModelListGroup[]>(() => {
+    const list: ModelListGroup[] = providerModelGroups(availableProviders, (providerId, model) => {
       const provider = availableProviders.find((p) => p.id === providerId);
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
       onSelect({ runtime, providerId, model });
       setOpen(false);
-    }),
+    });
+
+    if (antigravityCatalog && antigravityCatalog.readiness !== 'not_installed') {
+      if (antigravityCatalog.readiness === 'protocol_outdated') {
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          collapsible: false,
+          models: [],
+          headerAction: (
+            <>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--warning)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                {tChat('input.antigravityStatus.needsUpdate')}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(false);
+                  if (antigravityCatalog.onUpdate) {
+                    antigravityCatalog.onUpdate();
+                  } else {
+                    void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+                  }
+                }}
+                className="rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+              >
+                {tChat('input.antigravityStatus.updateAction')}
+              </button>
+            </>
+          ),
+        });
+      } else if (antigravityCatalog.readiness === 'auth_required') {
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          models: [],
+          badge: (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+          ),
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                {tChat('input.antigravityStatus.notLoggedIn')}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(false);
+                  if (antigravityCatalog.onLogin) {
+                    antigravityCatalog.onLogin();
+                  } else {
+                    void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+                  }
+                }}
+                className="shrink-0 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+              >
+                {tChat('input.antigravityStatus.loginAction')}
+              </button>
+            </div>
+          ),
+        });
+      } else {
+        const agyLoading = antigravityCatalog.loading && normalizedAgyModels.length === 0;
+        const agyError = antigravityCatalog.error && normalizedAgyModels.length === 0;
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          notice: agyError ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+              {antigravityCatalog.onRetry && (
+                <button
+                  type="button"
+                  className="shrink-0 text-[var(--accent)] hover:underline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    antigravityCatalog.onRetry?.();
+                  }}
+                >
+                  {tChat('input.refreshModelCatalog')}
+                </button>
+              )}
+            </div>
+          ) : agyLoading ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: normalizedAgyModels.map((model) => ({
+            id: model.value,
+            name: model.displayName,
+            select: () => {
+              onSelect({
+                runtime: 'antigravity',
+                providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                model: model.value,
+              });
+              setOpen(false);
+            },
+          })),
+        });
+      }
+    }
+
+    if (runtimeDetections?.['claude-code']?.installed) {
+      list.push({
+        id: CLAUDE_CODE_CLI_PROVIDER_ID,
+        name: 'Claude Code',
+        models: CLAUDE_CODE_SELECTABLE_MODELS.map((model) => ({
+          id: model.value,
+          name: model.displayName,
+          select: () => {
+            onSelect({
+              runtime: 'claude-code',
+              providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+              model: model.value,
+            });
+            setOpen(false);
+          },
+        })),
+      });
+    }
+
+    const hasManagedCodex = availableProviders.some((p) => isRuntimeBackedProvider(p));
+    if (runtimeDetections?.codex?.installed && !hasManagedCodex && codexCliCatalog) {
+      const codexLoading = codexCliCatalog.loading && codexCliModels.length === 0;
+      const codexError = codexCliCatalog.error && codexCliModels.length === 0;
+      if (codexCliModels.length > 0 || codexLoading || codexError) {
+        list.push({
+          id: SYSTEM_CODEX_PROVIDER_ID,
+          name: 'Codex CLI',
+          notice: codexError ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+              {codexCliCatalog.onRetry && (
+                <button
+                  type="button"
+                  className="shrink-0 text-[var(--accent)] hover:underline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    codexCliCatalog.onRetry?.();
+                  }}
+                >
+                  {tChat('input.refreshModelCatalog')}
+                </button>
+              )}
+            </div>
+          ) : codexLoading ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: codexCliModels.map((model) => ({
+            id: model.value,
+            name: model.displayName || model.value,
+            select: () => {
+              onSelect({
+                runtime: 'codex',
+                providerId: SYSTEM_CODEX_PROVIDER_ID,
+                model: model.value,
+              });
+              setOpen(false);
+            },
+          })),
+        });
+      }
+    }
+
+    return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setOpen only toggles local state
-    [availableProviders, onSelect],
-  );
+  }, [
+    antigravityCatalog,
+    availableProviders,
+    codexCliCatalog,
+    codexCliModels,
+    normalizedAgyModels,
+    onSelect,
+    runtimeDetections,
+    tChat,
+  ]);
+
+  const selectedGroupId = isAntigravityMember
+    ? ANTIGRAVITY_CLI_PROVIDER_ID
+    : isClaudeCodeMember
+      ? CLAUDE_CODE_CLI_PROVIDER_ID
+      : isSystemCodexMember
+        ? SYSTEM_CODEX_PROVIDER_ID
+        : member.providerId || undefined;
+
+  const selectedModelId = isAntigravityMember
+    ? findAntigravityRuntimeModel(normalizedAgyModels, member.model)?.value ?? (member.model || undefined)
+    : isClaudeCodeMember
+      ? findRuntimeModel(CLAUDE_CODE_SELECTABLE_MODELS, member.model, 'claude-code')?.value ?? (member.model || undefined)
+      : isSystemCodexMember
+        ? findRuntimeModel(codexCliModels, member.model, 'codex')?.value ?? (member.model || undefined)
+        : member.model || undefined;
 
   return (
     <>
@@ -166,15 +458,15 @@ function MemberModelPicker({
         maxHeight="320px"
         className="flex w-[280px] max-w-[calc(100vw-24px)] flex-col rounded-xl shadow-lg"
       >
-        {availableProviders.length === 0 ? (
+        {groups.length === 0 ? (
           <div className="px-3 py-2.5 text-xs text-[var(--ink-muted)]">
             {t('newAgentPanel.agenteamTemplates.config.noModelsAvailable')}
           </div>
         ) : (
           <GroupedModelList
             groups={groups}
-            selectedGroupId={member.providerId || undefined}
-            selectedModelId={member.model || undefined}
+            selectedGroupId={selectedGroupId}
+            selectedModelId={selectedModelId}
             onDismiss={() => setOpen(false)}
           />
         )}
@@ -193,6 +485,9 @@ export default function TemplateConfigView({
   providers,
   apiKeys,
   verifyStatus,
+  runtimeDetections,
+  antigravityCatalog,
+  codexCliCatalog,
   imBotCandidates,
   onChangeDraft,
   onAddMember,
@@ -211,7 +506,9 @@ export default function TemplateConfigView({
   const imButtonRef = useRef<HTMLButtonElement>(null);
 
   const availableProviders = useMemo(
-    () => providers.filter((provider) => isProviderAvailable(provider, apiKeys, verifyStatus) && provider.models.length > 0),
+    () => filterVisibleProvidersForModelMenu(
+      providers.filter((provider) => isProviderAvailable(provider, apiKeys, verifyStatus) && provider.models.length > 0),
+    ),
     [apiKeys, providers, verifyStatus],
   );
 
@@ -431,6 +728,9 @@ export default function TemplateConfigView({
                     <MemberModelPicker
                       member={member}
                       availableProviders={availableProviders}
+                      runtimeDetections={runtimeDetections}
+                      antigravityCatalog={antigravityCatalog}
+                      codexCliCatalog={codexCliCatalog}
                       disabled={creating}
                       onOpenChange={onChildPopoverOpenChange}
                       onSelect={(selection) => updateMember(member.localId, selection)}

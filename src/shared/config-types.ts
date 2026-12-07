@@ -679,6 +679,18 @@ export type WorkspaceTemplateSource = 'builtin' | 'user';
 export interface WorkspaceTemplateAgentDefaults {
   /** Whether the created workspace's Agent starts in proactive mode. */
   enabled?: boolean;
+  /** Default execution runtime for newly created template teams. */
+  runtime?: import('./types/runtime').RuntimeType;
+  /** External/managed runtime config defaults (e.g. Antigravity CLI model/permission). */
+  runtimeConfig?: import('./types/runtime').RuntimeConfig;
+  /** Default product/managed provider ID. */
+  providerId?: string;
+  /** Default model ID for builtin/managed-provider execution. */
+  model?: string;
+  /** Default reasoning effort for builtin execution. */
+  reasoningEffort?: string;
+  /** Default permission mode for builtin/managed-provider execution. */
+  permissionMode?: string;
   /** Agent-level heartbeat defaults; channels remain user-created/credential-gated. */
   heartbeat?: HeartbeatConfig;
   /** Agent-level memory maintenance defaults. */

@@ -41,18 +41,33 @@ import type { Project } from '@/config/types';
 // Lazy-load WorkspaceConfigPanel so mounting GlobalSidebar / NewAgentPanel does not
 // eagerly pull heavy editor dependencies (e.g. monaco-editor) into the shell chunk or jsdom tests.
 const LazyWorkspaceConfigPanel = lazy(() => import('@/components/WorkspaceConfigPanel'));
+import { isProviderAvailable } from '@/config/configService';
 import { DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID, PRESET_TEMPLATES } from '@/config/types';
 import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
+import {
+  ANTIGRAVITY_CLI_PROVIDER_ID,
+  CLAUDE_CODE_CLI_PROVIDER_ID,
+  SYSTEM_CODEX_PROVIDER_ID,
+} from '../../../shared/executionTarget';
 import {
   findProjectWithDuplicateDisplayName,
   suggestUniqueProjectDisplayName,
 } from '../../../shared/projectDisplayName';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
+import { CC_MODELS } from '../../../shared/types/runtime';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useConfig } from '@/hooks/useConfig';
+import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
+import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
+import {
+  ANTIGRAVITY_INSTALL_DOCS_URL,
+  filterVisibleProvidersForModelMenu,
+} from '@/utils/antigravityCatalog';
 import { isBrowserDevMode, pickFolderForDialog } from '@/utils/browserMock';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
+import { openExternal } from '@/utils/openExternal';
 import { shortenPathForDisplay } from '@/utils/pathDetection';
 import {
   BUILTIN_TEAM_TEMPLATES,
@@ -68,7 +83,9 @@ import {
   provisionTeamFromTemplate,
 } from '@/features/team-templates/templateProvisioner';
 import TemplateConfigView, {
+  type TemplateAntigravityCatalog,
   type TemplateConfigDraft,
+  type TemplateExternalCliCatalog,
 } from '@/features/team-templates/TemplateConfigView';
 import { TemplatePixelScene } from '@/features/team-templates/TemplatePixelScene';
 import WorkspaceIcon from './WorkspaceIcon';
@@ -183,6 +200,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   const mountedRef = useRef(false);
   const projectsRef = useRef(projects);
   const toastRef = useRef(toast);
+  const touchedMemberModelsRef = useRef<Set<string>>(new Set());
+  const autoAppliedAntigravityDefaultRef = useRef(false);
   useLayoutEffect(() => {
     projectsRef.current = projects;
     toastRef.current = toast;
@@ -195,9 +214,58 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     };
   }, []);
 
+  const isTemplatePage = page.view === 'template';
+  const visibleProviders = useMemo(
+    () => filterVisibleProvidersForModelMenu(providers),
+    [providers],
+  );
+  const hasManagedCodexProvider = useMemo(
+    () => visibleProviders.some(
+      (provider) => isRuntimeBackedProvider(provider)
+        && isProviderAvailable(provider, apiKeys, providerVerifyStatus)
+        && provider.models.length > 0,
+    ),
+    [apiKeys, providerVerifyStatus, visibleProviders],
+  );
+
+  const runtimeDetection = useRuntimeDetections(isTemplatePage);
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: runtimeDetection.detections.antigravity,
+    enabled: isTemplatePage && runtimeDetection.detections.antigravity.installed,
+    onRedetect: runtimeDetection.retry,
+  });
+  const codexCliCatalog = useRuntimeModelCatalog(
+    'codex',
+    isTemplatePage && runtimeDetection.detections.codex.installed && !hasManagedCodexProvider,
+  );
+
+  const antigravityDefaultModel = useMemo(
+    () => antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value
+      ?? antigravityCatalog.models[0]?.value,
+    [antigravityCatalog.models],
+  );
+  const codexCliDefaultModel = useMemo(
+    () => codexCliCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value
+      ?? codexCliCatalog.models[0]?.value,
+    [codexCliCatalog.models],
+  );
+
+  const prefersAntigravityDefault =
+    config?.defaultProviderId === ANTIGRAVITY_CLI_PROVIDER_ID
+    || (config?.defaultIntegratedRuntime as string | undefined) === 'antigravity';
+
   const defaultModelSelection = useMemo<DefaultModelSelection>(() => {
+    const agyReady = antigravityCatalog.readiness === 'ready' && Boolean(antigravityDefaultModel);
+    if (prefersAntigravityDefault && agyReady && antigravityDefaultModel) {
+      return {
+        runtime: 'antigravity',
+        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        model: antigravityDefaultModel,
+      };
+    }
+
     const initial = resolveInitialHelperModel(
-      providers,
+      visibleProviders,
       apiKeys,
       providerVerifyStatus,
       {
@@ -205,14 +273,126 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         model: undefined,
       },
     );
-    if (!initial.providerId || !initial.model) return {};
-    const provider = providers.find((item) => item.id === initial.providerId);
-    return {
-      runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
-      providerId: initial.providerId,
-      model: initial.model,
-    };
-  }, [apiKeys, config?.defaultProviderId, providerVerifyStatus, providers]);
+    if (initial.providerId && initial.model) {
+      const provider = visibleProviders.find((item) => item.id === initial.providerId);
+      return {
+        runtime: isRuntimeBackedProvider(provider) ? 'codex' : 'builtin',
+        providerId: initial.providerId,
+        model: initial.model,
+      };
+    }
+
+    if (agyReady && antigravityDefaultModel) {
+      return {
+        runtime: 'antigravity',
+        providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        model: antigravityDefaultModel,
+      };
+    }
+
+    if (runtimeDetection.detections['claude-code'].installed) {
+      const ccModel = CC_MODELS.find((m) => m.value.trim().length > 0)?.value;
+      if (ccModel) {
+        return {
+          runtime: 'claude-code',
+          providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+          model: ccModel,
+        };
+      }
+    }
+
+    if (codexCliDefaultModel) {
+      return {
+        runtime: 'codex',
+        providerId: SYSTEM_CODEX_PROVIDER_ID,
+        model: codexCliDefaultModel,
+      };
+    }
+
+    return {};
+  }, [
+    antigravityCatalog.readiness,
+    antigravityDefaultModel,
+    apiKeys,
+    codexCliDefaultModel,
+    config?.defaultProviderId,
+    prefersAntigravityDefault,
+    providerVerifyStatus,
+    runtimeDetection.detections,
+    visibleProviders,
+  ]);
+
+  const templateAntigravityCatalog = useMemo<TemplateAntigravityCatalog>(
+    () => ({
+      readiness: antigravityCatalog.readiness,
+      models: antigravityCatalog.models,
+      loading: antigravityCatalog.loading,
+      error: antigravityCatalog.error,
+      onRetry: antigravityCatalog.refresh,
+      onLogin: () => {
+        void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+      },
+      onUpdate: () => {
+        void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+      },
+    }),
+    [
+      antigravityCatalog.error,
+      antigravityCatalog.loading,
+      antigravityCatalog.models,
+      antigravityCatalog.readiness,
+      antigravityCatalog.refresh,
+    ],
+  );
+
+  const templateCodexCliCatalog = useMemo<TemplateExternalCliCatalog>(
+    () => ({
+      models: codexCliCatalog.models,
+      loading: codexCliCatalog.loading,
+      error: codexCliCatalog.error,
+      onRetry: codexCliCatalog.retry,
+    }),
+    [codexCliCatalog.error, codexCliCatalog.loading, codexCliCatalog.models, codexCliCatalog.retry],
+  );
+
+  // Hydrate template member models when async local CLI catalogs (e.g. Antigravity)
+  // finish loading after entering Step 2, without overwriting user selections.
+  useEffect(() => {
+    if (!isTemplatePage || !defaultModelSelection.model) return;
+    const preferAntigravity =
+      prefersAntigravityDefault
+      && defaultModelSelection.runtime === 'antigravity'
+      && !autoAppliedAntigravityDefaultRef.current;
+
+    setPage((current) => {
+      if (current.view !== 'template') return current;
+      let changed = false;
+      const nextMembers = current.draft.members.map((member) => {
+        if (touchedMemberModelsRef.current.has(member.localId)) return member;
+        const shouldFillEmpty = !member.model;
+        const shouldSwitchToPreferredAgy = preferAntigravity && member.runtime !== 'antigravity';
+        if (!shouldFillEmpty && !shouldSwitchToPreferredAgy) return member;
+        changed = true;
+        return {
+          ...member,
+          runtime: defaultModelSelection.runtime ?? member.runtime,
+          providerId: defaultModelSelection.providerId ?? member.providerId,
+          model: defaultModelSelection.model ?? member.model,
+        };
+      });
+      if (preferAntigravity) {
+        autoAppliedAntigravityDefaultRef.current = true;
+      }
+      if (!changed) return current;
+      return {
+        ...current,
+        draft: {
+          ...current.draft,
+          members: nextMembers,
+        },
+      };
+    });
+  }, [defaultModelSelection, isTemplatePage, prefersAntigravityDefault]);
 
   const imBotCandidates = useMemo(
     () => collectBindableImBots(config, projects, i18n.language),
@@ -248,9 +428,24 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
 
   const updateTemplateDraft = useCallback((updater: (prev: TemplateConfigDraft) => TemplateConfigDraft) => {
     setError(null);
-    setPage((current) => (current.view === 'template'
-      ? { ...current, draft: updater(current.draft) }
-      : current));
+    setPage((current) => {
+      if (current.view !== 'template') return current;
+      const nextDraft = updater(current.draft);
+      for (const nextMember of nextDraft.members) {
+        const prevMember = current.draft.members.find((m) => m.localId === nextMember.localId);
+        if (
+          prevMember
+          && (
+            prevMember.model !== nextMember.model
+            || prevMember.providerId !== nextMember.providerId
+            || prevMember.runtime !== nextMember.runtime
+          )
+        ) {
+          touchedMemberModelsRef.current.add(nextMember.localId);
+        }
+      }
+      return { ...current, draft: nextDraft };
+    });
   }, []);
 
   const requestClose = useCallback(() => {
@@ -325,6 +520,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     const locale = resolvePromptLocale(i18n.language);
     const suggestedName = suggestUniqueProjectDisplayName(projectsRef.current, t(tpl.defaultTeamNameKey));
     const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language);
+    touchedMemberModelsRef.current.clear();
+    autoAppliedAntigravityDefaultRef.current = false;
     resetDetailLayers();
     setPageEnter('forward');
     setPage({
@@ -677,6 +874,9 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
               providers={providers}
               apiKeys={apiKeys}
               verifyStatus={providerVerifyStatus}
+              runtimeDetections={runtimeDetection.detections}
+              antigravityCatalog={templateAntigravityCatalog}
+              codexCliCatalog={templateCodexCliCatalog}
               imBotCandidates={imBotCandidates}
               onChangeDraft={updateTemplateDraft}
               onAddMember={handleAddTemplateMember}
