@@ -35,7 +35,14 @@ import {
   type MarketplacePlugin,
 } from '@/plugin-marketplace/catalog';
 
-type ConnectionState = 'unavailable' | 'not-installed' | 'needs-auth' | 'connecting' | 'connected';
+export type MarketplaceConnectionState =
+  | 'unavailable'
+  | 'not-installed'
+  | 'needs-auth'
+  | 'connecting'
+  | 'connected';
+
+type ConnectionState = MarketplaceConnectionState;
 
 const OAUTH_POLL_MS = 2000;
 const OAUTH_POLL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -47,13 +54,11 @@ interface OAuthStatusResponse {
   hasManualConfig?: boolean;
 }
 
-export default function PluginMarketplaceSection({
+export function useMarketplaceCatalog({
   searchQuery = '',
-  compact = false,
   onCatalogChanged,
 }: {
   searchQuery?: string;
-  compact?: boolean;
   onCatalogChanged?: () => void;
 } = {}) {
   const { t, i18n } = useTranslation('settings');
@@ -260,49 +265,60 @@ export default function PluginMarketplaceSection({
     });
   }, [i18n.language, normalizedQuery]);
 
-  return (
-    <section className="space-y-3" aria-labelledby={compact ? undefined : 'plugin-marketplace-title'}>
-      {!compact && (
-        <>
-          <div className="flex items-baseline justify-between gap-4">
-            <h3 id="plugin-marketplace-title" className="text-base font-semibold text-[var(--ink)]">
-              {t('plugins.marketplace.title')}
-            </h3>
-            <span className="text-xs text-[var(--ink-muted)]">
-              {t('plugins.marketplace.count', { count: BUILTIN_MARKETPLACE_PLUGINS.length })}
-            </span>
-          </div>
-          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-            {t('plugins.marketplace.description')}
-          </p>
-        </>
-      )}
-      {visiblePlugins.length === 0 ? (
-        <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-8 text-center text-sm text-[var(--ink-muted)]">
-          {t('plugins.hub.emptySearch')}
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-3">
-          {visiblePlugins.map(plugin => (
-            <MarketplaceCard
-              key={plugin.name}
-              plugin={plugin}
-              language={i18n.language}
-              state={stateOf(plugin)}
-              busy={busy === marketplaceMcpServerId(plugin.name)}
-              pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
-              onOpen={() => setDetail(plugin)}
-              onInstall={() => void install(plugin)}
-              onConnect={() => connect(plugin)}
-            />
-          ))}
-        </div>
-      )}
+  return {
+    language: i18n.language,
+    installedIds,
+    baselines,
+    connecting,
+    busy,
+    detail,
+    setDetail,
+    confirmRemove,
+    setConfirmRemove,
+    ownAppDialog,
+    setOwnAppDialog,
+    visiblePlugins,
+    stateOf,
+    startOAuth,
+    connect,
+    install,
+    uninstall,
+    approveTools,
+  };
+}
 
+export function MarketplaceDialogs({
+  catalog,
+}: {
+  catalog: ReturnType<typeof useMarketplaceCatalog>;
+}) {
+  const { t } = useTranslation('settings');
+  const {
+    language,
+    installedIds,
+    baselines,
+    connecting,
+    busy,
+    detail,
+    setDetail,
+    confirmRemove,
+    setConfirmRemove,
+    ownAppDialog,
+    setOwnAppDialog,
+    stateOf,
+    startOAuth,
+    connect,
+    install,
+    uninstall,
+    approveTools,
+  } = catalog;
+
+  return (
+    <>
       {detail && (
         <MarketplaceDetailDialog
           plugin={detail}
-          language={i18n.language}
+          language={language}
           state={stateOf(detail)}
           busy={busy === marketplaceMcpServerId(detail.name)}
           baseline={installedIds.has(marketplaceMcpServerId(detail.name)) ? baselines[marketplaceMcpServerId(detail.name)] : undefined}
@@ -338,6 +354,63 @@ export default function PluginMarketplaceSection({
           onCancel={() => setConfirmRemove(null)}
         />
       )}
+    </>
+  );
+}
+
+export default function PluginMarketplaceSection({
+  searchQuery = '',
+  compact = false,
+  onCatalogChanged,
+}: {
+  searchQuery?: string;
+  compact?: boolean;
+  onCatalogChanged?: () => void;
+} = {}) {
+  const { t } = useTranslation('settings');
+  const catalog = useMarketplaceCatalog({ searchQuery, onCatalogChanged });
+  const { language, baselines, busy, visiblePlugins, stateOf, setDetail, install, connect } = catalog;
+
+  return (
+    <section className="space-y-3" aria-labelledby={compact ? undefined : 'plugin-marketplace-title'}>
+      {!compact && (
+        <>
+          <div className="flex items-baseline justify-between gap-4">
+            <h3 id="plugin-marketplace-title" className="text-base font-semibold text-[var(--ink)]">
+              {t('plugins.marketplace.title')}
+            </h3>
+            <span className="text-xs text-[var(--ink-muted)]">
+              {t('plugins.marketplace.count', { count: BUILTIN_MARKETPLACE_PLUGINS.length })}
+            </span>
+          </div>
+          <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
+            {t('plugins.marketplace.description')}
+          </p>
+        </>
+      )}
+      {visiblePlugins.length === 0 ? (
+        <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-8 text-center text-sm text-[var(--ink-muted)]">
+          {t('plugins.hub.emptySearch')}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {visiblePlugins.map(plugin => (
+            <MarketplaceCard
+              key={plugin.name}
+              plugin={plugin}
+              language={language}
+              state={stateOf(plugin)}
+              busy={busy === marketplaceMcpServerId(plugin.name)}
+              pendingTools={Object.keys(baselines[marketplaceMcpServerId(plugin.name)]?.pending ?? {}).length}
+              onOpen={() => setDetail(plugin)}
+              onInstall={() => void install(plugin)}
+              onConnect={() => connect(plugin)}
+            />
+          ))}
+        </div>
+      )}
+
+      <MarketplaceDialogs catalog={catalog} />
     </section>
   );
 }

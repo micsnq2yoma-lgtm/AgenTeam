@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
 import type { UnifiedPluginView } from '../../../shared/unifiedPlugin';
-import { PluginsHubPage } from './PluginsHubPage';
+import { normalizePluginHubCategory, PluginsHubPage } from './PluginsHubPage';
 
 const mocks = vi.hoisted(() => ({
   fetchUnifiedPlugins: vi.fn(),
@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastInfo: vi.fn(),
   toastWarning: vi.fn(),
+  marketplaceInstall: vi.fn(),
+  marketplaceSetDetail: vi.fn(),
   agents: [
     {
       id: 'agent-alpha',
@@ -55,8 +57,21 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/features/bots/BotsPage', () => ({
-  BotsManagementSection: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="bots-management-section" data-embedded={String(Boolean(embedded))} />
+  BotsManagementSection: ({
+    embedded,
+    compactGrid,
+    searchQuery,
+  }: {
+    embedded?: boolean;
+    compactGrid?: boolean;
+    searchQuery?: string;
+  }) => (
+    <div
+      data-testid="bots-management-section"
+      data-embedded={String(Boolean(embedded))}
+      data-compact-grid={String(Boolean(compactGrid))}
+      data-search-query={searchQuery ?? ''}
+    />
   ),
 }));
 
@@ -101,19 +116,51 @@ vi.mock('@/hooks/useConfig', () => ({
     config: {
       agents: mocks.agents,
       mcpEnabledServers: ['playwright'],
+      mcpServers: [],
     },
     projects: mocks.projects,
     refreshConfig: mocks.refreshConfig,
   }),
 }));
 
-vi.mock('@/components/PluginMarketplaceSection', () => ({
-  default: ({ searchQuery, compact }: { searchQuery?: string; compact?: boolean }) => (
-    <div data-testid="mock-marketplace" data-compact={String(Boolean(compact))}>
-      Marketplace:{searchQuery ?? ''}
-    </div>
-  ),
-}));
+vi.mock('@/components/PluginMarketplaceSection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/PluginMarketplaceSection')>();
+  const { BUILTIN_MARKETPLACE_PLUGINS } = await import('@/plugin-marketplace/catalog');
+  return {
+    ...actual,
+    useMarketplaceCatalog: ({ searchQuery = '' }: { searchQuery?: string } = {}) => {
+      const q = searchQuery.trim().toLowerCase();
+      const visiblePlugins = q
+        ? BUILTIN_MARKETPLACE_PLUGINS.filter(
+            (p) =>
+              p.displayName.toLowerCase().includes(q) ||
+              p.name.toLowerCase().includes(q),
+          )
+        : BUILTIN_MARKETPLACE_PLUGINS;
+      return {
+        language: 'zh-CN',
+        installedIds: new Set<string>(),
+        baselines: {},
+        connecting: null,
+        busy: null,
+        detail: null,
+        setDetail: mocks.marketplaceSetDetail,
+        confirmRemove: null,
+        setConfirmRemove: vi.fn(),
+        ownAppDialog: null,
+        setOwnAppDialog: vi.fn(),
+        visiblePlugins,
+        stateOf: () => 'not-installed' as const,
+        startOAuth: vi.fn(),
+        connect: vi.fn(),
+        install: mocks.marketplaceInstall,
+        uninstall: vi.fn(),
+        approveTools: vi.fn(),
+      };
+    },
+    MarketplaceDialogs: () => null,
+  };
+});
 
 vi.mock('@/components/GlobalPluginsPanel', () => ({
   PluginInstallDialog: ({
@@ -137,7 +184,7 @@ function buildSamplePlugins(): UnifiedPluginView[] {
     {
       id: 'agenteam',
       name: 'AgenTeam',
-      description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库 · 邮件',
+      description: '记忆 · 自动化 · 文档解析 · 视觉 · 语音 · 知识库',
       category: 'system',
       origin: 'system-core',
       enabled: true,
@@ -222,7 +269,7 @@ function buildSamplePlugins(): UnifiedPluginView[] {
       enabled: true,
       effectiveEnabled: true,
       protected: false,
-      status: 'ready',
+      status: 'needs_config',
       capabilities: {
         skills: ['mail'],
         commands: [],
@@ -231,6 +278,25 @@ function buildSamplePlugins(): UnifiedPluginView[] {
         hooks: [],
       },
       developerMeta: { wrapperKind: 'bundle' },
+    },
+    {
+      id: 'mcp:plugin-notion',
+      name: 'Notion',
+      description: 'Notion 文档与知识库',
+      category: 'community',
+      origin: 'marketplace',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: [],
+        commands: [],
+        mcpServers: ['plugin-notion'],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'mcp-service' },
     },
     {
       id: 'feishu',
@@ -292,7 +358,7 @@ function buildSamplePlugins(): UnifiedPluginView[] {
   ];
 }
 
-describe('PluginsHubPage', () => {
+describe('PluginsHubPage (Scheme B)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await i18n.changeLanguage('zh-CN');
@@ -305,8 +371,18 @@ describe('PluginsHubPage', () => {
     mocks.refreshConfig.mockResolvedValue(undefined);
   });
 
-  it('renders pinned AgenTeam system card with optional sub-modules, semantic status dots, and compact marketplace cards', async () => {
-    const onToggleOfficialTool = vi.fn();
+  it('normalizes legacy categories cleanly onto the 4-category Scheme B model', () => {
+    expect(normalizePluginHubCategory(undefined)).toBe('all');
+    expect(normalizePluginHubCategory('bots')).toBe('bots');
+    expect(normalizePluginHubCategory('system')).toBe('official');
+    expect(normalizePluginHubCategory('official')).toBe('official');
+    expect(normalizePluginHubCategory('extensions')).toBe('community');
+    expect(normalizePluginHubCategory('discover')).toBe('community');
+    expect(normalizePluginHubCategory('community')).toBe('community');
+  });
+
+  it('renders 3 unified 3-column categories, folds AgenTeam Core into Official with family stamp icons, and deduplicates installed marketplace connectors', async () => {
+    const user = userEvent.setup();
     render(
       <PluginsHubPage
         mcpServers={[]}
@@ -314,8 +390,6 @@ describe('PluginsHubPage', () => {
         officialToolNeedsConfig={{ 'image-understanding': true }}
         onAddCustomMcp={vi.fn()}
         onEditMcp={vi.fn()}
-        onToggleOfficialTool={onToggleOfficialTool}
-        onOpenOfficialToolSettings={vi.fn()}
       />,
     );
 
@@ -323,33 +397,49 @@ describe('PluginsHubPage', () => {
       expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
     });
 
-    // Sticky topbar + two-tier segmented switch: 团队插件 | 组织插件
+    // Sticky topbar + segmented switch: 团队插件 | 组织插件
     expect(document.querySelector('[data-plugins-hub-topbar]')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /团队插件/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: /组织插件/ })).toHaveAttribute('aria-selected', 'false');
 
-    // Official plugins section includes official badge (including future standalone mail plugin)
+    // Category 1: IM Chat Bots embedded in compactGrid mode
+    const bots = screen.getByTestId('bots-management-section');
+    expect(bots).toHaveAttribute('data-embedded', 'true');
+    expect(bots).toHaveAttribute('data-compact-grid', 'true');
+
+    // Category 2: AgenTeam Official Plugins includes AgenTeam Core + standalone official plugins in one 3-col grid
     const officialSection = document.querySelector('[data-plugins-official-section]') as HTMLElement;
     expect(officialSection).toBeInTheDocument();
-    expect(within(officialSection).getByText('浏览器自动化')).toBeInTheDocument();
-    expect(within(officialSection).getByText('邮箱连接器')).toBeInTheDocument();
-    expect(within(officialSection).getAllByText('官方').length).toBe(2);
+    const coreCard = within(officialSection).getByText('AgenTeam 核心').closest('[data-plugin-card="agenteam"]') as HTMLElement;
+    expect(coreCard).toBeInTheDocument();
+    expect(within(coreCard).getByText('内置')).toBeInTheDocument();
+    expect(within(coreCard).getByRole('button', { name: /配置/ })).toBeInTheDocument();
+    expect(coreCard.querySelector('[data-official-plugin-icon="agenteam"]')).toBeInTheDocument();
+    expect(coreCard.querySelector('[data-official-stamp]')).not.toBeInTheDocument();
 
-    // Pinned AgenTeam system card + vision deep-link anchor
-    const systemCard = document.querySelector('[data-plugin-card="agenteam"]') as HTMLElement;
-    expect(systemCard).toBeInTheDocument();
-    expect(within(systemCard).getByText('系统底座')).toBeInTheDocument();
-    const visionRow = document.getElementById('official-tool-image-understanding') as HTMLElement;
-    expect(visionRow).toBeInTheDocument();
-    const visionSwitch = within(visionRow).getByRole('switch');
-    await userEvent.click(visionSwitch);
-    expect(onToggleOfficialTool).toHaveBeenCalledWith('image-understanding', true);
+    const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    expect(browserCard.querySelector('[data-official-plugin-icon="browser"]')).toBeInTheDocument();
+    expect(browserCard.querySelector('[data-official-stamp]')).toBeInTheDocument();
+    expect(within(browserCard).getByRole('button', { name: /配置/ })).toBeInTheDocument();
+
+    // Category 3: Community Plugins merges installed extensions + uninstalled marketplace connectors without duplicating Notion
+    const communitySection = document.querySelector('[data-plugins-community-section]') as HTMLElement;
+    expect(communitySection).toBeInTheDocument();
+    expect(within(communitySection).getAllByText('Notion')).toHaveLength(1);
+    expect(communitySection.querySelector('[data-plugin-card="mcp:plugin-notion"]')).toBeInTheDocument();
+    expect(communitySection.querySelector('[data-marketplace-card="notion"]')).not.toBeInTheDocument();
+
+    // Uninstalled marketplace connector renders Install action
+    const slackCard = communitySection.querySelector('[data-marketplace-card="slack"]') as HTMLElement;
+    expect(slackCard).toBeInTheDocument();
+    await user.click(within(slackCard).getByRole('button', { name: '安装' }));
+    expect(mocks.marketplaceInstall).toHaveBeenCalledTimes(1);
 
     // Semantic status dots across all 4 states
-    expect(document.querySelector('[data-plugin-card="browser"] .bg-\\[var\\(--success\\)\\]')).toBeInTheDocument();
-    expect(document.querySelector('[data-plugin-card="feishu"] .bg-\\[var\\(--warning\\)\\]')).toBeInTheDocument();
-    expect(document.querySelector('[data-plugin-card="broken-plugin"] .bg-\\[var\\(--error\\)\\]')).toBeInTheDocument();
-    expect(document.querySelector('[data-plugin-card="paused-plugin"] .bg-\\[var\\(--ink-subtle\\)\\]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="browser"] [data-plugin-status-dot="ready"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="feishu"] [data-plugin-status-dot="needs_config"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="broken-plugin"] [data-plugin-status-dot="error"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="paused-plugin"] [data-plugin-status-dot="disabled"]')).toBeInTheDocument();
   });
 
   it('switches between Team Plugins and Org Plugins tabs, hides + Add in Org view, and filters search independently', async () => {
@@ -368,15 +458,9 @@ describe('PluginsHubPage', () => {
     });
 
     const teamSearchInput = screen.getByRole('searchbox', { name: '搜索团队插件...' });
-    await user.type(teamSearchInput, '飞书');
-    expect(screen.getByText('飞书')).toBeInTheDocument();
+    await user.type(teamSearchInput, 'Slack');
+    expect(document.querySelector('[data-marketplace-card="slack"]')).toBeInTheDocument();
     expect(screen.queryByText('浏览器自动化')).not.toBeInTheDocument();
-
-    // Secondary pill "发现市场" embeds compact PluginMarketplaceSection with team search query
-    await user.click(document.querySelector('[data-plugins-category="discover"]') as HTMLElement);
-    const marketplace = screen.getByTestId('mock-marketplace');
-    expect(marketplace).toHaveAttribute('data-compact', 'true');
-    expect(marketplace).toHaveTextContent('Marketplace:飞书');
 
     // Switching to top-level "组织插件" hides "+ 添加", switches search placeholder, and shows OrgPluginsSection
     await user.click(screen.getByRole('tab', { name: /组织插件/ }));
@@ -416,7 +500,7 @@ describe('PluginsHubPage', () => {
     expect(screen.getByTestId('mock-install-dialog')).toBeInTheDocument();
   });
 
-  it('opens PluginDetailDrawer with per-project scope override and collapsed advanced components', async () => {
+  it('opens PluginDetailDrawer from the Configure button with per-project scope override and collapsed advanced components', async () => {
     const user = userEvent.setup();
     render(
       <PluginsHubPage
@@ -431,7 +515,8 @@ describe('PluginsHubPage', () => {
       expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
     });
 
-    await user.click(document.querySelector('[data-plugin-card="browser"]') as HTMLElement);
+    const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    await user.click(within(browserCard).getByRole('button', { name: /配置/ }));
     const drawer = screen.getByRole('dialog');
     expect(drawer).toBeInTheDocument();
 
@@ -440,7 +525,7 @@ describe('PluginsHubPage', () => {
     await user.click(within(drawer).getByRole('button', { name: /高级组件/ }));
     expect(within(drawer).getByText('browser-use')).toBeInTheDocument();
 
-    // Per-project scope override: Beta -> Enable (calls project-scoped toggle)
+    // Per-project scope override: Beta -> Enable
     const betaRow = drawer.querySelector('[data-scope-workspace="agent-beta"]') as HTMLElement;
     await user.click(within(betaRow).getByRole('button', { name: '开启' }));
     expect(mocks.toggleUnifiedPlugin).toHaveBeenCalledWith({
@@ -450,20 +535,22 @@ describe('PluginsHubPage', () => {
       agentId: 'agent-beta',
     });
 
-    // Alpha currently disabled override -> Inherit (clears project override)
+    // Alpha currently disabled override -> Inherit
     const alphaRow = drawer.querySelector('[data-scope-workspace="agent-alpha"]') as HTMLElement;
     await user.click(within(alphaRow).getByRole('button', { name: '跟随全局' }));
     expect(mocks.clearProjectPluginOverride).toHaveBeenCalledWith('agent-alpha', 'browser');
   });
 
-  it('protects AgenTeam system plugin from uninstall inside detail drawer', async () => {
+  it('opens AgenTeam Core detail drawer to manage optional features while protecting uninstall', async () => {
     const user = userEvent.setup();
+    const onToggleOfficialTool = vi.fn();
     render(
       <PluginsHubPage
         mcpServers={[]}
-        officialEnabledIds={[]}
+        officialEnabledIds={['speech-recognition']}
         onAddCustomMcp={vi.fn()}
         onEditMcp={vi.fn()}
+        onToggleOfficialTool={onToggleOfficialTool}
       />,
     );
 
@@ -475,9 +562,14 @@ describe('PluginsHubPage', () => {
     const drawer = screen.getByRole('dialog');
     expect(within(drawer).getByText('可选功能模块')).toBeInTheDocument();
     expect(within(drawer).queryByRole('button', { name: '卸载插件' })).not.toBeInTheDocument();
+
+    // Toggle Vision optional feature inside drawer
+    const visionSwitch = within(drawer).getByRole('switch', { name: '视觉理解' });
+    await user.click(visionSwitch);
+    expect(onToggleOfficialTool).toHaveBeenCalledWith('image-understanding', true);
   });
 
-  it('supports all 6 Team Plugin secondary category filters and initialCategory="bots" navigation', async () => {
+  it('renders exactly 4 Team Plugin secondary category filters and supports legacy initialCategory values', async () => {
     const user = userEvent.setup();
     render(
       <PluginsHubPage
@@ -493,42 +585,33 @@ describe('PluginsHubPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
     });
-    expect(screen.getByRole('tab', { name: /团队插件/ })).toHaveAttribute('aria-selected', 'true');
+
+    const filterBar = document.querySelector('[data-plugins-category-filter]') as HTMLElement;
+    expect(within(filterBar).getAllByRole('tab')).toHaveLength(4);
     expect(document.querySelector('[data-plugins-category="bots"]')).toHaveAttribute('aria-selected', 'true');
-    expect(document.querySelector('[data-plugin-card="agenteam"]')).not.toBeInTheDocument();
     expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-extensions-section]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-community-section]')).not.toBeInTheDocument();
 
-    // Switching to "全部" displays system card, chat bots, official plugins, and extensions sections together.
+    // All shows all 3 sections together
     await user.click(document.querySelector('[data-plugins-category="all"]') as HTMLElement);
-    expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
-    expect(screen.getByTestId('bots-management-section')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-bots-section]')).toBeInTheDocument();
     expect(document.querySelector('[data-plugins-official-section]')).toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-extensions-section]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-community-section]')).toBeInTheDocument();
 
-    // Switching to "系统内置" shows only AgenTeam system card.
-    await user.click(document.querySelector('[data-plugins-category="system"]') as HTMLElement);
-    expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
-    expect(screen.queryByTestId('bots-management-section')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
-
-    // Switching to "官方插件" shows only category === 'official' plugins.
+    // Official shows AgenTeam Core + official plugins only
     await user.click(document.querySelector('[data-plugins-category="official"]') as HTMLElement);
     expect(document.querySelector('[data-plugins-official-section]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
     expect(screen.getByText('浏览器自动化')).toBeInTheDocument();
-    expect(screen.getByText('邮箱连接器')).toBeInTheDocument();
-    expect(screen.queryByText('飞书')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-plugin-card="agenteam"]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-bots-section]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-community-section]')).not.toBeInTheDocument();
 
-    // Switching to "扩展与社区" shows only community/custom plugins.
-    await user.click(document.querySelector('[data-plugins-category="extensions"]') as HTMLElement);
-    expect(document.querySelector('[data-plugins-extensions-section]')).toBeInTheDocument();
+    // Community shows installed extensions + uninstalled marketplace connectors only
+    await user.click(document.querySelector('[data-plugins-category="community"]') as HTMLElement);
+    expect(document.querySelector('[data-plugins-community-section]')).toBeInTheDocument();
     expect(screen.getByText('飞书')).toBeInTheDocument();
-    expect(screen.getByText('Broken Connector')).toBeInTheDocument();
-    expect(screen.queryByText('浏览器自动化')).not.toBeInTheDocument();
-
-    // Switching to "发现市场" shows compact marketplace.
-    await user.click(document.querySelector('[data-plugins-category="discover"]') as HTMLElement);
-    expect(screen.getByTestId('mock-marketplace')).toHaveAttribute('data-compact', 'true');
+    expect(document.querySelector('[data-marketplace-card="slack"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-plugins-bots-section]')).not.toBeInTheDocument();
   });
 });

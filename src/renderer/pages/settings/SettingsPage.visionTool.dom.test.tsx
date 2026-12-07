@@ -139,7 +139,16 @@ function renderSettings() {
   );
 }
 
-function getImageToolSwitch(): HTMLElement {
+async function openImageToolSwitch(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLElement> {
+  if (!document.getElementById("official-tool-image-understanding")) {
+    const coreCard = document.querySelector<HTMLElement>(
+      '[data-plugin-card="agenteam"]',
+    );
+    if (!coreCard) throw new Error("AgenTeam Core card missing");
+    await user.click(coreCard);
+  }
   const imageToolCard = document.getElementById(
     "official-tool-image-understanding",
   );
@@ -212,14 +221,14 @@ describe("Settings image-understanding enable flow", () => {
       { providerId: 'b', providerName: 'Second Vision', model: 'shared', modelName: 'Shared', capabilityConfidence: 'unknown' },
     ] } });
     renderSettings();
-    await user.click(getImageToolSwitch());
+    await user.click(await openImageToolSwitch(user));
     await user.click(await screen.findByRole('button', { name: 'First Vision / Shared' }));
     await user.click(screen.getByRole('button', { name: 'Second Vision' }));
     await user.click(screen.getByRole('button', { name: /Shared.*待确认/ }));
     expect(screen.getByRole('button', { name: /Second Vision.*Shared.*待确认/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '取消' }));
     expect(settingsMocks.atomicModifyConfig).not.toHaveBeenCalled();
-    await user.click(getImageToolSwitch());
+    await user.click(await openImageToolSwitch(user));
     expect(await screen.findByRole('button', { name: 'First Vision / Shared' })).toBeInTheDocument();
   });
 
@@ -237,7 +246,7 @@ describe("Settings image-understanding enable flow", () => {
       },
     );
     const view = renderSettings();
-    const imageToolSwitch = getImageToolSwitch();
+    const imageToolSwitch = await openImageToolSwitch(user);
 
     await user.click(imageToolSwitch);
     expect(
@@ -254,7 +263,10 @@ describe("Settings image-understanding enable flow", () => {
     expect(settingsMocks.atomicModifyConfig).not.toHaveBeenCalled();
 
     await user.click(imageToolSwitch);
-    const closeButton = document.querySelector(".app-icon-close")?.closest("button");
+    const modal = screen
+      .getByRole("heading", { name: "图片理解设置" })
+      .closest(".fixed.inset-0");
+    const closeButton = modal?.querySelector(".app-icon-close")?.closest("button");
     expect(closeButton).not.toBeNull();
     await user.click(closeButton!);
     expect(
@@ -327,7 +339,7 @@ describe("Settings image-understanding enable flow", () => {
     );
     renderSettings();
 
-    await user.click(getImageToolSwitch());
+    await user.click(await openImageToolSwitch(user));
     const saveButton = await screen.findByRole("button", { name: "保存" });
     await waitFor(() => expect(saveButton).toBeEnabled());
     await user.click(saveButton);

@@ -1,0 +1,89 @@
+import { render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import {
+  AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_BROWSER_PLUGIN_ID,
+  OFFICIAL_CUSE_PLUGIN_ID,
+  OFFICIAL_DESKTOP_PET_PLUGIN_ID,
+  OFFICIAL_MAIL_PLUGIN_ID,
+  OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
+  OFFICIAL_OFFICE_PLUGIN_ID,
+} from '../../../shared/unifiedPlugin';
+import {
+  OfficialPluginIcon,
+  PluginAvatar,
+  resolveCommunityBrandLogo,
+} from './pluginVisuals';
+
+describe('pluginVisuals', () => {
+  it('renders Scheme 1 Family Stamp icons for AgenTeam official plugins and omits the corner stamp on Core', () => {
+    const { container: coreContainer } = render(
+      <OfficialPluginIcon pluginId={AGENTEAM_SYSTEM_PLUGIN_ID} size="sm" />,
+    );
+    expect(coreContainer.querySelector('[data-official-plugin-icon="agenteam"]')).toBeInTheDocument();
+    expect(coreContainer.querySelector('.app-icon-agenteam-brand-mark')).toBeInTheDocument();
+    expect(coreContainer.querySelector('[data-official-stamp]')).not.toBeInTheDocument();
+
+    const standaloneIds = [
+      OFFICIAL_MAIL_PLUGIN_ID,
+      OFFICIAL_BROWSER_PLUGIN_ID,
+      OFFICIAL_CUSE_PLUGIN_ID,
+      OFFICIAL_OFFICE_PLUGIN_ID,
+      OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
+      OFFICIAL_DESKTOP_PET_PLUGIN_ID,
+    ];
+    for (const id of standaloneIds) {
+      const { container } = render(<OfficialPluginIcon pluginId={id} size="lg" />);
+      expect(container.querySelector(`[data-official-plugin-icon="${id}"]`), id).toBeInTheDocument();
+      expect(container.querySelector('[data-official-stamp]'), id).toBeInTheDocument();
+      expect(container.querySelector('.app-icon-agenteam-mini-stamp'), id).toBeInTheDocument();
+    }
+  });
+
+  it('resolves official brand logos for marketplace and common self-installed community plugins', () => {
+    const cases = [
+      { id: 'mcp:plugin-slack', name: 'Slack', mcpServers: ['plugin-slack'] },
+      { id: 'mcp:plugin-google-gmail', name: 'Gmail', mcpServers: ['plugin-google-gmail'] },
+      { id: 'mcp:plugin-google-drive', name: 'Google Drive', mcpServers: ['plugin-google-drive'] },
+      { id: 'mcp:plugin-google-calendar', name: 'Google Calendar', mcpServers: ['plugin-google-calendar'] },
+      { id: 'mcp:github', name: 'GitHub', mcpServers: ['github'] },
+      { id: 'skill:playwright-runner', name: 'Playwright', mcpServers: [] },
+      { id: 'mcp:figma-mcp', name: 'Figma', mcpServers: ['figma-mcp'] },
+      { id: 'feishu', name: '飞书', mcpServers: ['feishu-mcp'] },
+    ];
+
+    for (const item of cases) {
+      const resolved = resolveCommunityBrandLogo({
+        id: item.id,
+        name: item.name,
+        capabilities: {
+          skills: [],
+          commands: [],
+          mcpServers: item.mcpServers,
+          cliTools: [],
+          hooks: [],
+        },
+      });
+      expect(resolved?.url, item.id).toBeTruthy();
+
+      const { container } = render(
+        <PluginAvatar
+          plugin={{
+            id: item.id,
+            name: item.name,
+            origin: 'marketplace',
+            capabilities: {
+              skills: [],
+              commands: [],
+              mcpServers: item.mcpServers,
+              cliTools: [],
+              hooks: [],
+            },
+          }}
+        />,
+      );
+      expect(container.querySelector('[data-community-brand-logo]'), item.id).toBeInTheDocument();
+    }
+  });
+});

@@ -136,4 +136,63 @@ describe('BotPlatformRegistry', () => {
 
     expect(onAddToWorkspace).toHaveBeenCalledWith('telegram', project);
   });
+
+  it('renders 6 compact 3-column IM platform cards with binding counts and installs on Configure click', async () => {
+    invokeMock.mockImplementation((command: string, args?: { npmSpec?: string }) => {
+      if (command === 'cmd_list_openclaw_plugins') {
+        return Promise.resolve([plugin('openclaw-weixin', '@tencent-weixin/openclaw-weixin')]);
+      }
+      if (command === 'cmd_install_openclaw_plugin' && args?.npmSpec === '@larksuite/openclaw-lark') {
+        return Promise.resolve(plugin('openclaw-lark', '@larksuite/openclaw-lark'));
+      }
+      return Promise.reject(new Error(`Unexpected invoke: ${command}`));
+    });
+
+    const project: Project = {
+      id: 'atmer',
+      name: 'atmer',
+      path: '/workspace/atmer',
+      providerId: null,
+      permissionMode: null,
+    };
+    const onAddToWorkspace = vi.fn();
+
+    render(
+      <BotPlatformRegistry
+        compactGrid
+        hideTitle
+        projects={[project]}
+        agents={[
+          {
+            id: 'agent-1',
+            name: 'Team A',
+            enabled: true,
+            channels: [
+              { id: 'ch-1', type: 'openclaw:openclaw-weixin', enabled: true },
+            ],
+          },
+        ]}
+        onAddToWorkspace={onAddToWorkspace}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-bot-card]')).toHaveLength(6);
+    });
+
+    const weixinCard = document.querySelector('[data-bot-card="openclaw-weixin"]') as HTMLElement;
+    expect(within(weixinCard).getByText('微信')).toBeInTheDocument();
+    expect(within(weixinCard).getByText('1 个在线')).toBeInTheDocument();
+
+    const feishuCard = document.querySelector('[data-bot-card="openclaw-lark"]') as HTMLElement;
+    expect(within(feishuCard).getByText('未绑定')).toBeInTheDocument();
+
+    // Clicking Configure on uninstalled Feishu auto-installs then opens workspace picker
+    fireEvent.click(within(feishuCard).getByRole('button', { name: '配置' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '选择团队' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /atmer/u }));
+    expect(onAddToWorkspace).toHaveBeenCalledWith('openclaw:openclaw-lark', project);
+  });
 });
