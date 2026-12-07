@@ -1,5 +1,5 @@
 import { workspacePathsEqual } from './workspacePath';
-import type { SessionOrigin } from './session-origin';
+import { isLegacyImChannelSource, type SessionOrigin } from './session-origin';
 import type { SystemMaintenanceSessionKind } from './managedScheduledJob';
 
 export interface BindableSessionCandidate {
@@ -43,16 +43,26 @@ export function isBindableChannelSession(
 ): boolean {
   if (!session.id?.trim()) return false;
   if (session.materializationState === 'prepared') return false;
-  if (session.cronTaskId && session.cronTaskId.trim().length > 0) return false;
   if (session.systemMaintenanceKind) return false;
-  if (session.origin?.kind === 'automation') return false;
-  if (session.origin?.surface && AUTOMATION_SURFACES.has(session.origin.surface)) {
-    return false;
+
+  const originKind = session.origin?.kind?.trim();
+  const originSurface = session.origin?.surface?.trim();
+  if (originKind === 'automation') return false;
+  if (originSurface && AUTOMATION_SURFACES.has(originSurface)) return false;
+
+  const hasExplicitNonAutomationOrigin = Boolean(originKind && originKind !== 'unknown');
+  if (!hasExplicitNonAutomationOrigin) {
+    if (session.source) {
+      const normalized = session.source.trim().toLowerCase();
+      if (AUTOMATION_LEGACY_SOURCES.has(normalized)) return false;
+      if (!isLegacyImChannelSource(normalized) && session.cronTaskId && session.cronTaskId.trim().length > 0) {
+        return false;
+      }
+    } else if (session.cronTaskId && session.cronTaskId.trim().length > 0) {
+      return false;
+    }
   }
-  if (session.source) {
-    const normalized = session.source.trim().toLowerCase();
-    if (AUTOMATION_LEGACY_SOURCES.has(normalized)) return false;
-  }
+
   if (workspacePath !== undefined) {
     if (!workspacePath.trim()) return false;
     if (!workspacePathsEqual(session.agentDir, workspacePath)) return false;
