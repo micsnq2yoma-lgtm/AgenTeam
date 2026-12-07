@@ -2314,12 +2314,17 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     renderSidebar();
 
     const header = document.querySelector('[data-global-sidebar-header]') as HTMLElement;
+    const titlebarSpacer = header.querySelector('[data-global-sidebar-titlebar-spacer]') as HTMLElement;
     const brandRow = header.querySelector('[data-global-sidebar-brand-row]') as HTMLElement;
     const toggle = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.collapse')) });
     const toggleSlot = toggle.closest('.absolute') as HTMLElement;
     const footerActions = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
     const workspaceHeader = document.querySelector('[data-global-sidebar-workspace-header]') as HTMLElement;
 
+    expect(header).toContainElement(titlebarSpacer);
+    expect(titlebarSpacer).toHaveClass('custom-titlebar', 'h-11', 'shrink-0');
+    expect(titlebarSpacer).not.toHaveClass('h-2');
+    expect(titlebarSpacer).toHaveAttribute('data-tauri-drag-region');
     expect(header).toContainElement(brandRow);
     expect(header).toContainElement(toggle);
     expect(brandRow).toHaveAttribute('data-tauri-drag-region');
