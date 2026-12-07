@@ -37,6 +37,7 @@
     "reasoningEffort": "推理强度",
     "reasoningModelReset": "原推理档位不适用于此模型，已切换为模型默认。",
     "reasoningDefault": "默认",
+    "reasoningUnavailable": "不可调节",
     "reasoningEffortLevels": {
       "none": "关闭",
       "minimal": "极低",

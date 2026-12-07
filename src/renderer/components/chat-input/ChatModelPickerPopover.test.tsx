@@ -175,14 +175,20 @@ describe('ChatModelPickerPopover', () => {
     expect(within(efforts).getByText('最高')).toBeVisible();
     expect(within(efforts).getByText('超高')).toBeVisible();
 
-    // Hovering a non-reasoning model auto-collapses the right column
+    // Hovering a non-reasoning model keeps panel width stable and renders the silent unavailable state
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Claude Haiku 4.5' }).parentElement!);
-    expect(panel).toHaveAttribute('data-right-column', 'collapsed');
+    expect(panel).toHaveAttribute('data-right-column', 'open');
+    expect(panel.className).toContain('w-[536px]');
+    expect(panel.className).not.toContain('transition-[width]');
+    const rightColumn = document.querySelector('[data-reasoning-column]')!;
+    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'unavailable');
+    expect(within(rightColumn as HTMLElement).getByText('不可调节')).toBeVisible();
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
 
     // Switching to OpenAI and picking effort directly selects model + effort
     await user.click(screen.getByRole('button', { name: 'OpenAI' }));
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'GPT-5.4' }).parentElement!);
+    expect(document.querySelector('[data-reasoning-column]')).toHaveAttribute('data-reasoning-state', 'available');
     const gptEfforts = screen.getByRole('group', { name: '推理强度' });
     expect(within(gptEfforts).queryByText('最高')).not.toBeInTheDocument();
     await user.click(within(gptEfforts).getByRole('button', { name: '超高' }));
@@ -190,7 +196,7 @@ describe('ChatModelPickerPopover', () => {
     expect(onEffort).toHaveBeenCalledWith('xhigh');
   });
 
-  it('auto-collapses right column when active model does not support reasoning effort', async () => {
+  it('keeps stable 3-column width when active model lacks reasoning in a mixed catalog, and localizes unavailable state', async () => {
     const onSelect = vi.fn();
     const groups = buildGroups(onSelect);
 
@@ -205,9 +211,79 @@ describe('ChatModelPickerPopover', () => {
     );
 
     const panel = document.querySelector('[data-model-picker-panel]')!;
+    expect(panel).toHaveAttribute('data-right-column', 'open');
+    expect(panel.className).toContain('w-[536px]');
+    expect(panel.className).not.toContain('transition-[width]');
+    const rightColumn = document.querySelector('[data-reasoning-column]')!;
+    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'unavailable');
+    await waitFor(() => expect(within(rightColumn as HTMLElement).getByText('不可调节')).toBeVisible());
+    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Kimi K2' })).toBeVisible();
+
+    await i18n.changeLanguage('en-US');
+    await waitFor(() => expect(within(rightColumn as HTMLElement).getByText('Not configurable')).toBeVisible());
+  });
+
+  it('collapses right column to 2-column width when no model in any group supports reasoning effort', async () => {
+    const onSelect = vi.fn();
+    const nonReasoningGroups: ModelPickerGroup[] = [buildGroups(onSelect)[1]!];
+
+    render(
+      <PickerHarness
+        groups={nonReasoningGroups}
+        selectedGroupId="moonshot-api"
+        selectedModelId="kimi-k2"
+        reasoningEffort="default"
+        onReasoningEffortChange={vi.fn()}
+      />,
+    );
+
+    const panel = document.querySelector('[data-model-picker-panel]')!;
     expect(panel).toHaveAttribute('data-right-column', 'collapsed');
+    expect(panel.className).toContain('w-[342px]');
+    expect(document.querySelector('[data-reasoning-column]')).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Kimi K2' })).toBeVisible());
+  });
+
+  it('preserves hovered model when moving pointer from list to right column and resets on panel mouseLeave', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onEffort = vi.fn();
+    const groups = buildGroups(onSelect);
+
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="anthropic-sub"
+        selectedModelId="claude-opus-4-6"
+        reasoningEffort="high"
+        onReasoningEffortChange={onEffort}
+      />,
+    );
+
+    const modelList = document.querySelector('[data-model-list]')!;
+    const rightColumn = document.querySelector('[data-reasoning-column]')!;
+
+    // Hover Sonnet 4.6 (which has low/medium/high, no 最高)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' })).toBeVisible());
+    await user.hover(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
+    expect(within(rightColumn as HTMLElement).queryByText('最高')).not.toBeInTheDocument();
+
+    // Moving pointer out of model list into right column keeps hovered Sonnet 4.6 active
+    fireEvent.mouseLeave(modelList);
+    fireEvent.mouseEnter(rightColumn);
+    expect(within(rightColumn as HTMLElement).queryByText('最高')).not.toBeInTheDocument();
+
+    // Leaving the outer panel resets inspected model back to selected Opus 4.6
+    await user.hover(screen.getByRole('button', { name: 'Trigger' }));
+    expect(within(rightColumn as HTMLElement).getByText('最高')).toBeVisible();
+
+    // Re-hover Sonnet 4.6, cross from list to right column, and pick an effort to commit both
+    await user.hover(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
+    await user.click(within(rightColumn as HTMLElement).getByRole('button', { name: '低' }));
+    expect(onSelect).toHaveBeenCalledWith('anthropic-sub', 'claude-sonnet-4-6');
+    expect(onEffort).toHaveBeenCalledWith('low');
   });
 
   it('searches across all providers by model name, id, or provider name and restores tab on clear', async () => {

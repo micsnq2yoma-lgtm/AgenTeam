@@ -173,8 +173,20 @@ function ChatModelPickerContent({
   const [keyboardHighlightKey, setKeyboardHighlightKey] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const centeredOnOpenRef = useRef(false);
+
+  const hasGroups = groups.length > 0;
+  // Use native non-bubbling mouseleave on the outer panel so moving between
+  // center model list and right reasoning column never drops hoveredKey.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const handleMouseLeave = () => setHoveredKey(null);
+    panel.addEventListener('mouseleave', handleMouseLeave);
+    return () => panel.removeEventListener('mouseleave', handleMouseLeave);
+  }, [hasGroups]);
 
   const dismissAndRestoreFocus = useCallback(() => {
     onClose();
@@ -311,7 +323,20 @@ function ChatModelPickerContent({
 
   const rightEffortDescriptions = inspectedItem?.effortDescriptions ?? activeEffortDescriptions;
   const rightModelShortName = shortModelLabel(inspectedItem?.name ?? activeModelDisplayName ?? '');
-  const showRightColumn = rightEffortChoices !== null;
+  const showRightColumn = useMemo(() => {
+    if (!onReasoningEffortChange) return false;
+    if (allItems.some(item => (item.effortChoices?.length ?? 0) > 0)) return true;
+    if (
+      selectedItem
+      && selectedItem.effortChoices !== null
+      && selectedItem.effortChoices !== undefined
+      && reasoningEffort !== REASONING_EFFORT_DEFAULT
+    ) {
+      return true;
+    }
+    if (activeEffortChoices && activeEffortChoices.length > 0) return true;
+    return activeEffortChoices !== null && activeEffortChoices !== undefined && reasoningEffort !== REASONING_EFFORT_DEFAULT;
+  }, [activeEffortChoices, allItems, onReasoningEffortChange, reasoningEffort, selectedItem]);
 
   const crossGroupUrgentBanners = useMemo(
     () => groups.filter(g => g.urgentBanner && (isSearching || g.id !== resolvedTabId)),
@@ -396,9 +421,10 @@ function ChatModelPickerContent({
 
   const shortcutPrefix = isMac ? '⌘' : 'Ctrl+';
 
-  const rightColumnNode = showRightColumn && rightEffortChoices !== null ? (
+  const rightColumnNode = showRightColumn ? (
     <div
       data-reasoning-column
+      data-reasoning-state={rightEffortChoices !== null ? 'available' : 'unavailable'}
       className="flex w-[194px] shrink-0 flex-col bg-[var(--paper-inset)]/25"
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3.5">
@@ -412,64 +438,70 @@ function ChatModelPickerContent({
         )}
       </div>
 
-      <div
-        role="group"
-        aria-label={t('input.reasoningEffort')}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
-      >
-        <div className="flex flex-col gap-0.5">
-          {[REASONING_EFFORT_DEFAULT, ...rightEffortChoices].map(level => {
-            const isDefaultOption = level === REASONING_EFFORT_DEFAULT;
-            const isLevelSelected = inspectedIsCurrentSelected || !inspectedItem
-              ? reasoningEffort === level
-              : isDefaultOption;
-            const isModelDefaultTier = !isDefaultOption && rightDefaultEffort === level;
-            const description = rightEffortDescriptions?.[level];
-            const label = isDefaultOption
-              ? t('input.reasoningDefault')
-              : formatReasoningEffortLabel(level, t);
-            const defaultSubLabel = isDefaultOption && rightDefaultEffort
-              ? `(${formatReasoningEffortLabel(rightDefaultEffort, t)})`
-              : null;
+      {rightEffortChoices !== null ? (
+        <div
+          role="group"
+          aria-label={t('input.reasoningEffort')}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
+        >
+          <div className="flex flex-col gap-0.5">
+            {[REASONING_EFFORT_DEFAULT, ...rightEffortChoices].map(level => {
+              const isDefaultOption = level === REASONING_EFFORT_DEFAULT;
+              const isLevelSelected = inspectedIsCurrentSelected || !inspectedItem
+                ? reasoningEffort === level
+                : isDefaultOption;
+              const isModelDefaultTier = !isDefaultOption && rightDefaultEffort === level;
+              const description = rightEffortDescriptions?.[level];
+              const label = isDefaultOption
+                ? t('input.reasoningDefault')
+                : formatReasoningEffortLabel(level, t);
+              const defaultSubLabel = isDefaultOption && rightDefaultEffort
+                ? `(${formatReasoningEffortLabel(rightDefaultEffort, t)})`
+                : null;
 
-            return (
-              <button
-                key={level}
-                type="button"
-                data-effort={level}
-                aria-pressed={isLevelSelected}
-                title={description || label}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleEffortClick(level);
-                }}
-                className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-sm transition-colors ${
-                  isLevelSelected
-                    ? 'bg-[var(--accent)]/12 font-semibold text-[var(--accent)]'
-                    : 'font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)]'
-                }`}
-              >
-                <span className="min-w-0 truncate">{label}</span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {defaultSubLabel && (
-                    <span className={`text-xs font-normal ${isLevelSelected ? 'text-[var(--accent)]/80' : 'text-[var(--ink-subtle)]'}`}>
-                      {defaultSubLabel}
-                    </span>
-                  )}
-                  {isModelDefaultTier && !isLevelSelected && (
-                    <span className="text-xs font-normal text-[var(--ink-subtle)]">
-                      {t('input.reasoningDefault')}
-                    </span>
-                  )}
-                  {isLevelSelected && (
-                    <CheckIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                  )}
-                </span>
-              </button>
-            );
-          })}
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  data-effort={level}
+                  aria-pressed={isLevelSelected}
+                  title={description || label}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleEffortClick(level);
+                  }}
+                  className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-sm transition-colors ${
+                    isLevelSelected
+                      ? 'bg-[var(--accent)]/12 font-semibold text-[var(--accent)]'
+                      : 'font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)]'
+                  }`}
+                >
+                  <span className="min-w-0 truncate">{label}</span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {defaultSubLabel && (
+                      <span className={`text-xs font-normal ${isLevelSelected ? 'text-[var(--accent)]/80' : 'text-[var(--ink-subtle)]'}`}>
+                        {defaultSubLabel}
+                      </span>
+                    )}
+                    {isModelDefaultTier && !isLevelSelected && (
+                      <span className="text-xs font-normal text-[var(--ink-subtle)]">
+                        {t('input.reasoningDefault')}
+                      </span>
+                    )}
+                    {isLevelSelected && (
+                      <CheckIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-xs text-[var(--ink-subtle)]">
+          {t('input.reasoningUnavailable')}
+        </div>
+      )}
     </div>
   ) : null;
 
@@ -504,11 +536,12 @@ function ChatModelPickerContent({
 
   return (
     <div
+      ref={panelRef}
       data-model-picker-panel
       data-right-column={showRightColumn ? 'open' : 'collapsed'}
       onKeyDown={handleContainerKeyDown}
       onClick={(e) => e.stopPropagation()}
-      className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xl transition-[width] duration-150 ease-out motion-reduce:transition-none ${
+      className={`flex max-h-[min(372px,calc(100dvh-24px))] max-w-[calc(100vw-16px)] overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--paper-elevated)] text-[var(--ink)] shadow-xl ${
         showRightColumn ? 'w-[536px]' : 'w-[342px]'
       }`}
     >
@@ -620,7 +653,6 @@ function ChatModelPickerContent({
           ref={listRef}
           data-model-list
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [overflow-anchor:none]"
-          onMouseLeave={() => setHoveredKey(null)}
         >
           {/* Minimal group kicker for provider clarity */}
           {!isSearching && activeGroup && (

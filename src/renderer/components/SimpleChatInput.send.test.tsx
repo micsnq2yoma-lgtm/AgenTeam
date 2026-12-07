@@ -2024,7 +2024,7 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(within(choices).getByText('高')).toBeVisible();
     expect(within(choices).getByText('超高')).toBeVisible();
 
-    // Switch to 0-tier Orchestrator family -> reasoning effort selector is hidden
+    // Switch to 0-tier Orchestrator family -> right column stays stable with silent unavailable state
     view.rerender(
       <ToastProvider><ImagePreviewProvider>
         <SimpleChatInput
@@ -2042,7 +2042,12 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
         />
       </ImagePreviewProvider></ToastProvider>,
     );
-    expect(screen.queryByText('推理强度')).not.toBeInTheDocument();
+    const panel = document.querySelector('[data-model-picker-panel]')!;
+    expect(panel).toHaveAttribute('data-right-column', 'open');
+    const rightColumn = document.querySelector('[data-reasoning-column]')!;
+    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'unavailable');
+    expect(within(rightColumn as HTMLElement).getByText('不可调节')).toBeVisible();
+    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
   });
 });
 
