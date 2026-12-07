@@ -24,6 +24,7 @@ export interface TeamSoulPanelRef {
 
 interface TeamSoulPanelProps {
   agentDir: string;
+  initialDoc?: TeamSoulDocKey;
 }
 
 type PathCheckMap = Record<string, { exists: boolean; type?: string } | undefined>;
@@ -58,7 +59,7 @@ export function resolveTeamSoulPath(docKey: TeamSoulDocKey, checked: PathCheckMa
 }
 
 const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
-  function TeamSoulPanel({ agentDir }, ref) {
+  function TeamSoulPanel({ agentDir, initialDoc = 'team' }, ref) {
     const { t } = useTranslation('settings');
     const toast = useToast();
     const toastRef = useRef(toast);
@@ -76,7 +77,7 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
       return () => { isMountedRef.current = false; };
     }, []);
 
-    const [activeDoc, setActiveDoc] = useState<TeamSoulDocKey>('team');
+    const [activeDoc, setActiveDoc] = useState<TeamSoulDocKey>(initialDoc);
     const [resolvedPaths, setResolvedPaths] = useState<Record<TeamSoulDocKey, string>>({
       team: 'TEAM.md',
       soul: 'SOUL.md',
@@ -157,11 +158,12 @@ const TeamSoulPanel = forwardRef<TeamSoulPanelRef, TeamSoulPanelProps>(
           memory: resolveTeamSoulPath('memory', checked),
         };
         setResolvedPaths(nextPaths);
-        await loadDocument('team', nextPaths.team);
+        setActiveDoc(initialDoc);
+        await loadDocument(initialDoc, nextPaths[initialDoc]);
       };
       void init();
       return () => { cancelled = true; };
-    }, [agentDir, loadDocument]);
+    }, [agentDir, initialDoc, loadDocument]);
 
     const handleSwitchDoc = useCallback((docKey: TeamSoulDocKey) => {
       if (isEditing) {

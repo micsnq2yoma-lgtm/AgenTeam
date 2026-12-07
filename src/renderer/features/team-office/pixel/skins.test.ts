@@ -31,7 +31,7 @@ describe('team office skins', () => {
     expect(normalizeTeamOfficeSkin(undefined)).toBe('office');
   });
 
-  it.each(TEAM_OFFICE_SKIN_IDS)('%s paints its scenery, props and headwear in both themes', (id) => {
+  it.each(TEAM_OFFICE_SKIN_IDS)('%s paints scenery, signboard, memory blackboard, props and headwear in both themes', (id) => {
     const skin = OFFICE_SKINS[id];
     for (const palette of [skin.light, skin.dark]) {
       for (const [key, value] of Object.entries(palette)) {
@@ -39,12 +39,13 @@ describe('team office skins', () => {
       }
       const { painter, calls } = recorder();
       for (const t of [0, 1000]) {
-        skin.window(painter, palette, 14, t, 0);
-        skin.window(painter, palette, 104, t, 1);
-        skin.centerpiece(painter, palette, 58, t);
-        skin.corner(painter, palette, 226, 50, t);
-        for (const action of ACTIONS) for (const lead of [true, false]) skin.deskProps(painter, palette, 16, 192, action, t, lead);
-        skin.headwear?.(painter, palette, 40, 160, t, true);
+        skin.window(painter, palette, 12, t, 0);
+        skin.signboard(painter, palette, 54, 8, 104, 21, t);
+        skin.blackboard(painter, palette, 168, 11, 56, 28, t);
+        skin.centerpiece(painter, palette, 54, t);
+        skin.corner(painter, palette, 226, 58, t);
+        for (const action of ACTIONS) skin.deskProps(painter, palette, 16, 192, action, t, false);
+        skin.headwear?.(painter, palette, 40, 160, t, false);
       }
       expect(calls()).toBeGreaterThan(0);
     }

@@ -1,25 +1,22 @@
 /**
- * TeamOffice — the launcher's 「团队」 view. Every project is a 项目部 in one
- * pixel office: an assistant-mode project seats its resident assistant at the
- * head desk, and each recent conversation is an employee at a desk whose
- * action shows what that conversation is actually doing (see
- * teamOfficeModel.ts). Clicking an employee opens its conversation; the
- * 「新员工」 button on a department (or clicking its assistant) starts a new one.
- * The scenery and the wording follow the team skin chosen in Settings → 团队形象.
+ * TeamOffice — the 「智能体总览」 view. Every team is a department room with a
+ * hanging department signboard, a wall-mounted team memory blackboard, and
+ * seated agents showing real-time work states (see teamOfficeModel.ts).
  *
- * Adaptive layout: as projects and staff grow, the office grows automatically
- * from a single room → compact room → multi-floor building → office tower →
- * campus so the whole team stays visible without scrolling. In compact/mini
- * tiers, clicking a department name zooms into that department up close.
+ * Clicking an agent opens its conversation; clicking a team's memory blackboard
+ * opens that team's memory editor; clicking the '+' button starts a new agent.
+ * The scenery, plaque, blackboard and wording follow the chosen scene skin.
  *
- * Naming: project → assistant → 任务. A session is a 任务 everywhere in the UI
- * except here, where the same session is shown as a 员工.
+ * Adaptive full-bleed layout: layoutOffice steps through 5 tiers
+ * (room → dense → floors → tower → campus) and stretches rooms/backdrop to fill
+ * the entire measured viewport without blank side margins.
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, PaletteIcon, PlusIcon } from '@/components/icons';
+import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, CloseIcon, PaletteIcon, PlusIcon } from '@/components/icons';
+import TeamSoulPanel from '@/components/TeamSoulPanel';
 import { useToastOptional } from '@/components/Toast';
 import { Popover } from '@/components/ui/Popover';
 import type { SessionMetadata } from '@/api/sessionClient';
@@ -43,17 +40,36 @@ const STATUS_DOT: Record<EmployeeStatus, string> = {
   resting: 'bg-[var(--ink-muted)]',
 };
 
+const SIGNBOARD_TEXT_CLASS: Record<TeamOfficeSkinId, string> = {
+  office: 'text-[var(--ink)]',
+  court: 'text-[#F4D57E] tracking-wide',
+  starship: 'text-[#E0FFF9] tracking-wide',
+};
+
+const BLACKBOARD_TEXT_CLASS: Record<TeamOfficeSkinId, string> = {
+  office: 'text-[#EAF1E8]/90',
+  court: 'text-[#F1E6C8]/90',
+  starship: 'text-[#A6F4EC]/95',
+};
+
 const REFRESH_CLOCK_MS = 60_000;
 
 interface TeamOfficeProps {
   projects: readonly Project[];
   onOpenEmployee: (session: SessionMetadata, project: Project) => void;
   onHireEmployee: (project: Project) => void;
+  onOpenTeamMemory?: (project: Project) => void;
 }
 
-export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmployee }: TeamOfficeProps) {
+export default memo(function TeamOffice({
+  projects,
+  onOpenEmployee,
+  onHireEmployee,
+  onOpenTeamMemory,
+}: TeamOfficeProps) {
   const { t } = useTranslation('launcher');
   const resolvedTheme = useResolvedTheme();
+  const isDark = resolvedTheme.resolvedColorScheme === 'dark';
   const { config, updateConfig } = useConfig();
   const toast = useToastOptional();
   const skin = normalizeTeamOfficeSkin(config.teamOfficeSkin);
@@ -61,6 +77,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
   const skinButtonRef = useRef<HTMLButtonElement>(null);
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const [savingSkin, setSavingSkin] = useState(false);
+  const [memoryProject, setMemoryProject] = useState<Project | null>(null);
   const projectPaths = useMemo(() => projects.map((project) => project.path), [projects]);
   const data = usePassiveWorkspaceSessions(projectPaths);
 
@@ -134,8 +151,8 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
   }, []);
 
   useEffect(() => {
-    rendererRef.current?.setSkin(OFFICE_SKINS[skin], resolvedTheme.resolvedColorScheme === 'dark');
-  }, [resolvedTheme.resolvedColorScheme, skin]);
+    rendererRef.current?.setSkin(OFFICE_SKINS[skin], isDark);
+  }, [isDark, skin]);
 
   useEffect(() => {
     rendererRef.current?.setSnapshot(activeSnapshot, viewport);
@@ -145,12 +162,28 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
     if (rendererRef.current) rendererRef.current.selected = hovered;
   }, [hovered]);
 
+  useEffect(() => {
+    if (!memoryProject) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMemoryProject(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [memoryProject]);
+
   const activate = useCallback((personId: string) => {
     const entry = office.entries.get(personId);
     if (!entry) return;
-    if (entry.kind === 'employee' && entry.session) onOpenEmployee(entry.session, entry.project);
-    else onHireEmployee(entry.project);
-  }, [office.entries, onHireEmployee, onOpenEmployee]);
+    onOpenEmployee(entry.session, entry.project);
+  }, [office.entries, onOpenEmployee]);
+
+  const handleOpenMemory = useCallback((project: Project) => {
+    if (onOpenTeamMemory) {
+      onOpenTeamMemory(project);
+      return;
+    }
+    setMemoryProject(project);
+  }, [onOpenTeamMemory]);
 
   const handleSelectSkin = useCallback(async (nextSkin: TeamOfficeSkinId) => {
     setSkinMenuOpen(false);
@@ -176,13 +209,22 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
   }, []);
 
   const scale = layout.scale;
-  const width = Math.round(layout.width * scale);
-  const height = Math.round(layout.height * scale);
+  const naturalW = Math.round(layout.width * scale);
+  const naturalH = Math.round(layout.height * scale);
+  const fitsViewport = Boolean(viewport && naturalW <= viewport.width && naturalH <= viewport.height);
+  // Stretch cleanly to exact viewport pixels when the layout fits, eliminating
+  // fractional rounding seams around the edges.
+  const width = fitsViewport && viewport ? viewport.width : naturalW;
+  const height = fitsViewport && viewport ? viewport.height : naturalH;
+  const scaleX = width / layout.width;
+  const scaleY = height / layout.height;
+
   const backing = layout.density === 'compact' ? 2 : 1;
   const isCompact = layout.density !== 'full';
   const isMini = layout.density === 'mini';
   const statusText = (status: EmployeeStatus) => t(`teamOffice.status.${status}`);
-  const compactLabelMaxWidth = Math.max(58, Math.round(44 * scale));
+  const compactLabelMaxWidth = Math.max(58, Math.round(44 * scaleX));
+  const sceneBg = isDark ? OFFICE_SKINS[skin].dark.floorA : OFFICE_SKINS[skin].light.floorA;
 
   const hoveredLabel = hovered ? labels.find((l) => l.agentId === hovered) ?? null : null;
   const hoveredEntry = hoveredLabel ? office.entries.get(hoveredLabel.agentId) ?? null : null;
@@ -195,7 +237,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
       data-team-office-skin={skin}
       data-team-office-tier={layout.tier}
     >
-      <header className="flex w-full flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <header className="flex w-full shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-semibold text-[var(--ink)]">{t('teamOffice.title')}</h2>
@@ -292,10 +334,13 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
       ) : (
         <div
           ref={viewportRef}
-          className="mt-4 flex min-h-0 w-full flex-1 items-center justify-center overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-inset)]"
-          style={{ scrollbarGutter: 'stable' }}
+          className={`mt-3 flex min-h-0 w-full flex-1 rounded-xl border border-[var(--line)] ${
+            fitsViewport ? 'overflow-hidden' : 'items-center justify-center overflow-auto'
+          }`}
+          style={{ backgroundColor: sceneBg }}
+          data-team-office-viewport
         >
-          <div className="relative shrink-0" style={{ width, height }}>
+          <div className="relative shrink-0" style={{ width, height }} data-team-office-stage>
             <canvas
               ref={canvasRef}
               width={Math.max(1, Math.ceil(layout.width * backing))}
@@ -316,42 +361,85 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
               if (!project) return null;
               const hidden = office.hiddenStaff.get(project.id) ?? 0;
               const canZoom = isCompact && !effectiveFocusedId;
-              const zoneLeft = zone.x * scale;
-              const zoneTop = zone.y * scale + (isMini ? 1 : 2 * scale);
-              const zoneWidthPx = zone.w * scale;
+
+              const signLeft = zone.signboard.x * scaleX;
+              const signTop = zone.signboard.y * scaleY;
+              const signWidth = zone.signboard.w * scaleX;
+              const signHeight = zone.signboard.h * scaleY;
+
+              const boardLeft = zone.blackboard.x * scaleX;
+              const boardTop = zone.blackboard.y * scaleY;
+              const boardWidth = zone.blackboard.w * scaleX;
+              const boardHeight = zone.blackboard.h * scaleY;
+
+              const hireLeft = zone.x * scaleX + (isMini ? 3 : 8);
+              const hireTop = (zone.y + zone.topH) * scaleY + (isMini ? 2 : 6);
 
               return (
-                <div
-                  key={zone.id}
-                  className={`absolute flex items-center justify-between gap-1 ${isMini ? 'px-1' : 'px-2'}`}
-                  style={{ left: zoneLeft, top: zoneTop, width: zoneWidthPx }}
-                  data-team-office-department={project.id}
-                >
-                  {canZoom ? (
-                    <button
-                      type="button"
-                      onClick={() => setFocusedProjectId(project.id)}
-                      title={t('teamOffice.zoomDepartment', { project: zone.name })}
-                      className={`min-w-0 truncate rounded bg-[var(--paper-elevated)]/90 font-semibold text-[var(--ink)] shadow-xs transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${isMini ? 'px-1 py-0 text-xs leading-tight' : 'px-1.5 py-0.5 text-xs'}`}
-                    >
-                      {zone.name}
-                      {hidden > 0 && (
-                        <span className="ml-1 font-normal text-[var(--ink-muted)]">{t('teamOffice.more', { count: hidden })}</span>
-                      )}
-                    </button>
-                  ) : (
-                    <span className="min-w-0 truncate rounded-md bg-[var(--paper-elevated)]/90 px-2 py-0.5 text-xs font-semibold text-[var(--ink)] shadow-xs">
-                      {zone.name}
-                      {hidden > 0 && (
-                        <span className="ml-1 font-normal text-[var(--ink-muted)]">{t('teamOffice.more', { count: hidden })}</span>
-                      )}
-                    </span>
-                  )}
+                <div key={zone.id} data-team-office-department={project.id}>
+                  {/* Hanging department signboard text overlay */}
+                  <div
+                    className="absolute flex items-center justify-center overflow-hidden px-1.5"
+                    style={{ left: signLeft, top: signTop, width: signWidth, height: signHeight }}
+                    data-team-office-signboard={project.id}
+                  >
+                    {canZoom ? (
+                      <button
+                        type="button"
+                        onClick={() => setFocusedProjectId(project.id)}
+                        title={t('teamOffice.zoomDepartment', { project: zone.name })}
+                        className={`flex h-full w-full items-center justify-center truncate font-semibold transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                          isMini ? 'text-xs leading-none' : 'text-xs leading-tight'
+                        } ${SIGNBOARD_TEXT_CLASS[skin]}`}
+                      >
+                        <span className="truncate">{zone.name}</span>
+                        {hidden > 0 && (
+                          <span className="ml-1 shrink-0 font-normal opacity-75">
+                            {t('teamOffice.more', { count: hidden })}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <span
+                        className={`flex w-full items-center justify-center truncate text-sm font-semibold leading-tight ${SIGNBOARD_TEXT_CLASS[skin]}`}
+                      >
+                        <span className="truncate">{zone.name}</span>
+                        {hidden > 0 && (
+                          <span className="ml-1 shrink-0 text-xs font-normal opacity-75">
+                            {t('teamOffice.more', { count: hidden })}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
 
+                  {/* Interactive wall-mounted team memory blackboard */}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenMemory(project)}
+                    aria-label={t('teamOffice.memoryBoardOf', { project: zone.name })}
+                    title={t('teamOffice.memoryBoardOf', { project: zone.name })}
+                    data-team-office-blackboard={project.id}
+                    style={{ left: boardLeft, top: boardTop, width: boardWidth, height: boardHeight }}
+                    className="group/board absolute flex items-start justify-center rounded-sm transition-shadow hover:ring-2 hover:ring-[var(--accent)]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  >
+                    {!isMini && boardWidth >= 56 && (
+                      <span
+                        className={`mt-1 truncate px-1 text-xs font-medium leading-none opacity-90 transition-opacity group-hover/board:opacity-100 ${BLACKBOARD_TEXT_CLASS[skin]}`}
+                      >
+                        {t('teamOffice.memoryBoard')}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Compact "new agent" action positioned cleanly on the floor edge */}
                   <button
                     type="button"
                     onClick={() => onHireEmployee(project)}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded bg-[var(--paper-elevated)]/90 text-[var(--ink-muted)] shadow-xs transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${isMini ? 'p-0.5' : isCompact ? 'p-0.5 text-xs' : 'rounded-md px-1.5 py-0.5 text-xs'}`}
+                    style={{ left: Math.max(zone.x * scaleX + 4, hireLeft), top: hireTop }}
+                    className={`absolute inline-flex shrink-0 items-center gap-1 rounded bg-[var(--paper-elevated)]/90 text-[var(--ink-muted)] shadow-xs transition-colors hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isMini ? 'p-0.5' : isCompact ? 'p-1 text-xs' : 'rounded-md px-2 py-0.5 text-xs'
+                    }`}
                     aria-label={t(`${words}.hireIn`, { project: zone.name })}
                     title={t(`${words}.hireIn`, { project: zone.name })}
                   >
@@ -366,7 +454,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
               const entry = office.entries.get(label.agentId);
               if (!entry) return null;
               const x = label.left * width;
-              const name = entry.kind === 'lead' ? t(`${words}.lead`, { name: label.name }) : label.name;
+              const name = label.name;
               const accessibleLabel = `${name} · ${statusText(entry.status)}`;
               const dotClass = `${STATUS_DOT[entry.status]}${entry.status === 'working' ? ' animate-pulse' : ''}`;
 
@@ -431,7 +519,7 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
                     data-status={entry.status}
                   >
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-                    <span className={`truncate ${entry.kind === 'lead' ? 'font-semibold' : ''}`}>{name}</span>
+                    <span className="truncate">{name}</span>
                   </button>
                 </div>
               );
@@ -447,14 +535,48 @@ export default memo(function TeamOffice({ projects, onOpenEmployee, onHireEmploy
                 data-team-office-tooltip
               >
                 <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[hoveredEntry.status]}`} aria-hidden="true" />
-                <span className="truncate font-medium">
-                  {hoveredEntry.kind === 'lead'
-                    ? t(`${words}.lead`, { name: hoveredLabel.name })
-                    : hoveredLabel.name}
-                </span>
+                <span className="truncate font-medium">{hoveredLabel.name}</span>
                 <span className="shrink-0 text-[var(--ink-muted)]">· {statusText(hoveredEntry.status)}</span>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {memoryProject && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${memoryProject.displayName || memoryProject.name} · ${t('teamOffice.memoryBoard')}`}
+          data-team-office-memory-dialog={memoryProject.id}
+          onClick={() => setMemoryProject(null)}
+        >
+          <div
+            className="flex h-[min(78vh,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper)] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="truncate text-base font-semibold text-[var(--ink)]">
+                  {memoryProject.displayName || memoryProject.name}
+                </h3>
+                <span className="rounded-md bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                  {t('teamOffice.memoryBoard')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMemoryProject(null)}
+                aria-label={t('teamOffice.closeMemoryBoard')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <TeamSoulPanel agentDir={memoryProject.path} initialDoc="memory" />
+            </div>
           </div>
         </div>
       )}

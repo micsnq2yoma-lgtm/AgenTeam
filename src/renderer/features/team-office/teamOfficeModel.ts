@@ -1,15 +1,16 @@
 /**
- * Team office projection — turns projects and their conversations into the
- * pixel office snapshot. Pure and unit-tested; the canvas only draws it.
+ * Agent overview projection — turns teams (projects) and their active
+ * conversations into the pixel office snapshot. Pure and unit-tested; the
+ * canvas only draws it.
  *
- * Mapping (product vocabulary → office):
- *  - 项目 (Project)          → 项目部 (a department zone)
- *  - 助理模式的常驻助理       → the department lead at the head desk
- *  - 员工 (a conversation)   → a seated employee
- *  - 定时任务 (a scheduled task) → ONE seated employee, however many runs it
- *    has made. Every run Session carries `cronTaskId`, and a new-session task
- *    mints a Session per run; seating each run would fill the room with
- *    copies of the same duty. The employee shows the most recent run.
+ * Mapping (product vocabulary → overview):
+ *  - 团队 (Project)            → 团队工区 (a department room with hanging signboard + memory blackboard)
+ *  - 智能体 (a conversation)   → a seated agent at a desk
+ *  - 自动化任务 (cron / task)  → identified via `isAutomationHistoryOrigin`;
+ *    shown ONLY while currently running (`working` / `scheduled`), deduplicated
+ *    by `cronTaskId`. Finished automation runs are hidden so completed tasks
+ *    do not clutter the floor. Ordinary agents that merely had a scheduled task
+ *    attached (`origin` is desktop / agent-channel) are never misclassified.
  *
  * Action design follows what each conversation is actually doing, never a
  * random "busy" animation:
@@ -18,16 +19,12 @@
  *  - bound to an online IM channel   → reading   (值守聊天)
  *  - untouched for a week            → paused    (休息中, greyed)
  *  - otherwise                       → idle      (待命)
- * The lead types while any of its employees work, and otherwise waits.
  */
 
 import type { SessionMetadata } from '@/api/sessionClient';
-import {
-  DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID,
-  isSystemPresetProject,
-  type Project,
-} from '@/config/types';
+import type { Project } from '@/config/types';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
+import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity } from '../../../shared/workspacePath';
 
 import type { PixelAction } from './pixel/characters';
@@ -50,22 +47,18 @@ export const STATUS_ACTION: Record<EmployeeStatus, PixelAction> = {
 
 export interface TeamOfficeEntry {
   personId: string;
-  kind: 'lead' | 'employee';
+  kind: 'employee';
   project: Project;
-  session: SessionMetadata | null;
+  session: SessionMetadata;
   status: EmployeeStatus;
 }
 
 export interface TeamOffice {
   snapshot: OfficeSnapshot;
   entries: ReadonlyMap<string, TeamOfficeEntry>;
-  /** Projects with more employees than seats, keyed by project id. */
+  /** Teams with more agents than seats, keyed by project id. */
   hiddenStaff: ReadonlyMap<string, number>;
   counts: { projects: number; employees: number; working: number };
-}
-
-export function isAssistantProject(project: Pick<Project, 'workspaceType' | 'systemPresetId' | 'templateId'>): boolean {
-  return isSystemPresetProject(project) || project.templateId === DEFAULT_BUNDLED_WORKSPACE_TEMPLATE_ID;
 }
 
 export function employeeStatus(
@@ -81,6 +74,17 @@ export function employeeStatus(
   return 'idle';
 }
 
+function isAutomationSession(session: SessionMetadata): boolean {
+  return isAutomationHistoryOrigin(session.origin, {
+    cronTaskId: session.cronTaskId,
+    source: session.source,
+  });
+}
+
+function isRunningAutomationStatus(status: EmployeeStatus): boolean {
+  return status === 'working' || status === 'scheduled';
+}
+
 function familyFor(model: string | null | undefined, runtime: string | undefined, fallback: ModelFamily): ModelFamily {
   const family = modelFamilyFor(runtime, model ?? undefined);
   return family === 'other' && !model && !runtime ? fallback : family;
@@ -90,39 +94,54 @@ function byRecentActivity(a: SessionMetadata, b: SessionMetadata): number {
   return (Date.parse(b.lastActiveAt) || 0) - (Date.parse(a.lastActiveAt) || 0);
 }
 
-/** Most visible status first: one employee standing for several runs shows the liveliest. */
+/** Most visible status first: one seated automation agent standing for several runs shows the liveliest. */
 const STATUS_PRIORITY: readonly EmployeeStatus[] = ['working', 'scheduled', 'on-call', 'idle', 'resting'];
 
 interface Staffer {
-  /** The conversation the employee opens: the most recent run for a scheduled task. */
+  /** The conversation the seated agent opens: the most recent run for a running automation task. */
   session: SessionMetadata;
   status: EmployeeStatus;
+  isAutomation: boolean;
 }
 
 /**
- * One staffer per ordinary conversation, and one per scheduled task covering
- * all of its run Sessions. Input must be sorted by recent activity.
+ * Seat one agent per ordinary conversation, and at most one per automation task
+ * — strictly when that automation task is currently running. Completed/idle
+ * automation runs are hidden; ordinary agents that once had a `cronTaskId`
+ * attached remain visible because `isAutomationHistoryOrigin` honours birth
+ * origin first. Input must be sorted by recent activity.
  */
 function staffersFor(
   sessions: readonly SessionMetadata[],
   sessionTags: ReadonlyMap<string, readonly SessionTag[]>,
   now: number,
 ): Staffer[] {
-  const staffers: Staffer[] = [];
-  const byTask = new Map<string, Staffer>();
+  const candidates: Staffer[] = [];
+  const automationByTask = new Map<string, Staffer>();
+
   for (const session of sessions) {
     const status = employeeStatus(session, sessionTags.get(session.id), now);
-    const taskId = session.cronTaskId;
-    const existing = taskId ? byTask.get(taskId) : undefined;
-    if (existing) {
-      if (STATUS_PRIORITY.indexOf(status) < STATUS_PRIORITY.indexOf(existing.status)) existing.status = status;
+    const isAutomation = isAutomationSession(session);
+
+    if (isAutomation) {
+      const taskId = session.cronTaskId?.trim();
+      const existing = taskId ? automationByTask.get(taskId) : undefined;
+      if (existing) {
+        if (STATUS_PRIORITY.indexOf(status) < STATUS_PRIORITY.indexOf(existing.status)) {
+          existing.status = status;
+        }
+        continue;
+      }
+      const staffer: Staffer = { session, status, isAutomation: true };
+      candidates.push(staffer);
+      if (taskId) automationByTask.set(taskId, staffer);
       continue;
     }
-    const staffer: Staffer = { session, status };
-    staffers.push(staffer);
-    if (taskId) byTask.set(taskId, staffer);
+
+    candidates.push({ session, status, isAutomation: false });
   }
-  return staffers;
+
+  return candidates.filter((staffer) => !staffer.isAutomation || isRunningAutomationStatus(staffer.status));
 }
 
 export function buildTeamOffice({
@@ -161,25 +180,6 @@ export function buildTeamOffice({
     if (all.length > staff.length) hiddenStaff.set(project.id, all.length - staff.length);
     const projectName = project.displayName || project.name;
     const projectFamily = familyFor(project.model, undefined, 'claude');
-    const staffStatuses = staff.map((staffer) => staffer.status);
-
-    if (isAssistantProject(project)) {
-      const personId = `lead:${project.id}`;
-      const status: EmployeeStatus = staffStatuses.includes('working') ? 'working' : 'idle';
-      people.push({
-        agentId: personId,
-        departmentId: project.id,
-        name: projectName,
-        title: '',
-        model: '',
-        eye: 'assistant',
-        isLead: true,
-        anim: STATUS_ACTION[status],
-        bubble: null,
-        pendingCards: 0,
-      });
-      entries.set(personId, { personId, kind: 'lead', project, session: null, status });
-    }
 
     staff.forEach(({ session, status }) => {
       const personId = `session:${session.id}`;

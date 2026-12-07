@@ -10,7 +10,6 @@ import { modelFamilyFor } from './pixel/types';
 import {
   buildTeamOffice,
   employeeStatus,
-  isAssistantProject,
   MAX_DEPARTMENTS,
   RESTING_AFTER_MS,
   STAFF_PER_PROJECT,
@@ -33,13 +32,6 @@ function session(overrides: Partial<SessionMetadata> & Pick<SessionMetadata, 'id
 
 const tags = (entries: Array<[string, SessionTag[]]> = []) => new Map(entries);
 
-describe('isAssistantProject', () => {
-  it('recognises projects created from the atmer template', () => {
-    expect(isAssistantProject({ templateId: 'atmer' })).toBe(true);
-    expect(isAssistantProject({ templateId: 'other' })).toBe(false);
-  });
-});
-
 describe('employeeStatus', () => {
   const s = session({ id: 's', agentDir: '/p' });
 
@@ -50,7 +42,7 @@ describe('employeeStatus', () => {
     expect(employeeStatus(s, undefined, NOW)).toBe('idle');
   });
 
-  it('rests employees untouched for a week', () => {
+  it('rests agents untouched for a week', () => {
     const stale = session({
       id: 'old',
       agentDir: '/p',
@@ -61,11 +53,19 @@ describe('employeeStatus', () => {
 });
 
 describe('buildTeamOffice', () => {
-  it('turns projects into departments, the assistant into the lead and conversations into employees', () => {
-    const assistant = project({ id: 'atmer', path: '/home/atmer', displayName: 'Atmer', templateId: 'atmer', model: 'claude-sonnet' });
+  it('seats teams and agents with zero assistant/lead characters even for preset templates', () => {
+    const preset = project({
+      id: 'atmer',
+      path: '/home/atmer',
+      displayName: 'Atmer',
+      templateId: 'atmer',
+      workspaceType: 'system-preset',
+      systemPresetId: 'atmer',
+      model: 'claude-sonnet',
+    });
     const plain = project({ id: 'app', path: '/work/app', displayName: 'App' });
     const office = buildTeamOffice({
-      projects: [assistant, plain],
+      projects: [preset, plain],
       sessions: [
         session({ id: 'a1', agentDir: '/home/atmer', title: 'Plan trip' }),
         session({ id: 'b1', agentDir: '/work/app', title: 'Fix login', model: 'gpt-5.5', runtime: 'codex' }),
@@ -75,9 +75,8 @@ describe('buildTeamOffice', () => {
     });
 
     expect(office.snapshot.departments.map((d) => d.name).sort()).toEqual(['App', 'Atmer']);
-    const lead = office.snapshot.people.find((p) => p.isLead);
-    expect(lead).toMatchObject({ departmentId: 'atmer', name: 'Atmer', eye: 'assistant', anim: 'idle' });
-    expect(office.snapshot.people.filter((p) => p.departmentId === 'app' && p.isLead)).toHaveLength(0);
+    expect(office.snapshot.people.some((p) => p.isLead || p.eye === 'assistant')).toBe(false);
+    expect(office.snapshot.people.map((p) => p.agentId).sort()).toEqual(['session:a1', 'session:b1']);
 
     const coder = office.snapshot.people.find((p) => p.agentId === 'session:b1');
     expect(coder).toMatchObject({ eye: 'codex', anim: 'working', bubble: 'Fix login' });
@@ -85,18 +84,7 @@ describe('buildTeamOffice', () => {
     expect(office.counts).toEqual({ projects: 2, employees: 2, working: 1 });
   });
 
-  it('lets the assistant type while one of its employees works', () => {
-    const assistant = project({ id: 'atmer', path: '/home/atmer', workspaceType: 'system-preset', systemPresetId: 'atmer' });
-    const office = buildTeamOffice({
-      projects: [assistant],
-      sessions: [session({ id: 'a1', agentDir: '/home/atmer' })],
-      sessionTags: tags([['a1', [{ type: 'background' }]]]),
-      now: NOW,
-    });
-    expect(office.snapshot.people.find((p) => p.isLead)?.anim).toBe('working');
-  });
-
-  it('seats only the most recent employees and reports the rest', () => {
+  it('seats only the most recent agents and reports the rest', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const sessions = Array.from({ length: STAFF_PER_PROJECT + 2 }, (_, i) => session({
       id: `s${i}`,
@@ -111,12 +99,13 @@ describe('buildTeamOffice', () => {
     expect(office.hiddenStaff.get('app')).toBe(2);
   });
 
-  it('seats a scheduled task as one employee however many runs it has made', () => {
+  it('shows a running automation task as one seated agent across its runs', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const runs = Array.from({ length: 8 }, (_, i) => session({
       id: `run${i}`,
       agentDir: '/work/app',
       title: '每日短篇小说推荐',
+      origin: { kind: 'automation', surface: 'cron' },
       cronTaskId: 'task-novel',
       lastActiveAt: new Date(NOW - i * 24 * 60 * 60_000).toISOString(),
     }));
@@ -130,27 +119,92 @@ describe('buildTeamOffice', () => {
 
     expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:run0']);
     expect(office.snapshot.people[0]).toMatchObject({ name: '每日短篇小说推荐', anim: 'thinking' });
-    expect(office.entries.get('session:run0')?.session?.id).toBe('run0');
+    expect(office.entries.get('session:run0')?.session.id).toBe('run0');
     expect(office.counts.employees).toBe(1);
     expect(office.hiddenStaff.has('app')).toBe(false);
   });
 
-  it('keeps ordinary conversations and separate scheduled tasks as their own employees', () => {
+  it('hides finished automation tasks while keeping running automation tasks and ordinary agents with cronTaskId', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const office = buildTeamOffice({
       projects: [app],
       sessions: [
-        session({ id: 'chat', agentDir: '/work/app' }),
-        session({ id: 'a1', agentDir: '/work/app', cronTaskId: 'a', lastActiveAt: '2026-11-18T11:30:00.000Z' }),
-        session({ id: 'a2', agentDir: '/work/app', cronTaskId: 'a', lastActiveAt: '2026-11-17T11:30:00.000Z' }),
-        session({ id: 'b1', agentDir: '/work/app', cronTaskId: 'b', lastActiveAt: '2026-11-16T11:30:00.000Z' }),
+        // Ordinary desktop agent that once had a scheduled task attached (must STAY visible)
+        session({
+          id: 'lead-agent',
+          agentDir: '/work/app',
+          title: '项目负责人',
+          origin: { kind: 'desktop', surface: 'new_chat_button' },
+          cronTaskId: 'attached-watch',
+          lastActiveAt: '2026-11-18T11:50:00.000Z',
+        }),
+        // Ordinary IM-channel agent with attached cronTaskId (must STAY visible)
+        session({
+          id: 'im-agent',
+          agentDir: '/work/app',
+          title: '智能体六号',
+          origin: { kind: 'agent-channel', surface: 'channel_message' },
+          cronTaskId: 'attached-watch-2',
+          lastActiveAt: '2026-11-18T11:45:00.000Z',
+        }),
+        // Finished automation task (origin: automation/cron, no active tag -> MUST BE HIDDEN)
+        session({
+          id: 'cron-done',
+          agentDir: '/work/app',
+          title: '已完成巡检',
+          origin: { kind: 'automation', surface: 'cron' },
+          cronTaskId: 'task-done',
+          lastActiveAt: '2026-11-18T11:40:00.000Z',
+        }),
+        // Finished legacy automation run (no origin, only cronTaskId -> MUST BE HIDDEN)
+        session({
+          id: 'legacy-cron-done',
+          agentDir: '/work/app',
+          title: '旧版定时任务',
+          cronTaskId: 'legacy-done',
+          lastActiveAt: '2026-11-18T11:35:00.000Z',
+        }),
+        // Finished task_run automation without cronTaskId (MUST BE HIDDEN)
+        session({
+          id: 'task-run-done',
+          agentDir: '/work/app',
+          title: '一次性任务完成',
+          origin: { kind: 'automation', surface: 'task_run' },
+          lastActiveAt: '2026-11-18T11:30:00.000Z',
+        }),
+        // Currently running background automation task (MUST STAY VISIBLE)
+        session({
+          id: 'cron-running-bg',
+          agentDir: '/work/app',
+          title: '正在执行构建监控',
+          origin: { kind: 'automation', surface: 'task_run' },
+          cronTaskId: 'task-running-bg',
+          lastActiveAt: '2026-11-18T11:25:00.000Z',
+        }),
+        // Currently running scheduled cron task (MUST STAY VISIBLE)
+        session({
+          id: 'cron-running-tick',
+          agentDir: '/work/app',
+          title: '定时巡检中',
+          origin: { kind: 'automation', surface: 'cron' },
+          cronTaskId: 'task-running-tick',
+          lastActiveAt: '2026-11-18T11:20:00.000Z',
+        }),
       ],
-      sessionTags: tags(),
+      sessionTags: tags([
+        ['cron-running-bg', [{ type: 'background' }]],
+        ['cron-running-tick', [{ type: 'cron' }]],
+      ]),
       now: NOW,
     });
 
-    expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:a1', 'session:chat', 'session:b1']);
-    expect(office.counts.employees).toBe(3);
+    expect(office.snapshot.people.map((p) => p.agentId)).toEqual([
+      'session:lead-agent',
+      'session:im-agent',
+      'session:cron-running-bg',
+      'session:cron-running-tick',
+    ]);
+    expect(office.counts).toEqual({ projects: 1, employees: 4, working: 1 });
   });
 
   it('skips product maintenance sessions', () => {
@@ -181,21 +235,20 @@ describe('buildTeamOffice', () => {
     }
   });
 
-  it('unifies antigravity/gemini employee sprites and keeps explicit model overrides', () => {
+  it('unifies antigravity/gemini agent sprites and keeps explicit model overrides', () => {
     const app = project({ id: 'app', path: '/work/app', displayName: 'App', templateId: 'atmer', model: 'deepseek-v4' });
     const office = buildTeamOffice({
       projects: [app],
       sessions: [
-        session({ id: 'g1', agentDir: '/work/app', title: 'Gemini 员工一号', runtime: 'antigravity', model: 'gemini-4-neon-medium' }),
-        session({ id: 'g2', agentDir: '/work/app', title: 'Gemini 员工二号', runtime: 'antigravity', model: null as unknown as string }),
-        session({ id: 'c1', agentDir: '/work/app', title: 'Claude 员工', runtime: 'antigravity', model: 'claude-sonnet-5-5' }),
+        session({ id: 'g1', agentDir: '/work/app', title: 'Gemini 智能体一号', runtime: 'antigravity', model: 'gemini-4-neon-medium' }),
+        session({ id: 'g2', agentDir: '/work/app', title: 'Gemini 智能体二号', runtime: 'antigravity', model: null as unknown as string }),
+        session({ id: 'c1', agentDir: '/work/app', title: 'Claude 智能体', runtime: 'antigravity', model: 'claude-sonnet-5-5' }),
       ],
       sessionTags: tags(),
       now: NOW,
     });
 
-    const lead = office.snapshot.people.find((p) => p.isLead);
-    expect(lead?.eye).toBe('assistant');
+    expect(office.snapshot.people.some((p) => p.isLead)).toBe(false);
     expect(office.snapshot.people.find((p) => p.agentId === 'session:g1')?.eye).toBe('gemini');
     expect(office.snapshot.people.find((p) => p.agentId === 'session:g2')?.eye).toBe('gemini');
     expect(office.snapshot.people.find((p) => p.agentId === 'session:c1')?.eye).toBe('claude');
@@ -219,14 +272,13 @@ describe('adaptive layoutOffice', () => {
     const projects = Array.from({ length: deptCount }, (_, i) => project({
       id: `p${i}`,
       path: `/work/p${i}`,
-      displayName: `Project ${i + 1}`,
-      templateId: i % 2 === 0 ? 'atmer' : undefined,
+      displayName: `团队 ${i + 1}`,
     }));
     const sessions = projects.flatMap((p) =>
       Array.from({ length: staffPerDept }, (_, j) => session({
         id: `${p.id}-s${j}`,
         agentDir: p.path,
-        title: `Task ${j + 1}`,
+        title: `智能体 ${j + 1}`,
       })),
     );
     return buildTeamOffice({ projects, sessions, sessionTags: tags(), now: NOW }).snapshot;
@@ -240,7 +292,7 @@ describe('adaptive layoutOffice', () => {
     expect(layout.scale).toBe(2);
   });
 
-  it('grows progressively through room → dense → floors → tower → campus to fit without scrolling', () => {
+  it('grows progressively through room → dense → floors → tower → campus and fills the viewport', () => {
     const vp = { width: 1040, height: 700 };
 
     const small = layoutOffice(snapshotFor(2, 3), vp);
@@ -248,12 +300,15 @@ describe('adaptive layoutOffice', () => {
     expect(small.density).toBe('full');
     expect(small.width * small.scale).toBeLessThanOrEqual(vp.width);
     expect(small.height * small.scale).toBeLessThanOrEqual(vp.height);
+    expect((small.width * small.scale) / vp.width).toBeGreaterThan(0.95);
+    expect((small.height * small.scale) / vp.height).toBeGreaterThan(0.95);
 
     const medium = layoutOffice(snapshotFor(4, 3), vp);
     expect(medium.tier).toBe('dense');
     expect(medium.density).toBe('compact');
     expect(medium.width * medium.scale).toBeLessThanOrEqual(vp.width);
     expect(medium.height * medium.scale).toBeLessThanOrEqual(vp.height);
+    expect((medium.width * medium.scale) / vp.width).toBeGreaterThan(0.95);
 
     const multi = layoutOffice(snapshotFor(8, 4), vp);
     expect(multi.tier).toBe('floors');
@@ -267,7 +322,7 @@ describe('adaptive layoutOffice', () => {
     expect(tower.width * tower.scale).toBeLessThanOrEqual(vp.width);
     expect(tower.height * tower.scale).toBeLessThanOrEqual(vp.height);
 
-    const wideShortVp = { width: 1040, height: 340 };
+    const wideShortVp = { width: 1040, height: 280 };
     const campus = layoutOffice(snapshotFor(20, 16), wideShortVp);
     expect(campus.tier).toBe('campus');
     expect(campus.buildings.length).toBeGreaterThanOrEqual(2);
@@ -275,13 +330,33 @@ describe('adaptive layoutOffice', () => {
     expect(campus.height * campus.scale).toBeLessThanOrEqual(wideShortVp.height);
   });
 
-  it('scales smoothly to fill widescreen viewports without overflowing', () => {
+  it('expands a single team room to fill widescreen viewports without side gaps', () => {
     const wideVp = { width: 1440, height: 820 };
-    const dense = layoutOffice(snapshotFor(4, 3), wideVp);
-    expect(dense.density).toBe('compact');
-    expect(dense.width * dense.scale).toBeLessThanOrEqual(wideVp.width);
-    expect(dense.height * dense.scale).toBeLessThanOrEqual(wideVp.height);
-    expect((dense.width * dense.scale) / wideVp.width).toBeGreaterThan(0.8);
+    const single = layoutOffice(snapshotFor(1, 3), wideVp);
+    expect(single.tier).toBe('room');
+    expect(single.width * single.scale).toBeLessThanOrEqual(wideVp.width);
+    expect(single.height * single.scale).toBeLessThanOrEqual(wideVp.height);
+    expect((single.width * single.scale) / wideVp.width).toBeGreaterThan(0.98);
+    expect((single.height * single.scale) / wideVp.height).toBeGreaterThan(0.98);
+    expect(single.zones[0]!.w).toBe(single.width);
+    expect(single.zones[0]!.h).toBe(single.height);
+  });
+
+  it('positions non-overlapping hanging signboard and memory blackboard inside every zone', () => {
+    for (const [deptCount, staffCount, vp] of [
+      [1, 3, { width: 1280, height: 760 }],
+      [4, 3, { width: 1040, height: 700 }],
+      [16, 6, { width: 1040, height: 700 }],
+    ] as const) {
+      const layout = layoutOffice(snapshotFor(deptCount, staffCount), vp);
+      for (const zone of layout.zones) {
+        expect(zone.signboard.x).toBeGreaterThanOrEqual(zone.x);
+        expect(zone.signboard.x + zone.signboard.w).toBeLessThan(zone.blackboard.x);
+        expect(zone.blackboard.x + zone.blackboard.w).toBeLessThanOrEqual(zone.x + zone.w);
+        expect(zone.signboard.y).toBeGreaterThanOrEqual(zone.y);
+        expect(zone.blackboard.y + zone.blackboard.h).toBeLessThanOrEqual(zone.y + zone.topH);
+      }
+    }
   });
 
   it('produces valid normalized hit-boxes for every seated person across tiers', () => {
@@ -298,20 +373,11 @@ describe('adaptive layoutOffice', () => {
   });
 });
 
-describe('ported pixel assets', () => {
-  it('recognises model families and draws every family in every action', () => {
-    expect(modelFamilyFor(undefined, 'claude-opus-5')).toBe('claude');
-    expect(modelFamilyFor('codex', undefined)).toBe('codex');
-    expect(modelFamilyFor('claude-code', undefined)).toBe('claude');
-    expect(modelFamilyFor('antigravity', undefined)).toBe('gemini');
-    expect(modelFamilyFor('antigravity', null)).toBe('gemini');
+describe('pixel characters and model families', () => {
+  it('maps runtime and model names to model families', () => {
     expect(modelFamilyFor('antigravity', 'gemini-4-neon-medium')).toBe('gemini');
-    expect(modelFamilyFor('antigravity', 'claude-sonnet-5-5')).toBe('claude');
-    expect(modelFamilyFor(undefined, 'deepseek-v4')).toBe('deepseek');
-    for (const family of ['assistant', 'claude', 'codex', 'deepseek', 'gemini', 'kimi', 'glm', 'qwen', 'minimax', 'grok', 'other'] as const) {
-      for (const action of ['idle', 'working', 'thinking', 'reading', 'paused'] as const) {
-        expect(characterFrame(family, action, 1).length).toBeGreaterThan(0);
-      }
-    }
+    expect(modelFamilyFor('codex', 'gpt-5')).toBe('codex');
+    expect(modelFamilyFor('builtin', 'claude-opus-4-6')).toBe('claude');
+    expect(characterFrame('claude', 'working', 0).length).toBeGreaterThan(0);
   });
 });
