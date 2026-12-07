@@ -154,4 +154,31 @@ describe('IM desktop mirror projection', () => {
     expect(warnSpy).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
+
+  it('forwards messageId to /api/im/mirror for outbound delivery receipt correlation', async () => {
+    process.env.AGENTEAM_MANAGEMENT_PORT = '12345';
+    let capturedBody: Record<string, unknown> | null = null;
+    _setGeneralFetchTransportForTests(async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ mirrored: true, textSent: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await mirrorIfChannelBound({
+      sessionId: 'session-receipt',
+      role: 'assistant',
+      messageId: 'msg-assistant-42',
+      text: 'delivered reply',
+    });
+
+    expect(capturedBody).toMatchObject({
+      sessionId: 'session-receipt',
+      role: 'assistant',
+      messageId: 'msg-assistant-42',
+      text: 'delivered reply',
+      channelDeliveryMode: 'auto',
+    });
+  });
 });

@@ -44,6 +44,10 @@ import {
 import type { RowLayoutContract } from '@/utils/chatRowLayout';
 import { useChatScrollDebugProbe } from '@/hooks/useChatScrollDebugProbe';
 import { useChatFollowMotion } from '@/hooks/useChatFollowMotion';
+import {
+  useImDeliveryReceipts,
+  type ImDeliveryReceipt,
+} from '@/hooks/useImDeliveryReceipts';
 import { resolveChatBottomSpacerPx } from '@/utils/chatBottomSpacer';
 import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
 
@@ -342,6 +346,8 @@ interface MessageRowContext {
   exitPlanModeAnchorId: string | null;
   exitPlanModeSlot: React.ReactNode;
   layoutByMessageId: ReadonlyMap<string, RowLayoutContract> | undefined;
+  imDeliveryReceiptsByMessageId: ReadonlyMap<string, readonly ImDeliveryReceipt[]>;
+  onRetryImDelivery: (messageId: string, channelId: string) => Promise<void>;
 }
 
 interface MessageListContext extends MessageActionContext {
@@ -806,6 +812,7 @@ const MessageList = memo(function MessageList({
           !nativeOperations ||
           actionContext.rewindableUserMessageIds.has(message.id);
         const canFork = !nativeOperations || Boolean(message.runtimeTurnAnchor);
+        const imDeliveryReceipts = row.imDeliveryReceiptsByMessageId.get(message.id);
         // `flow-root` (not `overflow-hidden`) establishes a BFC so child Markdown
         // margins don't leak past the wrapper — that's what e6de7173 originally
         // wanted. `overflow-hidden` did the same job but added a hard clip side
@@ -832,6 +839,8 @@ const MessageList = memo(function MessageList({
                 onRewind={canRewind ? actionContext.onRewind : undefined}
                 onRetry={retryAvailable ? handleRetry : undefined}
                 onFork={canFork ? actionContext.onFork : undefined}
+                imDeliveryReceipts={imDeliveryReceipts}
+                onRetryImDelivery={imDeliveryReceipts ? row.onRetryImDelivery : undefined}
                 exitPlanModeSlot={
                   message.id === row.exitPlanModeAnchorId
                     ? row.exitPlanModeSlot
@@ -855,6 +864,11 @@ const MessageList = memo(function MessageList({
     [],
   );
 
+  const {
+    receiptsByMessageId: imDeliveryReceiptsByMessageId,
+    retryDelivery: retryImDelivery,
+  } = useImDeliveryReceipts(sessionId);
+
   const streamingMessageId = streamingMessage?.id ?? null;
   const rowContext = useMemo<MessageRowContext>(
     () => ({
@@ -863,8 +877,18 @@ const MessageList = memo(function MessageList({
       exitPlanModeAnchorId: exitPlanModeAnchorId ?? null,
       exitPlanModeSlot,
       layoutByMessageId,
+      imDeliveryReceiptsByMessageId,
+      onRetryImDelivery: retryImDelivery,
     }),
-    [streamingMessageId, isLoading, exitPlanModeAnchorId, exitPlanModeSlot, layoutByMessageId],
+    [
+      streamingMessageId,
+      isLoading,
+      exitPlanModeAnchorId,
+      exitPlanModeSlot,
+      layoutByMessageId,
+      imDeliveryReceiptsByMessageId,
+      retryImDelivery,
+    ],
   );
 
   const listContext = useMemo<MessageListContext>(

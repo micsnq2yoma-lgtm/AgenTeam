@@ -24,6 +24,8 @@ import Tip from '@/components/Tip';
 import { hasRunningSubagentCall } from '@/components/tools/subagentActivity';
 import ToolAttachmentGallery from '@/components/tools/ToolAttachmentGallery';
 import { TurnFileEditSummary } from '@/components/TurnFileEditSummary';
+import ImDeliveryReceiptBadge from '@/components/ImDeliveryReceiptBadge';
+import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
 import { useNotifyRowLayoutChanged } from '@/context/ChatRowLayoutContext';
 import { buildReplyMarkdown, downloadMarkdown, localDateStr } from '@/utils/markdownExport';
 import { formatDuration, formatTokens } from '@/utils/formatTokens';
@@ -52,6 +54,8 @@ interface MessageProps {
   onRewind?: (messageId: string) => void;
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
+  imDeliveryReceipts?: readonly ImDeliveryReceipt[];
+  onRetryImDelivery?: (messageId: string, channelId: string) => void | Promise<void>;
   /** Slot rendered after the BlockGroup containing ExitPlanMode tool */
   exitPlanModeSlot?: ReactNode;
   initialUserCollapsed?: boolean;
@@ -109,6 +113,8 @@ function areMessagesEqual(prev: MessageProps, next: MessageProps): boolean {
   if (Boolean(prev.onRewind) !== Boolean(next.onRewind)) return false;
   if (Boolean(prev.onFork) !== Boolean(next.onFork)) return false;
   if (Boolean(prev.onRetry) !== Boolean(next.onRetry)) return false;
+  if (prev.imDeliveryReceipts !== next.imDeliveryReceipts) return false;
+  if (Boolean(prev.onRetryImDelivery) !== Boolean(next.onRetryImDelivery)) return false;
 
   // Message updates are immutable. Comparing the complete row identity covers
   // attachments and other visible metadata while unchanged history stays cheap.
@@ -156,11 +162,21 @@ function extractAssistantText(content: MessageType['content']): string {
  * Action bar for assistant messages: copy + retry.
  * Always visible (not hover), left-aligned icon buttons.
  */
-function AssistantActions({ message, onRetry, onFork, citationSources, className = '' }: {
+function AssistantActions({
+  message,
+  onRetry,
+  onFork,
+  citationSources,
+  imDeliveryReceipts,
+  onRetryImDelivery,
+  className = '',
+}: {
   message: MessageType;
   citationSources?: CitationSources;
   onRetry?: (id: string) => void;
   onFork?: (id: string) => void;
+  imDeliveryReceipts?: readonly ImDeliveryReceipt[];
+  onRetryImDelivery?: (channelId: string) => void | Promise<void>;
   className?: string;
 }) {
   const { t } = useTranslation('app');
@@ -240,6 +256,11 @@ function AssistantActions({ message, onRetry, onFork, citationSources, className
         </Tip>
       )}
       <TurnFileEditSummary content={message.content} />
+      <ImDeliveryReceiptBadge
+        receipts={imDeliveryReceipts}
+        onRetry={onRetryImDelivery}
+        className="ml-1"
+      />
       {turnMetaLabel && (
         <span
           className="ml-2 min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]/60 opacity-0 transition-opacity duration-150 group-hover/actions:opacity-100 group-focus-within/actions:opacity-100"
@@ -305,7 +326,18 @@ function renderWidgetSegments(text: string, isLoading: boolean, unclosedNotice: 
  * Message component with memo optimization.
  * History messages won't re-render when streaming message updates.
  */
-const Message = memo(function Message({ message, citationSources, isLoading = false, onRewind, onRetry, onFork, exitPlanModeSlot, initialUserCollapsed = false }: MessageProps) {
+const Message = memo(function Message({
+  message,
+  citationSources,
+  isLoading = false,
+  onRewind,
+  onRetry,
+  onFork,
+  imDeliveryReceipts,
+  onRetryImDelivery,
+  exitPlanModeSlot,
+  initialUserCollapsed = false,
+}: MessageProps) {
   const { t } = useTranslation('app');
   const { openPreview } = useImagePreview();
   const toast = useToastOptional();
@@ -340,6 +372,14 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
     });
     return () => cancelAnimationFrame(rafId);
   }, [message.role, userExpanded, userOverflows, USER_COLLAPSE_HEIGHT, notifyRowLayoutChanged]);
+
+  const handleRetryImDelivery = useMemo(
+    () =>
+      onRetryImDelivery
+        ? (channelId: string) => onRetryImDelivery(message.id, channelId)
+        : undefined,
+    [onRetryImDelivery, message.id],
+  );
 
   if (message.role === 'user') {
     const rawUserContent = typeof message.content === 'string' ? message.content : '';
@@ -484,6 +524,13 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
             {message.deliveryStatus === 'failed' && (
               <p className="mr-2 mt-1 text-xs text-[var(--error)]">{t('app:tabProvider.sendFailed')}</p>
             )}
+            {imDeliveryReceipts && imDeliveryReceipts.length > 0 && (
+              <ImDeliveryReceiptBadge
+                receipts={imDeliveryReceipts}
+                onRetry={handleRetryImDelivery}
+                className="mr-2 mt-1"
+              />
+            )}
             {/* 操作栏：时间 + 图标按钮，随气泡/操作栏局部 hover 或键盘 focus 淡入 */}
             <div className="mr-2 mt-1 flex items-center gap-2 opacity-0 transition-opacity duration-150 group-hover/user-actions:opacity-100 group-focus-within/user-actions:opacity-100">
               <span className="mr-1 text-xs text-[var(--ink-muted)]">{formatTimestamp(message.timestamp)}</span>
@@ -545,7 +592,25 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
               <Markdown citationSources={citationSources} streaming={isLoading && !!message.streamingTextActive}>{message.content}</Markdown>
             </div>
           )}
-          {!isLoading && <AssistantActions citationSources={citationSources} message={message} onRetry={onRetry} onFork={onFork} />}
+          {!isLoading ? (
+            <AssistantActions
+              citationSources={citationSources}
+              message={message}
+              onRetry={onRetry}
+              onFork={onFork}
+              imDeliveryReceipts={imDeliveryReceipts}
+              onRetryImDelivery={handleRetryImDelivery}
+            />
+          ) : (
+            imDeliveryReceipts && imDeliveryReceipts.length > 0 && (
+              <div className="pt-1">
+                <ImDeliveryReceiptBadge
+                  receipts={imDeliveryReceipts}
+                  onRetry={handleRetryImDelivery}
+                />
+              </div>
+            )
+          )}
         </div>
       </div>
     );
@@ -672,7 +737,26 @@ const Message = memo(function Message({ message, citationSources, isLoading = fa
             })}
           </div>
         </article>
-        {!isLoading && <AssistantActions citationSources={citationSources} className="px-4" message={message} onRetry={onRetry} onFork={onFork} />}
+        {!isLoading ? (
+          <AssistantActions
+            citationSources={citationSources}
+            className="px-4"
+            message={message}
+            onRetry={onRetry}
+            onFork={onFork}
+            imDeliveryReceipts={imDeliveryReceipts}
+            onRetryImDelivery={handleRetryImDelivery}
+          />
+        ) : (
+          imDeliveryReceipts && imDeliveryReceipts.length > 0 && (
+            <div className="px-4 pt-1">
+              <ImDeliveryReceiptBadge
+                receipts={imDeliveryReceipts}
+                onRetry={handleRetryImDelivery}
+              />
+            </div>
+          )
+        )}
       </div>
     </div>
   );

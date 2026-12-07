@@ -3462,6 +3462,23 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                                 reply_router_arc.lock().await.set_pending_delivery_mode(&buf_request_id,
                                     super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                                {
+                                    let receipt_platform = task_adapter
+                                        .routing_platform()
+                                        .map(|p| p.to_string())
+                                        .unwrap_or_else(|_| "unknown".to_string());
+                                    let receipt_channel_name =
+                                        super::delivery_receipts::resolve_channel_display_name(
+                                            &task_bot_id,
+                                        );
+                                    reply_router_arc.lock().await.set_receipt_context(
+                                        &buf_request_id,
+                                        sidecar_session_id_initial.clone(),
+                                        task_bot_id.clone(),
+                                        receipt_platform,
+                                        receipt_channel_name,
+                                    );
+                                }
                                 attach_private_context_banner_if_needed(
                                     &buf_msg.source_type,
                                     &reply_router_arc,
@@ -3610,6 +3627,23 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                         reply_router_arc.lock().await.set_pending_delivery_mode(&request_id,
                             super::channel_messaging::pending_delivery_mode(&task_bot_id));
+                        {
+                            let receipt_platform = task_adapter
+                                .routing_platform()
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|_| "unknown".to_string());
+                            let receipt_channel_name =
+                                super::delivery_receipts::resolve_channel_display_name(
+                                    &task_bot_id,
+                                );
+                            reply_router_arc.lock().await.set_receipt_context(
+                                &request_id,
+                                sidecar_session_id_initial.clone(),
+                                task_bot_id.clone(),
+                                receipt_platform,
+                                receipt_channel_name,
+                            );
+                        }
                         attach_private_context_banner_if_needed(
                             &msg.source_type,
                             &reply_router_arc,
