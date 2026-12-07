@@ -928,7 +928,7 @@ const ModelSettingsEditor = function ModelSettingsEditor({
       offset={8}
       zIndex={260}
       unstyled
-      className="w-[360px] max-w-[calc(100vw-32px)] rounded-[14px] border border-[var(--line-subtle)] bg-[var(--paper-elevated)] p-4 shadow-[var(--shadow-lg)]"
+      className="w-[360px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-[14px] border border-[var(--line-subtle)] bg-[var(--paper-elevated)] p-4 shadow-[var(--shadow-lg)]"
     >
       <div
         ref={editorRef}
