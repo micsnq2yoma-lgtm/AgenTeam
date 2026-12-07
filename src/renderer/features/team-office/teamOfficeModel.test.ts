@@ -45,6 +45,8 @@ describe('employeeStatus', () => {
 
   it('reports what the conversation is actually doing, background work first', () => {
     expect(employeeStatus(s, [{ type: 'background' }, { type: 'cron' }], NOW)).toBe('working');
+    expect(employeeStatus(s, [{ type: 'background', status: 'running' }], NOW)).toBe('working');
+    expect(employeeStatus(s, [{ type: 'background', status: 'completed' }], NOW)).toBe('idle');
     expect(employeeStatus(s, [{ type: 'cron' }], NOW)).toBe('scheduled');
     expect(employeeStatus(s, [{ type: 'im', platform: 'feishu' }], NOW)).toBe('on-call');
     expect(employeeStatus(s, undefined, NOW)).toBe('idle');

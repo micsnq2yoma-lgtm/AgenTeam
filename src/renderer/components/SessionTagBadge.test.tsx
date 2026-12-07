@@ -27,13 +27,61 @@ describe('SessionTagBadge', () => {
   it.each([
     [{ type: 'im', platform: 'Matrix' }, 'Matrix', 'message-circle'],
     [{ type: 'cron' }, 'cron', 'clock'],
-    [{ type: 'background' }, 'background', 'layers'],
     [{ type: 'floatingBall' }, 'floatingBall', 'paw'],
   ] as const)('uses a product glyph for %o', (tag, name, glyph) => {
     render(<SessionTagBadge tag={tag} />);
     const tile = screen.getByRole('img', { name });
     expect(tile.querySelector('img')).toBeNull();
     expect(tile.querySelector(`svg.app-icon-${glyph}`)).not.toBeNull();
+  });
+
+  it.each([
+    [{ type: 'background', status: 'running' }],
+    [{ type: 'background' }],
+  ] as const)('renders Option 3 spinning progress ring for running background tag %o', (tag) => {
+    render(<SessionTagBadge tag={tag} />);
+    const tile = screen.getByRole('img', { name: '后台运行中' });
+    expect(tile).toHaveAttribute('title', '后台运行中');
+    expect(tile).toHaveAttribute('data-session-tag', 'background');
+    expect(tile).toHaveAttribute('data-session-tag-status', 'running');
+    expect(tile).toHaveClass('h-5', 'w-5', 'rounded-md', 'border-[var(--line)]', 'bg-[var(--paper-elevated)]');
+    expect(tile.querySelector('svg.app-icon-layers')).toBeNull();
+
+    const svg = tile.querySelector('svg.app-icon-background-progress');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute('width', '14');
+    expect(svg).toHaveAttribute('height', '14');
+    expect(svg).toHaveClass('animate-spin', 'motion-reduce:animate-none');
+
+    const track = svg?.querySelector('circle');
+    const arc = svg?.querySelector('path');
+    expect(track?.getAttribute('class')).toContain('stroke-[#E5DFD5]');
+    expect(track?.getAttribute('class')).toContain('dark:stroke-[#3F3F46]');
+    expect(arc?.getAttribute('class')).toContain('stroke-[#3B82F6]');
+    expect(arc?.getAttribute('class')).toContain('dark:stroke-[#60A5FA]');
+  });
+
+  it('renders Option 3 solid emerald check circle for completed background tag', () => {
+    render(<SessionTagBadge tag={{ type: 'background', status: 'completed' }} />);
+    const tile = screen.getByRole('img', { name: '后台已完成' });
+    expect(tile).toHaveAttribute('title', '后台已完成');
+    expect(tile).toHaveAttribute('data-session-tag', 'background');
+    expect(tile).toHaveAttribute('data-session-tag-status', 'completed');
+    expect(tile).toHaveClass('h-5', 'w-5', 'rounded-md', 'border-[var(--line)]', 'bg-[var(--paper-elevated)]');
+    expect(tile.querySelector('svg.app-icon-layers')).toBeNull();
+
+    const svg = tile.querySelector('svg.app-icon-background-complete');
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute('width', '14');
+    expect(svg).toHaveAttribute('height', '14');
+    expect(svg).not.toHaveClass('animate-spin');
+
+    const disc = svg?.querySelector('circle');
+    const check = svg?.querySelector('path');
+    expect(disc?.getAttribute('class')).toContain('fill-[#16A34A]');
+    expect(disc?.getAttribute('class')).toContain('dark:fill-[#22C55E]');
+    expect(check?.getAttribute('class')).toContain('stroke-white');
+    expect(check?.getAttribute('class')).toContain('dark:stroke-[#052E16]');
   });
 });
 

@@ -26,7 +26,13 @@ import { formatTime } from '@/utils/taskCenterUtils';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
-import { computeSessionTagsMap, resolveFloatingBallBoundSession } from '@/hooks/taskCenterStore';
+import {
+    computeSessionTagsMap,
+    getCompletedBackgroundSessionIds,
+    markBackgroundSessionCompleted,
+    resolveFloatingBallBoundSession,
+} from '@/hooks/taskCenterStore';
+import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { loadAppConfig } from '@/config/configService';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
@@ -131,6 +137,10 @@ export default function SessionHistoryDropdown({
     // Agent statuses for active session tagging
     const [agentStatuses, setAgentStatuses] = useState<AgentStatusMap>({});
     const [backgroundSessionIds, setBackgroundSessionIds] = useState<string[]>([]);
+    const [completedBackgroundSessionIds, setCompletedBackgroundSessionIds] = useState<readonly string[]>(
+        () => getCompletedBackgroundSessionIds(),
+    );
+    const sessionActivity = useSessionActivity();
     // 悬浮球渠道当前绑定的 session（gate-aware）——历史列表给它打「悬浮球」标
     const [fbSessionId, setFbSessionId] = useState<string | null>(null);
 
@@ -139,8 +149,15 @@ export default function SessionHistoryDropdown({
     // 温床）。
     const sessionTagsMap = useMemo(() => {
         if (!sessions) return new Map<string, SessionTag[]>();
-        return computeSessionTagsMap(sessions, cronTasks ?? [], backgroundSessionIds, agentStatuses, fbSessionId);
-    }, [sessions, cronTasks, backgroundSessionIds, agentStatuses, fbSessionId]);
+        return computeSessionTagsMap(
+            sessions,
+            cronTasks ?? [],
+            backgroundSessionIds,
+            agentStatuses,
+            fbSessionId,
+            { completedBackgroundSessionIds, sessionActivity },
+        );
+    }, [sessions, cronTasks, backgroundSessionIds, agentStatuses, fbSessionId, completedBackgroundSessionIds, sessionActivity]);
 
     // Sorted sessions: tagged first, then by lastActiveAt descending within each group
     const sortedSessions = useMemo(() => {
@@ -225,6 +242,7 @@ export default function SessionHistoryDropdown({
             if (bgSessionsResult.status === 'fulfilled') {
                 setBackgroundSessionIds(bgSessionsResult.value);
             }
+            setCompletedBackgroundSessionIds(getCompletedBackgroundSessionIds());
 
             // Floating ball binding（失败 = 不打标，可选增强）
             if (configResult.status === 'fulfilled') {
@@ -291,7 +309,9 @@ export default function SessionHistoryDropdown({
         // finished after this tab moved away from their sidecar. That turn can
         // update session metadata (title, lastActiveAt, stats) without any
         // tab-scoped SSE consumer, so refresh sessions along with the tag data.
-        void listenWithCleanup('session:background-complete', () => {
+        void listenWithCleanup<{ sessionId?: string; sidecarStopped?: boolean }>('session:background-complete', (event) => {
+            markBackgroundSessionCompleted(event?.payload?.sessionId);
+            setCompletedBackgroundSessionIds(getCompletedBackgroundSessionIds());
             getBackgroundSessions()
                 .then(ids => { if (!ac.signal.aborted) setBackgroundSessionIds(ids); })
                 .catch(() => {});

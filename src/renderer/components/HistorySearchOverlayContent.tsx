@@ -36,6 +36,8 @@ import type { KnowledgeGlobalSearchHit, SessionSearchHit } from '@/api/searchCli
 import { useHistorySearch } from '@/hooks/useHistorySearch';
 import { useKnowledgeOverlaySearch } from '@/hooks/useKnowledgeOverlaySearch';
 import { isSessionDeleted } from '@/hooks/useTaskCenterData';
+import { resolveSessionTagsWithActivity } from '@/hooks/taskCenterStore';
+import { useSessionActivity } from '@/hooks/useSessionActivity';
 
 import type { SessionTag, TaskCenterData } from '@/hooks/useTaskCenterData';
 import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
@@ -87,7 +89,7 @@ function getProjectLabel(project: Project): string {
 interface HistorySessionRowProps {
     session: SessionMetadata;
     project: Project;
-    tags: SessionTag[];
+    tags: readonly SessionTag[];
     deleteProtected: boolean;
     onOpen: () => void;
     onContextMenu: (event: React.MouseEvent<HTMLDivElement>) => void;
@@ -237,6 +239,7 @@ export default memo(function HistorySearchOverlayContent({
         actions,
     } = taskCenterData;
     const deleteSession = useSessionDeletion();
+    const sessionActivity = useSessionActivity();
     const toast = useToast();
 
     // Search state
@@ -889,7 +892,10 @@ export default memo(function HistorySearchOverlayContent({
                                     <HistorySessionRow
                                         session={row.session}
                                         project={row.project}
-                                        tags={sessionTagsMap.get(row.session.id) ?? []}
+                                        tags={resolveSessionTagsWithActivity(
+                                            sessionTagsMap.get(row.session.id) ?? [],
+                                            sessionActivity.get(row.session.id),
+                                        )}
                                         deleteProtected={protectedSessionIds.has(row.session.id)}
                                         onOpen={() => onOpenSession(row.session, row.project)}
                                         onContextMenu={(event) => openContextMenu(event, row.session)}

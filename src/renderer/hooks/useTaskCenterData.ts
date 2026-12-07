@@ -27,13 +27,20 @@ import type { SessionMetadata } from '@/api/sessionClient';
 import { CUSTOM_EVENTS } from '../../shared/constants';
 
 export type {
+    BackgroundTagStatus,
+    ComputeSessionTagsOptions,
     SessionTag,
     TaskCenterData,
     TaskCenterRefreshScope,
     TaskCenterRefreshOptions,
     TaskCenterActions,
 } from '@/hooks/taskCenterStore';
-export { TASK_CENTER_FRESHNESS_TTL_MS } from '@/hooks/taskCenterStore';
+export {
+    TASK_CENTER_FRESHNESS_TTL_MS,
+    resolveSessionTagsWithActivity,
+    markBackgroundSessionCompleted,
+    getCompletedBackgroundSessionIds,
+} from '@/hooks/taskCenterStore';
 
 interface UseTaskCenterDataOptions {
     isActive?: boolean;
