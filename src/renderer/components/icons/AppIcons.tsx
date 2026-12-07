@@ -1181,3 +1181,218 @@ export const SmartphoneIcon = createAppIcon('smartphone', (
     <path d="M9.5 14.25h1" />
   </>
 ));
+
+// AgenTeam 官方插件家族图标语言（方案 1：真实三节点品牌标志 + 微缩钢印 + 双色应用特征）
+function createBrandedGlyph(name: string, viewBox: string, children: ReactNode): AppIconComponent {
+  function BrandedGlyph({ size = 24, className, ...props }: AppIconProps) {
+    const labelled = Boolean(props['aria-label'] || props['aria-labelledby'] || props.role);
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox={viewBox}
+        width={size}
+        height={size}
+        fill="none"
+        aria-hidden={labelled ? undefined : true}
+        focusable="false"
+        className={`app-icon app-icon-${name}${className ? ` ${className}` : ''}`}
+        {...props}
+      >
+        {children}
+      </svg>
+    );
+  }
+  BrandedGlyph.displayName = `BrandedGlyph(${name})`;
+  return BrandedGlyph;
+}
+
+export const AgenTeamBrandMarkIcon = createBrandedGlyph('agenteam-brand-mark', '0 0 32 32', (
+  <>
+    <g
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      fill="none"
+      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+    >
+      <line x1="16" y1="9" x2="7.5" y2="23.5" />
+      <line x1="16" y1="9" x2="24.5" y2="23.5" />
+      <line x1="7.5" y1="23.5" x2="24.5" y2="23.5" />
+    </g>
+    <rect x="11" y="3.5" width="10" height="10" rx="3" fill="#E3876A" />
+    <rect x="2.5" y="18.5" width="10" height="10" rx="3" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <rect x="19.5" y="18.5" width="10" height="10" rx="3" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <rect x="13.6" y="7" width="1.6" height="3" rx="0.5" fill="#FFFFFF" />
+    <rect x="16.8" y="7" width="1.6" height="3" rx="0.5" fill="#FFFFFF" />
+    <rect x="5.1" y="22" width="1.6" height="3" rx="0.5" className="fill-white dark:fill-[#1B1613]" />
+    <rect x="8.3" y="22" width="1.6" height="3" rx="0.5" className="fill-white dark:fill-[#1B1613]" />
+    <rect x="22.1" y="22" width="1.6" height="3" rx="0.5" className="fill-white dark:fill-[#1B1613]" />
+    <rect x="25.3" y="22" width="1.6" height="3" rx="0.5" className="fill-white dark:fill-[#1B1613]" />
+  </>
+));
+
+export const AgenTeamMiniStampIcon = createBrandedGlyph('agenteam-mini-stamp', '0 0 32 32', (
+  <>
+    <g
+      strokeWidth="3"
+      strokeLinecap="round"
+      fill="none"
+      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+    >
+      <line x1="16" y1="8.5" x2="7.5" y2="23.5" />
+      <line x1="16" y1="8.5" x2="24.5" y2="23.5" />
+      <line x1="7.5" y1="23.5" x2="24.5" y2="23.5" />
+    </g>
+    <rect x="10.5" y="3" width="11" height="11" rx="3.2" fill="#E3876A" />
+    <rect x="2" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <rect x="19.5" y="18" width="10.5" height="10.5" rx="3.2" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+  </>
+));
+
+export const OfficialMailGlyphIcon = createBrandedGlyph('official-mail-glyph', '0 0 24 24', (
+  <>
+    <rect
+      x="2"
+      y="4.5"
+      width="20"
+      height="15"
+      rx="2.5"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="m2.5 6.5 9.5 6.2 9.5-6.2"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
+export const OfficialBrowserGlyphIcon = createBrandedGlyph('official-browser-glyph', '0 0 24 24', (
+  <>
+    <circle
+      cx="12"
+      cy="12"
+      r="9.2"
+      strokeWidth="1.9"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="M2.8 12h18.4"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+    <ellipse
+      cx="12"
+      cy="12"
+      rx="4.2"
+      ry="9.2"
+      strokeWidth="1.9"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
+export const OfficialCuseGlyphIcon = createBrandedGlyph('official-cuse-glyph', '0 0 24 24', (
+  <>
+    <rect
+      x="2.5"
+      y="3.5"
+      width="19"
+      height="13"
+      rx="2.2"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="M8.5 20.5h7M12 16.5v4"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="m10 8 5.2 2.4-2.2.8-.8 2.2z"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
+export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph', '0 0 24 24', (
+  <>
+    <path
+      d="M14.5 2.5H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="M14 2.5V8h6M8 12.5h8M8 16h5.5"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
+export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph', '0 0 24 24', (
+  <>
+    <path
+      d="M20 15.5v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#1C1612] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="M12 3.5v11.5M7.5 11l4.5 4.5 4.5-4.5"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
+export const OfficialPetGlyphIcon = createBrandedGlyph('official-pet-glyph', '0 0 24 24', (
+  <>
+    <rect
+      x="4"
+      y="6"
+      width="16"
+      height="13"
+      rx="5"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <path
+      d="M7.5 6 5.5 3M16.5 6l2-3"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+    <circle cx="9.5" cy="12" r="1.4" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <circle cx="14.5" cy="12" r="1.4" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
+    <path
+      d="M10.2 15.2q1.8 1.4 3.6 0"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));

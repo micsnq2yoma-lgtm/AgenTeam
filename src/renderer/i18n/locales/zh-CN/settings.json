@@ -2014,8 +2014,9 @@
         "aria": "团队插件分类",
         "all": "全部",
         "system": "系统内置",
-        "bots": "聊天机器人",
-        "official": "官方插件",
+        "bots": "IM 聊天机器人",
+        "official": "AgenTeam 官方插件",
+        "community": "社区插件",
         "extensions": "扩展与社区",
         "discover": "发现市场"
       },
@@ -2055,15 +2056,26 @@
       },
       "localSourcePlaceholder": "/Users/me/my-plugin · C:\\dev\\my-plugin · plugin.zip",
       "systemBadge": "系统底座",
+      "coreName": "AgenTeam 核心",
+      "coreShortStatus": "语音 · 视觉 · 知识库",
+      "builtinBadge": "内置",
       "configure": "配置",
       "configureFeatureAria": "配置 {{name}}",
       "togglePluginAria": "切换 {{name}}",
       "emptySearch": "没有匹配的插件",
+      "bots": {
+        "qqBotName": "QQ 机器人",
+        "onlineCount": "{{count}} 个在线",
+        "boundCount": "已绑定 {{count}} 个",
+        "unbound": "未绑定"
+      },
       "status": {
+        "enabled": "已启用",
         "ready": "已就绪",
         "needsConfig": "需配置",
         "error": "异常",
-        "disabled": "已停用"
+        "disabled": "已停用",
+        "notInstalled": "未安装"
       },
       "browser": {
         "ready": "浏览器已就绪",

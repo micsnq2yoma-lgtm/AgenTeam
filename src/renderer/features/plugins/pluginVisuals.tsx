@@ -1,14 +1,25 @@
+import dingtalkIcon from '@/components/ImSettings/assets/dingtalk.svg';
+import feishuIcon from '@/components/ImSettings/assets/feishu.jpeg';
+import qqbotIcon from '@/components/ImSettings/assets/qqbot.png';
+import telegramIcon from '@/components/ImSettings/assets/telegram.png';
+import wecomIcon from '@/components/ImSettings/assets/wecom.jpeg';
+import weixinIcon from '@/components/ImSettings/assets/weixin.png';
+import figmaIcon from '@/assets/plugin-icons/figma.svg';
+import githubIcon from '@/assets/plugin-icons/github.svg';
+import playwrightIcon from '@/assets/plugin-icons/playwright.svg';
 import {
+  AgenTeamBrandMarkIcon,
+  AgenTeamMiniStampIcon,
   BookIcon,
-  CapabilitiesIcon,
-  DocumentIcon,
-  DownloadIcon,
   EyeIcon,
-  GlobeIcon,
-  HeartIcon,
   MailIcon,
   MicIcon,
-  MonitorIcon,
+  OfficialBrowserGlyphIcon,
+  OfficialCuseGlyphIcon,
+  OfficialMailGlyphIcon,
+  OfficialMediaGlyphIcon,
+  OfficialOfficeGlyphIcon,
+  OfficialPetGlyphIcon,
   PlugIcon,
   PluginIcon,
   TerminalIcon,
@@ -46,6 +57,11 @@ export const PLUGIN_STATUS_TEXT_CLASS: Record<PluginStatus, string> = {
   disabled: 'text-[var(--ink-muted)]',
 };
 
+interface ResolvedBrandLogo {
+  url: string;
+  fullBleed?: boolean;
+}
+
 const MARKETPLACE_LOGO_BY_MCP_ID = new Map<string, string>(
   BUILTIN_MARKETPLACE_PLUGINS.map((plugin) => [
     marketplaceMcpServerId(plugin.name),
@@ -53,65 +69,182 @@ const MARKETPLACE_LOGO_BY_MCP_ID = new Map<string, string>(
   ]),
 );
 
-function findMarketplaceLogo(plugin: Pick<UnifiedPluginView, 'id' | 'capabilities'>): string | null {
+const MARKETPLACE_LOGO_BY_SLUG = new Map<string, string>(
+  BUILTIN_MARKETPLACE_PLUGINS.map((plugin) => [
+    plugin.name.toLowerCase(),
+    plugin.logoUrl,
+  ]),
+);
+
+const COMMUNITY_BRAND_LOGO_MATCHERS: ReadonlyArray<{
+  pattern: RegExp;
+  logo: ResolvedBrandLogo;
+}> = [
+  { pattern: /(^|[-_:/\s])github($|[-_:/\s])/i, logo: { url: githubIcon } },
+  { pattern: /(^|[-_:/\s])playwright($|[-_:/\s])/i, logo: { url: playwrightIcon } },
+  { pattern: /(^|[-_:/\s])figma($|[-_:/\s])/i, logo: { url: figmaIcon } },
+  { pattern: /(^|[-_:/\s])(feishu|lark)($|[-_:/\s])|飞书/i, logo: { url: feishuIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])(wecom|qiwei)($|[-_:/\s])|企业微信/i, logo: { url: wecomIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])(weixin|wechat)($|[-_:/\s])|微信/i, logo: { url: weixinIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])dingtalk($|[-_:/\s])|钉钉/i, logo: { url: dingtalkIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])telegram($|[-_:/\s])/i, logo: { url: telegramIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])qqbot($|[-_:/\s])/i, logo: { url: qqbotIcon, fullBleed: true } },
+  { pattern: /(^|[-_:/\s])gmail($|[-_:/\s])/i, logo: { url: MARKETPLACE_LOGO_BY_SLUG.get('google-gmail') ?? '' } },
+  { pattern: /(^|[-_:/\s])google[-_\s]?drive($|[-_:/\s])/i, logo: { url: MARKETPLACE_LOGO_BY_SLUG.get('google-drive') ?? '' } },
+  { pattern: /(^|[-_:/\s])google[-_\s]?calendar($|[-_:/\s])/i, logo: { url: MARKETPLACE_LOGO_BY_SLUG.get('google-calendar') ?? '' } },
+];
+
+export function resolveCommunityBrandLogo(
+  plugin: Pick<UnifiedPluginView, 'id' | 'capabilities'> & { name?: string },
+): ResolvedBrandLogo | null {
   if (plugin.id.startsWith('mcp:')) {
-    const logo = MARKETPLACE_LOGO_BY_MCP_ID.get(plugin.id.slice('mcp:'.length));
-    if (logo) return logo;
+    const mcpKey = plugin.id.slice('mcp:'.length);
+    const logo = MARKETPLACE_LOGO_BY_MCP_ID.get(mcpKey);
+    if (logo) return { url: logo };
   }
   for (const mcpId of plugin.capabilities.mcpServers) {
     const logo = MARKETPLACE_LOGO_BY_MCP_ID.get(mcpId);
-    if (logo) return logo;
+    if (logo) return { url: logo };
+  }
+  const normalizedId = plugin.id.toLowerCase().replace(/^mcp:plugin-/, '').replace(/^mcp:/, '');
+  const slugLogo = MARKETPLACE_LOGO_BY_SLUG.get(normalizedId);
+  if (slugLogo) return { url: slugLogo };
+
+  const candidates = [plugin.id, plugin.name ?? '', ...plugin.capabilities.mcpServers].filter(Boolean);
+  for (const text of candidates) {
+    for (const [slug, url] of MARKETPLACE_LOGO_BY_SLUG.entries()) {
+      if (new RegExp(`(^|[-_:/\\s])${slug}($|[-_:/\\s])`, 'i').test(text)) {
+        return { url };
+      }
+    }
+    for (const matcher of COMMUNITY_BRAND_LOGO_MATCHERS) {
+      if (matcher.logo.url && matcher.pattern.test(text)) {
+        return matcher.logo;
+      }
+    }
   }
   return null;
 }
 
 /**
- * Marketplace-aligned rounded icon tile (`h-9 w-9 rounded-lg` on cards,
- * `h-12 w-12 rounded-xl` in detail drawer) matching `PluginMarketplaceSection`.
+ * Scheme 1 AgenTeam Official Plugin Icon Language ("Family Stamp Corner Badge"):
+ * - Warm porcelain gradient tile with soft terracotta border (light & dark themes)
+ * - `agenteam` core renders the official 3-node AgenTeam brand mark centered
+ * - Standalone official plugins render a crisp two-tone capability glyph centered
+ *   plus a circular micro AgenTeam 3-node family stamp in the bottom-right corner.
+ */
+export function OfficialPluginIcon({
+  pluginId,
+  size = 'sm',
+}: {
+  pluginId: string;
+  size?: 'sm' | 'lg';
+}) {
+  const isCore = pluginId === AGENTEAM_SYSTEM_PLUGIN_ID;
+  const tileClass = size === 'lg'
+    ? 'h-12 w-12 rounded-xl'
+    : 'h-[38px] w-[38px] rounded-[10px]';
+  const glyphClass = size === 'lg' ? 'h-6 w-6' : 'h-[19px] w-[19px]';
+  const markClass = size === 'lg' ? 'h-7 w-7' : 'h-[21px] w-[21px]';
+  const stampWrapClass = size === 'lg'
+    ? '-bottom-1 -right-1 h-[18px] w-[18px]'
+    : '-bottom-[3px] -right-[3px] h-4 w-4';
+  const stampIconClass = size === 'lg' ? 'h-[11px] w-[11px]' : 'h-[9.5px] w-[9.5px]';
+
+  let Glyph = PluginIcon;
+  let fallbackColor = 'text-[#C26D3A] dark:text-[#E3876A]';
+  if (pluginId === OFFICIAL_MAIL_PLUGIN_ID) {
+    Glyph = OfficialMailGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_BROWSER_PLUGIN_ID) {
+    Glyph = OfficialBrowserGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_CUSE_PLUGIN_ID) {
+    Glyph = OfficialCuseGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_OFFICE_PLUGIN_ID) {
+    Glyph = OfficialOfficeGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID) {
+    Glyph = OfficialMediaGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_DESKTOP_PET_PLUGIN_ID) {
+    Glyph = OfficialPetGlyphIcon;
+    fallbackColor = '';
+  }
+
+  return (
+    <span
+      data-official-plugin-icon={pluginId}
+      aria-hidden="true"
+      className={`relative flex shrink-0 items-center justify-center border border-[#C26D3A]/25 bg-gradient-to-br from-[#FFFDF9] to-[#F4E6DA] shadow-[0_2px_5px_rgba(28,22,18,0.05),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-[#E3876A]/30 dark:from-[#2C231D] dark:to-[#1E1713] dark:shadow-[0_2px_6px_rgba(0,0,0,0.3)] ${tileClass}`}
+    >
+      {isCore ? (
+        <AgenTeamBrandMarkIcon className={markClass} />
+      ) : (
+        <>
+          <Glyph className={`${glyphClass}${fallbackColor ? ` ${fallbackColor}` : ''}`} />
+          <span
+            data-official-stamp=""
+            className={`absolute flex items-center justify-center rounded-full border-[1.5px] border-[#C26D3A]/30 bg-[#FFFCF8] shadow-[0_1px_3px_rgba(28,22,18,0.14)] dark:border-[#E3876A]/40 dark:bg-[#231C18] ${stampWrapClass}`}
+          >
+            <AgenTeamMiniStampIcon className={stampIconClass} />
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Unified rounded icon tile (`38×38` on Scheme B compact cards, `48×48` in detail drawer):
+ * - Official & core plugins use the Scheme 1 AgenTeam Family Stamp icon language
+ * - Community plugins resolve official brand logos (marketplace + common community brands)
+ * - Unmatched custom plugins fall back cleanly to semantic capability icons.
  */
 export function PluginAvatar({
   plugin,
   size = 'sm',
 }: {
-  plugin: Pick<UnifiedPluginView, 'id' | 'origin' | 'capabilities' | 'developerMeta'>;
+  plugin: Pick<UnifiedPluginView, 'id' | 'origin' | 'capabilities' | 'developerMeta'> & {
+    name?: string;
+  };
   size?: 'sm' | 'lg';
 }) {
-  const logoUrl = findMarketplaceLogo(plugin);
-  const box = size === 'lg' ? 'h-12 w-12 rounded-xl p-2' : 'h-9 w-9 rounded-lg p-1.5';
-  const iconSize = size === 'lg' ? 'h-6 w-6' : 'h-4 w-4';
+  if (
+    plugin.origin === 'system-core'
+    || plugin.origin === 'official'
+    || plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID
+  ) {
+    return <OfficialPluginIcon pluginId={plugin.id} size={size} />;
+  }
 
-  if (logoUrl) {
+  const brandLogo = resolveCommunityBrandLogo(plugin);
+  const box = size === 'lg' ? 'h-12 w-12 rounded-xl' : 'h-[38px] w-[38px] rounded-[10px]';
+  const pad = size === 'lg' ? 'p-2' : 'p-1.5';
+  const iconSize = size === 'lg' ? 'h-6 w-6' : 'h-[18px] w-[18px]';
+
+  if (brandLogo) {
     return (
-      <span className={`flex shrink-0 items-center justify-center bg-white ring-1 ring-black/5 ${box}`}>
-        <img src={logoUrl} alt="" className="h-full w-full object-contain" draggable={false} />
+      <span
+        data-community-brand-logo=""
+        className={`flex shrink-0 items-center justify-center overflow-hidden bg-white ring-1 ring-black/8 dark:ring-white/10 ${box} ${
+          brandLogo.fullBleed ? '' : pad
+        }`}
+      >
+        <img
+          src={brandLogo.url}
+          alt=""
+          className={`h-full w-full ${brandLogo.fullBleed ? 'object-cover' : 'object-contain'}`}
+          draggable={false}
+        />
       </span>
     );
   }
 
   let Icon = PluginIcon;
   let accent = 'text-[var(--accent-warm)]';
-  if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID) {
-    Icon = CapabilitiesIcon;
-    accent = 'text-[var(--accent)]';
-  } else if (plugin.id === OFFICIAL_BROWSER_PLUGIN_ID) {
-    Icon = GlobeIcon;
-    accent = 'text-[var(--accent)]';
-  } else if (plugin.id === OFFICIAL_MAIL_PLUGIN_ID) {
-    Icon = MailIcon;
-    accent = 'text-[var(--accent)]';
-  } else if (plugin.id === OFFICIAL_CUSE_PLUGIN_ID) {
-    Icon = MonitorIcon;
-    accent = 'text-[var(--accent)]';
-  } else if (plugin.id === OFFICIAL_OFFICE_PLUGIN_ID) {
-    Icon = DocumentIcon;
-    accent = 'text-[var(--accent-warm)]';
-  } else if (plugin.id === OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID) {
-    Icon = DownloadIcon;
-    accent = 'text-[var(--accent-warm)]';
-  } else if (plugin.id === OFFICIAL_DESKTOP_PET_PLUGIN_ID) {
-    Icon = HeartIcon;
-    accent = 'text-[var(--accent-warm)]';
-  } else if (plugin.developerMeta?.wrapperKind === 'mcp-service') {
+  if (plugin.developerMeta?.wrapperKind === 'mcp-service') {
     Icon = PlugIcon;
     accent = 'text-[var(--ink-secondary)]';
   } else if (plugin.developerMeta?.wrapperKind === 'cli-tool') {
@@ -121,7 +254,7 @@ export function PluginAvatar({
 
   return (
     <span
-      className={`flex shrink-0 items-center justify-center bg-[var(--paper-inset)] ${accent} ${box}`}
+      className={`flex shrink-0 items-center justify-center border border-[var(--line)] bg-[var(--paper-inset)] ${accent} ${box} ${pad}`}
       aria-hidden="true"
     >
       <Icon className={iconSize} />

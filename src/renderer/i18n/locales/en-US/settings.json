@@ -2014,8 +2014,9 @@
         "aria": "Team plugin categories",
         "all": "All",
         "system": "System",
-        "bots": "Chat Bots",
-        "official": "Official",
+        "bots": "IM Chat Bots",
+        "official": "AgenTeam Official",
+        "community": "Community",
         "extensions": "Extensions",
         "discover": "Marketplace"
       },
@@ -2055,15 +2056,26 @@
       },
       "localSourcePlaceholder": "/Users/me/my-plugin · C:\\dev\\my-plugin · plugin.zip",
       "systemBadge": "System",
+      "coreName": "AgenTeam Core",
+      "coreShortStatus": "Speech · Vision · Knowledge",
+      "builtinBadge": "Built-in",
       "configure": "Configure",
       "configureFeatureAria": "Configure {{name}}",
       "togglePluginAria": "Toggle {{name}}",
       "emptySearch": "No matching plugins",
+      "bots": {
+        "qqBotName": "QQ Bot",
+        "onlineCount": "{{count}} online",
+        "boundCount": "{{count}} bound",
+        "unbound": "Not bound"
+      },
       "status": {
+        "enabled": "Enabled",
         "ready": "Ready",
         "needsConfig": "Needs config",
         "error": "Error",
-        "disabled": "Disabled"
+        "disabled": "Disabled",
+        "notInstalled": "Not installed"
       },
       "browser": {
         "ready": "Browser ready",

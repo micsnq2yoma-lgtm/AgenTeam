@@ -5,14 +5,21 @@ import {
   ChevronDownIcon,
   FolderUpIcon,
   LinkIcon,
+  LoaderIcon,
   PlugIcon,
   PlusIcon,
   SearchIcon,
-  SlidersIcon,
 } from '@/components/icons';
 import { Popover } from '@/components/ui/Popover';
 import { PluginInstallDialog } from '@/components/GlobalPluginsPanel';
-import PluginMarketplaceSection from '@/components/PluginMarketplaceSection';
+import {
+  MarketplaceDialogs,
+  useMarketplaceCatalog,
+} from '@/components/PluginMarketplaceSection';
+import {
+  BUILTIN_BOT_PLATFORM_COUNT,
+  matchesBotPlatformSearch,
+} from '@/components/ImSettings/BotPlatformRegistry';
 import { useToast } from '@/components/Toast';
 import { useConfig } from '@/hooks/useConfig';
 import {
@@ -23,6 +30,10 @@ import {
 import { apiFetch, apiPostJson } from '@/api/apiFetch';
 import { deleteCustomMcpServer } from '@/config/services/mcpService';
 import type { McpServerDefinition } from '@/config/types';
+import {
+  marketplaceMcpServerId,
+  type MarketplacePlugin,
+} from '@/plugin-marketplace/catalog';
 import type { BrowserResourceStatus } from '../../../shared/browserTools';
 import type { OfficialToolId } from '../../../shared/official-tools';
 import {
@@ -30,6 +41,7 @@ import {
   AGENTEAM_OPTIONAL_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
+  type PluginStatus,
   type UnifiedPluginFeature,
   type UnifiedPluginView,
 } from '../../../shared/unifiedPlugin';
@@ -39,7 +51,6 @@ import {
 } from '../../../shared/config-types';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import {
-  FeatureIcon,
   PLUGIN_STATUS_DOT_CLASS,
   PluginAvatar,
   PluginSwitch,
@@ -61,13 +72,28 @@ import {
 } from './OrgPluginsSection';
 
 type HubView = 'team' | 'org';
+
+export type ActivePluginHubCategory = 'all' | 'bots' | 'official' | 'community';
+
+/**
+ * Legacy category identifiers (`system`, `extensions`, `discover`) remain accepted
+ * by `initialCategory` and map smoothly onto the unified 4-category Scheme B model.
+ */
 export type PluginHubCategory =
-  | 'all'
+  | ActivePluginHubCategory
   | 'system'
-  | 'bots'
-  | 'official'
   | 'extensions'
   | 'discover';
+
+export function normalizePluginHubCategory(
+  category?: PluginHubCategory,
+): ActivePluginHubCategory {
+  if (!category || category === 'all') return 'all';
+  if (category === 'bots') return 'bots';
+  if (category === 'official' || category === 'system') return 'official';
+  return 'community';
+}
+
 type AddDialogMode = null | 'url' | 'local';
 
 export interface PluginsHubPageProps {
@@ -84,6 +110,15 @@ export interface PluginsHubPageProps {
   onInstallBrowserResource?: () => void;
   onNavigateSettingsSection?: (section: 'general') => void;
 }
+
+const BUILTIN_BOT_SEARCH_ITEMS: ReadonlyArray<{ key: string; name: string }> = [
+  { key: 'openclaw-weixin', name: '微信' },
+  { key: 'openclaw-lark', name: '飞书' },
+  { key: 'wecom-openclaw-plugin', name: '企业微信' },
+  { key: 'dingtalk', name: '钉钉' },
+  { key: 'qqbot', name: 'QQ 机器人' },
+  { key: 'telegram', name: 'Telegram' },
+];
 
 /**
  * Fallback view built from shared specs when the sidecar `/api/plugins/unified`
@@ -169,6 +204,16 @@ function buildFallbackUnifiedPlugins(
   return [systemPlugin, ...officialPlugins];
 }
 
+function statusTextForPlugin(
+  status: PluginStatus,
+  t: (key: string) => string,
+): string {
+  if (status === 'needs_config') return t('plugins.hub.status.needsConfig');
+  if (status === 'error') return t('plugins.hub.status.error');
+  if (status === 'disabled') return t('plugins.hub.status.disabled');
+  return t('plugins.hub.status.enabled');
+}
+
 export function PluginsHubPage({
   initialCategory,
   navigationNonce,
@@ -193,7 +238,9 @@ export function PluginsHubPage({
   const { config, projects, refreshConfig } = useConfig();
 
   const [view, setView] = useState<HubView>('team');
-  const [category, setCategory] = useState<PluginHubCategory>(initialCategory ?? 'all');
+  const [category, setCategory] = useState<ActivePluginHubCategory>(() =>
+    normalizePluginHubCategory(initialCategory),
+  );
   const [teamSearchQuery, setTeamSearchQuery] = useState('');
   const [orgSearchQuery, setOrgSearchQuery] = useState('');
   const [orgPluginCount, setOrgPluginCount] = useState<number | null>(null);
@@ -201,9 +248,10 @@ export function PluginsHubPage({
   useEffect(() => {
     if (initialCategory) {
       setView('team');
-      setCategory(initialCategory);
+      setCategory(normalizePluginHubCategory(initialCategory));
     }
   }, [initialCategory, navigationNonce]);
+
   const [plugins, setPlugins] = useState<UnifiedPluginView[]>(() =>
     buildFallbackUnifiedPlugins(officialEnabledIds, officialToolNeedsConfig),
   );
@@ -274,7 +322,7 @@ export function PluginsHubPage({
   }, []);
 
   // Synchronize official tool enabled state from config into the AgenTeam system plugin
-  // so toggling Vision / Speech / Knowledge / Mail reflects immediately.
+  // so toggling Vision / Speech / Knowledge reflects immediately.
   const enrichedPlugins = useMemo(() => {
     const enabledOfficial = new Set(officialEnabledIds);
     return plugins.map((plugin) => {
@@ -293,6 +341,11 @@ export function PluginsHubPage({
       return { ...plugin, features };
     });
   }, [officialEnabledIds, officialToolNeedsConfig, plugins]);
+
+  const marketplace = useMarketplaceCatalog({
+    searchQuery: teamSearchQuery,
+    onCatalogChanged: () => void loadPlugins(),
+  });
 
   const normalizedQuery = teamSearchQuery.trim().toLowerCase();
 
@@ -319,49 +372,86 @@ export function PluginsHubPage({
   const matchesSearch = useCallback(
     (plugin: UnifiedPluginView) => {
       if (!normalizedQuery) return true;
-      return (
+      if (
         plugin.name.toLowerCase().includes(normalizedQuery) ||
         plugin.description.toLowerCase().includes(normalizedQuery) ||
         plugin.id.toLowerCase().includes(normalizedQuery)
-      );
+      ) {
+        return true;
+      }
+      if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID) {
+        if (t('plugins.hub.coreName').toLowerCase().includes(normalizedQuery)) return true;
+        return (plugin.features ?? []).some(
+          (feature) =>
+            feature.name.toLowerCase().includes(normalizedQuery) ||
+            feature.description.toLowerCase().includes(normalizedQuery),
+        );
+      }
+      return false;
     },
-    [normalizedQuery],
+    [normalizedQuery, t],
   );
 
-  const filteredOfficialPlugins = useMemo(
-    () => officialPlugins.filter(matchesSearch),
-    [matchesSearch, officialPlugins],
+  // Unified AgenTeam Official category = AgenTeam Core card first + standalone official plugins.
+  const allOfficialEntries = useMemo(
+    () => (systemPlugin ? [systemPlugin, ...officialPlugins] : officialPlugins),
+    [officialPlugins, systemPlugin],
   );
 
-  const filteredExtensionPlugins = useMemo(
+  const filteredOfficialEntries = useMemo(
+    () => allOfficialEntries.filter(matchesSearch),
+    [allOfficialEntries, matchesSearch],
+  );
+
+  // Community category = installed community/custom plugins first + uninstalled built-in Marketplace connectors (deduplicated).
+  const installedMarketplaceMcpIds = useMemo(() => {
+    const ids = new Set<string>(marketplace.installedIds);
+    for (const plugin of extensionPlugins) {
+      if (plugin.id.startsWith('mcp:')) ids.add(plugin.id.slice('mcp:'.length));
+      for (const mcpId of plugin.capabilities.mcpServers) ids.add(mcpId);
+    }
+    return ids;
+  }, [extensionPlugins, marketplace.installedIds]);
+
+  const filteredInstalledCommunity = useMemo(
     () => extensionPlugins.filter(matchesSearch),
     [extensionPlugins, matchesSearch],
   );
 
-  const showSystemPlugin = useMemo(() => {
-    if (!systemPlugin) return false;
-    if (category !== 'all' && category !== 'system') return false;
-    if (!normalizedQuery) return true;
-    return (
-      systemPlugin.name.toLowerCase().includes(normalizedQuery) ||
-      systemPlugin.description.toLowerCase().includes(normalizedQuery) ||
-      (systemPlugin.features ?? []).some(
-        (feature) =>
-          feature.name.toLowerCase().includes(normalizedQuery) ||
-          feature.description.toLowerCase().includes(normalizedQuery),
-      )
-    );
-  }, [category, normalizedQuery, systemPlugin]);
-
-  const configuredBotsCount = useMemo(
-    () => (config.agents ?? []).reduce((sum, agent) => sum + (agent.channels?.length ?? 0), 0),
-    [config.agents],
+  const filteredUninstalledMarketplace = useMemo(
+    () =>
+      marketplace.visiblePlugins.filter(
+        (plugin) => !installedMarketplaceMcpIds.has(marketplaceMcpServerId(plugin.name)),
+      ),
+    [installedMarketplaceMcpIds, marketplace.visiblePlugins],
   );
 
-  const showBotsSection = category === 'all' || category === 'bots';
-  const showOfficialSection = category === 'all' || category === 'official';
-  const showExtensionsSection = category === 'all' || category === 'extensions';
-  const showDiscoverSection = category === 'discover';
+  const totalCommunityCount = useMemo(() => {
+    let uninstalledTotal = 0;
+    for (const plugin of marketplace.visiblePlugins) {
+      if (!installedMarketplaceMcpIds.has(marketplaceMcpServerId(plugin.name))) {
+        uninstalledTotal += 1;
+      }
+    }
+    return filteredInstalledCommunity.length + uninstalledTotal;
+  }, [filteredInstalledCommunity.length, installedMarketplaceMcpIds, marketplace.visiblePlugins]);
+
+  const matchingBuiltinBotsCount = useMemo(() => {
+    if (!normalizedQuery) return BUILTIN_BOT_PLATFORM_COUNT;
+    return BUILTIN_BOT_SEARCH_ITEMS.filter((item) =>
+      matchesBotPlatformSearch(item.key, item.name, teamSearchQuery),
+    ).length;
+  }, [normalizedQuery, teamSearchQuery]);
+
+  const showBotsSection =
+    (category === 'all' || category === 'bots') &&
+    (!normalizedQuery || matchingBuiltinBotsCount > 0);
+  const showOfficialSection =
+    (category === 'all' || category === 'official') &&
+    filteredOfficialEntries.length > 0;
+  const showCommunitySection =
+    (category === 'all' || category === 'community') &&
+    (filteredInstalledCommunity.length > 0 || filteredUninstalledMarketplace.length > 0);
 
   const selectedPlugin = useMemo(
     () => enrichedPlugins.find((p) => p.id === selectedPluginId) ?? null,
@@ -563,17 +653,32 @@ export function PluginsHubPage({
     [loadPlugins, markBusy, refreshConfig, t],
   );
 
-  const installedCount = enrichedPlugins.length;
+  const totalTeamCatalogCount =
+    BUILTIN_BOT_PLATFORM_COUNT + allOfficialEntries.length + totalCommunityCount;
   const activeSearchQuery = view === 'team' ? teamSearchQuery : orgSearchQuery;
   const searchPlaceholder =
     view === 'team'
       ? t('plugins.hub.searchTeamPlaceholder')
       : t('plugins.hub.searchOrgPlaceholder');
 
-  const renderPluginCard = (plugin: UnifiedPluginView, showOfficialBadge = false) => {
-    const isDisabled = !plugin.enabled;
-    const needsConfig = plugin.status === 'needs_config';
-    const hasError = plugin.status === 'error';
+  const coreShortStatus = useMemo(() => {
+    const optional = (systemPlugin?.features ?? []).filter((f) => !f.locked);
+    if (optional.length === 0) return t('plugins.hub.coreShortStatus');
+    const shortNames = optional
+      .slice(0, 3)
+      .map((f) => f.name.replace(/理解|识别/g, '').trim())
+      .filter(Boolean);
+    return shortNames.length > 0 ? shortNames.join(' · ') : t('plugins.hub.coreShortStatus');
+  }, [systemPlugin?.features, t]);
+
+  const renderUnifiedCard = (plugin: UnifiedPluginView) => {
+    const isCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID;
+    const isDisabled = !plugin.enabled && !isCore;
+    const displayName = isCore ? t('plugins.hub.coreName') : plugin.name;
+    const statusLabel = isCore
+      ? coreShortStatus
+      : statusTextForPlugin(plugin.status, t);
+
     return (
       <div
         key={plugin.id}
@@ -587,45 +692,128 @@ export function PluginsHubPage({
             setSelectedPluginId(plugin.id);
           }
         }}
-        className={`group flex cursor-pointer items-center gap-3 rounded-xl bg-[var(--paper-elevated)] px-3.5 py-3 transition-shadow hover:shadow-sm ${
-          isDisabled ? 'opacity-65' : ''
+        className={`group flex h-[68px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm ${
+          isDisabled ? 'opacity-70' : ''
         }`}
       >
-        <PluginAvatar plugin={plugin} size="sm" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{plugin.name}</h3>
-            {showOfficialBadge && (
-              <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                {t('plugins.hub.officialBadge')}
-              </span>
-            )}
-            <span
-              data-plugin-status-dot={plugin.status}
-              className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
-              aria-hidden="true"
-            />
-            {needsConfig && (
-              <span className="shrink-0 text-xs font-medium text-[var(--warning)]">
-                {t('plugins.hub.status.needsConfig')}
-              </span>
-            )}
-            {hasError && (
-              <span className="shrink-0 text-xs font-medium text-[var(--error)]">
-                {t('plugins.hub.status.error')}
-              </span>
-            )}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <PluginAvatar plugin={plugin} size="sm" />
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{displayName}</h3>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+              <span
+                data-plugin-status-dot={plugin.status}
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
+                aria-hidden="true"
+              />
+              <span className="truncate">{statusLabel}</span>
+            </div>
           </div>
-          <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-            {plugin.description || t('plugins.card.noDescription')}
-          </p>
         </div>
-        <PluginSwitch
-          checked={plugin.enabled}
-          disabled={busyIds.has(plugin.id)}
-          ariaLabel={t('plugins.hub.togglePluginAria', { name: plugin.name })}
-          onChange={(next) => void handleToggleGlobal(plugin, next)}
-        />
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedPluginId(plugin.id);
+            }}
+            aria-label={t('plugins.hub.configureFeatureAria', { name: displayName })}
+            className="inline-flex h-7 shrink-0 items-center rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-2.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--ink)]"
+          >
+            {t('plugins.hub.configure')}
+          </button>
+          {isCore ? (
+            <span className="shrink-0 px-1 text-xs font-medium text-[var(--ink-subtle)]">
+              {t('plugins.hub.builtinBadge')}
+            </span>
+          ) : (
+            <PluginSwitch
+              checked={plugin.enabled}
+              disabled={busyIds.has(plugin.id)}
+              ariaLabel={t('plugins.hub.togglePluginAria', { name: displayName })}
+              onChange={(next) => void handleToggleGlobal(plugin, next)}
+            />
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderMarketplaceCard = (plugin: MarketplacePlugin) => {
+    const serverId = marketplaceMcpServerId(plugin.name);
+    const state = marketplace.stateOf(plugin);
+    const busy = marketplace.busy === serverId;
+    const isWorking = busy || state === 'connecting';
+    const isUnavailable = state === 'unavailable';
+    const statusLabel = isWorking
+      ? state === 'connecting'
+        ? t('plugins.marketplace.state.connecting')
+        : t('plugins.marketplace.state.working')
+      : isUnavailable
+        ? t('plugins.marketplace.state.unavailable')
+        : t('plugins.hub.status.notInstalled');
+
+    return (
+      <div
+        key={`marketplace:${plugin.name}`}
+        role="button"
+        tabIndex={0}
+        data-marketplace-card={plugin.name}
+        onClick={() => marketplace.setDetail(plugin)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            marketplace.setDetail(plugin);
+          }
+        }}
+        className="group flex h-[68px] cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white p-1.5 ring-1 ring-black/8 dark:ring-white/10">
+            <img
+              src={plugin.logoUrl}
+              alt=""
+              className="h-full w-full object-contain"
+              draggable={false}
+            />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{plugin.displayName}</h3>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  isWorking ? 'bg-[var(--warning)]' : 'bg-[var(--ink-subtle)]'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="truncate">{statusLabel}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center">
+          {isUnavailable ? (
+            <span className="px-1 text-xs font-medium text-[var(--ink-subtle)]">
+              {t('plugins.marketplace.state.unavailable')}
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={isWorking}
+              onClick={(e) => {
+                e.stopPropagation();
+                void marketplace.install(plugin);
+              }}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-warm-subtle)] hover:text-[var(--accent)] disabled:opacity-50"
+            >
+              {isWorking && <LoaderIcon className="h-3 w-3 animate-spin" />}
+              {isWorking
+                ? t('plugins.marketplace.state.working')
+                : t('plugins.marketplace.actions.install')}
+            </button>
+          )}
+        </div>
       </div>
     );
   };
@@ -637,7 +825,7 @@ export function PluginsHubPage({
         className="sticky top-0 z-20 border-b border-[var(--line)] bg-[var(--paper)]/95 backdrop-blur-sm"
         data-plugins-hub-topbar
       >
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-8 py-3.5">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-3.5 sm:px-8">
           {/* Top-level segmented switch: 团队插件 (N) | 组织插件 (M) */}
           <div
             role="tablist"
@@ -658,7 +846,7 @@ export function PluginsHubPage({
             >
               <span>{t('plugins.hub.tabs.team')}</span>
               <span className="text-xs tabular-nums text-[var(--ink-muted)]">
-                {installedCount}
+                {totalTeamCatalogCount}
               </span>
             </button>
             <button
@@ -773,221 +961,111 @@ export function PluginsHubPage({
       </div>
 
       {/* Main Content */}
-      <div className="mx-auto max-w-4xl px-8 py-6">
+      <div className="mx-auto max-w-6xl px-6 py-5 sm:px-8">
         {view === 'team' ? (
-          <div className="space-y-4">
-              {/* Compact Secondary Category Filter Pills */}
-              <div
-                className="flex flex-wrap items-center gap-2"
-                role="tablist"
-                aria-label={t('plugins.hub.categories.aria')}
-                data-plugins-category-filter
-              >
-                {(
-                  [
-                    { id: 'all' as const, label: t('plugins.hub.categories.all') },
-                    ...(systemPlugin
-                      ? [{ id: 'system' as const, label: `${t('plugins.hub.categories.system')} · 1` }]
-                      : []),
-                    {
-                      id: 'bots' as const,
-                      label:
-                        configuredBotsCount > 0
-                          ? `${t('plugins.hub.categories.bots')} · ${configuredBotsCount}`
-                          : t('plugins.hub.categories.bots'),
-                    },
-                    {
-                      id: 'official' as const,
-                      label:
-                        officialPlugins.length > 0
-                          ? `${t('plugins.hub.categories.official')} · ${officialPlugins.length}`
-                          : t('plugins.hub.categories.official'),
-                    },
-                    {
-                      id: 'extensions' as const,
-                      label:
-                        extensionPlugins.length > 0
-                          ? `${t('plugins.hub.categories.extensions')} · ${extensionPlugins.length}`
-                          : t('plugins.hub.categories.extensions'),
-                    },
-                    {
-                      id: 'discover' as const,
-                      label: t('plugins.hub.categories.discover'),
-                    },
-                  ] as const
-                ).map((item) => {
-                  const active = category === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setCategory(item.id)}
-                      data-plugins-category={item.id}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)]'
-                          : 'border-[var(--line)] bg-[var(--paper-elevated)] text-[var(--ink-secondary)] hover:border-[var(--line-strong)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {showDiscoverSection ? (
-                <PluginMarketplaceSection
-                  compact
-                  searchQuery={teamSearchQuery}
-                  onCatalogChanged={() => void loadPlugins()}
-                />
-              ) : (
-                <>
-                  {/* Pinned AgenTeam System Plugin Card */}
-              {showSystemPlugin && systemPlugin && (
-                <section
-                  data-plugin-card="agenteam"
-                  onClick={() => setSelectedPluginId(systemPlugin.id)}
-                  className="cursor-pointer rounded-xl bg-[var(--paper-elevated)] p-4 transition-shadow hover:shadow-sm"
-                >
-                  <div className="flex items-center gap-3">
-                    <PluginAvatar plugin={systemPlugin} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <h2 className="truncate text-lg font-semibold text-[var(--ink)]">
-                          {systemPlugin.name}
-                        </h2>
-                        <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                          {t('plugins.hub.systemBadge')}
-                        </span>
-                        <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[systemPlugin.status]}`}
-                          aria-hidden="true"
-                        />
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-[var(--ink-muted)]">
-                        {systemPlugin.description}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedPluginId(systemPlugin.id);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
-                    >
-                      <SlidersIcon className="h-3.5 w-3.5" />
-                      {t('plugins.hub.configure')}
-                    </button>
-                  </div>
-
-                  {/* 4 optional enhancement sub-modules inside the pinned AgenTeam card */}
-                  {(systemPlugin.features ?? []).some((f) => !f.locked) && (
-                    <div className="mt-3.5 grid grid-cols-2 gap-2 border-t border-[var(--line-subtle)] pt-3">
-                      {(systemPlugin.features ?? [])
-                        .filter((feature) => !feature.locked)
-                        .map((feature) => (
-                          <div
-                            key={feature.id}
-                            id={feature.officialToolId ? `official-tool-${feature.officialToolId}` : undefined}
-                            data-agenteam-feature={feature.id}
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-center gap-2.5 rounded-lg bg-[var(--paper)] px-3 py-2"
-                          >
-                            <FeatureIcon
-                              featureId={feature.id}
-                              className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-sm font-medium text-[var(--ink)]">
-                                  {feature.name}
-                                </span>
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[feature.status]}`}
-                                  aria-hidden="true"
-                                />
-                              </div>
-                            </div>
-                            {feature.configKind && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfigureFeature(feature)}
-                                title={t('plugins.hub.configure')}
-                                aria-label={t('plugins.hub.configureFeatureAria', { name: feature.name })}
-                                className="rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                              >
-                                <SlidersIcon className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                            <PluginSwitch
-                              checked={feature.enabled}
-                              disabled={busyIds.has(AGENTEAM_SYSTEM_PLUGIN_ID)}
-                              ariaLabel={feature.name}
-                              onChange={(next) => void handleToggleFeature(feature, next)}
-                            />
-                          </div>
-                        ))}
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {/* Chat Bots Section (unified from retired sidebar Bots entry) */}
-              {showBotsSection && (
-                <section className="space-y-3" data-plugins-bots-section>
-                  {category === 'all' && (
-                    <h3 className="text-sm font-semibold text-[var(--ink)]">
-                      {t('plugins.hub.categories.bots')}
-                    </h3>
-                  )}
-                  <BotsManagementSection embedded />
-                </section>
-              )}
-
-              {/* Official Plugins Section */}
-              {showOfficialSection && filteredOfficialPlugins.length > 0 && (
-                <section className="space-y-3" data-plugins-official-section>
-                  {category === 'all' && (
-                    <h3 className="text-sm font-semibold text-[var(--ink)]">
-                      {t('plugins.hub.categories.official')}
-                    </h3>
-                  )}
-                  <div className="grid grid-cols-2 gap-3" data-plugins-grid="official">
-                    {filteredOfficialPlugins.map((plugin) => renderPluginCard(plugin, true))}
-                  </div>
-                </section>
-              )}
-
-              {/* Community & Custom Extensions Section */}
-              {showExtensionsSection && filteredExtensionPlugins.length > 0 && (
-                <section className="space-y-3" data-plugins-extensions-section>
-                  {category === 'all' && (
-                    <h3 className="text-sm font-semibold text-[var(--ink)]">
-                      {t('plugins.hub.categories.extensions')}
-                    </h3>
-                  )}
-                  <div className="grid grid-cols-2 gap-3" data-plugins-grid="extensions">
-                    {filteredExtensionPlugins.map((plugin) => renderPluginCard(plugin, false))}
-                  </div>
-                </section>
-              )}
-
-              {/* Empty state when active team filter/search has no matching cards */}
-              {!showSystemPlugin &&
-                !showBotsSection &&
-                !(showOfficialSection && filteredOfficialPlugins.length > 0) &&
-                !(showExtensionsSection && filteredExtensionPlugins.length > 0) && (
-                  <div className="rounded-xl bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-                    {t('plugins.hub.emptySearch')}
-                  </div>
-                )}
-                </>
-              )}
+          <div className="space-y-6">
+            {/* 4-item Team Plugin Secondary Category Filter Pills */}
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="tablist"
+              aria-label={t('plugins.hub.categories.aria')}
+              data-plugins-category-filter
+            >
+              {(
+                [
+                  { id: 'all' as const, label: t('plugins.hub.categories.all') },
+                  { id: 'bots' as const, label: t('plugins.hub.categories.bots') },
+                  { id: 'official' as const, label: t('plugins.hub.categories.official') },
+                  { id: 'community' as const, label: t('plugins.hub.categories.community') },
+                ] as const
+              ).map((item) => {
+                const active = category === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setCategory(item.id)}
+                    data-plugins-category={item.id}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--line-strong)] bg-[var(--paper-elevated)] font-semibold text-[var(--ink)] shadow-xs'
+                        : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:border-[var(--line)] hover:bg-[var(--paper-elevated)]/60 hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
+
+            {/* Category 1: IM 聊天机器人 */}
+            {showBotsSection && (
+              <section className="space-y-3" data-plugins-bots-section>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--ink)]">
+                    {t('plugins.hub.categories.bots')}
+                  </h3>
+                  <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--ink-muted)]">
+                    {matchingBuiltinBotsCount}
+                  </span>
+                </div>
+                <BotsManagementSection embedded compactGrid searchQuery={teamSearchQuery} />
+              </section>
+            )}
+
+            {/* Category 2: AgenTeam 官方插件 (Core + Standalone Official Plugins in unified 3-col grid) */}
+            {showOfficialSection && (
+              <section className="space-y-3" data-plugins-official-section>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--ink)]">
+                    {t('plugins.hub.categories.official')}
+                  </h3>
+                  <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
+                    {t('plugins.hub.officialBadge')}
+                  </span>
+                  <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--ink-muted)]">
+                    {filteredOfficialEntries.length}
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+                  data-plugins-grid="official"
+                >
+                  {filteredOfficialEntries.map((plugin) => renderUnifiedCard(plugin))}
+                </div>
+              </section>
+            )}
+
+            {/* Category 3: 社区插件 (Installed Extensions + Built-in Marketplace Connectors in unified 3-col grid) */}
+            {showCommunitySection && (
+              <section className="space-y-3" data-plugins-community-section>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--ink)]">
+                    {t('plugins.hub.categories.community')}
+                  </h3>
+                  <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--ink-muted)]">
+                    {filteredInstalledCommunity.length + filteredUninstalledMarketplace.length}
+                  </span>
+                </div>
+                <div
+                  className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3"
+                  data-plugins-grid="community"
+                >
+                  {filteredInstalledCommunity.map((plugin) => renderUnifiedCard(plugin))}
+                  {filteredUninstalledMarketplace.map((plugin) => renderMarketplaceCard(plugin))}
+                </div>
+              </section>
+            )}
+
+            {/* Empty state when active team filter/search has no matching cards */}
+            {!showBotsSection && !showOfficialSection && !showCommunitySection && (
+              <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
+                {t('plugins.hub.emptySearch')}
+              </div>
+            )}
+          </div>
         ) : (
           <OrgPluginsSection
             searchQuery={orgSearchQuery}
@@ -1025,6 +1103,9 @@ export function PluginsHubPage({
           onUninstall={handleUninstall}
         />
       )}
+
+      {/* Marketplace Detail / Own OAuth App / Uninstall Confirm Dialogs */}
+      <MarketplaceDialogs catalog={marketplace} />
 
       {/* Install from URL / GitHub or Local folder/archive */}
       {addDialogMode && (

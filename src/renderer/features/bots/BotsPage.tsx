@@ -24,7 +24,15 @@ interface ChannelSetupTarget {
   initialAddChannelPlatform?: ChannelType;
 }
 
-export function BotsManagementSection({ embedded = false }: { embedded?: boolean }) {
+export function BotsManagementSection({
+  embedded = false,
+  compactGrid = false,
+  searchQuery = '',
+}: {
+  embedded?: boolean;
+  compactGrid?: boolean;
+  searchQuery?: string;
+}) {
   const { t } = useTranslation('settings');
   const { config, projects, refreshConfig } = useConfig();
   const toast = useToast();
@@ -61,7 +69,11 @@ export function BotsManagementSection({ embedded = false }: { embedded?: boolean
         <AgentIdentityConflicts />
         <BotPlatformRegistry
           projects={projects}
+          agents={config.agents}
           defaultWorkspacePath={config.defaultWorkspacePath}
+          compactGrid={compactGrid}
+          hideTitle={embedded}
+          searchQuery={searchQuery}
           onAddToWorkspace={handleAddBotToWorkspace}
         />
       </div>
