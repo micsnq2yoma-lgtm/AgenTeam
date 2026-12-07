@@ -1,9 +1,10 @@
 /**
- * ContextUsageIndicator — 对话框右下角的统一单环指标（上下文 + 订阅额度）。
+ * ContextUsageIndicator — 对话框右下角的统一速度仪表盘指标（上下文 + 订阅额度）。
  *
- * 形态：model 选择器左侧唯一一个单环（无外部圆形底色，白底融入工具栏）：
- * - 外环：订阅额度（自动抓取当前会话 Provider 最紧窗口；无订阅额度时退化为上下文进度）。
- * - 中心点：当前会话上下文状态（正常浅灰小环点、预警琥珀、临界绯红）。
+ * 形态：model 选择器左侧唯一一个经典速度仪表盘（250° 开口表弧 + 动态指针，透明底融入工具栏）：
+ * - 外弧：订阅额度（自动抓取当前会话 Provider 最紧窗口；无订阅额度时退化为上下文进度）。
+ * - 动态指针 + 中心圆轴：有上下文时按上下文占用率在 -125°..+125° 平滑偏转；
+ *   单指标模式（仅额度或仅上下文）下指针同步指向外弧进度并与主弧同色。
  * - 悬停/点击：弹出 312px 白底卡片，上区上下文（含压缩），下区订阅额度（含换模型与多订阅摘要）。
  *
  * 关键约束：
@@ -108,54 +109,102 @@ function MiniRing({ percent, color }: { percent: number; color: string }) {
   );
 }
 
+const GAUGE_CX = 12;
+const GAUGE_CY = 13;
+const GAUGE_RADIUS = 8.2;
+const GAUGE_START_DEG = -125;
+const GAUGE_SWEEP_DEG = 250;
+const GAUGE_NEEDLE_LENGTH = 5.2;
+const GAUGE_ARC_LENGTH = (GAUGE_SWEEP_DEG / 360) * 2 * Math.PI * GAUGE_RADIUS;
+
+function polarPoint(cx: number, cy: number, radius: number, angleDegFromTop: number): { x: number; y: number } {
+  const rad = ((angleDegFromTop - 90) * Math.PI) / 180;
+  return {
+    x: Number((cx + radius * Math.cos(rad)).toFixed(2)),
+    y: Number((cy + radius * Math.sin(rad)).toFixed(2)),
+  };
+}
+
+const GAUGE_ARC_START = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START_DEG);
+const GAUGE_ARC_END = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_RADIUS, GAUGE_START_DEG + GAUGE_SWEEP_DEG);
+const GAUGE_ARC_PATH = `M ${GAUGE_ARC_START.x} ${GAUGE_ARC_START.y} A ${GAUGE_RADIUS} ${GAUGE_RADIUS} 0 1 1 ${GAUGE_ARC_END.x} ${GAUGE_ARC_END.y}`;
+
+const CONTEXT_NEEDLE_STROKE: Record<Exclude<MetricLevel, 'stale'>, string> = {
+  normal: 'var(--ink-secondary)',
+  warning: 'var(--warning)',
+  critical: 'var(--error)',
+};
+
 /**
- * 单环 4：外环 = 订阅额度（自动取最紧项；无额度时退化为上下文），中心点 = 上下文。
- * 无任何外部圆形底色或边框，保持纯白底融入工具栏。
+ * 经典速度仪表盘（250° 开口表弧 + 动态指针）：
+ * - 外弧：订阅额度（自动取最紧项；无额度时退化为上下文进度）。
+ * - 指针 + 中心圆轴：双指标时指示上下文占用率并采用上下文语义色；
+ *   单指标（仅额度 / 仅上下文）时与主表弧同步偏转并同色。
  */
 function UnifiedSingleRing({
   outerPercent,
   outerLevel,
-  centerContextLevel,
+  needlePercent,
+  needleColor,
 }: {
   outerPercent: number;
   outerLevel: MetricLevel;
-  centerContextLevel: Exclude<MetricLevel, 'stale'> | null;
+  needlePercent: number;
+  needleColor: string;
 }) {
-  const r = 9.0;
-  const c = 2 * Math.PI * r;
-  const clamped = outerLevel === 'stale' ? 0 : Math.min(100, Math.max(0, outerPercent));
-  const offset = c * (1 - clamped / 100);
+  const clampedOuter = outerLevel === 'stale' ? 0 : Math.min(100, Math.max(0, outerPercent));
+  const clampedNeedle = Math.min(100, Math.max(0, needlePercent));
+  const dashOffset = GAUGE_ARC_LENGTH * (1 - clampedOuter / 100);
+  const needleAngleDeg = GAUGE_START_DEG + (clampedNeedle / 100) * GAUGE_SWEEP_DEG;
+  const needleTip = polarPoint(GAUGE_CX, GAUGE_CY, GAUGE_NEEDLE_LENGTH, needleAngleDeg);
 
   return (
-    <svg width={20} height={20} viewBox="0 0 24 24" className="block shrink-0" aria-hidden="true">
-      <circle cx={12} cy={12} r={r} fill="none" stroke="var(--line-strong)" strokeWidth={2.4} />
-      {clamped > 0 && (
-        <circle
-          cx={12}
-          cy={12}
-          r={r}
+    <svg
+      width={19}
+      height={19}
+      viewBox="0 0 24 24"
+      className="block shrink-0"
+      aria-hidden="true"
+      data-gauge="speedometer"
+    >
+      <path
+        d={GAUGE_ARC_PATH}
+        fill="none"
+        stroke="var(--line-strong)"
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        data-gauge-track
+      />
+      {clampedOuter > 0 && (
+        <path
+          d={GAUGE_ARC_PATH}
           fill="none"
           stroke={LEVEL_STROKE[outerLevel]}
-          strokeWidth={2.4}
+          strokeWidth={2.2}
           strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-          transform="rotate(-90 12 12)"
+          strokeDasharray={GAUGE_ARC_LENGTH}
+          strokeDashoffset={dashOffset}
           style={{ transition: 'stroke-dashoffset 0.45s cubic-bezier(0.22, 0.61, 0.36, 1)' }}
+          data-gauge-arc
         />
       )}
-      {centerContextLevel && (
-        centerContextLevel === 'normal' ? (
-          <circle cx={12} cy={12} r={2.2} fill="none" stroke="var(--ink-muted)" strokeWidth={1.3} opacity={0.75} />
-        ) : (
-          <circle
-            cx={12}
-            cy={12}
-            r={3.3}
-            fill={centerContextLevel === 'critical' ? 'var(--error)' : 'var(--warning)'}
-          />
-        )
-      )}
+      <line
+        x1={GAUGE_CX}
+        y1={GAUGE_CY}
+        x2={needleTip.x}
+        y2={needleTip.y}
+        stroke={needleColor}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        data-gauge-needle
+      />
+      <circle
+        cx={GAUGE_CX}
+        cy={GAUGE_CY}
+        r={1.8}
+        fill={needleColor}
+        data-gauge-hub
+      />
     </svg>
   );
 }
@@ -250,13 +299,20 @@ function UnifiedUsageRingView({
   const ctxLevel = contextUsage ? contextLevel(contextUsage.usedPercent) : null;
   const quotaLevel = tightestQuota ? quotaToMetricLevel(quotaSeverity(tightestQuota, now)) : null;
 
-  // 外环：有订阅额度时显示最紧额度；无订阅额度时退化为上下文进度。
+  // 外弧：有订阅额度时显示最紧额度；无订阅额度时退化为上下文进度。
   const outerPercent = tightestQuota
     ? (quotaLevel === 'stale' ? 0 : (tightestQuota.utilization ?? (tightestQuota.status === 'rejected' ? 100 : 0)))
     : (contextUsage?.usedPercent ?? 0);
   const outerLevel: MetricLevel = quotaLevel ?? ctxLevel ?? 'normal';
-  // 中心点：上下文状态（有上下文时显示）。
-  const centerContextLevel = ctxLevel;
+  // 指针：双指标（订阅额度 + 上下文）时独立指示上下文占用率与语义色；
+  // 单指标（仅额度或仅上下文）时同步指向外弧进度并与主表弧同色。
+  const hasDualMetrics = hasQuota && hasContext && ctxLevel !== null;
+  const needlePercent = hasDualMetrics
+    ? contextUsage.usedPercent
+    : (outerLevel === 'stale' ? 0 : outerPercent);
+  const needleColor = hasDualMetrics
+    ? CONTEXT_NEEDLE_STROKE[ctxLevel]
+    : (outerLevel === 'stale' ? 'var(--ink-muted)' : LEVEL_STROKE[outerLevel]);
 
   // Only the subscription this session draws on; other providers' quotas are
   // not shown here (they say nothing about whether this session can continue).
@@ -317,7 +373,8 @@ function UnifiedUsageRingView({
         <UnifiedSingleRing
           outerPercent={outerPercent}
           outerLevel={outerLevel}
-          centerContextLevel={centerContextLevel}
+          needlePercent={needlePercent}
+          needleColor={needleColor}
         />
       </button>
 

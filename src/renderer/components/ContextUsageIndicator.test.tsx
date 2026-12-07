@@ -198,4 +198,124 @@ describe('ContextUsageIndicator (unified single ring + white card)', () => {
       expect(mocks.apiPost).not.toHaveBeenCalled();
     });
   });
+
+  describe('speedometer gauge geometry and states', () => {
+    it('renders open 250-degree arc and needle in normal, warning, and critical dual-metric states', async () => {
+      // 1. Normal: quota 30% (allowed) + context 25% (normal)
+      mocks.tabState.contextUsage = {
+        contextTokens: 64_500,
+        contextWindow: 258_000,
+        usedPercent: 25,
+        source: 'codex',
+        windowSource: 'runtime',
+      };
+      mocks.invoke.mockResolvedValue({
+        readings: [quotaReading({ utilization: 30, status: 'allowed' })],
+      });
+      const first = render(<ContextUsageIndicator quotaProvider="claude" />);
+      const normalBtn = await screen.findByRole('button', { name: /Claude 每周额度：30%/ });
+      expect(normalBtn.querySelector('[data-gauge="speedometer"]')).not.toBeNull();
+      expect(normalBtn.querySelector('[data-gauge-track]')).not.toBeNull();
+      expect(normalBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--accent)');
+      expect(normalBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--ink-secondary)');
+      expect(normalBtn.querySelector('[data-gauge-hub]')?.getAttribute('fill')).toBe('var(--ink-secondary)');
+      first.unmount();
+
+      // 2. Warning: quota 82% (warning) + context 80% (warning)
+      mocks.tabState.contextUsage = {
+        contextTokens: 206_400,
+        contextWindow: 258_000,
+        usedPercent: 80,
+        source: 'codex',
+        windowSource: 'runtime',
+      };
+      mocks.invoke.mockResolvedValue({
+        readings: [quotaReading({ utilization: 82, status: 'warning' })],
+      });
+      const second = render(<ContextUsageIndicator quotaProvider="claude" />);
+      const warnBtn = await screen.findByRole('button', { name: /Claude 每周额度：82%/ });
+      expect(warnBtn.querySelector('[data-gauge-arc]')?.getAttribute('stroke')).toBe('var(--warning)');
+      expect(warnBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--warning)');
+      second.unmount();
+
+      // 3. Critical / exhausted: quota 100% (rejected) + context 95% (critical)
+      mocks.tabState.contextUsage = {
+        contextTokens: 245_100,
+        contextWindow: 258_000,
+        usedPercent: 95,
+        source: 'codex',
+        windowSource: 'runtime',
+      };
+      mocks.invoke.mockResolvedValue({
+        readings: [quotaReading({ utilization: 100, status: 'rejected' })],
+      });
+      render(<ContextUsageIndicator quotaProvider="claude" />);
+      const critBtn = await screen.findByRole('button', { name: /Claude 每周额度：100%/ });
+      const critArc = critBtn.querySelector('[data-gauge-arc]');
+      expect(critArc?.getAttribute('stroke')).toBe('var(--error)');
+      expect(Number(critArc?.getAttribute('stroke-dashoffset'))).toBeCloseTo(0, 4);
+      expect(critBtn.querySelector('[data-gauge-needle]')?.getAttribute('stroke')).toBe('var(--error)');
+    });
+
+    it('rotates the needle tip smoothly across 0%, 50%, and 100% for context-only sessions', () => {
+      const readTip = (usedPercent: number) => {
+        mocks.tabState.contextUsage = {
+          contextTokens: Math.round((usedPercent / 100) * 200_000),
+          contextWindow: 200_000,
+          usedPercent,
+          source: 'codex',
+          windowSource: 'runtime',
+        };
+        const view = render(<ContextUsageIndicator />);
+        const btn = screen.getByRole('button', { name: `上下文已使用 ${usedPercent}%` });
+        const needle = btn.querySelector('[data-gauge-needle]');
+        const x2 = Number(needle?.getAttribute('x2'));
+        const y2 = Number(needle?.getAttribute('y2'));
+        const stroke = needle?.getAttribute('stroke');
+        const arc = btn.querySelector('[data-gauge-arc]');
+        const arcStroke = arc?.getAttribute('stroke') ?? null;
+        view.unmount();
+        return { x2, y2, stroke, arcStroke };
+      };
+
+      const atZero = readTip(0);
+      const atHalf = readTip(50);
+      const atFull = readTip(100);
+
+      // Single-metric context-only matches outer arc semantic color.
+      expect(atZero.arcStroke).toBeNull();
+      expect(atZero.stroke).toBe('var(--accent)');
+      expect(atHalf.arcStroke).toBe('var(--accent)');
+      expect(atHalf.stroke).toBe('var(--accent)');
+      expect(atFull.arcStroke).toBe('var(--error)');
+      expect(atFull.stroke).toBe('var(--error)');
+
+      // 0% points bottom-left (-125°), 50% points straight up (0°), 100% points bottom-right (+125°).
+      expect(atZero.x2).toBeLessThan(12);
+      expect(atZero.y2).toBeGreaterThan(13);
+      expect(atHalf.x2).toBeCloseTo(12, 1);
+      expect(atHalf.y2).toBeLessThan(13);
+      expect(atFull.x2).toBeGreaterThan(12);
+      expect(atFull.y2).toBeGreaterThan(13);
+      expect(atZero.y2).toBeCloseTo(atFull.y2, 1);
+    });
+
+    it('renders matching arc and needle for quota-only LauncherQuotaRingIndicator', async () => {
+      mocks.invoke.mockResolvedValue({
+        readings: [quotaReading({ utilization: 82, status: 'warning' })],
+      });
+      render(<LauncherQuotaRingIndicator quotaProvider="claude" />);
+      const btn = await screen.findByRole('button', { name: /Claude 每周额度：82%/ });
+      const arc = btn.querySelector('[data-gauge-arc]');
+      const needle = btn.querySelector('[data-gauge-needle]');
+      const hub = btn.querySelector('[data-gauge-hub]');
+
+      expect(btn.querySelector('[data-gauge="speedometer"]')).not.toBeNull();
+      expect(arc?.getAttribute('stroke')).toBe('var(--warning)');
+      expect(needle?.getAttribute('stroke')).toBe('var(--warning)');
+      expect(hub?.getAttribute('fill')).toBe('var(--warning)');
+      // 82% is past the 50% midpoint, so the needle points to the right half (x2 > 12).
+      expect(Number(needle?.getAttribute('x2'))).toBeGreaterThan(12);
+    });
+  });
 });
