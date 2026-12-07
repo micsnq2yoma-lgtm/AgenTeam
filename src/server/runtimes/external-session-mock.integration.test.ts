@@ -2886,12 +2886,14 @@ describe('external SessionEngine with fake runtime', () => {
       {
         sessionId,
         role: 'user',
+        messageId: expect.any(String),
         text: 'external desktop question',
         images: undefined,
       },
       {
         sessionId,
         role: 'assistant',
+        messageId: expect.any(String),
         text: 'external desktop reply',
       },
     ]);
@@ -3039,6 +3041,7 @@ describe('external SessionEngine with fake runtime', () => {
       {
         sessionId,
         role: 'assistant',
+        messageId: expect.any(String),
         text: 'answer after send.result',
       },
     ]);
@@ -3073,6 +3076,7 @@ describe('external SessionEngine with fake runtime', () => {
       {
         sessionId,
         role: 'user',
+        messageId: expect.any(String),
         text: 'question before failure',
         images: undefined,
       },
@@ -3109,6 +3113,7 @@ describe('external SessionEngine with fake runtime', () => {
       {
         sessionId,
         role: 'user',
+        messageId: expect.any(String),
         text: 'question before stop',
         images: undefined,
       },
