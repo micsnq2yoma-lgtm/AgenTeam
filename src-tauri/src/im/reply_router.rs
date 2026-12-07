@@ -339,6 +339,33 @@ impl ReplyRouter {
         }
     }
 
+    /// Return deduplicated chat IDs that currently have an admitted, in-flight
+    /// automatic turn needing periodic native typing keepalive.
+    /// OpenClawReply slots are excluded because their plugins manage typing
+    /// keepalive natively via `createTypingCallbacks`.
+    pub(crate) fn active_typing_chat_ids(&self) -> Vec<String> {
+        let mut chats: Vec<String> = Vec::new();
+        for slot in self.slots.values() {
+            if slot.policy_admitted
+                && !slot.is_done
+                && slot.delivery_mode.allows_automatic()
+                && !matches!(slot.delivery_protocol, Some(ImDeliveryProtocol::OpenClawReply))
+                && !chats.iter().any(|c| c == &slot.chat_id)
+            {
+                chats.push(slot.chat_id.clone());
+            }
+        }
+        chats
+    }
+
+    /// Return `(chat_id, message_id)` for a registered slot, used to guarantee
+    /// best-effort `ack_clear` on consumer shutdown when terminal replay is skipped.
+    pub(crate) fn slot_message_target(&self, request_id: &str) -> Option<(String, String)> {
+        self.slots
+            .get(request_id)
+            .map(|slot| (slot.chat_id.clone(), slot.message_id.clone()))
+    }
+
     /// Dispatch a single event from /api/im/events to the matching slot.
     ///
     /// Returns `Some(TerminalOutcome)` when the slot reaches a terminal state
@@ -420,10 +447,11 @@ impl ReplyRouter {
             let slot = self.slots.get_mut(&request_id)?;
             if !slot.policy_admitted {
                 slot.policy_admitted = true;
-                if matches!(
+                let is_openclaw_reply = matches!(
                     slot.delivery_protocol,
                     Some(ImDeliveryProtocol::OpenClawReply)
-                ) {
+                );
+                if is_openclaw_reply {
                     if let Err(error) = adapter
                         .set_reply_delivery_mode(&request_id, slot.delivery_mode)
                         .await
@@ -436,6 +464,20 @@ impl ReplyRouter {
                     }
                 }
                 if slot.delivery_mode.allows_automatic() {
+                    if is_openclaw_reply && !slot.reply_dispatch_started {
+                        // Start the plugin's reply dispatcher immediately on admission so
+                        // `onReplyStart()` (e.g. WeChat iLink sendTyping / Lark Typing reaction)
+                        // fires before the model emits its first token.
+                        if let Err(error) = adapter.start_reply_dispatch(&request_id).await {
+                            ulog_error!(
+                                "[reply-router] OpenClaw run start failed on delivery-policy requestId={}: {}",
+                                request_id,
+                                error
+                            );
+                        } else {
+                            slot.reply_dispatch_started = true;
+                        }
+                    }
                     adapter.ack_processing(&chat_id, &message_id).await;
                     adapter.send_typing(&chat_id).await;
                 }
@@ -458,9 +500,14 @@ impl ReplyRouter {
                     slot.delivery_protocol,
                     Some(ImDeliveryProtocol::OpenClawReply)
                 ) {
-                    return self.dispatch_openclaw_terminal(event, &request_id, adapter).await;
+                    let outcome = self.dispatch_openclaw_terminal(event, &request_id, adapter).await;
+                    if outcome.is_some() {
+                        adapter::ImAdapter::ack_clear(adapter, &chat_id, &message_id).await;
+                    }
+                    return outcome;
                 }
                 slot.is_done = true;
+                adapter::ImAdapter::ack_clear(adapter, &chat_id, &message_id).await;
                 return Some(TerminalOutcome {
                     session_id: event
                         .pointer("/data/sessionId")
@@ -4105,5 +4152,130 @@ mod tests {
         assert!(!out.silent);
         let sent = adapter.sent.lock().unwrap().clone();
         assert_eq!(sent, vec!["正在查询…\n\n查询完成，结果如下。".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn openclaw_delivery_policy_starts_reply_dispatch_immediately_and_once() {
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let adapter = RecordingAdapter::default();
+        assert!(router.register(
+            "oc-req-1".into(),
+            "peer@im.wechat".into(),
+            "msg-1".into(),
+            ImSourceType::Private,
+            Some("user-1".into()),
+            None,
+            Some(ImDeliveryProtocol::OpenClawReply),
+        ));
+
+        // Delivery policy admission must immediately trigger start_reply_dispatch
+        // so plugin typing/reaction hooks fire before the first token arrives.
+        router
+            .dispatch(
+                &json!({
+                    "requestId": "oc-req-1",
+                    "type": "delivery-policy",
+                    "channelDeliveryMode": "auto"
+                }),
+                &adapter,
+                1,
+            )
+            .await;
+
+        let ops_after_policy = adapter.reply_operations();
+        assert_eq!(
+            ops_after_policy
+                .iter()
+                .filter(|op| op["kind"] == "start")
+                .count(),
+            1
+        );
+        // OpenClawReply slots delegate typing keepalive to plugin-bridge timers,
+        // so native active_typing_chat_ids must exclude them.
+        assert!(router.active_typing_chat_ids().is_empty());
+
+        // Subsequent delta must NOT call start_reply_dispatch a second time.
+        router
+            .dispatch(
+                &json!({
+                    "requestId": "oc-req-1",
+                    "type": "delta",
+                    "data": "你好"
+                }),
+                &adapter,
+                1,
+            )
+            .await;
+        assert_eq!(
+            adapter
+                .reply_operations()
+                .iter()
+                .filter(|op| op["kind"] == "start")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn native_active_typing_chat_ids_tracks_admitted_slots_until_terminal() {
+        let mut router = ReplyRouter::new(Default::default(), Default::default());
+        let adapter = RecordingAdapter::default();
+        assert!(router.register(
+            "tg-1".into(),
+            "chat-42".into(),
+            "m-1".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None,
+        ));
+        assert!(router.register(
+            "tg-2".into(),
+            "chat-42".into(),
+            "m-2".into(),
+            ImSourceType::Private,
+            None,
+            None,
+            None,
+        ));
+
+        // Not yet admitted -> empty
+        assert!(router.active_typing_chat_ids().is_empty());
+
+        for req in ["tg-1", "tg-2"] {
+            router
+                .dispatch(
+                    &json!({
+                        "requestId": req,
+                        "type": "delivery-policy",
+                        "channelDeliveryMode": "auto"
+                    }),
+                    &adapter,
+                    1,
+                )
+                .await;
+        }
+        // Deduplicated by chat_id
+        assert_eq!(router.active_typing_chat_ids(), vec!["chat-42".to_string()]);
+
+        // Completing one slot keeps typing active for the other in-flight slot
+        let _ = router
+            .dispatch(
+                &json!({"requestId": "tg-1", "type": "complete", "data": {}}),
+                &adapter,
+                1,
+            )
+            .await;
+        assert_eq!(router.active_typing_chat_ids(), vec!["chat-42".to_string()]);
+
+        // Completing the last slot clears typing keepalive
+        let _ = router
+            .dispatch(
+                &json!({"requestId": "tg-2", "type": "complete", "data": {}}),
+                &adapter,
+                1,
+            )
+            .await;
+        assert!(router.active_typing_chat_ids().is_empty());
     }
 }

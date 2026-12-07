@@ -132,6 +132,85 @@ enum ListKind {
 /// is a conservative safe ceiling for a single message.
 const FEISHU_SPLIT_THRESHOLD: usize = 15000;
 
+/// Native Feishu reaction emoji types used for inbound message feedback.
+const FEISHU_REACTION_RECEIVED_EMOJI: &str = "OnIt";
+const FEISHU_REACTION_PROCESSING_EMOJI: &str = "Typing";
+/// Max tracked in-flight message reactions before evicting the oldest entry.
+const FEISHU_REACTION_MAX_ENTRIES: usize = 1024;
+/// TTL for tracked reaction entries so abandoned turns never leak memory.
+const FEISHU_REACTION_TTL_SECS: u64 = 30 * 60;
+
+#[derive(Debug, Clone)]
+struct FeishuReactionEntry {
+    reaction_id: String,
+    emoji_type: &'static str,
+    created_at: Instant,
+}
+
+/// Bounded, TTL-pruned map from Feishu `message_id` to active reaction state.
+#[derive(Debug, Default)]
+struct FeishuReactionTracker {
+    entries: HashMap<String, FeishuReactionEntry>,
+}
+
+impl FeishuReactionTracker {
+    fn normalize_message_id(raw: &str) -> Option<&str> {
+        let trimmed = raw.trim();
+        let base = trimmed.split(':').next().unwrap_or("").trim();
+        if base.is_empty() {
+            None
+        } else {
+            Some(base)
+        }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        let ttl = Duration::from_secs(FEISHU_REACTION_TTL_SECS);
+        self.entries
+            .retain(|_, entry| now.saturating_duration_since(entry.created_at) < ttl);
+    }
+
+    fn current_emoji(&self, message_id: &str) -> Option<&'static str> {
+        self.entries.get(message_id).map(|e| e.emoji_type)
+    }
+
+    fn take(&mut self, message_id: &str) -> Option<String> {
+        self.entries.remove(message_id).map(|e| e.reaction_id)
+    }
+
+    fn record(
+        &mut self,
+        message_id: String,
+        reaction_id: String,
+        emoji_type: &'static str,
+        now: Instant,
+    ) -> Option<String> {
+        self.prune(now);
+        let prev = self.entries.remove(&message_id).map(|e| e.reaction_id);
+        while self.entries.len() >= FEISHU_REACTION_MAX_ENTRIES {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.created_at)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
+        self.entries.insert(
+            message_id,
+            FeishuReactionEntry {
+                reaction_id,
+                emoji_type,
+                created_at: now,
+            },
+        );
+        prev
+    }
+}
+
 // ── Card Kit v2.0 helpers ──────────────────────────────────────
 
 /// Check if text contains markdown tables or fenced code blocks that benefit
@@ -638,6 +717,8 @@ pub struct FeishuAdapter {
     known_groups: Arc<Mutex<HashSet<String>>>,
     /// Optional non-blocking signal to extend inbound coalescing while media downloads.
     media_pending_tx: Option<mpsc::Sender<super::inbound_coalesce::InboundMediaPending>>,
+    /// Active inbound feedback reactions (`message_id -> reaction_id`), bounded & TTL-pruned.
+    active_reactions: Arc<Mutex<FeishuReactionTracker>>,
 }
 
 impl FeishuAdapter {
@@ -693,6 +774,7 @@ impl FeishuAdapter {
             user_name_cache: Arc::new(Mutex::new(HashMap::new())),
             known_groups: Arc::new(Mutex::new(known_groups)),
             media_pending_tx: None,
+            active_reactions: Arc::new(Mutex::new(FeishuReactionTracker::default())),
         }
     }
 
@@ -2539,6 +2621,96 @@ impl FeishuAdapter {
             }
         }
     }
+
+    async fn set_message_reaction(&self, raw_message_id: &str, emoji_type: &'static str) {
+        let Some(message_id) = FeishuReactionTracker::normalize_message_id(raw_message_id) else {
+            return;
+        };
+        let previous_reaction_id = {
+            let mut tracker = self.active_reactions.lock().await;
+            if tracker.current_emoji(message_id) == Some(emoji_type) {
+                return;
+            }
+            tracker.take(message_id)
+        };
+        if let Some(old_reaction_id) = previous_reaction_id {
+            let delete_url = format!(
+                "{}/im/v1/messages/{}/reactions/{}",
+                FEISHU_API_BASE, message_id, old_reaction_id
+            );
+            if let Err(e) = self.api_call("DELETE", &delete_url, None).await {
+                ulog_debug!(
+                    "[feishu] Best-effort delete prior reaction {} on {} failed: {}",
+                    old_reaction_id,
+                    message_id,
+                    e
+                );
+            }
+        }
+
+        let create_url = format!("{}/im/v1/messages/{}/reactions", FEISHU_API_BASE, message_id);
+        let body = json!({
+            "reaction_type": {
+                "emoji_type": emoji_type,
+            }
+        });
+        match self.api_call("POST", &create_url, Some(&body)).await {
+            Ok(resp) => {
+                if let Some(reaction_id) = resp["data"]["reaction_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                {
+                    let displaced = self.active_reactions.lock().await.record(
+                        message_id.to_string(),
+                        reaction_id.to_string(),
+                        emoji_type,
+                        Instant::now(),
+                    );
+                    if let Some(old_id) = displaced {
+                        let delete_url = format!(
+                            "{}/im/v1/messages/{}/reactions/{}",
+                            FEISHU_API_BASE, message_id, old_id
+                        );
+                        let _ = self.api_call("DELETE", &delete_url, None).await;
+                    }
+                }
+            }
+            Err(e) => {
+                ulog_debug!(
+                    "[feishu] Best-effort add {} reaction on {} failed: {}",
+                    emoji_type,
+                    message_id,
+                    e
+                );
+            }
+        }
+    }
+
+    async fn clear_message_reaction(&self, raw_message_id: &str) {
+        let Some(message_id) = FeishuReactionTracker::normalize_message_id(raw_message_id) else {
+            return;
+        };
+        let reaction_id = {
+            let mut tracker = self.active_reactions.lock().await;
+            tracker.prune(Instant::now());
+            tracker.take(message_id)
+        };
+        let Some(reaction_id) = reaction_id else {
+            return;
+        };
+        let delete_url = format!(
+            "{}/im/v1/messages/{}/reactions/{}",
+            FEISHU_API_BASE, message_id, reaction_id
+        );
+        if let Err(e) = self.api_call("DELETE", &delete_url, None).await {
+            ulog_debug!(
+                "[feishu] Best-effort delete reaction {} on {} failed: {}",
+                reaction_id,
+                message_id,
+                e
+            );
+        }
+    }
 }
 
 // ── ImAdapter trait implementation ─────────────────────────
@@ -2598,20 +2770,23 @@ impl super::adapter::ImAdapter for FeishuAdapter {
         self.send_text_message(chat_id, text).await.map(|_| ())
     }
 
-    async fn ack_received(&self, _chat_id: &str, _message_id: &str) {
-        // No-op for Feishu MVP (no emoji reaction equivalent)
+    async fn ack_received(&self, _chat_id: &str, message_id: &str) {
+        self.set_message_reaction(message_id, FEISHU_REACTION_RECEIVED_EMOJI)
+            .await;
     }
 
-    async fn ack_processing(&self, _chat_id: &str, _message_id: &str) {
-        // No-op for Feishu MVP
+    async fn ack_processing(&self, _chat_id: &str, message_id: &str) {
+        self.set_message_reaction(message_id, FEISHU_REACTION_PROCESSING_EMOJI)
+            .await;
     }
 
-    async fn ack_clear(&self, _chat_id: &str, _message_id: &str) {
-        // No-op for Feishu MVP
+    async fn ack_clear(&self, _chat_id: &str, message_id: &str) {
+        self.clear_message_reaction(message_id).await;
     }
 
     async fn send_typing(&self, _chat_id: &str) {
-        // No-op for Feishu (no typing indicator API)
+        // Feishu has no dedicated typing indicator API; processing feedback is
+        // conveyed via the native "Typing" message reaction in ack_processing().
     }
 }
 
@@ -2789,5 +2964,71 @@ mod tests {
         assert!(first_line.iter().any(|item| item["text"] == "Report"));
         assert_eq!(content[1], json!([{"tag": "img", "image_key": "img_a"}]));
         assert_eq!(content[2], json!([{"tag": "img", "image_key": "img_b"}]));
+    }
+
+    #[test]
+    fn reaction_tracker_normalizes_ids_and_enforces_ttl_and_capacity() {
+        assert_eq!(FeishuReactionTracker::normalize_message_id(""), None);
+        assert_eq!(FeishuReactionTracker::normalize_message_id("   "), None);
+        assert_eq!(
+            FeishuReactionTracker::normalize_message_id("om_abc123:synthetic"),
+            Some("om_abc123")
+        );
+
+        let mut tracker = FeishuReactionTracker::default();
+        let t0 = Instant::now();
+        assert_eq!(
+            tracker.record(
+                "om_1".into(),
+                "r_1".into(),
+                FEISHU_REACTION_RECEIVED_EMOJI,
+                t0,
+            ),
+            None
+        );
+        assert_eq!(
+            tracker.current_emoji("om_1"),
+            Some(FEISHU_REACTION_RECEIVED_EMOJI)
+        );
+        // Replacing same message_id returns previous reaction_id
+        assert_eq!(
+            tracker.record(
+                "om_1".into(),
+                "r_2".into(),
+                FEISHU_REACTION_PROCESSING_EMOJI,
+                t0 + Duration::from_secs(1),
+            ),
+            Some("r_1".to_string())
+        );
+        assert_eq!(
+            tracker.current_emoji("om_1"),
+            Some(FEISHU_REACTION_PROCESSING_EMOJI)
+        );
+
+        // TTL expiry prunes stale entries
+        let after_ttl = t0 + Duration::from_secs(FEISHU_REACTION_TTL_SECS + 5);
+        tracker.prune(after_ttl);
+        assert_eq!(tracker.take("om_1"), None);
+
+        // Capacity bound evicts oldest entries without exceeding FEISHU_REACTION_MAX_ENTRIES
+        for i in 0..(FEISHU_REACTION_MAX_ENTRIES + 8) {
+            tracker.record(
+                format!("om_{i}"),
+                format!("r_{i}"),
+                FEISHU_REACTION_PROCESSING_EMOJI,
+                after_ttl + Duration::from_millis(i as u64),
+            );
+        }
+        assert_eq!(tracker.entries.len(), FEISHU_REACTION_MAX_ENTRIES);
+        assert_eq!(tracker.take("om_0"), None);
+        assert_eq!(
+            tracker.take(&format!("om_{}", FEISHU_REACTION_MAX_ENTRIES + 7)),
+            Some(format!("r_{}", FEISHU_REACTION_MAX_ENTRIES + 7))
+        );
+        // Idempotent second take returns None
+        assert_eq!(
+            tracker.take(&format!("om_{}", FEISHU_REACTION_MAX_ENTRIES + 7)),
+            None
+        );
     }
 }
