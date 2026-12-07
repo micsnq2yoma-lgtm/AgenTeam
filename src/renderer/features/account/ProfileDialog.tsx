@@ -746,6 +746,10 @@ export function ProfileDialog({
           saving={busy === 'avatar'}
           onCancel={() => setCropImageSrc(null)}
           onRepick={triggerAvatarPick}
+          onLoadError={() => {
+            setCropImageSrc(null);
+            toast.error(t('account.profileErrors.invalid_avatar'));
+          }}
           onConfirm={handleConfirmCroppedAvatar}
         />
       )}

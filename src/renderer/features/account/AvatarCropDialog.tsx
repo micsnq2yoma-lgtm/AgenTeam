@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -143,6 +143,7 @@ function AvatarCropPreviewCircle({
   return (
     <div className="flex flex-col items-center gap-1.5">
       <div
+        data-avatar-crop-preview-circle={diameter}
         className="relative overflow-hidden rounded-full border border-[var(--line)] bg-[var(--paper-inset)]"
         style={{ width: diameter, height: diameter }}
       >
@@ -172,6 +173,7 @@ export interface AvatarCropDialogProps {
   saving?: boolean;
   onCancel: () => void;
   onRepick: () => void;
+  onLoadError?: () => void;
   onConfirm: (base64DataUrl: string) => void | Promise<void>;
 }
 
@@ -181,6 +183,7 @@ export function AvatarCropDialog({
   saving = false,
   onCancel,
   onRepick,
+  onLoadError,
   onConfirm,
 }: AvatarCropDialogProps) {
   const { t } = useTranslation('settings');
@@ -201,11 +204,19 @@ export function AvatarCropDialog({
   }, 320);
 
   // Reset transform whenever a new image is picked.
-  useEffect(() => {
+  // Data URLs and cached blob URLs can finish decoding synchronously before this
+  // effect runs (firing onLoad first or setting img.complete = true immediately),
+  // so read natural dimensions from the DOM node instead of blindly zeroing them.
+  useLayoutEffect(() => {
     setZoom(CROP_MIN_ZOOM);
     setRotation(0);
     setOffset({ x: 0, y: 0 });
-    setNatural({ width: 0, height: 0 });
+    const imgEl = imgRef.current;
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+      setNatural({ width: imgEl.naturalWidth, height: imgEl.naturalHeight });
+    } else {
+      setNatural({ width: 0, height: 0 });
+    }
   }, [imageSrc]);
 
   const baseScale = useMemo(
@@ -343,23 +354,34 @@ export function AvatarCropDialog({
           >
             <img
               ref={imgRef}
+              data-avatar-crop-image
               src={imageSrc}
               alt=""
               draggable={false}
               onLoad={(event) => {
                 const target = event.currentTarget;
-                const w = target.naturalWidth || 256;
-                const h = target.naturalHeight || 256;
-                setNatural({ width: w, height: h });
-                setOffset({ x: 0, y: 0 });
+                if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+                  setNatural({ width: target.naturalWidth, height: target.naturalHeight });
+                  setOffset({ x: 0, y: 0 });
+                }
               }}
-              className="pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none"
-              style={{
-                width: natural.width > 0 ? natural.width : CROP_CIRCLE_DIAMETER,
-                height: natural.height > 0 ? natural.height : CROP_CIRCLE_DIAMETER,
-                transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg) scale(${effectiveScale})`,
-                transformOrigin: 'center center',
+              onError={() => {
+                setNatural({ width: 0, height: 0 });
+                onLoadError?.();
               }}
+              className={`pointer-events-none absolute left-1/2 top-1/2 max-w-none select-none ${
+                natural.width > 0 && natural.height > 0 ? '' : 'opacity-0'
+              }`}
+              style={
+                natural.width > 0 && natural.height > 0
+                  ? {
+                      width: natural.width,
+                      height: natural.height,
+                      transform: `translate(-50%, -50%) translate(${offset.x}px, ${offset.y}px) rotate(${rotation}deg) scale(${effectiveScale})`,
+                      transformOrigin: 'center center',
+                    }
+                  : undefined
+              }
             />
 
             {/* Circular cutout mask + rule-of-thirds guides */}
