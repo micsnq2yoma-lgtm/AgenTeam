@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
+import { buildAgentForProject } from '../../shared/agentWorkspaceIdentity';
+import { ANTIGRAVITY_FULL_ACCESS } from '../../shared/types/runtime';
 import { snapshotForImRuntimeSwitch, snapshotForForkedSession, snapshotForOwnedSession, snapshotForImSession } from './session-snapshot';
 import type { SessionMetadata } from '../types/session';
 import type { AgentConfig } from '../../shared/types/agent';
@@ -416,5 +418,40 @@ describe('explicit Team Runtime switch', () => {
   it('does not leak an integrated model into a native CLI birth', () => {
     const source: SessionMetadata = {id:'s',agentDir:'/w',title:'S',createdAt:'',lastActiveAt:'',runtime:'builtin',providerId:'session-provider',model:'claude-model',reasoningEffort:'high'};
     expect(snapshotForImRuntimeSwitch(source,'codex')).toMatchObject({runtime:'codex',runtimeSource:'system-cli',model:undefined,providerId:undefined,reasoningEffort:undefined});
+  });
+});
+
+describe('template Antigravity agentDefaults -> snapshotForOwnedSession inheritance', () => {
+  it('boots owned sessions directly on antigravity with selected model/effort/permission instead of falling back to builtin', () => {
+    const agent = buildAgentForProject(
+      {
+        id: 'proj-agy',
+        name: '项目执行团队',
+        path: '/Users/me/.agenteam/projects/项目执行团队',
+        providerId: null,
+        permissionMode: null,
+      },
+      {
+        agentId: 'agent-agy',
+        agentDefaults: {
+          enabled: true,
+          runtime: 'antigravity',
+          runtimeConfig: {
+            source: 'system-cli',
+            model: 'gemini-4-neon',
+            reasoningEffort: 'high',
+            permissionMode: ANTIGRAVITY_FULL_ACCESS,
+          },
+        },
+      },
+    );
+
+    const snapshot = snapshotForOwnedSession(agent);
+    expect(snapshot.runtime).toBe('antigravity');
+    expect(snapshot.runtimeSource).toBe('system-cli');
+    expect(snapshot.model).toBe('gemini-4-neon');
+    expect(snapshot.reasoningEffort).toBe('high');
+    expect(snapshot.permissionMode).toBe(ANTIGRAVITY_FULL_ACCESS);
+    expect(snapshot.providerId).toBeUndefined();
   });
 });

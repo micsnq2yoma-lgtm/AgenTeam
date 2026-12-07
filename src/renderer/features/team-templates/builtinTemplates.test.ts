@@ -9,7 +9,6 @@ import {
 } from '../../../shared/executionTarget';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../../shared/config-types';
 import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
-import { snapshotForOwnedSession } from '../../../server/utils/session-snapshot';
 import {
   BUILTIN_TEAM_TEMPLATES,
   buildTeamMdWithWorkDir,
@@ -210,7 +209,7 @@ describe('templateProvisioner Antigravity & CLI target persistence and session i
     });
   });
 
-  it('propagates Antigravity lead execution defaults onto AgentConfig and owned session snapshots without falling back to builtin', () => {
+  it('propagates Antigravity lead execution defaults onto AgentConfig cleanly without falling back to builtin', () => {
     const agentDefaults = buildTemplateTeamAgentDefaults(
       { enabled: true, heartbeat: { enabled: true, intervalMinutes: 30 } },
       baseLead,
@@ -236,14 +235,16 @@ describe('templateProvisioner Antigravity & CLI target persistence and session i
       permissionMode: null,
     };
     const agent = buildAgentForProject(project, { agentId: 'agent-agy', agentDefaults });
-    const snapshot = snapshotForOwnedSession(agent);
 
-    expect(snapshot.runtime).toBe('antigravity');
-    expect(snapshot.runtimeSource).toBe('system-cli');
-    expect(snapshot.model).toBe('gemini-4-neon');
-    expect(snapshot.reasoningEffort).toBe('high');
-    expect(snapshot.permissionMode).toBe(ANTIGRAVITY_FULL_ACCESS);
-    expect(snapshot.providerId).toBeUndefined();
+    expect(agent.runtime).toBe('antigravity');
+    expect(agent.runtimeConfig).toEqual({
+      source: 'system-cli',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+      permissionMode: ANTIGRAVITY_FULL_ACCESS,
+    });
+    expect(agent.providerId).toBeUndefined();
+    expect(agent.model).toBeUndefined();
   });
 
   it('propagates Managed Codex and Builtin API lead execution defaults onto AgentConfig cleanly', () => {
