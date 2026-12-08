@@ -2,7 +2,8 @@ import type { TabBase } from '@/tab-workspace/contracts';
 
 export interface LauncherNavigationIntent {
   generation: number;
-  mode: 'chat';
+  /** Target launcher mode; `knowledge` focuses the knowledge-base manager. */
+  mode: 'chat' | 'knowledge';
 }
 
 export interface LauncherTab extends TabBase<'launcher'> {

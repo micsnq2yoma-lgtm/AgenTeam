@@ -34,12 +34,19 @@ import {
   marketplaceMcpServerId,
   type MarketplacePlugin,
 } from '@/plugin-marketplace/catalog';
-import type { BrowserResourceStatus } from '../../../shared/browserTools';
-import type { OfficialToolId } from '../../../shared/official-tools';
+import {
+  isBrowserResourceReady,
+  type BrowserResourceStatus,
+} from '../../../shared/browserTools';
+import {
+  isToggleableOfficialToolId,
+  type OfficialToolId,
+} from '../../../shared/official-tools';
 import {
   AGENTEAM_CORE_FEATURE_SPECS,
   AGENTEAM_OPTIONAL_FEATURE_SPECS,
   AGENTEAM_SYSTEM_PLUGIN_ID,
+  OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_PLUGIN_SPECS,
   type PluginStatus,
   type UnifiedPluginFeature,
@@ -159,7 +166,7 @@ export interface PluginsHubPageProps {
   onToggleOfficialTool?: (toolId: OfficialToolId, enabled: boolean) => void | Promise<void>;
   onOpenOfficialToolSettings?: (toolId: OfficialToolId) => void;
   onInstallBrowserResource?: () => void;
-  onNavigateSettingsSection?: (section: 'general') => void;
+  onNavigateSettingsSection?: (section: 'knowledge') => void;
 }
 
 const BUILTIN_BOT_SEARCH_ITEMS: ReadonlyArray<{ key: string; name: string }> = [
@@ -450,11 +457,24 @@ export function PluginsHubPage({
     };
   }, []);
 
+  const browserResourceReady = isBrowserResourceReady(browserResourceStatus);
+
   // Synchronize official tool enabled state from config into the AgenTeam system plugin
-  // so toggling Vision / Speech / Knowledge reflects immediately.
+  // so toggling Vision / Speech / Knowledge reflects immediately. The managed
+  // browser is only truly usable once the Rust-owned Chromium resource is
+  // installed, so an enabled browser without its kernel reports `needs_config`
+  // instead of pretending to be ready.
   const enrichedPlugins = useMemo(() => {
     const enabledOfficial = new Set(officialEnabledIds);
     return plugins.map((plugin) => {
+      if (plugin.id === OFFICIAL_BROWSER_PLUGIN_ID) {
+        const needsKernel =
+          plugin.enabled && browserResourceStatus !== undefined && browserResourceStatus !== null
+            ? !browserResourceReady
+            : false;
+        const nextStatus = needsKernel ? 'needs_config' : plugin.status;
+        return nextStatus === plugin.status ? plugin : { ...plugin, status: nextStatus };
+      }
       if (plugin.id !== AGENTEAM_SYSTEM_PLUGIN_ID || !plugin.features) return plugin;
       const features = plugin.features.map((feature) => {
         if (feature.locked || !feature.officialToolId) return feature;
@@ -469,7 +489,13 @@ export function PluginsHubPage({
       });
       return { ...plugin, features };
     });
-  }, [officialEnabledIds, officialToolNeedsConfig, plugins]);
+  }, [
+    browserResourceReady,
+    browserResourceStatus,
+    officialEnabledIds,
+    officialToolNeedsConfig,
+    plugins,
+  ]);
 
   const marketplace = useMarketplaceCatalog({
     searchQuery: teamSearchQuery,
@@ -669,6 +695,17 @@ export function PluginsHubPage({
   const handleToggleGlobal = useCallback(
     async (plugin: UnifiedPluginView, enabled: boolean) => {
       if (plugin.protected) return;
+      // Enabling the managed browser before its Chromium kernel exists would
+      // persist an unusable plugin. Route that click into the detail drawer and
+      // kick off the Rust-owned install instead of silently flipping a switch.
+      if (
+        plugin.id === OFFICIAL_BROWSER_PLUGIN_ID &&
+        enabled &&
+        !browserResourceReady
+      ) {
+        setSelectedPluginId(plugin.id);
+        onInstallBrowserResource?.();
+      }
       markBusy(plugin.id, true);
       setPlugins((prev) =>
         prev.map((item) =>
@@ -702,13 +739,27 @@ export function PluginsHubPage({
         markBusy(plugin.id, false);
       }
     },
-    [loadPlugins, markBusy, refreshConfig, t],
+    [
+      browserResourceReady,
+      loadPlugins,
+      markBusy,
+      onInstallBrowserResource,
+      refreshConfig,
+      t,
+    ],
   );
 
   const handleToggleFeature = useCallback(
     async (feature: UnifiedPluginFeature, enabled: boolean) => {
       if (feature.locked) return;
-      if (feature.officialToolId && onToggleOfficialTool) {
+      // Vision / Speech are backed by `enabledOfficialToolIds` settings, but
+      // Knowledge is binding-controlled and never appears in that list. Only
+      // delegate toggleable official tools; everything else goes through the
+      // unified plugin toggle so the switch is not a silent no-op.
+      if (
+        isToggleableOfficialToolId(feature.officialToolId) &&
+        onToggleOfficialTool
+      ) {
         await onToggleOfficialTool(feature.officialToolId as OfficialToolId, enabled);
         await loadPlugins();
         return;
@@ -747,12 +798,15 @@ export function PluginsHubPage({
         return;
       }
       if (feature.configKind === 'knowledge-bases') {
+        // Knowledge bases are managed on the Launcher's Knowledge page, not in
+        // Settings; `knowledge` is handled by the app-level OPEN_SETTINGS
+        // listener which focuses the Launcher in knowledge mode.
         if (onNavigateSettingsSection) {
-          onNavigateSettingsSection('general');
+          onNavigateSettingsSection('knowledge');
         } else {
           window.dispatchEvent(
             new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-              detail: { section: 'general' },
+              detail: { section: 'knowledge' },
             }),
           );
         }

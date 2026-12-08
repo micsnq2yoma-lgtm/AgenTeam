@@ -24,7 +24,10 @@ import {
   type UnifiedPluginFeature,
   type UnifiedPluginView,
 } from '../../../shared/unifiedPlugin';
-import type { BrowserResourceStatus } from '../../../shared/browserTools';
+import {
+  hasUserEditableMcpSettings,
+  type BrowserResourceStatus,
+} from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
 import { IndustryBriefTopicsSection } from './IndustryBriefTopicsSection';
 import { isLiteraturePluginId } from '../../../shared/literatureConfig';
@@ -350,16 +353,18 @@ export function PluginDetailDrawer({
                         {t('plugins.hub.browser.install')}
                       </button>
                     )}
-                    {linkedMcpServer && onEditMcp && (
-                      <button
-                        type="button"
-                        onClick={() => onEditMcp(linkedMcpServer)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
-                      >
-                        <SlidersIcon className="h-3.5 w-3.5" />
-                        {t('plugins.hub.configure')}
-                      </button>
-                    )}
+                    {linkedMcpServer &&
+                      onEditMcp &&
+                      hasUserEditableMcpSettings(linkedMcpServer.id) && (
+                        <button
+                          type="button"
+                          onClick={() => onEditMcp(linkedMcpServer)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--paper-inset)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--line)]"
+                        >
+                          <SlidersIcon className="h-3.5 w-3.5" />
+                          {t('plugins.hub.configure')}
+                        </button>
+                      )}
                   </div>
                 </div>
               </section>
@@ -375,7 +380,12 @@ export function PluginDetailDrawer({
             {isLiterature && <LiteraturePluginConfigSection />}
 
             {/* Linked MCP / OAuth / Env config bridge */}
-            {!isBrowser && !isMail && !isLiterature && linkedMcpServer && onEditMcp && (
+            {!isBrowser &&
+              !isMail &&
+              !isLiterature &&
+              linkedMcpServer &&
+              onEditMcp &&
+              hasUserEditableMcpSettings(linkedMcpServer.id) && (
               <section className="space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
                   {t('plugins.hub.drawer.configSection')}

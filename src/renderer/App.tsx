@@ -3421,6 +3421,29 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [t, tabWorkspaceController],
   );
 
+  // Knowledge bases live on the Launcher's knowledge mode (they are a
+  // product-owned surface, not a Settings section). Reuse the existing
+  // Launcher tab when present so opening "配置" from the Plugins Hub never
+  // creates duplicate New Tabs, then hand it a one-shot mode intent.
+  const handleOpenKnowledgeManager = useCallback(() => {
+    const navigationIntent = {
+      generation: tabWorkspaceController.nextIntentGeneration(),
+      mode: 'knowledge' as const,
+    };
+    const existingLauncher = tabWorkspaceController
+      .getSnapshot()
+      .tabs.find((tab) => tab.view === 'launcher');
+    if (existingLauncher) {
+      tabWorkspaceController.update(existingLauncher.id, 'launcher', (tab) => ({
+        ...tab,
+        navigationIntent,
+      }));
+      tabWorkspaceController.focus(existingLauncher.id);
+      return;
+    }
+    tabWorkspaceController.open('launcher', { navigationIntent });
+  }, [tabWorkspaceController]);
+
   const handleRecordingSnapshotChange = useCallback(
     (recordId: string, snapshot: RecordingSnapshot | null) => {
       recordingSnapshotEpochRef.current += 1;
@@ -3691,6 +3714,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       }>,
     ) => {
       const section = event.detail?.section;
+      if (section === 'knowledge') {
+        handleOpenKnowledgeManager();
+        return;
+      }
       if (
         section === 'skills' ||
         section === 'sub-agents' ||
@@ -3717,7 +3744,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         handleOpenSettingsEvent as EventListener,
       );
     };
-  }, [handleOpenCapabilities, handleOpenSettings]);
+  }, [handleOpenCapabilities, handleOpenKnowledgeManager, handleOpenSettings]);
 
   // Open TaskCenter as a singleton tab. Reopen intents live on that exact tab,
   // so repeated search/route requests cannot leak into a later instance.

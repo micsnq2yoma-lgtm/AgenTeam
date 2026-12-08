@@ -49,7 +49,7 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
   isDeferred: boolean;
   binding: LauncherRenderBinding;
 }) {
-  const handleChatModeIntentConsumed = useCallback(
+  const handleModeIntentConsumed = useCallback(
     (generation: number) => {
       binding.onNavigationConsumed?.(tab.id, generation);
     },
@@ -61,6 +61,8 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
   }
   const chatModeNonce =
     tab.navigationIntent?.mode === 'chat' ? tab.navigationIntent.generation : undefined;
+  const knowledgeModeNonce =
+    tab.navigationIntent?.mode === 'knowledge' ? tab.navigationIntent.generation : undefined;
   return (
     <Suspense fallback={PAGE_FALLBACK}>
       <Launcher
@@ -72,7 +74,9 @@ const LauncherTabRenderer = memo(function LauncherTabRenderer({
         selectedWorkspacePath={tab.launcherWorkspacePath}
         onWorkspaceSelectionChange={(workspacePath) => binding.onWorkspaceSelectionChange(tab.id, workspacePath)}
         chatModeNonce={chatModeNonce}
-        onChatModeIntentConsumed={handleChatModeIntentConsumed}
+        onChatModeIntentConsumed={handleModeIntentConsumed}
+        knowledgeModeNonce={knowledgeModeNonce}
+        onKnowledgeModeIntentConsumed={handleModeIntentConsumed}
         onOpenNewAgentPanel={binding.onOpenNewAgentPanel}
         recordingBusy={binding.isStarting(tab.id)}
       />

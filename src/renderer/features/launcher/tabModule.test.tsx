@@ -10,10 +10,14 @@ vi.mock('@/pages/Launcher', () => ({
     selectedWorkspacePath,
     chatModeNonce,
     onChatModeIntentConsumed,
+    knowledgeModeNonce,
+    onKnowledgeModeIntentConsumed,
   }: {
     selectedWorkspacePath?: string | null;
     chatModeNonce?: number;
     onChatModeIntentConsumed?: (generation: number) => void;
+    knowledgeModeNonce?: number;
+    onKnowledgeModeIntentConsumed?: (generation: number) => void;
   }) {
     const [mode, setMode] = useState<'chat' | 'knowledge'>('chat');
     useEffect(() => {
@@ -21,6 +25,11 @@ vi.mock('@/pages/Launcher', () => ({
       setMode('chat');
       onChatModeIntentConsumed?.(chatModeNonce);
     }, [chatModeNonce, onChatModeIntentConsumed]);
+    useEffect(() => {
+      if (knowledgeModeNonce === undefined) return;
+      setMode('knowledge');
+      onKnowledgeModeIntentConsumed?.(knowledgeModeNonce);
+    }, [knowledgeModeNonce, onKnowledgeModeIntentConsumed]);
     return (
       <div>
         <output data-testid="workspace">{selectedWorkspacePath ?? 'none'}</output>
@@ -159,5 +168,35 @@ describe('launcherTabModule (B1-B3)', () => {
     await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('chat'));
     await waitFor(() => expect(screen.getByTestId('intent')).toHaveTextContent('none'));
     expect(consumedCalls.every((c) => c.tabId === 'launcher-1')).toBe(true);
+  });
+
+  it('B4: knowledge-mode navigationIntent focuses knowledge mode and is consumed once', async () => {
+    const Renderer = launcherTabModule.render;
+    const consumed = vi.fn();
+    const tab: LauncherTab = {
+      id: 'launcher-1',
+      view: 'launcher',
+      title: 'New Tab',
+      navigationIntent: { generation: 9, mode: 'knowledge' },
+    };
+
+    render(
+      <Renderer
+        tab={tab}
+        isActive
+        isDeferred={false}
+        binding={{
+          isStarting: () => false,
+          startError: () => null,
+          onWorkspaceSelectionChange: vi.fn(),
+          onNavigationConsumed: consumed,
+          onLaunchProject: vi.fn(async () => true),
+          onOpenNewAgentPanel: vi.fn(),
+        }}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('mode')).toHaveTextContent('knowledge'));
+    expect(consumed).toHaveBeenCalledWith('launcher-1', 9);
   });
 });

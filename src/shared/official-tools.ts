@@ -91,6 +91,17 @@ export const TOGGLEABLE_OFFICIAL_TOOLS = OFFICIAL_TOOLS.filter(
   tool => tool.id !== KNOWLEDGE_TOOL_ID,
 );
 
+/**
+ * Knowledge is not an `enabledOfficialToolIds` toggle: its activation is owned
+ * by knowledge-base bindings and it is surfaced through the AgenTeam optional
+ * feature list. Callers that route a feature toggle through the official-tool
+ * settings path must skip it and use the unified plugin toggle instead.
+ */
+export function isToggleableOfficialToolId(id: string | undefined | null): boolean {
+  if (!id) return false;
+  return TOGGLEABLE_OFFICIAL_TOOLS.some(tool => tool.id === id);
+}
+
 const OFFICIAL_TOOL_ID_SET = new Set<string>(OFFICIAL_TOOLS.map(tool => tool.id));
 
 export function isOfficialToolId(value: unknown): value is OfficialToolId {
