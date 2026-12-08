@@ -2,16 +2,23 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+  getShowAutomationSessions,
   GLOBAL_SIDEBAR_PREFERENCE_KEY,
-  normalizeGlobalSidebarWidth,
-  saveGlobalSidebarPreference,
   LEGACY_AUTOMATION_HISTORY_KEY,
+  LEGACY_CHAT_AUTOMATION_HISTORY_KEY,
+  LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY,
   loadGlobalSidebarPreference,
+  normalizeGlobalSidebarWidth,
   parseGlobalSidebarPreference,
   pruneRemovedWorkspaceKeys,
   resolveExpandedWorkspaceKeys,
   resolveGlobalSidebarMode,
+  saveGlobalSidebarPreference,
+  setShowAutomationSessions,
+  subscribeShowAutomationSessions,
+  toggleShowAutomationSessions,
 } from './globalSidebarPreference';
+import { migrateLegacyStorageKeys } from './legacyStorageMigration';
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -65,6 +72,51 @@ describe('globalSidebarPreference', () => {
       version: 1,
       showAutomationSessions: true,
     });
+  });
+
+  it('keeps existing sidebar showAutomationSessions as authoritative and cleans legacy chat keys without resurrection', () => {
+    const storage = memoryStorage({
+      [GLOBAL_SIDEBAR_PREFERENCE_KEY]: JSON.stringify({
+        ...DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+        showAutomationSessions: false,
+      }),
+      [LEGACY_CHAT_AUTOMATION_HISTORY_KEY]: 'true',
+      [LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY]: 'true',
+    });
+
+    const preference = loadGlobalSidebarPreference(storage);
+    expect(preference.showAutomationSessions).toBe(false);
+    expect(storage.values.has(LEGACY_CHAT_AUTOMATION_HISTORY_KEY)).toBe(false);
+    expect(storage.values.has(LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY)).toBe(false);
+
+    // Running legacyStorageMigration afterwards must NOT resurrect the deleted chat key.
+    migrateLegacyStorageKeys(storage as unknown as Storage);
+    expect(storage.values.has(LEGACY_CHAT_AUTOMATION_HISTORY_KEY)).toBe(false);
+    expect(loadGlobalSidebarPreference(storage).showAutomationSessions).toBe(false);
+  });
+
+  it('migrates legacy chat automation key when sidebar preference does not exist yet', () => {
+    const storage = memoryStorage({ [LEGACY_CHAT_AUTOMATION_HISTORY_KEY]: 'true' });
+    const preference = loadGlobalSidebarPreference(storage);
+    expect(preference.showAutomationSessions).toBe(true);
+    expect(storage.values.has(LEGACY_CHAT_AUTOMATION_HISTORY_KEY)).toBe(false);
+  });
+
+  it('notifies subscribers when showAutomationSessions is updated or toggled', () => {
+    const storage = memoryStorage();
+    const listener = vi.fn();
+    const unsubscribe = subscribeShowAutomationSessions(listener);
+    try {
+      expect(getShowAutomationSessions(storage)).toBe(false);
+      setShowAutomationSessions(true, storage);
+      expect(getShowAutomationSessions(storage)).toBe(true);
+      expect(listener).toHaveBeenCalledTimes(1);
+      toggleShowAutomationSessions(storage);
+      expect(getShowAutomationSessions(storage)).toBe(false);
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('shows every project expanded until the user folds it away', () => {

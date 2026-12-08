@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionMetadata } from '@/api/sessionClient';
 import { ToastProvider } from '@/components/Toast';
+import { resetFallbackEmployeeStore } from '@/config/services/employeeService';
 import type { Project } from '@/config/types';
 import { i18n } from '@/i18n';
+import { setShowAutomationSessions } from '@/utils/globalSidebarPreference';
 
 const store = vi.hoisted(() => ({
   sessions: [] as SessionMetadata[],
@@ -48,6 +50,8 @@ function session(id: string, agentDir: string, title: string, extra: Partial<Ses
 
 beforeEach(async () => {
   await i18n.changeLanguage('zh-CN');
+  window.localStorage.clear();
+  resetFallbackEmployeeStore();
   store.sessions = [session('s1', '/work/app', '修登录'), session('s2', '/home/atmer', '订机票')];
   store.sessionTagsMap = new Map([['s1', [{ type: 'background' }]]]);
   store.paths = [];
@@ -121,7 +125,7 @@ describe('TeamOffice', () => {
     expect(document.querySelector('[data-team-office-memory-dialog="atmer"]')).not.toBeInTheDocument();
   });
 
-  it('hides finished automation runs while displaying running automation tasks and ordinary agents with cronTaskId', () => {
+  it('hides all automation runs by default (including running) and shows them live when the shared preference is enabled', () => {
     store.sessions = [
       session('ordinary', '/work/app', '项目负责人', {
         origin: { kind: 'desktop', surface: 'new_chat_button' },
@@ -141,7 +145,22 @@ describe('TeamOffice', () => {
     render(<TeamOffice projects={[app]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
 
     expect(document.querySelector('[data-team-office-person="session:ordinary"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-person="session:cron-live"]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-person="session:cron-done"]')).not.toBeInTheDocument();
+
+    act(() => {
+      setShowAutomationSessions(true);
+    });
+
+    expect(document.querySelector('[data-team-office-person="session:ordinary"]')).toBeInTheDocument();
     expect(document.querySelector('[data-team-office-person="session:cron-live"]')).toBeInTheDocument();
+    expect(document.querySelector('[data-team-office-person="session:cron-done"]')).toBeInTheDocument();
+
+    act(() => {
+      setShowAutomationSessions(false);
+    });
+
+    expect(document.querySelector('[data-team-office-person="session:cron-live"]')).not.toBeInTheDocument();
     expect(document.querySelector('[data-team-office-person="session:cron-done"]')).not.toBeInTheDocument();
   });
 
