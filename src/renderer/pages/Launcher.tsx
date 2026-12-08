@@ -292,8 +292,13 @@ export default function Launcher({
   const runtimeConfigRef = useRef(selectedAgent?.runtimeConfig);
   runtimeConfigRef.current = selectedAgent?.runtimeConfig;
 
+  const inheritedDefaultSelection = getInheritedDefaultModel(
+    config.defaultModelSelection,
+    selectedAgent?.model,
+    selectedWorkspace?.model,
+  );
   const availableDefault = resolveAvailableDefaultModel(
-    getInheritedDefaultModel(config.defaultModelSelection, selectedAgent?.model, selectedWorkspace?.model),
+    inheritedDefaultSelection,
     providers,
     apiKeys,
     providerVerifyStatus,
@@ -305,12 +310,21 @@ export default function Launcher({
   //    executor (a Codex subscription model under DSH) switches it, and the picker shows it.
   const selectedRuntime = resolveAgentRuntimeSelection(selectedAgent, config.defaultIntegratedRuntime);
   const selectedRuntimeIsExternal = selectedRuntime !== 'builtin';
+  const inheritedAntigravityModel = !selectedRuntimeIsExternal
+    && inheritedDefaultSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+    && runtimeDetections.antigravity.installed
+    && runtimeDetections.antigravity.reason !== 'protocol-mismatch'
+    ? inheritedDefaultSelection.model
+    : undefined;
   // The inherited default model only counts when the preferred runtime can take it.
-  const defaultModel = !selectedRuntimeIsExternal && availableDefault
+  const builtinDefaultModel = !selectedRuntimeIsExternal && availableDefault
     && isProviderModelCompatibleWithRuntime(selectedRuntime, availableDefault.provider, availableDefault.model)
     ? availableDefault.model
     : undefined;
-  const defaultModelProviderId = defaultModel ? availableDefault?.provider.id : undefined;
+  const defaultModel = inheritedAntigravityModel ?? builtinDefaultModel;
+  const defaultModelProviderId = inheritedAntigravityModel
+    ? ANTIGRAVITY_CLI_PROVIDER_ID
+    : (builtinDefaultModel ? availableDefault?.provider.id : undefined);
   const workspaceProviderId = selectedAgent?.providerId ?? selectedWorkspace?.providerId ?? config.defaultProviderId;
   const providerId = launcherProviderId ?? defaultModelProviderId ?? workspaceProviderId;
   const launcherProviders = useMemo(
@@ -323,6 +337,10 @@ export default function Launcher({
     [providerId, launcherProviders, apiKeys, providerVerifyStatus],
   );
   const launcherRuntime: RuntimeType = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, launcherProvider?.id);
+  const launcherAntigravityPicked =
+    (launcherProviderId ?? defaultModelProviderId) === ANTIGRAVITY_CLI_PROVIDER_ID;
+  const effectiveLauncherRuntime: RuntimeType = launcherAntigravityPicked ? 'antigravity' : launcherRuntime;
+  const effectiveLauncherIsExternal = effectiveLauncherRuntime !== 'builtin';
   // What a person is told executes this message (Managed Codex is carried by `builtin` internally).
   const executionDisplay = describeExecutionRuntime(selectedRuntime, launcherProvider);
   const executionDisplayName = sessionRuntimePresentation(executionDisplay.runtime, executionDisplay.source).name;
@@ -336,34 +354,35 @@ export default function Launcher({
   // preserves full-autonomy / plan / approval intent instead of dropping to a
   // hardcoded conservative fallback.
   const effectiveLauncherPermissionMode = (
-    projectPermissionModeForRuntime(launcherPermissionMode, launcherRuntime)
-      ?? mapPermissionModeAcrossRuntimes(launcherPermissionMode, launcherRuntime)
-      ?? getDefaultNewSessionPermissionMode(launcherRuntime, config.defaultPermissionMode)
+    projectPermissionModeForRuntime(launcherPermissionMode, effectiveLauncherRuntime)
+      ?? mapPermissionModeAcrossRuntimes(launcherPermissionMode, effectiveLauncherRuntime)
+      ?? getDefaultNewSessionPermissionMode(effectiveLauncherRuntime, config.defaultPermissionMode)
   ) as PermissionMode;
   // Codex and Antigravity models come from their CLI; Claude Code's are static.
   const runtimeModelCatalog = useRuntimeModelCatalog(
-    launcherRuntime === 'codex' || launcherRuntime === 'antigravity' ? launcherRuntime : undefined,
+    effectiveLauncherRuntime === 'codex' || effectiveLauncherRuntime === 'antigravity'
+      ? effectiveLauncherRuntime
+      : undefined,
   );
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetections.antigravity,
     enabled: runtimeDetections.antigravity.installed,
-    externalModels: launcherRuntime === 'antigravity' ? runtimeModelCatalog.models : undefined,
+    externalModels: effectiveLauncherRuntime === 'antigravity' ? runtimeModelCatalog.models : undefined,
     onRedetect: runtimeDetection.retry,
   });
-  const launcherAntigravityPicked = launcherProviderId === ANTIGRAVITY_CLI_PROVIDER_ID;
-  const effectiveLauncherRuntime: RuntimeType = launcherAntigravityPicked ? 'antigravity' : launcherRuntime;
-  const effectiveLauncherIsExternal = effectiveLauncherRuntime !== 'builtin';
-  const launcherRuntimeModels = launcherRuntime === 'claude-code' ? CC_MODELS : runtimeModelCatalog.models;
+  const launcherRuntimeModels = effectiveLauncherRuntime === 'claude-code' ? CC_MODELS : runtimeModelCatalog.models;
   const launcherRuntimePermissionModes: RuntimePermissionMode[] | undefined =
-    launcherRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES
-      : launcherRuntime === 'claude-code'
+    effectiveLauncherRuntime === 'antigravity' ? ANTIGRAVITY_PERMISSION_MODES
+      : effectiveLauncherRuntime === 'claude-code'
         ? CC_PERMISSION_MODES
-        : launcherRuntime === 'codex'
+        : effectiveLauncherRuntime === 'codex'
           ? CODEX_PERMISSION_MODES
           : undefined;
 
   const effectiveLauncherModel = launcherSelectedModel
-    ?? (launcherProvider?.id === defaultModelProviderId ? defaultModel : undefined);
+    ?? (launcherAntigravityPicked
+      ? inheritedAntigravityModel
+      : (launcherProvider?.id === defaultModelProviderId ? builtinDefaultModel : undefined));
   const launcherProviderModelIncomplete =
     !isExternalRuntime && isRuntimeBackedProvider(launcherProvider) &&
       !(effectiveLauncherModel ?? launcherProvider?.primaryModel)?.trim();
@@ -968,7 +987,7 @@ export default function Launcher({
           ? pairBuiltinSelection(launcherProvider, launcherModelForProvider)
           : undefined;
       const runtimeModel = effectiveLauncherIsExternal
-        ? launcherSelectedModel
+        ? effectiveLauncherModel
         : runtimeBackedProviderIdentity?.model;
       // PRD 0.2.17 — only carry plugins that are still globally visible
       // (Settings 开关 ON) to avoid silently re-enabling hidden plugins

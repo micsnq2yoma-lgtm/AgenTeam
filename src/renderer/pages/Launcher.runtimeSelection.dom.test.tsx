@@ -250,4 +250,35 @@ describe('Launcher runtime display', () => {
     const initialMessage = onLaunchProject.mock.calls[0]?.[1];
     expect(initialMessage?.permissionMode).toBe(expectedPermissionMode);
   });
+
+  it('inherits an Antigravity defaultModelSelection on Launcher and sends with systemCliRuntime + runtimeModel', async () => {
+    const onLaunchProject = vi.fn();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return undefined;
+    });
+    setup(
+      { runtime: 'builtin', model: undefined, providerId: undefined },
+      { defaultModelSelection: { providerId: 'antigravity-cli', model: 'gemini-4-neon-medium' } },
+    );
+
+    renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    expect(await screen.findByText('Gemini 4 Neon')).toBeInTheDocument();
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'hello antigravity default' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    expect(initialMessage?.systemCliRuntime).toBe('antigravity');
+    expect(initialMessage?.runtimeModel).toBe('gemini-4-neon-medium');
+  });
 });

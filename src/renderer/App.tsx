@@ -189,7 +189,12 @@ import {
   getManagedCodexProviderReadiness,
 } from '../shared/config-types';
 import { workspacePathsEqual } from '../shared/workspacePath';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../shared/executionTarget';
 import { getInheritedDefaultModel } from '../shared/providerRoute';
+import {
+  getDefaultNewSessionPermissionMode,
+  mapPermissionModeAcrossRuntimes,
+} from '../shared/runtimeBirthFields';
 import { resolveAvailableDefaultModel } from '@/config/services/providerService';
 import type { CapabilityInitialSelect } from '../shared/skillsTypes';
 import {
@@ -205,6 +210,7 @@ import {
 import type { SessionMetadata } from '@/api/sessionClient';
 import {
   runtimeSourceForRuntimeType,
+  type RuntimeDetections,
   type RuntimeSource,
   type RuntimeType,
 } from '../shared/types/runtime';
@@ -2061,6 +2067,117 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             setLoadingTabs((prev) => ({ ...prev, [targetTabId]: false }));
             launchingTabRef.current = null;
             return false;
+          }
+        } else {
+          // Prepare a system-CLI Antigravity session when either:
+          // (a) Launcher explicitly launched with Antigravity (`systemCliRuntime: 'antigravity'`)
+          //     on an agent whose saved runtime is still `builtin`, or
+          // (b) No explicit execution selection was supplied and the inherited app
+          //     `defaultModelSelection` targets `antigravity-cli` while `agy` is installed.
+          const resolvedAgentBirthRuntime = resolveEffectiveRuntime(
+            agentForLaunchBirth?.runtime,
+            agentForLaunchBirth?.runtimePreference,
+            agentForLaunchBirth?.runtimeConfig?.source,
+            undefined,
+            undefined,
+            configForLaunchBirth?.defaultIntegratedRuntime,
+          );
+          const inheritedDefaultSelection =
+            !initialMessageHasExecutionSelection && configForLaunchBirth
+              ? getInheritedDefaultModel(
+                  configForLaunchBirth.defaultModelSelection,
+                  agentForLaunchBirth?.model,
+                  project.model,
+                )
+              : undefined;
+          let antigravityBirthModel: string | undefined;
+          let antigravityBirthFromConfig = false;
+          if (
+            initialMessage?.systemCliRuntime === 'antigravity' &&
+            resolvedAgentBirthRuntime !== 'antigravity'
+          ) {
+            antigravityBirthModel = normalizeStringSetting(initialMessage.runtimeModel);
+          } else if (
+            inheritedDefaultSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID &&
+            resolvedAgentBirthRuntime === 'builtin'
+          ) {
+            try {
+              const detections = await tauriInvoke<RuntimeDetections>('cmd_detect_runtimes');
+              if (
+                detections?.antigravity?.installed &&
+                detections.antigravity.reason !== 'protocol-mismatch'
+              ) {
+                antigravityBirthModel = inheritedDefaultSelection.model;
+                antigravityBirthFromConfig = true;
+              }
+            } catch {
+              // Fall back cleanly to builtin when runtime detection is unavailable.
+            }
+          }
+          if (
+            (initialMessage?.systemCliRuntime === 'antigravity' &&
+              resolvedAgentBirthRuntime !== 'antigravity') ||
+            antigravityBirthFromConfig
+          ) {
+            try {
+              const rawPermissionMode =
+                initialMessage?.permissionMode ??
+                sessionBirthHint?.permissionMode ??
+                resolveInitialPermissionMode({
+                  project,
+                  agent: agentForLaunchBirth,
+                  defaultPermissionMode: configForLaunchBirth?.defaultPermissionMode,
+                });
+              const mappedAntigravityPermission =
+                mapPermissionModeAcrossRuntimes(rawPermissionMode, 'antigravity') ??
+                getDefaultNewSessionPermissionMode(
+                  'antigravity',
+                  configForLaunchBirth?.defaultPermissionMode,
+                );
+              const prepared = await createSession(
+                project.path,
+                'antigravity',
+                {
+                  runtimeSource: 'system-cli',
+                  ...(antigravityBirthModel ? { model: antigravityBirthModel } : {}),
+                  ...(mappedAntigravityPermission
+                    ? { permissionMode: mappedAntigravityPermission }
+                    : {}),
+                  ...(initialMessage?.reasoningEffort
+                    ? { reasoningEffort: initialMessage.reasoningEffort }
+                    : {}),
+                  mcpEnabledServers:
+                    initialMessage?.mcpEnabledServers ??
+                    sessionBirthHint?.mcpEnabledServers ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.mcpEnabledServers ?? project.mcpEnabledServers,
+                    ),
+                  enabledPluginIds:
+                    initialMessage?.enabledPluginIds ??
+                    sessionBirthHint?.enabledPluginIds ??
+                    cloneStringArray(
+                      agentForLaunchBirth?.enabledPluginIds ?? project.enabledPluginIds,
+                    ),
+                  enabledOfficialToolIds:
+                    initialMessage?.enabledOfficialToolIds ??
+                    sessionBirthHint?.enabledOfficialToolIds ??
+                    normalizeOfficialToolIds(
+                      agentForLaunchBirth?.enabledOfficialToolIds ??
+                        project.enabledOfficialToolIds ??
+                        [],
+                    ),
+                  origin:
+                    sessionBirthHint?.origin ??
+                    originFromDesktopSurface(pendingSurfaceForLaunch?.surface),
+                  prepareForFirstUserMessage: true,
+                  materializationSourceSessionId: effectiveSessionId,
+                },
+                { type: 'tab', id: targetTabId, pendingSessionId: effectiveSessionId },
+              );
+              effectiveSessionId = prepared.id;
+            } catch (err) {
+              console.error('[App] Failed to prepare Antigravity session:', err);
+            }
           }
         }
 

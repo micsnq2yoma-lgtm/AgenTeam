@@ -251,11 +251,36 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   );
 
   const prefersAntigravityDefault =
-    config?.defaultProviderId === ANTIGRAVITY_CLI_PROVIDER_ID
+    config?.defaultModelSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+    || config?.defaultProviderId === ANTIGRAVITY_CLI_PROVIDER_ID
     || (config?.defaultIntegratedRuntime as string | undefined) === 'antigravity';
 
   const defaultModelSelection = useMemo<DefaultModelSelection>(() => {
     const agyReady = antigravityCatalog.readiness === 'ready' && Boolean(antigravityDefaultModel);
+    const configuredSelection = config?.defaultModelSelection;
+    if (configuredSelection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID && configuredSelection.model?.trim()) {
+      if (antigravityCatalog.readiness === 'ready') {
+        return {
+          runtime: 'antigravity',
+          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+          model: configuredSelection.model.trim(),
+        };
+      }
+    } else if (configuredSelection?.providerId && configuredSelection.model?.trim()) {
+      const configuredProvider = visibleProviders.find(
+        (item) =>
+          item.id === configuredSelection.providerId
+          && isProviderAvailable(item, apiKeys, providerVerifyStatus)
+          && item.models.some((m) => m.model === configuredSelection.model),
+      );
+      if (configuredProvider) {
+        return {
+          runtime: isRuntimeBackedProvider(configuredProvider) ? 'codex' : 'builtin',
+          providerId: configuredProvider.id,
+          model: configuredSelection.model.trim(),
+        };
+      }
+    }
     if (prefersAntigravityDefault && agyReady && antigravityDefaultModel) {
       return {
         runtime: 'antigravity',
@@ -315,6 +340,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     antigravityDefaultModel,
     apiKeys,
     codexCliDefaultModel,
+    config?.defaultModelSelection,
     config?.defaultProviderId,
     prefersAntigravityDefault,
     providerVerifyStatus,

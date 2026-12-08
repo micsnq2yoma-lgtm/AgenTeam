@@ -1,19 +1,29 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { ToastProvider } from '@/components/Toast';
 import type { AppConfig, Provider } from '@/config/types';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../../shared/executionTarget';
 import AgentFunctionSettings from './AgentFunctionSettings';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@/hooks/useAvailableProviders', () => ({ useAvailableProviders: vi.fn() }));
+vi.mock('@/hooks/useAntigravityCatalog', () => ({ useAntigravityCatalog: vi.fn() }));
 
 describe('Agent function settings', () => {
   beforeEach(() => {
     vi.mocked(useAvailableProviders).mockReturnValue([]);
+    vi.mocked(useAntigravityCatalog).mockReturnValue({
+      readiness: 'not_installed',
+      models: [],
+      loading: false,
+      error: false,
+      refresh: vi.fn(),
+    });
     vi.mocked(invoke).mockResolvedValue({
       builtin: { installed: true }, dsh: { installed: true },
       antigravity: { installed: true },
@@ -77,13 +87,35 @@ describe('Agent function settings', () => {
     expect(trigger).toHaveTextContent('规划模式');
   });
 
-  it('shows full default model names and saves or clears the provider and model together', async () => {
-    const providerName = '示例供应商 Example Provider';
-    const modelName = 'DeepSeek-LongContext-Experimental-Model-With-A-Long-Identifier';
-    const fullLabel = `${providerName} · ${modelName}`;
-    vi.mocked(useAvailableProviders).mockReturnValue([{
-      id: 'api', name: providerName, models: [{ model: 'agent-model', modelName }],
-    } as Provider]);
+  it('groups default models by provider and Antigravity in the unified model picker with official icons and supports saving/clearing', async () => {
+    const deepseekName = 'DeepSeek';
+    const deepseekModelName = 'DeepSeek-LongContext-Experimental-Model-With-A-Long-Identifier';
+    const openaiName = 'OpenAI';
+    vi.mocked(useAvailableProviders).mockReturnValue([
+      {
+        id: 'deepseek',
+        name: deepseekName,
+        vendor: 'DeepSeek',
+        models: [{ model: 'deepseek-chat', modelName: deepseekModelName }],
+      } as Provider,
+      {
+        id: 'openai',
+        name: openaiName,
+        vendor: 'OpenAI',
+        models: [{ model: 'gpt-5.4', modelName: 'GPT-5.4' }],
+      } as Provider,
+    ]);
+    vi.mocked(useAntigravityCatalog).mockReturnValue({
+      readiness: 'ready',
+      models: [
+        { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon', isDefault: true },
+        { value: 'claude-opus-5-5-high', displayName: 'Claude Opus 5.5' },
+      ],
+      loading: false,
+      error: false,
+      refresh: vi.fn(),
+    });
+
     const user = userEvent.setup();
     const updateConfig = vi.fn();
     function Subject() {
@@ -94,18 +126,62 @@ describe('Agent function settings', () => {
       }} />;
     }
     render(<Subject />, { wrapper: ToastProvider });
+
     const trigger = screen.getByRole('button', { name: '默认模型' });
     expect(trigger).toHaveTextContent('自动选择');
+    expect(trigger.querySelector('.app-icon-zap')).toBeInTheDocument();
+
+    // Opens the unified ChatModelPickerPopover in compact 2-column mode (no reasoning effort column)
     await user.click(trigger);
-    const option = await screen.findByRole('button', { name: fullLabel });
-    expect(option).toHaveAttribute('title', fullLabel);
-    expect(screen.getByText(fullLabel)).toHaveClass('whitespace-normal', 'wrap-anywhere');
-    await user.click(option);
-    expect(updateConfig).toHaveBeenLastCalledWith({ defaultModelSelection: { providerId: 'api', model: 'agent-model' } });
-    expect(trigger).toHaveTextContent(fullLabel);
-    expect(trigger).toHaveAttribute('title', fullLabel);
+    const panel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
+    expect(panel).toBeInTheDocument();
+    expect(panel).toHaveAttribute('data-right-column', 'collapsed');
+    expect(panel.className).toContain('w-[342px]');
+
+    // Left rail groups by provider + Antigravity instead of flattening all models into one list
+    const rail = within(panel).getByRole('toolbar', { name: '模型供应商' });
+    expect(within(rail).getByRole('button', { name: deepseekName })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: openaiName })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: 'Antigravity' })).toBeInTheDocument();
+
+    // Initially shows only DeepSeek group models (OpenAI & Antigravity models are categorized under their tabs)
+    const deepseekOption = await screen.findByRole('button', { name: deepseekModelName });
+    expect(deepseekOption).toHaveAttribute('title', deepseekModelName);
+    expect(deepseekOption.querySelector('[data-vendor="deepseek"]')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'GPT-5.4' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gemini 4 Neon' })).not.toBeInTheDocument();
+
+    // Selecting DeepSeek model saves provider + model and renders vendor icon + truncated label on trigger
+    await user.click(deepseekOption);
+    expect(updateConfig).toHaveBeenLastCalledWith({
+      defaultModelSelection: { providerId: 'deepseek', model: 'deepseek-chat' },
+    });
+    expect(trigger).toHaveTextContent(deepseekModelName);
+    expect(trigger).toHaveAttribute('title', `${deepseekName} · ${deepseekModelName}`);
+    expect(trigger.querySelector('[data-vendor="deepseek"]')).toBeInTheDocument();
+
+    // Switch to Antigravity tab in left rail and choose an Antigravity model
     await user.click(trigger);
-    await user.click(await screen.findByRole('button', { name: '自动选择' }));
+    const reopenedPanel = document.querySelector('[data-model-picker-panel]') as HTMLElement;
+    await user.click(within(reopenedPanel).getByRole('button', { name: 'Antigravity' }));
+    const agyModelBtn = await screen.findByRole('button', { name: 'Gemini 4 Neon' });
+    expect(agyModelBtn.querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
+    await user.click(agyModelBtn);
+
+    expect(updateConfig).toHaveBeenLastCalledWith({
+      defaultModelSelection: { providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: 'gemini-4-neon' },
+    });
+    expect(trigger).toHaveTextContent('Gemini 4 Neon');
+    expect(trigger).toHaveAttribute('title', 'Antigravity · Gemini 4 Neon');
+    expect(trigger.querySelector('[data-vendor="gemini"]')).toBeInTheDocument();
+
+    // Switch back to "自动选择" via top action row
+    await user.click(trigger);
+    const topAction = document.querySelector('[data-picker-top-action]') as HTMLElement;
+    expect(topAction).toBeInTheDocument();
+    await user.click(within(topAction).getByRole('button', { name: '自动选择' }));
     expect(updateConfig).toHaveBeenLastCalledWith({ defaultModelSelection: undefined });
+    expect(trigger).toHaveTextContent('自动选择');
+    expect(trigger.querySelector('.app-icon-zap')).toBeInTheDocument();
   });
 });

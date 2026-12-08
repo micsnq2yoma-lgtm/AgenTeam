@@ -1917,7 +1917,7 @@ export default function Chat({
   // re-render (deps are currentRuntime + isExternalRuntime), so in-session user
   // selections made via the dropdown are never overwritten.
   useEffect(() => {
-    if (!isExternalRuntime) return;
+    if (!isExternalRuntime || sessionSnapshotOwnsConfig) return;
     const cfg = currentAgent?.runtimeConfig as
       | { permissionMode?: string; model?: string }
       | undefined;
@@ -1929,7 +1929,7 @@ export default function Chat({
       : (coerceExternalRuntimePermissionForUi(saved, currentRuntime) ??
         (defaultRuntimePermissionMode || 'default'));
     setRuntimePermissionMode(effective);
-    setRuntimeModel(coerceExternalRuntimeModelForUi(cfg?.model, currentRuntime));
+    setRuntimeModel(coerceExternalRuntimeModelForUi(initialMessage?.runtimeModel ?? cfg?.model, currentRuntime));
     // #324 — re-seed effort on runtime transition. RUNTIME_CONFIG_PER_RUNTIME_FIELDS
     // scrubs reasoningEffort on agent runtime change, so a leftover value from a
     // different runtime can't be read here; absent = 'default'.

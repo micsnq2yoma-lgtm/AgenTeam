@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import CustomSelect from "@/components/CustomSelect";
@@ -57,6 +57,10 @@ export default function AgentFunctionSettings({
     "claude-code": { installed: false },
     codex: { installed: false },
   });
+  const [detectRequest, setDetectRequest] = useState(0);
+  const redetectRuntimes = useCallback(() => {
+    setDetectRequest((value) => value + 1);
+  }, []);
   useEffect(() => {
     let active = true;
     void invoke<RuntimeDetections>("cmd_detect_runtimes")
@@ -69,7 +73,7 @@ export default function AgentFunctionSettings({
     return () => {
       active = false;
     };
-  }, []);
+  }, [detectRequest]);
   return (
     <div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
       <h3 className="text-base font-medium text-[var(--ink)]">
@@ -93,7 +97,13 @@ export default function AgentFunctionSettings({
           />
         </div>
       </div>
-      <DefaultModelSetting selection={config.defaultModelSelection} runtime={defaultRuntime} updateConfig={updateConfig} />
+      <DefaultModelSetting
+        selection={config.defaultModelSelection}
+        runtime={defaultRuntime}
+        antigravityDetection={detections.antigravity}
+        onRedetectAntigravity={redetectRuntimes}
+        updateConfig={updateConfig}
+      />
       <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-[var(--ink)]">{permissionModeLabel}</p>

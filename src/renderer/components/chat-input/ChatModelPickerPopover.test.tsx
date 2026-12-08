@@ -416,6 +416,30 @@ describe('ChatModelPickerPopover', () => {
     expect(screen.getByRole('button', { name: '请先设置模型服务 →' })).toBeVisible();
   });
 
+  it('renders optional topAction in the center header and dismisses the popover after selection', async () => {
+    const user = userEvent.setup();
+    const onAutoSelect = vi.fn();
+    render(
+      <PickerHarness
+        groups={buildGroups(vi.fn())}
+        reasoningEffort="default"
+        topAction={{
+          label: '自动选择',
+          selected: true,
+          onSelect: onAutoSelect,
+        }}
+      />,
+    );
+
+    const topAction = document.querySelector('[data-picker-top-action]') as HTMLElement;
+    expect(topAction).toBeInTheDocument();
+    const btn = within(topAction).getByRole('button', { name: '自动选择' });
+    expect(btn).toHaveAttribute('aria-current', 'true');
+    await user.click(btn);
+    expect(onAutoSelect).toHaveBeenCalledOnce();
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
+  });
+
   it('supports Ctrl+1..4 quick selection while open and triggers provider settings from left rail', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();

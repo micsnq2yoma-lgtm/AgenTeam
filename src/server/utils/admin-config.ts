@@ -74,6 +74,7 @@ import type { SessionMetadata } from '../types/session';
 import { coerceReasoningEffortSettingForRuntime, resolveProviderDefaultReasoningEffort } from '../../shared/reasoningEffort';
 import { ensureDirSync } from './fs-utils';
 import { withFileLock, FileBusyError } from './file-lock';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
 import {
   getInheritedDefaultModel,
   hasProviderRouteCredential,
@@ -1888,14 +1889,34 @@ export function resolveWorkspaceConfig(
   const boundRuntime = sessionMeta?.runtimeBinding
     ? runtimeTypeForBinding(sessionMeta.runtimeBinding)
     : undefined;
+  const projectProviderId = sessionMeta ? undefined : project?.providerId;
+  const projectModel = sessionMeta ? undefined : project?.model;
+  const inheritedAntigravityDefault =
+    !sessionMeta &&
+    !boundRuntime &&
+    !agentUsesRuntimeBackedProvider &&
+    (!agent?.runtime || agent.runtime === 'builtin')
+      ? (() => {
+          const candidate = getInheritedDefaultModel(
+            config.defaultModelSelection,
+            agent?.model as string | undefined,
+            projectModel,
+          );
+          return candidate?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+            ? candidate
+            : undefined;
+        })()
+      : undefined;
   const resolvedRuntime: RuntimeType =
     boundRuntime ??
     (agentUsesRuntimeBackedProvider && !sessionMeta?.runtime
       ? 'codex'
-      : normalizeRuntime(
-          (sessionMeta?.runtime as string | undefined) ??
-            (agent?.runtime as string | undefined),
-        ));
+      : inheritedAntigravityDefault
+        ? 'antigravity'
+        : normalizeRuntime(
+            (sessionMeta?.runtime as string | undefined) ??
+              (agent?.runtime as string | undefined),
+          ));
   const agentRuntimeConfig = agent?.runtimeConfig as
     | {
         source?: string;
@@ -1919,7 +1940,9 @@ export function resolveWorkspaceConfig(
             'system-cli')
           : agentUsesRuntimeBackedProvider
             ? 'managed-provider'
-            : (agentRuntimeConfig?.source ?? 'system-cli');
+            : inheritedAntigravityDefault
+              ? 'system-cli'
+              : (agentRuntimeConfig?.source ?? 'system-cli');
   const usesManagedCodexExecution =
     resolvedRuntime === 'codex' && resolvedRuntimeSource === 'managed-provider';
 
@@ -1930,8 +1953,6 @@ export function resolveWorkspaceConfig(
   let providerId: string | undefined;
   const usesIntegratedProvider =
     resolvedRuntime === 'builtin';
-  const projectProviderId = sessionMeta ? undefined : project?.providerId;
-  const projectModel = sessionMeta ? undefined : project?.model;
   const defaultModel = !sessionMeta && usesIntegratedProvider
     ? getInheritedDefaultModel(config.defaultModelSelection, agent?.model, projectModel)
     : undefined;
@@ -2024,7 +2045,7 @@ export function resolveWorkspaceConfig(
             (usesManagedCodexExecution
               ? (config.providerPrimaryModels as Record<string, string> | undefined)?.[CODEX_SUBSCRIPTION_PROVIDER_ID]
               : undefined))
-          : agentRuntimeConfig?.model));
+          : (agentRuntimeConfig?.model ?? inheritedAntigravityDefault?.model)));
   let model = coerceModelForRuntime(rawModel, resolvedRuntime);
   if (
     resolvedRuntime !== 'builtin' &&
