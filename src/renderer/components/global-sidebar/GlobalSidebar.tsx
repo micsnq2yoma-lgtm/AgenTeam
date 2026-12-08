@@ -521,7 +521,7 @@ export default memo(function GlobalSidebar({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const employees = useEmployees();
-  const previousProjectsCountRef = useRef(projects.length);
+  const previousEmployeeRefreshKeyRef = useRef(`${projects.length}:${activeTab?.id ?? ''}`);
 
   const refreshEmployees = useCallback(() => {
     void listEmployees()
@@ -534,10 +534,11 @@ export default memo(function GlobalSidebar({
   }, []);
 
   useEffect(() => {
-    if (previousProjectsCountRef.current === projects.length) return;
-    previousProjectsCountRef.current = projects.length;
+    const nextKey = `${projects.length}:${activeTab?.id ?? ''}`;
+    if (previousEmployeeRefreshKeyRef.current === nextKey) return;
+    previousEmployeeRefreshKeyRef.current = nextKey;
     void refreshEmployees();
-  }, [projects.length]);
+  }, [projects.length, activeTab?.id]);
 
   useEffect(() => {
     const handleTitleOrEmployeeChanged = (event: Event) => {

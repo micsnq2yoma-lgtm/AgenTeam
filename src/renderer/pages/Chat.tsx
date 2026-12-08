@@ -6765,6 +6765,10 @@ export default function Chat({
     sessionId: string;
     name: string;
   } | null>(null);
+  useEffect(() => {
+    if (!sessionId || isPendingSessionId(sessionId)) return;
+    void refreshEmployees();
+  }, [sessionId]);
   const activeEmployee = useMemo<EmployeeRecord | null>(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return null;
     const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
