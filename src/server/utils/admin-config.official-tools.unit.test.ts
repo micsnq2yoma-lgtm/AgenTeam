@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   IMAGE_UNDERSTANDING_TOOL_ID,
+  MAIL_TOOL_ID,
   SPEECH_RECOGNITION_TOOL_ID,
   type OfficialToolId,
 } from '../../shared/official-tools';
 import {
+  getDefaultEnabledOfficialToolIdsForWorkspace,
   getEffectiveOfficialToolIdsForSession,
   isImageUnderstandingToolCallable,
   listImageUnderstandingModelOptions,
@@ -285,5 +287,174 @@ describe('official image understanding availability', () => {
       ENABLED_OFFICIAL_TOOLS,
       verifiedConfig,
     )).toEqual(ENABLED_OFFICIAL_TOOLS);
+  });
+});
+
+describe('plugins hub global + team override official tool resolution', () => {
+  function withWorkspaceFiles(
+    fn: (workspacePath: string) => void,
+    options: {
+      projects?: unknown[];
+    } = {},
+  ): void {
+    const previousHome = process.env.HOME;
+    const previousUserProfile = process.env.USERPROFILE;
+    const tempHome = mkdtempSync(join(tmpdir(), 'agenteam-official-tools-'));
+    const agenteamDir = join(tempHome, '.agenteam');
+    const workspacePath = join(agenteamDir, 'projects', 'butler-team');
+    mkdirSync(workspacePath, { recursive: true });
+    writeFileSync(
+      join(agenteamDir, 'projects.json'),
+      JSON.stringify(
+        options.projects ?? [
+          {
+            id: 'proj-butler',
+            name: '日常项目',
+            displayName: '管家团队',
+            path: workspacePath,
+            agentId: 'agent-butler',
+          },
+        ],
+      ),
+    );
+    try {
+      process.env.HOME = tempHome;
+      process.env.USERPROFILE = tempHome;
+      fn(workspacePath);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = previousUserProfile;
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  }
+
+  it('inherits globally enabled mail when team follows global (even with empty legacy enabledOfficialToolIds)', () => {
+    withWorkspaceFiles((workspacePath) => {
+      const config: AdminAppConfig = {
+        enabledOfficialToolIds: [MAIL_TOOL_ID],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            enabledOfficialToolIds: [],
+          },
+        ],
+      };
+
+      expect(getDefaultEnabledOfficialToolIdsForWorkspace(workspacePath, config)).toEqual([MAIL_TOOL_ID]);
+    });
+  });
+
+  it('honors team explicit pluginOverrides.enabled for mail even when agent.enabledOfficialToolIds is unset or global is off', () => {
+    withWorkspaceFiles((workspacePath) => {
+      const configGlobalOn: AdminAppConfig = {
+        enabledOfficialToolIds: [MAIL_TOOL_ID],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            pluginOverrides: { enabled: [MAIL_TOOL_ID] },
+          },
+        ],
+      };
+      expect(getDefaultEnabledOfficialToolIdsForWorkspace(workspacePath, configGlobalOn)).toEqual([MAIL_TOOL_ID]);
+
+      const configGlobalOff: AdminAppConfig = {
+        enabledOfficialToolIds: [],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            pluginOverrides: { enabled: [MAIL_TOOL_ID] },
+          },
+        ],
+      };
+      expect(getDefaultEnabledOfficialToolIdsForWorkspace(workspacePath, configGlobalOff)).toEqual([MAIL_TOOL_ID]);
+    });
+  });
+
+  it('immediately grants mail to an existing frozen session once enabled in Plugins Hub, and revokes when team explicitly disables it', () => {
+    withWorkspaceFiles((workspacePath) => {
+      const frozenSessionMeta = {
+        id: 'session-butler-1',
+        agentDir: workspacePath,
+        title: '管家负责人',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        lastActiveAt: '2026-12-08T12:00:00.000Z',
+        configSnapshotAt: '2026-12-08T10:00:00.000Z',
+        enabledOfficialToolIds: [] as OfficialToolId[],
+      };
+
+      const enabledConfig: AdminAppConfig = {
+        enabledOfficialToolIds: [MAIL_TOOL_ID],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            pluginOverrides: { enabled: [MAIL_TOOL_ID] },
+          },
+        ],
+      };
+      expect(
+        getEffectiveOfficialToolIdsForSession(workspacePath, frozenSessionMeta, undefined, enabledConfig),
+      ).toEqual([MAIL_TOOL_ID]);
+
+      const disabledConfig: AdminAppConfig = {
+        enabledOfficialToolIds: [MAIL_TOOL_ID],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            pluginOverrides: { disabled: [MAIL_TOOL_ID] },
+          },
+        ],
+      };
+      expect(
+        getEffectiveOfficialToolIdsForSession(
+          workspacePath,
+          { ...frozenSessionMeta, enabledOfficialToolIds: [MAIL_TOOL_ID] },
+          undefined,
+          disabledConfig,
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  it('applies the same team feature override semantics to speech and vision official tools', () => {
+    withWorkspaceFiles((workspacePath) => {
+      const config = apiVisionConfig({
+        enabledOfficialToolIds: [SPEECH_RECOGNITION_TOOL_ID],
+        agents: [
+          {
+            id: 'agent-butler',
+            name: '管家团队',
+            enabled: true,
+            workspacePath,
+            pluginOverrides: {
+              features: {
+                'agenteam.vision': true,
+                'agenteam.speech': false,
+              },
+            },
+          },
+        ],
+      });
+
+      expect(getDefaultEnabledOfficialToolIdsForWorkspace(workspacePath, config)).toEqual([
+        IMAGE_UNDERSTANDING_TOOL_ID,
+      ]);
+    });
   });
 });

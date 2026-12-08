@@ -13,6 +13,7 @@ import {
   OFFICIAL_PLUGIN_SPECS,
   isPluginSupportedOnPlatform,
   normalizeAgentPluginOverrides,
+  officialToolIdForUnifiedPlugin,
   resolveEffectivePluginEnabled,
   resolveFeatureOverride,
   resolvePluginOverrideState,
@@ -675,7 +676,7 @@ export function listLiveUnifiedPlugins(options?: {
     disabledGlobalSkills,
     hubInstalledSkillNames,
     enabledMcpServerIds,
-    enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds ?? adminConfig.enabledOfficialToolIds,
+    enabledOfficialToolIds: adminConfig.enabledOfficialToolIds,
     configuredOfficialFeatures: {
       mail: hasEnabledMailAccount,
     },
@@ -803,6 +804,13 @@ export async function mutateLiveUnifiedPlugin(
         disabled: [...nextDisabled],
         features: nextFeatures,
       });
+      const officialToolId = officialToolIdForUnifiedPlugin(pluginId, featureId);
+      if (officialToolId && Array.isArray(agent.enabledOfficialToolIds)) {
+        const synced = new Set(normalizeOfficialToolIds(agent.enabledOfficialToolIds));
+        if (req.enabled) synced.add(officialToolId);
+        else synced.delete(officialToolId);
+        agent.enabledOfficialToolIds = [...synced];
+      }
       agents[idx] = agent;
       return { ...cfg, agents };
     });

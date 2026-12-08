@@ -234,6 +234,10 @@ import {
   normalizeOfficialToolIds,
   type OfficialToolId,
 } from '../../shared/official-tools';
+import {
+  resolveOfficialToolOverrideState,
+  resolveWorkspaceOfficialToolIds,
+} from '../../shared/unifiedPlugin';
 import { isSupportedLocale } from '../../shared/i18n';
 import { workspacePathsEqual } from '../../shared/workspacePath';
 import type { MainWindowPresentation } from '@/utils/mainWindowPresentation';
@@ -3064,12 +3068,11 @@ export default function Chat({
     string[]
   >(currentAgent?.enabledPluginIds ?? currentProject?.enabledPluginIds ?? []);
   const [workspaceOfficialToolEnabled, setWorkspaceOfficialToolEnabled] =
-    useState<OfficialToolId[]>(
-      normalizeOfficialToolIds(
-        currentAgent?.enabledOfficialToolIds ??
-          currentProject?.enabledOfficialToolIds ??
-          [],
-      ),
+    useState<OfficialToolId[]>(() =>
+      resolveWorkspaceOfficialToolIds({
+        globalEnabledToolIds: config.enabledOfficialToolIds,
+        agentOverrides: currentAgent?.pluginOverrides,
+      }),
     );
   const [availableKnowledgeBases, setAvailableKnowledgeBases] = useState<
     KnowledgeBaseRecord[]
@@ -3368,13 +3371,15 @@ export default function Chat({
 
   useEffect(() => {
     if (sessionMeta?.configSnapshotAt) return;
-    const next =
-      currentAgent?.enabledOfficialToolIds ??
-      currentProject?.enabledOfficialToolIds;
-    if (next) setWorkspaceOfficialToolEnabled(normalizeOfficialToolIds(next));
+    setWorkspaceOfficialToolEnabled(
+      resolveWorkspaceOfficialToolIds({
+        globalEnabledToolIds: config.enabledOfficialToolIds,
+        agentOverrides: currentAgent?.pluginOverrides,
+      }),
+    );
   }, [
-    currentAgent?.enabledOfficialToolIds,
-    currentProject?.enabledOfficialToolIds,
+    config.enabledOfficialToolIds,
+    currentAgent?.pluginOverrides,
     sessionMeta?.configSnapshotAt,
   ]);
 
@@ -3948,14 +3953,21 @@ export default function Chat({
         currentAgent?.enabledPluginIds ??
         currentProject?.enabledPluginIds ??
         []);
-    const officialTools = snapshotOwnsConfig
-      ? (sessionMeta.enabledOfficialToolIds ?? [])
-      : normalizeOfficialToolIds(
-          sessionMeta.enabledOfficialToolIds ??
-            currentAgent?.enabledOfficialToolIds ??
-            currentProject?.enabledOfficialToolIds ??
-            [],
-        );
+    const workspaceOfficialToolDefaults = resolveWorkspaceOfficialToolIds({
+      globalEnabledToolIds: config.enabledOfficialToolIds,
+      agentOverrides: currentAgent?.pluginOverrides,
+    });
+    const sessionOfficialTools = normalizeOfficialToolIds(
+      sessionMeta.enabledOfficialToolIds ?? [],
+    ).filter(
+      (id) =>
+        resolveOfficialToolOverrideState(id, currentAgent?.pluginOverrides) !==
+        'disabled',
+    );
+    const officialTools = normalizeOfficialToolIds([
+      ...sessionOfficialTools,
+      ...workspaceOfficialToolDefaults,
+    ]);
     // #324 — snapshot effort wins over agent default; a persisted 'default'
     // is meaningful (session explicitly reverted) and flows through as-is.
     // UNCONDITIONAL set (`?? 'default'`, unlike model's `if (model)`): effort's

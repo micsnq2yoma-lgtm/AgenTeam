@@ -41,7 +41,7 @@ agenteam mail draft-reply --account <name> --uid <n> --uid-validity <v> --body-f
 
 ## 错误恢复
 
-- `MAIL_TOOL_DISABLED`：请用户在插件中心或团队设置中为当前团队开启「邮箱」工具，然后新开对话。
+- `MAIL_TOOL_DISABLED`：请用户在「插件中心 → 邮箱连接器」开启插件（全局或当前团队），开启后当前对话即可直接重试。
 - `auth_failed` / `credential_invalid`：请用户到「插件中心 → 邮箱连接器」测试连接或重新授权；Gmail 的 Google 授权约 7 天失效。
 - `imap_disabled`：请用户在邮箱网页设置里开启 IMAP。
 - `message_not_found`：邮件已删除或文件夹被重新编号，重新 `search` 后用新的 `uid` 与 `uidValidity`。

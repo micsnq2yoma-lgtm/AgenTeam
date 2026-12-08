@@ -4,8 +4,10 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
   normalizeAgentPluginOverrides,
+  officialToolIdForUnifiedPlugin,
   type UnifiedPluginView,
 } from '../../shared/unifiedPlugin';
+import { normalizeOfficialToolIds } from '../../shared/official-tools';
 
 export interface UnifiedPluginListResponse {
   success: boolean;
@@ -86,6 +88,13 @@ export async function clearProjectPluginOverride(
     });
     agent.pluginOverrides =
       Object.keys(normalized).length > 0 ? normalized : undefined;
+    const officialToolId = officialToolIdForUnifiedPlugin(pluginId);
+    if (officialToolId && Array.isArray(agent.enabledOfficialToolIds)) {
+      const remaining = normalizeOfficialToolIds(agent.enabledOfficialToolIds).filter(
+        (id) => id !== officialToolId,
+      );
+      agent.enabledOfficialToolIds = remaining.length > 0 ? remaining : undefined;
+    }
     agents[idx] = agent;
     return { ...cfg, agents };
   });

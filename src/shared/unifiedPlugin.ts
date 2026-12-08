@@ -13,6 +13,12 @@
 
 export type PluginPlatform = 'win32' | 'darwin' | 'linux';
 
+import {
+  OFFICIAL_TOOLS,
+  normalizeOfficialToolIds,
+  type OfficialToolId,
+} from './official-tools';
+
 export type PluginCategory = 'system' | 'official' | 'community' | 'custom';
 
 export type PluginOrigin =
@@ -356,4 +362,70 @@ export function resolveFeatureOverride(
   if (typeof overrides.features[prefixed] === 'boolean') return overrides.features[prefixed];
   if (typeof overrides.features[featureId] === 'boolean') return overrides.features[featureId];
   return undefined;
+}
+
+/**
+ * Resolve the official CLI tool ID backed by a unified plugin or AgenTeam
+ * optional feature (e.g. `mail` -> `'mail'`, `agenteam.vision` -> `'image-understanding'`).
+ */
+export function officialToolIdForUnifiedPlugin(
+  pluginId: string,
+  featureId?: string | null,
+): OfficialToolId | undefined {
+  if (pluginId === AGENTEAM_SYSTEM_PLUGIN_ID && featureId) {
+    const featureSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.id === featureId);
+    return featureSpec?.officialToolId;
+  }
+  const officialSpec = OFFICIAL_PLUGIN_SPECS.find((spec) => spec.id === pluginId);
+  return officialSpec?.officialToolId;
+}
+
+/**
+ * Resolve the explicit team-level override (`'enabled' | 'disabled' | null`) for an
+ * official CLI tool from `agent.pluginOverrides`.
+ */
+export function resolveOfficialToolOverrideState(
+  toolId: OfficialToolId,
+  overrides: AgentPluginOverrides | undefined | null,
+): 'enabled' | 'disabled' | null {
+  if (!overrides) return null;
+  const officialSpec = OFFICIAL_PLUGIN_SPECS.find((spec) => spec.officialToolId === toolId);
+  if (officialSpec) {
+    return resolvePluginOverrideState(officialSpec.id, overrides);
+  }
+  const featureSpec = AGENTEAM_OPTIONAL_FEATURE_SPECS.find((spec) => spec.officialToolId === toolId);
+  if (featureSpec) {
+    const featureOverride = resolveFeatureOverride(featureSpec.id, overrides);
+    if (featureOverride === true) return 'enabled';
+    if (featureOverride === false) return 'disabled';
+  }
+  return null;
+}
+
+/**
+ * Single source of truth for workspace/team effective official CLI tool IDs.
+ * Follows the Plugins Hub "Global SSOT + Team Override (inherit / enabled / disabled)"
+ * model:
+ * - Team explicit `enabled` enables the tool for this team.
+ * - Team explicit `disabled` disables the tool for this team even when globally on.
+ * - Team `inherit` (`null`) follows `globalEnabledToolIds` directly (never blocked
+ *   by stale/empty legacy `enabledOfficialToolIds: []` arrays).
+ */
+export function resolveWorkspaceOfficialToolIds(options: {
+  globalEnabledToolIds?: readonly OfficialToolId[] | null;
+  agentOverrides?: AgentPluginOverrides | null;
+}): OfficialToolId[] {
+  const globalSet = new Set(normalizeOfficialToolIds(options.globalEnabledToolIds));
+  const result: OfficialToolId[] = [];
+  for (const tool of OFFICIAL_TOOLS) {
+    const override = resolveOfficialToolOverrideState(tool.id, options.agentOverrides);
+    if (override === 'enabled') {
+      result.push(tool.id);
+    } else if (override === 'disabled') {
+      continue;
+    } else if (globalSet.has(tool.id)) {
+      result.push(tool.id);
+    }
+  }
+  return result;
 }
