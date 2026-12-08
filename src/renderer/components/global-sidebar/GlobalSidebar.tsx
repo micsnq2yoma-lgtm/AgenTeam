@@ -45,11 +45,6 @@ import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
 import { APP_SHELL_POPOVER_CHROME } from '@/components/global-sidebar/appShellPopoverChrome';
-import {
-  SIDEBAR_FOOTER_TOOLBAR_ACTIVE,
-  SIDEBAR_FOOTER_TOOLBAR_BASE,
-  SIDEBAR_FOOTER_TOOLBAR_IDLE,
-} from '@/components/global-sidebar/footerToolbarStyles';
 import OverlayBackdrop from '@/components/OverlayBackdrop';
 import SessionStatsModal from '@/components/SessionStatsModal';
 import SessionContextMenu from '@/components/SessionContextMenu';
@@ -121,6 +116,7 @@ import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
 import { getFullSessionDisplayText } from '@/utils/sessionDisplay';
 import { copyPlainText } from '@/utils/clipboard';
 import { OverflowNameTooltip } from '@/components/workspace-tree/OverflowNameTooltip';
+import SidebarPluginIconStack from './SidebarPluginIconStack';
 import AccountEntry from '@/features/account/AccountEntry';
 
 const loadHistorySearchOverlayContent = () => import('@/components/HistorySearchOverlayContent');
@@ -1433,13 +1429,16 @@ export default memo(function GlobalSidebar({
           data-global-sidebar-footer-actions
         >
           <div
-            className={`global-sidebar-account-row flex ${expanded ? 'w-full items-center gap-1.5' : 'flex-col items-start gap-1'}`}
+            className={expanded
+              ? 'global-sidebar-account-row sidebar-dynamic-island flex h-11 w-full items-center gap-1 rounded-full p-1'
+              : 'global-sidebar-account-row flex flex-col items-start gap-1'}
             data-global-sidebar-account-row
+            data-global-sidebar-dynamic-island={expanded ? '' : undefined}
           >
             <div className={expanded ? 'order-1 flex shrink-0 items-center' : 'order-3 flex w-10'}>
               <AccountEntry
                 expanded={false}
-                appearance={expanded ? 'toolbar' : 'default'}
+                appearance={expanded ? 'island' : 'default'}
                 onOpenSurface={() => {
                   closeFlyout();
                 }}
@@ -1457,12 +1456,9 @@ export default memo(function GlobalSidebar({
                   onClick={() => onOpenCapabilities()}
                   aria-current={activeView === 'capabilities' || activeView === 'bots' ? 'page' : undefined}
                   aria-label={t('globalSidebar.capabilities')}
+                  data-island-active={expanded && (activeView === 'capabilities' || activeView === 'bots') ? 'true' : undefined}
                   className={expanded
-                    ? `global-sidebar-row relative flex min-w-0 flex-1 items-center justify-center gap-1.5 px-2.5 text-sm font-medium ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
-                        activeView === 'capabilities' || activeView === 'bots'
-                          ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE
-                          : SIDEBAR_FOOTER_TOOLBAR_IDLE
-                      }`
+                    ? 'sidebar-island-plugins global-sidebar-row relative inline-flex h-[34px] min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-9 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'capabilities' || activeView === 'bots'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
@@ -1473,8 +1469,8 @@ export default memo(function GlobalSidebar({
                 >
                   {expanded ? (
                     <>
-                      <CapabilitiesIcon className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{t('globalSidebar.capabilities')}</span>
+                      <SidebarPluginIconStack />
+                      <span className="sidebar-island-plugin-label truncate">{t('globalSidebar.capabilities')}</span>
                     </>
                   ) : (
                     <CapabilitiesIcon className="h-4 w-4" />
@@ -1493,12 +1489,9 @@ export default memo(function GlobalSidebar({
                   onClick={() => onOpenSettings()}
                   aria-current={activeView === 'settings' ? 'page' : undefined}
                   aria-label={t('globalSidebar.settings')}
+                  data-island-active={expanded && activeView === 'settings' ? 'true' : undefined}
                   className={expanded
-                    ? `global-sidebar-row relative flex w-8 shrink-0 items-center justify-center text-sm font-medium ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
-                        activeView === 'settings'
-                          ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE
-                          : SIDEBAR_FOOTER_TOOLBAR_IDLE
-                      }`
+                    ? 'sidebar-island-settings global-sidebar-row relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]'
                     : `global-sidebar-row relative flex h-8 w-10 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         activeView === 'settings'
                           ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
@@ -1507,7 +1500,7 @@ export default memo(function GlobalSidebar({
                   data-global-sidebar-settings-trigger
                   data-global-sidebar-footer-button={expanded ? '' : undefined}
                 >
-                  <SettingsIcon className="h-4 w-4" />
+                  <SettingsIcon className={expanded ? 'sidebar-island-settings-icon h-4 w-4' : 'h-4 w-4'} />
                 </button>
               </Tip>
             </div>

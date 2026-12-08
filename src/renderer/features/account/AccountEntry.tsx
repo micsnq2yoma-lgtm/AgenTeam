@@ -35,7 +35,7 @@ export default function AccountEntry({
   onOpenSurface,
 }: {
   expanded: boolean;
-  appearance?: 'default' | 'toolbar';
+  appearance?: 'default' | 'toolbar' | 'island';
   onOpenSurface?: () => void;
 }) {
   const { t } = useTranslation('settings');
@@ -130,9 +130,11 @@ export default function AccountEntry({
   };
 
   const isToolbar = appearance === 'toolbar';
+  const isIsland = appearance === 'island';
+  const isCompactFooter = isToolbar || isIsland;
   const isOpen = signedIn ? menuOpen : loginOpen;
-  const avatarSize = isToolbar ? 20 : expanded ? 28 : 22;
-  const avatarGlyph = isToolbar ? (
+  const avatarSize = isCompactFooter ? 20 : expanded ? 28 : 22;
+  const avatarGlyph = isCompactFooter ? (
     signedIn ? (
       <AccountAvatar name={name} url={avatarUrl} size={avatarSize} />
     ) : initialLoading ? (
@@ -164,19 +166,23 @@ export default function AccountEntry({
     </span>
   );
 
-  const triggerClassName = isToolbar
-    ? `global-sidebar-row relative flex w-8 shrink-0 items-center justify-center ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
-        isOpen ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE : SIDEBAR_FOOTER_TOOLBAR_IDLE
-      } ${needsRelogin && !isOpen ? 'text-[var(--warning)]' : ''} disabled:cursor-wait`
-    : `global-sidebar-row relative flex items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait ${
-        expanded
-          ? 'h-10 w-full min-w-0 gap-2.5 px-2'
-          : 'h-8 w-10 justify-center'
-      } ${
-        isOpen
-          ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
-          : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
-      }`;
+  const triggerClassName = isIsland
+    ? `sidebar-island-account global-sidebar-row relative inline-flex h-[34px] shrink-0 items-center overflow-hidden rounded-full px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+        needsRelogin && !isOpen ? 'text-[var(--warning)]' : ''
+      } disabled:cursor-wait`
+    : isToolbar
+      ? `global-sidebar-row relative flex w-8 shrink-0 items-center justify-center ${SIDEBAR_FOOTER_TOOLBAR_BASE} ${
+          isOpen ? SIDEBAR_FOOTER_TOOLBAR_ACTIVE : SIDEBAR_FOOTER_TOOLBAR_IDLE
+        } ${needsRelogin && !isOpen ? 'text-[var(--warning)]' : ''} disabled:cursor-wait`
+      : `global-sidebar-row relative flex items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-wait ${
+          expanded
+            ? 'h-10 w-full min-w-0 gap-2.5 px-2'
+            : 'h-8 w-10 justify-center'
+        } ${
+          isOpen
+            ? 'bg-[var(--paper-inset)] text-[var(--ink)]'
+            : 'text-[var(--ink-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]'
+        }`;
 
   const triggerButton = (
     <button
@@ -190,7 +196,8 @@ export default function AccountEntry({
       title={expanded && needsRelogin ? t('account.needsReloginHint') : undefined}
       className={triggerClassName}
       data-global-account-trigger
-      data-global-sidebar-footer-button={isToolbar ? '' : undefined}
+      data-global-sidebar-footer-button={isCompactFooter ? '' : undefined}
+      data-island-open={isIsland && isOpen ? 'true' : undefined}
     >
       <span className="relative flex shrink-0 items-center justify-center">
         {avatarGlyph}
@@ -201,7 +208,15 @@ export default function AccountEntry({
           />
         )}
       </span>
-      {expanded && !isToolbar && (
+      {isIsland && (
+        <span
+          className="sidebar-island-account-label text-xs font-semibold"
+          data-global-account-scroll-label
+        >
+          {primaryLabel}
+        </span>
+      )}
+      {expanded && !isCompactFooter && (
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium leading-tight text-[var(--ink)]">
             {primaryLabel}
@@ -224,9 +239,9 @@ export default function AccountEntry({
     <>
       <Tip
         label={needsRelogin ? t('account.needsReloginHint') : primaryLabel}
-        position={isToolbar ? 'top' : 'right'}
-        disabled={(!isToolbar && expanded) || menuOpen || loginOpen}
-        className={isToolbar ? 'flex' : expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
+        position={isCompactFooter ? 'top' : 'right'}
+        disabled={isIsland || (!isCompactFooter && expanded) || menuOpen || loginOpen}
+        className={isCompactFooter ? 'flex' : expanded ? 'flex min-w-0 flex-1' : 'flex w-10'}
       >
         {triggerButton}
       </Tip>
@@ -234,7 +249,7 @@ export default function AccountEntry({
         open={menuOpen && signedIn}
         onClose={closeMenu}
         anchorRef={triggerRef}
-        placement={expanded || isToolbar ? 'top-start' : 'right-end'}
+        placement={expanded || isCompactFooter ? 'top-start' : 'right-end'}
         offset={8}
         zIndex={200}
         className={`${APP_SHELL_POPOVER_CHROME} w-[280px] max-w-[calc(100vw-16px)] p-2`}
