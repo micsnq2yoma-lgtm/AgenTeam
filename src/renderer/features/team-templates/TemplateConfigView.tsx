@@ -11,7 +11,10 @@ import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
-import { GroupedModelList, providerModelGroups, type ModelListGroup } from '@/components/GroupedModelList';
+import {
+  ChatModelPickerPopover,
+  type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -29,7 +32,8 @@ import {
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { Popover } from '@/components/ui/Popover';
 import { isProviderAvailable } from '@/config/configService';
-import type { Provider, ProviderVerifyStatus } from '@/config/types';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
+import { REASONING_EFFORT_DESCRIPTIONS } from '../../../shared/reasoningEffort';
 import {
   ANTIGRAVITY_INSTALL_DOCS_URL,
   filterVisibleProvidersForModelMenu,
@@ -150,6 +154,7 @@ function MemberModelPicker({
   codexCliCatalog,
   disabled,
   onSelect,
+  onReasoningEffortChange,
   onOpenChange,
 }: {
   member: TemplateMemberDraft;
@@ -159,6 +164,7 @@ function MemberModelPicker({
   codexCliCatalog?: TemplateExternalCliCatalog;
   disabled: boolean;
   onSelect: (selection: { runtime: string; providerId: string; model: string }) => void;
+  onReasoningEffortChange: (effort: TemplateReasoningEffort) => void;
   onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useTranslation('launcher');
@@ -222,12 +228,33 @@ function MemberModelPicker({
     t,
   ]);
 
-  const groups = useMemo<ModelListGroup[]>(() => {
-    const list: ModelListGroup[] = providerModelGroups(availableProviders, (providerId, model) => {
-      const provider = availableProviders.find((p) => p.id === providerId);
+  const groups = useMemo<ModelPickerGroup[]>(() => {
+    const effortChoices = [...TEMPLATE_REASONING_EFFORTS];
+    const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
-      onSelect({ runtime, providerId, model });
-      setOpen(false);
+      const iconVendorHint =
+        provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+          ? 'openai'
+          : (provider.models[0]?.model || provider.vendor || provider.id);
+      return {
+        id: provider.id,
+        name: provider.name,
+        iconVendorHint,
+        iconVendorName: provider.name,
+        models: provider.models.map((m) => ({
+          id: m.model,
+          name: m.modelName || m.model,
+          groupId: provider.id,
+          groupName: provider.name,
+          modalities: m.inputModalities,
+          effortChoices,
+          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+          select: () => {
+            onSelect({ runtime, providerId: provider.id, model: m.model });
+            setOpen(false);
+          },
+        })),
+      };
     });
 
     if (antigravityCatalog && antigravityCatalog.readiness !== 'not_installed') {
@@ -235,10 +262,11 @@ function MemberModelPicker({
         list.push({
           id: ANTIGRAVITY_CLI_PROVIDER_ID,
           name: 'Antigravity',
-          collapsible: false,
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
           models: [],
-          headerAction: (
-            <>
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
               <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--warning)]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
                 {tChat('input.antigravityStatus.needsUpdate')}
@@ -258,13 +286,15 @@ function MemberModelPicker({
               >
                 {tChat('input.antigravityStatus.updateAction')}
               </button>
-            </>
+            </div>
           ),
         });
       } else if (antigravityCatalog.readiness === 'auth_required') {
         list.push({
           id: ANTIGRAVITY_CLI_PROVIDER_ID,
           name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
           models: [],
           badge: (
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
@@ -299,6 +329,8 @@ function MemberModelPicker({
         list.push({
           id: ANTIGRAVITY_CLI_PROVIDER_ID,
           name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: Boolean(agyError),
           notice: agyError ? (
             <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
               <span>{tChat('input.runtimeModelCatalogFailed')}</span>
@@ -324,6 +356,10 @@ function MemberModelPicker({
           models: normalizedAgyModels.map((model) => ({
             id: model.value,
             name: model.displayName,
+            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+            groupName: 'Antigravity',
+            effortChoices,
+            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
             select: () => {
               onSelect({
                 runtime: 'antigravity',
@@ -341,9 +377,14 @@ function MemberModelPicker({
       list.push({
         id: CLAUDE_CODE_CLI_PROVIDER_ID,
         name: 'Claude Code',
+        iconVendorHint: 'claude',
         models: CLAUDE_CODE_SELECTABLE_MODELS.map((model) => ({
           id: model.value,
           name: model.displayName,
+          groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
+          groupName: 'Claude Code',
+          effortChoices,
+          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
           select: () => {
             onSelect({
               runtime: 'claude-code',
@@ -364,6 +405,8 @@ function MemberModelPicker({
         list.push({
           id: SYSTEM_CODEX_PROVIDER_ID,
           name: 'Codex CLI',
+          iconVendorHint: 'openai',
+          hasWarning: Boolean(codexError),
           notice: codexError ? (
             <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
               <span>{tChat('input.runtimeModelCatalogFailed')}</span>
@@ -389,6 +432,10 @@ function MemberModelPicker({
           models: codexCliModels.map((model) => ({
             id: model.value,
             name: model.displayName || model.value,
+            groupId: SYSTEM_CODEX_PROVIDER_ID,
+            groupName: 'Codex CLI',
+            effortChoices,
+            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
             select: () => {
               onSelect({
                 runtime: 'codex',
@@ -431,16 +478,22 @@ function MemberModelPicker({
         ? findRuntimeModel(codexCliModels, member.model, 'codex')?.value ?? (member.model || undefined)
         : member.model || undefined;
 
+  const effortLabel = t(EFFORT_LABEL_KEYS[member.reasoningEffort]);
+
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
         disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="dialog"
         onClick={() => setOpen(!open)}
         aria-label={t('newAgentPanel.agenteamTemplates.config.modelAria', { name: member.name })}
         data-template-member-model-trigger={member.localId}
-        className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-2.5 text-left text-xs transition-colors hover:border-[var(--ink-subtle)] disabled:cursor-not-allowed disabled:opacity-60"
+        className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 text-left text-xs transition-colors hover:border-[var(--ink-subtle)] disabled:cursor-not-allowed disabled:opacity-60 ${
+          open ? 'bg-[var(--hover-bg)]' : 'bg-[var(--paper-elevated)] hover:bg-[var(--hover-bg)]'
+        }`}
       >
         {member.model ? (
           <ModelVendorIcon modelId={member.model} modelName={displayName} className="h-3.5 w-3.5 shrink-0" />
@@ -448,29 +501,31 @@ function MemberModelPicker({
         <span className={`min-w-0 flex-1 truncate ${member.model ? 'font-medium text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
           {displayName}
         </span>
+        <span className="shrink-0 text-xs text-[var(--ink-muted)]" data-template-member-effort-badge={member.localId}>
+          {effortLabel}
+        </span>
         <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      <Popover
+      <ChatModelPickerPopover
         open={open && !disabled}
         onClose={() => setOpen(false)}
         anchorRef={triggerRef}
         placement="bottom-start"
-        maxHeight="320px"
-        className="flex w-[280px] max-w-[calc(100vw-24px)] flex-col rounded-xl shadow-lg"
-      >
-        {groups.length === 0 ? (
-          <div className="px-3 py-2.5 text-xs text-[var(--ink-muted)]">
-            {t('newAgentPanel.agenteamTemplates.config.noModelsAvailable')}
-          </div>
-        ) : (
-          <GroupedModelList
-            groups={groups}
-            selectedGroupId={selectedGroupId}
-            selectedModelId={selectedModelId}
-            onDismiss={() => setOpen(false)}
-          />
-        )}
-      </Popover>
+        groups={groups}
+        selectedGroupId={selectedGroupId}
+        selectedModelId={selectedModelId}
+        reasoningEffort={member.reasoningEffort}
+        onReasoningEffortChange={(effort) => {
+          if (effort === 'low' || effort === 'medium' || effort === 'high') {
+            onReasoningEffortChange(effort);
+          } else if (effort === 'default') {
+            onReasoningEffortChange('medium');
+          }
+        }}
+        activeEffortChoices={[...TEMPLATE_REASONING_EFFORTS]}
+        activeEffortDescriptions={REASONING_EFFORT_DESCRIPTIONS}
+        activeModelDisplayName={displayName}
+      />
     </>
   );
 }
@@ -510,14 +565,6 @@ export default function TemplateConfigView({
       providers.filter((provider) => isProviderAvailable(provider, apiKeys, verifyStatus) && provider.models.length > 0),
     ),
     [apiKeys, providers, verifyStatus],
-  );
-
-  const effortOptions = useMemo<SelectOption[]>(
-    () => TEMPLATE_REASONING_EFFORTS.map((level) => ({
-      value: level,
-      label: t(EFFORT_LABEL_KEYS[level]),
-    })),
-    [t],
   );
 
   const permissionOptions = useMemo<SelectOption[]>(
@@ -734,17 +781,7 @@ export default function TemplateConfigView({
                       disabled={creating}
                       onOpenChange={onChildPopoverOpenChange}
                       onSelect={(selection) => updateMember(member.localId, selection)}
-                    />
-
-                    <CustomSelect
-                      value={member.reasoningEffort}
-                      options={effortOptions}
-                      onChange={(value) => updateMember(member.localId, { reasoningEffort: value as TemplateReasoningEffort })}
-                      disabled={creating}
-                      compact
-                      popoverMinWidth={112}
-                      ariaLabel={t('newAgentPanel.agenteamTemplates.config.effortAria', { name: member.name })}
-                      className="w-[76px] shrink-0"
+                      onReasoningEffortChange={(reasoningEffort) => updateMember(member.localId, { reasoningEffort })}
                     />
 
                     <CustomSelect

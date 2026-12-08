@@ -52,7 +52,7 @@ it.each(['feedback', 'settings'])('retains the draft and sends the chosen provid
     await user.click(screen.getByRole('button', { name: 'Second' }));
     if (surface === 'feedback') {
         fireEvent.mouseDown(input.closest('[data-overlay-backdrop]')!);
-        expect(screen.queryByRole('button', { expanded: true })).toBeNull();
+        expect(document.querySelector('[data-model-picker-panel]')).toBeNull();
         await user.click(trigger);
     }
     await user.keyboard('{Escape}');
@@ -60,7 +60,7 @@ it.each(['feedback', 'settings'])('retains the draft and sends the chosen provid
     expect(close).not.toHaveBeenCalled();
     expect(input).toHaveValue('draft');
     await user.click(trigger);
-    expect(screen.getByRole('button', { expanded: true })).toHaveTextContent('First');
+    expect(screen.getByRole('button', { name: 'First' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByRole('button', { name: 'Second' }));
     await user.click(screen.getByTitle('Shared'));
     expect(changed).toHaveBeenCalledExactlyOnceWith('Second', 'shared');

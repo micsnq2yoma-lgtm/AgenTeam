@@ -604,15 +604,18 @@ describe('NewAgentPanel AgenTeam templates', () => {
     fireEvent.click(removeButtons[removeButtons.length - 1]);
     expect(document.querySelectorAll('[data-template-member-card]')).toHaveLength(3);
 
-    // Switch lead model to Gemini 3 Pro via the GroupedModelList popover.
+    // Switch lead model to Gemini 3 Pro via the unified ChatModelPickerPopover.
     fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
     fireEvent.click(await screen.findByRole('button', { name: /Gemini 3 Pro/ }));
     expect(document.querySelector('[data-template-member-model-trigger="project-lead"]')).toHaveTextContent('Gemini 3 Pro');
 
-    // Change lead reasoning effort to High and permission to Full Access.
-    fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortAria', { name: '项目负责人' }) }));
-    fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.effortHigh') }));
+    // Change lead reasoning effort to High inside the same unified ChatModelPickerPopover.
+    fireEvent.click(document.querySelector('[data-template-member-model-trigger="project-lead"]')!);
+    const effortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
+    fireEvent.click(within(effortGroup).getByRole('button', { name: /^高/ }));
+    expect(document.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('高');
 
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }));
     fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionFullAccess') }));

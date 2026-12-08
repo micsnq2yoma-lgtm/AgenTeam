@@ -38,16 +38,17 @@ describe('Task Codex permissions', () => {
     expect(setPermissionMode).toHaveBeenCalledWith('suggest');
   });
 
-  it('focuses the flat CLI catalogue and returns to its trigger on Escape', async () => {
+  it('opens the unified ChatModelPickerPopover for external CLI and returns focus to its trigger on Escape', async () => {
     renderSource('system-cli');
     const trigger = screen.getByRole('button', { name: '跟随 Agent 当前模型' });
     fireEvent.click(trigger);
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeNull();
     const follow = screen.getByRole('button', { current: true });
-    await waitFor(() => expect(follow).toHaveFocus());
-    expect(screen.queryByRole('button', { expanded: false, name: /Codex/ })).toBeNull();
-    fireEvent.keyDown(follow, { key: 'Escape' });
-    expect(trigger).toHaveFocus();
+    expect(follow).toHaveTextContent('跟随 Agent 当前模型');
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    await waitFor(() => expect(trigger).toHaveFocus());
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.querySelector('[data-model-picker-panel]')).toBeNull();
   });
 
   it('offers the unified four presets for the external CLI', () => {
