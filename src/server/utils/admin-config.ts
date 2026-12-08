@@ -840,12 +840,20 @@ export function getDefaultEnabledOfficialToolIdsForWorkspace(
   if (!agentDir) return [];
   const c = config ?? loadConfig();
   const projects = loadProjects();
+  const matchingProjects = projects.filter(
+    (p) => typeof p.path === 'string' && workspacePathsEqual(p.path, agentDir),
+  );
+  const project =
+    matchingProjects.length === 1 ? matchingProjects[0] : undefined;
   const agent = findRuntimeAgentForWorkspace(c, projects, agentDir);
-  const configured = configuredOfficialToolSet(c);
-  return resolveWorkspaceOfficialToolIds({
-    globalEnabledToolIds: getGloballyEnabledOfficialToolIds(c),
-    agentOverrides: agent?.pluginOverrides,
-  }).filter((id) => configured.has(id));
+  if (agent) {
+    const configured = configuredOfficialToolSet(c);
+    return resolveWorkspaceOfficialToolIds({
+      globalEnabledToolIds: getGloballyEnabledOfficialToolIds(c),
+      agentOverrides: agent.pluginOverrides,
+    }).filter((id) => configured.has(id));
+  }
+  return filterEffectiveOfficialToolIds(c, project?.enabledOfficialToolIds);
 }
 
 export function getEffectiveOfficialToolIdsForSession(
