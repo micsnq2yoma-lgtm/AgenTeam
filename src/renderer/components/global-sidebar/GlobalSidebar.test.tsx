@@ -1708,10 +1708,10 @@ describe('GlobalSidebar rail flyout', () => {
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).toHaveClass('text-sm');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('text-xs');
     expect(screen.getByRole('img', { name: 'Telegram' })).toHaveClass('h-5', 'w-5', 'rounded-md');
-    expect(firstSession).toHaveClass('w-full');
+    expect(firstSession).toHaveClass('w-full', 'gap-1.5');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-date]')).toHaveClass('ml-auto');
     const dateText = firstSessionRow?.querySelector('[data-global-sidebar-session-date-text]');
-    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'w-[50px]');
+    expect(dateText).toHaveClass('inline-block', 'whitespace-nowrap', 'text-right', 'min-w-[38px]');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('absolute', 'justify-end');
     expect(firstSessionRow?.querySelector('[data-global-sidebar-session-action-overlay]')).toHaveClass('pointer-events-none');
     const sessionDate = firstSessionRow?.querySelector('[data-global-sidebar-session-date]');
@@ -2045,7 +2045,7 @@ describe('GlobalSidebar rail flyout', () => {
       'inline-block',
       'whitespace-nowrap',
       'text-right',
-      'w-[50px]',
+      'min-w-[38px]',
     );
 
     await act(async () => {

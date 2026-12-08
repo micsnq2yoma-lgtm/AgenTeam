@@ -2474,7 +2474,7 @@ function SessionRow({
         onClick={onOpen}
         aria-description={statusLabel}
         title={statusLabel}
-        className="flex h-full w-full min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
+        className="flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
       >
         <OverflowNameTooltip
           label={displayTitle}
@@ -2516,7 +2516,7 @@ function SessionRow({
           ) : (
             <span
               className={`inline-block whitespace-nowrap text-right ${
-                locale === 'zh-CN' ? 'w-[50px]' : 'w-[64px]'
+                locale === 'zh-CN' ? 'min-w-[38px]' : 'min-w-[56px]'
               }`}
               data-global-sidebar-session-date-text
             >
