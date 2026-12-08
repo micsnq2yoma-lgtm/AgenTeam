@@ -25,6 +25,8 @@ jobs:
   js:
     name: typecheck · lint · tests · build smoke
     runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
