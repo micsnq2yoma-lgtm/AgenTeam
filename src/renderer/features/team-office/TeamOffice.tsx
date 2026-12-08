@@ -22,7 +22,7 @@ import { Popover } from '@/components/ui/Popover';
 import type { SessionMetadata } from '@/api/sessionClient';
 import { normalizeTeamOfficeSkin, TEAM_OFFICE_SKIN_IDS, type Project, type TeamOfficeSkinId } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
-import { useEmployees } from '@/hooks/useEmployees';
+import { refreshEmployees, useEmployees } from '@/hooks/useEmployees';
 import { useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { useResolvedTheme } from '@/theme';
@@ -96,6 +96,10 @@ export default memo(function TeamOffice({
     () => collectArchivedEmployeeSessionIds(employees),
     [employees],
   );
+
+  useEffect(() => {
+    void refreshEmployees();
+  }, []);
 
   // Resting is time-based, so re-derive once a minute even without new data.
   const [now, setNow] = useState(() => Date.now());

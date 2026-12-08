@@ -74,9 +74,23 @@ export function parseGlobalSidebarPreference(value: unknown): GlobalSidebarPrefe
   };
 }
 
+const showAutomationCache = new WeakMap<object, boolean>();
+
+function resolveDefaultStorage(): Storage | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadGlobalSidebarPreference(storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): GlobalSidebarPreferenceV1 {
   try {
-    return readGlobalSidebarPreference(storage ?? window.localStorage);
+    const target = storage ?? window.localStorage;
+    const loaded = readGlobalSidebarPreference(target);
+    showAutomationCache.set(target, loaded.showAutomationSessions);
+    return loaded;
   } catch (error) {
     console.warn('[GlobalSidebar] Failed to read sidebar preference:', error);
     return { ...DEFAULT_GLOBAL_SIDEBAR_PREFERENCE };
@@ -142,7 +156,21 @@ function handleWindowStorageEvent(event: StorageEvent): void {
     || event.key === GLOBAL_SIDEBAR_PREFERENCE_KEY
     || (LEGACY_AUTOMATION_KEYS as readonly string[]).includes(event.key)
   ) {
+    const target = resolveDefaultStorage();
+    if (target) {
+      showAutomationCache.delete(target);
+      loadGlobalSidebarPreference(target);
+    }
     notifyShowAutomationListeners();
+  }
+}
+
+export function __resetShowAutomationSessionsForTest(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): void {
+  const target = storage ?? resolveDefaultStorage();
+  if (target) {
+    showAutomationCache.delete(target);
   }
 }
 
@@ -150,6 +178,7 @@ export function saveGlobalSidebarPreference(
   storage: Pick<Storage, 'setItem'>,
   preference: GlobalSidebarPreferenceV1,
 ): boolean {
+  showAutomationCache.set(storage, preference.showAutomationSessions);
   try {
     storage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify(preference));
     notifyShowAutomationListeners();
@@ -163,21 +192,30 @@ export function saveGlobalSidebarPreference(
 /**
  * Single source of truth for the global "show automation sessions" preference,
  * backed by `agenteam.globalSidebar.v1.showAutomationSessions`.
+ *
+ * Cached in memory so `useSyncExternalStore` snapshot reads are pure, O(1),
+ * and touch storage at most once (on first read or cross-window `storage` event).
  */
 export function getShowAutomationSessions(
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
 ): boolean {
-  if (!storage && typeof window === 'undefined') return false;
-  return loadGlobalSidebarPreference(storage).showAutomationSessions;
+  const target = storage ?? resolveDefaultStorage();
+  if (!target) return false;
+  const cached = showAutomationCache.get(target);
+  if (cached !== undefined) return cached;
+  const loaded = loadGlobalSidebarPreference(target).showAutomationSessions;
+  showAutomationCache.set(target, loaded);
+  return loaded;
 }
 
 export function setShowAutomationSessions(
   next: boolean,
   storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
 ): boolean {
-  const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  const target = storage ?? resolveDefaultStorage();
   if (!target) return false;
   const current = loadGlobalSidebarPreference(target);
+  showAutomationCache.set(target, next);
   if (current.showAutomationSessions === next) {
     notifyShowAutomationListeners();
     return true;

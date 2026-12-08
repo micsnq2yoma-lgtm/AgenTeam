@@ -102,6 +102,26 @@ describe('globalSidebarPreference', () => {
     expect(storage.values.has(LEGACY_CHAT_AUTOMATION_HISTORY_KEY)).toBe(false);
   });
 
+  it('caches showAutomationSessions after first read so repeated snapshot calls do not touch storage', () => {
+    const storage = memoryStorage({
+      [GLOBAL_SIDEBAR_PREFERENCE_KEY]: JSON.stringify({
+        ...DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+        showAutomationSessions: true,
+      }),
+    });
+
+    expect(getShowAutomationSessions(storage)).toBe(true);
+    const readsAfterInit = storage.getItem.mock.calls.length;
+    expect(readsAfterInit).toBeGreaterThan(0);
+
+    // Repeated snapshot reads must be pure and never touch storage again.
+    expect(getShowAutomationSessions(storage)).toBe(true);
+    expect(getShowAutomationSessions(storage)).toBe(true);
+    expect(getShowAutomationSessions(storage)).toBe(true);
+    expect(storage.getItem.mock.calls.length).toBe(readsAfterInit);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
   it('notifies subscribers when showAutomationSessions is updated or toggled', () => {
     const storage = memoryStorage();
     const listener = vi.fn();

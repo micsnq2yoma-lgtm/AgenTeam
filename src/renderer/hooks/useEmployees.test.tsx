@@ -16,6 +16,7 @@ vi.mock('@/utils/browserMock', () => ({
 
 import {
   __resetEmployeeStoreForTest,
+  createEmployee,
   refreshEmployees,
   resetEmployeeTurn,
   type EmployeeRecord,
@@ -83,7 +84,7 @@ describe('useEmployees shared store', () => {
     expect(screen.getByTestId('sub-b')).toHaveTextContent('emp-1:sess-2:[sess-1]');
   });
 
-  it('prevents a stale concurrent refresh from overwriting a newer refresh result', async () => {
+  it('prevents a stale concurrent refresh from overwriting a newer forced refresh result', async () => {
     let resolveFirst!: (value: EmployeeRecord[]) => void;
     let resolveSecond!: (value: EmployeeRecord[]) => void;
 
@@ -93,8 +94,8 @@ describe('useEmployees shared store', () => {
 
     render(<Subscriber label="sub" />);
 
-    // First refresh started by initial mount; now trigger a newer refresh before the first finishes.
-    const secondPromise = refreshEmployees();
+    // First refresh started by initial mount; now trigger a forced newer refresh before the first finishes.
+    const secondPromise = refreshEmployees({ force: true });
 
     await act(async () => {
       resolveSecond([makeEmployee({ activeSessionId: 'sess-newer', archivedSessionIds: ['sess-old'] })]);
@@ -110,5 +111,120 @@ describe('useEmployees shared store', () => {
     });
 
     expect(screen.getByTestId('sub')).toHaveTextContent('emp-1:sess-newer:[sess-old]');
+  });
+
+  it('reloads full list when a write happens while the initial load is still pending (R2)', async () => {
+    let resolveInitial!: (value: EmployeeRecord[]) => void;
+    let resolveFollowUp!: (value: EmployeeRecord[]) => void;
+
+    const existing = makeEmployee({ id: 'emp-existing', activeSessionId: 'sess-existing' });
+    const created = makeEmployee({ id: 'emp-new', activeSessionId: 'sess-new' });
+
+    mocks.invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'cmd_create_employee') return Promise.resolve(created);
+      if (cmd === 'cmd_list_employees') {
+        if (!resolveInitial) {
+          return new Promise<EmployeeRecord[]>((resolve) => { resolveInitial = resolve; });
+        }
+        return new Promise<EmployeeRecord[]>((resolve) => { resolveFollowUp = resolve; });
+      }
+      return Promise.resolve([]);
+    });
+
+    render(<Subscriber label="sub" />);
+
+    // Write while initial load is still pending.
+    await act(async () => {
+      await createEmployee({ teamAgentId: 'team-1', name: '新员工', activeSessionId: 'sess-new' });
+    });
+
+    // Newly created employee is immediately visible, and a follow-up full load was scheduled.
+    expect(screen.getByTestId('sub')).toHaveTextContent('emp-new:sess-new:[]');
+    expect(resolveFollowUp).toBeTypeOf('function');
+
+    // Stale initial load resolves — ignored because generation moved forward.
+    await act(async () => {
+      resolveInitial([existing]);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('sub')).toHaveTextContent('emp-new:sess-new:[]');
+
+    // Follow-up authoritative full load resolves — both existing and new employees are present.
+    await act(async () => {
+      resolveFollowUp([existing, created]);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sub')).toHaveTextContent(
+        'emp-existing:sess-existing:[]|emp-new:sess-new:[]',
+      );
+    });
+  });
+
+  it('recovers full employee list when a write happens after initial load failed (R2)', async () => {
+    const existing = makeEmployee({ id: 'emp-existing', activeSessionId: 'sess-existing' });
+    const created = makeEmployee({ id: 'emp-new', activeSessionId: 'sess-new' });
+    let listCalls = 0;
+
+    mocks.invoke.mockImplementation((cmd: string) => {
+      if (cmd === 'cmd_create_employee') return Promise.resolve(created);
+      if (cmd === 'cmd_list_employees') {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.reject(new Error('transient io error'));
+        return Promise.resolve([existing, created]);
+      }
+      return Promise.resolve([]);
+    });
+
+    render(<Subscriber label="sub" />);
+    await waitFor(() => expect(listCalls).toBe(1));
+
+    await act(async () => {
+      await createEmployee({ teamAgentId: 'team-1', name: '新员工', activeSessionId: 'sess-new' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sub')).toHaveTextContent(
+        'emp-existing:sess-existing:[]|emp-new:sess-new:[]',
+      );
+    });
+    expect(listCalls).toBe(2);
+  });
+
+  it('deduplicates concurrent refreshEmployees calls into a single IPC request (R3)', async () => {
+    let resolveList!: (value: EmployeeRecord[]) => void;
+    mocks.invoke.mockImplementationOnce(
+      () => new Promise<EmployeeRecord[]>((resolve) => { resolveList = resolve; }),
+    );
+
+    const p1 = refreshEmployees();
+    const p2 = refreshEmployees();
+    const p3 = refreshEmployees();
+
+    expect(p1).toBe(p2);
+    expect(p2).toBe(p3);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+    resolveList([makeEmployee()]);
+    await Promise.all([p1, p2, p3]);
+  });
+
+  it('picks up external server-side employee changes on subsequent refreshEmployees (R3)', async () => {
+    mocks.invoke
+      .mockResolvedValueOnce([makeEmployee({ activeSessionId: 'sess-1', archivedSessionIds: [] })])
+      .mockResolvedValueOnce([makeEmployee({ activeSessionId: 'sess-2', archivedSessionIds: ['sess-1'] })]);
+
+    render(<Subscriber label="sub" />);
+    await waitFor(() => {
+      expect(screen.getByTestId('sub')).toHaveTextContent('emp-1:sess-1:[]');
+    });
+
+    await act(async () => {
+      await refreshEmployees();
+    });
+
+    expect(screen.getByTestId('sub')).toHaveTextContent('emp-1:sess-2:[sess-1]');
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 });

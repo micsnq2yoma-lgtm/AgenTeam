@@ -6,7 +6,10 @@ import { ToastProvider } from '@/components/Toast';
 import { resetFallbackEmployeeStore } from '@/config/services/employeeService';
 import type { Project } from '@/config/types';
 import { i18n } from '@/i18n';
-import { setShowAutomationSessions } from '@/utils/globalSidebarPreference';
+import {
+  __resetShowAutomationSessionsForTest,
+  setShowAutomationSessions,
+} from '@/utils/globalSidebarPreference';
 
 const store = vi.hoisted(() => ({
   sessions: [] as SessionMetadata[],
@@ -51,6 +54,7 @@ function session(id: string, agentDir: string, title: string, extra: Partial<Ses
 beforeEach(async () => {
   await i18n.changeLanguage('zh-CN');
   window.localStorage.clear();
+  __resetShowAutomationSessionsForTest();
   resetFallbackEmployeeStore();
   store.sessions = [session('s1', '/work/app', '修登录'), session('s2', '/home/atmer', '订机票')];
   store.sessionTagsMap = new Map([['s1', [{ type: 'background' }]]]);

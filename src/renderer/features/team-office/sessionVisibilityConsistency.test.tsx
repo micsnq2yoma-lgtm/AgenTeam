@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -132,7 +132,10 @@ import {
   resetEmployeeTurn,
   resetFallbackEmployeeStore,
 } from '@/config/services/employeeService';
-import { GLOBAL_SIDEBAR_PREFERENCE_KEY } from '@/utils/globalSidebarPreference';
+import {
+  __resetShowAutomationSessionsForTest,
+  GLOBAL_SIDEBAR_PREFERENCE_KEY,
+} from '@/utils/globalSidebarPreference';
 
 import TeamOffice from './TeamOffice';
 
@@ -206,6 +209,7 @@ function setSidebarPreference(showAutomationSessions: boolean): void {
       sessionView: 'all',
     }),
   );
+  __resetShowAutomationSessionsForTest();
 }
 
 describe('GlobalSidebar and TeamOffice session visibility consistency', () => {
@@ -264,6 +268,7 @@ describe('GlobalSidebar and TeamOffice session visibility consistency', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    __resetShowAutomationSessionsForTest();
     resetFallbackEmployeeStore();
     // Ensure viewport width is wide enough so GlobalSidebar does not force rail mode.
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
@@ -466,5 +471,69 @@ describe('GlobalSidebar and TeamOffice session visibility consistency', () => {
       ]);
       expect(collectSidebarTitles(sidebarView.container)).not.toContain('巡检任务（最新运行）');
     });
+  });
+
+  it('updates cached showAutomationSessions across surfaces on cross-window storage events (R1)', async () => {
+    setSidebarPreference(false);
+
+    const sidebarView = render(<GlobalSidebar {...buildSidebarProps()} />);
+    const officeView = render(
+      <TeamOffice projects={[PROJECT]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(collectTeamOfficeSessionIds(officeView.container)).not.toContain('s-auto-running-new');
+    });
+
+    // Simulate another window writing the unified preference to localStorage and firing a storage event.
+    window.localStorage.setItem(
+      GLOBAL_SIDEBAR_PREFERENCE_KEY,
+      JSON.stringify({
+        version: 1,
+        preferredMode: 'expanded',
+        expandedWidth: 256,
+        collapsedWorkspaceKeys: [],
+        showAutomationSessions: true,
+        sessionView: 'all',
+      }),
+    );
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: GLOBAL_SIDEBAR_PREFERENCE_KEY }));
+    });
+
+    await waitFor(() => {
+      expect(collectTeamOfficeSessionIds(officeView.container)).toContain('s-auto-running-new');
+      expect(collectSidebarTitles(sidebarView.container)).toContain('巡检任务（最新运行）');
+    });
+  });
+
+  it('refreshes employee list when GlobalSidebar activeTab changes so external CLI resets take effect (R3)', async () => {
+    setSidebarPreference(false);
+    const props = buildSidebarProps();
+    const tabA = { id: 'tab-a', view: 'launcher' as const, title: 'A', agentDir: PROJECT.path };
+    const tabB = { id: 'tab-b', view: 'launcher' as const, title: 'B', agentDir: PROJECT.path };
+
+    const employeeService = await import('@/config/services/employeeService');
+    const refreshSpy = vi.spyOn(employeeService, 'refreshEmployees');
+
+    const sidebarView = render(<GlobalSidebar {...props} tabs={[tabA, tabB]} activeTab={tabA} />);
+    const officeView = render(
+      <TeamOffice projects={[PROJECT]} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />,
+    );
+
+    await waitFor(() => {
+      expect(collectSidebarTitles(sidebarView.container)).toContain('普通会话');
+      expect(collectTeamOfficeSessionIds(officeView.container)).toContain('s-ordinary');
+    });
+
+    const callsBeforeSwitch = refreshSpy.mock.calls.length;
+
+    // Switch activeTab — GlobalSidebar must trigger refreshEmployees() to pick up any external CLI/Admin changes.
+    sidebarView.rerender(<GlobalSidebar {...props} tabs={[tabA, tabB]} activeTab={tabB} />);
+
+    await waitFor(() => {
+      expect(refreshSpy.mock.calls.length).toBeGreaterThan(callsBeforeSwitch);
+    });
+    refreshSpy.mockRestore();
   });
 });

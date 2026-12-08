@@ -49,6 +49,7 @@ import {
 } from '@/config/services/employeeService';
 import { __resetTaskCenterStoreForTest } from '@/hooks/taskCenterStore';
 import {
+    __resetShowAutomationSessionsForTest,
     getShowAutomationSessions,
     GLOBAL_SIDEBAR_PREFERENCE_KEY,
     setShowAutomationSessions,
@@ -94,6 +95,7 @@ describe('SessionHistoryDropdown row actions', () => {
         vi.clearAllMocks();
         window.localStorage.removeItem('agenteam.chat.showAutomationHistorySessions');
         window.localStorage.removeItem(GLOBAL_SIDEBAR_PREFERENCE_KEY);
+        __resetShowAutomationSessionsForTest();
         mocks.getSessions.mockResolvedValue([SESSION]);
         mocks.getWorkspaceCronTasks.mockResolvedValue([]);
         mocks.getBackgroundSessions.mockResolvedValue([]);
