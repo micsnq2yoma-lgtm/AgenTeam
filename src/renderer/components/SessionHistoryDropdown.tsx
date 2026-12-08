@@ -28,13 +28,22 @@ import { listenWithCleanup } from '@/utils/tauriListen';
 import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
 import {
     computeSessionTagsMap,
+    isSessionDeleted,
     markBackgroundSessionCompleted,
 } from '@/hooks/taskCenterStore';
+import { useEmployees } from '@/hooks/useEmployees';
+import {
+    toggleShowAutomationSessions,
+    useShowAutomationSessions,
+} from '@/hooks/useShowAutomationSessions';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
+import {
+    collectArchivedEmployeeSessionIds,
+    filterVisibleSessions,
+} from '@/utils/sessionVisibility';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 import { currentSupportedLocale } from '@/i18n/format';
-import { isAutomationHistoryOrigin, isSystemMaintenanceSession } from '../../shared/session-origin';
 
 import ConfirmDialog from './ConfirmDialog';
 import SessionStatsModal from './SessionStatsModal';
@@ -65,7 +74,6 @@ interface SessionHistoryDropdownProps {
 type FetchState = SessionMetadata[] | null;
 type CronTaskFetchState = CronTask[] | null;
 const EMPTY_SESSION_NOTIFICATION_BADGE_COUNTS = new Map<string, number>();
-const SHOW_AUTOMATION_HISTORY_STORAGE_KEY = 'agenteam.chat.showAutomationHistorySessions';
 
 export default function SessionHistoryDropdown({
     agentDir,
@@ -84,10 +92,12 @@ export default function SessionHistoryDropdown({
     const [sessions, setSessions] = useState<FetchState>(null);
     const [cronTasks, setCronTasks] = useState<CronTaskFetchState>(null);
     const [statsSession, setStatsSession] = useState<{ id: string; title: string } | null>(null);
-    const [showAutomationSessions, setShowAutomationSessions] = useState(() => {
-        if (typeof window === 'undefined') return false;
-        return window.localStorage.getItem(SHOW_AUTOMATION_HISTORY_STORAGE_KEY) === 'true';
-    });
+    const showAutomationSessions = useShowAutomationSessions();
+    const employees = useEmployees();
+    const archivedEmployeeSessionIds = useMemo(
+        () => collectArchivedEmployeeSessionIds(employees),
+        [employees],
+    );
     // Track pending delete to show confirmation UI
     // Pending delete carries the session title so the confirm dialog can show
     // a recognizable label even after the row scrolls out / the user blurs.
@@ -151,26 +161,17 @@ export default function SessionHistoryDropdown({
     // Sorted sessions: tagged first, then by lastActiveAt descending within each group
     const sortedSessions = useMemo(() => {
         if (!sessions) return [];
-        return sessions.filter((session) => {
-            if (isSystemMaintenanceSession(session)) return false;
-            return showAutomationSessions || !isAutomationHistoryOrigin(session.origin, {
-                cronTaskId: session.cronTaskId,
-                source: session.source,
-            });
-        }).sort((a, b) => {
+        const visible = filterVisibleSessions(sessions, {
+            showAutomationSessions,
+            archivedEmployeeSessionIds,
+        }).filter((session) => !isSessionDeleted(session.id));
+        return visible.sort((a, b) => {
             const aHasTag = sessionTagsMap.has(a.id);
             const bHasTag = sessionTagsMap.has(b.id);
             if (aHasTag !== bHasTag) return aHasTag ? -1 : 1;
             return new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime();
         });
-    }, [sessions, sessionTagsMap, showAutomationSessions]);
-
-    useEffect(() => {
-        window.localStorage.setItem(
-            SHOW_AUTOMATION_HISTORY_STORAGE_KEY,
-            showAutomationSessions ? 'true' : 'false',
-        );
-    }, [showAutomationSessions]);
+    }, [archivedEmployeeSessionIds, sessions, sessionTagsMap, showAutomationSessions]);
 
     // Keep refs updated via effect (not during render)
     useEffect(() => {
@@ -463,7 +464,7 @@ export default function SessionHistoryDropdown({
                         >
                             <button
                                 type="button"
-                                onClick={() => setShowAutomationSessions(value => !value)}
+                                onClick={() => { toggleShowAutomationSessions(); }}
                                 className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
                                 aria-label={showAutomationSessions
                                     ? t('shell.history.automationVisible')

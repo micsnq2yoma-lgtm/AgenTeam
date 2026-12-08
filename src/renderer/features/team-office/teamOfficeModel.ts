@@ -6,11 +6,12 @@
  * Mapping (product vocabulary → overview):
  *  - 团队 (Project)            → 团队工区 (a department room with hanging signboard + memory blackboard)
  *  - 智能体 (a conversation)   → a seated agent at a desk
- *  - 自动化任务 (cron / task)  → identified via `isAutomationHistoryOrigin`;
- *    shown ONLY while currently running (`working` / `scheduled`), deduplicated
- *    by `cronTaskId`. Finished automation runs are hidden so completed tasks
- *    do not clutter the floor. Ordinary agents that merely had a scheduled task
- *    attached (`origin` is desktop / agent-channel) are never misclassified.
+ *  - 自动化任务 (cron / task)  → governed by the shared sessionVisibility policy
+ *    (hidden by default including running runs, matching GlobalSidebar; when
+ *    enabled, collapsed to one desk per `cronTaskId` showing the most recent
+ *    run with the liveliest status across runs). Ordinary agents that merely
+ *    had a scheduled task attached remain visible because
+ *    `isAutomationHistoryOrigin` honours birth origin first.
  *
  * Action design follows what each conversation is actually doing, never a
  * random "busy" animation:
@@ -24,7 +25,10 @@
 import type { SessionMetadata } from '@/api/sessionClient';
 import type { Project } from '@/config/types';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
-import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
+import {
+  collapseAutomationSessionsByTask,
+  filterVisibleSessions,
+} from '@/utils/sessionVisibility';
 import { normalizeWorkspacePathIdentity } from '../../../shared/workspacePath';
 
 import type { PixelAction } from './pixel/characters';
@@ -74,17 +78,6 @@ export function employeeStatus(
   return 'idle';
 }
 
-function isAutomationSession(session: SessionMetadata): boolean {
-  return isAutomationHistoryOrigin(session.origin, {
-    cronTaskId: session.cronTaskId,
-    source: session.source,
-  });
-}
-
-function isRunningAutomationStatus(status: EmployeeStatus): boolean {
-  return status === 'working' || status === 'scheduled';
-}
-
 function familyFor(model: string | null | undefined, runtime: string | undefined, fallback: ModelFamily): ModelFamily {
   const family = modelFamilyFor(runtime, model ?? undefined);
   return family === 'other' && !model && !runtime ? fallback : family;
@@ -97,70 +90,38 @@ function byRecentActivity(a: SessionMetadata, b: SessionMetadata): number {
 /** Most visible status first: one seated automation agent standing for several runs shows the liveliest. */
 const STATUS_PRIORITY: readonly EmployeeStatus[] = ['working', 'scheduled', 'on-call', 'idle', 'resting'];
 
-interface Staffer {
-  /** The conversation the seated agent opens: the most recent run for a running automation task. */
-  session: SessionMetadata;
-  status: EmployeeStatus;
-  isAutomation: boolean;
+function compareStatusPriority(a: EmployeeStatus, b: EmployeeStatus): number {
+  return STATUS_PRIORITY.indexOf(a) - STATUS_PRIORITY.indexOf(b);
 }
 
-/**
- * Seat one agent per ordinary conversation, and at most one per automation task
- * — strictly when that automation task is currently running. Completed/idle
- * automation runs are hidden; ordinary agents that once had a `cronTaskId`
- * attached remain visible because `isAutomationHistoryOrigin` honours birth
- * origin first. Input must be sorted by recent activity.
- */
-function staffersFor(
-  sessions: readonly SessionMetadata[],
-  sessionTags: ReadonlyMap<string, readonly SessionTag[]>,
-  now: number,
-): Staffer[] {
-  const candidates: Staffer[] = [];
-  const automationByTask = new Map<string, Staffer>();
-
-  for (const session of sessions) {
-    const status = employeeStatus(session, sessionTags.get(session.id), now);
-    const isAutomation = isAutomationSession(session);
-
-    if (isAutomation) {
-      const taskId = session.cronTaskId?.trim();
-      const existing = taskId ? automationByTask.get(taskId) : undefined;
-      if (existing) {
-        if (STATUS_PRIORITY.indexOf(status) < STATUS_PRIORITY.indexOf(existing.status)) {
-          existing.status = status;
-        }
-        continue;
-      }
-      const staffer: Staffer = { session, status, isAutomation: true };
-      candidates.push(staffer);
-      if (taskId) automationByTask.set(taskId, staffer);
-      continue;
-    }
-
-    candidates.push({ session, status, isAutomation: false });
-  }
-
-  return candidates.filter((staffer) => !staffer.isAutomation || isRunningAutomationStatus(staffer.status));
-}
+const EMPTY_ARCHIVED_SESSION_IDS: ReadonlySet<string> = new Set();
 
 export function buildTeamOffice({
   projects,
   sessions,
   sessionTags,
   now,
+  showAutomationSessions = false,
+  archivedEmployeeSessionIds = EMPTY_ARCHIVED_SESSION_IDS,
 }: {
   projects: readonly Project[];
   sessions: readonly SessionMetadata[];
   sessionTags: ReadonlyMap<string, readonly SessionTag[]>;
   now: number;
+  showAutomationSessions?: boolean;
+  archivedEmployeeSessionIds?: ReadonlySet<string>;
 }): TeamOffice {
   const departments = [...projects]
     .sort((a, b) => (Date.parse(b.lastOpened ?? '') || 0) - (Date.parse(a.lastOpened ?? '') || 0))
     .slice(0, MAX_DEPARTMENTS);
+
+  const visibleSessions = filterVisibleSessions(sessions, {
+    showAutomationSessions,
+    archivedEmployeeSessionIds,
+  });
+
   const sessionsByProject = new Map<string, SessionMetadata[]>();
-  for (const session of sessions) {
-    if (session.systemMaintenanceKind) continue;
+  for (const session of visibleSessions) {
     const key = normalizeWorkspacePathIdentity(session.agentDir);
     const list = sessionsByProject.get(key) ?? [];
     list.push(session);
@@ -175,7 +136,11 @@ export function buildTeamOffice({
 
   for (const project of departments) {
     const sorted = (sessionsByProject.get(normalizeWorkspacePathIdentity(project.path)) ?? []).sort(byRecentActivity);
-    const all = staffersFor(sorted, sessionTags, now);
+    const all = collapseAutomationSessionsByTask(
+      sorted,
+      (session) => employeeStatus(session, sessionTags.get(session.id), now),
+      compareStatusPriority,
+    );
     const staff = all.slice(0, STAFF_PER_PROJECT);
     if (all.length > staff.length) hiddenStaff.set(project.id, all.length - staff.length);
     const projectName = project.displayName || project.name;
