@@ -64,6 +64,7 @@
     "automationHistoryHidden": "自动化运行的任务已隐藏",
     "unreadNotifications": "{{count}} 条未读通知",
     "more": "更多",
+    "openInPopout": "在独立窗口打开",
     "copySessionId": "复制任务 ID",
     "copySessionIdSuccess": "已复制任务 ID",
     "copyFailed": "复制失败",

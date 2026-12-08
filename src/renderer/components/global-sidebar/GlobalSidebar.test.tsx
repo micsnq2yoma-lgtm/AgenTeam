@@ -2716,4 +2716,115 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.removeProject).toHaveBeenCalledWith('proj-external');
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
+
+  it('opens a standalone popout window on double-click, context menu action, or dragging out of the sidebar', async () => {
+    await i18n.changeLanguage('zh-CN');
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    mocks.invoke.mockClear();
+
+    const project = {
+      id: 'proj-popout',
+      name: 'ATM修改',
+      displayName: 'ATM修改',
+      path: '/Users/me/.agenteam/projects/ATM修改',
+      agentId: 'agent-popout',
+    };
+    const session = {
+      id: 'sess-popout-1',
+      title: '项目负责人',
+      agentDir: project.path,
+      createdAt: '2026-12-08T09:00:00.000Z',
+      lastActiveAt: '2026-12-08T10:00:00.000Z',
+    };
+    mocks.projects.push(project);
+    mocks.taskData.sessions.push(session);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: false,
+      sessionView: 'all',
+    }));
+
+    const onOpenSession = vi.fn();
+    const { container } = renderSidebar({ onOpenSession });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const row = container.querySelector<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(row).not.toBeNull();
+    const sessionButton = within(row).getByRole('button', { name: /项目负责人/ });
+
+    // 1. Single-click preserves normal main-window session switching.
+    fireEvent.click(sessionButton);
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_open_session_window', expect.anything());
+
+    // 2. Double-click opens the session popout window.
+    fireEvent.doubleClick(sessionButton);
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_open_session_window', {
+      sessionId: 'sess-popout-1',
+      projectId: 'proj-popout',
+      agentDir: project.path,
+      title: 'ATM修改 / 项目负责人',
+      x: null,
+      y: null,
+    });
+
+    // 3. Context menu exposes "在独立窗口打开" and invokes popout command.
+    mocks.invoke.mockClear();
+    fireEvent.contextMenu(row);
+    const popoutMenuItem = screen.getByRole('button', { name: '在独立窗口打开' });
+    fireEvent.click(popoutMenuItem);
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_open_session_window', {
+      sessionId: 'sess-popout-1',
+      projectId: 'proj-popout',
+      agentDir: project.path,
+      title: 'ATM修改 / 项目负责人',
+      x: null,
+      y: null,
+    });
+
+    // 4. Dragging out of the sidebar shows the ghost and pops out on release; dropping inside does not.
+    mocks.invoke.mockClear();
+    const aside = container.querySelector('aside')!;
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 256,
+      top: 0,
+      bottom: 800,
+      width: 256,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(row, { button: 0, clientX: 120, clientY: 160 });
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 162 });
+    const ghostInside = document.querySelector('[data-global-sidebar-popout-drag-ghost]');
+    expect(ghostInside).not.toBeNull();
+    expect(ghostInside?.getAttribute('data-drag-outside')).toBe('false');
+    fireEvent.pointerUp(window, { clientX: 180, clientY: 162, screenX: 180, screenY: 162 });
+    expect(document.querySelector('[data-global-sidebar-popout-drag-ghost]')).toBeNull();
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_open_session_window', expect.anything());
+
+    fireEvent.pointerDown(row, { button: 0, clientX: 120, clientY: 160 });
+    fireEvent.pointerMove(window, { clientX: 320, clientY: 165 });
+    const ghostOutside = document.querySelector('[data-global-sidebar-popout-drag-ghost]');
+    expect(ghostOutside).not.toBeNull();
+    expect(ghostOutside?.getAttribute('data-drag-outside')).toBe('true');
+    fireEvent.pointerUp(window, { clientX: 320, clientY: 165, screenX: 420, screenY: 224 });
+    expect(document.querySelector('[data-global-sidebar-popout-drag-ghost]')).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_open_session_window', {
+      sessionId: 'sess-popout-1',
+      projectId: 'proj-popout',
+      agentDir: project.path,
+      title: 'ATM修改 / 项目负责人',
+      x: 300,
+      y: 200,
+    });
+  });
 });

@@ -60,7 +60,9 @@
     "earlierCount": "{{count}}",
     "earlierCollapse": "Collapse",
     "loadMore": "Show more",
-    "agentNetwork": "Device Network"
+    "agentNetwork": "Device Network",
+    "dragPopoutRelease": "Release to pop out",
+    "dragPopoutKeepDragging": "Drag outside to pop out"
   },
   "titlebar": {
     "helper": "AI Helper",
