@@ -2546,6 +2546,14 @@
     "addressLabel": "Email address",
     "appPasswordLabel": "App password",
     "authCodeLabel": "Authorization code",
+    "authCodeGuide": {
+      "netease163": "Settings → POP3/SMTP/IMAP → Enable IMAP for auth password",
+      "qq": "Settings → Account → POP3/IMAP → Enable IMAP for auth code"
+    },
+    "authCodeGuideLink": {
+      "netease163": "Open 163 Mail",
+      "qq": "Guide"
+    },
     "add": "Add and test",
     "added": "Added {{name}}",
     "oauth": {

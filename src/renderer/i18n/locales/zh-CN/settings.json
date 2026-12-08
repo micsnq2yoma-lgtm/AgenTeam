@@ -2546,6 +2546,14 @@
     "addressLabel": "邮箱地址",
     "appPasswordLabel": "应用专用密码",
     "authCodeLabel": "客户端授权码",
+    "authCodeGuide": {
+      "netease163": "设置 → POP3/SMTP/IMAP → 开启 IMAP 获取授权密码",
+      "qq": "设置 → 账号 → POP3/IMAP → 开启 IMAP 生成授权码"
+    },
+    "authCodeGuideLink": {
+      "netease163": "前往网易邮箱",
+      "qq": "查看教程"
+    },
     "add": "添加并测试",
     "added": "已添加 {{name}}",
     "oauth": {

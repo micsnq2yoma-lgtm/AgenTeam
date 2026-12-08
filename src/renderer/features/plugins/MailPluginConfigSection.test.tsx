@@ -171,4 +171,48 @@ describe('PluginDetailDrawer — Official Mail Connector', () => {
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
     await waitFor(() => expect(mocks.removeMailAccount).toHaveBeenCalledWith('work'));
   });
+
+  it('scopes Google OAuth to Gmail and shows concise auth-code guides with external links for NetEase 163 and QQ', async () => {
+    render(
+      <PluginDetailDrawer
+        plugin={MAIL_PLUGIN}
+        workspaces={[]}
+        mcpServers={[]}
+        onClose={vi.fn()}
+        onToggleGlobal={vi.fn()}
+        onToggleFeature={vi.fn()}
+        onConfigureFeature={vi.fn()}
+        onSetWorkspaceOverride={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('work')).toBeInTheDocument();
+
+    // Default provider is Gmail: Google OAuth is visible and no NetEase/QQ auth-code guide is shown
+    expect(screen.getByText('Google OAuth 授权')).toBeInTheDocument();
+    expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
+
+    // Switch to NetEase 163: hide Google OAuth and render concise 163 guide + external link
+    fireEvent.click(screen.getByRole('radio', { name: '网易 163' }));
+    expect(screen.queryByText('Google OAuth 授权')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-mail-auth-code-guide="netease163"]')).not.toBeNull();
+    expect(screen.getByText('设置 → POP3/SMTP/IMAP → 开启 IMAP 获取授权密码')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '前往网易邮箱' }));
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://mail.163.com');
+
+    // Switch to QQ Mail: hide Google OAuth and render concise QQ guide + official guide link
+    fireEvent.click(screen.getByRole('radio', { name: 'QQ 邮箱' }));
+    expect(screen.queryByText('Google OAuth 授权')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-mail-auth-code-guide="qq"]')).not.toBeNull();
+    expect(screen.getByText('设置 → 账号 → POP3/IMAP → 开启 IMAP 生成授权码')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看教程' }));
+    expect(mocks.openExternal).toHaveBeenCalledWith(
+      'https://wx.mail.qq.com/list/readtemplate?name=app_intro.html#/agreement/authorizationCode',
+    );
+
+    // Switch back to Gmail: Google OAuth returns and auth-code guide disappears
+    fireEvent.click(screen.getByRole('radio', { name: 'Gmail' }));
+    expect(screen.getByText('Google OAuth 授权')).toBeInTheDocument();
+    expect(document.querySelector('[data-mail-auth-code-guide]')).toBeNull();
+  });
 });
