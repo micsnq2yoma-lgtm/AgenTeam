@@ -102,11 +102,52 @@ describe('chat follow motion', () => {
     // Virtuoso can publish totalListHeightChanged before its padding/footer
     // commit has made the new scrollHeight visible, particularly in WebKit.
     f.geometry.height += 200;
+    // The commit notification itself only schedules a frame; the frame reads the
+    // overflow that is actually committed by then.
+    advance();
     advance();
     expect(f.scroller.scrollTop).toBeGreaterThan(500);
     expect(f.scroller.scrollTop).toBeLessThan(700);
     for (let i = 0; i < 20; i++) advance();
     expect(f.scroller.scrollTop).toBe(700);
+    expect(frames.size).toBe(0);
+  });
+
+  it('defers commit geometry reads and writes into one coalesced animation frame', () => {
+    let top = 0;
+    let geometryReads = 0;
+    const geometry = { height: 1000, viewport: 500 };
+    const scroller = document.createElement('div');
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => { geometryReads += 1; return geometry.height; } },
+      clientHeight: { get: () => { geometryReads += 1; return geometry.viewport; } },
+      scrollTop: {
+        get: () => { geometryReads += 1; return top; },
+        set: (value: number) => { top = value; },
+      },
+    });
+    const props = {
+      scroller,
+      virtuosoRef: {
+        current: { scrollTo: ({ top: value }: { top: number }) => { top = value; } } as unknown as VirtuosoHandle,
+      },
+      followEnabledRef: { current: true as boolean | 'force' },
+      admitted: true, recoveryFenced: false, sessionId: 'one', presentationGeneration: 0,
+    };
+    const hook = renderHook(useChatFollowMotion, { initialProps: props, wrapper: StrictMode });
+    advance();
+    geometryReads = 0;
+
+    geometry.height += 200;
+    act(() => { hook.result.current(); hook.result.current(); });
+
+    // Commits must not force a synchronous layout read; one frame owns the read.
+    expect(geometryReads).toBe(0);
+    expect(frames.size).toBe(1);
+    advance();
+    expect(geometryReads).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) advance();
+    expect(top).toBe(700);
     expect(frames.size).toBe(0);
   });
 
@@ -154,6 +195,9 @@ describe('chat follow motion', () => {
     advance();
     expect(frames.size).toBe(0);
     f.grow(200);
+    // Reduced motion still commits on the next frame (before paint), not in the
+    // layout effect that used to force a synchronous read.
+    advance();
     expect(f.scroller.scrollTop).toBe(900);
     act(() => { preference.matches = false; preference.dispatchEvent(new Event('change')); });
     f.grow(100);
@@ -168,15 +212,17 @@ describe('chat follow motion', () => {
   it('handles large bursts, shrinking layout, forced navigation and zero geometry without a trailing animation', () => {
     const f = fixture();
     f.grow(2000);
+    advance();
     expect(f.scroller.scrollTop).toBe(2500);
     f.grow(100);
     advance();
     f.grow(-200);
-    expect(f.scroller.scrollTop).toBe(2400);
     advance();
+    expect(f.scroller.scrollTop).toBe(2400);
     expect(frames.size).toBe(0);
     f.props.followEnabledRef.current = 'force';
     f.grow(100);
+    advance();
     expect(f.scroller.scrollTop).toBe(2500);
     f.props.followEnabledRef.current = true;
     f.grow(100);
