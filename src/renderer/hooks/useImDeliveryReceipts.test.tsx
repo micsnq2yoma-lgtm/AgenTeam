@@ -33,7 +33,9 @@ vi.mock('@/utils/tauriListen', () => ({
 }));
 
 import {
+  IM_DELIVERY_STALE_SENDING_MS,
   __resetImDeliveryReceiptsStoreForTest,
+  normalizeImPlatformKey,
   useImDeliveryReceipts,
   type ImDeliveryReceipt,
 } from './useImDeliveryReceipts';
@@ -146,5 +148,98 @@ describe('useImDeliveryReceipts', () => {
     const { result } = renderHook(() => useImDeliveryReceipts('sess-1'));
     expect(result.current.receiptsByMessageId.size).toBe(0);
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts terminal hydration over a same-timestamp sending receipt and refreshes on session revisit', async () => {
+    const ts = new Date().toISOString();
+    invokeMock.mockResolvedValueOnce([]);
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }) => useImDeliveryReceipts(sessionId),
+      { initialProps: { sessionId: 'sess-revisit' as string | null } },
+    );
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Live sending arrives; terminal event is missed while switched away.
+    act(() => {
+      liveHandler?.({
+        payload: makeReceipt({
+          sessionId: 'sess-revisit',
+          messageId: 'msg-1',
+          status: 'sending',
+          updatedAt: ts,
+        }),
+      });
+    });
+    expect(result.current.receiptsByMessageId.get('msg-1')?.[0]?.status).toBe('sending');
+
+    // Switch to another session and back: backend returns terminal `sent` with the exact same timestamp.
+    invokeMock.mockResolvedValueOnce([]);
+    rerender({ sessionId: 'sess-other' });
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith('cmd_get_im_delivery_receipts', {
+        sessionId: 'sess-other',
+      });
+    });
+
+    invokeMock.mockResolvedValueOnce([
+      makeReceipt({
+        sessionId: 'sess-revisit',
+        messageId: 'msg-1',
+        status: 'sent',
+        updatedAt: ts,
+      }),
+    ]);
+    rerender({ sessionId: 'sess-revisit' });
+
+    await waitFor(() => {
+      expect(result.current.receiptsByMessageId.get('msg-1')?.[0]?.status).toBe('sent');
+    });
+  });
+
+  it('auto-reconciles stale sending receipts after timeout even if no terminal event arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      const staleTime = new Date(Date.now() - IM_DELIVERY_STALE_SENDING_MS - 1_000).toISOString();
+      invokeMock.mockResolvedValueOnce([
+        makeReceipt({
+          sessionId: 'sess-stale',
+          messageId: 'msg-stuck',
+          status: 'sending',
+          updatedAt: staleTime,
+        }),
+      ]);
+      invokeMock.mockResolvedValueOnce([]);
+
+      const { result } = renderHook(() => useImDeliveryReceipts('sess-stale'));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current.receiptsByMessageId.get('msg-stuck')?.[0]?.status).toBe('sending');
+
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+        await Promise.resolve();
+      });
+
+      expect(result.current.receiptsByMessageId.get('msg-stuck')?.[0]?.status).toBe('failed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('normalizes wecom, weixin, feishu, lark, dingtalk, telegram, qqbot, and discord keys', () => {
+    expect(normalizeImPlatformKey('openclaw:wecom-openclaw-plugin')).toBe('wecom');
+    expect(normalizeImPlatformKey('work-wechat')).toBe('wecom');
+    expect(normalizeImPlatformKey('openclaw:openclaw-weixin')).toBe('weixin');
+    expect(normalizeImPlatformKey('openclaw:openclaw-lark')).toBe('lark');
+    expect(normalizeImPlatformKey('feishu')).toBe('feishu');
+    expect(normalizeImPlatformKey('dingtalk')).toBe('dingtalk');
+    expect(normalizeImPlatformKey('telegram')).toBe('telegram');
+    expect(normalizeImPlatformKey('openclaw:qqbot')).toBe('qqbot');
+    expect(normalizeImPlatformKey('discord')).toBe('discord');
   });
 });

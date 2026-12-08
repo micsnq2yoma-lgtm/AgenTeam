@@ -1,8 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
 
 import ImDeliveryReceiptBadge from './ImDeliveryReceiptBadge';
-import type { ImDeliveryReceipt } from '@/hooks/useImDeliveryReceipts';
+import {
+  IM_DELIVERY_STALE_SENDING_MS,
+  type ImDeliveryReceipt,
+} from '@/hooks/useImDeliveryReceipts';
 
 function makeReceipt(overrides: Partial<ImDeliveryReceipt> = {}): ImDeliveryReceipt {
   return {
@@ -19,25 +23,125 @@ function makeReceipt(overrides: Partial<ImDeliveryReceipt> = {}): ImDeliveryRece
 }
 
 describe('ImDeliveryReceiptBadge', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+
   it('renders nothing when there are no IM delivery receipts', () => {
     const { container } = render(<ImDeliveryReceiptBadge receipts={[]} />);
     expect(container.firstChild).toBeNull();
   });
 
-  it('renders a spinning loader with localized tooltip while sending', () => {
+  it('renders a spinning loader with platform + bot name tooltip while actively sending', () => {
     const { container } = render(
-      <ImDeliveryReceiptBadge receipts={[makeReceipt({ status: 'sending' })]} />,
+      <ImDeliveryReceiptBadge
+        receipts={[
+          makeReceipt({
+            channelName: '项目负责人',
+            status: 'sending',
+            updatedAt: new Date().toISOString(),
+          }),
+        ]}
+      />,
     );
     expect(container.querySelector('[data-im-delivery-status="sending"]')).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: '正在发送至 微信工作号…' })).toBeInTheDocument();
+    expect(container.querySelector('[data-im-platform-icon="weixin"]')).toBeInTheDocument();
+    expect(
+      screen.getByRole('status', { name: '正在发送至 微信（项目负责人）…' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重试发送' })).not.toBeInTheDocument();
   });
 
-  it('renders a check icon with channel and local HH:mm time when sent', () => {
+  it('reconciles stale sending receipts into failed instead of spinning forever', () => {
+    const staleUpdatedAt = new Date(Date.now() - IM_DELIVERY_STALE_SENDING_MS - 30_000).toISOString();
+    const { container } = render(
+      <ImDeliveryReceiptBadge
+        receipts={[
+          makeReceipt({
+            channelName: '项目负责人',
+            status: 'sending',
+            updatedAt: staleUpdatedAt,
+          }),
+        ]}
+      />,
+    );
+
+    expect(container.querySelector('[data-im-delivery-status="failed"]')).toBeInTheDocument();
+    expect(
+      screen.getByRole('status', { name: '发送至 微信（项目负责人） 失败：发送超时' }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders official platform icon with platform + bot name and local HH:mm time when sent', () => {
     const { container } = render(<ImDeliveryReceiptBadge receipts={[makeReceipt()]} />);
     expect(container.querySelector('[data-im-delivery-status="sent"]')).toBeInTheDocument();
+    const icon = container.querySelector<HTMLImageElement>('[data-im-platform-icon="weixin"]');
+    expect(icon).toBeInTheDocument();
+    expect(icon?.getAttribute('src')).toBeTruthy();
     expect(
-      screen.getByRole('status', { name: '已发送至 微信工作号 · 14:32' }),
+      screen.getByRole('status', { name: '已发送至 微信（微信工作号） · 14:32' }),
+    ).toBeInTheDocument();
+  });
+
+  it('deduplicates platform label when bot name matches platform name', () => {
+    render(
+      <ImDeliveryReceiptBadge
+        receipts={[makeReceipt({ channelName: '微信', status: 'sent' })]}
+      />,
+    );
+    expect(
+      screen.getByRole('status', { name: '已发送至 微信 · 14:32' }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders official icons and disambiguated labels across weixin, wecom, feishu, dingtalk, telegram, and qqbot', () => {
+    const cases: Array<{ platform: string; key: string; channelName: string; expected: string }> = [
+      { platform: 'openclaw:openclaw-weixin', key: 'weixin', channelName: '项目负责人', expected: '微信（项目负责人）' },
+      { platform: 'openclaw:wecom-openclaw-plugin', key: 'wecom', channelName: 'EENT 团队负责人', expected: '企业微信（EENT 团队负责人）' },
+      { platform: 'openclaw:openclaw-lark', key: 'lark', channelName: '研发助手', expected: '飞书（研发助手）' },
+      { platform: 'dingtalk', key: 'dingtalk', channelName: '值班机器人', expected: '钉钉（值班机器人）' },
+      { platform: 'telegram', key: 'telegram', channelName: 'Telegram', expected: 'Telegram' },
+      { platform: 'openclaw:qqbot', key: 'qqbot', channelName: '小助手', expected: 'QQ（小助手）' },
+    ];
+
+    for (const item of cases) {
+      const { container, unmount } = render(
+        <ImDeliveryReceiptBadge
+          receipts={[
+            makeReceipt({
+              channelId: `ch-${item.key}`,
+              platform: item.platform,
+              channelName: item.channelName,
+              status: 'sent',
+            }),
+          ]}
+        />,
+      );
+      const icon = container.querySelector<HTMLImageElement>(`[data-im-platform-icon="${item.key}"]`);
+      expect(icon).toBeInTheDocument();
+      expect(icon?.getAttribute('src')).toBeTruthy();
+      expect(
+        screen.getByRole('status', { name: `已发送至 ${item.expected} · 14:32` }),
+      ).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('formats disambiguated platform + bot name in en-US locale', async () => {
+    await i18n.changeLanguage('en-US');
+    render(
+      <ImDeliveryReceiptBadge
+        receipts={[
+          makeReceipt({
+            platform: 'openclaw:wecom',
+            channelName: 'Project Lead',
+            status: 'sent',
+          }),
+        ]}
+      />,
+    );
+    expect(
+      screen.getByRole('status', { name: 'Sent to WeCom (Project Lead) · 14:32' }),
     ).toBeInTheDocument();
   });
 
@@ -109,6 +213,8 @@ describe('ImDeliveryReceiptBadge', () => {
     );
 
     expect(container.querySelector('[data-im-delivery-status="failed"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-im-platform-icon="weixin"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-im-platform-icon="feishu"]')).toBeInTheDocument();
     expect(
       screen.getByRole('status', { name: '已发送至 微信 · 14:32 · 发送至 飞书 失败：渠道离线' }),
     ).toBeInTheDocument();

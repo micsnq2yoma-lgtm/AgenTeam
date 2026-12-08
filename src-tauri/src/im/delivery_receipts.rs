@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
@@ -19,6 +19,8 @@ pub(crate) const EVENT_IM_DELIVERY_RECEIPT: &str = "im:delivery-receipt";
 const RECEIPTS_DIR_NAME: &str = "im-delivery-receipts";
 const MAX_ENTRIES_PER_SESSION: usize = 200;
 const MAX_ERROR_CHARS: usize = 60;
+/// Maximum duration a receipt may stay in `sending` before being treated as timed out.
+const STALE_SENDING_TIMEOUT_SECS: i64 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,6 +229,17 @@ fn default_receipts_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".agenteam").join(RECEIPTS_DIR_NAME))
 }
 
+fn is_sending_stale(updated_at: &str, now: DateTime<Utc>) -> bool {
+    match DateTime::parse_from_rfc3339(updated_at) {
+        Ok(parsed) => {
+            now.signed_duration_since(parsed.with_timezone(&Utc))
+                .num_seconds()
+                >= STALE_SENDING_TIMEOUT_SECS
+        }
+        Err(_) => true,
+    }
+}
+
 struct DeliveryReceiptStore {
     base_dir: Option<PathBuf>,
     sessions: HashMap<String, Vec<StoredDeliveryEntry>>,
@@ -260,10 +273,12 @@ impl DeliveryReceiptStore {
         }
         // Any `sending` entry left on disk from a previous app crash/restart
         // can never finish on its own — surface it as `failed` so the user can retry.
+        let now = Utc::now().to_rfc3339();
         let mut repaired = false;
         for entry in &mut loaded {
             if entry.status == ImDeliveryStatus::Sending {
                 entry.status = ImDeliveryStatus::Failed;
+                entry.updated_at = now.clone();
                 if entry.error.is_none() {
                     entry.error = Some("发送中断，请重试".to_string());
                 }
@@ -274,6 +289,35 @@ impl DeliveryReceiptStore {
         if repaired {
             self.persist_session(session_id);
         }
+    }
+
+    /// Reconcile any in-memory `sending` entry that has exceeded the stale timeout
+    /// (e.g. a cancelled delivery task or hung adapter) so finished chats never spin forever.
+    fn reconcile_stale_sending(
+        &mut self,
+        session_id: &str,
+        now: DateTime<Utc>,
+    ) -> Vec<ImDeliveryReceipt> {
+        let mut repaired_receipts = Vec::new();
+        let now_str = now.to_rfc3339();
+        if let Some(entries) = self.sessions.get_mut(session_id) {
+            for entry in entries.iter_mut() {
+                if entry.status == ImDeliveryStatus::Sending
+                    && is_sending_stale(&entry.updated_at, now)
+                {
+                    entry.status = ImDeliveryStatus::Failed;
+                    entry.updated_at = now_str.clone();
+                    if entry.error.is_none() {
+                        entry.error = Some("发送超时，请重试".to_string());
+                    }
+                    repaired_receipts.push(entry.to_public());
+                }
+            }
+        }
+        if !repaired_receipts.is_empty() {
+            self.persist_session(session_id);
+        }
+        repaired_receipts
     }
 
     fn persist_session(&self, session_id: &str) {
@@ -373,6 +417,7 @@ impl DeliveryReceiptStore {
             return Vec::new();
         }
         self.ensure_loaded(session_id);
+        let _ = self.reconcile_stale_sending(session_id, Utc::now());
         self.sessions
             .get(session_id)
             .map(|entries| entries.iter().map(StoredDeliveryEntry::to_public).collect())
@@ -386,6 +431,7 @@ impl DeliveryReceiptStore {
         channel_id: &str,
     ) -> Result<(RetryDeliveryJob, ImDeliveryReceipt), String> {
         self.ensure_loaded(session_id);
+        let _ = self.reconcile_stale_sending(session_id, Utc::now());
         let entries = self
             .sessions
             .get_mut(session_id)
@@ -556,6 +602,82 @@ pub(crate) fn finish_retry(
     receipt
 }
 
+/// RAII guard that emits `Sending` on creation and guarantees a terminal `Sent`
+/// or `Failed` receipt even if the async delivery future is cancelled or dropped.
+pub(crate) struct SendingReceiptGuard {
+    input: Option<DeliveryRecordInput>,
+}
+
+impl SendingReceiptGuard {
+    pub(crate) fn start(input: DeliveryRecordInput) -> Self {
+        let mut sending = input.clone();
+        sending.status = ImDeliveryStatus::Sending;
+        sending.error = None;
+        record_and_emit(sending);
+        Self { input: Some(input) }
+    }
+
+    pub(crate) fn finish(mut self, outcome: Result<(), String>) {
+        if let Some(mut input) = self.input.take() {
+            match outcome {
+                Ok(()) => {
+                    input.status = ImDeliveryStatus::Sent;
+                    input.error = None;
+                }
+                Err(err) => {
+                    input.status = ImDeliveryStatus::Failed;
+                    input.error = Some(err);
+                }
+            }
+            record_and_emit(input);
+        }
+    }
+}
+
+impl Drop for SendingReceiptGuard {
+    fn drop(&mut self) {
+        if let Some(mut input) = self.input.take() {
+            input.status = ImDeliveryStatus::Failed;
+            input.error = Some("发送中断，请重试".to_string());
+            record_and_emit(input);
+        }
+    }
+}
+
+/// RAII guard for `cmd_retry_im_delivery` so a cancelled retry never leaves a stuck `Sending`.
+pub(crate) struct RetryReceiptGuard {
+    target: Option<(String, String, String)>,
+}
+
+impl RetryReceiptGuard {
+    pub(crate) fn new(session_id: String, message_id: String, channel_id: String) -> Self {
+        Self {
+            target: Some((session_id, message_id, channel_id)),
+        }
+    }
+
+    pub(crate) fn finish(mut self, outcome: Result<(), String>) -> ImDeliveryReceipt {
+        let (session_id, message_id, channel_id) = self
+            .target
+            .take()
+            .expect("RetryReceiptGuard::finish called once");
+        finish_retry(&session_id, &message_id, &channel_id, outcome)
+    }
+}
+
+impl Drop for RetryReceiptGuard {
+    fn drop(&mut self) {
+        if let Some((session_id, message_id, channel_id)) = self.target.take() {
+            let _ = finish_retry(
+                &session_id,
+                &message_id,
+                &channel_id,
+                Err("发送中断，请重试".to_string()),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,5 +846,61 @@ mod tests {
             sanitize_delivery_error("POST https://api.secret.local/token?x=1 failed"),
             "POST"
         );
+    }
+
+    #[test]
+    fn stale_in_memory_sending_recovers_as_failed_and_allows_retry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = DeliveryReceiptStore::new(Some(dir.path().to_path_buf()));
+        store.upsert(make_input(
+            "sess-stale",
+            "msg-stuck",
+            "ch-wx",
+            ImDeliveryStatus::Sending,
+            None,
+        ));
+
+        // Backdate the in-memory entry beyond STALE_SENDING_TIMEOUT_SECS.
+        let stale_ts = (Utc::now() - chrono::Duration::seconds(STALE_SENDING_TIMEOUT_SECS + 30))
+            .to_rfc3339();
+        store
+            .sessions
+            .get_mut("sess-stale")
+            .unwrap()
+            .first_mut()
+            .unwrap()
+            .updated_at = stale_ts.clone();
+
+        let list = store.list("sess-stale");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].status, ImDeliveryStatus::Failed);
+        assert!(list[0].can_retry);
+        assert_eq!(list[0].error.as_deref(), Some("发送超时，请重试"));
+        assert_ne!(list[0].updated_at, stale_ts);
+
+        // User can now retry immediately without being blocked by stale `Sending`.
+        let (job, retry_receipt) = store
+            .begin_retry("sess-stale", "msg-stuck", "ch-wx")
+            .expect("stale sending should transition to retryable failed");
+        assert_eq!(retry_receipt.status, ImDeliveryStatus::Sending);
+        assert_eq!(job.text, "hello from desktop");
+    }
+
+    #[test]
+    fn fresh_in_memory_sending_remains_sending_within_timeout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = DeliveryReceiptStore::new(Some(dir.path().to_path_buf()));
+        store.upsert(make_input(
+            "sess-fresh",
+            "msg-inflight",
+            "ch-wx",
+            ImDeliveryStatus::Sending,
+            None,
+        ));
+
+        let list = store.list("sess-fresh");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].status, ImDeliveryStatus::Sending);
+        assert!(!list[0].can_retry);
     }
 }

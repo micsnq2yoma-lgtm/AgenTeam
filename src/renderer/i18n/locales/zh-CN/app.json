@@ -338,13 +338,18 @@
       "sentAt": "已发送至 {{channel}} · {{time}}",
       "failed": "发送至 {{channel}} 失败",
       "failedWithReason": "发送至 {{channel}} 失败：{{reason}}",
+      "staleTimeout": "发送超时",
+      "channelWithName": "{{platform}}（{{name}}）",
       "retry": "重试发送",
       "platforms": {
         "weixin": "微信",
+        "wecom": "企业微信",
         "feishu": "飞书",
         "lark": "飞书",
         "telegram": "Telegram",
         "dingtalk": "钉钉",
+        "qqbot": "QQ",
+        "discord": "Discord",
         "unknown": "IM"
       }
     }

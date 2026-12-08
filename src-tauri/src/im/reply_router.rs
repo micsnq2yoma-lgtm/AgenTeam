@@ -34,6 +34,8 @@ use super::{
 use crate::{ulog_error, ulog_info, ulog_warn};
 
 pub const CONTEXT_BANNER_PREFIX: &str = "📁 ";
+/// Upper bound for a single outbound IM delivery attempt so a hung adapter never leaves `Sending` stuck.
+const IM_DELIVERY_TIMEOUT_SECS: u64 = 60;
 
 /// One-line context banner prepended to the first visible private-chat AI reply
 /// after project, session, or model changes.
@@ -281,37 +283,37 @@ impl ReplyRouter {
         }
     }
 
-    fn emit_slot_delivery_receipt(
+    fn begin_slot_delivery_receipt(
         slot: &ReplySlot,
-        status: super::delivery_receipts::ImDeliveryStatus,
-        error: Option<String>,
         retry_text: Option<&str>,
-    ) {
+    ) -> Option<super::delivery_receipts::SendingReceiptGuard> {
         let (Some(session_id), Some(channel_id), Some(message_id)) = (
             slot.receipt_session_id.as_ref(),
             slot.receipt_channel_id.as_ref(),
             slot.assistant_message_id.as_ref(),
         ) else {
-            return;
+            return None;
         };
         let platform = slot
             .receipt_platform
             .clone()
             .unwrap_or_else(|| "unknown".to_string());
-        super::delivery_receipts::record_and_emit(super::delivery_receipts::DeliveryRecordInput {
-            session_id: session_id.clone(),
-            message_id: message_id.clone(),
-            channel_id: channel_id.clone(),
-            platform,
-            channel_name: slot.receipt_channel_name.clone(),
-            status,
-            error,
-            retry_role: Some("assistant".to_string()),
-            retry_text: retry_text
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_string),
-        });
+        Some(super::delivery_receipts::SendingReceiptGuard::start(
+            super::delivery_receipts::DeliveryRecordInput {
+                session_id: session_id.clone(),
+                message_id: message_id.clone(),
+                channel_id: channel_id.clone(),
+                platform,
+                channel_name: slot.receipt_channel_name.clone(),
+                status: super::delivery_receipts::ImDeliveryStatus::Sending,
+                error: None,
+                retry_role: Some("assistant".to_string()),
+                retry_text: retry_text
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string),
+            },
+        ))
     }
 
     fn effective_banner<'a>(
@@ -864,36 +866,23 @@ impl ReplyRouter {
                     } else {
                         final_text.clone()
                     };
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Sending,
-                        None,
-                        Some(&rendered),
-                    );
-                    match finalize_block_with_result(
-                        adapter,
-                        &chat_id,
-                        slot.draft_id.clone(),
-                        &rendered,
+                    let receipt_guard = Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                    let send_outcome = match tokio::time::timeout(
+                        Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                        finalize_block_with_result(
+                            adapter,
+                            &chat_id,
+                            slot.draft_id.clone(),
+                            &rendered,
+                        ),
                     )
                     .await
                     {
-                        Ok(()) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sent,
-                                None,
-                                Some(&rendered),
-                            );
-                        }
-                        Err(e) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Failed,
-                                Some(e),
-                                Some(&rendered),
-                            );
-                        }
+                        Ok(res) => res,
+                        Err(_) => Err("request timed out".to_string()),
+                    };
+                    if let Some(guard) = receipt_guard {
+                        guard.finish(send_outcome);
                     }
                     slot.any_text_sent = true;
                 }
@@ -951,64 +940,47 @@ impl ReplyRouter {
                             combined
                         };
                         if let Some(channel_id) = adapter.weixin_quota_channel_id() {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sending,
-                                None,
-                                Some(&rendered),
-                            );
-                            match super::weixin_quota::send_weixin_text_with_quota(
-                                adapter,
-                                channel_id,
-                                &chat_id,
-                                &rendered,
-                                true,
+                            let receipt_guard =
+                                Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                            let send_outcome = match tokio::time::timeout(
+                                Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                                super::weixin_quota::send_weixin_text_with_quota(
+                                    adapter,
+                                    channel_id,
+                                    &chat_id,
+                                    &rendered,
+                                    true,
+                                ),
                             )
                             .await
                             {
-                                Ok(_) => {
-                                    Self::emit_slot_delivery_receipt(
-                                        slot,
-                                        super::delivery_receipts::ImDeliveryStatus::Sent,
-                                        None,
-                                        Some(&rendered),
-                                    );
-                                }
-                                Err(e) => {
+                                Ok(Ok(_)) => Ok(()),
+                                Ok(Err(e)) => {
                                     ulog_warn!("[im-stream] send_weixin_text_with_quota failed: {}", e);
-                                    Self::emit_slot_delivery_receipt(
-                                        slot,
-                                        super::delivery_receipts::ImDeliveryStatus::Failed,
-                                        Some(e),
-                                        Some(&rendered),
-                                    );
+                                    Err(e)
                                 }
+                                Err(_) => {
+                                    ulog_warn!("[im-stream] send_weixin_text_with_quota timed out");
+                                    Err("request timed out".to_string())
+                                }
+                            };
+                            if let Some(guard) = receipt_guard {
+                                guard.finish(send_outcome);
                             }
                         } else {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sending,
-                                None,
-                                Some(&rendered),
-                            );
-                            match finalize_block_with_result(adapter, &chat_id, None, &rendered).await
+                            let receipt_guard =
+                                Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                            let send_outcome = match tokio::time::timeout(
+                                Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                                finalize_block_with_result(adapter, &chat_id, None, &rendered),
+                            )
+                            .await
                             {
-                                Ok(()) => {
-                                    Self::emit_slot_delivery_receipt(
-                                        slot,
-                                        super::delivery_receipts::ImDeliveryStatus::Sent,
-                                        None,
-                                        Some(&rendered),
-                                    );
-                                }
-                                Err(e) => {
-                                    Self::emit_slot_delivery_receipt(
-                                        slot,
-                                        super::delivery_receipts::ImDeliveryStatus::Failed,
-                                        Some(e),
-                                        Some(&rendered),
-                                    );
-                                }
+                                Ok(res) => res,
+                                Err(_) => Err("request timed out".to_string()),
+                            };
+                            if let Some(guard) = receipt_guard {
+                                guard.finish(send_outcome);
                             }
                         }
                         slot.any_text_sent = true;
@@ -1024,36 +996,23 @@ impl ReplyRouter {
                     } else {
                         slot.block_text.clone()
                     };
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Sending,
-                        None,
-                        Some(&rendered),
-                    );
-                    match finalize_block_with_result(
-                        adapter,
-                        &chat_id,
-                        slot.draft_id.clone(),
-                        &rendered,
+                    let receipt_guard = Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                    let send_outcome = match tokio::time::timeout(
+                        Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                        finalize_block_with_result(
+                            adapter,
+                            &chat_id,
+                            slot.draft_id.clone(),
+                            &rendered,
+                        ),
                     )
                     .await
                     {
-                        Ok(()) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sent,
-                                None,
-                                Some(&rendered),
-                            );
-                        }
-                        Err(e) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Failed,
-                                Some(e),
-                                Some(&rendered),
-                            );
-                        }
+                        Ok(res) => res,
+                        Err(_) => Err("request timed out".to_string()),
+                    };
+                    if let Some(guard) = receipt_guard {
+                        guard.finish(send_outcome);
                     }
                     slot.any_text_sent = true;
                 } else if let Some(ref did) = slot.draft_id {
@@ -1448,61 +1407,51 @@ impl ReplyRouter {
         } else {
             None
         };
-        if let Some(ref receipt_text) = openclaw_receipt_text {
-            Self::emit_slot_delivery_receipt(
-                slot,
-                super::delivery_receipts::ImDeliveryStatus::Sending,
-                None,
-                Some(receipt_text),
-            );
-        }
-        let admission = if event_type == "complete" {
-            adapter.complete_reply_dispatch(request_id, &payloads).await
-        } else {
-            let payload = payloads
-                .as_array()
-                .and_then(|values| values.first())
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            adapter
-                .abort_reply_dispatch(request_id, event_type, &payload)
-                .await
+        let receipt_guard = openclaw_receipt_text
+            .as_deref()
+            .and_then(|text| Self::begin_slot_delivery_receipt(slot, Some(text)));
+        let admission = match tokio::time::timeout(
+            Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+            async {
+                if event_type == "complete" {
+                    adapter.complete_reply_dispatch(request_id, &payloads).await
+                } else {
+                    let payload = payloads
+                        .as_array()
+                        .and_then(|values| values.first())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    adapter
+                        .abort_reply_dispatch(request_id, event_type, &payload)
+                        .await
+                }
+            },
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err("request timed out".to_string()),
         };
         let accepted = match admission {
             Err(error) => {
-                if let Some(ref receipt_text) = openclaw_receipt_text {
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Failed,
-                        Some(error.clone()),
-                        Some(receipt_text),
-                    );
+                if let Some(guard) = receipt_guard {
+                    guard.finish(Err(error.clone()));
                 }
                 ulog_warn!("[reply-router] OpenClaw terminal handoff pending requestId={} terminal={}: {}; retaining original outcome for recovery",
                     request_id, event_type, error);
                 return None;
             }
             Ok(adapter::ReplyDispatchAdmission::DispatchMissing) => {
-                if let Some(ref receipt_text) = openclaw_receipt_text {
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Failed,
-                        Some("渠道投递会话已失效，请重试".to_string()),
-                        Some(receipt_text),
-                    );
+                if let Some(guard) = receipt_guard {
+                    guard.finish(Err("渠道投递会话已失效，请重试".to_string()));
                 }
                 ulog_warn!("[reply-router] OpenClaw delivery unknown requestId={} terminal={}: original dispatcher no longer exists",
                     request_id, event_type);
                 false
             }
             Ok(adapter::ReplyDispatchAdmission::Accepted) => {
-                if let Some(ref receipt_text) = openclaw_receipt_text {
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Sent,
-                        None,
-                        Some(receipt_text),
-                    );
+                if let Some(guard) = receipt_guard {
+                    guard.finish(Ok(()));
                 }
                 ulog_info!(
                     "[reply-router] OpenClaw terminal handoff accepted requestId={} terminal={}",
@@ -1672,34 +1621,24 @@ impl ReplyRouter {
                     } else {
                         final_text.clone()
                     };
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Sending,
-                        None,
-                        Some(&rendered),
-                    );
-                    let send_result = if let Some(ref sid) = slot.stream_id {
-                        adapter.finalize_stream(&chat_id, sid, &rendered).await
-                    } else {
-                        adapter.send_message(&chat_id, &rendered).await
+                    let receipt_guard = Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                    let send_result = match tokio::time::timeout(
+                        Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                        async {
+                            if let Some(ref sid) = slot.stream_id {
+                                adapter.finalize_stream(&chat_id, sid, &rendered).await
+                            } else {
+                                adapter.send_message(&chat_id, &rendered).await
+                            }
+                        },
+                    )
+                    .await
+                    {
+                        Ok(res) => res,
+                        Err(_) => Err("request timed out".to_string()),
                     };
-                    match send_result {
-                        Ok(()) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sent,
-                                None,
-                                Some(&rendered),
-                            );
-                        }
-                        Err(e) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Failed,
-                                Some(e),
-                                Some(&rendered),
-                            );
-                        }
+                    if let Some(guard) = receipt_guard {
+                        guard.finish(send_result);
                     }
                     slot.any_text_sent = true;
                 } else if let Some(ref sid) = slot.stream_id {
@@ -1749,34 +1688,24 @@ impl ReplyRouter {
                     } else {
                         slot.block_text.clone()
                     };
-                    Self::emit_slot_delivery_receipt(
-                        slot,
-                        super::delivery_receipts::ImDeliveryStatus::Sending,
-                        None,
-                        Some(&rendered),
-                    );
-                    let stream_send_result = if let Some(ref sid) = slot.stream_id {
-                        adapter.finalize_stream(&chat_id, sid, &rendered).await
-                    } else {
-                        adapter.send_message(&chat_id, &rendered).await
+                    let receipt_guard = Self::begin_slot_delivery_receipt(slot, Some(&rendered));
+                    let stream_send_result = match tokio::time::timeout(
+                        Duration::from_secs(IM_DELIVERY_TIMEOUT_SECS),
+                        async {
+                            if let Some(ref sid) = slot.stream_id {
+                                adapter.finalize_stream(&chat_id, sid, &rendered).await
+                            } else {
+                                adapter.send_message(&chat_id, &rendered).await
+                            }
+                        },
+                    )
+                    .await
+                    {
+                        Ok(res) => res,
+                        Err(_) => Err("request timed out".to_string()),
                     };
-                    match stream_send_result {
-                        Ok(()) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Sent,
-                                None,
-                                Some(&rendered),
-                            );
-                        }
-                        Err(e) => {
-                            Self::emit_slot_delivery_receipt(
-                                slot,
-                                super::delivery_receipts::ImDeliveryStatus::Failed,
-                                Some(e),
-                                Some(&rendered),
-                            );
-                        }
+                    if let Some(guard) = receipt_guard {
+                        guard.finish(stream_send_result);
                     }
                     slot.any_text_sent = true;
                 } else if let Some(ref sid) = slot.stream_id {

@@ -2254,6 +2254,11 @@ pub async fn cmd_retry_im_delivery(
     channel_id: String,
 ) -> Result<super::delivery_receipts::ImDeliveryReceipt, String> {
     let job = super::delivery_receipts::begin_retry(&session_id, &message_id, &channel_id)?;
+    let retry_guard = super::delivery_receipts::RetryReceiptGuard::new(
+        session_id.clone(),
+        message_id.clone(),
+        channel_id.clone(),
+    );
 
     let (bindings, _) = super::session_delivery::exact_live_bindings(
         Some(agent_state.inner()),
@@ -2266,26 +2271,26 @@ pub async fn cmd_retry_im_delivery(
         .find(|item| item.channel_id == channel_id);
 
     let Some(target) = target else {
-        let receipt = super::delivery_receipts::finish_retry(
-            &session_id,
-            &message_id,
-            &channel_id,
-            Err("渠道离线".to_string()),
-        );
-        return Ok(receipt);
+        return Ok(retry_guard.finish(Err("渠道离线".to_string())));
     };
 
-    let outcome = if job.role == "user" {
-        let chat_id = super::session_delivery::resolve_delivery_chat_id(&target);
-        let payload = format!("[From: 桌面端用户消息]\n{}", job.text);
-        super::adapter::ImAdapter::send_message(target.adapter.as_ref(), &chat_id, &payload).await
-    } else {
-        super::session_delivery::push_assistant_text(&target, &job.text).await
+    let outcome = match tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        if job.role == "user" {
+            let chat_id = super::session_delivery::resolve_delivery_chat_id(&target);
+            let payload = format!("[From: 桌面端用户消息]\n{}", job.text);
+            super::adapter::ImAdapter::send_message(target.adapter.as_ref(), &chat_id, &payload)
+                .await
+        } else {
+            super::session_delivery::push_assistant_text(&target, &job.text).await
+        }
+    })
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => Err("request timed out".to_string()),
     };
 
-    let receipt =
-        super::delivery_receipts::finish_retry(&session_id, &message_id, &channel_id, outcome);
-    Ok(receipt)
+    Ok(retry_guard.finish(outcome))
 }
 
 // HOME isolates config IO on Unix; Windows resolves the profile through Known Folders.

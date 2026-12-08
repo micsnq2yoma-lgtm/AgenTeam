@@ -24,8 +24,36 @@ export interface ImDeliverySummary {
 }
 
 export const IM_DELIVERY_RECEIPT_EVENT = 'im:delivery-receipt';
+/** Maximum duration a receipt may stay in `sending` before client-side stale reconciliation kicks in. */
+export const IM_DELIVERY_STALE_SENDING_MS = 90_000;
 
 const EMPTY_RECEIPT_MAP: ReadonlyMap<string, readonly ImDeliveryReceipt[]> = new Map();
+
+/** True when a `sending` receipt is older than `IM_DELIVERY_STALE_SENDING_MS` (or has an invalid timestamp). */
+export function isStaleSendingReceipt(
+  receipt: ImDeliveryReceipt,
+  nowMs: number,
+): boolean {
+  if (receipt.status !== 'sending') return false;
+  const ts = Date.parse(receipt.updatedAt);
+  if (!Number.isFinite(ts)) return true;
+  return nowMs - ts >= IM_DELIVERY_STALE_SENDING_MS;
+}
+
+/**
+ * Coerce a stale `sending` receipt into `failed` so finished conversations
+ * never spin forever if a backend event was dropped or a delivery task stalled.
+ */
+export function resolveEffectiveImDeliveryReceipt(
+  receipt: ImDeliveryReceipt,
+  nowMs: number,
+): ImDeliveryReceipt {
+  if (!isStaleSendingReceipt(receipt, nowMs)) return receipt;
+  return {
+    ...receipt,
+    status: 'failed',
+  };
+}
 
 /** Aggregate receipts for a single message across one or more IM channels. */
 export function summarizeImDeliveryReceipts(
@@ -65,11 +93,14 @@ export function formatImDeliveryTime(updatedAt: string): string {
 export function normalizeImPlatformKey(platform: string): string {
   const lower = platform.trim().toLowerCase();
   if (!lower || lower === 'unknown') return 'unknown';
+  if (lower.includes('wecom') || lower.includes('qiwei') || lower.includes('work-wechat')) return 'wecom';
   if (lower.includes('weixin') || lower.includes('wechat')) return 'weixin';
   if (lower.includes('feishu')) return 'feishu';
   if (lower.includes('lark')) return 'lark';
   if (lower.includes('telegram')) return 'telegram';
   if (lower.includes('dingtalk')) return 'dingtalk';
+  if (lower.includes('qqbot') || lower === 'qq' || lower.endsWith(':qq')) return 'qqbot';
+  if (lower.includes('discord')) return 'discord';
   return lower.replace(/^openclaw:/, '');
 }
 
@@ -140,8 +171,15 @@ function hydrateSessionReceipts(sessionId: string, receipts: readonly ImDelivery
     const existingIdx = prevList.findIndex((item) => item.channelId === receipt.channelId);
     if (existingIdx >= 0) {
       const existing = prevList[existingIdx];
-      // Preserve a newer live event that arrived while hydration was in flight.
-      if (existing.updatedAt >= receipt.updatedAt) {
+      // Preserve a strictly newer live event that arrived while hydration was in flight,
+      // but always accept a terminal (`sent`/`failed`) transition over a stale `sending`
+      // even when timestamps match (e.g. same-ms completion or disk recovery).
+      const existingIsSending = existing.status === 'sending';
+      const incomingIsTerminal = receipt.status !== 'sending';
+      if (
+        existing.updatedAt > receipt.updatedAt ||
+        (existing.updatedAt === receipt.updatedAt && !(existingIsSending && incomingIsTerminal))
+      ) {
         continue;
       }
       const copy = prevList.slice();
@@ -190,9 +228,70 @@ function subscribeToStore(listener: () => void): () => void {
   };
 }
 
-function ensureSessionLoaded(sessionId: string): void {
+function sessionHasSendingReceipts(sessionId: string): boolean {
+  const map = sessionReceiptMaps.get(sessionId);
+  if (!map) return false;
+  for (const list of map.values()) {
+    if (list.some((item) => item.status === 'sending')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextSendingExpiryDelayMs(sessionId: string, nowMs: number): number | null {
+  const map = sessionReceiptMaps.get(sessionId);
+  if (!map) return null;
+  let earliestRemaining: number | null = null;
+  for (const list of map.values()) {
+    for (const item of list) {
+      if (item.status !== 'sending') continue;
+      const ts = Date.parse(item.updatedAt);
+      const remaining = Number.isFinite(ts)
+        ? Math.max(50, ts + IM_DELIVERY_STALE_SENDING_MS - nowMs)
+        : 50;
+      if (earliestRemaining === null || remaining < earliestRemaining) {
+        earliestRemaining = remaining;
+      }
+    }
+  }
+  return earliestRemaining;
+}
+
+function reconcileStaleSendingInSession(sessionId: string, nowMs: number): boolean {
+  const prevSessionMap = sessionReceiptMaps.get(sessionId);
+  if (!prevSessionMap) return false;
+
+  let changed = false;
+  const nextSessionMap = new Map(prevSessionMap);
+
+  for (const [messageId, list] of prevSessionMap.entries()) {
+    let listChanged = false;
+    const nextList = list.map((item) => {
+      if (!isStaleSendingReceipt(item, nowMs)) return item;
+      listChanged = true;
+      return {
+        ...item,
+        status: 'failed' as const,
+      };
+    });
+    if (listChanged) {
+      nextSessionMap.set(messageId, nextList);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    sessionReceiptMaps.set(sessionId, nextSessionMap);
+    notifySubscribers();
+  }
+  return changed;
+}
+
+function ensureSessionLoaded(sessionId: string, options?: { force?: boolean }): void {
   if (!sessionId || !isTauriEnvironment()) return;
-  if (loadedSessions.has(sessionId) || inflightLoads.has(sessionId)) return;
+  if (inflightLoads.has(sessionId)) return;
+  if (!options?.force && loadedSessions.has(sessionId)) return;
 
   const loadPromise = invoke<ImDeliveryReceipt[]>('cmd_get_im_delivery_receipts', { sessionId })
     .then((receipts) => {
@@ -242,9 +341,12 @@ export function useImDeliveryReceipts(sessionId: string | null | undefined): {
   const normalizedSessionId = sessionId?.trim() || '';
 
   useEffect(() => {
-    if (normalizedSessionId) {
-      ensureSessionLoaded(normalizedSessionId);
-    }
+    if (!normalizedSessionId) return;
+    // Re-fetch from backend when switching back to a session that still has in-flight
+    // `sending` receipts so any missed terminal event is recovered immediately.
+    ensureSessionLoaded(normalizedSessionId, {
+      force: sessionHasSendingReceipts(normalizedSessionId),
+    });
   }, [normalizedSessionId]);
 
   const getSnapshot = useCallback((): ReadonlyMap<string, readonly ImDeliveryReceipt[]> => {
@@ -253,6 +355,22 @@ export function useImDeliveryReceipts(sessionId: string | null | undefined): {
   }, [normalizedSessionId]);
 
   const receiptsByMessageId = useSyncExternalStore(subscribeToStore, getSnapshot, getSnapshot);
+
+  // Guard against stuck `sending` receipts while the session stays mounted:
+  // once the earliest in-flight receipt ages past IM_DELIVERY_STALE_SENDING_MS,
+  // reconcile it locally and re-query the backend for authoritative terminal state.
+  useEffect(() => {
+    if (!normalizedSessionId) return;
+    const delayMs = nextSendingExpiryDelayMs(normalizedSessionId, Date.now());
+    if (delayMs === null) return;
+
+    const timer = window.setTimeout(() => {
+      reconcileStaleSendingInSession(normalizedSessionId, Date.now());
+      ensureSessionLoaded(normalizedSessionId, { force: true });
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [normalizedSessionId, receiptsByMessageId]);
 
   const retryDelivery = useCallback(
     async (messageId: string, channelId: string) => {
