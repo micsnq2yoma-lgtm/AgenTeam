@@ -13,6 +13,7 @@ import { ChevronDownIcon, CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, T
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
 import { REASONING_EFFORT_DESCRIPTIONS } from '../../../shared/reasoningEffort';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isProviderAvailable } from '@/config/configService';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
 import {
@@ -195,6 +196,23 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    if (!teamAgentId) return;
+    const handleExternalRename = (event: Event) => {
+      const detail = (event as CustomEvent<{ source?: string } | undefined>).detail;
+      if (detail?.source === 'team-employees-tab') return;
+      void listEmployees(teamAgentId)
+        .then((list) => {
+          if (isMountedRef.current) setEmployees(list);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleExternalRename);
+    return () => {
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleExternalRename);
+    };
+  }, [teamAgentId]);
+
   const openCreateForm = useCallback(() => {
     setForm(EMPTY_FORM);
     setFormOpen(true);
@@ -243,6 +261,11 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         }
         if (!isMountedRef.current) return;
         setEmployees((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        window.dispatchEvent(
+          new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+            detail: { sessionId: updated.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
+          }),
+        );
         toastRef.current.success(tRef.current('agentSettings.employees.updated'));
       } else {
         const session = await provisionEmployeeSession({
@@ -265,6 +288,11 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         taskCenterActions.refreshSessions();
         if (!isMountedRef.current) return;
         setEmployees((prev) => [...prev, created]);
+        window.dispatchEvent(
+          new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+            detail: { sessionId: created.activeSessionId, title: trimmedName, source: 'team-employees-tab' },
+          }),
+        );
         toastRef.current.success(tRef.current('agentSettings.employees.created'));
       }
       setFormOpen(false);
@@ -286,6 +314,11 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       await deleteEmployee(target.id);
       if (!isMountedRef.current) return;
       setEmployees((prev) => prev.filter((item) => item.id !== target.id));
+      window.dispatchEvent(
+        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+          detail: { source: 'team-employees-tab' },
+        }),
+      );
       toastRef.current.success(tRef.current('agentSettings.common.deleteSuccess'));
     } catch (err) {
       if (isMountedRef.current) {

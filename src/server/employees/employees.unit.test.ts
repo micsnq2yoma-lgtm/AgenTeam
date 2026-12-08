@@ -22,6 +22,8 @@ import {
   readEmployees,
   resolveEmployeeIdentityPath,
   resolveEmployeesFilePath,
+  syncEmployeeNameForSession,
+  upsertEmployee,
 } from './employee-store';
 
 const tempDirs: string[] = [];
@@ -262,5 +264,65 @@ describe('ISS-005 EmployeeStore & team/employee admin handlers', () => {
     expect(resolved.model).toBe('gpt-5.3-codex');
     expect(resolved.permissionMode).toBe('full-auto');
     expect(resolved.providerId).toBeUndefined();
+  });
+
+  it('syncs bound EmployeeRecord.name when active session is renamed, keeps archived sessions untouched, and protects user-named employees from auto-title overwrites', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'emp-rename-sync-'));
+    tempDirs.push(homeDir);
+
+    const now = '2026-12-08T10:45:23.511Z';
+    upsertEmployee(
+      {
+        id: 'sess-butler',
+        teamAgentId: 'team-butlers',
+        name: '邮箱管家身份确认与报到',
+        activeSessionId: 'sess-butler',
+        archivedSessionIds: ['sess-butler-old'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+
+    // 1. Standalone / unbound session is a no-op and returns null
+    expect(syncEmployeeNameForSession('sess-standalone', 'Standalone Title', { homeDir })).toBeNull();
+
+    // 2. Renaming an archived turn does NOT alter the employee's active name
+    expect(syncEmployeeNameForSession('sess-butler-old', 'Archived Turn Title', { homeDir })).toBeNull();
+    expect(getEmployeeById('sess-butler', { homeDir })?.name).toBe('邮箱管家身份确认与报到');
+
+    // 3. Explicit user rename of the active session updates employees.json durably
+    const synced = syncEmployeeNameForSession('sess-butler', '邮箱管家', { homeDir });
+    expect(synced?.name).toBe('邮箱管家');
+    expect(readEmployees({ homeDir })[0]?.name).toBe('邮箱管家');
+
+    // 4. Subsequent auto-title attempt with onlyIfDefaultOrMatches does NOT overwrite user name
+    expect(
+      syncEmployeeNameForSession('sess-butler', 'AI 自动生成标题', {
+        homeDir,
+        onlyIfDefaultOrMatches: '原始首句截断',
+      }),
+    ).toBeNull();
+    expect(getEmployeeById('sess-butler', { homeDir })?.name).toBe('邮箱管家');
+
+    // 5. Auto-title CAN refine an employee still carrying a default placeholder or matching previous title
+    upsertEmployee(
+      {
+        id: 'sess-fresh',
+        teamAgentId: 'team-butlers',
+        name: 'New Chat',
+        activeSessionId: 'sess-fresh',
+        archivedSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      { homeDir },
+    );
+    const refined = syncEmployeeNameForSession('sess-fresh', '日报汇总智能体', {
+      homeDir,
+      onlyIfDefaultOrMatches: 'New Chat',
+    });
+    expect(refined?.name).toBe('日报汇总智能体');
+    expect(getEmployeeById('sess-fresh', { homeDir })?.name).toBe('日报汇总智能体');
   });
 });

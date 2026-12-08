@@ -212,6 +212,57 @@ export function upsertEmployee(
   return record;
 }
 
+const DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES = new Set([
+  'New Chat',
+  'New Tab',
+  '新对话',
+  '未命名智能体',
+]);
+
+/**
+ * Keep a bound EmployeeRecord's `name` in sync when its active session is
+ * renamed (explicitly by the user or via first-turn auto-title).
+ *
+ * - Never touches archived sessions (`archivedSessionIds`).
+ * - When `onlyIfDefaultOrMatches` is set (auto-title path), only updates if the
+ *   employee still carries a default placeholder name or the previous session
+ *   title, so user-customized employee names are never overwritten.
+ */
+export function syncEmployeeNameForSession(
+  sessionId: string,
+  nextName: string,
+  options?: EmployeeStoreOptions & { onlyIfDefaultOrMatches?: string },
+): EmployeeRecord | null {
+  const sid = sessionId.trim();
+  const trimmedName = nextName.trim();
+  if (!sid || !trimmedName) return null;
+
+  const employees = readEmployees(options);
+  const idx = employees.findIndex((item) => item.activeSessionId === sid);
+  if (idx < 0) return null;
+
+  const current = employees[idx]!;
+  if (current.name === trimmedName) return current;
+
+  if (options?.onlyIfDefaultOrMatches !== undefined) {
+    const prevTitle = options.onlyIfDefaultOrMatches.trim();
+    const isReplaceable =
+      DEFAULT_EMPLOYEE_PLACEHOLDER_NAMES.has(current.name)
+      || (prevTitle.length > 0 && current.name === prevTitle);
+    if (!isReplaceable) return null;
+  }
+
+  const updated: EmployeeRecord = {
+    ...current,
+    name: trimmedName,
+    updatedAt: new Date().toISOString(),
+  };
+  const next = [...employees];
+  next[idx] = updated;
+  writeEmployees(next, options);
+  return updated;
+}
+
 export function resetEmployeeActiveSession(
   employeeId: string,
   nextActiveSessionId: string,

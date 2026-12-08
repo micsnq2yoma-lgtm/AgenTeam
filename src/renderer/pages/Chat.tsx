@@ -6678,17 +6678,30 @@ export default function Chat({
       return;
     }
     let cancelled = false;
-    void listEmployees()
-      .then((employees) => {
-        if (cancelled) return;
-        const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
-        setActiveEmployee(matched);
-      })
-      .catch(() => {
-        if (!cancelled) setActiveEmployee(null);
-      });
+    const loadActiveEmployee = () => {
+      void listEmployees()
+        .then((employees) => {
+          if (cancelled) return;
+          const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+          setActiveEmployee(matched);
+        })
+        .catch(() => {
+          if (!cancelled) setActiveEmployee(null);
+        });
+    };
+    loadActiveEmployee();
+    const handleTitleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
+      if (detail?.sessionId === sessionId && detail.title?.trim()) {
+        const nextName = detail.title.trim();
+        setActiveEmployee((prev) => (prev ? { ...prev, name: nextName } : prev));
+      }
+      loadActiveEmployee();
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
     return () => {
       cancelled = true;
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
     };
   }, [sessionId]);
 

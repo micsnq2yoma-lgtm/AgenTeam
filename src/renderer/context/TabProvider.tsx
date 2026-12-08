@@ -4001,7 +4001,11 @@ export default function TabProvider({
           // Refresh the session-list surfaces (history dropdown / task center),
           // which re-read titles from disk where the backend already persisted.
           window.dispatchEvent(
-            new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED),
+            new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+              detail: titlePayload?.sessionId && titlePayload?.title
+                ? { sessionId: titlePayload.sessionId, title: titlePayload.title }
+                : undefined,
+            }),
           );
           break;
         }

@@ -13,6 +13,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { getSessions, type SessionMetadata } from '@/api/sessionClient';
 import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
+import { CUSTOM_EVENTS } from '../../shared/constants';
 import { formatShortSessionId } from '../../shared/sessionMentions';
 import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
 
@@ -306,6 +307,25 @@ export function useSessionMentionMeta(
 /** Subscribe to cache updates (for components resolving multiple session IDs at once). */
 export function useSessionMentionMetaVersion(): number {
   return useSyncExternalStore(subscribe, getVersionSnapshot, getVersionSnapshot);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, (event: Event) => {
+    const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
+    const renamedSessionId = detail?.sessionId?.trim();
+    const renamedTitle = detail?.title?.trim();
+    lastFetchedAt = 0;
+    if (renamedSessionId && renamedTitle) {
+      const existing = metaCache.get(renamedSessionId);
+      metaCache.set(renamedSessionId, {
+        sessionId: renamedSessionId,
+        name: renamedTitle,
+        teamName: existing?.teamName,
+        source: existing?.source ?? 'session',
+      });
+      emitChange();
+    }
+  });
 }
 
 /** Reset module-level caches between unit tests. */

@@ -131,6 +131,7 @@ import {
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
 import { createSession, getSessions, updateSession } from '@/api/sessionClient';
+import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
 import { handleSelectAllKeydown } from '@/utils/selectAllRouter';
@@ -2402,6 +2403,22 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       );
       if (!applied) return updated;
 
+      // Ensure the bound EmployeeRecord stays in sync even if the backend
+      // employee sync hasn't run (e.g. non-Tauri preview or fallback store).
+      // Runs only when this mutation won the sequence check so a stale rename
+      // response cannot roll back a newer employee name.
+      try {
+        const currentEmployees = await listEmployees();
+        const boundEmployee = currentEmployees.find(
+          (emp) => emp.activeSessionId === sessionId,
+        );
+        if (boundEmployee && boundEmployee.name !== updated.title) {
+          await updateEmployee(boundEmployee.id, { name: updated.title });
+        }
+      } catch (err) {
+        console.warn('[App] Failed to sync employee name after session rename:', err);
+      }
+
       for (const tab of tabWorkspaceController.getSnapshot().tabs) {
         if (
           tab.view === 'chat' &&
@@ -2415,7 +2432,9 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         }
       }
       window.dispatchEvent(
-        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED),
+        new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+          detail: { sessionId, title: updated.title },
+        }),
       );
       return updated;
     },
