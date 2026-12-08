@@ -1,4 +1,5 @@
-import { fireEvent, render } from '@testing-library/react';
+import { useState } from 'react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '@/i18n';
 import QueryNavigator from './QueryNavigator';
@@ -267,5 +268,171 @@ describe('QueryNavigator', () => {
     fireEvent.mouseLeave(rail);
     expect(container.querySelector('[data-query-outline-card]')).toBeNull();
     expect(container.querySelector('[data-query-compact-ticks]')).not.toBeNull();
+  });
+
+  it('caps the expanded list viewport to ~16 rows with scrolling while keeping resting ticks capped at 16', () => {
+    const navigate = vi.fn();
+    const messages = Array.from({ length: 30 }, (_, index) =>
+      userMessage(`q-${index + 1}`, `Question ${index + 1}`),
+    );
+
+    const { container } = render(
+      <QueryNavigator
+        messages={messages}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        onNavigateToQuery={navigate}
+      />,
+    );
+
+    // Resting state remains capped at 16 micro-ticks.
+    expect(container.querySelectorAll('[data-compact-tick]')).toHaveLength(16);
+
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
+    const list = container.querySelector<HTMLElement>('[data-query-outline-list]')!;
+    expect(list).toHaveClass('overflow-y-auto');
+    // 16 rows * 32px stride - 2px gap + 8px vertical padding = 518px.
+    expect(list.style.maxHeight).toBe('518px');
+
+    // Scroll to bottom and click the 30th query.
+    fireEvent.scroll(list, { target: { scrollTop: 600 } });
+    const lastRow = container.querySelector<HTMLButtonElement>('button[data-query-index="29"]')!;
+    expect(lastRow.querySelector('[data-query-brief]')?.textContent).toBe('Question 30');
+    fireEvent.click(lastRow);
+    expect(navigate).toHaveBeenCalledWith('q-30');
+  });
+
+  it('automatically loads all earlier history pages when expanded and navigates to loaded earlier queries', async () => {
+    const navigate = vi.fn();
+    const page1 = Array.from({ length: 10 }, (_, i) => userMessage(`u-${i + 1}`, `Early question ${i + 1}`));
+    const page2 = Array.from({ length: 10 }, (_, i) => userMessage(`u-${i + 11}`, `Middle question ${i + 11}`));
+    const page3 = Array.from({ length: 10 }, (_, i) => userMessage(`u-${i + 21}`, `Recent question ${i + 21}`));
+    const loadOlderSpy = vi.fn();
+
+    function PaginatedHarness() {
+      const [pageIndex, setPageIndex] = useState(2);
+      const loadedMessages =
+        pageIndex === 2
+          ? page3
+          : pageIndex === 1
+            ? [...page2, ...page3]
+            : [...page1, ...page2, ...page3];
+      const hasMoreBefore = pageIndex > 0;
+
+      const handleLoadOlder = async () => {
+        loadOlderSpy();
+        await Promise.resolve();
+        setPageIndex(prev => Math.max(0, prev - 1));
+      };
+
+      return (
+        <QueryNavigator
+          sessionId="session-long"
+          messages={loadedMessages}
+          scrollContainerRef={{ current: document.createElement('div') }}
+          pauseAutoScroll={vi.fn()}
+          onNavigateToQuery={navigate}
+          hasMoreBefore={hasMoreBefore}
+          onLoadOlder={hasMoreBefore ? handleLoadOlder : undefined}
+        />
+      );
+    }
+
+    const { container } = render(<PaginatedHarness />);
+
+    // Collapsed by default: should not eagerly fetch older pages before expanding.
+    expect(loadOlderSpy).not.toHaveBeenCalled();
+
+    // Expanding the outline triggers sequential loading of all older pages.
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-query-outline-card]')).toHaveTextContent('30 / 30');
+    });
+    expect(loadOlderSpy).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-query-loading-older]')).toBeNull();
+
+    // Clicking an earlier query that was not initially loaded navigates directly to it.
+    const earliestRow = container.querySelector<HTMLButtonElement>('button[data-query-index="0"]')!;
+    expect(earliestRow.querySelector('[data-query-brief]')?.textContent).toBe('Early question 1');
+    fireEvent.click(earliestRow);
+    expect(navigate).toHaveBeenCalledWith('u-1');
+  });
+
+  it('defers jump-to-top until earlier pages finish loading and then navigates to the true first query', async () => {
+    const navigate = vi.fn();
+    let resolveOlderPage: (() => void) | null = null;
+    const earlier = [userMessage('u-1', 'Very first question'), userMessage('u-2', 'Second question')];
+    const recent = [userMessage('u-3', 'Third question'), userMessage('u-4', 'Fourth question'), userMessage('u-5', 'Fifth question')];
+
+    function DeferredHarness() {
+      const [messages, setMessages] = useState<Message[]>(recent);
+      const [hasMoreBefore, setHasMoreBefore] = useState(true);
+
+      const handleLoadOlder = () =>
+        new Promise<void>(resolve => {
+          resolveOlderPage = () => {
+            setMessages([...earlier, ...recent]);
+            setHasMoreBefore(false);
+            resolve();
+          };
+        });
+
+      return (
+        <QueryNavigator
+          sessionId="session-jump-top"
+          messages={messages}
+          scrollContainerRef={{ current: document.createElement('div') }}
+          pauseAutoScroll={vi.fn()}
+          onNavigateToQuery={navigate}
+          hasMoreBefore={hasMoreBefore}
+          onLoadOlder={hasMoreBefore ? handleLoadOlder : undefined}
+        />
+      );
+    }
+
+    const { container } = render(<DeferredHarness />);
+    fireEvent.mouseEnter(container.querySelector<HTMLElement>('[data-query-navigator-rail]')!);
+
+    // Loading indicator is visible while older page is in flight.
+    expect(container.querySelector('[data-query-loading-older]')).not.toBeNull();
+
+    // Click "↑ 回到顶部" before older page finishes: should wait instead of jumping to u-3.
+    const jumpTopBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '↑ 回到顶部')!;
+    fireEvent.click(jumpTopBtn);
+    expect(navigate).not.toHaveBeenCalled();
+
+    // Once the earliest page finishes loading, it automatically jumps to u-1.
+    resolveOlderPage!();
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith('u-1');
+    });
+  });
+
+  it('stops automatic loading on failure and allows manual retry, and shows the rail when hasMoreBefore is true with <3 loaded queries', () => {
+    const onLoadOlder = vi.fn();
+    const { container } = render(
+      <QueryNavigator
+        sessionId="session-failed"
+        messages={[userMessage('u-recent', 'Only visible recent query')]}
+        scrollContainerRef={{ current: document.createElement('div') }}
+        pauseAutoScroll={vi.fn()}
+        hasMoreBefore={true}
+        olderPageFailed={true}
+        onLoadOlder={onLoadOlder}
+      />,
+    );
+
+    // Rail renders even with 1 loaded query when earlier history exists.
+    const rail = container.querySelector<HTMLElement>('[data-query-navigator-rail]');
+    expect(rail).not.toBeNull();
+
+    fireEvent.mouseEnter(rail!);
+    expect(onLoadOlder).not.toHaveBeenCalled();
+
+    const retryBtn = container.querySelector<HTMLButtonElement>('[data-query-retry-older]')!;
+    expect(retryBtn).toHaveTextContent('加载失败，点击重试');
+    fireEvent.click(retryBtn);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
 });

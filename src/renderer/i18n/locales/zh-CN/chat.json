@@ -1312,6 +1312,8 @@
     "title": "对话目录",
     "railLabel": "对话目录",
     "jumpTop": "↑ 回到顶部",
-    "jumpLatest": "↓ 跳到最新"
+    "jumpLatest": "↓ 跳到最新",
+    "loadingOlder": "加载更早提问...",
+    "retryOlder": "加载失败，点击重试"
   }
 }

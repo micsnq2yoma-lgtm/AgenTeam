@@ -4278,7 +4278,7 @@ export default function Chat({
   });
 
   const handleLoadOlderMessages = useCallback(() => {
-    void loadOlderMessages({
+    return loadOlderMessages({
       beforePrepend: () => {
         const anchor = captureAnchor('prepend-older');
         if (anchor) {
@@ -6892,6 +6892,10 @@ export default function Chat({
                 }
                 pauseAutoScroll={pauseAutoScroll}
                 onNavigateToQuery={handleNavigateToQuery}
+                sessionId={sessionId}
+                hasMoreBefore={hasMoreBefore}
+                olderPageFailed={olderPageFailed}
+                onLoadOlder={hasMoreBefore ? handleLoadOlderMessages : undefined}
               />
             </div>
 
