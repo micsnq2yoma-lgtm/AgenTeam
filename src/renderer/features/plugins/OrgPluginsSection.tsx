@@ -73,8 +73,8 @@ export function hubSkillErrorKey(code: string): string {
 
 /**
  * Filter Hub catalog entries to organization-exclusive plugins only.
- * Public skills (`team === null` or `teamId === null`) and entries for users
- * without any joined organization are strictly excluded.
+ * Public skills (`visibility: "public"`, `team === null` or `teamId === null`)
+ * and entries for users without any joined organization are strictly excluded.
  */
 export function filterOrgExclusiveSkills(
   skills: readonly OrgHubSkill[],
