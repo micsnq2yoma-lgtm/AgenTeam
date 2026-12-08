@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -62,6 +62,28 @@ describe('effective project capabilities', () => {
     expect(() => assertProductSystemSkillCandidate(resolveEffectiveProjectCapabilities(workspace), TASK_ALIGNMENT_SKILL_REQUIREMENT)).not.toThrow();
     write(path, content + 'Changed instructions.');
     expect(() => assertProductSystemSkillCandidate(resolveEffectiveProjectCapabilities(workspace), TASK_ALIGNMENT_SKILL_REQUIREMENT)).toThrow('does not match');
+  });
+
+  it('picks up a same-size Skill edit at the next scan via the mtime-gated content cache', () => {
+    const { home, workspace } = makeFixture();
+    const path = join(home, '.agenteam', 'skills', 'custom-skill', 'SKILL.md');
+    write(path, skill('custom-skill', 'version one'));
+    const past = new Date(Date.now() - 10_000);
+    utimesSync(path, past, past);
+
+    const first = resolveEffectiveProjectCapabilities(workspace);
+    const firstEntry = first.candidates.find((item) => item.sourceLocalId === 'custom-skill');
+    expect(firstEntry?.contentSha256).toBeTruthy();
+
+    write(path, skill('custom-skill', 'version two')); // identical length
+    const later = new Date(Date.now() - 5_000);
+    utimesSync(path, later, later);
+
+    const second = resolveEffectiveProjectCapabilities(workspace);
+    const secondEntry = second.candidates.find((item) => item.sourceLocalId === 'custom-skill');
+
+    expect(secondEntry?.contentSha256).not.toBe(firstEntry?.contentSha256);
+    expect(second.revision).not.toBe(first.revision);
   });
 
   it('keeps display metadata separate from a Unicode filename-derived invocation identity', () => {

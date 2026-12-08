@@ -63,6 +63,90 @@ describe('runtime model query single-flight', () => {
     expect(queryer).not.toHaveBeenCalled();
   });
 
+  it('serves a fresh cached catalog without re-querying inside the TTL', async () => {
+    let clock = 1_000;
+    const queryer = vi.fn(async () => [{ value: 'gpt' }]);
+
+    await expect(queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([{ value: 'gpt' }]);
+    clock += 30_000;
+    await expect(queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([{ value: 'gpt' }]);
+
+    expect(queryer).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves stale results and revalidates in the background, then serves the new catalog', async () => {
+    let clock = 1_000;
+    const queryer = vi.fn()
+      .mockResolvedValueOnce([{ value: 'old' }])
+      .mockResolvedValueOnce([{ value: 'new' }]);
+
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    });
+    clock += 90_000;
+
+    await expect(queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([{ value: 'old' }]);
+
+    await vi.waitFor(() => expect(queryer).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await expect(queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    })).resolves.toEqual([{ value: 'new' }]);
+  });
+
+  it('queries again once the stale window has fully expired', async () => {
+    let clock = 1_000;
+    const queryer = vi.fn(async () => [{ value: 'gpt' }]);
+
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    });
+    clock += 10 * 60_000;
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'system-cli', undefined, {
+      now: () => clock,
+    });
+
+    expect(queryer).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates cached catalogs by CLI path and account identity', async () => {
+    const queryer = vi.fn(async () => [{ value: 'gpt' }]);
+    const base = { now: () => 1_000 };
+
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'managed-provider', undefined, {
+      ...base,
+      cacheIdentity: { cliPath: '/a/codex', cliVersion: '1.0.0', accountIdentity: 'acct-a' },
+    });
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'managed-provider', undefined, {
+      ...base,
+      cacheIdentity: { cliPath: '/a/codex', cliVersion: '1.0.0', accountIdentity: 'acct-b' },
+    });
+    await queryRuntimeModelsSingleFlight('codex', queryer, 'managed-provider', undefined, {
+      ...base,
+      cacheIdentity: { cliPath: '/b/codex', cliVersion: '2.0.0', accountIdentity: 'acct-a' },
+    });
+
+    expect(queryer).toHaveBeenCalledTimes(3);
+  });
+
+  it('bypasses the cache when a caller explicitly refreshes', async () => {
+    const queryer = vi.fn(async () => [{ value: 'gpt' }]);
+
+    await queryRuntimeModelsSingleFlight('codex', queryer);
+    await queryRuntimeModelsSingleFlight('codex', queryer, undefined, undefined, {
+      forceRefresh: true,
+    });
+
+    expect(queryer).toHaveBeenCalledTimes(2);
+  });
+
   it('aborts the owned query only after every subscriber has cancelled', async () => {
     const first = new AbortController();
     const second = new AbortController();

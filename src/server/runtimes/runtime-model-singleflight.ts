@@ -8,10 +8,64 @@ interface InFlightModelQuery {
   settled: boolean;
 }
 
-const inFlightModelQueries = new Map<string, InFlightModelQuery>();
+interface CachedModelQuery {
+  models: unknown[];
+  /** Epoch millis from the injected clock when the query settled. */
+  storedAt: number;
+}
 
-function modelQueryKey(runtimeType: RuntimeType, runtimeSource?: RuntimeSource): string {
-  return `${runtimeType}:${runtimeSource ?? 'system-cli'}`;
+/**
+ * Identity inputs that MUST change the cache key when they change:
+ * a different CLI binary (or version) or a different signed-in account can
+ * return a different model catalog for the same runtime/source.
+ */
+export interface RuntimeModelCacheIdentity {
+  cliPath?: string;
+  cliVersion?: string;
+  accountIdentity?: string;
+}
+
+export interface RuntimeModelQueryOptions {
+  /** Bypass the result cache (explicit user "refresh models" action). */
+  forceRefresh?: boolean;
+  cacheIdentity?: RuntimeModelCacheIdentity;
+  /** Test seams; production callers use the defaults. */
+  now?: () => number;
+  freshTtlMs?: number;
+  staleTtlMs?: number;
+}
+
+const DEFAULT_FRESH_TTL_MS = 60_000;
+const DEFAULT_STALE_TTL_MS = 5 * 60_000;
+const MAX_CACHED_QUERIES = 64;
+
+const inFlightModelQueries = new Map<string, InFlightModelQuery>();
+const cachedModelQueries = new Map<string, CachedModelQuery>();
+
+function modelQueryKey(
+  runtimeType: RuntimeType,
+  runtimeSource?: RuntimeSource,
+  identity?: RuntimeModelCacheIdentity,
+): string {
+  // NUL separators keep the components unambiguous even when a CLI path or
+  // account identity contains the delimiter characters used elsewhere.
+  return [
+    runtimeType,
+    runtimeSource ?? 'system-cli',
+    identity?.cliPath ?? '',
+    identity?.cliVersion ?? '',
+    identity?.accountIdentity ?? '',
+  ].join('\u0000');
+}
+
+function cacheResult(key: string, models: unknown[], storedAt: number): void {
+  cachedModelQueries.delete(key);
+  cachedModelQueries.set(key, { models, storedAt });
+  while (cachedModelQueries.size > MAX_CACHED_QUERIES) {
+    const oldest = cachedModelQueries.keys().next().value;
+    if (oldest === undefined) break;
+    cachedModelQueries.delete(oldest);
+  }
 }
 
 export async function queryRuntimeModelsSingleFlight(
@@ -19,11 +73,48 @@ export async function queryRuntimeModelsSingleFlight(
   queryer: (signal: AbortSignal) => Promise<unknown[]>,
   runtimeSource?: RuntimeSource,
   signal?: AbortSignal,
+  options: RuntimeModelQueryOptions = {},
 ): Promise<unknown[]> {
   if (runtimeType === 'builtin') return [];
   if (signal?.aborted) throw signal.reason ?? new Error('Runtime model query aborted');
 
-  const key = modelQueryKey(runtimeType, runtimeSource);
+  const now = options.now ?? Date.now;
+  const key = modelQueryKey(runtimeType, runtimeSource, options.cacheIdentity);
+  const freshTtlMs = options.freshTtlMs ?? DEFAULT_FRESH_TTL_MS;
+  const staleTtlMs = options.staleTtlMs ?? DEFAULT_STALE_TTL_MS;
+
+  if (!options.forceRefresh) {
+    const cached = cachedModelQueries.get(key);
+    if (cached) {
+      const age = now() - cached.storedAt;
+      if (age >= 0 && age <= freshTtlMs) {
+        emitPerfTrace({
+          trace: 'runtime',
+          phase: 'model_list_cache_fresh',
+          runtime: runtimeType,
+          count: cached.models.length,
+          status: 'ok',
+          detail: { source: runtimeSource ?? 'system-cli', ageMs: Math.round(age) },
+        });
+        return cached.models;
+      }
+      if (age >= 0 && age <= staleTtlMs) {
+        emitPerfTrace({
+          trace: 'runtime',
+          phase: 'model_list_cache_stale',
+          runtime: runtimeType,
+          count: cached.models.length,
+          status: 'ok',
+          detail: { source: runtimeSource ?? 'system-cli', ageMs: Math.round(age) },
+        });
+        // Serve stale immediately and warm the cache in the background. The
+        // revalidation never inherits this caller's abort signal.
+        void revalidateModelQuery(key, runtimeType, runtimeSource, queryer, now);
+        return cached.models;
+      }
+    }
+  }
+
   const existing = inFlightModelQueries.get(key);
   if (existing) {
     emitPerfTrace({
@@ -36,6 +127,17 @@ export async function queryRuntimeModelsSingleFlight(
     return subscribeToModelQuery(existing, signal);
   }
 
+  const entry = startModelQuery(key, runtimeType, runtimeSource, queryer, now);
+  return subscribeToModelQuery(entry, signal);
+}
+
+function startModelQuery(
+  key: string,
+  runtimeType: RuntimeType,
+  runtimeSource: RuntimeSource | undefined,
+  queryer: (signal: AbortSignal) => Promise<unknown[]>,
+  now: () => number,
+): InFlightModelQuery {
   const start = nowMs();
   emitPerfTrace({
     trace: 'runtime',
@@ -52,6 +154,7 @@ export async function queryRuntimeModelsSingleFlight(
     promise: (async () => {
     try {
       const models = await queryer(controller.signal);
+      cacheResult(key, models, now());
       emitPerfTrace({
         trace: 'runtime',
         phase: 'model_list_done',
@@ -87,7 +190,27 @@ export async function queryRuntimeModelsSingleFlight(
       if (inFlightModelQueries.get(key) === entry) inFlightModelQueries.delete(key);
     },
   );
-  return subscribeToModelQuery(entry, signal);
+  return entry;
+}
+
+/**
+ * Background stale-while-revalidate. Deliberately not subscribed: with zero
+ * subscribers nothing aborts the controller, so the refresh runs to
+ * completion and updates the cache (or leaves the stale entry in place on
+ * failure).
+ */
+async function revalidateModelQuery(
+  key: string,
+  runtimeType: RuntimeType,
+  runtimeSource: RuntimeSource | undefined,
+  queryer: (signal: AbortSignal) => Promise<unknown[]>,
+  now: () => number,
+): Promise<void> {
+  if (inFlightModelQueries.has(key)) return;
+  const entry = startModelQuery(key, runtimeType, runtimeSource, queryer, now);
+  await entry.promise.catch(() => {
+    // Failure is already traced; keep serving the stale catalog.
+  });
 }
 
 function subscribeToModelQuery(
@@ -132,4 +255,5 @@ export function __resetRuntimeModelSingleFlightForTest(): void {
     entry.controller.abort(new Error('Runtime model query state reset'));
   }
   inFlightModelQueries.clear();
+  cachedModelQueries.clear();
 }

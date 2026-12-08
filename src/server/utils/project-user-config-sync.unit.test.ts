@@ -4,6 +4,7 @@ import { join } from 'path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REQUIRED_SYSTEM_SKILLS } from '../../shared/systemSkills';
+import type { McpServerDefinition } from '../../shared/config-types';
 import type { EffectiveProjectCapabilitySnapshot } from '../../shared/projectCapabilities';
 import { createGlobalSkillInventorySnapshot } from '../global-skill-inventory';
 import { resolveEffectiveProjectCapabilities } from '../project-capabilities';
@@ -294,6 +295,36 @@ describe('project-user-config-sync', () => {
     const result = syncProjectUserConfigFiles(workspace, { cliToolRegistryEnabled: true });
     expect(readFileSync(join(linkPath, 'SKILL.md'), 'utf8')).toBe('foreign-project-skill');
     expect(result.unavailableSkillNames).toEqual([]);
+  });
+
+  it('only rewrites/reports mcp.json when the projected bytes change', () => {
+    const { workspace } = makeEnv();
+    const mcpServers: McpServerDefinition[] = [{
+      id: 'local-tools',
+      name: 'Local Tools',
+      type: 'stdio',
+      isBuiltin: false,
+      command: 'node',
+      args: ['server.js'],
+    }];
+    const options = { cliToolRegistryEnabled: true, agentId: 'agent-1', mcpServers };
+
+    const first = syncProjectUserConfigFiles(workspace, options);
+    expect(first.changed).toBe(true);
+    expect(first.mcpConfigPath).toBeTruthy();
+    const projected = readFileSync(first.mcpConfigPath!, 'utf8');
+    expect(projected).toContain('"local-tools"');
+
+    const second = syncProjectUserConfigFiles(workspace, options);
+    expect(second.changed).toBe(false);
+    expect(readFileSync(second.mcpConfigPath!, 'utf8')).toBe(projected);
+
+    const third = syncProjectUserConfigFiles(workspace, {
+      ...options,
+      mcpServers: [{ ...mcpServers[0]!, args: ['changed.js'] }],
+    });
+    expect(third.changed).toBe(true);
+    expect(readFileSync(third.mcpConfigPath!, 'utf8')).toContain('changed.js');
   });
 
   it('reports sync failures without throwing from the tolerant wrapper', () => {

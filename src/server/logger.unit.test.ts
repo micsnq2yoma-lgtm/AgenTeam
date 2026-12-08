@@ -20,6 +20,52 @@ afterEach(() => {
   vi.resetModules();
 });
 
+describe('Node unified logger [perf] SSE routing', () => {
+  it('keeps [perf] telemetry in the unified log but off the SSE chat:log stream', async () => {
+    console.log = vi.fn();
+    console.warn = vi.fn();
+    console.error = vi.fn();
+    console.debug = vi.fn();
+
+    const send = vi.fn();
+    const logger = await import('./logger');
+    const { appendUnifiedLog } = await import('./UnifiedLogger');
+    logger.initLogger(() => [{ send } as never]);
+
+    console.log('[perf] trace=turn phase=capability_scan durationMs=1');
+    console.log('ordinary line');
+
+    expect(vi.mocked(appendUnifiedLog)).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('chat:log', expect.objectContaining({ message: 'ordinary line' }));
+    expect(logger.getLogHistory().map((entry) => entry.message)).toEqual(['ordinary line']);
+
+    logger.restoreConsole();
+  });
+
+  it('forwards [perf] lines when AGENTEAM_SSE_PERF_LOGS opts in', async () => {
+    vi.stubEnv('AGENTEAM_SSE_PERF_LOGS', '1');
+    console.log = vi.fn();
+    console.warn = vi.fn();
+    console.error = vi.fn();
+    console.debug = vi.fn();
+
+    const send = vi.fn();
+    const logger = await import('./logger');
+    logger.initLogger(() => [{ send } as never]);
+
+    console.log('[perf] trace=turn phase=capability_scan durationMs=1');
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('chat:log', expect.objectContaining({
+      message: '[perf] trace=turn phase=capability_scan durationMs=1',
+    }));
+
+    logger.restoreConsole();
+    vi.unstubAllEnvs();
+  });
+});
+
 describe('Node unified logger stdio ownership', () => {
   it('persists patched WARN/ERROR once without mirroring them to raw stderr', async () => {
     const rawLog = vi.fn();
