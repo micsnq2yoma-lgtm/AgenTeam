@@ -10,9 +10,9 @@ import {
   LoaderIcon,
   AttachIcon,
   PlusIcon,
+  PluginIcon,
   SlidersIcon,
   TimerIcon,
-  WrenchIcon,
   CloseIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -2259,7 +2259,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 }`}
                 title={configControlLockTitle ?? t('input.toolsTitle')}
               >
-                <WrenchIcon className="h-3.5 w-3.5 shrink-0" />
+                <PluginIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {enabledToolEntryCount > 0 && (
                   <span
@@ -2436,7 +2436,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                           }}
                           className="shrink-0 text-[var(--accent)] hover:underline"
                         >
-                          {t('input.settingsPage')}
+                          {t('input.managePlugins')}
                         </button>
                       </div>
                     )}
