@@ -140,10 +140,7 @@ import {
   useSessionSurfaces,
   type ChannelSurface,
 } from '@/hooks/useSessionSurfaces';
-import {
-  actions as taskCenterActions,
-  resolveFloatingBallBoundSession,
-} from '@/hooks/taskCenterStore';
+import { actions as taskCenterActions } from '@/hooks/taskCenterStore';
 import { usePassiveSessionMetadata } from '@/hooks/useTaskCenterData';
 import { sameSessionUserTags } from '../../shared/session-user-tags';
 import { useConfig } from '@/hooks/useConfig';
@@ -6492,14 +6489,10 @@ export default function Chat({
                 onTagClick={(name) => onOpenHistoryTag?.(name)}
                 className="max-w-56"
               />
-              {/* Surface tags (channel/cron/floating-ball pill) — display-only since the menu owns actions */}
+              {/* Surface tags (channel/cron pill) — display-only since the menu owns actions */}
               <SessionSurfaceTags
                 channel={surfaces.channel}
                 cron={surfaces.cron}
-                floatingBall={
-                  !!sessionId &&
-                  resolveFloatingBallBoundSession(config) === sessionId
-                }
               />
               {/* Session ⋯ menu — frozen Runtime identity and session actions */}
               {sessionId && agentDir && (

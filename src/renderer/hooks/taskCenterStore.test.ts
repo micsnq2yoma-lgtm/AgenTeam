@@ -61,7 +61,6 @@ import {
     sortSessionsByLastActive,
     computeCronBotInfoMap,
     computeSessionTagsMap,
-    resolveFloatingBallBoundSession,
     resolveSessionTagsWithActivity,
     markBackgroundSessionCompleted,
     getSnapshot,
@@ -177,7 +176,7 @@ describe('computeSessionTagsMap', () => {
             { status: 'running', sessionId: 's-at', schedule: { kind: 'at' } },
             { status: 'idle', sessionId: 's-none', schedule: { kind: 'every' } },
         ] as unknown as CronTask[];
-        const m = computeSessionTagsMap(sessions, crons, [], noStatuses, null);
+        const m = computeSessionTagsMap(sessions, crons, [], noStatuses);
         expect(m.get('s-cron')).toEqual([{ type: 'cron' }]);
         expect(m.get('s-at')).toEqual([{ type: 'background', status: 'running' }]);
         expect(m.has('s-none')).toBe(false);
@@ -188,7 +187,6 @@ describe('computeSessionTagsMap', () => {
             [],
             ['bg-run'],
             noStatuses,
-            null,
         );
         expect(m.get('bg-run')).toEqual([{ type: 'background', status: 'running' }]);
         expect(m.has('bg-idle')).toBe(false);
@@ -200,7 +198,7 @@ describe('computeSessionTagsMap', () => {
             { status: 'stopped', sessionId: 'at-err', schedule: { kind: 'at' }, executionCount: 1, lastError: 'boom' },
             { status: 'stopped', sessionId: 'at-never', schedule: { kind: 'at' }, executionCount: 0 },
         ] as unknown as CronTask[];
-        const m = computeSessionTagsMap(sessions, crons, [], noStatuses, null);
+        const m = computeSessionTagsMap(sessions, crons, [], noStatuses);
         expect(m.has('at-done')).toBe(false);
         expect(m.has('at-err')).toBe(false);
         expect(m.has('at-never')).toBe(false);
@@ -215,7 +213,6 @@ describe('computeSessionTagsMap', () => {
             [],
             ['bg-just-finished', 'bg-still-running'],
             noStatuses,
-            null,
             { sessionActivity: activity },
         );
         expect(m.has('bg-just-finished')).toBe(false);
@@ -250,19 +247,8 @@ describe('computeSessionTagsMap', () => {
     });
     it('prefers internalSessionId over sessionId for cron mapping', () => {
         const crons = [{ status: 'running', sessionId: 'outer', internalSessionId: 'internal', schedule: { kind: 'every' } }] as unknown as CronTask[];
-        const m = computeSessionTagsMap([sess('internal', 'x')], crons, [], noStatuses, null);
+        const m = computeSessionTagsMap([sess('internal', 'x')], crons, [], noStatuses);
         expect(m.get('internal')).toEqual([{ type: 'cron' }]);
-    });
-    it('悬浮球当前绑定的 session → floatingBall 标签（与其它标签可叠加）', () => {
-        const m = computeSessionTagsMap(
-            [sess('fb-sid', 'x'), sess('other', 'y')],
-            [{ status: 'running', sessionId: 'fb-sid', schedule: { kind: 'every' } }] as unknown as CronTask[],
-            [],
-            noStatuses,
-            'fb-sid',
-        );
-        expect(m.get('fb-sid')).toEqual([{ type: 'floatingBall' }, { type: 'cron' }]);
-        expect(m.has('other')).toBe(false);
     });
     it('propagates weixinQuotaExhausted warning flag on IM session tags and clears on renewal', () => {
         const statuses: AgentStatusMap = {
@@ -302,47 +288,9 @@ describe('computeSessionTagsMap', () => {
                 ],
             },
         };
-        const m = computeSessionTagsMap([sess('wx-warn', 'x'), sess('wx-ok', 'y')], [], [], statuses, null);
+        const m = computeSessionTagsMap([sess('wx-warn', 'x'), sess('wx-ok', 'y')], [], [], statuses);
         expect(m.get('wx-warn')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String), warning: true }]);
         expect(m.get('wx-ok')).toEqual([{ type: 'im', platform: '微信', icon: expect.any(String) }]);
-    });
-});
-
-describe('resolveFloatingBallBoundSession', () => {
-    it('enabled 开且 devGate 未显式关闭时视为渠道在线、返回绑定 sid', () => {
-        expect(
-            resolveFloatingBallBoundSession({
-                floatingBallEnabled: true,
-                floatingBallSessionId: 'sid-1',
-            }),
-        ).toBe('sid-1');
-        expect(
-            resolveFloatingBallBoundSession({
-                floatingBallDevGate: true,
-                floatingBallEnabled: true,
-                floatingBallSessionId: 'sid-1',
-            }),
-        ).toBe('sid-1');
-    });
-    it('gate 显式关闭 / 本体未启用 / 无绑定 / 无配置 → null（IM channel offline 同语义，不打标）', () => {
-        expect(
-            resolveFloatingBallBoundSession({
-                floatingBallDevGate: false,
-                floatingBallEnabled: true,
-                floatingBallSessionId: 'sid-1',
-            }),
-        ).toBeNull();
-        expect(
-            resolveFloatingBallBoundSession({
-                floatingBallDevGate: true,
-                floatingBallEnabled: false,
-                floatingBallSessionId: 'sid-1',
-            }),
-        ).toBeNull();
-        expect(
-            resolveFloatingBallBoundSession({ floatingBallDevGate: true, floatingBallEnabled: true }),
-        ).toBeNull();
-        expect(resolveFloatingBallBoundSession(null)).toBeNull();
     });
 });
 

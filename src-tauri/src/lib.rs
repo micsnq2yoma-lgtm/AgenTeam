@@ -27,8 +27,6 @@ pub mod employee_store;
 pub mod external_cli;
 mod filesystem_capacity;
 mod first_party_downloads;
-pub mod floating_ball;
-pub mod floating_ball_pets;
 mod global_shortcut;
 pub mod grok_auth;
 pub mod hub_account;
@@ -660,36 +658,6 @@ pub fn run() {
             // Global shortcut (summon-or-toggle, PRD 0.2.16)
             global_shortcut::cmd_get_global_summon_shortcut,
             global_shortcut::cmd_set_global_summon_shortcut,
-            // Floating ball desktop companion (PRD 0.2.35)
-            floating_ball::cmd_fb_enable,
-            floating_ball::cmd_fb_disable,
-            floating_ball::cmd_fb_capabilities,
-            floating_ball_pets::cmd_fb_pet_list_installed,
-            floating_ball_pets::cmd_fb_pet_delete_installed,
-            floating_ball_pets::cmd_fb_pet_import_path,
-            floating_ball_pets::cmd_fb_pet_import_codex,
-            floating_ball_pets::cmd_fb_pet_import_petdex,
-            floating_ball::cmd_fb_show_companion,
-            floating_ball::cmd_fb_pin_companion,
-            floating_ball::cmd_fb_hide_companion,
-            floating_ball::cmd_fb_shield_dismiss,
-            floating_ball::cmd_fb_drag_ball_start,
-            floating_ball::cmd_fb_drag_ball_move,
-            floating_ball::cmd_fb_drag_ball_end,
-            floating_ball::cmd_fb_drag_ball_cancel,
-            floating_ball::cmd_fb_drag_companion_start,
-            floating_ball::cmd_fb_drag_companion_move,
-            floating_ball::cmd_fb_drag_companion_end,
-            floating_ball::cmd_fb_move_ball_to,
-            floating_ball::cmd_fb_snap_ball,
-            floating_ball::cmd_fb_move_companion_to,
-            floating_ball::cmd_fb_set_companion_size,
-            floating_ball::cmd_fb_capture_context,
-            floating_ball::cmd_fb_ax_status,
-            floating_ball::cmd_fb_screenshot,
-            floating_ball::cmd_fb_relay,
-            floating_ball::cmd_fb_open_main_with_session,
-            floating_ball::cmd_fb_open_desktop_pet_settings,
             // OS notification + click-to-foreground deep-link (v0.2.14)
             notification::cmd_show_notification,
             notification::cmd_request_notification_permission,
@@ -1805,10 +1773,6 @@ pub fn run() {
             im::schedule_agent_auto_start(app.handle().clone());
             ulog_info!("[App] Agent auto-start scheduled");
 
-            // Floating ball (PRD 0.2.35): bring the ball up at launch when the
-            // developer gate + ball toggle are both enabled in config.
-            floating_ball::setup_on_startup(app.handle());
-
             // Start Global Sidecar health monitor
             // Periodically checks if the Global Sidecar is alive and auto-restarts it
             // This prevents the "all network broken" state on Windows when the window
@@ -1893,7 +1857,7 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(focused) => {
                     let label = window.label();
-                    if label == "main" || label.starts_with("fb-") {
+                    if label == "main" {
                         let visible = window.is_visible().unwrap_or(false);
                         ulog_info!(
                             "[App] WindowEvent::Focused label={} focused={} visible={}",
@@ -1901,15 +1865,6 @@ pub fn run() {
                             focused,
                             visible
                         );
-                        if label == "fb-companion" {
-                            let _ = window.emit(
-                                "fb:native-focus",
-                                serde_json::json!({
-                                    "focused": focused,
-                                    "visible": visible,
-                                }),
-                            );
-                        }
                     }
                 }
                 tauri::WindowEvent::Destroyed => {

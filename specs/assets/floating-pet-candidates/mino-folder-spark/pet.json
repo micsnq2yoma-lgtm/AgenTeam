@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "id": "mino-folder-spark",
-  "displayName": "Mino Folder Spark",
-  "description": "Living folder body, lightning antenna, the closest baseline to Mino.",
-  "author": "AgenTeam / image-gen reference / deterministic hatch-pet repair",
-  "license": "Candidate asset - internal review before distribution",
-  "spritesheetPath": "spritesheet.webp"
-}

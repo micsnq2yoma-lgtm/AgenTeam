@@ -196,7 +196,6 @@
     "cron": "Scheduled",
     "background": "Background",
     "backgroundRunning": "Running in background",
-    "floatingBall": "Desktop pet",
     "imQuotaWarning": "WeChat push quota reached. Send any message in WeChat to renew."
   },
   "modalities": {

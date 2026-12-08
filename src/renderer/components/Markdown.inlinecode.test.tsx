@@ -88,19 +88,6 @@ function renderMarkdown(markdown: string) {
   );
 }
 
-function renderFloatingMarkdown(markdown: string) {
-  render(
-    <FileActionProvider
-      workspacePath={WORKSPACE}
-      onInsertReference={mocks.onInsertReference}
-      menuProfile="floatingBall"
-      onOpenAgenTeamPreview={mocks.onOpenAgenTeamPreview}
-    >
-      <Markdown>{markdown}</Markdown>
-    </FileActionProvider>,
-  );
-}
-
 describe('Markdown inline-code file paths', () => {
   afterEach(() => { vi.useRealTimers(); });
 
@@ -270,22 +257,6 @@ describe('Markdown inline-code file paths', () => {
     fireEvent.click(screen.getByText('复制'));
     // Copies exactly the shown text (relative here, as the model wrote it).
     expect(mocks.writeText).toHaveBeenCalledWith(REL);
-  });
-
-  it('uses the floating-ball four-action menu profile', async () => {
-    mocks.checkPaths.mockResolvedValue({ results: { [REL]: { exists: true, type: 'file' } } });
-    renderFloatingMarkdown(`v4 已存到 \`${REL}\` 。`);
-
-    const chip = await waitFor(() => {
-      const el = screen.getByText(REL);
-      expect(el).toHaveClass('cursor-pointer');
-      return el;
-    });
-    fireEvent.click(chip);
-    await waitFor(() => expect(mocks.onOpenAgenTeamPreview).toHaveBeenCalledWith(
-      REL,
-      expect.objectContaining({ displayPath: REL }),
-    ));
   });
 
   it('reveals a directory on primary click and keeps the menu on right-click', async () => {

@@ -5,7 +5,6 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
-  OFFICIAL_DESKTOP_PET_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
@@ -31,7 +30,6 @@ describe('pluginVisuals', () => {
       OFFICIAL_CUSE_PLUGIN_ID,
       OFFICIAL_OFFICE_PLUGIN_ID,
       OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
-      OFFICIAL_DESKTOP_PET_PLUGIN_ID,
     ];
     for (const id of standaloneIds) {
       const { container } = render(<OfficialPluginIcon pluginId={id} size="lg" />);

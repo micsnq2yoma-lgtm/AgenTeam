@@ -13,7 +13,6 @@ import {
   EyeIcon,
   FolderOpenIcon,
   LocateIcon,
-  PanelRightIcon,
 } from '@/components/icons';
 import {
   lazy,
@@ -103,15 +102,6 @@ interface FileActionProviderProps {
    *  ancestors + select + scroll into view). Reuses the same mechanism as the
    *  search panel's「在文件目录中展示」. When omitted, the menu item is hidden. */
   onRevealInTree?: (path: string) => void;
-  /** Menu surface. Default keeps the full Chat menu; floatingBall uses the
-   *  companion-specific four-action menu requested for the mini window. */
-  menuProfile?: 'default' | 'floatingBall';
-  /** Floating-ball only: raise AgenTeam, focus the session tab, and open the
-   *  given workspace-relative file in the main preview surface. */
-  onOpenAgenTeamPreview?: (
-    path: string,
-    options?: { displayPath?: string; initialLineNumber?: number },
-  ) => void;
 }
 
 // ---------- Context ----------
@@ -137,7 +127,7 @@ function targetFileName(path: string): string {
   return path.split(/[/\\]/).pop() ?? path;
 }
 
-export function FileActionProvider({ previewHandleRef, children, workspacePath, onInsertReference, refreshTrigger, onFilePreviewExternal, onQuoteFile, onQuoteSelection, onRevealInTree, menuProfile = 'default', onOpenAgenTeamPreview }: FileActionProviderProps) {
+export function FileActionProvider({ previewHandleRef, children, workspacePath, onInsertReference, refreshTrigger, onFilePreviewExternal, onQuoteFile, onQuoteSelection, onRevealInTree }: FileActionProviderProps) {
   const { t } = useTranslation('app');
   const fileService = useWorkspaceFileService(workspacePath);
   const { openPreview: openImagePreview } = useImagePreview();
@@ -169,9 +159,6 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
 
   const onRevealInTreeRef = useRef(onRevealInTree);
   onRevealInTreeRef.current = onRevealInTree;
-
-  const onOpenAgenTeamPreviewRef = useRef(onOpenAgenTeamPreview);
-  onOpenAgenTeamPreviewRef.current = onOpenAgenTeamPreview;
 
   // Stabilise fileService so async closures see the latest service without
   // re-binding callbacks. Mirrors the React-stability rules pattern used
@@ -755,14 +742,13 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
   ): boolean => {
     const scope = options?.scope ?? 'workspace';
     if (
-      menuProfile === 'default' &&
       scope === 'workspace' &&
       onRevealInTreeRef.current
     ) {
       onRevealInTreeRef.current(path);
     }
     return handlePreview(path, options);
-  }, [handlePreview, menuProfile]);
+  }, [handlePreview]);
 
   const getTargetPathInfo = useCallback(async (target: FileActionTarget): Promise<PathInfo | null> => {
     try {
@@ -855,17 +841,6 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
         return;
       }
 
-      if (menuProfile === 'floatingBall' && target.scope === 'workspace' && onOpenAgenTeamPreviewRef.current) {
-        const fileName = targetFileName(target.path);
-        if (isPreviewable(fileName) || !!getRichDocKind(fileName)) {
-          const displayPath = options?.displayPath ?? target.path;
-          onOpenAgenTeamPreviewRef.current(target.path, target.initialLineNumber
-            ? { displayPath, initialLineNumber: target.initialLineNumber }
-            : { displayPath });
-          return;
-        }
-      }
-
       if (handleChatPreviewIntent(target.path, {
         initialLineNumber: target.initialLineNumber,
         scope: target.scope,
@@ -878,7 +853,7 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
 
       toastRef.current?.info(t('fileActions.previewUnsupported'));
     })();
-  }, [handleChatPreviewIntent, menuProfile, openTargetWithDefault, revalidateTarget, t]);
+  }, [handleChatPreviewIntent, openTargetWithDefault, revalidateTarget, t]);
 
   const openFileTargetMenu = useCallback((
     x: number,
@@ -984,50 +959,12 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
     onRevealInTreeRef.current?.(path);
   }, []);
 
-  const handleOpenAgenTeamPreview = useCallback((path: string, displayPath?: string, initialLineNumber?: number): void => {
-    onOpenAgenTeamPreviewRef.current?.(path, initialLineNumber
-      ? { displayPath, initialLineNumber }
-      : { displayPath });
-  }, []);
-
   // Build menu items
   const menuItems = useMemo((): ContextMenuItem[] => {
     if (!menuState || menuState.contextIdentity !== cacheContextIdentity) return [];
     const { path, scope, pathType, displayPath, initialLineNumber } = menuState;
     const fileName = targetFileName(path);
     const items: ContextMenuItem[] = [];
-
-    if (menuProfile === 'floatingBall') {
-      const canOpenAgenTeamPreview =
-        scope === 'workspace' &&
-        pathType === 'file' &&
-        !!onOpenAgenTeamPreviewRef.current &&
-        (isPreviewable(fileName) || !!getRichDocKind(fileName));
-
-      return [
-        {
-          label: t('fileActions.copy'),
-          icon: <CopyIcon className="h-4 w-4" />,
-          onClick: () => handleCopyPath(displayPath),
-        },
-        {
-          label: t('fileActions.reference'),
-          icon: <AtIcon className="h-4 w-4" />,
-          onClick: () => handleReference(path),
-        },
-        {
-          label: t('fileActions.openContainingFolder'),
-          icon: <FolderOpenIcon className="h-4 w-4" />,
-          onClick: () => handleOpenInFinder(path, scope),
-        },
-        {
-          label: t('fileActions.openAgenTeamPreview'),
-          icon: <PanelRightIcon className="h-4 w-4" />,
-          disabled: !canOpenAgenTeamPreview,
-          onClick: () => handleOpenAgenTeamPreview(path, displayPath, initialLineNumber),
-        },
-      ];
-    }
 
     if (pathType === 'file') {
       const canPreview = isPreviewable(fileName) || isImageFile(fileName) || !!getRichDocKind(fileName);
@@ -1077,7 +1014,7 @@ export function FileActionProvider({ previewHandleRef, children, workspacePath, 
     }
 
     return items;
-  }, [cacheContextIdentity, menuState, menuProfile, t, openFileTarget, handleCopyPath, handleReference, handleOpenWithDefault, handleOpenInFinder, handleRevealInTree, handleOpenAgenTeamPreview]);
+  }, [cacheContextIdentity, menuState, t, openFileTarget, handleCopyPath, handleReference, handleOpenWithDefault, handleOpenInFinder, handleRevealInTree]);
 
   // ---------- Context value ----------
   const contextValue = useMemo<FileActionContextValue>(() => ({

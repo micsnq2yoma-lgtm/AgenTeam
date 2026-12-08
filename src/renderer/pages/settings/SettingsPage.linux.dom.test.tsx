@@ -148,7 +148,7 @@ describe('Ubuntu settings availability', () => {
     settingsMocks.spaceAvailable = true;
     stableProjects.length = 0;
     settingsMocks.config = { ...DEFAULT_CONFIG, agents: [], showDevTools: true,
-      floatingBallDevGate: true, managedCodexProviderDevGate: true,
+      managedCodexProviderDevGate: true,
       proxySettings: { ...PROXY_DEFAULTS, enabled: true, scope: { mode: 'custom', generalRequests: false,
         providerIds: ['codex-sub', 'vision-provider', 'antigravity-sub'] } } };
     settingsMocks.invoke.mockImplementation(async (command) => command === 'cmd_detect_runtimes' ? {
@@ -190,10 +190,8 @@ describe('Ubuntu settings availability', () => {
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: String(i18n.t('sidebar.nav.about', { ns: 'settings' })) }));
     await waitFor(() => expect(screen.getByText(String(i18n.t('about.manualLinuxUpdate', { ns: 'settings' })))).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: String(i18n.t('about.checkUpdates', { ns: 'settings' })) })).not.toBeInTheDocument();
-    expect(screen.queryByText(String(i18n.t('about.desktopPetTitle', { ns: 'settings' })))).not.toBeInTheDocument();
     expect(screen.queryByText(String(i18n.t('about.developer.codexProviderTitle', { ns: 'settings' })))).not.toBeInTheDocument();
     expect(onCheckForUpdate).not.toHaveBeenCalled();
-    expect(settingsMocks.config.floatingBallDevGate).toBe(true);
     expect(settingsMocks.config.managedCodexProviderDevGate).toBe(true);
     expect(settingsMocks.patchProxySettings).not.toHaveBeenCalled();
     expect(settingsMocks.invoke.mock.calls.filter(([command]) => String(command).startsWith('cmd_managed_codex'))).toHaveLength(0);
@@ -203,7 +201,6 @@ describe('Ubuntu settings availability', () => {
     settingsMocks.linux = false;
     render(<ToastProvider><Settings mode="settings" initialSection="about" isActive /></ToastProvider>);
     await waitFor(() => expect(screen.getByRole('button', { name: String(i18n.t('about.checkUpdates', { ns: 'settings' })) })).toBeInTheDocument());
-    expect(within(screen.getByRole('navigation')).queryByRole('button', { name: String(i18n.t('sidebar.nav.floatingBall', { ns: 'settings' })) })).not.toBeInTheDocument();
     expect(screen.queryByText(String(i18n.t('about.manualLinuxUpdate', { ns: 'settings' })))).not.toBeInTheDocument();
   });
 

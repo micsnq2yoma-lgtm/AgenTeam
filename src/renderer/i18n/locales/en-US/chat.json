@@ -327,59 +327,6 @@
     "updateFailed": "Failed to update goal",
     "empty": "Goal cannot be empty"
   },
-  "floatingBall": {
-    "ballState": {
-      "idle": "Idle",
-      "running": "Working",
-      "blocked": "Waiting for you",
-      "done": "Unread result"
-    },
-    "activity": {
-      "thinkingRunning": "Thinking...",
-      "thinkingRunningWithSeconds": "Thinking... ({{seconds}}s)",
-      "thinkingFailed": "Thinking failed",
-      "thinkingFailedWithSeconds": "Thinking failed ({{seconds}}s)",
-      "thinkingStopped": "Thinking stopped",
-      "thinkingStoppedWithSeconds": "Thinking stopped ({{seconds}}s)",
-      "thinkingDone": "Thought for {{seconds}}s",
-      "background": "Background"
-    },
-    "watchingApp": "小 T · Watching {{appName}}",
-    "watchingAppWindow": "小 T · Watching {{appName}} — {{windowTitle}}",
-    "chrome": {
-      "openPetSettings": "Open Desktop Pet settings",
-      "openInAgenTeam": "Open in AgenTeam (continue in a new tab)",
-      "closeEsc": "Close (Esc)"
-    },
-    "connecting": "Connecting to {{workspace}}...",
-    "processing": "小 T is working...",
-    "axPrompt": "Allow Accessibility access so 小 T can include selected text when summoned. You only need to grant this once.",
-    "grantAccessibility": "Grant access",
-    "removeQuote": "Remove quote",
-    "resizeHandle": "Drag to resize",
-    "moveHandle": "Drag to move window",
-    "toasts": {
-      "maxImages": "You can upload at most {{count}} images.",
-      "cannotUploadDevMode": "Cannot upload files in browser dev mode. Use the desktop app.",
-      "cannotUploadNoWorkspace": "Select a team before uploading files.",
-      "filesAdded": "Added {{count}} file(s) to the project.",
-      "fileUploadFailed": "File upload failed",
-      "cannotProcessDevMode": "Cannot process files in browser dev mode. Use the desktop app.",
-      "cannotProcessNoWorkspace": "Select a team before processing files.",
-      "filesNotAdded": "{{count}} file(s) could not be added.",
-      "fileProcessFailed": "File processing failed",
-      "imageTooLargeAsFile": "Image is over 10 MB. Drag it from a folder to reference it as an @file.",
-      "imagesTooLargeAsFile": "{{count}} images are over 10 MB. Drag them from a folder to reference them as @files.",
-      "imageConvertedToFile": "The current model does not support image input, so images were saved as project files for the model to read.",
-      "unsupportedImageFormat": "Unsupported image format: {{name}}",
-      "imageTooLargeAddedAsFile": "Image is over 10 MB and was added as a file reference.",
-      "imagesTooLargeAddedAsFile": "{{count}} images are over 10 MB and were added as file references.",
-      "screenshotSaveFailed": "Failed to save screenshot",
-      "screenshotFailed": "Screenshot failed",
-      "screenshotFailedWithDetail": "Screenshot failed: {{detail}}",
-      "openPetSettingsFailed": "Failed to open Desktop Pet settings"
-    }
-  },
   "workspaceFiles": {
     "common": {
       "more": "More",

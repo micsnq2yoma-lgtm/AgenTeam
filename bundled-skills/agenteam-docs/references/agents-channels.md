@@ -82,12 +82,6 @@ Task 的执行 Session 与通知目标分别配置。通知按 Channel + session
 
 小助理不是用户业务 Workspace 的长期 Agent，也不应把 `~/.agenteam` 内部数据目录当普通项目随意改写。
 
-## 桌面宠物 / 悬浮窗
-
-悬浮球和伴随窗口提供轻量唤起入口，可以跟随默认 Workspace 或绑定特定 Workspace。它复用 AgenTeam 的 Global/Session 能力，不维护另一份独立配置。
-
-适合快速提问和小任务；需要查看大量历史、文件树、终端或多 Tab 时回到主窗口。
-
 ## 怎样判断 Channel 是否可用
 
 配置存在不等于运行在线。检查时要区分：

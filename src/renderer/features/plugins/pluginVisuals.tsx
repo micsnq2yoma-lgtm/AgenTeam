@@ -19,7 +19,6 @@ import {
   OfficialMailGlyphIcon,
   OfficialMediaGlyphIcon,
   OfficialOfficeGlyphIcon,
-  OfficialPetGlyphIcon,
   PlugIcon,
   PluginIcon,
   TerminalIcon,
@@ -32,7 +31,6 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
-  OFFICIAL_DESKTOP_PET_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
@@ -167,9 +165,6 @@ export function OfficialPluginIcon({
     fallbackColor = '';
   } else if (pluginId === OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID) {
     Glyph = OfficialMediaGlyphIcon;
-    fallbackColor = '';
-  } else if (pluginId === OFFICIAL_DESKTOP_PET_PLUGIN_ID) {
-    Glyph = OfficialPetGlyphIcon;
     fallbackColor = '';
   }
 

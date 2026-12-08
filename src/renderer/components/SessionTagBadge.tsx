@@ -1,5 +1,5 @@
 /**
- * SessionTagBadge - Tag badges for session sources (IM, Cron, Background, desktop pet).
+ * SessionTagBadge - Tag badges for session sources (IM, Cron, Background).
  *
  * Connector-tile style: a small elevated tile showing the platform logo (or a
  * product glyph for non-IM sources), named through `title` / `aria-label`, so
@@ -15,7 +15,6 @@ import {
     BackgroundProgressIcon,
     ClockIcon,
     MessageCircleIcon,
-    PawIcon,
     type AppIconComponent,
 } from '@/components/icons';
 import type { BackgroundTagStatus, SessionTag } from '@/hooks/useTaskCenterData';
@@ -28,8 +27,6 @@ const TAG_GLYPHS: Record<StandardTagType, { Icon: AppIconComponent; color: strin
     im: { Icon: MessageCircleIcon, color: 'text-[var(--success)]' },
     /** Cron/scheduled tasks */
     cron: { Icon: ClockIcon, color: 'text-[var(--accent-warm)]' },
-    /** Floating ball desktop channel */
-    floatingBall: { Icon: PawIcon, color: 'text-[var(--info)]' },
 };
 
 export default function SessionTagBadge({ tag }: { tag: SessionTag }) {

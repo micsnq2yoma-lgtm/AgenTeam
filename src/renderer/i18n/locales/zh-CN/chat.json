@@ -327,59 +327,6 @@
     "updateFailed": "目标更新失败",
     "empty": "目标不能为空"
   },
-  "floatingBall": {
-    "ballState": {
-      "idle": "空闲",
-      "running": "正在处理",
-      "blocked": "等你确认",
-      "done": "有结果未读"
-    },
-    "activity": {
-      "thinkingRunning": "思考中…",
-      "thinkingRunningWithSeconds": "思考中… ({{seconds}}s)",
-      "thinkingFailed": "思考失败",
-      "thinkingFailedWithSeconds": "思考失败 ({{seconds}}s)",
-      "thinkingStopped": "思考中断",
-      "thinkingStoppedWithSeconds": "思考中断 ({{seconds}}s)",
-      "thinkingDone": "思考了 {{seconds}}s",
-      "background": "后台"
-    },
-    "watchingApp": "小 T · 正在看 {{appName}}",
-    "watchingAppWindow": "小 T · 正在看 {{appName}} — {{windowTitle}}",
-    "chrome": {
-      "openPetSettings": "打开桌面宠物设置",
-      "openInAgenTeam": "在 AgenTeam 中打开（新 Tab 接上这条会话）",
-      "closeEsc": "关闭（Esc）"
-    },
-    "connecting": "正在连接 {{workspace}}…",
-    "processing": "小 T 正在处理…",
-    "axPrompt": "授权「辅助功能」后，唤起时能自动带上你选中的文字（一次授权，长期有效）。",
-    "grantAccessibility": "去授权",
-    "removeQuote": "去掉引用",
-    "resizeHandle": "拖动调节高度",
-    "moveHandle": "拖动移动窗口",
-    "toasts": {
-      "maxImages": "最多只能上传 {{count}} 张图片",
-      "cannotUploadDevMode": "无法上传文件：当前为浏览器开发模式，请使用桌面应用",
-      "cannotUploadNoWorkspace": "无法上传文件：请先选择团队",
-      "filesAdded": "已添加 {{count}} 个文件到项目",
-      "fileUploadFailed": "文件上传失败",
-      "cannotProcessDevMode": "无法处理文件：当前为浏览器开发模式，请使用桌面应用",
-      "cannotProcessNoWorkspace": "无法处理文件：请先选择团队",
-      "filesNotAdded": "{{count}} 个文件未能添加",
-      "fileProcessFailed": "文件处理失败",
-      "imageTooLargeAsFile": "图片超过 10MB，请从文件夹拖入以作为 @文件 引用",
-      "imagesTooLargeAsFile": "{{count}} 张图片超过 10MB，请从文件夹拖入以作为 @文件 引用",
-      "imageConvertedToFile": "当前模型不支持图片输入，已转为文件存入项目供模型读取",
-      "unsupportedImageFormat": "不支持的图片格式：{{name}}",
-      "imageTooLargeAddedAsFile": "图片超过 10MB，已作为文件引用添加",
-      "imagesTooLargeAddedAsFile": "{{count}} 张图片超过 10MB，已作为文件引用添加",
-      "screenshotSaveFailed": "截图保存失败",
-      "screenshotFailed": "截图失败",
-      "screenshotFailedWithDetail": "截图失败：{{detail}}",
-      "openPetSettingsFailed": "打开桌面宠物设置失败"
-    }
-  },
   "workspaceFiles": {
     "common": {
       "more": "更多",

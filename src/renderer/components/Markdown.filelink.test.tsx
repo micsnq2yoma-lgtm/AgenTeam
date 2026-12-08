@@ -85,18 +85,6 @@ function renderMarkdown(markdown: string, onFilePreviewExternal = vi.fn()) {
   return { onFilePreviewExternal };
 }
 
-function renderFloatingMarkdown(markdown: string) {
-  render(
-    <FileActionProvider
-      workspacePath={WORKSPACE}
-      menuProfile="floatingBall"
-      onOpenAgenTeamPreview={mocks.onOpenAgenTeamPreview}
-    >
-      <Markdown>{markdown}</Markdown>
-    </FileActionProvider>,
-  );
-}
-
 function renderFullscreenMarkdown(markdown: string) {
   render(
     <FileActionProvider workspacePath={WORKSPACE}>
@@ -380,29 +368,6 @@ describe('Markdown local file links', () => {
       path: 'src/renderer/components/Message.tsx',
     }));
     expect(mocks.openExternal).not.toHaveBeenCalled();
-  });
-
-  it('opens previewable workspace links through the floating-ball AgenTeam preview bridge', async () => {
-    renderFloatingMarkdown(
-      `[Message.tsx](${WORKSPACE}/src/renderer/components/Message.tsx:42)`,
-    );
-    mocks.checkPaths.mockResolvedValue({
-      results: { ['src/renderer/components/Message.tsx']: { exists: true, type: 'file' } },
-    });
-
-    fireEvent.click(screen.getByRole('link', { name: 'Message.tsx' }));
-
-    await waitFor(() => {
-      expect(mocks.onOpenAgenTeamPreview).toHaveBeenCalledWith(
-        'src/renderer/components/Message.tsx',
-        {
-          displayPath: `${WORKSPACE}/src/renderer/components/Message.tsx:42`,
-          initialLineNumber: 42,
-        },
-      );
-    });
-    expect(mocks.readPreview).not.toHaveBeenCalled();
-    expect(mocks.openWithDefault).not.toHaveBeenCalled();
   });
 
   it('opens the shared file menu on right-click for workspace Markdown file links', async () => {

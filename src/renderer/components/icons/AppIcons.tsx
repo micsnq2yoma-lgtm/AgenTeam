@@ -1349,35 +1349,3 @@ export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph',
     />
   </>
 ));
-
-export const OfficialPetGlyphIcon = createBrandedGlyph('official-pet-glyph', 24, (
-  <>
-    <rect
-      x="4"
-      y="6"
-      width="16"
-      height="13"
-      rx="5"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
-    />
-    <path
-      d="M7.5 6 5.5 3M16.5 6l2-3"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
-    />
-    <circle cx="9.5" cy="12" r="1.4" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
-    <circle cx="14.5" cy="12" r="1.4" className="fill-[#1C1612] dark:fill-[#F2EDE6]" />
-    <path
-      d="M10.2 15.2q1.8 1.4 3.6 0"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
-    />
-  </>
-));

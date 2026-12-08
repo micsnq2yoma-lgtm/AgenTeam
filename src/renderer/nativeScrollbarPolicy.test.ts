@@ -12,7 +12,6 @@ describe('native scrollbar policy', () => {
   it('leaves scrollbar appearance and input states to the native WebView', () => {
     const entry = source('src/renderer/main.tsx');
     const styles = source('src/renderer/index.css');
-    const floatingStyles = source('src/renderer/floating-ball/fb.css');
 
     expect(existsSync(resolve(root, 'src/renderer/utils/overlayScrollbarActivity.ts'))).toBe(false);
     expect(entry).not.toContain('installOverlayScrollbarActivity');
@@ -20,7 +19,6 @@ describe('native scrollbar policy', () => {
     expect(styles).not.toContain('scrollbar-width: thin');
     expect(styles).not.toContain('scrollbar-color:');
     expect(styles).not.toContain('agenteam-scrollbar-active');
-    expect(floatingStyles).not.toContain('.fbw-convo::-webkit-scrollbar');
   });
 
   it('keeps native theme projection and stable classic-scrollbar fallbacks', () => {

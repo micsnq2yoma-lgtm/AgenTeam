@@ -2656,9 +2656,7 @@ function validateConfigMutationKey(key: string, action: 'set' | 'unset'): AdminR
   if (SENSITIVE_TOP_KEYS.has(root) || SENSITIVE_KEY_PATTERNS.test(key) ||
       ['agents', 'providers', 'providerVerifyStatus', 'defaultProviderId', 'presetCustomModels',
         'presetRemovedModels', 'mcpServers', 'mcpEnabledServers', 'imBotConfigs', 'externalCliAccess',
-        'proxySettings', 'themeId', 'themeSelectionExplicit', 'forceWakeLock', 'cliToolRegistryEnabled',
-        'floatingBallSessionId', 'floatingBallSessionDate',
-        'floatingBallSessionWorkspace'].includes(root)) {
+        'proxySettings', 'themeId', 'themeSelectionExplicit', 'forceWakeLock', 'cliToolRegistryEnabled'].includes(root)) {
     return { success: false, error: `Cannot ${action} '${key}' via config ${action}. Use its dedicated command or Settings.` };
   }
   if (action === 'unset') {

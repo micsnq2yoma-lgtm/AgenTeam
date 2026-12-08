@@ -1,14 +1,12 @@
 /**
  * Settings → 团队形象. Picks the skin of the launcher's pixel team office
- * (persisted as `config.teamOfficeSkin`) with a live preview of every skin,
- * and hosts the desktop pet settings underneath when the pet is available.
+ * (persisted as `config.teamOfficeSkin`) with a live preview of every skin.
  */
 
 import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useToast } from '@/components/Toast';
-import FloatingBallPetSettings from '@/components/FloatingBallPetSettings';
 import { normalizeTeamOfficeSkin, TEAM_OFFICE_SKIN_IDS, type TeamOfficeSkinId } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
 import { useResolvedTheme } from '@/theme';
@@ -66,7 +64,7 @@ const SkinPreview = memo(function SkinPreview({ skin, dark }: { skin: TeamOffice
   );
 });
 
-export default function TeamAppearanceSettings({ showDesktopPet }: { showDesktopPet: boolean }) {
+export default function TeamAppearanceSettings() {
   const { t } = useTranslation('settings');
   const { t: tLauncher } = useTranslation('launcher');
   const { config, updateConfig } = useConfig();
@@ -125,12 +123,6 @@ export default function TeamAppearanceSettings({ showDesktopPet }: { showDesktop
           })}
         </div>
       </section>
-
-      {showDesktopPet && (
-        <div className="mt-10" data-team-appearance-pet>
-          <FloatingBallPetSettings embedded />
-        </div>
-      )}
     </div>
   );
 }
