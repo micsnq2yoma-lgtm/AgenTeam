@@ -18,7 +18,7 @@ describe('MCP status and explicit retry', () => {
 
   it('shows a useful reason and falls back for old unknown error codes', () => {
     const view = render(notice());
-    expect(screen.getByText('工具连接超时')).toBeInTheDocument();
+    expect(screen.getByText('插件连接超时')).toBeInTheDocument();
     view.rerender(notice({ server: { ...failed, errorCode: 'upstream-new-code' } }));
     expect(screen.getByText('当前不可用')).toBeInTheDocument();
     expect(screen.queryByText('upstream-new-code')).not.toBeInTheDocument();
@@ -32,7 +32,7 @@ describe('MCP status and explicit retry', () => {
     expect(screen.getByText('需要登录授权')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     view.rerender(notice({ server: { ...failed, state: 'ready' } }));
-    expect(screen.queryByText('工具连接超时')).not.toBeInTheDocument();
+    expect(screen.queryByText('插件连接超时')).not.toBeInTheDocument();
   });
 
   it('blocks busy sessions, deduplicates clicks and explains backend refusal', async () => {
@@ -73,15 +73,15 @@ describe('MCP status and explicit retry', () => {
     const retry = vi.fn().mockResolvedValue({ success: true });
     const stopped = { ...failed, state: 'stopped' as const, errorCode: undefined };
     const view = render(notice({ server: stopped, onRetry: retry }));
-    expect(screen.getByText('工具环境已停止，下轮消息时启动')).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动工具环境' })); });
+    expect(screen.getByText('插件环境已停止，下轮消息时启动')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '启动插件环境' })); });
     expect(screen.getByText('正在启动…')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '启动工具环境' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '启动工具环境' }));
+    expect(screen.getByRole('button', { name: '启动插件环境' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '启动插件环境' }));
     expect(retry).toHaveBeenCalledOnce();
     // Distinct owner observations may be published within the same millisecond.
     view.rerender(notice({ server: { ...failed }, onRetry: retry }));
-    expect(screen.getByText('工具连接超时')).toBeInTheDocument();
+    expect(screen.getByText('插件连接超时')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重试连接' })).toBeEnabled();
     view.rerender(notice({ server: { ...failed, state: 'starting', updatedAt: 3 }, onRetry: retry }));
     expect(screen.getByText('正在启动…')).toBeInTheDocument();

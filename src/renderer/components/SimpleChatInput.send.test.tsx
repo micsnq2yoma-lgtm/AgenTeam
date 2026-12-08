@@ -680,7 +680,7 @@ describe('SimpleChatInput send paths', () => {
       onPermissionModeChange: vi.fn(),
     });
 
-    for (const title of ['添加上下文', '切换执行模式', '使用工具']) {
+    for (const title of ['添加上下文', '切换执行模式', '使用插件']) {
       await user.click(screen.getByTitle(title));
       expect(document.querySelectorAll('.composer-toolbar-menu-enter')).toHaveLength(1);
     }
@@ -984,7 +984,7 @@ describe('SimpleChatInput send paths', () => {
       ],
     });
 
-    const toolsButton = screen.getByTitle('Use tools');
+    const toolsButton = screen.getByTitle('Use plugins');
     await user.click(toolsButton);
 
     expect(screen.getByText('Playwright')).toBeInTheDocument();
@@ -1023,7 +1023,7 @@ describe('SimpleChatInput send paths', () => {
       },
     });
 
-    const toolsButton = screen.getByTitle('Use tools');
+    const toolsButton = screen.getByTitle('Use plugins');
     expect(toolsButton).toHaveTextContent('2');
     await user.click(toolsButton);
     expect(screen.getByText('Playwright')).toBeInTheDocument();
@@ -1063,7 +1063,7 @@ describe('SimpleChatInput send paths', () => {
       },
     });
 
-    const toolsButton = screen.getByTitle('Use tools');
+    const toolsButton = screen.getByTitle('Use plugins');
     expect(toolsButton).toHaveTextContent('2');
     await user.click(toolsButton);
 
@@ -1088,7 +1088,7 @@ describe('SimpleChatInput send paths', () => {
       workspaceMcpEnabled: [MANAGED_BROWSER_MCP_ID],
     });
 
-    await user.click(screen.getByTitle('Use tools'));
+    await user.click(screen.getByTitle('Use plugins'));
 
     const managedBrowserRow = screen.getByText('Managed Browser').parentElement?.parentElement;
     const playwrightRow = screen.getByText('Playwright').parentElement?.parentElement;
@@ -1885,7 +1885,7 @@ describe('SimpleChatInput send paths', () => {
       </ToastProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '工具' }));
+    fireEvent.click(screen.getByRole('button', { name: '插件' }));
     const kbSwitch = await screen.findByRole('switch', { name: '产品知识库' });
     expect(kbSwitch).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(kbSwitch);

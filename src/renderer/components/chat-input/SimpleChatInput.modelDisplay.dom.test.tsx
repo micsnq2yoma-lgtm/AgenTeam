@@ -268,7 +268,11 @@ describe('Model trigger button display name consistency', () => {
 
     const plusBtn = screen.getByTitle('添加上下文');
     const modeBtn = screen.getByTitle('切换执行模式');
-    const toolBtn = screen.getByTitle('使用工具');
+    const toolBtn = screen.getByTitle('使用插件');
+    expect(toolBtn).toHaveTextContent('插件');
+    expect(toolBtn).not.toHaveTextContent('工具');
+    expect(toolBtn.querySelector('.app-icon-plugin')).toBeInTheDocument();
+    expect(toolBtn.querySelector('.app-icon-wrench')).not.toBeInTheDocument();
     expect(plusBtn.parentElement?.className).toContain('gap-1');
     expect(plusBtn.parentElement?.className).not.toContain('gap-1.5');
 
@@ -390,5 +394,77 @@ describe('Model trigger button display name consistency', () => {
 
     await user.click(screen.getByRole('button', { name: '重新检测' }));
     expect(onRuntimeDetectAgain).toHaveBeenCalledOnce();
+  });
+
+  it('renders Plugins label with puzzle icon and unified plugin popover copy in zh-CN and en-US', async () => {
+    const user = userEvent.setup();
+    await i18n.changeLanguage('zh-CN');
+    const { rerender } = render(
+      <ThemeRuntimeProvider
+        selection={{ themeId: DEFAULT_THEME_ID, appearanceMode: DEFAULT_APPEARANCE_MODE }}
+      >
+        <ToastProvider>
+          <ImagePreviewProvider>
+            <SimpleChatInput
+              mode="chat"
+              isLoading={false}
+              providerAvailable
+              onSend={vi.fn()}
+              provider={builtinProvider}
+              providers={[builtinProvider]}
+              availableProviderIds={['deepseek']}
+              selectedModel="deepseek-chat"
+              runtime="builtin"
+            />
+          </ImagePreviewProvider>
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+
+    const zhPluginBtn = screen.getByTitle('使用插件');
+    expect(zhPluginBtn).toHaveTextContent('插件');
+    expect(zhPluginBtn.querySelector('.app-icon-plugin')).toBeInTheDocument();
+    expect(zhPluginBtn.querySelector('.app-icon-wrench')).not.toBeInTheDocument();
+
+    await user.click(zhPluginBtn);
+    expect(screen.getByText('插件（当前会话）')).toBeVisible();
+    expect(screen.getByText('暂无可用插件')).toBeVisible();
+    expect(screen.getByText('扩展插件')).toBeVisible();
+    expect(screen.getByText('暂无扩展插件')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: '管理插件' })).toHaveLength(2);
+    await user.click(zhPluginBtn);
+
+    await i18n.changeLanguage('en-US');
+    rerender(
+      <ThemeRuntimeProvider
+        selection={{ themeId: DEFAULT_THEME_ID, appearanceMode: DEFAULT_APPEARANCE_MODE }}
+      >
+        <ToastProvider>
+          <ImagePreviewProvider>
+            <SimpleChatInput
+              mode="launcher"
+              isLoading={false}
+              providerAvailable
+              onSend={vi.fn()}
+              provider={builtinProvider}
+              providers={[builtinProvider]}
+              availableProviderIds={['deepseek']}
+              selectedModel="deepseek-chat"
+              runtime="builtin"
+            />
+          </ImagePreviewProvider>
+        </ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+
+    const enPluginBtn = screen.getByTitle('Use plugins');
+    expect(enPluginBtn).toHaveTextContent('Plugins');
+    expect(enPluginBtn.querySelector('.app-icon-plugin')).toBeInTheDocument();
+    await user.click(enPluginBtn);
+    expect(screen.getByText('Plugins (This Session)')).toBeVisible();
+    expect(screen.getByText('No plugins available')).toBeVisible();
+    expect(screen.getByText('Extension Plugins')).toBeVisible();
+    expect(screen.getByText('No extension plugins')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Manage plugins' })).toHaveLength(2);
   });
 });
