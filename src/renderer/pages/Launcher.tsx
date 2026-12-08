@@ -124,6 +124,9 @@ interface LauncherProps {
   /** One-shot generation nonce requesting Launcher to return to chat mode. */
   chatModeNonce?: number;
   onChatModeIntentConsumed?: (generation: number) => void;
+  /** One-shot generation nonce requesting Launcher to open knowledge mode. */
+  knowledgeModeNonce?: number;
+  onKnowledgeModeIntentConsumed?: (generation: number) => void;
   /** Opens the app-wide New Agent panel; the launcher never registers folders itself. */
   onOpenNewAgentPanel: () => void;
   recordingBusy?: boolean;
@@ -139,6 +142,8 @@ export default function Launcher({
   onWorkspaceSelectionChange,
   chatModeNonce,
   onChatModeIntentConsumed,
+  knowledgeModeNonce,
+  onKnowledgeModeIntentConsumed,
   onOpenNewAgentPanel,
   recordingBusy = false,
 }: LauncherProps) {
@@ -181,6 +186,15 @@ export default function Launcher({
     setLauncherMode('chat');
     onChatModeIntentConsumedRef.current?.(chatModeNonce);
   }, [chatModeNonce]);
+  const onKnowledgeModeIntentConsumedRef = useRef(onKnowledgeModeIntentConsumed);
+  useEffect(() => {
+    onKnowledgeModeIntentConsumedRef.current = onKnowledgeModeIntentConsumed;
+  }, [onKnowledgeModeIntentConsumed]);
+  useEffect(() => {
+    if (knowledgeModeNonce === undefined) return;
+    setLauncherMode('knowledge');
+    onKnowledgeModeIntentConsumedRef.current?.(knowledgeModeNonce);
+  }, [knowledgeModeNonce]);
   const [launchingProjectId, setLaunchingProjectId] = useState<string | null>(
     null,
   );

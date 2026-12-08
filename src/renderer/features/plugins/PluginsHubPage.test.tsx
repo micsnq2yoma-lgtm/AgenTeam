@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
+import type { BrowserResourceStatus } from '../../../shared/browserTools';
 import type { UnifiedPluginView } from '../../../shared/unifiedPlugin';
 import { normalizePluginHubCategory, PluginsHubPage } from './PluginsHubPage';
 
@@ -270,6 +271,8 @@ function buildSamplePlugins(): UnifiedPluginView[] {
           locked: false,
           enabled: true,
           status: 'ready',
+          configKind: 'knowledge-bases',
+          officialToolId: 'knowledge',
           skills: ['knowledge'],
         },
       ],
@@ -1151,5 +1154,124 @@ describe('PluginsHubPage (Scheme B)', () => {
     expect(
       await screen.findByRole('button', { name: '安装 学术文献' }),
     ).toBeInTheDocument();
+  });
+
+  it('enables the Knowledge optional feature through the unified toggle instead of the dead official-tool bridge', async () => {
+    const user = userEvent.setup();
+    const onToggleOfficialTool = vi.fn();
+    const onNavigateSettingsSection = vi.fn();
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+        onToggleOfficialTool={onToggleOfficialTool}
+        onNavigateSettingsSection={onNavigateSettingsSection}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="agenteam"]')).toBeInTheDocument();
+    });
+    await user.click(document.querySelector('[data-plugin-card="agenteam"]') as HTMLElement);
+
+    const drawer = screen.getByRole('dialog');
+    const knowledgeRow = drawer.querySelector('[data-plugin-drawer-feature="knowledge"]') as HTMLElement;
+    expect(knowledgeRow).toBeInTheDocument();
+
+    // Knowledge is binding-controlled: it must never route through the
+    // official-tool settings bridge, which excludes it from toggleable tools.
+    await user.click(within(knowledgeRow).getByRole('switch', { name: '知识库' }));
+    expect(onToggleOfficialTool).not.toHaveBeenCalled();
+    expect(mocks.toggleUnifiedPlugin).toHaveBeenCalledWith({
+      pluginId: 'agenteam',
+      featureId: 'knowledge',
+      enabled: true,
+      scope: 'global',
+    });
+
+    // 配置 opens the real knowledge manager, not a non-existent settings section.
+    await user.click(within(knowledgeRow).getByRole('button', { name: /配置/ }));
+    expect(onNavigateSettingsSection).toHaveBeenCalledWith('knowledge');
+  });
+
+  it('opens the managed browser drawer and starts the kernel install when the switch is used before the resource is ready', async () => {
+    const user = userEvent.setup();
+    const onInstallBrowserResource = vi.fn();
+    const notReady: BrowserResourceStatus = {
+      requiredRevision: 'chromium-1200',
+      installAuthorized: true,
+      state: 'never_installed',
+      retryable: true,
+      automaticRetryCount: 0,
+      statusRevision: 1,
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    };
+    mocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: buildSamplePlugins().map((plugin) =>
+        plugin.id === 'browser'
+          ? { ...plugin, enabled: false, effectiveEnabled: false, status: 'disabled' as const }
+          : plugin,
+      ),
+    });
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        browserResourceStatus={notReady}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+        onInstallBrowserResource={onInstallBrowserResource}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+    const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    await user.click(within(browserCard).getByRole('switch', { name: /浏览器自动化/ }));
+
+    expect(onInstallBrowserResource).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-plugin-detail-drawer', 'browser');
+  });
+
+  it('toggles the managed browser directly once its Chromium resource is ready', async () => {
+    const user = userEvent.setup();
+    const onInstallBrowserResource = vi.fn();
+    const ready: BrowserResourceStatus = {
+      requiredRevision: 'chromium-1200',
+      installedRevision: 'chromium-1200',
+      installAuthorized: true,
+      state: 'ready',
+      retryable: false,
+      automaticRetryCount: 0,
+      statusRevision: 2,
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    };
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        browserResourceStatus={ready}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+        onInstallBrowserResource={onInstallBrowserResource}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="browser"]')).toBeInTheDocument();
+    });
+    const browserCard = document.querySelector('[data-plugin-card="browser"]') as HTMLElement;
+    await user.click(within(browserCard).getByRole('switch', { name: /浏览器自动化/ }));
+
+    expect(onInstallBrowserResource).not.toHaveBeenCalled();
+    expect(mocks.toggleUnifiedPlugin).toHaveBeenCalledWith({
+      pluginId: 'browser',
+      enabled: false,
+      scope: 'global',
+    });
   });
 });
