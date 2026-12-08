@@ -44,6 +44,11 @@ describe('Codex model capabilities', () => {
     expect(resolveManagedCodexEffort([], 'sol', 'future-tier')).toBe('future-tier');
     expect(() => resolveManagedCodexEffort([], 'sol', '')).toThrow('default reasoning effort');
   });
+
+  it('rejects foreign non-Codex models with a clear runtime incompatibility error instead of missing default effort', () => {
+    expect(() => resolveManagedCodexEffort(models, 'deepseek-flash', 'default')).toThrow(/not compatible with Codex/i);
+    expect(() => resolveManagedCodexEffort(models, 'deepseek-flash', '')).toThrow(/not compatible with Codex/i);
+  });
   it('does not return cached capabilities when the queried process exits', async () => {
     const state = { exited: false, rpc: { call: vi.fn(async () => { state.exited = true; return { data: [{ id: 'old' }] }; }) }, models };
     await expect(new CodexRuntime().queryModels({ runtimeSource: 'managed-provider', process: state as unknown as RuntimeProcess })).rejects.toThrow('exited');

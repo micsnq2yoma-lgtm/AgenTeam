@@ -382,13 +382,13 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
     patch.providerExecutionIdentity = fields.runtimeBackedProviderSelection;
     patch.model = fields.runtimeBackedProviderSelection.model;
     patch.providerEnvJson = null;
-  } else if (fields.builtinSelection !== undefined) {
+  } else if (fields.builtinSelection !== undefined && !runtimeOwnsConfiguration) {
     patch.providerId = fields.builtinSelection.providerId;
     patch.providerRoute = routeFromBuiltinSelection(fields.builtinSelection);
     patch.providerExecutionIdentity = null;
     patch.model = fields.builtinSelection.model;
     patch.providerEnvJson = null;
-  } else if (fields.providerId !== undefined) {
+  } else if (fields.providerId !== undefined && !runtimeOwnsConfiguration) {
     patch.providerId = fields.providerId;
     patch.providerRoute = null;
     patch.providerExecutionIdentity = null;
@@ -410,7 +410,7 @@ function buildSnapshotPatch(params: PersistInputOptionParams): SessionSnapshotPa
   // builtin values.
   if (fields.runtimeBackedProviderSelection !== undefined) {
     patch.model = fields.runtimeBackedProviderSelection.model;
-  } else if (fields.builtinSelection !== undefined) {
+  } else if (fields.builtinSelection !== undefined && !runtimeOwnsConfiguration) {
     patch.model = fields.builtinSelection.model;
   } else if (runtimeOwnsConfiguration) {
     if (fields.runtimeModel !== undefined) patch.model = fields.runtimeModel;

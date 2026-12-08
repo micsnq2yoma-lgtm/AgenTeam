@@ -131,17 +131,45 @@ function modelHasFamily(model: string, families: readonly string[]): boolean {
   });
 }
 
+const THIRD_PARTY_API_MODEL_FAMILIES = [
+  'deepseek',
+  'qwen',
+  'glm',
+  'chatglm',
+  'kimi',
+  'moonshot',
+  'minimax',
+  'abab',
+  'doubao',
+  'grok',
+  'mistral',
+  'mixtral',
+  'llama',
+  'yi',
+  'baichuan',
+  'ernie',
+  'hunyuan',
+  'step',
+  'spark',
+  'mimo',
+] as const;
+
 export function modelLooksLikeRuntime(model: string, runtime: RuntimeType): boolean {
   const m = model.trim().toLowerCase();
   if (m.length === 0) return true;
   if (runtime === 'codex') {
     if (modelHasFamily(m, ['gpt', 'o1', 'o3', 'o4', 'codex', 'chatgpt'])) return true;
-    if (modelHasFamily(m, ['gemini', 'claude', 'sonnet', 'opus', 'haiku'])) return false;
+    if (modelHasFamily(m, ['gemini', 'claude', 'sonnet', 'opus', 'haiku', ...THIRD_PARTY_API_MODEL_FAMILIES])) return false;
     return true;
   }
   if (runtime === 'claude-code') {
     if (modelHasFamily(m, ['sonnet', 'opus', 'haiku', 'claude'])) return true;
-    if (modelHasFamily(m, ['gpt', 'o1', 'o3', 'o4', 'codex', 'chatgpt', 'gemini'])) return false;
+    if (modelHasFamily(m, ['gpt', 'o1', 'o3', 'o4', 'codex', 'chatgpt', 'gemini', ...THIRD_PARTY_API_MODEL_FAMILIES])) return false;
+    return true;
+  }
+  if (runtime === 'antigravity') {
+    if (modelHasFamily(m, ['gemini', 'claude', 'sonnet', 'opus', 'haiku', 'gpt', 'antigravity', 'orchestrator'])) return true;
+    if (modelHasFamily(m, THIRD_PARTY_API_MODEL_FAMILIES)) return false;
     return true;
   }
   return true;

@@ -1,4 +1,5 @@
 import type { RuntimeModelInfo } from '../../shared/types/runtime';
+import { coerceModelForRuntime } from '../../shared/types/runtime';
 import { normalizeReasoningEffort, reasoningEffortAfterModelChange } from '../../shared/reasoningEffort';
 
 type ModelRpc = { call(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> };
@@ -40,6 +41,9 @@ export async function readCodexModels(rpc: ModelRpc): Promise<RuntimeModelInfo[]
 export function resolveManagedCodexEffort(
   models: readonly RuntimeModelInfo[], model: string, effort: string,
 ): string | undefined {
+  if (model && !coerceModelForRuntime(model, 'codex')) {
+    throw new Error(`Model "${model}" is not compatible with Codex runtime. Switch to a Codex model or open a new session for that provider.`);
+  }
   const capabilities = model
     ? models.find(item => item.value === model)
     : models.find(item => item.isDefault);

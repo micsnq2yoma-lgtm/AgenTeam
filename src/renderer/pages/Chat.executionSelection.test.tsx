@@ -332,42 +332,25 @@ beforeEach(() => {
 });
 
 describe("Chat execution selection (#685)", () => {
-  it("switches across engines in place without opening a new-session confirmation dialog", async () => {
+  it("opens the new-session confirmation dialog instead of polluting a Codex session snapshot when picking a builtin API model", async () => {
     mocks.realPicker = true;
     render(<Harness metadata={ownedMetadata()} sidecarConfigDisposition="push" />);
     const trigger = await screen.findByTitle('切换模型');
+    mocks.patchSession.mockClear();
+    mocks.post.mockClear();
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('button', { name: 'API' }));
     fireEvent.click(screen.getByTitle('explicit-api-model'));
-    await waitFor(() => expect(trigger).toHaveTextContent('explicit-api-model'));
-    expect(screen.queryByRole('button', { name: '新建会话' })).toBeNull();
-    expect(mocks.patchSession).toHaveBeenCalledWith(
-      'session-selection',
-      expect.objectContaining({
-        providerId: 'old-api',
-        model: 'explicit-api-model',
-        activeTarget: expect.objectContaining({
-          executor: 'claude-sdk',
-          providerId: 'old-api',
-          modelId: 'explicit-api-model',
-        }),
-      }),
-      { type: 'tab', id: 'tab-selection' },
-    );
-    expect(mocks.post).toHaveBeenCalledWith(
+    expect(await screen.findByRole('button', { name: '创建新会话' })).toBeVisible();
+    expect(trigger).toHaveTextContent(chosenModel);
+    expect(mocks.patchSession).not.toHaveBeenCalled();
+    expect(mocks.post).not.toHaveBeenCalledWith(
       '/api/session/active-target',
-      expect.objectContaining({
-        sessionId: 'session-selection',
-        target: expect.objectContaining({
-          executor: 'claude-sdk',
-          providerId: 'old-api',
-          modelId: 'explicit-api-model',
-        }),
-      }),
+      expect.anything(),
     );
   });
 
-  it("switches in place to an Antigravity family and clears effort for 0-tier Orchestrator models", async () => {
+  it("switches in place between Antigravity families and clears effort for 0-tier Orchestrator models", async () => {
     mocks.realPicker = true;
     const get = mocks.get.getMockImplementation()!;
     mocks.get.mockImplementation(async (path: string) => {
@@ -382,7 +365,23 @@ describe("Chat execution selection (#685)", () => {
       }
       return get(path);
     });
-    render(<Harness metadata={ownedMetadata()} sidecarConfigDisposition="push" />);
+    const agyMetadata: SessionMetadata = {
+      ...ownedMetadata('gemini-4-neon-high'),
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      providerId: 'antigravity-cli',
+      providerExecutionIdentity: undefined,
+      permissionMode: 'default',
+      reasoningEffort: 'high',
+    };
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        metadata={agyMetadata}
+        sidecarConfigDisposition="push"
+      />,
+    );
     const trigger = await screen.findByTitle('切换模型');
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
@@ -961,6 +960,123 @@ describe("Chat execution selection (#685)", () => {
       fireEvent.click(screen.getByText("Send"));
       await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
       expect(mocks.send.mock.calls[1]?.[3]).toBe(chosenModel);
+    },
+  );
+
+  it.each([
+    {
+      label: 'Antigravity -> DeepSeek (builtin)',
+      runtime: 'antigravity' as RuntimeType,
+      source: 'system-cli' as RuntimeSource,
+      initialModel: 'gemini-4-neon-medium',
+      initialProviderId: 'antigravity-cli',
+      targetProviderId: 'old-api',
+      targetModel: 'deepseek-flash',
+    },
+    {
+      label: 'Codex (managed) -> DeepSeek (builtin)',
+      runtime: 'codex' as RuntimeType,
+      source: 'managed-provider' as RuntimeSource,
+      initialModel: chosenModel,
+      initialProviderId: 'codex-sub',
+      targetProviderId: 'old-api',
+      targetModel: 'deepseek-flash',
+    },
+    {
+      label: 'Codex (system-cli) -> DeepSeek (builtin)',
+      runtime: 'codex' as RuntimeType,
+      source: 'system-cli' as RuntimeSource,
+      initialModel: 'gpt-5.4',
+      initialProviderId: 'system-codex',
+      targetProviderId: 'old-api',
+      targetModel: 'deepseek-flash',
+    },
+    {
+      label: 'Claude Code -> DeepSeek (builtin)',
+      runtime: 'claude-code' as RuntimeType,
+      source: 'system-cli' as RuntimeSource,
+      initialModel: 'claude-sonnet-4-6',
+      initialProviderId: 'claude-code-cli',
+      targetProviderId: 'old-api',
+      targetModel: 'deepseek-flash',
+    },
+    {
+      label: 'Antigravity -> Codex (managed)',
+      runtime: 'antigravity' as RuntimeType,
+      source: 'system-cli' as RuntimeSource,
+      initialModel: 'gemini-4-neon-medium',
+      initialProviderId: 'antigravity-cli',
+      targetProviderId: 'codex-sub',
+      targetModel: chosenModel,
+    },
+    {
+      label: 'Builtin (API) -> Antigravity',
+      runtime: 'builtin' as RuntimeType,
+      source: null as RuntimeSource | null,
+      initialModel: 'mimo-v2.5',
+      initialProviderId: 'old-api',
+      targetProviderId: 'antigravity-cli',
+      targetModel: 'gemini-4-neon-medium',
+    },
+  ])(
+    'routes cross-runtime model selection ($label) to new-session switch dialog without polluting active snapshot or sidecar RPC',
+    async ({ runtime, source, initialModel, initialProviderId, targetProviderId, targetModel }) => {
+      const metadata: SessionMetadata = {
+        ...ownedMetadata(initialModel),
+        runtime,
+        runtimeSource: source ?? undefined,
+        providerId: initialProviderId,
+        providerExecutionIdentity:
+          runtime === 'codex' && source === 'managed-provider'
+            ? { ...identity, model: initialModel }
+            : undefined,
+        providerRoute:
+          runtime === 'builtin'
+            ? { kind: 'provider', providerId: initialProviderId, model: initialModel }
+            : undefined,
+        permissionMode: runtime === 'builtin' ? 'auto' : 'default',
+      };
+      render(
+        <Harness
+          runtime={runtime}
+          source={source}
+          metadata={metadata}
+          sidecarConfigDisposition="push"
+        />,
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('model')).toHaveTextContent(initialModel),
+      );
+      mocks.patchSession.mockClear();
+      mocks.post.mockClear();
+
+      await act(async () => {
+        await mocks.input?.onBuiltinModelSelect?.({
+          providerId: targetProviderId,
+          model: targetModel,
+        });
+      });
+
+      // Must NEVER write foreign model into the current runtime's snapshot or push it to the live sidecar
+      expect(mocks.patchSession).not.toHaveBeenCalled();
+      expect(mocks.post).not.toHaveBeenCalledWith(
+        '/api/session/active-target',
+        expect.anything(),
+      );
+      expect(mocks.post).not.toHaveBeenCalledWith(
+        '/api/model/set',
+        expect.objectContaining({ model: targetModel }),
+      );
+      expect(mocks.post).not.toHaveBeenCalledWith(
+        '/api/runtime/config',
+        expect.anything(),
+      );
+      // Current session model stays intact
+      expect(screen.getByTestId('model')).toHaveTextContent(initialModel);
+      // Follow-up send still uses the current runtime's own model, never the foreign model
+      fireEvent.click(screen.getByText('Send'));
+      await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+      expect(mocks.send.mock.calls[0]?.[3]).toBe(initialModel);
     },
   );
 });
