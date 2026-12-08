@@ -2102,6 +2102,19 @@
         "openFolder": "Open folder",
         "uninstall": "Uninstall plugin",
         "uninstallConfirm": "Uninstall \"{{name}}\"?"
+      },
+      "industryBrief": {
+        "title": "Brief topics",
+        "empty": "None",
+        "daily": "Daily {{time}}",
+        "every": "Every {{minutes}} min",
+        "lastRun": "Last {{date}}",
+        "blocked": "Blocked",
+        "enabledLabel": "Enable \"{{name}}\"",
+        "delete": "Delete \"{{name}}\"",
+        "deleteTitle": "Delete brief topic",
+        "deleteConfirm": "Delete \"{{name}}\"?",
+        "deleteAction": "Delete"
       }
     },
     "workspace": {

@@ -2102,6 +2102,19 @@
         "openFolder": "打开目录",
         "uninstall": "卸载插件",
         "uninstallConfirm": "确定卸载「{{name}}」？"
+      },
+      "industryBrief": {
+        "title": "简报主题",
+        "empty": "暂无",
+        "daily": "每天 {{time}}",
+        "every": "每 {{minutes}} 分钟",
+        "lastRun": "上次 {{date}}",
+        "blocked": "已阻塞",
+        "enabledLabel": "启用「{{name}}」",
+        "delete": "删除「{{name}}」",
+        "deleteTitle": "删除简报主题",
+        "deleteConfirm": "确定删除「{{name}}」？",
+        "deleteAction": "删除"
       }
     },
     "workspace": {

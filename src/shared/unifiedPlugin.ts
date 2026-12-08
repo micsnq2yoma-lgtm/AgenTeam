@@ -6,7 +6,7 @@
  * - One pinned protected system plugin (`agenteam`) encapsulating all core
  *   `agenteam-*` system skills and optional official enhancements.
  * - Consolidated official optional plugins (`browser` merging `agenteam-browser`
- *   and `playwright`, `cuse`, `office`, `media-downloader`).
+ *   and `playwright`, `cuse`, `office`, `media-downloader`, `industry-brief`).
  * - Top-level OS platform filtering (`platforms`).
  * - Global SSOT + lightweight workspace boolean overrides (`AgentPluginOverrides`).
  */
@@ -108,6 +108,9 @@ export const OFFICIAL_MAIL_PLUGIN_ID = 'mail';
 export const OFFICIAL_CUSE_PLUGIN_ID = 'cuse';
 export const OFFICIAL_OFFICE_PLUGIN_ID = 'office';
 export const OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID = 'media-downloader';
+export const OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID = 'industry-brief';
+/** Task tag the industry-brief Skill stamps on every topic Task. */
+export const INDUSTRY_BRIEF_TASK_TAG = 'industry-brief';
 
 export interface SystemFeatureSpec {
   id: string;
@@ -222,6 +225,12 @@ export interface OfficialPluginSpec {
   cliTools: readonly string[];
   officialToolId?: 'image-understanding' | 'speech-recognition' | 'knowledge' | 'mail';
   setupAuthKind?: 'binary_download' | 'mail_accounts';
+  /**
+   * Skill-only plugins have no config switch of their own: their global state
+   * is the disabled-Skill list. Set this so `defaultEnabled: false` is applied
+   * once at first launch (see `seedBundledSkillsAt`).
+   */
+  seedSkillsDisabled?: boolean;
 }
 
 export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
@@ -273,6 +282,16 @@ export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
     skills: ['download-anything'],
     mcpServerIds: [],
     cliTools: [],
+  },
+  {
+    id: OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID,
+    name: '行业简报',
+    description: '按主题与关键词每天推送相关新闻摘要',
+    defaultEnabled: false,
+    skills: ['agenteam-industry-brief'],
+    mcpServerIds: [],
+    cliTools: [],
+    seedSkillsDisabled: true,
   },
 ] as const;
 

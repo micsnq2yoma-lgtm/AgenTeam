@@ -112,6 +112,7 @@ Builtin SDK 与 Claude Code / Codex 等外部 Runtime 的 session 操作统一�
 | SDK 权限 hook / 自定义 Tool | `specs/tech_docs/sdk_canUseTool_guide.md`、`specs/tech_docs/sdk_custom_tools_guide.md` |
 | `agenteam` CLI、Admin API、内置小助理、system skill | `specs/tech_docs/cli_architecture.md` |
 | 能力目录（可选外部工具的推荐与安装、`agenteam capability`） | `specs/tech_docs/capability_catalog.md` |
+| 行业简报（每日新闻推送插件、Detector 采集器、主题数据） | `specs/tech_docs/industry_brief.md` |
 | 本地文档转换 / AnyDoc / OCR / Document Worker | `specs/tech_docs/document_processing.md` |
 | Record / 桌面录音 / Hub 云转写与历史文稿 | `specs/tech_docs/recording_and_speech_recognition.md` |
 | 前端 UI、布局、交互、字号 | `specs/DESIGN.md` 的相关章节；只在主题工作时追加 `specs/tech_docs/theme_system.md` |

@@ -17,6 +17,7 @@ import { useCloseLayer } from '@/hooks/useCloseLayer';
 import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
+  OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
   resolvePluginOverrideState,
   type AgentPluginOverrides,
@@ -25,6 +26,7 @@ import {
 } from '../../../shared/unifiedPlugin';
 import type { BrowserResourceStatus } from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
+import { IndustryBriefTopicsSection } from './IndustryBriefTopicsSection';
 import { MailPluginConfigSection } from './MailPluginConfigSection';
 import {
   FeatureIcon,
@@ -92,6 +94,7 @@ export function PluginDetailDrawer({
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
   const isMail = plugin.id === OFFICIAL_MAIL_PLUGIN_ID;
+  const isIndustryBrief = plugin.id === OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID;
 
   const coreFeatures = useMemo(
     () => (plugin.features ?? []).filter((f) => f.locked),
@@ -363,6 +366,8 @@ export function PluginDetailDrawer({
             {isMail && (
               <MailPluginConfigSection onAccountsChanged={onMailAccountsChanged} />
             )}
+
+            {isIndustryBrief && <IndustryBriefTopicsSection />}
 
             {/* Linked MCP / OAuth / Env config bridge */}
             {!isBrowser && !isMail && linkedMcpServer && onEditMcp && (

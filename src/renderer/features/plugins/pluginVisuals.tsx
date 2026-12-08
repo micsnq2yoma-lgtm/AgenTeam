@@ -14,6 +14,7 @@ import {
   EyeIcon,
   MailIcon,
   MicIcon,
+  OfficialBriefGlyphIcon,
   OfficialBrowserGlyphIcon,
   OfficialCuseGlyphIcon,
   OfficialMailGlyphIcon,
@@ -31,6 +32,7 @@ import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
   OFFICIAL_CUSE_PLUGIN_ID,
+  OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID,
   OFFICIAL_MAIL_PLUGIN_ID,
   OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID,
   OFFICIAL_OFFICE_PLUGIN_ID,
@@ -165,6 +167,9 @@ export function OfficialPluginIcon({
     fallbackColor = '';
   } else if (pluginId === OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID) {
     Glyph = OfficialMediaGlyphIcon;
+    fallbackColor = '';
+  } else if (pluginId === OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID) {
+    Glyph = OfficialBriefGlyphIcon;
     fallbackColor = '';
   }
 

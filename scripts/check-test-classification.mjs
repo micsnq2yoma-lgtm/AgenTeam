@@ -13,6 +13,10 @@ const ALLOWED_SUFFIXES = [
   '.credentialed.test.ts',
 ];
 const CHILD_PROCESS_ALLOWLIST = new Set([
+  // Runs the bundled industry-brief Detector / topic CLI with process.execPath.
+  // collect.mjs always gets --fixture (fetch replaced) and the brief.mjs
+  // commands used are local-file only, so the children perform no network I/O.
+  'src/server/industry-brief-scripts.integration.test.ts',
   // Kills an IPC-only synthetic transcript writer at real file publication
   // boundaries. The child receives only a temporary directory and stage name.
   'src/server/session-transcript/process.integration.test.ts',

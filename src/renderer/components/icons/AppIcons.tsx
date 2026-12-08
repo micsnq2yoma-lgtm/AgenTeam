@@ -1331,6 +1331,34 @@ export const OfficialOfficeGlyphIcon = createBrandedGlyph('official-office-glyph
   </>
 ));
 
+// Geometry from Lucide `newspaper` (ISC); see THIRD_PARTY_NOTICES.md.
+export const OfficialBriefGlyphIcon = createBrandedGlyph('official-brief-glyph', 24, (
+  <>
+    <path
+      d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="fill-[#FFFDF9] stroke-[#1C1612] dark:fill-[#2B221D] dark:stroke-[#F2EDE6]"
+    />
+    <rect
+      x="10"
+      y="6"
+      width="8"
+      height="4"
+      rx="1"
+      strokeWidth="1.9"
+      className="fill-[#C26D3A] stroke-[#C26D3A] dark:fill-[#E3876A] dark:stroke-[#E3876A]"
+    />
+    <path
+      d="M18 14h-8M15 18h-5"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      className="stroke-[#C26D3A] dark:stroke-[#E3876A]"
+    />
+  </>
+));
+
 export const OfficialMediaGlyphIcon = createBrandedGlyph('official-media-glyph', 24, (
   <>
     <path

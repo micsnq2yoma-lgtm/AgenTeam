@@ -147,6 +147,7 @@ import {
   sanitizeSkillsConfigLists,
   withoutRequiredSystemSkills,
 } from '../shared/systemSkills';
+import { OFFICIAL_PLUGIN_SPECS } from '../shared/unifiedPlugin';
 import { seedBundledSkillsAt } from './utils/skill-seeding';
 import { listSkillsForApi } from './utils/skills-list';
 import {
@@ -1052,6 +1053,8 @@ const SYSTEM_SKILLS: readonly string[] = [
   'agenteam-user-profile',
   // v71: opt-in proactive reminders run from the heartbeat turn.
   'agenteam-proactive',
+  // v91: industry brief Detector + topic CLI, gated by its official plugin.
+  'agenteam-industry-brief',
   // v86: router for the optional external tool catalog (bundled data + payloads).
   'agenteam-capability-finder',
   // v50: skill-creator promoted from utility → system skill so its bundled
@@ -1094,6 +1097,9 @@ function seedBundledSkills(): void {
       readConfig: readSkillsConfig,
       writeConfig: writeSkillsConfig,
       isSystemSkill: isSystemSkillName,
+      defaultDisabledSkills: OFFICIAL_PLUGIN_SPECS
+        .filter((spec) => spec.seedSkillsDisabled)
+        .flatMap((spec) => spec.skills),
     });
     if (result.skippedRetired.length > 0) {
       console.log(

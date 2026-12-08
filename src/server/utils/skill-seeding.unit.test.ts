@@ -130,4 +130,30 @@ describe('seedBundledSkillsAt', () => {
     expect(writes).toBe(1);
     expect(configState.seeded).toEqual(['hatch-pet']);
   });
+
+  it('applies a default-off Skill exactly once and never reverts a later enable', () => {
+    const root = makeTempDir('agenteam-seed-default-off-');
+    const state: SeedSkillsConfig = { seeded: [], disabled: [], generation: 0 };
+    const run = () => seedBundledSkillsAt({
+      bundledDir: null,
+      userSkillsDir: join(root, 'user-skills'),
+      readConfig: () => ({ seeded: [...state.seeded], disabled: [...state.disabled], generation: state.generation }),
+      writeConfig: (next) => {
+        state.seeded = [...next.seeded];
+        state.disabled = [...next.disabled];
+        state.generation += 1;
+      },
+      isSystemSkill: () => true,
+      defaultDisabledSkills: ['agenteam-industry-brief'],
+    });
+
+    expect(run().changed).toBe(true);
+    expect(state.disabled).toEqual(['agenteam-industry-brief']);
+    expect(state.seeded).toEqual(['agenteam-industry-brief']);
+
+    // The user enables the plugin; later launches must keep it enabled.
+    state.disabled = [];
+    expect(run().changed).toBe(false);
+    expect(state.disabled).toEqual([]);
+  });
 });

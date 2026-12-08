@@ -19,6 +19,13 @@ export interface SeedBundledSkillsParams {
   readConfig: () => SeedSkillsConfig;
   writeConfig: (config: SeedSkillsConfig) => void;
   isSystemSkill: (name: string) => boolean;
+  /**
+   * Skills that must start disabled the first time this install sees them
+   * (opt-in official plugins whose only switch is the global Skill list).
+   * `seeded` records that the default was applied, so a later user enable is
+   * never reverted.
+   */
+  defaultDisabledSkills?: readonly string[];
 }
 
 export interface SeedBundledSkillsResult {
@@ -50,6 +57,13 @@ export function seedBundledSkillsAt(params: SeedBundledSkillsParams): SeedBundle
     config.seeded = sanitized.seeded;
     config.disabled = sanitized.disabled;
     result.configSanitized = true;
+    result.changed = true;
+  }
+
+  for (const name of params.defaultDisabledSkills ?? []) {
+    if (config.seeded.includes(name)) continue;
+    config.seeded.push(name);
+    if (!config.disabled.includes(name)) config.disabled.push(name);
     result.changed = true;
   }
 
