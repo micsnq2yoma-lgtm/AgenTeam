@@ -170,8 +170,7 @@
       "createButton": "Create Team"
     },
     "agenteamTemplates": {
-      "sectionTitle": "AgenTeam Templates",
-      "builtinCountBadge": "{{count}} built-in",
+      "sectionTitle": "AgenTeam Built-in Templates",
       "imBindLeadTag": "Chatbot binds lead",
       "projectExecution": {
         "name": "Project Execution Team",

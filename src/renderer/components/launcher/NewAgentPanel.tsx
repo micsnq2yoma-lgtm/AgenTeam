@@ -1173,12 +1173,9 @@ function ListPage({
 
         {/* Built-in AgenTeam Templates — Side-by-Side Pixel Cards */}
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between px-0.5">
-            <span className="text-xs font-medium text-[var(--ink-muted)]">
+          <div className="px-0.5">
+            <span className="text-sm font-semibold text-[var(--ink)]">
               {t('newAgentPanel.agenteamTemplates.sectionTitle')}
-            </span>
-            <span className="rounded-full bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
-              {t('newAgentPanel.agenteamTemplates.builtinCountBadge', { count: BUILTIN_TEAM_TEMPLATES.length })}
             </span>
           </div>
 

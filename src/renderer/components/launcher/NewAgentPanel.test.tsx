@@ -197,7 +197,10 @@ describe('NewAgentPanel list', () => {
     );
     expect(document.querySelector('[data-new-agent-next]')).toBeInTheDocument();
 
-    expect(within(list).getByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'))).toBeInTheDocument();
+    const sectionTitle = within(list).getByText(tl('newAgentPanel.agenteamTemplates.sectionTitle'));
+    expect(sectionTitle).toBeInTheDocument();
+    expect(sectionTitle).toHaveClass('text-sm', 'font-semibold', 'text-[var(--ink)]');
+    expect(within(list).queryByText(/2\s*套内置|2\s*built-in/i)).not.toBeInTheDocument();
     expect(within(list).queryByText(tl('newAgentPanel.myTemplates'))).not.toBeInTheDocument();
     expect(within(list).queryByText(tl('newAgentPanel.addTemplate'))).not.toBeInTheDocument();
     expect(within(list).queryByText(tl('newAgentPanel.atmer.title'))).not.toBeInTheDocument();
