@@ -1519,3 +1519,98 @@ code {
   line-height: 1.35;
   white-space: normal;
 }
+
+/* ==========================================================================
+   Empty-chat Welcome Hero · Animated Official Brand Mark
+   ========================================================================== */
+@keyframes agenteam-hop-breathe {
+  0%, 78%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-3px) scale(1);
+  }
+  85% {
+    transform: translateY(-7px) scale(1.04, 0.97);
+  }
+  92% {
+    transform: translateY(1px) scale(0.98, 1.02);
+  }
+}
+
+@keyframes agenteam-blink-lead {
+  0%, 44%, 49%, 100% {
+    transform: scaleY(1);
+  }
+  46.5% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes agenteam-blink-left {
+  0%, 55%, 60%, 100% {
+    transform: scaleY(1);
+  }
+  57.5% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes agenteam-blink-right {
+  0%, 58%, 63%, 100% {
+    transform: scaleY(1);
+  }
+  60.5% {
+    transform: scaleY(0.12);
+  }
+}
+
+.agenteam-welcome-logo-glow {
+  background: radial-gradient(
+    circle at 50% 30%,
+    color-mix(in srgb, var(--accent-warm) 14%, var(--paper-elevated)) 0%,
+    color-mix(in srgb, var(--accent-warm) 6%, var(--paper-elevated)) 62%,
+    var(--paper) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--accent-warm) 22%, var(--line));
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--accent-warm) 18%, transparent);
+  animation: agenteam-hop-breathe 4.4s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.agenteam-welcome-logo-glow:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 32px color-mix(in srgb, var(--accent-warm) 24%, transparent);
+}
+
+.agenteam-brand-eye-lead,
+.agenteam-brand-eye-left,
+.agenteam-brand-eye-right {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.agenteam-brand-eye-lead {
+  animation: agenteam-blink-lead 4.4s ease-in-out infinite;
+}
+
+.agenteam-brand-eye-left {
+  animation: agenteam-blink-left 4.4s ease-in-out infinite;
+}
+
+.agenteam-brand-eye-right {
+  animation: agenteam-blink-right 4.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agenteam-welcome-logo-glow,
+  .agenteam-brand-eye-lead,
+  .agenteam-brand-eye-left,
+  .agenteam-brand-eye-right {
+    animation: none;
+  }
+
+  .agenteam-welcome-logo-glow:hover {
+    transform: none;
+  }
+}

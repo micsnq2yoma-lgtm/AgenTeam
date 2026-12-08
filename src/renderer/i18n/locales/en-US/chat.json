@@ -1323,5 +1323,25 @@
     "jumpLatest": "↓ Latest",
     "loadingOlder": "Loading earlier...",
     "retryOlder": "Load failed, retry"
+  },
+  "welcome": {
+    "projectExecution": {
+      "greeting": "Hi, what are we shipping today?",
+      "subtitle": "Drop your goals here — I'll break down, dispatch, and track delivery. Mention @ to bring other teams in.",
+      "starter1": "Break these requirements into parallel tasks",
+      "starter2": "Map out the local repository structure first"
+    },
+    "advisory": {
+      "greeting": "Hi, what shall we think through today?",
+      "subtitle": "Share the context or proposal — we'll challenge assumptions, spot risks, and converge on a decision.",
+      "starter1": "Review this architecture plan for risks and trade-offs",
+      "starter2": "Compare the pros and cons of these candidate approaches"
+    },
+    "general": {
+      "greeting": "Hi, where shall we start today?",
+      "subtitle": "Tell me your goal, or type @ anytime to collaborate with agents from other teams.",
+      "starter1": "Draft a clear, actionable work plan",
+      "starter2": "Run /BOOTSTRAP to personalize my user profile"
+    }
   }
 }

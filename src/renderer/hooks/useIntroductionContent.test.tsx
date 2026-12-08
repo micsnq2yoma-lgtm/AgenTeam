@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   INTRODUCTION_FILE_PATH,
   isIntroductionAbsentError,
+  isLegacyDefaultIntroduction,
+  resolveWelcomeScenario,
   shouldShowIntroductionOverlay,
   useIntroductionContent,
   type IntroductionReader,
@@ -248,12 +250,12 @@ describe('shouldShowIntroductionOverlay', () => {
     showStartupOverlay: false,
   };
 
-  it('shows introduction content only for a fully idle empty session', () => {
+  it('shows welcome overlay for a fully idle empty session even without INTRODUCTION.md', () => {
     expect(shouldShowIntroductionOverlay(base)).toBe(true);
+    expect(shouldShowIntroductionOverlay({ ...base, content: null })).toBe(true);
   });
 
   it.each([
-    ['missing content', { content: null }],
     ['existing history', { historyMessageCount: 1 }],
     ['streaming assistant message', { hasStreamingMessage: true }],
     ['session restore loading', { isSessionLoading: true }],
@@ -263,5 +265,34 @@ describe('shouldShowIntroductionOverlay', () => {
     ['startup overlay still visible', { showStartupOverlay: true }],
   ])('hides while %s', (_name, patch) => {
     expect(shouldShowIntroductionOverlay({ ...base, ...patch })).toBe(false);
+  });
+});
+
+describe('isLegacyDefaultIntroduction', () => {
+  it('treats empty, bundled default, and legacy 小 T templates as default', () => {
+    expect(isLegacyDefaultIntroduction(null)).toBe(true);
+    expect(isLegacyDefaultIntroduction('   \n  ')).toBe(true);
+    expect(isLegacyDefaultIntroduction('<!-- agenteam-default-introduction -->\n# AgenTeam')).toBe(true);
+    expect(isLegacyDefaultIntroduction('# 小 T · 与你一同进化的 Agent\n\n嗨，我是小 T。')).toBe(true);
+    expect(isLegacyDefaultIntroduction('# 助手\n\n开启「主动模式」后会定时联系你。')).toBe(true);
+    expect(isLegacyDefaultIntroduction('# Agent 名称\n\n在这里编写使用指南，用户打开新对话时将看到此内容。')).toBe(true);
+  });
+
+  it('preserves user-authored custom INTRODUCTION.md content', () => {
+    expect(isLegacyDefaultIntroduction('# 麻醉科科研团队\n\n欢迎提交临床试验设计需求。')).toBe(false);
+  });
+});
+
+describe('resolveWelcomeScenario', () => {
+  it('matches built-in template IDs first', () => {
+    expect(resolveWelcomeScenario({ templateId: 'project-execution' })).toBe('project-execution');
+    expect(resolveWelcomeScenario({ templateId: 'advisory-team' })).toBe('advisory');
+    expect(resolveWelcomeScenario({ templateId: 'advisor' })).toBe('advisory');
+  });
+
+  it('falls back to team and employee name matching', () => {
+    expect(resolveWelcomeScenario({ teamName: '项目执行团队', employeeName: '项目负责人' })).toBe('project-execution');
+    expect(resolveWelcomeScenario({ teamName: '架构顾问团', employeeName: '首席架构师' })).toBe('advisory');
+    expect(resolveWelcomeScenario({ teamName: '日常工作区', employeeName: '执行助手' })).toBe('general');
   });
 });

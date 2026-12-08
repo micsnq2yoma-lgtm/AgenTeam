@@ -31,8 +31,8 @@ export interface IntroductionPanelRef {
 }
 
 const FILENAME = 'INTRODUCTION.md';
-// Seed file content is workspace data, not UI chrome; keep the existing preset as-is.
-const DEFAULT_INTRODUCTION_TEMPLATE = '# Agent 名称\n\n在这里编写使用指南，用户打开新对话时将看到此内容。\n';
+// Seed file content is workspace data, not UI chrome.
+const DEFAULT_INTRODUCTION_TEMPLATE = '# 团队简介\n\n在这里编写团队欢迎语与使用指南，成员打开空对话时将看到此内容。\n';
 
 const IntroductionPanel = forwardRef<IntroductionPanelRef, IntroductionPanelProps>(
   function IntroductionPanel({ agentDir }, ref) {

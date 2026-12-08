@@ -1323,5 +1323,25 @@
     "jumpLatest": "↓ 跳到最新",
     "loadingOlder": "加载更早提问...",
     "retryOlder": "加载失败，点击重试"
+  },
+  "welcome": {
+    "projectExecution": {
+      "greeting": "嗨，今天推进点什么？",
+      "subtitle": "需求丢给我，拆解、派单和守交付我来盯；需要跨团队协作，随时用 @ 拉人进来。",
+      "starter1": "把这批需求拆成并行开发任务",
+      "starter2": "先帮我摸一下本地代码仓库结构"
+    },
+    "advisory": {
+      "greeting": "嗨，今天一起推演什么？",
+      "subtitle": "把背景或方案发给我，我们一起质疑假设、排雷并收敛决策。",
+      "starter1": "帮我评审这份架构方案的风险与取舍",
+      "starter2": "把几个备选方案做一次优缺点对比"
+    },
+    "general": {
+      "greeting": "嗨，今天从哪件事开始？",
+      "subtitle": "直接告诉我目标，或输入 @ 随时拉其他团队的智能体一起协作。",
+      "starter1": "帮我整理一份清晰的工作计划",
+      "starter2": "输入 /BOOTSTRAP 完善我的用户画像"
+    }
   }
 }
