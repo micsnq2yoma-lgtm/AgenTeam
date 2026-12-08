@@ -9,6 +9,10 @@ const markdownStyles = readFileSync(
   resolve(process.cwd(), "src/renderer/components/Markdown.css"),
   "utf8",
 );
+const indexStyles = readFileSync(
+  resolve(process.cwd(), "src/renderer/index.css"),
+  "utf8",
+);
 const codeBlockSource = readFileSync(
   resolve(process.cwd(), "src/renderer/components/markdown/CodeBlock.tsx"),
   "utf8",
@@ -130,18 +134,21 @@ describe("Markdown typography contract", () => {
     );
   });
 
-  it("uses standard rhythm unless large is explicitly selected, without targeting compact or live editor roots", () => {
+  it("follows the global 4-tier semantic type scale without legacy markdown-only overrides", () => {
     expect(markdownStyles).toMatch(
-      /html:not\(\[data-markdown-reading-size='large'\]\)\s*\.markdown-content:not\(\.markdown-content--compact\):not\(\.md-editor-host \*\)\s*\{[\s\S]*?--markdown-font-size:\s*var\(--text-sm\)/,
+      /\.markdown-content\s*\{[\s\S]*?--markdown-font-size:\s*var\(--text-base\)/,
     );
-    expect(markdownStyles).toMatch(/--markdown-line-height:\s*1\.6/);
-    expect(markdownStyles).toMatch(/--markdown-flow-gap:\s*var\(--space-2-5\)/);
-    expect(markdownStyles).toMatch(/--markdown-paragraph-gap:\s*var\(--space-3-5\)/);
-    expect(markdownStyles).toMatch(/--markdown-list-item-gap:\s*var\(--space-1-5\)/);
-    expect(markdownStyles).toMatch(/--markdown-heading-content-gap:\s*var\(--space-1-5\)/);
-    expect(markdownStyles).toMatch(/--markdown-after-list-gap:\s*var\(--space-4\)/);
-    expect(markdownStyles).toMatch(/\.markdown-h1\s*\{\s*margin-block-start:\s*var\(--space-6\);\s*font-size:\s*var\(--text-xl\)/);
-    expect(markdownStyles).toMatch(/:is\(\.markdown-table-cell, \.markdown-table-header\)\s*\{\s*padding:\s*var\(--space-1-5\) var\(--space-2\);\s*font-size:\s*var\(--text-xs\)/);
+    expect(markdownStyles).not.toContain("data-markdown-reading-size");
+
+    expect(indexStyles).toMatch(
+      /html\[data-font-size='sm'\]\s*\{[\s\S]*?--text-sm:\s*13px;[\s\S]*?--text-base:\s*14px;[\s\S]*?--text-3xl:\s*24px;/,
+    );
+    expect(indexStyles).toMatch(
+      /html\[data-font-size='large'\]\s*\{[\s\S]*?--text-sm:\s*15px;[\s\S]*?--text-base:\s*18px;[\s\S]*?--text-3xl:\s*32px;/,
+    );
+    expect(indexStyles).toMatch(
+      /html\[data-font-size='xl'\]\s*\{[\s\S]*?--text-sm:\s*16px;[\s\S]*?--text-base:\s*20px;[\s\S]*?--text-3xl:\s*36px;/,
+    );
   });
 
   it("keeps chat markdown tables aligned to the prose column width instead of breaking out horizontally", () => {

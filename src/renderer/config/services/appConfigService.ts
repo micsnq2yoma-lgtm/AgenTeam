@@ -8,7 +8,7 @@ import {
     DEFAULT_SYSTEM_PRESET_WORKSPACE_ID,
     getSystemPresetProjectMetadataPatch,
     normalizeClaudeTranscriptCleanupPeriodDays,
-    normalizeMarkdownReadingSize,
+    normalizeUiFontSize,
 } from '../types';
 export { mergePresetCustomModels } from '../../../shared/config-types';
 import {
@@ -145,9 +145,19 @@ export function migrateModelCatalogRefreshField(config: AppConfig): AppConfig {
     return config;
 }
 
+export function migrateUiFontSizeField(config: AppConfig): AppConfig {
+    const raw = config as unknown as Record<string, unknown>;
+    const legacy = raw['markdownReadingSize'];
+    if (raw['uiFontSize'] === undefined && (legacy === 'large' || legacy === 'standard')) {
+        raw['uiFontSize'] = legacy;
+    }
+    delete raw['markdownReadingSize'];
+    return config;
+}
+
 function normalizeDeveloperSettings(config: AppConfig): AppConfig {
     config.uiLanguage = normalizeUiLanguage(config.uiLanguage);
-    config.markdownReadingSize = normalizeMarkdownReadingSize(config.markdownReadingSize);
+    config.uiFontSize = normalizeUiFontSize(config.uiFontSize);
     config.claudeTranscriptCleanupPeriodDays = normalizeClaudeTranscriptCleanupPeriodDays(
         config.claudeTranscriptCleanupPeriodDays,
     );
@@ -242,6 +252,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         if (Object.keys(loaded).length > 0) {
             migrateUiLanguageField(loaded);
             migrateModelCatalogRefreshField(loaded);
+            migrateUiFontSizeField(loaded);
         }
         const migrated = normalizeThemeConfigRecord(
             loaded as unknown as Record<string, unknown>,
@@ -258,6 +269,7 @@ export async function loadAppConfig(): Promise<AppConfig> {
         if (loaded) {
             migrateUiLanguageField(loaded);
             migrateModelCatalogRefreshField(loaded);
+            migrateUiFontSizeField(loaded);
             // Run the cronNotifications migration BEFORE the dynamicDefault
             // merge — once the default supplies `osNotifications: true`, the
             // legacy field is masked and we can no longer distinguish "user
