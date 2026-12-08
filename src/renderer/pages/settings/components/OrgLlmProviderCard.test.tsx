@@ -1,0 +1,73 @@
+import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { i18n } from '@/i18n';
+import type { Provider } from '@/config/types';
+import { OrgLlmProviderCard } from './OrgLlmProviderCard';
+
+function orgProvider(overrides: Partial<Provider> = {}): Provider {
+  return {
+    id: 'org:eentmzk',
+    name: 'EENT 麻醉科',
+    vendor: 'DeepSeek',
+    cloudProvider: '组织',
+    type: 'api',
+    primaryModel: 'deepseek-chat',
+    isBuiltin: false,
+    config: { baseUrl: 'http://127.0.0.1:43123/api/hub/llm/eentmzk' },
+    authType: 'api_key',
+    apiProtocol: 'anthropic',
+    models: [
+      { model: 'deepseek-chat', modelName: 'DeepSeek Chat', modelSeries: 'deepseek' },
+    ],
+    managedBy: 'hub-org-llm',
+    orgSlug: 'eentmzk',
+    orgQuota: {
+      day: '2026-12-08',
+      currency: 'CNY',
+      memberDailyUsedPct: 12.4,
+      teamDailyUsedPct: 4,
+      exhausted: false,
+      exhaustedScope: null,
+    },
+    ...overrides,
+  };
+}
+
+describe('OrgLlmProviderCard', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+
+  it('renders the minimal read-only card: title, quota pill, models and one usage line', () => {
+    const { container } = render(<OrgLlmProviderCard provider={orgProvider()} />);
+
+    expect(screen.getByText('EENT 麻醉科')).toBeVisible();
+    expect(screen.getByText('组织配额')).toBeVisible();
+    expect(screen.getByText('DeepSeek Chat')).toBeVisible();
+    expect(screen.getByText('今日已用 12%')).toBeVisible();
+    expect(container.querySelector('[data-org-quota-state="available"]')).not.toBeNull();
+    // No API-key input and no manage affordance on a read-only organization card.
+    expect(container.querySelector('input')).toBeNull();
+    expect(container.querySelector('button')).toBeNull();
+  });
+
+  it('shows the warning state when the organization quota is exhausted', () => {
+    const { container } = render(
+      <OrgLlmProviderCard
+        provider={orgProvider({
+          orgQuota: {
+            day: '2026-12-08',
+            currency: 'CNY',
+            memberDailyUsedPct: 100,
+            teamDailyUsedPct: 80,
+            exhausted: true,
+            exhaustedScope: 'member_daily',
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText('今日额度已用完')).toBeVisible();
+    expect(container.querySelector('[data-org-quota-state="exhausted"]')).not.toBeNull();
+  });
+});

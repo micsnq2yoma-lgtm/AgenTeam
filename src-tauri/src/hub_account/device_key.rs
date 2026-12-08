@@ -115,6 +115,11 @@ pub fn sign_challenge(
     URL_SAFE_NO_PAD.encode(sig.to_bytes())
 }
 
+/// Sign one Hub request's canonical string (Device PoP, ISS-008 §3).
+pub fn sign_request(key: &SigningKey, canonical: &str) -> String {
+    URL_SAFE_NO_PAD.encode(key.sign(canonical.as_bytes()).to_bytes())
+}
+
 #[cfg(test)]
 pub fn verify_challenge(
     pubkey_b64: &str,

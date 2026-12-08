@@ -526,6 +526,38 @@ export type ManagedProviderCredential = {
   providerId: typeof XAI_SUBSCRIPTION_PROVIDER_ID;
 };
 
+// ---------------------------------------------------------------------------
+// Organization LLM gateway (ISS-008)
+// ---------------------------------------------------------------------------
+
+/** Synthetic read-only provider id for an organization's model catalogue. */
+export const ORG_LLM_PROVIDER_PREFIX = 'org:';
+/**
+ * Placeholder credential handed to the Claude SDK. The Rust loopback proxy
+ * ignores it and injects the Hub bearer itself, so no real key is ever needed.
+ */
+export const ORG_LLM_PLACEHOLDER_API_KEY = 'agenteam-org-llm';
+
+export function isOrgLlmProviderId(id: string | null | undefined): id is string {
+  return typeof id === 'string' && id.startsWith(ORG_LLM_PROVIDER_PREFIX);
+}
+
+export function orgLlmSlugFromProviderId(providerId: string): string | undefined {
+  return isOrgLlmProviderId(providerId)
+    ? providerId.slice(ORG_LLM_PROVIDER_PREFIX.length) || undefined
+    : undefined;
+}
+
+/** Today's quota snapshot carried by the Rust catalogue projection. */
+export interface OrgLlmQuotaProjection {
+  day: string;
+  currency: string;
+  memberDailyUsedPct: number;
+  teamDailyUsedPct: number;
+  exhausted: boolean;
+  exhaustedScope?: string | null;
+}
+
 /**
  * Service provider configuration
  */
@@ -594,6 +626,11 @@ export interface Provider {
 
   // 用户输入的 API Key (运行时填充，不持久化到 provider 定义)
   apiKey?: string;
+
+  /** Marker for Rust-projected organization model providers (`org:<slug>`). */
+  managedBy?: 'hub-org-llm';
+  orgSlug?: string;
+  orgQuota?: OrgLlmQuotaProjection;
 }
 
 /**

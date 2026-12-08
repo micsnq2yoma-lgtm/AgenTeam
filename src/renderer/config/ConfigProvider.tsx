@@ -21,9 +21,12 @@ import {
     applyManagedCodexProviderReadiness,
     applyProviderEnablementAndOrder,
     getManagedCodexProviderReadiness,
+    isOrgLlmProviderId,
+    isProviderEnabled,
     shouldAutoUpdateManagedCodexRuntime,
     withManagedCodexProviderCatalog,
 } from './types';
+import { syncHubLlmCatalog } from './services/hubAccountService';
 import type { RuntimeModelInfo } from '../../shared/types/runtime';
 import { isRuntimeBackedProvider } from '../../shared/providerExecution';
 import type { AgentConfig } from '../../shared/types/agent';
@@ -956,6 +959,61 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         await refreshConfigFromDisk('provider catalogue refresh', { syncNativeUiLanguage: false, readOnly: true });
         setManagedCodexCatalogRefresh(revision => revision + 1);
     }, [refreshConfigFromDisk]);
+
+    // Organization models (ISS-008): refresh the Hub catalogue once per app
+    // start. Rust throttles this and emits `app:config-changed`, which reloads
+    // the projected providers above.
+    useEffect(() => {
+        if (!isTauriEnvironment()) return;
+        void syncHubLlmCatalog(false).catch((err) => {
+            console.warn('[ConfigProvider] Organization model catalogue sync failed:', err);
+        });
+    }, []);
+
+    // Zero-config onboarding: when the account has no personal credential at
+    // all, joining an organization should be enough to start chatting, so the
+    // organization's default model becomes the app default. An existing
+    // personal default is never overwritten.
+    const orgDefaultAppliedRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (isLoading || error) return;
+        const orgProviders = providers.filter(
+            provider => isOrgLlmProviderId(provider.id)
+                && isProviderEnabled(provider)
+                && provider.models.length > 0,
+        );
+        if (orgProviders.length === 0) return;
+        const hasPersonalKey = Object.entries(apiKeys).some(
+            ([id, key]) => !isOrgLlmProviderId(id) && key.trim().length > 0,
+        );
+        const hasActiveSubscription = providers.some(
+            provider => provider.type === 'subscription'
+                && providerVerifyStatus[provider.id]?.status === 'valid',
+        );
+        if (hasPersonalKey || hasActiveSubscription) return;
+        if (config.defaultModelSelection) return;
+        const preferred = orgProviders[0];
+        const model = preferred.primaryModel || preferred.models[0]?.model;
+        if (!model) return;
+        const signature = `${preferred.id}::${model}`;
+        if (orgDefaultAppliedRef.current === signature) return;
+        orgDefaultAppliedRef.current = signature;
+        void updateConfig({
+            defaultProviderId: preferred.id,
+            defaultModelSelection: { providerId: preferred.id, model },
+        }).catch((err) => {
+            orgDefaultAppliedRef.current = null;
+            console.warn('[ConfigProvider] Failed to apply organization default model:', err);
+        });
+    }, [
+        apiKeys,
+        config.defaultModelSelection,
+        error,
+        isLoading,
+        providers,
+        providerVerifyStatus,
+        updateConfig,
+    ]);
 
     // --- Projects ---
 

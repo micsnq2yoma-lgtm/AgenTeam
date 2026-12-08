@@ -84,6 +84,7 @@ import {
   normalizeMarkdownReadingSize,
   getManagedCodexProviderReadiness,
   isManagedCodexProviderGateEnabled,
+  isOrgLlmProviderId,
   type ManagedCodexRuntimeInstallState,
   type ProxyProtocol,
 } from '@/config/types';
@@ -104,6 +105,7 @@ import {
 import { useConfig } from '@/hooks/useConfig';
 import { SubscriptionProviderInfo } from './components/SubscriptionProviderInfo';
 import { AntigravityCliProviderCard } from './components/AntigravityCliProviderCard';
+import { OrgLlmProviderCard } from './components/OrgLlmProviderCard';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useHelperAgentModelDefaults } from '@/hooks/useHelperAgentModelDefaults';
@@ -2836,6 +2838,14 @@ export default function Settings({
     () => allProviders.filter((provider) => provider.enabled !== false),
     [allProviders],
   );
+  // Organization model cards carry today's quota, so refresh the Hub catalogue
+  // when the providers section opens (Rust throttles the call).
+  useEffect(() => {
+    if (activeSection !== 'providers') return;
+    void import('@/config/services/hubAccountService')
+      .then(({ syncHubLlmCatalog }) => syncHubLlmCatalog(false))
+      .catch(() => {});
+  }, [activeSection]);
   // Proxy preferences use the configured catalog, independent of live card
   // visibility. Missing/hidden IDs stay in persisted intent until an explicit edit.
   const proxyScope = useMemo(
@@ -4492,6 +4502,8 @@ export default function Settings({
               {visibleProviders.map((provider) =>
                 provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID ? (
                   renderManagedCodexProviderCard(provider)
+                ) : isOrgLlmProviderId(provider.id) ? (
+                  <OrgLlmProviderCard key={provider.id} provider={provider} />
                 ) : (
                   <div
                     key={provider.id}

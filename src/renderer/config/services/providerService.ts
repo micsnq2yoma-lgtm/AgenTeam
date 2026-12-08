@@ -7,6 +7,7 @@ import {
     PRESET_PROVIDERS,
     applyManagedCodexProviderReadiness,
     applyProviderEnablementAndOrder,
+    isOrgLlmProviderId,
     isProviderEnabled,
     withManagedCodexProviderCatalog,
 } from '../types';
@@ -346,6 +347,9 @@ export function isProviderAvailable(
     verifyStatus: Record<string, ProviderVerifyStatus>,
 ): boolean {
     if (!isProviderEnabled(provider)) return false;
+    // Organization models are granted by the signed-in Hub account: there is no
+    // user-entered key, and the Rust loopback proxy owns the credential.
+    if (isOrgLlmProviderId(provider.id)) return true;
     if (isRuntimeBackedProvider(provider)) {
         // Model discovery populates the picker; it does not decide whether a
         // saved execution identity can run (including an existing Session).

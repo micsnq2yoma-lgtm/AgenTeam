@@ -12,7 +12,7 @@
 | access / refresh token | Rust `hub_account` | 系统钥匙串，服务名 `AgenTeam.Hub.v1`，账户名为 Hub 地址 |
 | 账号状态在 Renderer 的投影 | `features/account/accountStore.ts`（唯一投影） | 侧栏账号入口、设置页「AgenTeam 账号」等都从这里读；从不接触 token |
 
-- 所有 Hub 请求由 Rust 发出（`reqwest`），走用户的通用代理设置（`proxy_config::build_client_with_proxy`）。Hub 不承载模型流量，不经过模型出口准入。
+- 所有 Hub 请求由 Rust 发出（`reqwest`），走用户的通用代理设置（`proxy_config::build_client_with_proxy`）。账号请求不承载模型内容；组织模型流量由本地环回代理转发（第 6 节）。
 - Renderer 通过 `cmd_hub_account_status`、`cmd_hub_send_code`、`cmd_hub_verify_code`、`cmd_hub_logout`、`cmd_hub_refresh_profile`、`cmd_hub_update_profile`、`cmd_hub_set_avatar`、`cmd_hub_clear_avatar`、`cmd_hub_avatar` 操作，并订阅 `hub-account:changed` 事件获取状态。事件和命令返回值都不含 token。
 - 请求带 `User-Agent: AgenTeam/<版本> (<平台>)`。
 - **开发者覆盖**：编译时设置 `AGENTEAM_HUB_BASE_URL`，或 debug 构建运行时设置同名环境变量，可指向其他 Hub（同样经过第 2 节第 7 条的地址校验，无效值回落到官方 Hub）。release 构建不读运行时环境变量。
@@ -69,3 +69,18 @@
 5. **不自动删除。** 团队目录不再提供的技能显示为"已不再提供"，不会被删除。
 
 界面：设置 →「AgenTeam 账号」，登录后显示"团队技能"列表（`HubSkillsPanel`），通过 `cmd_hub_skills_state`、`cmd_hub_skills_sync`、`cmd_hub_skill_install` 操作，订阅 `hub-skills:changed` 事件。
+
+## 6. 组织模型网关（ISS-008）
+
+契约见 `1208-iss008-mvp-contract.md`：Hub 提供 `GET /v1/me/llm-catalog` 与本机侧 `POST /v1/orgs/{slug}/llm/anthropic/v1/messages`。客户端不把 Hub `at_...` 交给任何子进程。
+
+| 事实 | Owner | 存放 |
+|---|---|---|
+| 组织模型目录缓存与 `org:<slug>` Provider 投影 | Rust `hub_account::llm` | `~/.agenteam/providers/org-llm__<slug>.json`（仅 `managedBy = "hub-org-llm"` 的文件由本模块增删） |
+| Hub token 与 Device PoP 私钥 | 现有 `hub_account` | 系统钥匙串（`AgenTeam.Hub.v1`、`AgenTeam.Hub.DeviceKey.v1`） |
+| 本地环回代理 | Rust `hub_llm_proxy`（`management_api` 路由 `/api/hub/llm/{org_slug}/*`） | 仅 `127.0.0.1`，需 Sidecar 身份 + 管理 API 内部令牌 |
+
+1. **同步时机。** 登录、加入 / 退出组织、刷新资料后触发（60 秒节流），运行期每 5 分钟一次，会话打开与设置页可调 `cmd_hub_llm_catalog_sync` 立即刷新；退出登录即时删除全部投影。目录文件写入后广播 `app:config-changed`，Renderer 重新读取 Provider 列表。
+2. **零配置默认模型。** 本机没有任何个人 API Key 与已激活订阅时，Renderer 在目录就绪后把 `defaultModelSelection` 设为组织的 `is_default` 模型；已有个人配置的用户不被覆盖。
+3. **每次请求由 Rust 注入凭据。** Sidecar 只把管理 API 令牌、Sidecar id 与 generation 放进 SDK 的 `ANTHROPIC_CUSTOM_HEADERS`；环回代理按请求从钥匙串取最新 `at_...`（临期自动刷新、首包 401 单飞刷新后重放一次），计算 Body SHA-256 并用设备密钥签署 `X-Hub-Timestamp` / `Nonce` / `Body-Sha256` / `Device-Sig`，再流式转发到 Hub。SSE 逐块回传，不设总超时。
+4. **只读与共存。** `org:<slug>` 与内置 `deepseek` 等个人 Provider 并存；设置页只显示组织名、组织配额胶囊、模型列表与单行今日额度，不提供 API Key 输入。`429 org_quota_exceeded` 在会话错误中显示为「组织今日额度已用完」。

@@ -22,4 +22,6 @@ export type ProviderEnv = {
   credentialSource?: ManagedProviderCredential;
   /** Resolved only for the lifetime of an SDK Query; never persisted. */
   endpointSource?: ManagedProviderEndpoint;
+  /** Organization model slug (`org:<slug>` providers). Non-secret. */
+  orgSlug?: string;
 };

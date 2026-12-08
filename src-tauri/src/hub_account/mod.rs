@@ -8,6 +8,7 @@
 mod avatar;
 pub mod challenge;
 pub mod device_key;
+pub mod llm;
 mod manager;
 pub mod skills;
 mod store;
@@ -85,9 +86,11 @@ fn build_manager() -> Result<HubAccountManager, HubAccountError> {
             use tauri::Emitter;
             let _ = app.emit(CHANGED_EVENT, status);
         }
-        // A fresh login installs required team Skills right away.
+        // A fresh login installs required team Skills right away and pulls the
+        // organization model catalogue (throttled: profile refreshes reuse it).
         if signed_in {
             tauri::async_runtime::spawn(sync_required_skills());
+            llm::spawn_sync();
         }
     });
     Ok(HubAccountManager::new(
@@ -149,7 +152,10 @@ pub async fn cmd_hub_verify_code(
 
 #[tauri::command]
 pub async fn cmd_hub_logout() -> Result<HubAccountStatus, HubAccountError> {
-    ready().await?.logout().await
+    let status = ready().await?.logout().await?;
+    // Organization model providers are grants from the signed-in account.
+    llm::clear_projections();
+    Ok(status)
 }
 
 /// Re-read identities and profile (e.g. when the account menu opens).
@@ -249,6 +255,10 @@ pub async fn cmd_hub_avatar() -> Result<Option<String>, HubAccountError> {
 pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.join_team(&code).await?;
     tauri::async_runtime::spawn(sync_required_skills());
+    // Joining may unlock an organization model catalogue; refresh immediately.
+    if let Err(error) = llm::sync(true).await {
+        crate::ulog_info!("[hub-llm] join sync failed code={}", error.code);
+    }
     Ok(status)
 }
 
@@ -257,7 +267,17 @@ pub async fn cmd_hub_join_team(code: String) -> Result<HubAccountStatus, HubAcco
 pub async fn cmd_hub_leave_team(team_id: String) -> Result<HubAccountStatus, HubAccountError> {
     let status = ready().await?.leave_team(&team_id).await?;
     tauri::async_runtime::spawn(sync_required_skills());
+    // Leaving revokes the organization's models; drop the projection now.
+    if let Err(error) = llm::sync(true).await {
+        crate::ulog_info!("[hub-llm] leave sync failed code={}", error.code);
+    }
     Ok(status)
+}
+
+/// Refresh the organization model catalogue on demand (session open, settings).
+#[tauri::command]
+pub async fn cmd_hub_llm_catalog_sync(force: Option<bool>) -> Result<(), HubAccountError> {
+    llm::sync(force.unwrap_or(true)).await
 }
 
 /// Send a step-up verification code before account deletion (`kind`: `"sms"` | `"email"`).
@@ -322,6 +342,12 @@ async fn sync_required_skills() {
         }
         Err(e) => crate::ulog_warn!("[hub-skills] unavailable: {}", e),
     }
+}
+
+/// Periodic organization model catalogue refresh (today's quota percentages
+/// live in the catalogue, so it follows a short cadence).
+pub fn start_background_llm_catalog_sync() {
+    llm::start_background_sync();
 }
 
 /// Periodic catalog check while the app runs (first run shortly after start,

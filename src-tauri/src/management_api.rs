@@ -8,7 +8,7 @@ use axum::{
     http::{header::CACHE_CONTROL, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -255,6 +255,16 @@ pub async fn start_management_api() -> Result<u16, String> {
     let app = Router::new()
         .route("/api/model-egress/admission", get(model_egress_admission))
         .route("/api/app/config-changed", post(app_config_changed_handler))
+        // Organization models (ISS-008): the Sidecar points the SDK here and
+        // Rust injects the Hub bearer + Device PoP per request. The verbose
+        // wildcard form matches the contract and leaves room for SDK endpoints
+        // beyond `/v1/messages`; SSE is passed through without rebuffering, so
+        // the body limit is 16 MB.
+        .route(
+            "/api/hub/llm/{org_slug}/{*path}",
+            any(crate::hub_llm_proxy::proxy)
+                .layer(DefaultBodyLimit::max(crate::hub_llm_proxy::MAX_BODY_BYTES)),
+        )
         .route("/api/external-cli/admit", post(external_cli_admit_handler))
         .route("/api/session/text-page", post(session_text_page_handler))
         .route(
@@ -889,7 +899,7 @@ fn no_store_json(value: serde_json::Value) -> (HeaderMap, Json<serde_json::Value
     (headers, Json(value))
 }
 
-fn validate_current_sidecar_request(
+pub(crate) fn validate_current_sidecar_request(
     headers: &HeaderMap,
     sidecar_id: &str,
 ) -> Result<(), serde_json::Value> {

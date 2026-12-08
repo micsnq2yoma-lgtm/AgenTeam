@@ -9,7 +9,11 @@ import {
   type ChannelOverrides,
 } from '../../../shared/types/agent';
 import type { ImBotConfig } from '../../../shared/types/im';
-import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../../shared/config-types';
+import {
+  CODEX_SUBSCRIPTION_PROVIDER_ID,
+  isOrgLlmProviderId,
+  orgLlmSlugFromProviderId,
+} from '../../../shared/config-types';
 import {
   agentUsesManagedCodexProvider,
   createRuntimeBackedProviderIdentity,
@@ -569,6 +573,11 @@ async function persistAgentConfigPatch(
         // Load config to get user's providerModelAliases overrides
         const latestConfig = await loadAppConfig();
         const aliases = getEffectiveModelAliases(provider, latestConfig.providerModelAliases);
+        // Organization providers carry no user key: the Rust loopback proxy
+        // injects the Hub bearer. `orgSlug` is the non-secret routing marker.
+        const orgSlug = isOrgLlmProviderId(provider.id)
+          ? (orgLlmSlugFromProviderId(provider.id) ?? provider.orgSlug)
+          : undefined;
         resolvedProviderEnvJson = JSON.stringify({
           providerId: provider.id,
           baseUrl: provider.config.baseUrl,
@@ -579,6 +588,7 @@ async function persistAgentConfigPatch(
           maxOutputTokensParamName: provider.maxOutputTokensParamName,
           upstreamFormat: provider.upstreamFormat,
           ...(aliases ? { modelAliases: aliases } : {}),
+          ...(orgSlug ? { orgSlug } : {}),
         });
       } else {
         // Subscription provider (e.g. Anthropic) or unknown — clear providerEnvJson

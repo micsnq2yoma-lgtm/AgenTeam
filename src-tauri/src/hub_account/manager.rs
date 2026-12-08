@@ -782,6 +782,33 @@ impl HubAccountManager {
         Ok((base, token))
     }
 
+    /// Single-flight token rotation for a caller whose request Hub rejected
+    /// with 401 (the ISS-008 loopback proxy replays once with this token).
+    pub async fn refresh_after_rejection(
+        &self,
+        rejected: &str,
+    ) -> Result<(String, String), HubAccountError> {
+        self.access_token_after_rejection(rejected).await
+    }
+
+    /// Sign a canonical string with this installation's Ed25519 device key
+    /// (`AgenTeam.Hub.DeviceKey.v1`). The private key never leaves the keychain
+    /// except for the duration of this synchronous signature.
+    pub async fn sign_device_pop(&self, canonical: &str) -> Result<String, HubAccountError> {
+        let base = {
+            let inner = self.inner.lock().await;
+            Self::base(&inner)?
+        };
+        let keys = Arc::clone(&self.device_keys);
+        let signing_key = tauri::async_runtime::spawn_blocking(move || {
+            keys.load_or_create(&base)
+        })
+        .await
+        .map_err(|_| HubAccountError::new(codes::INTERNAL, "设备签名暂不可用"))?
+        .map_err(|_| HubAccountError::new(codes::KEYCHAIN_UNAVAILABLE, "系统钥匙串不可用"))?;
+        Ok(device_key::sign_request(&signing_key, canonical))
+    }
+
     /// An authenticated call with one transparent refresh on `401`; returns the
     /// raw body (bounded by `max_bytes`).
     pub async fn authorized_raw(

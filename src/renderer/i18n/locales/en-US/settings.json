@@ -226,6 +226,9 @@
     }
   },
   "providers": {
+    "orgQuota": "Org quota",
+    "orgTodayUsage": "{{percent}}% used today",
+    "orgQuotaExhausted": "Today's quota is used up",
     "cliproxy": {
       "description": "Use your Google Antigravity subscription allowance",
       "continueConnection": "Continue connection",

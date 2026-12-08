@@ -73,6 +73,13 @@ export const logoutHub = () => invoke<HubAccountStatus>('cmd_hub_logout');
 
 export const refreshHubProfile = () => invoke<HubAccountStatus>('cmd_hub_refresh_profile');
 
+/**
+ * Re-read the signed-in account's organization model catalogue and refresh the
+ * local `org:<slug>` provider projection. Rust throttles non-forced calls, so
+ * calling this on session open is cheap.
+ */
+export const syncHubLlmCatalog = (force = false) => invoke<void>('cmd_hub_llm_catalog_sync', { force });
+
 /** `null` or blank clears the display name. */
 export const updateHubProfile = (displayName: string | null) =>
   invoke<HubAccountStatus>('cmd_hub_update_profile', { displayName });
