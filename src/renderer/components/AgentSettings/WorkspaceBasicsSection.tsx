@@ -1,4 +1,10 @@
-import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
+import {
+  ChatModelPickerPopover,
+  type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../shared/executionTarget';
 import type { AgentConfigMutation } from '../../../shared/agentConfigMutation';
 // WorkspaceBasicsSection — workspace name, icon, model, permission, MCP tools
 // AI config (model/provider/permission/mcp) reads from AgentConfig (source of truth).
@@ -8,7 +14,7 @@ import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { ChevronRightIcon } from '@/components/icons';
+import { ChevronRightIcon, LoaderIcon, ZapIcon } from '@/components/icons';
 import { useConfig } from '@/hooks/useConfig';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
 import { getAllMcpServers, getEnabledMcpServerIds } from '@/config/configService';
@@ -528,12 +534,21 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
       <div className="relative flex items-center gap-3">
         <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
         <button
+          type="button"
           ref={modelButtonRef}
           aria-expanded={openPopup === 'model'}
-          className="flex flex-1 items-center justify-between rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] transition-colors hover:border-[var(--line-strong)]"
+          aria-haspopup="dialog"
+          className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] transition-colors hover:border-[var(--line-strong)]"
           onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
         >
           <span className="flex min-w-0 items-center gap-2">
+            {effectiveModel && (
+              <ModelVendorIcon
+                modelId={effectiveModel}
+                modelName={modelName}
+                className="h-4 w-4 shrink-0"
+              />
+            )}
             <span className="truncate">{providerName} / {modelName}</span>
             {!isSelectedProviderAvailable && selectedProvider && (
               // Saved provider lost credentials — warn the user inline so
@@ -549,82 +564,131 @@ export default function WorkspaceBasicsSection({ project, agent, agentDir }: Wor
           <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
         </button>
 
-        <Popover
+        <ChatModelPickerPopover
           open={openPopup === 'model'}
           onClose={() => setOpenPopup(null)}
           anchorRef={modelButtonRef}
           placement="bottom-start"
-          className="flex w-[320px] max-w-[calc(100vw-16px)] flex-col rounded-xl"
-        >
-          {availableProviders.length === 0 ? (
-            <div className="px-3 py-3">
-              <p className="mb-2 text-xs leading-relaxed text-[var(--ink-muted)]">
-                {t('agentSettings.basics.noProviders')}
-              </p>
-              <button
-                type="button"
-                onClick={openProviderSettings}
-                className="text-xs font-medium text-[var(--accent-warm)] hover:underline"
-              >
-                {t('agentSettings.basics.openProviderSettings')}
-              </button>
-            </div>
-          ) : (
-            <GroupedModelList onDismiss={() => setOpenPopup(null)}
-              groups={providerModelGroups(availableProviders, handleModelSelect)}
-              selectedGroupId={effectiveProviderId ?? undefined} selectedModelId={effectiveModel ?? undefined} />
-          )}
-        </Popover>
+          groups={availableProviders.map<ModelPickerGroup>((p) => {
+            const iconVendorHint =
+              p.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+                ? 'openai'
+                : (p.models[0]?.model || p.vendor || p.id);
+            return {
+              id: p.id,
+              name: p.name,
+              iconVendorHint,
+              iconVendorName: p.name,
+              models: p.models.map((m) => ({
+                id: m.model,
+                name: m.modelName || m.model,
+                groupId: p.id,
+                groupName: p.name,
+                modalities: m.inputModalities,
+                effortChoices: m.supportedReasoningEfforts
+                  ? m.supportedReasoningEfforts.map((o) => o.reasoningEffort)
+                  : reasoningEffortChoices(currentRuntime, p.apiProtocol, p.id, m.model, p.config.baseUrl),
+                defaultReasoningEffort: m.defaultReasoningEffort,
+                effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+                select: () => {
+                  handleModelSelect(p.id, m.model);
+                },
+              })),
+            };
+          })}
+          selectedGroupId={effectiveProviderId ?? undefined}
+          selectedModelId={effectiveModel ?? undefined}
+          reasoningEffort="default"
+          showProviderSettings
+          onOpenProviderSettings={() => {
+            setOpenPopup(null);
+            openProviderSettings();
+          }}
+          onSetupProvider={() => {
+            setOpenPopup(null);
+            openProviderSettings();
+          }}
+        />
       </div>
       )}
 
-      {isAntigravity && agent && (
-      <div className="relative flex items-center gap-3">
-        <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
-        <button
-          type="button"
-          ref={modelButtonRef}
-          aria-expanded={openPopup === 'model'}
-          className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] hover:border-[var(--line-strong)]"
-          onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
-        >
-          <span className="truncate">
-            {resolveAntigravityModelDisplayName(
-              normalizeAntigravityRuntimeModels(antigravityCatalog.models),
-              agentRuntimeConfig?.model,
-              t('agentSettings.basics.defaultModel'),
-            )}
-          </span>
-          <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
-        </button>
-        <Popover open={openPopup === 'model'} onClose={() => setOpenPopup(null)} anchorRef={modelButtonRef} placement="bottom-start" className="w-[320px] max-w-[calc(100vw-16px)] space-y-0.5 overflow-y-auto rounded-xl p-1">
-          {antigravityCatalog.loading && (
-            <div role="status" className="px-2 py-2 text-sm text-[var(--ink-muted)]">{tChat('input.modelCatalogLoading')}</div>
-          )}
-          {antigravityCatalog.error && (
-            <div className="flex items-start justify-between gap-2 px-2 py-2 text-sm text-[var(--ink-muted)]">
+      {isAntigravity && agent && (() => {
+        const normalizedAgyModels = normalizeAntigravityRuntimeModels(antigravityCatalog.models);
+        const selectedAgyValue = agentRuntimeConfig?.model
+          ? findAntigravityRuntimeModel(normalizedAgyModels, agentRuntimeConfig.model)?.value
+            ?? agentRuntimeConfig.model
+          : undefined;
+        const agyDisplayName = resolveAntigravityModelDisplayName(
+          normalizedAgyModels,
+          agentRuntimeConfig?.model,
+          t('agentSettings.basics.defaultModel'),
+        );
+        const agyGroups: ModelPickerGroup[] = [{
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: Boolean(antigravityCatalog.error),
+          notice: antigravityCatalog.error ? (
+            <div className="flex items-start justify-between gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
               <span role="status">{tChat('input.runtimeModelCatalogFailed')}</span>
-              <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={antigravityCatalog.retry}>{tChat('input.refreshModelCatalog')}</button>
-            </div>
-          )}
-          <button type="button" aria-pressed={!agentRuntimeConfig?.model} onClick={() => handleAntigravityModelSelect()} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--accent)]/10">
-            {t('agentSettings.basics.defaultModel')}
-          </button>
-          {(() => {
-            const normalizedAgyModels = normalizeAntigravityRuntimeModels(antigravityCatalog.models);
-            const selectedAgyValue = agentRuntimeConfig?.model
-              ? findAntigravityRuntimeModel(normalizedAgyModels, agentRuntimeConfig.model)?.value
-                ?? agentRuntimeConfig.model
-              : undefined;
-            return normalizedAgyModels.map(model => (
-              <button key={model.value} type="button" aria-pressed={model.value === selectedAgyValue} onClick={() => handleAntigravityModelSelect(model.value)} className="block w-full rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--accent)]/10">
-                {model.displayName}
+              <button type="button" className="shrink-0 text-[var(--accent)] hover:underline" onClick={antigravityCatalog.retry}>
+                {tChat('input.refreshModelCatalog')}
               </button>
-            ));
-          })()}
-        </Popover>
-      </div>
-      )}
+            </div>
+          ) : antigravityCatalog.loading && normalizedAgyModels.length === 0 ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-2 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: normalizedAgyModels.map((model) => ({
+            id: model.value,
+            name: model.displayName,
+            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+            groupName: 'Antigravity',
+            select: () => handleAntigravityModelSelect(model.value),
+          })),
+        }];
+        return (
+          <div className="relative flex items-center gap-3">
+            <label className="w-16 shrink-0 text-sm text-[var(--ink-muted)]">{t('agentSettings.basics.model')}</label>
+            <button
+              type="button"
+              ref={modelButtonRef}
+              aria-expanded={openPopup === 'model'}
+              aria-haspopup="dialog"
+              className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-1.5 text-left text-sm text-[var(--ink)] hover:border-[var(--line-strong)]"
+              onClick={() => setOpenPopup(openPopup === 'model' ? null : 'model')}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <ModelVendorIcon
+                  modelId={agentRuntimeConfig?.model || 'antigravity'}
+                  modelName={agyDisplayName}
+                  className="h-4 w-4 shrink-0"
+                />
+                <span className="truncate">{agyDisplayName}</span>
+              </span>
+              <ChevronRightIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]" />
+            </button>
+            <ChatModelPickerPopover
+              open={openPopup === 'model'}
+              onClose={() => setOpenPopup(null)}
+              anchorRef={modelButtonRef}
+              placement="bottom-start"
+              groups={agyGroups}
+              selectedGroupId={agentRuntimeConfig?.model ? ANTIGRAVITY_CLI_PROVIDER_ID : undefined}
+              selectedModelId={selectedAgyValue}
+              reasoningEffort="default"
+              topAction={{
+                label: t('agentSettings.basics.defaultModel'),
+                icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+                selected: !agentRuntimeConfig?.model,
+                onSelect: () => handleAntigravityModelSelect(),
+              }}
+            />
+          </div>
+        );
+      })()}
 
       {(usesProductConfiguration || isAntigravity) && (
       <div className="relative flex items-center gap-3">

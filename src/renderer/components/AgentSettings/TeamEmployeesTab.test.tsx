@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -218,31 +218,22 @@ describe('TeamEmployeesTab', () => {
     expect(screen.queryByText('员工一号')).not.toBeInTheDocument();
   });
 
-  it('populates dynamic Antigravity and Codex model suggestions when selecting CLI runtimes in the employee form', async () => {
+  it('uses unified ChatModelPickerPopover for Antigravity and Codex models and auto-syncs runtime', async () => {
     render(<TeamEmployeesTab agentDir="/Users/boss/.agenteam/projects/AgenTeam" />);
     expect(await screen.findByText('员工一号')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
     fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: 'Antigravity 研发' } });
-    fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI' }));
 
-    await waitFor(() => {
-      const options = Array.from(document.querySelectorAll('#employee-model-suggestions option'));
-      expect(options.map((opt) => opt.getAttribute('value'))).toEqual([
-        'gemini-4-neon',
-        'gemini-pro-orchestrator',
-      ]);
-      expect(options.map((opt) => opt.getAttribute('label'))).toEqual([
-        'Gemini 4 Neon',
-        'Antigravity Orchestrator',
-      ]);
-    });
+    // Open unified ChatModelPickerPopover and pick Antigravity Gemini 4 Neon via two-step confirmation -> auto-sets runtime to antigravity.
+    fireEvent.click(document.querySelector('[data-employee-model-trigger]')!);
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Gemini 4 Neon/ }));
+    const effortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
+    fireEvent.click(within(effortGroup).getByRole('button', { name: /^默认/ }));
+    expect(document.querySelector('[data-employee-model-trigger]')).toHaveTextContent('Gemini 4 Neon');
 
-    fireEvent.change(
-      screen.getByLabelText(String(i18n.t('settings:agentSettings.basics.model'))),
-      { target: { value: 'gemini-4-neon' } },
-    );
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith({
@@ -256,14 +247,10 @@ describe('TeamEmployeesTab', () => {
       activeSessionId: 'sess-created-2',
     }));
 
-    // Verify Codex runtime also discovers dynamic models when no static provider is selected.
+    // Verify Codex CLI dynamic models are also selectable through the unified picker.
     fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
-    fireEvent.click(screen.getByRole('button', { name: '运行环境' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Codex' }));
-
-    await waitFor(() => {
-      const options = Array.from(document.querySelectorAll('#employee-model-suggestions option'));
-      expect(options.map((opt) => opt.getAttribute('value'))).toEqual(['gpt-5.3-codex']);
-    });
+    fireEvent.click(document.querySelector('[data-employee-model-trigger]')!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Codex CLI' }));
+    expect(await screen.findByRole('button', { name: /GPT-5\.3-Codex/ })).toBeInTheDocument();
   });
 });

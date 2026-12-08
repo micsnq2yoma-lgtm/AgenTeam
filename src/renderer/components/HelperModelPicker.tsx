@@ -16,11 +16,15 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { ChevronUpIcon } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
-import type { Provider, ProviderVerifyStatus } from '@/config/types';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
 import { isProviderAvailable } from '@/config/configService';
 import { isRuntimeBackedProvider } from '../../shared/providerExecution';
-import { Popover, type PopoverPlacement } from '@/components/ui/Popover';
-import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
+import type { PopoverPlacement } from '@/components/ui/Popover';
+import {
+    ChatModelPickerPopover,
+    type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { resolveProviderModelDisplayName } from '@/utils/modelDisplayName';
 
 export interface HelperModelPickerValue {
@@ -113,52 +117,67 @@ export function HelperModelPicker({
         return resolveProviderModelDisplayName(selectedProvider, value.model, t('helperModelPicker.noModelSelected'));
     }, [selectedProvider, value.model, t]);
 
+    const groups = useMemo<ModelPickerGroup[]>(() => {
+        const availableProviders = providers.filter(p => isProviderAvailable(p, apiKeys, verifyStatus));
+        return availableProviders.map((provider) => {
+            const iconVendorHint =
+                provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+                    ? 'openai'
+                    : (provider.models[0]?.model || provider.vendor || provider.id);
+            return {
+                id: provider.id,
+                name: provider.name,
+                iconVendorHint,
+                iconVendorName: provider.name,
+                models: provider.models.map((m) => ({
+                    id: m.model,
+                    name: m.modelName || m.model,
+                    groupId: provider.id,
+                    groupName: provider.name,
+                    modalities: m.inputModalities,
+                    select: () => {
+                        onChange(provider.id, m.model);
+                        setOpen(false);
+                    },
+                })),
+            };
+        });
+    }, [apiKeys, onChange, providers, setOpen, verifyStatus]);
+
     return (
         <>
             <button
                 ref={btnRef}
                 type="button"
+                aria-expanded={open}
+                aria-haspopup="dialog"
                 onClick={() => setOpen(!open)}
                 className={triggerClassName ?? DEFAULT_TRIGGER_CLASS}
             >
+                {selectedProvider && value.model ? (
+                    <ModelVendorIcon
+                        modelId={value.model}
+                        modelName={modelDisplayName}
+                        className="h-3.5 w-3.5 shrink-0"
+                    />
+                ) : null}
                 <span className="max-w-[180px] truncate">{modelDisplayName}</span>
                 <ChevronUpIcon className="h-3 w-3" />
             </button>
-            <Popover
+            <ChatModelPickerPopover
                 open={open}
                 onClose={() => setOpen(false)}
                 anchorRef={btnRef}
                 placement={placement}
-                maxHeight="364px" className="flex w-[292px] max-w-[calc(100vw-16px)] flex-col rounded-xl shadow-lg"
-            >
-                {(() => {
-                    const availableProviders = providers.filter(p =>
-                        isProviderAvailable(p, apiKeys, verifyStatus),
-                    );
-                    if (availableProviders.length === 0) {
-                        return (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setOpen(false);
-                                    onNavigateToProviders?.();
-                                }}
-                                className="w-full px-3 py-2.5 text-left text-sm text-[var(--accent)] transition-colors hover:bg-[var(--paper-inset)]"
-                            >
-                                {t('helperModelPicker.configureModel')}
-                            </button>
-                        );
-                    }
-                    return (
-                        <GroupedModelList onDismiss={() => setOpen(false)}
-                            selectedGroupId={value.providerId} selectedModelId={value.model}
-                            groups={providerModelGroups(availableProviders, (providerId, model) => {
-                                onChange(providerId, model);
-                                setOpen(false);
-                            }, true)} />
-                    );
-                })()}
-            </Popover>
+                groups={groups}
+                selectedGroupId={value.providerId || undefined}
+                selectedModelId={value.model || undefined}
+                reasoningEffort="default"
+                onSetupProvider={onNavigateToProviders ? () => {
+                    setOpen(false);
+                    onNavigateToProviders();
+                } : undefined}
+            />
         </>
     );
 }

@@ -1,5 +1,9 @@
-import { GroupedModelList, providerModelGroups } from '@/components/GroupedModelList';
-import { Popover } from '@/components/ui/Popover';
+import {
+  ChatModelPickerPopover,
+  type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
 // TaskAdvancedConfigEditor — collapsible "高级配置" block shared by the
 // task dispatch dialog and the task edit panel.
 //
@@ -18,7 +22,7 @@ import { Popover } from '@/components/ui/Popover';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDownIcon, SlidersIcon } from '@/components/icons';
+import { ChevronDownIcon, SlidersIcon, ZapIcon } from '@/components/icons';
 import CustomSelect from '@/components/CustomSelect';
 import { useConfig } from '@/hooks/useConfig';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
@@ -783,6 +787,96 @@ function ModelPicker(props: {
     }
   }
 
+  const builtinGroups = useMemo<ModelPickerGroup[]>(() => {
+    const groups: ModelPickerGroup[] = availableProviders.map((p) => {
+      const iconVendorHint =
+        p.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+          ? 'openai'
+          : (p.models[0]?.model || p.vendor || p.id);
+      return {
+        id: p.id,
+        name: p.name,
+        iconVendorHint,
+        iconVendorName: p.name,
+        models: p.models.map((m) => ({
+          id: m.model,
+          name: m.modelName || m.model,
+          groupId: p.id,
+          groupName: p.name,
+          modalities: m.inputModalities,
+          select: () => {
+            onSelectBuiltinModel(p.id, m.model);
+            setOpen(null);
+          },
+        })),
+      };
+    });
+
+    if (providerId && !availableProviders.some((p) => p.id === providerId)) {
+      const p = providers.find((q) => q.id === providerId);
+      const providerLabel = p?.name ?? providerId;
+      const modelLabel = model ? resolveProviderModelDisplayName(p, model, model) : '';
+      groups.unshift({
+        id: providerId,
+        name: providerLabel,
+        iconVendorHint: model || p?.vendor || providerId,
+        iconVendorName: providerLabel,
+        hasWarning: true,
+        notice: (
+          <div className="rounded-[var(--radius-sm)] border border-dashed border-[var(--warning)]/50 bg-[var(--warning-subtle)]/40 px-3 py-2 text-xs leading-relaxed text-[var(--ink-muted)]">
+            <div className="font-medium text-[var(--ink)]">
+              {t('advanced.selectedProvider', {
+                provider: providerLabel,
+                model: modelLabel
+                  ? t('advanced.providerModelSeparator', { model: modelLabel })
+                  : '',
+              })}
+            </div>
+            <div className="mt-1">
+              {p ? t('advanced.providerMissingKey') : t('advanced.providerDeleted')}
+            </div>
+          </div>
+        ),
+        models: [],
+      });
+    }
+    return groups;
+  }, [availableProviders, model, onSelectBuiltinModel, providerId, providers, setOpen, t]);
+
+  const externalGroups = useMemo<ModelPickerGroup[]>(() => {
+    const iconVendorHint =
+      effectiveRuntime === 'antigravity'
+        ? 'antigravity'
+        : effectiveRuntime === 'claude-code'
+          ? 'claude'
+          : 'openai';
+    const groupName = RUNTIME_DISPLAY_NAMES[effectiveRuntime] ?? effectiveRuntime;
+    return [{
+      id: effectiveRuntime,
+      name: groupName,
+      iconVendorHint,
+      notice: externalRuntimeModels.length === 0 ? (
+        <div className="px-3 py-3 text-xs leading-relaxed text-[var(--ink-muted)]">
+          {t(effectiveRuntime === 'codex' ? 'advanced.queryingModels' : 'advanced.noRuntimeModels')}
+        </div>
+      ) : undefined,
+      models: externalRuntimeModels.map((option) => ({
+        id: option.value,
+        name: option.displayName || option.value,
+        groupId: effectiveRuntime,
+        groupName,
+        select: () => {
+          onSelectExternalModel(option.value);
+          setOpen(null);
+        },
+      })),
+    }];
+  }, [effectiveRuntime, externalRuntimeModels, onSelectExternalModel, setOpen, t]);
+
+  const activeIconModelId = variant === 'builtin'
+    ? (providerId ? (model || providerId) : '')
+    : (externalSelectedModel || '');
+
   return (
     <div className="relative" onKeyDown={event => {
       if (isOpen && event.key === 'Escape') {
@@ -795,6 +889,7 @@ function ModelPicker(props: {
         type="button"
         ref={triggerRef}
         aria-expanded={isOpen}
+        aria-haspopup="dialog"
         // Match the CustomSelect `size="md"` shape used by the IM Bot
         // delivery picker below (NotificationConfigEditor.tsx) so the three
         // 高级配置 fields (Runtime / 权限模式 / 模型) read as one visual
@@ -804,6 +899,11 @@ function ModelPicker(props: {
         className="flex w-full items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2.5 text-left text-sm text-[var(--ink)] transition-colors hover:border-[var(--ink-subtle)]"
         onClick={() => setOpen(isOpen ? null : variant)}
       >
+        {activeIconModelId ? (
+          <ModelVendorIcon modelId={activeIconModelId} className="h-4 w-4 shrink-0" />
+        ) : (
+          <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+        )}
         <span className="min-w-0 flex-1 truncate">{closedLabel}</span>
         <ChevronDownIcon
           className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
@@ -812,70 +912,49 @@ function ModelPicker(props: {
         />
       </button>
 
-      <Popover open={isOpen} onClose={() => setOpen(null)} anchorRef={triggerRef} matchAnchorWidth
-        placement="bottom-start" className="flex flex-col" maxHeight="364px">
-        {variant === 'builtin' ? (
-          <GroupedModelList onDismiss={() => setOpen(null)}
-            groups={providerModelGroups(availableProviders, onSelectBuiltinModel)}
-            selectedGroupId={providerId} selectedModelId={model} preferredGroupId={inheritedProviderId}
-            follow={{
-              name: workspaceDefaultModelLabel
-                ? t('advanced.followAgentCurrent', { value: workspaceDefaultModelLabel })
-                : t('advanced.followAgentWorkspace'),
-              selected: !providerId,
-              select: onSelectBuiltinFollow,
-            }}>
-            {availableProviders.length === 0 && (
-              <div className="px-3 py-3 text-xs text-[var(--ink-muted)]">{t('advanced.noProviders')}</div>
-            )}
-            {/* PRD 0.2.9 R8 — Stale-provider rescue. If the saved provider
-                is uncredentialed (or fully removed from config), surface
-                the row inside the picker too so the user can spot it
-                and pick a fresh one. Skipped when the saved provider
-                is in the available list (then it's already shown). */}
-            {providerId
-              && !availableProviders.some((p) => p.id === providerId)
-              && (() => {
-                const p = providers.find((q) => q.id === providerId);
-                const providerLabel = p?.name ?? providerId;
-                const modelLabel = model
-                  ? resolveProviderModelDisplayName(p, model, model)
-                  : '';
-                return (
-                  <div className="mt-2 rounded-[var(--radius-sm)] border border-dashed border-[var(--warning)]/50 bg-[var(--warning-subtle)]/40 px-3 py-2 text-xs leading-relaxed text-[var(--ink-muted)]">
-                    <div className="font-medium text-[var(--ink)]">
-                      {t('advanced.selectedProvider', {
-                        provider: providerLabel,
-                        model: modelLabel
-                          ? t('advanced.providerModelSeparator', { model: modelLabel })
-                          : '',
-                      })}
-                    </div>
-                    <div className="mt-1">
-                      {p
-                        ? t('advanced.providerMissingKey')
-                        : t('advanced.providerDeleted')}
-                    </div>
-                  </div>
-                );
-              })()}
-          </GroupedModelList>
-        ) : (
-          <GroupedModelList flat onDismiss={() => setOpen(null)}
-            selectedGroupId={effectiveRuntime}
-            selectedModelId={findRuntimeModel(externalRuntimeModels, externalSelectedModel, effectiveRuntime)?.value ?? externalSelectedModel}
-            groups={[{ id: effectiveRuntime, name: '', models: externalRuntimeModels.map(option => ({
-              id: option.value, name: option.displayName || option.value, select: () => onSelectExternalModel(option.value),
-            })) }]}
-            follow={{ name: t('advanced.followAgentCurrentModel'), selected: !externalSelectedModel, select: onSelectExternalFollow }}>
-            {externalRuntimeModels.length === 0 && (
-              <div className="px-3 py-3 text-xs leading-relaxed text-[var(--ink-muted)]">
-                {t(effectiveRuntime === 'codex' ? 'advanced.queryingModels' : 'advanced.noRuntimeModels')}
-              </div>
-            )}
-          </GroupedModelList>
-        )}
-      </Popover>
+      {variant === 'builtin' ? (
+        <ChatModelPickerPopover
+          open={isOpen}
+          onClose={() => setOpen(null)}
+          anchorRef={triggerRef}
+          placement="bottom-start"
+          groups={builtinGroups}
+          selectedGroupId={providerId ?? inheritedProviderId}
+          selectedModelId={model}
+          reasoningEffort="default"
+          topAction={{
+            label: workspaceDefaultModelLabel
+              ? t('advanced.followAgentCurrent', { value: workspaceDefaultModelLabel })
+              : t('advanced.followAgentWorkspace'),
+            icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+            selected: !providerId,
+            onSelect: () => {
+              onSelectBuiltinFollow();
+              setOpen(null);
+            },
+          }}
+        />
+      ) : (
+        <ChatModelPickerPopover
+          open={isOpen}
+          onClose={() => setOpen(null)}
+          anchorRef={triggerRef}
+          placement="bottom-start"
+          groups={externalGroups}
+          selectedGroupId={effectiveRuntime}
+          selectedModelId={findRuntimeModel(externalRuntimeModels, externalSelectedModel, effectiveRuntime)?.value ?? externalSelectedModel}
+          reasoningEffort="default"
+          topAction={{
+            label: t('advanced.followAgentCurrentModel'),
+            icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+            selected: !externalSelectedModel,
+            onSelect: () => {
+              onSelectExternalFollow();
+              setOpen(null);
+            },
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -71,7 +71,7 @@ describe('Workspace basics menus', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ['Test Provider / Test Model', 'Test Model', 136],
+    ['Test Provider / Test Model', 'Test Model', 140],
     ['默认', 'high', 236],
     ['未启用工具', 'Test Tool', 336],
   ] as const)('opens %s below its own row and keeps the trigger usable', async (triggerName, optionName, top) => {

@@ -4,8 +4,17 @@ import { useTranslation } from 'react-i18next';
 import { updateSession } from '@/api/sessionClient';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
-import { CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, TeamIcon, TrashIcon } from '@/components/icons';
+import {
+  ChatModelPickerPopover,
+  formatReasoningEffortLabel,
+  type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
+import { ChevronDownIcon, CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, TeamIcon, TrashIcon, ZapIcon } from '@/components/icons';
+import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
+import { REASONING_EFFORT_DESCRIPTIONS } from '../../../shared/reasoningEffort';
+import { isProviderAvailable } from '@/config/configService';
+import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
 import {
   createEmployee,
   deleteEmployee,
@@ -23,9 +32,12 @@ import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useRuntimeModelCatalog } from '@/hooks/useRuntimeModelCatalog';
 import {
   ANTIGRAVITY_INSTALL_DOCS_URL,
+  filterVisibleProvidersForModelMenu,
+  findAntigravityRuntimeModel,
   normalizeAntigravityRuntimeModels,
 } from '@/utils/antigravityCatalog';
 import {
+  findRuntimeModel,
   resolveAntigravityModelDisplayName,
   resolveProviderModelDisplayName,
   resolveRuntimeModelDisplayName,
@@ -82,12 +94,7 @@ const PERMISSION_OPTIONS = [
   { value: 'fullAgency', labelKey: 'agentSettings.permission.fullAgency' },
 ] as const;
 
-const EFFORT_OPTIONS = [
-  { value: '', labelKey: 'agentSettings.employees.inheritTeam' },
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-] as const;
+const EMPLOYEE_EFFORT_CHOICES = ['low', 'medium', 'high'] as const;
 
 const CLAUDE_CODE_SUGGESTIONS = CC_MODELS
   .filter((item) => item.value.trim().length > 0)
@@ -137,7 +144,9 @@ function formatRuntimeLabel(runtime?: string): string {
 export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   const { t } = useTranslation('settings');
   const { t: tChat } = useTranslation('chat');
-  const { projects, providers } = useConfig();
+  const { projects, providers, apiKeys, providerVerifyStatus } = useConfig();
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const toast = useToast();
   const toastRef = useRef(toast);
   useEffect(() => { toastRef.current = toast; }, [toast]);
@@ -290,51 +299,271 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     [providers, form.providerId],
   );
 
+  const availableProviders = useMemo(
+    () => filterVisibleProvidersForModelMenu(
+      providers.filter((provider) => (
+        provider.models.length > 0
+        && (!apiKeys || isProviderAvailable(provider, apiKeys, providerVerifyStatus ?? {}))
+      )),
+    ),
+    [apiKeys, providerVerifyStatus, providers],
+  );
+
   const runtimeDetection = useRuntimeDetections(formOpen);
   const antigravityCatalog = useAntigravityCatalog({
     detection: runtimeDetection.detections.antigravity,
-    enabled: formOpen && form.runtime === 'antigravity' && runtimeDetection.detections.antigravity.installed,
+    enabled: formOpen && runtimeDetection.detections.antigravity.installed,
     onRedetect: runtimeDetection.retry,
   });
+  const hasManagedCodex = useMemo(
+    () => availableProviders.some((p) => isRuntimeBackedProvider(p)),
+    [availableProviders],
+  );
   const codexCatalog = useRuntimeModelCatalog(
     'codex',
-    formOpen && form.runtime === 'codex' && !selectedProvider,
+    formOpen && runtimeDetection.detections.codex.installed && !hasManagedCodex,
   );
   const normalizedAgyModels = useMemo(
     () => normalizeAntigravityRuntimeModels(antigravityCatalog.models),
     [antigravityCatalog.models],
   );
 
-  const modelSuggestions = useMemo<Array<{ value: string; label: string }>>(() => {
-    if (form.runtime === 'antigravity') {
-      return normalizedAgyModels.map((item) => ({
-        value: item.value,
-        label: item.displayName,
-      }));
-    }
-    if (form.runtime === 'claude-code') {
-      return CLAUDE_CODE_SUGGESTIONS;
-    }
-    if (form.runtime === 'codex') {
-      if (selectedProvider?.models && selectedProvider.models.length > 0) {
-        return selectedProvider.models.map((item) => ({
-          value: item.model,
-          label: item.modelName || item.model,
-        }));
+  const modelPickerGroups = useMemo<ModelPickerGroup[]>(() => {
+    const effortChoices = [...EMPLOYEE_EFFORT_CHOICES];
+    const list: ModelPickerGroup[] = availableProviders.map((provider) => {
+      const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
+      const iconVendorHint =
+        provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID
+          ? 'openai'
+          : (provider.models[0]?.model || provider.vendor || provider.id);
+      return {
+        id: provider.id,
+        name: provider.name,
+        iconVendorHint,
+        iconVendorName: provider.name,
+        models: provider.models.map((m) => ({
+          id: m.model,
+          name: m.modelName || m.model,
+          groupId: provider.id,
+          groupName: provider.name,
+          modalities: m.inputModalities,
+          effortChoices,
+          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+          select: () => {
+            setForm((prev) => ({
+              ...prev,
+              runtime,
+              providerId: provider.id,
+              model: m.model,
+            }));
+            setModelPickerOpen(false);
+          },
+        })),
+      };
+    });
+
+    if (antigravityCatalog.readiness !== 'not_installed') {
+      if (antigravityCatalog.readiness === 'protocol_outdated') {
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
+          models: [],
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+              <span className="text-[var(--warning)]">{tChat('input.antigravityStatus.needsUpdate')}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[var(--accent)] hover:underline"
+                onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
+              >
+                {tChat('input.antigravityStatus.updateAction')}
+              </button>
+            </div>
+          ),
+        });
+      } else if (antigravityCatalog.readiness === 'auth_required') {
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
+          models: [],
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+              <span className="text-[var(--ink-muted)]">{tChat('input.antigravityStatus.notLoggedIn')}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[var(--accent)] hover:underline"
+                onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
+              >
+                {tChat('input.antigravityStatus.loginAction')}
+              </button>
+            </div>
+          ),
+        });
+      } else {
+        const agyLoading = antigravityCatalog.loading && normalizedAgyModels.length === 0;
+        const agyError = antigravityCatalog.error && normalizedAgyModels.length === 0;
+        list.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: Boolean(agyError),
+          notice: agyError ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[var(--accent)] hover:underline"
+                onClick={() => antigravityCatalog.refresh()}
+              >
+                {tChat('input.refreshModelCatalog')}
+              </button>
+            </div>
+          ) : agyLoading ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: normalizedAgyModels.map((model) => ({
+            id: model.value,
+            name: model.displayName,
+            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+            groupName: 'Antigravity',
+            effortChoices,
+            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+            select: () => {
+              setForm((prev) => ({
+                ...prev,
+                runtime: 'antigravity',
+                providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                model: model.value,
+              }));
+              setModelPickerOpen(false);
+            },
+          })),
+        });
       }
-      return codexCatalog.models.map((item) => ({
-        value: item.value,
-        label: item.displayName || item.value,
-      }));
     }
-    if (selectedProvider?.models && selectedProvider.models.length > 0) {
-      return selectedProvider.models.map((item) => ({
-        value: item.model,
-        label: item.modelName || item.model,
-      }));
+
+    if (runtimeDetection.detections['claude-code'].installed) {
+      list.push({
+        id: CLAUDE_CODE_CLI_PROVIDER_ID,
+        name: 'Claude Code',
+        iconVendorHint: 'claude',
+        models: CLAUDE_CODE_SUGGESTIONS.map((model) => ({
+          id: model.value,
+          name: model.label,
+          groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
+          groupName: 'Claude Code',
+          effortChoices,
+          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+          select: () => {
+            setForm((prev) => ({
+              ...prev,
+              runtime: 'claude-code',
+              providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+              model: model.value,
+            }));
+            setModelPickerOpen(false);
+          },
+        })),
+      });
     }
-    return [];
-  }, [codexCatalog.models, form.runtime, normalizedAgyModels, selectedProvider]);
+
+    if (runtimeDetection.detections.codex.installed && !hasManagedCodex) {
+      const codexLoading = codexCatalog.loading && codexCatalog.models.length === 0;
+      const codexError = codexCatalog.error && codexCatalog.models.length === 0;
+      if (codexCatalog.models.length > 0 || codexLoading || codexError) {
+        list.push({
+          id: SYSTEM_CODEX_PROVIDER_ID,
+          name: 'Codex CLI',
+          iconVendorHint: 'openai',
+          hasWarning: Boolean(codexError),
+          notice: codexError ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[var(--accent)] hover:underline"
+                onClick={() => codexCatalog.retry()}
+              >
+                {tChat('input.refreshModelCatalog')}
+              </button>
+            </div>
+          ) : codexLoading ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: codexCatalog.models.map((model) => ({
+            id: model.value,
+            name: model.displayName || model.value,
+            groupId: SYSTEM_CODEX_PROVIDER_ID,
+            groupName: 'Codex CLI',
+            effortChoices,
+            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
+            select: () => {
+              setForm((prev) => ({
+                ...prev,
+                runtime: 'codex',
+                providerId: SYSTEM_CODEX_PROVIDER_ID,
+                model: model.value,
+              }));
+              setModelPickerOpen(false);
+            },
+          })),
+        });
+      }
+    }
+
+    return list;
+  }, [
+    antigravityCatalog,
+    availableProviders,
+    codexCatalog,
+    hasManagedCodex,
+    normalizedAgyModels,
+    runtimeDetection.detections,
+    tChat,
+  ]);
+
+  const formSelectedGroupId = form.runtime === 'antigravity' || form.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+    ? ANTIGRAVITY_CLI_PROVIDER_ID
+    : form.runtime === 'claude-code' || form.providerId === CLAUDE_CODE_CLI_PROVIDER_ID
+      ? CLAUDE_CODE_CLI_PROVIDER_ID
+      : form.providerId === SYSTEM_CODEX_PROVIDER_ID || (form.runtime === 'codex' && !selectedProvider)
+        ? SYSTEM_CODEX_PROVIDER_ID
+        : form.providerId || undefined;
+
+  const formSelectedModelId = formSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID
+    ? findAntigravityRuntimeModel(normalizedAgyModels, form.model)?.value ?? (form.model || undefined)
+    : formSelectedGroupId === CLAUDE_CODE_CLI_PROVIDER_ID
+      ? findRuntimeModel(CC_MODELS, form.model, 'claude-code')?.value ?? (form.model || undefined)
+      : formSelectedGroupId === SYSTEM_CODEX_PROVIDER_ID
+        ? findRuntimeModel(codexCatalog.models, form.model, 'codex')?.value ?? (form.model || undefined)
+        : form.model || undefined;
+
+  const formModelDisplayName = useMemo(() => {
+    if (!form.model) return t('agentSettings.employees.inheritTeam');
+    if (formSelectedGroupId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      return resolveAntigravityModelDisplayName(normalizedAgyModels, form.model, form.model);
+    }
+    if (formSelectedGroupId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+      return resolveRuntimeModelDisplayName(CC_MODELS, form.model, form.model, 'claude-code');
+    }
+    if (formSelectedGroupId === SYSTEM_CODEX_PROVIDER_ID) {
+      return resolveRuntimeModelDisplayName(codexCatalog.models, form.model, form.model, 'codex');
+    }
+    if (selectedProvider) {
+      return resolveProviderModelDisplayName(selectedProvider, form.model, form.model);
+    }
+    return form.model;
+  }, [codexCatalog.models, form.model, formSelectedGroupId, normalizedAgyModels, selectedProvider, t]);
 
   const handleRuntimeChange = useCallback((value: string) => {
     setForm((prev) => {
@@ -367,30 +596,6 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     });
   }, [providers]);
 
-  const handleProviderChange = useCallback((value: string) => {
-    setForm((prev) => {
-      if (!value) {
-        return { ...prev, providerId: value };
-      }
-      const nextProvider = providers.find((item) => item.id === value);
-      let nextRuntime = prev.runtime;
-      if (value === ANTIGRAVITY_CLI_PROVIDER_ID) {
-        nextRuntime = 'antigravity';
-      } else if (value === CLAUDE_CODE_CLI_PROVIDER_ID) {
-        nextRuntime = 'claude-code';
-      } else if (value === SYSTEM_CODEX_PROVIDER_ID || isRuntimeBackedProvider(nextProvider)) {
-        nextRuntime = 'codex';
-      } else if (!prev.runtime || prev.runtime === 'codex' || prev.runtime === 'antigravity') {
-        nextRuntime = 'builtin';
-      }
-      return {
-        ...prev,
-        runtime: nextRuntime,
-        providerId: value,
-      };
-    });
-  }, [providers]);
-
   const runtimeSelectOptions = useMemo<SelectOption[]>(
     () => RUNTIME_OPTIONS.map((opt) => ({
       value: opt.value,
@@ -403,28 +608,6 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     () => PERMISSION_OPTIONS.map((opt) => ({
       value: opt.value,
       label: t(opt.labelKey),
-    })),
-    [t],
-  );
-
-  const providerSelectOptions = useMemo<SelectOption[]>(() => {
-    const base: SelectOption[] = [{ value: '', label: t('agentSettings.employees.inheritTeam') }];
-    if (form.runtime === 'antigravity') {
-      return [...base, { value: ANTIGRAVITY_CLI_PROVIDER_ID, label: 'Antigravity' }];
-    }
-    if (form.runtime === 'claude-code') {
-      return [...base, { value: CLAUDE_CODE_CLI_PROVIDER_ID, label: 'Claude Code' }];
-    }
-    return [
-      ...base,
-      ...providers.map((provider) => ({ value: provider.id, label: provider.name })),
-    ];
-  }, [form.runtime, providers, t]);
-
-  const effortSelectOptions = useMemo<SelectOption[]>(
-    () => EFFORT_OPTIONS.map((opt) => ({
-      value: opt.value,
-      label: 'labelKey' in opt ? t(opt.labelKey) : opt.label,
     })),
     [t],
   );
@@ -535,103 +718,80 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 />
               </div>
 
-              <div className="block">
+              <div className="block sm:col-span-2">
                 <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                  {t('agentSettings.employees.providerLabel')}
-                </span>
-                <CustomSelect
-                  value={form.providerId}
-                  options={providerSelectOptions}
-                  onChange={handleProviderChange}
-                  disabled={saving}
-                  ariaLabel={t('agentSettings.employees.providerLabel')}
-                  className="w-full"
-                />
-              </div>
-
-              <div className="block">
-                <label htmlFor="employee-model-input" className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                   {t('agentSettings.basics.model')}
-                </label>
-                <input
-                  id="employee-model-input"
-                  type="text"
-                  list="employee-model-suggestions"
-                  value={form.model}
-                  onChange={(e) => setForm((prev) => ({ ...prev, model: e.target.value }))}
-                  placeholder={t('agentSettings.employees.inheritTeam')}
-                  disabled={saving}
-                  className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                />
-                {modelSuggestions.length > 0 && (
-                  <datalist id="employee-model-suggestions">
-                    {modelSuggestions.map((item) => (
-                      <option key={item.value} value={item.value} label={item.label}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </datalist>
-                )}
-                {form.runtime === 'antigravity' && antigravityCatalog.readiness === 'auth_required' && (
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]" role="status">
-                    <span>{tChat('input.antigravityStatus.notLoggedIn')}</span>
-                    <button
-                      type="button"
-                      className="shrink-0 text-[var(--accent)] hover:underline"
-                      onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
-                    >
-                      {tChat('input.antigravityStatus.loginAction')}
-                    </button>
-                  </div>
-                )}
-                {form.runtime === 'antigravity' && antigravityCatalog.readiness === 'protocol_outdated' && (
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--warning)]" role="status">
-                    <span>{tChat('input.antigravityStatus.needsUpdate')}</span>
-                    <button
-                      type="button"
-                      className="shrink-0 text-[var(--accent)] hover:underline"
-                      onClick={() => void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL)}
-                    >
-                      {tChat('input.antigravityStatus.updateAction')}
-                    </button>
-                  </div>
-                )}
-                {((form.runtime === 'antigravity' && antigravityCatalog.loading && modelSuggestions.length === 0)
-                  || (form.runtime === 'codex' && !selectedProvider && codexCatalog.loading && modelSuggestions.length === 0)) && (
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]" role="status">
-                    <LoaderIcon aria-hidden="true" className="h-3 w-3 animate-spin" />
-                    <span>{tChat('input.modelCatalogLoading')}</span>
-                  </div>
-                )}
-                {((form.runtime === 'antigravity' && antigravityCatalog.error && modelSuggestions.length === 0)
-                  || (form.runtime === 'codex' && !selectedProvider && codexCatalog.error && modelSuggestions.length === 0)) && (
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]" role="status">
-                    <span>{tChat('input.runtimeModelCatalogFailed')}</span>
-                    <button
-                      type="button"
-                      className="shrink-0 text-[var(--accent)] hover:underline"
-                      onClick={() => {
-                        if (form.runtime === 'antigravity') antigravityCatalog.refresh();
-                        else codexCatalog.retry();
-                      }}
-                    >
-                      {tChat('input.refreshModelCatalog')}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="block">
-                <span className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
-                  {t('agentSettings.basics.reasoningEffort')}
                 </span>
-                <CustomSelect
-                  value={form.reasoningEffort}
-                  options={effortSelectOptions}
-                  onChange={(value) => setForm((prev) => ({ ...prev, reasoningEffort: value }))}
+                <button
+                  ref={modelTriggerRef}
+                  type="button"
                   disabled={saving}
-                  ariaLabel={t('agentSettings.basics.reasoningEffort')}
-                  className="w-full"
+                  aria-label={t('agentSettings.basics.model')}
+                  aria-expanded={modelPickerOpen}
+                  aria-haspopup="dialog"
+                  data-employee-model-trigger
+                  onClick={() => setModelPickerOpen((prev) => !prev)}
+                  className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--line-strong)] px-3 text-left text-sm transition-colors hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    modelPickerOpen ? 'bg-[var(--hover-bg)]' : 'bg-[var(--paper)] hover:bg-[var(--hover-bg)]'
+                  }`}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    {form.model ? (
+                      <ModelVendorIcon
+                        modelId={form.model}
+                        modelName={formModelDisplayName}
+                        className="h-4 w-4 shrink-0"
+                      />
+                    ) : (
+                      <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+                    )}
+                    <span className={`min-w-0 flex-1 truncate ${form.model ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
+                      {formModelDisplayName}
+                    </span>
+                    {form.reasoningEffort && form.reasoningEffort !== 'default' && (
+                      <span className="shrink-0 text-xs text-[var(--ink-muted)]">
+                        {formatReasoningEffortLabel(form.reasoningEffort, tChat)}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronDownIcon
+                    aria-hidden="true"
+                    className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+                      modelPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                <ChatModelPickerPopover
+                  open={modelPickerOpen && !saving}
+                  onClose={() => setModelPickerOpen(false)}
+                  anchorRef={modelTriggerRef}
+                  placement="bottom-start"
+                  groups={modelPickerGroups}
+                  selectedGroupId={formSelectedGroupId}
+                  selectedModelId={formSelectedModelId}
+                  reasoningEffort={form.reasoningEffort || 'default'}
+                  onReasoningEffortChange={(effort) => {
+                    setForm((prev) => ({
+                      ...prev,
+                      reasoningEffort: effort === 'default' ? '' : effort,
+                    }));
+                  }}
+                  activeEffortChoices={[...EMPLOYEE_EFFORT_CHOICES]}
+                  activeEffortDescriptions={REASONING_EFFORT_DESCRIPTIONS}
+                  activeModelDisplayName={formModelDisplayName}
+                  topAction={{
+                    label: t('agentSettings.employees.inheritTeam'),
+                    icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+                    selected: !form.model && !form.providerId,
+                    onSelect: () => {
+                      setForm((prev) => ({
+                        ...prev,
+                        providerId: '',
+                        model: '',
+                        reasoningEffort: '',
+                      }));
+                    },
+                  }}
                 />
               </div>
             </div>
