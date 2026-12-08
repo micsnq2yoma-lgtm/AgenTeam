@@ -6,10 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B：实现 + 自动化验证**（阶段 A 方案已批准） |
-| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**，B1–B6 必须落实） |
-| 你要做的 | 1. 需要的话，在 VM 里用 nvm 安装 Node 24（≥ 24.14）。<br>2. 按 stage-a.md 方案 + 审查意见实现并补测试。<br>3. 跑测试 / lint / typecheck，贴原文。<br>4. 报告写入 `specs/handoff/session_visibility/stage-b.md`，逐条对应 B1–B6。 |
-| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查 |
+| 当前阶段 | **阶段 B 修正**（规则部分已批准，两个新 store 需修 R1–R3） |
+| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（**必读**，R1–R3 都是阻塞项）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
+| 你要做的 | 1. 修 R1（偏好快照函数纯化 + 缓存）、R2（初始加载期间写入导致员工列表缺失）、R3（恢复员工刷新时机 + 并发去重），补测试。<br>2. 单独提交，重跑同一组命令。<br>3. 在 `stage-b.md` 末尾追加"R1–R3 修复"一节。 |
+| 停止点 | 推送后停下，等待 Claude 审查；阶段 C 等审查通过后再安排 |
 | 用户已定 | 侧栏和智能体总览的会话显示规则要统一；**侧栏保持现状**（默认隐藏所有自动化会话，包括运行中的），总览跟随侧栏 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
