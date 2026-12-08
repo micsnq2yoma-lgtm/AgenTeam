@@ -1,10 +1,21 @@
 import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
+import { LEGACY_STORAGE_KEY_RENAMES } from './legacyStorageMigration';
 
 export const GLOBAL_SIDEBAR_PREFERENCE_KEY = 'agenteam.globalSidebar.v1';
 export const LEGACY_AUTOMATION_HISTORY_KEY = 'myagents.launcher.showAutomationHistorySessions';
+export const LEGACY_CHAT_AUTOMATION_HISTORY_KEY = 'agenteam.chat.showAutomationHistorySessions';
+export const LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY = LEGACY_STORAGE_KEY_RENAMES.find(
+  ([, current]) => current === LEGACY_CHAT_AUTOMATION_HISTORY_KEY,
+)?.[0] ?? '';
 export const GLOBAL_SIDEBAR_DEFAULT_WIDTH = 256;
 export const GLOBAL_SIDEBAR_MIN_WIDTH = 224;
 export const GLOBAL_SIDEBAR_MAX_WIDTH = 480;
+
+const LEGACY_AUTOMATION_KEYS = [
+  LEGACY_AUTOMATION_HISTORY_KEY,
+  LEGACY_CHAT_AUTOMATION_HISTORY_KEY,
+  ...(LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY ? [LEGACY_PRE_RENAME_CHAT_AUTOMATION_KEY] : []),
+] as const;
 
 export function normalizeGlobalSidebarWidth(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -72,30 +83,67 @@ export function loadGlobalSidebarPreference(storage?: Pick<Storage, 'getItem' | 
   }
 }
 
+function removeLegacyAutomationKeys(storage: Pick<Storage, 'getItem' | 'removeItem'>): void {
+  for (const key of LEGACY_AUTOMATION_KEYS) {
+    try {
+      if (storage.getItem(key) !== null) {
+        storage.removeItem(key);
+      }
+    } catch (error) {
+      console.warn('[GlobalSidebar] Failed to remove legacy automation preference:', error);
+    }
+  }
+}
+
 function readGlobalSidebarPreference(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): GlobalSidebarPreferenceV1 {
   const raw = storage.getItem(GLOBAL_SIDEBAR_PREFERENCE_KEY);
   if (raw) {
     try {
       const parsed = parseGlobalSidebarPreference(JSON.parse(raw));
-      if (parsed) return parsed;
+      if (parsed) {
+        // Sidebar preference is authoritative when present; clean up any
+        // lingering legacy chat/launcher keys so legacyStorageMigration cannot
+        // resurrect them later.
+        removeLegacyAutomationKeys(storage);
+        return parsed;
+      }
       console.warn('[GlobalSidebar] Ignoring unsupported sidebar preference');
     } catch (error) {
       console.warn('[GlobalSidebar] Ignoring malformed sidebar preference:', error);
     }
   }
 
-  const legacyAutomation = storage.getItem(LEGACY_AUTOMATION_HISTORY_KEY);
+  const migratedShowAutomation = LEGACY_AUTOMATION_KEYS.some((key) => storage.getItem(key) === 'true');
   const migrated: GlobalSidebarPreferenceV1 = {
     ...DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
-    showAutomationSessions: legacyAutomation === 'true',
+    showAutomationSessions: migratedShowAutomation,
   };
   try {
     storage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify(migrated));
-    if (legacyAutomation !== null) storage.removeItem(LEGACY_AUTOMATION_HISTORY_KEY);
+    removeLegacyAutomationKeys(storage);
   } catch (error) {
     console.warn('[GlobalSidebar] Failed to persist migrated sidebar preference:', error);
   }
   return migrated;
+}
+
+const showAutomationListeners = new Set<() => void>();
+let storageListenerAttached = false;
+
+function notifyShowAutomationListeners(): void {
+  for (const listener of showAutomationListeners) {
+    listener();
+  }
+}
+
+function handleWindowStorageEvent(event: StorageEvent): void {
+  if (
+    event.key === null
+    || event.key === GLOBAL_SIDEBAR_PREFERENCE_KEY
+    || (LEGACY_AUTOMATION_KEYS as readonly string[]).includes(event.key)
+  ) {
+    notifyShowAutomationListeners();
+  }
 }
 
 export function saveGlobalSidebarPreference(
@@ -104,11 +152,62 @@ export function saveGlobalSidebarPreference(
 ): boolean {
   try {
     storage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify(preference));
+    notifyShowAutomationListeners();
     return true;
   } catch (error) {
     console.warn('[GlobalSidebar] Failed to persist sidebar preference:', error);
     return false;
   }
+}
+
+/**
+ * Single source of truth for the global "show automation sessions" preference,
+ * backed by `agenteam.globalSidebar.v1.showAutomationSessions`.
+ */
+export function getShowAutomationSessions(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): boolean {
+  if (!storage && typeof window === 'undefined') return false;
+  return loadGlobalSidebarPreference(storage).showAutomationSessions;
+}
+
+export function setShowAutomationSessions(
+  next: boolean,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): boolean {
+  const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!target) return false;
+  const current = loadGlobalSidebarPreference(target);
+  if (current.showAutomationSessions === next) {
+    notifyShowAutomationListeners();
+    return true;
+  }
+  return saveGlobalSidebarPreference(target, {
+    ...current,
+    showAutomationSessions: next,
+  });
+}
+
+export function toggleShowAutomationSessions(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+): boolean {
+  const current = getShowAutomationSessions(storage);
+  return setShowAutomationSessions(!current, storage);
+}
+
+export function subscribeShowAutomationSessions(listener: () => void): () => void {
+  showAutomationListeners.add(listener);
+  if (!storageListenerAttached && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', handleWindowStorageEvent);
+    storageListenerAttached = true;
+  }
+  return () => {
+    showAutomationListeners.delete(listener);
+    if (showAutomationListeners.size === 0 && storageListenerAttached && typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleWindowStorageEvent);
+      storageListenerAttached = false;
+    }
+  };
 }
 
 /** Expanded = every valid project the user has not folded away. */
