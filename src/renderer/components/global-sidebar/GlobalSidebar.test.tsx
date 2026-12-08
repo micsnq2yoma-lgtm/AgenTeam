@@ -1356,8 +1356,7 @@ describe('GlobalSidebar rail flyout', () => {
       expect(action).not.toHaveClass('h-9', 'h-10');
     }
     const footerPluginsButton = document.querySelector<HTMLElement>('[data-global-sidebar-plugins-trigger]');
-    expect(footerPluginsButton).toHaveClass('h-8', 'rounded-lg', 'border', 'flex-1');
-    expect(footerPluginsButton).not.toHaveClass('h-9', 'rounded-full');
+    expect(footerPluginsButton).toHaveClass('sidebar-island-plugins', 'h-[34px]', 'rounded-full', 'flex-1');
 
     const activeRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     const inactiveRow = screen.getByText('Project two').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
@@ -1372,7 +1371,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
     expect(settingsButton.querySelector('.global-sidebar-nav-label')).not.toBeInTheDocument();
-    expect(settingsButton).toHaveClass('w-8', 'h-8', 'rounded-lg', 'border');
+    expect(settingsButton).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
     expect(document.querySelector('[data-notification-center-trigger]')).toBeNull();
     const workspaceFade = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-fade]');
     expect(workspaceFade).toHaveClass('pointer-events-none', 'absolute', 'inset-x-0', 'bottom-0', 'h-6');
@@ -2330,32 +2329,53 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(within(primaryNav).queryByRole('button', { name: '插件' })).not.toBeInTheDocument();
 
     const footer = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const island = footer.querySelector('[data-global-sidebar-dynamic-island]') as HTMLElement;
     const accountBtn = footer.querySelector('[data-global-account-trigger]') as HTMLElement;
     const pluginsBtn = footer.querySelector('[data-global-sidebar-plugins-trigger]') as HTMLElement;
     const settingsBtn = footer.querySelector('[data-global-sidebar-settings-trigger]') as HTMLElement;
     const toolbarButtons = footer.querySelectorAll('[data-global-sidebar-footer-button]');
 
+    expect(island).not.toBeNull();
+    expect(island).toHaveClass('sidebar-dynamic-island', 'h-11', 'rounded-full');
     expect(toolbarButtons).toHaveLength(3);
     for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
       expect(button).toHaveAttribute('data-global-sidebar-footer-button');
-      expect(button).toHaveClass('h-8', 'rounded-lg', 'border');
-      expect(button).not.toHaveClass('rounded-full');
+      expect(button).toHaveClass('h-[34px]', 'rounded-full');
     }
 
-    // Left (Account) and Right (Settings) are mirror-symmetric 32x32 buttons.
-    expect(accountBtn).toHaveClass('w-8', 'h-8', 'rounded-lg');
+    // Left (Account): scroll-reveal capsule showing signed-out "登录" label inside the scroll slot.
+    expect(accountBtn).toHaveClass('sidebar-island-account', 'rounded-full');
     expect(accountBtn.querySelector('.border-dashed')).toBeNull();
-    expect(settingsBtn).toHaveClass('w-8', 'h-8', 'rounded-lg');
-    expect(settingsBtn.querySelector('.app-icon-settings')).toBeInTheDocument();
-    expect(settingsBtn).toHaveAttribute('aria-current', 'page');
-    expect(settingsBtn).toHaveClass('border-[var(--line-strong)]', 'bg-[var(--paper-elevated)]', 'shadow-xs');
+    const scrollLabel = accountBtn.querySelector('[data-global-account-scroll-label]') as HTMLElement;
+    expect(scrollLabel).not.toBeNull();
+    expect(scrollLabel).toHaveClass('sidebar-island-account-label');
+    expect(scrollLabel).toHaveTextContent(String(i18n.t('settings:account.signIn')));
 
-    // Center (Plugins) fills remaining width with centered icon + label, no legacy 3-badge stack.
-    expect(pluginsBtn).toHaveClass('flex-1', 'min-w-0', 'justify-center');
-    expect(pluginsBtn.querySelector('.app-icon-capabilities')).toBeInTheDocument();
+    // Center (Plugins): Feishu (z-30) > Notion (z-20) > GitHub (z-10) staggered official icon stack + label.
+    expect(pluginsBtn).toHaveClass('sidebar-island-plugins', 'flex-1', 'min-w-0', 'justify-center');
     expect(pluginsBtn).toHaveTextContent('插件');
-    expect(pluginsBtn.querySelector('[data-plugins-badge-stack]')).toBeNull();
-    expect(footer.querySelector('[data-plugins-badge-stack]')).toBeNull();
+    const stack = pluginsBtn.querySelector('[data-sidebar-plugin-icon-stack]') as HTMLElement;
+    expect(stack).not.toBeNull();
+    const tiles = [...stack.querySelectorAll<HTMLElement>('[data-plugin-stack-tile]')];
+    expect(tiles.map((tile) => tile.getAttribute('data-plugin-stack-tile'))).toEqual(['feishu', 'notion', 'github']);
+    expect(tiles[0]).toHaveClass('z-30', 'sidebar-island-tile-feishu');
+    expect(tiles[1]).toHaveClass('z-20', 'sidebar-island-tile-notion');
+    expect(tiles[2]).toHaveClass('z-10', 'sidebar-island-tile-github');
+    for (const tile of tiles) {
+      const img = tile.querySelector('img');
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute('src')).toBeTruthy();
+    }
+
+    // Right (Settings): circular button with rotating gear icon and active indicator.
+    expect(settingsBtn).toHaveClass('sidebar-island-settings', 'w-[34px]', 'h-[34px]', 'rounded-full');
+    expect(settingsBtn.querySelector('.app-icon-settings')).toHaveClass('sidebar-island-settings-icon');
+    expect(settingsBtn).toHaveAttribute('aria-current', 'page');
+    expect(settingsBtn).toHaveAttribute('data-island-active', 'true');
+
+    // Clicking account opens the login dialog when signed out; clicking plugins/settings fires callbacks.
+    fireEvent.click(accountBtn);
+    expect(accountBtn).toHaveAttribute('aria-expanded', 'true');
 
     fireEvent.click(pluginsBtn);
     expect(onOpenCapabilities).toHaveBeenCalledTimes(1);
