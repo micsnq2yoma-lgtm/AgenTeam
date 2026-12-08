@@ -98,6 +98,8 @@ describe('Theme architecture guardrails', () => {
     expect(consumers).toEqual([
       'src/renderer/components/CustomTitleBar.tsx',
       'src/renderer/components/global-sidebar/GlobalSidebar.tsx',
+      // Standalone session popout window's App Shell titlebar mirrors CustomTitleBar.
+      'src/renderer/components/popout/PopoutTitleBar.tsx',
       // The account entry is a row of the sidebar footer (beside the Bell).
       'src/renderer/features/account/AccountEntry.tsx',
     ]);

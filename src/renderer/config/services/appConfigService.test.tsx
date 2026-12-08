@@ -98,17 +98,27 @@ describe('atomicModifyConfig — CONFIG_CHANGED_EVENT dispatch (issue #303)', ()
     expect(write).toHaveBeenCalledWith('/test/config.json', expect.objectContaining({ egressRestriction: policy }));
   });
 
-  it('defaults unset or invalid reading preferences to standard and preserves saved large', async () => {
-    expect((await loadAppConfig()).markdownReadingSize).toBe('standard');
-    localStorage.setItem('agenteam:config', JSON.stringify({ markdownReadingSize: 'unexpected' }));
-    expect((await loadAppConfig()).markdownReadingSize).toBe('standard');
+  it('defaults unset or invalid uiFontSize to standard, migrates legacy markdownReadingSize, and preserves 4 tiers', async () => {
+    expect((await loadAppConfig()).uiFontSize).toBe('standard');
+    localStorage.setItem('agenteam:config', JSON.stringify({ uiFontSize: 'unexpected' }));
+    expect((await loadAppConfig()).uiFontSize).toBe('standard');
+
+    // Legacy config.json migration: markdownReadingSize: 'large' -> uiFontSize: 'large'
+    localStorage.setItem('agenteam:config', JSON.stringify({ markdownReadingSize: 'large' }));
+    const migrated = await loadAppConfig();
+    expect(migrated.uiFontSize).toBe('large');
+    expect(migrated).not.toHaveProperty('markdownReadingSize');
+
+    // Explicit uiFontSize wins over legacy markdownReadingSize
+    localStorage.setItem('agenteam:config', JSON.stringify({ markdownReadingSize: 'large', uiFontSize: 'sm' }));
+    expect((await loadAppConfig()).uiFontSize).toBe('sm');
 
     const updated = await atomicModifyConfig(config => ({
       ...config,
-      markdownReadingSize: 'large',
+      uiFontSize: 'xl',
     }));
-    expect(updated.markdownReadingSize).toBe('large');
-    expect((await loadAppConfig()).markdownReadingSize).toBe('large');
+    expect(updated.uiFontSize).toBe('xl');
+    expect((await loadAppConfig()).uiFontSize).toBe('xl');
   });
 
   it('does NOT dispatch when the modifier returns an unchanged config (no-op write)', async () => {

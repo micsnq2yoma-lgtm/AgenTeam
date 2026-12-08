@@ -2,6 +2,7 @@ import {
   ChartIcon,
   CopyIcon,
   EditIcon,
+  ExternalIcon,
   PinIcon,
   PinOffIcon,
   StarIcon,
@@ -25,6 +26,7 @@ interface SessionContextMenuProps {
     /** Effective title shown on the sidebar row (e.g. bound EmployeeRecord.name). */
     displayTitle?: string;
     deleteProtected: boolean;
+    onOpenInPopout?: () => void | Promise<void>;
     onCopySessionId: () => void | Promise<void>;
     onToggleFavorite: () => void | Promise<void>;
     onTogglePin?: () => void | Promise<void>;
@@ -49,6 +51,7 @@ export default function SessionContextMenu({
     session,
     displayTitle,
     deleteProtected,
+    onOpenInPopout,
     onCopySessionId,
     onToggleFavorite,
     onTogglePin,
@@ -128,6 +131,16 @@ export default function SessionContextMenu({
                         onShowStats(anchorRef.current);
                     }}
                 />
+                {onOpenInPopout && (
+                    <MenuItem
+                        icon={<ExternalIcon className="h-3.5 w-3.5" />}
+                        label={t('rightRail.openInPopout')}
+                        onClick={() => {
+                            onClose();
+                            void onOpenInPopout();
+                        }}
+                    />
+                )}
                 <MenuItem
                     icon={<TrashIcon className="h-3.5 w-3.5" />}
                     label={t('rightRail.delete')}

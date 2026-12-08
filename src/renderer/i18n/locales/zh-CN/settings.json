@@ -82,10 +82,12 @@
     "appearanceModeTitle": "外观模式",
     "themeTitle": "主题",
     "themeSaveFailed": "切换主题失败：{{message}}",
-    "markdownReadingSizeTitle": "Markdown 阅读字号",
-    "markdownReadingSize": {
-      "large": "大字号",
-      "standard": "标准字号"
+    "uiFontSizeTitle": "界面字号",
+    "uiFontSize": {
+      "sm": "小",
+      "standard": "标准",
+      "large": "大",
+      "xl": "特大"
     },
     "appearanceMode": {
       "system": "跟随系统",
@@ -2632,6 +2634,64 @@
       "payload_too_large": "图片太大",
       "network": "无法连接 AgenTeam 服务器，请检查网络或代理",
       "needs_relogin": "登录已失效，请重新登录"
+    }
+  },
+  "literature": {
+    "loading": "加载配置中…",
+    "optional": "选填",
+    "saved": "配置已保存",
+    "save": "保存配置",
+    "resetDefault": "恢复默认",
+    "testConnectivity": "测试连通性",
+    "toggleSecret": "显示或隐藏密钥",
+    "status": {
+      "oaReady": "OA 免费通道已就绪",
+      "institutionConnected": "已连接机构权限"
+    },
+    "tabs": {
+      "ariaLabel": "学术文献配置分类",
+      "basic": "基础与礼貌池",
+      "institution": "机构订阅",
+      "tdm": "出版商 TDM"
+    },
+    "disciplines": {
+      "all": "全部",
+      "medicine": "医学",
+      "cs": "计算机",
+      "general": "综合"
+    },
+    "groups": {
+      "general": "通用综合",
+      "medicine": "医学与生命科学",
+      "cs": "计算机与 AI",
+      "institution_tdm": "机构与出版商"
+    },
+    "fields": {
+      "defaultDiscipline": "默认学科",
+      "email": "科研邮箱",
+      "ncbiApiKey": "NCBI API Key",
+      "ezproxyPrefix": "EZproxy 前缀",
+      "openUrlResolver": "OpenURL 1.0 解析地址",
+      "browserSession": "机构浏览器会话",
+      "elsevierApiKey": "Elsevier API Key",
+      "wileyTdmToken": "Wiley TDM Token",
+      "springerApiKey": "Springer Nature API Key"
+    },
+    "placeholders": {
+      "email": "researcher@university.edu",
+      "ncbiApiKey": "输入 NCBI API Key",
+      "elsevierApiKey": "输入 Elsevier API Key",
+      "wileyTdmToken": "输入 Wiley TDM Token",
+      "springerApiKey": "输入 Springer Nature API Key"
+    },
+    "browserSession": {
+      "ready": "已就绪",
+      "idle": "未登录",
+      "openLogin": "打开登录窗口"
+    },
+    "errors": {
+      "saveFailed": "保存失败",
+      "testFailed": "连通性检测失败"
     }
   }
 }

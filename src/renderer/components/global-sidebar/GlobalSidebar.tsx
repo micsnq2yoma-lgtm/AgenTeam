@@ -77,6 +77,7 @@ import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
 import { sortLauncherProjects } from '@/components/launcher/workspaceSort';
 import { MenuItem } from '@/components/ui/MenuItem';
 import { Popover } from '@/components/ui/Popover';
+import { isLeaderEmployee } from './leaderEmployee';
 import {
   isProjectActiveForUser,
   isProjectArchived,
@@ -113,6 +114,7 @@ import {
   type GlobalSidebarPreferenceV1,
 } from '@/utils/globalSidebarPreference';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { openSessionPopoutWindow } from '@/utils/popoutWindow';
 import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
 import { getFullSessionDisplayText } from '@/utils/sessionDisplay';
 import { copyPlainText } from '@/utils/clipboard';
@@ -1757,9 +1759,13 @@ interface WorkspaceTreeProps {
 
 function WorkspaceSessionBranch({
   expanded,
+  leaderContent,
+  hasTreeContent = true,
   children,
 }: {
   expanded: boolean;
+  leaderContent?: ReactNode;
+  hasTreeContent?: boolean;
   children: ReactNode;
 }) {
   const [rendered, setRendered] = useState(expanded);
@@ -1814,9 +1820,22 @@ function WorkspaceSessionBranch({
         }`}
       >
         {rendered && (
-          <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
-            {children}
-          </div>
+          leaderContent ? (
+            <>
+              <div className="ml-2 mr-0.5 space-y-1 pt-0.5" data-global-sidebar-leader-section>
+                {leaderContent}
+              </div>
+              {hasTreeContent && (
+                <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
+                  {children}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
+              {children}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -2115,11 +2134,23 @@ function WorkspaceTree({
               const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
               const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
               const isActiveWorkspaceContext = activeWorkspaceKey === key;
-              const renderSessionRow = (session: SessionMetadata) => (
+              const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
+              const leaderSessions = isLoadingEmpty
+                ? []
+                : recent.filter((session) => isLeaderEmployee(employeesByActiveSessionId.get(session.id)));
+              const memberRecent = leaderSessions.length > 0
+                ? recent.filter((session) => !isLeaderEmployee(employeesByActiveSessionId.get(session.id)))
+                : recent;
+              const hasTreeContent = leaderSessions.length === 0
+                || Boolean(workspaceSessionState?.error)
+                || memberRecent.length > 0
+                || earlier.length > 0;
+              const renderSessionRow = (session: SessionMetadata, isLeader = false) => (
                 <SessionRow
                   key={session.id}
                   session={session}
                   employee={employeesByActiveSessionId.get(session.id)}
+                  isLeader={isLeader}
                   project={project}
                   activity={activity.get(session.id)}
                   active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
@@ -2164,8 +2195,16 @@ function WorkspaceTree({
                     onRemove={(origin) => onRemove(project, origin)}
                     onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
                   />
-                  <WorkspaceSessionBranch expanded={expandedSet.has(key)}>
-                    {workspaceSessionState?.isLoading && sessions.length === 0 ? (
+                  <WorkspaceSessionBranch
+                    expanded={expandedSet.has(key)}
+                    leaderContent={
+                      leaderSessions.length > 0
+                        ? leaderSessions.map((session) => renderSessionRow(session, true))
+                        : undefined
+                    }
+                    hasTreeContent={hasTreeContent}
+                  >
+                    {isLoadingEmpty ? (
                       <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
                         {[0, 1, 2].map((item) => (
                           <div key={item} className="h-8" aria-hidden="true" />
@@ -2197,23 +2236,23 @@ function WorkspaceTree({
                           </p>
                         ) : (
                           <>
-                            {recent.slice(0, limit).map(renderSessionRow)}
-                            {limit < recent.length && (
+                            {memberRecent.slice(0, limit).map((session) => renderSessionRow(session))}
+                            {limit < memberRecent.length && (
                               <button
                                 type="button"
-                                onClick={() => onLoadMore(project, recent.length)}
+                                onClick={() => onLoadMore(project, memberRecent.length)}
                                 className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                 data-global-sidebar-load-more
                               >
                                 <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                  <span>{t('globalSidebar.earlierCount', { count: recent.length - limit })}</span>
+                                  <span>{t('globalSidebar.earlierCount', { count: memberRecent.length - limit })}</span>
                                   <ChevronDownIcon className="h-3 w-3 shrink-0" />
                                 </span>
                               </button>
                             )}
                             {earlier.length > 0 && (
-                              <div className={recent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
+                              <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                                 <button
                                   type="button"
                                   onClick={() => onToggleEarlier(project)}
@@ -2237,7 +2276,7 @@ function WorkspaceTree({
                                 </button>
                                 {earlierExpanded && (
                                   <div data-global-sidebar-earlier-list>
-                                    {earlier.slice(0, earlierLimit).map(renderSessionRow)}
+                                    {earlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
                                     {earlierLimit < earlier.length && (
                                       <button
                                         type="button"
@@ -2472,6 +2511,7 @@ function WaitingActivityDot() {
 interface SessionRowProps {
   session: SessionMetadata;
   employee?: EmployeeRecord;
+  isLeader?: boolean;
   project: Project;
   activity: SessionActivity | undefined;
   active: boolean;
@@ -2479,6 +2519,7 @@ interface SessionRowProps {
   unreadNotificationCount: number;
   deleteProtected: boolean;
   onOpen: () => void;
+  onPopout?: (position?: { x: number; y: number }) => void;
   onToggleFavorite: () => void;
   onTogglePin: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
@@ -2494,12 +2535,15 @@ interface SessionRowProps {
 function SessionRow({
   session,
   employee,
+  isLeader = false,
+  project,
   activity,
   active,
   tags,
   unreadNotificationCount,
   deleteProtected,
   onOpen,
+  onPopout,
   onToggleFavorite,
   onTogglePin,
   onRenameSession,
@@ -2515,8 +2559,14 @@ function SessionRow({
   const { t } = useTranslation('app');
   const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dragGhost, setDragGhost] = useState<{
+    clientX: number;
+    clientY: number;
+    outside: boolean;
+  } | null>(null);
   const displayTitle = employee?.name?.trim() || getSessionDisplayText(session);
   const fullTitle = employee?.name?.trim() || getFullSessionDisplayText(session);
+  const teamLabel = project.displayName?.trim() || project.name;
   const resolvedTags = useMemo(
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
@@ -2528,22 +2578,122 @@ function SessionRow({
       ? tLauncher('rightRail.unreadNotifications', { count: unreadNotificationCount })
       : t('globalSidebar.activity.idle');
   const menuRef = useRef<HTMLButtonElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef(false);
   const setMenu = useCallback((open: boolean) => {
     setMenuOpen(open);
     onMenuOpenChange(open);
   }, [onMenuOpenChange]);
   useNestedInteractionCleanup(onMenuOpenChange);
 
+  const triggerPopout = useCallback(
+    (position?: { x: number; y: number }) => {
+      if (onPopout) {
+        onPopout(position);
+        return;
+      }
+      void openSessionPopoutWindow({
+        sessionId: session.id,
+        projectId: project.id,
+        agentDir: session.agentDir || project.path,
+        title: teamLabel ? `${teamLabel} / ${displayTitle}` : displayTitle,
+        x: position?.x,
+        y: position?.y,
+      });
+    },
+    [displayTitle, onPopout, project.id, project.path, session.agentDir, session.id, teamLabel],
+  );
+
+  const handleRowPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || menuOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-global-sidebar-session-action-overlay]')) return;
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const sidebarEl = rowRef.current?.closest('aside');
+      let dragging = false;
+
+      const isOutsideSidebar = (clientX: number): boolean => {
+        if (!sidebarEl) return false;
+        const rect = sidebarEl.getBoundingClientRect();
+        return clientX > rect.right + 16 || clientX < rect.left - 16;
+      };
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (!dragging) {
+          const dist = Math.hypot(dx, dy);
+          if (dist < 10) return;
+          // Preserve vertical list scrolling; only engage popout drag when moving horizontally enough.
+          if (Math.abs(dx) < Math.abs(dy) * 0.7) {
+            cleanup();
+            return;
+          }
+          dragging = true;
+        }
+        setDragGhost({
+          clientX: moveEvent.clientX,
+          clientY: moveEvent.clientY,
+          outside: isOutsideSidebar(moveEvent.clientX),
+        });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
+      const onCancel = () => {
+        cleanup();
+        if (dragging) {
+          setDragGhost(null);
+        }
+      };
+
+      const onUp = (upEvent: PointerEvent) => {
+        cleanup();
+        if (!dragging) return;
+        setDragGhost(null);
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+        if (isOutsideSidebar(upEvent.clientX)) {
+          triggerPopout({
+            x: Math.max(0, upEvent.screenX - 120),
+            y: Math.max(0, upEvent.screenY - 24),
+          });
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    },
+    [menuOpen, triggerPopout],
+  );
+
   return (
     <div
+      ref={rowRef}
       role="treeitem"
       aria-current={active ? 'page' : undefined}
-      className={`global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
-        active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
-      }`}
+      className={
+        isLeader
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-2.5 pr-1 text-[var(--ink)]'
+          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
+              active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
+            }`
+      }
       data-menu-open={menuOpen || undefined}
       data-global-sidebar-session-row
+      data-global-sidebar-leader-row={isLeader || undefined}
       data-session-activity={activity ?? (unreadNotificationCount > 0 ? 'unread' : 'idle')}
+      onPointerDown={handleRowPointerDown}
       onMouseDown={(event) => {
         if (event.button === 2) {
           event.preventDefault();
@@ -2557,9 +2707,14 @@ function SessionRow({
     >
       {/* C1: Branch container has ml-6 (24px) + border-l (1px) + pl-1.5 (6px) = 31px.
           Positioning this 16px slot at -left-[15px] aligns it to 16-32px (center 24px),
-          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles. */}
+          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles.
+          Promoted leader cards sit outside the branch tree and keep the same indicator inline. */}
       <span
-        className="pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+        className={
+          isLeader
+            ? 'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center'
+            : 'pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center'
+        }
         data-global-sidebar-session-status-slot
         aria-hidden="true"
       >
@@ -2586,7 +2741,14 @@ function SessionRow({
       </span>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => {
+          if (suppressNextClickRef.current) return;
+          onOpen();
+        }}
+        onDoubleClick={(event) => {
+          event.preventDefault();
+          triggerPopout();
+        }}
         aria-description={statusLabel}
         title={statusLabel}
         className="flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
@@ -2596,7 +2758,15 @@ function SessionRow({
           tooltipLabel={fullTitle}
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
-          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${waiting ? 'font-semibold' : ''}`}
+          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${
+            isLeader
+              ? active || waiting
+                ? 'font-semibold'
+                : 'font-medium'
+              : waiting
+                ? 'font-semibold'
+                : ''
+          }`}
           data-global-sidebar-session-title
         />
         {session.pinnedAt && (
@@ -2692,6 +2862,7 @@ function SessionRow({
         session={session}
         displayTitle={displayTitle}
         deleteProtected={deleteProtected}
+        onOpenInPopout={() => triggerPopout()}
         onCopySessionId={onCopySessionId}
         onToggleFavorite={onToggleFavorite}
         onTogglePin={onTogglePin}
@@ -2702,6 +2873,28 @@ function SessionRow({
         onSessionUpdated={onSessionUpdated}
         onGlobalTagChange={onGlobalTagChange}
       />
+      {dragGhost && typeof document !== 'undefined' && createPortal(
+        <div
+          data-global-sidebar-popout-drag-ghost
+          data-drag-outside={dragGhost.outside ? 'true' : 'false'}
+          style={{
+            left: `${dragGhost.clientX + 12}px`,
+            top: `${dragGhost.clientY + 12}px`,
+          }}
+          className="pointer-events-none fixed z-[9999] flex items-center gap-2 rounded-lg border-[1.5px] border-[var(--accent)] bg-[var(--global-sidebar-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg"
+        >
+          <WorkspaceIcon icon={project.icon} size={14} />
+          <span className="max-w-44 truncate">
+            {teamLabel ? `${teamLabel} / ${displayTitle}` : displayTitle}
+          </span>
+          <span className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]">
+            {dragGhost.outside
+              ? t('globalSidebar.dragPopoutRelease')
+              : t('globalSidebar.dragPopoutKeepDragging')}
+          </span>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

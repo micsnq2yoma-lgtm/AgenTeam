@@ -77,6 +77,41 @@
   --text-brand--line-height: 1.1;
 }
 
+/* Global 4-tier UI font size scale (`sm` / `standard` / `large` / `xl`).
+   `standard` inherits the @theme baseline (12/14/16/18/20/22/28).
+   Unlayered rules override @layer theme tokens so every Tailwind text-*
+   utility and var(--text-*) consumer (sidebar, settings, composer, bubbles,
+   and Markdown prose) scales together with zero extra CSS duplication. */
+html[data-font-size='sm'] {
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 20px;
+  --text-3xl: 24px;
+}
+
+html[data-font-size='large'] {
+  --text-xs: 13px;
+  --text-sm: 15px;
+  --text-base: 18px;
+  --text-lg: 20px;
+  --text-xl: 22px;
+  --text-2xl: 25px;
+  --text-3xl: 32px;
+}
+
+html[data-font-size='xl'] {
+  --text-xs: 14px;
+  --text-sm: 16px;
+  --text-base: 20px;
+  --text-lg: 22px;
+  --text-xl: 25px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+}
+
 /* Custom titlebar styles for frameless window */
 /* NOTE: Do NOT use -webkit-app-region: drag - it conflicts with Tauri's data-tauri-drag-region on macOS */
 .custom-titlebar {
@@ -580,6 +615,42 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
 
 .global-sidebar-resource-row[aria-current='page'] {
   --global-sidebar-row-bg: var(--paper-inset);
+}
+
+/* Promoted team-leader row: subtle elevated paper card above the member tree. */
+.global-sidebar-leader-row {
+  --global-sidebar-row-bg: var(--paper);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-elevated) 55%, var(--global-sidebar-surface));
+  border: 1px solid var(--line);
+  background-color: var(--global-sidebar-row-bg);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-leader-row:is(:hover, :focus-within, [data-menu-open='true']) {
+  --global-sidebar-row-bg: var(--paper-inset);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-inset) 65%, var(--paper-elevated));
+  border-color: var(--line-strong);
+}
+
+.global-sidebar-leader-row[data-session-activity='waiting_for_user'] {
+  --global-sidebar-row-bg: var(--accent-warm-subtle);
+  border-color: var(--accent-warm-muted);
+}
+
+.global-sidebar-leader-row[aria-current='page'] {
+  --global-sidebar-row-bg: var(--accent-warm-subtle);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--accent) 7%, var(--paper-elevated));
+  border: 1.5px solid var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  padding-left: calc(0.625rem - 0.5px);
+  padding-right: calc(0.25rem - 0.5px);
+}
+
+.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-pinned] {
+  color: var(--accent);
 }
 
 /* A workspace just created from the New Agent panel flashes once, then

@@ -28,6 +28,7 @@ import {
   BUILTIN_MARKETPLACE_PLUGINS,
   marketplaceMcpServerId,
 } from '@/plugin-marketplace/catalog';
+import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import {
   AGENTEAM_SYSTEM_PLUGIN_ID,
   OFFICIAL_BROWSER_PLUGIN_ID,
@@ -171,6 +172,8 @@ export function OfficialPluginIcon({
   } else if (pluginId === OFFICIAL_INDUSTRY_BRIEF_PLUGIN_ID) {
     Glyph = OfficialBriefGlyphIcon;
     fallbackColor = '';
+  } else if (isLiteraturePluginId(pluginId)) {
+    Glyph = BookIcon;
   }
 
   return (

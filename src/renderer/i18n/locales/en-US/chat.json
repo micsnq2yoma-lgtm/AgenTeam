@@ -1343,5 +1343,11 @@
       "starter1": "Draft a clear, actionable work plan",
       "starter2": "Run /BOOTSTRAP to personalize my user profile"
     }
+  },
+  "popout": {
+    "focusMain": "Show in main window",
+    "pinWindow": "Always on top",
+    "unpinWindow": "Unpin window",
+    "closeWindow": "Close window"
   }
 }

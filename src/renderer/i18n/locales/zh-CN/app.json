@@ -59,7 +59,9 @@
     "earlierCount": "{{count}}条",
     "earlierCollapse": "收起",
     "loadMore": "展开更多",
-    "agentNetwork": "设备组网"
+    "agentNetwork": "设备组网",
+    "dragPopoutRelease": "松手弹出独立窗",
+    "dragPopoutKeepDragging": "拖出侧栏弹出"
   },
   "titlebar": {
     "helper": "助理",

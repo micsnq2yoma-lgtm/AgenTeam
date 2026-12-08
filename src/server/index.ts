@@ -178,6 +178,11 @@ import {
   listLiveUnifiedPlugins,
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
+import {
+  readLiteratureConfig,
+  testLiteratureConnectivity,
+  writeLiteratureConfig,
+} from './plugins/literature-config';
 import { shouldLogHttpRequest } from './http-log-policy';
 
 /**
@@ -8382,6 +8387,60 @@ async function main() {
             {
               success: false,
               error: error instanceof Error ? error.message : 'Failed to update unified plugin',
+            },
+            500,
+          );
+        }
+      }
+
+      // GET /api/plugins/literature/config - read shared ~/.agenteam/plugins/literature/config.json
+      if (pathname === '/api/plugins/literature/config' && request.method === 'GET') {
+        try {
+          const state = readLiteratureConfig();
+          return jsonResponse({ success: true, ...state });
+        } catch (error) {
+          console.error('[api/plugins/literature/config] GET error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to load literature config',
+            },
+            500,
+          );
+        }
+      }
+
+      // PUT /api/plugins/literature/config - persist shared ~/.agenteam/plugins/literature/config.json
+      if (pathname === '/api/plugins/literature/config' && request.method === 'PUT') {
+        try {
+          const body = (await request.json()) as unknown;
+          const state = writeLiteratureConfig(body);
+          broadcast('plugins:changed', { reason: 'literature-config', pluginId: 'literature' });
+          return jsonResponse({ success: true, ...state });
+        } catch (error) {
+          console.error('[api/plugins/literature/config] PUT error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to save literature config',
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/plugins/literature/test - probe channel connectivity grouped by discipline
+      if (pathname === '/api/plugins/literature/test' && request.method === 'POST') {
+        try {
+          const body = (await request.json().catch(() => ({}))) as { config?: unknown };
+          const result = await testLiteratureConnectivity(body.config);
+          return jsonResponse({ success: true, ...result });
+        } catch (error) {
+          console.error('[api/plugins/literature/test] POST error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to test literature connectivity',
             },
             500,
           );

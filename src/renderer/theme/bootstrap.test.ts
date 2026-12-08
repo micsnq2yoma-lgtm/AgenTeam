@@ -101,4 +101,28 @@ describe('Theme bootstrap snapshot', () => {
     });
     expect(storage.values.has(LEGACY_THEME_BOOTSTRAP_KEY)).toBe(false);
   });
+
+  it('persists and restores uiFontSize in the bootstrap snapshot', () => {
+    const storage = memoryStorage();
+    writeThemeBootstrapSnapshot(storage, {
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+      uiFontSize: 'xl',
+    });
+
+    expect(JSON.parse(storage.values.get(THEME_BOOTSTRAP_KEY) ?? '{}')).toEqual({
+      version: 2,
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+      uiFontSize: 'xl',
+    });
+    expect(readThemeBootstrapSelection(storage)).toEqual({
+      themeId: 'agenteam-light',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+      uiFontSize: 'xl',
+    });
+  });
 });

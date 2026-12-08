@@ -22,6 +22,7 @@ import { listenWithCleanup } from './utils/tauriListen';
 import { isBrowserDevMode } from './utils/browserMock';
 
 import { attachMainRenderer } from './utils/mainRenderer';
+import { parsePopoutWindowParams } from './utils/popoutWindow';
 import { describeRendererError as describeBootError, reportRendererBootEvent as reportBootEvent } from './utils/rendererDiagnostics';
 
 import './i18n';
@@ -107,12 +108,20 @@ function renderWindow(content: React.ReactNode) {
   );
 }
 
-const App = React.lazy(async () => {
-  const [module, rendererAttachment] = await Promise.all([
-    import('./App'), attachMainRenderer(tauriWindowLabel),
-  ]);
-  return { default: () => <module.default rendererAttachment={rendererAttachment} /> };
-});
+const popoutParams = parsePopoutWindowParams(window.location.search);
+
+const PopoutSessionApp = popoutParams
+  ? React.lazy(() => import('./components/popout/PopoutSessionApp'))
+  : null;
+
+const App = popoutParams
+  ? null
+  : React.lazy(async () => {
+      const [module, rendererAttachment] = await Promise.all([
+        import('./App'), attachMainRenderer(tauriWindowLabel),
+      ]);
+      return { default: () => <module.default rendererAttachment={rendererAttachment} /> };
+    });
 // Note: React.StrictMode removed to prevent double-rendering of SSE effects in development
 // StrictMode causes useEffect to run twice, which duplicates SSE events and thinking blocks
 renderWindow(
@@ -122,7 +131,11 @@ renderWindow(
       <ToastProvider>
         <ImagePreviewProvider>
           <React.Suspense fallback={null}>
-            <App />
+            {popoutParams && PopoutSessionApp ? (
+              <PopoutSessionApp params={popoutParams} windowLabel={tauriWindowLabel} />
+            ) : (
+              App && <App />
+            )}
           </React.Suspense>
         </ImagePreviewProvider>
       </ToastProvider>

@@ -1,3 +1,4 @@
+import { normalizeUiFontSize, type UiFontSize } from '../../shared/config-types';
 import {
   CANONICAL_THEME_ID,
   migrateLegacyThemeId,
@@ -16,6 +17,7 @@ export const THEME_BOOTSTRAP_VERSION = 2;
 
 export interface ThemeBootstrapSelection extends ThemeSelection {
   themeSelectionExplicit: boolean;
+  uiFontSize?: UiFontSize;
 }
 
 export interface ThemeBootstrapSnapshot extends ThemeBootstrapSelection {
@@ -37,11 +39,15 @@ export function parseThemeBootstrapSnapshot(raw: string | null): ThemeBootstrapS
         ? parsed.themeSelectionExplicit === true
         : storedThemeId !== CANONICAL_THEME_ID
     );
+    const uiFontSize = parsed.uiFontSize !== undefined
+      ? normalizeUiFontSize(parsed.uiFontSize)
+      : undefined;
     return {
       version: THEME_BOOTSTRAP_VERSION,
       themeId: themeSelectionExplicit ? normalizeThemeId(storedThemeId) : DEFAULT_THEME_ID,
       appearanceMode: normalizeAppearanceMode(parsed.appearanceMode),
       themeSelectionExplicit,
+      ...(uiFontSize ? { uiFontSize } : {}),
     };
   } catch {
     return null;
@@ -63,6 +69,7 @@ export function readThemeBootstrapSelection(storage: ThemeStorage | null): Theme
         themeId: current.themeId,
         appearanceMode: current.appearanceMode,
         themeSelectionExplicit: current.themeSelectionExplicit,
+        ...(current.uiFontSize ? { uiFontSize: current.uiFontSize } : {}),
       };
     }
 
@@ -96,6 +103,7 @@ export function writeThemeBootstrapSnapshot(
         : DEFAULT_THEME_ID,
       appearanceMode: normalizeAppearanceMode(selection.appearanceMode),
       themeSelectionExplicit: selection.themeSelectionExplicit,
+      ...(selection.uiFontSize ? { uiFontSize: normalizeUiFontSize(selection.uiFontSize) } : {}),
     };
     storage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify(snapshot));
     storage.removeItem(LEGACY_THEME_BOOTSTRAP_KEY);
