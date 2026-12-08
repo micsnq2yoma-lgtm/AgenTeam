@@ -22,6 +22,19 @@ pub(crate) enum ActivityReport {
     Idle,
 }
 
+/// Authoritative trigger origin of the currently executing turn, reported
+/// exclusively by the host Sidecar over the activity-token channel.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TurnOriginKind {
+    Desktop,
+    ImPrivate,
+    ImGroup,
+    Automation,
+    SessionInbox,
+    Unknown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SessionActivity {

@@ -39,6 +39,7 @@ import {
   getExternalSystemInitPayload,
   getExternalMcpEffectiveSnapshot,
   getExternalCurrentTurnIdentity,
+  getExternalCurrentTurnOrigin,
   getProductExtensionConfigSnapshot,
   getExternalEffectivePermissionMode,
   getLastExternalAssistantText,
@@ -399,6 +400,10 @@ export function createExternalSessionEngine(): SessionEngine {
 
     getCurrentTurnIdentity() {
       return getExternalCurrentTurnIdentity();
+    },
+
+    getCurrentTurnOrigin() {
+      return getExternalCurrentTurnOrigin();
     },
 
     recordNotificationEvent: recordExternalNotificationEvent,

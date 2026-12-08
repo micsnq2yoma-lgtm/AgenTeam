@@ -32,6 +32,11 @@ import {
   type PluginListItem,
 } from '../../shared/types/plugin';
 import { resolvePluginUrl, PluginUrlError } from './url-resolver';
+import {
+  applyWorkspacePluginOverrideDelta,
+  extractAgentPluginOverrideDeltas,
+  mergeWorkspaceAndSessionPluginIds,
+} from './effective-plugin-inheritance';
 import { fetchPluginTree, PluginFetchError } from './fetcher';
 import {
   analysePluginTree,
@@ -708,28 +713,65 @@ export function getEnabledPluginSdkConfigs(
  * per-workspace selection. Layer 1 visibility gate is NOT applied here
  * (caller decides when to gate).
  */
-export function getDefaultEnabledPluginIdsForWorkspace(workspacePath: string): string[] {
-  if (!workspacePath) return [];
+function resolveWorkspacePluginSelection(workspacePath: string): {
+  enabled: string[];
+  disabled: string[];
+} {
+  if (!workspacePath) return { enabled: [], disabled: [] };
   try {
     const cfg = loadConfig();
     const home = getHomeDirOrNull();
-    if (!home) return [];
+    if (!home) return { enabled: [], disabled: [] };
     const projectsPath = resolve(home, '.agenteam', 'projects.json');
-    if (!existsSync(projectsPath)) return [];
-    const projects = JSON.parse(stripBom(readFileSync(projectsPath, 'utf-8'))) as Array<{
-      agentId?: string;
-      path?: string;
-      enabledPluginIds?: string[];
-    }>;
-    const project = Array.isArray(projects)
-      ? projects.find(p => workspacePathsEqual(p.path, workspacePath))
-      : null;
+    let project: { agentId?: string; path?: string; enabledPluginIds?: string[] } | undefined;
+    if (existsSync(projectsPath)) {
+      const projects = JSON.parse(stripBom(readFileSync(projectsPath, 'utf-8'))) as Array<{
+        agentId?: string;
+        path?: string;
+        enabledPluginIds?: string[];
+      }>;
+      project = Array.isArray(projects)
+        ? projects.find(p => workspacePathsEqual(p.path, workspacePath))
+        : undefined;
+    }
     const agent = project?.agentId
-      ? (cfg.agents ?? []).find(candidate => candidate.id === project.agentId)
+      ? (cfg.agents ?? []).find(candidate => candidate.id === project?.agentId)
       : undefined;
-    if (agent?.enabledPluginIds) return [...agent.enabledPluginIds];
-    return project?.enabledPluginIds ? [...project.enabledPluginIds] : [];
+    const base = agent?.enabledPluginIds
+      ? [...agent.enabledPluginIds]
+      : (project?.enabledPluginIds ? [...project.enabledPluginIds] : []);
+    const delta = extractAgentPluginOverrideDeltas(agent?.pluginOverrides).plugins;
+    return {
+      enabled: applyWorkspacePluginOverrideDelta(base, delta),
+      disabled: delta.disabled,
+    };
   } catch {
-    return [];
+    return { enabled: [], disabled: [] };
   }
+}
+
+export function getDefaultEnabledPluginIdsForWorkspace(workspacePath: string): string[] {
+  return resolveWorkspacePluginSelection(workspacePath).enabled;
+}
+
+/**
+ * Dynamically inherit workspace/team plugin selections into existing sessions
+ * while preserving explicit session selections and honoring workspace disables.
+ */
+export function getEffectivePluginIdsForSession(
+  workspacePath: string | undefined | null,
+  sessionEnabledPluginIds?: readonly string[] | null,
+  overrideIds?: readonly string[] | null,
+): string[] {
+  if (overrideIds !== null && overrideIds !== undefined) {
+    return [...new Set(overrideIds)];
+  }
+  const selection = workspacePath
+    ? resolveWorkspacePluginSelection(workspacePath)
+    : { enabled: [], disabled: [] };
+  return mergeWorkspaceAndSessionPluginIds({
+    workspaceIds: selection.enabled,
+    sessionIds: sessionEnabledPluginIds,
+    workspaceDisabledIds: selection.disabled,
+  });
 }

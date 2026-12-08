@@ -18,6 +18,11 @@ import {
   runtimeSourceForBinding,
   runtimeTypeForBinding,
 } from '../../shared/integrated-runtimes/identity';
+import {
+  applyWorkspacePluginOverrideDelta,
+  extractAgentPluginOverrideDeltas,
+  mergeWorkspaceAndSessionPluginIds,
+} from '../plugins/effective-plugin-inheritance';
 
 /**
  * Effective runtime config for a single query (v0.1.69).
@@ -206,12 +211,28 @@ export function resolveSessionConfig(
     );
   }
 
+  const mcpOverrideDelta = extractAgentPluginOverrideDeltas(agent?.pluginOverrides).mcpServers;
+  const workspaceMcpIds = applyWorkspacePluginOverrideDelta(
+    agent?.mcpEnabledServers,
+    mcpOverrideDelta,
+  );
+  const mergedMcpIds = mergeWorkspaceAndSessionPluginIds({
+    workspaceIds: workspaceMcpIds,
+    sessionIds: meta?.mcpEnabledServers,
+    workspaceDisabledIds: mcpOverrideDelta.disabled,
+  });
+  const hasAnyMcpSource =
+    meta?.mcpEnabledServers !== undefined ||
+    agent?.mcpEnabledServers !== undefined ||
+    mcpOverrideDelta.enabled.length > 0 ||
+    mcpOverrideDelta.disabled.length > 0;
+
   return {
     runtime,
     runtimeSource,
     model,
     permissionMode,
-    mcpEnabledServers: snapshotOwnsConfig ? meta?.mcpEnabledServers : (meta?.mcpEnabledServers ?? agent?.mcpEnabledServers),
+    mcpEnabledServers: hasAnyMcpSource ? mergedMcpIds : undefined,
     providerId: usesIntegratedProvider
       ? (snapshotOwnsConfig ? meta?.providerId : (meta?.providerId ?? employeeOverride?.providerId ?? agent?.providerId))
       : undefined,

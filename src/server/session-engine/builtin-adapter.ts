@@ -26,6 +26,7 @@ import {
   isBuiltinWaitingForUser,
   getQueueStatus,
   getCurrentTurnIdentity as getBuiltinCurrentTurnIdentity,
+  getCurrentTurnOrigin as getBuiltinCurrentTurnOrigin,
   getCurrentChannelSnapshot,
   recordNotificationEvent,
   getCurrentImBridgeTurnContext,
@@ -386,6 +387,10 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
     getCurrentTurnIdentity() {
       return getBuiltinCurrentTurnIdentity();
+    },
+
+    getCurrentTurnOrigin() {
+      return getBuiltinCurrentTurnOrigin();
     },
 
     recordNotificationEvent,

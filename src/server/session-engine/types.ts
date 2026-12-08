@@ -1,4 +1,6 @@
 import type { MessagePageRequest } from '../session-transcript/message-page';
+import type { ActiveTurnOriginKind } from '../session-core/turn-origin';
+export type { ActiveTurnOriginKind } from '../session-core/turn-origin';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
 import type { AsyncQuestionReply } from '../../shared/asyncUserQuestions';
 import type { BackgroundAgentPermissionMode, ProxySettings } from '../../shared/config-types';
@@ -415,6 +417,7 @@ export interface SessionEngine {
   getCurrentSessionContext(): SessionEngineCurrentContext;
   getSessionOrigin(sessionId: string): SessionOrigin | undefined;
   getCurrentTurnIdentity(): TurnIdentity | null;
+  getCurrentTurnOrigin?(): ActiveTurnOriginKind | null;
   recordNotificationEvent(id: string, text: string): Promise<void>;
   getExecutionTurnId(): string | null;
   getNotificationConversation(): { channelId: string; sessionKey: string } | null;

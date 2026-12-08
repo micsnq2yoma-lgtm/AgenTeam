@@ -804,12 +804,44 @@ export async function mutateLiveUnifiedPlugin(
         disabled: [...nextDisabled],
         features: nextFeatures,
       });
+      // Keep backing workspace arrays in sync so all readers (sessions, CLI
+      // gates, external runtimes, and UI panels) observe the project-scoped
+      // toggle immediately without waiting for a new session.
       const officialToolId = officialToolIdForUnifiedPlugin(pluginId, featureId);
-      if (officialToolId && Array.isArray(agent.enabledOfficialToolIds)) {
+      if (officialToolId) {
         const synced = new Set(normalizeOfficialToolIds(agent.enabledOfficialToolIds));
         if (req.enabled) synced.add(officialToolId);
         else synced.delete(officialToolId);
         agent.enabledOfficialToolIds = [...synced];
+      }
+      if (!featureId) {
+        const officialSpec = OFFICIAL_PLUGIN_SPECS.find((spec) => spec.id === pluginId);
+        if (officialSpec && officialSpec.mcpServerIds.length > 0) {
+          const nextMcp = new Set(agent.mcpEnabledServers ?? []);
+          if (req.enabled) {
+            nextMcp.add(officialSpec.mcpServerIds[0]);
+          } else {
+            for (const mcpId of officialSpec.mcpServerIds) nextMcp.delete(mcpId);
+          }
+          agent.mcpEnabledServers = [...nextMcp];
+        }
+        if (pluginId.startsWith('mcp:')) {
+          const mcpId = pluginId.slice('mcp:'.length).trim();
+          if (mcpId) {
+            const nextMcp = new Set(agent.mcpEnabledServers ?? []);
+            if (req.enabled) nextMcp.add(mcpId);
+            else nextMcp.delete(mcpId);
+            agent.mcpEnabledServers = [...nextMcp];
+          }
+        } else if (pluginId.startsWith('plugin:')) {
+          const rawId = pluginId.slice('plugin:'.length).trim();
+          if (rawId) {
+            const nextPlugins = new Set(agent.enabledPluginIds ?? []);
+            if (req.enabled) nextPlugins.add(rawId);
+            else nextPlugins.delete(rawId);
+            agent.enabledPluginIds = [...nextPlugins];
+          }
+        }
       }
       agents[idx] = agent;
       return { ...cfg, agents };

@@ -46,6 +46,7 @@ import {
   withAgentConfigIntentLock,
 } from './utils/admin-config';
 import { getAgenTeamUserDir } from './utils/project-user-config-sync';
+import { extractAgentPluginOverrideDeltas } from './plugins/effective-plugin-inheritance';
 
 const MAX_CAPABILITY_FILE_BYTES = 1024 * 1024;
 const MAX_COMMAND_SCAN_DEPTH = 8;
@@ -417,11 +418,31 @@ export function resolveEffectiveProjectCapabilities(
     const key = `${item.kind}:${item.canonicalName}`;
     if (!winnerByKindAndName.has(key)) winnerByKindAndName.set(key, item);
   }
+  const ownerAgent = agentId
+    ? config.agents?.find(agent => agent.id === agentId)
+    : undefined;
+  const skillOverrideDelta = extractAgentPluginOverrideDeltas(ownerAgent?.pluginOverrides).skills;
+  const overrideDisabledSkills = new Set(skillOverrideDelta.disabled);
+  const overrideEnabledSkills = new Set(skillOverrideDelta.enabled);
+
   const candidates = [...winnerByKindAndName.values()]
-    .map((item): ProjectCapabilityCandidate => ({
-      ...item,
-      enabled: item.required || !isCapabilityDisabled(selection, item.kind, item.id),
-    }))
+    .map((item): ProjectCapabilityCandidate => {
+      if (item.required) {
+        return { ...item, enabled: true };
+      }
+      if (item.kind === 'skill') {
+        if (overrideDisabledSkills.has(item.canonicalName) || overrideDisabledSkills.has(item.sourceLocalId)) {
+          return { ...item, enabled: false };
+        }
+        if (overrideEnabledSkills.has(item.canonicalName) || overrideEnabledSkills.has(item.sourceLocalId)) {
+          return { ...item, enabled: true };
+        }
+      }
+      return {
+        ...item,
+        enabled: !isCapabilityDisabled(selection, item.kind, item.id),
+      };
+    })
     .sort((left, right) => (
       left.kind.localeCompare(right.kind)
       || left.canonicalName.localeCompare(right.canonicalName)

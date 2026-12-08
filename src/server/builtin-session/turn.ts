@@ -11,6 +11,10 @@ import type {
   SessionCompletionTerminal,
 } from '../../shared/sessionCompletion';
 import type { TurnIdentity, TurnTerminalOutcome } from '../session-core/turn-queue';
+import {
+  classifyActiveTurnOriginKind,
+  type ActiveTurnOriginKind,
+} from '../session-core/turn-origin';
 import type { AssistantChannelDelivery } from '../session-core/channel-delivery';
 
 type ImEmitter = (type: ImEventType, data?: unknown) => void;
@@ -603,6 +607,18 @@ export function setCurrentTurnSourceItem(item: MessageQueueItem | null): void {
 export function getCurrentTurnIdentity(): TurnIdentity | null {
   const item = currentTurnSourceItem;
   return item?.turnOwner ? { queueId: item.id, owner: item.turnOwner } : null;
+}
+
+export function getCurrentTurnOrigin(): ActiveTurnOriginKind | null {
+  const item = currentTurnSourceItem;
+  if (!item) return null;
+  const origin = item.activityFacts?.origin ?? item.analyticsOrigin ?? currentTurnAnalyticsOrigin;
+  return classifyActiveTurnOriginKind({
+    origin,
+    turnOwner: item.turnOwner,
+    isInbox: item.inputSource === 'inbox' || Boolean(item.inboxMeta),
+    analyticsSource: item.analyticsSource,
+  });
 }
 
 /** Exact accepted runtime queue identity, including ownerless maintenance turns. */

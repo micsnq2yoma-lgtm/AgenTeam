@@ -1608,12 +1608,14 @@ mod lifecycle_contract_tests {
 pub(crate) struct SessionActivityBinding {
     pub(super) token: uuid::Uuid,
     pub(super) replacement: Option<PendingActivityBinding>,
+    pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
 }
 
 pub(super) struct PendingActivityBinding {
     pub(super) target: String,
     pub(super) token: uuid::Uuid,
     pub(super) report: Option<crate::session_activity::ActivityReport>,
+    pub(super) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
 }
 
 impl Default for SessionActivityBinding {
@@ -1621,6 +1623,7 @@ impl Default for SessionActivityBinding {
         Self {
             token: uuid::Uuid::new_v4(),
             replacement: None,
+            active_turn_origin: None,
         }
     }
 }

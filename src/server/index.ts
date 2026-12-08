@@ -8365,6 +8365,10 @@ async function main() {
             scope,
             agentId: typeof body.agentId === 'string' ? body.agentId : undefined,
           });
+          if (result.success) {
+            broadcast('plugins:changed', { reason: 'toggle', pluginId: result.pluginId, scope: result.scope });
+            await schedulePluginRestartLazy();
+          }
           return jsonResponse(result, result.success ? 200 : 400);
         } catch (error) {
           console.error('[api/plugins/unified/toggle] Error:', error);

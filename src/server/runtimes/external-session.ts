@@ -90,6 +90,10 @@ import {
   questionAnswersAsText,
 } from '../../shared/types/askUserQuestion';
 import {
+  getEffectivePluginIdsForSession,
+  getEnabledPluginSdkConfigs,
+} from '../plugins/store';
+import {
   getExternalRuntime,
   getCurrentRuntimeSource,
   getCurrentRuntimeType,
@@ -449,6 +453,7 @@ import {
 export {
   clearExternalTurnBinding,
   getExternalCurrentTurnIdentity,
+  getExternalCurrentTurnOrigin,
   getExternalExecutionTurnId,
   getExternalSessionCompletionTerminal,
   getExternalTurnTerminalGeneration,
@@ -643,6 +648,7 @@ let pendingExternalOfficialToolsRestart = false;
 let pendingExternalCapabilityRestart = false;
 let pendingExternalKnowledgePromptRestart = false;
 const externalKnowledgePromptByProcess = new WeakMap<RuntimeProcess, string>();
+const externalPluginsFingerprintByProcess = new WeakMap<RuntimeProcess, string>();
 // Store only selection intent. Resolve definitions and credentials from the
 // current Product catalog when creating or replacing the native session.
 let antigravityMcpIds: string[] | null = null;
@@ -3602,10 +3608,11 @@ function buildCurrentManagedCodexExtensionSnapshot(input?: {
   return compileManagedCodexExtensionSnapshot({
     workspacePath,
     scenario: input?.scenario ?? getExternalLifecycleScenario(),
-    enabledPluginIds:
-      getProductExtensionSessionEnabledPluginIds() ??
-      metadata?.enabledPluginIds ??
-      null,
+    enabledPluginIds: getEffectivePluginIdsForSession(
+      workspacePath,
+      metadata?.enabledPluginIds,
+      getProductExtensionSessionEnabledPluginIds(),
+    ),
     mcpServers,
     capabilitySnapshot: skillAdmission.capabilitySnapshot,
     globalSkillInventory: skillAdmission.globalSkillInventory,
@@ -4719,6 +4726,14 @@ async function _doStartExternalSession(options: {
       receiveRuntimeEvent(event);
     };
     currentEventReceiver = receive;
+    const claudePluginDirs = runtimeType === 'claude-code'
+      ? getEnabledPluginSdkConfigs(
+          getEffectivePluginIdsForSession(
+            soulHomeDir,
+            getExternalSessionMetadata(options.sessionId)?.enabledPluginIds,
+          ),
+        ).map((plugin) => plugin.path).sort()
+      : undefined;
     const process = await runtime.startSession(
       {
         sessionId: options.sessionId,
@@ -4726,6 +4741,9 @@ async function _doStartExternalSession(options: {
         executionCwd,
         ...(additionalReadWriteDirs.length > 0
           ? { additionalDirectories: additionalReadWriteDirs }
+          : {}),
+        ...(claudePluginDirs && claudePluginDirs.length > 0
+          ? { pluginDirs: claudePluginDirs }
           : {}),
         // Guarded turns split process startup from prompt transport. This lets
         // Stop invalidate the promotion while initialize/resume is still
@@ -4746,6 +4764,9 @@ async function _doStartExternalSession(options: {
       receive,
     );
     externalKnowledgePromptByProcess.set(process, JSON.stringify(nativePromptOptions.knowledgeLibraries));
+    if (claudePluginDirs) {
+      externalPluginsFingerprintByProcess.set(process, JSON.stringify(claudePluginDirs));
+    }
     return process;
   };
 
@@ -5542,6 +5563,23 @@ async function dispatchExternalMessageOperation(
     if (getExternalActiveProcess() === promptProcess && (missingBirthWithBindings
       || JSON.stringify(refresh.value) !== captured)) {
       pendingExternalKnowledgePromptRestart = true;
+    }
+    const workspacePath = operation.context.workspacePath ?? getExternalLifecycleWorkspacePath();
+    if (getExternalActiveProcess() === promptProcess && workspacePath) {
+      const desiredOfficialIds = getEffectiveOfficialToolIdsForSession(workspacePath, metadata);
+      const appliedOfficialIds = getExternalActiveOfficialToolIds() ?? [];
+      if (!officialToolIdSetsEqual(appliedOfficialIds, desiredOfficialIds)) {
+        pendingExternalOfficialToolsRestart = true;
+      }
+      if (getCurrentRuntimeType() === 'claude-code') {
+        const desiredClaudePlugins = getEnabledPluginSdkConfigs(
+          getEffectivePluginIdsForSession(workspacePath, metadata?.enabledPluginIds),
+        ).map((plugin) => plugin.path).sort();
+        const capturedPlugins = externalPluginsFingerprintByProcess.get(promptProcess) ?? '[]';
+        if (JSON.stringify(desiredClaudePlugins) !== capturedPlugins) {
+          pendingExternalCapabilityRestart = true;
+        }
+      }
     }
   }
 
