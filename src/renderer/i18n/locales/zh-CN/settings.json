@@ -1166,7 +1166,6 @@
       "uninstallPlugin": "卸载插件",
       "communityPluginDescription": "社区插件 — {{npmSpec}}",
       "installing": "安装中",
-      "installCommunityPlugin": "安装社区插件",
       "installFromNpm": "从 npm 安装 OpenClaw 插件",
       "installPlaceholder": "npm 包名，例如 @openclaw/plugin-xxx",
       "install": "安装",

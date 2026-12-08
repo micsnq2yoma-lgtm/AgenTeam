@@ -1,11 +1,9 @@
 /** Settings → Chatbot Bot platform registry and workspace entry flow. */
 
-import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
-  DownloadIcon,
   LoaderIcon,
   PluginIcon,
   RefreshIcon,
@@ -41,7 +39,6 @@ interface BotPlatformRegistryProps {
   compactGrid?: boolean;
   hideTitle?: boolean;
   searchQuery?: string;
-  showInstallTrigger?: boolean;
   onAddToWorkspace: (platform: ChannelType, project: Project) => void;
 }
 
@@ -118,7 +115,6 @@ export default function BotPlatformRegistry({
   compactGrid = false,
   hideTitle = false,
   searchQuery = '',
-  showInstallTrigger = true,
   onAddToWorkspace,
 }: BotPlatformRegistryProps) {
   const { t } = useTranslation('settings');
@@ -126,9 +122,6 @@ export default function BotPlatformRegistry({
   const [loading, setLoading] = useState(true);
   const [pendingUninstall, setPendingUninstall] = useState<InstalledPlugin | null>(null);
   const [autoInstallingSet, setAutoInstallingSet] = useState<Set<string>>(new Set());
-  const [installNpmSpec, setInstallNpmSpec] = useState('');
-  const [showInstallInput, setShowInstallInput] = useState(false);
-  const [installing, setInstalling] = useState(false);
   const [updatingSet, setUpdatingSet] = useState<Set<string>>(new Set());
   const [workspacePlatform, setWorkspacePlatform] = useState<ChannelType | null>(null);
   const toast = useToast();
@@ -210,30 +203,6 @@ export default function BotPlatformRegistry({
       }
     }
   }, [autoInstallingSet, installedPlugins, t]);
-
-  const handleInstallPlugin = useCallback(async () => {
-    if (!installNpmSpec.trim() || !isTauriEnvironment()) return;
-    setInstalling(true);
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const result = await invoke<InstalledPlugin>('cmd_install_openclaw_plugin', {
-        npmSpec: installNpmSpec.trim(),
-      });
-      if (!isMountedRef.current) return;
-      setInstalledPlugins(prev => upsertInstalledPlugin(prev, result));
-      toastRef.current.success(t('agentSettings.botRegistry.installed', {
-        name: result.manifest?.name || result.pluginId,
-      }));
-      setShowInstallInput(false);
-      setInstallNpmSpec('');
-    } catch (error) {
-      if (isMountedRef.current) {
-        toastRef.current.error(t('agentSettings.botRegistry.installFailed', { message: String(error) }));
-      }
-    } finally {
-      if (isMountedRef.current) setInstalling(false);
-    }
-  }, [installNpmSpec, t]);
 
   const handleUpdatePlugin = useCallback(async (npmSpec: string, pluginId: string) => {
     if (!isTauriEnvironment()) return;
@@ -491,49 +460,6 @@ export default function BotPlatformRegistry({
           </div>
         )}
 
-        {showInstallTrigger && !showInstallInput && (
-          <div className="mt-2.5 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setShowInstallInput(true)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)] disabled:opacity-50"
-            >
-              <DownloadIcon className="h-3.5 w-3.5" />
-              <span>{t('agentSettings.botRegistry.installCommunityPlugin')}</span>
-            </button>
-          </div>
-        )}
-
-        {showInstallInput && (
-          <div className="mt-3 flex items-center gap-2">
-            <input
-              type="text"
-              value={installNpmSpec}
-              onChange={event => setInstallNpmSpec(event.target.value)}
-              onKeyDown={event => { if (isImeComposingEvent(event)) return; if (event.key === 'Enter') void handleInstallPlugin(); }}
-              placeholder={t('agentSettings.botRegistry.installPlaceholder')}
-              className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper-elevated)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
-              autoFocus
-            />
-            <button
-              type="button"
-              onClick={() => void handleInstallPlugin()}
-              disabled={!installNpmSpec.trim() || installing}
-              className="rounded-lg bg-[var(--button-primary-bg)] px-3.5 py-1.5 text-xs font-medium text-[var(--button-primary-text)] disabled:opacity-50"
-            >
-              {installing ? <LoaderIcon className="h-3.5 w-3.5 animate-spin" /> : t('agentSettings.botRegistry.install')}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setShowInstallInput(false); setInstallNpmSpec(''); }}
-              className="rounded-lg border border-[var(--line)] px-3 py-1.5 text-xs text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]"
-            >
-              {t('agentSettings.botRegistry.cancel')}
-            </button>
-          </div>
-        )}
-
         {workspacePlatform && (
           <AgentWorkspacePickerDialog
             projects={getBotWorkspaceCandidates(projects, defaultWorkspacePath)}
@@ -645,54 +571,7 @@ export default function BotPlatformRegistry({
             </div>
           );
         })}
-
-        <button
-          type="button"
-          onClick={() => setShowInstallInput(true)}
-          disabled={loading}
-          className="flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--line-strong)] p-5 transition-all hover:border-[var(--accent-warm)] hover:bg-[var(--accent-warm-subtle)]"
-        >
-          {loading ? (
-            <LoaderIcon className="h-6 w-6 animate-spin text-[var(--ink-muted)]" />
-          ) : (
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-dashed border-[var(--ink-subtle)]">
-              <DownloadIcon className="h-6 w-6 text-[var(--ink-muted)]" />
-            </div>
-          )}
-          <p className="text-center text-sm font-medium text-[var(--ink-muted)]">
-            {t('agentSettings.botRegistry.installCommunityPlugin')}
-          </p>
-        </button>
       </div>
-
-      {showInstallInput && (
-        <div className="mt-4 flex items-center gap-2">
-          <input
-            type="text"
-            value={installNpmSpec}
-            onChange={event => setInstallNpmSpec(event.target.value)}
-            onKeyDown={event => { if (isImeComposingEvent(event)) return; if (event.key === 'Enter') void handleInstallPlugin(); }}
-            placeholder={t('agentSettings.botRegistry.installPlaceholder')}
-            className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--accent)] focus:outline-none"
-            autoFocus
-          />
-          <button
-            type="button"
-            onClick={() => void handleInstallPlugin()}
-            disabled={!installNpmSpec.trim() || installing}
-            className="rounded-lg bg-[var(--button-primary-bg)] px-4 py-2 text-sm font-medium text-[var(--button-primary-text)] disabled:opacity-50"
-          >
-            {installing ? <LoaderIcon className="h-4 w-4 animate-spin" /> : t('agentSettings.botRegistry.install')}
-          </button>
-          <button
-            type="button"
-            onClick={() => { setShowInstallInput(false); setInstallNpmSpec(''); }}
-            className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink-muted)] hover:bg-[var(--paper-inset)]"
-          >
-            {t('agentSettings.botRegistry.cancel')}
-          </button>
-        </div>
-      )}
 
       {workspacePlatform && (
         <AgentWorkspacePickerDialog

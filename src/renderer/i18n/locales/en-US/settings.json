@@ -1166,7 +1166,6 @@
       "uninstallPlugin": "Uninstall plugin",
       "communityPluginDescription": "Community plugin: {{npmSpec}}",
       "installing": "Installing",
-      "installCommunityPlugin": "Install community plugin",
       "installFromNpm": "Install an OpenClaw plugin from npm",
       "installPlaceholder": "npm package name, e.g. @openclaw/plugin-xxx",
       "install": "Install",
