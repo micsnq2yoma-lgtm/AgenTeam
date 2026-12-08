@@ -242,7 +242,8 @@ import {
   visibleDesktopMirrorText,
   type MirrorImage,
 } from '../utils/im-mirror';
-import { queryRuntimeModelsSingleFlight } from './runtime-model-singleflight';
+import { queryRuntimeModelsSingleFlight, type RuntimeModelCacheIdentity } from './runtime-model-singleflight';
+import { getManagedCodexHome, resolveManagedCodexCommandPath } from './codex-command-context';
 import {
   applyDesiredExternalRuntimeConfigPatch,
   coerceExternalRuntimeModel,
@@ -8458,6 +8459,35 @@ export async function prewarmExternalSession(options: {
 }
 
 /**
+ * Identity material for the model-list SWR cache. A changed CLI binary/version
+ * or a different signed-in account must not reuse another catalog.
+ */
+function resolveModelQueryCacheIdentity(
+  runtimeType: RuntimeType,
+  runtimeSource: import('../../shared/types/runtime').RuntimeSource | undefined,
+): RuntimeModelCacheIdentity {
+  let cliPath: string | undefined;
+  let accountIdentity: string | undefined;
+  if (runtimeType === 'codex' && runtimeSource === 'managed-provider') {
+    try {
+      // The managed install directory embeds the installed version, so the
+      // resolved command path already pins path + version.
+      cliPath = resolveManagedCodexCommandPath();
+    } catch {
+      // Not installed yet; the query itself will surface the real error.
+    }
+    accountIdentity = getManagedCodexHome();
+  } else if (runtimeType === 'codex') {
+    accountIdentity = process.env.CODEX_HOME || process.env.HOME || process.env.USERPROFILE;
+  } else if (runtimeType === 'claude-code') {
+    accountIdentity = process.env.CLAUDE_CONFIG_DIR || process.env.HOME || process.env.USERPROFILE;
+  } else {
+    accountIdentity = process.env.HOME || process.env.USERPROFILE;
+  }
+  return { cliPath, accountIdentity };
+}
+
+/**
  * Query models for a given runtime type
  */
 export async function queryRuntimeModels(
@@ -8466,6 +8496,8 @@ export async function queryRuntimeModels(
     runtimeSource?: import('../../shared/types/runtime').RuntimeSource;
     signal?: AbortSignal;
     throwOnError?: boolean;
+    /** Explicit user refresh: bypass the short-lived in-process cache. */
+    forceRefresh?: boolean;
   } = {},
 ): Promise<unknown[]> {
   if (runtimeType === 'builtin') return [];
@@ -8502,6 +8534,10 @@ export async function queryRuntimeModels(
             (signal) => getExternalRuntime(runtimeType).queryModels({ runtimeSource, signal }),
             runtimeSource,
             options.signal,
+            {
+              forceRefresh: options.forceRefresh ?? false,
+              cacheIdentity: resolveModelQueryCacheIdentity(runtimeType, runtimeSource),
+            },
           );
     } catch (error) {
       const sessionModels = await readAntigravitySessionCatalog();

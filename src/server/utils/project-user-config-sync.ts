@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
+  readFileSync,
   readdirSync,
   readlinkSync,
   symlinkSync,
@@ -374,8 +375,21 @@ export function syncPrivateRuntimeProjection(
         };
       }
     }
-    writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers: mcpServersRecord }, null, 2)}\n`, 'utf8');
-    changed = true;
+    const desiredContent = `${JSON.stringify({ mcpServers: mcpServersRecord }, null, 2)}\n`;
+    // Only touch mcp.json when the projected bytes actually change. An
+    // unconditional write marks the projection as "changed", which makes the
+    // caller schedule a deferred Session restart and kills a reusable
+    // pre-warmed subprocess for an identical file.
+    let currentContent: string | null = null;
+    try {
+      currentContent = readFileSync(mcpConfigPath, 'utf8');
+    } catch {
+      currentContent = null;
+    }
+    if (currentContent !== desiredContent) {
+      writeFileSync(mcpConfigPath, desiredContent, 'utf8');
+      changed = true;
+    }
   }
 
   return {

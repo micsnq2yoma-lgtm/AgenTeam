@@ -19,6 +19,8 @@ import {
 import { parseFullSkillContent, parseSkillFrontmatter } from '../shared/slashCommands';
 import { isRequiredSystemSkill, REQUIRED_SYSTEM_SKILLS } from '../shared/systemSkills';
 import { isCliToolRegistryEnabled, loadConfig } from './utils/admin-config';
+import { readTextFileCached } from './utils/fs-content-cache';
+import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { getCrossPlatformEnv } from './utils/platform';
 
 const MAX_SKILL_FILE_BYTES = 1024 * 1024;
@@ -27,6 +29,8 @@ export interface GlobalSkillInventoryEntry {
   folderName: string;
   skillPath: string;
   content: string;
+  /** Normalized content hash reused by capability admission (no re-hash). */
+  contentSha256: string;
   name: string;
   description: string;
   author?: string;
@@ -131,6 +135,7 @@ function makeIssue(input: {
 export function createGlobalSkillInventorySnapshot(
   options: GlobalSkillInventoryOptions = {},
 ): GlobalSkillInventorySnapshot {
+  const scanStart = nowMs();
   const rootPath = resolve(options.rootPath ?? defaultSkillsRoot());
   const disabledSkillNames = options.disabledSkillNames ?? readDisabledGlobalSkillNames(rootPath);
   const cliToolRegistryEnabled = options.cliToolRegistryEnabled
@@ -179,13 +184,16 @@ export function createGlobalSkillInventorySnapshot(
     const canonicalPresent = !!canonicalBefore?.isFile();
     let canonicalReadable = false;
     let content = '';
+    let contentHash = '';
     if (
       canonicalPresent
       && !canonicalBefore?.isSymbolicLink()
       && (canonicalBefore?.size ?? Number.POSITIVE_INFINITY) <= MAX_SKILL_FILE_BYTES
     ) {
       try {
-        content = readFileSync(skillPath, 'utf8');
+        const cached = readTextFileCached(skillPath);
+        content = cached.content;
+        contentHash = cached.sha256;
         canonicalReadable = true;
       } catch {
         canonicalReadable = false;
@@ -266,6 +274,7 @@ export function createGlobalSkillInventorySnapshot(
       folderName,
       skillPath,
       content,
+      contentSha256: contentHash,
       name,
       description: parsed.frontmatter.description?.trim() || '',
       ...(parsed.frontmatter.author ? { author: parsed.frontmatter.author } : {}),
@@ -312,6 +321,17 @@ export function createGlobalSkillInventorySnapshot(
     if (issue.severity === 'blocked') console.warn(summary);
     else console.info(summary);
   }
+  emitPerfTrace({
+    trace: 'turn',
+    phase: 'global_skill_inventory_scan',
+    durationMs: elapsedMs(scanStart),
+    count: entries.length,
+    status: 'ok',
+    detail: {
+      issues: integrityIssues.length,
+      projectable: projectableEntries.length,
+    },
+  });
   return Object.freeze({
     rootPath,
     complete: true as const,

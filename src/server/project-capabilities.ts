@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
-  readFileSync,
   readlinkSync,
   readdirSync,
   realpathSync,
@@ -45,6 +44,8 @@ import {
   loadProjects,
   withAgentConfigIntentLock,
 } from './utils/admin-config';
+import { contentSha256, readTextFileCached } from './utils/fs-content-cache';
+import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { getAgenTeamUserDir } from './utils/project-user-config-sync';
 import { extractAgentPluginOverrideDeltas } from './plugins/effective-plugin-inheritance';
 
@@ -101,11 +102,9 @@ function canonicalFile(path: string, allowSymlink: boolean): string | null {
   }
 }
 
-function contentSha256(content: string): string {
-  // Product content identity ignores checkout line endings; Runtime resource
-  // hashes remain byte-exact in product-extensions/compiler.ts.
-  return createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('hex');
-}
+// Product content identity ignores checkout line endings (see
+// utils/fs-content-cache); Runtime resource hashes remain byte-exact in
+// product-extensions/compiler.ts.
 
 function candidate(params: {
   kind: ProjectCapabilityKind;
@@ -116,6 +115,8 @@ function candidate(params: {
   description: string;
   path: string;
   content: string;
+  /** Precomputed normalized hash from the file-content cache, when available. */
+  sha256?: string;
   author?: string;
 }): Omit<ProjectCapabilityCandidate, 'enabled'> {
   const sourceLocalId = normalizeCapabilitySourceLocalId(params.sourceLocalId, params.kind);
@@ -136,7 +137,7 @@ function candidate(params: {
     ...(params.author ? { author: params.author } : {}),
     required,
     systemOwned: params.source === 'global' && required,
-    contentSha256: contentSha256(params.content),
+    contentSha256: params.sha256 ?? contentSha256(params.content),
   };
 }
 
@@ -182,7 +183,8 @@ function scanSkills(params: {
     const skillPath = canonicalFile(join(folder, 'SKILL.md'), false);
     if (!skillPath || !isWithin(folder, skillPath)) continue;
     try {
-      const content = readFileSync(skillPath, 'utf8');
+      const cached = readTextFileCached(skillPath);
+      const content = cached.content;
       const parsed = parseFullSkillContent(content);
       const canonicalName = parsed.frontmatter.name?.trim() || entry.name;
       const description = parsed.frontmatter.description?.trim() || '';
@@ -196,6 +198,7 @@ function scanSkills(params: {
         description,
         path: skillPath,
         content,
+        sha256: cached.sha256,
         author: parsed.frontmatter.author,
       }));
       params.projectWinnerSlots?.add(projectSlot);
@@ -257,7 +260,8 @@ function walkCommands(params: {
     const commandPath = canonicalFile(diskPath, false);
     if (!commandPath || !isWithin(params.root, commandPath)) continue;
     try {
-      const content = readFileSync(commandPath, 'utf8');
+      const cached = readTextFileCached(commandPath);
+      const content = cached.content;
       const parsed = parseFullCommandContent(content);
       if (!parsed.body.trim()) continue;
       // Identity is the lexical location under the source root, never the
@@ -274,6 +278,7 @@ function walkCommands(params: {
         description: parsed.frontmatter.description?.trim() || '',
         path: commandPath,
         content,
+        sha256: cached.sha256,
         author: parsed.frontmatter.author,
       }));
     } catch (error) {
@@ -339,6 +344,7 @@ export function resolveEffectiveProjectCapabilities(
     projectSkillDirectories?: readonly ProjectSkillDirectory[];
   } = {},
 ): EffectiveProjectCapabilitySnapshot {
+  const scanStart = nowMs();
   const resolvedWorkspace = resolve(workspacePath);
   const userRoot = getAgenTeamUserDir();
   const globalSkillsRoot = resolve(userRoot, 'skills');
@@ -391,6 +397,7 @@ export function resolveEffectiveProjectCapabilities(
             description: item.description,
             path: item.skillPath,
             content: item.content,
+            sha256: item.contentSha256,
             author: item.author,
           })];
         } catch (error) {
@@ -461,6 +468,19 @@ export function resolveEffectiveProjectCapabilities(
     path: item.path,
   }));
   const revision = createHash('sha256').update(stableStringify(revisionProjection)).digest('hex');
+  emitPerfTrace({
+    trace: 'turn',
+    phase: 'capability_scan',
+    durationMs: elapsedMs(scanStart),
+    count: candidates.length,
+    status: 'ok',
+    detail: {
+      projectSkills: projectSkills.length,
+      projectCommands: projectCommands.length,
+      globalSkills: globalSkillInventory.projectableEntries.length,
+      revision: revision.slice(0, 12),
+    },
+  });
   return {
     workspacePath: resolvedWorkspace,
     agentId,

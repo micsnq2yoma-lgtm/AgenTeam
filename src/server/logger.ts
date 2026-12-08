@@ -111,6 +111,18 @@ function formatArgs(args: unknown[]): string {
 }
 
 /**
+ * `[perf]` lines are high-frequency turn telemetry. They must stay in the
+ * unified log file (UnifiedLogger) for post-hoc analysis, but forwarding every
+ * one over SSE `chat:log` floods the renderer with rows nobody reads. Opt back
+ * in with AGENTEAM_SSE_PERF_LOGS=1 when actively debugging performance.
+ */
+function shouldForwardToRenderer(message: string): boolean {
+  if (!message.startsWith('[perf]')) return true;
+  const flag = process.env.AGENTEAM_SSE_PERF_LOGS;
+  return flag === '1' || flag === 'true';
+}
+
+/**
  * Create a log entry and broadcast it
  * Also stores in history buffer (Ring Buffer per Gemini's suggestion)
  */
@@ -150,17 +162,22 @@ function createAndBroadcast(level: LogLevel, args: unknown[]): void {
         if (ctx.runtimeSource) entry.runtimeSource = ctx.runtimeSource;
     }
 
-    // Store in history buffer (Ring Buffer)
-    logHistory.push(entry);
-    if (logHistory.length > MAX_HISTORY) {
-        logHistory.shift();
+    const forwardToRenderer = shouldForwardToRenderer(message);
+
+    // Store in history buffer (Ring Buffer). The ring is replayed to newly
+    // connected SSE clients, so perf rows are excluded with the broadcast.
+    if (forwardToRenderer) {
+        logHistory.push(entry);
+        if (logHistory.length > MAX_HISTORY) {
+            logHistory.shift();
+        }
     }
 
     // Persist to unified log file
     appendUnifiedLog(entry);
 
     // Broadcast to connected clients
-    if (broadcastLog) {
+    if (broadcastLog && forwardToRenderer) {
         try {
             broadcastLog(entry);
         } catch (e) {
@@ -254,16 +271,20 @@ export function sendLog(level: LogLevel, message: string, meta?: Record<string, 
         if (ctx.runtime) entry.runtime = ctx.runtime;
     }
 
+    const forwardToRenderer = shouldForwardToRenderer(message);
+
     // Store in history
-    logHistory.push(entry);
-    if (logHistory.length > MAX_HISTORY) {
-        logHistory.shift();
+    if (forwardToRenderer) {
+        logHistory.push(entry);
+        if (logHistory.length > MAX_HISTORY) {
+            logHistory.shift();
+        }
     }
 
     // Persist to unified log file
     appendUnifiedLog(entry);
 
-    if (broadcastLog) {
+    if (broadcastLog && forwardToRenderer) {
         try {
             broadcastLog(entry);
         } catch {

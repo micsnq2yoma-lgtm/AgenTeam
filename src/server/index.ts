@@ -7,6 +7,7 @@ import type { AskUserQuestionAnswers } from '../shared/types/askUserQuestion';
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -15,6 +16,7 @@ import {
   rmSync,
   renameSync,
 } from 'fs';
+import * as nodeModule from 'node:module';
 import {
   copyFile as copyFileAsync,
   readdir as readdirAsync,
@@ -660,6 +662,21 @@ import {
 } from './utils/cron-event-relay';
 import { stripHeartbeatToken } from './utils/heartbeat-response';
 import { readProactiveHeartbeatNotice } from './utils/proactive-heartbeat';
+
+// Node v24 V8 compile cache. `server-dist.js` is a multi-megabyte bundle, so
+// caching compiled modules removes repeat parse/compile work from Sidecar
+// cold start. Enable it at the earliest executable point in the entry module;
+// best-effort, and never allowed to block boot.
+try {
+  const compileCacheDir = join(homedir(), '.agenteam', 'cache', 'node-compile-cache');
+  mkdirSync(compileCacheDir, { recursive: true });
+  const enableCompileCache = (nodeModule as typeof nodeModule & {
+    enableCompileCache?: (cacheDir?: string) => unknown;
+  }).enableCompileCache;
+  enableCompileCache?.(compileCacheDir);
+} catch {
+  // Compile cache is an optimization; a broken cache dir must not fail boot.
+}
 
 type PermissionMode = 'auto' | 'smartAuto' | 'plan' | 'fullAgency' | 'custom';
 
@@ -3260,6 +3277,9 @@ async function main() {
           sourceParam === 'system-cli'
             ? sourceParam
             : undefined;
+        // Explicit refresh (UI "refresh models") bypasses the short TTL cache.
+        const refreshParam = url.searchParams.get('refresh');
+        const forceRefresh = refreshParam === '1' || refreshParam === 'true';
         try {
           const models = await queryRuntimeModels(
             type as import('../shared/types/runtime').RuntimeType,
@@ -3267,6 +3287,7 @@ async function main() {
               runtimeSource,
               signal: request.signal,
               throwOnError: type === 'antigravity',
+              forceRefresh,
             },
           );
           return jsonResponse({ models });
