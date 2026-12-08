@@ -92,6 +92,11 @@ import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../shared/executionTarget';
 import { ANTIGRAVITY_INSTALL_DOCS_URL, resolveAntigravityEffortForSwitch } from '@/utils/antigravityCatalog';
 import { openExternal } from '@/utils/openExternal';
+import {
+  clearLauncherSelectionDraft,
+  getLauncherSelectionDraft,
+  saveLauncherSelectionDraft,
+} from '@/utils/launcherSelectionDraft';
 import { resolveBuiltinPermissionMode, resolveLauncherProvider } from '@/utils/optionResolve';
 import {
   isProviderModelCompatibleWithRuntime,
@@ -241,18 +246,36 @@ export default function Launcher({
     };
   }, [isActive]);
 
+  const initialSelectionDraft = getLauncherSelectionDraft(selectedWorkspace?.id);
   const [launcherPermissionMode, setLauncherPermissionMode] =
-    useState<PermissionMode>(config.defaultPermissionMode);
+    useState<PermissionMode>(
+      () =>
+        initialSelectionDraft?.hasPermissionMode && initialSelectionDraft.permissionMode
+          ? initialSelectionDraft.permissionMode
+          : config.defaultPermissionMode,
+    );
   const [launcherProviderId, setLauncherProviderId] = useState<
     string | undefined
-  >();
+  >(() =>
+    initialSelectionDraft?.hasProviderId
+      ? initialSelectionDraft.providerId
+      : undefined,
+  );
   const [launcherSelectedModel, setLauncherSelectedModel] = useState<
     string | undefined
-  >();
+  >(() =>
+    initialSelectionDraft?.hasModel
+      ? initialSelectionDraft.model
+      : undefined,
+  );
   // #324 — 推理强度 setting ('default' | level). Seeded from the agent in the
   // workspace-sync effect below; persisted via persistInputOptionChange.
   const [launcherReasoningEffort, setLauncherReasoningEffort] =
-    useState<string>('default');
+    useState<string>(() =>
+      initialSelectionDraft?.hasReasoningEffort && initialSelectionDraft.reasoningEffort
+        ? initialSelectionDraft.reasoningEffort
+        : 'default',
+    );
 
   // Runtime state — adapts model/permission selectors when workspace uses external runtime
   const runtimeSelectorAvailable = isAgentRuntimeSelectorAvailable();
@@ -540,7 +563,8 @@ export default function Launcher({
     lastUsedAppliedRef.current = true;
     const lastUsed = config.launcherLastUsed;
     if (!lastUsed) return;
-    if (lastUsed.permissionMode)
+    const existingDraft = getLauncherSelectionDraft(selectedWorkspace?.id);
+    if (lastUsed.permissionMode && !existingDraft?.hasPermissionMode)
       setLauncherPermissionMode(lastUsed.permissionMode);
     // #234: launcherLastUsed is a global, workspace-agnostic snapshot of the
     // last provider/model the user picked from the launcher. Restoring it
@@ -560,8 +584,8 @@ export default function Launcher({
       defaultProviderId: config.defaultProviderId,
     });
     if (!defaultModel) {
-      if (resolved.providerId) setLauncherProviderId(resolved.providerId);
-      if (resolved.model) setLauncherSelectedModel(resolved.model);
+      if (resolved.providerId && !existingDraft?.hasProviderId) setLauncherProviderId(resolved.providerId);
+      if (resolved.model && !existingDraft?.hasModel) setLauncherSelectedModel(resolved.model);
     }
     if (lastUsed.mcpEnabledServers)
       setLauncherWorkspaceMcpEnabled(lastUsed.mcpEnabledServers);
@@ -599,61 +623,95 @@ export default function Launcher({
 
   useEffect(() => {
     if (isLoading || !selectedWorkspace) return;
-    const sameWorkspace = prevSyncedWorkspaceIdRef.current === selectedWorkspace.id;
+    const prevWorkspaceId = prevSyncedWorkspaceIdRef.current;
+    const sameWorkspace = prevWorkspaceId === selectedWorkspace.id;
     prevSyncedWorkspaceIdRef.current = selectedWorkspace.id;
+    // Switching to a different workspace clears any draft override from the previous workspace.
+    if (prevWorkspaceId !== undefined && !sameWorkspace) {
+      clearLauncherSelectionDraft(prevWorkspaceId);
+    }
+    const selectionDraft = getLauncherSelectionDraft(selectedWorkspace.id);
     // Seed only from committed workspace settings while a picker change is being saved.
     const workspaceRuntime = resolveEffectiveRuntime(selectedRuntime, undefined, undefined, workspaceProviderId);
     // For external runtimes, model and permission come from runtimeConfig.
     // Branch on isExternalRuntime alone — empty runtimeConfig is valid (uses runtime defaults).
     if (isExternalRuntime) {
-      setLauncherSelectedModel(agentRuntimeModel ?? undefined);
-      setLauncherPermissionMode((prev) =>
-        (projectPermissionModeForRuntime(agentRuntimePermMode, workspaceRuntime)
-          ?? (sameWorkspace ? mapPermissionModeAcrossRuntimes(prev, workspaceRuntime) : undefined)
-          ?? mapPermissionModeAcrossRuntimes(
-            selectedAgent?.permissionMode ?? selectedWorkspace.permissionMode,
-            workspaceRuntime,
-          )
-          ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
-      );
-      setLauncherReasoningEffort(agentRuntimeReasoningEffort ?? 'default');
-    } else {
-      setLauncherPermissionMode((prev) =>
-        workspaceRuntime === 'builtin'
-          ? (sameWorkspace
-              ? (mapPermissionModeAcrossRuntimes(prev, 'builtin') as PermissionMode | undefined)
-              : undefined)
-            ?? resolveBuiltinPermissionMode({
-              projectSynced: false,
-              statePermissionMode: 'auto',
-              agentPermissionMode: selectedAgent?.permissionMode,
-              projectPermissionMode: selectedWorkspace.permissionMode,
-              defaultPermissionMode: config.defaultPermissionMode,
-            })
-          : (projectPermissionModeForRuntime(selectedAgent?.permissionMode, workspaceRuntime)
-            ?? projectPermissionModeForRuntime(selectedWorkspace.permissionMode, workspaceRuntime)
+      if (selectionDraft?.hasModel) {
+        setLauncherSelectedModel(selectionDraft.model);
+      } else {
+        setLauncherSelectedModel(agentRuntimeModel ?? undefined);
+      }
+      if (selectionDraft?.hasPermissionMode && selectionDraft.permissionMode) {
+        setLauncherPermissionMode(selectionDraft.permissionMode);
+      } else {
+        setLauncherPermissionMode((prev) =>
+          (projectPermissionModeForRuntime(agentRuntimePermMode, workspaceRuntime)
             ?? (sameWorkspace ? mapPermissionModeAcrossRuntimes(prev, workspaceRuntime) : undefined)
             ?? mapPermissionModeAcrossRuntimes(
               selectedAgent?.permissionMode ?? selectedWorkspace.permissionMode,
               workspaceRuntime,
             )
             ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
-      );
-      setLauncherSelectedModel(
-        defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined,
-      );
-      // A project without its own effort uses its provider's 自定义默认设置.
-      const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
-        config.providerDefaultReasoningEfforts,
-        defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
-      );
-      setLauncherReasoningEffort(
-        (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
-          ?? providerDefaultEffort
-          ?? 'default',
-      );
+        );
+      }
+      if (selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort) {
+        setLauncherReasoningEffort(selectionDraft.reasoningEffort);
+      } else {
+        setLauncherReasoningEffort(agentRuntimeReasoningEffort ?? 'default');
+      }
+    } else {
+      if (selectionDraft?.hasPermissionMode && selectionDraft.permissionMode) {
+        setLauncherPermissionMode(selectionDraft.permissionMode);
+      } else {
+        setLauncherPermissionMode((prev) =>
+          workspaceRuntime === 'builtin'
+            ? (sameWorkspace
+                ? (mapPermissionModeAcrossRuntimes(prev, 'builtin') as PermissionMode | undefined)
+                : undefined)
+              ?? resolveBuiltinPermissionMode({
+                projectSynced: false,
+                statePermissionMode: 'auto',
+                agentPermissionMode: selectedAgent?.permissionMode,
+                projectPermissionMode: selectedWorkspace.permissionMode,
+                defaultPermissionMode: config.defaultPermissionMode,
+              })
+            : (projectPermissionModeForRuntime(selectedAgent?.permissionMode, workspaceRuntime)
+              ?? projectPermissionModeForRuntime(selectedWorkspace.permissionMode, workspaceRuntime)
+              ?? (sameWorkspace ? mapPermissionModeAcrossRuntimes(prev, workspaceRuntime) : undefined)
+              ?? mapPermissionModeAcrossRuntimes(
+                selectedAgent?.permissionMode ?? selectedWorkspace.permissionMode,
+                workspaceRuntime,
+              )
+              ?? getDefaultNewSessionPermissionMode(workspaceRuntime, config.defaultPermissionMode)) as PermissionMode,
+        );
+      }
+      if (selectionDraft?.hasModel) {
+        setLauncherSelectedModel(selectionDraft.model);
+      } else {
+        setLauncherSelectedModel(
+          defaultModel ?? selectedAgent?.model ?? selectedWorkspace.model ?? undefined,
+        );
+      }
+      if (selectionDraft?.hasReasoningEffort && selectionDraft.reasoningEffort) {
+        setLauncherReasoningEffort(selectionDraft.reasoningEffort);
+      } else {
+        // A project without its own effort uses its provider's 自定义默认设置.
+        const providerDefaultEffort = resolveProviderDefaultReasoningEffort(
+          config.providerDefaultReasoningEfforts,
+          defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? config.defaultProviderId,
+        );
+        setLauncherReasoningEffort(
+          (isRuntimeBackedProviderId(defaultModelProviderId ?? workspaceProviderId) ? agentRuntimeReasoningEffort : selectedAgent?.reasoningEffort)
+            ?? providerDefaultEffort
+            ?? 'default',
+        );
+      }
     }
+    if (selectionDraft?.hasProviderId) {
+      setLauncherProviderId(selectionDraft.providerId);
+    } else {
       setLauncherProviderId(defaultModelProviderId ?? selectedAgent?.providerId ?? selectedWorkspace.providerId ?? undefined);
+    }
     setLauncherWorkspaceMcpEnabled(
       selectedAgent?.mcpEnabledServers ??
         selectedWorkspace.mcpEnabledServers ??
@@ -700,6 +758,7 @@ export default function Launcher({
   const handleLauncherPermissionModeChange = useCallback(
     (mode: PermissionMode) => {
       setLauncherPermissionMode(mode);
+      saveLauncherSelectionDraft(selectedWorkspace?.id, { permissionMode: mode });
       if (selectedWorkspace) {
         const model = launcherSelectedModel ?? launcherProvider?.primaryModel;
         const intent =
@@ -739,6 +798,11 @@ export default function Launcher({
         ? reasoningEffortAfterModelChange(launcherReasoningEffort, launcherProvider?.models?.find(item => item.model === model))
         : launcherReasoningEffort;
       setLauncherReasoningEffort(nextEffort);
+      saveLauncherSelectionDraft(selectedWorkspace?.id, {
+        setModel: true,
+        model,
+        reasoningEffort: nextEffort,
+      });
       if (nextEffort !== launcherReasoningEffort) toastRef.current.info(t('chat:input.reasoningModelReset'));
       if (selectedWorkspace) {
         const providerExecutionIntent =
@@ -778,6 +842,7 @@ export default function Launcher({
   const handleLauncherReasoningEffortChange = useCallback(
     (effort: string) => {
       setLauncherReasoningEffort(effort);
+      saveLauncherSelectionDraft(selectedWorkspace?.id, { reasoningEffort: effort });
       const model = launcherSelectedModel ?? launcherProvider?.primaryModel;
       const intent = usesManagedCodexProvider && launcherProvider && model
         ? toProviderExecutionIntent(launcherProvider, model) : undefined;
@@ -827,12 +892,13 @@ export default function Launcher({
           selectedWorkspace.agentId,
           { runtime },
         );
+        clearLauncherSelectionDraft(selectedWorkspace.id);
       } catch (err) {
         console.error('[Launcher] runtime change failed:', err);
         toastRef.current.error(t('toasts.runtimeSwitchFailed'));
       }
     },
-    [selectedWorkspace?.agentId, selectedRuntime, executionDisplay.runtime, executionDisplay.source, executionDisplayName, t],
+    [selectedWorkspace?.id, selectedWorkspace?.agentId, selectedRuntime, executionDisplay.runtime, executionDisplay.source, executionDisplayName, t],
   );
 
   const selectedAgentReasoningEffort = selectedAgent?.reasoningEffort;
@@ -846,15 +912,21 @@ export default function Launcher({
           antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
           antigravityCatalog.models[0]?.value;
         setLauncherProviderId(ANTIGRAVITY_CLI_PROVIDER_ID);
+        let nextEffort: string | undefined;
         if (model) {
           setLauncherSelectedModel(model);
-          const nextEffort = resolveAntigravityEffortForSwitch({
+          nextEffort = resolveAntigravityEffortForSwitch({
             model,
             currentEffort: launcherReasoningEffort,
             models: antigravityCatalog.models,
           });
           setLauncherReasoningEffort(nextEffort);
         }
+        saveLauncherSelectionDraft(selectedWorkspace?.id, {
+          setProviderId: true,
+          providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+          ...(model ? { setModel: true, model, reasoningEffort: nextEffort } : {}),
+        });
         return;
       }
       setLauncherProviderId(providerId);
@@ -885,6 +957,12 @@ export default function Launcher({
           ?? resolveProviderDefaultReasoningEffort(providerDefaultReasoningEfforts, providerId)
           ?? (hasSelectedAgent ? 'default' : launcherReasoningEffort);
       setLauncherReasoningEffort(nextEffort);
+      saveLauncherSelectionDraft(selectedWorkspace?.id, {
+        setProviderId: true,
+        providerId,
+        ...(model ? { setModel: true, model } : {}),
+        reasoningEffort: nextEffort,
+      });
       if (nextEffort !== launcherReasoningEffort) toastRef.current.info(t('chat:input.reasoningModelReset'));
       if (selectedWorkspace) {
         const providerExecutionIntent =
@@ -1121,6 +1199,7 @@ export default function Launcher({
             schedule_kind: cron.schedule.kind,
           });
           toastRef.current.success(t('toasts.standaloneCronCreated'));
+          clearLauncherSelectionDraft(selectedWorkspace.id);
           setLaunchingProjectId(null);
           return true;
         } catch (err) {
@@ -1150,6 +1229,7 @@ export default function Launcher({
           onInitialMessageCommitted: () => {
             onSubmitted?.();
             deleteComposerDraft(LAUNCHER_DRAFT_KEY);
+            clearLauncherSelectionDraft(selectedWorkspace.id);
           },
         },
       );
@@ -1191,9 +1271,12 @@ export default function Launcher({
           projects={visibleProjects}
           selectedProject={selectedWorkspace}
           defaultWorkspacePath={config.defaultWorkspacePath}
-          onSelectWorkspace={(project) =>
-            onWorkspaceSelectionChange?.(project.path)
-          }
+          onSelectWorkspace={(project) => {
+            if (project.id !== selectedWorkspace?.id) {
+              clearLauncherSelectionDraft();
+            }
+            onWorkspaceSelectionChange?.(project.path);
+          }}
           onAddFolder={onOpenNewAgentPanel}
           onSetDefaultWorkspace={handleSetDefault}
           onSend={handleBrandSend}
