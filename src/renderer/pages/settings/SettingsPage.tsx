@@ -84,6 +84,7 @@ import {
   normalizeMarkdownReadingSize,
   getManagedCodexProviderReadiness,
   isManagedCodexProviderGateEnabled,
+  isOrgLlmProviderId,
   type ManagedCodexRuntimeInstallState,
   type ProxyProtocol,
 } from '@/config/types';
@@ -104,6 +105,7 @@ import {
 import { useConfig } from '@/hooks/useConfig';
 import { SubscriptionProviderInfo } from './components/SubscriptionProviderInfo';
 import { AntigravityCliProviderCard } from './components/AntigravityCliProviderCard';
+import { OrgLlmProviderCard } from './components/OrgLlmProviderCard';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useHelperAgentModelDefaults } from '@/hooks/useHelperAgentModelDefaults';
@@ -4492,6 +4494,8 @@ export default function Settings({
               {visibleProviders.map((provider) =>
                 provider.id === CODEX_SUBSCRIPTION_PROVIDER_ID ? (
                   renderManagedCodexProviderCard(provider)
+                ) : isOrgLlmProviderId(provider.id) ? (
+                  <OrgLlmProviderCard key={provider.id} provider={provider} />
                 ) : (
                   <div
                     key={provider.id}

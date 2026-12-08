@@ -34,8 +34,11 @@ import {
   CODEX_SUBSCRIPTION_PROVIDER_ID,
   completeModelAliases,
   getManagedCodexProviderReadiness,
+  isOrgLlmProviderId,
   isProviderEnabled,
   mergePresetCustomModels,
+  ORG_LLM_PLACEHOLDER_API_KEY,
+  orgLlmSlugFromProviderId,
   PRESET_MCP_SERVERS,
   PRESET_PROVIDERS,
   withManagedCodexProviderCatalog,
@@ -1237,6 +1240,8 @@ export interface ResolvedProviderEnv {
   };
   credentialSource?: ManagedProviderCredential;
   endpointSource?: ManagedProviderEndpoint;
+  /** Present for organization model providers (`org:<slug>`); never a secret. */
+  orgSlug?: string;
 }
 
 export function resolveSubscriptionAuthKind(
@@ -1305,6 +1310,38 @@ export function resolveProviderEnv(
   if (provider.type === 'subscription' && !isManagedOauth) return undefined;
   if (isManagedOauth && providerId !== XAI_SUBSCRIPTION_PROVIDER_ID)
     return undefined;
+
+  // Organization models (ISS-008): no user credential exists. The SDK talks to
+  // the Rust loopback proxy, which injects the Hub bearer and Device PoP; the
+  // placeholder key only satisfies the SDK's own "a key is configured" check.
+  if (isOrgLlmProviderId(providerId)) {
+    const slug = orgLlmSlugFromProviderId(providerId);
+    if (!slug || !/^[a-z0-9_-]{1,64}$/.test(slug)) return undefined;
+    const rawConfig = (provider as { config?: unknown }).config;
+    const configuredBaseUrl =
+      rawConfig && typeof rawConfig === 'object'
+        && typeof (rawConfig as { baseUrl?: unknown }).baseUrl === 'string'
+        ? (rawConfig as { baseUrl: string }).baseUrl
+        : undefined;
+    // The management port changes across restarts; the live env wins so a stale
+    // projected file can never point the SDK at a dead port.
+    const port = process.env.AGENTEAM_MANAGEMENT_PORT?.trim();
+    const baseUrl = port
+      ? `http://127.0.0.1:${port}/api/hub/llm/${slug}`
+      : configuredBaseUrl;
+    if (!baseUrl) return undefined;
+    return {
+      providerId,
+      providerName:
+        typeof provider.name === 'string' ? provider.name : providerId,
+      baseUrl,
+      apiKey: ORG_LLM_PLACEHOLDER_API_KEY,
+      authType: 'api_key',
+      apiProtocol: 'anthropic',
+      orgSlug: slug,
+      modelAliases: completeModelAliases(mergedAliases, model),
+    };
+  }
 
   // Get API key from config. PRD 0.2.9 — also reject whitespace-only keys
   // (Codex review): a value like `"  "` is truthy and would silently be

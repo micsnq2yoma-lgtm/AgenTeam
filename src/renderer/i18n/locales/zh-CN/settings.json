@@ -226,6 +226,9 @@
     }
   },
   "providers": {
+    "orgQuota": "组织配额",
+    "orgTodayUsage": "今日已用 {{percent}}%",
+    "orgQuotaExhausted": "今日额度已用完",
     "cliproxy": {
       "description": "使用 Google Antigravity 订阅账户额度",
       "continueConnection": "继续连接",

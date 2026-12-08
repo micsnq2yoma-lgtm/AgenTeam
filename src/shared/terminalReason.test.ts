@@ -251,4 +251,11 @@ describe('formatApiErrorDetail — provider error presentation', () => {
     expect(formatApiErrorDetail({ status: undefined, rawMessage: 'boom' })).toBe('boom');
     expect(formatApiErrorDetail({ status: NaN, rawMessage: 'boom' })).toBe('boom');
   });
+
+  it('replaces the raw organization quota JSON with the friendly sentence', () => {
+    expect(formatApiErrorDetail({
+      status: 429,
+      rawMessage: 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","code":"org_quota_exceeded","message":"Organization daily quota exceeded"}}',
+    })).toBe('组织今日额度已用完');
+  });
 });

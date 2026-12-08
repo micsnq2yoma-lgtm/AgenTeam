@@ -593,4 +593,46 @@ describe('ChatModelPickerPopover', () => {
     await user.click(screen.getByRole('button', { name: '登录' }));
     expect(onLogin).toHaveBeenCalledOnce();
   });
+
+  it('renders an organization group with the official DeepSeek marks on the rail and model rows', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const groups: ModelPickerGroup[] = [
+      buildGroups(onSelect)[0]!,
+      {
+        id: 'org:eentmzk',
+        name: 'EENT 麻醉科',
+        iconVendorHint: 'DeepSeek EENT 麻醉科 deepseek-chat',
+        iconVendorName: 'DeepSeek',
+        models: [
+          {
+            id: 'deepseek-chat',
+            name: 'DeepSeek Chat',
+            groupId: 'org:eentmzk',
+            groupName: 'EENT 麻醉科',
+            effortChoices: null,
+            select: () => onSelect('org:eentmzk', 'deepseek-chat'),
+          },
+        ],
+      },
+    ];
+
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="anthropic-sub"
+        selectedModelId="claude-opus-4-6"
+        reasoningEffort="default"
+        onReasoningEffortChange={vi.fn()}
+      />,
+    );
+
+    const railButton = await screen.findByRole('button', { name: 'EENT 麻醉科' });
+    expect(railButton.querySelector('[data-vendor="deepseek"]')).not.toBeNull();
+
+    await user.click(railButton);
+    const modelRow = screen.getByRole('button', { name: 'DeepSeek Chat' });
+    expect(modelRow.querySelector('[data-vendor="deepseek"]')).not.toBeNull();
+    expect(screen.getByText('EENT 麻醉科')).toBeVisible();
+  });
 });

@@ -30,6 +30,7 @@ mod first_party_downloads;
 mod global_shortcut;
 pub mod grok_auth;
 pub mod hub_account;
+mod hub_llm_proxy;
 mod mail_service;
 pub mod subscription_quota;
 pub mod i18n;
@@ -586,6 +587,7 @@ pub fn run() {
             hub_account::cmd_hub_skills_state,
             hub_account::cmd_hub_skills_sync,
             hub_account::cmd_hub_skill_install,
+            hub_account::cmd_hub_llm_catalog_sync,
             subscription_quota::cmd_subscription_quota_state,
             cliproxy::cmd_cliproxy_status,
             cliproxy::cmd_cliproxy_connect,
@@ -955,6 +957,8 @@ pub fn run() {
             // Team Skills from AgenTeam Hub: periodic check while signed in (lazy,
             // never blocks startup).
             hub_account::start_background_skill_sync();
+            // Organization model catalogue → local `org:<slug>` provider projection.
+            hub_account::start_background_llm_catalog_sync();
             let analytics_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut milestones = record_analytics::subscribe();

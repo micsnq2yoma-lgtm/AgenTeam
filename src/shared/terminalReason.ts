@@ -270,6 +270,11 @@ const HTTP_STATUS_HINT: Record<number, string> = {
 /** 原始报错文本在展示层的截断上限；完整文本始终可在 unified log 查得。 */
 const API_ERROR_RAW_MESSAGE_MAX_LENGTH = 300;
 
+/** Stable Hub error code for an exhausted organization daily quota (ISS-008). */
+export const ORG_QUOTA_EXCEEDED_CODE = 'org_quota_exceeded';
+/** User-facing copy for an exhausted organization quota. */
+export const ORG_QUOTA_EXCEEDED_MESSAGE = '组织今日额度已用完';
+
 /**
  * 把 provider 错误细节组装成单行展示文案：`(状态码) 中文 hint - 原始报错`。
  *
@@ -294,6 +299,9 @@ export function formatApiErrorDetail(opts: {
   const head = segments.join(' ');
 
   const body = typeof opts.rawMessage === 'string' ? opts.rawMessage.trim() : '';
+  // A raw `{"code":"org_quota_exceeded"}` JSON blob would leak into the banner;
+  // show the actionable sentence instead.
+  if (body.includes(ORG_QUOTA_EXCEEDED_CODE)) return ORG_QUOTA_EXCEEDED_MESSAGE;
   const capped = body.length > API_ERROR_RAW_MESSAGE_MAX_LENGTH
     ? `${body.slice(0, API_ERROR_RAW_MESSAGE_MAX_LENGTH)}…`
     : body;

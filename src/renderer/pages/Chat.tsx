@@ -204,6 +204,9 @@ import {
   type Project,
   type Provider,
   getEffectiveModelAliases,
+  isOrgLlmProviderId,
+  ORG_LLM_PLACEHOLDER_API_KEY,
+  orgLlmSlugFromProviderId,
 } from '@/config/types';
 import { resolveProviderForModel } from '../../shared/provider-model-routing';
 import { getAllMcpServersFromConfig } from '@/config/services/mcpService';
@@ -824,6 +827,13 @@ export default function Chat({
     });
   }, [projectedSessionMeta, setSessionMeta]);
   const isActive = useTabActive();
+  // Opening a conversation refreshes the organization model catalogue (quota
+  // percentages included). Rust throttles this, so it is cheap per session.
+  useEffect(() => {
+    void import('@/config/services/hubAccountService')
+      .then(({ syncHubLlmCatalog }) => syncHubLlmCatalog(false))
+      .catch(() => {});
+  }, []);
   const toast = useToast();
   const { t } = useTranslation('chat');
   const { t: tSettings } = useTranslation('settings');
@@ -1014,17 +1024,25 @@ export default function Chat({
       provider,
       configRef.current.providerModelAliases,
     );
+    // Organization providers have no user key; the Sidecar routes them through
+    // the Rust loopback proxy, which owns the Hub bearer.
+    const orgSlug = isOrgLlmProviderId(provider.id)
+      ? (orgLlmSlugFromProviderId(provider.id) ?? provider.orgSlug)
+      : undefined;
     return {
       providerId: provider.id,
       providerName: provider.name,
       baseUrl: provider.config.baseUrl,
-      apiKey: apiKeysRef.current[provider.id],
+      apiKey: orgSlug
+        ? ORG_LLM_PLACEHOLDER_API_KEY
+        : apiKeysRef.current[provider.id],
       authType: provider.authType,
       apiProtocol: provider.apiProtocol,
       maxOutputTokens: provider.maxOutputTokens,
       maxOutputTokensParamName: provider.maxOutputTokensParamName,
       upstreamFormat: provider.upstreamFormat,
       ...(aliases ? { modelAliases: aliases } : {}),
+      ...(orgSlug ? { orgSlug } : {}),
     };
   }, []);
 

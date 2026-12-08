@@ -6145,6 +6145,10 @@ function localizeImError(rawError: string): string {
   if (rawError.includes('authentication') || rawError.includes('unauthorized') || rawError.includes('401')) {
     return 'API 认证失败，请检查 API Key 配置';
   }
+  // Organization daily quota (ISS-008): a scoped limit, not an empty balance.
+  if (rawError.includes('org_quota_exceeded')) {
+    return '组织今日额度已用完';
+  }
   // Billing / quota errors (check BEFORE rate_limit — quota transcriptState.messages may contain "429")
   if (rawError.includes('billing') || rawError.includes('insufficient_quota')
     || rawError.includes('quota_exceeded') || rawError.includes('quota exceeded')
@@ -6804,6 +6808,37 @@ export function buildClaudeSessionEnv(
     delete env.ANTHROPIC_AUTH_TOKEN;
     delete env.ANTHROPIC_API_KEY;
     console.log('[env] ANTHROPIC_AUTH_TOKEN cleared (using default auth)');
+  }
+
+  // Organization models (ISS-008): the SDK speaks to the Rust loopback proxy.
+  // Only the Sidecar's own identity headers travel in the child environment;
+  // the Hub bearer is injected by Rust per request and never reaches the SDK.
+  if (effectiveProviderEnv?.orgSlug) {
+    // The live management port wins over any snapshotted baseUrl (ports change
+    // across restarts); the placeholder key only satisfies the SDK's own check.
+    const orgPort = process.env.AGENTEAM_MANAGEMENT_PORT?.trim();
+    if (orgPort) {
+      env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${orgPort}/api/hub/llm/${effectiveProviderEnv.orgSlug}`;
+    }
+    env.ANTHROPIC_API_KEY = effectiveProviderEnv.apiKey ?? 'agenteam-org-llm';
+    delete env.ANTHROPIC_AUTH_TOKEN;
+    const headerLines = [
+      ['x-agenteam-internal-cli-token', process.env.AGENTEAM_INTERNAL_CLI_TOKEN],
+      ['x-agenteam-sidecar-id', process.env.AGENTEAM_SIDECAR_ID],
+      ['x-agenteam-sidecar-generation', process.env.AGENTEAM_SIDECAR_GENERATION],
+    ]
+      .map(([name, value]) => [name, value?.trim() ?? ''] as const)
+      .filter(([, value]) => value.length > 0)
+      .map(([name, value]) => `${name}: ${value}`);
+    env.ANTHROPIC_CUSTOM_HEADERS = headerLines.join('\n');
+    // The loopback endpoint must never be routed through the system proxy.
+    for (const proxyVar of [
+      'http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY',
+      'ALL_PROXY', 'all_proxy', 'no_proxy', 'NO_PROXY',
+    ]) {
+      env[proxyVar] = '';
+    }
+    console.log('[env] Organization model loopback configured (Hub bearer stays in Rust)');
   }
 
   // Seal CC auth env vars before handing the env off to the SDK subprocess
