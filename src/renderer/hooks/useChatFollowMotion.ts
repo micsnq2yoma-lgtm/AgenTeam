@@ -17,7 +17,24 @@ export function useChatFollowMotion({
   sessionId, presentationGeneration,
 }: ChatFollowMotionOptions) {
   const alignRef = useRef<() => void>(() => {});
-  const alignFollowingViewport = useCallback(() => alignRef.current(), []);
+  const activeRef = useRef(false);
+  const commitFrameRef = useRef<number | null>(null);
+  /** A scheduled tick already reads geometry; commits must not stack another read. */
+  const motionFrameRef = useRef(false);
+
+  // Commits (streaming reveals, footer growth, virtualizer corrections) only
+  // request one coalesced frame. Reading scrollHeight/scrollTop and writing the
+  // scroll position inside that frame removes the forced synchronous layout the
+  // old dependency-less layout effect paid on every commit.
+  const alignFollowingViewport = useCallback(() => {
+    // No admitted scroller yet (or motion is fenced): nothing can align.
+    if (!activeRef.current) return;
+    if (commitFrameRef.current !== null || motionFrameRef.current) return;
+    commitFrameRef.current = requestAnimationFrame(() => {
+      commitFrameRef.current = null;
+      alignRef.current();
+    });
+  }, []);
 
   useLayoutEffect(() => {
     if (!scroller || !admitted || recoveryFenced) return;
@@ -31,6 +48,7 @@ export function useChatFollowMotion({
     const cancel = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
+      motionFrameRef.current = false;
       velocity = 0;
     };
     const canFollow = () => !!followEnabledRef.current && scroller.clientHeight > 0;
@@ -43,6 +61,7 @@ export function useChatFollowMotion({
 
     const tick = (now: number) => {
       frame = null;
+      motionFrameRef.current = false;
       if (!canFollow()) { cancel(); return; }
       const target = bottom();
       const actual = scroller.scrollTop;
@@ -66,6 +85,7 @@ export function useChatFollowMotion({
       velocity = (velocity - 32 * momentum * dt) * decay;
       write(position);
       frame = requestAnimationFrame(tick);
+      motionFrameRef.current = true;
     };
 
     const align = () => {
@@ -86,17 +106,24 @@ export function useChatFollowMotion({
         velocity = 0;
         lastTime = performance.now();
         frame = requestAnimationFrame(tick);
+        motionFrameRef.current = true;
       }
     };
 
     alignRef.current = align;
+    activeRef.current = true;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(align);
     observer?.observe(scroller);
     motionPreference?.addEventListener('change', align);
     align();
     return () => {
+      activeRef.current = false;
       alignRef.current = () => {};
       cancel();
+      if (commitFrameRef.current !== null) {
+        cancelAnimationFrame(commitFrameRef.current);
+        commitFrameRef.current = null;
+      }
       observer?.disconnect();
       motionPreference?.removeEventListener('change', align);
     };
@@ -104,6 +131,6 @@ export function useChatFollowMotion({
 
   // React commits can precede virtualizer size notifications. Both update the
   // same running animation; neither starts a separate browser smooth scroll.
-  useLayoutEffect(alignFollowingViewport);
+  useLayoutEffect(() => { alignFollowingViewport(); });
   return alignFollowingViewport;
 }

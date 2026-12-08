@@ -526,6 +526,43 @@ describe('MessageList — freeze data while inactive (Virtuoso cache-poisoning r
     expect(streamingText(lastData())).toBe('abcdefghi');
   });
 
+  it('keeps the height-estimate seed and component identities stable across streaming reveal ticks', () => {
+    const history = [msg('h1', 'question', 'user'), msg('h2', 'answer')];
+    const seed = [120, 480, 360];
+    const { rerender } = renderList({
+      messages: [...history, msg('stream', 'a')],
+      streamingMessage: msg('stream', 'a'),
+      isLoading: true,
+      isActive: true,
+      heightEstimateSeed: seed,
+    });
+    const components = lastData().components;
+    const heightEstimates = lastData().heightEstimates;
+
+    const grown = msg('stream', 'ab');
+    rerender(
+      <MessageList
+        messages={[...history, grown]}
+        streamingMessage={{ ...grown }}
+        isLoading
+        isActive
+        firstItemIndex={1_000_000}
+        heightEstimateSeed={seed}
+        sessionId="s1"
+        virtuosoRef={{ current: null }}
+        {...createFollowProps()}
+        scrollToBottom={vi.fn()}
+        handleAtBottomChange={vi.fn()}
+      />,
+    );
+
+    // Only the tail row's data changes; Virtuoso's estimate seed and component
+    // set must not be rebuilt (no measurement churn for the reveal tick).
+    expect(lastData().heightEstimates).toBe(heightEstimates);
+    expect(lastData().components).toBe(components);
+    expect(streamingText(lastData())).toBe('ab');
+  });
+
   it('delivers row inputs of the current commit through context, matching the streaming row by id', () => {
     const user = msg('u1', 'question', 'user');
     const stream = msg('stream', 'a');
