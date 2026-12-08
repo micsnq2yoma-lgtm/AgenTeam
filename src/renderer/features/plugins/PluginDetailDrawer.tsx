@@ -25,6 +25,8 @@ import {
 } from '../../../shared/unifiedPlugin';
 import type { BrowserResourceStatus } from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
+import { isLiteraturePluginId } from '../../../shared/literatureConfig';
+import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
 import { MailPluginConfigSection } from './MailPluginConfigSection';
 import {
   FeatureIcon,
@@ -92,6 +94,7 @@ export function PluginDetailDrawer({
   const isSystemCore = plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID || plugin.protected;
   const isBrowser = plugin.id === OFFICIAL_BROWSER_PLUGIN_ID;
   const isMail = plugin.id === OFFICIAL_MAIL_PLUGIN_ID;
+  const isLiterature = isLiteraturePluginId(plugin.id);
 
   const coreFeatures = useMemo(
     () => (plugin.features ?? []).filter((f) => f.locked),
@@ -176,7 +179,7 @@ export function PluginDetailDrawer({
           aria-label={plugin.name}
           data-plugin-detail-drawer={plugin.id}
           onClick={(e) => e.stopPropagation()}
-          className={`flex h-full ${isMail ? 'w-[460px]' : 'w-[420px]'} max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl`}
+          className={`flex h-full ${isMail || isLiterature ? 'w-[460px]' : 'w-[420px]'} max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl`}
         >
           {/* Header */}
           <div className="flex items-start gap-3 border-b border-[var(--line)] px-5 py-4">
@@ -364,8 +367,11 @@ export function PluginDetailDrawer({
               <MailPluginConfigSection onAccountsChanged={onMailAccountsChanged} />
             )}
 
+            {/* Official Literature Plugin — inline discipline & channel configuration */}
+            {isLiterature && <LiteraturePluginConfigSection />}
+
             {/* Linked MCP / OAuth / Env config bridge */}
-            {!isBrowser && !isMail && linkedMcpServer && onEditMcp && (
+            {!isBrowser && !isMail && !isLiterature && linkedMcpServer && onEditMcp && (
               <section className="space-y-2">
                 <h3 className="text-xs font-semibold text-[var(--ink-muted)]">
                   {t('plugins.hub.drawer.configSection')}

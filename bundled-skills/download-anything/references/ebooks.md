@@ -1,7 +1,6 @@
 # Ebooks, Academic Papers & Comics
 
 ## Table of Contents
-- [Shadow Libraries](#shadow-libraries)
 - [Public Domain / Legal Ebooks](#public-domain--legal-ebooks)
 - [Academic Papers](#academic-papers)
 - [Audiobooks](#audiobooks)
@@ -10,16 +9,6 @@
 - [Download Tips](#download-tips)
 
 ---
-
-## Shadow Libraries
-
-Domains change frequently. If a URL is dead, search `[site name] mirror 2026` or check Anna's Archive.
-
-| Name | URL | Scale | Format | Notes |
-|------|-----|-------|--------|-------|
-| **Anna's Archive** | annas-archive.li / .gl / .in | 61M+ books, 95M+ papers | All | Unified search across LibGen + Sci-Hub + Z-Lib. Check current domain -- .org/.se/.pm suspended. |
-| **Z-Library** | z-lib.id / z-library.sk | 10M books, 85M articles | All | Registration required. Daily download limits (5-10/day free). |
-| **Library Genesis (LibGen)** | libgen.li / libgen.rs / libgen.st | Millions | PDF/EPUB/DJVU | Oldest shadow library. Multiple mirrors. Some domains time out -- try alternates. |
 
 ## Public Domain / Legal Ebooks
 
@@ -35,7 +24,8 @@ Domains change frequently. If a URL is dead, search `[site name] mirror 2026` or
 
 | Name | URL | Scale | Access | Notes |
 |------|-----|-------|--------|-------|
-| **Sci-Hub** | sci-hub.se / .st / .ru | 85M+ papers | Paste DOI or URL | Corpus frozen ~2022, no new papers after that. Domain rotates. |
+| **OpenAlex** | openalex.org | 250M+ works | Free, legal | Open scholarly graph with metadata, citations, and OA PDF links. |
+| **Crossref** | crossref.org | 150M+ DOIs | Free, legal | Authoritative DOI metadata and publisher links. |
 | **arXiv** | arxiv.org | 2.4M+ | Free, legal | Preprints: physics, math, CS, bio, econ. No paywall. PDF direct download. |
 | **CORE** | core.ac.uk | 402M+ | Free, legal | Aggregates open access papers from repositories worldwide. API available. |
 | **Semantic Scholar** | semanticscholar.org | 200M+ | Free, legal | AI-powered academic search. PDF links when available. API for batch queries. |
@@ -72,12 +62,11 @@ Domains change frequently. If a URL is dead, search `[site name] mirror 2026` or
 | **熊猫搜书** | xmsoushu.com (check current) | Ebook search aggregator | Similar to 鸠摩. Domain may change. |
 | **书格** | www.shuge.org | Chinese classical texts / ancient books | Scanned originals. High-quality digitization. Free. |
 | **书伴** | bookfere.com | Kindle resources + ebook tools | Calibre guides, format conversion tips, ebook sources list. |
-| **Z-Library** | z-lib.id | Chinese books too | Has significant Chinese-language collection. Same limits as English. |
 
 ## Download Tips
 
 - **Format priority for ebooks:** EPUB > AZW3/MOBI (Kindle) > PDF. EPUB reflows; PDF doesn't.
 - **Calibre** (`brew install --cask calibre`) converts between all ebook formats.
-- **DOI to PDF pipeline:** Have DOI? Try `sci-hub.se/DOI` first. If blocked, search DOI on Semantic Scholar or CORE for open-access version.
-- **For textbooks:** Check Anna's Archive first (largest index), then LibGen, then Z-Library.
+- **DOI to PDF pipeline:** Use the **学术文献 (`literature`)** plugin or resolve open-access versions via Unpaywall, OpenAlex, PubMed Central, Europe PMC, Semantic Scholar, CORE, or institutional EZproxy / OpenURL access.
+- **For legal textbooks & open books:** Check OpenStax, Project Gutenberg, Standard Ebooks, Open Library, and Internet Archive.
 - **Chinese academic papers:** CNKI (cnki.net) is paywalled but many universities provide access. Try searching the paper title on Google Scholar for free versions.

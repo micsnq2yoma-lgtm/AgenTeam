@@ -2620,5 +2620,63 @@
       "network": "Cannot reach the AgenTeam server. Check your network or proxy.",
       "needs_relogin": "Your sign-in has expired. Sign in again."
     }
+  },
+  "literature": {
+    "loading": "Loading…",
+    "optional": "Optional",
+    "saved": "Settings saved",
+    "save": "Save",
+    "resetDefault": "Reset",
+    "testConnectivity": "Test connectivity",
+    "toggleSecret": "Toggle secret visibility",
+    "status": {
+      "oaReady": "OA channels ready",
+      "institutionConnected": "Institution connected"
+    },
+    "tabs": {
+      "ariaLabel": "Literature settings sections",
+      "basic": "Basic & Polite",
+      "institution": "Institution",
+      "tdm": "Publisher TDM"
+    },
+    "disciplines": {
+      "all": "All",
+      "medicine": "Medicine",
+      "cs": "CS",
+      "general": "General"
+    },
+    "groups": {
+      "general": "General & Multidisciplinary",
+      "medicine": "Medicine & Life Sciences",
+      "cs": "Computer Science & AI",
+      "institution_tdm": "Institution & Publishers"
+    },
+    "fields": {
+      "defaultDiscipline": "Default discipline",
+      "email": "Research email",
+      "ncbiApiKey": "NCBI API Key",
+      "ezproxyPrefix": "EZproxy prefix",
+      "openUrlResolver": "OpenURL 1.0 resolver",
+      "browserSession": "Institutional browser session",
+      "elsevierApiKey": "Elsevier API Key",
+      "wileyTdmToken": "Wiley TDM Token",
+      "springerApiKey": "Springer Nature API Key"
+    },
+    "placeholders": {
+      "email": "researcher@university.edu",
+      "ncbiApiKey": "Enter NCBI API Key",
+      "elsevierApiKey": "Enter Elsevier API Key",
+      "wileyTdmToken": "Enter Wiley TDM Token",
+      "springerApiKey": "Enter Springer Nature API Key"
+    },
+    "browserSession": {
+      "ready": "Ready",
+      "idle": "Not signed in",
+      "openLogin": "Open sign-in"
+    },
+    "errors": {
+      "saveFailed": "Failed to save settings",
+      "testFailed": "Connectivity check failed"
+    }
   }
 }
