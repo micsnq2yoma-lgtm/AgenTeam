@@ -402,6 +402,44 @@ function providerDisplayName(
   return provider?.name?.trim() || provider?.id || fallback;
 }
 
+function resolveProviderSelectionRuntimeIdentity(
+  providerId: string,
+  providers: readonly Provider[],
+): { runtime: RuntimeType; source?: RuntimeSource; displayName?: string } {
+  if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return { runtime: 'antigravity', source: 'system-cli', displayName: 'Antigravity' };
+  }
+  if (providerId === SYSTEM_CODEX_PROVIDER_ID) {
+    return { runtime: 'codex', source: 'system-cli', displayName: 'Codex CLI' };
+  }
+  if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    return { runtime: 'claude-code', source: 'system-cli', displayName: 'Claude Code' };
+  }
+  const targetProvider = providers.find((p) => p.id === providerId);
+  if (targetProvider && isRuntimeBackedProvider(targetProvider)) {
+    return { runtime: 'codex', source: 'managed-provider', displayName: targetProvider.name };
+  }
+  return { runtime: 'builtin', source: undefined, displayName: targetProvider?.name };
+}
+
+function isCrossRuntimeModelSelection(
+  currentRuntime: RuntimeType,
+  currentRuntimeSource: RuntimeSource | undefined,
+  target: { runtime: RuntimeType; source?: RuntimeSource },
+): boolean {
+  if (target.runtime !== currentRuntime) return true;
+  if (
+    target.runtime === 'codex' &&
+    currentRuntime === 'codex' &&
+    target.source !== undefined &&
+    currentRuntimeSource !== undefined &&
+    target.source !== currentRuntimeSource
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function buildProviderSwitchDialogCopy(
   t: TFunction<'chat'>,
   args: {
@@ -4405,6 +4443,23 @@ export default function Chat({
     async (providerId: string, targetModel?: string) => {
       if (guardCronConfigMutation()) return;
 
+      // Single-runtime sidecar guard: switching to a model owned by a different
+      // runtime (or a different Codex execution source, e.g. managed vs CLI)
+      // cannot run on the active sidecar process. Route through the new-session
+      // switch dialog instead of mutating this session's snapshot or pushing an
+      // incompatible model to the live external runtime.
+      const targetIdentity = resolveProviderSelectionRuntimeIdentity(providerId, providers);
+      if (isCrossRuntimeModelSelection(currentRuntime, currentRuntimeSource, targetIdentity)) {
+        const resolvedModel =
+          providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+            ? (targetModel ??
+              antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
+              antigravityCatalog.models[0]?.value)
+            : targetModel;
+        setPendingProviderSwitch({ providerId, model: resolvedModel });
+        return;
+      }
+
       // Official local Antigravity CLI family switch (in-place `agy-acp` target).
       if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
         const model =
@@ -5191,17 +5246,34 @@ export default function Chat({
 
   const providerSwitchDialogCopy = useMemo(() => {
     if (!pendingProviderSwitch) return null;
-    const targetProvider = providers.find(
+    const targetIdentity = resolveProviderSelectionRuntimeIdentity(
+      pendingProviderSwitch.providerId,
+      providers,
+    );
+    const targetProvider =
+      providers.find((p) => p.id === pendingProviderSwitch.providerId) ??
+      (targetIdentity.displayName
+        ? { id: pendingProviderSwitch.providerId, name: targetIdentity.displayName }
+        : undefined);
+    const matchedProvider = providers.find(
       (p) => p.id === pendingProviderSwitch.providerId,
     );
     const targetModel =
-      pendingProviderSwitch.model ?? targetProvider?.primaryModel;
+      pendingProviderSwitch.model ?? matchedProvider?.primaryModel;
     const targetIntent = buildProviderExecutionIntent(
-      targetProvider,
+      matchedProvider,
       targetModel,
     );
+    const currentRuntimeDisplayProvider =
+      currentRuntime === 'antigravity'
+        ? { id: ANTIGRAVITY_CLI_PROVIDER_ID, name: 'Antigravity' }
+        : currentRuntime === 'claude-code'
+          ? { id: CLAUDE_CODE_CLI_PROVIDER_ID, name: 'Claude Code' }
+          : currentRuntime === 'codex' && currentRuntimeSource === 'system-cli'
+            ? { id: SYSTEM_CODEX_PROVIDER_ID, name: 'Codex CLI' }
+            : (currentProviderForHistory ?? currentProvider);
     return buildProviderSwitchDialogCopy(t, {
-      currentProvider: currentProviderForHistory ?? currentProvider,
+      currentProvider: currentRuntimeDisplayProvider,
       targetProvider,
       currentIntent: currentProviderExecutionIntent,
       targetIntent,
@@ -5211,6 +5283,8 @@ export default function Chat({
   }, [
     pendingProviderSwitch,
     providers,
+    currentRuntime,
+    currentRuntimeSource,
     currentProviderForHistory,
     currentProvider,
     currentProviderExecutionIntent,
@@ -5277,6 +5351,73 @@ export default function Chat({
     const boundChannel = channelSurfaceRef.current;
 
     let forkTabOpened = false;
+    const targetIdentity = resolveProviderSelectionRuntimeIdentity(
+      pending.providerId,
+      providers,
+    );
+    const isExternalCliTarget =
+      pending.providerId === ANTIGRAVITY_CLI_PROVIDER_ID ||
+      pending.providerId === SYSTEM_CODEX_PROVIDER_ID ||
+      pending.providerId === CLAUDE_CODE_CLI_PROVIDER_ID;
+
+    if (isExternalCliTarget) {
+      const cliModel =
+        pending.model ??
+        (pending.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+          ? (antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
+            antigravityCatalog.models[0]?.value)
+          : undefined);
+      if (!cliModel) {
+        toastRef.current.error(t('shell.toasts.providerSwitchTargetUnavailable'));
+        return;
+      }
+      const cliEffort =
+        pending.providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+          ? resolveAntigravityEffortForSwitch({
+              model: cliModel,
+              currentEffort: reasoningEffort,
+              models: antigravityCatalog.models,
+            })
+          : 'default';
+      try {
+        if (!onForkSession) {
+          throw new Error('App fork owner is unavailable');
+        }
+        const sessionTitle = `${targetIdentity.displayName ?? targetIdentity.runtime} 会话`;
+        const { createSession } = await import('@/api/sessionClient');
+        const session = await createSession(agentDir, targetIdentity.runtime, {
+          runtimeSource: 'system-cli',
+          model: cliModel,
+          permissionMode: getDefaultRuntimePermissionMode(targetIdentity.runtime),
+          reasoningEffort: cliEffort,
+          mcpEnabledServers: workspaceMcpEnabled,
+          enabledPluginIds: workspaceEnabledPlugins,
+          enabledOfficialToolIds: workspaceOfficialToolEnabled,
+          origin: DESKTOP_SESSION_FORK_ORIGIN,
+        });
+        const opened = firstTurn
+          ? await onForkSession(session.id, agentDir, sessionTitle, firstTurn.text, {
+              primaryContext: firstTurn.primaryContext,
+            })
+          : await onForkSession(session.id, agentDir, sessionTitle);
+        if (!opened) {
+          throw new Error('Fork tab failed to open');
+        }
+        forkTabOpened = true;
+        if (boundChannel) {
+          await transferBindingToForkedSession(boundChannel, session.id);
+        }
+      } catch (err) {
+        console.error('[chat] Failed to create cross-runtime CLI session:', err);
+        toastRef.current.error(
+          forkTabOpened
+            ? t('shell.toasts.providerSwitchChannelTransferFailed')
+            : t('shell.toasts.createNewSessionFailed'),
+        );
+      }
+      return;
+    }
+
     const newProvider = providers.find((p) => p.id === pending.providerId);
     const targetModel = pending.model ?? newProvider?.primaryModel;
     const targetIntent = buildProviderExecutionIntent(newProvider, targetModel);
@@ -5441,6 +5582,7 @@ export default function Chat({
     isExternalRuntime,
     runtimeModel,
     selectedModel,
+    antigravityCatalog.models,
   ]);
 
   // Issue #231: snapshot the current input value at the moment the user opens

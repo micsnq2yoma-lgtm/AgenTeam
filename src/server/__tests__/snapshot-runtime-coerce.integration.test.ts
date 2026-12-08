@@ -278,9 +278,29 @@ describe('resolveSessionConfig — runtime-aware coercion (issue #224)', () => {
   it('owned/external: unknown model id passes through (conservative heuristic)', () => {
     const r = resolveSessionConfig(meta({
       runtime: 'codex',
-      model: 'kimi-k2.5-preview',  // unknown — heuristic returns true → keep
+      model: 'future-lab-model-preview',  // unknown — heuristic returns true → keep
     }), makeAgent({ runtime: 'codex' }), undefined, 'owned');
-    expect(r.model).toBe('kimi-k2.5-preview');
+    expect(r.model).toBe('future-lab-model-preview');
+  });
+
+  it('owned/external: third-party API models (deepseek-flash, kimi-k2.5) are coerced on codex and antigravity', () => {
+    const codexRes = resolveSessionConfig(meta({
+      runtime: 'codex',
+      model: 'deepseek-flash',
+    }), makeAgent({ runtime: 'codex' }), undefined, 'owned');
+    expect(codexRes.model).toBeUndefined();
+
+    const agyRes = resolveSessionConfig(meta({
+      runtime: 'antigravity',
+      model: 'deepseek-flash',
+    }), makeAgent({ runtime: 'antigravity' }), undefined, 'owned');
+    expect(agyRes.model).toBeUndefined();
+
+    const kimiOnCodex = resolveSessionConfig(meta({
+      runtime: 'codex',
+      model: 'kimi-k2.5-preview',
+    }), makeAgent({ runtime: 'codex' }), undefined, 'owned');
+    expect(kimiOnCodex.model).toBeUndefined();
   });
 
   it('owned/claude-code: gpt-* is coerced (cross-runtime drift)', () => {

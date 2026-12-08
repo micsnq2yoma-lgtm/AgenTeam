@@ -192,6 +192,19 @@ describe('model runtime family coercion', () => {
     expect(coerceModelForRuntime('google/gemini-2.5-pro', 'claude-code')).toBeUndefined();
   });
 
+  test('drops third-party API model families (e.g. deepseek-flash) on external CLI runtimes while keeping builtin and native models', () => {
+    for (const foreign of ['deepseek-flash', 'deepseek-chat', 'qwen-max', 'glm-5', 'kimi-k2.5', 'minimax-m2']) {
+      expect(coerceModelForRuntime(foreign, 'antigravity')).toBeUndefined();
+      expect(coerceModelForRuntime(foreign, 'codex')).toBeUndefined();
+      expect(coerceModelForRuntime(foreign, 'claude-code')).toBeUndefined();
+      expect(coerceModelForRuntime(foreign, 'builtin')).toBe(foreign);
+    }
+    expect(coerceModelForRuntime('gemini-4-neon-medium', 'antigravity')).toBe('gemini-4-neon-medium');
+    expect(coerceModelForRuntime('claude-opus-4-6-thinking', 'antigravity')).toBe('claude-opus-4-6-thinking');
+    expect(coerceModelForRuntime('gpt-5.4', 'codex')).toBe('gpt-5.4');
+    expect(coerceModelForRuntime('claude-sonnet-4-6', 'claude-code')).toBe('claude-sonnet-4-6');
+  });
+
   test('trims blank values to undefined', () => {
     expect(coerceModelForRuntime('  ', 'codex')).toBeUndefined();
     expect(coerceModelForRuntime(undefined, 'codex')).toBeUndefined();
