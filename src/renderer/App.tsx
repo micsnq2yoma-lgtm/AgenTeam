@@ -63,7 +63,7 @@ import type { HelperRequestDetail } from '@/utils/dispatchHelperRequest';
 import { useUpdater } from '@/hooks/useUpdater';
 import { useTrayEvents } from '@/hooks/useTrayEvents';
 import { useConfig } from '@/hooks/useConfig';
-import { actions as taskCenterActions } from '@/hooks/taskCenterStore';
+import { actions as taskCenterActions, getSnapshot as getTaskCenterSnapshot } from '@/hooks/taskCenterStore';
 import { isProjectVisibleToUser, type Project } from '@/config/types';
 import {
   type Tab,
@@ -738,21 +738,43 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [],
   );
 
+  // History clicks carry the clicked SessionMetadata (or the app-global
+  // task-center snapshot already holds it), so `history_open` enrichment must
+  // not re-fetch `GET /sessions/:id?limit=1` + the full workspace session list
+  // just to read fields the caller is holding.
   const trackHistorySessionOpenAsync = useCallback(
-    (sessionId: string, agentDir: string, entrySource: HistoryEntrySource) => {
+    (
+      sessionId: string,
+      agentDir: string,
+      entrySource: HistoryEntrySource,
+      sessionMetadata?: SessionMetadata,
+    ) => {
       void (async () => {
         const cfg = configRef.current;
         const agent = getProjectAgent(cfg, configProjects, agentDir);
-        const runtimeIdentity = await resolveSessionRuntimeIdentityForOpen(
-          sessionId,
-          resolveEffectiveRuntime(agent?.runtime, agent?.runtimePreference, agent?.runtimeConfig?.source,
-            agent?.providerId, undefined, cfg?.defaultIntegratedRuntime),
+        const fallbackRuntime = resolveEffectiveRuntime(
+          agent?.runtime,
+          agent?.runtimePreference,
+          agent?.runtimeConfig?.source,
+          agent?.providerId,
+          undefined,
           cfg?.defaultIntegratedRuntime,
         );
-        const originFields = await resolveSessionOriginFieldsForAnalytics(
-          sessionId,
-          agentDir,
-        );
+        const metadata =
+          sessionMetadata ??
+          getTaskCenterSnapshot().sessions.find(
+            (session) => session.id === sessionId,
+          );
+        const runtimeIdentity = metadata
+          ? sessionRuntimeIdentityFromMetadataForOpen(metadata, fallbackRuntime)
+          : await resolveSessionRuntimeIdentityForOpen(
+              sessionId,
+              fallbackRuntime,
+              cfg?.defaultIntegratedRuntime,
+            );
+        const originFields = metadata
+          ? originAnalyticsFields(originFromSessionMetadataLike(metadata))
+          : await resolveSessionOriginFieldsForAnalytics(sessionId, agentDir);
         track('history_open', {
           agent_hash: hashAgentNameSync(agent?.name ?? null),
           runtime: runtimeIdentity.runtime,
@@ -2734,7 +2756,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       sessionAgentDir: string,
       title: string,
       historyEntrySource?: HistoryEntrySource,
-      options?: { pendingFilePreview?: FilePreviewIntent },
+      options?: {
+        pendingFilePreview?: FilePreviewIntent;
+        /** Metadata the caller already holds for this Session (history lists). */
+        sessionMetadata?: SessionMetadata;
+      },
     ): Promise<boolean> => {
       const releaseTransition = tryClaimSessionResourceTransition(
         sessionResourceTransitionsRef.current,
@@ -2752,6 +2778,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             sessionId,
             sessionAgentDir,
             historyEntrySource,
+            options?.sessionMetadata,
           );
         }
 
@@ -4442,6 +4469,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         project.path,
         getSessionDisplayText(session),
         'global_sidebar',
+        { sessionMetadata: session },
       ),
     [handleOpenTargetSession],
   );
