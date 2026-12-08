@@ -1,4 +1,5 @@
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk';
+import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import type { InteractionScenario } from '../system-prompt';
 import { trackServer as defaultTrackServer } from '../analytics';
 import { formatApiErrorDetail, shouldTitleCompletedTurn } from '../../shared/terminalReason';
@@ -605,13 +606,13 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
         'chat:message-error',
         withSessionCompletionTerminal(finalError, completionTerminal),
       );
-      void import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+      void trackInboxDelivery(() => import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
         deliverSessionWatchEvents(replySessionId, {
           text: replyText, turnId: resultTurnId, terminalStatus: 'error',
           requestEventIds: replyMetas.map(meta => meta.originalMessageId),
           error: { code: 'turn_failed', message: finalError },
         }, replyMetas),
-      ).catch(err => console.error('[session-watch] provider-error watch push failed:', err));
+      )).catch(err => console.error('[session-watch] provider-error watch push failed:', err));
       clearCurrentTurnTextBlocks();
       deps.handleTerminalRecovery(undefined);
       deps.applyDeferredRestartIfNeeded();
@@ -767,7 +768,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       );
       const replyText = getCurrentTurnText();
       clearCurrentTurnTextBlocks();
-      void import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+      void trackInboxDelivery(() => import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
         deliverSessionWatchEvents(deps.getSessionId(), {
           text: replyText,
           turnId: resultTurnId, terminalStatus: 'error',
@@ -777,7 +778,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
             message: emptyResultError,
           },
         }, replyMetas),
-      ).catch((err) =>
+      )).catch((err) =>
         console.error('[session-watch] empty-result watch push failed:', err),
       );
     } else {
@@ -905,14 +906,14 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
           }
         : undefined;
       clearCurrentTurnTextBlocks();
-      void import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+      void trackInboxDelivery(() => import('../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
         deliverSessionWatchEvents(deps.getSessionId(), {
           text: sessionEventText,
           turnId: resultTurnId, terminalStatus: isAbortResult ? 'stopped' : sessionEventError ? 'error' : 'complete',
           requestEventIds: replyMetas.map(meta => meta.originalMessageId),
           error: sessionEventError,
         }, replyMetas),
-      ).catch((err) =>
+      )).catch((err) =>
         console.error('[session-watch] result-handler watch push failed:', err),
       );
     }

@@ -1,4 +1,5 @@
 import { WORKSPACE_FILES_DIR, WORKSPACE_FILES_GITIGNORE_PATTERN } from '../shared/workspaceFilesDir';
+import { trackInboxDelivery } from './inbox/delivery-tracker';
 import { notifySessionActivityTransition } from './session-engine/activity-reporter';
 import { readingFromClaudeRateLimit, readingsFromClaudeUsage, type SubscriptionQuotaReading } from '../shared/subscriptionQuota';
 import { reportSubscriptionQuota } from './subscription-quota-reporter';
@@ -2332,7 +2333,7 @@ function abortPersistentSession(options: { notifyPendingRequests?: boolean } = {
   // recovery session inheriting this binding.
   const { inboxMetas: replyMetas, replyText: abortedReplyText } = terminalCleanup();
   if (notifyPendingRequests) {
-    void import('./inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+    void trackInboxDelivery(() => import('./inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
       deliverSessionWatchEvents(sessionId, {
         turnId: abortedTurnId, terminalStatus: 'stopped',
         requestEventIds: replyMetas.map(meta => meta.originalMessageId),
@@ -2342,7 +2343,7 @@ function abortPersistentSession(options: { notifyPendingRequests?: boolean } = {
           message: 'target session was aborted before the turn completed',
         },
       }, replyMetas),
-    ).catch((err) =>
+    )).catch((err) =>
       console.error('[session-watch] abort-path watch push failed:', err),
     );
   }
@@ -8264,7 +8265,7 @@ function pushInboxAbortReplyForQueuedItem(
   const meta = item.inboxMeta;
   if (!meta || !meta.replyBack) return;
   const sid = sessionId;
-  void import('./inbox/reply-deliver').then(({ deliverInboxReply }) =>
+  void trackInboxDelivery(() => import('./inbox/reply-deliver').then(({ deliverInboxReply }) =>
     deliverInboxReply(sid, meta, {
       text: '',
       error: {
@@ -8275,7 +8276,7 @@ function pushInboxAbortReplyForQueuedItem(
             : 'target session state was cleared before the message ran'),
       },
     }),
-  ).catch((err) =>
+  )).catch((err) =>
     console.error('[inbox] queued-drop reply pushback failed:', err),
   );
 }

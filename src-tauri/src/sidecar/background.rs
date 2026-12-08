@@ -49,12 +49,18 @@ struct SidecarSessionSnapshot {
     /// The root turn is blocked on a human response. Older Sidecars omit it.
     #[serde(default)]
     waiting_for_user: bool,
+    /// Outbound session inbox / watch deliveries (e.g. `send.result`) are still
+    /// in flight and need the Sidecar alive until they finish. Older Sidecars
+    /// omit it.
+    #[serde(default)]
+    pending_deliveries: bool,
 }
 
 impl SidecarSessionSnapshot {
     fn is_busy(&self) -> bool {
         self.is_busy
             || self.waiting_for_user
+            || self.pending_deliveries
             || matches!(self.session_state.as_str(), "running" | "starting")
     }
 }
@@ -526,6 +532,34 @@ mod tests {
         }))
         .unwrap();
         assert!(!idle.is_busy());
+    }
+
+    #[test]
+    fn snapshot_stays_busy_while_outbound_inbox_deliveries_are_pending() {
+        let pending: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+            "waitingForUser": false,
+            "pendingDeliveries": true,
+        }))
+        .expect("deserialize snapshot with pendingDeliveries");
+        assert!(pending.is_busy());
+
+        let settled: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+            "waitingForUser": false,
+            "pendingDeliveries": false,
+        }))
+        .expect("deserialize settled snapshot");
+        assert!(!settled.is_busy());
+
+        let legacy: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+        }))
+        .expect("deserialize legacy snapshot without pendingDeliveries");
+        assert!(!legacy.is_busy());
     }
 
     #[test]

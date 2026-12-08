@@ -84,6 +84,7 @@ describe('handleSessionReadRoute', () => {
       sessionState: 'idle',
       isBusy: true,
       waitingForUser: false,
+      pendingDeliveries: false,
       completionTerminal: {
         sessionId: 'sid',
         workspacePath: '/tmp/workspace',
@@ -326,6 +327,39 @@ describe('handleSessionReadRoute', () => {
       new Request('http://local/api/session-state'),
       new URL('http://local/api/session-state'),
     );
-    expect(await readJson(response as Response)).toMatchObject({ isBusy: true, waitingForUser: true });
+    expect(await readJson(response as Response)).toMatchObject({ isBusy: true, waitingForUser: true, pendingDeliveries: false });
+  });
+
+  it('reports pendingDeliveries while outbound send.result pushback is in flight', async () => {
+    const { trackInboxDelivery } = await import('../inbox/delivery-tracker');
+    mocks.engine.getLiveSessionState.mockReturnValue({ sessionState: 'idle', isBusy: false });
+
+    let finishDelivery!: () => void;
+    const delivery = trackInboxDelivery(() => new Promise<void>((resolve) => { finishDelivery = resolve; }));
+
+    const whileInFlight = await handleSessionReadRoute(
+      '/api/session-state',
+      new Request('http://local/api/session-state'),
+      new URL('http://local/api/session-state'),
+    );
+    expect(await readJson(whileInFlight as Response)).toMatchObject({
+      sessionState: 'idle',
+      isBusy: false,
+      pendingDeliveries: true,
+    });
+
+    finishDelivery();
+    await delivery;
+
+    const afterSettled = await handleSessionReadRoute(
+      '/api/session-state',
+      new Request('http://local/api/session-state'),
+      new URL('http://local/api/session-state'),
+    );
+    expect(await readJson(afterSettled as Response)).toMatchObject({
+      sessionState: 'idle',
+      isBusy: false,
+      pendingDeliveries: false,
+    });
   });
 });
