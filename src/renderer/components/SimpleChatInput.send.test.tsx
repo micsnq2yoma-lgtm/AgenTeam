@@ -152,30 +152,31 @@ describe('SimpleChatInput send paths', () => {
     expect(screen.getByTitle('切换模型')).toHaveTextContent('saved-model');
   });
 
-  it('defers mention search and keeps expansion during IME composition', async () => {
+  it('defers mention filtering during IME composition and applies it on compositionEnd', async () => {
     await i18n.changeLanguage('zh-CN');
-    const agents = Array.from({ length: 8 }, (_, i) => ({
-      selector: `agent-${i}`, name: `agent${i}`, isLocal: true, deviceId: null, deviceName: null,
-      platform: null, description: null, source: null,
-    }));
-    workspaceMocks.discovery.mockResolvedValue({ items: agents, complete: true, networkStatus: 'signedOut', authGeneration: 0, principalId: null, networkId: null });
-    renderInput({workspacePath:'/ws'});
-    const textbox=screen.getByRole('textbox');
-    fireEvent.change(textbox,{target:{value:'@',selectionStart:1}});
-    fireEvent.change(textbox,{target:{value:'@a',selectionStart:2}});
-    await screen.findByText((_, node) => node?.textContent === 'agent0');
-    fireEvent.click(screen.getByRole('option',{name:'展开更多'}));
-    expect(screen.getByText((_, node) => node?.textContent === 'agent7')).toBeInTheDocument();
-    workspaceMocks.discovery.mockClear();
-    fireEvent.compositionStart(textbox);
-    fireEvent.change(textbox,{target:{value:'@wen',selectionStart:4}});
-    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,200));});
-    expect(workspaceMocks.discovery).not.toHaveBeenCalled();
-    expect(screen.getByText((_, node) => node?.textContent === 'agent7')).toBeInTheDocument();
-    fireEvent.change(textbox,{target:{value:'@文件',selectionStart:3}});
-    fireEvent.compositionEnd(textbox);
-    await waitFor(()=>expect(workspaceMocks.discovery).toHaveBeenCalled());
-    expect(workspaceMocks.service.searchFilesPage).not.toHaveBeenCalled();
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      { id: 'agent-0', agentDir: '/ws', title: 'agent0', createdAt: '2026-04-01T00:00:00.000Z', lastActiveAt: '2026-04-01T00:00:00.000Z', runtime: 'builtin' },
+      { id: 'agent-file', agentDir: '/ws', title: '文件整理助手', createdAt: '2026-04-01T00:00:00.000Z', lastActiveAt: '2026-04-01T00:01:00.000Z', runtime: 'builtin' },
+    ]);
+    try {
+      renderInput({ workspacePath: '/ws' });
+      const textbox = screen.getByRole('textbox');
+      fireEvent.change(textbox, { target: { value: '@', selectionStart: 1 } });
+      fireEvent.change(textbox, { target: { value: '@a', selectionStart: 2 } });
+      await screen.findByText((_, node) => node?.textContent === 'agent0');
+      fireEvent.compositionStart(textbox);
+      fireEvent.change(textbox, { target: { value: '@wen', selectionStart: 4 } });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+      expect(screen.getByText((_, node) => node?.textContent === 'agent0')).toBeInTheDocument();
+      expect(screen.queryByText('没有匹配结果')).not.toBeInTheDocument();
+      fireEvent.change(textbox, { target: { value: '@文件', selectionStart: 3 } });
+      fireEvent.compositionEnd(textbox);
+      await screen.findByText((_, node) => node?.textContent === '文件整理助手');
+      expect(workspaceMocks.discovery).not.toHaveBeenCalledWith('cmd_agent_discovery', expect.anything());
+      expect(workspaceMocks.service.searchFilesPage).not.toHaveBeenCalled();
+    } finally {
+      sessionsSpy.mockRestore();
+    }
   });
 
   it('keeps the next draft typed while an admission response is pending', async () => {
@@ -266,24 +267,29 @@ describe('SimpleChatInput send paths', () => {
 
   it('replaces the exact @ fragment, preserves the tail/caret and keeps typed mentions on rejected send', async () => {
     await i18n.changeLanguage('zh-CN');
-    const agent = { selector: 'local', name: 'Review Agent', isLocal: true, deviceId: null, deviceName: null, platform: null, description: 'Reviewer', source: null };
-    workspaceMocks.discovery.mockResolvedValue({ items: [agent], complete: true, networkStatus: 'connecting', authGeneration: 0, principalId: null, networkId: null });
-    const onSend = vi.fn().mockResolvedValue(false);
-    renderInput({ value: 'before  after', onSend });
-    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
-    input.focus(); input.setSelectionRange(7, 7);
-    fireEvent.change(input, { target: { value: 'before @ after', selectionStart: 8 } });
-    fireEvent.click(await screen.findByText('Review Agent'));
-    await waitFor(() => expect(input.value).toBe('before @Agent-id:local  after'));
-    await waitFor(() => expect(input.selectionStart).toBe(23));
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
-    await waitFor(() => expect(onSend).toHaveBeenCalled());
-    expect(onSend).toHaveBeenLastCalledWith('before @Agent-id:local  after', undefined, undefined, { agentMentions: [{ agent, authGeneration: 0, principalId: null, networkId: null }] }, expect.any(Function));
-    expect(input.value).toBe('before @Agent-id:local  after');
-    fireEvent.change(input, { target: { value: 'no mention' } });
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend).toHaveBeenLastCalledWith('no mention', undefined, undefined, undefined, expect.any(Function));
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      { id: 'session-review', agentDir: '/ws', title: 'Review Agent', createdAt: '2026-04-01T00:00:00.000Z', lastActiveAt: '2026-04-01T00:00:00.000Z', runtime: 'builtin' },
+    ]);
+    try {
+      const onSend = vi.fn().mockResolvedValue(false);
+      renderInput({ workspacePath: '/ws', value: 'before  after', onSend });
+      const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+      input.focus(); input.setSelectionRange(7, 7);
+      fireEvent.change(input, { target: { value: 'before @ after', selectionStart: 8 } });
+      fireEvent.click(await screen.findByText('Review Agent'));
+      await waitFor(() => expect(input.value).toBe('before @Session-id:session-review  after'));
+      await waitFor(() => expect(input.selectionStart).toBe('before @Session-id:session-review '.length));
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review  after', undefined, undefined, undefined, expect.any(Function));
+      expect(input.value).toBe('before @Session-id:session-review  after');
+      fireEvent.change(input, { target: { value: 'no mention' } });
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+      expect(onSend).toHaveBeenLastCalledWith('no mention', undefined, undefined, undefined, expect.any(Function));
+    } finally {
+      sessionsSpy.mockRestore();
+    }
   });
 
   it('keeps Runtime selection out of the Chat composer', async () => {
@@ -2403,32 +2409,21 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
 
   it('auto-hides on long 0-match queries and re-opens when backspacing back into a matching query', async () => {
     await i18n.changeLanguage('zh-CN');
-    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([]);
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      {
+        id: 'advisor-session-1',
+        agentDir: '/other/advisor',
+        title: '顾问团队负责人',
+        createdAt: '2026-12-06T00:00:00.000Z',
+        lastActiveAt: '2026-12-06T02:00:00.000Z',
+      },
+    ]);
     try {
-      workspaceMocks.discovery.mockResolvedValue({
-        items: [
-          {
-            selector: 'advisor',
-            name: '顾问团队',
-            isLocal: true,
-            deviceId: null,
-            deviceName: null,
-            platform: null,
-            description: null,
-            source: null,
-          },
-        ],
-        complete: true,
-        networkStatus: 'signedOut',
-        authGeneration: 0,
-        principalId: null,
-        networkId: null,
-      });
       renderInput({ workspacePath: '/ws' });
       const textbox = screen.getByRole('textbox');
 
       fireEvent.change(textbox, { target: { value: '@', selectionStart: 1 } });
-      await screen.findByText('顾问团队');
+      await screen.findByRole('tablist', { name: '团队' });
 
       // Continue typing a long unmatched phrase (>= 12 chars, no punctuation)
       const longUnmatched = '@中只显示Session对话不显示定时';
@@ -2437,7 +2432,45 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
 
       // Backspacing into a matching query re-opens the popup seamlessly
       fireEvent.change(textbox, { target: { value: '@顾问', selectionStart: 3 } });
-      expect(await screen.findByText((_, node) => node?.textContent === '顾问团队')).toBeInTheDocument();
+      expect(await screen.findByText((_, node) => node?.textContent === '顾问团队负责人')).toBeInTheDocument();
+    } finally {
+      sessionsSpy.mockRestore();
+    }
+  });
+
+  it('navigates teams/agents via keyboard and inserts @Session-id token on Enter', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      {
+        id: 'local-agent-1',
+        agentDir: '/ws',
+        title: '研发主力',
+        createdAt: '2026-12-06T00:00:00.000Z',
+        lastActiveAt: '2026-12-06T03:00:00.000Z',
+      },
+      {
+        id: 'advisor-lead-9',
+        agentDir: '/other/advisor',
+        title: '架构顾问',
+        createdAt: '2026-12-06T00:00:00.000Z',
+        lastActiveAt: '2026-12-06T04:00:00.000Z',
+      },
+    ]);
+    try {
+      renderInput({ workspacePath: '/ws' });
+      const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+
+      fireEvent.change(textbox, { target: { value: '请 @', selectionStart: 3 } });
+      await screen.findByRole('option', { name: '研发主力' });
+
+      // Switch to left teams pane, move down to second team, and press Enter to insert its agent
+      fireEvent.keyDown(textbox, { key: 'ArrowLeft' });
+      fireEvent.keyDown(textbox, { key: 'ArrowDown' });
+      await screen.findByRole('option', { name: '架构顾问' });
+      fireEvent.keyDown(textbox, { key: 'Enter' });
+
+      expect(textbox.value).toBe('请 @Session-id:advisor-lead-9 ');
+      await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
     } finally {
       sessionsSpy.mockRestore();
     }

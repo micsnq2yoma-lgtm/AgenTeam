@@ -132,25 +132,15 @@
     "undoReferenceOnly": "Reference removed, but file deletion failed.",
     "mention": {
       "workspaceFiles": "Project files",
-      "filePlaceholder": "Search agents or tasks…",
+      "filePlaceholder": "Search agents…",
       "searching": "Searching...",
-      "group": {
-        "agent": "Agent",
-        "session": "Tasks"
-      },
+      "teams": "Teams",
+      "agents": "Agents",
+      "emptyAgents": "No agents yet",
       "results": "Mention options",
-      "local": "Local",
-      "expand": "Show more",
-      "collapse": "Collapse",
-      "more": "Load more",
       "retry": "Retry",
       "noMatches": "No matches",
-      "empty": "Nothing here yet",
-      "failed": "Could not load results",
-      "unavailable": "Unavailable in this context",
-      "networkPartial": "Network Agent list is incomplete",
-      "partial": "Partial results. Refine your search.",
-      "sameWorkspace": "This workspace"
+      "failed": "Could not load results"
     },
     "antigravityPermissionModes": {
       "accept-edits": {
