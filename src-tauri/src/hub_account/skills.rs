@@ -54,6 +54,17 @@ pub struct WireSkillVersion {
     pub key_id: String,
 }
 
+/// Owning team of a `visibility: "team"` Skill. Absent for public Skills.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct WireSkillTeam {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub slug: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct WireCatalogEntry {
     pub name: String,
@@ -63,6 +74,11 @@ pub struct WireCatalogEntry {
     #[serde(default, alias = "icon_data_url")]
     pub icon_url: Option<String>,
     pub policy: String,
+    /// `public` or `team`; absent on legacy Hub catalogs.
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default)]
+    pub team: Option<WireSkillTeam>,
     pub current: WireSkillVersion,
 }
 
@@ -88,6 +104,17 @@ pub enum HubSkillStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HubSkillTeamView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HubSkillView {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +123,14 @@ pub struct HubSkillView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_url: Option<String>,
     pub policy: String,
+    /// `public` / `team` so the Plugin Center can separate public official
+    /// Skills from organization-exclusive ones. Absent on legacy catalogs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    /// Owning team, only when the catalog names one. Absent means the catalog
+    /// did not say (legacy), so consumers must fall back to `visibility`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team: Option<HubSkillTeamView>,
     pub current_version: Option<String>,
     pub installed_version: Option<String>,
     pub status: HubSkillStatus,
@@ -107,6 +142,16 @@ fn sanitize_display_name(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
+}
+
+/// Only the two visibility values the Hub contract defines reach the Renderer;
+/// anything else is treated as "catalog did not say".
+fn sanitize_visibility(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim) {
+        Some("public") => Some("public".to_string()),
+        Some("team") => Some("team".to_string()),
+        _ => None,
+    }
 }
 
 fn sanitize_icon_url(raw: Option<&str>) -> Option<String> {
@@ -434,6 +479,12 @@ impl HubSkills {
                 description: entry.description.clone(),
                 icon_url: sanitize_icon_url(entry.icon_url.as_deref()),
                 policy: entry.policy.clone(),
+                visibility: sanitize_visibility(entry.visibility.as_deref()),
+                team: entry.team.as_ref().map(|team| HubSkillTeamView {
+                    id: sanitize_display_name(team.id.as_deref()),
+                    slug: sanitize_display_name(team.slug.as_deref()),
+                    name: sanitize_display_name(team.name.as_deref()),
+                }),
                 current_version: Some(entry.current.version.clone()),
                 installed_version: installed.map(|r| r.version.clone()),
                 status,
@@ -449,6 +500,8 @@ impl HubSkills {
                         description: String::new(),
                         icon_url: None,
                         policy: String::new(),
+                        visibility: None,
+                        team: None,
                         current_version: None,
                         installed_version: Some(r.version.clone()),
                         status: HubSkillStatus::NotInCatalog,
@@ -707,6 +760,50 @@ mod metadata_tests {
         .expect("deserialize legacy without optional fields");
         assert_eq!(legacy.display_name, None);
         assert_eq!(legacy.icon_url, None);
+        assert_eq!(legacy.visibility, None);
+        assert_eq!(legacy.team, None);
+    }
+
+    #[test]
+    fn wire_catalog_entry_deserializes_public_and_team_ownership() {
+        let public: WireCatalogEntry = serde_json::from_value(serde_json::json!({
+            "name": "literature",
+            "description": "学术文献",
+            "policy": "optional",
+            "visibility": "public",
+            "team": null,
+            "current": {
+                "version": "1.0.0",
+                "sha256": "abc",
+                "size": 123,
+                "signature": "sig",
+                "key_id": "k1"
+            }
+        }))
+        .expect("deserialize public entry");
+        assert_eq!(public.visibility.as_deref(), Some("public"));
+        assert_eq!(public.team, None);
+
+        let team: WireCatalogEntry = serde_json::from_value(serde_json::json!({
+            "name": "eentmzk-pbs",
+            "description": "排班查询",
+            "policy": "required",
+            "visibility": "team",
+            "team": { "id": "team-eent", "slug": "eentmzk", "name": "EENT 麻醉科" },
+            "current": {
+                "version": "1.2.0",
+                "sha256": "abc",
+                "size": 123,
+                "signature": "sig",
+                "key_id": "k1"
+            }
+        }))
+        .expect("deserialize team entry");
+        assert_eq!(team.visibility.as_deref(), Some("team"));
+        assert_eq!(
+            team.team.as_ref().and_then(|t| t.slug.as_deref()),
+            Some("eentmzk")
+        );
     }
 
     #[test]
@@ -738,6 +835,12 @@ mod metadata_tests {
             description: "desc".to_string(),
             icon_url: Some("https://cdn.example.com/logo.png".to_string()),
             policy: "optional".to_string(),
+            visibility: Some("team".to_string()),
+            team: Some(HubSkillTeamView {
+                id: Some("team-eent".to_string()),
+                slug: Some("eentmzk".to_string()),
+                name: Some("EENT 麻醉科".to_string()),
+            }),
             current_version: Some("1.0.0".to_string()),
             installed_version: None,
             status: HubSkillStatus::NotInstalled,
@@ -746,14 +849,28 @@ mod metadata_tests {
         let full_json = serde_json::to_value(&full).expect("serialize full view");
         assert_eq!(full_json["displayName"], "麻醉科排班系统");
         assert_eq!(full_json["iconUrl"], "https://cdn.example.com/logo.png");
+        assert_eq!(full_json["visibility"], "team");
+        assert_eq!(full_json["team"]["slug"], "eentmzk");
 
         let minimal = HubSkillView {
             display_name: None,
             icon_url: None,
+            visibility: None,
+            team: None,
             ..full
         };
         let minimal_json = serde_json::to_value(&minimal).expect("serialize minimal view");
         assert!(minimal_json.get("displayName").is_none());
         assert!(minimal_json.get("iconUrl").is_none());
+        assert!(minimal_json.get("visibility").is_none());
+        assert!(minimal_json.get("team").is_none());
+    }
+
+    #[test]
+    fn public_visibility_survives_but_unknown_values_are_dropped() {
+        assert_eq!(sanitize_visibility(Some("public")).as_deref(), Some("public"));
+        assert_eq!(sanitize_visibility(Some("team")).as_deref(), Some("team"));
+        assert_eq!(sanitize_visibility(Some("internal")), None);
+        assert_eq!(sanitize_visibility(None), None);
     }
 }
