@@ -124,15 +124,25 @@ describe('Launcher runtime display', () => {
     await openModelPickerIfClosed();
     return screen.findByTitle(pattern);
   }
+  function confirmReasoningEffortIfStaged() {
+    const effortBtn = document.querySelector<HTMLButtonElement>(
+      '[data-reasoning-column][data-reasoning-staged="true"] button[data-effort="default"]',
+    );
+    if (effortBtn) {
+      fireEvent.click(effortBtn);
+    }
+  }
   async function pickCodexModel() {
     await openModelPickerIfClosed();
     fireEvent.click(await screen.findByRole('button', { name: 'Codex (订阅)' }));
     fireEvent.click(await screen.findByText('Codex One'));
+    confirmReasoningEffortIfStaged();
   }
   async function pickDeepseekModel() {
     await openModelPickerIfClosed();
     const group = screen.queryByText('DeepSeek V4 Pro') ?? (fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek' })), await screen.findByText('DeepSeek V4 Pro'));
     fireEvent.click(group);
+    confirmReasoningEffortIfStaged();
   }
 
   it('L1/L2: a Codex model shows the real executor with a single toast, keeps the saved preference, and returns on an ordinary model', async () => {
@@ -511,6 +521,7 @@ describe('Launcher runtime display', () => {
     await openModelPickerIfClosed();
     fireEvent.click(await screen.findByRole('button', { name: /Antigravity/ }));
     fireEvent.click(await screen.findByText('Gemini 4 Neon'));
+    confirmReasoningEffortIfStaged();
     const agyTrigger = await findRuntimeTriggerInPicker(/Runtime: Antigravity CLI/);
     expect(agyTrigger).toBeInTheDocument();
     expect(agyTrigger.getAttribute('title')).not.toMatch(/Managed Codex/);

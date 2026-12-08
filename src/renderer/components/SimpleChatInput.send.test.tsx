@@ -2062,6 +2062,61 @@ describe('Unified GroupedModelList & Antigravity 4-state minimal degradation', (
     expect(within(rightColumn as HTMLElement).getByText('不可调节')).toBeVisible();
     expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
   });
+
+  it('requires two-step click confirmation for reasoning-capable Antigravity models and keeps one-click for 0-tier Orchestrator', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const user = userEvent.setup();
+    const onBuiltinModelSelect = vi.fn();
+    const onReasoningEffortChange = vi.fn();
+    render(
+      <ToastProvider><ImagePreviewProvider>
+        <SimpleChatInput
+          runtime="builtin"
+          isLoading={false}
+          onSend={vi.fn()}
+          provider={sampleApiProvider}
+          providers={[sampleApiProvider]}
+          availableProviderIds={['anthropic-sub']}
+          activeProviderGroupId="antigravity-cli"
+          selectedModel="gemini-4-neon"
+          onBuiltinModelSelect={onBuiltinModelSelect}
+          onReasoningEffortChange={onReasoningEffortChange}
+          antigravityCatalog={{ readiness: 'ready', models: poc4RawModels }}
+        />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    await user.click(screen.getByTitle('切换模型'));
+    const carbonBtn = await screen.findByTitle('Gemini 4 Carbon');
+
+    // Step 1: click reasoning-capable Gemini 4 Carbon -> locks in right column without committing or closing
+    await user.click(carbonBtn);
+    expect(onBuiltinModelSelect).not.toHaveBeenCalled();
+    expect(onReasoningEffortChange).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+
+    // Step 2: click effort tier -> commits both model and effort, then closes
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    await user.click(within(choices).getByRole('button', { name: /^低/ }));
+    expect(onBuiltinModelSelect).toHaveBeenCalledWith({
+      providerId: 'antigravity-cli',
+      model: 'gemini-4-carbon',
+    });
+    expect(onReasoningEffortChange).toHaveBeenCalledWith('low');
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
+
+    // Reopen and click 0-tier Orchestrator -> commits immediately in one click
+    onBuiltinModelSelect.mockClear();
+    onReasoningEffortChange.mockClear();
+    await user.click(screen.getByTitle('切换模型'));
+    await user.click(await screen.findByTitle('Gemini Pro Orchestrator'));
+    expect(onBuiltinModelSelect).toHaveBeenCalledWith({
+      providerId: 'antigravity-cli',
+      model: 'gemini-pro-orchestrator',
+    });
+    expect(onReasoningEffortChange).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
+  });
 });
 
 describe('Quota card switch-model integration', () => {

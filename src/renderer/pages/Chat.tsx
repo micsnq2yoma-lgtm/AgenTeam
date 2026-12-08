@@ -4436,6 +4436,12 @@ export default function Chat({
     }
   }, [isConnected]);
 
+  // Tracks explicit user reasoning-effort mutations and in-flight model switches so
+  // two-step model + effort confirmation never lets an async model-switch writeback
+  // overwrite the effort chosen in step 2.
+  const effortSelectionSeqRef = useRef(0);
+  const modelSwitchInFlightRef = useRef(0);
+
   // Handle provider/engine change in place (ISS-002 Phase 3A).
   // Updates the current session's `activeTarget` without opening a new tab or
   // interrupting conversation history / IM bindings.
@@ -4491,16 +4497,25 @@ export default function Chat({
           runtime_source: runtimeSourceForRuntimeType(currentRuntime, currentRuntimeSource) ?? null,
           provider_id: providerId,
         });
-        const persisted = await persistTabConfigChange({
-          activeTarget: nextTarget,
-          runtimeModel: nextTarget.modelId,
-          reasoningEffort: nextEffort,
-        });
+        const effortSeq = effortSelectionSeqRef.current;
+        modelSwitchInFlightRef.current += 1;
+        let persisted = false;
+        try {
+          persisted = await persistTabConfigChange({
+            activeTarget: nextTarget,
+            runtimeModel: nextTarget.modelId,
+            reasoningEffort: nextEffort,
+          });
+        } finally {
+          modelSwitchInFlightRef.current -= 1;
+        }
         if (!persisted) return;
         setInPlaceActiveTarget(nextTarget);
         setRuntimeModel(nextTarget.modelId);
         setSelectedModel(nextTarget.modelId);
-        setReasoningEffort(nextEffort);
+        if (effortSelectionSeqRef.current === effortSeq) {
+          setReasoningEffort(nextEffort);
+        }
         providerInitRef.current = true;
         return;
       }
@@ -4708,13 +4723,22 @@ export default function Chat({
       if (guardCronConfigMutation()) return;
       if (runtimeModel === model) return;
       const resetsEffort = currentRuntime === 'antigravity';
-      const persisted = await persistTabConfigChange({
-        runtimeModel: model,
-        ...(resetsEffort ? { reasoningEffort: 'default' } : {}),
-      });
+      const effortSeq = effortSelectionSeqRef.current;
+      modelSwitchInFlightRef.current += 1;
+      let persisted = false;
+      try {
+        persisted = await persistTabConfigChange({
+          runtimeModel: model,
+          ...(resetsEffort ? { reasoningEffort: 'default' } : {}),
+        });
+      } finally {
+        modelSwitchInFlightRef.current -= 1;
+      }
       if (!persisted) return;
       setRuntimeModel(model);
-      if (resetsEffort) setReasoningEffort('default');
+      if (resetsEffort && effortSelectionSeqRef.current === effortSeq) {
+        setReasoningEffort('default');
+      }
     },
     [currentRuntime, runtimeModel, persistTabConfigChange, guardCronConfigMutation],
   );
@@ -4751,7 +4775,8 @@ export default function Chat({
   const handleReasoningEffortChange = useCallback(
     async (effort: string) => {
       if (guardCronConfigMutation()) return;
-      if (reasoningEffort === effort) return;
+      effortSelectionSeqRef.current += 1;
+      if (reasoningEffort === effort && modelSwitchInFlightRef.current === 0) return;
       track('reasoning_effort_switch', {
         source: 'desktop',
         tab_id: tabId,
