@@ -4,7 +4,66 @@ import { normalizeWorkspacePathIdentity } from '../../shared/workspacePath';
 
 export const INTRODUCTION_FILE_PATH = 'INTRODUCTION.md';
 
+export type WelcomeScenario = 'project-execution' | 'advisory' | 'general';
+
 export type IntroductionReader = (relativePath: string) => Promise<string | null>;
+
+const DEFAULT_INTRODUCTION_MARKER = '<!-- agenteam-default-introduction -->';
+const LEGACY_XIAOT_SIGNATURES = [
+  '# 小 T · 与你一同进化的 Agent',
+  '嗨，我是小 T',
+  '多个助理共享',
+  '开启「主动模式」',
+] as const;
+
+/**
+ * Returns true when `content` is empty, the bundled default placeholder,
+ * or a legacy "小 T" template that should seamlessly upgrade to the new
+ * dynamic welcome hero. Any user-authored INTRODUCTION.md returns false.
+ */
+export function isLegacyDefaultIntroduction(content: string | null | undefined): boolean {
+  const trimmed = content?.trim() ?? '';
+  if (!trimmed) return true;
+  if (trimmed.includes(DEFAULT_INTRODUCTION_MARKER)) return true;
+  if (trimmed.startsWith('# Agent 名称') && trimmed.includes('在这里编写使用指南')) return true;
+  if (trimmed.startsWith('# 团队简介') && trimmed.includes('在这里编写团队欢迎语与使用指南')) return true;
+  return LEGACY_XIAOT_SIGNATURES.some((signature) => trimmed.includes(signature));
+}
+
+export function resolveWelcomeScenario({
+  templateId,
+  teamName,
+  employeeName,
+}: {
+  templateId?: string | null;
+  teamName?: string | null;
+  employeeName?: string | null;
+}): WelcomeScenario {
+  const normalizedTemplate = templateId?.trim().toLowerCase() ?? '';
+  if (normalizedTemplate === 'project-execution') return 'project-execution';
+  if (normalizedTemplate === 'advisory-team' || normalizedTemplate === 'advisor') return 'advisory';
+
+  const combined = `${teamName ?? ''} ${employeeName ?? ''}`.toLowerCase();
+  if (
+    combined.includes('项目执行')
+    || combined.includes('项目负责人')
+    || combined.includes('project execution')
+    || combined.includes('project lead')
+  ) {
+    return 'project-execution';
+  }
+  if (
+    combined.includes('顾问')
+    || combined.includes('咨询')
+    || combined.includes('评审')
+    || combined.includes('advisory')
+    || combined.includes('advisor')
+    || combined.includes('consultant')
+  ) {
+    return 'advisory';
+  }
+  return 'general';
+}
 
 export function normalizeIntroductionContent(content: string | null): string | null {
   return content && content.trim() ? content : null;
@@ -20,7 +79,6 @@ export function isIntroductionAbsentError(error: unknown): boolean {
 }
 
 export function shouldShowIntroductionOverlay({
-  content,
   historyMessageCount,
   hasStreamingMessage,
   isSessionLoading,
@@ -28,7 +86,7 @@ export function shouldShowIntroductionOverlay({
   sessionState,
   showStartupOverlay,
 }: {
-  content: string | null;
+  content?: string | null;
   historyMessageCount: number;
   hasStreamingMessage: boolean;
   isSessionLoading: boolean;
@@ -36,8 +94,7 @@ export function shouldShowIntroductionOverlay({
   sessionState: string;
   showStartupOverlay: boolean;
 }): boolean {
-  return Boolean(content)
-    && historyMessageCount === 0
+  return historyMessageCount === 0
     && !hasStreamingMessage
     && !isSessionLoading
     && !isLoading

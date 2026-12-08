@@ -14,6 +14,8 @@ const ALLOWED = new Set([
   'components/ModelVendorIcon.tsx',
   'assets/workspace-icons/avatarArt.tsx',
   'components/launcher/WorkspaceIcon.tsx',
+  // Official AgenTeam brand mark (`assets/brand/agenteam-mark.svg`) with CSS blink layers.
+  'components/AnimatedBrandMark.tsx',
   // Data visualisations, not icons.
   'components/UsageStatsPanel.tsx',
   'components/ContextUsageIndicator.tsx',

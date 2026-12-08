@@ -6559,6 +6559,11 @@ export default function Chat({
     return out;
   }, [currentAgent, agentStatuses, t]);
 
+  const handleSelectWelcomePrompt = useCallback((prompt: string) => {
+    chatInputRef.current?.setValue(prompt);
+    chatInputRef.current?.focus();
+  }, []);
+
   const showIntroductionOverlay = shouldShowIntroductionOverlay({
     content: introductionContent,
     historyMessageCount: historyMessages.length,
@@ -7193,10 +7198,16 @@ export default function Chat({
                   bottomSpacerPx={inputOverlayHeight}
                 />
 
-                {/* Introduction overlay — shown in empty sessions when INTRODUCTION.md exists */}
-                {showIntroductionOverlay && introductionContent && (
+                {/* Introduction overlay — centered animated welcome hero or custom INTRODUCTION.md */}
+                {showIntroductionOverlay && (
                   <Suspense fallback={null}>
-                    <LazyIntroductionOverlay content={introductionContent} />
+                    <LazyIntroductionOverlay
+                      content={introductionContent}
+                      teamName={currentProject?.displayName?.trim() || currentProject?.name || currentAgent?.name}
+                      employeeName={activeEmployee?.name}
+                      templateId={currentProject?.templateId}
+                      onSelectPrompt={handleSelectWelcomePrompt}
+                    />
                   </Suspense>
                 )}
 
