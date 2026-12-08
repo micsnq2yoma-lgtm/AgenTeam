@@ -48,6 +48,7 @@ export interface OrgPluginsSectionProps {
   onTogglePlugin?: (plugin: UnifiedPluginView, enabled: boolean) => void | Promise<void>;
   onPluginCatalogChanged?: () => void;
   onOrgPluginCountChange?: (count: number | null) => void;
+  onOrgSkillNamesChange?: (names: ReadonlySet<string>) => void;
 }
 
 const TEAM_KNOWN_ERRORS = new Set([
@@ -176,6 +177,7 @@ export function OrgPluginsSection({
   onTogglePlugin,
   onPluginCatalogChanged,
   onOrgPluginCountChange,
+  onOrgSkillNamesChange,
 }: OrgPluginsSectionProps) {
   const { t } = useTranslation('settings');
   const toast = useToast();
@@ -201,7 +203,11 @@ export function OrgPluginsSection({
   const skillsRevisionRef = useRef(0);
   const forceSyncNextTeamEffectRef = useRef(false);
   const orgCountCallbackRef = useRef(onOrgPluginCountChange);
-  orgCountCallbackRef.current = onOrgPluginCountChange;
+  const orgSkillNamesCallbackRef = useRef(onOrgSkillNamesChange);
+  useEffect(() => {
+    orgCountCallbackRef.current = onOrgPluginCountChange;
+    orgSkillNamesCallbackRef.current = onOrgSkillNamesChange;
+  }, [onOrgPluginCountChange, onOrgSkillNamesChange]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -318,10 +324,12 @@ export function OrgPluginsSection({
   useEffect(() => {
     if (!isSignedIn || teams.length === 0) {
       orgCountCallbackRef.current?.(null);
+      orgSkillNamesCallbackRef.current?.(new Set());
       return;
     }
     orgCountCallbackRef.current?.(orgItems.length);
-  }, [isSignedIn, orgItems.length, teams.length]);
+    orgSkillNamesCallbackRef.current?.(new Set(orgItems.map((item) => item.skill.name)));
+  }, [isSignedIn, orgItems, teams.length]);
 
   const countsByTeamId = useMemo(() => {
     const counts = new Map<string, number>();
