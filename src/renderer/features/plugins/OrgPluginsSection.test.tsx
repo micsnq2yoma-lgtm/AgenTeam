@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -354,5 +354,86 @@ describe('OrgPluginsSection', () => {
     );
     expect(screen.getByText('内部发版巡检包')).toBeInTheDocument();
     expect(screen.queryByText('术前评估助手')).not.toBeInTheDocument();
+  });
+
+  it('renders displayName and safe iconUrl with fallback on load error, rejects unsafe schemes, and searches by displayName', async () => {
+    const user = userEvent.setup();
+    const richCatalog: HubSkillsState = {
+      trustedKeys: true,
+      checkedAt: 1_700_000_000_000,
+      lastError: null,
+      skills: [
+        {
+          name: 'eentmzk-pbs',
+          displayName: '麻醉科排班系统',
+          description: '排班查询与值班提醒',
+          iconUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          policy: 'optional',
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+          teamId: 'team-eent',
+        },
+        {
+          name: 'unsafe-icon-skill',
+          displayName: '非法图标测试',
+          description: 'desc',
+          iconUrl: 'javascript:alert(1)',
+          policy: 'optional',
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+          teamId: 'team-eent',
+        },
+        {
+          name: 'legacy-slug-skill',
+          description: 'no displayName or iconUrl',
+          policy: 'optional',
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+          teamId: 'team-eent',
+        },
+      ] as OrgHubSkill[],
+    };
+
+    mocks.getHubAccountStatus.mockResolvedValue(SIGNED_IN_MULTI_TEAMS);
+    mocks.getHubSkillsState.mockResolvedValue(richCatalog);
+    mocks.installHubSkill.mockResolvedValue(richCatalog);
+
+    const { rerender } = render(<OrgPluginsSection />);
+
+    // 1. displayName is rendered instead of slug, and safe iconUrl renders an <img>
+    expect(await screen.findByText('麻醉科排班系统')).toBeInTheDocument();
+    const pbsCard = document.querySelector('[data-org-plugin-card="eentmzk-pbs"]') as HTMLElement;
+    const pbsImg = within(pbsCard).getByRole('img', { name: '麻醉科排班系统' });
+    expect(pbsImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
+
+    // Clicking Get still invokes installHubSkill with canonical slug name
+    await user.click(screen.getByRole('button', { name: '获取 麻醉科排班系统' }));
+    await waitFor(() => expect(mocks.installHubSkill).toHaveBeenCalledWith('eentmzk-pbs'));
+
+    // 2. Image error falls back cleanly to initial letter badge
+    fireEvent.error(pbsImg);
+    expect(within(pbsCard).queryByRole('img')).toBeNull();
+    expect(pbsCard.querySelector('[data-org-plugin-badge="eentmzk-pbs"]')).toHaveTextContent('麻');
+
+    // 3. Unsafe javascript: scheme is ignored and falls back to initial letter badge
+    const unsafeCard = document.querySelector('[data-org-plugin-card="unsafe-icon-skill"]') as HTMLElement;
+    expect(within(unsafeCard).queryByRole('img')).toBeNull();
+    expect(unsafeCard.querySelector('[data-org-plugin-badge="unsafe-icon-skill"]')).toHaveTextContent('非');
+
+    // 4. Legacy entry without displayName/iconUrl stays backward-compatible
+    const legacyCard = document.querySelector('[data-org-plugin-card="legacy-slug-skill"]') as HTMLElement;
+    expect(within(legacyCard).getByText('legacy-slug-skill')).toBeInTheDocument();
+    expect(legacyCard.querySelector('[data-org-plugin-badge="legacy-slug-skill"]')).toHaveTextContent('L');
+
+    // 5. Search matches displayName
+    rerender(<OrgPluginsSection searchQuery="麻醉科排班" />);
+    expect(screen.getByText('麻醉科排班系统')).toBeInTheDocument();
+    expect(screen.queryByText('legacy-slug-skill')).not.toBeInTheDocument();
   });
 });

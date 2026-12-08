@@ -29,6 +29,7 @@ use super::types::HubAccountError;
 
 /// Matches Hub's compressed bundle cap.
 const MAX_BUNDLE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_ICON_URL_BYTES: usize = 96 * 1024;
 const SIGNED_TAG: &str = "agenteam-skill-bundle-v1";
 const RECORD_SCHEMA_VERSION: u32 = 1;
 
@@ -56,7 +57,11 @@ pub struct WireSkillVersion {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct WireCatalogEntry {
     pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub description: String,
+    #[serde(default, alias = "icon_data_url")]
+    pub icon_url: Option<String>,
     pub policy: String,
     pub current: WireSkillVersion,
 }
@@ -85,13 +90,45 @@ pub enum HubSkillStatus {
 #[serde(rename_all = "camelCase")]
 pub struct HubSkillView {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     pub policy: String,
     pub current_version: Option<String>,
     pub installed_version: Option<String>,
     pub status: HubSkillStatus,
     /// Last install error code for this Skill, if any.
     pub error: Option<String>,
+}
+
+fn sanitize_display_name(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn sanitize_icon_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    if trimmed.len() > MAX_ICON_URL_BYTES {
+        return None;
+    }
+    const ALLOWED_PREFIXES: &[&str] = &[
+        "https://",
+        "data:image/png;base64,",
+        "data:image/svg+xml;base64,",
+        "data:image/webp;base64,",
+        "data:image/jpeg;base64,",
+    ];
+    if ALLOWED_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -393,7 +430,9 @@ impl HubSkills {
             };
             skills.push(HubSkillView {
                 name: entry.name.clone(),
+                display_name: sanitize_display_name(entry.display_name.as_deref()),
                 description: entry.description.clone(),
+                icon_url: sanitize_icon_url(entry.icon_url.as_deref()),
                 policy: entry.policy.clone(),
                 current_version: Some(entry.current.version.clone()),
                 installed_version: installed.map(|r| r.version.clone()),
@@ -406,7 +445,9 @@ impl HubSkills {
                 if !catalog.iter().any(|e| &e.name == name) {
                     skills.push(HubSkillView {
                         name: name.clone(),
+                        display_name: None,
                         description: String::new(),
+                        icon_url: None,
                         policy: String::new(),
                         current_version: None,
                         installed_version: Some(r.version.clone()),
@@ -601,5 +642,118 @@ impl HubSkills {
         {
             crate::ulog_info!("[hub-skills] install report failed code={}", e.code);
         }
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+
+    #[test]
+    fn wire_catalog_entry_deserializes_display_name_and_icon_url_and_alias() {
+        let with_icon_url: WireCatalogEntry = serde_json::from_value(serde_json::json!({
+            "name": "eentmzk-pbs",
+            "display_name": "麻醉科排班系统",
+            "description": "排班查询",
+            "icon_url": "https://api.agenteamhub.com/assets/pbs.png",
+            "policy": "optional",
+            "current": {
+                "version": "1.0.0",
+                "sha256": "abc",
+                "size": 123,
+                "signature": "sig",
+                "key_id": "k1"
+            }
+        }))
+        .expect("deserialize with icon_url");
+        assert_eq!(with_icon_url.display_name.as_deref(), Some("麻醉科排班系统"));
+        assert_eq!(
+            with_icon_url.icon_url.as_deref(),
+            Some("https://api.agenteamhub.com/assets/pbs.png")
+        );
+
+        let with_alias: WireCatalogEntry = serde_json::from_value(serde_json::json!({
+            "name": "eentmzk-pbs",
+            "description": "排班查询",
+            "icon_data_url": "data:image/png;base64,AAAA",
+            "policy": "optional",
+            "current": {
+                "version": "1.0.0",
+                "sha256": "abc",
+                "size": 123,
+                "signature": "sig",
+                "key_id": "k1"
+            }
+        }))
+        .expect("deserialize with icon_data_url alias");
+        assert_eq!(with_alias.display_name, None);
+        assert_eq!(
+            with_alias.icon_url.as_deref(),
+            Some("data:image/png;base64,AAAA")
+        );
+
+        let legacy: WireCatalogEntry = serde_json::from_value(serde_json::json!({
+            "name": "legacy-skill",
+            "description": "legacy",
+            "policy": "optional",
+            "current": {
+                "version": "1.0.0",
+                "sha256": "abc",
+                "size": 123,
+                "signature": "sig",
+                "key_id": "k1"
+            }
+        }))
+        .expect("deserialize legacy without optional fields");
+        assert_eq!(legacy.display_name, None);
+        assert_eq!(legacy.icon_url, None);
+    }
+
+    #[test]
+    fn sanitize_icon_url_allows_safe_schemes_and_rejects_unsafe_or_oversized() {
+        assert_eq!(
+            sanitize_icon_url(Some("  https://cdn.example.com/logo.png  ")).as_deref(),
+            Some("https://cdn.example.com/logo.png")
+        );
+        assert!(sanitize_icon_url(Some("data:image/png;base64,AAAA")).is_some());
+        assert!(sanitize_icon_url(Some("data:image/svg+xml;base64,PHN2Zz4=")).is_some());
+        assert!(sanitize_icon_url(Some("data:image/webp;base64,AAAA")).is_some());
+        assert!(sanitize_icon_url(Some("data:image/jpeg;base64,AAAA")).is_some());
+
+        assert_eq!(sanitize_icon_url(Some("javascript:alert(1)")), None);
+        assert_eq!(sanitize_icon_url(Some("http://insecure.example.com/a.png")), None);
+        assert_eq!(sanitize_icon_url(Some("data:text/html;base64,PGgxPg==")), None);
+        assert_eq!(sanitize_icon_url(Some("data:image/svg+xml,<svg/>")), None);
+        assert_eq!(sanitize_icon_url(Some("   ")), None);
+
+        let oversized = format!("data:image/png;base64,{}", "A".repeat(MAX_ICON_URL_BYTES));
+        assert_eq!(sanitize_icon_url(Some(&oversized)), None);
+    }
+
+    #[test]
+    fn hub_skill_view_serializes_camel_case_and_omits_none_fields() {
+        let full = HubSkillView {
+            name: "eentmzk-pbs".to_string(),
+            display_name: Some("麻醉科排班系统".to_string()),
+            description: "desc".to_string(),
+            icon_url: Some("https://cdn.example.com/logo.png".to_string()),
+            policy: "optional".to_string(),
+            current_version: Some("1.0.0".to_string()),
+            installed_version: None,
+            status: HubSkillStatus::NotInstalled,
+            error: None,
+        };
+        let full_json = serde_json::to_value(&full).expect("serialize full view");
+        assert_eq!(full_json["displayName"], "麻醉科排班系统");
+        assert_eq!(full_json["iconUrl"], "https://cdn.example.com/logo.png");
+
+        let minimal = HubSkillView {
+            display_name: None,
+            icon_url: None,
+            ..full
+        };
+        let minimal_json = serde_json::to_value(&minimal).expect("serialize minimal view");
+        assert!(minimal_json.get("displayName").is_none());
+        assert!(minimal_json.get("iconUrl").is_none());
     }
 }

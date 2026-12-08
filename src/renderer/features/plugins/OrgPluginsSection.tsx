@@ -143,6 +143,25 @@ export function filterOrgExclusiveSkills(
   return results;
 }
 
+const MAX_ICON_URL_LENGTH = 96 * 1024;
+const SAFE_ICON_URL_PREFIXES = [
+  'https://',
+  'data:image/png;base64,',
+  'data:image/svg+xml;base64,',
+  'data:image/webp;base64,',
+  'data:image/jpeg;base64,',
+] as const;
+
+export function getHubSkillTitle(skill: Pick<HubSkill, 'name' | 'displayName'>): string {
+  return skill.displayName?.trim() || skill.name;
+}
+
+export function sanitizeHubSkillIconUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed.length > MAX_ICON_URL_LENGTH) return null;
+  return SAFE_ICON_URL_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ? trimmed : null;
+}
+
 function getBadgeChar(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return 'P';
@@ -176,6 +195,7 @@ export function OrgPluginsSection({
   const [showInlineJoin, setShowInlineJoin] = useState(false);
   const [installingSkill, setInstallingSkill] = useState<string | null>(null);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [failedIconKeys, setFailedIconKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const mountedRef = useRef(true);
   const skillsRevisionRef = useRef(0);
@@ -320,6 +340,7 @@ export function OrgPluginsSection({
       if (selectedTeamId !== 'all' && item.teamId !== selectedTeamId) return false;
       if (!normalizedQuery) return true;
       return (
+        (item.skill.displayName?.toLowerCase().includes(normalizedQuery) ?? false) ||
         item.skill.name.toLowerCase().includes(normalizedQuery) ||
         item.skill.description.toLowerCase().includes(normalizedQuery) ||
         (item.teamName?.toLowerCase().includes(normalizedQuery) ?? false)
@@ -665,6 +686,10 @@ export function OrgPluginsSection({
               .join(' · ');
             const isInstallingThis = installingSkill === skill.name;
             const switchBusy = localPlugin ? Boolean(busyIds?.has(localPlugin.id)) : false;
+            const title = getHubSkillTitle(skill);
+            const safeIconUrl = sanitizeHubSkillIconUrl(skill.iconUrl);
+            const iconKey = safeIconUrl ? `${skill.name}::${safeIconUrl}` : '';
+            const showIconImage = Boolean(safeIconUrl && !failedIconKeys.has(iconKey));
 
             return (
               <div
@@ -672,16 +697,39 @@ export function OrgPluginsSection({
                 data-org-plugin-card={skill.name}
                 className="flex items-center gap-3.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4 py-3.5 transition-shadow hover:shadow-sm"
               >
-                <div
-                  aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-warm-subtle)] text-sm font-semibold text-[var(--accent)]"
-                >
-                  {getBadgeChar(skill.name)}
-                </div>
+                {showIconImage && safeIconUrl ? (
+                  <div
+                    data-org-plugin-icon={skill.name}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--paper)] p-1.5"
+                  >
+                    <img
+                      src={safeIconUrl}
+                      alt={title}
+                      draggable={false}
+                      className="h-full w-full object-contain"
+                      onError={() => {
+                        setFailedIconKeys((prev) => {
+                          if (prev.has(iconKey)) return prev;
+                          const next = new Set(prev);
+                          next.add(iconKey);
+                          return next;
+                        });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    aria-hidden="true"
+                    data-org-plugin-badge={skill.name}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-warm-subtle)] text-sm font-semibold text-[var(--accent)]"
+                  >
+                    {getBadgeChar(title)}
+                  </div>
+                )}
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{skill.name}</h3>
+                    <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
                     {teamName && (
                       <span className="shrink-0 rounded-md bg-[var(--accent-warm-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--accent)]">
                         {teamName}
@@ -706,7 +754,7 @@ export function OrgPluginsSection({
                     <button
                       type="button"
                       disabled={installingSkill !== null || skillsState?.trustedKeys === false}
-                      aria-label={t('plugins.hub.org.getNamed', { name: skill.name })}
+                      aria-label={t('plugins.hub.org.getNamed', { name: title })}
                       onClick={() => void handleInstallOrUpdate(skill.name)}
                       className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-warm-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -720,7 +768,7 @@ export function OrgPluginsSection({
                     <button
                       type="button"
                       disabled={installingSkill !== null || skillsState?.trustedKeys === false}
-                      aria-label={t('plugins.hub.org.updateNamed', { name: skill.name })}
+                      aria-label={t('plugins.hub.org.updateNamed', { name: title })}
                       onClick={() => void handleInstallOrUpdate(skill.name)}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-3 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper-inset)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -736,7 +784,7 @@ export function OrgPluginsSection({
                     <PluginSwitch
                       checked={localPlugin.enabled}
                       disabled={switchBusy}
-                      ariaLabel={t('plugins.hub.org.toggleAria', { name: skill.name })}
+                      ariaLabel={t('plugins.hub.org.toggleAria', { name: title })}
                       onChange={(next) => void onTogglePlugin(localPlugin, next)}
                     />
                   )}

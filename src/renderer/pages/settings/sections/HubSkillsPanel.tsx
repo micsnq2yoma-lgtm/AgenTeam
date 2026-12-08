@@ -11,6 +11,10 @@ import {
   type HubSkill,
   type HubSkillsState,
 } from '@/config/services/hubAccountService';
+import {
+  getHubSkillTitle,
+  sanitizeHubSkillIconUrl,
+} from '@/features/plugins/OrgPluginsSection';
 import { listenWithCleanup } from '@/utils/tauriListen';
 
 const SKILL_ERRORS = new Set([
@@ -33,6 +37,7 @@ export function HubSkillsPanel({
   const toast = useToast();
   const [state, setState] = useState<HubSkillsState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [failedIconKeys, setFailedIconKeys] = useState<ReadonlySet<string>>(() => new Set());
   const revision = useRef(0);
 
   useEffect(() => {
@@ -128,34 +133,58 @@ export function HubSkillsPanel({
         <ul className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-4">
           {state.skills.map((skill) => {
             const action = actionFor(skill);
+            const title = getHubSkillTitle(skill);
+            const safeIconUrl = sanitizeHubSkillIconUrl(skill.iconUrl);
+            const iconKey = safeIconUrl ? `${skill.name}::${safeIconUrl}` : '';
+            const showIcon = Boolean(safeIconUrl && !failedIconKeys.has(iconKey));
             return (
               <li key={skill.name} className="flex items-start justify-between gap-3 py-3" data-skill={skill.name}>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-[var(--ink)]">
-                    {skill.name}
-                    {skill.policy && (
-                      <span className="ml-2 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
-                        {t(`hubAccount.skills.policy.${skill.policy}`, { defaultValue: skill.policy })}
-                      </span>
-                    )}
-                  </p>
-                  {skill.description && (
-                    <p className="mt-0.5 line-clamp-2 text-xs text-[var(--ink-muted)]">{skill.description}</p>
+                <div className="flex min-w-0 items-start gap-2.5">
+                  {showIcon && safeIconUrl && (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper)] p-1">
+                      <img
+                        src={safeIconUrl}
+                        alt={title}
+                        draggable={false}
+                        className="h-full w-full object-contain"
+                        onError={() => {
+                          setFailedIconKeys((prev) => {
+                            if (prev.has(iconKey)) return prev;
+                            const next = new Set(prev);
+                            next.add(iconKey);
+                            return next;
+                          });
+                        }}
+                      />
+                    </div>
                   )}
-                  <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-                    {t(`hubAccount.skills.status.${skill.status}`, {
-                      installed: skill.installedVersion ?? '',
-                      current: skill.currentVersion ?? '',
-                    })}
-                  </p>
-                  {skill.error && <p className="mt-1 text-xs text-[var(--ink-muted)]">{errorText(skill.error)}</p>}
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--ink)]">
+                      {title}
+                      {skill.policy && (
+                        <span className="ml-2 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs text-[var(--ink-muted)]">
+                          {t(`hubAccount.skills.policy.${skill.policy}`, { defaultValue: skill.policy })}
+                        </span>
+                      )}
+                    </p>
+                    {skill.description && (
+                      <p className="mt-0.5 line-clamp-2 text-xs text-[var(--ink-muted)]">{skill.description}</p>
+                    )}
+                    <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                      {t(`hubAccount.skills.status.${skill.status}`, {
+                        installed: skill.installedVersion ?? '',
+                        current: skill.currentVersion ?? '',
+                      })}
+                    </p>
+                    {skill.error && <p className="mt-1 text-xs text-[var(--ink-muted)]">{errorText(skill.error)}</p>}
+                  </div>
                 </div>
                 {action && (
                   <button
                     type="button"
                     onClick={() => void act(skill.name, () => installHubSkill(skill.name), true)}
                     disabled={busy !== null || !state.trustedKeys}
-                    aria-label={t(`hubAccount.skills.${action}Named`, { name: skill.name })}
+                    aria-label={t(`hubAccount.skills.${action}Named`, { name: title })}
                     className="shrink-0 rounded-lg border border-[var(--line)] px-3 py-1.5 text-sm text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)] disabled:opacity-50"
                   >
                     {busy === skill.name ? t('hubAccount.skills.installing') : t(`hubAccount.skills.${action}`)}

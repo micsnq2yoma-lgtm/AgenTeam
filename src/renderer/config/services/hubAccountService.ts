@@ -107,7 +107,9 @@ export type HubSkillStatus = 'installed' | 'updateAvailable' | 'notInstalled' | 
 
 export interface HubSkill {
   name: string;
+  displayName?: string;
   description: string;
+  iconUrl?: string;
   /** required | recommended | optional (empty for Skills no longer in the catalog). */
   policy: string;
   currentVersion: string | null;
