@@ -5,8 +5,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:GIT
 }
 
 $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-$release = Invoke-RestMethod 'https://api.github.com/repos/micsnq2yoma-lgtm/AgenTeam/releases/latest'
-if ($release.tag_name -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Invalid public version' }
+$feedUrl = if ($env:AGENTEAM_RELEASE_FEED_URL) { $env:AGENTEAM_RELEASE_FEED_URL } else { 'https://download.agenteamhub.com/releases/latest.json' }
+$feed = Invoke-RestMethod -Uri $feedUrl
+if ($feed.version -notmatch '^(\d+\.\d+\.\d+)$') { throw "Invalid public version in release feed: $($feed.version)" }
 $baseline = $Matches[1]
 if ([version]$baseline -eq [version]$version) {
     Write-Host "Latest already points to $version. Clean-install coverage applies."
@@ -15,15 +16,25 @@ if ([version]$baseline -eq [version]$version) {
 if ([version]$baseline -gt [version]$version) { throw "Cannot upgrade $baseline to $version" }
 
 $baselineName = "AgenTeam_${baseline}_x64-setup.exe"
-$asset = @($release.assets | Where-Object name -eq $baselineName)
-if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:([a-fA-F0-9]{64})$') {
-    throw 'Missing official Windows release asset or SHA-256'
+$winPlatform = $feed.platforms.'windows-x86_64'
+if (!$winPlatform -or !$winPlatform.url -or $winPlatform.url -notmatch '^https://' -or !$winPlatform.url.EndsWith("/$baselineName")) {
+    throw 'Missing official Windows release URL in latest.json'
 }
-$expectedHash = $Matches[1]
 $oldPackage = Join-Path $env:RUNNER_TEMP $baselineName
-$url = "https://github.com/micsnq2yoma-lgtm/AgenTeam/releases/download/v$baseline/$baselineName"
-Invoke-WebRequest -Uri $url -OutFile $oldPackage
-if ((Get-FileHash -LiteralPath $oldPackage).Hash -ne $expectedHash) { throw 'Baseline installer SHA-256 mismatch' }
+Invoke-WebRequest -Uri $winPlatform.url -OutFile $oldPackage
+if ($winPlatform.signature) {
+    $tauriConfig = Get-Content -Raw -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+    $sigPath = "$oldPackage.sig"
+    [System.IO.File]::WriteAllText($sigPath, $winPlatform.signature, [System.Text.UTF8Encoding]::new($false))
+    $verifyScript = @"
+import { readFile } from 'node:fs/promises';
+import { verifyInstaller } from './scripts/agenteam-release.mjs';
+const sig = await readFile(process.argv[1], 'utf8');
+await verifyInstaller(process.argv[2], sig, process.argv[3]);
+"@
+    & node --input-type=module -e $verifyScript $sigPath $oldPackage $tauriConfig.plugins.updater.pubkey
+    if ($LASTEXITCODE -ne 0) { throw 'Baseline installer signature verification failed' }
+}
 
 $target = Join-Path $env:RUNNER_TEMP 'AgenTeam-Upgrade'
 function Install-AndCheckVersion($package, $expected) {
