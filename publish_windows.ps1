@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Directory)
+param(
+    [Parameter(Mandatory)][string]$Directory,
+    [string]$BaseUrl = 'https://download.agenteamhub.com/releases'
+)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $directoryPath = (Resolve-Path -LiteralPath $Directory).Path
@@ -26,6 +29,6 @@ try {
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $previousPassword
     $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $previousPath
 }
-& node (Join-Path $root 'scripts/agenteam-release.mjs') $directoryPath
+& node (Join-Path $root 'scripts/agenteam-release.mjs') $directoryPath --base-url $BaseUrl
 if ($LASTEXITCODE -ne 0) { throw 'Release verification failed' }
 Write-Host "Verified candidate and release metadata in $directoryPath"

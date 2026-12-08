@@ -6,7 +6,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..');
 const config = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
-const repository = 'https://github.com/micsnq2yoma-lgtm/AgenTeam';
+export const DEFAULT_RELEASE_BASE_URL = 'https://download.agenteamhub.com/releases';
+
+function normalizeBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl ?? '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^\s]+$/.test(trimmed)) {
+    throw new Error(`Invalid release base URL: ${rawUrl}`);
+  }
+  return trimmed;
+}
 
 async function digest(path, algorithm) {
   const hash = createHash(algorithm);
@@ -39,19 +47,23 @@ export async function verifyInstaller(path, wrappedSignature, wrappedKey) {
   }
 }
 
-export async function prepareRelease(directory) {
+export async function prepareRelease(directory, options = {}) {
   const { version, productName, plugins } = config;
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  const expectedEndpoint = `${DEFAULT_RELEASE_BASE_URL}/latest.json`;
   if (productName !== 'AgenTeam' || pkg.version !== version || !/^\d+\.\d+\.\d+$/.test(version)
-    || plugins.updater.endpoints[0] !== repository + '/releases/latest/download/latest.json') {
+    || plugins.updater.endpoints[0] !== expectedEndpoint) {
     throw new Error('Inconsistent release configuration');
   }
+  const baseUrl = normalizeBaseUrl(
+    options.baseUrl ?? process.env.AGENTEAM_RELEASE_BASE_URL ?? DEFAULT_RELEASE_BASE_URL,
+  );
   const name = `AgenTeam_${version}_x64-setup.exe`;
   const path = join(directory, name);
   const signature = (await readFile(path + '.sig', 'utf8')).trim();
   await verifyInstaller(path, signature, plugins.updater.pubkey);
   const manifest = { version, platforms: { 'windows-x86_64': {
-    signature, url: `${repository}/releases/download/v${version}/${name}`,
+    signature, url: `${baseUrl}/v${version}/${name}`,
   } } };
   const feed = join(directory, 'latest.json');
   await writeFile(feed, JSON.stringify(manifest, null, 2) + '\n');
@@ -62,7 +74,28 @@ export async function prepareRelease(directory) {
   await writeFile(join(directory, 'SHA256SUMS'), sums.join('\n') + '\n');
 }
 
+function parseCliArgs(argv) {
+  let directory = null;
+  let baseUrl;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--base-url') {
+      baseUrl = argv[index + 1];
+      index += 1;
+      if (!baseUrl) throw new Error('Missing value for --base-url');
+    } else if (!arg.startsWith('--') && !directory) {
+      directory = arg;
+    } else {
+      throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--base-url <url>]');
+    }
+  }
+  if (!directory) {
+    throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory> [--base-url <url>]');
+  }
+  return { directory, baseUrl };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 3) throw new Error('Usage: node scripts/agenteam-release.mjs <signed-installer-directory>');
-  await prepareRelease(resolve(process.argv[2]));
+  const { directory, baseUrl } = parseCliArgs(process.argv.slice(2));
+  await prepareRelease(resolve(directory), baseUrl ? { baseUrl } : {});
 }
