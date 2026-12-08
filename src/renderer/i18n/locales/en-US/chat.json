@@ -1312,6 +1312,8 @@
     "title": "Outline",
     "railLabel": "Conversation outline",
     "jumpTop": "↑ Top",
-    "jumpLatest": "↓ Latest"
+    "jumpLatest": "↓ Latest",
+    "loadingOlder": "Loading earlier...",
+    "retryOlder": "Load failed, retry"
   }
 }

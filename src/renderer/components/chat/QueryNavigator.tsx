@@ -5,6 +5,7 @@
 
 import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { RefreshIcon } from '@/components/icons';
 import type { Message } from '../../types/chat';
 import { parseLeadingSystemReminder } from '../../../shared/systemReminder';
 
@@ -12,9 +13,14 @@ import { parseLeadingSystemReminder } from '../../../shared/systemReminder';
 const MIN_QUERIES = 3;
 /** Compact resting tick cluster cap so 50+ turn chats stay visually tight */
 const MAX_COMPACT_TICKS = 16;
+/** Maximum visible rows in the expanded outline list; additional rows scroll */
+const MAX_EXPANDED_VISIBLE_ROWS = 16;
 const EXPANDED_ROW_HEIGHT = 30;
 const EXPANDED_ROW_GAP = 2;
 const EXPANDED_ROW_STRIDE = EXPANDED_ROW_HEIGHT + EXPANDED_ROW_GAP;
+const EXPANDED_LIST_VERTICAL_PADDING = 8; // py-1 (4px top + 4px bottom)
+const MAX_EXPANDED_LIST_HEIGHT =
+  MAX_EXPANDED_VISIBLE_ROWS * EXPANDED_ROW_STRIDE - EXPANDED_ROW_GAP + EXPANDED_LIST_VERTICAL_PADDING;
 
 interface QueryNavigatorProps {
   messages: readonly Message[];
@@ -22,6 +28,14 @@ interface QueryNavigatorProps {
   pauseAutoScroll: () => void;
   /** Virtuoso-aware navigation: scrolls to message by ID even if virtualized (not in DOM) */
   onNavigateToQuery?: (messageId: string) => void;
+  /** Current session ID — resets per-session scroll compensation & pending jump state */
+  sessionId?: string | null;
+  /** True when earlier message pages exist on disk and have not yet been loaded */
+  hasMoreBefore?: boolean;
+  /** True when the last older-page fetch failed */
+  olderPageFailed?: boolean;
+  /** Load the next older page of messages into the session history */
+  onLoadOlder?: () => Promise<void> | void;
 }
 
 /** Extract plain text preview from message content */
@@ -81,6 +95,10 @@ const QueryNavigator = memo(function QueryNavigator({
   scrollContainerRef,
   pauseAutoScroll,
   onNavigateToQuery,
+  sessionId,
+  hasMoreBefore = false,
+  olderPageFailed = false,
+  onLoadOlder,
 }: QueryNavigatorProps) {
   const { t } = useTranslation('chat');
   const [isExpanded, setIsExpanded] = useState(false);
@@ -89,12 +107,13 @@ const QueryNavigator = memo(function QueryNavigator({
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState({
     top: 0,
-    height: 340,
+    height: MAX_EXPANDED_LIST_HEIGHT,
     row: EXPANDED_ROW_HEIGHT,
     stride: EXPANDED_ROW_STRIDE,
   });
 
   const listRef = useRef<HTMLDivElement>(null);
+  const pendingJumpTopRef = useRef(false);
 
   const selectQueries = useMemo(() => createQuerySelector(), []);
   const queries = useMemo(() => selectQueries(messages), [messages, selectQueries]);
@@ -102,10 +121,17 @@ const QueryNavigator = memo(function QueryNavigator({
   // Clamp indices to valid range (handles session switch, query list shrink)
   const queryIndices = useMemo(() => new Map(queries.map((q, i) => [q.id, i])), [queries]);
   const activeIndex = activeId ? queryIndices.get(activeId) ?? -1 : -1;
+  const activeIndexRef = useRef(activeIndex);
+  useLayoutEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
   const focusedIndex = focusedId ? queryIndices.get(focusedId) ?? -1 : -1;
   const pointedId = hoveredId ?? focusedId;
   const pointedIndex = pointedId ? queryIndices.get(pointedId) ?? -1 : -1;
-  const hasRail = queries.length >= MIN_QUERIES;
+  const hasRail = queries.length >= MIN_QUERIES || (queries.length > 0 && hasMoreBefore);
+  const isLoadingOlder = isExpanded && hasMoreBefore && !olderPageFailed && Boolean(onLoadOlder);
+  const oldestMessageId = messages[0]?.id ?? null;
+  const messageCount = messages.length;
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -114,7 +140,7 @@ const QueryNavigator = memo(function QueryNavigator({
       const row = list.querySelector<HTMLElement>('button[data-query-index]')?.getBoundingClientRect().height || EXPANDED_ROW_HEIGHT;
       setViewport({
         top: list.scrollTop,
-        height: list.clientHeight || 340,
+        height: list.clientHeight || MAX_EXPANDED_LIST_HEIGHT,
         row,
         stride: row + EXPANDED_ROW_GAP,
       });
@@ -127,6 +153,72 @@ const QueryNavigator = memo(function QueryNavigator({
     return () => observer?.disconnect();
   }, [hasRail, isExpanded]);
 
+  // Preserve the expanded list's scroll anchor when older queries are prepended at the top.
+  const prevQueryHeadRef = useRef<{
+    sessionId: string | null | undefined;
+    firstId: string | null;
+    count: number;
+  }>({
+    sessionId,
+    firstId: queries[0]?.id ?? null,
+    count: queries.length,
+  });
+
+  useLayoutEffect(() => {
+    const prev = prevQueryHeadRef.current;
+    const nextFirstId = queries[0]?.id ?? null;
+    const list = listRef.current;
+
+    if (
+      isExpanded &&
+      list &&
+      prev.sessionId === sessionId &&
+      prev.firstId &&
+      prev.firstId !== nextFirstId &&
+      queries.length > prev.count
+    ) {
+      const shiftedIndex = queryIndices.get(prev.firstId);
+      if (shiftedIndex !== undefined && shiftedIndex > 0) {
+        const nextTop = list.scrollTop + shiftedIndex * viewport.stride;
+        list.scrollTop = nextTop;
+        setViewport(previous => (previous.top === nextTop ? previous : { ...previous, top: nextTop }));
+      }
+    }
+
+    prevQueryHeadRef.current = {
+      sessionId,
+      firstId: nextFirstId,
+      count: queries.length,
+    };
+  }, [isExpanded, queries, queryIndices, sessionId, viewport.stride]);
+
+  // Automatically load all earlier history pages while the outline card is expanded.
+  // Re-runs only when the earliest loaded message / message count actually advances,
+  // so each page commits + restores the main scroll anchor cleanly without tight loops.
+  useEffect(() => {
+    if (!isExpanded || !hasMoreBefore || olderPageFailed || !onLoadOlder) return;
+    void onLoadOlder();
+  }, [
+    isExpanded,
+    hasMoreBefore,
+    olderPageFailed,
+    onLoadOlder,
+    sessionId,
+    oldestMessageId,
+    messageCount,
+  ]);
+
+  // Reset pending top-jump on session switch or fetch failure.
+  useEffect(() => {
+    pendingJumpTopRef.current = false;
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (olderPageFailed) {
+      pendingJumpTopRef.current = false;
+    }
+  }, [olderPageFailed]);
+
   // Track active query via IntersectionObserver.
   // With virtualization, elements mount/unmount as the user scrolls. A MutationObserver
   // watches for child changes in the container and re-observes any new user message elements.
@@ -135,7 +227,7 @@ const QueryNavigator = memo(function QueryNavigator({
   useEffect(() => {
     visibleIndicesRef.current.clear();
 
-    if (queries.length < MIN_QUERIES) return;
+    if (!hasRail) return;
     const container = scrollContainerRef.current;
     if (!container) return;
 
@@ -196,21 +288,25 @@ const QueryNavigator = memo(function QueryNavigator({
       intersectionObserver.disconnect();
       mutationObserver.disconnect();
     };
-  }, [queries, queryIndices, scrollContainerRef]);
+  }, [hasRail, queries, queryIndices, scrollContainerRef]);
 
-  // Auto-scroll the expanded list to keep active item visible
+  // Auto-scroll the expanded list to keep active item visible when opening or when activeId changes.
+  // Intentionally keyed on `activeId` (not `activeIndex`) so prepending older pages never yanks
+  // the user back to the bottom while they scroll through earlier history.
   useEffect(() => {
     const list = listRef.current;
-    if (!isExpanded || activeIndex < 0 || !list) return;
-    const top = activeIndex * viewport.stride;
+    const currentActiveIndex = activeIndexRef.current;
+    if (!isExpanded || currentActiveIndex < 0 || !list) return;
+    const top = currentActiveIndex * viewport.stride;
     if (top < list.scrollTop || top + viewport.row > list.scrollTop + list.clientHeight) {
       list.scrollTo({ top: Math.max(0, top - (list.clientHeight - viewport.row) / 2), behavior: 'smooth' });
     }
-  }, [isExpanded, activeIndex, viewport.row, viewport.stride]);
+  }, [isExpanded, activeId, viewport.row, viewport.stride]);
 
   // Navigate to a query — prefer virtuoso-aware navigation (handles virtualized messages)
   const handleQueryClick = useCallback(
     (queryId: string) => {
+      pendingJumpTopRef.current = false;
       if (onNavigateToQuery) {
         onNavigateToQuery(queryId);
         return;
@@ -230,7 +326,30 @@ const QueryNavigator = memo(function QueryNavigator({
     [scrollContainerRef, pauseAutoScroll, onNavigateToQuery],
   );
 
-  if (queries.length < MIN_QUERIES) return null;
+  // If the user clicked "Jump to top" while older pages were still loading, navigate once
+  // the earliest history page finishes loading.
+  useEffect(() => {
+    if (!pendingJumpTopRef.current || hasMoreBefore || queries.length === 0) return;
+    pendingJumpTopRef.current = false;
+    handleQueryClick(queries[0].id);
+  }, [hasMoreBefore, queries, handleQueryClick]);
+
+  const handleJumpTop = useCallback(() => {
+    if (queries.length === 0) return;
+    if (hasMoreBefore && onLoadOlder) {
+      pendingJumpTopRef.current = true;
+      void onLoadOlder();
+      return;
+    }
+    handleQueryClick(queries[0].id);
+  }, [queries, hasMoreBefore, onLoadOlder, handleQueryClick]);
+
+  const handleRetryOlder = useCallback(() => {
+    if (!onLoadOlder) return;
+    void onLoadOlder();
+  }, [onLoadOlder]);
+
+  if (!hasRail) return null;
 
   const start = Math.min(queries.length - 1, Math.max(0, Math.floor(viewport.top / viewport.stride) - 3));
   const end = Math.min(queries.length, start + Math.ceil(viewport.height / viewport.stride) + 7);
@@ -261,6 +380,7 @@ const QueryNavigator = memo(function QueryNavigator({
         onMouseLeave={() => {
           setIsExpanded(false);
           setHoveredId(null);
+          pendingJumpTopRef.current = false;
         }}
         className="pointer-events-auto relative"
       >
@@ -294,17 +414,40 @@ const QueryNavigator = memo(function QueryNavigator({
           /* Expanded state: single-layer white outline card */
           <div
             data-query-outline-card
-            className="flex max-h-[60vh] w-64 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl"
+            className="flex max-h-[75vh] w-64 flex-col overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper-elevated)] shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-[var(--line)]/70 px-3 py-2 text-xs">
               <span className="font-bold text-[var(--ink)]">{t('queryNavigator.title')}</span>
               <span className="tabular-nums text-[var(--ink-muted)]">
-                {effectiveActive + 1} / {queries.length}
+                {effectiveActive + 1} / {queries.length}{hasMoreBefore ? '+' : ''}
               </span>
             </div>
 
+            {isLoadingOlder && (
+              <div
+                data-query-loading-older
+                className="flex items-center justify-center gap-1.5 border-b border-[var(--line)]/50 bg-[var(--paper)]/60 px-2.5 py-1 text-xs text-[var(--ink-muted)]"
+              >
+                <RefreshIcon className="h-3 w-3 animate-spin" aria-hidden="true" />
+                <span>{t('queryNavigator.loadingOlder')}</span>
+              </div>
+            )}
+
+            {hasMoreBefore && olderPageFailed && onLoadOlder && (
+              <button
+                type="button"
+                data-query-retry-older
+                onClick={handleRetryOlder}
+                className="cursor-pointer border-b border-[var(--line)]/50 bg-[var(--paper)]/60 px-2.5 py-1 text-center text-xs text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)]"
+              >
+                {t('queryNavigator.retryOlder')}
+              </button>
+            )}
+
             <div
               ref={listRef}
+              data-query-outline-list
+              style={{ maxHeight: MAX_EXPANDED_LIST_HEIGHT }}
               onScroll={event => {
                 const top = event.currentTarget.scrollTop;
                 setViewport(previous => previous.top === top ? previous : { ...previous, top });
@@ -380,7 +523,7 @@ const QueryNavigator = memo(function QueryNavigator({
             <div className="flex items-center justify-between border-t border-[var(--line)]/70 bg-[var(--paper)]/60 px-2.5 py-1.5">
               <button
                 type="button"
-                onClick={() => handleQueryClick(queries[0].id)}
+                onClick={handleJumpTop}
                 className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
               >
                 {t('queryNavigator.jumpTop')}
