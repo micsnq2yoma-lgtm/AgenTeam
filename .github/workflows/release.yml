@@ -1,9 +1,21 @@
 name: AgenTeam Windows release
+# Required secrets in `agenteam-signing` environment for cloud signing + R2 publish
+# (only invoked when workflow_dispatch input `publish_r2` is explicitly set to true):
+#   - TAURI_SIGNING_PRIVATE_KEY (+ optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+#   - R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+#   - R2_BUCKET (optional variable/secret, defaults to `agenteam-downloads`)
+# See docs/release.md for full details.
 on:
   push:
     branches: [codex/agenteam-release]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish_r2:
+        description: 'Sign on runner and publish directly to Cloudflare R2 production bucket'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +55,7 @@ jobs:
         with:
           workspaces: 'src-tauri -> target'
           shared-key: 'windows-release'
+          cache-on-failure: true
       - name: Prepare locked dependencies
         shell: pwsh
         run: |
@@ -178,3 +191,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" candidate/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "AgenTeam $GITHUB_REF_NAME" --generate-notes
+
+  publish_r2:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_r2 == true
+    needs: [windows, upgrade]
+    runs-on: ubuntu-latest
+    environment: agenteam-signing
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgenTeam-Windows-x64-${{ github.sha }}
+          path: candidate
+      - name: Install the locked signing CLI
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Sign and independently verify installer (Primary + Global Ed25519)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          (cd candidate && sha256sum -c SHA256SUMS)
+          node node_modules/@tauri-apps/cli/tauri.js signer sign candidate/*-setup.exe
+          node scripts/agenteam-release.mjs candidate
+      - name: Upload versioned release to Cloudflare R2 and flip latest.json
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET || 'agenteam-downloads' }}
+        run: |
+          set -eu
+          test -n "$R2_ACCOUNT_ID"
+          test -n "$R2_ACCESS_KEY_ID"
+          test -n "$R2_SECRET_ACCESS_KEY"
+          node scripts/publish-r2-release.mjs candidate
