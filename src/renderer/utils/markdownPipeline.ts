@@ -13,6 +13,15 @@ import { fileUrlToPath } from './workspaceFileLinks';
 import { remarkRuntimeCitations } from './runtimeCitations';
 import { parseAppRouteUrl } from '../../shared/appRoute';
 import { parseKnowledgeRef } from '../../shared/knowledge';
+import { findSessionMentions, isValidSessionMentionId } from '../../shared/sessionMentions';
+
+export const SESSION_MENTION_PROTOCOL = 'agenteam-session:';
+
+export function parseSessionMentionHref(value: string | undefined): string | null {
+  if (!value || !value.toLowerCase().startsWith(SESSION_MENTION_PROTOCOL)) return null;
+  const sessionId = value.slice(SESSION_MENTION_PROTOCOL.length).trim();
+  return isValidSessionMentionId(sessionId) ? sessionId : null;
+}
 
 /** Local references use the existing file scheme across the Markdown boundary.
  * Normalize drive spelling before sanitize, which otherwise sees C: as a scheme.
@@ -94,6 +103,63 @@ function remarkKnowledgeCitations() {
   };
 }
 
+/** Convert valid `@Session-id:<id>` tokens in prose into internal mention links
+ * so MarkdownLink can render them as inline Agent pills (`[ICON] Agent Name`).
+ * Skips code blocks, inline code, and existing links so literal protocol tokens
+ * inside technical discussions remain verbatim. */
+function remarkSessionMentions() {
+  return (tree: Root) => {
+    const visit = (node: Nodes) => {
+      if (
+        node.type === 'code' ||
+        node.type === 'inlineCode' ||
+        node.type === 'link' ||
+        node.type === 'linkReference' ||
+        node.type === 'html'
+      ) {
+        return;
+      }
+      if (!('children' in node) || !Array.isArray(node.children)) return;
+      const nextChildren: Nodes[] = [];
+      let changed = false;
+      for (const child of node.children) {
+        if (child.type !== 'text' || !child.value.includes('@Session-id:')) {
+          visit(child);
+          nextChildren.push(child);
+          continue;
+        }
+        const spans = findSessionMentions(child.value);
+        if (spans.length === 0) {
+          nextChildren.push(child);
+          continue;
+        }
+        let lastIndex = 0;
+        const fragments: PhrasingContent[] = [];
+        for (const span of spans) {
+          if (span.start > lastIndex) {
+            fragments.push({ type: 'text', value: child.value.slice(lastIndex, span.start) });
+          }
+          fragments.push({
+            type: 'link',
+            url: `${SESSION_MENTION_PROTOCOL}${span.sessionId}`,
+            children: [{ type: 'text', value: span.raw }],
+          });
+          lastIndex = span.end;
+        }
+        if (lastIndex < child.value.length) {
+          fragments.push({ type: 'text', value: child.value.slice(lastIndex) });
+        }
+        nextChildren.push(...fragments);
+        changed = true;
+      }
+      if (changed) {
+        (node as { children: Nodes[] }).children = nextChildren;
+      }
+    };
+    visit(tree);
+  };
+}
+
 /** Preserve the parser's native link spelling before mdast→hast URI encoding.
  * Metadata is local to this render's VFile; it never changes navigation policy. */
 function remarkOriginalReferences() {
@@ -151,6 +217,9 @@ export const MARKDOWN_URL_TRANSFORM: UrlTransform = (value, key, node) => {
   if (key === 'href' && node.tagName === 'a' && /^kb:/i.test(value)) {
     return parseKnowledgeRef(value) ? value : '';
   }
+  if (key === 'href' && node.tagName === 'a' && parseSessionMentionHref(value)) {
+    return value;
+  }
   if (((key === 'src' && node.tagName === 'img') || (key === 'href' && node.tagName === 'a'))
     && fileUrlToPath(value)) return value;
   return defaultUrlTransform(value);
@@ -162,7 +231,7 @@ export const MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), 'file', 'agenteam', 'kb'],
+    href: [...(defaultSchema.protocols?.href ?? []), 'file', 'agenteam', 'agenteam-session', 'kb'],
     src: [...(defaultSchema.protocols?.src ?? []), 'file'],
   },
   tagNames: [
@@ -197,6 +266,7 @@ export const MARKDOWN_REMARK_PLUGINS_DEFAULT: NonNullable<ComponentProps<typeof 
   remarkMath,
   remarkRuntimeCitations,
   remarkKnowledgeCitations,
+  remarkSessionMentions,
   remarkOriginalReferences,
 ];
 

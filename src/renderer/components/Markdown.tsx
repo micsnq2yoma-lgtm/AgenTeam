@@ -22,6 +22,7 @@ import CodeBlock from './markdown/CodeBlock';
 import InlineCode from './markdown/InlineCode';
 import ContentLink from './markdown/ContentLink';
 import KnowledgeCitationChip from './markdown/KnowledgeCitationChip';
+import SessionMentionChip from './markdown/SessionMentionChip';
 import { MarkdownDocumentDirectoryContext } from './markdown/linkContext';
 import MarkdownTable from './markdown/MarkdownTable';
 import { parseKnowledgeRef } from '../../shared/knowledge';
@@ -37,6 +38,7 @@ import {
   MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   MARKDOWN_URL_TRANSFORM,
   convertFrontmatter,
+  parseSessionMentionHref,
   remarkDisableSetextHeadings,
 } from '@/utils/markdownPipeline';
 import { canonicalizeAppResourceUrl } from '@/utils/appResourceProtocol';
@@ -162,6 +164,12 @@ const REHYPE_PLUGINS_STREAMING: ComponentProps<typeof ReactMarkdown>['rehypePlug
 // Strips react-markdown's hast `node` prop so it doesn't get spread onto the DOM <a>.
 const MarkdownLink = memo(function MarkdownLink({ href, children, basePath = '', node, ...props }: React.ComponentProps<'a'> & { node?: Element; basePath?: string }) {
   const originalHref = (node?.data as { originalHref?: unknown } | undefined)?.originalHref;
+  const sessionMentionId =
+    parseSessionMentionHref(typeof originalHref === 'string' ? originalHref : undefined)
+    ?? parseSessionMentionHref(href);
+  if (sessionMentionId) {
+    return <SessionMentionChip sessionId={sessionMentionId} />;
+  }
   const rawKbCandidate =
     typeof originalHref === 'string' && /^kb:/i.test(originalHref)
       ? originalHref

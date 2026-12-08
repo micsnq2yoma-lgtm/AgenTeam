@@ -8,3 +8,7 @@ export function useConfigData(): ConfigDataValue {
     }
     return ctx;
 }
+
+export function useConfigDataOptional(): ConfigDataValue | null {
+    return useContext(ConfigDataContext);
+}

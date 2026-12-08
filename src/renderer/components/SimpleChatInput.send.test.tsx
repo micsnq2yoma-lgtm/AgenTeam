@@ -265,7 +265,7 @@ describe('SimpleChatInput send paths', () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledWith('query', undefined, undefined, undefined, expect.any(Function)));
   });
 
-  it('replaces the exact @ fragment, preserves the tail/caret and keeps typed mentions on rejected send', async () => {
+  it('replaces the exact @ fragment with readable @AgentName + chip, preserves tail/caret, and sends @Session-id token', async () => {
     await i18n.changeLanguage('zh-CN');
     const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
       { id: 'session-review', agentDir: '/ws', title: 'Review Agent', createdAt: '2026-04-01T00:00:00.000Z', lastActiveAt: '2026-04-01T00:00:00.000Z', runtime: 'builtin' },
@@ -277,12 +277,19 @@ describe('SimpleChatInput send paths', () => {
       input.focus(); input.setSelectionRange(7, 7);
       fireEvent.change(input, { target: { value: 'before @ after', selectionStart: 8 } });
       fireEvent.click(await screen.findByText('Review Agent'));
-      await waitFor(() => expect(input.value).toBe('before @Session-id:session-review  after'));
-      await waitFor(() => expect(input.selectionStart).toBe('before @Session-id:session-review '.length));
+      await waitFor(() => expect(input.value).toBe('before @Review Agent  after'));
+      await waitFor(() => expect(input.selectionStart).toBe('before @Review Agent '.length));
+      // Chip strip shows the agent icon + readable name
+      const chips = screen.getByTestId('chat-input-file-mention-chips');
+      const agentChip = chips.querySelector('[data-mention-kind="agent"][data-session-mention="session-review"]');
+      expect(agentChip).toBeTruthy();
+      expect(agentChip).toHaveTextContent('Review Agent');
+      expect(agentChip?.querySelector('svg')).toBeTruthy();
+
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalled());
       expect(onSend).toHaveBeenLastCalledWith('before @Session-id:session-review  after', undefined, undefined, undefined, expect.any(Function));
-      expect(input.value).toBe('before @Session-id:session-review  after');
+      expect(input.value).toBe('before @Review Agent  after');
       fireEvent.change(input, { target: { value: 'no mention' } });
       fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
@@ -2438,7 +2445,7 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
     }
   });
 
-  it('navigates teams/agents via keyboard and inserts @Session-id token on Enter', async () => {
+  it('navigates teams/agents via keyboard, displays @AgentName + chip, supports atomic Backspace, and sends @Session-id token', async () => {
     await i18n.changeLanguage('zh-CN');
     const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
       {
@@ -2457,7 +2464,8 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
       },
     ]);
     try {
-      renderInput({ workspacePath: '/ws' });
+      const onSend = vi.fn().mockResolvedValue(false);
+      renderInput({ workspacePath: '/ws', onSend });
       const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
 
       fireEvent.change(textbox, { target: { value: '请 @', selectionStart: 3 } });
@@ -2469,8 +2477,62 @@ describe('Mention popup auto-dismiss and compact sizing', () => {
       await screen.findByRole('option', { name: '架构顾问' });
       fireEvent.keyDown(textbox, { key: 'Enter' });
 
-      expect(textbox.value).toBe('请 @Session-id:advisor-lead-9 ');
+      expect(textbox.value).toBe('请 @架构顾问 ');
       await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+
+      // Chip & inline backdrop both mark the agent mention with its sessionId
+      const chips = screen.getByTestId('chat-input-file-mention-chips');
+      const chip = chips.querySelector('[data-mention-kind="agent"][data-session-mention="advisor-lead-9"]');
+      expect(chip).toBeTruthy();
+      expect(chip).toHaveTextContent('架构顾问');
+      expect(chip?.querySelector('svg')).toBeTruthy();
+
+      // Sending translates `@架构顾问` back to `@Session-id:advisor-lead-9`
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(onSend).toHaveBeenLastCalledWith('请 @Session-id:advisor-lead-9', undefined, undefined, undefined, expect.any(Function));
+
+      // Atomic Backspace at the end of `@架构顾问` removes the entire mention in one keystroke
+      textbox.setSelectionRange('请 @架构顾问'.length, '请 @架构顾问'.length);
+      fireEvent.keyDown(textbox, { key: 'Backspace' });
+      await waitFor(() => expect(textbox.value).toBe('请  '));
+    } finally {
+      sessionsSpy.mockRestore();
+    }
+  });
+
+  it('hydrates prefilled @Session-id drafts via setValue into readable @AgentName and restores @Session-id on send', async () => {
+    await i18n.changeLanguage('zh-CN');
+    const sessionsSpy = vi.spyOn(sessionClient, 'getSessions').mockResolvedValue([
+      {
+        id: '5e2a9865-28b3-4846-8d50-c3dda95a7a9a',
+        agentDir: '/ws',
+        title: '项目负责人',
+        createdAt: '2026-12-06T00:00:00.000Z',
+        lastActiveAt: '2026-12-06T04:00:00.000Z',
+      },
+    ]);
+    try {
+      const ref = createRef<SimpleChatInputHandle>();
+      const onSend = vi.fn().mockResolvedValue(true);
+      renderInput({ ref, workspacePath: '/ws', onSend });
+      act(() => {
+        ref.current!.setValue('请先阅读 @Session-id:5e2a9865-28b3-4846-8d50-c3dda95a7a9a 再继续');
+      });
+
+      const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+      await waitFor(() => expect(textbox.value).toBe('请先阅读 @项目负责人 再继续'));
+      expect(ref.current!.getCurrentValue()).toBe('请先阅读 @Session-id:5e2a9865-28b3-4846-8d50-c3dda95a7a9a 再继续');
+
+      fireEvent.keyDown(textbox, { key: 'Enter', code: 'Enter' });
+      await waitFor(() => expect(onSend).toHaveBeenCalled());
+      expect(onSend).toHaveBeenLastCalledWith(
+        '请先阅读 @Session-id:5e2a9865-28b3-4846-8d50-c3dda95a7a9a 再继续',
+        undefined,
+        undefined,
+        undefined,
+        expect.any(Function),
+      );
     } finally {
       sessionsSpy.mockRestore();
     }

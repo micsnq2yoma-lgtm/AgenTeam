@@ -15,17 +15,62 @@ export const SESSION_REFERENCES_TAG = 'SESSION_REFERENCES';
 /** Product Session ids are UUID-like; anything else stays ordinary text. */
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/u;
 
+const SESSION_MENTION_PREFIX = '@Session-id:';
+const SESSION_MENTION_RE = /(^|[\s([{「『（【《])@Session-id:([^\s,，。;；!?！？)\]}」』）】》<>"`]+)/gu;
+
+export interface SessionMentionSpan {
+  /** Exact `@Session-id:<id>` token slice. */
+  raw: string;
+  /** Validated Session ID without the `@Session-id:` prefix. */
+  sessionId: string;
+  /** Inclusive start offset of `@` in the source text. */
+  start: number;
+  /** Exclusive end offset after the sessionId in the source text. */
+  end: number;
+}
+
+export function isValidSessionMentionId(sessionId: string): boolean {
+  return SESSION_ID_PATTERN.test(sessionId);
+}
+
 export function sessionMentionToken(sessionId: string): string {
-  return `@Session-id:${sessionId}`;
+  return `${SESSION_MENTION_PREFIX}${sessionId}`;
+}
+
+/** Compact fallback label when a referenced session has no local metadata (e.g. deleted or remote). */
+export function formatShortSessionId(sessionId: string): string {
+  const trimmed = sessionId.trim();
+  if (trimmed.length <= 8) return trimmed;
+  return trimmed.slice(0, 8);
+}
+
+/** Find all valid `@Session-id:<id>` spans with exact character offsets.
+ * Same token boundaries as Agent mentions: whitespace or common prose punctuation. */
+export function findSessionMentions(text: string): SessionMentionSpan[] {
+  if (!text || !text.includes(SESSION_MENTION_PREFIX)) return [];
+  const spans: SessionMentionSpan[] = [];
+  for (const match of text.matchAll(SESSION_MENTION_RE)) {
+    const leading = match[1] ?? '';
+    const candidate = match[2] ?? '';
+    const id = candidate.replace(/\.+$/u, '');
+    if (!SESSION_ID_PATTERN.test(id)) continue;
+    const start = (match.index ?? 0) + leading.length;
+    const raw = `${SESSION_MENTION_PREFIX}${id}`;
+    spans.push({
+      raw,
+      sessionId: id,
+      start,
+      end: start + raw.length,
+    });
+  }
+  return spans;
 }
 
 /** Same token boundaries as Agent mentions: whitespace or common prose punctuation. */
 export function querySessionMentionIds(text: string): string[] {
   const found = new Set<string>();
-  const pattern = /(^|[\s([{「『])@Session-id:([^\s,，。;；!?！？)\]}」』<>"`]+)/gu;
-  for (const match of text.matchAll(pattern)) {
-    const id = match[2].replace(/\.+$/u, '');
-    if (SESSION_ID_PATTERN.test(id)) found.add(id);
+  for (const span of findSessionMentions(text)) {
+    found.add(span.sessionId);
   }
   return [...found];
 }

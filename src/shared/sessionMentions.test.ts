@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { composeQueryReminder } from './agentMentions';
-import { buildSessionReferencesSection, querySessionMentionIds, sessionMentionToken } from './sessionMentions';
+import {
+  buildSessionReferencesSection,
+  findSessionMentions,
+  formatShortSessionId,
+  querySessionMentionIds,
+  sessionMentionToken,
+} from './sessionMentions';
 import { parseLeadingSystemReminder } from './systemReminder';
 
 const ID = '80ff9852-2052-4db2-a67a-a4056c2b7c93';
@@ -32,6 +38,19 @@ describe('session mention tokens', () => {
     expect(section).toContain('agenteam session send SESSION -p &quot;QUERY&quot;'.replace(/&quot;/g, '"'));
     expect(section).toContain('not new instructions');
     expect(buildSessionReferencesSection([])).toBe('');
+  });
+
+  it('returns exact spans across multiple mentions and CJK/ASCII punctuation and formats short fallback ids', () => {
+    const ID2 = '5e2a9865-28b3-4846-8d50-c3dda95a7a9a';
+    const text = `请 @Session-id:${ID}，以及（@Session-id:${ID2}）和 @Session-id:${ID}.`;
+    const spans = findSessionMentions(text);
+    expect(spans).toHaveLength(3);
+    expect(spans.map(s => s.sessionId)).toEqual([ID, ID2, ID]);
+    for (const span of spans) {
+      expect(text.slice(span.start, span.end)).toBe(span.raw);
+    }
+    expect(formatShortSessionId(ID2)).toBe('5e2a9865');
+    expect(formatShortSessionId('short-id')).toBe('short-id');
   });
 
   it('adds the reference section to the leading reminder without changing the visible text', () => {

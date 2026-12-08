@@ -1,7 +1,9 @@
 import { ClockIcon, PlayIcon, CloseIcon } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
+import { SessionMentionInlineText } from '@/components/markdown/SessionMentionChip';
 import type { QueuedMessageInfo } from '@/types/queue';
+import { findSessionMentions } from '../../shared/sessionMentions';
 
 interface QueuedMessagesPanelProps {
   messages: QueuedMessageInfo[];
@@ -50,7 +52,13 @@ export default function QueuedMessagesPanel({ messages, onCancel, onForceExecute
             <div key={qm.queueId} className="group flex items-center gap-1.5">
               {/* Message text */}
               <div className="min-w-0 flex-1 truncate text-sm text-[var(--ink)]">
-                {displayText.length > 60 ? displayText.slice(0, 60) + '...' : displayText}
+                {findSessionMentions(displayText).length > 0 ? (
+                  <SessionMentionInlineText text={displayText} compact />
+                ) : displayText.length > 60 ? (
+                  displayText.slice(0, 60) + '...'
+                ) : (
+                  displayText
+                )}
               </div>
 
               {/* Images indicator */}

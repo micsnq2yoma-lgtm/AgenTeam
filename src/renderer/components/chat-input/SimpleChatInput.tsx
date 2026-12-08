@@ -1,5 +1,5 @@
 import { activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
-import { sessionMentionToken } from '../../../shared/sessionMentions';
+import { findSessionMentions } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
@@ -100,10 +100,27 @@ import {
   normalizePathLookupKey,
   parseInputFileMentions,
   removeFileMentionSpan,
-  splitTextByFileMentions,
   type FileMentionKind,
   type ParsedFileMention,
 } from './fileMentions';
+import {
+  findAtomicSessionMentionBeforeCaret,
+  hydrateRawSessionMentions,
+  mergeInputMentionSegments,
+  parseInputSessionMentions,
+  serializeInputWithSessionMentions,
+  upsertSessionMentionBinding,
+  type ParsedInputSessionMention,
+  type SessionMentionBinding,
+} from './sessionMentionsInput';
+import {
+  ensureSessionMentionMetaLoaded,
+  getCachedSessionMentionMeta,
+  resolveSessionMentionMeta,
+  seedSessionMentionMeta,
+  useSessionMentionMetaVersion,
+  type SessionMentionTeamHint,
+} from '@/utils/sessionMentionMeta';
 import {
   MENTION_NO_MATCH_AUTO_HIDE_LENGTH,
   shouldTerminateMentionQuery,
@@ -340,9 +357,18 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
   // PERFORMANCE FIX: Use internal state to avoid parent re-renders on every keystroke
   // This prevents MessageList from re-rendering when typing in long conversations
-  const [inputValue, setInputValue] = useState(() =>
-    externalValue ?? (draftKey ? getComposerDraft(draftKey)?.text ?? '' : ''),
+  const initialDraftHydrated = useMemo(() => {
+    const raw = externalValue ?? (draftKey ? getComposerDraft(draftKey)?.text ?? '' : '');
+    return hydrateRawSessionMentions(raw, [], getCachedSessionMentionMeta);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- compute initial draft hydration once on mount
+  }, []);
+  const [inputValue, setInputValue] = useState(() => initialDraftHydrated.text);
+  const [sessionMentionBindings, setSessionMentionBindings] = useState<SessionMentionBinding[]>(
+    () => initialDraftHydrated.bindings,
   );
+  const sessionMentionBindingsRef = useRef<SessionMentionBinding[]>(sessionMentionBindings);
+  sessionMentionBindingsRef.current = sessionMentionBindings;
+  const sessionMentionMetaVersion = useSessionMentionMetaVersion();
   const [agentMentions, setAgentMentions] = useState<AgentMentionSnapshot[]>(() => {
     if (externalValue !== undefined || !draftKey) return [];
     const saved = getComposerDraft(draftKey);
@@ -369,8 +395,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   // NOTE: Intentionally only depend on externalValue - we only want to sync when
   // external value changes, not when internal inputValue changes (would cause loop)
   useEffect(() => {
-    if (externalValue !== undefined && externalValue !== inputValue) {
-      setInputValue(externalValue);
+    if (externalValue !== undefined) {
+      const currentWire = serializeInputWithSessionMentions(inputValue, sessionMentionBindingsRef.current);
+      if (externalValue !== inputValue && externalValue !== currentWire) {
+        const hydrated = hydrateRawSessionMentions(
+          externalValue,
+          sessionMentionBindingsRef.current,
+          getCachedSessionMentionMeta,
+        );
+        setSessionMentionBindings(hydrated.bindings);
+        setInputValue(hydrated.text);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalValue]);
@@ -395,7 +430,10 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     return () => {
       const key = draftKeyRef.current;
       if (!key) return;
-      const text = inputValueRef.current;
+      const text = serializeInputWithSessionMentions(
+        inputValueRef.current,
+        sessionMentionBindingsRef.current,
+      );
       const unsentImages = imagesRef.current;
       if (text.length === 0 && unsentImages.length === 0) {
         deleteComposerDraft(key);
@@ -457,6 +495,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     }));
     return { localWorkspaceIcons: icons, sessionWorkspaces: workspaces };
   }, [projects, config.agents]);
+  const mentionTeamHints = useMemo<SessionMentionTeamHint[]>(
+    () =>
+      sessionWorkspaces.map((ws) => ({
+        agentId: ws.agentId,
+        path: ws.path,
+        name: ws.name,
+      })),
+    [sessionWorkspaces],
+  );
   const sendShortcut = config.chatSendShortcut ?? 'enter';
   const sendShortcutRef = useRef(sendShortcut);
   sendShortcutRef.current = sendShortcut;
@@ -682,7 +729,27 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     const text = inputValueRef.current;
     const end = textareaRef.current?.selectionStart ?? (atPosition ?? 0) + 1 + fileSearchQuery.length;
     if (atPosition === null || text[atPosition] !== '@' || end < atPosition + 1) return;
-    const token = sessionMentionToken(option.value.id);
+    const pickedName = option.value.title.trim();
+    const pickedTeam = option.value.workspaceName?.trim() || undefined;
+    seedSessionMentionMeta([
+      {
+        sessionId: option.value.id,
+        name: pickedName,
+        teamName: pickedTeam,
+        source: 'session',
+      },
+    ]);
+    const { binding, bindings } = upsertSessionMentionBinding(
+      sessionMentionBindingsRef.current,
+      {
+        sessionId: option.value.id,
+        name: pickedName,
+        teamName: pickedTeam,
+      },
+    );
+    sessionMentionBindingsRef.current = bindings;
+    setSessionMentionBindings(bindings);
+    const token = binding.displayToken;
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);
     const caret = atPosition + token.length + 1;
@@ -1005,12 +1072,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     }, 0);
   }, [textareaRef]);
 
-  // Set input value directly (for restoring content after cron stop)
+  // Set input value directly (for restoring content after cron stop or "Continue in new conversation")
   const setValue = useCallback((value: string, context?: QueryMentionContext) => {
     setAgentMentions(context?.agentMentions ?? []);
     setPrimaryContext(context?.primaryContext);
     setRequiredSystemSkill(context?.requiredSystemSkill);
-    setInputValue(value);
+    const hydrated = hydrateRawSessionMentions(value, [], getCachedSessionMentionMeta);
+    sessionMentionBindingsRef.current = hydrated.bindings;
+    setSessionMentionBindings(hydrated.bindings);
+    setInputValue(hydrated.text);
     // Also focus the textarea
     textareaRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
@@ -1026,7 +1096,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     setValue,
     setImages,
     focus: () => textareaRef.current?.focus(),
-    getCurrentValue: () => inputValueRef.current,
+    getCurrentValue: () =>
+      serializeInputWithSessionMentions(inputValueRef.current, sessionMentionBindingsRef.current),
     clearQueryContext: () => { setAgentMentions([]); setPrimaryContext(undefined); setRequiredSystemSkill(undefined); },
     getQueryContext: () => ({ agentMentions: activeAgentSnapshots(inputValueRef.current, agentMentions), primaryContext, requiredSystemSkill }),
     getImages: () => [...images],
@@ -1180,17 +1251,20 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     if (isComposingRef.current) return;
 
     const text = inputValue.trim();
-    if (!text && images.length === 0) return;
+    const wireText = serializeInputWithSessionMentions(text, sessionMentionBindingsRef.current);
+    if (!wireText && images.length === 0) return;
     if (images.length > 0 && runtimeSupportsImageInput === false) {
       toastRef.current.warning(t('input.runtimeImageUnsupported'));
       return;
     }
-    if (onSlashAction && images.length === 0 && text.startsWith('/')) {
-      const actionName = resolveClientActionName(text, enabledClientActionCommands);
+    if (onSlashAction && images.length === 0 && wireText.startsWith('/')) {
+      const actionName = resolveClientActionName(wireText, enabledClientActionCommands);
       if (actionName) {
         if (showConfigLockedReason()) return;
         inputValueRef.current = '';
         setInputValue('');
+        sessionMentionBindingsRef.current = [];
+        setSessionMentionBindings([]);
         if (draftKeyRef.current) {
           deleteComposerDraft(draftKeyRef.current);
         }
@@ -1213,9 +1287,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // the WebKit/IME bug, so the input layer also catches the symptom
     // before a 77K-char message goes out.
     if (!bypassRepetitionRef.current) {
-      const repeatCount = detectExcessiveRepetition(text);
+      const repeatCount = detectExcessiveRepetition(wireText);
       if (repeatCount > 0) {
-        setRepetitionWarning({ text, images: [...images], count: repeatCount });
+        setRepetitionWarning({ text: wireText, images: [...images], count: repeatCount });
         return;
       }
     }
@@ -1246,6 +1320,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         if (inputValueRef.current === inputValue) {
           inputValueRef.current = '';
           setInputValue('');
+          sessionMentionBindingsRef.current = [];
+          setSessionMentionBindings([]);
           setAgentMentions([]);
           setPrimaryContext(undefined);
           setRequiredSystemSkill(undefined);
@@ -1257,11 +1333,11 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         const submittedImages = new Set(images.map(image => image.id));
         setImages(current => current.filter(image => !submittedImages.has(image.id)));
       };
-      const mentions = activeAgentSnapshots(text, agentMentions);
+      const mentions = activeAgentSnapshots(wireText, agentMentions);
       const context = mentions.length || primaryContext || requiredSystemSkill
         ? { agentMentions: mentions, primaryContext, requiredSystemSkill }
         : undefined;
-      const result = onSend(text, images.length > 0 ? images : undefined, undefined, context, clearSubmittedDraft);
+      const result = onSend(wireText, images.length > 0 ? images : undefined, undefined, context, clearSubmittedDraft);
       // If onSend returns a promise, await it; if sync, use directly
       const accepted = result instanceof Promise ? await result : result;
       // Only clear input if not explicitly rejected (false)
@@ -1448,6 +1524,35 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       }
     }
 
+    // Atomic backspace removal for `@AgentName` mentions so deleting never leaves
+    // stray half-IDs or broken partial mentions.
+    if (
+      event.key === 'Backspace' &&
+      !mentionPopoverOpen &&
+      !showSlashMenu &&
+      !isComposingRef.current
+    ) {
+      const ta = textareaRef.current;
+      if (ta && ta.selectionStart === ta.selectionEnd && ta.selectionStart > 0) {
+        const currentMentions = parseInputSessionMentions(
+          inputValueRef.current,
+          sessionMentionBindingsRef.current,
+          resolveSessionMentionMeta,
+        );
+        const targetMention = findAtomicSessionMentionBeforeCaret(ta.selectionStart, currentMentions);
+        if (targetMention) {
+          event.preventDefault();
+          const next = `${inputValueRef.current.slice(0, targetMention.start)}${inputValueRef.current.slice(targetMention.end)}`;
+          setInputValue(next);
+          requestAnimationFrame(() => {
+            ta.focus();
+            ta.setSelectionRange(targetMention.start, targetMention.start);
+          });
+          return;
+        }
+      }
+    }
+
     // Chat-mode keyboard contract is now user-configurable via the
     // chatSendShortcut preference (resolveEnterKeyAction, shared with AI 小助理 /
     // 问题反馈). 'enter' → bare Enter sends; 'modEnter' → ⌘/Ctrl+Enter sends.
@@ -1463,17 +1568,82 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     // eslint-disable-next-line react-hooks/exhaustive-deps -- textareaRef is stable
   }, [active, configControlsLocked, onPermissionModeChange, cyclePermissionMode, undoStack, fileService, showSlashMenu, filteredSlashCommands, slashSearchQuery, selectedSlashIndex, slashPosition, showFileSearch, mentionPopoverOpen, mentionPicker, chooseMention, inputValue, atPosition, fileSearchQuery, images.length, handleSend, handleSkillSelect, handleSlashSelect]);
 
+  // When external callers prefill or users paste raw `@Session-id:<id>` tokens
+  // (e.g. "Continue in new conversation" or SessionMenuButton copy), resolve
+  // Agent metadata asynchronously and hydrate them into readable `@AgentName` tokens.
+  useEffect(() => {
+    if (!inputValue.includes('@Session-id:') || isComposingRef.current) return;
+    const rawSpans = findSessionMentions(inputValue);
+    if (rawSpans.length === 0) return;
+
+    let cancelled = false;
+    const applyHydration = () => {
+      if (cancelled || isComposingRef.current) return;
+      const currentText = inputValueRef.current;
+      const caret = textareaRef.current?.selectionStart;
+      const hydrated = hydrateRawSessionMentions(
+        currentText,
+        sessionMentionBindingsRef.current,
+        getCachedSessionMentionMeta,
+        caret,
+      );
+      if (!hydrated.changed) return;
+      sessionMentionBindingsRef.current = hydrated.bindings;
+      setSessionMentionBindings(hydrated.bindings);
+      setInputValue(hydrated.text);
+      if (
+        typeof hydrated.nextCaret === 'number' &&
+        document.activeElement === textareaRef.current
+      ) {
+        const nextPos = hydrated.nextCaret;
+        requestAnimationFrame(() => {
+          textareaRef.current?.setSelectionRange(nextPos, nextPos);
+        });
+      }
+    };
+
+    void Promise.all(
+      rawSpans.map((span) => ensureSessionMentionMetaLoaded(span.sessionId, mentionTeamHints)),
+    ).then(applyHydration);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inputValue, mentionTeamHints, sessionMentionMetaVersion, textareaRef]);
+
   const fileMentions = useMemo(
     () => parseInputFileMentions(inputValue, knownReferenceKinds),
     [inputValue, knownReferenceKinds],
   );
-  const mentionSegments = useMemo(
-    () => splitTextByFileMentions(inputValue, fileMentions),
-    [inputValue, fileMentions],
+  const inputSessionMentions = useMemo(
+    () => {
+      void sessionMentionMetaVersion;
+      return parseInputSessionMentions(
+        inputValue,
+        sessionMentionBindings,
+        resolveSessionMentionMeta,
+      );
+    },
+    [inputValue, sessionMentionBindings, sessionMentionMetaVersion],
   );
-  const showInlineFileHighlight = fileMentions.length > 0 && !isComposing;
+  const mentionSegments = useMemo(
+    () => mergeInputMentionSegments(inputValue, fileMentions, inputSessionMentions),
+    [inputValue, fileMentions, inputSessionMentions],
+  );
+  const showInlineFileHighlight = (fileMentions.length > 0 || inputSessionMentions.length > 0) && !isComposing;
 
   const handleRemoveFileMention = useCallback((mention: ParsedFileMention) => {
+    const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);
+    setInputValue(nextValue);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, [textareaRef]);
+
+  const handleRemoveAgentMention = useCallback((mention: ParsedInputSessionMention) => {
     const { nextValue, nextCaret } = removeFileMentionSpan(inputValueRef.current, mention);
     setInputValue(nextValue);
     requestAnimationFrame(() => {
@@ -1669,8 +1839,13 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
             </div>
           )}
 
-          {/* File / folder reference chips */}
-          <FileMentionChips mentions={fileMentions} onRemove={handleRemoveFileMention} />
+          {/* Agent, file, and folder reference chips */}
+          <FileMentionChips
+            mentions={fileMentions}
+            onRemove={handleRemoveFileMention}
+            agentMentions={inputSessionMentions}
+            onRemoveAgent={handleRemoveAgentMention}
+          />
 
           {/* Textarea area */}
           <div ref={textareaWrapperRef} className="relative px-4 pb-1 pt-3.5">
@@ -1685,6 +1860,18 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                   {mentionSegments.map((segment, index) => {
                     if (segment.type === 'text') {
                       return <span key={`t-${index}`}>{segment.text}</span>;
+                    }
+                    if (segment.type === 'agent') {
+                      return (
+                        <mark
+                          key={`a-${segment.mention.start}-${segment.mention.end}`}
+                          data-mention-kind="agent"
+                          data-session-mention={segment.mention.sessionId}
+                          className="rounded bg-[var(--accent)]/12 font-normal text-[var(--accent)] ring-1 ring-[var(--accent)]/20"
+                        >
+                          {segment.mention.raw}
+                        </mark>
+                      );
                     }
                     const isFolder = segment.mention.kind === 'folder';
                     return (
