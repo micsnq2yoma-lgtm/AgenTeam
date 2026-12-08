@@ -77,6 +77,7 @@ import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
 import { sortLauncherProjects } from '@/components/launcher/workspaceSort';
 import { MenuItem } from '@/components/ui/MenuItem';
 import { Popover } from '@/components/ui/Popover';
+import { isLeaderEmployee } from './leaderEmployee';
 import {
   isProjectActiveForUser,
   isProjectArchived,
@@ -1757,9 +1758,13 @@ interface WorkspaceTreeProps {
 
 function WorkspaceSessionBranch({
   expanded,
+  leaderContent,
+  hasTreeContent = true,
   children,
 }: {
   expanded: boolean;
+  leaderContent?: ReactNode;
+  hasTreeContent?: boolean;
   children: ReactNode;
 }) {
   const [rendered, setRendered] = useState(expanded);
@@ -1814,9 +1819,22 @@ function WorkspaceSessionBranch({
         }`}
       >
         {rendered && (
-          <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
-            {children}
-          </div>
+          leaderContent ? (
+            <>
+              <div className="ml-2 mr-0.5 space-y-1 pt-0.5" data-global-sidebar-leader-section>
+                {leaderContent}
+              </div>
+              {hasTreeContent && (
+                <div className="ml-6 mt-[5px] border-l border-[var(--line-subtle)] pl-1.5" data-global-sidebar-member-tree>
+                  {children}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="ml-6 border-l border-[var(--line-subtle)] pl-1.5">
+              {children}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -2115,11 +2133,23 @@ function WorkspaceTree({
               const earlierExpanded = Boolean(expandedEarlierWorkspaces[key]);
               const workspaceSessionState = taskCenterData.workspaceSessionStates.get(key);
               const isActiveWorkspaceContext = activeWorkspaceKey === key;
-              const renderSessionRow = (session: SessionMetadata) => (
+              const isLoadingEmpty = Boolean(workspaceSessionState?.isLoading && sessions.length === 0);
+              const leaderSessions = isLoadingEmpty
+                ? []
+                : recent.filter((session) => isLeaderEmployee(employeesByActiveSessionId.get(session.id)));
+              const memberRecent = leaderSessions.length > 0
+                ? recent.filter((session) => !isLeaderEmployee(employeesByActiveSessionId.get(session.id)))
+                : recent;
+              const hasTreeContent = leaderSessions.length === 0
+                || Boolean(workspaceSessionState?.error)
+                || memberRecent.length > 0
+                || earlier.length > 0;
+              const renderSessionRow = (session: SessionMetadata, isLeader = false) => (
                 <SessionRow
                   key={session.id}
                   session={session}
                   employee={employeesByActiveSessionId.get(session.id)}
+                  isLeader={isLeader}
                   project={project}
                   activity={activity.get(session.id)}
                   active={activeTab?.view === 'chat' && activeTab.sessionId === session.id}
@@ -2164,8 +2194,16 @@ function WorkspaceTree({
                     onRemove={(origin) => onRemove(project, origin)}
                     onMenuOpenChange={(open) => onNestedInteractionChange(`workspace:${project.id}`, open)}
                   />
-                  <WorkspaceSessionBranch expanded={expandedSet.has(key)}>
-                    {workspaceSessionState?.isLoading && sessions.length === 0 ? (
+                  <WorkspaceSessionBranch
+                    expanded={expandedSet.has(key)}
+                    leaderContent={
+                      leaderSessions.length > 0
+                        ? leaderSessions.map((session) => renderSessionRow(session, true))
+                        : undefined
+                    }
+                    hasTreeContent={hasTreeContent}
+                  >
+                    {isLoadingEmpty ? (
                       <div className="space-y-1 py-1" data-global-sidebar-session-placeholder>
                         {[0, 1, 2].map((item) => (
                           <div key={item} className="h-8" aria-hidden="true" />
@@ -2197,23 +2235,23 @@ function WorkspaceTree({
                           </p>
                         ) : (
                           <>
-                            {recent.slice(0, limit).map(renderSessionRow)}
-                            {limit < recent.length && (
+                            {memberRecent.slice(0, limit).map((session) => renderSessionRow(session))}
+                            {limit < memberRecent.length && (
                               <button
                                 type="button"
-                                onClick={() => onLoadMore(project, recent.length)}
+                                onClick={() => onLoadMore(project, memberRecent.length)}
                                 className="flex h-8 w-full items-center gap-2 rounded-lg pl-3 pr-3 text-sm font-normal text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
                                 data-global-sidebar-load-more
                               >
                                 <span className="min-w-0 flex-1 truncate text-left">{t('globalSidebar.loadMore')}</span>
                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-[var(--ink-muted)]">
-                                  <span>{t('globalSidebar.earlierCount', { count: recent.length - limit })}</span>
+                                  <span>{t('globalSidebar.earlierCount', { count: memberRecent.length - limit })}</span>
                                   <ChevronDownIcon className="h-3 w-3 shrink-0" />
                                 </span>
                               </button>
                             )}
                             {earlier.length > 0 && (
-                              <div className={recent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
+                              <div className={memberRecent.length > 0 ? 'mt-0.5' : undefined} data-global-sidebar-earlier-section>
                                 <button
                                   type="button"
                                   onClick={() => onToggleEarlier(project)}
@@ -2237,7 +2275,7 @@ function WorkspaceTree({
                                 </button>
                                 {earlierExpanded && (
                                   <div data-global-sidebar-earlier-list>
-                                    {earlier.slice(0, earlierLimit).map(renderSessionRow)}
+                                    {earlier.slice(0, earlierLimit).map((session) => renderSessionRow(session))}
                                     {earlierLimit < earlier.length && (
                                       <button
                                         type="button"
@@ -2472,6 +2510,7 @@ function WaitingActivityDot() {
 interface SessionRowProps {
   session: SessionMetadata;
   employee?: EmployeeRecord;
+  isLeader?: boolean;
   project: Project;
   activity: SessionActivity | undefined;
   active: boolean;
@@ -2494,6 +2533,7 @@ interface SessionRowProps {
 function SessionRow({
   session,
   employee,
+  isLeader = false,
   activity,
   active,
   tags,
@@ -2538,11 +2578,16 @@ function SessionRow({
     <div
       role="treeitem"
       aria-current={active ? 'page' : undefined}
-      className={`global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
-        active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
-      }`}
+      className={
+        isLeader
+          ? 'global-sidebar-row global-sidebar-leader-row group/session relative flex h-[33px] select-none items-center gap-1.5 pl-2.5 pr-1 text-[var(--ink)]'
+          : `global-sidebar-row global-sidebar-resource-row group/session relative flex h-8 select-none items-center pl-3 pr-1 transition-colors ${
+              active ? 'text-[var(--ink)]' : 'text-[var(--ink-secondary)]'
+            }`
+      }
       data-menu-open={menuOpen || undefined}
       data-global-sidebar-session-row
+      data-global-sidebar-leader-row={isLeader || undefined}
       data-session-activity={activity ?? (unreadNotificationCount > 0 ? 'unread' : 'idle')}
       onMouseDown={(event) => {
         if (event.button === 2) {
@@ -2557,9 +2602,14 @@ function SessionRow({
     >
       {/* C1: Branch container has ml-6 (24px) + border-l (1px) + pl-1.5 (6px) = 31px.
           Positioning this 16px slot at -left-[15px] aligns it to 16-32px (center 24px),
-          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles. */}
+          matching WorkspaceRow's pl-4 (16px) + w-4 (16px) icon column without shifting titles.
+          Promoted leader cards sit outside the branch tree and keep the same indicator inline. */}
       <span
-        className="pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center"
+        className={
+          isLeader
+            ? 'pointer-events-none flex h-4 w-4 shrink-0 items-center justify-center'
+            : 'pointer-events-none absolute -left-[15px] top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center'
+        }
         data-global-sidebar-session-status-slot
         aria-hidden="true"
       >
@@ -2596,7 +2646,15 @@ function SessionRow({
           tooltipLabel={fullTitle}
           contentIsTruncated={displayTitle !== fullTitle}
           delayMs={1_000}
-          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${waiting ? 'font-semibold' : ''}`}
+          className={`global-sidebar-label min-w-0 flex-1 truncate text-sm ${
+            isLeader
+              ? active || waiting
+                ? 'font-semibold'
+                : 'font-medium'
+              : waiting
+                ? 'font-semibold'
+                : ''
+          }`}
           data-global-sidebar-session-title
         />
         {session.pinnedAt && (

@@ -2716,4 +2716,168 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(mocks.removeProject).toHaveBeenCalledWith('proj-external');
     expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
+
+  it('promotes the team leader row above the member tree while keeping members inside the tree line', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const nowIso = new Date().toISOString();
+    mocks.projects.push({
+      id: 'proj-team',
+      name: 'ATM修改',
+      displayName: 'ATM修改',
+      path: '/Users/me/.agenteam/projects/ATM',
+      agentId: 'agent-team',
+    });
+    mocks.taskData.sessions.push(
+      {
+        id: 'sess-leader',
+        agentDir: '/Users/me/.agenteam/projects/ATM',
+        title: '项目负责人',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+        pinnedAt: nowIso,
+      },
+      {
+        id: 'sess-member-1',
+        agentDir: '/Users/me/.agenteam/projects/ATM',
+        title: '智能体一号',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+      },
+      {
+        id: 'sess-pinned-plain',
+        agentDir: '/Users/me/.agenteam/projects/ATM',
+        title: '普通置顶会话',
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+        pinnedAt: nowIso,
+      },
+    );
+    mocks.invoke.mockImplementation((async (cmd: string) => {
+      if (cmd === 'cmd_list_employees') {
+        return [
+          {
+            id: 'emp-leader',
+            teamAgentId: 'agent-team',
+            name: '项目负责人',
+            roleTitle: '负责人',
+            activeSessionId: 'sess-leader',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          {
+            id: 'emp-member-1',
+            teamAgentId: 'agent-team',
+            name: '智能体一号',
+            roleTitle: '执行智能体',
+            activeSessionId: 'sess-member-1',
+            archivedSessionIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ];
+      }
+      return undefined;
+    }) as never);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: false,
+      sessionView: 'all',
+    }));
+
+    const { rerender } = renderSidebar({
+      activeTab: { id: 'tab-leader', view: 'chat', sessionId: 'sess-leader', agentDir: '/Users/me/.agenteam/projects/ATM' } as never,
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const branch = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-branch]')!;
+    const leaderSection = branch.querySelector<HTMLElement>('[data-global-sidebar-leader-section]');
+    const memberTree = branch.querySelector<HTMLElement>('[data-global-sidebar-member-tree]');
+    expect(leaderSection).not.toBeNull();
+    expect(memberTree).not.toBeNull();
+    expect(memberTree).toHaveClass('border-l', 'mt-[5px]');
+
+    const leaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(leaderSection!.contains(leaderRow)).toBe(true);
+    expect(memberTree!.contains(leaderRow)).toBe(false);
+    expect(leaderRow).toHaveAttribute('data-global-sidebar-leader-row', 'true');
+    expect(leaderRow).toHaveAttribute('aria-current', 'page');
+    expect(leaderRow).toHaveClass('global-sidebar-leader-row');
+    expect(leaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-semibold');
+    expect(leaderRow.querySelector('[data-global-sidebar-session-pinned]')).not.toBeNull();
+    // Idle status dot stays unchanged (gray dot) even when leader row is active.
+    expect(leaderRow.querySelector('[data-session-status-dot="idle"]')).toHaveClass('bg-[var(--ink-subtle)]/50');
+
+    // Member and manually pinned plain session stay inside the member tree.
+    const memberRow = screen.getByText('智能体一号').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    const pinnedPlainRow = screen.getByText('普通置顶会话').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(memberTree!.contains(memberRow)).toBe(true);
+    expect(memberTree!.contains(pinnedPlainRow)).toBe(true);
+    expect(memberRow).not.toHaveAttribute('data-global-sidebar-leader-row');
+    expect(memberRow).toHaveClass('global-sidebar-resource-row');
+    expect(pinnedPlainRow).not.toHaveAttribute('data-global-sidebar-leader-row');
+    expect(pinnedPlainRow).toHaveClass('global-sidebar-resource-row');
+
+    // Switching active session away from leader drops aria-current and font-semibold, while running indicator stays intact.
+    mocks.activity.set('sess-leader', 'running');
+    rerender(
+      sidebar({
+        activeTab: { id: 'tab-member', view: 'chat', sessionId: 'sess-member-1', agentDir: '/Users/me/.agenteam/projects/ATM' } as never,
+      }),
+    );
+    const updatedLeaderRow = screen.getByText('项目负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(updatedLeaderRow).not.toHaveAttribute('aria-current');
+    expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).toHaveClass('font-medium');
+    expect(updatedLeaderRow.querySelector('[data-global-sidebar-session-title]')).not.toHaveClass('font-semibold');
+    expect(updatedLeaderRow).toHaveAttribute('data-session-activity', 'running');
+    expect(updatedLeaderRow.querySelector('[data-session-status-dot="idle"]')).toBeNull();
+    expect(updatedLeaderRow.querySelector('[data-tab-activity-indicator="generating"]')).not.toBeNull();
+  });
+
+  it('keeps the original branch structure unchanged for workspaces without a leader employee', async () => {
+    mocks.forcedRail = false;
+    mocks.isTauri = true;
+    const nowIso = new Date().toISOString();
+    mocks.projects.push({
+      id: 'proj-plain',
+      name: '默认项目',
+      displayName: '默认项目',
+      path: '/Users/me/.agenteam/projects/default',
+      agentId: 'agent-plain',
+    });
+    mocks.taskData.sessions.push({
+      id: 'sess-plain',
+      agentDir: '/Users/me/.agenteam/projects/default',
+      title: '普通会话',
+      createdAt: nowIso,
+      lastActiveAt: nowIso,
+      pinnedAt: nowIso,
+    });
+    mocks.invoke.mockImplementation(async (cmd: string) => (cmd === 'cmd_list_employees' ? [] : undefined));
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: false,
+      sessionView: 'all',
+    }));
+
+    renderSidebar();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const branch = document.querySelector<HTMLElement>('[data-global-sidebar-workspace-branch]')!;
+    expect(branch.querySelector('[data-global-sidebar-leader-section]')).toBeNull();
+    expect(branch.querySelector('[data-global-sidebar-member-tree]')).toBeNull();
+    const row = screen.getByText('普通会话').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    expect(row).toHaveClass('global-sidebar-resource-row');
+    expect(row).not.toHaveAttribute('data-global-sidebar-leader-row');
+    expect(row.querySelector('[data-global-sidebar-session-status-slot]')).toHaveClass('absolute', '-left-[15px]', 'w-4');
+  });
 });

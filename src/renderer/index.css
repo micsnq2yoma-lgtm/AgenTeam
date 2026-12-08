@@ -582,6 +582,42 @@ html[data-color-scheme='dark'] .agenteam-wordmark {
   --global-sidebar-row-bg: var(--paper-inset);
 }
 
+/* Promoted team-leader row: subtle elevated paper card above the member tree. */
+.global-sidebar-leader-row {
+  --global-sidebar-row-bg: var(--paper);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-elevated) 55%, var(--global-sidebar-surface));
+  border: 1px solid var(--line);
+  background-color: var(--global-sidebar-row-bg);
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.global-sidebar-leader-row:is(:hover, :focus-within, [data-menu-open='true']) {
+  --global-sidebar-row-bg: var(--paper-inset);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--paper-inset) 65%, var(--paper-elevated));
+  border-color: var(--line-strong);
+}
+
+.global-sidebar-leader-row[data-session-activity='waiting_for_user'] {
+  --global-sidebar-row-bg: var(--accent-warm-subtle);
+  border-color: var(--accent-warm-muted);
+}
+
+.global-sidebar-leader-row[aria-current='page'] {
+  --global-sidebar-row-bg: var(--accent-warm-subtle);
+  --global-sidebar-row-bg: color-mix(in srgb, var(--accent) 7%, var(--paper-elevated));
+  border: 1.5px solid var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  padding-left: calc(0.625rem - 0.5px);
+  padding-right: calc(0.25rem - 0.5px);
+}
+
+.global-sidebar-leader-row[aria-current='page'] [data-global-sidebar-session-pinned] {
+  color: var(--accent);
+}
+
 /* A workspace just created from the New Agent panel flashes once, then
    settles back to its normal row surface. */
 .global-sidebar-resource-row[data-recently-created] {
