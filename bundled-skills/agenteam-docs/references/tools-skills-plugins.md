@@ -1,16 +1,23 @@
-# 工具、Skills 与插件生态
+# 插件中心、工具与 Skills 生态
+
+## 插件中心分类
+
+插件中心统一收口 AgenTeam 的能力扩展，分为两大类：
+
+- **团队插件**：系统内置、IM 聊天机器人（Telegram / 钉钉 / 飞书 / OpenClaw 渠道驱动）、AgenTeam 官方插件（如**邮箱连接器**）以及第三方扩展插件。
+- **组织插件**：登录 AgenTeam 账号并输入**组织码**加入**所属组织**后，解锁该组织的**组织专属**插件与技能包。
 
 ## 选择哪种扩展方式
 
 | 能力形态 | 适合什么 |
 |---|---|
 | MCP | 让模型在回合里调用结构化工具或访问外部服务 |
-| Skill | 教 Agent 稳定地执行一套方法、流程或领域任务 |
-| 官方 CLI Tool | AgenTeam 内置、跨 Runtime 可调用的产品工具，例如图片理解 |
-| 用户 CLI Tool | 用户封装的本地非交互命令，注册后进入 Agent 可发现能力（实验室） |
+| Skill | 教智能体稳定地执行一套方法、流程或领域任务 |
+| 官方 CLI Tool / 官方插件 | AgenTeam 内置、跨 Runtime 可调用的产品工具，例如图片理解、邮箱连接器、语音识别 |
+| 用户 CLI Tool | 用户封装的本地非交互命令，注册后进入智能体可发现能力（实验室） |
 | Claude Plugin | 一包包含 Skills、Agents、MCP、Hooks 等 Claude 生态组件 |
-| OpenClaw Plugin | 给 Agent Channel 增加新的 IM 平台或渠道能力 |
-| Generative UI Widget | 让 Agent 按产品协议输出图表、仪表盘、交互卡或 SVG 视觉内容 |
+| OpenClaw 渠道驱动 | 给团队的 IM 渠道增加微信、QQ 等平台接入能力 |
+| Generative UI Widget | 让智能体按产品协议输出图表、仪表盘、交互卡或 SVG 视觉内容 |
 
 这些概念可以组合，但不要把它们当成同一种安装包。
 
@@ -61,9 +68,13 @@ Skill 可从 GitHub 仓库、支持的压缩包或本地来源安装。安装成
 
 当主模型不能直接看图、但用户在「设置 → 工具箱」配置并启用了图片理解时，Agent 可以把当前 Workspace 内图片交给读图模型分析。只接受本地工作区图片，不把 URL 或凭据路径当输入。
 
+### 邮箱连接器
+
+在「插件中心 → 邮箱连接器」中连接 Gmail 或 IMAP 邮箱，并在团队中开启「邮箱」工具后，智能体即可在桌面对话里只读搜索、阅读邮件、保存附件及保存回复草稿（不发送、不删除、不移动邮件）。
+
 ### 本地文档与音视频附件
 
-AnyDoc 可离线转换本地文档和执行 OCR，使用 `/agenteam-anydoc`。登录团队账号、同意上传后，`/agenteam-speech-recognition` 可把当前 Workspace 中的单个音频附件提交给团队 Hub，查询、等待或取消任务，并取得带时间戳的结果。录制会议、播放及编辑说话人请使用音频 Record。
+AnyDoc 可离线转换本地文档和执行 OCR，使用 `/agenteam-anydoc`。登录 AgenTeam 账号、同意上传后，`/agenteam-speech-recognition` 可把当前团队目录中的单个音频附件提交给 AgenTeam Hub，查询、等待或取消任务，并取得带时间戳的结果。录制会议、播放及编辑说话人请使用音频 Record。
 
 ### 桌面操作
 
@@ -81,9 +92,9 @@ macOS/Windows 随应用提供 Cuse Skill 与桌面操作 CLI，可在全局 Skil
 
 遵循 Anthropic Claude Plugin 目录协议，可以包含 Skills、Agents、MCP 和 Hooks。AgenTeam 在 Claude Agent SDK 中提供这套集成；DSH 与托管 Codex 可接入其中支持的产品扩展组件，具体 admission 以现场列表为准，不能保证整包 Hooks/Agents 等都有同等能力。启停后按 Runtime 的扩展更新边界生效。系统 Claude Code/Codex 自己管理其插件，不自动读取这里的 Claude Plugin。
 
-### OpenClaw Plugin
+### OpenClaw 渠道驱动
 
-用于 IM/Channel 生态，例如微信、QQ 等社区适配器。它有自己的安装、登录和 Channel 在线状态，不为普通 Chat 注入 Claude Plugin 组件。
+用于 IM 渠道生态，例如微信、QQ 等平台适配器，在插件中心统一管理。它有自己的安装、登录和渠道在线状态，不为普通 Chat 注入 Claude Plugin 组件。
 
 ## 工具产物与富媒体
 

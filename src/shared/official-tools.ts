@@ -61,7 +61,7 @@ export const OFFICIAL_TOOLS: readonly OfficialToolDefinition[] = [
   {
     id: SPEECH_RECOGNITION_TOOL_ID,
     name: '语音识别',
-    description: '经用户同意，将当前项目的音频附件上传到团队 Hub 转写。',
+    description: '经用户同意，将当前团队的音频附件上传到 AgenTeam Hub 转写。',
     badge: 'CLI',
     cliGroup: 'speech',
     cliExample: 'agenteam speech transcribe --file <path>',

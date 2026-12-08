@@ -24,7 +24,7 @@ use crate::{ulog_info, ulog_warn};
 
 const STORE_VERSION: u32 = 1;
 const EMPLOYEES_FILENAME: &str = "employees.json";
-const DEFAULT_EMPLOYEE_NAME: &str = "未命名员工";
+const DEFAULT_EMPLOYEE_NAME: &str = "未命名智能体";
 
 static STORE_LOCK: OnceLock<RwLock<()>> = OnceLock::new();
 
@@ -460,7 +460,7 @@ pub fn create_employee_in_dir(
     }
     let name = input.name.trim().to_string();
     if name.is_empty() {
-        return Err("员工姓名不能为空".to_string());
+        return Err("智能体名称不能为空".to_string());
     }
     let active_session_id = {
         let trimmed = input.active_session_id.trim();
@@ -477,7 +477,7 @@ pub fn create_employee_in_dir(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
     if store.employees.iter().any(|emp| emp.id == id) {
-        return Err(format!("员工 ID '{id}' 已存在"));
+        return Err(format!("智能体 ID '{id}' 已存在"));
     }
 
     let now = now_rfc3339();
@@ -516,13 +516,13 @@ pub fn update_employee_in_dir(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
     let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-        return Err(format!("未找到员工 '{employee_id}'"));
+        return Err(format!("未找到智能体 '{employee_id}'"));
     };
 
     if let Some(name) = patch.name {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return Err("员工姓名不能为空".to_string());
+            return Err("智能体名称不能为空".to_string());
         }
         emp.name = trimmed.to_string();
     }
@@ -566,7 +566,7 @@ pub fn delete_employee_in_dir(data_dir: &Path, employee_id: &str) -> Result<(), 
     let before = store.employees.len();
     store.employees.retain(|e| e.id != employee_id);
     if store.employees.len() == before {
-        return Err(format!("未找到员工 '{employee_id}'"));
+        return Err(format!("未找到智能体 '{employee_id}'"));
     }
 
     write_store_file_unlocked(data_dir, &store)
@@ -596,7 +596,7 @@ pub fn reset_employee_turn_in_dir(
         .map_err(|_| "[employee-store] Lock poisoned".to_string())?;
     let mut store = read_store_file_unlocked(data_dir);
     let Some(emp) = store.employees.iter_mut().find(|e| e.id == employee_id) else {
-        return Err(format!("未找到员工 '{employee_id}'"));
+        return Err(format!("未找到智能体 '{employee_id}'"));
     };
 
     if emp.active_session_id != new_session_id {

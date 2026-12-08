@@ -8,7 +8,7 @@ metadata:
 
 # agenteam-speech-recognition — 本地附件转写
 
-用户须先在桌面端登录团队账号并确认上传音频。App 将原文件交给团队 Hub，由 Hub 调用云服务转写，完成后删除服务端音频。任务由 Desktop App 持有，并自动绑定发起调用的真实 Session 与 authoritative Workspace；不要传、猜测或请求用户提供 Session ID / Workspace 参数。
+用户须先在桌面端登录 AgenTeam 账号并确认上传音频。App 将原文件交给 AgenTeam Hub，由 Hub 调用云服务转写，完成后删除服务端音频。任务由 Desktop App 持有，并自动绑定发起调用的真实 Session 与 authoritative Workspace；不要传、猜测或请求用户提供 Session ID / Workspace 参数。
 
 ## 使用顺序
 

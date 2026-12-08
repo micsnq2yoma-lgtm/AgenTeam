@@ -403,7 +403,7 @@ Usage: agenteam <command> [options]
 
 Commands:
   anydoc    Convert one local document to Markdown (including offline OCR)
-  speech    Transcribe one Workspace audio attachment through team Hub
+  speech    Transcribe one Workspace audio attachment through AgenTeam Hub
   mail      Search and read connected mailboxes; save reply drafts (never sends)
   kb        Search, read, import and organize Session knowledge
   mcp       Manage MCP tool servers
@@ -412,8 +412,8 @@ Commands:
   capability Optional external tools: list, check, install on the user's request
   model     Manage model providers
   agent     Discover local/network Agents; manage local settings and channels
-  team      Manage Teams (first-class view over Workspace Agents)
-  employee  Manage durable Employees (list/show/hire/send/reset)
+  team      Manage Teams (top-level workspaces with shared Team Soul and channels)
+  employee  Manage persistent Agents under a Team (compatible CLI: list/show/hire/send/reset)
   runtime   Inspect Agent Runtimes (list installed + describe models/modes)
   skill     Manage skills (install from URL/local source, list, enable/disable, sync)
   cron      Legacy-compatible scheduled Task aliases
@@ -1230,7 +1230,7 @@ export function printResult(
       const name = String(team.name ?? '(unnamed)');
       const count = typeof team.employeeCount === 'number' ? team.employeeCount : 0;
       const ws = typeof team.workspacePath === 'string' && team.workspacePath ? `  ${team.workspacePath}` : '';
-      console.log(`${marker}${id}  ${name}  (employees: ${count})${ws}`);
+      console.log(`${marker}${id}  ${name}  (agents: ${count})${ws}`);
     }
     return;
   }
@@ -1242,7 +1242,7 @@ export function printResult(
       console.log(`  workspace: ${data.workspacePath}`);
     }
     const employees = Array.isArray(data.employees) ? (data.employees as Array<Record<string, unknown>>) : [];
-    console.log(`  employees: ${employees.length}`);
+    console.log(`  agents: ${employees.length}`);
     for (const emp of employees) {
       const role = typeof emp.roleTitle === 'string' && emp.roleTitle ? ` (${emp.roleTitle})` : '';
       console.log(`    - ${String(emp.id ?? '?')}  ${String(emp.name ?? '?')}${role}  session:${String(emp.activeSessionId ?? '?')}`);
@@ -1252,7 +1252,7 @@ export function printResult(
   if (group === 'employee' && action === 'list') {
     const employees = Array.isArray(result.data) ? (result.data as Array<Record<string, unknown>>) : [];
     if (employees.length === 0) {
-      console.log('No employees found.');
+      console.log('No agents found.');
       return;
     }
     for (const emp of employees) {
@@ -1265,7 +1265,7 @@ export function printResult(
   }
   if (group === 'employee' && action === 'show') {
     const emp = (result.data as Record<string, unknown> | undefined) ?? {};
-    console.log(`Employee: ${String(emp.name ?? '(unnamed)')}`);
+    console.log(`Agent: ${String(emp.name ?? '(unnamed)')}`);
     console.log(`  id:       ${String(emp.id ?? '?')}`);
     console.log(`  teamId:   ${String(emp.teamId ?? emp.teamAgentId ?? '?')}`);
     if (typeof emp.roleTitle === 'string' && emp.roleTitle) {
@@ -1285,7 +1285,7 @@ export function printResult(
   }
   if (group === 'employee' && action === 'hire') {
     const emp = (result.employee as Record<string, unknown> | undefined) ?? {};
-    console.log(`✓ employee hired ${String(emp.id ?? '')}`.trim());
+    console.log(`✓ agent created ${String(emp.id ?? '')}`.trim());
     console.log(`  name:    ${String(emp.name ?? '?')}`);
     console.log(`  team:    ${String(emp.teamAgentId ?? '?')}`);
     console.log(`  session: ${String(result.sessionId ?? emp.activeSessionId ?? '?')}`);
@@ -1299,14 +1299,14 @@ export function printResult(
   }
   if (group === 'employee' && action === 'send') {
     const messageId = result.messageId ? ` ${String(result.messageId)}` : '';
-    console.log(`✓ employee send delivered${messageId}`);
-    console.log(`  employee: ${String(result.employeeId ?? '?')}`);
+    console.log(`✓ agent message delivered${messageId}`);
+    console.log(`  agent:    ${String(result.employeeId ?? '?')}`);
     console.log(`  session:  ${String(result.sessionId ?? '?')}`);
     return;
   }
   if (group === 'employee' && action === 'reset') {
     const emp = (result.employee as Record<string, unknown> | undefined) ?? {};
-    console.log(`✓ employee reset ${String(emp.id ?? '')}`.trim());
+    console.log(`✓ agent turn reset ${String(emp.id ?? '')}`.trim());
     console.log(`  previous: ${String(result.previousSessionId ?? '?')}`);
     console.log(`  active:   ${String(result.activeSessionId ?? emp.activeSessionId ?? '?')}`);
     return;
@@ -3202,7 +3202,7 @@ export function printMailResult(action: string, result: Record<string, unknown>)
   if (action === 'accounts') {
     const accounts = Array.isArray(data) ? data as Array<Record<string, unknown>> : [];
     if (accounts.length === 0) {
-      console.log('No mail accounts are connected. Ask the user to add one in Settings > Mail accounts.');
+      console.log('No mail accounts are connected. Ask the user to add one in Plugins > Mail Connector.');
       return;
     }
     for (const account of accounts) {

@@ -108,7 +108,7 @@ Only the user in the desktop App can review and run a plan.`,
 
 Submit a physical file organization proposal from a regular JSON file in this Session's Workspace (max 1 MiB, up to 500 items).
 Allowed operations are mkdir, move, and rename within linked folders that have organizeAllowed enabled.
-Each item must include a non-empty reason. Disallowed in group chat or Team AI sessions.
+Each item must include a non-empty reason. Disallowed in IM group chat sessions.
 This command never modifies user files; the user must review it in the App.`,
   'kb/organize/show': `agenteam kb organize show <plan-id> [--json]
 

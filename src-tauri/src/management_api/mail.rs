@@ -185,7 +185,7 @@ fn mail_error(error: &MailError) -> Value {
 fn suggestion(code: MailErrorCode) -> &'static str {
     match code {
         MailErrorCode::AuthFailed | MailErrorCode::CredentialInvalid => {
-            "Ask the user to re-authorize the account in Settings > Mail accounts."
+            "Ask the user to re-authorize the account in Plugins > Mail Connector."
         }
         MailErrorCode::ImapDisabled => {
             "Ask the user to enable IMAP in the mailbox's web settings, then retry."

@@ -19,7 +19,7 @@
 
 - AgenTeam 是什么、有哪些能力
 - 某项功能怎么用、入口在哪、需要什么前置条件
-- Workspace、Session、Agent、Task、Goal、Runtime、Provider、MCP、Skill、Agent 网络等概念有什么区别
+- 团队、智能体、Session、Task、Goal、Runtime、Provider、插件中心、MCP、Skill、设备组网（AgentNet）等概念有什么区别
 - 正确情况下应该出现什么结果、何时生效、有哪些限制
 - 不确定该用哪个 AgenTeam 功能完成目标
 
@@ -47,7 +47,7 @@
 
 ## 产品整体心智模型
 
-AgenTeam 首先是一个以本地客户端为核心的 **Agent 工作台**。一个 Agent 以工作区为基础，结合 Provider、Model、Runtime、MCP、Skills 和工具形成执行能力，并可配置飞书 Bot 等 IM Channel，提供不同的通信入口。用户可以围绕同一个 Agent 开启多个相互隔离的 Session，处理不同事情；长期记忆、记忆维护与主动机制，则让 Agent 在单次对话之外保有持续上下文和独立性。
+AgenTeam 首先是一个以本地客户端为核心的 **AI 团队与智能体工作台**，对外采用清晰的 **团队 → 智能体** 两层结构：全局用户画像（L0：`~/.agenteam/profile/USER.md`）跨全部团队生效；每个**团队**是顶层工作容器，包含团队灵魂与共享记忆（L1）、默认 Provider/Model/Runtime、插件中心能力（团队插件/组织插件，含 IM 聊天机器人与邮箱连接器）与工作目录；每个**智能体**是团队下的持久成员，拥有独立 `IDENTITY.md`（L2）与固定主对话窗，支持一键「开启新轮次」归档旧上下文并保持 IM 绑定不断。对外解释时始终统一使用「团队」「智能体」「插件中心」「所属组织 / 组织码」口径（底层 CLI 兼容保留 `agenteam employee` 等子命令名，向用户说明时统一表述为管理团队内的智能体）。
 
 AgenTeam 同时是一组**供用户和 Agent 共用的产品能力**：用户主要通过 GUI 使用，Agent 主要通过 agenteam CLI 调用。其中，Task 是 Session 之外的持久任务、追踪与调度系统，既支持用户安排工作，也支持 Agent 为未来的工作设置唤醒。它可以定时直接启动 AI，也可以先运行脚本，根据结果决定是否唤起 AI，从而形成基于定时检测的条件触发能力。Task 负责调度和追踪；当前 Session 围绕目标持续多轮推进，则由 Goal 模式承载。
 

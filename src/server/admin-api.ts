@@ -3113,7 +3113,7 @@ EXAMPLES
 
 ERROR RECOVERY
   Retry with a limit from 1 through 100.`,
-  speech: `agenteam speech — Transcribe one Workspace audio attachment through team Hub
+  speech: `agenteam speech — Transcribe one Workspace audio attachment through AgenTeam Hub
 
 Commands:
   transcribe --file <input>  Submit one Session-scoped ASR job
@@ -3130,7 +3130,7 @@ WHEN TO CALL
   Convert one supported Workspace audio attachment into an ASR transcript. This command does not create a Record or perform diarization.
 
 EFFECT
-  After sign-in and upload consent, sends the original audio to team Hub for cloud recognition. The app owns the asynchronous job, bound to the calling Session and Workspace.
+  After sign-in and upload consent, sends the original audio to AgenTeam Hub for cloud recognition. The app owns the asynchronous job, bound to the calling Session and Workspace.
 
 OPTIONS
   --file <input>           Required exactly once; local Workspace file
@@ -3151,7 +3151,7 @@ OUTPUT
   <output-root>/<job-id>/transcript.md and transcript.json, published together only after the exact job generation succeeds.
 
 ERROR RECOVERY
-  Follow the returned code and suggestion. Sign in to your team account and confirm audio upload in the desktop app. Global CLI returns SPEECH_SESSION_REQUIRED.`,
+  Follow the returned code and suggestion. Sign in to your AgenTeam account and confirm audio upload in the desktop app. Global CLI returns SPEECH_SESSION_REQUIRED.`,
   'speech/status': `agenteam speech status <job-id> — Inspect one transcription job
 
 WHEN TO CALL
@@ -3246,7 +3246,7 @@ EFFECT
 OPTIONS
   --json                   Machine-readable output
 ERROR RECOVERY
-  No accounts: ask the user to connect one in Settings > Mail accounts.`,
+  No accounts: ask the user to connect one in Plugins > Mail Connector.`,
   'mail/search': `agenteam mail search — Find recent messages
 
 WHEN TO CALL
@@ -3803,7 +3803,7 @@ emits a warning when you do):
                                           +HH:MM, not +HH)
 
 IM / desktop notification:
-  From an active Channel conversation, omitted IM target returns to that exact Channel + sessionKey (ordinary and Team AI alike). During a Task, it inherits that execution's frozen policy, including off. GUI/global/external CLI without context defaults to off.
+  From an active Channel conversation, omitted IM target returns to that exact Channel + sessionKey (direct messages and group chats alike). During a Task, it inherits that execution's frozen policy, including off. GUI/global/external CLI without context defaults to off.
   --notificationTarget off|current|<JSON>  Explicit target; current requires an exact host conversation
   --notificationTargetFile <path>          Read the same JSON target from a file
   Targets: {"type":"conversation","channelId":"…","sessionKey":"…"};
@@ -4621,15 +4621,15 @@ has its own lifecycle; Agent defaults do not prove its effective permissions.
 --json returns the result. Read agent show first; network references and unknown
 keys are not supported. There is no --dry-run.`,
 
-  'team': `agenteam team — Manage Teams (workspaces backed by Agent identities)
+  'team': `agenteam team — Manage Teams (top-level workspaces with shared Team Soul and channels)
 
 SUBCOMMANDS
   team list [--active | --archived] [--network <id>] [--json]
   team show <teamId> [--json]
 
 NOTE
-  Compatible first-class view over Workspace Agents. All existing 'agenteam agent'
-  commands remain fully supported.`,
+  Top-level Team management view. All existing 'agenteam agent' commands remain
+  fully supported for backward compatibility.`,
 
   'team/list': `agenteam team list — List local and callable network Teams
 
@@ -4641,49 +4641,50 @@ OPTIONS
 
 OUTPUT
   Returns each Team with teamId (and compatible agentId), name, workspacePath,
-  and employeeCount.`,
+  and member count (employeeCount).`,
 
-  'team/show': `agenteam team show <teamId> — Inspect one Team and its hired Employees
+  'team/show': `agenteam team show <teamId> — Inspect one Team and its persistent Agents
 
 OPTIONS
-  <teamId>      Required Team / Agent ID
-  --json        Machine-readable Team detail including hired employees`,
+  <teamId>      Required Team ID
+  --json        Machine-readable Team detail including its persistent Agents`,
 
-  'employee': `agenteam employee — Manage durable Employees under a Team
+  'employee': `agenteam employee — Manage persistent Agents under a Team (compatible CLI command)
 
 SUBCOMMANDS
   employee list [--team <teamId>] [--json]
-  employee show <employeeId> [--json]
+  employee show <id> [--json]
   employee hire --team <teamId> --name <name> [--role <role>] [--runtime <runtime>]
                 [--provider <providerId>] [--model <model>] [--reasoning-effort <level>]
                 [--permission-mode <mode>] [--persona <text> | --persona-file <path>]
                 [-p <prompt> | --prompt-file <path>] [--no-reply] [--json]
-  employee send <employeeId> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
-  employee reset <employeeId> [--json]
+  employee send <id> (-p <prompt> | --prompt-file <path>) [--no-reply] [--json]
+  employee reset <id> [--json]
 
 NOTE
-  Employees persist in ~/.agenteam/employees.json with isolated per-employee
-  IDENTITY.md files under <workspace>/employees/<employeeId>/IDENTITY.md
-  (never written into .claude/rules/). All 'agenteam session' commands remain
-  100% backward-compatible.`,
+  User-facing terminology is "Team" and "Agent" (智能体). The CLI retains the
+  'employee' / 'hire' subcommand names for backward compatibility. Persistent
+  Agents store their roster in ~/.agenteam/employees.json with isolated
+  IDENTITY.md files under <workspace>/employees/<id>/IDENTITY.md (never written
+  into .claude/rules/). All 'agenteam session' commands remain 100% compatible.`,
 
-  'employee/list': `agenteam employee list [--team <teamId>] — List hired Employees
-
-OPTIONS
-  --team <teamId>  Optional filter by owning Team / Agent ID
-  --json           Machine-readable employee records`,
-
-  'employee/show': `agenteam employee show <employeeId> — Inspect one Employee
+  'employee/list': `agenteam employee list [--team <teamId>] — List persistent Agents under Teams
 
 OPTIONS
-  <employeeId>     Required Employee ID
-  --json           Machine-readable employee record, active/archived sessions, and persona status`,
+  --team <teamId>  Optional filter by owning Team ID
+  --json           Machine-readable Agent records`,
 
-  'employee/hire': `agenteam employee hire --team <teamId> --name <name> — Hire a new Employee
+  'employee/show': `agenteam employee show <id> — Inspect one persistent Agent
 
 OPTIONS
-  --team <teamId>            Required owning Team / Agent ID
-  --name <name>              Required Employee display name
+  <id>             Required Agent ID (employeeId)
+  --json           Machine-readable record, active/archived sessions, and persona status`,
+
+  'employee/hire': `agenteam employee hire --team <teamId> --name <name> — Create a persistent Agent under a Team
+
+OPTIONS
+  --team <teamId>            Required owning Team ID
+  --name <name>              Required Agent display name
   --role <title>             Optional role title (e.g. "Backend Engineer")
   --runtime <runtime>        Optional heterogeneous runtime (builtin|claude-code|codex|antigravity)
   --provider <providerId>    Optional provider ID (for builtin or codex-sub)
@@ -4695,23 +4696,23 @@ OPTIONS
   -p, --prompt <text>        Optional initial prompt to start immediately
   --prompt-file <path>       Optional file containing initial prompt
   --no-reply                 Do not push the initial turn result back
-  --json                     Machine-readable employee record and bound sessionId`,
+  --json                     Machine-readable record and bound sessionId`,
 
-  'employee/send': `agenteam employee send <employeeId> (-p <prompt> | --prompt-file <path>) — Message an Employee
+  'employee/send': `agenteam employee send <id> (-p <prompt> | --prompt-file <path>) — Send a message to a persistent Agent
 
 OPTIONS
-  <employeeId>        Required Employee ID
+  <id>                Required Agent ID (employeeId)
   -p, --prompt TEXT   Short single-line prompt; exclusive with --prompt-file
   --prompt-file PATH  Prompt file for multiline/long text (maximum 1 MB)
   --no-reply          Do not push the turn result back
   --json              Machine-readable delivery receipt`,
 
-  'employee/reset': `agenteam employee reset <employeeId> — Archive current context and start a fresh Session
+  'employee/reset': `agenteam employee reset <id> — Archive current context and start a fresh turn for an Agent
 
 EFFECT
-  Moves the employee's current activeSessionId into archivedSessionIds and
-  binds a fresh activeSessionId while keeping employeeId, name, role, default
-  runtime/model/permission overrides, and IDENTITY.md intact.`,
+  Moves the Agent's current activeSessionId into archivedSessionIds and binds a
+  fresh activeSessionId while keeping its ID, name, role, default
+  runtime/model/permission overrides, IM bindings, and IDENTITY.md intact.`,
 
   'agent/list': `agenteam agent list — Discover addressable Workspace Agents
 
@@ -4935,7 +4936,7 @@ IDENTITY / PERMISSIONS
 
 EXAMPLES
   agenteam session start --agent <agentId> -p "Review this change"
-  agenteam session start --agent <agentId> --title "Gemini 员工四号" --reasoning-effort high -p "Inspect PR #50"
+  agenteam session start --agent <agentId> --title "Gemini 智能体四号" --reasoning-effort high -p "Inspect PR #50"
   agenteam session start --agent <agentId> --model gemini-4-neon --reasoning-effort high --prompt-file request.txt --no-reply
 
 RECOVERY
@@ -4972,7 +4973,7 @@ IDENTITY / PERMISSIONS
   provider, runtime, MCP, plugin, and tool fields cannot be mutated here.
 
 EXAMPLES
-  agenteam session update <sessionId> --title "Gemini 员工四号"
+  agenteam session update <sessionId> --title "Gemini 智能体四号"
   agenteam session update <sessionId> --reasoning-effort high
   agenteam session update <sessionId> --model gemini-4-neon --reasoning-effort high --json
 

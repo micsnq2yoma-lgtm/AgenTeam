@@ -38,7 +38,7 @@ Support 的职责是解释“为什么实际行为没有符合正确预期”，
 只收集与问题有关的最小现场：
 
 - AgenTeam 版本、OS、问题发生时间窗口
-- 触发入口：Chat、Launcher、悬浮窗、Task、Goal、IM、Agent 网络等；跨设备时记录双方版本与设备
+- 触发入口：Chat、创建智能体、团队管理、插件中心、Task、Goal、IM 渠道、设备组网等；跨设备时记录双方版本与设备
 - Workspace、Session ID、Task/Goal/Issue ID（如适用）
 - Provider、Model、Runtime、`runtimeSource`（如适用）
 - 是否稳定复现、影响一个对象还是所有对象
@@ -69,7 +69,7 @@ rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-
 | 工作区文件树、搜索、预览、@ 文件、拖拽、CRUD、watcher 异常 | `references/workspace-files.md` |
 | AI 不回复、Sidecar 重启、pre-warm、历史恢复、回溯/分叉、Session 状态异常 | `references/session-sidecar.md` |
 | 网络/代理、Provider 可达性、npm 拉包、终端与 Runtime env 差异 | `references/proxy-env.md` |
-| 白屏、整页渲染错误、悬浮窗/桌宠打不开或卡在连接 | `references/frontend-render.md` |
+| 白屏、整页渲染错误、面板渲染异常或卡在加载 | `references/frontend-render.md` |
 | 功能入口不存在、实验室开关、CLI 工具或 Runtime/Space 入口看不到 | `references/feature-gates.md` |
 
 ## Step 3 - 被动证据与 active probe

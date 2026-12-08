@@ -26,7 +26,7 @@ Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」
 
 ### Markdown 阅读与平台能力
 
-设置可选「大字号 / 标准字号」，同步聊天、文档预览和桌宠，未保存过选择的用户默认标准字号。macOS/Windows 的桌面操作由内置 Cuse Skill 提供，可在全局 Skills 启停。Linux 的托管订阅、桌宠与桌面控制尚不能据其他平台经验承诺齐平，按当前构建与 readiness 判断。
+设置可选「大字号 / 标准字号」，同步聊天与文档预览，未保存过选择的用户默认标准字号。macOS/Windows 的桌面操作由内置 Cuse Skill 提供，可在插件中心/全局 Skills 启停。Linux 的托管订阅与桌面控制尚不能据其他平台经验承诺齐平，按当前构建与 readiness 判断。
 
 实验室开关强调用户知情。Agent 不应通过直接改 config 绕过人类可见门控。
 
@@ -40,7 +40,7 @@ Agent 运行环境选择已直接开放，不需要旧「更多 Agent Runtime」
 | 用户 CLI Tool 启停 | 工具 shim 与新 Session 的发现状态分开；description 主要进入新 Session |
 | Agent 默认 Model/Runtime/Permission | 影响后续出生或 live-follow 路径；已有持久 Session 保留自己的身份边界 |
 | Provider/代理配置 | 写入后可即时影响后续请求，但已有进程是否重启取决于配置类型 |
-| UI 语言 | 主窗口、原生托盘和浮窗应通过统一语言状态同步 |
+| UI 语言 | 主窗口和原生托盘应通过统一语言状态同步 |
 
 用户描述“刚改完但当前正在生成的回复没变化”时，先判断是否属于正常回合边界，而不是立即报 Bug。
 
@@ -71,7 +71,7 @@ AgenTeam 支持系统/自定义代理和按 Provider 范围应用。Provider 请
 
 ## 语言、平台与版本
 
-- UI 可以跟随系统语言或选择支持的 locale；主窗口、托盘和浮窗应保持一致。
+- UI 可以跟随系统语言或选择支持的 locale；主窗口与托盘应保持一致。
 - macOS、Windows、Linux 的可用功能和系统集成可能不同；当前 UI 和版本说明是可用性的最终用户入口。
 - AgenTeam 自带 Node.js 和必要 Runtime 资源，普通用户不应为了修 Sidecar 被要求安装系统 Node。
 - 桌面 App 更新与 Managed Codex Runtime 更新是两个生命周期；后者下载时不会主动中断当前已验证 Session。
