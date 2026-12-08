@@ -133,6 +133,16 @@ type TauriSseEnvelope = {
     data: string;
 };
 
+/**
+ * One decode result shared by the whole delivery pipeline. `parsed === false`
+ * means the frame is a raw string (or invalid JSON), so downstream handlers
+ * must not retry `JSON.parse` on it.
+ */
+type DecodedSseData = {
+    parsed: boolean;
+    value: unknown;
+};
+
 // Reconnection configuration
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
@@ -210,16 +220,25 @@ export class SseConnection {
     /**
      * Tear down all registered Tauri listeners idempotently.
      * Safe to call multiple times — `splice(0)` empties the array atomically
-     * so re-entrant calls see nothing to clean up.
+     * so re-entrant calls see nothing to clean up. Every unlisten callback is
+     * invoked in the same synchronous pass (no per-listener await), so the
+     * whole set is released at once.
      */
     private cleanupTauriListeners(): void {
-        for (const unlisten of this.tauriUnlisteners.splice(0)) {
-            try {
-                unlisten();
-            } catch (error) {
-                console.warn(`[SSE ${this.connectionId}] unlisten failed:`, error);
-            }
-        }
+        const unlisteners = this.tauriUnlisteners.splice(0);
+        if (unlisteners.length === 0) return;
+        // Release the whole set in one pass instead of awaiting each unlisten
+        // callback sequentially; allSettled keeps one failure from blocking the
+        // rest (and swallows the rejection so nothing is left unhandled).
+        void Promise.allSettled(
+            unlisteners.map(async (unlisten) => {
+                try {
+                    unlisten();
+                } catch (error) {
+                    console.warn(`[SSE ${this.connectionId}] unlisten failed:`, error);
+                }
+            }),
+        );
     }
 
     private resetPendingDelivery(): void {
@@ -228,6 +247,23 @@ export class SseConnection {
         this.payloadAbort = null;
         this.pendingEvents = [];
         this.pendingBytes = 0;
+    }
+
+    /**
+     * Decode a frame exactly once. The streaming hot path carries raw text
+     * (`chat:message-chunk`) at hundreds of events per second; only a frame
+     * that could actually be a JSON envelope is parsed, so a plain text chunk
+     * never pays a `JSON.parse` exception (and never throws internally).
+     */
+    private decodeSseData(eventName: string, data: string): DecodedSseData {
+        if (STRING_EVENTS.has(eventName) && !data.startsWith('{') && !data.startsWith('[')) {
+            return { parsed: false, value: undefined };
+        }
+        try {
+            return { parsed: true, value: JSON.parse(data) as unknown };
+        } catch {
+            return { parsed: false, value: undefined };
+        }
     }
 
     /** Decode at the connection owner so Tab and Companion share ordering/fences. */
@@ -243,12 +279,14 @@ export class SseConnection {
             this.pendingBytes += data.length * 2;
             return;
         }
-        let parsed: unknown;
-        try { parsed = JSON.parse(data); } catch { /* legacy string */ }
-        if (!isSsePayloadRef(parsed)) {
-            this.handleSseEvent(eventName, data);
+        const decoded = this.decodeSseData(eventName, data);
+        if (!isSsePayloadRef(decoded.value)) {
+            this.handleSseEvent(eventName, data, decoded);
             return;
         }
+        // Capture the narrowed envelope: the async IIFE below cannot rely on
+        // narrowing of `decoded.value` across the closure boundary.
+        const payloadRef = decoded.value;
         const epoch = this.deliveryEpoch;
         const sessionId = this.sessionIdRef?.current;
         const abort = new AbortController();
@@ -262,7 +300,7 @@ export class SseConnection {
                 if (epoch !== this.deliveryEpoch) return;
                 if (!port) throw new Error('SSE ref Sidecar is unavailable');
                 failure = 'ref-fetch';
-                const response = await fetch(`http://127.0.0.1:${port}/refs/${parsed.ref.id}`, { signal: abort.signal });
+                const response = await fetch(`http://127.0.0.1:${port}/refs/${payloadRef.ref.id}`, { signal: abort.signal });
                 if (!response.ok) {
                     failure = `ref-http-${response.status}`;
                     throw new Error('SSE payload ref unavailable');
@@ -272,10 +310,12 @@ export class SseConnection {
                 if (epoch !== this.deliveryEpoch || !this.shouldReconnect) return;
                 // Validate before admission: a corrupt ref must not become a null
                 // business event followed by deltas against an absent baseline.
+                // The parsed body is then forwarded as-is — no second parse.
                 failure = 'ref-json';
-                JSON.parse(body);
+                const decodedBody = this.decodeSseData(eventName, body);
+                if (!decodedBody.parsed) throw new Error('SSE payload ref body is not JSON');
                 this.payloadAbort = null;
-                this.handleSseEvent(eventName, body);
+                this.handleSseEvent(eventName, body, decodedBody);
                 while (epoch === this.deliveryEpoch && !this.payloadAbort && this.pendingEvents.length > 0) {
                     const next = this.pendingEvents.shift()!;
                     this.pendingBytes -= next.data.length * 2;
@@ -310,9 +350,12 @@ export class SseConnection {
     }
 
     /**
-     * Handle SSE event - parse and emit to handler
+     * Handle SSE event - parse and emit to handler.
+     *
+     * `decoded` is the single decode produced by receiveSseEvent (or the ref
+     * body read); it is reused here so an event is never parsed twice.
      */
-    private handleSseEvent(eventName: string, data: string): void {
+    private handleSseEvent(eventName: string, data: string, decoded?: DecodedSseData): void {
         if (!this.eventHandler) {
             console.warn(`[SSE ${this.connectionId}] Event received but no handler: ${eventName}`);
             return;
@@ -321,18 +364,14 @@ export class SseConnection {
         const metadata: SseEventMetadata = {
             connectionGeneration: this.connectionGeneration,
         };
-        try {
-            const parsed = JSON.parse(data) as unknown;
-            if (isLiveRevisionEnvelope(parsed)) {
-                this.eventHandler(eventName, parsed.payload, {
-                    ...metadata,
-                    sessionId: parsed.sessionId,
-                    liveRevision: parsed.liveRevision,
-                });
-                return;
-            }
-        } catch {
-            // Plain-string events continue through their existing parser below.
+        const payload = decoded ?? this.decodeSseData(eventName, data);
+        if (payload.parsed && isLiveRevisionEnvelope(payload.value)) {
+            this.eventHandler(eventName, payload.value.payload, {
+                ...metadata,
+                sessionId: payload.value.sessionId,
+                liveRevision: payload.value.liveRevision,
+            });
+            return;
         }
 
         // Handle null-payload events (message-stopped)
@@ -344,11 +383,10 @@ export class SseConnection {
 
         // Handle JSON analytics events (message-complete with usage data)
         if (JSON_ANALYTICS_EVENTS.has(eventName)) {
-            try {
-                const parsed = JSON.parse(data);
-                this.eventHandler(eventName, parsed, metadata);
-            } catch (e) {
-                console.warn(`[SSE ${this.connectionId}] Failed to parse analytics JSON for ${eventName}:`, e);
+            if (payload.parsed) {
+                this.eventHandler(eventName, payload.value, metadata);
+            } else {
+                console.warn(`[SSE ${this.connectionId}] Failed to parse analytics JSON for ${eventName}`);
                 // Still emit event with null so tracking can proceed with defaults
                 this.eventHandler(eventName, null, metadata);
             }
@@ -356,25 +394,18 @@ export class SseConnection {
         }
 
         if (JSON_EVENTS.has(eventName)) {
-            try {
-                const parsed = JSON.parse(data);
-                this.eventHandler(eventName, parsed, metadata);
-            } catch (e) {
-                console.warn(`[SSE ${this.connectionId}] Failed to parse JSON for ${eventName}:`, e);
+            if (payload.parsed) {
+                this.eventHandler(eventName, payload.value, metadata);
+            } else {
+                console.warn(`[SSE ${this.connectionId}] Failed to parse JSON for ${eventName}`);
                 this.eventHandler(eventName, null, metadata);
             }
             return;
         }
 
-        // JSON_OR_STRING_EVENTS: try JSON first, fallback to raw string
+        // JSON_OR_STRING_EVENTS: use the decode when it succeeded, else raw string
         if (JSON_OR_STRING_EVENTS.has(eventName)) {
-            try {
-                const parsed = JSON.parse(data);
-                this.eventHandler(eventName, parsed, metadata);
-            } catch {
-                // Not valid JSON, pass as raw string (this is expected for legacy log format)
-                this.eventHandler(eventName, data, metadata);
-            }
+            this.eventHandler(eventName, payload.parsed ? payload.value : data, metadata);
             return;
         }
 
@@ -474,27 +505,46 @@ export class SseConnection {
         console.debug(`[SSE ${this.connectionId}] Installing Tauri SSE subscription`);
 
         // Set up listeners for Tab-prefixed SSE event types.
-        // The whole listen-loop is wrapped in try/catch so that a rejection
-        // from any single listen() call (e.g. Tauri IPC dropped mid-loop)
-        // tears down the listeners we already registered. Without this,
-        // partial registration would leak the same way the original guard
-        // bug did — just driven by errors instead of races.
+        //
+        // Every listen() is an independent Tauri IPC round-trip, so registering
+        // them serially delayed the proxy start by ~60 × RTT. allSettled lets
+        // them run concurrently while still collecting the unlisten of every
+        // listener that DID install, so a single rejection cannot leak the rest.
         try {
-            for (const eventName of ALL_EVENTS) {
-                const tauriEventName = `sse:${this.connectionId}:${eventName}`;
-                const unlisten = await listen<TauriSseEnvelope>(tauriEventName, (event) => {
-                    this.handleTauriEnvelope(eventName, event.payload);
-                });
-                // Cancellation checkpoint — listen() has resolved so the
-                // listener IS installed; if disconnect raced us, unlisten
-                // this one + the ones we already pushed, then bail.
-                if (!this.shouldReconnect) {
-                    try { unlisten(); } catch { /* best-effort */ }
-                    this.cleanupTauriListeners();
-                    return;
+            const settled = await Promise.allSettled(
+                ALL_EVENTS.map(async (eventName) => {
+                    const tauriEventName = `sse:${this.connectionId}:${eventName}`;
+                    return listen<TauriSseEnvelope>(tauriEventName, (event) => {
+                        this.handleTauriEnvelope(eventName, event.payload);
+                    });
+                }),
+            );
+
+            const unlisteners: UnlistenFn[] = [];
+            let registrationError: unknown = null;
+            for (const result of settled) {
+                if (result.status === 'fulfilled') {
+                    unlisteners.push(result.value);
+                } else if (registrationError === null) {
+                    registrationError = result.reason;
                 }
-                this.tauriUnlisteners.push(unlisten);
             }
+
+            // A concurrent disconnect() saw an empty (or partial) array while
+            // these registrations were in flight and could not release them.
+            // Release anything this attempt installed, then bail.
+            if (registrationError !== null || !this.shouldReconnect) {
+                for (const unlisten of unlisteners) {
+                    try { unlisten(); } catch { /* best-effort */ }
+                }
+                unlisteners.length = 0;
+            }
+            if (registrationError !== null) throw registrationError;
+            if (!this.shouldReconnect) {
+                this.cleanupTauriListeners();
+                return;
+            }
+            this.tauriUnlisteners.push(...unlisteners);
         } catch (error) {
             console.error(`[SSE ${this.connectionId}] listen() registration failed:`, error);
             this.cleanupTauriListeners();

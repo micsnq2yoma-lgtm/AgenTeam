@@ -1009,6 +1009,26 @@ function createApiDelete(
   };
 }
 
+/**
+ * REST snapshot returned by `GET /sessions/:id?limit=…`. The initial-history
+ * prefetch and the restore that consumes it share this one shape.
+ */
+type PersistedHistoryResponse = {
+  success: boolean;
+  session?: SessionMetadata & {
+    transcriptSaveStatus?: TranscriptSaveStatus;
+    transcriptRecovery?: 'incomplete' | 'unavailable';
+    snapshotRevision?: number;
+    liveSessionState?: SessionState;
+    liveStreamingMessage?: WireSessionMessage | null;
+    queuedMessages?: WireQueuedMessage[];
+    pendingInteractiveRequests?: Array<{ type: string; data: unknown }>;
+    messages: WireSessionMessage[];
+    totalCount?: number;
+    hasMoreBefore?: boolean;
+  };
+};
+
 export default function TabProvider({
   children,
   tabId,
@@ -1597,6 +1617,25 @@ export default function TabProvider({
   // Used to prevent loadSession from running during pending→real session ID upgrade.
   const isSessionActiveRef = useRef(false);
 
+  // ─── `chat:thinking-chunk` frame merger (see flush/schedule near commitText) ───
+  // Declared up here so every session/turn reset boundary can clear it without
+  // depending on callbacks defined further down the component body.
+  interface PendingThinkingDelta {
+    index: number;
+    delta: string;
+  }
+  const pendingThinkingDeltasRef = useRef<PendingThinkingDelta[]>([]);
+  const thinkingRafRef = useRef<number | null>(null);
+  const thinkingLastCommitAtRef = useRef(0);
+  const resetPendingThinkingDeltas = useCallback(() => {
+    pendingThinkingDeltasRef.current = [];
+    thinkingLastCommitAtRef.current = 0;
+    if (thinkingRafRef.current != null) {
+      cancelAnimationFrame(thinkingRafRef.current);
+      thinkingRafRef.current = null;
+    }
+  }, []);
+
   /** Only backend terminal state or Session reset ends execution activity. */
   const clearSessionActive = useCallback(() => {
     isStreamingRef.current = false;
@@ -1737,6 +1776,7 @@ export default function TabProvider({
     }
     revealAccRef.current = 0;
     revealLastRef.current = 0;
+    resetPendingThinkingDeltas();
     adoptedStreamRef.current = false;
     setIsLoading(false);
     setSessionState('idle');
@@ -1756,6 +1796,7 @@ export default function TabProvider({
     abortActiveRestoreRequest, setPendingDesktopMessages, setHistoryMessages,
     resetPaginationState, setStreamingMessage, publishPersistedRestoreLifecycle,
     clearSessionActive, setAgentError, clearInteractiveState,
+    resetPendingThinkingDeltas,
   ]);
 
   // A supported persisted-history navigation normally mounts a target-bound
@@ -2062,6 +2103,75 @@ export default function TabProvider({
     Map<string, PendingDeltaBuffer>
   >(new Map());
 
+  // ─── RAF batching for thinking deltas ───
+  // `chat:thinking-chunk` used to run a full setStreamingMessage updater — and a
+  // whole tree re-render — for EVERY delta (dozens per second). Buffer fragments
+  // and commit once per animation frame, throttled to ~30fps like the text
+  // reveal loop so a slow thinking burst cannot out-run the commit clock.
+  //
+  // Ordering is preserved because fragments are replayed in arrival order and
+  // every boundary that can close a thinking block (content-block-stop,
+  // moveStreamingToHistory, text commit via closeOpenThinkingBlocks, a new
+  // thinking-start) drains this buffer first.
+  const THINKING_COMMIT_MS = 33; // ~30fps
+
+  const flushPendingThinkingDeltas = useCallback(() => {
+    if (thinkingRafRef.current != null) {
+      cancelAnimationFrame(thinkingRafRef.current);
+      thinkingRafRef.current = null;
+    }
+    const pending = pendingThinkingDeltasRef.current;
+    if (pending.length === 0) {
+      thinkingLastCommitAtRef.current = 0;
+      return;
+    }
+    pendingThinkingDeltasRef.current = [];
+    setStreamingMessage((prev) => {
+      if (!prev || prev.role !== 'assistant' || typeof prev.content === 'string')
+        return prev;
+      let content = prev.content;
+      for (const { index, delta } of pending) {
+        const idx = content.findIndex(
+          (b) =>
+            b.type === 'thinking' &&
+            b.thinkingStreamIndex === index &&
+            !b.isComplete,
+        );
+        if (idx === -1) continue;
+        const block = content[idx];
+        if (block.type !== 'thinking') continue;
+        const updated = [...content];
+        updated[idx] = {
+          ...block,
+          thinking: (block.thinking || '') + delta,
+        };
+        content = updated;
+      }
+      return content === prev.content ? prev : { ...prev, content };
+    });
+  }, [setStreamingMessage]);
+
+  const scheduleThinkingFlush = useCallback(() => {
+    if (thinkingRafRef.current != null) return;
+    const tick = (now: number) => {
+      thinkingRafRef.current = null;
+      if (pendingThinkingDeltasRef.current.length === 0) {
+        thinkingLastCommitAtRef.current = 0;
+        return;
+      }
+      // Commit the first batch immediately (no artificial 33ms wait for the
+      // first thinking token), then throttle subsequent commits to ~30fps.
+      const last = thinkingLastCommitAtRef.current;
+      if (last !== 0 && now - last < THINKING_COMMIT_MS) {
+        thinkingRafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      thinkingLastCommitAtRef.current = now;
+      flushPendingThinkingDeltas();
+    };
+    thinkingRafRef.current = requestAnimationFrame(tick);
+  }, [flushPendingThinkingDeltas]);
+
   // Append `text` to the streaming message's trailing text block. Reuses the exact merge
   // semantics the old flushPendingChunks had (string vs blocks, closeOpenThinkingBlocks,
   // merge-into-last-text-block, else open a new text block after a tool/thinking block).
@@ -2083,6 +2193,10 @@ export default function TabProvider({
   const commitText = useCallback(
     (text: string, expectedId: string | null) => {
       if (!text) return;
+      // Land buffered thinking before the text updater — its
+      // closeOpenThinkingBlocks would otherwise mark the block complete and
+      // the later flush would drop the tail.
+      flushPendingThinkingDeltas();
       const target = pendingTextTargetRef.current;
       if (target) {
         const append = (message: Message) => message.id === target.messageId
@@ -2111,7 +2225,7 @@ export default function TabProvider({
         return { ...prev, content: appendStreamingText(content, text) };
       });
     },
-    [setStreamingMessage, updateDisplayedMessages],
+    [setStreamingMessage, updateDisplayedMessages, flushPendingThinkingDeltas],
   );
 
   const stopRevealLoop = useCallback(() => {
@@ -2187,12 +2301,15 @@ export default function TabProvider({
    * gen=null so a generation bump enqueued immediately after does not discard the drain.
    */
   const flushPendingTextNow = useCallback(() => {
+    // Thinking precedes text in a stream; drain it before the text commit so
+    // closeOpenThinkingBlocks cannot strand buffered thinking fragments.
+    flushPendingThinkingDeltas();
     stopRevealLoop();
     const all = pendingTextRef.current;
     pendingTextRef.current = '';
     if (all) commitText(all, null);
     pendingTextTargetRef.current = null;
-  }, [stopRevealLoop, commitText]);
+  }, [stopRevealLoop, commitText, flushPendingThinkingDeltas]);
 
   // ── Pattern 3 §3.2.2 — flush helpers for tool-result / tool-input deltas ──
   // Truncate the displayed inline tool result to 8 KB so an O(n²) re-render
@@ -2384,6 +2501,10 @@ export default function TabProvider({
         cancelAnimationFrame(revealRafRef.current);
       if (transcriptToolRafRef.current !== null)
         cancelAnimationFrame(transcriptToolRafRef.current);
+      if (thinkingRafRef.current !== null)
+        cancelAnimationFrame(thinkingRafRef.current);
+      thinkingRafRef.current = null;
+      pendingThinkingDeltasRef.current = [];
     };
   }, []);
 
@@ -2462,8 +2583,9 @@ export default function TabProvider({
     }
     revealAccRef.current = 0;
     revealLastRef.current = 0;
+    resetPendingThinkingDeltas();
     adoptedStreamRef.current = false;
-  }, [moveStreamingToHistory]);
+  }, [moveStreamingToHistory, resetPendingThinkingDeltas]);
 
   const recoverStreamingUi = useCallback(
     (status: 'stopped' | 'failed') => {
@@ -2739,6 +2861,7 @@ export default function TabProvider({
             }
             revealAccRef.current = 0;
             revealLastRef.current = 0;
+            resetPendingThinkingDeltas();
             adoptedStreamRef.current = false;
             setAgentError(null);
             setLastTerminalReason(null);
@@ -2785,6 +2908,7 @@ export default function TabProvider({
             }
             revealAccRef.current = 0;
             revealLastRef.current = 0;
+            resetPendingThinkingDeltas();
             const liveStreamingMessage = wireAssistantToStreamingMessage(
               initPayload.liveStreamingMessage,
             );
@@ -3073,6 +3197,7 @@ export default function TabProvider({
             }
             revealAccRef.current = 0;
             revealLastRef.current = 0;
+            resetPendingThinkingDeltas();
           }
           break;
         }
@@ -3251,6 +3376,7 @@ export default function TabProvider({
           }
           // If this thinking block is a new turn's first event, finalize any residual
           // stale message first so the block doesn't bleed into it.
+          flushPendingThinkingDeltas();
           beginFreshStreamIfNeeded();
           // Drain un-revealed text before opening a new thinking block, otherwise the
           // trailing text of the previous text block lands AFTER the thinking block
@@ -3317,30 +3443,11 @@ export default function TabProvider({
         case 'chat:thinking-chunk': {
           if (isV2) break;
           const { index, delta } = data as { index: number; delta: string };
-          setStreamingMessage((prev) => {
-            if (
-              !prev ||
-              prev.role !== 'assistant' ||
-              typeof prev.content === 'string'
-            )
-              return prev;
-            const contentArray = prev.content;
-            const idx = contentArray.findIndex(
-              (b) =>
-                b.type === 'thinking' &&
-                b.thinkingStreamIndex === index &&
-                !b.isComplete,
-            );
-            if (idx === -1) return prev;
-            const block = contentArray[idx];
-            if (block.type !== 'thinking') return prev;
-            const updated = [...contentArray];
-            updated[idx] = {
-              ...block,
-              thinking: (block.thinking || '') + delta,
-            };
-            return { ...prev, content: updated };
-          });
+          // Coalesce into the ~30fps thinking frame merger instead of running a
+          // tree-wide state update per delta. Boundary handlers drain the buffer
+          // before closing/completing the block.
+          pendingThinkingDeltasRef.current.push({ index, delta });
+          scheduleThinkingFlush();
           break;
         }
 
@@ -3537,6 +3644,9 @@ export default function TabProvider({
         }
 
         case 'chat:content-block-stop': {
+          // Drain buffered thinking before this stop marks the block complete —
+          // a late flush would then find no open block and drop the tail.
+          flushPendingThinkingDeltas();
           const {
             index,
             toolId,
@@ -5368,6 +5478,7 @@ export default function TabProvider({
                   }
                   revealAccRef.current = 0;
                   revealLastRef.current = 0;
+                  resetPendingThinkingDeltas();
                   isStreamingRef.current = false;
                   adoptedStreamRef.current = false;
                   // force-surface suppresses message-stopped, so its renderer cleanup
@@ -5512,6 +5623,9 @@ export default function TabProvider({
       clearInteractiveState,
       flushPendingTextNow,
       startRevealLoop,
+      flushPendingThinkingDeltas,
+      scheduleThinkingFlush,
+      resetPendingThinkingDeltas,
       flushAllPendingToolDeltas,
       flushPendingToolInputDelta,
       flushPendingToolResultDelta,
@@ -6345,6 +6459,73 @@ export default function TabProvider({
         }
     }, [apiGetJson, postJson, tabId, sessionState, moveStreamingToHistory, clearRuntimePlanTodos, setAgentError]);
 
+  // ─── Initial-history prefetch ───
+  // Opening a persisted Session used to serialize two independent phases:
+  // finish the SSE handshake, THEN issue the REST snapshot request. Start the
+  // REST read as soon as the handshake starts and hold the promise; the
+  // restore still commits only after attach + fence validation, so live-event
+  // ordering (liveRevisionFence) is unchanged. If the snapshot predates the
+  // attach fence, any revision gap surfaces through the existing needsResync
+  // recovery, which re-fetches.
+  type HistoryPrefetch = {
+    sessionId: string;
+    historyTrace: string;
+    controller: AbortController;
+    promise: Promise<PersistedHistoryResponse>;
+  };
+  const historyPrefetchRef = useRef<HistoryPrefetch | null>(null);
+  const historyPrefetchSeqRef = useRef(0);
+
+  const clearHistoryPrefetch = useCallback((keepSessionId?: string | null) => {
+    const prefetch = historyPrefetchRef.current;
+    if (!prefetch) return;
+    if (keepSessionId && prefetch.sessionId === keepSessionId) return;
+    historyPrefetchRef.current = null;
+    prefetch.controller.abort();
+  }, []);
+
+  const startHistoryPrefetch = useCallback(
+    (targetSessionId: string) => {
+      if (historyPrefetchRef.current?.sessionId === targetSessionId) return;
+      clearHistoryPrefetch();
+      const historyTrace = `${tabId}-prefetch-${++historyPrefetchSeqRef.current}`;
+      const controller = new AbortController();
+      perfMark('history_page_requested', {
+        tabId,
+        sessionId: targetSessionId,
+        requestId: historyTrace,
+        prefetch: true,
+      });
+      const promise = apiGetJson<PersistedHistoryResponse>(
+        `/sessions/${encodeURIComponent(targetSessionId)}?limit=${INITIAL_PAGE_SIZE}&historyTrace=${encodeURIComponent(historyTrace)}`,
+        { signal: controller.signal, historyTrace },
+      );
+      // The restore that consumes this promise owns its rejection; keep an
+      // abandoned prefetch (user switched away) from becoming an unhandled
+      // rejection.
+      void promise.catch(() => {});
+      historyPrefetchRef.current = {
+        sessionId: targetSessionId,
+        historyTrace,
+        controller,
+        promise,
+      };
+    },
+    [apiGetJson, tabId, clearHistoryPrefetch],
+  );
+
+  const takeHistoryPrefetch = useCallback(
+    (targetSessionId: string): HistoryPrefetch | null => {
+      const prefetch = historyPrefetchRef.current;
+      if (!prefetch || prefetch.sessionId !== targetSessionId) return null;
+      historyPrefetchRef.current = null;
+      return prefetch;
+    },
+    [],
+  );
+
+  useEffect(() => () => clearHistoryPrefetch(), [clearHistoryPrefetch]);
+
   // Read and project the current Tab's persisted Session. This internal
   // function accepts an explicit target only so fence-driven recovery can
   // retain its captured identity; the public context exposes current-Session
@@ -6446,26 +6627,33 @@ export default function TabProvider({
         console.log(
           `[TabProvider ${tabId}] Restoring persisted session: ${targetSessionId}`,
         );
-        const historyTrace = `${tabId}-${restoreToken}`;
-        perfMark('history_page_requested', { tabId, sessionId: targetSessionId, requestId: historyTrace });
-        const response = await apiGetJson<{
-          success: boolean;
-          session?: SessionMetadata & {
-            transcriptSaveStatus?: TranscriptSaveStatus;
-            transcriptRecovery?: 'incomplete' | 'unavailable';
-            snapshotRevision?: number;
-            liveSessionState?: SessionState;
-            liveStreamingMessage?: WireSessionMessage | null;
-            queuedMessages?: WireQueuedMessage[];
-            pendingInteractiveRequests?: Array<{ type: string; data: unknown }>;
-            messages: WireSessionMessage[];
-            totalCount?: number;
-            hasMoreBefore?: boolean;
-          };
-        }>(
-          `/sessions/${encodeURIComponent(targetSessionId)}?limit=${INITIAL_PAGE_SIZE}${fromQuery}&historyTrace=${encodeURIComponent(historyTrace)}`,
-          { signal: controller.signal, historyTrace },
-        );
+        // Consume the snapshot the attach phase already started. An anchored
+        // live-recovery page must not reuse it (it is a different query).
+        const prefetched =
+          !retainedAnchor && restoreMode === 'initial'
+            ? takeHistoryPrefetch(targetSessionId)
+            : null;
+        if (prefetched) {
+          // Restore cancellation (session switch, newer restore) must also
+          // cancel the in-flight prefetch read.
+          const abortPrefetch = () => prefetched.controller.abort();
+          if (controller.signal.aborted) abortPrefetch();
+          else controller.signal.addEventListener('abort', abortPrefetch, { once: true });
+        }
+        const historyTrace = prefetched?.historyTrace ?? `${tabId}-${restoreToken}`;
+        if (!prefetched) {
+          perfMark('history_page_requested', {
+            tabId,
+            sessionId: targetSessionId,
+            requestId: historyTrace,
+          });
+        }
+        const response = prefetched
+          ? await prefetched.promise
+          : await apiGetJson<PersistedHistoryResponse>(
+              `/sessions/${encodeURIComponent(targetSessionId)}?limit=${INITIAL_PAGE_SIZE}${fromQuery}&historyTrace=${encodeURIComponent(historyTrace)}`,
+              { signal: controller.signal, historyTrace },
+            );
 
         if (!ownsCurrentRestore()) return false;
         if (!response.success || !response.session) {
@@ -6569,6 +6757,7 @@ export default function TabProvider({
         }
         revealAccRef.current = 0;
         revealLastRef.current = 0;
+        resetPendingThinkingDeltas();
 
         const liveSessionState = response.session.liveSessionState ?? 'idle';
         const isLiveActive =
@@ -6701,6 +6890,8 @@ export default function TabProvider({
       beginPersistedRestore,
       publishPersistedRestoreLifecycle,
       consumeTranscriptSaveStatus,
+      resetPendingThinkingDeltas,
+      takeHistoryPrefetch,
     ],
   );
   // Fetch the page of messages immediately older than the one currently at
@@ -6982,6 +7173,10 @@ export default function TabProvider({
     });
     prevSessionIdRef.current = sessionId;
     clearSseAttachFallback();
+    // A different Session must not inherit the previous target's snapshot;
+    // keep the in-flight prefetch when the effect re-runs for the same id
+    // (isConnected flips false→true).
+    clearHistoryPrefetch(sessionId);
 
     if (!sessionId || isPendingSession) return;
 
@@ -7007,6 +7202,9 @@ export default function TabProvider({
     if (activeRestoreRequestRef.current?.sessionId === sessionId) return;
 
     if (!isConnected || attachedSseSessionIdRef.current !== sessionId) {
+      // Fetch the snapshot now, in parallel with the SSE handshake. It is only
+      // committed by restorePersistedSession after attach + fence validation.
+      startHistoryPrefetch(sessionId);
       armSseAttachFallback(sessionId);
       return;
     }
@@ -7025,6 +7223,8 @@ export default function TabProvider({
     restorePersistedSession,
     armSseAttachFallback,
     clearSseAttachFallback,
+    startHistoryPrefetch,
+    clearHistoryPrefetch,
   ]);
 
   const retryCurrentSessionRestore = useCallback(

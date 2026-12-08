@@ -910,6 +910,62 @@ describe('TabProvider session activity ownership', () => {
     },
   );
 
+  it('coalesces thinking deltas in order and drains before the block stops', async () => {
+    render(<TabProvider tabId="thinking-raf" agentDir="/tmp/workspace" sessionId="pending-thinking-raf" claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
+    await waitFor(() => expect(sseHarness.state.eventHandler).not.toBeNull());
+
+    emit('chat:thinking-start', { index: 0 });
+    emit('chat:thinking-chunk', { index: 0, delta: 'a' });
+    emit('chat:thinking-chunk', { index: 0, delta: 'b' });
+    emit('chat:thinking-chunk', { index: 0, delta: 'c' });
+    // content-block-stop must drain the buffered fragments BEFORE marking the
+    // block complete, otherwise the tail would be dropped.
+    emit('chat:content-block-stop', { index: 0, type: 'thinking' });
+
+    await waitFor(() =>
+      expect(readStreamingContent()).toEqual([
+        expect.objectContaining({ type: 'thinking', thinking: 'abc', isComplete: true }),
+      ]),
+    );
+  });
+
+  it('prefetches initial history in parallel with the SSE handshake', async () => {
+    let releaseConnect!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseConnect = resolve; });
+    sseHarness.connection.connect.mockImplementationOnce(async () => {
+      await gate;
+      sseHarness.state.connected = true;
+      sseHarness.state.statusHandler?.('connected');
+    });
+    const fetched: string[] = [];
+    tauriHarness.proxyFetch.mockImplementation(async (url: string) => {
+      fetched.push(url);
+      return new Response(JSON.stringify({
+        success: true,
+        session: {
+          id: 'session-prefetch',
+          agentDir: '/tmp/workspace',
+          title: 'Prefetch',
+          createdAt: new Date(0).toISOString(),
+          lastActiveAt: new Date(0).toISOString(),
+          messages: [],
+          snapshotRevision: 1,
+        },
+      }));
+    });
+
+    render(<TabProvider tabId="prefetch" agentDir="/tmp/workspace" sessionId="session-prefetch" claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
+
+    // The REST snapshot read starts while the SSE handshake is still pending.
+    await waitFor(() =>
+      expect(fetched.some(url => url.includes('/sessions/session-prefetch?limit=80'))).toBe(true),
+    );
+    expect(screen.getByTestId('connected')).toHaveTextContent('false');
+
+    releaseConnect();
+    await waitFor(() => expect(screen.getByTestId('connected')).toHaveTextContent('true'));
+  });
+
   it('discards a legacy thinking preview when a new Session adopts V2 assistant messages', async () => {
     const sessionId = 'pending-v2-thinking-adoption';
     render(<TabProvider tabId="v2-thinking-adoption" agentDir="/tmp/workspace" sessionId={sessionId} claimSessionOpeningTransition={allowSessionOpening}><Probe /></TabProvider>);
@@ -919,7 +975,11 @@ describe('TabProvider session activity ownership', () => {
     // Session uses V2. It creates a temporary legacy assistant row.
     emit('chat:thinking-start', { index: 0 });
     emit('chat:thinking-chunk', { index: 0, delta: 'preview' });
-    expect(readStreamingContent()).toEqual([expect.objectContaining({ type: 'thinking', thinking: 'preview' })]);
+    // Thinking deltas are coalesced into the ~30fps frame merger, so the
+    // preview lands on the next animation frame rather than synchronously.
+    await waitFor(() =>
+      expect(readStreamingContent()).toEqual([expect.objectContaining({ type: 'thinking', thinking: 'preview' })]),
+    );
 
     const operation = (value: unknown) => emit('chat:transcript-operation', { sessionId, operation: value });
     const assistant = (id: string, turnId?: string) => ({ id, role: 'assistant', content: [], timestamp: new Date(0).toISOString(), ...(turnId ? { turnId } : {}), transcriptState: 'streaming' });

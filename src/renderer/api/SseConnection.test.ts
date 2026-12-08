@@ -162,6 +162,71 @@ describe('SseConnection — listener cleanup invariants', () => {
         expect(totalListeners()).toBe(0);
     });
 
+    it('registers every Tauri listener concurrently instead of serializing IPC', async () => {
+        let inFlight = 0;
+        let maxInFlight = 0;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const realListen = mocks.listenImpl.getMockImplementation()!;
+        mocks.listenImpl.mockImplementation(async (...args: Parameters<typeof realListen>) => {
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await gate;
+            inFlight--;
+            return realListen(...args);
+        });
+
+        const conn = new SseConnection('parallel-tab', { current: 'session-a' });
+        const connectPromise = conn.connect();
+        // The registration pass starts every listen() synchronously; a serial
+        // for-await would never exceed 1 in flight here.
+        expect(maxInFlight).toBeGreaterThan(1);
+
+        release();
+        await connectPromise;
+        // Every registration was in flight at the same time before any resolved.
+        expect(maxInFlight).toBe(mocks.listenImpl.mock.calls.length);
+        expect(maxInFlight).toBeGreaterThan(10);
+        await conn.disconnect();
+    });
+
+    it('decodes each frame once and skips JSON.parse for plain streaming text', async () => {
+        const conn = new SseConnection('decode-tab', { current: 'session-a' });
+        const handler = vi.fn();
+        conn.setEventHandler(handler);
+        await conn.connect();
+
+        const parseSpy = vi.spyOn(JSON, 'parse');
+        try {
+            (conn as unknown as {
+                handleTauriEnvelope(eventName: string, envelope: { transportGeneration: number; data: string }): void;
+            }).handleTauriEnvelope('chat:message-chunk', {
+                transportGeneration: 1,
+                data: 'plain streaming text',
+            });
+            expect(parseSpy).not.toHaveBeenCalled();
+            expect(handler).toHaveBeenLastCalledWith('chat:message-chunk', 'plain streaming text', {
+                connectionGeneration: 1,
+            });
+
+            parseSpy.mockClear();
+            (conn as unknown as {
+                handleTauriEnvelope(eventName: string, envelope: { transportGeneration: number; data: string }): void;
+            }).handleTauriEnvelope('chat:thinking-chunk', {
+                transportGeneration: 1,
+                data: JSON.stringify({ index: 0, delta: 'thinking' }),
+            });
+            // One decode for the frame — the handler reuses it.
+            expect(parseSpy).toHaveBeenCalledTimes(1);
+            expect(handler).toHaveBeenLastCalledWith('chat:thinking-chunk', { index: 0, delta: 'thinking' }, {
+                connectionGeneration: 1,
+            });
+        } finally {
+            parseSpy.mockRestore();
+            await conn.disconnect();
+        }
+    });
+
     it('listen() rejection cleans up already-registered listeners', async () => {
         // Make the 3rd listen() call reject. Earlier listeners should still
         // be cleaned up — without the try/catch in connectTauri's listen
