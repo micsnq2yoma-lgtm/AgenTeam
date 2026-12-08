@@ -1143,4 +1143,35 @@ describe("Chat execution selection (#685)", () => {
       expect(mocks.send.mock.calls[0]?.[3]).toBe(initialModel);
     },
   );
+
+  it('ignores stale foreign activeTarget from legacy 0.8.2 dirty snapshots so UI never displays deepseek-flash on an antigravity session', async () => {
+    const dirtyMetadata: SessionMetadata = {
+      ...ownedMetadata('deepseek-flash'),
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      providerId: 'deepseek',
+      providerExecutionIdentity: undefined,
+      providerRoute: { kind: 'provider', providerId: 'deepseek', model: 'deepseek-flash' },
+      activeTarget: {
+        executor: 'claude-sdk',
+        providerId: 'deepseek',
+        modelId: 'deepseek-flash',
+      },
+      permissionMode: 'dangerously-skip-permissions',
+    };
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        metadata={dirtyMetadata}
+        sidecarConfigDisposition="push"
+      />,
+    );
+    await waitFor(() => expect(mocks.input).not.toBeNull());
+    expect(screen.getByTestId('model')).not.toHaveTextContent('deepseek-flash');
+    expect(mocks.input?.activeProviderGroupId).not.toBe('deepseek');
+    fireEvent.click(screen.getByText('Send'));
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledOnce());
+    expect(mocks.send.mock.calls[0]?.[3]).not.toBe('deepseek-flash');
+  });
 });
