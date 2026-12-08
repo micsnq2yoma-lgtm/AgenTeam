@@ -179,6 +179,7 @@ describe('BotPlatformRegistry', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-bot-card]')).toHaveLength(6);
     });
+    expect(screen.queryByRole('button', { name: '安装社区插件' })).not.toBeInTheDocument();
 
     const weixinCard = document.querySelector('[data-bot-card="openclaw-weixin"]') as HTMLElement;
     expect(within(weixinCard).getByText('微信')).toBeInTheDocument();
@@ -194,5 +195,43 @@ describe('BotPlatformRegistry', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /atmer/u }));
     expect(onAddToWorkspace).toHaveBeenCalledWith('openclaw:openclaw-lark', project);
+  });
+
+  it('omits the community plugin install trigger while preserving already-installed community bot cards', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'cmd_list_openclaw_plugins') {
+        return Promise.resolve([plugin('custom-im', '@community/custom-im')]);
+      }
+      return Promise.reject(new Error(`Unexpected invoke: ${command}`));
+    });
+    const project: Project = {
+      id: 'atmer',
+      name: 'atmer',
+      path: '/workspace/atmer',
+      providerId: null,
+      permissionMode: null,
+    };
+    const onAddToWorkspace = vi.fn();
+
+    render(
+      <BotPlatformRegistry
+        compactGrid
+        hideTitle
+        projects={[project]}
+        onAddToWorkspace={onAddToWorkspace}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-bot-card]')).toHaveLength(7);
+    });
+    expect(screen.queryByRole('button', { name: '安装社区插件' })).not.toBeInTheDocument();
+
+    const customCard = document.querySelector('[data-bot-card="openclaw:custom-im"]') as HTMLElement;
+    expect(within(customCard).getByText('custom-im')).toBeInTheDocument();
+    fireEvent.click(within(customCard).getByRole('button', { name: '配置' }));
+    expect(screen.getByRole('heading', { name: '选择团队' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /atmer/u }));
+    expect(onAddToWorkspace).toHaveBeenCalledWith('openclaw:custom-im', project);
   });
 });
