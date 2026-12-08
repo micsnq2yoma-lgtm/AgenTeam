@@ -729,6 +729,8 @@ interface ChatProps {
   sessionNotificationBadgeCounts?: ReadonlyMap<string, number>;
   /** Open App Shell history with a clean, single-Tag aggregation intent. */
   onOpenHistoryTag?: (tag: string) => void;
+  /** Hide the built-in top header when hosted inside a standalone popout window. */
+  hideHeader?: boolean;
 }
 
 function isCurrentSessionGoal(
@@ -758,6 +760,7 @@ export default function Chat({
   onFilePreviewIntentConsumed,
   sessionNotificationBadgeCounts,
   onOpenHistoryTag,
+  hideHeader = false,
 }: ChatProps) {
   // Get state from TabContext (required - Chat must be inside TabProvider)
   const {
@@ -6815,6 +6818,7 @@ export default function Chat({
           data-chat-conversation
         >
           {/* Compact header - single row */}
+          {!hideHeader && (
           <div className="relative z-10 flex h-12 flex-shrink-0 items-center justify-between bg-[var(--paper-elevated)] px-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-gradient-to-b after:from-[var(--paper-elevated)] after:to-[var(--paper-elevated-a0)]">
             <div className="flex min-w-0 items-center gap-2">
               {/* Project name */}
@@ -7008,6 +7012,7 @@ export default function Chat({
               )}
             </div>
           </div>
+          )}
 
           {/* Content area with relative positioning for floating input */}
           <div

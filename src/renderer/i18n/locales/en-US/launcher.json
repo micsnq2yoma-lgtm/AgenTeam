@@ -64,6 +64,7 @@
     "automationHistoryHidden": "Automation-run tasks hidden",
     "unreadNotifications": "{{count}} unread notification(s)",
     "more": "More",
+    "openInPopout": "Open in new window",
     "copySessionId": "Copy task ID",
     "copySessionIdSuccess": "Task ID copied",
     "copyFailed": "Copy failed",

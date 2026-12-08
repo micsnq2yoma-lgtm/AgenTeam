@@ -1343,5 +1343,11 @@
       "starter1": "帮我整理一份清晰的工作计划",
       "starter2": "输入 /BOOTSTRAP 完善我的用户画像"
     }
+  },
+  "popout": {
+    "focusMain": "回到主窗口",
+    "pinWindow": "置顶窗口",
+    "unpinWindow": "取消置顶",
+    "closeWindow": "关闭窗口"
   }
 }

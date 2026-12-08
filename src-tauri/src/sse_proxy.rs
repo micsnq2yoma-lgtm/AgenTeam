@@ -302,6 +302,16 @@ pub async fn start_sse_proxy(
     Ok(())
 }
 
+/// Stop one renderer subscription directly from Rust lifecycle hooks.
+pub async fn stop_sse_proxy_by_key(state: &Arc<SseProxyState>, connection_key: &str) {
+    let mut connections = state.connections.lock().await;
+
+    if let Some(mut conn) = connections.remove(connection_key) {
+        conn.stop();
+        ulog_info!("[sse-proxy] Stopped subscription {}", connection_key);
+    }
+}
+
 /// Stop one renderer subscription. This is the only operation that ends the
 /// supervisor's retry lifetime; transient transport failures never remove it.
 #[tauri::command]
@@ -309,12 +319,7 @@ pub async fn stop_sse_proxy(
     state: tauri::State<'_, Arc<SseProxyState>>,
     connection_key: String,
 ) -> Result<(), String> {
-    let mut connections = state.connections.lock().await;
-
-    if let Some(mut conn) = connections.remove(&connection_key) {
-        conn.stop();
-        ulog_info!("[sse-proxy] Stopped subscription {}", connection_key);
-    }
+    stop_sse_proxy_by_key(state.inner(), &connection_key).await;
 
     Ok(())
 }

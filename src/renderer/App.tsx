@@ -133,7 +133,7 @@ import {
   recordingStop,
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
-import { createSession, getSessions, updateSession } from '@/api/sessionClient';
+import { createSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
@@ -233,6 +233,10 @@ import {
 } from '../shared/session-origin';
 import { buildRuntimeBackedInitialSessionBirth } from '@/utils/providerSwitchSessionBirth';
 import { resolveGlobalSidebarWorkspace } from '@/utils/globalSidebarProjection';
+import {
+  EVENT_FOCUS_MAIN_SESSION,
+  type FocusMainSessionPayload,
+} from '@/utils/popoutWindow';
 import {
   createInitialMainWindowPresentation,
   reduceMainWindowPresentation,
@@ -3862,6 +3866,39 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     );
     return () => ac.abort();
   }, [handleOpenAppRoute]);
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    const ac = new AbortController();
+    void listenWithCleanup<FocusMainSessionPayload>(
+      EVENT_FOCUS_MAIN_SESSION,
+      (event) => {
+        const { sessionId, projectId, agentDir } = event.payload ?? {};
+        if (!sessionId) return;
+        const matchedProject = projectId
+          ? configProjectsRef.current.find((p) => p.id === projectId)
+          : agentDir
+            ? configProjectsRef.current.find((p) => workspacePathsEqual(p.path, agentDir))
+            : undefined;
+        void getSessionDetails(sessionId)
+          .catch(() => null)
+          .then((meta) => {
+            if (ac.signal.aborted) return;
+            const resolvedDir = meta?.agentDir || agentDir || matchedProject?.path;
+            if (!resolvedDir) return;
+            const resolvedTitle = meta ? getSessionDisplayText(meta) : sessionId;
+            void handleOpenTargetSession(
+              sessionId,
+              resolvedDir,
+              resolvedTitle,
+              'global_sidebar',
+            );
+          });
+      },
+      ac.signal,
+    );
+    return () => ac.abort();
+  }, [handleOpenTargetSession]);
 
   // All Task discussion entry points converge here. The visible user text is
   // carried after a hidden product reminder, while the exact app-owned Skill

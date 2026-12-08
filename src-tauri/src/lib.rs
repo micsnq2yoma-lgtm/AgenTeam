@@ -64,6 +64,7 @@ pub mod notification;
 pub mod notification_badge;
 pub mod perf_trace;
 mod picker_page;
+pub mod popout_window;
 pub mod process_cleanup;
 pub mod process_cmd;
 mod proxy_config;
@@ -139,7 +140,7 @@ pub fn run_cli(args: &[String]) -> i32 {
 
 /// What the main-window `on_navigation` guard should do with a navigation.
 #[derive(Debug, PartialEq, Eq)]
-enum NavDecision {
+pub(crate) enum NavDecision {
     /// Let the navigation proceed in the webview.
     Allow,
     /// Cancel it and hand the URL to the OS default browser.
@@ -152,7 +153,7 @@ enum NavDecision {
 // `--paper` tokens in agenteam-default.css; the unit guard below fails if this
 // platform projection drifts. Keeping the surface to one flat token avoids
 // duplicating the actual Theme palette or material system in Rust.
-const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
+pub(crate) const THEME_BOOTSTRAP_LIGHT_PAPER: Color = Color(250, 246, 238, 255);
 const THEME_BOOTSTRAP_DARK_PAPER: Color = Color(26, 22, 20, 255);
 const THEME_BOOTSTRAP_APPEARANCE_MARKER: &str = "__AGENTEAM_APPEARANCE_MODE__";
 const THEME_BOOTSTRAP_RUN_ID_MARKER: &str = "__AGENTEAM_BOOTSTRAP_RUN_ID__";
@@ -160,7 +161,7 @@ const THEME_BOOTSTRAP_WINDOW_LABEL_MARKER: &str = "__AGENTEAM_WINDOW_LABEL__";
 const THEME_BOOTSTRAP_SCRIPT_TEMPLATE: &str =
     include_str!("../../src/renderer/theme/native-bootstrap-script.js");
 
-fn theme_bootstrap_paper(theme: Theme) -> Color {
+pub(crate) fn theme_bootstrap_paper(theme: Theme) -> Color {
     match theme {
         Theme::Dark => THEME_BOOTSTRAP_DARK_PAPER,
         Theme::Light => THEME_BOOTSTRAP_LIGHT_PAPER,
@@ -168,7 +169,7 @@ fn theme_bootstrap_paper(theme: Theme) -> Color {
     }
 }
 
-fn theme_bootstrap_script(
+pub(crate) fn theme_bootstrap_script(
     selection: &config_io::ThemeBootstrapSelection,
     bootstrap_run_id: &str,
     window_label: &str,
@@ -192,7 +193,7 @@ fn theme_bootstrap_script(
 /// Pure decision for `on_navigation` (Functional Core — unit-tested below;
 /// the imperative shell in `setup` does the logging + external-open side
 /// effects). Decides per URL scheme/host whether a navigation may proceed.
-fn classify_navigation(url: &Url) -> NavDecision {
+pub(crate) fn classify_navigation(url: &Url) -> NavDecision {
     let scheme = url.scheme();
 
     // Tauri-internal schemes: always allow.
@@ -464,6 +465,7 @@ pub fn run() {
         .manage(agent_network_state)
         .manage(sse_proxy_state)
         .manage(main_renderer::MainRendererState::default())
+        .manage(popout_window::create_registry())
         .manage(proxy_spill_state)
         .manage(im_bot_state)
         .manage(agent_state)
@@ -665,6 +667,9 @@ pub fn run() {
             notification::cmd_request_notification_permission,
             notification_badge::cmd_set_notification_badge,
             app_route::cmd_take_pending_app_route,
+            popout_window::cmd_open_session_window,
+            popout_window::cmd_focus_main_session,
+            popout_window::cmd_list_popout_sessions,
             notification_center::cmd_notification_get_snapshot,
             notification_center::cmd_notification_refresh,
             notification_center::cmd_notification_load_more,
@@ -1850,14 +1855,22 @@ pub fn run() {
         })
         .on_window_event(move |window, event| {
             match event {
-                // Handle window close request (X button) - minimize to tray instead
+                // Handle window close request (X button) - minimize to tray instead for main window;
+                // auxiliary popout windows close directly without affecting the main app or sidecars.
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    // Check if minimize to tray is enabled
-                    // Emit event to frontend to check config and decide
-                    ulog_info!("[App] Window close requested, emitting event to frontend");
-                    let _ = window.emit("window:close-requested", ());
-                    // Prevent default close behavior - let frontend decide
-                    api.prevent_close();
+                    if window.label() == "main" {
+                        // Check if minimize to tray is enabled
+                        // Emit event to frontend to check config and decide
+                        ulog_info!("[App] Window close requested, emitting event to frontend");
+                        let _ = window.emit("window:close-requested", ());
+                        // Prevent default close behavior - let frontend decide
+                        api.prevent_close();
+                    } else {
+                        ulog_info!(
+                            "[App] Auxiliary window close requested, closing directly label={}",
+                            window.label()
+                        );
+                    }
                 }
                 tauri::WindowEvent::Focused(focused) => {
                     let label = window.label();
@@ -1875,6 +1888,7 @@ pub fn run() {
                     if let Some(search) = window.try_state::<Arc<search::SearchEngine>>() {
                         search.close_window_searches(window.label());
                     }
+                    popout_window::handle_popout_window_destroyed(window);
                     // A window owns only its WebView. Auxiliary windows are
                     // routinely destroyed while the application and every
                     // Session Sidecar remain live; app-wide teardown belongs

@@ -114,6 +114,7 @@ import {
   type GlobalSidebarPreferenceV1,
 } from '@/utils/globalSidebarPreference';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { openSessionPopoutWindow } from '@/utils/popoutWindow';
 import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
 import { getFullSessionDisplayText } from '@/utils/sessionDisplay';
 import { copyPlainText } from '@/utils/clipboard';
@@ -2518,6 +2519,7 @@ interface SessionRowProps {
   unreadNotificationCount: number;
   deleteProtected: boolean;
   onOpen: () => void;
+  onPopout?: (position?: { x: number; y: number }) => void;
   onToggleFavorite: () => void;
   onTogglePin: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
@@ -2534,12 +2536,14 @@ function SessionRow({
   session,
   employee,
   isLeader = false,
+  project,
   activity,
   active,
   tags,
   unreadNotificationCount,
   deleteProtected,
   onOpen,
+  onPopout,
   onToggleFavorite,
   onTogglePin,
   onRenameSession,
@@ -2555,8 +2559,14 @@ function SessionRow({
   const { t } = useTranslation('app');
   const locale = isSupportedLocale(i18n.language) ? i18n.language : 'zh-CN';
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dragGhost, setDragGhost] = useState<{
+    clientX: number;
+    clientY: number;
+    outside: boolean;
+  } | null>(null);
   const displayTitle = employee?.name?.trim() || getSessionDisplayText(session);
   const fullTitle = employee?.name?.trim() || getFullSessionDisplayText(session);
+  const teamLabel = project.displayName?.trim() || project.name;
   const resolvedTags = useMemo(
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
@@ -2568,14 +2578,108 @@ function SessionRow({
       ? tLauncher('rightRail.unreadNotifications', { count: unreadNotificationCount })
       : t('globalSidebar.activity.idle');
   const menuRef = useRef<HTMLButtonElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextClickRef = useRef(false);
   const setMenu = useCallback((open: boolean) => {
     setMenuOpen(open);
     onMenuOpenChange(open);
   }, [onMenuOpenChange]);
   useNestedInteractionCleanup(onMenuOpenChange);
 
+  const triggerPopout = useCallback(
+    (position?: { x: number; y: number }) => {
+      if (onPopout) {
+        onPopout(position);
+        return;
+      }
+      void openSessionPopoutWindow({
+        sessionId: session.id,
+        projectId: project.id,
+        agentDir: session.agentDir || project.path,
+        title: teamLabel ? `${teamLabel} / ${displayTitle}` : displayTitle,
+        x: position?.x,
+        y: position?.y,
+      });
+    },
+    [displayTitle, onPopout, project.id, project.path, session.agentDir, session.id, teamLabel],
+  );
+
+  const handleRowPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || menuOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-global-sidebar-session-action-overlay]')) return;
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const sidebarEl = rowRef.current?.closest('aside');
+      let dragging = false;
+
+      const isOutsideSidebar = (clientX: number): boolean => {
+        if (!sidebarEl) return false;
+        const rect = sidebarEl.getBoundingClientRect();
+        return clientX > rect.right + 16 || clientX < rect.left - 16;
+      };
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (!dragging) {
+          const dist = Math.hypot(dx, dy);
+          if (dist < 10) return;
+          // Preserve vertical list scrolling; only engage popout drag when moving horizontally enough.
+          if (Math.abs(dx) < Math.abs(dy) * 0.7) {
+            cleanup();
+            return;
+          }
+          dragging = true;
+        }
+        setDragGhost({
+          clientX: moveEvent.clientX,
+          clientY: moveEvent.clientY,
+          outside: isOutsideSidebar(moveEvent.clientX),
+        });
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+
+      const onCancel = () => {
+        cleanup();
+        if (dragging) {
+          setDragGhost(null);
+        }
+      };
+
+      const onUp = (upEvent: PointerEvent) => {
+        cleanup();
+        if (!dragging) return;
+        setDragGhost(null);
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+        if (isOutsideSidebar(upEvent.clientX)) {
+          triggerPopout({
+            x: Math.max(0, upEvent.screenX - 120),
+            y: Math.max(0, upEvent.screenY - 24),
+          });
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    },
+    [menuOpen, triggerPopout],
+  );
+
   return (
     <div
+      ref={rowRef}
       role="treeitem"
       aria-current={active ? 'page' : undefined}
       className={
@@ -2589,6 +2693,7 @@ function SessionRow({
       data-global-sidebar-session-row
       data-global-sidebar-leader-row={isLeader || undefined}
       data-session-activity={activity ?? (unreadNotificationCount > 0 ? 'unread' : 'idle')}
+      onPointerDown={handleRowPointerDown}
       onMouseDown={(event) => {
         if (event.button === 2) {
           event.preventDefault();
@@ -2636,7 +2741,14 @@ function SessionRow({
       </span>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => {
+          if (suppressNextClickRef.current) return;
+          onOpen();
+        }}
+        onDoubleClick={(event) => {
+          event.preventDefault();
+          triggerPopout();
+        }}
         aria-description={statusLabel}
         title={statusLabel}
         className="flex h-full w-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]"
@@ -2750,6 +2862,7 @@ function SessionRow({
         session={session}
         displayTitle={displayTitle}
         deleteProtected={deleteProtected}
+        onOpenInPopout={() => triggerPopout()}
         onCopySessionId={onCopySessionId}
         onToggleFavorite={onToggleFavorite}
         onTogglePin={onTogglePin}
@@ -2760,6 +2873,28 @@ function SessionRow({
         onSessionUpdated={onSessionUpdated}
         onGlobalTagChange={onGlobalTagChange}
       />
+      {dragGhost && typeof document !== 'undefined' && createPortal(
+        <div
+          data-global-sidebar-popout-drag-ghost
+          data-drag-outside={dragGhost.outside ? 'true' : 'false'}
+          style={{
+            left: `${dragGhost.clientX + 12}px`,
+            top: `${dragGhost.clientY + 12}px`,
+          }}
+          className="pointer-events-none fixed z-[9999] flex items-center gap-2 rounded-lg border-[1.5px] border-[var(--accent)] bg-[var(--global-sidebar-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg"
+        >
+          <WorkspaceIcon icon={project.icon} size={14} />
+          <span className="max-w-44 truncate">
+            {teamLabel ? `${teamLabel} / ${displayTitle}` : displayTitle}
+          </span>
+          <span className="rounded-full bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent)]">
+            {dragGhost.outside
+              ? t('globalSidebar.dragPopoutRelease')
+              : t('globalSidebar.dragPopoutKeepDragging')}
+          </span>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
