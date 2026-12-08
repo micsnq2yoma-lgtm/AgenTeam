@@ -212,7 +212,7 @@ fn collect_persisted_snapshot(
 ) -> HashMap<String, PersistedResultEntry> {
     let mut persisted: HashMap<String, PersistedResultEntry> = entries
         .iter()
-        .filter(|(_, entry)| entry.activity.is_result())
+        .filter(|(id, entry)| entry.activity.is_result() && !id.starts_with("pending-"))
         .map(|(id, entry)| {
             (
                 id.clone(),
@@ -286,7 +286,7 @@ fn read_results_file(path: &Path) -> HashMap<String, PersistedResultEntry> {
     let mut filtered: HashMap<String, PersistedResultEntry> = parsed
         .entries
         .into_iter()
-        .filter(|(_, entry)| entry.activity.is_result())
+        .filter(|(id, entry)| entry.activity.is_result() && !id.starts_with("pending-"))
         .collect();
     prune_result_entries(&mut filtered, MAX_PERSISTED_RESULTS);
     filtered
@@ -714,5 +714,37 @@ mod tests {
             assert!(!entries.contains_key(&format!("session-{i:04}")));
         }
         assert!(entries.contains_key(&format!("session-{:04}", MAX_PERSISTED_RESULTS + 4)));
+    }
+
+    #[test]
+    fn ignores_pending_session_ids_when_persisting_or_loading_results() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("session_activity_results.json");
+
+        let registry = SessionActivityRegistry::default();
+        registry.load_from_disk(path.clone());
+        registry.record("pending-tab-transient", 1, ActivityReport::Complete);
+        registry.record("session-real", 1, ActivityReport::Complete);
+        registry.flush_persistence();
+
+        let reloaded = SessionActivityRegistry::default();
+        reloaded.load_from_disk(path.clone());
+        assert_eq!(
+            reloaded.snapshot(),
+            HashMap::from([("session-real".to_owned(), SessionActivity::Completed)])
+        );
+
+        // Legacy persisted files containing pending-* entries are sanitized on load.
+        fs::write(
+            &path,
+            r#"{"version":1,"entries":{"pending-tab-legacy":{"activity":"completed","updated_at_ms":100},"session-kept":{"activity":"error","updated_at_ms":200}}}"#,
+        )
+        .expect("write legacy results");
+        let sanitized = SessionActivityRegistry::default();
+        sanitized.load_from_disk(path);
+        assert_eq!(
+            sanitized.snapshot(),
+            HashMap::from([("session-kept".to_owned(), SessionActivity::Error)])
+        );
     }
 }

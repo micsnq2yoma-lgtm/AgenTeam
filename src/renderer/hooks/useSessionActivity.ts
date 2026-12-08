@@ -6,6 +6,10 @@ import { isPendingSessionId } from '../../shared/constants';
 
 export type SessionActivity = 'running' | 'waiting_for_user' | 'completed' | 'error';
 
+function isResultActivity(activity: SessionActivity | null | undefined): boolean {
+  return activity === 'completed' || activity === 'error';
+}
+
 type ActivityChange = {
   sessionId: string;
   activity: SessionActivity | null;
@@ -23,6 +27,8 @@ export function createSessionActivityProjection(
   let snapshot = EMPTY;
   let controller: AbortController | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let activeBuffer: Map<string, SessionActivity | null> | undefined;
+  let acknowledgedWhileLoading: Set<string> | undefined;
 
   function publish(next: Snapshot) {
     snapshot = next;
@@ -33,12 +39,16 @@ export function createSessionActivityProjection(
     const active = new AbortController();
     controller = active;
     const { signal } = active;
-    let buffer: Map<string, SessionActivity | null> | undefined = new Map();
+    const buffer = new Map<string, SessionActivity | null>();
+    const acknowledged = new Set<string>();
+    activeBuffer = buffer;
+    acknowledgedWhileLoading = acknowledged;
     try {
       const registered = await listen(({ sessionId, activity }) => {
         if (signal.aborted) return;
-        if (buffer) {
+        if (activeBuffer === buffer) {
           buffer.set(sessionId, activity);
+          acknowledged.delete(sessionId);
           return;
         }
         if ((snapshot.get(sessionId) ?? null) === activity) return;
@@ -55,10 +65,16 @@ export function createSessionActivityProjection(
         if (activity === null) next.delete(id);
         else next.set(id, activity);
       }
-      buffer = undefined;
+      for (const id of acknowledged) {
+        if (isResultActivity(next.get(id))) next.delete(id);
+      }
+      activeBuffer = undefined;
+      acknowledgedWhileLoading = undefined;
       publish(next);
     } catch (error) {
       if (signal.aborted) return;
+      activeBuffer = undefined;
+      acknowledgedWhileLoading = undefined;
       active.abort();
       console.warn('[session-activity] Could not establish the activity projection', error);
       retry = setTimeout(() => { void start(); }, 2_000);
@@ -67,6 +83,21 @@ export function createSessionActivityProjection(
 
   return {
     getSnapshot: () => snapshot,
+    acknowledgeLocal(sessionId: string) {
+      if (activeBuffer && acknowledgedWhileLoading) {
+        const buffered = activeBuffer.get(sessionId);
+        if (isResultActivity(buffered)) {
+          activeBuffer.set(sessionId, null);
+        }
+        if (buffered !== 'running' && buffered !== 'waiting_for_user') {
+          acknowledgedWhileLoading.add(sessionId);
+        }
+      }
+      if (!isResultActivity(snapshot.get(sessionId))) return;
+      const next = new Map(snapshot);
+      next.delete(sessionId);
+      publish(next);
+    },
     subscribe(notify: () => void) {
       subscribers.add(notify);
       if (subscribers.size === 1) void start();
@@ -75,6 +106,8 @@ export function createSessionActivityProjection(
         if (subscribers.size !== 0) return;
         controller?.abort();
         clearTimeout(retry);
+        activeBuffer = undefined;
+        acknowledgedWhileLoading = undefined;
         snapshot = EMPTY;
       };
     },
@@ -115,6 +148,26 @@ export function useSessionActivityOf(
 }
 
 /**
+ * Explicitly acknowledge a Session's terminal result status (`completed` / `error`).
+ * Optimistically clears any local result dot without affecting live `running` or
+ * `waiting_for_user` states, then persists the acknowledgement through Tauri.
+ */
+export function acknowledgeSessionResult(
+  sessionId: string | null | undefined,
+): void {
+  const realSessionId =
+    sessionId && !isPendingSessionId(sessionId) ? sessionId : null;
+  if (!realSessionId) return;
+  projection.acknowledgeLocal(realSessionId);
+  if (!isTauriEnvironment()) return;
+  void invoke('cmd_acknowledge_session_result', { sessionId: realSessionId }).catch(
+    (error: unknown) => {
+      console.warn('[session-activity] Could not acknowledge Session result', error);
+    },
+  );
+}
+
+/**
  * Keeps the active session's result status (`completed` / `error`) cleared
  * both when entering the session and when it finishes while being viewed.
  * Subscribes only to the active session's primitive activity value so changes
@@ -128,26 +181,14 @@ export function useAcknowledgeActiveSessionResult(
   const activity = useSessionActivityOf(realSessionId);
 
   useEffect(() => {
-    if (!realSessionId || !isTauriEnvironment()) return;
-    void invoke('cmd_acknowledge_session_result', { sessionId: realSessionId }).catch(
-      (error: unknown) => {
-        console.warn('[session-activity] Could not acknowledge Session result', error);
-      },
-    );
+    if (!realSessionId) return;
+    acknowledgeSessionResult(realSessionId);
   }, [realSessionId]);
 
   useEffect(() => {
-    if (
-      !realSessionId
-      || (activity !== 'completed' && activity !== 'error')
-      || !isTauriEnvironment()
-    ) {
+    if (!realSessionId || !isResultActivity(activity)) {
       return;
     }
-    void invoke('cmd_acknowledge_session_result', { sessionId: realSessionId }).catch(
-      (error: unknown) => {
-        console.warn('[session-activity] Could not acknowledge active Session result', error);
-      },
-    );
+    acknowledgeSessionResult(realSessionId);
   }, [activity, realSessionId]);
 }

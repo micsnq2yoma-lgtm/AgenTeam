@@ -98,7 +98,10 @@ import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/
 import { COLD_RENDERER_ATTACHMENT, type RendererAttachment } from '@/utils/mainRenderer';
 import { useRecordTabLifecycle } from '@/features/record/useRecordTabLifecycle';
 import { useTabCloseController } from '@/tab-workspace/useTabCloseController';
-import { useAcknowledgeActiveSessionResult } from '@/hooks/useSessionActivity';
+import {
+  acknowledgeSessionResult,
+  useAcknowledgeActiveSessionResult,
+} from '@/hooks/useSessionActivity';
 import { markBackgroundSessionCompleted } from '@/hooks/taskCenterStore';
 import {
   buildRestoredTabs,
@@ -1513,6 +1516,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     const sessionId = activeTab.sessionId?.trim();
     if (!sessionId || isPendingSessionId(sessionId)) return;
     acknowledgeNotificationTarget({ type: 'session', sessionId });
+    acknowledgeSessionResult(sessionId);
   }, [acknowledgeNotificationTarget, tabWorkspaceController]);
 
   const handleWindowFocused = useCallback(() => {
@@ -2735,6 +2739,10 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       );
       if (!releaseTransition) return false;
       try {
+        if (!isPendingSessionId(sessionId)) {
+          acknowledgeSessionResult(sessionId);
+          acknowledgeNotificationTarget({ type: 'session', sessionId });
+        }
         if (historyEntrySource) {
           trackHistorySessionOpenAsync(
             sessionId,
@@ -2761,6 +2769,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
           // synchronously, then reconcile its process owner without yanking focus
           // back if the user moves elsewhere during a slow revive.
           setActiveTabId(targetTabId);
+          updateTabUnread(targetTabId, false);
           const materialized = await materializeExistingSessionTab(
             targetTabId,
             sessionId,
@@ -2810,11 +2819,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       }
     },
     [
+      acknowledgeNotificationTarget,
       materializeExistingSessionTab,
       setActiveTabId,
       spawnTabForExistingSession,
       tabWorkspaceController,
       trackHistorySessionOpenAsync,
+      updateTabUnread,
     ],
   );
 
@@ -3177,8 +3188,24 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
   const handleSelectTab = useCallback(
     (tabId: string) => {
       setActiveTabId(tabId);
+      const selectedTab = tabWorkspaceController
+        .getSnapshot()
+        .tabs.find((tab) => tab.id === tabId);
+      if (selectedTab?.view === 'chat') {
+        updateTabUnread(tabId, false);
+        const sessionId = selectedTab.sessionId?.trim();
+        if (sessionId && !isPendingSessionId(sessionId)) {
+          acknowledgeSessionResult(sessionId);
+          acknowledgeNotificationTarget({ type: 'session', sessionId });
+        }
+      }
     },
-    [setActiveTabId],
+    [
+      acknowledgeNotificationTarget,
+      setActiveTabId,
+      tabWorkspaceController,
+      updateTabUnread,
+    ],
   );
 
   // Clear unread indicator only when the active tab identity changes. Do not key

@@ -30,6 +30,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import {
+  acknowledgeSessionResult,
   useAcknowledgeActiveSessionResult,
   useSessionActivityOf,
 } from './useSessionActivity';
@@ -129,5 +130,64 @@ describe('useSessionActivityOf and useAcknowledgeActiveSessionResult (B4)', () =
       sessionId: 'session-active',
     });
     expect(onParentRender).toHaveBeenCalledTimes(parentRendersAfterEnter);
+  });
+
+  it('acknowledges completed/error immediately on explicit click without clearing running or pending sessions', async () => {
+    function Watcher({ sessionId }: { sessionId: string }) {
+      const activity = useSessionActivityOf(sessionId);
+      return <output data-testid={`activity-${sessionId}`}>{activity ?? 'idle'}</output>;
+    }
+
+    mocks.snapshot = {
+      'lead-1': 'completed',
+      'lead-running': 'running',
+    };
+
+    render(
+      <>
+        <Watcher sessionId="lead-1" />
+        <Watcher sessionId="lead-running" />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('activity-lead-1')).toHaveTextContent('completed');
+      expect(screen.getByTestId('activity-lead-running')).toHaveTextContent('running');
+    });
+
+    // Pending IDs are ignored.
+    act(() => {
+      acknowledgeSessionResult('pending-tab-123');
+    });
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      'cmd_acknowledge_session_result',
+      expect.anything(),
+    );
+
+    // Explicit click clears completed dot optimistically and persists through Tauri IPC.
+    act(() => {
+      acknowledgeSessionResult('lead-1');
+    });
+    expect(screen.getByTestId('activity-lead-1')).toHaveTextContent('idle');
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_acknowledge_session_result', {
+      sessionId: 'lead-1',
+    });
+
+    // Re-clicking an already-open session still issues acknowledge IPC (does not get swallowed).
+    const beforeReclick = mocks.invoke.mock.calls.filter(
+      ([cmd]) => cmd === 'cmd_acknowledge_session_result',
+    ).length;
+    act(() => {
+      acknowledgeSessionResult('lead-1');
+    });
+    expect(
+      mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'cmd_acknowledge_session_result'),
+    ).toHaveLength(beforeReclick + 1);
+
+    // Clicking a currently running session preserves its live running indicator.
+    act(() => {
+      acknowledgeSessionResult('lead-running');
+    });
+    expect(screen.getByTestId('activity-lead-running')).toHaveTextContent('running');
   });
 });
