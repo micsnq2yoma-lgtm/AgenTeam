@@ -80,3 +80,21 @@ test('Windows upgrade verification script enforces disposable-runner guard, reso
   assert.match(releaseWorkflow, /Start-Sleep\s+-Seconds\s+3/);
   assert.match(releaseWorkflow, /taskkill\.exe\s+\/PID\s+\$app\.Id\s+\/T\s+\/F/);
 });
+
+test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI caches stay aligned', async () => {
+  const repoRoot = resolve(import.meta.dirname, '..');
+  const tauriConf = JSON.parse(await readFile(join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8'));
+  const upgradeScript = await readFile(join(repoRoot, 'qa/verify-windows-candidate-upgrade.ps1'), 'utf8');
+  const publishScript = await readFile(join(repoRoot, 'publish_windows.ps1'), 'utf8');
+  const releaseWorkflow = await readFile(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+
+  assert.deepEqual(tauriConf.plugins.updater.endpoints, [
+    'https://download.agenteamhub.com/releases/latest.json',
+  ]);
+  assert.match(upgradeScript, /https:\/\/download\.agenteamhub\.com\/releases\/latest\.json/);
+  assert.doesNotMatch(upgradeScript, /api\.github\.com\/repos\/micsnq2yoma-lgtm\/AgenTeam\/releases\/latest/);
+  assert.match(publishScript, /https:\/\/download\.agenteamhub\.com\/releases/);
+  assert.match(publishScript, /--base-url\s+\$BaseUrl/);
+  assert.match(releaseWorkflow, /Swatinem\/rust-cache@v2[\s\S]*workspaces:\s*'src-tauri -> target'/);
+  assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
+});

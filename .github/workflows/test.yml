@@ -26,6 +26,8 @@ jobs:
     name: typecheck · lint · tests · build smoke
     runs-on: ubuntu-latest
     env:
+      # Private-repo runners have 7 GB RAM where V8 defaults to a 2 GB heap,
+      # which is tight for full-repo `tsc --noEmit` and Vite/Vitest steps.
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v4

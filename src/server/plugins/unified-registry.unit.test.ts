@@ -12,6 +12,7 @@ import {
 } from '../../shared/unifiedPlugin';
 import {
   UnifiedPluginRegistry,
+  listLiveUnifiedPlugins,
   mutateLiveUnifiedPlugin,
 } from './unified-registry';
 
@@ -243,5 +244,87 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
       agentId: 'agent-alpha',
     });
     expect(allowProjectOverride.success).toBe(true);
+  });
+
+  it('marks organization plugins via SKILL.md frontmatter (visibility: team / team_slug) and hub/skills.json offline records', () => {
+    const root = join(tmpdir(), `agenteam-org-skills-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const home = join(root, 'home');
+    const agenteamDir = join(home, '.agenteam');
+    const skillsDir = join(agenteamDir, 'skills');
+    const hubDir = join(agenteamDir, 'hub');
+    mkdirSync(join(skillsDir, 'eentmzk-pbs'), { recursive: true });
+    mkdirSync(join(skillsDir, 'legacy-hub-org'), { recursive: true });
+    mkdirSync(join(skillsDir, 'ordinary-community'), { recursive: true });
+    mkdirSync(hubDir, { recursive: true });
+    tempDirs.push(root);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+
+    writeFileSync(join(agenteamDir, 'config.json'), JSON.stringify({ agents: [] }), 'utf8');
+    writeFileSync(
+      join(skillsDir, 'eentmzk-pbs', 'SKILL.md'),
+      [
+        '---',
+        'name: eentmzk-pbs',
+        'visibility: team',
+        'team_slug: eentmzk',
+        'description: 麻醉科排班系统',
+        '---',
+        '# PBS',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      join(skillsDir, 'legacy-hub-org', 'SKILL.md'),
+      [
+        '---',
+        'name: legacy-hub-org',
+        'description: 旧版组织技能（无 frontmatter visibility）',
+        '---',
+        '# Legacy Org',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      join(skillsDir, 'ordinary-community', 'SKILL.md'),
+      [
+        '---',
+        'name: ordinary-community',
+        'description: 普通社区技能',
+        '---',
+        '# Community',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      join(hubDir, 'skills.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        installed: {
+          'eentmzk-pbs': { version: '1.0.0', sha256: 'abc' },
+          'legacy-hub-org': { version: '1.0.0', sha256: 'def' },
+        },
+        conflicts: [],
+      }),
+      'utf8',
+    );
+
+    const views = listLiveUnifiedPlugins({ platform: 'win32' });
+    const pbs = views.find((v) => v.id === 'skill:eentmzk-pbs');
+    const legacyOrg = views.find((v) => v.id === 'skill:legacy-hub-org');
+    const community = views.find((v) => v.id === 'skill:ordinary-community');
+
+    expect(pbs).toBeDefined();
+    expect(pbs?.origin).toBe('organization');
+    expect(pbs?.developerMeta?.source).toBe('hub-org');
+    expect(pbs?.developerMeta?.teamSlug).toBe('eentmzk');
+
+    expect(legacyOrg).toBeDefined();
+    expect(legacyOrg?.origin).toBe('organization');
+    expect(legacyOrg?.developerMeta?.source).toBe('hub-org');
+
+    expect(community).toBeDefined();
+    expect(community?.origin).toBe('custom');
+    expect(community?.developerMeta?.source).toBeUndefined();
   });
 });

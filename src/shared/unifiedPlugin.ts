@@ -25,6 +25,7 @@ export type PluginOrigin =
   | 'system-core'
   | 'official'
   | 'marketplace'
+  | 'organization'
   | 'custom'
   | 'project-local';
 
@@ -75,6 +76,7 @@ export interface UnifiedPluginDeveloperMeta {
   wrapperKind: 'system' | 'bundle' | 'single-skill' | 'mcp-service' | 'cli-tool';
   installPath?: string;
   source?: string;
+  teamSlug?: string;
 }
 
 export interface UnifiedPluginView {

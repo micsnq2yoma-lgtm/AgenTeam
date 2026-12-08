@@ -33,7 +33,7 @@ export const VALID_SECTIONS: SettingsSection[] = [
 
 export const AGENTEAM_GITHUB_URL = 'https://github.com/micsnq2yoma-lgtm/AgenTeam';
 export const AGENTEAM_SOURCE_CODE_URL = AGENTEAM_GITHUB_URL;
-export const AGENTEAM_RELEASES_URL = `${AGENTEAM_GITHUB_URL}/releases`;
+export const AGENTEAM_RELEASES_URL = 'https://download.agenteamhub.com/releases/';
 
 export const PLAYWRIGHT_DEVICE_PRESETS = [
   'iPhone 15 Pro',
