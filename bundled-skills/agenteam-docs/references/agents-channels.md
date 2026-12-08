@@ -1,68 +1,48 @@
-# Agent、Channel 与跨入口使用
+# 团队、智能体、IM 渠道与小助理
 
-## Agent 是什么
+## 团队与智能体分层
 
-AgenTeam 中的 Agent 围绕一个 Workspace 工作。它不仅是一段 Prompt，还可以包含：
+AgenTeam 对外采用清晰的 **团队 → 智能体** 两层结构，以及三层灵魂/记忆注入体系：
 
-- 默认 Provider、Model、Runtime 与 permission mode
-- Workspace 级 MCP、Skills、Plugin 与官方工具选择
-- 主动运行开关、heartbeat 与长期记忆维护
-- 一个或多个 IM Channel
-- 归档状态和工作区身份
+- **L0 全局用户画像（`~/.agenteam/profile/USER.md`）**：跨所有团队生效，记录用户的通用背景、沟通偏好与交付习惯。
+- **L1 团队灵魂与共享记忆（`teamHomePath`）**：每个团队拥有独立的团队目录、默认 Provider/Model/Runtime/权限、插件/MCP/Skills、长期记忆、主动运行（heartbeat）与 IM 渠道配置。
+- **L2 智能体（团队下的持久成员）**：每个智能体拥有独立的 `IDENTITY.md`（4 KB 上限）、可选的独立模型/运行环境/权限覆写，以及固定主对话窗；点击「开启新轮次」可归档当前上下文并开启全新对话，同时保持智能体身份与 IM 渠道绑定不断。
 
-普通 Workspace Agent 可以只在用户打开 Chat 时工作；启用主动能力和 Channel 后，它也可以在桌面之外持续接收触发。
+修改团队默认配置主要影响后续新建或跟随团队默认的智能体/Session，不会静默改写已有 Session 的历史身份。
 
-## Agent、Workspace 与 Session
+`enabled` 管理团队的 heartbeat 和记忆维护等主动能力；IM 渠道有自己的开关，显式 Session 协作与设备组网开放也不由这个字段控制。跨设备协作与 `@` 智能体见 `agent-network.md`。
 
-- Workspace 是文件与项目背景。
-- Agent 是围绕该 Workspace 的配置和长期行为。
-- Session 是一次具体对话/执行身份。
-- 一个 Agent 可以产生多个 Session；Channel、Task 和 Goal 会选择或复用合适 Session。
+## IM 渠道（Channel）
 
-修改 Agent 默认配置主要影响后续 Session 或后续消息的 live-follow 配置，不应把已有 Session 的历史身份静默改写。
+IM 渠道把团队及指定智能体接入外部消息平台，统一在「**插件中心 → IM 聊天机器人**」与「**团队设置 → 渠道**」中管理。
 
-`enabled` 管理 heartbeat 和记忆维护等主动能力；Channel 有自己的开关，显式 Session 协作与 Agent 网络开放也不由这个字段控制。Agent 网络与 `@` Agent 的即时协作见 `agent-network.md`。
+### 内置渠道
 
-## Channel
+Telegram、钉钉、飞书由 AgenTeam 桌面应用直接提供配置向导并管理连接。优先直接使用内置渠道。
 
-Channel 把 Agent 接入外部消息平台。
+飞书向导支持扫码授权，也保留手动配置方式；无需为了使用内置飞书另装第三方驱动。
 
-### 内置 Channel
+### OpenClaw 渠道插件
 
-Telegram、钉钉、飞书由 AgenTeam 桌面应用直接提供配置向导并管理连接。通常优先使用设置页中直接出现的内置 Channel。
+微信、QQ 等更多平台由 OpenClaw 渠道插件提供；部分内置平台也可能有 OpenClaw 适配实现。使用前先在插件中心安装对应渠道驱动，再添加渠道并完成平台要求的凭据或扫码登录。
 
-飞书向导支持扫码授权，也保留手动配置方式；无需为了使用内置飞书先寻找社区插件。
+### 绑定智能体与私聊/群聊
 
-### 社区 Channel
-
-微信、QQ 等更多平台可以由 OpenClaw 社区插件提供；部分内置平台也可能有社区实现。社区 Channel 使用前要先安装对应插件，再添加该插件对应的 Channel，并完成平台要求的凭据或 QR 登录。
-
-### 私聊与群聊
-
-- 私聊通常可以持续复用对应该用户/Channel 的 Session。
+- 每个 IM 渠道默认可绑定团队内的指定智能体（模板团队默认绑定团队负责人）；该智能体「开启新轮次」归档时，渠道绑定保持不断。
+- 私聊通常持续复用对应该聊天/智能体的主对话窗。
 - 群聊需要遵守群上下文与静默回复规则；不是每条 heartbeat 或工具结果都应该公开发送。
 - 渠道是否支持原生交互卡片、AskUserQuestion、媒体类型和文件名取决于平台能力；不支持时应安全降级，而不是等待一个用户无法响应的 UI。
 
-## Team AI
+## 主动运行、Heartbeat 与长期记忆
 
-Team AI 是共享 Agent 工作区的管理面板。先在“设置 → 关于 → 实验室”打开“Team AI 面板”（默认关闭），再从侧栏“更多”进入。关闭开关只隐藏入口，已打开的面板、渠道连接和任务仍保留。
-
-- 可以创建 Team AI，也可以选择已有 Agent 工作区加入；创建沿用普通 Agent 面板和 mino 模板，工作区仍显示在侧栏。
-- 左侧列出连接的 Bot 及群聊、私聊；右侧查看当前会话、历史会话、统计和配置。点击 Session 会打开对应对话。
-- 同一个 Bot 内，每个群聊或私聊有稳定的 `sessionKey`，可先后绑定多个 Session；不同 Bot 的聊天不能只凭 `sessionKey` 合并。
-- 每个聊天可保存自己的 Runtime、模型、推理强度和工具配置，不修改 Agent 默认值，也不在此配置权限。兼容改动会同步到当前 Session；需要新会话才能生效时，先保存配置，再询问是否新建。
-- 可以把本聊天下的历史 Session 设为当前，换绑不会停止旧任务。恢复跟随 Agent 默认只影响以后新建的 Session；移出 Team AI 不删除工作区或聊天记录。
-
-## 主动 Agent、Heartbeat 与长期记忆
-
-主动 Agent 可以按 heartbeat 感知工作区或执行周期性维护。长期记忆更新、整理和进化可以由隐藏的系统维护 Task 驱动，普通任务列表不一定显示这些内部维护行。
+开启主动能力后，团队可以按 heartbeat 感知目录变化或执行周期性维护。长期记忆更新、整理和进化由隐藏的系统维护 Task 驱动，普通任务列表不一定显示这些内部维护行。
 
 理解边界：
 
 - heartbeat 是触发机制，不是永远运行的独立 Runtime。
-- 记忆文件仍属于 Workspace，由用户内容和系统维护流程共同管理。
-- Channel 未启用、凭据缺失或 Agent 被归档时，主动 Channel 不会正常运行。
-- 归档 Workspace 会暂停主动行为；取消归档后按配置恢复。
+- 记忆文件属于团队灵魂目录，由用户内容和系统维护流程共同管理。
+- 渠道未启用、凭据缺失或团队被归档时，主动渠道不会正常运行。
+- 归档团队会暂停主动行为；取消归档后按配置恢复。
 
 ## IM 中的媒体与结果
 
@@ -86,11 +66,11 @@ Task 的执行 Session 与通知目标分别配置。通知按 Channel + session
 
 配置存在不等于运行在线。检查时要区分：
 
-- Agent 是否归档；涉及 heartbeat/记忆维护时再核对 Agent enabled
+- 团队是否归档；涉及 heartbeat/记忆维护时再核对团队 `enabled`
 - Channel 是否 enabled、凭据或登录是否有效
-- 社区 Plugin 是否安装并健康
+- OpenClaw 渠道插件是否安装并健康
 - runtime status 是否在线
-- 最近消息是否真正进入 Agent Session
+- 最近消息是否真正进入对应智能体 Session
 - AI Runtime/Provider 是否成功生成回复
 
 普通使用说明不需要查日志；已经完成正确配置但 Channel 不在线、不收消息或投错对象时转 `/support`。

@@ -44,7 +44,7 @@
 
 ### Claude Agent SDK（`builtin`）
 
-AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并能使用 AgenTeam 管理的 Provider、MCP、子智能体与 Claude Plugin 等能力。
+AgenTeam 自带的一种集成执行引擎，无需用户另装外部 CLI，并能使用 AgenTeam 管理的 Provider、MCP、内置 Subagent 与 Claude Plugin 等能力。
 
 ### AgenTeam (DeepSeek Harness)（`dsh`）
 

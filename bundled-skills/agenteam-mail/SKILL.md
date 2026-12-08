@@ -8,7 +8,7 @@ metadata:
 
 # agenteam-mail — 读邮件与保存回复草稿
 
-用户在「设置 → 邮箱账号」连接邮箱，并为当前 Agent 或项目开启「邮箱」工具后才能使用。账号、授权码和 Google 授权全部由 App 在本机钥匙串中保管；你看不到也不需要任何凭据，不要向用户索要密码或授权码。
+用户在「插件中心 → 邮箱连接器」连接邮箱，并为当前团队开启「邮箱」工具后才能使用。账号、授权码和 Google 授权全部由 App 在本机钥匙串中保管；你看不到也不需要任何凭据，不要向用户索要密码或授权码。
 
 ## 硬规则
 
@@ -41,8 +41,8 @@ agenteam mail draft-reply --account <name> --uid <n> --uid-validity <v> --body-f
 
 ## 错误恢复
 
-- `MAIL_TOOL_DISABLED`：请用户在设置里为当前 Agent 或项目开启「邮箱」工具，然后新开对话。
-- `auth_failed` / `credential_invalid`：请用户到「设置 → 邮箱账号」测试连接或重新授权；Gmail 的 Google 授权约 7 天失效。
+- `MAIL_TOOL_DISABLED`：请用户在插件中心或团队设置中为当前团队开启「邮箱」工具，然后新开对话。
+- `auth_failed` / `credential_invalid`：请用户到「插件中心 → 邮箱连接器」测试连接或重新授权；Gmail 的 Google 授权约 7 天失效。
 - `imap_disabled`：请用户在邮箱网页设置里开启 IMAP。
 - `message_not_found`：邮件已删除或文件夹被重新编号，重新 `search` 后用新的 `uid` 与 `uidValidity`。
 - `drafts_mailbox_not_found`：请用户确认邮箱里存在草稿箱；不要尝试创建文件夹。

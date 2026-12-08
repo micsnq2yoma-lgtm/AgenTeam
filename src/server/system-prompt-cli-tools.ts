@@ -140,7 +140,7 @@ For details:
 
 const SECTION_SPEECH = `<agenteam-cli-speech>
 AgenTeam can transcribe one supported audio attachment from the current
-Workspace through the team Hub after desktop sign-in and upload consent. Use the required system skill
+Workspace through AgenTeam Hub after desktop sign-in and upload consent. Use the required system skill
 \`agenteam-speech-recognition\` when the user asks you to transcribe a local
 meeting, voice note, recording, or media attachment.
 

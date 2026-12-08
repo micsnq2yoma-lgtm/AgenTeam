@@ -1,8 +1,8 @@
-# 前端 Render、桌宠与悬浮窗诊断
+# 前端 Render 与面板诊断
 
-使用场景：白屏、整页渲染错误、某面板打开就崩，或桌面宠物/悬浮窗打不开、卡在“正在连接 Mino”、无法对话。
+使用场景：白屏、整页渲染错误、某面板打开就崩或长期卡在加载状态。
 
-小助理与悬浮入口的正常定位先读 `/agenteam-docs/references/agents-channels.md`。
+主窗口与团队/智能体入口的正常定位先读 `/agenteam-docs/references/product-overview.md` 与 `agents-channels.md`。
 
 ## 主窗口 Render
 
@@ -24,8 +24,8 @@ rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-
 
 - version、OS、boot 与窗口 label
 - 原始 error、最后动作、最小复现
-- 主窗口是否正常；ball/companion 哪一层可见
-- `[fb-session]` 首个失败 stage 或 AppErrorBoundary 首个异常
+- 主窗口及具体面板是否正常
+- `AppErrorBoundary` 首个异常或首个失败 stage
 - 是否关联特定 Workspace/Session/message/attachment
 
 不要把压缩组件名、一次 timeout 或后续连锁错误写成已确认根因。
