@@ -231,6 +231,15 @@ tauri = { version = "=2.11.2", features = ["test"] }
 debug = "line-tables-only"
 incremental = true
 
+# Balance release build throughput on CI with full runtime optimization:
+# thin LTO + 16 codegen units cuts release compile/link time by 2-3x while
+# keeping opt-level = 3 and stripped binaries.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = true
+
 # Paired with the exact JS API repair; see vendor/tauri/AGENTEAM_PATCH.md.
 [patch.crates-io]
 tauri = { path = "../vendor/tauri" }

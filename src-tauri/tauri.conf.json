@@ -99,6 +99,7 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
+        "compression": "zlib",
         "template": "nsis/installer.nsi",
         "installerIcon": "icons/icon.ico",
         "headerImage": null,
