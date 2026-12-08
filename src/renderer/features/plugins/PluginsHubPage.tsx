@@ -51,6 +51,7 @@ import {
 } from '../../../shared/config-types';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import {
+  OfficialPluginIcon,
   PLUGIN_STATUS_DOT_CLASS,
   PluginAvatar,
   PluginSwitch,
@@ -65,6 +66,9 @@ import {
   getHubSkillsState,
   HUB_ACCOUNT_CHANGED_EVENT,
   HUB_SKILLS_CHANGED_EVENT,
+  installHubSkill,
+  isHubAccountError,
+  syncHubSkills,
   type HubAccountStatus,
   type HubSkillsState,
 } from '@/config/services/hubAccountService';
@@ -72,7 +76,10 @@ import { isTauriEnvironment } from '@/utils/browserMock';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import {
   filterOrgExclusiveSkills,
+  getHubSkillTitle,
+  hubSkillErrorKey,
   OrgPluginsSection,
+  sanitizeHubSkillIconUrl,
   type OrgHubSkill,
 } from './OrgPluginsSection';
 
@@ -121,6 +128,20 @@ export function isOrganizationPlugin(
   ) {
     return true;
   }
+  return false;
+}
+
+/**
+ * A Hub catalog entry is a public official plugin only when the catalog says
+ * so: `visibility: "public"`, or an explicit `team: null` / `teamId: null` on
+ * older payloads. Entries whose ownership is unknown stay out of the Team tab
+ * so an organization-exclusive plugin can never leak into it.
+ */
+export function isPublicHubSkill(skill: OrgHubSkill): boolean {
+  if (skill.visibility === 'public') return true;
+  if (skill.visibility === 'team') return false;
+  if (Object.prototype.hasOwnProperty.call(skill, 'team')) return skill.team === null;
+  if (Object.prototype.hasOwnProperty.call(skill, 'teamId')) return skill.teamId === null;
   return false;
 }
 
@@ -275,6 +296,11 @@ export function PluginsHubPage({
   const [orgSearchQuery, setOrgSearchQuery] = useState('');
   const [orgPluginCount, setOrgPluginCount] = useState<number | null>(null);
   const [orgSkillNames, setOrgSkillNames] = useState<ReadonlySet<string>>(() => new Set());
+  const [hubSkillsState, setHubSkillsState] = useState<HubSkillsState | null>(null);
+  const [hubSignedIn, setHubSignedIn] = useState(false);
+  const [installingHubSkill, setInstallingHubSkill] = useState<string | null>(null);
+  const [failedHubIconUrls, setFailedHubIconUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const hubSyncInFlightRef = useRef(false);
 
   useEffect(() => {
     if (initialCategory) {
@@ -326,12 +352,14 @@ export function PluginsHubPage({
     return () => window.removeEventListener('agenteam:plugins-changed', onChanged);
   }, [loadPlugins]);
 
-  // Pre-fetch org plugin catalog on desktop so the topbar badge and community
-  // exclusion filter reflect joined organizations immediately and stay in sync.
+  // Pre-fetch the Hub catalog on desktop so the topbar badge, the community
+  // exclusion filter and the public official plugins in the Team tab all
+  // reflect joined organizations and the public catalog immediately.
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     const controller = new AbortController();
     let latestTeams: NonNullable<HubAccountStatus['teams']> = [];
+    let latestSignedIn = false;
 
     const applyOrgItems = (skills: readonly OrgHubSkill[], teams: NonNullable<HubAccountStatus['teams']>) => {
       if (controller.signal.aborted) return;
@@ -345,21 +373,47 @@ export function PluginsHubPage({
       setOrgSkillNames(new Set(orgItems.map((item) => item.skill.name)));
     };
 
-    const refreshOrgSummary = async () => {
-      try {
-        const account = await getHubAccountStatus();
-        if (controller.signal.aborted) return;
-        latestTeams = account.state === 'signedIn' ? (account.teams ?? []) : [];
-        if (latestTeams.length === 0) {
-          setOrgPluginCount(null);
-          setOrgSkillNames(new Set());
-          return;
-        }
-        const state = await getHubSkillsState();
-        applyOrgItems((state.skills ?? []) as OrgHubSkill[], latestTeams);
-      } catch {
-        // Non-blocking badge/filter hint; offline local metadata still filters org plugins.
+    const applyHubCatalog = async () => {
+      if (!latestSignedIn) {
+        if (!controller.signal.aborted) setHubSkillsState(null);
+        return;
       }
+      try {
+        const state = await getHubSkillsState();
+        if (controller.signal.aborted) return;
+        setHubSkillsState(state);
+        if (state.checkedAt === null && !hubSyncInFlightRef.current) {
+          hubSyncInFlightRef.current = true;
+          try {
+            const synced = await syncHubSkills();
+            if (!controller.signal.aborted) setHubSkillsState(synced);
+          } catch {
+            // Cached catalog stays on screen; install actions surface their own errors.
+          } finally {
+            hubSyncInFlightRef.current = false;
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) setHubSkillsState(null);
+      }
+    };
+
+    const applyAccount = async (account: HubAccountStatus) => {
+      if (controller.signal.aborted) return;
+      latestSignedIn = account.state === 'signedIn';
+      latestTeams = latestSignedIn ? (account.teams ?? []) : [];
+      setHubSignedIn(latestSignedIn);
+      if (latestTeams.length === 0) {
+        applyOrgItems([], []);
+      } else {
+        try {
+          const state = await getHubSkillsState();
+          applyOrgItems((state.skills ?? []) as OrgHubSkill[], latestTeams);
+        } catch {
+          // Non-blocking badge/filter hint; offline local metadata still filters org plugins.
+        }
+      }
+      await applyHubCatalog();
     };
 
     void (async () => {
@@ -367,15 +421,7 @@ export function PluginsHubPage({
         HUB_ACCOUNT_CHANGED_EVENT,
         (event) => {
           if (controller.signal.aborted) return;
-          latestTeams = event.payload.state === 'signedIn' ? (event.payload.teams ?? []) : [];
-          if (latestTeams.length === 0) {
-            setOrgPluginCount(null);
-            setOrgSkillNames(new Set());
-            return;
-          }
-          void getHubSkillsState()
-            .then((state) => applyOrgItems((state.skills ?? []) as OrgHubSkill[], latestTeams))
-            .catch(() => {});
+          void applyAccount(event.payload);
         },
         controller.signal,
       ).catch(() => {});
@@ -384,13 +430,18 @@ export function PluginsHubPage({
         HUB_SKILLS_CHANGED_EVENT,
         (event) => {
           if (controller.signal.aborted) return;
+          setHubSkillsState(event.payload);
           applyOrgItems((event.payload.skills ?? []) as OrgHubSkill[], latestTeams);
         },
         controller.signal,
       ).catch(() => {});
 
       if (!controller.signal.aborted) {
-        await refreshOrgSummary();
+        try {
+          await applyAccount(await getHubAccountStatus());
+        } catch {
+          // Non-blocking badge/filter hint; offline local metadata still filters org plugins.
+        }
       }
     })();
 
@@ -442,14 +493,54 @@ export function PluginsHubPage({
     [regularPlugins],
   );
 
+  // Installed plugins indexed by Skill name so a public Hub entry can reuse the
+  // local plugin card (switch, detail drawer) instead of rendering a duplicate.
+  const localPluginBySkillName = useMemo(() => {
+    const map = new Map<string, UnifiedPluginView>();
+    for (const plugin of enrichedPlugins) {
+      if (plugin.id.startsWith('skill:')) {
+        map.set(plugin.id.slice('skill:'.length), plugin);
+      }
+      for (const skillName of plugin.capabilities.skills) {
+        if (!map.has(skillName)) map.set(skillName, plugin);
+      }
+    }
+    return map;
+  }, [enrichedPlugins]);
+
+  const publicHubPlugins = useMemo<OrgHubSkill[]>(() => {
+    if (!hubSignedIn || !hubSkillsState) return [];
+    return (hubSkillsState.skills ?? [])
+      .filter((skill) => {
+        const hubSkill = skill as OrgHubSkill;
+        if (!isPublicHubSkill(hubSkill)) return false;
+        if (hubSkill.status === 'notInCatalog') return false;
+        if (orgSkillNames.has(hubSkill.name)) return false;
+        const localPlugin = localPluginBySkillName.get(hubSkill.name);
+        // Already shipped inside a built-in official plugin: nothing to install.
+        if (localPlugin && (localPlugin.category === 'official' || localPlugin.origin === 'official')) {
+          return false;
+        }
+        return true;
+      })
+      .map((skill) => skill as OrgHubSkill);
+  }, [hubSignedIn, hubSkillsState, localPluginBySkillName, orgSkillNames]);
+
+  const publicHubSkillNames = useMemo(
+    () => new Set(publicHubPlugins.map((skill) => skill.name)),
+    [publicHubPlugins],
+  );
+
   const extensionPlugins = useMemo(
     () =>
       regularPlugins.filter(
         (p) =>
           (p.category === 'community' || p.category === 'custom') &&
-          !isOrganizationPlugin(p, orgSkillNames),
+          !isOrganizationPlugin(p, orgSkillNames) &&
+          // Public Hub plugins are rendered in the Official grid; never twice.
+          !p.capabilities.skills.some((skillName) => publicHubSkillNames.has(skillName)),
       ),
-    [orgSkillNames, regularPlugins],
+    [orgSkillNames, publicHubSkillNames, regularPlugins],
   );
 
   const matchesSearch = useCallback(
@@ -485,6 +576,16 @@ export function PluginsHubPage({
     () => allOfficialEntries.filter(matchesSearch),
     [allOfficialEntries, matchesSearch],
   );
+
+  const filteredPublicHubPlugins = useMemo(() => {
+    if (!normalizedQuery) return publicHubPlugins;
+    return publicHubPlugins.filter(
+      (skill) =>
+        getHubSkillTitle(skill).toLowerCase().includes(normalizedQuery) ||
+        skill.name.toLowerCase().includes(normalizedQuery) ||
+        skill.description.toLowerCase().includes(normalizedQuery),
+    );
+  }, [normalizedQuery, publicHubPlugins]);
 
   // Community category = installed community/custom plugins first + uninstalled built-in Marketplace connectors (deduplicated).
   const installedMarketplaceMcpIds = useMemo(() => {
@@ -531,7 +632,7 @@ export function PluginsHubPage({
     (!normalizedQuery || matchingBuiltinBotsCount > 0);
   const showOfficialSection =
     (category === 'all' || category === 'official') &&
-    filteredOfficialEntries.length > 0;
+    (filteredOfficialEntries.length > 0 || filteredPublicHubPlugins.length > 0);
   const showCommunitySection =
     (category === 'all' || category === 'community') &&
     (filteredInstalledCommunity.length > 0 || filteredUninstalledMarketplace.length > 0);
@@ -691,6 +792,35 @@ export function PluginsHubPage({
     [loadPlugins, refreshConfig, t],
   );
 
+  const handleInstallHubSkill = useCallback(
+    async (skill: OrgHubSkill) => {
+      if (installingHubSkill !== null) return;
+      const title = getHubSkillTitle(skill);
+      setInstallingHubSkill(skill.name);
+      try {
+        const nextState = await installHubSkill(skill.name);
+        setHubSkillsState(nextState);
+        toastRef.current.success(
+          t(
+            skill.status === 'updateAvailable'
+              ? 'plugins.toasts.updatedHubSkill'
+              : 'plugins.toasts.installedHubSkill',
+            { name: title },
+          ),
+        );
+        await refreshConfig();
+        await loadPlugins();
+      } catch (err) {
+        toastRef.current.error(
+          isHubAccountError(err) ? t(hubSkillErrorKey(err.code)) : t('hubAccount.errors.generic'),
+        );
+      } finally {
+        setInstallingHubSkill(null);
+      }
+    },
+    [installingHubSkill, loadPlugins, refreshConfig, t],
+  );
+
   const handleUninstall = useCallback(
     async (plugin: UnifiedPluginView) => {
       if (plugin.protected) return;
@@ -737,7 +867,10 @@ export function PluginsHubPage({
   );
 
   const totalTeamCatalogCount =
-    BUILTIN_BOT_PLATFORM_COUNT + allOfficialEntries.length + totalCommunityCount;
+    BUILTIN_BOT_PLATFORM_COUNT +
+    allOfficialEntries.length +
+    publicHubPlugins.length +
+    totalCommunityCount;
   const activeSearchQuery = view === 'team' ? teamSearchQuery : orgSearchQuery;
   const searchPlaceholder =
     view === 'team'
@@ -895,6 +1028,136 @@ export function PluginsHubPage({
                 ? t('plugins.marketplace.state.working')
                 : t('plugins.marketplace.actions.install')}
             </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderPublicHubCard = (skill: OrgHubSkill) => {
+    const localPlugin = localPluginBySkillName.get(skill.name);
+    const title = getHubSkillTitle(skill);
+    const isInstalling = installingHubSkill === skill.name;
+    const installsBlocked = installingHubSkill !== null || hubSkillsState?.trustedKeys === false;
+    const canUpdate = skill.status === 'updateAvailable';
+    const canInstall = skill.status === 'notInstalled' || skill.status === 'conflict';
+    const isInstalled = skill.status === 'installed' || canUpdate;
+    const version = skill.currentVersion ?? skill.installedVersion;
+    const statusLabel = canUpdate
+      ? t('plugins.hub.hubSkill.updateAvailable')
+      : isInstalled
+        ? t('plugins.hub.hubSkill.installed')
+        : t('plugins.hub.status.notInstalled');
+    const dotStatus: PluginStatus = canUpdate ? 'needs_config' : isInstalled ? 'ready' : 'disabled';
+    const iconUrl = sanitizeHubSkillIconUrl(skill.iconUrl);
+    const showIconImage = Boolean(iconUrl && !failedHubIconUrls.has(iconUrl));
+    const openDetail = () => {
+      if (localPlugin) setSelectedPluginId(localPlugin.id);
+    };
+
+    return (
+      <div
+        key={`hub:${skill.name}`}
+        data-hub-public-plugin-card={skill.name}
+        role={localPlugin ? 'button' : undefined}
+        tabIndex={localPlugin ? 0 : undefined}
+        onClick={localPlugin ? openDetail : undefined}
+        onKeyDown={
+          localPlugin
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openDetail();
+                }
+              }
+            : undefined
+        }
+        className={`group flex h-[68px] items-center justify-between gap-2.5 rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] px-3.5 shadow-[0_1px_2px_rgba(28,22,18,0.03)] transition-all hover:border-[var(--line-strong)] hover:shadow-sm ${
+          localPlugin ? 'cursor-pointer' : ''
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {showIconImage && iconUrl ? (
+            <span
+              data-hub-public-plugin-icon={skill.name}
+              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white p-1.5 ring-1 ring-black/8 dark:ring-white/10"
+            >
+              <img
+                src={iconUrl}
+                alt=""
+                draggable={false}
+                className="h-full w-full object-contain"
+                onError={() => {
+                  setFailedHubIconUrls((prev) => {
+                    if (prev.has(iconUrl)) return prev;
+                    const next = new Set(prev);
+                    next.add(iconUrl);
+                    return next;
+                  });
+                }}
+              />
+            </span>
+          ) : (
+            <OfficialPluginIcon pluginId={`skill:${skill.name}`} />
+          )}
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">
+              <span
+                data-plugin-status-dot={dotStatus}
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[dotStatus]}`}
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                {version ? `v${version} · ` : ''}
+                {statusLabel}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {canInstall && (
+            <button
+              type="button"
+              disabled={installsBlocked}
+              aria-label={t('plugins.hub.hubSkill.installNamed', { name: title })}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleInstallHubSkill(skill);
+              }}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-warm-subtle)] hover:text-[var(--accent)] disabled:opacity-50"
+            >
+              {isInstalling && <LoaderIcon className="h-3 w-3 animate-spin" />}
+              {isInstalling
+                ? t('plugins.hub.hubSkill.installing')
+                : t('plugins.hub.hubSkill.install')}
+            </button>
+          )}
+          {canUpdate && (
+            <button
+              type="button"
+              disabled={installsBlocked}
+              aria-label={t('plugins.hub.hubSkill.updateNamed', { name: title })}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleInstallHubSkill(skill);
+              }}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--line-strong)] bg-[var(--paper-elevated)] px-2.5 text-xs font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
+            >
+              {isInstalling && <LoaderIcon className="h-3 w-3 animate-spin" />}
+              {isInstalling
+                ? t('plugins.hub.hubSkill.installing')
+                : t('plugins.hub.hubSkill.update')}
+            </button>
+          )}
+          {localPlugin && (
+            <PluginSwitch
+              checked={localPlugin.enabled}
+              disabled={busyIds.has(localPlugin.id)}
+              ariaLabel={t('plugins.hub.hubSkill.toggleAria', { name: title })}
+              onChange={(next) => void handleToggleGlobal(localPlugin, next)}
+            />
           )}
         </div>
       </div>
@@ -1109,7 +1372,7 @@ export function PluginsHubPage({
                     {t('plugins.hub.officialBadge')}
                   </span>
                   <span className="rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--ink-muted)]">
-                    {filteredOfficialEntries.length}
+                    {filteredOfficialEntries.length + filteredPublicHubPlugins.length}
                   </span>
                 </div>
                 <div
@@ -1117,6 +1380,7 @@ export function PluginsHubPage({
                   data-plugins-grid="official"
                 >
                   {filteredOfficialEntries.map((plugin) => renderUnifiedCard(plugin))}
+                  {filteredPublicHubPlugins.map((skill) => renderPublicHubCard(skill))}
                 </div>
               </section>
             )}

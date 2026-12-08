@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   isTauriEnvironment: vi.fn(() => false),
   getHubAccountStatus: vi.fn(),
   getHubSkillsState: vi.fn(),
+  syncHubSkills: vi.fn(),
+  installHubSkill: vi.fn(),
   listenWithCleanup: vi.fn().mockResolvedValue(undefined),
   agents: [
     {
@@ -97,6 +99,8 @@ vi.mock('@/config/services/hubAccountService', async (importOriginal) => {
     ...actual,
     getHubAccountStatus: (...args: unknown[]) => mocks.getHubAccountStatus(...args),
     getHubSkillsState: (...args: unknown[]) => mocks.getHubSkillsState(...args),
+    syncHubSkills: (...args: unknown[]) => mocks.syncHubSkills(...args),
+    installHubSkill: (...args: unknown[]) => mocks.installHubSkill(...args),
   };
 });
 
@@ -406,6 +410,18 @@ describe('PluginsHubPage (Scheme B)', () => {
       teams: [],
     });
     mocks.getHubSkillsState.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: null,
+      skills: [],
+      lastError: null,
+    });
+    mocks.syncHubSkills.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: null,
+      skills: [],
+      lastError: null,
+    });
+    mocks.installHubSkill.mockResolvedValue({
       trustedKeys: true,
       checkedAt: null,
       skills: [],
@@ -864,5 +880,276 @@ describe('PluginsHubPage (Scheme B)', () => {
     const communitySection = document.querySelector('[data-plugins-community-section]') as HTMLElement;
     expect(communitySection.querySelector('[data-plugin-card="skill:ordinary-community"]')).toBeInTheDocument();
     expect(communitySection.querySelector('[data-plugin-card="skill:eentmzk-pbs"]')).not.toBeInTheDocument();
+  });
+
+  it('renders public Hub official plugins in the Team official grid while org-exclusive ones stay in the Org tab', async () => {
+    mocks.isTauriEnvironment.mockReturnValue(true);
+    mocks.getHubAccountStatus.mockResolvedValue({
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'user-1',
+      deviceId: 'dev-1',
+      identities: [{ kind: 'sms', value: '13800138000' }],
+      displayName: '测试用户',
+      avatarSha256: null,
+      generation: 1,
+      teams: [
+        {
+          id: 'team-eent',
+          slug: 'eentmzk',
+          name: 'EENT 麻醉科',
+          role: 'member',
+          joinedAt: '2026-12-06T00:00:00Z',
+        },
+      ],
+    });
+    mocks.getHubSkillsState.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: 1733600000000,
+      skills: [
+        {
+          name: 'literature',
+          displayName: '学术文献',
+          description: '合规科研论文按学科检索',
+          iconUrl: 'https://api.agenteamhub.com/assets/literature.png',
+          policy: 'optional',
+          visibility: 'public',
+          team: null,
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+        },
+        {
+          name: 'eentmzk-pbs',
+          displayName: '麻醉科排班系统',
+          description: '排班查询',
+          policy: 'required',
+          visibility: 'team',
+          team: { id: 'team-eent', slug: 'eentmzk', name: 'EENT 麻醉科' },
+          currentVersion: '1.2.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+        },
+        {
+          name: 'mystery-skill',
+          description: '目录未标明归属',
+          policy: 'optional',
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+        },
+      ],
+      lastError: null,
+    });
+
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    const card = await waitFor(() => {
+      const el = document.querySelector('[data-hub-public-plugin-card="literature"]');
+      expect(el).toBeInTheDocument();
+      return el as HTMLElement;
+    });
+    expect(within(card).getByText('学术文献')).toBeInTheDocument();
+    expect(within(card).getByText('v1.0.0 · 未安装')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '安装 学术文献' })).toBeInTheDocument();
+    expect(card.querySelector('[data-hub-public-plugin-icon="literature"]')).toBeInTheDocument();
+
+    // Org-exclusive and unknown-ownership entries never leak into the Team tab.
+    expect(document.querySelector('[data-hub-public-plugin-card="eentmzk-pbs"]')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-hub-public-plugin-card="mystery-skill"]')).not.toBeInTheDocument();
+
+    // Organization-exclusive plugins are still handed to the Org tab.
+    await userEvent.setup().click(screen.getByRole('tab', { name: /组织插件/ }));
+    expect(screen.getByTestId('mock-org-plugins-section')).toBeInTheDocument();
+  });
+
+  it('installs a public Hub plugin, then reuses the single merged card for toggling and configuration', async () => {
+    const user = userEvent.setup();
+    mocks.isTauriEnvironment.mockReturnValue(true);
+    mocks.getHubAccountStatus.mockResolvedValue({
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'user-1',
+      deviceId: 'dev-1',
+      identities: [],
+      displayName: '测试用户',
+      avatarSha256: null,
+      generation: 1,
+      teams: [],
+    });
+    const publicCatalog = {
+      trustedKeys: true,
+      checkedAt: 1733600000000,
+      skills: [
+        {
+          name: 'literature',
+          displayName: '学术文献',
+          description: '合规科研论文按学科检索',
+          policy: 'optional',
+          visibility: 'public' as const,
+          team: null,
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled' as const,
+          error: null,
+        },
+      ],
+      lastError: null,
+    };
+    mocks.getHubSkillsState.mockResolvedValue(publicCatalog);
+    const localLiterature: UnifiedPluginView = {
+      id: 'skill:literature',
+      name: 'literature',
+      description: '合规科研论文按学科检索',
+      category: 'custom',
+      origin: 'custom',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['literature'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'single-skill' },
+    };
+    let literatureOnDisk = false;
+    mocks.fetchUnifiedPlugins.mockImplementation(async () => ({
+      success: true,
+      plugins: literatureOnDisk
+        ? [...buildSamplePlugins(), localLiterature]
+        : buildSamplePlugins(),
+    }));
+    mocks.installHubSkill.mockImplementation(async () => {
+      literatureOnDisk = true;
+      return {
+        ...publicCatalog,
+        skills: [
+          {
+            ...publicCatalog.skills[0],
+            installedVersion: '1.0.0',
+            status: 'installed' as const,
+          },
+        ],
+      };
+    });
+
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    const card = await waitFor(() => {
+      const el = document.querySelector('[data-hub-public-plugin-card="literature"]');
+      expect(el).toBeInTheDocument();
+      return el as HTMLElement;
+    });
+    await user.click(within(card).getByRole('button', { name: '安装 学术文献' }));
+
+    await waitFor(() => {
+      expect(mocks.installHubSkill).toHaveBeenCalledWith('literature');
+    });
+    expect(mocks.toastSuccess).toHaveBeenCalledWith('已安装 学术文献');
+
+    const mergedCard = await waitFor(() => {
+      const el = document.querySelector('[data-hub-public-plugin-card="literature"]');
+      expect(el?.querySelector('[role="switch"]')).toHaveAttribute('aria-checked', 'true');
+      return el as HTMLElement;
+    });
+    expect(document.querySelectorAll('[data-hub-public-plugin-card="literature"]').length).toBe(1);
+    expect(document.querySelector('[data-plugin-card="skill:literature"]')).not.toBeInTheDocument();
+    expect(
+      document
+        .querySelector('[data-plugins-grid="community"]')
+        ?.querySelector('[data-plugin-card="skill:literature"]'),
+    ).toBeNull();
+
+    // Toggling goes through the local plugin and the merged card opens its drawer.
+    await user.click(mergedCard.querySelector('[role="switch"]') as HTMLElement);
+    await waitFor(() => {
+      expect(mocks.toggleUnifiedPlugin).toHaveBeenCalledWith({
+        pluginId: 'skill:literature',
+        enabled: false,
+        scope: 'global',
+      });
+    });
+
+    await user.click(document.querySelector('[data-hub-public-plugin-card="literature"]') as HTMLElement);
+    expect(document.querySelector('[data-plugin-detail-drawer="skill:literature"]')).toBeInTheDocument();
+  });
+
+  it('filters public Hub official plugins with the Team search box', async () => {
+    mocks.isTauriEnvironment.mockReturnValue(true);
+    mocks.getHubAccountStatus.mockResolvedValue({
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'user-1',
+      deviceId: 'dev-1',
+      identities: [],
+      displayName: '测试用户',
+      avatarSha256: null,
+      generation: 1,
+      teams: [],
+    });
+    mocks.getHubSkillsState.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: 1733600000000,
+      skills: [
+        {
+          name: 'literature',
+          displayName: '学术文献',
+          description: '合规科研论文按学科检索',
+          policy: 'optional',
+          visibility: 'public',
+          team: null,
+          currentVersion: '1.0.0',
+          installedVersion: null,
+          status: 'notInstalled',
+          error: null,
+        },
+      ],
+      lastError: null,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByRole('button', { name: '安装 学术文献' }),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox'), '不存在的插件');
+    await waitFor(() => {
+      expect(document.querySelector('[data-hub-public-plugin-card="literature"]')).not.toBeInTheDocument();
+    });
+
+    await user.clear(screen.getByRole('searchbox'));
+    expect(
+      await screen.findByRole('button', { name: '安装 学术文献' }),
+    ).toBeInTheDocument();
   });
 });

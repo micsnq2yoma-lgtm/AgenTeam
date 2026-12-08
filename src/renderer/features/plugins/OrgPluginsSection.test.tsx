@@ -181,6 +181,53 @@ describe('filterOrgExclusiveSkills', () => {
     ]);
     expect(filtered.find((item) => item.skill.name === 'public-free-skill')).toBeUndefined();
   });
+
+  it('uses Hub visibility to keep public plugins out and organization plugins in', () => {
+    const catalog: OrgHubSkill[] = [
+      {
+        name: 'literature',
+        displayName: '学术文献',
+        description: '公开官方插件',
+        policy: 'optional',
+        visibility: 'public',
+        team: null,
+        currentVersion: '1.0.0',
+        installedVersion: null,
+        status: 'notInstalled',
+        error: null,
+      },
+      {
+        name: 'eentmzk-pbs',
+        displayName: '麻醉科排班系统',
+        description: '组织专属',
+        policy: 'required',
+        visibility: 'team',
+        team: { id: 'team-eent', slug: 'eentmzk', name: 'EENT 麻醉科' },
+        currentVersion: '1.2.0',
+        installedVersion: null,
+        status: 'notInstalled',
+        error: null,
+      },
+      {
+        name: 'legacy-team-skill',
+        description: '旧目录仅标明团队可见',
+        policy: 'optional',
+        visibility: 'team',
+        currentVersion: '1.0.0',
+        installedVersion: null,
+        status: 'notInstalled',
+        error: null,
+      },
+    ];
+
+    const filtered = filterOrgExclusiveSkills(catalog, SIGNED_IN_MULTI_TEAMS.teams ?? []);
+    expect(filtered.map((item) => item.skill.name)).toEqual([
+      'eentmzk-pbs',
+      'legacy-team-skill',
+    ]);
+    expect(filtered[0].teamId).toBe('team-eent');
+    expect(filtered[1].teamId).toBeNull();
+  });
 });
 
 describe('OrgPluginsSection', () => {

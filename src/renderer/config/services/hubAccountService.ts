@@ -112,6 +112,14 @@ export const deleteHubAccount = (kind: HubLoginKind, code: string) =>
 
 export type HubSkillStatus = 'installed' | 'updateAvailable' | 'notInstalled' | 'conflict' | 'notInCatalog';
 
+export type HubSkillVisibility = 'public' | 'team';
+
+export interface HubSkillTeamRef {
+  id?: string | null;
+  slug?: string | null;
+  name?: string | null;
+}
+
 export interface HubSkill {
   name: string;
   displayName?: string;
@@ -119,6 +127,13 @@ export interface HubSkill {
   iconUrl?: string;
   /** required | recommended | optional (empty for Skills no longer in the catalog). */
   policy: string;
+  /**
+   * `public` Skills are official plugins available to every signed-in user;
+   * `team` Skills belong to an organization. Absent on legacy Hub catalogs.
+   */
+  visibility?: HubSkillVisibility | null;
+  /** Owning organization, present only when the catalog names one. */
+  team?: HubSkillTeamRef | null;
   currentVersion: string | null;
   installedVersion: string | null;
   status: HubSkillStatus;

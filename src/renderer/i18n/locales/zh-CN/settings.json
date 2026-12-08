@@ -2030,6 +2030,16 @@
       "searchTeamPlaceholder": "搜索团队插件...",
       "searchOrgPlaceholder": "搜索组织插件...",
       "officialBadge": "官方",
+      "hubSkill": {
+        "installed": "已安装",
+        "updateAvailable": "可更新",
+        "install": "安装",
+        "update": "更新",
+        "installing": "安装中…",
+        "installNamed": "安装 {{name}}",
+        "updateNamed": "更新 {{name}}",
+        "toggleAria": "切换 {{name}}"
+      },
       "org": {
         "joinCardTitle": "输入组织码获取组织专属插件",
         "loginRequiredBadge": "需登录账号",
@@ -2145,7 +2155,9 @@
       "hidden": "已隐藏 {{name}}（各团队不再可选）",
       "shown": "已显示 {{name}}（可在 Agent / Chat 工具菜单里勾选启用）",
       "uninstalled": "已卸载 {{name}}",
-      "uninstalledWithWarning": "已卸载 {{name}}（⚠ {{warning}}）"
+      "uninstalledWithWarning": "已卸载 {{name}}（⚠ {{warning}}）",
+      "installedHubSkill": "已安装 {{name}}",
+      "updatedHubSkill": "已更新 {{name}}"
     },
     "uninstall": {
       "title": "卸载 {{name}}?",

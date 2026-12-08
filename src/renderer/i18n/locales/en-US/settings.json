@@ -2030,6 +2030,16 @@
       "searchTeamPlaceholder": "Search team plugins...",
       "searchOrgPlaceholder": "Search org plugins...",
       "officialBadge": "Official",
+      "hubSkill": {
+        "installed": "Installed",
+        "updateAvailable": "Update available",
+        "install": "Install",
+        "update": "Update",
+        "installing": "Installing…",
+        "installNamed": "Install {{name}}",
+        "updateNamed": "Update {{name}}",
+        "toggleAria": "Toggle {{name}}"
+      },
       "org": {
         "joinCardTitle": "Enter an organization code to unlock org plugins",
         "loginRequiredBadge": "Sign in required",
@@ -2145,7 +2155,9 @@
       "hidden": "Hidden {{name}}. It is no longer selectable in teams.",
       "shown": "Shown {{name}}. Enable it from Agent Settings or the Chat tool menu.",
       "uninstalled": "Uninstalled {{name}}",
-      "uninstalledWithWarning": "Uninstalled {{name}} (⚠ {{warning}})"
+      "uninstalledWithWarning": "Uninstalled {{name}} (⚠ {{warning}})",
+      "installedHubSkill": "Installed {{name}}",
+      "updatedHubSkill": "Updated {{name}}"
     },
     "uninstall": {
       "title": "Uninstall {{name}}?",

@@ -25,11 +25,6 @@ import type { UnifiedPluginView } from '../../../shared/unifiedPlugin';
 import { PluginSwitch } from './pluginVisuals';
 
 export interface OrgHubSkill extends HubSkill {
-  team?: {
-    id?: string | null;
-    slug?: string | null;
-    name?: string | null;
-  } | null;
   teamId?: string | null;
   teamSlug?: string | null;
   teamName?: string | null;
@@ -69,6 +64,13 @@ const SKILL_KNOWN_ERRORS = new Set([
   'network',
 ]);
 
+/** i18n key for one Hub Skill install/update error code. */
+export function hubSkillErrorKey(code: string): string {
+  return SKILL_KNOWN_ERRORS.has(code)
+    ? `hubAccount.skills.errors.${code}`
+    : 'hubAccount.errors.generic';
+}
+
 /**
  * Filter Hub catalog entries to organization-exclusive plugins only.
  * Public skills (`team === null` or `teamId === null`) and entries for users
@@ -97,6 +99,8 @@ export function filterOrgExclusiveSkills(
     const hasTeamSlugField = Object.prototype.hasOwnProperty.call(skill, 'teamSlug');
     const hasTeamNameField = Object.prototype.hasOwnProperty.call(skill, 'teamName');
 
+    // Public Hub plugins are shown in the Team tab, never here.
+    if (skill.visibility === 'public') continue;
     // Strictly exclude explicitly public skills (team: null / teamId: null).
     if ((hasTeamField && skill.team === null) || (hasTeamIdField && skill.teamId === null)) {
       continue;
@@ -381,11 +385,7 @@ export function OrgPluginsSection({
     [t],
   );
 
-  const formatSkillError = useCallback(
-    (code: string) =>
-      t(SKILL_KNOWN_ERRORS.has(code) ? `hubAccount.skills.errors.${code}` : 'hubAccount.errors.generic'),
-    [t],
-  );
+  const formatSkillError = useCallback((code: string) => t(hubSkillErrorKey(code)), [t]);
 
   const handleJoinTeam = useCallback(async () => {
     const trimmed = orgCode.trim();
