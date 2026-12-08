@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { trackInboxDelivery } from '../inbox/delivery-tracker';
 import { reportSubscriptionQuota } from '../subscription-quota-reporter';
 import { refreshSubscriptionQuotaAfterTurn } from '../subscription-quota-refresh';
 import { notifySessionActivityTransition } from '../session-engine/activity-reporter';
@@ -1014,11 +1015,11 @@ function finalizeRejectedExternalOperation(
   const inboxMeta = item.context.inboxMeta;
   if (inboxMeta?.replyBack) {
     item.context.inboxMeta = undefined;
-    void import('../inbox/reply-deliver').then(({ deliverInboxReply }) =>
+    void trackInboxDelivery(() => import('../inbox/reply-deliver').then(({ deliverInboxReply }) =>
       deliverInboxReply(item.context.sessionId, inboxMeta, {
         text: '', error: { code: terminal === 'cancelled' ? 'session_aborted' : 'input_not_consumed', message: reason },
       }),
-    ).catch(error => console.error('[inbox] rejected input reply failed:', error));
+    )).catch(error => console.error('[inbox] rejected input reply failed:', error));
   }
   if (item.context.requestId) {
     const requestId = item.context.requestId;
@@ -8874,7 +8875,7 @@ async function persistTurnResult(
               persistFailureReason ??
               'external runtime turn did not complete successfully',
           };
-      void import('../inbox/watch-deliver')
+      void trackInboxDelivery(() => import('../inbox/watch-deliver')
         .then(({ deliverSessionWatchEvents }) =>
           deliverSessionWatchEvents(lifecycleSessionId, {
             text: watchText,
@@ -8884,7 +8885,7 @@ async function persistTurnResult(
             attachmentHints:
               turnAttachmentHints.length > 0 ? turnAttachmentHints : undefined,
           }, turnInboxMetas),
-        )
+        ))
         .catch((err) =>
           console.error(
             '[session-watch] external turn-end watch push failed:',

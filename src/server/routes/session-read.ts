@@ -5,6 +5,7 @@ import { deriveSessionLabel } from '../inbox/derive-label';
 import { getSessionEngine } from '../session-engine';
 import { withSessionReadSource, getSessionMetadata, isHistoryVisibleSession } from '../SessionStore';
 import { pendingSessionWatchCount, registerPendingSessionWatch, removeNetworkSessionWatch, manageLocalSessionWatches } from '../inbox/watch-registry';
+import { hasPendingInboxDeliveries } from '../inbox/delivery-tracker';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
 import { hasValidInternalCliCredential } from '../external-cli-admission';
 import {
@@ -209,6 +210,9 @@ export async function handleSessionReadRoute(
       isBusy: liveState.isBusy,
       // Rust BackgroundCompletion pauses its safety budget during a human wait.
       waitingForUser: liveState.waitingForUser === true,
+      // Keep headless Sidecars alive until outbound send.result / watch.completed
+      // HTTP deliveries settle so BackgroundCompletion cannot reap them mid-flight.
+      pendingDeliveries: hasPendingInboxDeliveries(),
       completionTerminal: engine.getSessionCompletionTerminal(),
     });
   }

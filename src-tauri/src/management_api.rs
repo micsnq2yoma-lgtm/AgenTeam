@@ -6138,9 +6138,21 @@ async fn inbox_deliver_handler(Json(req): Json<InboxDeliverRequest>) -> Json<ser
             "error": "global AppHandle not initialized — cannot deliver inbox message"
         }));
     };
-    let outcome =
+    // Detach the full delivery lifecycle (including cold-start Sidecar boot)
+    // from the inbound HTTP connection so a sender Sidecar exiting or being
+    // reaped by BackgroundCompletion cannot cancel an already-accepted
+    // `send.result` / `watch.completed` push mid-boot.
+    let outcome = match tauri::async_runtime::spawn(async move {
         crate::inbox::deliver::deliver_with_resume(app_handle, manager, req.message, resume_path)
-            .await;
+            .await
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(join_err) => crate::inbox::deliver::DeliverOutcome::DeliveryFailed {
+            reason: format!("inbox delivery task failed: {join_err}"),
+        },
+    };
 
     Json(serde_json::json!({
         "ok": true,
@@ -6165,7 +6177,19 @@ async fn inbox_start_session_handler(
             "error": "global AppHandle not initialized — cannot start inbox Session"
         }));
     };
-    let outcome = crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await;
+    let outcome = match tauri::async_runtime::spawn(async move {
+        crate::inbox::deliver::start_fresh_session(app_handle, manager, req).await
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(join_err) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "error": format!("inbox start-session task failed: {join_err}")
+            }));
+        }
+    };
     Json(serde_json::json!({ "ok": true, "outcome": outcome }))
 }
 

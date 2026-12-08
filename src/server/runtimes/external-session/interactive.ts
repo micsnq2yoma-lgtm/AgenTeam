@@ -1,4 +1,5 @@
 import { getExternalExecutionTurnId } from './turn-lifecycle';
+import { trackInboxDelivery } from '../../inbox/delivery-tracker';
 import type { InboxTurnMeta } from '../../inbox/types';
 import { imEventBus, type ImEventType } from '../../utils/im-event-bus';
 import { imRequestRegistry } from '../../utils/im-request-registry';
@@ -164,7 +165,7 @@ export function deliverExternalWatchError(input: {
   const attachmentHints = attachmentHintSnapshot.length > 0
     ? attachmentHintSnapshot
     : undefined;
-  void import('../../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+  void trackInboxDelivery(() => import('../../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
     deliverSessionWatchEvents(input.sessionId!, {
       text: input.text,
       turnId, requestEventIds,
@@ -172,7 +173,7 @@ export function deliverExternalWatchError(input: {
       error: { code: input.errorCode, message: input.errorMessage },
       attachmentHints,
     }, inboxMetas),
-  ).catch((err) =>
+  )).catch((err) =>
     console.error('[session-watch] external failure watch push failed:', err),
   );
 }
@@ -192,14 +193,14 @@ export function clearExternalInboxMetaOnRejection(input: {
   const metas = currentTurnInboxMetas.splice(0);
   resetExternalTurnAttachmentHints();
   if (metas.length === 0 || !input.sessionId) return;
-  void import('../../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
+  void trackInboxDelivery(() => import('../../inbox/watch-deliver').then(({ deliverSessionWatchEvents }) =>
     deliverSessionWatchEvents(input.sessionId!, {
       text: '', turnId: input.turnId,
       requestEventIds: metas.map(meta => meta.originalMessageId),
       terminalStatus: input.errorCode === 'session_aborted' ? 'stopped' : 'error',
       error: { code: input.errorCode, message: input.errorMessage },
     }, metas),
-  ).catch(err => console.error('[inbox] external rejection reply pushback failed:', err));
+  )).catch(err => console.error('[inbox] external rejection reply pushback failed:', err));
 }
 
 export function setExternalPermissionSuggestions(requestId: string, suggestions: unknown[] | undefined): void {
