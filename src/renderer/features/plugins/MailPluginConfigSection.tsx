@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import ConfirmDialog from '@/components/ConfirmDialog';
+import { ExternalIcon as ExternalLinkIcon } from '@/components/icons';
 import { useToast } from '@/components/Toast';
 import {
   addMailAccount,
@@ -44,6 +45,11 @@ const BUTTON =
 const PRIMARY =
   'shrink-0 rounded-lg bg-[var(--button-primary-bg)] px-3 py-1.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)] disabled:opacity-50';
 const CARD = 'rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-3.5';
+
+const AUTH_CODE_GUIDE_URLS: Partial<Record<MailProvider, string>> = {
+  netease163: 'https://mail.163.com',
+  qq: 'https://wx.mail.qq.com/list/readtemplate?name=app_intro.html#/agreement/authorizationCode',
+};
 
 function formatDate(ms: number | null, locale: string): string {
   return ms === null ? '' : new Date(ms).toLocaleDateString(locale);
@@ -186,6 +192,7 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
   const accounts = state?.accounts ?? [];
   const clientConfigured = Boolean(state?.gmailOAuthClientId);
   const locale = i18n.language;
+  const authCodeGuideUrl = AUTH_CODE_GUIDE_URLS[provider];
 
   return (
     <div className="space-y-3" data-mail-plugin-config>
@@ -362,6 +369,22 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
             onChange={(e) => setPassword(e.target.value)}
             className={INPUT}
           />
+          {provider !== 'gmail' && authCodeGuideUrl && (
+            <p
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--ink-muted)]"
+              data-mail-auth-code-guide={provider}
+            >
+              <span>{t(`mailAccounts.authCodeGuide.${provider}`)}</span>
+              <button
+                type="button"
+                onClick={() => void openExternal(authCodeGuideUrl)}
+                className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[var(--accent)] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <span>{t(`mailAccounts.authCodeGuideLink.${provider}`)}</span>
+                <ExternalLinkIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </button>
+            </p>
+          )}
         </div>
 
         <button
@@ -374,94 +397,96 @@ export function MailPluginConfigSection({ onAccountsChanged }: MailPluginConfigS
         </button>
       </section>
 
-      {/* Gmail OAuth (collapsible) */}
-      <details className={CARD}>
-        <summary className="cursor-pointer text-xs font-semibold text-[var(--ink-muted)]">
-          {t('mailAccounts.oauth.title')}
-        </summary>
-        {clientConfigured ? (
-          <div className="mt-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
-                {t('mailAccounts.oauth.clientInUse', { clientId: state?.gmailOAuthClientId ?? '' })}
-              </p>
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy}
-                onClick={() => void removeClient()}
-              >
-                {t('mailAccounts.oauth.removeClient')}
-              </button>
-            </div>
-            <input
-              aria-label={t('mailAccounts.nameLabel')}
-              placeholder={t('mailAccounts.namePlaceholder')}
-              value={oauthName}
-              onChange={(e) => setOauthName(e.target.value)}
-              className={INPUT}
-            />
-            <input
-              aria-label={t('mailAccounts.oauth.gmailAddressLabel')}
-              placeholder="name@gmail.com"
-              value={oauthAddress}
-              onChange={(e) => setOauthAddress(e.target.value)}
-              className={INPUT}
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className={PRIMARY}
-                disabled={busy || !oauthName.trim() || !oauthAddress.trim()}
-                onClick={() => void authorize(oauthName.trim(), oauthAddress.trim(), false)}
-              >
-                {t('mailAccounts.oauth.signIn')}
-              </button>
-              {waitingForGoogle && (
+      {/* Gmail OAuth (collapsible, Gmail only) */}
+      {provider === 'gmail' && (
+        <details className={CARD}>
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--ink-muted)]">
+            {t('mailAccounts.oauth.title')}
+          </summary>
+          {clientConfigured ? (
+            <div className="mt-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 truncate text-xs text-[var(--ink-muted)]">
+                  {t('mailAccounts.oauth.clientInUse', { clientId: state?.gmailOAuthClientId ?? '' })}
+                </p>
                 <button
                   type="button"
                   className={BUTTON}
-                  onClick={() => void cancelGmailOAuth()}
+                  disabled={busy}
+                  onClick={() => void removeClient()}
                 >
-                  {t('mailAccounts.oauth.cancel')}
+                  {t('mailAccounts.oauth.removeClient')}
                 </button>
+              </div>
+              <input
+                aria-label={t('mailAccounts.nameLabel')}
+                placeholder={t('mailAccounts.namePlaceholder')}
+                value={oauthName}
+                onChange={(e) => setOauthName(e.target.value)}
+                className={INPUT}
+              />
+              <input
+                aria-label={t('mailAccounts.oauth.gmailAddressLabel')}
+                placeholder="name@gmail.com"
+                value={oauthAddress}
+                onChange={(e) => setOauthAddress(e.target.value)}
+                className={INPUT}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={PRIMARY}
+                  disabled={busy || !oauthName.trim() || !oauthAddress.trim()}
+                  onClick={() => void authorize(oauthName.trim(), oauthAddress.trim(), false)}
+                >
+                  {t('mailAccounts.oauth.signIn')}
+                </button>
+                {waitingForGoogle && (
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    onClick={() => void cancelGmailOAuth()}
+                  >
+                    {t('mailAccounts.oauth.cancel')}
+                  </button>
+                )}
+              </div>
+              {waitingForGoogle && (
+                <p role="status" className="text-xs text-[var(--ink-muted)]">
+                  {t('mailAccounts.oauth.waiting')}
+                </p>
               )}
             </div>
-            {waitingForGoogle && (
-              <p role="status" className="text-xs text-[var(--ink-muted)]">
-                {t('mailAccounts.oauth.waiting')}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="mt-2.5 space-y-2">
-            <input
-              aria-label={t('mailAccounts.oauth.clientIdLabel')}
-              placeholder={t('mailAccounts.oauth.clientIdLabel')}
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              className={INPUT}
-            />
-            <input
-              aria-label={t('mailAccounts.oauth.clientSecretLabel')}
-              placeholder={t('mailAccounts.oauth.clientSecretLabel')}
-              type="password"
-              autoComplete="off"
-              value={clientSecret}
-              onChange={(e) => setClientSecret(e.target.value)}
-              className={INPUT}
-            />
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy || !clientId.trim() || !clientSecret.trim()}
-              onClick={() => void saveClient()}
-            >
-              {t('mailAccounts.oauth.saveClient')}
-            </button>
-          </div>
-        )}
-      </details>
+          ) : (
+            <div className="mt-2.5 space-y-2">
+              <input
+                aria-label={t('mailAccounts.oauth.clientIdLabel')}
+                placeholder={t('mailAccounts.oauth.clientIdLabel')}
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className={INPUT}
+              />
+              <input
+                aria-label={t('mailAccounts.oauth.clientSecretLabel')}
+                placeholder={t('mailAccounts.oauth.clientSecretLabel')}
+                type="password"
+                autoComplete="off"
+                value={clientSecret}
+                onChange={(e) => setClientSecret(e.target.value)}
+                className={INPUT}
+              />
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy || !clientId.trim() || !clientSecret.trim()}
+                onClick={() => void saveClient()}
+              >
+                {t('mailAccounts.oauth.saveClient')}
+              </button>
+            </div>
+          )}
+        </details>
+      )}
 
       {confirmRemove && (
         <ConfirmDialog
