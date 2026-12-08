@@ -1491,7 +1491,7 @@ export default memo(function GlobalSidebar({
         >
           <div
             className={expanded
-              ? 'global-sidebar-account-row sidebar-dynamic-island flex h-11 w-full items-center gap-1 rounded-full p-1'
+              ? 'global-sidebar-account-row sidebar-dynamic-island flex h-9 w-full items-center gap-1.5'
               : 'global-sidebar-account-row flex flex-col items-start gap-1'}
             data-global-sidebar-account-row
             data-global-sidebar-dynamic-island={expanded ? '' : undefined}
