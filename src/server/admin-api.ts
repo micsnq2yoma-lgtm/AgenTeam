@@ -5197,7 +5197,7 @@ function resolveSpeechAdminCaller(): SpeechAdminCaller | AdminResponse {
       code: 'SPEECH_TOOL_DISABLED',
       error: 'Speech recognition is not enabled for the current Session.',
       suggestion:
-        'Enable Speech Recognition for this Agent or Workspace, then start a new Session.',
+        'Enable Speech Recognition in Plugins → AgenTeam (globally or for this team).',
       suggestedCommand: 'agenteam speech --help',
     };
   }
@@ -5296,7 +5296,7 @@ function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
       success: false,
       code: 'MAIL_TOOL_DISABLED',
       error: 'Mail is not enabled for the current Session.',
-      suggestion: 'Ask the user to enable Mail for this Agent or Workspace, then start a new Session.',
+      suggestion: 'Ask the user to enable Mail Connector in Plugins → Mail Connector (globally or for this team).',
       suggestedCommand: 'agenteam mail --help',
     };
   }

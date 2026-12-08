@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 /**
- * Settings > Mail accounts. Rust owns accounts, the keychain and every mail
+ * Plugins > Mail Connector. Rust owns accounts, the keychain and every mail
  * connection; a password or OAuth client secret goes Renderer -> Rust once and
  * no command ever returns one. The Agent reaches mail only through the
  * read-and-draft `agenteam mail` commands. See specs/tech_docs/mail_connector.md.

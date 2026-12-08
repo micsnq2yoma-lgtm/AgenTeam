@@ -82,7 +82,15 @@ vi.mock('./utils/admin-config', async (importOriginal) => {
 
 const sessionEngineMocks = vi.hoisted(() => {
   const state = {
-    context: { sessionId: null as string | null, workspacePath: null as string | null },
+    context: {
+      sessionId: null as string | null,
+      workspacePath: null as string | null,
+      sessionMeta: undefined as Record<string, unknown> | null | undefined,
+    } as {
+      sessionId: string | null;
+      workspacePath: string | null;
+      sessionMeta?: Record<string, unknown> | null;
+    },
     turnIdentity: null as { queueId: string; owner: { kind: 'goal' | 'task'; id: string } } | null,
     origins: new Map<string, unknown>(),
   };
@@ -980,7 +988,74 @@ describe('admin-api mail forwarding', () => {
     enableMailForCurrentSession(['speech-recognition']);
     const { handleMail } = await import('./admin-api');
 
-    expect(await handleMail('read', { account: 'work', uid: 1 })).toMatchObject({
+    const response = await handleMail('read', { account: 'work', uid: 1 });
+    expect(response).toMatchObject({
+      success: false, code: 'MAIL_TOOL_DISABLED',
+    });
+    expect(response.suggestion).toContain('Plugins → Mail Connector');
+    expect(response.suggestion).not.toContain('start a new Session');
+    expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
+  });
+
+  it('allows mail immediately for an existing frozen session when enabled via team pluginOverrides', async () => {
+    writeJson(join(scratch, '.agenteam', 'config.json'), {
+      enabledOfficialToolIds: ['mail'],
+      agents: [{
+        id: 'agent-butler',
+        name: 'Butler Team',
+        workspacePath: '/workspace/authoritative',
+        pluginOverrides: { enabled: ['mail'] },
+      }],
+    });
+    writeJson(join(scratch, '.agenteam', 'projects.json'), [{
+      id: 'project-mail',
+      name: 'Mail Workspace',
+      path: '/workspace/authoritative',
+      agentId: 'agent-butler',
+    }]);
+    sessionEngineMocks.state.context = {
+      sessionId: 'session-mail-existing',
+      workspacePath: '/workspace/authoritative',
+      sessionMeta: {
+        id: 'session-mail-existing',
+        agentDir: '/workspace/authoritative',
+        title: 'Existing',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        lastActiveAt: '2026-12-08T12:00:00.000Z',
+        configSnapshotAt: '2026-12-08T10:00:00.000Z',
+        enabledOfficialToolIds: [],
+      },
+    };
+    managementApiMocks.managementApi.mockResolvedValue({ ok: true, data: [{ name: 'netease' }] });
+    const { handleMail } = await import('./admin-api');
+
+    const result = await handleMail('accounts', {});
+    expect(result).toEqual({ success: true, data: [{ name: 'netease' }] });
+  });
+
+  it('refuses mail when team explicitly disables it via pluginOverrides even if globally enabled', async () => {
+    writeJson(join(scratch, '.agenteam', 'config.json'), {
+      enabledOfficialToolIds: ['mail'],
+      agents: [{
+        id: 'agent-butler',
+        name: 'Butler Team',
+        workspacePath: '/workspace/authoritative',
+        pluginOverrides: { disabled: ['mail'] },
+      }],
+    });
+    writeJson(join(scratch, '.agenteam', 'projects.json'), [{
+      id: 'project-mail',
+      name: 'Mail Workspace',
+      path: '/workspace/authoritative',
+      agentId: 'agent-butler',
+    }]);
+    sessionEngineMocks.state.context = {
+      sessionId: 'session-mail-disabled',
+      workspacePath: '/workspace/authoritative',
+    };
+    const { handleMail } = await import('./admin-api');
+
+    expect(await handleMail('accounts', {})).toMatchObject({
       success: false, code: 'MAIL_TOOL_DISABLED',
     });
     expect(managementApiMocks.managementApi).not.toHaveBeenCalled();

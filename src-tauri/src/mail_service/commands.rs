@@ -1,4 +1,4 @@
-//! Settings > Mail accounts: the only place accounts and credentials are
+//! Plugins > Mail Connector: the only place accounts and credentials are
 //! managed. The Agent cannot reach these commands (they are Tauri commands,
 //! not Management API routes), and no command returns a credential: a password
 //! or OAuth client secret travels Renderer -> Rust once and goes straight to the

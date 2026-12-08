@@ -179,10 +179,8 @@ import type {
   TaskCreateRequest,
   TaskDiscussionRequest,
 } from '../shared/taskDiscussion';
-import {
-  normalizeOfficialToolIds,
-  type OfficialToolId,
-} from '../shared/official-tools';
+import type { OfficialToolId } from '../shared/official-tools';
+import { resolveWorkspaceOfficialToolIds } from '../shared/unifiedPlugin';
 import {
   CODEX_SUBSCRIPTION_PROVIDER_ID,
   getManagedCodexProviderReadiness,
@@ -1990,11 +1988,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                 initialMessage?.enabledOfficialToolIds ??
                 sessionBirthHint?.enabledOfficialToolIds ??
                 (identityResolvedFromCurrentConfig
-                  ? normalizeOfficialToolIds(
-                      agentForLaunchBirth?.enabledOfficialToolIds ??
-                        project.enabledOfficialToolIds ??
-                        [],
-                    )
+                  ? resolveWorkspaceOfficialToolIds({
+                      globalEnabledToolIds:
+                        configForLaunchBirth?.enabledOfficialToolIds,
+                      agentOverrides: agentForLaunchBirth?.pluginOverrides,
+                    })
                   : undefined),
             });
             console.log(
@@ -2115,11 +2113,11 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   enabledOfficialToolIds:
                     initialMessage?.enabledOfficialToolIds ??
                     sessionBirthHint?.enabledOfficialToolIds ??
-                    normalizeOfficialToolIds(
-                      agentForLaunchBirth?.enabledOfficialToolIds ??
-                        project.enabledOfficialToolIds ??
-                        [],
-                    ),
+                    resolveWorkspaceOfficialToolIds({
+                      globalEnabledToolIds:
+                        configForLaunchBirth?.enabledOfficialToolIds,
+                      agentOverrides: agentForLaunchBirth?.pluginOverrides,
+                    }),
                   origin:
                     sessionBirthHint?.origin ??
                     originFromDesktopSurface(pendingSurfaceForLaunch?.surface),

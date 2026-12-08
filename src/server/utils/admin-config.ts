@@ -61,6 +61,10 @@ import {
   type OfficialToolId,
   type OfficialToolSettings,
 } from '../../shared/official-tools';
+import {
+  resolveOfficialToolOverrideState,
+  resolveWorkspaceOfficialToolIds,
+} from '../../shared/unifiedPlugin';
 import { applyMcpServerConfigAdditions } from '../../shared/mcpConfig';
 import { isReservedBuiltinBrowserMcpId } from '../../shared/browserTools';
 import {
@@ -836,16 +840,12 @@ export function getDefaultEnabledOfficialToolIdsForWorkspace(
   if (!agentDir) return [];
   const c = config ?? loadConfig();
   const projects = loadProjects();
-  const matchingProjects = projects.filter(
-    (p) => typeof p.path === 'string' && workspacePathsEqual(p.path, agentDir),
-  );
-  const project =
-    matchingProjects.length === 1 ? matchingProjects[0] : undefined;
   const agent = findRuntimeAgentForWorkspace(c, projects, agentDir);
-  return filterEffectiveOfficialToolIds(
-    c,
-    agent?.enabledOfficialToolIds ?? project?.enabledOfficialToolIds,
-  );
+  const configured = configuredOfficialToolSet(c);
+  return resolveWorkspaceOfficialToolIds({
+    globalEnabledToolIds: getGloballyEnabledOfficialToolIds(c),
+    agentOverrides: agent?.pluginOverrides,
+  }).filter((id) => configured.has(id));
 }
 
 export function getEffectiveOfficialToolIdsForSession(
@@ -858,19 +858,19 @@ export function getEffectiveOfficialToolIdsForSession(
   if (overrideIds !== null && overrideIds !== undefined) {
     return filterEffectiveOfficialToolIds(c, overrideIds);
   }
-  if (sessionMeta?.configSnapshotAt) {
-    return filterEffectiveOfficialToolIds(
+  const workspaceDefaults = getDefaultEnabledOfficialToolIdsForWorkspace(agentDir, c);
+  if (sessionMeta?.configSnapshotAt || sessionMeta?.enabledOfficialToolIds !== undefined) {
+    const projects = agentDir ? loadProjects() : [];
+    const agent = agentDir ? findRuntimeAgentForWorkspace(c, projects, agentDir) : undefined;
+    const sessionSelected = filterEffectiveOfficialToolIds(
       c,
       sessionMeta.enabledOfficialToolIds,
+    ).filter(
+      (id) => resolveOfficialToolOverrideState(id, agent?.pluginOverrides) !== 'disabled',
     );
+    return normalizeOfficialToolIds([...sessionSelected, ...workspaceDefaults]);
   }
-  if (sessionMeta?.enabledOfficialToolIds !== undefined) {
-    return filterEffectiveOfficialToolIds(
-      c,
-      sessionMeta.enabledOfficialToolIds,
-    );
-  }
-  return getDefaultEnabledOfficialToolIdsForWorkspace(agentDir, c);
+  return workspaceDefaults;
 }
 
 /**
@@ -1864,19 +1864,11 @@ export function resolveWorkspaceConfig(
   );
 
   // --- Resolve AgenTeam official CLI tools ---
-  const globalOfficialTools = new Set(
-    getGloballyEnabledOfficialToolIds(config),
-  );
-  const configuredOfficialTools = configuredOfficialToolSet(config);
-  const requestedOfficialTools = snapshotOwnsConfig
-    ? normalizeOfficialToolIds(sessionMeta?.enabledOfficialToolIds)
-    : normalizeOfficialToolIds(
-        sessionMeta?.enabledOfficialToolIds ??
-          agent?.enabledOfficialToolIds ??
-          project?.enabledOfficialToolIds,
-      );
-  const enabledOfficialToolIds = requestedOfficialTools.filter(
-    (id) => globalOfficialTools.has(id) && configuredOfficialTools.has(id),
+  const enabledOfficialToolIds = getEffectiveOfficialToolIdsForSession(
+    agentDir,
+    sessionMeta,
+    undefined,
+    config,
   );
 
   const agentProviderId = agent?.providerId as string | undefined;
