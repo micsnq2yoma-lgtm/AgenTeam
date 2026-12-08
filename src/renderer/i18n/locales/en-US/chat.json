@@ -57,6 +57,13 @@
     "stopping": "Stopping...",
     "providerUnavailableDefault": "Set up a model provider in Settings first.",
     "deleteImage": "Remove image",
+    "quote": {
+      "prefix": "Quote",
+      "self": "You",
+      "assistant": "AI",
+      "imagePlaceholder": "[Image]",
+      "clear": "Clear quote"
+    },
     "referencesListAria": "Referenced agents and files",
     "agentReferenceLabel": "Agent",
     "fileReferenceLabel": "File reference",

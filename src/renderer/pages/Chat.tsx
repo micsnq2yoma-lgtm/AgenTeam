@@ -103,7 +103,15 @@ import SimpleChatInput, {
   type ImageAttachment,
   type SimpleChatInputHandle,
 } from '@/components/SimpleChatInput';
-import { chatComposerDraftKey } from '@/components/chat-input/composerDraftStore';
+import {
+  chatComposerDraftKey,
+  getComposerDraft,
+} from '@/components/chat-input/composerDraftStore';
+import {
+  buildQuotedMessageEnvelope,
+  extractQuotedMessageReference,
+  type QuotedMessageReference,
+} from '../../shared/quotedMessage';
 import type { SlashCommand as InputSlashCommand } from '@/components/SlashCommandMenu';
 import AgentStatusPanel from '@/components/agent-status/AgentStatusPanel';
 import ChatBootOverlay from '@/components/ChatBootOverlay';
@@ -1666,6 +1674,44 @@ export default function Chat({
   // Ref for SimpleChatInput to call processDroppedFiles
   const chatInputRef = useRef<SimpleChatInputHandle>(null);
   useChatDraftScope(sessionId, discussionId, chatInputRef);
+
+  // Per-session quoted message state (scoped by sessionId/tabId so switching sessions never leaks quotes).
+  const quoteScopeKey = sessionId ?? `tab:${tabId}`;
+  const [quotedEntry, setQuotedEntry] = useState<{
+    scopeKey: string;
+    quote: QuotedMessageReference | null;
+  }>(() => {
+    const draftKey = chatComposerDraftKey(sessionId);
+    const savedQuote = draftKey ? getComposerDraft(draftKey)?.quotedMessage ?? null : null;
+    return { scopeKey: quoteScopeKey, quote: savedQuote };
+  });
+  const quotedMessage =
+    quotedEntry.scopeKey === quoteScopeKey
+      ? quotedEntry.quote
+      : (() => {
+          const draftKey = chatComposerDraftKey(sessionId);
+          return draftKey ? getComposerDraft(draftKey)?.quotedMessage ?? null : null;
+        })();
+  const quotedMessageRef = useRef<QuotedMessageReference | null>(quotedMessage);
+  const activeEmployeeNameRef = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    quotedMessageRef.current = quotedMessage;
+  }, [quotedMessage]);
+
+  const handleQuoteMessage = useCallback(
+    (message: Message) => {
+      const ref = extractQuotedMessageReference(message, {
+        assistantLabel: activeEmployeeNameRef.current,
+      });
+      setQuotedEntry({ scopeKey: quoteScopeKey, quote: ref });
+      chatInputRef.current?.focus();
+    },
+    [quoteScopeKey],
+  );
+
+  const handleClearQuotedMessage = useCallback(() => {
+    setQuotedEntry({ scopeKey: quoteScopeKey, quote: null });
+  }, [quoteScopeKey]);
 
   // Ref for DirectoryPanel to trigger refresh
   const directoryPanelRef = useRef<DirectoryPanelHandle>(null);
@@ -5114,8 +5160,13 @@ export default function Chat({
         // Hand off the composer with the local projection; keep awaiting the
         // real admission receipt for action results and startup recovery.
         // Use effective model/permission (runtime-aware) — not the builtin values
+        const baseMessageText = draft?.title ? `${draft.title}\n\n${text}` : text;
+        const activeQuote = retryFailedMessageId ? null : quotedMessageRef.current;
+        const outgoingText = activeQuote
+          ? buildQuotedMessageEnvelope(activeQuote, baseMessageText)
+          : baseMessageText;
         const admitted = await sendMessage(
-          draft?.title ? `${draft.title}\n\n${text}` : text,
+          outgoingText,
           images,
           effectivePermissionMode,
           effectiveModel,
@@ -5130,7 +5181,12 @@ export default function Chat({
           context?.primaryContext,
           retryFailedMessageId,
           undefined,
-          () => handoffQuestionDraft(draft, onSubmitted),
+          () => {
+            if (activeQuote) {
+              setQuotedEntry({ scopeKey: quoteScopeKey, quote: null });
+            }
+            handoffQuestionDraft(draft, onSubmitted);
+          },
         );
         if (!admitted && !isAiBusy) setIsLoading(false);
         return admitted;
@@ -5171,6 +5227,7 @@ export default function Chat({
       builtinSnapshotProviderSelectionIncomplete,
       showPinnedProviderUnavailableToast,
       showSnapshotProviderIncompleteToast,
+      quoteScopeKey,
       t,
     ],
   );
@@ -6010,6 +6067,35 @@ export default function Chat({
     [scrollToTool],
   );
 
+  // Jump to a quoted source message and briefly highlight it when present in loaded history.
+  const handleJumpToQuotedMessage = useCallback(
+    (messageId: string) => {
+      if (!messagesRef.current.some((m) => m.id === messageId)) return;
+      const isCurrentNavigation = scrollToMessage(messageId, {
+        behavior: 'smooth',
+        align: 'center',
+      });
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!isCurrentNavigation?.()) return;
+          const root = scrollerRef.current;
+          if (!root) return;
+          const escaped =
+            typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+              ? CSS.escape(messageId)
+              : messageId.replace(/["\\]/g, '\\$&');
+          const targetEl = root.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`);
+          if (!targetEl) return;
+          targetEl.classList.remove('quote-target-flash');
+          void targetEl.offsetWidth;
+          targetEl.classList.add('quote-target-flash');
+          window.setTimeout(() => targetEl.classList.remove('quote-target-flash'), 1500);
+        });
+      });
+    },
+    [scrollToMessage, scrollerRef],
+  );
+
   // PRD 0.2.17 / v0.2.19 — AgentStatusPanel 通过 slot 注入 SimpleChatInput，
   // 与 QueuedMessagesPanel 同居一个 flex 行（避免两者撞 z-20 / 同 Y 重叠）。
   // P3: slot 不再依赖高频的 messages —— AgentStatusPanel 自己从 TabContext
@@ -6577,6 +6663,9 @@ export default function Chat({
   );
 
   const [activeEmployee, setActiveEmployee] = useState<EmployeeRecord | null>(null);
+  useLayoutEffect(() => {
+    activeEmployeeNameRef.current = activeEmployee?.name;
+  }, [activeEmployee?.name]);
 
   useEffect(() => {
     if (!sessionId || isPendingSessionId(sessionId)) {
@@ -7185,6 +7274,8 @@ export default function Chat({
                         : undefined
                       : handleFork
                   }
+                  onQuote={handleQuoteMessage}
+                  onJumpToMessage={handleJumpToQuotedMessage}
                   conversationOperations={
                     currentRuntime === 'codex'
                       ? currentRuntime : 'builtin'
@@ -7276,6 +7367,8 @@ export default function Chat({
               workspacePath={agentDir}
               sessionId={sessionId}
               draftKey={chatComposerDraftKey(sessionId)}
+              quotedMessage={quotedMessage}
+              onClearQuotedMessage={handleClearQuotedMessage}
               showBuiltinSdkSlashCommands={showBuiltinSdkSlashCommands}
               clientActionSlashCommands={runtimeClientActionSlashCommands}
               workspaceSlashCommands={workspaceCapabilitySlashCommands}

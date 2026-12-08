@@ -293,10 +293,17 @@
     "actions": {
       "copy": "Copy",
       "copied": "Copied",
+      "quote": "Quote",
       "exportMarkdown": "Export markdown",
       "retry": "Retry",
       "fork": "Fork",
       "rewind": "Rewind"
+    },
+    "quote": {
+      "self": "You",
+      "assistant": "AI",
+      "imagePlaceholder": "[Image]",
+      "jumpToSource": "Jump to quoted message"
     },
     "turnFileEdits": {
       "summary": "Edited {{count}} file(s) this turn",

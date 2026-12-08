@@ -1057,6 +1057,16 @@ button:disabled {
   border-radius: 0.5rem;
 }
 
+/* Message quote reply — briefly highlight the target message after jumping from a quote block */
+@keyframes quote-target-flash {
+  0%   { background-color: var(--accent-warm-subtle); }
+  100% { background-color: transparent; }
+}
+.quote-target-flash {
+  animation: quote-target-flash 1.5s ease-out;
+  border-radius: 0.75rem;
+}
+
 
 /* Terminal-like monospace typography for tool calls */
 .tool-input {
