@@ -2109,6 +2109,39 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceRow.querySelector('[data-tab-activity-indicator="generating"]')).toBeNull();
   });
 
+  it('clears the green dot on an IM-bound team lead row once completed activity is acknowledged while keeping its IM tag badge', () => {
+    mocks.forcedRail = false;
+    mocks.projects.push({ id: 'project-1', name: 'EENT', path: '/work/eent' });
+    mocks.taskData.sessions.push({
+      id: 'lead-im',
+      agentDir: '/work/eent',
+      title: '团队负责人',
+      createdAt: '2026-07-20T00:00:00.000Z',
+      lastActiveAt: '2026-07-20T00:05:00.000Z',
+    });
+    mocks.taskData.sessionTagsMap.set('lead-im', [
+      { type: 'im', platform: '微信' },
+    ]);
+    mocks.activity = new Map([['lead-im', 'completed']]);
+
+    const view = renderSidebar();
+    const getLeadRow = () => screen.getByText('团队负责人').closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+
+    // Before clicking: shows completed green dot.
+    expect(getLeadRow().querySelector('[data-session-status-dot="completed"]')).not.toBeNull();
+    expect(getLeadRow().querySelector('[data-session-status-dot="idle"]')).toBeNull();
+
+    // After clicking and acknowledging completed activity: green dot disappears to idle gray dot,
+    // never replaced by a permanent green dot for IM bindings.
+    mocks.activity = new Map();
+    view.rerender(sidebar());
+    expect(getLeadRow().querySelector('[data-session-status-dot="completed"]')).toBeNull();
+    expect(getLeadRow().querySelector('[data-session-status-dot="im-on-call"]')).toBeNull();
+    const idleDot = getLeadRow().querySelector('[data-session-status-dot="idle"]');
+    expect(idleDot).not.toBeNull();
+    expect(idleDot?.className).not.toContain('bg-[var(--success)]');
+  });
+
   it('toggles session favorite from the dedicated star button without opening the session', async () => {
     mocks.forcedRail = false;
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });

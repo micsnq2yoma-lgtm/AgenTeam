@@ -2521,7 +2521,6 @@ function SessionRow({
     () => resolveSessionTagsWithActivity(tags, activity),
     [tags, activity],
   );
-  const hasImTag = resolvedTags.some((tag) => tag.type === 'im');
   const waiting = activity === 'waiting_for_user';
   const statusLabel = activity
     ? t(`globalSidebar.activity.${activity}`)
@@ -2578,13 +2577,7 @@ function SessionRow({
             data-session-status-dot="error"
           />
         )}
-        {!activity && hasImTag && (
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-            data-session-status-dot="im-on-call"
-          />
-        )}
-        {!activity && !hasImTag && (
+        {!activity && (
           <span
             className="h-1.5 w-1.5 rounded-full bg-[var(--ink-subtle)]/50"
             data-session-status-dot="idle"
