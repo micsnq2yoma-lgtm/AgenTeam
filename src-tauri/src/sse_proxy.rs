@@ -44,7 +44,9 @@ fn next_transport_generation() -> u64 {
 // Keep normal control requests on their existing short budget.
 //
 // TODO v0.2.0: Make these configurable via Settings
-const SSE_READ_TIMEOUT_SECS: u64 = 60;
+// Shared with `local_http::shared_sse_client` so the reused client and the
+// call site can never disagree about the idle window.
+const SSE_READ_TIMEOUT_SECS: u64 = crate::local_http::SSE_READ_TIMEOUT_SECS;
 const SSE_RETRY_BASE_DELAY_MS: u64 = 250;
 const SSE_RETRY_MAX_DELAY_MS: u64 = 5_000;
 /// A legal SSE stream may run indefinitely, but one event must remain bounded.
@@ -683,31 +685,51 @@ async fn connect_sse_attempt_with_read_timeout<R: tauri::Runtime>(
         ),
     );
 
-    // Build client with read_timeout (idle timeout) for SSE long connections
-    // IMPORTANT: Do NOT use timeout() which is total request time - SSE connections are meant to be long-lived
-    // Use read_timeout instead: if no data received within this time, connection is considered dead
-    // Backend sends heartbeat every 15s, so 60s read_timeout gives 4x margin
-    // CRITICAL: Enable tcp_nodelay to disable Nagle's algorithm for immediate packet transmission
-    // Without this, small SSE events may be buffered and delayed, causing UI to feel unresponsive
-    // Force HTTP/1.1 for compatibility with Bun server (HTTP/2 may cause connection issues on Windows)
-    // Use short-lived connection pool to balance performance and stability
-    let client = match crate::local_http::builder()
-        .read_timeout(read_timeout)
-        .tcp_nodelay(true)
-        .http1_only() // Force HTTP/1.1 for SSE compatibility
-        .pool_idle_timeout(std::time::Duration::from_secs(5))
-        .pool_max_idle_per_host(2)
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            return SseAttemptOutcome::Disconnected {
-                made_progress: false,
-                transport_generation: None,
-                reason: format!("failed to create local HTTP client: {}", error),
+    // Use the shared SSE client with a read_timeout (idle timeout) for SSE long
+    // connections. Reusing one client keeps the connection pool alive across
+    // reconnects; previously every attempt built (and threw away) a fresh pool.
+    //
+    // IMPORTANT: Do NOT use timeout() which is total request time - SSE
+    // connections are meant to be long-lived. read_timeout means "no bytes for
+    // this long ⇒ dead"; the backend heartbeats every 15s, so 60s gives 4x
+    // margin. tcp_nodelay keeps small events immediate; http1_only avoids Bun
+    // HTTP/2 issues on Windows; the short-lived pool balances perf/stability.
+    //
+    // `reqwest` only exposes read_timeout at builder time, so a non-production
+    // idle window (tests) still needs a dedicated client.
+    let owned_client;
+    let client: &reqwest::Client =
+        if read_timeout == std::time::Duration::from_secs(SSE_READ_TIMEOUT_SECS) {
+            match crate::local_http::shared_sse_client() {
+                Some(client) => client,
+                None => {
+                    return SseAttemptOutcome::Disconnected {
+                        made_progress: false,
+                        transport_generation: None,
+                        reason: "failed to create shared local HTTP client".to_string(),
+                    };
+                }
+            }
+        } else {
+            owned_client = match crate::local_http::builder()
+                .read_timeout(read_timeout)
+                .tcp_nodelay(true)
+                .http1_only()
+                .pool_idle_timeout(std::time::Duration::from_secs(5))
+                .pool_max_idle_per_host(2)
+                .build()
+            {
+                Ok(client) => client,
+                Err(error) => {
+                    return SseAttemptOutcome::Disconnected {
+                        made_progress: false,
+                        transport_generation: None,
+                        reason: format!("failed to create local HTTP client: {}", error),
+                    };
+                }
             };
-        }
-    };
+            &owned_client
+        };
 
     let response = match client
         .get(url)

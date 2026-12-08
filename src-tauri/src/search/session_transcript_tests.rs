@@ -83,6 +83,69 @@ fn setup() -> (tempfile::TempDir, SessionIndex, Vec<Value>) {
 }
 
 #[test]
+fn v2_batch_reindexes_many_sessions_with_one_commit_and_skips_unchanged() {
+    let (dir, index, _) = setup();
+    let sessions = dir.path().join("sessions");
+    let ids = ["first".to_string(), "second".to_string()];
+
+    // Nothing changed: the batch must not commit (the expensive
+    // commit + reload used to run per session on every watcher tick).
+    let outcome = index.apply_session_batch(&[], &ids, &sessions).unwrap();
+    assert!(!outcome.committed);
+    assert_eq!(outcome.reindexed, 2);
+    assert!(outcome.errors.is_empty());
+
+    // Append to both transcripts, then reindex them in a single batch.
+    for id in ["first", "second"] {
+        let path = dir.path().join(format!("sessions-v2/{id}.jsonl"));
+        let mut wire = fs::read_to_string(&path).unwrap();
+        wire.push_str(&batch(
+            2,
+            json!([{"kind":"text-append","messageId":"1","blockId":"text","field":"text","offset":14,"text":format!(" {id}appended")}]),
+        ));
+        fs::write(&path, wire).unwrap();
+    }
+    let outcome = index.apply_session_batch(&[], &ids, &sessions).unwrap();
+    assert!(outcome.committed);
+    assert_eq!(outcome.reindexed, 2);
+    assert!(outcome.errors.is_empty());
+    assert_eq!(
+        index.search("firstappended", 10).unwrap().hits[0].session_id,
+        "first"
+    );
+    assert_eq!(
+        index.search("secondappended", 10).unwrap().hits[0].session_id,
+        "second"
+    );
+}
+
+#[test]
+fn v2_batch_generation_replacement_leaves_no_stale_hits() {
+    let (dir, index, _) = setup();
+    let sessions = dir.path().join("sessions");
+    let path = dir.path().join("sessions-v2/first.jsonl");
+    // Same-length generation replacement (compaction-style rewrite): the
+    // dual-anchor cursor must refuse the cached prefix and cold-fold instead
+    // of trusting a byte-offset that happens to still fit.
+    let original = fs::read_to_string(&path).unwrap();
+    let replacement = initial("first", "g2", "compactiontext");
+    assert_eq!(replacement.len(), original.len());
+    fs::write(&path, replacement).unwrap();
+    let outcome = index
+        .apply_session_batch(&[], &["first".to_string()], &sessions)
+        .unwrap();
+    assert!(outcome.committed);
+    assert_eq!(
+        index.search("compactiontext", 10).unwrap().hits[0].session_id,
+        "first"
+    );
+    // "second" still owns its hit; "first" no longer matches the old text.
+    let original = index.search("originalunique", 10).unwrap();
+    assert_eq!(original.total_count, 1);
+    assert_eq!(original.hits[0].session_id, "second");
+}
+
+#[test]
 fn v2_updates_original_message_without_deleting_other_session_and_removes_old_title() {
     let (dir, index, mut metadata) = setup();
     let sessions = dir.path().join("sessions");

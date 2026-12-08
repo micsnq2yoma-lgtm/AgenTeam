@@ -22,7 +22,12 @@
 //! let client = local_http::sse_client();
 //! ```
 
+use std::sync::OnceLock;
 use std::time::Duration;
+
+/// Production idle timeout for localhost SSE streams. The sidecar heartbeats
+/// every 15 s, so 60 s gives 4× margin before a stream is considered dead.
+pub const SSE_READ_TIMEOUT_SECS: u64 = 60;
 
 /// Base builder for all local Sidecar HTTP clients.
 ///
@@ -80,4 +85,86 @@ pub fn blocking_builder() -> reqwest::blocking::ClientBuilder {
     // This module is the single legitimate caller of `Client::builder()`.
     #[allow(clippy::disallowed_methods)]
     reqwest::blocking::Client::builder().no_proxy()
+}
+
+/// Process-wide async client for localhost Sidecar calls.
+///
+/// Reusing one client keeps the connection pool and TLS state alive across
+/// requests. It intentionally carries **no overall timeout**; callers set a
+/// per-request `.timeout(...)` so each call keeps its own budget without
+/// paying for a fresh client (and a fresh connection pool) every time.
+///
+/// Returns `None` if the client could not be built. The failure is cached for
+/// the process lifetime — TLS initialisation failure is not transient.
+pub fn shared_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT.get_or_init(|| builder().build().ok()).as_ref()
+}
+
+/// Process-wide SSE client for localhost event streams.
+///
+/// Tuned for the production idle timeout used by `sse_proxy`
+/// (`SSE_READ_TIMEOUT_SECS`). Reusing one instance keeps the connection pool
+/// alive across reconnects; a caller that needs a different idle window (tests)
+/// must build a dedicated client, because `reqwest` has no per-request
+/// `read_timeout`.
+pub fn shared_sse_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            builder()
+                .read_timeout(Duration::from_secs(SSE_READ_TIMEOUT_SECS))
+                .tcp_nodelay(true)
+                .http1_only()
+                .pool_idle_timeout(Duration::from_secs(5))
+                .pool_max_idle_per_host(2)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+/// Process-wide blocking client for localhost Sidecar probes.
+///
+/// `reqwest::blocking::Client` owns a private Tokio runtime, so constructing
+/// one per poll cycle creates and tears down that runtime each time. Reuse the
+/// shared instance and pass a per-request `.timeout(...)` instead.
+pub fn shared_blocking_client() -> Option<&'static reqwest::blocking::Client> {
+    static CLIENT: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| blocking_builder().build().ok())
+        .as_ref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_clients_are_reused_without_rebuilding_pools() {
+        let first = shared_client().expect("shared async client");
+        let second = shared_client().expect("shared async client");
+        assert!(std::ptr::eq(first, second));
+
+        let first = shared_sse_client().expect("shared SSE client");
+        let second = shared_sse_client().expect("shared SSE client");
+        assert!(std::ptr::eq(first, second));
+
+        let first = shared_blocking_client().expect("shared blocking client");
+        let second = shared_blocking_client().expect("shared blocking client");
+        assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    fn shared_client_accepts_per_request_timeouts() {
+        // Per-call budgets replace the per-client timeout the shared client
+        // intentionally omits. Building the request validates the builder
+        // path without touching the network.
+        let request = shared_client()
+            .expect("shared async client")
+            .get("http://127.0.0.1:9/health")
+            .timeout(Duration::from_millis(50))
+            .build();
+        assert!(request.is_ok());
+    }
 }

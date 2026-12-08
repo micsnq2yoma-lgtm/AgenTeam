@@ -48,10 +48,14 @@ const DEBOUNCE_WINDOW: Duration = Duration::from_secs(5);
 /// Baseline snapshot of a session's sessions.json entry, used to detect
 /// metadata-only changes (title edits, manual JSON edits) that wouldn't
 /// otherwise fire a JSONL write event.
+///
+/// `lastActiveAt` is deliberately absent: it changes on every session touch
+/// (including merely opening a tab), so treating it as an index-relevant diff
+/// woke every session's reindex on each `sessions.json` rewrite. Anything that
+/// actually changes indexable content also writes the JSONL/transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SessionSnapshot {
     title: String,
-    last_active_at: String,
     transcript_format: Option<serde_json::Value>,
     materialization_state: Option<serde_json::Value>,
 }
@@ -191,29 +195,40 @@ fn run_watcher(data_dir: PathBuf, session_index: Arc<SessionIndex>) -> Result<()
         // Apply deletes first so a delete+readd sequence within one tick
         // (rare but possible: rename) doesn't leave a dangling delete
         // clobbering a fresh reindex.
-        let deleted_count = deleted.len() as u64;
-        let changed_count = changed.len() as u64;
-        let mut error_count = 0u64;
+        let mut changed_ids: Vec<String> = changed.into_iter().collect();
+        let mut deleted_ids: Vec<String> = Vec::new();
         for id in deleted {
             // Rename/replace may report removal of the previous inode. The
             // final authority path wins over an intermediate remove event.
             if sessions_dir.join(format!("{id}.jsonl")).exists()
                 || sessions_v2_dir.join(format!("{id}.jsonl")).exists()
             {
-                changed.insert(id);
+                if !changed_ids.contains(&id) {
+                    changed_ids.push(id);
+                }
                 continue;
             }
-            changed.remove(&id);
-            if let Err(e) = session_index.delete_session(&id) {
-                error_count += 1;
-                ulog_warn!("[search] delete_session({}) failed: {}", id, e);
-            }
+            changed_ids.retain(|other| other != &id);
+            deleted_ids.push(id);
         }
 
-        for id in changed {
-            if let Err(e) = session_index.reindex_session(&id, &sessions_dir) {
-                error_count += 1;
-                ulog_warn!("[search] reindex_session({}) failed: {}", id, e);
+        // One writer transaction (and one reader reload) per tick: batch the
+        // deletes and reindexes instead of committing once per session.
+        let deleted_count = deleted_ids.len() as u64;
+        let changed_count = changed_ids.len() as u64;
+        let mut error_count = 0u64;
+        if !deleted_ids.is_empty() || !changed_ids.is_empty() {
+            match session_index.apply_session_batch(&deleted_ids, &changed_ids, &sessions_dir) {
+                Ok(outcome) => {
+                    error_count = outcome.errors.len() as u64;
+                    for (id, error) in outcome.errors {
+                        ulog_warn!("[search] reindex_session({}) failed: {}", id, error);
+                    }
+                }
+                Err(error) => {
+                    error_count = 1;
+                    ulog_warn!("[search] session index batch failed: {}", error);
+                }
             }
         }
         emit_perf_trace(
@@ -298,16 +313,10 @@ fn read_snapshot(sessions_file: &Path) -> HashMap<String, SessionSnapshot> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        let last_active_at = session
-            .get("lastActiveAt")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
         out.insert(
             id,
             SessionSnapshot {
                 title,
-                last_active_at,
                 transcript_format: session.get("transcriptFormat").cloned(),
                 materialization_state: session.get("materializationState").cloned(),
             },
@@ -338,6 +347,24 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn last_active_at_changes_do_not_invalidate_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessions.json");
+        std::fs::write(
+            &path,
+            r#"[{"id":"s","title":"x","lastActiveAt":"2026-01-01T00:00:00.000Z"}]"#,
+        )
+        .unwrap();
+        let before = read_snapshot(&path);
+        std::fs::write(
+            &path,
+            r#"[{"id":"s","title":"x","lastActiveAt":"2026-12-08T00:00:00.000Z"}]"#,
+        )
+        .unwrap();
+        assert_eq!(before, read_snapshot(&path));
     }
 
     #[test]
