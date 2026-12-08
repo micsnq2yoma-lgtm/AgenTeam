@@ -464,4 +464,59 @@ describe('Launcher runtime display', () => {
     );
     expect(await screen.findByText(/DeepSeek/)).toBeInTheDocument();
   });
+
+  it('syncs the header runtime selector across Codex -> Antigravity Gemini -> DeepSeek switches', async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '1.0.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return undefined;
+    });
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('type=antigravity')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon', isDefault: true },
+            ],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+    });
+    mocks.apiGetJson.mockImplementation(async (url: string) => {
+      if (String(url).includes('type=antigravity')) {
+        return {
+          success: true,
+          models: [
+            { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon', isDefault: true },
+          ],
+        };
+      }
+      return { success: true, models: [], data: {} };
+    });
+
+    renderLauncher();
+    await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/);
+
+    // 1. Pick Codex model -> header shows Managed Codex
+    await pickCodexModel();
+    expect(await findRuntimeTriggerInPicker(/Runtime: Managed Codex/)).toBeInTheDocument();
+
+    // 2. Switch to Antigravity Gemini 4 Neon -> header must switch to Antigravity CLI (never stale Managed Codex)
+    await openModelPickerIfClosed();
+    fireEvent.click(await screen.findByRole('button', { name: /Antigravity/ }));
+    fireEvent.click(await screen.findByText('Gemini 4 Neon'));
+    const agyTrigger = await findRuntimeTriggerInPicker(/Runtime: Antigravity CLI/);
+    expect(agyTrigger).toBeInTheDocument();
+    expect(agyTrigger.getAttribute('title')).not.toMatch(/Managed Codex/);
+
+    // 3. Switch to DeepSeek -> header returns to AgenTeam (Claude Agent SDK)
+    await pickDeepseekModel();
+    expect(await findRuntimeTriggerInPicker(/Runtime: .*Claude Agent SDK/)).toBeInTheDocument();
+  });
 });

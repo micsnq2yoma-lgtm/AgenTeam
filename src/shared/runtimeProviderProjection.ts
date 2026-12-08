@@ -1,4 +1,5 @@
 import { ANTIGRAVITY_SUBSCRIPTION_PROVIDER_ID, CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider } from './config-types';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from './executionTarget';
 import { isRuntimeBackedProvider } from './providerExecution';
 import { resolveEffectiveRuntime, type RuntimeType, type RuntimeSource } from './types/runtime';
 
@@ -36,7 +37,11 @@ export function projectProvidersForRuntime(
 export function describeExecutionRuntime(
   preferredRuntime: RuntimeType,
   provider: Provider | undefined,
+  providerId?: string | null,
 ): { runtime: RuntimeType; source?: RuntimeSource } {
+  if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    return { runtime: 'antigravity', source: 'system-cli' };
+  }
   const external = preferredRuntime !== 'builtin';
   if (!external && provider && isRuntimeBackedProvider(provider)) {
     return { runtime: 'codex', source: 'managed-provider' };
