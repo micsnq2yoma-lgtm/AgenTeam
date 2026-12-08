@@ -139,6 +139,8 @@ interface MessageListProps {
   onRewind?: (messageId: string) => void;
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
+  onQuote?: (message: MessageType) => void;
+  onJumpToMessage?: (messageId: string) => void;
   conversationOperations?: 'builtin' | 'codex' | 'dsh';
   /** Stable projection of persisted native root-turn anchors for user-row eligibility. */
   rewindableUserMessageIds?: ReadonlySet<string>;
@@ -151,6 +153,8 @@ interface MessageActionContext {
   rewindableUserMessageIds: ReadonlySet<string>;
   onRewind?: (messageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
+  onQuote?: (message: MessageType) => void;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 const noopRowLayoutChanged = (
@@ -482,6 +486,8 @@ const MessageList = memo(function MessageList({
   onRewind,
   onRetry,
   onFork,
+  onQuote,
+  onJumpToMessage,
   conversationOperations = 'builtin',
   rewindableUserMessageIds,
   bottomSpacerPx,
@@ -792,8 +798,10 @@ const MessageList = memo(function MessageList({
         rewindableUserMessageIds ?? EMPTY_MESSAGE_ID_SET,
       onRewind,
       onFork,
+      onQuote,
+      onJumpToMessage,
     }),
-    [conversationOperations, onFork, onRewind, rewindableUserMessageIds, citationSources],
+    [conversationOperations, onFork, onRewind, onQuote, onJumpToMessage, rewindableUserMessageIds, citationSources],
   );
 
   // ── Stable itemContent — volatile row actions arrive through Virtuoso context ──
@@ -839,6 +847,8 @@ const MessageList = memo(function MessageList({
                 onRewind={canRewind ? actionContext.onRewind : undefined}
                 onRetry={retryAvailable ? handleRetry : undefined}
                 onFork={canFork ? actionContext.onFork : undefined}
+                onQuote={actionContext.onQuote}
+                onJumpToMessage={actionContext.onJumpToMessage}
                 imDeliveryReceipts={imDeliveryReceipts}
                 onRetryImDelivery={imDeliveryReceipts ? row.onRetryImDelivery : undefined}
                 exitPlanModeSlot={

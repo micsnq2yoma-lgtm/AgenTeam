@@ -19,6 +19,7 @@ import type {
 import type { McpEffectiveSnapshot } from '../../../shared/mcpEffectiveState';
 import type { AntigravityCatalogView } from '@/utils/antigravityCatalog';
 import type { ModelPickerRuntimeControl } from './ChatModelPickerPopover';
+import type { QuotedMessageReference } from '../../../shared/quotedMessage';
 
 export interface ImageAttachment {
   id: string;
@@ -185,6 +186,10 @@ export interface SimpleChatInputProps {
   onForceExecuteQueued?: (queueId: string) => void;
   agentStatusSlot?: React.ReactNode;
   onOverlayHeightChange?: (height: number) => void;
+  /** Currently quoted message displayed as a compact preview bar above the composer textarea. */
+  quotedMessage?: QuotedMessageReference | null;
+  /** Clear the currently quoted message (× button or Escape key). */
+  onClearQuotedMessage?: () => void;
 }
 
 export interface SimpleChatInputHandle {

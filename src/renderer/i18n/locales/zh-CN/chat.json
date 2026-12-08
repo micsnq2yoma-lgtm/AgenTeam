@@ -57,6 +57,13 @@
     "stopping": "正在停止...",
     "providerUnavailableDefault": "请前往设置页面设置模型供应商",
     "deleteImage": "删除图片",
+    "quote": {
+      "prefix": "引用",
+      "self": "我",
+      "assistant": "AI",
+      "imagePlaceholder": "[图片]",
+      "clear": "取消引用"
+    },
     "referencesListAria": "已引用的智能体与文件",
     "agentReferenceLabel": "智能体",
     "fileReferenceLabel": "文件引用",

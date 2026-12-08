@@ -9,6 +9,7 @@ import {
   UndoIcon,
   GitBranchIcon,
   DownloadIcon,
+  ReplyIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -46,6 +47,10 @@ import {
   parseLeadingSystemReminder,
   parseSessionSendRequestDisplay,
 } from '../../shared/systemReminder';
+import {
+  QUOTED_MESSAGE_TAG,
+  parseQuotedMessageReminder,
+} from '../../shared/quotedMessage';
 
 interface MessageProps {
   message: MessageType;
@@ -54,6 +59,8 @@ interface MessageProps {
   onRewind?: (messageId: string) => void;
   onRetry?: (assistantMessageId: string) => void;
   onFork?: (assistantMessageId: string) => void;
+  onQuote?: (message: MessageType) => void;
+  onJumpToMessage?: (messageId: string) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (messageId: string, channelId: string) => void | Promise<void>;
   /** Slot rendered after the BlockGroup containing ExitPlanMode tool */
@@ -113,6 +120,8 @@ function areMessagesEqual(prev: MessageProps, next: MessageProps): boolean {
   if (Boolean(prev.onRewind) !== Boolean(next.onRewind)) return false;
   if (Boolean(prev.onFork) !== Boolean(next.onFork)) return false;
   if (Boolean(prev.onRetry) !== Boolean(next.onRetry)) return false;
+  if (Boolean(prev.onQuote) !== Boolean(next.onQuote)) return false;
+  if (Boolean(prev.onJumpToMessage) !== Boolean(next.onJumpToMessage)) return false;
   if (prev.imDeliveryReceipts !== next.imDeliveryReceipts) return false;
   if (Boolean(prev.onRetryImDelivery) !== Boolean(next.onRetryImDelivery)) return false;
 
@@ -166,6 +175,7 @@ function AssistantActions({
   message,
   onRetry,
   onFork,
+  onQuote,
   citationSources,
   imDeliveryReceipts,
   onRetryImDelivery,
@@ -175,6 +185,7 @@ function AssistantActions({
   citationSources?: CitationSources;
   onRetry?: (id: string) => void;
   onFork?: (id: string) => void;
+  onQuote?: (message: MessageType) => void;
   imDeliveryReceipts?: readonly ImDeliveryReceipt[];
   onRetryImDelivery?: (channelId: string) => void | Promise<void>;
   className?: string;
@@ -227,6 +238,17 @@ function AssistantActions({
           {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
         </button>
       </Tip>
+      {onQuote && (
+        <Tip label={t('message.actions.quote')}>
+          <button type="button"
+            data-quote-btn
+            aria-label={t('message.actions.quote')}
+            onClick={() => onQuote(message)}
+            className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
+            <ReplyIcon className="size-3.5" />
+          </button>
+        </Tip>
+      )}
       <Tip label={t('message.actions.exportMarkdown')}>
         <button type="button"
           aria-label={t('message.actions.exportMarkdown')}
@@ -333,6 +355,8 @@ const Message = memo(function Message({
   onRewind,
   onRetry,
   onFork,
+  onQuote,
+  onJumpToMessage,
   imDeliveryReceipts,
   onRetryImDelivery,
   exitPlanModeSlot,
@@ -386,10 +410,11 @@ const Message = memo(function Message({
 
     const reminder = parseLeadingSystemReminder(rawUserContent);
     const sessionSendRequest = parseSessionSendRequestDisplay(reminder);
+    const quotedMessage = parseQuotedMessageReminder(rawUserContent);
 
     // Detect system injection type from <system-reminder><TAG> wrapper (whitelist)
     let systemTag: string | null = null;
-    if (reminder.kind) systemTag = systemTagLabel(reminder.kind, t);
+    if (reminder.kind && reminder.kind !== QUOTED_MESSAGE_TAG) systemTag = systemTagLabel(reminder.kind, t);
     if (reminder.kind === SESSION_EVENT_TAG && sessionSendRequest) {
       const sourceSuffix = sessionSendRequest.sourceLabel ? ` · ${sessionSendRequest.sourceLabel}` : '';
       systemTag = `${t('message.systemTags.sessionRequest')}${sourceSuffix}`;
@@ -399,7 +424,7 @@ const Message = memo(function Message({
 
     // Pure hidden reminders are transport/control messages, not user chat.
     // If a visible tail exists, render only that tail plus a small badge.
-    if (reminder.hasReminder && !reminder.visibleText.trim() && !sessionSendRequest && !hasAttachments) {
+    if (reminder.hasReminder && !reminder.visibleText.trim() && !sessionSendRequest && !hasAttachments && !quotedMessage) {
       return null;
     }
 
@@ -482,6 +507,41 @@ const Message = memo(function Message({
                   </span>
                 </div>
               )}
+              {/* Quoted message reference block */}
+              {quotedMessage && (() => {
+                const quoteAuthorLabel =
+                  quotedMessage.author
+                  || (quotedMessage.role === 'assistant'
+                    ? t('message.quote.assistant')
+                    : t('message.quote.self'));
+                const quotePreviewText = quotedMessage.hasImage
+                  ? quotedMessage.preview
+                    ? `${t('message.quote.imagePlaceholder')} ${quotedMessage.preview}`
+                    : t('message.quote.imagePlaceholder')
+                  : quotedMessage.preview;
+                return (
+                  <button
+                    type="button"
+                    data-quoted-message-block
+                    data-quoted-message-id={quotedMessage.messageId}
+                    title={t('message.quote.jumpToSource')}
+                    onClick={() => onJumpToMessage?.(quotedMessage.messageId)}
+                    className="mb-2 flex w-full cursor-pointer items-stretch gap-2 rounded-lg bg-[var(--paper-inset)]/70 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--paper-inset)]"
+                  >
+                    <span className="w-0.5 shrink-0 rounded-full bg-[var(--accent)]/70" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-[var(--ink-muted)]">
+                        {quoteAuthorLabel}
+                      </span>
+                      {quotePreviewText && (
+                        <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--ink-secondary)]">
+                          {quotePreviewText}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })()}
               {/* Collapsible content wrapper: max 50vh when collapsed */}
               <div
                 ref={userContentRef}
@@ -546,6 +606,17 @@ const Message = memo(function Message({
                   </Tip>
                 </span>
               )}
+              {onQuote && !message.deliveryStatus && (
+                <Tip label={t('message.actions.quote')}>
+                  <button type="button"
+                    data-quote-btn
+                    aria-label={t('message.actions.quote')}
+                    onClick={() => onQuote(message)}
+                    className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
+                    <ReplyIcon className="size-3.5" />
+                  </button>
+                </Tip>
+              )}
               <Tip label={copied ? t('message.actions.copied') : t('message.actions.copy')}>
                 <button type="button"
                   aria-label={t('message.actions.copy')}
@@ -575,7 +646,7 @@ const Message = memo(function Message({
   if (typeof message.content === 'string') {
     const hasWidgets = hasWidgetTags(message.content);
     return (
-      <div className="flex justify-start w-full px-4 py-2 select-none" data-role="assistant">
+      <div className="flex justify-start w-full px-4 py-2 select-none" data-role="assistant" data-message-id={message.id}>
         <div className="w-full max-w-none">
           {hasWidgets ? (
             <div className="w-full space-y-3">
@@ -598,6 +669,7 @@ const Message = memo(function Message({
               message={message}
               onRetry={onRetry}
               onFork={onFork}
+              onQuote={onQuote}
               imDeliveryReceipts={imDeliveryReceipts}
               onRetryImDelivery={handleRetryImDelivery}
             />
@@ -656,7 +728,7 @@ const Message = memo(function Message({
     : -1;
 
   return (
-    <div className="flex justify-start select-none" data-role="assistant">
+    <div className="flex justify-start select-none" data-role="assistant" data-message-id={message.id}>
       <div className="w-full">
         <article className="w-full px-3 py-2">
           <div className="space-y-3">
@@ -744,6 +816,7 @@ const Message = memo(function Message({
             message={message}
             onRetry={onRetry}
             onFork={onFork}
+            onQuote={onQuote}
             imDeliveryReceipts={imDeliveryReceipts}
             onRetryImDelivery={handleRetryImDelivery}
           />

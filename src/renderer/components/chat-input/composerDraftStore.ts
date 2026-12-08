@@ -4,6 +4,7 @@ import type {
 } from '../../../shared/agentMentions';
 import { isPendingSessionId } from '../../../shared/constants';
 import type { ImageAttachment } from './types';
+import type { QuotedMessageReference } from '../../../shared/quotedMessage';
 
 export interface ComposerDraftRecord {
   readonly text: string;
@@ -12,6 +13,8 @@ export interface ComposerDraftRecord {
   readonly requiredSystemSkill?: QueryMentionContext['requiredSystemSkill'];
   /** Unsent image attachments, kept in renderer memory only (never persisted). */
   readonly images?: readonly ImageAttachment[];
+  /** Quoted message attached to the unsent draft, kept in renderer memory per session. */
+  readonly quotedMessage?: QuotedMessageReference | null;
   /** Workspace path captured when saving so Launcher can strip workspace-bound
    * references if restored under a different workspace. */
   readonly workspacePath?: string | null;
@@ -44,7 +47,7 @@ export function getComposerDraft(key: string): ComposerDraftRecord | undefined {
  *   evict the oldest key.
  */
 export function setComposerDraft(key: string, draft: ComposerDraftRecord): void {
-  if (draft.text.length === 0 && !draft.images?.length) {
+  if (draft.text.length === 0 && !draft.images?.length && !draft.quotedMessage) {
     drafts.delete(key);
     return;
   }

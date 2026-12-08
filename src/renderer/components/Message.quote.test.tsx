@@ -1,0 +1,254 @@
+import { useRef, useState } from 'react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '@/i18n';
+import Message from './Message';
+import SimpleChatInput, { type SimpleChatInputHandle } from './SimpleChatInput';
+import type { Message as MessageType } from '@/types/chat';
+import {
+  buildQuotedMessageEnvelope,
+  extractQuotedMessageReference,
+  parseQuotedMessageReminder,
+  type QuotedMessageReference,
+} from '../../shared/quotedMessage';
+import { clearAllComposerDrafts } from './chat-input/composerDraftStore';
+
+vi.mock('@/context/ImagePreviewContext', () => ({
+  useImagePreview: () => ({ openPreview: vi.fn() }),
+}));
+
+vi.mock('@/context/TabContext', () => ({
+  useTabStateOptional: () => null,
+  useTabApiOptional: () => null,
+}));
+
+vi.mock('@/components/Toast', () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+  useToastOptional: () => null,
+}));
+
+vi.mock('@/config/useConfigData', () => ({
+  useConfigData: () => ({
+    config: {
+      chatSendShortcut: 'enter',
+      defaultProviderId: null,
+      providers: [],
+    },
+    providers: [],
+    apiKeys: {},
+    projects: [],
+    updateConfig: vi.fn(),
+  }),
+}));
+
+vi.mock('@/config/ConfigContext', () => ({
+  useConfig: () => ({
+    config: {
+      chatSendShortcut: 'enter',
+      defaultProviderId: null,
+      providers: [],
+    },
+    providers: [],
+    apiKeys: {},
+    updateConfig: vi.fn(),
+  }),
+  useConfigOptional: () => null,
+}));
+
+function makeUserMessage(id: string, content: string, attachments?: MessageType['attachments']): MessageType {
+  return {
+    id,
+    role: 'user',
+    content,
+    timestamp: new Date('2026-12-08T08:00:00Z'),
+    ...(attachments ? { attachments } : {}),
+  };
+}
+
+function makeAssistantMessage(id: string, content: MessageType['content']): MessageType {
+  return {
+    id,
+    role: 'assistant',
+    content,
+    timestamp: new Date('2026-12-08T08:01:00Z'),
+  };
+}
+
+describe('Message quote reply', () => {
+  beforeEach(async () => {
+    clearAllComposerDrafts();
+    await i18n.changeLanguage('zh-CN');
+  });
+
+  it('triggers onQuote from both user and assistant message action bars', () => {
+    const onQuote = vi.fn();
+    const userMsg = makeUserMessage('u-1', '请解释下虚拟列表原理');
+    const assistantMsg = makeAssistantMessage('a-1', [{ type: 'text', text: '虚拟列表只渲染可视区域的节点。' }]);
+
+    const { container } = render(
+      <div>
+        <Message message={userMsg} onQuote={onQuote} />
+        <Message message={assistantMsg} onQuote={onQuote} />
+      </div>,
+    );
+
+    const quoteButtons = container.querySelectorAll<HTMLButtonElement>('[data-quote-btn]');
+    expect(quoteButtons).toHaveLength(2);
+
+    fireEvent.click(quoteButtons[0]);
+    expect(onQuote).toHaveBeenNthCalledWith(1, userMsg);
+
+    fireEvent.click(quoteButtons[1]);
+    expect(onQuote).toHaveBeenNthCalledWith(2, assistantMsg);
+  });
+
+  it('renders a clickable quote block inside a quoted user bubble and jumps to source message', () => {
+    const onJumpToMessage = vi.fn();
+    const rawContent = buildQuotedMessageEnvelope(
+      {
+        messageId: 'a-source-1',
+        role: 'assistant',
+        author: '架构师',
+        preview: '这里可以改用单层白卡片。',
+      },
+      '同意，顺便把圆角也统一一下。',
+    );
+
+    const { container } = render(
+      <Message
+        message={makeUserMessage('u-reply-1', rawContent)}
+        onJumpToMessage={onJumpToMessage}
+      />,
+    );
+
+    const quoteBlock = container.querySelector<HTMLButtonElement>('[data-quoted-message-block]')!;
+    expect(quoteBlock).not.toBeNull();
+    expect(quoteBlock).toHaveAttribute('data-quoted-message-id', 'a-source-1');
+    expect(quoteBlock).toHaveTextContent('架构师');
+    expect(quoteBlock).toHaveTextContent('这里可以改用单层白卡片。');
+
+    // Visible bubble body contains only the user's actual text, without raw XML tags.
+    expect(container).toHaveTextContent('同意，顺便把圆角也统一一下。');
+    expect(container).not.toHaveTextContent('QUOTED_MESSAGE');
+    expect(container).not.toHaveTextContent('system-reminder');
+
+    fireEvent.click(quoteBlock);
+    expect(onJumpToMessage).toHaveBeenCalledWith('a-source-1');
+  });
+
+  it('shows [图片] placeholder when quoting an image-only message', () => {
+    const rawContent = buildQuotedMessageEnvelope(
+      {
+        messageId: 'u-img-1',
+        role: 'user',
+        preview: '',
+        hasImage: true,
+      },
+      '这张图右边文字对齐有点偏',
+    );
+
+    const { container } = render(
+      <Message message={makeUserMessage('u-reply-img', rawContent)} />,
+    );
+
+    const quoteBlock = container.querySelector<HTMLElement>('[data-quoted-message-block]')!;
+    expect(quoteBlock).toHaveTextContent('我');
+    expect(quoteBlock).toHaveTextContent('[图片]');
+  });
+
+  it('supports full quote -> preview bar -> clear/Escape -> send -> bubble render flow', async () => {
+    const sentPayloads: string[] = [];
+    const jumpSpy = vi.fn();
+    const sourceAssistant = makeAssistantMessage('asst-99', '方案 A 更稳妥，零后端破坏性改动。');
+
+    function QuoteFlowHarness() {
+      const inputRef = useRef<SimpleChatInputHandle>(null);
+      const [quoted, setQuoted] = useState<QuotedMessageReference | null>(null);
+      const [sentMessages, setSentMessages] = useState<MessageType[]>([]);
+
+      const handleQuote = (msg: MessageType) => {
+        setQuoted(extractQuotedMessageReference(msg, { assistantLabel: 'AI 助手' }));
+        inputRef.current?.focus();
+      };
+
+      const handleSend = (
+        text: string,
+        _images?: unknown,
+        _perm?: unknown,
+        _ctx?: unknown,
+        onSubmitted?: () => void,
+      ) => {
+        const outgoing = quoted ? buildQuotedMessageEnvelope(quoted, text) : text;
+        sentPayloads.push(outgoing);
+        setSentMessages((prev) => [...prev, makeUserMessage(`sent-${prev.length + 1}`, outgoing)]);
+        setQuoted(null);
+        onSubmitted?.();
+        return true;
+      };
+
+      return (
+        <div>
+          <Message message={sourceAssistant} onQuote={handleQuote} />
+          {sentMessages.map((msg) => (
+            <Message key={msg.id} message={msg} onJumpToMessage={jumpSpy} />
+          ))}
+          <SimpleChatInput
+            ref={inputRef}
+            onSend={handleSend}
+            isLoading={false}
+            providerAvailable={true}
+            quotedMessage={quoted}
+            onClearQuotedMessage={() => setQuoted(null)}
+          />
+        </div>
+      );
+    }
+
+    const { container } = render(<QuoteFlowHarness />);
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea')!;
+
+    // 1. Click quote button on assistant message -> preview bar appears & textarea focuses.
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-quote-btn]')!);
+    const quoteBar = container.querySelector<HTMLElement>('[data-testid="composer-quote-bar"]');
+    expect(quoteBar).not.toBeNull();
+    expect(quoteBar).toHaveTextContent('引用 · AI 助手');
+    expect(quoteBar).toHaveTextContent('方案 A 更稳妥，零后端破坏性改动。');
+    expect(document.activeElement).toBe(textarea);
+
+    // 2. Click × button -> preview bar clears.
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="composer-quote-clear"]')!);
+    expect(container.querySelector('[data-testid="composer-quote-bar"]')).toBeNull();
+
+    // 3. Re-quote and press Escape -> preview bar clears.
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-quote-btn]')!);
+    expect(container.querySelector('[data-testid="composer-quote-bar"]')).not.toBeNull();
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(container.querySelector('[data-testid="composer-quote-bar"]')).toBeNull();
+
+    // 4. Re-quote, type reply, press Enter -> sends envelope, clears bar, renders bubble quote block.
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-quote-btn]')!);
+    fireEvent.change(textarea, { target: { value: '就按方案 A 执行' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(sentPayloads).toHaveLength(1);
+    });
+    expect(container.querySelector('[data-testid="composer-quote-bar"]')).toBeNull();
+    expect(parseQuotedMessageReminder(sentPayloads[0])).toEqual({
+      messageId: 'asst-99',
+      role: 'assistant',
+      author: 'AI 助手',
+      preview: '方案 A 更稳妥，零后端破坏性改动。',
+    });
+
+    const bubbleQuote = container.querySelector<HTMLButtonElement>('[data-quoted-message-block]')!;
+    expect(bubbleQuote).not.toBeNull();
+    fireEvent.click(bubbleQuote);
+    expect(jumpSpy).toHaveBeenCalledWith('asst-99');
+  });
+});

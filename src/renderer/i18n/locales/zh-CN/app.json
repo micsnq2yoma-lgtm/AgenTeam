@@ -292,10 +292,17 @@
     "actions": {
       "copy": "复制",
       "copied": "已复制",
+      "quote": "引用",
       "exportMarkdown": "导出 markdown",
       "retry": "重试",
       "fork": "分支",
       "rewind": "时间回溯"
+    },
+    "quote": {
+      "self": "我",
+      "assistant": "AI",
+      "imagePlaceholder": "[图片]",
+      "jumpToSource": "跳转到原消息"
     },
     "turnFileEdits": {
       "summary": "本轮编辑 {{count}} 个文件",

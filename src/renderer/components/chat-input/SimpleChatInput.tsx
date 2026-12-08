@@ -264,6 +264,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   onForceExecuteQueued,
   agentStatusSlot,
   onOverlayHeightChange,
+  quotedMessage = null,
+  onClearQuotedMessage,
   workspacePath = null,
   sessionId = null,
   draftKey,
@@ -416,13 +418,17 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const primaryContextRef = useRef(primaryContext);
   const requiredSystemSkillRef = useRef(requiredSystemSkill);
   const imagesRef = useRef<readonly ImageAttachment[]>(restoredImages ?? []);
+  const quotedMessageRef = useRef(quotedMessage);
+  const onClearQuotedMessageRef = useRef(onClearQuotedMessage);
   useLayoutEffect(() => {
     draftKeyRef.current = draftKey;
     workspacePathRef.current = workspacePath;
     agentMentionsRef.current = agentMentions;
     primaryContextRef.current = primaryContext;
     requiredSystemSkillRef.current = requiredSystemSkill;
-  }, [draftKey, workspacePath, agentMentions, primaryContext, requiredSystemSkill]);
+    quotedMessageRef.current = quotedMessage;
+    onClearQuotedMessageRef.current = onClearQuotedMessage;
+  }, [draftKey, workspacePath, agentMentions, primaryContext, requiredSystemSkill, quotedMessage, onClearQuotedMessage]);
 
   // Persist unsent draft into renderer memory on unmount (single-page shell
   // unmounts non-active Launcher / Chat tabs when switching pages).
@@ -435,7 +441,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
         sessionMentionBindingsRef.current,
       );
       const unsentImages = imagesRef.current;
-      if (text.length === 0 && unsentImages.length === 0) {
+      const unsentQuote = quotedMessageRef.current;
+      if (text.length === 0 && unsentImages.length === 0 && !unsentQuote) {
         deleteComposerDraft(key);
         return;
       }
@@ -443,6 +450,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       setComposerDraft(key, {
         text,
         ...(unsentImages.length > 0 ? { images: [...unsentImages] } : {}),
+        ...(unsentQuote ? { quotedMessage: unsentQuote } : {}),
         ...(activeMentions.length > 0 ? { agentMentions: activeMentions } : {}),
         ...(primaryContextRef.current ? { primaryContext: primaryContextRef.current } : {}),
         ...(requiredSystemSkillRef.current ? { requiredSystemSkill: requiredSystemSkillRef.current } : {}),
@@ -1524,6 +1532,19 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       }
     }
 
+    if (
+      event.key === 'Escape' &&
+      !mentionPopoverOpen &&
+      !showSlashMenu &&
+      !isComposingRef.current &&
+      quotedMessageRef.current &&
+      onClearQuotedMessageRef.current
+    ) {
+      event.preventDefault();
+      onClearQuotedMessageRef.current();
+      return;
+    }
+
     // Atomic backspace removal for `@AgentName` mentions so deleting never leaves
     // stray half-IDs or broken partial mentions.
     if (
@@ -1808,6 +1829,50 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               }
             }}
           >
+          {/* Quoted message preview bar */}
+          {quotedMessage && (() => {
+            const authorLabel =
+              quotedMessage.author
+              || (quotedMessage.role === 'assistant'
+                ? t('input.quote.assistant')
+                : t('input.quote.self'));
+            const previewText = quotedMessage.hasImage
+              ? quotedMessage.preview
+                ? `${t('input.quote.imagePlaceholder')} ${quotedMessage.preview}`
+                : t('input.quote.imagePlaceholder')
+              : quotedMessage.preview;
+            return (
+              <div
+                data-testid="composer-quote-bar"
+                className="mx-3 mt-2.5 flex items-center gap-2 rounded-lg border border-[var(--line)]/70 bg-[var(--paper-inset)]/60 px-2.5 py-1.5"
+              >
+                <span className="h-4 w-0.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+                  <span className="shrink-0 font-medium text-[var(--ink-muted)]">
+                    {t('input.quote.prefix')} · {authorLabel}
+                  </span>
+                  {previewText && (
+                    <span className="min-w-0 flex-1 truncate text-[var(--ink-secondary)]">
+                      {previewText}
+                    </span>
+                  )}
+                </div>
+                {onClearQuotedMessage && (
+                  <button
+                    type="button"
+                    data-testid="composer-quote-clear"
+                    aria-label={t('input.quote.clear')}
+                    title={t('input.quote.clear')}
+                    onClick={onClearQuotedMessage}
+                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+                  >
+                    <CloseIcon className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Image attachments preview */}
           {images.length > 0 && (
             <div className="flex gap-2 px-4 pt-3 pb-1 overflow-x-auto">
