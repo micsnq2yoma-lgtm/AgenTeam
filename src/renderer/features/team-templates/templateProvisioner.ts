@@ -454,6 +454,7 @@ export function buildEmployeeDefaultTarget(member: TemplateMemberDraft): Employe
     if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) runtime = 'antigravity';
     else if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) runtime = 'claude-code';
     else if (providerId === SYSTEM_CODEX_PROVIDER_ID || providerId === CODEX_SUBSCRIPTION_PROVIDER_ID) runtime = 'codex';
+    else if (providerId) runtime = 'builtin';
   }
 
   const target: EmployeeDefaultTarget = {};

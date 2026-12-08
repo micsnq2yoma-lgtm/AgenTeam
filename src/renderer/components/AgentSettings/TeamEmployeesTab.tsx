@@ -367,6 +367,30 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     });
   }, [providers]);
 
+  const handleProviderChange = useCallback((value: string) => {
+    setForm((prev) => {
+      if (!value) {
+        return { ...prev, providerId: value };
+      }
+      const nextProvider = providers.find((item) => item.id === value);
+      let nextRuntime = prev.runtime;
+      if (value === ANTIGRAVITY_CLI_PROVIDER_ID) {
+        nextRuntime = 'antigravity';
+      } else if (value === CLAUDE_CODE_CLI_PROVIDER_ID) {
+        nextRuntime = 'claude-code';
+      } else if (value === SYSTEM_CODEX_PROVIDER_ID || isRuntimeBackedProvider(nextProvider)) {
+        nextRuntime = 'codex';
+      } else if (!prev.runtime || prev.runtime === 'codex' || prev.runtime === 'antigravity') {
+        nextRuntime = 'builtin';
+      }
+      return {
+        ...prev,
+        runtime: nextRuntime,
+        providerId: value,
+      };
+    });
+  }, [providers]);
+
   const runtimeSelectOptions = useMemo<SelectOption[]>(
     () => RUNTIME_OPTIONS.map((opt) => ({
       value: opt.value,
@@ -518,7 +542,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                 <CustomSelect
                   value={form.providerId}
                   options={providerSelectOptions}
-                  onChange={(value) => setForm((prev) => ({ ...prev, providerId: value }))}
+                  onChange={handleProviderChange}
                   disabled={saving}
                   ariaLabel={t('agentSettings.employees.providerLabel')}
                   className="w-full"

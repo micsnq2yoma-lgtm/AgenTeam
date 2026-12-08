@@ -59,6 +59,13 @@ describe('describeExecutionRuntime', () => {
     expect(describeExecutionRuntime('builtin', provider('deepseek'))).toEqual({ runtime: 'builtin' });
     expect(describeExecutionRuntime('builtin', undefined)).toEqual({ runtime: 'builtin' });
   });
+  it('resolves Antigravity CLI models to antigravity even when fallback provider is codex-sub', async () => {
+    const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');
+    expect(describeExecutionRuntime('builtin', provider('codex-sub'), 'antigravity-cli')).toEqual({
+      runtime: 'antigravity',
+      source: 'system-cli',
+    });
+  });
   it('ignores provider models under an External CLI', async () => {
     const { describeExecutionRuntime } = await import('../../shared/runtimeProviderProjection');
     expect(describeExecutionRuntime('claude-code', provider('codex-sub'))).toEqual({ runtime: 'claude-code' });

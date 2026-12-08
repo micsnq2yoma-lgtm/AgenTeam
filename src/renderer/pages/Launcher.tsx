@@ -365,13 +365,17 @@ export default function Launcher({
   const effectiveLauncherRuntime: RuntimeType = launcherAntigravityPicked ? 'antigravity' : launcherRuntime;
   const effectiveLauncherIsExternal = effectiveLauncherRuntime !== 'builtin';
   // What a person is told executes this message (Managed Codex is carried by `builtin` internally).
-  const executionDisplay = describeExecutionRuntime(selectedRuntime, launcherProvider);
+  const executionDisplay = describeExecutionRuntime(
+    selectedRuntime,
+    launcherAntigravityPicked ? undefined : launcherProvider,
+    launcherAntigravityPicked ? ANTIGRAVITY_CLI_PROVIDER_ID : launcherProvider?.id,
+  );
   const executionDisplayName = sessionRuntimePresentation(executionDisplay.runtime, executionDisplay.source).name;
   // DSH uses the shared AgentRuntime process path, but its Provider, model,
   // permission and extension selections remain Product-owned. Keep that
   // separate from user-managed CLI configuration.
   const isExternalRuntime = launcherRuntime !== 'builtin';
-  const usesManagedCodexProvider = !selectedRuntimeIsExternal && isRuntimeBackedProvider(launcherProvider);
+  const usesManagedCodexProvider = !effectiveLauncherIsExternal && isRuntimeBackedProvider(launcherProvider);
   // The same runtime-scoped value drives the menu and the new Session handoff.
   // Translate semantically across runtimes so switching runtime on a new task
   // preserves full-autonomy / plan / approval intent instead of dropping to a
@@ -407,7 +411,7 @@ export default function Launcher({
       ? inheritedAntigravityModel
       : (launcherProvider?.id === defaultModelProviderId ? builtinDefaultModel : undefined));
   const launcherProviderModelIncomplete =
-    !isExternalRuntime && isRuntimeBackedProvider(launcherProvider) &&
+    !effectiveLauncherIsExternal && isRuntimeBackedProvider(launcherProvider) &&
       !(effectiveLauncherModel ?? launcherProvider?.primaryModel)?.trim();
   const imageUnderstandingConfiguredForInput = useMemo(() => {
     return isImageUnderstandingSelectionAvailable(
@@ -913,6 +917,13 @@ export default function Launcher({
           antigravityCatalog.models[0]?.value;
         setLauncherProviderId(ANTIGRAVITY_CLI_PROVIDER_ID);
         let nextEffort: string | undefined;
+        const next = describeExecutionRuntime(selectedRuntime, undefined, ANTIGRAVITY_CLI_PROVIDER_ID);
+        const nextName = sessionRuntimePresentation(next.runtime, next.source).name;
+        if (nextName !== executionDisplayName) {
+          toastRef.current.info(next.runtime === selectedRuntime
+            ? t('toasts.runtimeBackToPreferred', { runtime: nextName })
+            : t('toasts.runtimeSwitchedByModel', { runtime: nextName, preferred: RUNTIME_PRESENTATION[selectedRuntime].name }));
+        }
         if (model) {
           setLauncherSelectedModel(model);
           nextEffort = resolveAntigravityEffortForSwitch({
@@ -1115,7 +1126,7 @@ export default function Launcher({
       // Persist launcher settings for next app launch
       updateConfig({
         launcherLastUsed: {
-          providerId: launcherProvider?.id,
+          providerId: launcherAntigravityPicked ? ANTIGRAVITY_CLI_PROVIDER_ID : launcherProvider?.id,
           model: launcherSelectedModel,
           permissionMode: effectiveLauncherPermissionMode,
           mcpEnabledServers: launcherWorkspaceMcpEnabled,
@@ -1251,6 +1262,7 @@ export default function Launcher({
       config.enabledPlugins,
       isExternalRuntime,
       launcherRuntime,
+      launcherAntigravityPicked,
       effectiveLauncherIsExternal,
       effectiveLauncherRuntime,
       launcherProviderModelIncomplete,
@@ -1349,7 +1361,7 @@ export default function Launcher({
             },
           }}
           runtimePermissionModes={
-            launcherRuntime !== 'builtin'
+            effectiveLauncherIsExternal
               ? launcherRuntimePermissionModes
               : undefined
           }

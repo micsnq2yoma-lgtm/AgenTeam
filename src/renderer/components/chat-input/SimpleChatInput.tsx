@@ -2572,8 +2572,9 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                             ? toEffortDescMap(effectiveManagedModel?.supportedReasoningEfforts)
                             : REASONING_EFFORT_DESCRIPTIONS,
                           select: () => {
+                            const isSwitchingProvider = (activeProviderGroupId ?? provider?.id) !== p.id;
                             if (onBuiltinModelSelect) onBuiltinModelSelect({ providerId: p.id, model: model.model });
-                            else if (provider?.id !== p.id) onProviderChange?.(p.id, model.model);
+                            else if (isSwitchingProvider) onProviderChange?.(p.id, model.model);
                             else onModelChange?.(model.model);
                             setShowModelMenu(false);
                           },
