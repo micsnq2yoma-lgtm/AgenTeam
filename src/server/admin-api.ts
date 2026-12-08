@@ -35,6 +35,7 @@ import {
   listLiveUnifiedPlugins,
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
+import { flushPendingSessionActivityReports } from './session-engine/activity-reporter';
 import { cp as fsCp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import {
@@ -5287,6 +5288,16 @@ function resolveMailAdminCaller(): { sidecarId: string } | AdminResponse {
       suggestedCommand: 'agenteam mail --help',
     };
   }
+  const turnOrigin = getSessionEngine().getCurrentTurnOrigin?.();
+  if (turnOrigin && turnOrigin !== 'desktop') {
+    return {
+      success: false,
+      code: 'MAIL_SESSION_REQUIRED',
+      error: 'Mail is available only during an interactive desktop turn.',
+      suggestion: 'Run the command from a desktop chat turn, not from an IM group, external message, Task, Goal, or cross-session request.',
+      suggestedCommand: 'agenteam mail --help',
+    };
+  }
   const enabled = getEffectiveOfficialToolIdsForSession(
     context.workspacePath,
     context.sessionMeta ?? null,
@@ -5315,6 +5326,7 @@ export async function handleMail(
 ): Promise<AdminResponse> {
   const caller = resolveMailAdminCaller();
   if ('success' in caller) return caller;
+  await flushPendingSessionActivityReports();
   return wrapMailResponse(
     await managementApi(`/api/mail/${command}`, 'POST', { ...payload, sidecarId: caller.sidecarId }),
   );

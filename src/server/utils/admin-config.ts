@@ -22,6 +22,11 @@ import {
 import { resolve } from 'path';
 import { getHomeDirOrNull } from './platform';
 import { normalizeConfigMcpSelections, normalizeProjectMcpSelections, resolveDefaultMcpSelection } from '../../shared/mcpSelection';
+import {
+  applyWorkspacePluginOverrideDelta,
+  extractAgentPluginOverrideDeltas,
+  mergeWorkspaceAndSessionPluginIds,
+} from '../plugins/effective-plugin-inheritance';
 import { stripBom } from '../../shared/utils';
 import { resolveProviderForModel } from '../../shared/provider-model-routing';
 import { workspacePathsEqual } from '../../shared/workspacePath';
@@ -833,6 +838,18 @@ function filterEffectiveOfficialToolIds(
   );
 }
 
+function resolveWorkspaceMcpSelection(
+  agent: Pick<AgentConfig, 'mcpEnabledServers' | 'pluginOverrides'> | undefined,
+  project: Pick<ProjectSlim, 'mcpEnabledServers'> | undefined,
+): { enabled: string[]; disabled: string[] } {
+  const base = resolveDefaultMcpSelection(agent, project);
+  const delta = extractAgentPluginOverrideDeltas(agent?.pluginOverrides).mcpServers;
+  return {
+    enabled: applyWorkspacePluginOverrideDelta(base, delta),
+    disabled: delta.disabled,
+  };
+}
+
 export function getDefaultEnabledOfficialToolIdsForWorkspace(
   agentDir: string | undefined | null,
   config?: AdminAppConfig,
@@ -901,7 +918,7 @@ export function getEffectiveMcpServers(
   );
   const project = matchingProjects.length === 1 ? matchingProjects[0] : undefined;
   const agent = findRuntimeAgentForWorkspace(config, projects, projectPath);
-  const projectEnabled = new Set(resolveDefaultMcpSelection(agent, project));
+  const projectEnabled = new Set(resolveWorkspaceMcpSelection(agent, project).enabled);
 
   if (projectEnabled.size === 0) return [];
 
@@ -1847,15 +1864,19 @@ export function resolveWorkspaceConfig(
   const agent = findRuntimeAgentForWorkspace(config, projects, agentDir);
 
   // --- Resolve MCP ---
-  // Session snapshot first (PRD §6 D2/D9): if the session captured its own enabled
-  // server list, intersect with the global-enabled set so users disabling a server
-  // globally still wins (security stays at the global lever, locked sessions just
-  // pin their feature surface).
+  // Dynamically inherit newly enabled workspace/team MCP servers into existing
+  // sessions while preserving session-level selections and honoring both global
+  // and workspace explicit disable levers.
   let mcpServers: McpServerDefinition[] = [];
   const snapshotOwnsConfig = Boolean(sessionMeta?.configSnapshotAt);
+  const workspaceMcpSelection = resolveWorkspaceMcpSelection(agent, project);
 
   const selectedMcpServerIds = includeMcp
-    ? options?.mcpServerIds ?? sessionMeta?.mcpEnabledServers ?? (snapshotOwnsConfig ? [] : resolveDefaultMcpSelection(agent, project))
+    ? options?.mcpServerIds ?? mergeWorkspaceAndSessionPluginIds({
+        workspaceIds: workspaceMcpSelection.enabled,
+        sessionIds: sessionMeta?.mcpEnabledServers,
+        workspaceDisabledIds: workspaceMcpSelection.disabled,
+      })
     : undefined;
   if (selectedMcpServerIds) {
       const allServers = getAllMcpServers(config);

@@ -107,6 +107,8 @@ async fn require_internal_cli_request(request: Request, next: Next) -> Response 
 #[serde(deny_unknown_fields)]
 struct SessionActivityRequest {
     activity: crate::session_activity::ActivityReport,
+    #[serde(default, rename = "turnOrigin")]
+    turn_origin: Option<crate::session_activity::TurnOriginKind>,
 }
 
 async fn session_activity_handler(
@@ -120,10 +122,9 @@ async fn session_activity_handler(
     let (Some(token), Some(manager)) = (token, get_sidecar_state()) else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})));
     };
-    if manager
-        .lock()
-        .is_ok_and(|mut manager| manager.report_session_activity(&token, request.activity))
-    {
+    if manager.lock().is_ok_and(|mut manager| {
+        manager.report_session_activity_with_origin(&token, request.activity, request.turn_origin)
+    }) {
         return (StatusCode::OK, Json(serde_json::json!({"ok": true})));
     }
     (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"ok": false})))
@@ -6666,9 +6667,37 @@ mod session_activity_tests {
         );
         let (status, _) = session_activity_handler(
             headers,
-            Json(SessionActivityRequest { activity: crate::session_activity::ActivityReport::Running }),
+            Json(SessionActivityRequest {
+                activity: crate::session_activity::ActivityReport::Running,
+                turn_origin: Some(crate::session_activity::TurnOriginKind::Desktop),
+            }),
         ).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn session_activity_payload_accepts_optional_turn_origin() {
+        let plain: SessionActivityRequest =
+            serde_json::from_value(serde_json::json!({"activity": "idle"})).unwrap();
+        assert_eq!(plain.turn_origin, None);
+
+        let desktop: SessionActivityRequest = serde_json::from_value(
+            serde_json::json!({"activity": "running", "turnOrigin": "desktop"}),
+        )
+        .unwrap();
+        assert_eq!(
+            desktop.turn_origin,
+            Some(crate::session_activity::TurnOriginKind::Desktop)
+        );
+
+        let group: SessionActivityRequest = serde_json::from_value(
+            serde_json::json!({"activity": "running", "turnOrigin": "im_group"}),
+        )
+        .unwrap();
+        assert_eq!(
+            group.turn_origin,
+            Some(crate::session_activity::TurnOriginKind::ImGroup)
+        );
     }
 
     #[test]

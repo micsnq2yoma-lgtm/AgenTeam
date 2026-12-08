@@ -89,6 +89,9 @@ pub(crate) struct SessionProcessSource {
     pub(crate) interactive: bool,
     /// Only desktop surfaces hold the Sidecar: see [`owners_are_attended_desktop`].
     pub(crate) attended_desktop: bool,
+    /// Authoritative origin of the currently executing turn, reported by the
+    /// host Sidecar over the activity-token channel (`None` when idle or unreported).
+    pub(crate) active_turn_origin: Option<crate::session_activity::TurnOriginKind>,
 }
 
 /// True when every owner of a Sidecar is a desktop surface the user is looking
@@ -435,16 +438,31 @@ impl SidecarManager {
                     matches!(owner, SidecarOwner::Tab(_) | SidecarOwner::Companion(_))
                 }),
                 attended_desktop: owners_are_attended_desktop(&sidecar.owners),
+                active_turn_origin: sidecar.activity_binding.active_turn_origin,
             })
     }
 
     /// The token is minted at spawn for this process only. Resolve both the
     /// current Product Session and generation from the manager under one lock.
+    #[cfg(test)]
     pub(crate) fn report_session_activity(
         &mut self,
         token: &uuid::Uuid,
         report: crate::session_activity::ActivityReport,
     ) -> bool {
+        self.report_session_activity_with_origin(token, report, None)
+    }
+
+    /// Record a host-reported Session activity transition along with the
+    /// authoritative origin of the currently executing turn.
+    pub(crate) fn report_session_activity_with_origin(
+        &mut self,
+        token: &uuid::Uuid,
+        report: crate::session_activity::ActivityReport,
+        turn_origin: Option<crate::session_activity::TurnOriginKind>,
+    ) -> bool {
+        use crate::session_activity::ActivityReport;
+        let is_active_turn = matches!(report, ActivityReport::Running | ActivityReport::WaitingForUser);
         let matches = |other: &uuid::Uuid| {
             crate::external_cli::constant_time_eq(other.as_bytes(), token.as_bytes())
         };
@@ -455,6 +473,13 @@ impl SidecarManager {
             let binding = &mut sidecar.activity_binding;
             if matches(&binding.token) {
                 if let Some(&generation) = self.sidecar_generations.get(id) {
+                    if is_active_turn {
+                        if let Some(origin) = turn_origin {
+                            binding.active_turn_origin = Some(origin);
+                        }
+                    } else {
+                        binding.active_turn_origin = None;
+                    }
                     self.session_activity.record(id, generation, report);
                     return true;
                 }
@@ -463,13 +488,20 @@ impl SidecarManager {
             if let Some(next) = binding.replacement.as_mut().filter(|next| matches(&next.token)) {
                 // Node can observe target activity after its mutation succeeds
                 // while Rust is still committing the product/channel binding.
+                if is_active_turn {
+                    if let Some(origin) = turn_origin {
+                        next.active_turn_origin = Some(origin);
+                    }
+                } else {
+                    next.active_turn_origin = None;
+                }
                 if !matches!(
                     next.report,
                     Some(
-                        crate::session_activity::ActivityReport::Error
-                            | crate::session_activity::ActivityReport::Complete
+                        ActivityReport::Error
+                            | ActivityReport::Complete
                     )
-                ) || report != crate::session_activity::ActivityReport::Idle
+                ) || report != ActivityReport::Idle
                 {
                     next.report = Some(report);
                 }
@@ -520,6 +552,7 @@ impl SidecarManager {
             target: target.to_owned(),
             token,
             report: None,
+            active_turn_origin: None,
         });
         Some((binding.token, token))
     }
@@ -2144,6 +2177,7 @@ impl SidecarManager {
             sidecar.session_id = new_session_id.to_string();
             if let Some(ref binding) = replacement {
                 sidecar.activity_binding.token = binding.token;
+                sidecar.activity_binding.active_turn_origin = binding.active_turn_origin;
             }
             self.sidecars.insert(new_session_id.to_string(), sidecar);
             ulog_info!(
@@ -2780,6 +2814,77 @@ mod completion_claim_tests {
         assert_eq!(
             manager.session_activity.snapshot(),
             HashMap::from([("next".to_owned(), SessionActivity::Running)]),
+        );
+    }
+
+    #[test]
+    fn session_activity_tracks_and_clears_active_turn_origin() {
+        use crate::session_activity::{ActivityReport, TurnOriginKind};
+
+        let mut manager = SidecarManager::new();
+        manager.insert_test_ready_frontend_sidecar(
+            "shared-main",
+            32010,
+            SidecarOwner::Tab("tab-a".to_owned()),
+        );
+        manager
+            .sidecars
+            .get_mut("shared-main")
+            .unwrap()
+            .owners
+            .insert(SidecarOwner::Agent("agent-main".to_owned()));
+        let generation = manager.generation_for("shared-main").unwrap();
+        let management_id = manager.sidecars["shared-main"].management_id.clone();
+        let token = manager.sidecars["shared-main"].activity_binding.token;
+
+        // Initially idle -> no active turn origin.
+        let initial = manager
+            .resolve_session_process_source(&management_id, generation)
+            .unwrap();
+        assert!(initial.interactive);
+        assert!(!initial.attended_desktop);
+        assert_eq!(initial.active_turn_origin, None);
+
+        // Desktop turn starts -> Desktop origin recorded.
+        assert!(manager.report_session_activity_with_origin(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::Desktop),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_turn_origin,
+            Some(TurnOriginKind::Desktop)
+        );
+
+        // Turn completes -> origin cleared (fail-closed).
+        assert!(manager.report_session_activity_with_origin(
+            &token,
+            ActivityReport::Complete,
+            None,
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_turn_origin,
+            None
+        );
+
+        // IM group turn starts -> ImGroup origin recorded.
+        assert!(manager.report_session_activity_with_origin(
+            &token,
+            ActivityReport::Running,
+            Some(TurnOriginKind::ImGroup),
+        ));
+        assert_eq!(
+            manager
+                .resolve_session_process_source(&management_id, generation)
+                .unwrap()
+                .active_turn_origin,
+            Some(TurnOriginKind::ImGroup)
         );
     }
 

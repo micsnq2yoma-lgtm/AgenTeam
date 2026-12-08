@@ -204,6 +204,7 @@ import { prepareToolPresentationEvent } from './session-transcript/tool-transpor
 import {
   getEnabledPluginSdkConfigs,
   getDefaultEnabledPluginIdsForWorkspace,
+  getEffectivePluginIdsForSession,
 } from './plugins/store';
 import { listPluginQualifiedSkillNames } from './plugins/manifest';
 import {
@@ -5899,8 +5900,8 @@ async function restoreBuiltinConfigFromOwnedMetadata(meta: SessionMetadata): Pro
   configSetModel(resolved.model);
   configSetProviderEnv(resolved.providerEnv);
   configSetReasoningEffort(normalizeReasoningEffort(resolved.reasoningEffort));
-  configSetSessionEnabledPluginIds(meta.enabledPluginIds ? [...meta.enabledPluginIds] : []);
-  configSetSessionEnabledOfficialToolIds(meta.enabledOfficialToolIds ? [...meta.enabledOfficialToolIds] : []);
+  configSetSessionEnabledPluginIds(null);
+  configSetSessionEnabledOfficialToolIds(null);
   if (resolved.permissionMode) {
     const restored = computeRestoredPlanState(resolved.permissionMode as PermissionMode);
     setPermissionPlanState(restored);
@@ -7636,6 +7637,8 @@ function applyDeferredRestartIfNeeded(): void {
 // The query retains its assembled prompt until replacement. This key is a
 // projection of that prompt's scope; the Session snapshot still owns access.
 let builtinKnowledgeScopeAtQuery = '[]';
+let builtinOfficialToolsAtQuery = '[]';
+let builtinPluginPathsAtQuery = '[]';
 
 async function readBuiltinKnowledgeLibraries() {
   return readSessionKnowledgeLibraries(getCurrentProductSessionMetadata()?.knowledgeBaseIds);
@@ -11639,6 +11642,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       currentProductSessionMeta,
       configState.currentEnabledOfficialToolIds,
     );
+    builtinOfficialToolsAtQuery = JSON.stringify([...enabledOfficialToolIds].sort());
     const teamPaths = agentDir
       ? resolveTeamWorkspacePathsForSession(agentDir, {
           sessionId,
@@ -11654,10 +11658,13 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         })
       : '';
     const claudeCodeExecutable = resolveClaudeCodeCli();
-    const contextPluginIds = configState.currentEnabledPluginIds !== null
-      ? configState.currentEnabledPluginIds
-      : getDefaultEnabledPluginIdsForWorkspace(agentDir ?? '');
+    const contextPluginIds = getEffectivePluginIdsForSession(
+      agentDir,
+      currentProductSessionMeta?.enabledPluginIds,
+      configState.currentEnabledPluginIds,
+    );
     const enabledPluginConfigs = getEnabledPluginSdkConfigs(contextPluginIds);
+    builtinPluginPathsAtQuery = JSON.stringify(enabledPluginConfigs.map(plugin => plugin.path).sort());
     const enabledPluginSkillNames = enabledPluginConfigs.flatMap(plugin => (
       listPluginQualifiedSkillNames(plugin.path)
     ));
@@ -14765,6 +14772,50 @@ async function* messageGenerator(
       applyDeferredRestartIfNeeded();
       if (promotedQuery) await waitForQueryExit(promotedQuery);
       return;
+    }
+
+    if (!isTurnInFlight() && !isPromotedItemCanceled(item.id)) {
+      const turnMeta = getCurrentProductSessionMetadata();
+      const desiredOfficialTools = getEffectiveOfficialToolIdsForSession(
+        agentDir,
+        turnMeta,
+        configState.currentEnabledOfficialToolIds,
+      );
+      const desiredOfficialToolsKey = JSON.stringify([...desiredOfficialTools].sort());
+      const desiredPluginIds = getEffectivePluginIdsForSession(
+        agentDir,
+        turnMeta?.enabledPluginIds,
+        configState.currentEnabledPluginIds,
+      );
+      const desiredPluginPathsKey = JSON.stringify(
+        getEnabledPluginSdkConfigs(desiredPluginIds).map(plugin => plugin.path).sort(),
+      );
+      const officialToolsDrifted = desiredOfficialToolsKey !== builtinOfficialToolsAtQuery;
+      const pluginsDrifted = desiredPluginPathsKey !== builtinPluginPathsAtQuery;
+      if (officialToolsDrifted || pluginsDrifted) {
+        requeuePromotedItemBeforeSdkDispatch(item);
+        scheduleDeferredRestart(officialToolsDrifted ? 'official-tools' : 'plugins');
+        applyDeferredRestartIfNeeded();
+        if (promotedQuery) await waitForQueryExit(promotedQuery);
+        return;
+      }
+
+      if (agentDir) {
+        const resolvedMcpServers = resolveWorkspaceConfig(agentDir, turnMeta, { includeMcp: true }).mcpServers;
+        const currentMcpKey = JSON.stringify((configState.currentMcpServers ?? []).map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })));
+        const desiredMcpKey = JSON.stringify(resolvedMcpServers.map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })));
+        if (currentMcpKey !== desiredMcpKey) {
+          setCurrentMcpServers(resolvedMcpServers);
+          const synced = await ensureSdkMcpInSync();
+          if (!synced) {
+            requeuePromotedItemBeforeSdkDispatch(item);
+            scheduleDeferredRestart('mcp');
+            applyDeferredRestartIfNeeded();
+            if (promotedQuery) await waitForQueryExit(promotedQuery);
+            return;
+          }
+        }
+      }
     }
 
     if (isPromotedItemCanceled(item.id)) {

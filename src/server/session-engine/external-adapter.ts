@@ -2,6 +2,7 @@ import { recordExternalNotificationEvent } from '../runtimes/external-session';
 import { getExternalChannelSnapshot } from '../runtimes/external-session';
 import { updateExternalRuntimeConfig } from '../runtimes/external-session';
 import { retryDesktopRequest } from './retry';
+import { getExternalCurrentTurnOrigin } from '../runtimes/external-session/turn-lifecycle';
 import { randomUUID } from 'node:crypto';
 import { broadcast } from '../sse';
 import {
@@ -399,6 +400,10 @@ export function createExternalSessionEngine(): SessionEngine {
 
     getCurrentTurnIdentity() {
       return getExternalCurrentTurnIdentity();
+    },
+
+    getCurrentTurnOrigin() {
+      return getExternalCurrentTurnOrigin();
     },
 
     recordNotificationEvent: recordExternalNotificationEvent,

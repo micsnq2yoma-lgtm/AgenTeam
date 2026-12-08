@@ -117,14 +117,34 @@ pub(super) enum CallerRefusal {
     NoSidecar,
     NotAttendedDesktop,
     NotBornOnDesktop,
+    NonDesktopTurn,
 }
 
 /// The policy, separated from the lookups so it can be tested directly.
+///
+/// When the host Sidecar has reported the authoritative origin of the currently
+/// executing turn over its activity-token channel:
+/// - A `Desktop` interactive turn is admitted whenever a desktop surface (`Tab`
+///   or `Companion`) holds the Sidecar — even if an IM channel (`Agent` owner)
+///   is also bound to the same main-agent session.
+/// - Any non-desktop turn (IM group, IM private, background automation, or
+///   cross-session inbox) is strictly refused, even on a pure desktop session.
+/// When no active turn origin has been reported (idle / legacy fallback), fall
+/// back fail-closed to `attended_desktop && born_on_desktop`.
 pub(super) fn admit_caller(
     source: Option<&crate::sidecar::SessionProcessSource>,
     born_on_desktop: impl FnOnce(&str) -> bool,
 ) -> Result<PathBuf, CallerRefusal> {
     let source = source.ok_or(CallerRefusal::NoSidecar)?;
+    if let Some(turn_origin) = source.active_turn_origin {
+        if turn_origin != crate::session_activity::TurnOriginKind::Desktop {
+            return Err(CallerRefusal::NonDesktopTurn);
+        }
+        if !source.interactive {
+            return Err(CallerRefusal::NotAttendedDesktop);
+        }
+        return Ok(source.workspace_path.clone());
+    }
     if !source.attended_desktop {
         return Err(CallerRefusal::NotAttendedDesktop);
     }
@@ -380,6 +400,7 @@ mod tests {
             workspace_path: PathBuf::from("/ws"),
             interactive: true,
             attended_desktop: attended,
+            active_turn_origin: None,
         }
     }
 
@@ -400,8 +421,61 @@ mod tests {
                 false
             }),
             Err(CallerRefusal::NotBornOnDesktop),
-            "an IM or automation Session opened in a Tab is still refused"
+            "an IM or automation Session opened in a Tab is still refused when no desktop turn is active"
         );
+    }
+
+    #[test]
+    fn turn_origin_admits_desktop_turn_on_channel_bound_session_and_blocks_non_desktop_turns() {
+        use crate::session_activity::TurnOriginKind;
+
+        // Channel-bound main agent (attended_desktop = false, born on IM) with
+        // an active interactive desktop turn -> ADMITTED.
+        let channel_bound_desktop_turn = SessionProcessSource {
+            product_session_id: "s-main-agent".into(),
+            workspace_path: PathBuf::from("/ws"),
+            interactive: true,
+            attended_desktop: false,
+            active_turn_origin: Some(TurnOriginKind::Desktop),
+        };
+        assert_eq!(
+            admit_caller(Some(&channel_bound_desktop_turn), |_| false),
+            Ok(PathBuf::from("/ws")),
+            "desktop interactive turn on a channel-bound main agent must be admitted"
+        );
+
+        // Headless non-interactive process even if claiming Desktop -> REFUSED.
+        let headless_desktop = SessionProcessSource {
+            interactive: false,
+            ..channel_bound_desktop_turn.clone()
+        };
+        assert_eq!(
+            admit_caller(Some(&headless_desktop), |_| true),
+            Err(CallerRefusal::NotAttendedDesktop)
+        );
+
+        // Pure desktop session receiving any non-desktop turn -> REFUSED.
+        for blocked_origin in [
+            TurnOriginKind::ImGroup,
+            TurnOriginKind::ImPrivate,
+            TurnOriginKind::Automation,
+            TurnOriginKind::SessionInbox,
+            TurnOriginKind::Unknown,
+        ] {
+            let non_desktop_turn = SessionProcessSource {
+                product_session_id: "s-desktop".into(),
+                workspace_path: PathBuf::from("/ws"),
+                interactive: true,
+                attended_desktop: true,
+                active_turn_origin: Some(blocked_origin),
+            };
+            assert_eq!(
+                admit_caller(Some(&non_desktop_turn), |_| true),
+                Err(CallerRefusal::NonDesktopTurn),
+                "non-desktop turn {:?} must be refused even on a pure desktop session",
+                blocked_origin
+            );
+        }
     }
 
     #[test]

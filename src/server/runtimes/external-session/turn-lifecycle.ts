@@ -11,6 +11,10 @@ import type {
   TurnTerminalObserver,
 } from '../../session-core/turn-queue';
 import type { SessionActivityTurnFacts } from '../../session-core/session-activity-policy';
+import {
+  classifyActiveTurnOriginKind,
+  type ActiveTurnOriginKind,
+} from '../../session-engine/turn-origin';
 import { UNKNOWN_SESSION_ORIGIN, type SessionOrigin } from '../../../shared/session-origin';
 import type {
   SessionCompletionStatus,
@@ -271,6 +275,18 @@ export function getExternalCurrentTurnIdentity(): TurnIdentity | null {
   return promotion?.queueId && promotion.owner
     ? { queueId: promotion.queueId, owner: promotion.owner }
     : null;
+}
+
+export function getExternalCurrentTurnOrigin(): ActiveTurnOriginKind | null {
+  if (!currentTurnBinding && !activeTurnPromotion && !currentTurnActivityFacts) {
+    return null;
+  }
+  const owner = currentTurnBinding?.owner ?? activeTurnPromotion?.owner;
+  return classifyActiveTurnOriginKind({
+    origin: currentTurnActivityFacts?.origin ?? null,
+    turnOwner: owner,
+    sourceType: channelSnapshot?.scope.sourceType ?? null,
+  });
 }
 
 /** All execution turns have a queue identity; Task/Goal owner is optional. */

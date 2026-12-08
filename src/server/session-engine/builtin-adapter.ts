@@ -2,6 +2,7 @@ import { broadcast } from "../sse";
 import { applySessionModelSelection } from '../agent-session';
 import { questionAnswersAsText } from '../../shared/types/askUserQuestion';
 import { retryDesktopRequest } from './retry';
+import { getCurrentTurnOrigin as getBuiltinCurrentTurnOrigin } from '../builtin-session/turn';
 import { randomUUID } from 'node:crypto';
 import {
   publishBuiltinTranscriptSaveStatus,
@@ -386,6 +387,10 @@ export function createBuiltinSessionEngine(): SessionEngine {
 
     getCurrentTurnIdentity() {
       return getBuiltinCurrentTurnIdentity();
+    },
+
+    getCurrentTurnOrigin() {
+      return getBuiltinCurrentTurnOrigin();
     },
 
     recordNotificationEvent,

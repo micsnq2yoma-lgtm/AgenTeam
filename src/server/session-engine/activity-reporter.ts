@@ -3,10 +3,15 @@ import type { SessionCompletionStatus } from '../../shared/sessionCompletion';
 import { managementApi } from '../utils/management-api-client';
 import { projectSessionActivity } from './observation';
 import { memoryRefreshTracker } from './memory-refresh';
-import type { SessionEngine } from './types';
+import type { ActiveTurnOriginKind, SessionEngine } from './types';
 import { createProductionNetworkResume, messageErrorText } from './network-resume';
 
 type ActivityReport = 'running' | 'waiting_for_user' | 'idle' | SessionCompletionStatus;
+
+export interface SessionActivityPayload {
+  activity: ActivityReport;
+  turnOrigin?: ActiveTurnOriginKind;
+}
 
 let activityToken = process.env.AGENTEAM_SESSION_ACTIVITY_TOKEN;
 // This capability belongs to the host Sidecar, never to a Runtime child,
@@ -27,63 +32,95 @@ export function currentSessionActivityToken(): string | undefined {
 const TRANSITION_EVENTS = /^(?:chat:(?:status|message-complete|message-stopped|message-error)|(?:permission|ask-user-question|enter-plan-mode|exit-plan-mode):(?:request|expired))$/;
 
 export function createSessionActivityReporter(
-  getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'>,
-  send: (activity: ActivityReport) => Promise<void>,
+  getEngine: () => Pick<SessionEngine, 'getLiveSessionState' | 'getSessionCompletionTerminal'> & Partial<Pick<SessionEngine, 'getCurrentTurnOrigin'>>,
+  send: (activity: ActivityReport, turnOrigin?: ActiveTurnOriginKind) => Promise<void>,
   options?: { canSample: () => boolean; previousTerminalId?: string },
-): () => void {
+): (() => void) & { flush: () => Promise<void> } {
   let lastTerminalTurnId = options?.previousTerminalId;
   let lastReport: ActivityReport = 'idle';
+  let lastTurnOrigin: ActiveTurnOriginKind | undefined;
   let scheduled = false;
   let inFlight = Promise.resolve();
 
-  return () => {
+  const sampleNow = (): void => {
+    if (options && !options.canSample()) return;
+    try {
+      const engine = getEngine();
+      const liveState = engine.getLiveSessionState();
+      const live = projectSessionActivity(liveState);
+      const terminal = engine.getSessionCompletionTerminal();
+      let report: ActivityReport;
+      if (live === 'waiting_user_action') report = 'waiting_for_user';
+      else if (live === 'running') report = 'running';
+      else if (terminal && terminal.turnId !== lastTerminalTurnId) {
+        lastTerminalTurnId = terminal.turnId;
+        report = terminal.status;
+      } else {
+        report = 'idle';
+      }
+      const turnOrigin: ActiveTurnOriginKind | undefined =
+        report === 'running' || report === 'waiting_for_user'
+          ? (engine.getCurrentTurnOrigin?.() ?? undefined)
+          : undefined;
+      if (report === lastReport && turnOrigin === lastTurnOrigin) return;
+      lastReport = report;
+      lastTurnOrigin = turnOrigin;
+      // Serialize reports so an older request cannot arrive after a newer
+      // state for this same generation. Failure never gates a turn.
+      inFlight = inFlight.then(() => (
+        turnOrigin !== undefined ? send(report, turnOrigin) : send(report)
+      )).catch((error: unknown) => {
+        console.warn('[session-activity] Could not report an activity transition', error);
+      });
+    } catch (error) {
+      console.warn('[session-activity] Could not read Runtime activity', error);
+    }
+  };
+
+  const trigger = (() => {
     // Runtime broadcasts and request-map mutations can have several
     // synchronous edges in one operation. Sample their settled live facts.
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
-      if (options && !options.canSample()) return;
-      try {
-        const engine = getEngine();
-        const liveState = engine.getLiveSessionState();
-        const live = projectSessionActivity(liveState);
-        const terminal = engine.getSessionCompletionTerminal();
-        let report: ActivityReport;
-        if (live === 'waiting_user_action') report = 'waiting_for_user';
-        else if (live === 'running') report = 'running';
-        else if (terminal && terminal.turnId !== lastTerminalTurnId) {
-          lastTerminalTurnId = terminal.turnId;
-          report = terminal.status;
-        } else {
-          report = 'idle';
-        }
-        if (report === lastReport) return;
-        lastReport = report;
-        // Serialize reports so an older request cannot arrive after a newer
-        // state for this same generation. Failure never gates a turn.
-        inFlight = inFlight.then(() => send(report)).catch((error: unknown) => {
-          console.warn('[session-activity] Could not report an activity transition', error);
-        });
-      } catch (error) {
-        console.warn('[session-activity] Could not read Runtime activity', error);
-      }
+      sampleNow();
     });
+  }) as (() => void) & { flush: () => Promise<void> };
+
+  trigger.flush = async () => {
+    scheduled = false;
+    sampleNow();
+    await inFlight;
   };
+
+  return trigger;
 }
 
-let sampleActivity: (() => void) | undefined;
+let sampleActivity: ((() => void) & { flush: () => Promise<void> }) | undefined;
 let getReportingEngine: (() => SessionEngine) | undefined;
 let transitionInProgress = false;
+
+/**
+ * Flush any pending host-side activity + turn-origin report to Rust before
+ * forwarding a turn-origin-gated capability request (e.g. `agenteam mail`).
+ */
+export async function flushPendingSessionActivityReports(): Promise<void> {
+  if (!sampleActivity) return;
+  await sampleActivity.flush();
+}
 
 function installActivityReporter(
   getEngine: () => SessionEngine,
   token: string,
   previousTerminalId?: string,
 ): void {
-  sampleActivity = createSessionActivityReporter(getEngine, async (activity) => {
+  sampleActivity = createSessionActivityReporter(getEngine, async (activity, turnOrigin) => {
     // Queued reports retain the credential active when they were sampled.
-    const result = await managementApi('/api/session/activity', 'POST', { activity }, {
+    const body: Record<string, unknown> = turnOrigin
+      ? { activity, turnOrigin }
+      : { activity };
+    const result = await managementApi('/api/session/activity', 'POST', body, {
       timeoutMs: 1_000,
       sessionActivityToken: token,
     });
