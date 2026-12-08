@@ -2838,6 +2838,14 @@ export default function Settings({
     () => allProviders.filter((provider) => provider.enabled !== false),
     [allProviders],
   );
+  // Organization model cards carry today's quota, so refresh the Hub catalogue
+  // when the providers section opens (Rust throttles the call).
+  useEffect(() => {
+    if (activeSection !== 'providers') return;
+    void import('@/config/services/hubAccountService')
+      .then(({ syncHubLlmCatalog }) => syncHubLlmCatalog(false))
+      .catch(() => {});
+  }, [activeSection]);
   // Proxy preferences use the configured catalog, independent of live card
   // visibility. Missing/hidden IDs stay in persisted intent until an explicit edit.
   const proxyScope = useMemo(
