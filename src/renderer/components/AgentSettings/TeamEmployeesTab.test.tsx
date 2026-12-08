@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { i18n } from '@/i18n';
@@ -225,11 +225,13 @@ describe('TeamEmployeesTab', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
     fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: 'Antigravity 研发' } });
 
-    // Open unified ChatModelPickerPopover and pick Antigravity Gemini 4 Neon -> auto-sets runtime to antigravity.
+    // Open unified ChatModelPickerPopover and pick Antigravity Gemini 4 Neon via two-step confirmation -> auto-sets runtime to antigravity.
     fireEvent.click(document.querySelector('[data-employee-model-trigger]')!);
     expect(document.querySelector('[data-model-picker-panel]')).not.toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
     fireEvent.click(await screen.findByRole('button', { name: /Gemini 4 Neon/ }));
+    const effortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
+    fireEvent.click(within(effortGroup).getByRole('button', { name: /^默认/ }));
     expect(document.querySelector('[data-employee-model-trigger]')).toHaveTextContent('Gemini 4 Neon');
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
