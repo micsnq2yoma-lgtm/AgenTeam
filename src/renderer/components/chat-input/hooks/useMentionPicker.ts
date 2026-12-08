@@ -11,6 +11,7 @@ import {
   type SystemMaintenanceSessionKind,
 } from "../../../../shared/session-origin";
 import { getSessions } from "@/api/sessionClient";
+import { seedSessionMentionMeta } from "@/utils/sessionMentionMeta";
 
 /** Known local team (workspace) metadata used to resolve display names, icons, and visibility. */
 export interface SessionWorkspaceMeta {
@@ -508,6 +509,19 @@ export function useMentionPicker(
       workspaces,
     ],
   );
+
+  useEffect(() => {
+    if (teamGroups.length === 0) return;
+    const seeds = teamGroups.flatMap((team) =>
+      team.sessions.map((session) => ({
+        sessionId: session.id,
+        name: session.title,
+        teamName: team.name,
+        source: "session" as const,
+      })),
+    );
+    if (seeds.length > 0) seedSessionMentionMeta(seeds);
+  }, [teamGroups]);
 
   const activeTeamKey = useMemo(() => {
     if (teamGroups.length === 0) return undefined;
