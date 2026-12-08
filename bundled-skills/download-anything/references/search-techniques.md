@@ -207,8 +207,8 @@ Resources often exist under different names:
 
 | Resource Type | Best Search Approach |
 |--------------|---------------------|
-| Ebooks | Anna's Archive → Z-Library → Google `filetype:epub/pdf` → cloud drive search |
-| Academic papers | DOI on Sci-Hub → Google Scholar → CORE → arXiv |
+| Ebooks | Project Gutenberg / Standard Ebooks → Open Library / Internet Archive → Google `filetype:epub/pdf` |
+| Academic papers | **学术文献 (`literature`)** plugin → OpenAlex / Unpaywall → PubMed Central / Europe PMC → CORE → arXiv |
 | Software | Package manager → GitHub releases → official site |
 | Videos | yt-dlp (if URL known) → torrent search → cloud drive search |
 | Music | spotDL (Spotify URL) → yt-dlp (YouTube) → Bandcamp/FMA |

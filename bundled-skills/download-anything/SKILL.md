@@ -118,7 +118,9 @@ yt-dlp -g "URL"
 
 **Video pipeline:** `yt-dlp -j URL` → parse JSON → select format → `yt-dlp -f FORMAT URL -o OUTPUT`
 
-**Ebook search:** Search Anna's Archive / Z-Library / 鸠摩搜书 → get download page → extract link → `aria2c`
+**Ebook search:** Search Project Gutenberg / Standard Ebooks / Open Library / Internet Archive / 鸠摩搜书 → get legal download link → `aria2c`
+
+**Academic papers:** Prefer the built-in **学术文献 (`literature`)** plugin (OpenAlex / Crossref / PubMed / Europe PMC / arXiv / Semantic Scholar / Unpaywall + institutional access).
 
 **Bulk media:** `gallery-dl --dump-json URL` → review items → `gallery-dl -d OUTPUT URL`
 
@@ -129,7 +131,7 @@ yt-dlp -g "URL"
 Many resource sites rotate domains. When a URL fails:
 1. Search: `[site name] mirror 2026` or `[站名] 最新地址`
 2. Check Reddit/Twitter for community mirror lists
-3. Anna's Archive = most resilient ebook meta-search
+3. For academic papers, use the **学术文献 (`literature`)** plugin (open-access repositories + institutional access)
 4. For Chinese cloud search: check 网盘之家导航 for latest links
 
 ## References
