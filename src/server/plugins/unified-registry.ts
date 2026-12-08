@@ -41,6 +41,9 @@ export interface RegistrySkillRecord {
   installPath?: string;
   enabled: boolean;
   platforms?: PluginPlatform[];
+  /** True when local metadata (SKILL.md frontmatter or Hub install record) marks this skill as an organization plugin. */
+  isOrgPlugin?: boolean;
+  teamSlug?: string;
 }
 
 export interface RegistryCliToolRecord {
@@ -59,6 +62,7 @@ export interface UnifiedPluginRegistryInput {
   workspacePath?: string;
   agentOverrides?: AgentPluginOverrides | null;
   disabledGlobalSkills?: readonly string[];
+  hubInstalledSkillNames?: readonly string[];
   enabledMcpServerIds?: readonly string[];
   enabledOfficialToolIds?: readonly string[];
   configuredOfficialFeatures?: Partial<Record<'vision' | 'speech' | 'knowledge' | 'mail', boolean>>;
@@ -91,6 +95,8 @@ function parseFrontmatterMetadata(skillMdPath: string): {
   name?: string;
   description?: string;
   platforms?: PluginPlatform[];
+  isOrgPlugin?: boolean;
+  teamSlug?: string;
 } {
   try {
     const raw = readFileSync(skillMdPath, 'utf8');
@@ -100,6 +106,8 @@ function parseFrontmatterMetadata(skillMdPath: string): {
     const nameMatch = body.match(/^name:\s*(.+)$/m);
     const descMatch = body.match(/^description:\s*(.+)$/m);
     const platMatch = body.match(/^platforms:\s*\[([^\]]+)\]/m);
+    const visibilityMatch = body.match(/^visibility:\s*(.+)$/m);
+    const teamSlugMatch = body.match(/^(?:team_slug|teamSlug):\s*(.+)$/m);
     let platforms: PluginPlatform[] | undefined;
     if (platMatch) {
       const parsed = platMatch[1]
@@ -108,13 +116,36 @@ function parseFrontmatterMetadata(skillMdPath: string): {
         .filter((item): item is PluginPlatform => VALID_PLATFORMS.has(item as PluginPlatform));
       if (parsed.length > 0) platforms = parsed;
     }
+    const visibility = visibilityMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    const teamSlug = teamSlugMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '') || undefined;
+    const isOrgPlugin = visibility === 'team' || Boolean(teamSlug);
     return {
       name: nameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       description: descMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       ...(platforms ? { platforms } : {}),
+      ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
+      ...(teamSlug ? { teamSlug } : {}),
     };
   } catch {
     return {};
+  }
+}
+
+function readHubInstalledSkillNames(agenteamDir: string): string[] {
+  try {
+    const recordPath = join(agenteamDir, 'hub', 'skills.json');
+    if (!existsSync(recordPath)) return [];
+    const parsed = JSON.parse(readFileSync(recordPath, 'utf8')) as {
+      installed?: Record<string, unknown>;
+    };
+    if (!parsed.installed || typeof parsed.installed !== 'object' || Array.isArray(parsed.installed)) {
+      return [];
+    }
+    return Object.keys(parsed.installed)
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0);
+  } catch {
+    return [];
   }
 }
 
@@ -122,6 +153,7 @@ function scanSkillDirectory(
   rootDir: string,
   scope: 'global' | 'project',
   disabledSet: ReadonlySet<string>,
+  hubInstalledSet?: ReadonlySet<string>,
 ): RegistrySkillRecord[] {
   if (!existsSync(rootDir)) return [];
   const results: RegistrySkillRecord[] = [];
@@ -138,6 +170,11 @@ function scanSkillDirectory(
       if (isRetiredSystemSkill(canonical)) {
         continue;
       }
+      const isOrgPlugin =
+        scope === 'global' &&
+        (Boolean(meta.isOrgPlugin) ||
+          Boolean(hubInstalledSet?.has(canonical)) ||
+          Boolean(hubInstalledSet?.has(entry.name)));
       results.push({
         name: canonical,
         description: meta.description,
@@ -145,6 +182,8 @@ function scanSkillDirectory(
         installPath: folderPath,
         enabled: scope === 'project' ? true : !disabledSet.has(canonical) && !disabledSet.has(entry.name),
         platforms: meta.platforms,
+        ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
+        ...(meta.teamSlug ? { teamSlug: meta.teamSlug } : {}),
       });
     }
   } catch {
@@ -199,6 +238,7 @@ export class UnifiedPluginRegistry {
     const includeUnsupported = Boolean(input.includeUnsupportedPlatforms);
     const overrides = normalizeAgentPluginOverrides(input.agentOverrides);
     const disabledSkillSet = new Set(input.disabledGlobalSkills ?? []);
+    const hubInstalledSkillSet = new Set(input.hubInstalledSkillNames ?? []);
     const enabledMcpSet = new Set(input.enabledMcpServerIds ?? []);
     const enabledOfficialToolSet = new Set(input.enabledOfficialToolIds ?? []);
     const configuredFeatures = input.configuredOfficialFeatures ?? {};
@@ -406,12 +446,16 @@ export class UnifiedPluginRegistry {
         overrides,
       });
 
+      const isOrgSkill =
+        skill.scope === 'global' &&
+        (Boolean(skill.isOrgPlugin) || hubInstalledSkillSet.has(skill.name));
+
       views.push({
         id: unifiedId,
         name: skill.name,
         description: skill.description || skill.name,
         category: 'custom',
-        origin: skill.scope === 'project' ? 'project-local' : 'custom',
+        origin: isOrgSkill ? 'organization' : skill.scope === 'project' ? 'project-local' : 'custom',
         ...(skill.platforms ? { platforms: [...skill.platforms] } : {}),
         enabled: skill.enabled,
         effectiveEnabled,
@@ -431,6 +475,8 @@ export class UnifiedPluginRegistry {
         developerMeta: {
           wrapperKind: 'single-skill',
           installPath: skill.installPath,
+          ...(isOrgSkill ? { source: 'hub-org' } : {}),
+          ...(skill.teamSlug ? { teamSlug: skill.teamSlug } : {}),
         },
       });
     }
@@ -567,8 +613,15 @@ export function listLiveUnifiedPlugins(options?: {
   const adminConfig = loadAdminConfig();
   const disabledGlobalSkills = readDisabledGlobalSkills(agenteamDir);
   const disabledSet = new Set(disabledGlobalSkills);
+  const hubInstalledSkillNames = readHubInstalledSkillNames(agenteamDir);
+  const hubInstalledSet = new Set(hubInstalledSkillNames);
 
-  const globalSkills = scanSkillDirectory(join(agenteamDir, 'skills'), 'global', disabledSet);
+  const globalSkills = scanSkillDirectory(
+    join(agenteamDir, 'skills'),
+    'global',
+    disabledSet,
+    hubInstalledSet,
+  );
   const projectSkills: RegistrySkillRecord[] = [];
   if (options?.workspacePath) {
     projectSkills.push(
@@ -620,6 +673,7 @@ export function listLiveUnifiedPlugins(options?: {
     workspacePath: resolvedWorkspacePath,
     agentOverrides: targetAgent?.pluginOverrides,
     disabledGlobalSkills,
+    hubInstalledSkillNames,
     enabledMcpServerIds,
     enabledOfficialToolIds: targetAgent?.enabledOfficialToolIds ?? adminConfig.enabledOfficialToolIds,
     configuredOfficialFeatures: {

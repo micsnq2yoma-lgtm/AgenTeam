@@ -17,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   toastWarning: vi.fn(),
   marketplaceInstall: vi.fn(),
   marketplaceSetDetail: vi.fn(),
+  isTauriEnvironment: vi.fn(() => false),
+  getHubAccountStatus: vi.fn(),
+  getHubSkillsState: vi.fn(),
+  listenWithCleanup: vi.fn().mockResolvedValue(undefined),
   agents: [
     {
       id: 'agent-alpha',
@@ -75,18 +79,44 @@ vi.mock('@/features/bots/BotsPage', () => ({
   ),
 }));
 
+vi.mock('@/utils/browserMock', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/browserMock')>();
+  return {
+    ...actual,
+    isTauriEnvironment: () => mocks.isTauriEnvironment(),
+  };
+});
+
+vi.mock('@/utils/tauriListen', () => ({
+  listenWithCleanup: (...args: unknown[]) => mocks.listenWithCleanup(...args),
+}));
+
+vi.mock('@/config/services/hubAccountService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/config/services/hubAccountService')>();
+  return {
+    ...actual,
+    getHubAccountStatus: (...args: unknown[]) => mocks.getHubAccountStatus(...args),
+    getHubSkillsState: (...args: unknown[]) => mocks.getHubSkillsState(...args),
+  };
+});
+
 vi.mock('./OrgPluginsSection', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./OrgPluginsSection')>();
   return {
     ...actual,
     OrgPluginsSection: ({
       searchQuery,
+      installedPlugins,
       onOrgPluginCountChange,
     }: {
       searchQuery?: string;
+      installedPlugins?: UnifiedPluginView[];
       onOrgPluginCountChange?: (count: number | null) => void;
     }) => (
-      <div data-testid="mock-org-plugins-section">
+      <div
+        data-testid="mock-org-plugins-section"
+        data-installed-plugin-ids={(installedPlugins ?? []).map((p) => p.id).join(',')}
+      >
         <span>OrgPlugins:{searchQuery ?? ''}</span>
         <button type="button" onClick={() => onOrgPluginCountChange?.(2)}>
           report-org-count
@@ -362,6 +392,25 @@ describe('PluginsHubPage (Scheme B)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await i18n.changeLanguage('zh-CN');
+    mocks.isTauriEnvironment.mockReturnValue(false);
+    mocks.listenWithCleanup.mockResolvedValue(undefined);
+    mocks.getHubAccountStatus.mockResolvedValue({
+      baseUrl: null,
+      state: 'signedOut',
+      userId: null,
+      deviceId: null,
+      identities: [],
+      displayName: null,
+      avatarSha256: null,
+      generation: 0,
+      teams: [],
+    });
+    mocks.getHubSkillsState.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: null,
+      skills: [],
+      lastError: null,
+    });
     mocks.fetchUnifiedPlugins.mockResolvedValue({
       success: true,
       plugins: buildSamplePlugins(),
@@ -613,5 +662,207 @@ describe('PluginsHubPage (Scheme B)', () => {
     expect(document.querySelector('[data-marketplace-card="slack"]')).toBeInTheDocument();
     expect(document.querySelector('[data-plugins-official-section]')).not.toBeInTheDocument();
     expect(document.querySelector('[data-plugins-bots-section]')).not.toBeInTheDocument();
+  });
+
+  it('excludes locally marked organization plugins from Community list and counts even offline, while preserving them for OrgPluginsSection', async () => {
+    const user = userEvent.setup();
+    const basePlugins = buildSamplePlugins();
+    const ordinaryCommunitySkill: UnifiedPluginView = {
+      id: 'skill:ordinary-community',
+      name: 'ordinary-community',
+      description: '普通社区插件',
+      category: 'custom',
+      origin: 'custom',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['ordinary-community'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'single-skill' },
+    };
+    const orgOfflineSkill: UnifiedPluginView = {
+      id: 'skill:eentmzk-pbs',
+      name: 'eentmzk-pbs',
+      description: '麻醉科排班系统',
+      category: 'custom',
+      origin: 'organization',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['eentmzk-pbs'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'single-skill', source: 'hub-org', teamSlug: 'eentmzk' },
+    };
+
+    // Baseline without org plugin
+    mocks.fetchUnifiedPlugins.mockResolvedValueOnce({
+      success: true,
+      plugins: [...basePlugins, ordinaryCommunitySkill],
+    });
+    const { unmount } = render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="skill:ordinary-community"]')).toBeInTheDocument();
+    });
+    const baselineTeamCount = screen.getByRole('tab', { name: /团队插件/ }).textContent;
+    const baselineCommunityCount = (
+      document.querySelector('[data-plugins-community-section]') as HTMLElement
+    ).querySelector('span.tabular-nums')?.textContent;
+    unmount();
+
+    // Offline (isTauriEnvironment = false, no remote Hub catalog fetched) + installed org plugin
+    mocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: [...basePlugins, ordinaryCommunitySkill, orgOfflineSkill],
+    });
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-plugin-card="skill:ordinary-community"]')).toBeInTheDocument();
+    });
+
+    const communitySection = document.querySelector('[data-plugins-community-section]') as HTMLElement;
+    expect(communitySection.querySelector('[data-plugin-card="skill:ordinary-community"]')).toBeInTheDocument();
+    expect(communitySection.querySelector('[data-plugin-card="skill:eentmzk-pbs"]')).not.toBeInTheDocument();
+    expect(screen.queryByText('eentmzk-pbs')).not.toBeInTheDocument();
+
+    // Both top-level Team tab badge and Community section badge remain identical to baseline
+    expect(screen.getByRole('tab', { name: /团队插件/ }).textContent).toBe(baselineTeamCount);
+    expect(communitySection.querySelector('span.tabular-nums')?.textContent).toBe(baselineCommunityCount);
+
+    // Switching to Org Plugins still passes skill:eentmzk-pbs inside installedPlugins for toggling
+    await user.click(screen.getByRole('tab', { name: /组织插件/ }));
+    expect(screen.getByTestId('mock-org-plugins-section')).toHaveAttribute(
+      'data-installed-plugin-ids',
+      expect.stringContaining('skill:eentmzk-pbs'),
+    );
+  });
+
+  it('excludes organization plugins identified via online Hub catalog even without local organization origin', async () => {
+    mocks.isTauriEnvironment.mockReturnValue(true);
+    mocks.getHubAccountStatus.mockResolvedValue({
+      baseUrl: 'https://api.agenteamhub.com',
+      state: 'signedIn',
+      userId: 'user-1',
+      deviceId: 'dev-1',
+      identities: [{ kind: 'sms', value: '13800138000' }],
+      displayName: '测试用户',
+      avatarSha256: null,
+      generation: 1,
+      teams: [
+        {
+          id: 'team-eent',
+          slug: 'eentmzk',
+          name: 'EENT 麻醉科',
+          role: 'member',
+          joinedAt: '2026-12-06T00:00:00Z',
+        },
+      ],
+    });
+    mocks.getHubSkillsState.mockResolvedValue({
+      trustedKeys: true,
+      checkedAt: 1733600000000,
+      skills: [
+        {
+          name: 'eentmzk-pbs',
+          displayName: '麻醉科排班系统',
+          description: '排班查询',
+          policy: 'optional',
+          currentVersion: '1.0.0',
+          installedVersion: '1.0.0',
+          status: 'installed',
+          error: null,
+          team: { id: 'team-eent', slug: 'eentmzk', name: 'EENT 麻醉科' },
+        },
+      ],
+      lastError: null,
+    });
+
+    const basePlugins = buildSamplePlugins();
+    const legacyUnmarkedOrgSkill: UnifiedPluginView = {
+      id: 'skill:eentmzk-pbs',
+      name: 'eentmzk-pbs',
+      description: '麻醉科排班系统',
+      category: 'custom',
+      origin: 'custom',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['eentmzk-pbs'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'single-skill' },
+    };
+    const ordinaryCommunitySkill: UnifiedPluginView = {
+      id: 'skill:ordinary-community',
+      name: 'ordinary-community',
+      description: '普通社区插件',
+      category: 'custom',
+      origin: 'custom',
+      enabled: true,
+      effectiveEnabled: true,
+      protected: false,
+      status: 'ready',
+      capabilities: {
+        skills: ['ordinary-community'],
+        commands: [],
+        mcpServers: [],
+        cliTools: [],
+        hooks: [],
+      },
+      developerMeta: { wrapperKind: 'single-skill' },
+    };
+
+    mocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: [...basePlugins, legacyUnmarkedOrgSkill, ordinaryCommunitySkill],
+    });
+
+    render(
+      <PluginsHubPage
+        mcpServers={[]}
+        officialEnabledIds={[]}
+        onAddCustomMcp={vi.fn()}
+        onEditMcp={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /组织插件/ })).toHaveTextContent('1');
+    });
+
+    const communitySection = document.querySelector('[data-plugins-community-section]') as HTMLElement;
+    expect(communitySection.querySelector('[data-plugin-card="skill:ordinary-community"]')).toBeInTheDocument();
+    expect(communitySection.querySelector('[data-plugin-card="skill:eentmzk-pbs"]')).not.toBeInTheDocument();
   });
 });

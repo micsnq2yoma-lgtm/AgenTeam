@@ -63,8 +63,13 @@ import { BotsManagementSection } from '@/features/bots/BotsPage';
 import {
   getHubAccountStatus,
   getHubSkillsState,
+  HUB_ACCOUNT_CHANGED_EVENT,
+  HUB_SKILLS_CHANGED_EVENT,
+  type HubAccountStatus,
+  type HubSkillsState,
 } from '@/config/services/hubAccountService';
 import { isTauriEnvironment } from '@/utils/browserMock';
+import { listenWithCleanup } from '@/utils/tauriListen';
 import {
   filterOrgExclusiveSkills,
   OrgPluginsSection,
@@ -92,6 +97,31 @@ export function normalizePluginHubCategory(
   if (category === 'bots') return 'bots';
   if (category === 'official' || category === 'system') return 'official';
   return 'community';
+}
+
+/**
+ * Identifies organization-exclusive plugins using both local offline metadata
+ * (`origin === 'organization'` / `developerMeta.source === 'hub-org'`) and
+ * the online Hub catalog (`orgSkillNames`), so they never leak into the
+ * Team -> Community plugins section.
+ */
+export function isOrganizationPlugin(
+  plugin: UnifiedPluginView,
+  orgSkillNames: ReadonlySet<string>,
+): boolean {
+  if (plugin.origin === 'organization') return true;
+  if (plugin.developerMeta?.source === 'hub-org') return true;
+  if (plugin.id.startsWith('skill:')) {
+    const skillName = plugin.id.slice('skill:'.length);
+    if (orgSkillNames.has(skillName)) return true;
+  }
+  if (
+    plugin.developerMeta?.wrapperKind === 'single-skill' &&
+    plugin.capabilities.skills.some((name) => orgSkillNames.has(name))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 type AddDialogMode = null | 'url' | 'local';
@@ -244,6 +274,7 @@ export function PluginsHubPage({
   const [teamSearchQuery, setTeamSearchQuery] = useState('');
   const [orgSearchQuery, setOrgSearchQuery] = useState('');
   const [orgPluginCount, setOrgPluginCount] = useState<number | null>(null);
+  const [orgSkillNames, setOrgSkillNames] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     if (initialCategory) {
@@ -295,29 +326,76 @@ export function PluginsHubPage({
     return () => window.removeEventListener('agenteam:plugins-changed', onChanged);
   }, [loadPlugins]);
 
-  // Pre-fetch org plugin count on desktop so the topbar badge reflects joined orgs immediately.
+  // Pre-fetch org plugin catalog on desktop so the topbar badge and community
+  // exclusion filter reflect joined organizations immediately and stay in sync.
   useEffect(() => {
     if (!isTauriEnvironment()) return;
-    let cancelled = false;
-    void (async () => {
+    const controller = new AbortController();
+    let latestTeams: NonNullable<HubAccountStatus['teams']> = [];
+
+    const applyOrgItems = (skills: readonly OrgHubSkill[], teams: NonNullable<HubAccountStatus['teams']>) => {
+      if (controller.signal.aborted) return;
+      if (teams.length === 0) {
+        setOrgPluginCount(null);
+        setOrgSkillNames(new Set());
+        return;
+      }
+      const orgItems = filterOrgExclusiveSkills(skills, teams);
+      setOrgPluginCount(orgItems.length);
+      setOrgSkillNames(new Set(orgItems.map((item) => item.skill.name)));
+    };
+
+    const refreshOrgSummary = async () => {
       try {
         const account = await getHubAccountStatus();
-        if (cancelled) return;
-        const teams = account.state === 'signedIn' ? (account.teams ?? []) : [];
-        if (teams.length === 0) {
+        if (controller.signal.aborted) return;
+        latestTeams = account.state === 'signedIn' ? (account.teams ?? []) : [];
+        if (latestTeams.length === 0) {
           setOrgPluginCount(null);
+          setOrgSkillNames(new Set());
           return;
         }
         const state = await getHubSkillsState();
-        if (cancelled) return;
-        const orgItems = filterOrgExclusiveSkills((state.skills ?? []) as OrgHubSkill[], teams);
-        setOrgPluginCount(orgItems.length);
+        applyOrgItems((state.skills ?? []) as OrgHubSkill[], latestTeams);
       } catch {
-        // Non-blocking badge hint; OrgPluginsSection handles full fetch on tab switch.
+        // Non-blocking badge/filter hint; offline local metadata still filters org plugins.
+      }
+    };
+
+    void (async () => {
+      await listenWithCleanup<HubAccountStatus>(
+        HUB_ACCOUNT_CHANGED_EVENT,
+        (event) => {
+          if (controller.signal.aborted) return;
+          latestTeams = event.payload.state === 'signedIn' ? (event.payload.teams ?? []) : [];
+          if (latestTeams.length === 0) {
+            setOrgPluginCount(null);
+            setOrgSkillNames(new Set());
+            return;
+          }
+          void getHubSkillsState()
+            .then((state) => applyOrgItems((state.skills ?? []) as OrgHubSkill[], latestTeams))
+            .catch(() => {});
+        },
+        controller.signal,
+      ).catch(() => {});
+
+      await listenWithCleanup<HubSkillsState>(
+        HUB_SKILLS_CHANGED_EVENT,
+        (event) => {
+          if (controller.signal.aborted) return;
+          applyOrgItems((event.payload.skills ?? []) as OrgHubSkill[], latestTeams);
+        },
+        controller.signal,
+      ).catch(() => {});
+
+      if (!controller.signal.aborted) {
+        await refreshOrgSummary();
       }
     })();
+
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, []);
 
@@ -365,8 +443,13 @@ export function PluginsHubPage({
   );
 
   const extensionPlugins = useMemo(
-    () => regularPlugins.filter((p) => p.category === 'community' || p.category === 'custom'),
-    [regularPlugins],
+    () =>
+      regularPlugins.filter(
+        (p) =>
+          (p.category === 'community' || p.category === 'custom') &&
+          !isOrganizationPlugin(p, orgSkillNames),
+      ),
+    [orgSkillNames, regularPlugins],
   );
 
   const matchesSearch = useCallback(
@@ -1077,6 +1160,7 @@ export function PluginsHubPage({
               void loadPlugins();
             }}
             onOrgPluginCountChange={setOrgPluginCount}
+            onOrgSkillNamesChange={setOrgSkillNames}
           />
         )}
       </div>
