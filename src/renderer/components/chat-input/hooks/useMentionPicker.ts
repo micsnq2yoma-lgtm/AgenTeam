@@ -1,11 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  agentDiscoverySchema,
-  filterMentionAgents,
-  discoveryContext,
-} from "../../../../shared/agentDiscovery";
-import type { AgentMentionSnapshot } from "../../../../shared/agentMentions";
 import {
   normalizeWorkspacePathIdentity,
   workspacePathsEqual,
@@ -18,21 +11,18 @@ import {
   type SystemMaintenanceSessionKind,
 } from "../../../../shared/session-origin";
 import { getSessions } from "@/api/sessionClient";
-import {
-  useAgentNetworkSnapshot,
-  useAgentNetworkDirectoryVersion,
-} from "@/features/agent-network/store";
 
-export type MentionKind = "agent" | "session";
-/** Known local project metadata used to resolve display names, agent IDs, and visibility. */
+/** Known local team (workspace) metadata used to resolve display names, icons, and visibility. */
 export interface SessionWorkspaceMeta {
   path: string;
   name: string;
   agentId?: string;
+  icon?: string;
   archived?: boolean;
   visible?: boolean;
 }
-/** A conversation the user can reference with `@Session-id:`. */
+
+/** A session (agent) the user can reference with `@Session-id:`. */
 export interface SessionMentionPick {
   id: string;
   title: string;
@@ -41,27 +31,43 @@ export interface SessionMentionPick {
   lastActiveAt: string;
   agentId?: string;
 }
-export type MentionItem =
-  | { kind: "agent"; key: string; value: AgentMentionSnapshot }
-  | { kind: "session"; key: string; value: SessionMentionPick };
-export interface MentionGroup {
-  kind: MentionKind;
-  items: MentionItem[];
-  loading: boolean;
-  error: boolean;
-  unavailable: boolean;
-  partial: boolean;
-  visibleCount: number;
-  cursor: string | null;
+
+/** Internal/cascading session record carrying team key and pin state for UI rendering. */
+export interface TeamAgentMentionPick extends SessionMentionPick {
+  workspaceKey: string;
+  workspacePath: string;
+  pinnedAt?: string;
 }
+
+/** One team entry in the left column of the cascading `@` picker. */
+export interface MentionTeamGroup {
+  key: string;
+  path: string;
+  name: string;
+  sameWorkspace: boolean;
+  agentId?: string;
+  icon?: string;
+  sessions: TeamAgentMentionPick[];
+}
+
+export type MentionPane = "teams" | "agents";
+
 export type MentionOption =
-  | MentionItem
-  | {
-      kind: "expand" | "collapse" | "retry";
-      key: string;
-      group: MentionKind;
-    };
-const ORDER: MentionKind[] = ["agent", "session"];
+  | { kind: "session"; key: string; value: TeamAgentMentionPick }
+  | { kind: "retry"; key: "session:retry" };
+
+export interface RawMentionSession {
+  id: string;
+  agentDir: string;
+  title: string;
+  lastActiveAt: string;
+  pinnedAt?: string;
+  origin?: SessionOrigin;
+  cronTaskId?: string;
+  source?: string;
+  systemMaintenanceKind?: SystemMaintenanceSessionKind;
+}
+
 const SESSION_PICKER_LIMIT = 200;
 const EMPTY_WORKSPACES: readonly SessionWorkspaceMeta[] = [];
 
@@ -82,8 +88,8 @@ export function shouldTerminateMentionQuery(query: string): boolean {
 }
 
 /** Matches sidebar's default automation filter (`isAutomationHistoryOrigin`) plus
- * background maintenance/heartbeat origins so the `@` task picker only offers real
- * user/collaborative conversation sessions. */
+ * background maintenance/heartbeat origins so the `@` picker only offers real
+ * user/collaborative agents. */
 export function isAutomationMentionSession(session: {
   origin?: SessionOrigin;
   cronTaskId?: string;
@@ -111,107 +117,197 @@ function folderName(path: string): string {
   return path.split(/[\\/]/u).filter(Boolean).pop() ?? path;
 }
 
-function matchesSessionQuery(title: string, workspaceName: string, needle: string): boolean {
+function matchesSessionQuery(
+  title: string,
+  workspaceName: string,
+  needle: string,
+): boolean {
   if (!needle) return true;
   const hayTitle = title.toLocaleLowerCase();
   const hayWorkspace = workspaceName.toLocaleLowerCase();
   if (hayTitle.includes(needle) || hayWorkspace.includes(needle)) return true;
   const tokens = needle.split(/\s+/u).filter(Boolean);
   if (tokens.length <= 1) return false;
-  return tokens.every((token) => hayTitle.includes(token) || hayWorkspace.includes(token));
+  return tokens.every(
+    (token) => hayTitle.includes(token) || hayWorkspace.includes(token),
+  );
 }
 
-/** Sessions of this workspace first (most recent first), then other active workspaces;
- * the current conversation is never offered. Archived/hidden external projects are
- * excluded so cross-project results stay clean and relevant. */
-export function sessionMentionPicks(
-  sessions: readonly {
-    id: string;
-    agentDir: string;
-    title: string;
-    lastActiveAt: string;
-    origin?: SessionOrigin;
-    cronTaskId?: string;
-    source?: string;
-    systemMaintenanceKind?: SystemMaintenanceSessionKind;
-  }[],
+function comparePinnedAndRecency(
+  a: { pinnedAt?: string; lastActiveAt: string },
+  b: { pinnedAt?: string; lastActiveAt: string },
+): number {
+  const aPinned = Boolean(a.pinnedAt);
+  const bPinned = Boolean(b.pinnedAt);
+  if (aPinned !== bPinned) return Number(bPinned) - Number(aPinned);
+  if (a.pinnedAt && b.pinnedAt && a.pinnedAt !== b.pinnedAt) {
+    return b.pinnedAt.localeCompare(a.pinnedAt);
+  }
+  return b.lastActiveAt.localeCompare(a.lastActiveAt);
+}
+
+function buildFilteredSessionPicks(
+  sessions: readonly RawMentionSession[],
   query: string,
   workspace: string | null | undefined,
   currentSessionId: string | null | undefined,
-  workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
-): SessionMentionPick[] {
+  workspaces: readonly SessionWorkspaceMeta[],
+): TeamAgentMentionPick[] {
   const needle = query.trim().toLocaleLowerCase();
   const workspaceByPath = new Map<string, SessionWorkspaceMeta>();
   for (const item of workspaces) {
     const key = normalizeWorkspacePathIdentity(item.path);
     if (key) workspaceByPath.set(key, item);
   }
-  const picks: SessionMentionPick[] = [];
+  const picks: TeamAgentMentionPick[] = [];
   for (const session of sessions) {
     if (session.id === currentSessionId || !session.title.trim()) continue;
     if (isAutomationMentionSession(session)) continue;
-    const sameWorkspace = !!workspace && workspacePathsEqual(session.agentDir, workspace);
-    const meta = workspaceByPath.get(normalizeWorkspacePathIdentity(session.agentDir));
-    if (!sameWorkspace && meta && (meta.archived || meta.visible === false)) continue;
+    const sameWorkspace =
+      !!workspace && workspacePathsEqual(session.agentDir, workspace);
+    const workspaceKey =
+      normalizeWorkspacePathIdentity(session.agentDir) || session.agentDir;
+    const meta = workspaceByPath.get(workspaceKey);
+    if (!sameWorkspace && meta && (meta.archived || meta.visible === false)) {
+      continue;
+    }
     const workspaceName = meta?.name.trim() || folderName(session.agentDir);
     if (!matchesSessionQuery(session.title, workspaceName, needle)) continue;
     picks.push({
       id: session.id,
       title: session.title,
+      workspaceKey,
+      workspacePath: meta?.path ?? session.agentDir,
       workspaceName,
       sameWorkspace,
       lastActiveAt: session.lastActiveAt,
+      ...(session.pinnedAt ? { pinnedAt: session.pinnedAt } : {}),
       ...(meta?.agentId ? { agentId: meta.agentId } : {}),
     });
   }
   picks.sort(
     (a, b) =>
       Number(b.sameWorkspace) - Number(a.sameWorkspace) ||
-      b.lastActiveAt.localeCompare(a.lastActiveAt),
+      comparePinnedAndRecency(a, b),
   );
   return picks.slice(0, SESSION_PICKER_LIMIT);
 }
-const empty = (kind: MentionKind): MentionGroup => ({
-  kind,
-  items: [],
-  loading: true,
-  error: false,
-  unavailable: false,
-  partial: false,
-  visibleCount: 5,
-  cursor: null,
-});
-function options(group: MentionGroup): MentionOption[] {
-  const result: MentionOption[] = group.items.slice(0, group.visibleCount);
-  if (
-    (group.error || (group.kind === "agent" && group.partial)) &&
-    !group.loading
-  )
-    result.push({
-      kind: "retry",
-      key: `${group.kind}:retry`,
-      group: group.kind,
-    });
-  if (
-    !group.loading &&
-    (group.items.length > group.visibleCount || group.cursor)
-  )
-    result.push({
-      kind: "expand",
-      key: `${group.kind}:expand`,
-      group: group.kind,
-    });
-  if (group.visibleCount > 5)
-    result.push({
-      kind: "collapse",
-      key: `${group.kind}:collapse`,
-      group: group.kind,
-    });
-  return result;
+
+/** Sessions of this team first (pinned/most recent first), then other active teams;
+ * the current conversation is never offered. Archived/hidden external teams are
+ * excluded so cross-team results stay clean and relevant. */
+export function sessionMentionPicks(
+  sessions: readonly RawMentionSession[],
+  query: string,
+  workspace: string | null | undefined,
+  currentSessionId: string | null | undefined,
+  workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
+): SessionMentionPick[] {
+  return buildFilteredSessionPicks(
+    sessions,
+    query,
+    workspace,
+    currentSessionId,
+    workspaces,
+  ).map(({ id, title, workspaceName, sameWorkspace, lastActiveAt, agentId }) => ({
+    id,
+    title,
+    workspaceName,
+    sameWorkspace,
+    lastActiveAt,
+    ...(agentId ? { agentId } : {}),
+  }));
 }
 
-/** Each result commits only to the workspace/account/query/open generation that
- * requested it. Selection is an identity, never a drifting array index. */
+/** Groups all mentionable sessions by team for the 2-column cascading `@` panel.
+ * The current team always comes first (even when it has zero other agents). */
+export function buildMentionTeamGroups(
+  sessions: readonly RawMentionSession[],
+  workspace: string | null | undefined,
+  currentSessionId: string | null | undefined,
+  workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
+): MentionTeamGroup[] {
+  const groupsByKey = new Map<string, MentionTeamGroup>();
+
+  for (const item of workspaces) {
+    const key = normalizeWorkspacePathIdentity(item.path) || item.path;
+    if (!key) continue;
+    const sameWorkspace = !!workspace && workspacePathsEqual(item.path, workspace);
+    if (!sameWorkspace && (item.archived || item.visible === false)) continue;
+    if (!groupsByKey.has(key)) {
+      groupsByKey.set(key, {
+        key,
+        path: item.path,
+        name: item.name.trim() || folderName(item.path),
+        sameWorkspace,
+        ...(item.agentId ? { agentId: item.agentId } : {}),
+        ...(item.icon ? { icon: item.icon } : {}),
+        sessions: [],
+      });
+    }
+  }
+
+  // Ensure the current workspace appears even when not listed in `workspaces`.
+  if (workspace) {
+    const currentKey = normalizeWorkspacePathIdentity(workspace) || workspace;
+    if (currentKey && !groupsByKey.has(currentKey)) {
+      groupsByKey.set(currentKey, {
+        key: currentKey,
+        path: workspace,
+        name: folderName(workspace),
+        sameWorkspace: true,
+        sessions: [],
+      });
+    }
+  }
+
+  const picks = buildFilteredSessionPicks(
+    sessions,
+    "",
+    workspace,
+    currentSessionId,
+    workspaces,
+  );
+  for (const pick of picks) {
+    let group = groupsByKey.get(pick.workspaceKey);
+    if (!group) {
+      group = {
+        key: pick.workspaceKey,
+        path: pick.workspacePath,
+        name: pick.workspaceName,
+        sameWorkspace: pick.sameWorkspace,
+        ...(pick.agentId ? { agentId: pick.agentId } : {}),
+        sessions: [],
+      };
+      groupsByKey.set(pick.workspaceKey, group);
+    }
+    group.sessions.push(pick);
+  }
+
+  const groups = Array.from(groupsByKey.values());
+  for (const group of groups) {
+    group.sessions.sort(comparePinnedAndRecency);
+  }
+
+  groups.sort((a, b) => {
+    if (a.sameWorkspace !== b.sameWorkspace) {
+      return Number(b.sameWorkspace) - Number(a.sameWorkspace);
+    }
+    const aHas = a.sessions.length > 0;
+    const bHas = b.sessions.length > 0;
+    if (aHas !== bHas) return Number(bHas) - Number(aHas);
+    const aLatest = a.sessions[0]?.lastActiveAt ?? "";
+    const bLatest = b.sessions[0]?.lastActiveAt ?? "";
+    if (aLatest !== bLatest) return bLatest.localeCompare(aLatest);
+    return a.name.localeCompare(b.name);
+  });
+
+  return groups;
+}
+
+/** Loads mentionable sessions for the cascading Team -> Agent `@` picker.
+ * Results commit strictly to the open/workspace/session/query generation that
+ * requested them, and selection tracks item identity rather than raw indices. */
 export function useMentionPicker(
   open: boolean,
   query: string,
@@ -219,311 +315,342 @@ export function useMentionPicker(
   currentSessionId?: string | null,
   workspaces: readonly SessionWorkspaceMeta[] = EMPTY_WORKSPACES,
 ) {
-  const network = useAgentNetworkSnapshot("official");
-  const directoryVersion = useAgentNetworkDirectoryVersion();
   const workspacesRef = useRef(workspaces);
-  workspacesRef.current = workspaces;
+  useEffect(() => {
+    workspacesRef.current = workspaces;
+  }, [workspaces]);
+
   const workspacesSignature = useMemo(
     () =>
       workspaces
         .map(
           (item) =>
-            `${normalizeWorkspacePathIdentity(item.path)}\0${item.name}\0${item.agentId ?? ""}\0${item.archived ? 1 : 0}\0${item.visible === false ? 0 : 1}`,
+            `${normalizeWorkspacePathIdentity(item.path)}\0${item.name}\0${item.agentId ?? ""}\0${item.icon ?? ""}\0${item.archived ? 1 : 0}\0${item.visible === false ? 0 : 1}`,
         )
         .join("\n"),
     [workspaces],
   );
-  const kinds = ORDER;
-  const scope = JSON.stringify([
-    workspace,
+
+  const isSearching = query.trim().length > 0;
+
+  // Fetch scope is independent of query so typing `@keyword` filters the already-loaded
+  // session list instantaneously without re-hitting disk/IPC on every keystroke, while
+  // still scoping cleanly per open/workspace/currentSessionId.
+  const fetchScope = JSON.stringify([
+    workspace ?? null,
     currentSessionId ?? null,
-    query,
     open,
-    directoryVersion,
+  ]);
+  const selectionScope = JSON.stringify([
+    fetchScope,
+    query,
     workspacesSignature,
   ]);
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
+
+  const fetchScopeRef = useRef(fetchScope);
+  useEffect(() => {
+    fetchScopeRef.current = fetchScope;
+  }, [fetchScope]);
+
   const generation = useRef(0);
-  const pendingLoads = useRef(new Set<string>());
-  const [state, setState] = useState<{
+  const pendingLoad = useRef(false);
+
+  const [loadState, setLoadState] = useState<{
     scope: string;
-    groups: MentionGroup[];
-    ready: boolean;
-  }>({ scope: "", groups: kinds.map(empty), ready: false });
-  const [selection, setSelection] = useState<{
+    sessions: RawMentionSession[];
+    loading: boolean;
+    error: boolean;
+  }>({
+    scope: "",
+    sessions: [],
+    loading: false,
+    error: false,
+  });
+
+  const [teamSelection, setTeamSelection] = useState<{
     scope: string;
     key: string;
   } | null>(null);
-  const groups = useMemo(
-    () => (state.scope === scope ? state.groups : kinds.map(empty)),
-    [state, scope, kinds],
-  );
-  const update = useCallback(
-    (
-      requestScope: string,
-      requestGeneration: number,
-      kind: MentionKind,
-      transform: (group: MentionGroup) => MentionGroup,
-    ) => {
-      if (
-        scopeRef.current !== requestScope ||
-        generation.current !== requestGeneration
-      )
-        return;
-      setState((previous) => {
-        if (previous.scope !== requestScope) return previous;
-        const groups = previous.groups.map((group) =>
-          group.kind === kind ? transform(group) : group,
-        );
-        return {
-          ...previous,
-          groups,
-          ready: previous.ready || groups.every((group) => !group.loading),
-        };
-      });
+  const [itemSelection, setItemSelection] = useState<{
+    scope: string;
+    key: string;
+  } | null>(null);
+  const [paneState, setPaneState] = useState<{
+    scope: string;
+    pane: MentionPane;
+  }>({ scope: "", pane: "agents" });
+
+  const loadSessions = useCallback(
+    async (requestScope: string, requestGeneration: number) => {
+      if (pendingLoad.current) return;
+      pendingLoad.current = true;
+      setLoadState((previous) => ({
+        scope: requestScope,
+        sessions: previous.scope === requestScope ? previous.sessions : [],
+        loading: true,
+        error: false,
+      }));
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      try {
+        const result = await new Promise<RawMentionSession[]>((resolve, reject) => {
+          deadline = setTimeout(() => {
+            timedOut = true;
+            reject(new Error("MENTION_LOAD_TIMEOUT"));
+          }, 2000);
+          void getSessions().then(
+            (data) => {
+              clearTimeout(deadline);
+              resolve(data);
+            },
+            (err) => {
+              clearTimeout(deadline);
+              reject(err);
+            },
+          );
+        });
+        if (
+          timedOut ||
+          fetchScopeRef.current !== requestScope ||
+          generation.current !== requestGeneration
+        ) {
+          return;
+        }
+        setLoadState({
+          scope: requestScope,
+          sessions: result,
+          loading: false,
+          error: false,
+        });
+      } catch {
+        clearTimeout(deadline);
+        if (
+          fetchScopeRef.current !== requestScope ||
+          generation.current !== requestGeneration
+        ) {
+          return;
+        }
+        setLoadState({
+          scope: requestScope,
+          sessions: [],
+          loading: false,
+          error: true,
+        });
+      } finally {
+        pendingLoad.current = false;
+      }
     },
     [],
   );
-  const load = useCallback(
-    async (
-      kind: MentionKind,
-      cursor: string | null,
-      requestScope: string,
-      requestGeneration: number,
-      revealMore = false,
-    ) => {
-      const loadKey = JSON.stringify([requestScope, requestGeneration, kind]);
-      if (pendingLoads.current.has(loadKey)) return;
-      pendingLoads.current.add(loadKey);
-      update(requestScope, requestGeneration, kind, (group) => ({
-        ...group,
-        loading: true,
-        error: false,
-        unavailable: false,
-      }));
-      try {
-        let items: MentionItem[],
-          partial = false;
-        if (kind === "agent") {
-          const readAgents = async (localOnly: boolean) => {
-            const result = agentDiscoverySchema.parse(
-              await invoke("cmd_agent_discovery", { localOnly }),
-            );
-            if (
-              result.authGeneration !== network.authGeneration ||
-              result.principalId !== network.principalId ||
-              result.networkId !== network.networkId
-            )
-              throw new Error("PICKER_ACCOUNT_CHANGED");
-            return result;
-          };
-          // Stage local identities immediately, independently of the cloud read.
-          // They stay behind the initial presentation barrier until it settles.
-          const local = await readAgents(true);
-          update(requestScope, requestGeneration, kind, (group) => ({
-            ...group,
-            items: filterMentionAgents(local.items, query).map((agent) => ({
-              kind: "agent",
-              key: `agent:${agent.selector}`,
-              value: {
-                agent,
-                authGeneration: local.authGeneration,
-                principalId: local.principalId,
-                networkId: local.networkId,
-              },
-            })),
-            partial: !local.complete,
-          }));
-          const result = local.complete ? local : await readAgents(false);
-          partial = !result.complete;
-          items = filterMentionAgents(result.items, query).map((agent) => ({
-            kind: "agent",
-            key: `agent:${agent.selector}`,
-            value: {
-              agent,
-              authGeneration: discoveryContext(result, agent)!.authGeneration,
-              principalId: discoveryContext(result, agent)!.principalId,
-              networkId: discoveryContext(result, agent)!.networkId,
-            },
-          }));
-        } else {
-          items = sessionMentionPicks(
-            await getSessions(),
+
+  const invalidateGeneration = useCallback(() => {
+    generation.current += 1;
+  }, []);
+
+  useEffect(() => {
+    const current = ++generation.current;
+    pendingLoad.current = false;
+    if (!open) {
+      setTeamSelection(null);
+      setItemSelection(null);
+      setPaneState({ scope: "", pane: "agents" });
+      setLoadState({ scope: "", sessions: [], loading: false, error: false });
+      return;
+    }
+    setTeamSelection(null);
+    setItemSelection(null);
+    setPaneState({ scope: fetchScope, pane: "agents" });
+    void loadSessions(fetchScope, current);
+    return () => {
+      invalidateGeneration();
+    };
+  }, [open, fetchScope, loadSessions, invalidateGeneration]);
+
+  const loading = open && (loadState.scope !== fetchScope || loadState.loading);
+  const error = !loading && loadState.scope === fetchScope && loadState.error;
+  const rawSessions = useMemo(
+    () => (loadState.scope === fetchScope ? loadState.sessions : []),
+    [loadState.scope, loadState.sessions, fetchScope],
+  );
+
+  const teamGroups = useMemo(
+    () =>
+      loading || error
+        ? []
+        : buildMentionTeamGroups(
+            rawSessions,
+            workspace,
+            currentSessionId,
+            workspaces,
+          ),
+    [loading, error, rawSessions, workspace, currentSessionId, workspaces],
+  );
+
+  const searchItems = useMemo(
+    () =>
+      loading || error || !isSearching
+        ? []
+        : buildFilteredSessionPicks(
+            rawSessions,
             query,
             workspace,
             currentSessionId,
-            workspacesRef.current,
-          ).map((value) => ({
-            kind: "session",
-            key: `session:${value.id}`,
-            value,
-          }));
-        }
-        update(requestScope, requestGeneration, kind, (group) => {
-          const merged = cursor ? [...group.items, ...items] : items;
-          if (new Set(merged.map((item) => item.key)).size !== merged.length)
-            return { ...group, loading: false, error: true };
-          return {
-            ...group,
-            items: merged,
-            visibleCount: revealMore
-              ? group.visibleCount + 5
-              : group.visibleCount,
-            unavailable: false,
-            cursor: null,
-            partial,
-            loading: false,
-            error: false,
-          };
-        });
-      } catch {
-        update(requestScope, requestGeneration, kind, (group) => ({
-          ...group,
-          loading: false,
-          error: true,
-        }));
-      } finally {
-        pendingLoads.current.delete(loadKey);
-      }
-    },
+            workspaces,
+          ),
     [
-      network.authGeneration,
-      network.principalId,
-      network.networkId,
+      loading,
+      error,
+      isSearching,
+      rawSessions,
       query,
-      update,
       workspace,
       currentSessionId,
+      workspaces,
     ],
   );
-  const invalidate = useCallback(() => {
-    ++generation.current;
-  }, []);
-  useEffect(() => {
-    const current = ++generation.current;
-    if (!open) {
-      setSelection(null);
-      setState({ scope: "", groups: kinds.map(empty), ready: false });
-      return;
-    }
-    setState({ scope, groups: kinds.map(empty), ready: false });
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(
-      () => {
-        deadline = setTimeout(() => {
-          if (generation.current !== current || scopeRef.current !== scope)
-            return;
-          // Freeze this first page: late completions cannot insert above the rows
-          // the user is now navigating. A retry gets the new request generation.
-          invalidate();
-          setState((previous) =>
-            previous.scope !== scope
-              ? previous
-              : {
-                  ...previous,
-                  ready: true,
-                  groups: previous.groups.map((group) =>
-                    !group.loading
-                      ? group
-                      : {
-                          ...group,
-                          loading: false,
-                          partial:
-                            group.kind === "agent" && group.items.length > 0,
-                          error:
-                            group.kind !== "agent" || group.items.length === 0,
-                        },
-                  ),
-                },
-          );
-        }, 2000);
-        void Promise.all(
-          kinds.map((kind) => load(kind, null, scope, current)),
-        ).then(() => clearTimeout(deadline));
-      },
-      query ? 150 : 0,
-    );
-    return () => {
-      clearTimeout(timer);
-      clearTimeout(deadline);
-      invalidate();
-    };
-  }, [open, scope, load, query, kinds, invalidate]);
-  const loading = state.scope !== scope || !state.ready;
-  const hasNoMatches =
-    !loading &&
-    query.trim().length > 0 &&
-    groups.every(
-      (group) =>
-        !group.items.length &&
-        !group.loading &&
-        !group.error &&
-        !group.partial &&
-        !group.unavailable,
-    );
-  const allOptions = useMemo(
-    () => (loading ? [] : groups.flatMap(options)),
-    [groups, loading],
-  );
-  const selectedKey =
-    selection?.scope === scope &&
-    allOptions.some((item) => item.key === selection.key)
-      ? selection.key
-      : allOptions[0]?.key;
-  useEffect(() => {
+
+  const activeTeamKey = useMemo(() => {
+    if (teamGroups.length === 0) return undefined;
     if (
-      selectedKey &&
-      (selection?.scope !== scope || selection.key !== selectedKey)
-    )
-      setSelection({ scope, key: selectedKey });
-  }, [scope, selectedKey, selection]);
-  const select = (key: string) => setSelection({ scope, key });
-  const move = (direction: number) => {
-    const index = allOptions.findIndex((item) => item.key === selectedKey);
-    const item =
-      allOptions[
-        Math.min(allOptions.length - 1, Math.max(0, index + direction))
-      ];
-    if (item) select(item.key);
-  };
-  const activateControl = (option: Exclude<MentionOption, MentionItem>) => {
-    const group = groups.find((value) => value.kind === option.group)!;
-    if (group.loading) return;
-    if (option.kind === "collapse") {
-      update(scope, generation.current, option.group, (value) => ({
-        ...value,
-        visibleCount: 5,
-      }));
-      select(group.items[0]?.key ?? `${group.kind}:expand`);
-    } else if (option.kind === "expand") {
-      if (group.items.length > group.visibleCount) {
-        update(scope, generation.current, option.group, (value) => ({
-          ...value,
-          visibleCount: value.visibleCount + 5,
-        }));
-      } else if (group.cursor) {
-        void load(option.group, group.cursor, scope, generation.current, true);
-      }
-    } else if (option.kind === "retry") {
-      void load(
-        option.group,
-        group.items.length ? group.cursor : null,
-        scope,
-        generation.current,
-        Boolean(group.cursor) && group.visibleCount >= group.items.length,
-      );
+      teamSelection?.scope === fetchScope &&
+      teamGroups.some((team) => team.key === teamSelection.key)
+    ) {
+      return teamSelection.key;
     }
-  };
+    return teamGroups[0]?.key;
+  }, [teamGroups, teamSelection, fetchScope]);
+
+  const activeTeam = useMemo(
+    () => teamGroups.find((team) => team.key === activeTeamKey) ?? teamGroups[0] ?? null,
+    [teamGroups, activeTeamKey],
+  );
+
+  const visibleSessions = useMemo(
+    () => (isSearching ? searchItems : (activeTeam?.sessions ?? [])),
+    [isSearching, searchItems, activeTeam],
+  );
+
+  const allOptions = useMemo<MentionOption[]>(() => {
+    if (loading) return [];
+    if (error) return [{ kind: "retry", key: "session:retry" }];
+    return visibleSessions.map((value) => ({
+      kind: "session",
+      key: `session:${value.id}`,
+      value,
+    }));
+  }, [loading, error, visibleSessions]);
+
+  const activePane: MentionPane =
+    isSearching || loading || error || teamGroups.length === 0
+      ? "agents"
+      : paneState.scope === fetchScope
+        ? paneState.pane
+        : "agents";
+
+  const selectedKey =
+    itemSelection?.scope === selectionScope &&
+    allOptions.some((item) => item.key === itemSelection.key)
+      ? itemSelection.key
+      : allOptions[0]?.key;
+
+  const hasNoMatches = !loading && !error && isSearching && searchItems.length === 0;
+
+  const select = useCallback(
+    (key: string) => {
+      setItemSelection({ scope: selectionScope, key });
+      setPaneState({ scope: fetchScope, pane: "agents" });
+    },
+    [fetchScope, selectionScope],
+  );
+
+  const selectTeam = useCallback(
+    (teamKey: string, focusPane: MentionPane = "agents") => {
+      setTeamSelection({ scope: fetchScope, key: teamKey });
+      const targetTeam = teamGroups.find((team) => team.key === teamKey);
+      const firstSession = targetTeam?.sessions[0];
+      if (firstSession) {
+        setItemSelection({
+          scope: selectionScope,
+          key: `session:${firstSession.id}`,
+        });
+      } else {
+        setItemSelection(null);
+      }
+      setPaneState({ scope: fetchScope, pane: focusPane });
+    },
+    [fetchScope, selectionScope, teamGroups],
+  );
+
+  const switchPane = useCallback(
+    (pane: MentionPane) => {
+      if (isSearching || loading || error || teamGroups.length === 0) return;
+      setPaneState({ scope: fetchScope, pane });
+    },
+    [error, fetchScope, isSearching, loading, teamGroups.length],
+  );
+
+  const move = useCallback(
+    (direction: number) => {
+      if (!isSearching && activePane === "teams" && teamGroups.length > 0) {
+        const currentIdx = teamGroups.findIndex((team) => team.key === activeTeamKey);
+        const nextIdx = Math.min(
+          teamGroups.length - 1,
+          Math.max(0, (currentIdx < 0 ? 0 : currentIdx) + direction),
+        );
+        const nextTeam = teamGroups[nextIdx];
+        if (nextTeam) selectTeam(nextTeam.key, "teams");
+        return;
+      }
+      if (allOptions.length === 0) return;
+      const index = allOptions.findIndex((item) => item.key === selectedKey);
+      const next =
+        allOptions[
+          Math.min(allOptions.length - 1, Math.max(0, (index < 0 ? 0 : index) + direction))
+        ];
+      if (next) setItemSelection({ scope: selectionScope, key: next.key });
+    },
+    [
+      activePane,
+      activeTeamKey,
+      allOptions,
+      isSearching,
+      selectTeam,
+      selectedKey,
+      selectionScope,
+      teamGroups,
+    ],
+  );
+
+  const retry = useCallback(() => {
+    if (!open || loading) return;
+    const nextGen = ++generation.current;
+    pendingLoad.current = false;
+    void loadSessions(fetchScope, nextGen);
+  }, [fetchScope, loadSessions, loading, open]);
+
+  const activateControl = useCallback(
+    (option: Extract<MentionOption, { kind: "retry" }>) => {
+      if (option.kind === "retry") retry();
+    },
+    [retry],
+  );
+
   return {
-    groups,
+    isSearching,
     loading,
+    error,
     hasNoMatches,
+    teamGroups,
+    activeTeamKey,
+    activeTeam,
+    activePane,
     allOptions,
     selectedKey,
     select,
+    selectTeam,
+    switchPane,
     move,
+    retry,
     activateControl,
-    options,
   };
 }

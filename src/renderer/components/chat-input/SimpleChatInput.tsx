@@ -1,4 +1,4 @@
-import { agentMentionToken, activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
+import { activeAgentSnapshots, type AgentMentionSnapshot, type QueryMentionContext } from '../../../shared/agentMentions';
 import { sessionMentionToken } from '../../../shared/sessionMentions';
 import { isRuntimeBackedProvider } from '../../../shared/providerExecution';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -451,6 +451,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       path: project.path,
       name: (project.displayName || project.name || '').trim() || project.path,
       agentId: agentIdByProjectId.get(project.id) ?? project.agentId,
+      icon: project.icon,
       archived: isProjectArchived(project),
       visible: isProjectVisibleToUser(project),
     }));
@@ -674,18 +675,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     fileSearchQuery.trim().length >= MENTION_NO_MATCH_AUTO_HIDE_LENGTH;
   const mentionPopoverOpen = showFileSearch && !mentionAutoHidden;
   const chooseMention = (option: MentionOption) => {
-    if (option.kind !== 'agent' && option.kind !== 'session') {
+    if (option.kind !== 'session') {
       mentionPicker.activateControl(option);
       return;
     }
     const text = inputValueRef.current;
     const end = textareaRef.current?.selectionStart ?? (atPosition ?? 0) + 1 + fileSearchQuery.length;
     if (atPosition === null || text[atPosition] !== '@' || end < atPosition + 1) return;
-    const token = option.kind === 'agent'
-      ? agentMentionToken(option.value.agent.selector)
-      : sessionMentionToken(option.value.id);
+    const token = sessionMentionToken(option.value.id);
     const next = `${text.slice(0, atPosition)}${token} ${text.slice(end)}`;
-    if (option.kind === 'agent') setAgentMentions(previous => [...previous.filter(item => item.agent.selector !== option.value.agent.selector), option.value]);
     setInputValue(next); setShowFileSearch(false); setAtPosition(null);
     const caret = atPosition + token.length + 1;
     requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret, caret); });
@@ -1421,14 +1419,30 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
       if (event.key === 'Escape') {
         event.preventDefault(); setShowFileSearch(false); setAtPosition(null); textareaRef.current?.focus(); return;
       }
-      if (mentionPicker.allOptions.length > 0) {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const canSwitchPane = !mentionPicker.isSearching && mentionPicker.teamGroups.length > 0;
+      if (canSwitchPane && event.key === 'ArrowLeft' && mentionPicker.activePane === 'agents') {
+        event.preventDefault(); mentionPicker.switchPane('teams'); return;
+      }
+      if (canSwitchPane && event.key === 'ArrowRight' && mentionPicker.activePane === 'teams') {
+        event.preventDefault(); mentionPicker.switchPane('agents'); return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (mentionPicker.activePane === 'teams' && mentionPicker.teamGroups.length > 0) {
           event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
         }
-        if (event.key === 'Enter' || event.key === 'Tab') {
+        if (mentionPicker.allOptions.length > 0) {
+          event.preventDefault(); mentionPicker.move(event.key === 'ArrowDown' ? 1 : -1); return;
+        }
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        if (mentionPicker.allOptions.length > 0) {
           event.preventDefault(); event.stopPropagation();
-          const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey);
+          const option = mentionPicker.allOptions.find(item => item.key === mentionPicker.selectedKey) ?? mentionPicker.allOptions[0];
           if (option) chooseMention(option);
+          return;
+        }
+        if (mentionPicker.activePane === 'teams') {
+          event.preventDefault();
           return;
         }
       }
@@ -1732,9 +1746,8 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
 
             <Popover open={mentionPopoverOpen} onClose={() => { setShowFileSearch(false); setAtPosition(null); }} anchorRef={textareaWrapperRef}
               placement="top-start" offset={8} closeOnEscape={false}
-              style={{ boxShadow: 'var(--shadow-md)' }}
-              maxHeight="min(32rem, 65vh)" viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
-              className="flex w-[25.5rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden">
+              maxHeight="min(22rem, 65vh)" viewportPadding={{ top: 52, bottom: 8, left: 8, right: 8 }}
+              unstyled>
               <MentionPicker localWorkspaceIcons={localWorkspaceIcons} picker={mentionPicker} query={fileSearchQuery} onChoose={chooseMention} onKeyDown={handleKeyDown} />
             </Popover>
 

@@ -132,25 +132,15 @@
     "undoReferenceOnly": "已移除引用，但文件删除失败",
     "mention": {
       "workspaceFiles": "项目文件",
-      "filePlaceholder": "搜索智能体或任务…",
+      "filePlaceholder": "搜索智能体…",
       "searching": "搜索中...",
-      "group": {
-        "agent": "Agent",
-        "session": "任务"
-      },
+      "teams": "团队",
+      "agents": "智能体",
+      "emptyAgents": "暂无智能体",
       "results": "提及选项",
-      "local": "本机",
-      "expand": "展开更多",
-      "collapse": "收起",
-      "more": "加载更多",
       "retry": "重试",
       "noMatches": "没有匹配结果",
-      "empty": "暂无内容",
-      "failed": "暂时无法加载",
-      "unavailable": "当前场景不可用",
-      "networkPartial": "网络 Agent 列表尚未完整加载",
-      "partial": "仅展示部分结果，请缩小搜索范围",
-      "sameWorkspace": "本工作区"
+      "failed": "暂时无法加载"
     },
     "antigravityPermissionModes": {
       "accept-edits": {

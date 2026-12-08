@@ -31,15 +31,22 @@ vi.mock('@/components/chat-input/hooks/useMentionPicker', async (importOriginal)
   return {
     ...actual,
     useMentionPicker: () => ({
-      groups: [],
+      isSearching: false,
       loading: false,
+      error: false,
       hasNoMatches: false,
+      teamGroups: [],
+      activeTeamKey: undefined,
+      activeTeam: null,
+      activePane: 'agents' as const,
       allOptions: [],
       selectedKey: undefined,
       select: vi.fn(),
+      selectTeam: vi.fn(),
+      switchPane: vi.fn(),
       move: vi.fn(),
+      retry: vi.fn(),
       activateControl: vi.fn(),
-      options: () => [],
     }),
   };
 });
