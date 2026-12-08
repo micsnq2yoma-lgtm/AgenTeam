@@ -1616,20 +1616,12 @@ code {
 }
 
 /* ==========================================================================
-   Global Sidebar Footer · Dynamic Island (Account Scroll + Plugin Stack)
+   Global Sidebar Footer · Flush Controls (Account Scroll + Expanded Plugins)
    ========================================================================== */
 .sidebar-dynamic-island {
-  background: var(--paper-elevated);
-  border: 1px solid var(--line);
-  box-shadow:
-    0 4px 14px color-mix(in srgb, var(--ink) 6%, transparent),
-    0 1px 2px color-mix(in srgb, var(--ink) 3%, transparent);
-  transition: box-shadow 0.25s ease, border-color 0.25s ease;
-}
-
-.sidebar-dynamic-island:hover {
-  border-color: var(--line-strong);
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 9%, transparent);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .sidebar-island-account {
@@ -1684,18 +1676,8 @@ code {
   color: var(--ink);
 }
 
-.sidebar-island-plugins:hover,
-.sidebar-island-plugins:focus-visible {
-  gap: 10px;
-}
-
 .sidebar-island-plugin-stack {
   transition: width 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.sidebar-island-plugins:hover .sidebar-island-plugin-stack,
-.sidebar-island-plugins:focus-visible .sidebar-island-plugin-stack {
-  width: 68px;
 }
 
 .sidebar-island-plugin-tile {
@@ -1719,42 +1701,53 @@ code {
     box-shadow 0.25s ease;
 }
 
+/* Expanded side-by-side layout by default (no overlap) */
 .sidebar-island-tile-feishu {
   left: 0;
-  transform: rotate(-7deg) translateY(0);
+  transform: rotate(0deg) translateY(0);
 }
 
 .sidebar-island-tile-notion {
-  left: 7px;
+  left: 24px;
   transform: rotate(0deg) translateY(0);
 }
 
 .sidebar-island-tile-github {
-  left: 14px;
-  transform: rotate(7deg) translateY(1px);
+  left: 48px;
+  transform: rotate(0deg) translateY(0);
 }
 
 .sidebar-island-plugins:hover .sidebar-island-tile-feishu,
-.sidebar-island-plugins:focus-visible .sidebar-island-tile-feishu {
-  left: 0;
-  transform: rotate(0deg) translateY(-1px);
-}
-
+.sidebar-island-plugins:focus-visible .sidebar-island-tile-feishu,
 .sidebar-island-plugins:hover .sidebar-island-tile-notion,
-.sidebar-island-plugins:focus-visible .sidebar-island-tile-notion {
-  left: 24px;
-  transform: rotate(0deg) translateY(-1px);
-}
-
+.sidebar-island-plugins:focus-visible .sidebar-island-tile-notion,
 .sidebar-island-plugins:hover .sidebar-island-tile-github,
 .sidebar-island-plugins:focus-visible .sidebar-island-tile-github {
-  left: 48px;
   transform: rotate(0deg) translateY(-1px);
 }
 
 .sidebar-island-plugin-label {
   max-width: 56px;
   transition: max-width 0.3s ease, opacity 0.2s ease;
+}
+
+/* Gracefully compact plugin spacing while the account pill scroll-expands */
+.sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-plugin-stack,
+.sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-plugin-stack,
+.sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-plugin-stack {
+  width: 52px;
+}
+
+.sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-tile-notion,
+.sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-tile-notion,
+.sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-tile-notion {
+  left: 16px;
+}
+
+.sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-tile-github,
+.sidebar-dynamic-island:has(.sidebar-island-account:focus-visible) .sidebar-island-tile-github,
+.sidebar-dynamic-island:has(.sidebar-island-account[data-island-open='true']) .sidebar-island-tile-github {
+  left: 32px;
 }
 
 .sidebar-dynamic-island:has(.sidebar-island-account:hover) .sidebar-island-plugin-label,

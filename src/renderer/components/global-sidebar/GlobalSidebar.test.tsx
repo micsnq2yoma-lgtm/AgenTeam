@@ -2446,7 +2446,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     const toolbarButtons = footer.querySelectorAll('[data-global-sidebar-footer-button]');
 
     expect(island).not.toBeNull();
-    expect(island).toHaveClass('sidebar-dynamic-island', 'h-11', 'rounded-full');
+    expect(island).toHaveClass('sidebar-dynamic-island', 'h-9');
+    expect(island).not.toHaveClass('rounded-full', 'p-1', 'h-11');
     expect(toolbarButtons).toHaveLength(3);
     for (const button of [accountBtn, pluginsBtn, settingsBtn]) {
       expect(button).toHaveAttribute('data-global-sidebar-footer-button');
@@ -2461,11 +2462,14 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     expect(scrollLabel).toHaveClass('sidebar-island-account-label');
     expect(scrollLabel).toHaveTextContent(String(i18n.t('settings:account.signIn')));
 
-    // Center (Plugins): Feishu (z-30) > Notion (z-20) > GitHub (z-10) staggered official icon stack + label.
+    // Center (Plugins): Feishu / Notion / GitHub official icons expanded side-by-side by default + label.
     expect(pluginsBtn).toHaveClass('sidebar-island-plugins', 'flex-1', 'min-w-0', 'justify-center');
     expect(pluginsBtn).toHaveTextContent('插件');
     const stack = pluginsBtn.querySelector('[data-sidebar-plugin-icon-stack]') as HTMLElement;
     expect(stack).not.toBeNull();
+    expect(stack).toHaveAttribute('data-plugin-stack-expanded', 'true');
+    expect(stack).toHaveClass('w-[68px]');
+    expect(stack).not.toHaveClass('w-[34px]');
     const tiles = [...stack.querySelectorAll<HTMLElement>('[data-plugin-stack-tile]')];
     expect(tiles.map((tile) => tile.getAttribute('data-plugin-stack-tile'))).toEqual(['feishu', 'notion', 'github']);
     expect(tiles[0]).toHaveClass('z-30', 'sidebar-island-tile-feishu');
