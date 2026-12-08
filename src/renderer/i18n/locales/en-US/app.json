@@ -339,13 +339,18 @@
       "sentAt": "Sent to {{channel}} · {{time}}",
       "failed": "Failed to send to {{channel}}",
       "failedWithReason": "Failed to send to {{channel}}: {{reason}}",
+      "staleTimeout": "Delivery timed out",
+      "channelWithName": "{{platform}} ({{name}})",
       "retry": "Retry delivery",
       "platforms": {
         "weixin": "WeChat",
+        "wecom": "WeCom",
         "feishu": "Feishu",
         "lark": "Lark",
         "telegram": "Telegram",
         "dingtalk": "DingTalk",
+        "qqbot": "QQ",
+        "discord": "Discord",
         "unknown": "IM"
       }
     }
