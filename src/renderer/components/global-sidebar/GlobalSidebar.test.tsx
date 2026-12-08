@@ -128,15 +128,45 @@ vi.mock('@/api/sessionClient', async (importOriginal) => {
 vi.mock('@/components/launcher', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/launcher')>()),
   // The panel has its own suite; here only its contract with the sidebar matters.
-  NewAgentPanel: ({ onCreated, onClose }: { onCreated: (project: { id: string; name: string; path: string }) => void; onClose: () => void }) => (
-    <button
-      type="button"
-      data-testid="fake-new-agent-panel"
-      onClick={() => {
-        onCreated({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
-        onClose();
-      }}
-    />
+  NewAgentPanel: ({
+    onCreated,
+    onClose,
+  }: {
+    onCreated: (
+      project: { id: string; name: string; path: string },
+      meta?: { leadSession?: { id: string; agentDir: string; title: string; createdAt: string; lastActiveAt: string } | null },
+    ) => void;
+    onClose: () => void;
+  }) => (
+    <>
+      <button
+        type="button"
+        data-testid="fake-new-agent-panel"
+        onClick={() => {
+          onCreated({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+          onClose();
+        }}
+      />
+      <button
+        type="button"
+        data-testid="fake-new-agent-panel-template"
+        onClick={() => {
+          onCreated(
+            { id: 'project-1', name: 'Project one', path: '/work/project-one' },
+            {
+              leadSession: {
+                id: 'lead-session-1',
+                agentDir: '/work/project-one',
+                title: '项目负责人',
+                createdAt: '2026-12-08T03:00:00.000Z',
+                lastActiveAt: '2026-12-08T03:00:00.000Z',
+              },
+            },
+          );
+          onClose();
+        }}
+      />
+    </>
   ),
 }));
 
@@ -566,6 +596,28 @@ describe('GlobalSidebar rail flyout', () => {
       vi.advanceTimersByTime(1600);
     });
     expect(row).not.toHaveAttribute('data-recently-created');
+  });
+
+  it('opens the lead employee session immediately when a team is created from a template', () => {
+    mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
+    const onOpenSession = vi.fn().mockResolvedValue(true);
+    const onNewAgentPanelOpenChange = vi.fn();
+    renderSidebar({ newAgentPanelOpen: true, onNewAgentPanelOpenChange, onOpenSession });
+
+    fireEvent.click(screen.getByTestId('fake-new-agent-panel-template'));
+
+    expect(onOpenSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'lead-session-1',
+        agentDir: '/work/project-one',
+        title: '项目负责人',
+      }),
+      expect.objectContaining({
+        id: 'project-1',
+        path: '/work/project-one',
+      }),
+    );
+    expect(onNewAgentPanelOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('still shows the search trigger outside the desktop app, disabled', () => {

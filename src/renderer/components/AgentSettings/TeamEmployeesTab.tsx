@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { updateSession } from '@/api/sessionClient';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import { CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, TeamIcon, TrashIcon } from '@/components/icons';
@@ -13,6 +14,9 @@ import {
   type EmployeeDefaultTarget,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
+import type { TemplatePermissionMode } from '@/features/team-templates/builtinTemplates';
+import { provisionEmployeeSession } from '@/features/team-templates/templateProvisioner';
+import { actions as taskCenterActions } from '@/hooks/taskCenterStore';
 import { useConfig } from '@/hooks/useConfig';
 import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useRuntimeDetections } from '@/hooks/useRuntimeDetections';
@@ -88,6 +92,21 @@ const EFFORT_OPTIONS = [
 const CLAUDE_CODE_SUGGESTIONS = CC_MODELS
   .filter((item) => item.value.trim().length > 0)
   .map((item) => ({ value: item.value, label: item.displayName || item.value }));
+
+function mapFormPermissionToTemplateMode(permissionMode: string): TemplatePermissionMode | undefined {
+  switch (permissionMode) {
+    case 'plan':
+      return 'plan';
+    case 'auto':
+      return 'ask';
+    case 'smartAuto':
+      return 'auto';
+    case 'fullAgency':
+      return 'full_access';
+    default:
+      return undefined;
+  }
+}
 
 function buildDefaultTarget(form: EmployeeFormState): EmployeeDefaultTarget | undefined {
   const target: EmployeeDefaultTarget = {};
@@ -205,17 +224,36 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
           defaultTarget: defaultTarget ?? null,
           permissionMode: form.permissionMode || null,
         });
+        if (updated.activeSessionId) {
+          void updateSession(updated.activeSessionId, {
+            title: trimmedName,
+            titleSource: 'user',
+          })
+            .then(() => taskCenterActions.refreshSessions())
+            .catch(() => {});
+        }
         if (!isMountedRef.current) return;
         setEmployees((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
         toastRef.current.success(tRef.current('agentSettings.employees.updated'));
       } else {
+        const session = await provisionEmployeeSession({
+          agentDir,
+          name: trimmedName,
+          runtime: form.runtime,
+          providerId: form.providerId,
+          model: form.model,
+          reasoningEffort: form.reasoningEffort,
+          permissionMode: mapFormPermissionToTemplateMode(form.permissionMode),
+        });
         const created = await createEmployee({
           teamAgentId,
           name: trimmedName,
           ...(form.roleTitle.trim() ? { roleTitle: form.roleTitle.trim() } : {}),
           ...(defaultTarget ? { defaultTarget } : {}),
           ...(form.permissionMode ? { permissionMode: form.permissionMode } : {}),
+          activeSessionId: session.id,
         });
+        taskCenterActions.refreshSessions();
         if (!isMountedRef.current) return;
         setEmployees((prev) => [...prev, created]);
         toastRef.current.success(tRef.current('agentSettings.employees.created'));
@@ -229,7 +267,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
     } finally {
       if (isMountedRef.current) setSaving(false);
     }
-  }, [form, saving, teamAgentId]);
+  }, [agentDir, form, saving, teamAgentId]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;

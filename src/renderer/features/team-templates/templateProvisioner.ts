@@ -12,6 +12,11 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import {
+  createSession,
+  updateSession,
+  type SessionMetadata,
+} from '@/api/sessionClient';
+import {
   channelHasCredentials,
   reconcilePersistedAgentWorkspaceIdentities,
 } from '@/config/services/agentConfigService';
@@ -30,6 +35,7 @@ import {
   type Project,
   type WorkspaceTemplateAgentDefaults,
 } from '@/config/types';
+import { actions as taskCenterActions } from '@/hooks/taskCenterStore';
 import { resolveChannelDisplayName } from '@/utils/channelDisplayName';
 import { isBrowserDevMode } from '@/utils/browserMock';
 import {
@@ -37,8 +43,16 @@ import {
   CLAUDE_CODE_CLI_PROVIDER_ID,
   SYSTEM_CODEX_PROVIDER_ID,
 } from '../../../shared/executionTarget';
+import {
+  isPermissionModeForRuntimeIdentity,
+  type RuntimeBackedProviderIdentity,
+} from '../../../shared/providerExecution';
 import type { ChannelConfig, ChannelType } from '../../../shared/types/agent';
-import { ANTIGRAVITY_FULL_ACCESS, type RuntimeType } from '../../../shared/types/runtime';
+import {
+  ANTIGRAVITY_FULL_ACCESS,
+  type RuntimeSource,
+  type RuntimeType,
+} from '../../../shared/types/runtime';
 import {
   buildTeamMdWithWorkDir,
   mapTemplatePermissionToEmployeeMode,
@@ -193,6 +207,7 @@ export async function writeWorkspaceTextFile(
 function runtimePermissionForTemplate(
   mode: TemplatePermissionMode,
   runtime: RuntimeType,
+  runtimeSource?: RuntimeSource,
 ): string {
   switch (runtime) {
     case 'antigravity':
@@ -220,8 +235,20 @@ function runtimePermissionForTemplate(
       }
       break;
     case 'codex':
+      if (runtimeSource === 'managed-provider') {
+        switch (mode) {
+          case 'plan':
+            return 'suggest';
+          case 'ask':
+          case 'auto':
+            return 'auto-edit';
+          case 'full_access':
+            return 'no-restrictions';
+        }
+      }
       switch (mode) {
         case 'plan':
+          return 'suggest';
         case 'ask':
           return 'auto-edit';
         case 'auto':
@@ -242,6 +269,97 @@ function runtimePermissionForTemplate(
           return 'fullAgency';
       }
   }
+}
+
+export interface ProvisionEmployeeSessionInput {
+  agentDir: string;
+  name: string;
+  runtime?: string;
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: TemplatePermissionMode;
+  pin?: boolean;
+}
+
+/**
+ * Create a real persisted SessionMetadata for an employee (with its configured
+ * runtime/provider/model/reasoningEffort/permissionMode, user-authored title,
+ * and optional sidebar pin) so sidebar / TeamOffice immediately display it and
+ * `EmployeeRecord.activeSessionId` binds 1:1 to a real session.
+ */
+export async function provisionEmployeeSession(
+  input: ProvisionEmployeeSessionInput,
+): Promise<SessionMetadata> {
+  const agentDir = input.agentDir;
+  const trimmedName = input.name.trim();
+  const rawRuntime = input.runtime?.trim() ?? '';
+  const rawProviderId = input.providerId?.trim() ?? '';
+  const model = input.model?.trim() ?? '';
+  const reasoningEffort = input.reasoningEffort?.trim() ?? '';
+
+  let sessionRuntime: RuntimeType | undefined;
+  let runtimeSource: RuntimeSource | undefined;
+  let providerId: string | undefined;
+  let providerExecutionIdentity: RuntimeBackedProviderIdentity | undefined;
+
+  if (rawRuntime === 'antigravity' || rawProviderId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+    sessionRuntime = 'antigravity';
+    runtimeSource = 'system-cli';
+  } else if (rawRuntime === 'claude-code' || rawProviderId === CLAUDE_CODE_CLI_PROVIDER_ID) {
+    sessionRuntime = 'claude-code';
+    runtimeSource = 'system-cli';
+  } else if (rawProviderId === CODEX_SUBSCRIPTION_PROVIDER_ID) {
+    if (model) {
+      sessionRuntime = 'codex';
+      runtimeSource = 'managed-provider';
+      providerId = CODEX_SUBSCRIPTION_PROVIDER_ID;
+      providerExecutionIdentity = {
+        kind: 'runtime-backed-provider',
+        providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+        runtime: 'codex',
+        runtimeSource: 'managed-provider',
+        model,
+      };
+    }
+  } else if (rawRuntime === 'codex' || rawProviderId === SYSTEM_CODEX_PROVIDER_ID) {
+    sessionRuntime = 'codex';
+    runtimeSource = 'system-cli';
+  } else if (rawRuntime === 'builtin' || rawProviderId || model) {
+    sessionRuntime = 'builtin';
+    if (rawProviderId) providerId = rawProviderId;
+  }
+
+  let resolvedPermissionMode: string | undefined;
+  if (input.permissionMode && sessionRuntime) {
+    const candidate = runtimePermissionForTemplate(input.permissionMode, sessionRuntime, runtimeSource);
+    if (isPermissionModeForRuntimeIdentity(candidate, sessionRuntime, runtimeSource)) {
+      resolvedPermissionMode = candidate;
+    }
+  }
+
+  const created = await createSession(agentDir, sessionRuntime, {
+    ...(runtimeSource ? { runtimeSource } : {}),
+    ...(providerExecutionIdentity ? { providerExecutionIdentity } : {}),
+    ...(providerId ? { providerId } : {}),
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(resolvedPermissionMode ? { permissionMode: resolvedPermissionMode } : {}),
+    origin: { kind: 'desktop', surface: 'agent_setup' },
+  });
+
+  const patched = await updateSession(created.id, {
+    title: trimmedName,
+    titleSource: 'user',
+    ...(input.pin ? { pinned: true } : {}),
+  });
+
+  return patched ?? {
+    ...created,
+    title: trimmedName,
+    titleSource: 'user',
+    ...(input.pin ? { pinnedAt: new Date().toISOString() } : {}),
+  };
 }
 
 export function buildTemplateTeamAgentDefaults(
@@ -428,7 +546,9 @@ export interface ProvisionTeamFromTemplateResult {
   project: Project;
   teamAgentId: string;
   employees: EmployeeRecord[];
+  sessions: SessionMetadata[];
   leadEmployee: EmployeeRecord | null;
+  leadSession: SessionMetadata | null;
   boundChannel: ChannelConfig | null;
 }
 
@@ -501,31 +621,56 @@ export async function provisionTeamFromTemplate(
     await writeWorkspaceTextFile(destPath, relativePath, fileContent);
   }
 
-  // 3. Create every configured EmployeeRecord and write its L2 IDENTITY.md.
+  // 3. Create a real persisted SessionMetadata + EmployeeRecord (1:1 bound via activeSessionId)
+  //    and write each member's isolated L2 IDENTITY.md.
   const employees: EmployeeRecord[] = [];
+  const sessions: SessionMetadata[] = [];
   let leadEmployee: EmployeeRecord | null = null;
-  for (const member of members) {
+  let leadSession: SessionMetadata | null = null;
+
+  const validMembers = members.filter((member) => member.name.trim().length > 0);
+  const designatedLeadIndex = validMembers.findIndex(
+    (member) => member.imDefaultReceiver || member.roleKind === 'lead',
+  );
+  const leadIndex = designatedLeadIndex >= 0 ? designatedLeadIndex : 0;
+
+  for (let index = 0; index < validMembers.length; index += 1) {
+    const member = validMembers[index];
     const trimmedName = member.name.trim();
-    if (!trimmedName) continue;
+    const isLead = index === leadIndex;
     const defaultTarget = buildEmployeeDefaultTarget(member);
+
+    const session = await provisionEmployeeSession({
+      agentDir: destPath,
+      name: trimmedName,
+      runtime: member.runtime,
+      providerId: member.providerId,
+      model: member.model,
+      reasoningEffort: member.reasoningEffort,
+      permissionMode: member.permissionMode,
+      pin: isLead,
+    });
+    sessions.push(session);
+
     const created = await createEmployee({
       teamAgentId,
       name: trimmedName,
       ...(member.roleTitle.trim() ? { roleTitle: member.roleTitle.trim() } : {}),
       ...(defaultTarget ? { defaultTarget } : {}),
       permissionMode: mapTemplatePermissionToEmployeeMode(member.permissionMode),
+      activeSessionId: session.id,
     });
     employees.push(created);
-    if (!leadEmployee && (member.imDefaultReceiver || member.roleKind === 'lead')) {
+
+    if (isLead) {
       leadEmployee = created;
+      leadSession = session;
     }
+
     const identityContent = member.identityPrompt.trim();
     if (identityContent) {
       await writeWorkspaceTextFile(destPath, `employees/${created.id}/IDENTITY.md`, `${identityContent}\n`);
     }
-  }
-  if (!leadEmployee && employees.length > 0) {
-    leadEmployee = employees[0];
   }
 
   // 4. Bind selected IM bot channel to the new team's lead employee.
@@ -539,11 +684,19 @@ export async function provisionTeamFromTemplate(
     await refreshConfig?.();
   }
 
+  // 5. Immediately refresh taskCenterStore so GlobalSidebar and TeamOffice
+  //    display the newly created employee sessions without showing an empty team.
+  if (sessions.length > 0) {
+    taskCenterActions.refreshSessions();
+  }
+
   return {
     project,
     teamAgentId,
     employees,
+    sessions,
     leadEmployee,
+    leadSession,
     boundChannel,
   };
 }

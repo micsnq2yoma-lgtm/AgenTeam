@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   createEmployee: vi.fn(),
   updateEmployee: vi.fn(),
   deleteEmployee: vi.fn(),
+  createSession: vi.fn(),
+  updateSession: vi.fn(),
+  refreshSessions: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   invoke: vi.fn(),
@@ -29,6 +32,17 @@ vi.mock('@/config/services/employeeService', () => ({
   createEmployee: (...args: unknown[]) => mocks.createEmployee(...args),
   updateEmployee: (...args: unknown[]) => mocks.updateEmployee(...args),
   deleteEmployee: (...args: unknown[]) => mocks.deleteEmployee(...args),
+}));
+
+vi.mock('@/api/sessionClient', () => ({
+  createSession: (...args: unknown[]) => mocks.createSession(...args),
+  updateSession: (...args: unknown[]) => mocks.updateSession(...args),
+}));
+
+vi.mock('@/hooks/taskCenterStore', () => ({
+  actions: {
+    refreshSessions: () => mocks.refreshSessions(),
+  },
 }));
 
 vi.mock('@/hooks/useConfig', () => ({
@@ -76,6 +90,20 @@ describe('TeamEmployeesTab', () => {
     vi.clearAllMocks();
     await i18n.changeLanguage('zh-CN');
     mocks.listEmployees.mockResolvedValue([...INITIAL_EMPLOYEES]);
+    mocks.createSession.mockImplementation(async (agentDir: string) => ({
+      id: 'sess-created-2',
+      agentDir,
+      title: 'New Chat',
+      createdAt: '2026-12-06T01:00:00Z',
+      lastActiveAt: '2026-12-06T01:00:00Z',
+    }));
+    mocks.updateSession.mockImplementation(async (sessionId: string, patch: Record<string, unknown>) => ({
+      id: sessionId,
+      agentDir: '/Users/boss/.agenteam/projects/AgenTeam',
+      title: String(patch.title ?? 'New Chat'),
+      createdAt: '2026-12-06T01:00:00Z',
+      lastActiveAt: '2026-12-06T01:00:00Z',
+    }));
     mocks.createEmployee.mockImplementation(async (input) => ({
       id: 'emp-2',
       teamAgentId: input.teamAgentId,
@@ -83,7 +111,7 @@ describe('TeamEmployeesTab', () => {
       roleTitle: input.roleTitle,
       defaultTarget: input.defaultTarget,
       permissionMode: input.permissionMode,
-      activeSessionId: 'sess-2',
+      activeSessionId: input.activeSessionId ?? 'sess-2',
       archivedSessionIds: [],
       createdAt: '2026-12-06T01:00:00Z',
       updatedAt: '2026-12-06T01:00:00Z',
@@ -155,7 +183,21 @@ describe('TeamEmployeesTab', () => {
       roleTitle: '架构师',
       defaultTarget: { runtime: 'codex' },
       permissionMode: 'plan',
+      activeSessionId: 'sess-created-2',
     }));
+    expect(mocks.createSession).toHaveBeenCalledWith(
+      '/Users/boss/.agenteam/projects/AgenTeam',
+      'codex',
+      expect.objectContaining({
+        runtimeSource: 'system-cli',
+        permissionMode: 'suggest',
+      }),
+    );
+    expect(mocks.updateSession).toHaveBeenCalledWith('sess-created-2', {
+      title: '员工二号',
+      titleSource: 'user',
+    });
+    expect(mocks.refreshSessions).toHaveBeenCalled();
     expect(await screen.findByText('员工二号')).toBeInTheDocument();
 
     // Edit existing employee
@@ -211,6 +253,7 @@ describe('TeamEmployeesTab', () => {
         providerId: 'antigravity-cli',
         model: 'gemini-4-neon',
       },
+      activeSessionId: 'sess-created-2',
     }));
 
     // Verify Codex runtime also discovers dynamic models when no static provider is selected.
