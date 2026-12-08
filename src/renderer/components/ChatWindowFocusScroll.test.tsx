@@ -105,9 +105,36 @@ function Harness({
   );
 }
 
+// Follow-motion commits land in one coalesced animation frame, so a test that
+// asserts the resulting scroll write must run the pending frames first.
+const frameQueue = new Map<number, FrameRequestCallback>();
+let nextFrameId = 0;
+function flushFrames(limit = 40) {
+  act(() => {
+    let now = performance.now();
+    while (frameQueue.size > 0 && limit > 0) {
+      limit -= 1;
+      const pending = [...frameQueue.values()];
+      frameQueue.clear();
+      now += 16;
+      for (const callback of pending) callback(now);
+    }
+  });
+}
+
 describe('Chat window focus scroll composition', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    frameQueue.clear();
+    nextFrameId = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      const id = ++nextFrameId;
+      frameQueue.set(id, callback);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      frameQueue.delete(id);
+    });
     virtuoso.height = 1000;
     virtuoso.scroller = null;
     virtuoso.scrollTo.mockImplementation(({ top }: { top: number }) => {
@@ -129,6 +156,7 @@ describe('Chat window focus scroll composition', () => {
     act(() => virtuoso.atBottomStateChange?.(false));
     virtuoso.height = 1200;
     view.rerender(<Harness streamingContent="background output" renderNonce={1} />);
+    flushFrames();
     expect(virtuoso.scrollToIndex).not.toHaveBeenCalled();
     expect(virtuoso.scrollTo).toHaveBeenCalledTimes(1);
     expect(virtuoso.scrollTo).toHaveBeenLastCalledWith({
@@ -141,6 +169,7 @@ describe('Chat window focus scroll composition', () => {
     // App no longer projects native focus into Chat. A focus sample that keeps
     // the same presentation therefore cannot manufacture a restore command.
     view.rerender(<Harness streamingContent="background output" renderNonce={2} />);
+    flushFrames();
 
     expect(virtuoso.scrollToIndex).not.toHaveBeenCalled();
     expect(virtuoso.scrollTo).not.toHaveBeenCalled();
@@ -151,6 +180,7 @@ describe('Chat window focus scroll composition', () => {
     virtuoso.scroller!.scrollTop = 600;
     virtuoso.height = 1400;
     view.rerender(<Harness streamingContent="more background output" renderNonce={3} />);
+    flushFrames();
     expect(virtuoso.scrollToIndex).not.toHaveBeenCalled();
     expect(virtuoso.scrollTo).not.toHaveBeenCalled();
   });
@@ -196,6 +226,7 @@ describe('Chat window focus scroll composition', () => {
         ], {} as ResizeObserver);
       }
     });
+    flushFrames();
 
     expect(virtuoso.scrollToIndex).toHaveBeenCalledTimes(1);
     expect(virtuoso.scrollToIndex).toHaveBeenCalledWith({
