@@ -7639,6 +7639,7 @@ function applyDeferredRestartIfNeeded(): void {
 let builtinKnowledgeScopeAtQuery = '[]';
 let builtinOfficialToolsAtQuery = '[]';
 let builtinPluginPathsAtQuery = '[]';
+let builtinDiskMcpFingerprintAtQuery = '[]';
 
 async function readBuiltinKnowledgeLibraries() {
   return readSessionKnowledgeLibraries(getCurrentProductSessionMetadata()?.knowledgeBaseIds);
@@ -11645,6 +11646,13 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       configState.currentEnabledOfficialToolIds,
     );
     builtinOfficialToolsAtQuery = JSON.stringify([...enabledOfficialToolIds].sort());
+    builtinDiskMcpFingerprintAtQuery = agentDir
+      ? JSON.stringify(
+          resolveWorkspaceConfig(agentDir, currentProductSessionMeta, { includeMcp: true }).mcpServers.map(
+            s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers }),
+          ),
+        )
+      : '[]';
     const teamPaths = agentDir
       ? resolveTeamWorkspacePathsForSession(agentDir, {
           sessionId,
@@ -14804,9 +14812,11 @@ async function* messageGenerator(
 
       if (agentDir) {
         const resolvedMcpServers = resolveWorkspaceConfig(agentDir, turnMeta, { includeMcp: true }).mcpServers;
-        const currentMcpKey = JSON.stringify((configState.currentMcpServers ?? []).map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })));
-        const desiredMcpKey = JSON.stringify(resolvedMcpServers.map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })));
-        if (currentMcpKey !== desiredMcpKey) {
+        const desiredDiskMcpKey = JSON.stringify(
+          resolvedMcpServers.map(s => ({ id: s.id, command: s.command, args: s.args, url: s.url, env: s.env, headers: s.headers })),
+        );
+        if (desiredDiskMcpKey !== builtinDiskMcpFingerprintAtQuery) {
+          builtinDiskMcpFingerprintAtQuery = desiredDiskMcpKey;
           setCurrentMcpServers(resolvedMcpServers);
           const synced = await ensureSdkMcpInSync();
           if (!synced) {

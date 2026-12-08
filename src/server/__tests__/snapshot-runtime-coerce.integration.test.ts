@@ -366,7 +366,7 @@ describe('resolveSessionConfig — runtime-aware coercion (issue #224)', () => {
     expect(r.permissionMode).toBe('full-auto');
   });
 
-  it('owned/builtin: missing provider and MCP snapshot do not fall back to agent defaults', () => {
+  it('owned/builtin: missing provider snapshot stays frozen while MCP dynamically inherits agent defaults', () => {
     const r = resolveSessionConfig(meta({
       runtime: 'builtin',
       providerId: undefined,
@@ -378,6 +378,6 @@ describe('resolveSessionConfig — runtime-aware coercion (issue #224)', () => {
       mcpEnabledServers: ['fs', 'git'],
     }), undefined, 'owned');
     expect(r.providerId).toBeUndefined();
-    expect(r.mcpEnabledServers).toBeUndefined();
+    expect(r.mcpEnabledServers).toEqual(['fs', 'git']);
   });
 });
