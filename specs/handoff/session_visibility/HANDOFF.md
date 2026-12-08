@@ -6,9 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 A：核实 + 方案**（还不能写功能代码） |
-| 你要做的 | 1. 从分支 `claude/compassionate-planck-48pty4`（= main `223df93` + 本文档）新建工作分支 `fix/session-visibility-policy`。<br>2. 核实第 3 节的代码事实，补全所有"显示会话列表"的界面。<br>3. 按第 4 节写方案，逐条回答第 4.4 节的问题，写入 `specs/handoff/session_visibility/stage-a.md`。 |
-| 停止点 | 推送 stage-a.md 后停下，等待 Claude 审查 |
+| 当前阶段 | **阶段 B：实现 + 自动化验证**（阶段 A 方案已批准） |
+| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**，B1–B6 必须落实） |
+| 你要做的 | 1. 需要的话，在 VM 里用 nvm 安装 Node 24（≥ 24.14）。<br>2. 按 stage-a.md 方案 + 审查意见实现并补测试。<br>3. 跑测试 / lint / typecheck，贴原文。<br>4. 报告写入 `specs/handoff/session_visibility/stage-b.md`，逐条对应 B1–B6。 |
+| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查 |
 | 用户已定 | 侧栏和智能体总览的会话显示规则要统一；**侧栏保持现状**（默认隐藏所有自动化会话，包括运行中的），总览跟随侧栏 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
