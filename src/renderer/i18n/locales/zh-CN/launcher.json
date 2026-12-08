@@ -170,8 +170,7 @@
       "createButton": "创建团队"
     },
     "agenteamTemplates": {
-      "sectionTitle": "AgenTeam 模板",
-      "builtinCountBadge": "{{count}} 套内置",
+      "sectionTitle": "AgenTeam 内置模板",
       "imBindLeadTag": "聊天机器人默认绑负责人",
       "projectExecution": {
         "name": "项目执行团队",
