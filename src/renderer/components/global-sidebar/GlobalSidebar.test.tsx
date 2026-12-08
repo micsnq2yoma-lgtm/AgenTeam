@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   openPathExternal: vi.fn(async () => undefined),
   deleteSession: vi.fn(),
   updateSession: vi.fn(),
-  invoke: vi.fn(async (cmd: string, _args?: unknown) => (cmd === 'cmd_list_employees' ? [] : undefined)),
+  invoke: vi.fn(async (cmd: string, _args?: unknown): Promise<unknown> => (cmd === 'cmd_list_employees' ? [] : undefined)),
   managedProjectsRoot: '/Users/me/.agenteam/projects' as string | null,
   toast: {
     error: vi.fn(),
@@ -185,6 +185,7 @@ vi.mock('@/components/launcher', async (importOriginal) => ({
 }));
 
 import { i18n } from '@/i18n';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import type { ChatTab, Tab } from '@/types/tab';
 import { GLOBAL_SIDEBAR_PREFERENCE_KEY } from '@/utils/globalSidebarPreference';
 import GlobalSidebar, {
@@ -244,6 +245,7 @@ describe('GlobalSidebar rail flyout', () => {
     mocks.configError = null;
     mocks.forcedRail = true;
     mocks.isTauri = false;
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> => (cmd === 'cmd_list_employees' ? [] : undefined));
     mocks.touchProject.mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -795,6 +797,81 @@ describe('GlobalSidebar rail flyout', () => {
 
     await vi.waitFor(() => expect(onRenameSession).toHaveBeenCalledWith('session-rename', 'After rename'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('renames an employee-bound sidebar row immediately with displayed employee name prefilled and survives listEmployees reload', async () => {
+    mocks.isTauri = true;
+    const storedEmployee = {
+      id: 'session-butler',
+      teamAgentId: 'team-butlers',
+      name: '邮箱管家身份确认与报到',
+      activeSessionId: 'session-butler',
+      archivedSessionIds: [],
+      createdAt: '2026-12-08T10:45:13.194Z',
+      updatedAt: '2026-12-08T10:45:23.511Z',
+    };
+    mocks.invoke.mockImplementation(async (cmd: string): Promise<unknown> => {
+      if (cmd === 'cmd_list_employees') return [{ ...storedEmployee }];
+      return undefined;
+    });
+
+    const current = {
+      id: 'session-butler',
+      agentDir: '/work/butlers',
+      title: '旧会话标题',
+      createdAt: '2026-12-08T10:45:13.194Z',
+      lastActiveAt: '2026-12-08T10:45:23.511Z',
+    };
+    const onRenameSession = vi.fn(async (_sessionId: string, title: string) => {
+      storedEmployee.name = title;
+      return { ...current, title, titleSource: 'user' as const };
+    });
+
+    mocks.projects.push({ id: 'team-butlers', agentId: 'team-butlers', name: '管家团队', path: '/work/butlers' });
+    mocks.taskData.sessions.push(current);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'rail',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: true,
+      sessionView: 'all',
+    }));
+
+    renderSidebar({ onRenameSession });
+    fireEvent.click(screen.getByRole('button', { name: '团队管理' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const row = screen.getByText('邮箱管家身份确认与报到')
+      .closest<HTMLElement>('[data-global-sidebar-session-row]')!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole('button', { name: String(i18n.t('launcher:rightRail.rename')) }));
+    const input = screen.getByLabelText(String(i18n.t('launcher:rightRail.renameDialogLabel')));
+    expect(input).toHaveValue('邮箱管家身份确认与报到');
+
+    fireEvent.change(input, { target: { value: '邮箱管家' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: String(i18n.t('common:actions.save')) }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onRenameSession).toHaveBeenCalledWith('session-butler', '邮箱管家');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('邮箱管家')).toBeInTheDocument();
+    expect(screen.queryByText('邮箱管家身份确认与报到')).not.toBeInTheDocument();
+
+    // External rename event (e.g. from Chat header or roster tab) also refreshes sidebar immediately
+    storedEmployee.name = '首席邮箱管家';
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+        detail: { sessionId: 'session-butler', title: '首席邮箱管家' },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('首席邮箱管家')).toBeInTheDocument();
   });
 
   it('keeps pinned Sessions ahead of recency and orders later pins first', () => {

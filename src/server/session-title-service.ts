@@ -25,6 +25,7 @@
 import type { RuntimeType } from '../shared/types/runtime';
 import type { ProviderEnv } from './provider-types';
 import { getSessionData, getSessionMetadata, updateSessionMetadata } from './SessionStore';
+import { syncEmployeeNameForSession } from './employees/employee-store';
 import { broadcast } from './sse';
 import { setPostTurnTitleHook } from './turn-hooks';
 import {
@@ -96,6 +97,11 @@ export async function applyRuntimeTitle(sessionId: string, title: string): Promi
     (current) => current.titleSource !== 'user',
   );
   if (!applied) return null; // user renamed inside the window — leave it.
+  try {
+    syncEmployeeNameForSession(sessionId, title, { onlyIfDefaultOrMatches: fresh.title });
+  } catch {
+    // Best-effort sync; auto-title must never fail the session.
+  }
   // Renderer consumes this to update the tab header + refresh session-list
   // surfaces. Scoped naturally: the broadcast reaches only this session's
   // sidecar SSE connection (Tab-scoped isolation).

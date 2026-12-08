@@ -1,6 +1,7 @@
 import type { AgentConfig } from '../../shared/types/agent';
 import type { RuntimeType } from '../../shared/types/runtime';
 import { getSessionMetadata, updateSessionMetadata } from '../SessionStore';
+import { syncEmployeeNameForSession } from '../employees/employee-store';
 import type { SessionMetadata } from '../types/session';
 import { cancellableFetch } from '../utils/cancellation';
 import { managementRequestHeaders } from '../utils/management-api-client';
@@ -297,6 +298,13 @@ export async function handleAdminSessionUpdate(
       current => current.configSnapshotAt === expectedConfigSnapshotAt,
     );
     if (updated) {
+      if (title !== undefined) {
+        try {
+          syncEmployeeNameForSession(sessionId, updated.title);
+        } catch {
+          // Best-effort sync — session metadata is already persisted.
+        }
+      }
       resolvedRuntimeToSync = resolvedOverrides.resolved.runtimeChanged
         ? resolvedOverrides.resolved.runtime
         : undefined;

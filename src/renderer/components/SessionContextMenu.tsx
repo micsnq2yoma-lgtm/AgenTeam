@@ -22,6 +22,8 @@ interface SessionContextMenuProps {
     anchorRef: RefObject<HTMLElement | null>;
     placement?: PopoverPlacement;
     session: SessionMetadata;
+    /** Effective title shown on the sidebar row (e.g. bound EmployeeRecord.name). */
+    displayTitle?: string;
     deleteProtected: boolean;
     onCopySessionId: () => void | Promise<void>;
     onToggleFavorite: () => void | Promise<void>;
@@ -45,6 +47,7 @@ export default function SessionContextMenu({
     anchorRef,
     placement = 'bottom-end',
     session,
+    displayTitle,
     deleteProtected,
     onCopySessionId,
     onToggleFavorite,
@@ -138,7 +141,7 @@ export default function SessionContextMenu({
             </Popover>
             {renameOpen && (
                 <SessionRenameDialog
-                    currentTitle={session.title}
+                    currentTitle={displayTitle?.trim() || session.title}
                     onCancel={closeRename}
                     onConfirm={async (title) => {
                         const updated = await onRenameSession(session.id, title);

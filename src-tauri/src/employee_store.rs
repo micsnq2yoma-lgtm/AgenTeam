@@ -14,7 +14,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -323,6 +323,59 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
     }
 
     let workspace_to_agent = read_workspace_to_agent_map(data_dir);
+    let mut sessions_by_id: HashMap<&str, &Value> = HashMap::new();
+    for session in &sessions {
+        if let Some(session_id) = session
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            sessions_by_id.insert(session_id, session);
+        }
+    }
+
+    // Heal legacy drift (v0.8.0–v0.8.3) where renaming a session updated
+    // `sessions.json` (`titleSource: "user"`) without syncing the bound
+    // EmployeeRecord's `name`. Only heals when the employee record has not
+    // been edited more recently than the session's `lastActiveAt`, so a newer
+    // roster edit via `cmd_update_employee` is never rolled back.
+    let mut healed = 0usize;
+    for emp in &mut store.employees {
+        let Some(session) = sessions_by_id.get(emp.active_session_id.as_str()) else {
+            continue;
+        };
+        if session.get("titleSource").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let Some(session_title) = session
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if emp.name == session_title {
+            continue;
+        }
+        let Ok(emp_updated) = DateTime::parse_from_rfc3339(emp.updated_at.trim()) else {
+            continue;
+        };
+        let Some(session_active) = session
+            .get("lastActiveAt")
+            .and_then(Value::as_str)
+            .and_then(|raw| DateTime::parse_from_rfc3339(raw.trim()).ok())
+        else {
+            continue;
+        };
+        if emp_updated <= session_active {
+            emp.name = session_title.to_string();
+            emp.updated_at = now_rfc3339();
+            healed += 1;
+        }
+    }
+
     let mut known_employee_ids: HashSet<String> = HashSet::new();
     let mut known_session_ids: HashSet<String> = HashSet::new();
     for emp in &store.employees {
@@ -414,12 +467,20 @@ pub fn ensure_migrated_in_dir(data_dir: &Path) -> Result<usize, String> {
         promoted += 1;
     }
 
-    if promoted > 0 {
+    if promoted > 0 || healed > 0 {
         write_store_file_unlocked(data_dir, &store)?;
-        ulog_info!(
-            "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
-            promoted
-        );
+        if promoted > 0 {
+            ulog_info!(
+                "[employee-store] Promoted {} existing session(s) into EmployeeRecord(s)",
+                promoted
+            );
+        }
+        if healed > 0 {
+            ulog_info!(
+                "[employee-store] Synced {} existing EmployeeRecord name(s) from user-renamed session titles",
+                healed
+            );
+        }
     }
 
     Ok(promoted)
@@ -1020,5 +1081,76 @@ mod tests {
             created.default_target.as_ref().and_then(|t| t.model.as_deref()),
             Some("gemini-4-neon")
         );
+    }
+
+    #[test]
+    fn ensure_migrated_heals_stale_employee_name_from_user_renamed_session_without_rolling_back_newer_roster_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        // Seed an employee whose name drifted behind a user-renamed session (v0.8.3 bug),
+        // and another employee whose name was explicitly updated in the roster more recently.
+        let seeded = EmployeeStoreFile {
+            version: STORE_VERSION,
+            employees: vec![
+                EmployeeRecord {
+                    id: "sess-butler".to_string(),
+                    team_agent_id: "team-1".to_string(),
+                    name: "邮箱管家身份确认与报到".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-butler".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-08T10:45:13.194Z".to_string(),
+                    updated_at: "2026-12-08T10:45:23.511Z".to_string(),
+                },
+                EmployeeRecord {
+                    id: "sess-roster".to_string(),
+                    team_agent_id: "team-1".to_string(),
+                    name: "名册最新命名".to_string(),
+                    role_title: None,
+                    default_target: None,
+                    permission_mode: None,
+                    workdir_id: None,
+                    active_session_id: "sess-roster".to_string(),
+                    archived_session_ids: Vec::new(),
+                    created_at: "2026-12-08T08:00:00.000Z".to_string(),
+                    updated_at: "2026-12-08T12:00:00.000Z".to_string(),
+                },
+            ],
+        };
+        fs::write(
+            dir.path().join(EMPLOYEES_FILENAME),
+            serde_json::to_string_pretty(&seeded).unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("sessions.json"),
+            serde_json::to_string(&serde_json::json!([
+                {
+                    "id": "sess-butler",
+                    "agentDir": "/work/butlers",
+                    "title": "邮箱管家",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-08T10:45:23.511Z"
+                },
+                {
+                    "id": "sess-roster",
+                    "agentDir": "/work/butlers",
+                    "title": "旧会话标题",
+                    "titleSource": "user",
+                    "lastActiveAt": "2026-12-08T09:00:00.000Z"
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let list = list_employees_in_dir(dir.path(), Some("team-1")).unwrap();
+        let butler = list.iter().find(|e| e.id == "sess-butler").unwrap();
+        let roster = list.iter().find(|e| e.id == "sess-roster").unwrap();
+        assert_eq!(butler.name, "邮箱管家");
+        assert_eq!(roster.name, "名册最新命名");
     }
 }

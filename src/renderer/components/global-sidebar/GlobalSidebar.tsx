@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { isManagedTeamWorkspacePath, resolveManagedProjectsRoot } from '@/utils/managedWorkspace';
 import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { selectUsableAgentWorkspaceRecords } from '../../../shared/agentWorkspaceIdentity';
+import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import {
   AlertIcon,
@@ -515,6 +516,16 @@ export default memo(function GlobalSidebar({
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
 
+  const refreshEmployees = useCallback(() => {
+    void listEmployees()
+      .then((records) => {
+        setEmployees(records);
+      })
+      .catch(() => {
+        // Keep existing snapshot on transient read failure.
+      });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void listEmployees()
@@ -528,6 +539,54 @@ export default memo(function GlobalSidebar({
       cancelled = true;
     };
   }, [projects.length, activeTab?.id]);
+
+  useEffect(() => {
+    const handleTitleOrEmployeeChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
+      const renamedSessionId = detail?.sessionId?.trim();
+      const renamedTitle = detail?.title?.trim();
+      if (renamedSessionId && renamedTitle) {
+        setEmployees((prev) =>
+          prev.map((emp) =>
+            emp.activeSessionId === renamedSessionId && emp.name !== renamedTitle
+              ? { ...emp, name: renamedTitle }
+              : emp,
+          ),
+        );
+      }
+      refreshEmployees();
+    };
+    window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
+    return () => {
+      window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
+    };
+  }, [refreshEmployees]);
+
+  const handleRenameSession = useCallback(
+    (sessionId: string, title: string): Promise<SessionMetadata | null> => {
+      const promise = onRenameSession(sessionId, title);
+      void promise
+        .then((updated) => {
+          if (!updated) return;
+          const nextTitle = updated.title?.trim() || title.trim();
+          if (nextTitle) {
+            setEmployees((prev) =>
+              prev.map((emp) =>
+                emp.activeSessionId === sessionId && emp.name !== nextTitle
+                  ? { ...emp, name: nextTitle }
+                  : emp,
+              ),
+            );
+          }
+          refreshEmployees();
+        })
+        .catch(() => {
+          // Rejection is handled by the caller dialog; avoid unhandled rejection here.
+        });
+      return promise;
+    },
+    [onRenameSession, refreshEmployees],
+  );
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1178,7 +1237,7 @@ export default memo(function GlobalSidebar({
       }}
       onToggleFavorite={handleToggleFavorite}
       onToggleSessionPin={(session) => { void handleToggleSessionPin(session); }}
-      onRenameSession={onRenameSession}
+      onRenameSession={handleRenameSession}
       onCopySessionId={(session) => { void handleCopySessionId(session); }}
       onShowStats={(session, origin) => {
         rememberChildLayerOrigin(origin);
@@ -1632,7 +1691,7 @@ export default memo(function GlobalSidebar({
               taskCenterData={taskCenterData}
               onClose={handleSearchClose}
               onOpenSession={(session, project) => { void handleOpenSession(session, project); }}
-              onRenameSession={onRenameSession}
+              onRenameSession={handleRenameSession}
               tagIntent={historyTagIntent}
               onTagIntentConsumed={onHistoryTagIntentConsumed}
             />
@@ -2638,6 +2697,7 @@ function SessionRow({
         }}
         anchorRef={menuRef}
         session={session}
+        displayTitle={displayTitle}
         deleteProtected={deleteProtected}
         onCopySessionId={onCopySessionId}
         onToggleFavorite={onToggleFavorite}

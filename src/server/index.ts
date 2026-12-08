@@ -4458,6 +4458,15 @@ async function main() {
           );
         }
 
+        if (payload.title !== undefined && updated.titleSource === 'user') {
+          try {
+            const { syncEmployeeNameForSession } = await import('./employees/employee-store');
+            syncEmployeeNameForSession(sessionId, updated.title);
+          } catch (syncError) {
+            console.warn('[PATCH /sessions] Failed to sync employee name for renamed session:', syncError);
+          }
+        }
+
         // Zero-trust: redact credential-bearing fields from the echo payload.
         // The client already owns what it sent; no need to round-trip secrets.
         return jsonResponse({
