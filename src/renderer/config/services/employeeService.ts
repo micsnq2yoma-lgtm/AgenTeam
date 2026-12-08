@@ -46,9 +46,9 @@ let fallbackSequence = 0;
 // Shared app-level employee projection store (non-React so services never import hooks/).
 const EMPTY_EMPLOYEES: readonly EmployeeRecord[] = [];
 let cachedEmployees: readonly EmployeeRecord[] = EMPTY_EMPLOYEES;
-let hasLoadedEmployees = false;
+let hasLoadedFullList = false;
 let employeeStoreGeneration = 0;
-let inFlightInitialLoad: Promise<readonly EmployeeRecord[]> | null = null;
+let inFlightRefresh: Promise<readonly EmployeeRecord[]> | null = null;
 const employeeListeners = new Set<() => void>();
 
 function notifyEmployeeListeners(): void {
@@ -62,9 +62,14 @@ function setCachedEmployees(next: readonly EmployeeRecord[]): void {
   notifyEmployeeListeners();
 }
 
+function scheduleFullReloadIfIncomplete(): void {
+  if (hasLoadedFullList) return;
+  if (employeeListeners.size === 0 && inFlightRefresh === null) return;
+  void refreshEmployees({ force: true });
+}
+
 function upsertCachedEmployee(record: EmployeeRecord): void {
   employeeStoreGeneration += 1;
-  hasLoadedEmployees = true;
   const index = cachedEmployees.findIndex((item) => item.id === record.id);
   if (index >= 0) {
     const next = [...cachedEmployees];
@@ -73,12 +78,15 @@ function upsertCachedEmployee(record: EmployeeRecord): void {
   } else {
     setCachedEmployees([...cachedEmployees, record]);
   }
+  scheduleFullReloadIfIncomplete();
 }
 
 function removeCachedEmployee(employeeId: string): void {
   employeeStoreGeneration += 1;
-  if (!cachedEmployees.some((item) => item.id === employeeId)) return;
-  setCachedEmployees(cachedEmployees.filter((item) => item.id !== employeeId));
+  if (cachedEmployees.some((item) => item.id === employeeId)) {
+    setCachedEmployees(cachedEmployees.filter((item) => item.id !== employeeId));
+  }
+  scheduleFullReloadIfIncomplete();
 }
 
 function nextFallbackId(prefix: string): string {
@@ -98,9 +106,9 @@ function cleanDefaultTarget(target?: EmployeeDefaultTarget | null): EmployeeDefa
 
 export function __resetEmployeeStoreForTest(): void {
   cachedEmployees = EMPTY_EMPLOYEES;
-  hasLoadedEmployees = false;
+  hasLoadedFullList = false;
   employeeStoreGeneration = 0;
-  inFlightInitialLoad = null;
+  inFlightRefresh = null;
   notifyEmployeeListeners();
 }
 
@@ -114,28 +122,32 @@ export function getEmployeesSnapshot(): readonly EmployeeRecord[] {
   return cachedEmployees;
 }
 
-export function refreshEmployees(): Promise<readonly EmployeeRecord[]> {
+export function refreshEmployees(options?: { force?: boolean }): Promise<readonly EmployeeRecord[]> {
+  if (!options?.force && inFlightRefresh) {
+    return inFlightRefresh;
+  }
   const generation = ++employeeStoreGeneration;
   const request = listEmployees()
     .then((records) => {
       if (generation !== employeeStoreGeneration) return cachedEmployees;
       if (!Array.isArray(records)) return cachedEmployees;
-      hasLoadedEmployees = true;
+      hasLoadedFullList = true;
       setCachedEmployees(records);
       return cachedEmployees;
     })
     .catch(() => cachedEmployees)
     .finally(() => {
-      if (inFlightInitialLoad === request) {
-        inFlightInitialLoad = null;
+      if (inFlightRefresh === request) {
+        inFlightRefresh = null;
       }
     });
+  inFlightRefresh = request;
   return request;
 }
 
 function ensureEmployeesLoaded(): void {
-  if (hasLoadedEmployees || inFlightInitialLoad) return;
-  inFlightInitialLoad = refreshEmployees();
+  if (hasLoadedFullList || inFlightRefresh) return;
+  void refreshEmployees();
 }
 
 export function subscribeEmployees(listener: () => void): () => void {

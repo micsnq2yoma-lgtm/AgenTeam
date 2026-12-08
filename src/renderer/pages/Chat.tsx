@@ -91,7 +91,7 @@ import {
   resetEmployeeTurn,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
-import { useEmployees } from '@/hooks/useEmployees';
+import { refreshEmployees, useEmployees } from '@/hooks/useEmployees';
 import SessionSurfaceTags from '@/components/SessionSurfaceTags';
 import SessionMenuButton, {
   type BotChannelCandidate,
@@ -6359,6 +6359,10 @@ export default function Chat({
   );
 
   const employees = useEmployees();
+  useEffect(() => {
+    if (!sessionId || isPendingSessionId(sessionId)) return;
+    void refreshEmployees();
+  }, [sessionId]);
   const activeEmployee = useMemo<EmployeeRecord | null>(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return null;
     return employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
