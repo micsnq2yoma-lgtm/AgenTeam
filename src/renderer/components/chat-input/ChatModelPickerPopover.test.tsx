@@ -180,25 +180,34 @@ describe('ChatModelPickerPopover', () => {
     expect(within(efforts).getByText('最高')).toBeVisible();
     expect(within(efforts).getByText('超高')).toBeVisible();
 
-    // Hovering a non-reasoning model keeps panel width stable and renders the silent unavailable state
+    // Hovering another model (including a non-reasoning model) NEVER mutates the right column
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Claude Haiku 4.5' }).parentElement!);
     expect(panel).toHaveAttribute('data-right-column', 'open');
     expect(panel.className).toContain('w-[536px]');
     expect(panel.className).not.toContain('transition-[width]');
     const rightColumn = document.querySelector('[data-reasoning-column]')!;
-    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'unavailable');
-    expect(within(rightColumn as HTMLElement).getByText('不可调节')).toBeVisible();
-    expect(screen.queryByRole('group', { name: '推理强度' })).not.toBeInTheDocument();
+    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'available');
+    expect(within(rightColumn as HTMLElement).getByText('最高')).toBeVisible();
 
-    // Switching to OpenAI and picking effort directly selects model + effort
+    // Two-step confirmation: Step 1 click GPT-5.4 locks it without committing or closing
     await user.click(screen.getByRole('button', { name: 'OpenAI' }));
-    fireEvent.mouseEnter(screen.getByRole('button', { name: 'GPT-5.4' }).parentElement!);
-    expect(document.querySelector('[data-reasoning-column]')).toHaveAttribute('data-reasoning-state', 'available');
+    const gptBtn = screen.getByRole('button', { name: 'GPT-5.4' });
+    await user.click(gptBtn);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onEffort).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+    expect(gptBtn).toHaveAttribute('data-staged-model-row', '');
+    expect(gptBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(rightColumn).toHaveAttribute('data-reasoning-state', 'available');
+    expect(rightColumn).toHaveAttribute('data-reasoning-staged', 'true');
     const gptEfforts = screen.getByRole('group', { name: '推理强度' });
     expect(within(gptEfforts).queryByText('最高')).not.toBeInTheDocument();
+
+    // Step 2 click effort commits model + effort and closes the popover
     await user.click(within(gptEfforts).getByRole('button', { name: '超高' }));
     expect(onSelect).toHaveBeenCalledWith('openai-api', 'gpt-5.4');
     expect(onEffort).toHaveBeenCalledWith('xhigh');
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
   });
 
   it('keeps stable 3-column width when active model lacks reasoning in a mixed catalog, and localizes unavailable state', async () => {
@@ -251,7 +260,7 @@ describe('ChatModelPickerPopover', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Kimi K2' })).toBeVisible());
   });
 
-  it('preserves hovered model when moving pointer from list to right column and resets on panel mouseLeave', async () => {
+  it('locks reasoning column on model click (immune to hover), allows switching staged models, and one-click selects non-reasoning models', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     const onEffort = vi.fn();
@@ -267,28 +276,100 @@ describe('ChatModelPickerPopover', () => {
       />,
     );
 
-    const modelList = document.querySelector('[data-model-list]')!;
-    const rightColumn = document.querySelector('[data-reasoning-column]')!;
+    const rightColumn = document.querySelector('[data-reasoning-column]') as HTMLElement;
 
-    // Hover Sonnet 4.6 (which has low/medium/high, no 最高)
+    // Step 1: Click Sonnet 4.6 (low/medium/high, no 最高) -> stages without committing or closing
     await waitFor(() => expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' })).toBeVisible());
-    await user.hover(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
-    expect(within(rightColumn as HTMLElement).queryByText('最高')).not.toBeInTheDocument();
+    const sonnetBtn = screen.getByRole('button', { name: 'Claude Sonnet 4.6' });
+    await user.click(sonnetBtn);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+    expect(sonnetBtn).toHaveAttribute('data-staged-model-row', '');
+    expect(within(rightColumn).queryByText('最高')).not.toBeInTheDocument();
 
-    // Moving pointer out of model list into right column keeps hovered Sonnet 4.6 active
-    fireEvent.mouseLeave(modelList);
-    fireEvent.mouseEnter(rightColumn);
-    expect(within(rightColumn as HTMLElement).queryByText('最高')).not.toBeInTheDocument();
-
-    // Leaving the outer panel resets inspected model back to selected Opus 4.6
+    // Hovering other models or leaving the panel never changes the staged model in the right column
+    await user.hover(screen.getByRole('button', { name: 'Claude Haiku 4.5' }));
+    await user.hover(screen.getByRole('button', { name: 'Claude Opus 4.6' }));
     await user.hover(screen.getByRole('button', { name: 'Trigger' }));
-    expect(within(rightColumn as HTMLElement).getByText('最高')).toBeVisible();
+    expect(within(rightColumn).queryByText('最高')).not.toBeInTheDocument();
+    expect(within(rightColumn).getByText('Sonnet 4.6')).toBeVisible();
 
-    // Re-hover Sonnet 4.6, cross from list to right column, and pick an effort to commit both
-    await user.hover(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
-    await user.click(within(rightColumn as HTMLElement).getByRole('button', { name: '低' }));
-    expect(onSelect).toHaveBeenCalledWith('anthropic-sub', 'claude-sonnet-4-6');
-    expect(onEffort).toHaveBeenCalledWith('low');
+    // Clicking another reasoning-capable model switches the staged target seamlessly without closing
+    await user.click(screen.getByRole('button', { name: 'OpenAI' }));
+    const gptBtn = screen.getByRole('button', { name: 'GPT-5.4' });
+    await user.click(gptBtn);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(gptBtn).toHaveAttribute('data-staged-model-row', '');
+    expect(within(rightColumn).getByRole('button', { name: '超高' })).toBeVisible();
+
+    // Clicking a non-reasoning model while staged commits immediately in one click (clears staged state)
+    await user.click(screen.getByRole('button', { name: 'Moonshot Kimi' }));
+    await user.click(screen.getByRole('button', { name: 'Kimi K2' }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('moonshot-api', 'kimi-k2');
+    expect(onEffort).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-staged-model-row]')).not.toBeInTheDocument();
+  });
+
+  it('commits reasoning-capable model via keyboard two-step navigation (Arrow + Enter -> Arrow + Enter)', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onEffort = vi.fn();
+    const groups = buildGroups(onSelect);
+
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="anthropic-sub"
+        selectedModelId="claude-opus-4-6"
+        reasoningEffort="high"
+        onReasoningEffortChange={onEffort}
+      />,
+    );
+
+    const opusBtn = await screen.findByRole('button', { name: 'Claude Opus 4.6' });
+    opusBtn.focus();
+
+    // ArrowDown highlights and focuses Claude Sonnet 4.6
+    await user.keyboard('{ArrowDown}');
+    const sonnetBtn = screen.getByRole('button', { name: 'Claude Sonnet 4.6' });
+    expect(sonnetBtn).toHaveFocus();
+
+    // Enter on Sonnet 4.6 stages it (step 1) without closing and moves focus to the right column
+    await user.keyboard('{Enter}');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+    expect(sonnetBtn).toHaveAttribute('data-staged-model-row', '');
+
+    const rightColumn = document.querySelector('[data-reasoning-column]') as HTMLElement;
+    const defaultBtn = rightColumn.querySelector<HTMLButtonElement>('button[data-effort="default"]')!;
+    await waitFor(() => expect(defaultBtn).toHaveFocus());
+
+    // ArrowDown to '低' and Enter confirms step 2 and closes
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('anthropic-sub', 'claude-sonnet-4-6');
+    expect(onEffort).toHaveBeenCalledExactlyOnceWith('low');
+    expect(document.querySelector('[data-model-picker-panel]')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Trigger' })).toHaveFocus();
+  });
+
+  it('keeps one-click selection in Settings mode when onReasoningEffortChange is omitted', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const groups = buildGroups(onSelect);
+
+    render(
+      <PickerHarness
+        groups={groups}
+        selectedGroupId="anthropic-sub"
+        selectedModelId="claude-opus-4-6"
+        reasoningEffort="default"
+      />,
+    );
+
+    expect(document.querySelector('[data-reasoning-column]')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Claude Sonnet 4.6' }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('anthropic-sub', 'claude-sonnet-4-6');
+    expect(document.querySelector('[data-staged-model-row]')).not.toBeInTheDocument();
   });
 
   it('renders runtime switcher in the center header instead of model search, switches runtime without closing picker, and handles Escape layers cleanly', async () => {

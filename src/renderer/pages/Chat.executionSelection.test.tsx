@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   forwardRef,
@@ -341,6 +342,12 @@ describe("Chat execution selection (#685)", () => {
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('button', { name: 'API' }));
     fireEvent.click(screen.getByTitle('explicit-api-model'));
+    const stagedEffortBtn = document.querySelector<HTMLButtonElement>(
+      '[data-reasoning-column][data-reasoning-staged="true"] button[data-effort="default"]',
+    );
+    if (stagedEffortBtn) {
+      fireEvent.click(stagedEffortBtn);
+    }
     expect(await screen.findByRole('button', { name: '创建新会话' })).toBeVisible();
     expect(trigger).toHaveTextContent(chosenModel);
     expect(mocks.patchSession).not.toHaveBeenCalled();
@@ -398,6 +405,63 @@ describe("Chat execution selection (#685)", () => {
           runtimeSource: 'system-cli',
         }),
         reasoningEffort: 'default',
+      }),
+      { type: 'tab', id: 'tab-selection' },
+    );
+  });
+
+  it("preserves step-2 reasoning effort when switching between Antigravity reasoning families via two-step click confirmation", async () => {
+    mocks.realPicker = true;
+    const get = mocks.get.getMockImplementation()!;
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/runtime/models?type=antigravity')) {
+        return {
+          models: [
+            { value: 'gemini-4-neon-low', displayName: 'Gemini 4 Neon (Low)' },
+            { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+            { value: 'gemini-4-carbon-low', displayName: 'Gemini 4 Carbon (Low)' },
+            { value: 'gemini-4-carbon-high', displayName: 'Gemini 4 Carbon (High)' },
+          ],
+        };
+      }
+      return get(path);
+    });
+    const agyMetadata: SessionMetadata = {
+      ...ownedMetadata('gemini-4-neon-high'),
+      runtime: 'antigravity',
+      runtimeSource: 'system-cli',
+      providerId: 'antigravity-cli',
+      providerExecutionIdentity: undefined,
+      permissionMode: 'default',
+      reasoningEffort: 'high',
+    };
+    render(
+      <Harness
+        runtime="antigravity"
+        source="system-cli"
+        metadata={agyMetadata}
+        sidecarConfigDisposition="push"
+      />,
+    );
+    const trigger = await screen.findByTitle('切换模型');
+    mocks.patchSession.mockClear();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+
+    // Step 1: clicking Gemini 4 Carbon stages it without committing or closing
+    fireEvent.click(await screen.findByTitle('Gemini 4 Carbon'));
+    expect(mocks.patchSession).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-model-picker-panel]')).toBeInTheDocument();
+
+    // Step 2: clicking '低' commits both the new model and 'low' effort without async overwrite
+    const choices = screen.getByRole('group', { name: '推理强度' });
+    fireEvent.click(within(choices).getByRole('button', { name: /^低/ }));
+    await waitFor(() => expect(trigger).toHaveTextContent('Gemini 4 Carbon'));
+    await waitFor(() => expect(trigger).toHaveTextContent('低'));
+    expect(mocks.patchSession).toHaveBeenCalledWith(
+      'session-selection',
+      expect.objectContaining({
+        reasoningEffort: 'low',
       }),
       { type: 'tab', id: 'tab-selection' },
     );

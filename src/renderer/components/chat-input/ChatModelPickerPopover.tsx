@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   RefreshIcon,
   SlidersIcon,
@@ -150,6 +151,13 @@ function isSameModelId(a: string | undefined, b: string | undefined): boolean {
   return a === b || a.toLowerCase() === b.toLowerCase();
 }
 
+function itemSupportsReasoningEffort(
+  item: ModelPickerItem,
+  hasEffortHandler: boolean,
+): boolean {
+  return Boolean(hasEffortHandler && item.effortChoices && item.effortChoices.length > 0);
+}
+
 function escapeAttrValue(value: string): string {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
     return CSS.escape(value);
@@ -199,23 +207,13 @@ function ChatModelPickerContent({
     }
     return initial;
   });
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [stagedKey, setStagedKey] = useState<string | null>(null);
   const [keyboardHighlightKey, setKeyboardHighlightKey] = useState<string | null>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const rightColumnRef = useRef<HTMLDivElement>(null);
   const centeredOnOpenRef = useRef(false);
-
-  const hasGroups = groups.length > 0;
-  // Use native non-bubbling mouseleave on the outer panel so moving between
-  // center model list and right reasoning column never drops hoveredKey.
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const handleMouseLeave = () => setHoveredKey(null);
-    panel.addEventListener('mouseleave', handleMouseLeave);
-    return () => panel.removeEventListener('mouseleave', handleMouseLeave);
-  }, [hasGroups]);
 
   const dismissAndRestoreFocus = useCallback(() => {
     onClose();
@@ -305,12 +303,41 @@ function ChatModelPickerContent({
     item.select();
   }, [anchorRef]);
 
-  // Inspected item driving the right reasoning-effort column: hover > keyboard highlight > selected.
+  const focusRightColumnEffort = useCallback(() => {
+    requestAnimationFrame(() => {
+      const container = rightColumnRef.current;
+      if (!container) return;
+      const preferred =
+        container.querySelector<HTMLButtonElement>('button[data-effort][aria-pressed="true"]')
+        ?? container.querySelector<HTMLButtonElement>('button[data-effort]');
+      preferred?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  const handleModelRowActivate = useCallback((
+    item: ModelPickerItem,
+    options?: { focusEffortOnStage?: boolean },
+  ) => {
+    if (itemSupportsReasoningEffort(item, Boolean(onReasoningEffortChange))) {
+      const nextKey = modelItemKey(item.groupId, item.id);
+      setStagedKey(nextKey);
+      setKeyboardHighlightKey(nextKey);
+      if (options?.focusEffortOnStage) {
+        focusRightColumnEffort();
+      }
+      return;
+    }
+    setStagedKey(null);
+    commitModelSelect(item);
+  }, [commitModelSelect, focusRightColumnEffort, onReasoningEffortChange]);
+
+  // Inspected item driving the right reasoning-effort column: click-locked staged model > active selected model.
   const inspectedItem = useMemo(() => {
-    if (hoveredKey && itemByKey.has(hoveredKey)) return itemByKey.get(hoveredKey);
-    if (keyboardHighlightKey && itemByKey.has(keyboardHighlightKey)) return itemByKey.get(keyboardHighlightKey);
+    if (stagedKey && itemByKey.has(stagedKey)) return itemByKey.get(stagedKey);
     return selectedItem;
-  }, [hoveredKey, itemByKey, keyboardHighlightKey, selectedItem]);
+  }, [itemByKey, selectedItem, stagedKey]);
+
+  const isEffortStaged = Boolean(stagedKey && itemByKey.has(stagedKey));
 
   const inspectedIsCurrentSelected = Boolean(
     inspectedItem
@@ -358,7 +385,7 @@ function ChatModelPickerContent({
 
   const handleRuntimeChange = useCallback((nextRuntime: RuntimeType) => {
     setActiveTabId('');
-    setHoveredKey(null);
+    setStagedKey(null);
     setKeyboardHighlightKey(null);
     centeredOnOpenRef.current = false;
     runtimeControl?.onRuntimeChange(nextRuntime);
@@ -402,10 +429,52 @@ function ChatModelPickerContent({
       return;
     }
     if (runtimeMenuOpen) return;
+
+    const targetNode = event.target instanceof HTMLElement ? event.target : null;
+    const inRightColumn = Boolean(targetNode && rightColumnRef.current?.contains(targetNode));
+
+    if (inRightColumn) {
+      const effortButtons = Array.from(
+        rightColumnRef.current?.querySelectorAll<HTMLButtonElement>('button[data-effort]') ?? [],
+      );
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (effortButtons.length === 0) return;
+        event.preventDefault();
+        const currentIdx = effortButtons.findIndex(btn => btn === targetNode);
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx < 0
+          ? (delta > 0 ? 0 : effortButtons.length - 1)
+          : Math.max(0, Math.min(effortButtons.length - 1, currentIdx + delta));
+        effortButtons[nextIdx]?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        const focusKey = stagedKey
+          ?? keyboardHighlightKey
+          ?? (selectedItem ? modelItemKey(selectedItem.groupId, selectedItem.id) : null);
+        if (focusKey) {
+          listRef.current
+            ?.querySelector<HTMLButtonElement>(`[data-model-key="${escapeAttrValue(focusKey)}"]`)
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowRight' && rightEffortChoices !== null) {
+      event.preventDefault();
+      focusRightColumnEffort();
+      return;
+    }
+
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (visibleItems.length === 0) return;
       event.preventDefault();
-      const currentKey = keyboardHighlightKey ?? (selectedItem ? modelItemKey(selectedItem.groupId, selectedItem.id) : null);
+      const currentKey = keyboardHighlightKey
+        ?? stagedKey
+        ?? (selectedItem ? modelItemKey(selectedItem.groupId, selectedItem.id) : null);
       const currentIdx = currentKey
         ? visibleItems.findIndex(item => modelItemKey(item.groupId, item.id) === currentKey)
         : -1;
@@ -417,8 +486,8 @@ function ChatModelPickerContent({
       if (nextItem) {
         const nextKey = modelItemKey(nextItem.groupId, nextItem.id);
         setKeyboardHighlightKey(nextKey);
-        setHoveredKey(null);
         const btn = listRef.current?.querySelector<HTMLButtonElement>(`[data-model-key="${escapeAttrValue(nextKey)}"]`);
+        btn?.focus({ preventScroll: true });
         btn?.scrollIntoView?.({ block: 'nearest' });
       }
       return;
@@ -428,16 +497,28 @@ function ChatModelPickerContent({
       if (target) {
         event.preventDefault();
         event.stopPropagation();
-        commitModelSelect(target);
+        handleModelRowActivate(target, { focusEffortOnStage: true });
       }
     }
-  }, [commitModelSelect, dismissAndRestoreFocus, keyboardHighlightKey, onRuntimeMenuOpenChange, runtimeMenuOpen, selectedItem, visibleItems]);
+  }, [
+    dismissAndRestoreFocus,
+    focusRightColumnEffort,
+    handleModelRowActivate,
+    keyboardHighlightKey,
+    onRuntimeMenuOpenChange,
+    rightEffortChoices,
+    runtimeMenuOpen,
+    selectedItem,
+    stagedKey,
+    visibleItems,
+  ]);
 
   const handleEffortClick = useCallback((level: string) => {
     if (!onReasoningEffortChange) return;
     if (inspectedItem && !inspectedIsCurrentSelected) {
       inspectedItem.select();
     }
+    setStagedKey(null);
     onReasoningEffortChange(level);
     onClose();
     anchorRef.current?.focus({ preventScroll: true });
@@ -447,16 +528,28 @@ function ChatModelPickerContent({
 
   const rightColumnNode = showRightColumn ? (
     <div
+      ref={rightColumnRef}
       data-reasoning-column
       data-reasoning-state={rightEffortChoices !== null ? 'available' : 'unavailable'}
-      className="flex w-[194px] shrink-0 flex-col bg-[var(--paper-inset)]/25"
+      data-reasoning-staged={isEffortStaged && rightEffortChoices !== null ? 'true' : undefined}
+      className={`flex w-[194px] shrink-0 flex-col transition-colors ${
+        isEffortStaged && rightEffortChoices !== null
+          ? 'bg-[var(--accent)]/[0.03]'
+          : 'bg-[var(--paper-inset)]/25'
+      }`}
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3.5">
         <span className="shrink-0 text-xs font-semibold text-[var(--ink-muted)]">
           {t('input.reasoningEffort')}
         </span>
         {rightModelShortName && (
-          <span className="min-w-0 truncate text-xs font-medium text-[var(--ink-subtle)]">
+          <span
+            className={`min-w-0 truncate text-xs ${
+              isEffortStaged && rightEffortChoices !== null
+                ? 'font-semibold text-[var(--accent)]'
+                : 'font-medium text-[var(--ink-subtle)]'
+            }`}
+          >
             {rightModelShortName}
           </span>
         )}
@@ -666,7 +759,6 @@ function ChatModelPickerContent({
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveTabId(group.id);
-                    setHoveredKey(null);
                     setKeyboardHighlightKey(null);
                   }}
                   className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
@@ -750,34 +842,40 @@ function ChatModelPickerContent({
                 && item.groupId === selectedItem.groupId
                 && isSameModelId(item.id, selectedItem.id),
               );
-              const isHighlighted = hoveredKey === key || keyboardHighlightKey === key;
-              const showShortcut = index < QUICK_SHORTCUT_COUNT;
+              const supportsEffort = itemSupportsReasoningEffort(item, Boolean(onReasoningEffortChange));
+              const isStaged = stagedKey === key;
+              const isKeyboardHighlighted = keyboardHighlightKey === key;
+              const showShortcut = index < QUICK_SHORTCUT_COUNT && !isStaged;
 
               return (
                 <div
                   key={key}
-                  onMouseEnter={() => {
-                    setHoveredKey(key);
-                    setKeyboardHighlightKey(null);
-                  }}
                   className={`flex h-9 items-center gap-1.5 rounded-lg px-2 transition-colors ${
-                    isSelected || isHighlighted
-                      ? 'bg-[var(--hover-bg)]'
-                      : 'hover:bg-[var(--hover-bg)]'
+                    isStaged
+                      ? 'bg-[var(--accent)]/10 ring-1 ring-inset ring-[var(--accent)]/35'
+                      : isSelected || isKeyboardHighlighted
+                        ? 'bg-[var(--hover-bg)]'
+                        : 'hover:bg-[var(--hover-bg)]'
                   }`}
                 >
                   <button
                     type="button"
                     data-model-key={key}
                     data-selected-model-row={isSelected ? '' : undefined}
+                    data-staged-model-row={isStaged ? '' : undefined}
                     aria-current={isSelected || undefined}
+                    aria-expanded={supportsEffort ? isStaged : undefined}
                     title={item.name}
                     onClick={(e) => {
                       e.stopPropagation();
-                      commitModelSelect(item);
+                      handleModelRowActivate(item, { focusEffortOnStage: e.detail === 0 });
                     }}
                     className={`flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm ${
-                      isSelected ? 'font-semibold text-[var(--ink)]' : 'font-medium text-[var(--ink)]'
+                      isStaged
+                        ? 'font-semibold text-[var(--accent)]'
+                        : isSelected
+                          ? 'font-semibold text-[var(--ink)]'
+                          : 'font-medium text-[var(--ink)]'
                     }`}
                   >
                     <ModelVendorIcon
@@ -794,14 +892,18 @@ function ChatModelPickerContent({
                     )}
                   </button>
 
-                  {showShortcut && (
+                  {isStaged ? (
+                    <ChevronRightIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  ) : showShortcut ? (
                     <kbd
                       aria-hidden="true"
                       className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-inset)] px-1.5 py-0.5 font-mono text-xs font-medium leading-none text-[var(--ink-muted)]"
                     >
                       {`${shortcutPrefix}${index + 1}`}
                     </kbd>
-                  )}
+                  ) : supportsEffort ? (
+                    <ChevronRightIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--ink-subtle)]/70" />
+                  ) : null}
                 </div>
               );
             })}
