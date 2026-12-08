@@ -81,7 +81,7 @@ import {
   getPresetMcpServer,
   DEFAULT_CLAUDE_TRANSCRIPT_CLEANUP_PERIOD_DAYS,
   normalizeClaudeTranscriptCleanupPeriodDays,
-  normalizeMarkdownReadingSize,
+  normalizeUiFontSize,
   getManagedCodexProviderReadiness,
   isManagedCodexProviderGateEnabled,
   type ManagedCodexRuntimeInstallState,
@@ -160,7 +160,7 @@ import {
   type ManagedCodexRuntimeBusyAction,
 } from './managedCodexRuntimePresentation';
 import { AppearanceModeControl } from './components/AppearanceModeControl';
-import { MarkdownReadingSizeControl } from './components/MarkdownReadingSizeControl';
+import { UiFontSizeControl } from './components/UiFontSizeControl';
 import { ThemePresetSelect } from './components/ThemePresetSelect';
 import { useResolvedTheme } from '@/theme';
 import {
@@ -4837,14 +4837,14 @@ export default function Settings({
                   />
                 </div>
 
-                <MarkdownReadingSizeControl
-                  value={normalizeMarkdownReadingSize(config.markdownReadingSize)}
+                <UiFontSizeControl
+                  value={normalizeUiFontSize(config.uiFontSize)}
                   onChange={(size) => {
-                    void updateConfig({ markdownReadingSize: size })
+                    void updateConfig({ uiFontSize: size })
                       .then(() => {
                         if (isTauriEnvironment()) {
                           void emit('app:config-changed', undefined)
-                            .catch(error => console.warn('[settings] Failed to sync reading size:', error));
+                            .catch(error => console.warn('[settings] Failed to sync font size:', error));
                         }
                       })
                       .catch(() => toast.error(tSettings('general.saveFailedRetry')));

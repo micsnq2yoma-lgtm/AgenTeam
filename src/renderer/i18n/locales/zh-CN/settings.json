@@ -82,10 +82,12 @@
     "appearanceModeTitle": "外观模式",
     "themeTitle": "主题",
     "themeSaveFailed": "切换主题失败：{{message}}",
-    "markdownReadingSizeTitle": "Markdown 阅读字号",
-    "markdownReadingSize": {
-      "large": "大字号",
-      "standard": "标准字号"
+    "uiFontSizeTitle": "界面字号",
+    "uiFontSize": {
+      "sm": "小",
+      "standard": "标准",
+      "large": "大",
+      "xl": "特大"
     },
     "appearanceMode": {
       "system": "跟随系统",

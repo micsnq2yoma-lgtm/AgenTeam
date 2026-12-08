@@ -82,10 +82,12 @@
     "appearanceModeTitle": "Appearance mode",
     "themeTitle": "Theme",
     "themeSaveFailed": "Failed to switch Theme: {{message}}",
-    "markdownReadingSizeTitle": "Markdown reading size",
-    "markdownReadingSize": {
+    "uiFontSizeTitle": "Interface font size",
+    "uiFontSize": {
+      "sm": "Small",
+      "standard": "Standard",
       "large": "Large",
-      "standard": "Standard"
+      "xl": "Extra large"
     },
     "appearanceMode": {
       "system": "System",

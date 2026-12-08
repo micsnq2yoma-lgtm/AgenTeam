@@ -53,10 +53,15 @@ export type PermissionMode = 'auto' | 'smartAuto' | 'plan' | 'fullAgency'
  */
 export type BackgroundAgentPermissionMode = 'inherit' | 'fullAgency';
 
-export type MarkdownReadingSize = 'large' | 'standard';
+export type UiFontSize = 'sm' | 'standard' | 'large' | 'xl';
 
-export function normalizeMarkdownReadingSize(value: unknown): MarkdownReadingSize {
-  return value === 'large' ? 'large' : 'standard';
+export const UI_FONT_SIZE_OPTIONS: readonly UiFontSize[] = ['sm', 'standard', 'large', 'xl'] as const;
+
+export function normalizeUiFontSize(value: unknown): UiFontSize {
+  if (value === 'sm' || value === 'standard' || value === 'large' || value === 'xl') {
+    return value;
+  }
+  return 'standard';
 }
 
 /**
@@ -1070,7 +1075,7 @@ export interface AppConfig {
   /** User preference for resolving the selected Theme's light/dark scheme. */
   appearanceMode: AppearanceMode;
   /** Reading typography for rendered Markdown; compact UI and the source editor are independent. */
-  markdownReadingSize?: MarkdownReadingSize;
+  uiFontSize?: UiFontSize;
   /** Product UI language. Existing pre-i18n configs missing this field migrate
    *  to `zh-CN`; new installs default to `system`. */
   uiLanguage?: UiLanguage;
@@ -2995,7 +3000,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   themeId: DEFAULT_THEME_ID,
   themeSelectionExplicit: false,
   appearanceMode: DEFAULT_APPEARANCE_MODE,
-  markdownReadingSize: normalizeMarkdownReadingSize(undefined),
+  uiFontSize: normalizeUiFontSize(undefined),
   uiLanguage: 'system',
   minimizeToTray: true, // 默认开启最小化到托盘
   forceWakeLock: false, // 默认关闭常开阻睡（智能模式仍在跑，覆盖 AI 工作期间）

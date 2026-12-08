@@ -82,6 +82,7 @@ describe('ThemeRuntimeProvider', () => {
     document.documentElement.className = '';
     delete document.documentElement.dataset.themeId;
     delete document.documentElement.dataset.colorScheme;
+    delete document.documentElement.dataset.fontSize;
     delete document.documentElement.dataset.markdownReadingSize;
     document.documentElement.style.colorScheme = '';
   });
@@ -140,23 +141,38 @@ describe('ThemeRuntimeProvider', () => {
     expect(screen.getByTestId('theme-probe')).toHaveTextContent('#120012');
   });
 
-  it('projects the configured Markdown reading size on the document root', () => {
-    const view = render(
-      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
-        <Probe />
-      </ThemeRuntimeProvider>,
-    );
-    expect(document.documentElement.dataset.markdownReadingSize).toBe('standard');
+  it('projects the configured 4-tier UI font size on the document root and preserves bootstrap during loading', () => {
+    localStorage.setItem(THEME_BOOTSTRAP_KEY, JSON.stringify({
+      version: 2,
+      themeId: 'agenteam-default',
+      appearanceMode: 'light',
+      themeSelectionExplicit: true,
+      uiFontSize: 'xl',
+    }));
+    primeThemeRuntimeFromBootstrap(localStorage, themeRegistry);
+    expect(document.documentElement.dataset.fontSize).toBe('xl');
 
-    view.rerender(
-      <ThemeRuntimeProvider
-        selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}
-        markdownReadingSize="large"
-      >
+    // While config is loading (selection=null, uiFontSize=null), keep bootstrap font size.
+    const view = render(
+      <ThemeRuntimeProvider selection={null} uiFontSize={null}>
         <Probe />
       </ThemeRuntimeProvider>,
     );
-    expect(document.documentElement.dataset.markdownReadingSize).toBe('large');
+    expect(document.documentElement.dataset.fontSize).toBe('xl');
+
+    // Once durable config loads, update immediately for all 4 tiers.
+    for (const tier of ['sm', 'standard', 'large', 'xl'] as const) {
+      view.rerender(
+        <ThemeRuntimeProvider
+          selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}
+          uiFontSize={tier}
+        >
+          <Probe />
+        </ThemeRuntimeProvider>,
+      );
+      expect(document.documentElement.dataset.fontSize).toBe(tier);
+      expect(document.documentElement.dataset.markdownReadingSize).toBeUndefined();
+    }
   });
 
   it('tracks OS changes in system mode without replacing the provider', () => {

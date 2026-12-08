@@ -12,7 +12,7 @@ import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 import { useConfig } from '@/hooks/useConfig';
-import { normalizeMarkdownReadingSize, type MarkdownReadingSize } from '../../shared/config-types';
+import { normalizeUiFontSize, type UiFontSize } from '../../shared/config-types';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   normalizeAppearanceMode,
@@ -55,8 +55,10 @@ function applyRootTheme(resolvedTheme: ResolvedTheme): void {
   root.style.colorScheme = resolvedTheme.resolvedColorScheme;
 }
 
-function applyMarkdownReadingSize(size: MarkdownReadingSize): void {
-  document.documentElement.dataset.markdownReadingSize = size;
+function applyUiFontSize(size: UiFontSize): void {
+  const root = document.documentElement;
+  root.dataset.fontSize = size;
+  delete root.dataset.markdownReadingSize;
 }
 
 function syncMainWindowBackground(): void {
@@ -105,6 +107,7 @@ export function primeThemeRuntimeFromBootstrap(
   );
   activateThemeStylesheet(resolvedTheme);
   applyRootTheme(resolvedTheme);
+  applyUiFontSize(normalizeUiFontSize(selection.uiFontSize));
   return resolvedTheme;
 }
 
@@ -118,7 +121,8 @@ export interface ThemeRuntimeProviderProps {
   broadcastSelection?: boolean;
   persistBootstrapSnapshot?: boolean;
   syncNativeWindowBackground?: boolean;
-  markdownReadingSize?: MarkdownReadingSize;
+  /** null keeps the pre-React bootstrap font size authoritative until durable config loads. */
+  uiFontSize?: UiFontSize | null;
 }
 
 export function ThemeRuntimeProvider({
@@ -129,7 +133,7 @@ export function ThemeRuntimeProvider({
   broadcastSelection = false,
   persistBootstrapSnapshot = true,
   syncNativeWindowBackground = false,
-  markdownReadingSize,
+  uiFontSize,
 }: ThemeRuntimeProviderProps) {
   const [bootstrapSelection] = useState(() => readThemeBootstrapSelection(
     typeof localStorage === 'undefined' ? null : localStorage,
@@ -141,6 +145,14 @@ export function ThemeRuntimeProvider({
   const effectiveSelectionExplicit = selection === null
     ? bootstrapSelection.themeSelectionExplicit
     : selectionExplicit;
+  const effectiveFontSize = useMemo(
+    () => normalizeUiFontSize(
+      uiFontSize === null
+        ? bootstrapSelection.uiFontSize
+        : (uiFontSize ?? (selection === null ? bootstrapSelection.uiFontSize : undefined)),
+    ),
+    [bootstrapSelection.uiFontSize, selection, uiFontSize],
+  );
   const systemPrefersDark = useSyncExternalStore(
     subscribeSystemColorScheme,
     getSystemPrefersDark,
@@ -166,8 +178,8 @@ export function ThemeRuntimeProvider({
   }, [resolvedTheme, syncNativeWindowBackground]);
 
   useLayoutEffect(() => {
-    applyMarkdownReadingSize(normalizeMarkdownReadingSize(markdownReadingSize));
-  }, [markdownReadingSize]);
+    applyUiFontSize(effectiveFontSize);
+  }, [effectiveFontSize]);
 
   useEffect(() => {
     // Only the durable main-window selection replaces the bootstrap snapshot.
@@ -180,8 +192,10 @@ export function ThemeRuntimeProvider({
       themeId: resolvedTheme.themeId,
       appearanceMode: effectiveSelection.appearanceMode,
       themeSelectionExplicit: effectiveSelectionExplicit,
+      uiFontSize: effectiveFontSize,
     });
   }, [
+    effectiveFontSize,
     effectiveSelection.appearanceMode,
     effectiveSelectionExplicit,
     persistBootstrapSnapshot,
@@ -211,7 +225,7 @@ export function ConfiguredThemeRuntime({ children }: { children: React.ReactNode
   return (
     <ThemeRuntimeProvider
       selection={selection}
-      markdownReadingSize={config.markdownReadingSize}
+      uiFontSize={isLoading ? null : normalizeUiFontSize(config.uiFontSize)}
       selectionExplicit={config.themeSelectionExplicit === true}
       broadcastSelection
       syncNativeWindowBackground
