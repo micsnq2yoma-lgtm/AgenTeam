@@ -226,11 +226,6 @@ export type EventName =
   | 'speech_processing_finish'
   | 'record_use'
   | 'speech_attachment_job'
-  // 桌面悬浮球（PRD 0.2.35 §11.2 球生命周期事件）
-  | 'floating_ball_toggle'
-  | 'floating_ball_summon'
-  | 'floating_ball_expand'
-  | 'floating_ball_pet_select'
   // 服务端统一 AI turn 事件。由 trackServer() 上报，但仍属于同一事件契约。
   | 'ai_turn_complete';
 
