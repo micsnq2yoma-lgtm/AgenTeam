@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   track: vi.fn(),
   existingPaths: new Set<string>(),
   createEmployee: vi.fn(),
+  createSession: vi.fn(),
+  updateSession: vi.fn(),
+  refreshSessions: vi.fn(),
   atomicModifyConfig: vi.fn(),
   apiFetch: vi.fn(),
 }));
@@ -56,6 +59,15 @@ vi.mock('@/analytics', () => ({ track: mocks.track }));
 vi.mock('@/utils/browserMock', () => ({ isBrowserDevMode: () => false, isTauriEnvironment: () => true, pickFolderForDialog: vi.fn() }));
 vi.mock('@/config/services/employeeService', () => ({
   createEmployee: (...args: unknown[]) => mocks.createEmployee(...args),
+}));
+vi.mock('@/api/sessionClient', () => ({
+  createSession: (...args: unknown[]) => mocks.createSession(...args),
+  updateSession: (...args: unknown[]) => mocks.updateSession(...args),
+}));
+vi.mock('@/hooks/taskCenterStore', () => ({
+  actions: {
+    refreshSessions: () => mocks.refreshSessions(),
+  },
 }));
 vi.mock('@/config/services/appConfigService', () => ({
   atomicModifyConfig: (modifier: (cfg: AppConfig) => AppConfig) => mocks.atomicModifyConfig(modifier),
@@ -135,6 +147,32 @@ beforeEach(() => {
   mocks.openPathExternal.mockReset();
   mocks.toastError.mockReset();
   mocks.track.mockReset();
+  let sessionSeq = 0;
+  mocks.createSession.mockReset().mockImplementation(async (agentDir: string, runtime?: string, opts?: Record<string, unknown>) => {
+    sessionSeq += 1;
+    return {
+      id: `sess-${sessionSeq}`,
+      agentDir,
+      title: 'New Chat',
+      createdAt: '2026-12-06T00:00:00Z',
+      lastActiveAt: '2026-12-06T00:00:00Z',
+      ...(runtime ? { runtime } : {}),
+      ...(opts?.providerId ? { providerId: opts.providerId } : {}),
+      ...(opts?.model ? { model: opts.model } : {}),
+      ...(opts?.reasoningEffort ? { reasoningEffort: opts.reasoningEffort } : {}),
+      ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+    };
+  });
+  mocks.updateSession.mockReset().mockImplementation(async (sessionId: string, patch: Record<string, unknown>) => ({
+    id: sessionId,
+    agentDir: '/Users/me/.agenteam/projects/项目执行团队',
+    title: String(patch.title ?? 'New Chat'),
+    titleSource: patch.titleSource,
+    ...(patch.pinned ? { pinnedAt: '2026-12-06T00:00:00Z' } : {}),
+    createdAt: '2026-12-06T00:00:00Z',
+    lastActiveAt: '2026-12-06T00:00:00Z',
+  }));
+  mocks.refreshSessions.mockReset();
   let empSeq = 0;
   mocks.createEmployee.mockReset().mockImplementation(async (input: Record<string, unknown>) => {
     empSeq += 1;
@@ -145,7 +183,7 @@ beforeEach(() => {
       roleTitle: input.roleTitle,
       defaultTarget: input.defaultTarget,
       permissionMode: input.permissionMode,
-      activeSessionId: `sess-${empSeq}`,
+      activeSessionId: String(input.activeSessionId ?? `sess-${empSeq}`),
       archivedSessionIds: [],
       createdAt: '2026-12-06T00:00:00Z',
       updatedAt: '2026-12-06T00:00:00Z',
@@ -622,7 +660,18 @@ describe('NewAgentPanel AgenTeam templates', () => {
       content: '# TEAM.md 自定义工作流',
     }));
 
-    // Verified 3 employees created with per-member targets & permissions.
+    // Verified 3 employees created with per-member targets, permissions & 1:1 persisted sessions.
+    expect(mocks.createSession).toHaveBeenCalledTimes(3);
+    expect(mocks.refreshSessions).toHaveBeenCalledTimes(1);
+    expect(onCreated).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'new' }),
+      expect.objectContaining({
+        leadSession: expect.objectContaining({
+          id: 'sess-1',
+          title: '项目负责人',
+        }),
+      }),
+    );
     expect(mocks.createEmployee).toHaveBeenCalledTimes(3);
     expect(mocks.createEmployee.mock.calls[0][0]).toEqual({
       teamAgentId: 'agent-new',
@@ -635,6 +684,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
         reasoningEffort: 'high',
       },
       permissionMode: 'fullAgency',
+      activeSessionId: 'sess-1',
     });
     expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
       teamAgentId: 'agent-new',
@@ -784,6 +834,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
         reasoningEffort: 'medium',
       },
       permissionMode: 'auto',
+      activeSessionId: 'sess-1',
     });
   });
 

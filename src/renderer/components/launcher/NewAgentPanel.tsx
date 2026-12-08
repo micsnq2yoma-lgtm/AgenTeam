@@ -19,6 +19,7 @@ import { basename, dirname, homeDir, join } from '@tauri-apps/api/path';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { exists } from '@tauri-apps/plugin-fs';
 
+import type { SessionMetadata } from '@/api/sessionClient';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -124,10 +125,15 @@ type Page =
 
 type Busy = 'picking' | 'creating' | null;
 
+export interface NewAgentCreatedMeta {
+  /** Persisted lead employee session created during template provisioning. */
+  leadSession?: SessionMetadata | null;
+}
+
 interface NewAgentPanelProps {
   onClose: () => void;
   /** Fired after the workspace is registered, right before the panel closes. */
-  onCreated: (project: Project) => void;
+  onCreated: (project: Project, meta?: NewAgentCreatedMeta) => void;
 }
 
 function errorMessage(err: unknown): string {
@@ -780,7 +786,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       });
       if (!mountedRef.current) return;
       setBusy(null);
-      onCreated(result.project);
+      onCreated(result.project, { leadSession: result.leadSession });
       if (page.draft.imBinding.kind === 'wizard') {
         setPostCreateImWizardDir(result.project.path);
       } else {

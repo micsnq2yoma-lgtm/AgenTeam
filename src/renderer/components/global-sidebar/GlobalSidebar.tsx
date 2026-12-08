@@ -74,6 +74,7 @@ import {
 import UnreadNotificationIndicator from '@/components/UnreadNotificationIndicator';
 import { useToast } from '@/components/Toast';
 import { NewAgentPanel } from '@/components/launcher';
+import type { NewAgentCreatedMeta } from '@/components/launcher/NewAgentPanel';
 import WorkspaceIcon from '@/components/launcher/WorkspaceIcon';
 import { sortLauncherProjects } from '@/components/launcher/workspaceSort';
 import { MenuItem } from '@/components/ui/MenuItem';
@@ -836,10 +837,6 @@ export default memo(function GlobalSidebar({
     onNewAgentPanelOpenChange(true);
   }, [onNewAgentPanelOpenChange, rememberChildLayerOrigin]);
 
-  const handleNewAgentCreated = useCallback((project: Project) => {
-    setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
-  }, []);
-
   // The created-row flash is a one-shot cue; clear it after the CSS animation.
   useEffect(() => {
     if (!recentlyCreatedWorkspaceKey) return;
@@ -992,6 +989,14 @@ export default memo(function GlobalSidebar({
       console.error('[GlobalSidebar] Failed to open Session:', error);
     }
   }, [closeFlyout, onOpenSession, touchProject]);
+
+  const handleNewAgentCreated = useCallback((project: Project, meta?: NewAgentCreatedMeta) => {
+    setRecentlyCreatedWorkspaceKey(normalizeWorkspacePathIdentity(project.path));
+    if (meta?.leadSession) {
+      childLayerReturnFocusRef.current = null;
+      void handleOpenSession(meta.leadSession, project);
+    }
+  }, [handleOpenSession]);
 
   const handleConfirmDeleteSession = useCallback(async () => {
     if (!pendingDeleteSession) return;
