@@ -2,8 +2,10 @@ import type { ProviderExecutionIntent } from '../../shared/providerExecution';
 import { runtimeBackedProviderPermissionMode } from '../../shared/providerExecution';
 import {
   coerceRuntimeBirthReasoningEffort,
+  mapPermissionModeAcrossRuntimes,
 } from '../../shared/runtimeBirthFields';
 import {
+  getDefaultRuntimePermissionMode,
   type RuntimeSource,
   type RuntimeType,
 } from '../../shared/types/runtime';
@@ -37,8 +39,11 @@ export function buildProviderSwitchSessionBirth(args: {
   enabledOfficialToolIds?: OfficialToolId[];
   targetIntegratedRuntime: 'builtin';
 }): ProviderSwitchSessionBirth {
+  const builtinPermissionMode =
+    mapPermissionModeAcrossRuntimes(args.permissionMode, 'builtin') ??
+    getDefaultRuntimePermissionMode('builtin');
   const common = {
-    permissionMode: args.permissionMode,
+    permissionMode: builtinPermissionMode,
     reasoningEffort: args.reasoningEffort,
     mcpEnabledServers: args.mcpEnabledServers,
     enabledPluginIds: args.enabledPluginIds,
@@ -47,7 +52,7 @@ export function buildProviderSwitchSessionBirth(args: {
 
   if (args.targetIntent.kind === 'runtime-backed-provider') {
     const permissionMode =
-      runtimeBackedProviderPermissionMode(args.targetIntent, args.permissionMode);
+      runtimeBackedProviderPermissionMode(args.targetIntent, builtinPermissionMode);
     const reasoningEffort =
       coerceRuntimeBirthReasoningEffort(args.reasoningEffort, args.targetIntent.runtime);
     return {

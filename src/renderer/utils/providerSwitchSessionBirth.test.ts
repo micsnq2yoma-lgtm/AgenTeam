@@ -104,6 +104,54 @@ describe('buildProviderSwitchSessionBirth', () => {
     }).opts.enabledOfficialToolIds).toEqual([IMAGE_UNDERSTANDING_TOOL_ID]);
   });
 
+  it('translates external runtime permission modes into valid target-runtime vocabulary for builtin and managed Codex switches', () => {
+    const builtinIntent: ProviderExecutionIntent = {
+      kind: 'builtin-provider',
+      route: createConcreteProviderRoute('deepseek', 'deepseek-flash'),
+    };
+    const cases: Array<[string, string]> = [
+      ['dangerously-skip-permissions', 'fullAgency'],
+      ['accept-edits', 'auto'],
+      ['plan', 'plan'],
+      ['no-restrictions', 'fullAgency'],
+      ['full-auto', 'smartAuto'],
+      ['auto-edit', 'auto'],
+      ['suggest', 'plan'],
+      ['bypassPermissions', 'fullAgency'],
+      ['acceptEdits', 'auto'],
+    ];
+    for (const [sourcePermission, expectedBuiltinPermission] of cases) {
+      expect(buildProviderSwitchSessionBirth({
+        targetIntent: builtinIntent,
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        permissionMode: sourcePermission,
+        reasoningEffort: 'medium',
+        mcpEnabledServers: [],
+        enabledPluginIds: [],
+        targetIntegratedRuntime: 'builtin',
+      }).opts.permissionMode).toBe(expectedBuiltinPermission);
+    }
+
+    const managedCodexIntent: ProviderExecutionIntent = {
+      kind: 'runtime-backed-provider',
+      providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+      runtime: 'codex',
+      runtimeSource: 'managed-provider',
+      model: 'gpt-5.4-codex',
+    };
+    expect(buildProviderSwitchSessionBirth({
+      targetIntent: managedCodexIntent,
+      providerId: CODEX_SUBSCRIPTION_PROVIDER_ID,
+      model: 'gpt-5.4-codex',
+      permissionMode: 'dangerously-skip-permissions',
+      reasoningEffort: 'medium',
+      mcpEnabledServers: [],
+      enabledPluginIds: [],
+      targetIntegratedRuntime: 'builtin',
+    }).opts.permissionMode).toBe('no-restrictions');
+  });
+
   it('keeps target-runtime permission and effort values for managed Codex session birth', () => {
     const targetIntent: ProviderExecutionIntent = {
       kind: 'runtime-backed-provider',

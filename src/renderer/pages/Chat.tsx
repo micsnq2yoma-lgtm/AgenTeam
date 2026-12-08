@@ -263,6 +263,7 @@ import {
   runtimeSourceForRuntimeType,
   runtimeSupportsPrewarm,
 } from '../../shared/types/runtime';
+import { mapPermissionModeAcrossRuntimes } from '../../shared/runtimeBirthFields';
 import type {
   RuntimeType,
   RuntimeSource,
@@ -400,6 +401,37 @@ function providerDisplayName(
   fallback: string,
 ): string {
   return provider?.name?.trim() || provider?.id || fallback;
+}
+
+function isExecutionTargetCompatibleWithRuntime(
+  target: ExecutionTarget | null | undefined,
+  runtime: RuntimeType,
+  runtimeSource: RuntimeSource | undefined,
+): target is ExecutionTarget {
+  if (!target) return false;
+  switch (target.executor) {
+    case 'agy-acp':
+      if (runtime !== 'antigravity') return false;
+      break;
+    case 'claude-code':
+      if (runtime !== 'claude-code') return false;
+      break;
+    case 'system-codex':
+      if (runtime !== 'codex' || runtimeSource === 'managed-provider') return false;
+      break;
+    case 'managed-codex':
+      if (runtime !== 'codex' || runtimeSource !== 'managed-provider') return false;
+      break;
+    case 'claude-sdk':
+      if (runtime !== 'builtin') return false;
+      break;
+    default:
+      return false;
+  }
+  if (runtime !== 'builtin' && target.modelId && !coerceModelForRuntime(target.modelId, runtime)) {
+    return false;
+  }
+  return true;
 }
 
 function resolveProviderSelectionRuntimeIdentity(
@@ -1132,14 +1164,15 @@ export default function Chat({
   } | null>(null);
   const antigravityTerminalRefreshPendingRef = useRef(false);
   const [antigravityCatalogRefreshTick, setAntigravityCatalogRefreshTick] = useState(0);
-  // Active in-place execution target for seamless cross-engine model switching (ISS-002 Phase 3A).
-  const [inPlaceActiveTarget, setInPlaceActiveTarget] = useState<ExecutionTarget | null>(
+  // Active in-place execution target for same-runtime model switching.
+  // Guard against stale cross-runtime activeTargets persisted by earlier builds
+  // (e.g. a 0.8.2 Antigravity session with a dirty `claude-sdk` / `deepseek-flash`
+  // activeTarget) so the composer never displays a foreign model.
+  const [rawInPlaceActiveTarget, setInPlaceActiveTarget] = useState<ExecutionTarget | null>(
     () => sessionMeta?.activeTarget ?? null,
   );
   useEffect(() => {
-    if (sessionMeta?.activeTarget) {
-      setInPlaceActiveTarget(sessionMeta.activeTarget);
-    }
+    setInPlaceActiveTarget(sessionMeta?.activeTarget ?? null);
   }, [sessionMeta?.activeTarget]);
   // Which view is active in the right panel: 'file', 'terminal', or 'browser'
   const [splitActiveView, setSplitActiveView] = useState<
@@ -1893,6 +1926,17 @@ export default function Chat({
       currentRuntime,
       managedProviderRuntimeActive,
     });
+  const inPlaceActiveTarget = useMemo(
+    () =>
+      isExecutionTargetCompatibleWithRuntime(
+        rawInPlaceActiveTarget,
+        currentRuntime,
+        currentRuntimeSource,
+      )
+        ? rawInPlaceActiveTarget
+        : null,
+    [rawInPlaceActiveTarget, currentRuntime, currentRuntimeSource],
+  );
   const showBuiltinSdkSlashCommands =
     shouldShowBuiltinSdkSlashCommands(currentRuntime);
   const visibleSdkSlashCommands = useMemo(
@@ -5360,6 +5404,10 @@ export default function Chat({
       pending.providerId === SYSTEM_CODEX_PROVIDER_ID ||
       pending.providerId === CLAUDE_CODE_CLI_PROVIDER_ID;
 
+    const builtinMappedPermissionMode =
+      mapPermissionModeAcrossRuntimes(inputChromePermissionMode, 'builtin') ??
+      getDefaultRuntimePermissionMode('builtin');
+
     if (isExternalCliTarget) {
       const cliModel =
         pending.model ??
@@ -5385,10 +5433,13 @@ export default function Chat({
         }
         const sessionTitle = `${targetIdentity.displayName ?? targetIdentity.runtime} 会话`;
         const { createSession } = await import('@/api/sessionClient');
+        const cliPermissionMode =
+          mapPermissionModeAcrossRuntimes(inputChromePermissionMode, targetIdentity.runtime) ??
+          getDefaultRuntimePermissionMode(targetIdentity.runtime);
         const session = await createSession(agentDir, targetIdentity.runtime, {
           runtimeSource: 'system-cli',
           model: cliModel,
-          permissionMode: getDefaultRuntimePermissionMode(targetIdentity.runtime),
+          permissionMode: cliPermissionMode,
           reasoningEffort: cliEffort,
           mcpEnabledServers: workspaceMcpEnabled,
           enabledPluginIds: workspaceEnabledPlugins,
@@ -5450,7 +5501,7 @@ export default function Chat({
             providerExecutionIdentity: targetIntent,
             // LaunchSessionBirthHint carries product-facing values. App is the
             // sole birth owner and converts them to runtime vocabulary once.
-            permissionMode: inputChromePermissionMode,
+            permissionMode: builtinMappedPermissionMode as PermissionMode,
             reasoningEffort: targetEffort,
             mcpEnabledServers: workspaceMcpEnabled,
             enabledPluginIds: workspaceEnabledPlugins,
@@ -5472,7 +5523,7 @@ export default function Chat({
           targetIntent,
           providerId: pending.providerId,
           model: targetModel,
-          permissionMode: inputChromePermissionMode,
+          permissionMode: builtinMappedPermissionMode,
           reasoningEffort,
           mcpEnabledServers: workspaceMcpEnabled,
           enabledPluginIds: workspaceEnabledPlugins,
@@ -5522,7 +5573,7 @@ export default function Chat({
                     model: targetModel,
                   },
                 }),
-            permissionMode: inputChromePermissionMode,
+            permissionMode: builtinMappedPermissionMode,
           },
           snapshotWriteMode: 'disabled',
           patchProject,
