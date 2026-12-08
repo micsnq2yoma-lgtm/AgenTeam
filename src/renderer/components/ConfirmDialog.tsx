@@ -1,5 +1,5 @@
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
-import { useEffect, useCallback } from 'react';
+import { type ReactNode, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { LoaderIcon } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +28,7 @@ interface ConfirmDialogProps {
     /** Optional middle action, styled as secondary; Enter still triggers onConfirm. */
     secondaryText?: string;
     onSecondary?: () => void;
+    children?: ReactNode;
     onConfirm: () => void;
     onCancel: () => void;
 }
@@ -45,6 +46,7 @@ export default function ConfirmDialog({
     disableEnterShortcut = false,
     secondaryText,
     onSecondary,
+    children,
     onConfirm,
     onCancel
 }: ConfirmDialogProps) {
@@ -90,6 +92,7 @@ export default function ConfirmDialog({
                         (e.g. Runtime-switch dialog's three-line explanation). Single-line
                         callers render identically. */}
                     <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--ink-muted)]">{message}</p>
+                    {children}
                 </div>
                 <div className="flex justify-end gap-2 border-t border-[var(--line)] px-5 py-3">
                     <button

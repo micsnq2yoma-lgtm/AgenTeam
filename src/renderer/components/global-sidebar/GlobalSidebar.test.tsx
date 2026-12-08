@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   openPathExternal: vi.fn(async () => undefined),
   deleteSession: vi.fn(),
   updateSession: vi.fn(),
+  invoke: vi.fn(async (cmd: string, _args?: unknown) => (cmd === 'cmd_list_employees' ? [] : undefined)),
+  managedProjectsRoot: '/Users/me/.agenteam/projects' as string | null,
   toast: {
     error: vi.fn(),
     success: vi.fn(),
@@ -42,6 +44,18 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: unknown) => mocks.invoke(cmd, args),
+}));
+
+vi.mock('@/utils/managedWorkspace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/managedWorkspace')>();
+  return {
+    ...actual,
+    resolveManagedProjectsRoot: vi.fn(async () => mocks.managedProjectsRoot),
+  };
+});
 
 vi.mock('@/hooks/useConfig', () => ({
   useConfig: () => ({
@@ -2488,5 +2502,88 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
     fireEvent.click(teamSettingsItem);
     // Clicking closes the menu cleanly after dispatching onAgentSettings.
     expect(screen.queryByRole('button', { name: '团队设置' })).not.toBeInTheDocument();
+  });
+
+  it('defaults to cleaning up managed team folder under ~/.agenteam/projects/, respects unchecking, and never deletes external folders', async () => {
+    await i18n.changeLanguage('zh-CN');
+    mocks.forcedRail = false;
+    mocks.managedProjectsRoot = '/Users/me/.agenteam/projects';
+    mocks.invoke.mockClear();
+    mocks.removeProject.mockClear();
+
+    const managedProject = {
+      id: 'proj-managed',
+      name: '项目执行团队',
+      displayName: '项目执行团队',
+      path: '/Users/me/.agenteam/projects/项目执行团队',
+      agentId: 'agent-managed',
+    };
+    const externalProject = {
+      id: 'proj-external',
+      name: 'my-repo',
+      displayName: 'my-repo',
+      path: '/Users/me/Desktop/my-repo',
+      agentId: 'agent-external',
+    };
+    mocks.projects.push(managedProject, externalProject);
+    window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({
+      version: 1,
+      preferredMode: 'expanded',
+      collapsedWorkspaceKeys: [],
+      showAutomationSessions: false,
+      sessionView: 'all',
+    }));
+
+    const onBeforeRemoveProject = vi.fn(async () => undefined);
+    renderSidebar({ onBeforeRemoveProject });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const openRemoveDialogFor = (name: string) => {
+      const row = screen.getByText(name).closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
+      const actions = row.querySelector<HTMLElement>('[data-global-sidebar-workspace-actions]')!;
+      fireEvent.click(within(actions).getByRole('button', { name: '更多' }));
+      fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    };
+
+    // 1. Managed team: checkbox is visible & checked by default; confirming stops tabs, removes project, and cleans up folder.
+    openRemoveDialogFor('项目执行团队');
+    const checkbox1 = document.querySelector<HTMLInputElement>('[data-remove-workspace-delete-folder]');
+    expect(checkbox1).not.toBeNull();
+    expect(checkbox1?.checked).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    });
+    expect(onBeforeRemoveProject).toHaveBeenCalledWith(expect.objectContaining({ id: 'proj-managed' }));
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed');
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
+      workspacePath: '/Users/me/.agenteam/projects/项目执行团队',
+    });
+
+    // 2. Managed team with checkbox unchecked: removes project but does NOT call cmd_remove_bot_workspace.
+    mocks.invoke.mockClear();
+    mocks.removeProject.mockClear();
+    openRemoveDialogFor('项目执行团队');
+    const checkbox2 = document.querySelector<HTMLInputElement>('[data-remove-workspace-delete-folder]')!;
+    expect(checkbox2.checked).toBe(true);
+    fireEvent.click(checkbox2);
+    expect(checkbox2.checked).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    });
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-managed');
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
+
+    // 3. External imported folder: checkbox is NOT rendered and cmd_remove_bot_workspace is NEVER called.
+    mocks.invoke.mockClear();
+    mocks.removeProject.mockClear();
+    openRemoveDialogFor('my-repo');
+    expect(document.querySelector('[data-remove-workspace-delete-folder]')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    });
+    expect(mocks.removeProject).toHaveBeenCalledWith('proj-external');
+    expect(mocks.invoke).not.toHaveBeenCalledWith('cmd_remove_bot_workspace', expect.anything());
   });
 });

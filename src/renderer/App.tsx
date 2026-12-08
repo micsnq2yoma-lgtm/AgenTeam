@@ -4735,6 +4735,35 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     ],
   );
 
+  const handleBeforeRemoveProject = useCallback(
+    async (project: Project) => {
+      const snapshot = tabWorkspaceController.getSnapshot();
+      const matchingTabs = snapshot.tabs.filter(
+        (tab): tab is ChatTab => tab.view === 'chat' && workspacePathsEqual(tab.agentDir, project.path),
+      );
+      if (matchingTabs.length === 0) return;
+
+      const removals = matchingTabs
+        .map((tab) => {
+          const captured = tabWorkspaceController.capture(tab.id);
+          return captured ? { captured } : null;
+        })
+        .filter((item): item is { captured: NonNullable<ReturnType<typeof tabWorkspaceController.capture>> } => item !== null);
+      if (removals.length > 0) {
+        tabWorkspaceController.removeMany(removals, createNewTab);
+      }
+
+      await Promise.all(
+        matchingTabs.map(async (tab) => {
+          if (tab.sessionId) {
+            await releaseTabSession(tab.sessionId, tab.id).catch(() => {});
+          }
+        }),
+      );
+    },
+    [tabWorkspaceController],
+  );
+
   return (
     <SessionDeletionContext.Provider value={handleDeleteSession}>
       <ActiveSessionResultAcknowledger sessionId={activeChatSessionId} />
@@ -4757,6 +4786,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onNewTaskInWorkspace={handleNewTaskInWorkspace}
             onOpenWorkspace={handleOpenWorkspaceFromSidebar}
             onOpenSession={handleOpenSidebarSession}
+            onBeforeRemoveProject={handleBeforeRemoveProject}
             onRenameSession={renamePersistedSession}
             historyTagIntent={historyTagIntent}
             onHistoryTagIntentConsumed={handleHistoryTagIntentConsumed}

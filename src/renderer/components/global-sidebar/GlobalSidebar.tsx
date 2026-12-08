@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core';
+import { isManagedTeamWorkspacePath, resolveManagedProjectsRoot } from '@/utils/managedWorkspace';
 import { isSessionOwnerBlocker } from '@/utils/sessionOwnerBlocker';
 import { selectUsableAgentWorkspaceRecords } from '../../../shared/agentWorkspaceIdentity';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
@@ -249,6 +251,7 @@ interface GlobalSidebarProps {
     entryIntent?: 'open_workspace' | 'workspace_init',
   ) => Promise<boolean>;
   onOpenSession: (session: SessionMetadata, project: Project) => Promise<boolean>;
+  onBeforeRemoveProject?: (project: Project) => Promise<void>;
   onRenameSession: (sessionId: string, title: string) => Promise<SessionMetadata | null>;
   historyTagIntent?: { id: number; tag: string } | null;
   onHistoryTagIntentConsumed?: (id: number) => void;
@@ -477,6 +480,7 @@ export default memo(function GlobalSidebar({
   onNewTaskInWorkspace,
   onOpenWorkspace,
   onOpenSession,
+  onBeforeRemoveProject,
   onRenameSession,
   historyTagIntent,
   onHistoryTagIntentConsumed,
@@ -552,6 +556,17 @@ export default memo(function GlobalSidebar({
 
   const [recentlyCreatedWorkspaceKey, setRecentlyCreatedWorkspaceKey] = useState<string | null>(null);
   const [projectToRemove, setProjectToRemove] = useState<Project | null>(null);
+  const [deleteManagedFolder, setDeleteManagedFolder] = useState(true);
+  const [managedProjectsRoot, setManagedProjectsRoot] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void resolveManagedProjectsRoot().then((root) => {
+      if (!cancelled) setManagedProjectsRoot(root);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [agentWorkspacePath, setAgentWorkspacePath] = useState<string | null>(null);
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionMetadata | null>(null);
   const [statsSession, setStatsSession] = useState<SessionMetadata | null>(null);
@@ -922,12 +937,51 @@ export default memo(function GlobalSidebar({
     }
   }, [openPathExternal, tLauncher]);
 
+  const canDeleteManagedFolder = Boolean(
+    projectToRemove
+      && !isSystemPresetProject(projectToRemove)
+      && isManagedTeamWorkspacePath(projectToRemove.path, managedProjectsRoot),
+  );
+
   const handleConfirmRemoveProject = useCallback(async () => {
     if (!projectToRemove) return;
-    await removeProject(projectToRemove.id);
+    const target = projectToRemove;
+    const shouldDeleteLocalFolder =
+      !isSystemPresetProject(target)
+      && isManagedTeamWorkspacePath(target.path, managedProjectsRoot)
+      && deleteManagedFolder;
+
     setProjectToRemove(null);
-    restoreChildLayerFocus();
-  }, [projectToRemove, removeProject, restoreChildLayerFocus]);
+    try {
+      const agent = target.agentId ? getAgentById(config, target.agentId) : undefined;
+      if (agent) {
+        await stopAgentChannelsForLifecycle(agent).catch(() => {});
+      }
+      if (onBeforeRemoveProject) {
+        await onBeforeRemoveProject(target).catch(() => {});
+      }
+      await removeProject(target.id);
+      if (shouldDeleteLocalFolder) {
+        try {
+          await invoke('cmd_remove_bot_workspace', { workspacePath: target.path });
+        } catch (error) {
+          console.error('[GlobalSidebar] Failed to clean up managed team folder:', error);
+          toastRef.current.warning(tLauncher('toasts.removeWorkspaceFolderFailed'));
+        }
+      }
+    } finally {
+      restoreChildLayerFocus();
+    }
+  }, [
+    config,
+    deleteManagedFolder,
+    managedProjectsRoot,
+    onBeforeRemoveProject,
+    projectToRemove,
+    removeProject,
+    restoreChildLayerFocus,
+    tLauncher,
+  ]);
 
   const handleNewTaskInWorkspace = useCallback(async (project: Project) => {
     const sourceActiveTabId = activeTabIdRef.current;
@@ -1123,6 +1177,7 @@ export default memo(function GlobalSidebar({
       onOpenFolder={handleOpenFolder}
       onRemove={(project, origin) => {
         rememberChildLayerOrigin(origin);
+        setDeleteManagedFolder(true);
         setProjectToRemove(project);
       }}
       onToggleFavorite={handleToggleFavorite}
@@ -1506,7 +1561,9 @@ export default memo(function GlobalSidebar({
             : tLauncher('dialogs.removeWorkspace')}
           message={isSystemPresetProject(projectToRemove)
             ? tLauncher('dialogs.hideWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })
-            : tLauncher('dialogs.removeWorkspaceMessage', { name: projectToRemove.name })}
+            : canDeleteManagedFolder
+              ? tLauncher('dialogs.removeManagedWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })
+              : tLauncher('dialogs.removeWorkspaceMessage', { name: projectToRemove.displayName || projectToRemove.name })}
           confirmText={isSystemPresetProject(projectToRemove) ? tLauncher('dialogs.hide') : tLauncher('dialogs.remove')}
           confirmVariant="danger"
           onConfirm={handleConfirmRemoveProject}
@@ -1514,7 +1571,20 @@ export default memo(function GlobalSidebar({
             setProjectToRemove(null);
             restoreChildLayerFocus();
           }}
-        />
+        >
+          {canDeleteManagedFolder && (
+            <label className="mt-3 flex cursor-pointer select-none items-center gap-2 text-sm text-[var(--ink)]">
+              <input
+                type="checkbox"
+                checked={deleteManagedFolder}
+                onChange={(e) => setDeleteManagedFolder(e.target.checked)}
+                className="h-4 w-4 rounded border-[var(--line-strong)] accent-[var(--accent)]"
+                data-remove-workspace-delete-folder
+              />
+              <span>{tLauncher('dialogs.deleteLocalManagedFolderLabel')}</span>
+            </label>
+          )}
+        </ConfirmDialog>
       )}
 
       {pendingDeleteSession && (
