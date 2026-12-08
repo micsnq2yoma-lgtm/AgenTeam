@@ -736,9 +736,7 @@ function resolveWorkspacePluginSelection(workspacePath: string): {
     }
     const agent = project?.agentId
       ? (cfg.agents ?? []).find(candidate => candidate.id === project?.agentId)
-      : (cfg.agents ?? []).find(
-          candidate => typeof candidate.workspacePath === 'string' && workspacePathsEqual(candidate.workspacePath, workspacePath),
-        );
+      : undefined;
     const base = agent?.enabledPluginIds
       ? [...agent.enabledPluginIds]
       : (project?.enabledPluginIds ? [...project.enabledPluginIds] : []);

@@ -1,6 +1,6 @@
 import type { MessagePageRequest } from '../session-transcript/message-page';
-import type { ActiveTurnOriginKind } from './turn-origin';
-export type { ActiveTurnOriginKind } from './turn-origin';
+import type { ActiveTurnOriginKind } from '../session-core/turn-origin';
+export type { ActiveTurnOriginKind } from '../session-core/turn-origin';
 import type { AskUserQuestionAnswers } from '../../shared/types/askUserQuestion';
 import type { AsyncQuestionReply } from '../../shared/asyncUserQuestions';
 import type { BackgroundAgentPermissionMode, ProxySettings } from '../../shared/config-types';

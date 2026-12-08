@@ -453,6 +453,7 @@ import {
 export {
   clearExternalTurnBinding,
   getExternalCurrentTurnIdentity,
+  getExternalCurrentTurnOrigin,
   getExternalExecutionTurnId,
   getExternalSessionCompletionTerminal,
   getExternalTurnTerminalGeneration,

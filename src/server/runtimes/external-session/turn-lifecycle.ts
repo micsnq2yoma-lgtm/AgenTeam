@@ -14,7 +14,7 @@ import type { SessionActivityTurnFacts } from '../../session-core/session-activi
 import {
   classifyActiveTurnOriginKind,
   type ActiveTurnOriginKind,
-} from '../../session-engine/turn-origin';
+} from '../../session-core/turn-origin';
 import { UNKNOWN_SESSION_ORIGIN, type SessionOrigin } from '../../../shared/session-origin';
 import type {
   SessionCompletionStatus,

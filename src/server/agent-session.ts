@@ -8046,6 +8046,8 @@ export function getCurrentTurnIdentity(): TurnIdentity | null {
     ?? getTurnAdmissionIdentity();
 }
 
+export { getCurrentTurnOrigin } from './builtin-session/turn';
+
 /**
  * Turn ownership that has crossed the last cancellable boundary.
  *

@@ -1,5 +1,5 @@
 import type { SessionOrigin } from '../../shared/session-origin';
-import type { TurnOwner } from '../session-core/turn-queue';
+import type { TurnOwner } from './turn-queue';
 
 export type ActiveTurnOriginKind =
   | 'desktop'

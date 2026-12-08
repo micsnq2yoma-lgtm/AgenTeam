@@ -2,7 +2,6 @@ import { recordExternalNotificationEvent } from '../runtimes/external-session';
 import { getExternalChannelSnapshot } from '../runtimes/external-session';
 import { updateExternalRuntimeConfig } from '../runtimes/external-session';
 import { retryDesktopRequest } from './retry';
-import { getExternalCurrentTurnOrigin } from '../runtimes/external-session/turn-lifecycle';
 import { randomUUID } from 'node:crypto';
 import { broadcast } from '../sse';
 import {
@@ -40,6 +39,7 @@ import {
   getExternalSystemInitPayload,
   getExternalMcpEffectiveSnapshot,
   getExternalCurrentTurnIdentity,
+  getExternalCurrentTurnOrigin,
   getProductExtensionConfigSnapshot,
   getExternalEffectivePermissionMode,
   getLastExternalAssistantText,

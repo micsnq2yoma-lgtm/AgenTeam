@@ -14,7 +14,7 @@ import type { TurnIdentity, TurnTerminalOutcome } from '../session-core/turn-que
 import {
   classifyActiveTurnOriginKind,
   type ActiveTurnOriginKind,
-} from '../session-engine/turn-origin';
+} from '../session-core/turn-origin';
 import type { AssistantChannelDelivery } from '../session-core/channel-delivery';
 
 type ImEmitter = (type: ImEventType, data?: unknown) => void;

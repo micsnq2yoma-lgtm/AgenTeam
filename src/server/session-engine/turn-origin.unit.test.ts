@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { classifyActiveTurnOriginKind } from './turn-origin';
+import { classifyActiveTurnOriginKind } from '../session-core/turn-origin';
 import { createSessionActivityReporter } from './activity-reporter';
 
 describe('turn-origin classification for fine-grained capability auth', () => {

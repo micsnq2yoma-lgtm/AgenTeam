@@ -2,7 +2,6 @@ import { broadcast } from "../sse";
 import { applySessionModelSelection } from '../agent-session';
 import { questionAnswersAsText } from '../../shared/types/askUserQuestion';
 import { retryDesktopRequest } from './retry';
-import { getCurrentTurnOrigin as getBuiltinCurrentTurnOrigin } from '../builtin-session/turn';
 import { randomUUID } from 'node:crypto';
 import {
   publishBuiltinTranscriptSaveStatus,
@@ -27,6 +26,7 @@ import {
   isBuiltinWaitingForUser,
   getQueueStatus,
   getCurrentTurnIdentity as getBuiltinCurrentTurnIdentity,
+  getCurrentTurnOrigin as getBuiltinCurrentTurnOrigin,
   getCurrentChannelSnapshot,
   recordNotificationEvent,
   getCurrentImBridgeTurnContext,
