@@ -32,7 +32,6 @@ export {
 } from './registry';
 export {
   ConfiguredThemeRuntime,
-  FloatingThemeRuntime,
   primeThemeRuntimeFromBootstrap,
   THEME_SELECTION_CHANGED_EVENT,
   ThemeRuntimeProvider,

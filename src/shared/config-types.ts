@@ -1116,31 +1116,8 @@ export interface AppConfig {
    *  只控制工具箱里的 CLI 工具注册/管理/AI 自动发现；不影响 agenteam CLI
    *  本身以及 cron / task / widget / thought 等已发布 CLI 能力。 */
   cliToolRegistryEnabled?: boolean;
-  /** 隐藏开发者开关：桌面宠物功能门控。默认开；普通用户不可见。 */
-  floatingBallDevGate?: boolean;
   /** 开发者：AgentNet 多网络/自部署。默认关闭；关闭保留配置与凭据并暂停自部署连接。 */
   agentNetworkSelfhostDevGate?: boolean;
-  /** 悬浮球本体显隐开关；由桌面宠物设置页顶部开关控制。默认关。 */
-  floatingBallEnabled?: boolean;
-  /** 悬浮球本体外观。缺省视同 'pet'（PRD 0.2.34 floating_ball_pet_mode Phase 1）。 */
-  floatingBallAppearance?: 'pet' | 'orb';
-  /** 当前选中的桌宠资源包。缺省视同内置 Atmer。 */
-  floatingBallPetId?: string;
-  /** 桌面渠道持久 session id（伴侣窗自铸 UUID v4；轮换见下两个字段，PRD §6.2）。 */
-  floatingBallSessionId?: string;
-  /** 上述 session 的铸造日期（本地 YYYY-MM-DD）。与今天不同时轮换新 session。 */
-  floatingBallSessionDate?: string;
-  /** 上述 session 绑定的工作区路径。session 身份是 (id, workspace, date) 三元组——
-   *  SDK 的对话树按工作区落盘，跨工作区 resume 必然 "No conversation found"；
-   *  默认工作区变更时必须轮换新 session（验收实战教训）。 */
-  floatingBallSessionWorkspace?: string;
-  /** 悬浮球工作区绑定覆盖（PRD 0.2.34 §14 D17）。null / 缺省 = 跟随主端默认
-   *  工作区（config.defaultWorkspacePath）；设为具体工作区路径 = 钉死在该工作区
-   *  （不再跟随默认）。切换它触发 session 轮换（铸新 owned session）。 */
-  floatingBallWorkspaceOverride?: string | null;
-  /** 鼠标悬停悬浮球时自动展开半透明伴侣窗。缺省视同 true；关闭后点击
-   *  悬浮球仍会打开 pin 态窗口。 */
-  floatingBallHoverPeekEnabled?: boolean;
   /** 启动页「团队」像素办公室的皮肤（设置 → 团队形象）。缺省视同 'office'；
    *  未知值（旧版本/手改配置）同样回落到 'office'，见 normalizeTeamOfficeSkin。 */
   teamOfficeSkin?: TeamOfficeSkinId;
@@ -3029,9 +3006,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   cliToolRegistryEnabled: false, // 默认关闭用户注册 CLI 工具注册表（实验室）
   agentNetworkSelfhostDevGate: false,
   managedCodexProviderDevGate: true, // 默认开放 Codex 订阅 Provider；只有显式 true 才启用
-  floatingBallDevGate: true,
-  floatingBallEnabled: false,
-  floatingBallHoverPeekEnabled: true,
   teamOfficeSkin: 'office',
   modelCatalogRefresh: true, // 默认开启模型目录（models.dev + LiteLLM）兜底刷新（开发者可关）
   claudeTranscriptCleanupPeriodDays:

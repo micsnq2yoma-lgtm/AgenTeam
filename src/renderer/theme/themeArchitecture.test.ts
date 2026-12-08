@@ -316,11 +316,6 @@ describe('Theme architecture guardrails', () => {
     const tip = source('src/renderer/components/Tip.tsx');
     expect(tip).toContain('text-[var(--button-dark-text)]/70');
     expect(tip).not.toContain('text-white');
-    const floatingBall = source('src/renderer/floating-ball/fb.css');
-    expect(floatingBall).toContain('color-mix(in srgb, var(--core-c) 45%, var(--fb-highlight-strong))');
-    expect(floatingBall).toContain('background: var(--success);\n  color: var(--on-success);');
-    expect(floatingBall).toContain('.fbw-inputrow .send.stop { background: var(--button-dark-bg); color: var(--button-dark-text); }');
-    expect(floatingBall).toContain('.fbw-inputrow .send.stop:hover { background: var(--button-dark-bg-hover); }');
     expect(source('src/renderer/components/SettingsHelperInbox.tsx')).toContain('bg-[var(--ink)]/70 text-[var(--paper)]');
   });
 

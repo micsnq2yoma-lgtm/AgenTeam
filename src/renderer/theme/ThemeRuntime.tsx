@@ -14,7 +14,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useConfig } from '@/hooks/useConfig';
 import { normalizeMarkdownReadingSize, type MarkdownReadingSize } from '../../shared/config-types';
 import { isTauriEnvironment } from '@/utils/browserMock';
-import { listenWithCleanup } from '@/utils/tauriListen';
 import {
   normalizeAppearanceMode,
   normalizeThemeId,
@@ -217,68 +216,6 @@ export function ConfiguredThemeRuntime({ children }: { children: React.ReactNode
       broadcastSelection
       syncNativeWindowBackground
     >
-      {children}
-    </ThemeRuntimeProvider>
-  );
-}
-
-export function FloatingThemeRuntime({ children }: { children: React.ReactNode }) {
-  const [selection, setSelection] = useState<ThemeSelection>(() => readThemeBootstrapSelection(
-    typeof localStorage === 'undefined' ? null : localStorage,
-  ));
-  const [markdownReadingSize, setMarkdownReadingSize] = useState<MarkdownReadingSize>(() => normalizeMarkdownReadingSize(undefined));
-
-  useEffect(() => {
-    let cancelled = false;
-    const abortController = new AbortController();
-    let themeEventRevision = 0;
-    let readingEventRevision = 0;
-
-    void (async () => {
-      // Register first. An event emitted before registration is represented by
-      // the durable disk-first config loaded below; an event observed after
-      // registration is newer than that hydration result and must win.
-      if (isTauriEnvironment()) {
-        await listenWithCleanup<ThemeSelection>(THEME_SELECTION_CHANGED_EVENT, event => {
-          themeEventRevision += 1;
-          if (!cancelled) setSelection(normalizeSelection(event.payload));
-        }, abortController.signal);
-        await listenWithCleanup('app:config-changed', () => {
-          const revision = ++readingEventRevision;
-          void import('@/config/services/appConfigService')
-            .then(({ loadAppConfig }) => loadAppConfig())
-            .then(config => {
-              if (!cancelled && revision === readingEventRevision) {
-                setMarkdownReadingSize(normalizeMarkdownReadingSize(config.markdownReadingSize));
-              }
-            })
-            .catch(error => console.warn('[theme] Floating reading-size refresh failed:', error));
-        }, abortController.signal);
-      }
-      if (cancelled) return;
-
-      try {
-        const { loadAppConfig } = await import('@/config/services/appConfigService');
-        const config = await loadAppConfig();
-        if (!cancelled) {
-          if (themeEventRevision === 0) setSelection(normalizeSelection(config));
-          if (readingEventRevision === 0) {
-            setMarkdownReadingSize(normalizeMarkdownReadingSize(config.markdownReadingSize));
-          }
-        }
-      } catch (error) {
-        console.warn('[theme] Floating window config hydration failed:', error);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      abortController.abort();
-    };
-  }, []);
-
-  return (
-    <ThemeRuntimeProvider selection={selection} markdownReadingSize={markdownReadingSize} persistBootstrapSnapshot={false}>
       {children}
     </ThemeRuntimeProvider>
   );

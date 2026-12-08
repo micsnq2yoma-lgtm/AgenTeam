@@ -20,26 +20,6 @@ rg '\[boot\]' ./logs/unified-*.log | node .claude/skills/support/scripts/redact-
 
 补齐：崩溃前最后动作、是否稳定复现、一个 Workspace/Session/消息还是全局、最近是否切换 Runtime/安装插件/打开媒体或历史。
 
-## 桌宠 / 悬浮窗 Ground truth
-
-- `fb-ball` 与 `fb-companion` 是独立 Tauri WebView，不挂主窗口 `App.tsx`；主窗口正常不证明它们的 renderer 正常。
-- 关键日志前缀：`[fb-ball]`、`[fb-companion]`、`[fb-session]`、`[tauriClient] Global sidecar`。
-- 悬浮会话链路依次涉及窗口 boot、Global Sidecar、mint/reuse Session、ensure Session Sidecar、sync config、SSE、history 与 send。
-
-```bash
-rg -n "fb-ball|fb-companion|fb-session|Global sidecar|正在连接 Mino|startup timeout|cmd_get_global_server_url" ./logs/unified-*.log | node .claude/skills/support/scripts/redact-log-output.mjs | tail -200
-```
-
-判断顺序：
-
-1. 没有 `[fb-companion]` boot：窗口未创建、入口资源或 renderer 早期崩溃。
-2. 有 boot、没有 unified log sink ready：查 Global Sidecar URL 获取与 Rust 启动错误。
-3. `[fb-session] boot/connect failed`：按日志 stage 收窄到 mint、ensure sidecar、sync config、SSE 或 history。
-4. 已 ready，send failed：保留 Session、Workspace、Runtime 和错误，转 `session-sidecar.md` / `provider-mcp.md`。
-5. ball 素材失败但回退为 orb：若入口仍可用，这是素材降级；若窗口崩溃才是 render Bug。
-
-看到 `Global sidecar startup timeout` 时不要只写“启动慢”。核对 Rust boot/Global Sidecar 是否启动或崩溃、悬浮 WebView 是否拿到 URL，以及失败 stage。
-
 ## 报告要点
 
 - version、OS、boot 与窗口 label

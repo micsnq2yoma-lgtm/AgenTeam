@@ -29,10 +29,8 @@ import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
 import {
     computeSessionTagsMap,
     markBackgroundSessionCompleted,
-    resolveFloatingBallBoundSession,
 } from '@/hooks/taskCenterStore';
 import { useSessionActivity } from '@/hooks/useSessionActivity';
-import { loadAppConfig } from '@/config/configService';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
 import type { SessionTag } from '@/hooks/useTaskCenterData';
 import { currentSupportedLocale } from '@/i18n/format';
@@ -137,12 +135,8 @@ export default function SessionHistoryDropdown({
     const [agentStatuses, setAgentStatuses] = useState<AgentStatusMap>({});
     const [backgroundSessionIds, setBackgroundSessionIds] = useState<string[]>([]);
     const sessionActivity = useSessionActivity();
-    // 悬浮球渠道当前绑定的 session（gate-aware）——历史列表给它打「悬浮球」标
-    const [fbSessionId, setFbSessionId] = useState<string | null>(null);
 
-    // Session tags：复用 taskCenterStore 的纯核心（此前这里手抄了一份同构
-    // 实现，悬浮球标签加入时顺手归一——两处漂移正是"加一种标签漏一处"的
-    // 温床）。
+    // Session tags：复用 taskCenterStore 的纯核心
     const sessionTagsMap = useMemo(() => {
         if (!sessions) return new Map<string, SessionTag[]>();
         return computeSessionTagsMap(
@@ -150,10 +144,9 @@ export default function SessionHistoryDropdown({
             cronTasks ?? [],
             backgroundSessionIds,
             agentStatuses,
-            fbSessionId,
             { sessionActivity },
         );
-    }, [sessions, cronTasks, backgroundSessionIds, agentStatuses, fbSessionId, sessionActivity]);
+    }, [sessions, cronTasks, backgroundSessionIds, agentStatuses, sessionActivity]);
 
     // Sorted sessions: tagged first, then by lastActiveAt descending within each group
     const sortedSessions = useMemo(() => {
@@ -200,12 +193,11 @@ export default function SessionHistoryDropdown({
                     .catch(() => ({} as AgentStatusMap))
                 : Promise.resolve({} as AgentStatusMap);
 
-            const [sessionsResult, cronTasksResult, agentStatusResult, bgSessionsResult, configResult] = await Promise.allSettled([
+            const [sessionsResult, cronTasksResult, agentStatusResult, bgSessionsResult] = await Promise.allSettled([
                 getSessions(agentDir),
                 getWorkspaceCronTasks(agentDir),
                 agentStatusPromise,
                 getBackgroundSessions().catch(() => [] as string[]),
-                loadAppConfig(),
             ]);
 
             if (cancelled) return;
@@ -238,11 +230,6 @@ export default function SessionHistoryDropdown({
             if (bgSessionsResult.status === 'fulfilled') {
                 setBackgroundSessionIds(bgSessionsResult.value);
             }
-
-            // Floating ball binding（失败 = 不打标，可选增强）
-            if (configResult.status === 'fulfilled') {
-                setFbSessionId(resolveFloatingBallBoundSession(configResult.value));
-            }
         })();
 
         return () => {
@@ -253,7 +240,6 @@ export default function SessionHistoryDropdown({
             setCronTasks(null);
             setAgentStatuses({});
             setBackgroundSessionIds([]);
-            setFbSessionId(null);
             setStatsSession(null);
             setPendingDelete(null);
             setDeleteError(null);

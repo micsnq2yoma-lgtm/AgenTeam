@@ -3,9 +3,7 @@
   "identifier": "default",
   "description": "Minimal permissions for AgenTeam desktop app",
   "windows": [
-    "main",
-    "fb-ball",
-    "fb-companion"
+    "main"
   ],
   "permissions": [
     "core:default",

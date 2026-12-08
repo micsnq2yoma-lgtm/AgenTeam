@@ -27,7 +27,6 @@ describe('SessionTagBadge', () => {
   it.each([
     [{ type: 'im', platform: 'Matrix' }, 'Matrix', 'message-circle'],
     [{ type: 'cron' }, 'cron', 'clock'],
-    [{ type: 'floatingBall' }, 'floatingBall', 'paw'],
   ] as const)('uses a product glyph for %o', (tag, name, glyph) => {
     render(<SessionTagBadge tag={tag} />);
     const tile = screen.getByRole('img', { name });

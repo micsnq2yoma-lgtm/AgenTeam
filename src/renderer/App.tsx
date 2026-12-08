@@ -167,7 +167,6 @@ import {
 } from '@/utils/sessionDeletionCoordinator';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
 import { listenWithCleanup } from '@/utils/tauriListen';
-import { migrateFloatingBallSessionBinding } from '@/floating-ball/sessionBinding';
 import {
   CUSTOM_EVENTS,
   createPendingSessionId,
@@ -1155,40 +1154,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
 
       // Floating ball "展开 ↗" (PRD 0.2.35): Rust raises the main window and
       // emits this; re-dispatch onto the existing OPEN_SESSION_IN_NEW_TAB
-      // DOM-event path so the companion's session opens via the same
-      // cron-aware plan→spawn flow as the task center.
-      void listenWithCleanup<{
-        sessionId: string;
-        workspacePath: string;
-        preview?: { path?: string; initialLineNumber?: number };
-      }>(
-        'fb:open-session',
-        (event) => {
-          if (!mountedRef.current) return;
-          const { sessionId, workspacePath, preview } = event.payload ?? {};
-          if (!sessionId || !workspacePath) return;
-          window.dispatchEvent(
-            new CustomEvent(CUSTOM_EVENTS.OPEN_SESSION_IN_NEW_TAB, {
-              detail: { sessionId, workspacePath, preview },
-            }),
-          );
-        },
-        listenerAc.signal,
-      );
-
-      void listenWithCleanup(
-        'fb:open-desktop-pet-settings',
-        () => {
-          if (!mountedRef.current) return;
-          window.dispatchEvent(
-            new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-              detail: { section: 'desktop-pet' },
-            }),
-          );
-        },
-        listenerAc.signal,
-      );
-
       // Listen for individual task recovered events
       void listenWithCleanup<CronTaskRecoveredPayload>(
         CRON_EVENTS.TASK_RECOVERED,
@@ -1677,17 +1642,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
                   `[App] Refusing to update tab ${tabId} sessionId because Rust sidecar upgrade failed: ${oldSessionId} -> ${newSessionId}`,
                 );
                 return false;
-              }
-              if (upgraded) {
-                const fbResult = await migrateFloatingBallSessionBinding(
-                  oldSessionId,
-                  newSessionId,
-                );
-                if (fbResult.migrated) {
-                  console.log(
-                    `[App] Floating ball session binding migrated: ${oldSessionId} -> ${newSessionId}, notified=${fbResult.notified}`,
-                  );
-                }
               }
             }
 
@@ -3188,18 +3142,6 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         void releaseTabSession(oldSessionId, tabId).catch(error => {
           console.warn('[App] Failed to release previous conversation Tab owner:', error);
         });
-        const fbResult = await migrateFloatingBallSessionBinding(
-          oldSessionId,
-          pendingSessionId,
-        ).catch(error => {
-          console.warn('[App] Floating ball binding did not follow the new conversation:', error);
-          return null;
-        });
-        if (fbResult?.migrated) {
-          console.log(
-            `[App] Floating ball session binding migrated to pending session: ${oldSessionId} -> ${pendingSessionId}, notified=${fbResult.notified}`,
-          );
-        }
         console.log(
           `[App] handleNewSession: Created new Sidecar for pending session ${pendingSessionId}`,
         );

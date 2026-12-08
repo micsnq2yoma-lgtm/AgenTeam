@@ -161,7 +161,7 @@ screencapturekit = { version = "=8.0.1", features = ["macos_13_0"] }
 
 # Windows platform APIs:
 # - pid-liveness/start-time probes via PROCESS_QUERY_LIMITED_INFORMATION
-# - floating-ball tool-window styles, no-activate behavior, focus restoration
+# - Win32 windowing / process helpers
 # - ShellExecuteW URL handoff for default browser opens without cmd.exe metacharacter parsing
 # - wake-lock power requests below
 # - handle-relative workspace IO via NtCreateFile(ObjectAttributes.RootDirectory)

@@ -14,9 +14,6 @@ vi.mock('@/hooks/useConfig', () => ({
 }));
 vi.mock('@/components/Toast', () => ({ useToast: () => ({ error: mocks.toastError }) }));
 vi.mock('@/theme', () => ({ useResolvedTheme: () => ({ resolvedColorScheme: 'light' }) }));
-vi.mock('@/components/FloatingBallPetSettings', () => ({
-  default: ({ embedded }: { embedded?: boolean }) => <div data-testid="pet-settings" data-embedded={String(embedded)} />,
-}));
 
 import TeamAppearanceSettings from './TeamAppearanceSettings';
 
@@ -31,7 +28,7 @@ beforeEach(async () => {
 
 describe('TeamAppearanceSettings', () => {
   it('lists every skin, marks the current one and saves a new choice through config', async () => {
-    render(<TeamAppearanceSettings showDesktopPet={false} />);
+    render(<TeamAppearanceSettings />);
 
     const radios = screen.getAllByRole('radio');
     expect(radios).toHaveLength(3);
@@ -46,16 +43,8 @@ describe('TeamAppearanceSettings', () => {
 
   it('reports a failed save', async () => {
     mocks.updateConfig.mockRejectedValueOnce(new Error('locked'));
-    render(<TeamAppearanceSettings showDesktopPet={false} />);
+    render(<TeamAppearanceSettings />);
     fireEvent.click(screen.getByRole('radio', { name: new RegExp(skinName('starship')) }));
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('locked')));
-  });
-
-  it('hosts the desktop pet settings below the skins only when the pet is available', () => {
-    const { rerender } = render(<TeamAppearanceSettings showDesktopPet={false} />);
-    expect(screen.queryByTestId('pet-settings')).not.toBeInTheDocument();
-
-    rerender(<TeamAppearanceSettings showDesktopPet />);
-    expect(screen.getByTestId('pet-settings')).toHaveAttribute('data-embedded', 'true');
   });
 });

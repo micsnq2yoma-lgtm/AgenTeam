@@ -536,17 +536,6 @@ describe('default assistant identity', () => {
   });
 });
 
-describe('desktop pet defaults', () => {
-  it('shows the desktop pet tab by default but keeps the floating ball off', () => {
-    expect(DEFAULT_CONFIG.floatingBallDevGate).toBe(true);
-    expect(DEFAULT_CONFIG.floatingBallEnabled).toBe(false);
-  });
-
-  it('keeps hover peek enabled for existing desktop pet behavior', () => {
-    expect(DEFAULT_CONFIG.floatingBallHoverPeekEnabled).toBe(true);
-  });
-});
-
 describe('CLI tool registry defaults', () => {
   it('keeps the experimental registry off by default', () => {
     expect(DEFAULT_CONFIG.cliToolRegistryEnabled).toBe(false);

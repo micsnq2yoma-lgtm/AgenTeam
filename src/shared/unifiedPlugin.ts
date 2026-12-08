@@ -6,7 +6,7 @@
  * - One pinned protected system plugin (`agenteam`) encapsulating all core
  *   `agenteam-*` system skills and optional official enhancements.
  * - Consolidated official optional plugins (`browser` merging `agenteam-browser`
- *   and `playwright`, `cuse`, `office`, `media-downloader`, `desktop-pet`).
+ *   and `playwright`, `cuse`, `office`, `media-downloader`).
  * - Top-level OS platform filtering (`platforms`).
  * - Global SSOT + lightweight workspace boolean overrides (`AgentPluginOverrides`).
  */
@@ -100,7 +100,6 @@ export const OFFICIAL_MAIL_PLUGIN_ID = 'mail';
 export const OFFICIAL_CUSE_PLUGIN_ID = 'cuse';
 export const OFFICIAL_OFFICE_PLUGIN_ID = 'office';
 export const OFFICIAL_MEDIA_DOWNLOADER_PLUGIN_ID = 'media-downloader';
-export const OFFICIAL_DESKTOP_PET_PLUGIN_ID = 'desktop-pet';
 
 export interface SystemFeatureSpec {
   id: string;
@@ -264,15 +263,6 @@ export const OFFICIAL_PLUGIN_SPECS: readonly OfficialPluginSpec[] = [
     description: '音视频与网页媒体资源下载',
     defaultEnabled: true,
     skills: ['download-anything'],
-    mcpServerIds: [],
-    cliTools: [],
-  },
-  {
-    id: OFFICIAL_DESKTOP_PET_PLUGIN_ID,
-    name: '桌面电子宠',
-    description: '孵化与定制桌面陪伴宠物',
-    defaultEnabled: true,
-    skills: ['hatch-pet'],
     mcpServerIds: [],
     cliTools: [],
   },

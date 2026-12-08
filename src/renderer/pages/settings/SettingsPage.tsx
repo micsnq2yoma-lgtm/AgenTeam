@@ -141,11 +141,6 @@ import { resolveSupportedLocale, type UiLanguage } from '../../../shared/i18n';
 import ProviderEnableOrderDialog from '@/components/ProviderEnableOrderDialog';
 import TeamAppearanceSettings from '@/features/team-office/TeamAppearanceSettings';
 import {
-  describeNativeFloatingBallError,
-  setNativeFloatingBallEnabled,
-  runFloatingBallToggleTransaction,
-} from '@/floating-ball/nativeFloatingBall';
-import {
   PLAYWRIGHT_DEVICE_PRESETS,
 } from './settingsSections';
 import {
@@ -388,7 +383,6 @@ export default function Settings({
     claudeTranscriptCleanupDaysDraft,
     setClaudeTranscriptCleanupDaysDraft,
   ] = useState(String(DEFAULT_CLAUDE_TRANSCRIPT_CLEANUP_PERIOD_DAYS));
-  const [floatingBallGateBusy, setFloatingBallGateBusy] = useState(false);
   const [managedCodexBusy, setManagedCodexBusy] =
     useState<ManagedCodexRuntimeBusyAction>(null);
   const managedCodexBusyRef = useRef<typeof managedCodexBusy>(null);
@@ -415,52 +409,6 @@ export default function Settings({
   }, [
     claudeTranscriptCleanupDaysDraft,
     claudeTranscriptCleanupPeriodDays,
-    updateConfig,
-  ]);
-
-  const toggleFloatingBallGate = useCallback(async () => {
-    if (floatingBallGateBusy) return;
-    const next = config.floatingBallDevGate === false;
-    setFloatingBallGateBusy(true);
-    try {
-      if (!next) {
-        await runFloatingBallToggleTransaction({
-          enabled: false,
-          nativeStateBeforeChange: config.floatingBallEnabled === true,
-          persistDesiredState: (enabled) =>
-            updateConfig({
-              floatingBallDevGate: enabled,
-              floatingBallEnabled: enabled,
-            }),
-          applyNativeState: setNativeFloatingBallEnabled,
-        });
-      } else {
-        await updateConfig({ floatingBallDevGate: true });
-      }
-      track('floating_ball_toggle', { gate: true, enabled: next });
-      toast.success(
-        next
-          ? tSettings('about.desktopPetEnabled')
-          : tSettings('about.desktopPetDisabled'),
-      );
-    } catch (err) {
-      toast.error(
-        tSettings('about.desktopPetToggleFailed', {
-          action: tSettings(
-            next ? 'about.enableAction' : 'about.disableAction',
-          ),
-          message: describeNativeFloatingBallError(err),
-        }),
-      );
-    } finally {
-      setFloatingBallGateBusy(false);
-    }
-  }, [
-    config.floatingBallDevGate,
-    config.floatingBallEnabled,
-    floatingBallGateBusy,
-    tSettings,
-    toast,
     updateConfig,
   ]);
 
@@ -4473,10 +4421,8 @@ export default function Settings({
           </div>
         )}
 
-        {/* 'desktop-pet' is kept as the section id so floating-ball deep links still land here. */}
-        {activeSection === 'desktop-pet' && (
-          <TeamAppearanceSettings showDesktopPet={!linuxDesktop && config.floatingBallDevGate !== false} />
-        )}
+        {/* 'desktop-pet' section id hosts Team Appearance settings. */}
+        {activeSection === 'desktop-pet' && <TeamAppearanceSettings />}
 
         {activeSection === 'external-cli' && <ExternalCliSettingsSection />}
 
@@ -5710,35 +5656,6 @@ export default function Settings({
                         </button>
                       </div>
                     </div>
-
-                    {/* Desktop Pet Gate */}
-                    {!linuxDesktop && (<div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1 pr-4">
-                          <h3 className="text-sm font-medium text-[var(--ink)]">
-                            {tSettings('about.desktopPetTitle')}
-                          </h3>
-                        </div>
-                        <button
-                          onClick={() => void toggleFloatingBallGate()}
-                          disabled={floatingBallGateBusy}
-                          aria-pressed={config.floatingBallDevGate !== false}
-                          className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors disabled:cursor-wait disabled:opacity-70 ${
-                            config.floatingBallDevGate !== false
-                              ? 'bg-[var(--accent)]'
-                              : 'bg-[var(--line-strong)]'
-                          }`}
-                        >
-                          <span
-                            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[var(--toggle-thumb)] shadow transition-transform ${
-                              config.floatingBallDevGate !== false
-                                ? 'translate-x-5'
-                                : 'translate-x-0'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>)}
 
                     {/* Managed Codex Provider Gate */}
                     {!linuxDesktop && (<div className="rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] p-5">
