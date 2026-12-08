@@ -535,6 +535,34 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_stays_busy_while_outbound_inbox_deliveries_are_pending() {
+        let pending: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+            "waitingForUser": false,
+            "pendingDeliveries": true,
+        }))
+        .expect("deserialize snapshot with pendingDeliveries");
+        assert!(pending.is_busy());
+
+        let settled: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+            "waitingForUser": false,
+            "pendingDeliveries": false,
+        }))
+        .expect("deserialize settled snapshot");
+        assert!(!settled.is_busy());
+
+        let legacy: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
+            "sessionState": "idle",
+            "isBusy": false,
+        }))
+        .expect("deserialize legacy snapshot without pendingDeliveries");
+        assert!(!legacy.is_busy());
+    }
+
+    #[test]
     fn human_wait_keeps_background_completion_alive() {
         let waiting: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
             "sessionState": "idle",
@@ -848,37 +876,4 @@ pub fn cmd_get_background_sessions(
 ) -> Result<Vec<String>, String> {
     let manager = state.lock().map_err(|e| e.to_string())?;
     Ok(manager.get_background_session_ids())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::SidecarSessionSnapshot;
-
-    #[test]
-    fn snapshot_stays_busy_while_outbound_inbox_deliveries_are_pending() {
-        let pending: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
-            "sessionState": "idle",
-            "isBusy": false,
-            "waitingForUser": false,
-            "pendingDeliveries": true,
-        }))
-        .expect("deserialize snapshot with pendingDeliveries");
-        assert!(pending.is_busy());
-
-        let settled: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
-            "sessionState": "idle",
-            "isBusy": false,
-            "waitingForUser": false,
-            "pendingDeliveries": false,
-        }))
-        .expect("deserialize settled snapshot");
-        assert!(!settled.is_busy());
-
-        let legacy: SidecarSessionSnapshot = serde_json::from_value(serde_json::json!({
-            "sessionState": "idle",
-            "isBusy": false,
-        }))
-        .expect("deserialize legacy snapshot without pendingDeliveries");
-        assert!(!legacy.is_busy());
-    }
 }
