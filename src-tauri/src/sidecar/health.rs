@@ -82,18 +82,16 @@ pub(super) fn wait_for_health(
 /// as both signals).
 pub(super) fn wait_for_readiness(port: u16, timeout_secs: u64) -> Result<(), String> {
     let url = format!("http://127.0.0.1:{}/health/ready", port);
-    let client = match crate::local_http::blocking_builder()
-        .timeout(Duration::from_millis(2000))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(format!("readiness client build failed: {}", e)),
-    };
+    // Shared blocking client: the readiness loop polls every 250 ms, and a
+    // fresh client per attempt would rebuild reqwest's private runtime each
+    // time. The per-request timeout carries the call's budget instead.
+    let client = crate::local_http::shared_blocking_client()
+        .ok_or_else(|| "readiness client build failed".to_string())?;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
     let mut last_phase: Option<String> = None;
     while std::time::Instant::now() < deadline {
-        match client.get(&url).send() {
+        match client.get(&url).timeout(Duration::from_millis(2000)).send() {
             Ok(resp) => {
                 let status = resp.status();
                 if status == reqwest::StatusCode::NOT_FOUND {
@@ -137,15 +135,16 @@ pub(super) fn check_sidecar_http_health(port: u16) -> bool {
     let health_url = format!("http://127.0.0.1:{}/health", port);
 
     // Short timeout for quick check - sidecar should respond immediately if healthy
-    let client = match crate::local_http::blocking_builder()
-        .timeout(Duration::from_millis(HTTP_HEALTH_CHECK_TIMEOUT_MS))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
+    let client = match crate::local_http::shared_blocking_client() {
+        Some(client) => client,
+        None => return false,
     };
 
-    match client.get(&health_url).send() {
+    match client
+        .get(&health_url)
+        .timeout(Duration::from_millis(HTTP_HEALTH_CHECK_TIMEOUT_MS))
+        .send()
+    {
         Ok(response) => response.status().is_success(),
         Err(e) => {
             ulog_warn!("[sidecar] HTTP health check failed on port {}: {}", port, e);

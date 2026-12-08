@@ -190,8 +190,9 @@ Session 文件由 Node.js Sidecar 写入，索引在 Rust。两个显而易见�
    - 其他 → 忽略
    - **陷阱**：macOS 上 `notify` 可能汇报 APFS firmlink 路径（`/System/Volumes/Data/Users/...`），绝对路径相等会静默失配所有事件
 2. **每个 tick 内 dedup**：`HashSet` 合并同一会话的多次事件（create + modify 常见于某些平台）
-3. **sessions.json diff**：检测仅元数据变更的场景（标题编辑、手工 JSON 编辑），这些不会触发任何 JSONL 写事件
+3. **sessions.json diff**：检测仅元数据变更的场景（标题编辑、手工 JSON 编辑），这些不会触发任何 JSONL 写事件。diff 只比较 `title` / `transcriptFormat` / `materializationState`；`lastActiveAt` 不参与比较——它每次打开或触碰会话都会变，若参与 diff，每次 `sessions.json` 重写都会把所有会话虚假标记为"已变"并触发全量重建。真正可搜索内容的变化必然伴随 JSONL / V2 transcript 写入
 4. **先应用 delete 再 reindex**：处理 rename 等 delete+readd 序列时不让陈旧 delete 覆盖新索引
+5. **批内单事务**：同一 tick 的 deletes 与 reindexes 合并进一次 `apply_session_batch`——`sessions.json` 只解析一次、writer 只 commit 一次、reader 只 reload 一次；V2 投影无新增消息且标题未变时直接短路，跳过标题 upsert 与 commit/reload
 
 ### 监听范围
 

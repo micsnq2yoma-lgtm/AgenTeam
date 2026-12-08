@@ -82,15 +82,11 @@ fn advance_active_budget(
 
 fn check_sidecar_session_snapshot(port: u16) -> Option<SidecarSessionSnapshot> {
     let url = format!("http://127.0.0.1:{}/api/session-state", port);
-    let client = match crate::local_http::blocking_builder()
-        .timeout(Duration::from_secs(3))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return None,
-    };
+    // Shared blocking client: building one per poll cycle would create and
+    // tear down reqwest's private Tokio runtime on every tick.
+    let client = crate::local_http::shared_blocking_client()?;
 
-    match client.get(&url).send() {
+    match client.get(&url).timeout(Duration::from_secs(3)).send() {
         Ok(response) if response.status().is_success() => {
             response.json::<SidecarSessionSnapshot>().ok()
         }

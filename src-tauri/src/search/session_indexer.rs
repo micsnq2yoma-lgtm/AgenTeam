@@ -25,6 +25,41 @@ mod query;
 
 const INDEX_RECOVERY_REQUIRED: &str = "[recoverable-tantivy-corruption]";
 
+/// Upper bound on warm fold cursors. Each cursor is a pure in-memory cache of
+/// an already-committed projection; anything beyond the cap (or the byte
+/// budget below) is safely rebuilt from the authoritative V2 file.
+const TRANSCRIPT_CACHE_MAX_SESSIONS: usize = 32;
+/// Aggregate source-log budget for warm fold cursors. Keeps multi-tab usage
+/// from pinning unbounded memory while still covering the common tab spread.
+const TRANSCRIPT_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Directories a batch needs while resolving per-session transcripts.
+#[derive(Clone, Copy)]
+struct ReindexTarget<'a> {
+    data_dir: &'a Path,
+    sessions_dir: &'a Path,
+}
+
+/// Work produced by a batch that only becomes visible after the single
+/// end-of-batch commit succeeds. Staging both the fold cursors and the legacy
+/// byte offsets here is what makes "one commit per watcher batch" safe: a
+/// failed commit drops them, so the next pass re-reads from authoritative
+/// files instead of trusting state the index never accepted.
+#[derive(Default)]
+struct BatchStaging {
+    transcripts: Vec<(String, Transcript)>,
+    offsets: Vec<(String, u64)>,
+}
+
+/// Result counters for one reindex/delete batch.
+#[derive(Debug, Default)]
+pub struct SessionBatchOutcome {
+    pub reindexed: usize,
+    pub deleted: usize,
+    pub committed: bool,
+    pub errors: Vec<(String, String)>,
+}
+
 /// Owns the replaceable, derived session-search index.
 ///
 /// Normal reads and writes share the read side of `state`; Tantivy's writer
@@ -49,7 +84,8 @@ struct SessionIndexState {
     /// indexing (see `reindex_session_incremental`).
     index_dir: PathBuf,
     /// Disposable fold cursors, never persisted without their projection. Keep
-    /// at most four recently indexed sessions and 128 MiB of source log data.
+    /// a bounded working set of recently indexed sessions (see
+    /// `TRANSCRIPT_CACHE_MAX_SESSIONS`) under an aggregate byte budget.
     transcripts: StdMutex<VecDeque<(String, Transcript)>>,
 }
 
@@ -141,10 +177,32 @@ impl SessionIndex {
         })
     }
 
-    pub fn reindex_session(&self, session_id: &str, sessions_dir: &Path) -> Result<(), String> {
-        self.with_recovery("session reindex", |state| {
-            state.reindex_session(session_id, sessions_dir)
+    /// Reindex and/or delete a whole watcher batch inside one Tantivy
+    /// transaction. `sessions.json` is parsed once for the batch and the
+    /// writer commits + reader reloads once at the end, instead of once per
+    /// session. Per-session failures are reported in the outcome; only
+    /// structural failures (unreadable metadata, lock poisoning, recoverable
+    /// index corruption) return `Err`.
+    pub fn apply_session_batch(
+        &self,
+        deleted: &[String],
+        changed: &[String],
+        sessions_dir: &Path,
+    ) -> Result<SessionBatchOutcome, String> {
+        self.with_recovery("session reindex batch", |state| {
+            state.apply_session_batch(deleted, changed, sessions_dir)
         })
+    }
+
+    pub fn reindex_session(&self, session_id: &str, sessions_dir: &Path) -> Result<(), String> {
+        let ids = [session_id.to_owned()];
+        let outcome = self.with_recovery("session reindex", |state| {
+            state.apply_session_batch(&[], &ids, sessions_dir)
+        })?;
+        match outcome.errors.into_iter().next() {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub fn delete_session(&self, session_id: &str) -> Result<(), String> {
@@ -384,12 +442,22 @@ impl SessionIndexState {
                 .map_err(|e| tantivy_error("Failed to reload reader", e))?;
         }
         drop(writer);
-        for session_id in versioned {
-            match self.reindex_session(&session_id, &sessions_dir) {
-                Ok(()) => count += 1,
+        if !versioned.is_empty() {
+            // One transaction for every V2 transcript instead of a commit per
+            // session during cold start.
+            match self.apply_session_batch(&[], &versioned, &sessions_dir) {
+                Ok(outcome) => {
+                    count += outcome.reindexed;
+                    for (session_id, error) in outcome.errors {
+                        ulog_warn!(
+                            "[search] Cannot index product transcript {}: {}",
+                            session_id,
+                            error
+                        );
+                    }
+                }
                 Err(error) => ulog_warn!(
-                    "[search] Cannot index product transcript {}: {}",
-                    session_id,
+                    "[search] Cannot index product transcripts during startup: {}",
                     error
                 ),
             }
@@ -398,45 +466,204 @@ impl SessionIndexState {
         Ok(count)
     }
 
-    /// Re-index a session incrementally.
+    /// Apply one watcher batch: deletes first, then reindexes, inside a single
+    /// writer transaction.
     ///
-    /// **Pattern 3 §3.2.4 / D.4 — delete-and-rebuild was O(session) per
-    /// append.** We now keep a `<index_dir>/offsets/<sessionId>.offset`
-    /// sidecar file that tracks the byte offset of the JSONL we have already
-    /// indexed. On each watcher tick:
-    ///   - If a saved offset exists and the JSONL file is at-least-as-big,
-    ///     read only the bytes from `offset..end` and index the new messages
-    ///     (parsed line-by-line). The title doc is upserted via
-    ///     `delete_term` on `<sessionId>_title` before re-adding.
-    ///   - Otherwise (no offset recorded, or the file shrank — likely a
-    ///     rewind/truncation), fall back to delete-all + full reindex and
-    ///     reset the offset.
-    pub fn reindex_session(&self, session_id: &str, sessions_dir: &Path) -> Result<(), String> {
+    /// `sessions.json` is parsed once per batch and the writer commits + the
+    /// reader reloads once at the end, instead of once per session. Fold
+    /// cursors and legacy offset sidecars are staged until that commit
+    /// succeeds so neither can claim bytes the index never accepted.
+    fn apply_session_batch(
+        &self,
+        deleted: &[String],
+        changed: &[String],
+        sessions_dir: &Path,
+    ) -> Result<SessionBatchOutcome, String> {
+        let mut outcome = SessionBatchOutcome::default();
+        if deleted.is_empty() && changed.is_empty() {
+            return Ok(outcome);
+        }
+
+        let batch_started = trace_start();
         let data_dir = sessions_dir.parent().unwrap_or(Path::new("."));
-        let metadata_text = fs::read_to_string(data_dir.join("sessions.json"))
-            .map_err(|e| format!("Read session index metadata: {e}"))?;
-        let metadata: Vec<serde_json::Value> = serde_json::from_str(strip_bom(&metadata_text))
-            .map_err(|e| format!("Parse session index metadata: {e}"))?;
-        let meta = metadata
+        let target = ReindexTarget {
+            data_dir,
+            sessions_dir,
+        };
+
+        // One parse per batch. Delete-only batches never need metadata.
+        let metadata_started = trace_start();
+        let metadata: Vec<serde_json::Value> = if changed.is_empty() {
+            Vec::new()
+        } else {
+            let metadata_text = fs::read_to_string(data_dir.join("sessions.json"))
+                .map_err(|e| format!("Read session index metadata: {e}"))?;
+            serde_json::from_str(strip_bom(&metadata_text))
+                .map_err(|e| format!("Parse session index metadata: {e}"))?
+        };
+        let by_id: HashMap<&str, &serde_json::Value> = metadata
             .iter()
-            .find(|s| s.get("id").and_then(|id| id.as_str()) == Some(session_id));
-        let format = session_transcript::session_format(data_dir, session_id, meta)?;
-        if !meta
-            .is_some_and(|m| crate::session_visibility::is_history_visible_session(m, sessions_dir))
-        {
-            return self.delete_session(session_id);
+            .filter_map(|session| {
+                session
+                    .get("id")
+                    .and_then(|id| id.as_str())
+                    .map(|id| (id, session))
+            })
+            .collect();
+        let metadata_ms = elapsed_ms(metadata_started);
+
+        let lock_started = trace_start();
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|e| format!("writer mutex poisoned: {}", e))?;
+        let lock_wait_ms = elapsed_ms(lock_started);
+        let mut cursors = self.transcripts.lock().map_err(|e| e.to_string())?;
+        let work_started = trace_start();
+        let mut staging = BatchStaging::default();
+        let mut dirty = false;
+
+        for session_id in deleted {
+            match self.delete_into(&mut writer, &mut cursors, session_id) {
+                Ok(changed_docs) => {
+                    dirty |= changed_docs;
+                    outcome.deleted += 1;
+                }
+                // Recoverable corruption must unwind so `with_recovery` can
+                // rebuild the derived index instead of committing into it.
+                Err(error) if is_recoverable_index_error(&error) => return Err(error),
+                Err(error) => {
+                    // The delete term is already queued; commit it so the
+                    // stale session cannot survive in the index.
+                    dirty = true;
+                    outcome.errors.push((session_id.clone(), error));
+                }
+            }
+        }
+
+        for session_id in changed {
+            match self.reindex_into(
+                &mut writer,
+                &mut cursors,
+                &mut staging,
+                session_id,
+                target,
+                by_id.get(session_id.as_str()).copied(),
+            ) {
+                Ok(changed_docs) => {
+                    dirty |= changed_docs;
+                    outcome.reindexed += 1;
+                }
+                Err(error) if is_recoverable_index_error(&error) => return Err(error),
+                Err(error) => {
+                    // A failed V2 fold may already have queued the delete that
+                    // revokes a different/invalid generation's docs. Commit it,
+                    // matching the single-session contract.
+                    dirty = true;
+                    outcome.errors.push((session_id.clone(), error));
+                }
+            }
+        }
+        let work_ms = elapsed_ms(work_started);
+
+        let commit_started = trace_start();
+        let mut commit_ms = 0.0;
+        if dirty {
+            writer
+                .commit()
+                .map_err(|e| tantivy_error("commit session index batch", e))?;
+            drop(writer);
+            self.reader
+                .reload()
+                .map_err(|e| tantivy_error("reload session index batch", e))?;
+            commit_ms = elapsed_ms(commit_started);
+            // Only a committed index owns the staged offsets and cursors.
+            for (session_id, offset) in staging.offsets.drain(..) {
+                self.write_session_offset(&session_id, offset);
+            }
+            outcome.committed = true;
+        }
+        for (session_id, transcript) in staging.transcripts.drain(..) {
+            cache_transcript(&mut cursors, &session_id, transcript);
+        }
+
+        emit_perf_trace(
+            PerfTrace::new(PerfTraceName::BackgroundJob, "search_reindex_batch")
+                .duration_ms(elapsed_ms(batch_started))
+                .count((deleted.len() + changed.len()) as u64)
+                .status(if outcome.errors.is_empty() {
+                    "ok"
+                } else {
+                    "error"
+                })
+                .detail("metadataMs", metadata_ms)
+                .detail("lockWaitMs", lock_wait_ms)
+                .detail("workMs", work_ms)
+                .detail("commitMs", commit_ms)
+                .detail("deleted", outcome.deleted)
+                .detail("reindexed", outcome.reindexed)
+                .detail("committed", outcome.committed)
+                .detail("errors", outcome.errors.len()),
+        );
+        Ok(outcome)
+    }
+
+    /// Route one session to its incremental path without committing. Returns
+    /// whether any document was added or removed (i.e. whether the batch needs
+    /// a commit at all).
+    fn reindex_into(
+        &self,
+        writer: &mut IndexWriter,
+        cursors: &mut VecDeque<(String, Transcript)>,
+        staging: &mut BatchStaging,
+        session_id: &str,
+        target: ReindexTarget<'_>,
+        meta: Option<&serde_json::Value>,
+    ) -> Result<bool, String> {
+        let format = session_transcript::session_format(target.data_dir, session_id, meta)?;
+        if !meta.is_some_and(|m| {
+            crate::session_visibility::is_history_visible_session(m, target.sessions_dir)
+        }) {
+            return self.delete_into(writer, cursors, session_id);
         }
         match format {
-            TranscriptFormat::V2 => {
-                return self.reindex_v2(session_id, data_dir, meta.ok_or("Missing metadata")?)
-            }
-            TranscriptFormat::Legacy => {}
+            TranscriptFormat::V2 => self.reindex_v2_into(
+                writer,
+                cursors,
+                staging,
+                session_id,
+                target,
+                meta.ok_or("Missing metadata")?,
+            ),
+            TranscriptFormat::Legacy => self.reindex_legacy_into(
+                writer,
+                session_id,
+                target,
+                meta.ok_or("Missing metadata")?,
+                staging,
+            ),
             _ => {
-                self.delete_session(session_id)?;
-                return Err(format!("Product transcript format is {format:?}"));
+                self.delete_into(writer, cursors, session_id)?;
+                Err(format!("Product transcript format is {format:?}"))
             }
         }
-        let jsonl_path = sessions_dir.join(format!("{}.jsonl", session_id));
+    }
+
+    /// Legacy (append-only JSONL) reindex.
+    ///
+    /// **Pattern 3 §3.2.4 / D.4** — a saved byte offset means each tick reads
+    /// only `offset..end`; a rewind, missing offset, or first index falls back
+    /// to a full rebuild. The resulting offset is staged, not written, until
+    /// the batch commit succeeds.
+    fn reindex_legacy_into(
+        &self,
+        writer: &mut IndexWriter,
+        session_id: &str,
+        target: ReindexTarget<'_>,
+        meta: &serde_json::Value,
+        staging: &mut BatchStaging,
+    ) -> Result<bool, String> {
+        let jsonl_path = target.sessions_dir.join(format!("{}.jsonl", session_id));
         let saved_offset = self.read_session_offset(session_id);
         let current_size = jsonl_path.metadata().map(|m| m.len()).unwrap_or(0);
 
@@ -446,42 +673,70 @@ impl SessionIndexState {
         //   - we are not at byte 0 (offset 0 + grown = first index → full path)
         if saved_offset > 0 && current_size >= saved_offset {
             if current_size == saved_offset {
-                // No new bytes — title-only update (sessions.json edit). Take
-                // the cheap path: update the title doc only.
-                return self.update_session_title_only(session_id, sessions_dir);
+                // No new bytes — title-only update (sessions.json edit).
+                return self.update_session_title_only_into(writer, session_id, meta);
             }
-            return self.append_session_messages(
+            let offset = self.append_session_messages_into(
+                writer,
                 session_id,
-                sessions_dir,
+                target,
+                meta,
                 saved_offset,
                 current_size,
-            );
+            )?;
+            if let Some(offset) = offset {
+                staging.offsets.push((session_id.to_owned(), offset));
+            }
+            // The append path always upserts the title doc, so the writer was
+            // touched even when a partial trailing line blocked new messages.
+            return Ok(true);
         }
 
         // Fall back to full rebuild (corrupt offset, rewind, first index).
         self.drop_session_offset(session_id);
-        let indexed = self.full_reindex_session(session_id, sessions_dir)?;
-        if indexed && current_size > 0 {
-            self.write_session_offset(session_id, current_size);
+        self.full_reindex_session_into(writer, session_id, target, meta, "cold_or_rewind")?;
+        if current_size > 0 {
+            staging.offsets.push((session_id.to_owned(), current_size));
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn reindex_v2(
+    /// Delete a session's docs inside the batch transaction without
+    /// committing. Dropping the offset sidecar immediately is safe: a failed
+    /// commit only leaves stale docs, and the missing offset forces a full
+    /// rebuild on the next pass.
+    fn delete_into(
         &self,
+        writer: &mut IndexWriter,
+        cursors: &mut VecDeque<(String, Transcript)>,
         session_id: &str,
-        data_dir: &Path,
+    ) -> Result<bool, String> {
+        cursors.retain(|(id, _)| id != session_id);
+        writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
+        self.drop_session_offset(session_id);
+        Ok(true)
+    }
+
+    /// V2 projection fold inside the batch transaction.
+    ///
+    /// The dual-anchor `extend_file` cursor is preserved exactly: it refuses a
+    /// cached prefix whenever the header or last applied line changed, which
+    /// is what keeps truncation, compaction and generation replacement from
+    /// ever leaking stale search results. The only change here is that
+    /// commits/reloads are deferred to the batch boundary.
+    fn reindex_v2_into(
+        &self,
+        writer: &mut IndexWriter,
+        cursors: &mut VecDeque<(String, Transcript)>,
+        staging: &mut BatchStaging,
+        session_id: &str,
+        target: ReindexTarget<'_>,
         meta: &serde_json::Value,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let started = trace_start();
-        // The same writer mutex serializes the cursor with Tantivy commits.
-        let mut writer = self.writer.lock().map_err(|e| e.to_string())?;
-        let mut cursors = self.transcripts.lock().map_err(|e| e.to_string())?;
-        let cached = cursors
-            .iter()
-            .position(|(id, _)| id == session_id)
-            .and_then(|index| cursors.remove(index));
-        let path = data_dir
+        let cached = take_cached_transcript(cursors, session_id);
+        let path = target
+            .data_dir
             .join("sessions-v2")
             .join(format!("{session_id}.jsonl"));
         let read = (|| {
@@ -499,23 +754,40 @@ impl SessionIndexState {
             Ok(value) => value,
             Err(error) => {
                 // A different/invalid current file has no authority to retain
-                // the previous generation's search results. Never repair it.
+                // the previous generation's search results. Never repair it;
+                // the queued delete is committed by the batch boundary.
                 writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
-                writer
-                    .commit()
-                    .map_err(|e| tantivy_error("commit failed", e))?;
-                self.reader
-                    .reload()
-                    .map_err(|e| tantivy_error("reload failed", e))?;
+                emit_perf_trace(
+                    PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_v2")
+                        .duration_ms(elapsed_ms(started))
+                        .session_id(Some(session_id))
+                        .status("error")
+                        .detail("reason", "invalid_generation"),
+                );
                 return Err(error);
             }
         };
-        if self.indexed_title_for_session(session_id).as_deref()
-            != Some(meta["title"].as_str().unwrap_or("New Chat"))
-        {
+        let title = meta["title"].as_str().unwrap_or("New Chat");
+        let title_changed = self.indexed_title_for_session(session_id).as_deref() != Some(title);
+        if title_changed {
             // Title is an indexed field on message documents too. Reuse the
             // existing projection for this uncommon metadata-only change.
             changed = None;
+        }
+        // No appended/updated messages and no title drift: skip the title
+        // upsert and, critically, the expensive `commit()` + `reload()`.
+        if !title_changed && changed.as_ref().is_some_and(|touched| touched.is_empty()) {
+            staging
+                .transcripts
+                .push((session_id.to_owned(), transcript));
+            emit_perf_trace(
+                PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_v2")
+                    .duration_ms(elapsed_ms(started))
+                    .session_id(Some(session_id))
+                    .status("skipped")
+                    .detail("reason", "no_changes"),
+            );
+            return Ok(false);
         }
         let full = changed.is_none();
         if full {
@@ -524,36 +796,23 @@ impl SessionIndexState {
         let touched =
             changed.unwrap_or_else(|| transcript.projection.messages.keys().cloned().collect());
         let title_id = format!("{session_id}_title");
-        delete_message(&mut writer, &self.fields, session_id, &title_id)?;
-        index_v2_message(&mut writer, &self.fields, meta, None)?;
+        delete_message(writer, &self.fields, session_id, &title_id)?;
+        index_v2_message(writer, &self.fields, meta, None)?;
         for id in &touched {
             if !full {
-                delete_message(&mut writer, &self.fields, session_id, id)?;
+                delete_message(writer, &self.fields, session_id, id)?;
             }
             if let Some(message) = transcript.projection.messages.get(id) {
-                index_v2_message(&mut writer, &self.fields, meta, Some(message))?;
+                index_v2_message(writer, &self.fields, meta, Some(message))?;
             }
         }
-        writer
-            .commit()
-            .map_err(|e| tantivy_error("commit V2 index", e))?;
-        self.reader
-            .reload()
-            .map_err(|e| tantivy_error("reload V2 index", e))?;
         let bytes = transcript.valid_bytes;
         let revision = transcript.revision;
         let tail = format!("{:?}", transcript.tail);
-        // Only a committed index owns the new cursor. Eviction is safe: a
-        // subsequent observation rebuilds from the authoritative file.
-        const CACHE_BYTES: u64 = 128 * 1024 * 1024;
-        if bytes <= CACHE_BYTES {
-            while cursors.len() >= 4
-                || cursors.iter().map(|(_, t)| t.valid_bytes).sum::<u64>() + bytes > CACHE_BYTES
-            {
-                cursors.pop_front();
-            }
-            cursors.push_back((session_id.to_owned(), transcript));
-        }
+        // Staged, not installed: only a committed index owns the new cursor.
+        staging
+            .transcripts
+            .push((session_id.to_owned(), transcript));
         emit_perf_trace(
             PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_v2")
                 .duration_ms(elapsed_ms(started))
@@ -565,56 +824,34 @@ impl SessionIndexState {
                 .detail("revision", revision)
                 .detail("tail", tail),
         );
-        Ok(())
+        Ok(true)
     }
 
     /// Full delete-and-rebuild path. Reserved for first index, rewind, and
     /// recovery from a corrupted offset sidecar.
-    fn full_reindex_session(&self, session_id: &str, sessions_dir: &Path) -> Result<bool, String> {
+    ///
+    /// Metadata is supplied by the batch (parsed once), so this no longer
+    /// re-reads `sessions.json` per session.
+    fn full_reindex_session_into(
+        &self,
+        writer: &mut IndexWriter,
+        session_id: &str,
+        target: ReindexTarget<'_>,
+        meta: &serde_json::Value,
+        reason: &'static str,
+    ) -> Result<(), String> {
         let trace_started = trace_start();
-        let mut writer = self
-            .writer
-            .lock()
-            .map_err(|e| format!("writer mutex poisoned: {}", e))?;
-
-        // Delete existing docs for this session
-        let term = Term::from_field_text(self.fields.session_id, session_id);
-        writer.delete_term(term);
-
-        // Read session metadata from sessions.json to get title etc.
-        let data_dir = sessions_dir.parent().unwrap_or(Path::new("."));
-        let sessions_file = data_dir.join("sessions.json");
-        let mut indexed = false;
-        if let Ok(content) = fs::read_to_string(&sessions_file) {
-            if let Ok(sessions) =
-                serde_json::from_str::<Vec<serde_json::Value>>(strip_bom(&content))
-            {
-                if let Some(meta) = sessions
-                    .iter()
-                    .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(session_id))
-                {
-                    if crate::session_visibility::is_history_visible_session(meta, sessions_dir) {
-                        index_single_session(&mut writer, &self.fields, meta, sessions_dir)?;
-                        indexed = true;
-                    }
-                }
-            }
-        }
-
-        writer
-            .commit()
-            .map_err(|e| tantivy_error("commit failed", e))?;
-        drop(writer);
-        self.reader
-            .reload()
-            .map_err(|e| tantivy_error("reload failed", e))?;
+        // Delete existing docs for this session, then rebuild from disk.
+        writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
+        index_single_session(writer, &self.fields, meta, target.sessions_dir)?;
         emit_perf_trace(
             PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_full")
                 .duration_ms(elapsed_ms(trace_started))
                 .session_id(Some(session_id))
-                .status("ok"),
+                .status("ok")
+                .detail("reason", reason),
         );
-        Ok(indexed)
+        Ok(())
     }
 
     /// Append-only path: read JSONL bytes in `[from, to)` and add a doc per
@@ -624,18 +861,22 @@ impl SessionIndexState {
     /// Title doc is left untouched; if `sessions.json` changed independently
     /// the watcher classifies that as `SessionsJson` and triggers
     /// `update_session_title_only` separately.
-    fn append_session_messages(
+    ///
+    /// Returns the byte offset that becomes durable once the batch commits.
+    fn append_session_messages_into(
         &self,
+        writer: &mut IndexWriter,
         session_id: &str,
-        sessions_dir: &Path,
+        target: ReindexTarget<'_>,
+        meta: &serde_json::Value,
         from: u64,
         to: u64,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u64>, String> {
         let trace_started = trace_start();
-        let jsonl_path = sessions_dir.join(format!("{}.jsonl", session_id));
+        let jsonl_path = target.sessions_dir.join(format!("{}.jsonl", session_id));
         let to = to.min(jsonl_path.metadata().map(|m| m.len()).unwrap_or(to));
         if from >= to {
-            return Ok(());
+            return Ok(None);
         }
         let bytes = read_jsonl_range(&jsonl_path, from, to)?;
         let chunk = match std::str::from_utf8(&bytes) {
@@ -643,9 +884,13 @@ impl SessionIndexState {
             Err(_) => {
                 // Multi-byte split right at `from` — fall back to full rebuild.
                 self.drop_session_offset(session_id);
-                if self.full_reindex_session(session_id, sessions_dir)? {
-                    self.write_session_offset(session_id, to);
-                }
+                self.full_reindex_session_into(
+                    writer,
+                    session_id,
+                    target,
+                    meta,
+                    "utf8_boundary_fallback",
+                )?;
                 emit_perf_trace(
                     PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_incremental")
                         .duration_ms(elapsed_ms(trace_started))
@@ -654,28 +899,10 @@ impl SessionIndexState {
                         .status("ok")
                         .detail("reason", "utf8_boundary_fallback_full_reindex"),
                 );
-                return Ok(());
+                return Ok(Some(to));
             }
         };
 
-        // We need the session metadata (title, agent_dir, etc.) for the
-        // doc fields — re-read sessions.json once.
-        let data_dir = sessions_dir.parent().unwrap_or(Path::new("."));
-        let sessions_file = data_dir.join("sessions.json");
-        let meta_raw = fs::read_to_string(&sessions_file).unwrap_or_default();
-        let sessions_json: Vec<serde_json::Value> =
-            serde_json::from_str(strip_bom(&meta_raw)).unwrap_or_default();
-        let meta = match sessions_json
-            .iter()
-            .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(session_id))
-        {
-            Some(m) => m.clone(),
-            None => return Ok(()), // session not in metadata yet — skip
-        };
-        if !crate::session_visibility::is_history_visible_session(&meta, sessions_dir) {
-            self.delete_session(session_id)?;
-            return Ok(());
-        }
         let title = meta
             .get("title")
             .and_then(|v| v.as_str())
@@ -701,9 +928,7 @@ impl SessionIndexState {
             .is_some_and(|indexed_title| indexed_title != title)
         {
             self.drop_session_offset(session_id);
-            if self.full_reindex_session(session_id, sessions_dir)? {
-                self.write_session_offset(session_id, to);
-            }
+            self.full_reindex_session_into(writer, session_id, target, meta, "title_changed")?;
             emit_perf_trace(
                 PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_incremental")
                     .duration_ms(elapsed_ms(trace_started))
@@ -712,13 +937,8 @@ impl SessionIndexState {
                     .status("ok")
                     .detail("reason", "title_changed_full_reindex"),
             );
-            return Ok(());
+            return Ok(Some(to));
         }
-
-        let mut writer = self
-            .writer
-            .lock()
-            .map_err(|e| format!("writer mutex poisoned: {}", e))?;
 
         let f = &self.fields;
         writer.delete_term(Term::from_field_text(
@@ -793,17 +1013,6 @@ impl SessionIndexState {
             next_offset = line_end_offset;
         }
 
-        writer
-            .commit()
-            .map_err(|e| tantivy_error("commit failed", e))?;
-        drop(writer);
-        self.reader
-            .reload()
-            .map_err(|e| tantivy_error("reload failed", e))?;
-        // Persist new offset only after a successful commit.
-        if next_offset > from {
-            self.write_session_offset(session_id, next_offset);
-        }
         emit_perf_trace(
             PerfTrace::new(PerfTraceName::StorageIo, "search_reindex_incremental")
                 .duration_ms(elapsed_ms(trace_started))
@@ -817,33 +1026,18 @@ impl SessionIndexState {
                 })
                 .detail("blocked_reason", blocked_reason.unwrap_or("none")),
         );
-        Ok(())
+        Ok((next_offset > from).then_some(next_offset))
     }
 
     /// Title / metadata-only refresh: delete the `<sessionId>_title` doc and
     /// re-add it from `sessions.json`. Used when sessions.json metadata
     /// changes without any JSONL append (e.g. user edited the title).
-    fn update_session_title_only(
+    fn update_session_title_only_into(
         &self,
+        writer: &mut IndexWriter,
         session_id: &str,
-        sessions_dir: &Path,
-    ) -> Result<(), String> {
-        let data_dir = sessions_dir.parent().unwrap_or(Path::new("."));
-        let sessions_file = data_dir.join("sessions.json");
-        let meta_raw = fs::read_to_string(&sessions_file).unwrap_or_default();
-        let sessions_json: Vec<serde_json::Value> =
-            serde_json::from_str(strip_bom(&meta_raw)).unwrap_or_default();
-        let meta = match sessions_json
-            .iter()
-            .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(session_id))
-        {
-            Some(m) => m.clone(),
-            None => return Ok(()),
-        };
-        if !crate::session_visibility::is_history_visible_session(&meta, sessions_dir) {
-            return self.delete_session(session_id);
-        }
-
+        meta: &serde_json::Value,
+    ) -> Result<bool, String> {
         let f = &self.fields;
         let title = meta
             .get("title")
@@ -864,11 +1058,6 @@ impl SessionIndexState {
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
-        let mut writer = self
-            .writer
-            .lock()
-            .map_err(|e| format!("writer mutex poisoned: {}", e))?;
-
         // Delete existing title doc only (message docs untouched).
         writer.delete_term(Term::from_field_text(
             f.message_id,
@@ -886,14 +1075,7 @@ impl SessionIndexState {
             f.source => source,
             f.message_count => message_count,
         ));
-        writer
-            .commit()
-            .map_err(|e| tantivy_error("commit failed", e))?;
-        drop(writer);
-        self.reader
-            .reload()
-            .map_err(|e| tantivy_error("reload failed", e))?;
-        Ok(())
+        Ok(true)
     }
 
     /// Delete all documents for a session.
@@ -961,6 +1143,40 @@ impl SessionIndexState {
         let doc = searcher.doc::<tantivy::TantivyDocument>(addr).ok()?;
         Some(get_text_field(&doc, self.fields.title))
     }
+}
+
+/// Move a session's warm fold cursor out of the cache so the caller owns it
+/// for the duration of one reindex pass.
+fn take_cached_transcript(
+    cursors: &mut VecDeque<(String, Transcript)>,
+    session_id: &str,
+) -> Option<(String, Transcript)> {
+    cursors
+        .iter()
+        .position(|(id, _)| id == session_id)
+        .and_then(|index| cursors.remove(index))
+}
+
+/// Install a cursor that the batch just committed. Eviction is always safe:
+/// a missing cursor only forces a cold fold from the authoritative file.
+fn cache_transcript(
+    cursors: &mut VecDeque<(String, Transcript)>,
+    session_id: &str,
+    transcript: Transcript,
+) {
+    let bytes = transcript.valid_bytes;
+    if bytes > TRANSCRIPT_CACHE_BYTES {
+        return;
+    }
+    while cursors.len() >= TRANSCRIPT_CACHE_MAX_SESSIONS
+        || cursors.iter().map(|(_, t)| t.valid_bytes).sum::<u64>() + bytes
+            > TRANSCRIPT_CACHE_BYTES
+    {
+        if cursors.pop_front().is_none() {
+            return;
+        }
+    }
+    cursors.push_back((session_id.to_owned(), transcript));
 }
 
 fn delete_message(
