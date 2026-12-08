@@ -20,7 +20,7 @@ import {
 import { ModalityBadges } from '@/components/ModalityBadges';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import RuntimeSelector from '@/components/RuntimeSelector';
-import { Popover } from '@/components/ui/Popover';
+import { Popover, type PopoverPlacement } from '@/components/ui/Popover';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { isImeComposingEvent } from '@/utils/imeKeyboard';
 import { REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
@@ -80,10 +80,18 @@ export interface ModelPickerRuntimeControl {
   onRuntimeChange: (runtime: RuntimeType) => void;
 }
 
+export interface ModelPickerTopAction {
+  label: string;
+  icon?: ReactNode;
+  selected?: boolean;
+  onSelect: () => void;
+}
+
 export interface ChatModelPickerPopoverProps {
   open: boolean;
   onClose: () => void;
   anchorRef: React.RefObject<HTMLElement | null>;
+  placement?: PopoverPlacement;
   groups: readonly ModelPickerGroup[];
   selectedGroupId?: string;
   selectedModelId?: string;
@@ -96,6 +104,8 @@ export interface ChatModelPickerPopoverProps {
   activeModelDisplayName?: string;
   /** Optional runtime switcher rendered in the center column header (Launcher). */
   runtimeControl?: ModelPickerRuntimeControl;
+  /** Optional single-row top action in the center column header (e.g. "Select automatically" in Settings). */
+  topAction?: ModelPickerTopAction;
   /** Show bottom provider-settings icon in left rail (builtin runtime). */
   showProviderSettings?: boolean;
   onOpenProviderSettings?: () => void;
@@ -160,6 +170,7 @@ function ChatModelPickerContent({
   activeEffortDescriptions,
   activeModelDisplayName,
   runtimeControl,
+  topAction,
   runtimeMenuOpen,
   onRuntimeMenuOpenChange,
   showProviderSettings = false,
@@ -558,6 +569,38 @@ function ChatModelPickerContent({
     </div>
   ) : null;
 
+  const topActionHeaderNode = !runtimeControl && topAction ? (
+    <div
+      data-picker-top-action
+      className="flex h-11 shrink-0 items-center border-b border-[var(--line)] px-2"
+    >
+      <button
+        type="button"
+        aria-current={topAction.selected || undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          topAction.onSelect();
+          dismissAndRestoreFocus();
+        }}
+        className={`flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-left text-sm transition-colors ${
+          topAction.selected
+            ? 'bg-[var(--hover-bg)] font-semibold text-[var(--ink)]'
+            : 'font-medium text-[var(--ink)] hover:bg-[var(--hover-bg)]'
+        }`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {topAction.icon}
+          <span className="min-w-0 truncate">{topAction.label}</span>
+        </span>
+        {topAction.selected && (
+          <CheckIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+        )}
+      </button>
+    </div>
+  ) : null;
+
+  const centerHeaderNode = runtimeHeaderNode ?? topActionHeaderNode;
+
   if (groups.length === 0) {
     return (
       <div
@@ -570,20 +613,22 @@ function ChatModelPickerContent({
         onClick={(e) => e.stopPropagation()}
       >
         <div className={`flex min-w-0 flex-1 flex-col ${showRightColumn ? 'border-r border-[var(--line)]' : ''}`}>
-          {runtimeHeaderNode}
-          <div data-model-list className="flex min-w-0 flex-1 flex-col p-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-                onSetupProvider?.();
-              }}
-              className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)]"
-            >
-              {t('input.setupModelProvider')}
-            </button>
-          </div>
+          {centerHeaderNode}
+          {onSetupProvider && (
+            <div data-model-list className="flex min-w-0 flex-1 flex-col p-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                  onSetupProvider();
+                }}
+                className="w-full rounded-lg px-3 py-2.5 text-left text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--hover-bg)]"
+              >
+                {t('input.setupModelProvider')}
+              </button>
+            </div>
+          )}
         </div>
         {rightColumnNode}
       </div>
@@ -672,9 +717,9 @@ function ChatModelPickerContent({
         )}
       </div>
 
-      {/* Center Column: Optional Runtime Switcher + Model List */}
+      {/* Center Column: Optional Runtime Switcher / Top Action + Model List */}
       <div className={`flex min-w-0 flex-1 flex-col ${showRightColumn ? 'border-r border-[var(--line)]' : ''}`}>
-        {runtimeHeaderNode}
+        {centerHeaderNode}
 
         <div
           ref={listRef}
@@ -804,7 +849,7 @@ function ChatModelPickerContent({
 }
 
 export function ChatModelPickerPopover(props: ChatModelPickerPopoverProps) {
-  const { open, onClose, anchorRef, inlinePreview = false } = props;
+  const { open, onClose, anchorRef, placement = 'top-end', inlinePreview = false } = props;
   const [runtimeMenuOpen, setRuntimeMenuOpen] = useState(false);
   const dismissAndRestoreFocus = useCallback(() => {
     setRuntimeMenuOpen(false);
@@ -829,7 +874,7 @@ export function ChatModelPickerPopover(props: ChatModelPickerPopoverProps) {
       open={open}
       onClose={dismissAndRestoreFocus}
       anchorRef={anchorRef}
-      placement="top-end"
+      placement={placement}
       offset={8}
       maxHeight="min(384px, calc(100dvh - 24px))"
       closeOnEscape={!runtimeMenuOpen}

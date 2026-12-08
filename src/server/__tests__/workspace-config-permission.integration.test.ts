@@ -352,6 +352,45 @@ describe('resolveWorkspaceConfig runtime-aware model snapshots', () => {
     expect(resolve().providerRoute).toEqual({ kind: 'provider', providerId: 'project-provider', model: 'project-model' });
   });
 
+  it('inherits an Antigravity defaultModelSelection for a new builtin-default session without an explicit workspace model', async () => {
+    const workspacePath = join(scratch, 'workspace-agy-default');
+    writeConfig({
+      defaultModelSelection: { providerId: 'antigravity-cli', model: 'gemini-4-neon-medium' },
+      agents: [{
+        id: 'agent-agy',
+        name: 'Default Builtin Agent',
+        enabled: true,
+        workspacePath,
+        runtime: 'builtin',
+      }],
+    });
+    writeProjects([{ id: 'project-agy', path: workspacePath, agentId: 'agent-agy' }]);
+
+    const { resolveWorkspaceConfig } = await import('../utils/admin-config');
+    const resolved = resolveWorkspaceConfig(workspacePath, null, { includeMcp: false });
+    expect(resolved.providerRoute).toBeUndefined();
+    expect(resolved.model).toBe('gemini-4-neon-medium');
+    expect(resolved.permissionMode).toBe('dangerously-skip-permissions');
+
+    // Explicit project/agent model still takes priority over global Antigravity default
+    writeConfig({
+      defaultModelSelection: { providerId: 'antigravity-cli', model: 'gemini-4-neon-medium' },
+      providerApiKeys: { 'project-provider': 'test-only' },
+      agents: [{
+        id: 'agent-agy',
+        name: 'Default Builtin Agent',
+        enabled: true,
+        workspacePath,
+        runtime: 'builtin',
+        providerId: 'project-provider',
+        model: 'project-model',
+      }],
+    });
+    writeCustomProvider(customApiProvider('project-provider', 'project-model', 'https://project.example.invalid/v1'));
+    const overridden = resolveWorkspaceConfig(workspacePath, null, { includeMcp: false });
+    expect(overridden.providerRoute).toEqual({ kind: 'provider', providerId: 'project-provider', model: 'project-model' });
+  });
+
   it('drops obviously foreign external-runtime session models', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const workspacePath = join(scratch, 'workspace');

@@ -1,76 +1,386 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import CustomSelect from '@/components/CustomSelect';
+import {
+  ChatModelPickerPopover,
+  type ModelPickerGroup,
+} from '@/components/chat-input/ChatModelPickerPopover';
+import { ChevronDownIcon, LoaderIcon, ZapIcon } from '@/components/icons';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
 import type { AppConfig } from '@/config/types';
+import { useAntigravityCatalog } from '@/hooks/useAntigravityCatalog';
 import { useAvailableProviders } from '@/hooks/useAvailableProviders';
+import {
+  filterVisibleProvidersForModelMenu,
+  findAntigravityRuntimeModel,
+  normalizeAntigravityRuntimeModels,
+} from '@/utils/antigravityCatalog';
+import {
+  resolveAntigravityModelDisplayName,
+  resolveProviderModelDisplayName,
+} from '@/utils/modelDisplayName';
+import { openExternal } from '@/utils/openExternal';
 import { isProviderModelCompatibleWithRuntime } from '@/utils/runtimeProviderProjection';
-import type { RuntimeType } from '../../../../shared/types/runtime';
+import { ANTIGRAVITY_CLI_PROVIDER_ID } from '../../../../shared/executionTarget';
+import type { RuntimeDetection, RuntimeType } from '../../../../shared/types/runtime';
+
+const ANTIGRAVITY_INSTALL_DOCS_URL = 'https://antigravity.google/docs/cli/tutorial';
 
 interface DefaultModelSettingProps {
   selection: AppConfig['defaultModelSelection'];
   runtime: RuntimeType;
+  antigravityDetection?: RuntimeDetection;
+  onRedetectAntigravity?: () => void;
   updateConfig: (patch: Partial<AppConfig>) => Promise<void>;
 }
 
-export function DefaultModelSetting({ selection, runtime, updateConfig }: DefaultModelSettingProps) {
+function isSameSelection(
+  a: AppConfig['defaultModelSelection'],
+  b: AppConfig['defaultModelSelection'],
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.providerId === b.providerId
+    && (a.model === b.model || a.model.toLowerCase() === b.model.toLowerCase());
+}
+
+export function DefaultModelSetting({
+  selection,
+  runtime,
+  antigravityDetection,
+  onRedetectAntigravity,
+  updateConfig,
+}: DefaultModelSettingProps) {
   const { t } = useTranslation('settings');
+  const { t: tChat } = useTranslation('chat');
   const toast = useToast();
   const providers = useAvailableProviders();
+  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const title = t('general.defaultModelTitle');
-  const choices = providers.flatMap(provider => provider.models
-    .filter(model => isProviderModelCompatibleWithRuntime(runtime, provider, model.model))
-    .map(model => ({
-      value: JSON.stringify([provider.id, model.model]),
-      label: `${provider.name} · ${model.modelName || model.model}`,
-      icon: <ModelVendorIcon modelId={model.model} modelName={model.modelName} />,
-      selection: { providerId: provider.id, model: model.model },
-    })));
-  const value = selection
-    ? (choices.find(
-        choice =>
-          choice.selection.providerId === selection.providerId
-          && (choice.selection.model === selection.model
-            || choice.selection.model.toLowerCase() === selection.model.toLowerCase()),
-      )?.value ?? JSON.stringify([selection.providerId, selection.model]))
-    : '';
-  const options = [{ value: '', label: t('general.defaultModelAutomatic') }, ...choices];
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  async function save(next: string) {
-    if (next === value) return;
+  const antigravityCatalog = useAntigravityCatalog({
+    detection: antigravityDetection,
+    enabled: antigravityDetection?.installed === true,
+    onRedetect: onRedetectAntigravity,
+  });
+
+  const antigravityModels = useMemo(
+    () => normalizeAntigravityRuntimeModels(antigravityCatalog.models),
+    [antigravityCatalog.models],
+  );
+
+  const visibleProviders = useMemo(
+    () => filterVisibleProvidersForModelMenu(providers),
+    [providers],
+  );
+
+  const save = useCallback(async (next: AppConfig['defaultModelSelection']) => {
+    if (isSameSelection(next, selection)) return;
     setSaving(true);
     try {
-      await updateConfig({ defaultModelSelection: choices.find(choice => choice.value === next)?.selection });
+      await updateConfig({ defaultModelSelection: next });
     } catch {
       toast.error(t('general.saveFailedRetry'));
     } finally {
       setSaving(false);
     }
-  }
+  }, [selection, t, toast, updateConfig]);
+
+  const groups = useMemo<ModelPickerGroup[]>(() => {
+    const result: ModelPickerGroup[] = [];
+
+    for (const provider of visibleProviders) {
+      const compatibleModels = provider.models.filter(model =>
+        isProviderModelCompatibleWithRuntime(runtime, provider, model.model),
+      );
+      if (compatibleModels.length === 0) continue;
+      const vendorHint = `${provider.vendor ?? ''} ${provider.name} ${compatibleModels[0]?.model ?? ''}`;
+      result.push({
+        id: provider.id,
+        name: provider.name,
+        iconVendorHint: vendorHint,
+        iconVendorName: provider.vendor || provider.name,
+        models: compatibleModels.map(model => ({
+          id: model.model,
+          name: model.modelName || model.model,
+          groupId: provider.id,
+          groupName: provider.name,
+          modalities: model.inputModalities,
+          select: () => {
+            setOpen(false);
+            void save({ providerId: provider.id, model: model.model });
+          },
+        })),
+      });
+    }
+
+    const shouldShowAntigravity =
+      antigravityCatalog.readiness !== 'not_installed'
+      || selection?.providerId === ANTIGRAVITY_CLI_PROVIDER_ID;
+
+    if (shouldShowAntigravity) {
+      if (antigravityCatalog.readiness === 'protocol_outdated') {
+        const outdatedNotice = (
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink)]">
+              <span>Antigravity</span>
+              <span className="inline-flex items-center gap-1 text-[var(--warning)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                {tChat('input.antigravityStatus.needsUpdate')}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+                void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+              }}
+              className="shrink-0 rounded-md border border-[var(--line)] bg-[var(--paper-elevated)] px-2 py-0.5 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--hover-bg)]"
+            >
+              {tChat('input.antigravityStatus.updateAction')}
+            </button>
+          </div>
+        );
+        result.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
+          notice: outdatedNotice,
+          models: [],
+        });
+      } else if (antigravityCatalog.readiness === 'auth_required') {
+        result.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: true,
+          notice: (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs" role="status">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ink-muted)]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                {tChat('input.antigravityStatus.notLoggedIn')}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(false);
+                  void openExternal(ANTIGRAVITY_INSTALL_DOCS_URL);
+                }}
+                className="shrink-0 rounded-md bg-[var(--button-primary-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--button-primary-text)] transition-colors hover:bg-[var(--button-primary-bg-hover)]"
+              >
+                {tChat('input.antigravityStatus.loginAction')}
+              </button>
+            </div>
+          ),
+          models: [],
+        });
+      } else if (antigravityCatalog.readiness === 'ready') {
+        const agyLoading = antigravityCatalog.loading && antigravityModels.length === 0;
+        const agyError = antigravityCatalog.error && antigravityModels.length === 0;
+        result.push({
+          id: ANTIGRAVITY_CLI_PROVIDER_ID,
+          name: 'Antigravity',
+          iconVendorHint: 'antigravity',
+          hasWarning: Boolean(agyError),
+          notice: agyError ? (
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]" role="status">
+              <span>{tChat('input.runtimeModelCatalogFailed')}</span>
+              <button
+                type="button"
+                className="shrink-0 text-[var(--accent)] hover:underline"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  antigravityCatalog.refresh();
+                }}
+              >
+                {tChat('input.refreshModelCatalog')}
+              </button>
+            </div>
+          ) : agyLoading ? (
+            <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--ink-muted)]">
+              <LoaderIcon aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              {tChat('input.modelCatalogLoading')}
+            </div>
+          ) : undefined,
+          models: antigravityModels.map(model => ({
+            id: model.value,
+            name: model.displayName,
+            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+            groupName: 'Antigravity',
+            select: () => {
+              setOpen(false);
+              void save({ providerId: ANTIGRAVITY_CLI_PROVIDER_ID, model: model.value });
+            },
+          })),
+        });
+      }
+    }
+
+    return result;
+  }, [
+    antigravityCatalog,
+    antigravityModels,
+    runtime,
+    save,
+    selection?.providerId,
+    tChat,
+    visibleProviders,
+  ]);
+
+  const resolvedSelection = useMemo(() => {
+    if (!selection) {
+      return {
+        isAuto: true,
+        available: true,
+        groupId: undefined,
+        modelId: undefined,
+        displayLabel: t('general.defaultModelAutomatic'),
+        fullTitle: t('general.defaultModelAutomatic'),
+        iconVendorHint: undefined,
+        iconModelName: undefined,
+      };
+    }
+
+    if (selection.providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
+      const matched = findAntigravityRuntimeModel(antigravityModels, selection.model);
+      const displayName = resolveAntigravityModelDisplayName(
+        antigravityModels,
+        selection.model,
+        selection.model,
+      );
+      const available = antigravityCatalog.readiness === 'ready'
+        && (Boolean(matched) || antigravityCatalog.loading);
+      return {
+        isAuto: false,
+        available,
+        groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+        modelId: matched?.value ?? selection.model,
+        displayLabel: displayName,
+        fullTitle: `Antigravity · ${displayName}`,
+        iconVendorHint: selection.model || 'antigravity',
+        iconModelName: displayName,
+      };
+    }
+
+    const matchedProvider = visibleProviders.find(p => p.id === selection.providerId);
+    const matchedModel = matchedProvider?.models.find(
+      m => isProviderModelCompatibleWithRuntime(runtime, matchedProvider, m.model)
+        && (m.model === selection.model || m.model.toLowerCase() === selection.model.toLowerCase()),
+    );
+    if (matchedProvider && matchedModel) {
+      const displayName = resolveProviderModelDisplayName(
+        matchedProvider,
+        matchedModel.model,
+        matchedModel.modelName || matchedModel.model,
+      );
+      return {
+        isAuto: false,
+        available: true,
+        groupId: matchedProvider.id,
+        modelId: matchedModel.model,
+        displayLabel: displayName,
+        fullTitle: `${matchedProvider.name} · ${displayName}`,
+        iconVendorHint: matchedModel.model,
+        iconModelName: displayName,
+      };
+    }
+
+    return {
+      isAuto: false,
+      available: false,
+      groupId: undefined,
+      modelId: undefined,
+      displayLabel: t('general.defaultModelUnavailable'),
+      fullTitle: t('general.defaultModelUnavailable'),
+      iconVendorHint: selection.model,
+      iconModelName: selection.model,
+    };
+  }, [
+    antigravityCatalog.loading,
+    antigravityCatalog.readiness,
+    antigravityModels,
+    runtime,
+    selection,
+    t,
+    visibleProviders,
+  ]);
+
+  const title = t('general.defaultModelTitle');
+  const hasSelectableChoices = groups.some(g => g.models.length > 0) || antigravityCatalog.loading;
 
   return (
     <div className="mt-4 flex items-center justify-between gap-4 border-t border-[var(--line)] pt-4">
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-[var(--ink)]">{title}</p>
-        {choices.length === 0 && (
+        {!hasSelectableChoices && groups.length === 0 && (
           <p className="text-xs text-[var(--ink-muted)]">
             {t('general.defaultModelNoProviders')}
           </p>
         )}
       </div>
-      <CustomSelect
-        ariaLabel={title}
-        value={value}
-        options={options}
-        placeholder={t('general.defaultModelUnavailable')}
-        disabled={saving || (!selection && choices.length === 0)}
-        size="md"
-        className="w-72 max-w-[45%] shrink-0"
-        popoverMinWidth={220}
-        showFullLabels
-        onChange={next => void save(next)}
+
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={title}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title={resolvedSelection.fullTitle}
+        disabled={saving || (!selection && groups.length === 0)}
+        onClick={() => setOpen(v => !v)}
+        className={`flex h-9 w-72 max-w-[45%] shrink-0 items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 ${
+          open
+            ? 'bg-[var(--hover-bg)] text-[var(--ink)]'
+            : 'bg-transparent text-[var(--ink)] hover:bg-[var(--hover-bg)]'
+        }`}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          {resolvedSelection.isAuto ? (
+            <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
+          ) : (
+            <ModelVendorIcon
+              modelId={resolvedSelection.iconVendorHint ?? ''}
+              modelName={resolvedSelection.iconModelName}
+              className={`h-4 w-4 shrink-0 ${resolvedSelection.available ? '' : 'opacity-60'}`}
+            />
+          )}
+          <span
+            className={`min-w-0 flex-1 truncate ${
+              resolvedSelection.available ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
+            }`}
+          >
+            {resolvedSelection.displayLabel}
+          </span>
+        </span>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      <ChatModelPickerPopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={triggerRef}
+        placement="bottom-end"
+        groups={groups}
+        selectedGroupId={resolvedSelection.groupId}
+        selectedModelId={resolvedSelection.modelId}
+        reasoningEffort="default"
+        topAction={{
+          label: t('general.defaultModelAutomatic'),
+          icon: <ZapIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />,
+          selected: resolvedSelection.isAuto,
+          onSelect: () => {
+            void save(undefined);
+          },
+        }}
       />
     </div>
   );
