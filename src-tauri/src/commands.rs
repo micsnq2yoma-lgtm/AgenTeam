@@ -532,14 +532,24 @@ pub fn cmd_create_bot_workspace<R: Runtime>(
     })
 }
 
-/// Command: Remove a workspace directory created by `cmd_create_bot_workspace`.
-/// Safety: only allows deleting directories under `~/.agenteam/projects/`.
+/// Command: Remove a managed team/bot workspace directory under `~/.agenteam/projects/`.
+/// Safety: ONLY allows deleting strict subdirectories under `~/.agenteam/projects/`
+/// (enforced via `canonicalize` + `starts_with`). External user directories are
+/// unconditionally rejected. Prefers moving to the OS recycle bin (`trash::delete`)
+/// with a fallback to `fs::remove_dir_all`, retrying briefly to tolerate transient
+/// Windows handle release after stopping sidecars.
 #[tauri::command]
 pub fn cmd_remove_bot_workspace(workspace_path: String) -> Result<(), String> {
     let home_dir = dirs::home_dir().ok_or("Failed to get home dir")?;
     let projects_dir = home_dir.join(".agenteam").join("projects");
 
     let target = PathBuf::from(&workspace_path);
+    // If the folder is already gone, treat as idempotent success.
+    if !target.exists() {
+        ulog_info!("[workspace] Managed workspace folder already absent: {:?}", target);
+        return Ok(());
+    }
+
     // Canonicalize both paths to prevent traversal attacks
     let canon_projects = projects_dir
         .canonicalize()
@@ -552,10 +562,46 @@ pub fn cmd_remove_bot_workspace(workspace_path: String) -> Result<(), String> {
         return Err("Refusing to delete: path is not inside ~/.agenteam/projects/".to_string());
     }
 
-    fs::remove_dir_all(&canon_target)
-        .map_err(|e| format!("Failed to remove workspace directory: {}", e))?;
+    const MAX_ATTEMPTS: usize = 5;
+    let mut last_err: Option<String> = None;
+    for attempt in 1..=MAX_ATTEMPTS {
+        if !canon_target.exists() {
+            return Ok(());
+        }
+        match trash::delete(&canon_target) {
+            Ok(()) => {
+                ulog_info!("[workspace] Moved managed workspace to trash: {:?}", canon_target);
+                return Ok(());
+            }
+            Err(trash_err) => {
+                // Fall back to direct recursive removal if trash is unavailable or failed.
+                match fs::remove_dir_all(&canon_target) {
+                    Ok(()) => {
+                        ulog_info!(
+                            "[workspace] Removed managed workspace directory (trash fallback): {:?}",
+                            canon_target
+                        );
+                        return Ok(());
+                    }
+                    Err(fs_err) => {
+                        last_err = Some(format!(
+                            "trash error: {}; remove_dir_all error: {}",
+                            trash_err, fs_err
+                        ));
+                        if attempt < MAX_ATTEMPTS {
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    Ok(())
+    Err(format!(
+        "Failed to remove workspace directory after {} attempts: {}",
+        MAX_ATTEMPTS,
+        last_err.unwrap_or_else(|| "unknown error".to_string())
+    ))
 }
 
 /// Command: Remove a template directory from ~/.agenteam/templates/.

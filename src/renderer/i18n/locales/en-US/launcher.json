@@ -16,6 +16,7 @@
     "archiveFailed": "Archive failed. Please try again.",
     "unarchiveFailed": "Unarchive failed. Please try again.",
     "openFolderFailed": "Failed to open containing folder.",
+    "removeWorkspaceFolderFailed": "Team removed, but failed to clean up local folder.",
     "noProvider": "No available provider. Configure one in Settings first.",
     "runtimeSwitchedByModel": "This model only runs on {{runtime}}, so {{runtime}} will run this message. Your saved choice is still {{preferred}}.",
     "runtimeBackToPreferred": "Back to {{runtime}}, your saved Runtime.",
@@ -27,6 +28,8 @@
     "removeWorkspace": "Remove team",
     "hideWorkspaceMessage": "Hide \"{{name}}\"? Local files will not be deleted, and you can restore it later.",
     "removeWorkspaceMessage": "Remove \"{{name}}\" from the list? Local files will not be deleted.",
+    "removeManagedWorkspaceMessage": "Remove \"{{name}}\"?",
+    "deleteLocalManagedFolderLabel": "Also clean up local team folder",
     "hide": "Hide",
     "remove": "Remove"
   },
