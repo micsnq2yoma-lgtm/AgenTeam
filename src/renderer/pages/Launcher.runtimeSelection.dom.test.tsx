@@ -7,6 +7,7 @@ import { ThemeRuntimeProvider } from '@/theme';
 import { ToastProvider } from '@/components/Toast';
 import { DEFAULT_CONFIG, MANAGED_CODEX_PROVIDER, PRESET_PROVIDERS, type AppConfig, type Project, type Provider } from '@/config/types';
 import { ImagePreviewProvider } from '@/context/ImagePreviewContext';
+import { clearLauncherSelectionDraft } from '@/utils/launcherSelectionDraft';
 import Launcher from './Launcher';
 
 // Page-level check of the launcher's runtime display: the saved preference versus the runtime that
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   patchProject: vi.fn(),
   patchAgentConfig: vi.fn(),
   patchAgentProjectConfig: vi.fn(),
+  apiFetch: vi.fn(),
   apiGetJson: vi.fn(),
   persist: vi.fn(),
 }));
@@ -38,7 +40,7 @@ vi.mock('@/utils/tauriListen', () => ({ listenWithCleanup: vi.fn(async () => {})
 vi.mock('@/hooks/useBrowserResourceReady', () => ({ useBrowserResourceReady: () => true }));
 vi.mock('@/api/persistInputOption', () => ({ persistInputOptionChange: mocks.persist }));
 vi.mock('@/api/apiFetch', () => ({
-  apiFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }),
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
   apiGetJson: mocks.apiGetJson,
   apiPostJson: vi.fn().mockResolvedValue({ success: true }),
 }));
@@ -100,11 +102,13 @@ function renderLauncher() {
 describe('Launcher runtime display', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    clearLauncherSelectionDraft();
     mocks.invoke.mockImplementation(async (command: string) => {
       if (command === 'cmd_detect_runtimes') return detections;
       if (command === 'cmd_kb_list') return [];
       return undefined;
     });
+    mocks.apiFetch.mockResolvedValue({ ok: true, json: async () => ({}) });
     mocks.apiGetJson.mockResolvedValue({ success: true, models: [], data: {} });
     mocks.persist.mockResolvedValue(undefined);
     await i18n.changeLanguage('en-US');
@@ -280,5 +284,184 @@ describe('Launcher runtime display', () => {
     const initialMessage = onLaunchProject.mock.calls[0]?.[1];
     expect(initialMessage?.systemCliRuntime).toBe('antigravity');
     expect(initialMessage?.runtimeModel).toBe('gemini-4-neon-medium');
+  });
+
+  it('preserves manually selected Antigravity model and high reasoning effort across isActive toggles and unmount/remount, then clears after send commit', async () => {
+    const onLaunchProject = vi.fn().mockResolvedValue(true);
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'cmd_detect_runtimes') {
+        return { ...detections, antigravity: { installed: true, version: '2.4.0' } };
+      }
+      if (command === 'cmd_kb_list') return [];
+      return undefined;
+    });
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (String(url).includes('type=antigravity')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+              { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+            ],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+    });
+    mocks.apiGetJson.mockImplementation(async (url: string) => {
+      if (url.includes('type=antigravity')) {
+        return {
+          success: true,
+          models: [
+            { value: 'gemini-4-neon-medium', displayName: 'Gemini 4 Neon (Medium)', isDefault: true },
+            { value: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' },
+          ],
+        };
+      }
+      return { success: true, models: [], data: {} };
+    });
+
+    setup({ providerId: 'deepseek', model: 'deepseek-chat' });
+
+    const firstView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    // Manually switch from DeepSeek to Antigravity Gemini 4 Neon.
+    await openModelPickerIfClosed();
+    fireEvent.click(await screen.findByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(await screen.findByText('Gemini 4 Neon'));
+    expect(await screen.findByText('Gemini 4 Neon')).toBeInTheDocument();
+
+    // Switch reasoning effort to High inside the model picker.
+    await openModelPickerIfClosed();
+    fireEvent.click(await screen.findByRole('button', { name: /^High$|^高$/i }));
+
+    // 1. Toggle isActive: true -> false -> true (switching to another Chat tab and back).
+    firstView.rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive={false} onOpenNewAgentPanel={vi.fn()} />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    firstView.rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    expect(await screen.findByText('Gemini 4 Neon')).toBeInTheDocument();
+
+    // 2. Full unmount -> remount (switching away and reopening Launcher).
+    firstView.unmount();
+    const secondView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    expect(await screen.findByText('Gemini 4 Neon')).toBeInTheDocument();
+
+    // Send message and verify Antigravity + Gemini 4 Neon + high reasoning effort are carried.
+    const textarea = await screen.findByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'keep my antigravity pick' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', code: 'Enter' });
+
+    await vi.waitFor(() => expect(onLaunchProject).toHaveBeenCalledTimes(1));
+    const initialMessage = onLaunchProject.mock.calls[0]?.[1];
+    expect(initialMessage?.systemCliRuntime).toBe('antigravity');
+    expect(initialMessage?.runtimeModel).toBe('gemini-4-neon');
+    expect(initialMessage?.reasoningEffort).toBe('high');
+
+    // Commit clears draft override so a subsequent remount falls back to workspace default (DeepSeek).
+    const launchOptions = onLaunchProject.mock.calls[0]?.[4];
+    launchOptions?.onInitialMessageCommitted?.();
+    secondView.unmount();
+
+    renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher onLaunchProject={onLaunchProject} isStarting={false} isActive onOpenNewAgentPanel={vi.fn()} />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    expect(await screen.findByText(/DeepSeek/)).toBeInTheDocument();
+  });
+
+  it('preserves Codex model across remount for the same workspace and resets to the new workspace default when switching workspaces', async () => {
+    const betaWorkspace = '/work/beta';
+    setup({ providerId: 'deepseek', model: 'deepseek-chat' });
+    mocks.projects.push({
+      id: 'beta',
+      name: 'beta',
+      displayName: 'Beta',
+      path: betaWorkspace,
+      agentId: 'agent-2',
+      lastOpened: '2026-11-22T00:00:00Z',
+      providerId: null,
+      permissionMode: null,
+    } as unknown as Project);
+    mocks.config.agents = [
+      ...(mocks.config.agents ?? []),
+      {
+        id: 'agent-2',
+        name: 'Beta',
+        workspacePath: betaWorkspace,
+        runtime: 'builtin',
+        runtimePreference: { family: 'integrated', id: 'claude-agent-sdk' },
+        providerId: 'deepseek',
+        model: 'deepseek-chat',
+      } as unknown as NonNullable<AppConfig['agents']>[number],
+    ];
+
+    const firstView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher
+          selectedWorkspacePath={workspace}
+          onLaunchProject={vi.fn()}
+          isStarting={false}
+          isActive
+          onOpenNewAgentPanel={vi.fn()}
+        />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+
+    await pickCodexModel();
+    expect(await screen.findByText('Codex One')).toBeInTheDocument();
+
+    // Remount on same workspace keeps Codex One.
+    firstView.unmount();
+    const secondView = renderWithTheme(
+      <ToastProvider><ImagePreviewProvider>
+        <Launcher
+          selectedWorkspacePath={workspace}
+          onLaunchProject={vi.fn()}
+          isStarting={false}
+          isActive
+          onOpenNewAgentPanel={vi.fn()}
+        />
+      </ImagePreviewProvider></ToastProvider>,
+    );
+    expect(await screen.findByText('Codex One')).toBeInTheDocument();
+
+    // Switching to another workspace initializes with Beta's default model (DeepSeek).
+    secondView.rerender(
+      <ThemeRuntimeProvider selection={{ themeId: 'agenteam-default', appearanceMode: 'light' }}>
+        <ToastProvider><ImagePreviewProvider>
+          <Launcher
+            selectedWorkspacePath={betaWorkspace}
+            onLaunchProject={vi.fn()}
+            isStarting={false}
+            isActive
+            onOpenNewAgentPanel={vi.fn()}
+          />
+        </ImagePreviewProvider></ToastProvider>
+      </ThemeRuntimeProvider>,
+    );
+    expect(await screen.findByText(/DeepSeek/)).toBeInTheDocument();
   });
 });
