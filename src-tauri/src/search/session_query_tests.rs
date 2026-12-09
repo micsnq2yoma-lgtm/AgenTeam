@@ -449,3 +449,19 @@ async fn benchmark_production_session_paging() {
         drop(temp);
     }
 }
+
+#[tokio::test]
+async fn excludes_meeting_sessions_from_search_index_and_query() {
+    let (temp, index, mut metadata) = fixture(&["needle"; 5]);
+    metadata[4]["sessionKind"] = json!("meeting");
+    write_metadata(temp.path(), &metadata);
+    index
+        .reindex_session("session-0004", &temp.path().join("sessions"))
+        .unwrap();
+
+    let mut input = request("needle", 1);
+    input.tag = Some("Alpha".into());
+    let result = index.start_search("main", input).await.unwrap();
+    assert_eq!(result.total_count, 4);
+    assert!(result.hits.iter().all(|h| h.session_id != "session-0004"));
+}
