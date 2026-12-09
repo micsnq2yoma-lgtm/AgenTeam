@@ -13,7 +13,7 @@
 | 核心逻辑 | `scripts/lib.mjs` | 纯函数 + 主题状态文件读写；零依赖 |
 | 主题数据 | `$AGENTEAM_SKILL_DATA_ROOT/agenteam-industry-brief/topics/<id>/` | 由 `brief.mjs` / `collect.mjs` 独占写入；Skill 更新不触碰 |
 | 调度与投递 | 每个主题一条 recurring Task，带 `--tags industry-brief` | TaskStore 唯一权威：时间、启停、删除、通知 |
-| 抽屉主题列表 | `src/renderer/features/plugins/IndustryBriefTopicsSection.tsx` | 只读 `taskList({tag})`，启停 / 删除走既有 Task 命令；不读 skill-data |
+| 抽屉主题列表 | `src/renderer/features/plugins/IndustryBriefTopicsSection.tsx` | 只读 `taskList({tag})`，启停 / 删除走既有 Task 命令；不读 skill-data。新建主题只在对话中进行（需要绑定投递会话、由 `brief.mjs` 写配置），抽屉只附一条可复制的示例提示词 |
 
 主题配置与 Task 是两份事实：配置（关键词、信源、反馈）归 `topic.json`，调度与生命周期归 TaskStore。`topic.json.taskId` 只是回链，不是权威。抽屉删除 Task 不清理 skill-data 目录（孤儿配置无害，`brief.mjs list` 中 `taskId` 指向已删除 Task）；Skill 的删除流程两者都删。
 
@@ -74,4 +74,4 @@ Detector 交付时把候选的指纹写入 `seen`，并写 `pending.json`（`ack
 - `src/server/industry-brief-skill.unit.test.ts`：关键词规则、URL 规范化、Feed 解析、聚类与过滤、carry-over、handoff 体积上限、空日激活。
 - `src/server/industry-brief-scripts.integration.test.ts`：以真实子进程运行 `brief.mjs` / `collect.mjs`（始终 `--fixture`，无网络）：生产 Trigger 不含 fixture、确认前重复交付、确认后空日、test 运行不提交、全部信源失败退出 1、反馈生效。
 - `src/server/industry-brief-skill-contract.unit.test.ts`：SKILL.md 中每条 `agenteam task …` 与 `brief.mjs …` 命令及其参数真实存在；插件默认关闭；Task 标签与抽屉一致。
-- `src/renderer/features/plugins/IndustryBriefTopicsSection.test.tsx`：按标签列出、启停走 Task 命令、删除需确认。
+- `src/renderer/features/plugins/IndustryBriefTopicsSection.test.tsx`：按标签列出、启停走 Task 命令、删除需确认、示例提示词可复制。

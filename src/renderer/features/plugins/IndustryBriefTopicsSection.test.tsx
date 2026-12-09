@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   taskUpdateStatus: vi.fn(),
   taskDelete: vi.fn(),
   toastError: vi.fn(),
+  copyPlainText: vi.fn(),
 }));
 
 vi.mock('@/api/taskCenter', () => ({
@@ -22,6 +23,10 @@ vi.mock('@/api/taskCenter', () => ({
   taskRun: (...args: unknown[]) => mocks.taskRun(...args),
   taskUpdateStatus: (...args: unknown[]) => mocks.taskUpdateStatus(...args),
   taskDelete: (...args: unknown[]) => mocks.taskDelete(...args),
+}));
+
+vi.mock('@/utils/clipboard', () => ({
+  copyPlainText: (...args: unknown[]) => mocks.copyPlainText(...args),
 }));
 
 vi.mock('@/components/Toast', () => ({
@@ -110,6 +115,17 @@ describe('IndustryBriefTopicsSection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '删除' }));
     await waitFor(() => expect(mocks.taskDelete).toHaveBeenCalledWith('a'));
+  });
+
+  it('offers a copyable creation prompt even with no topics', async () => {
+    mocks.taskList.mockResolvedValue([]);
+    mocks.copyPlainText.mockResolvedValue(undefined);
+    render(<IndustryBriefTopicsSection />);
+    await waitFor(() => expect(mocks.taskList).toHaveBeenCalled());
+    const prompt = screen.getByText(/帮我创建行业简报/);
+    fireEvent.click(screen.getByRole('button', { name: '复制提示词' }));
+    await waitFor(() => expect(mocks.copyPlainText).toHaveBeenCalledWith(prompt.textContent));
+    await waitFor(() => expect(screen.getByRole('button', { name: '复制提示词' })).toHaveAttribute('title', '已复制'));
   });
 
   it('reports a list failure without crashing', async () => {

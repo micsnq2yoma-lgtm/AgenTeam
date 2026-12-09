@@ -2117,7 +2117,9 @@
       },
       "industryBrief": {
         "title": "简报主题",
-        "empty": "暂无",
+        "prompt": "帮我创建行业简报：主题「具身智能」，关键词 具身智能、人形机器人，每天 8:30 推送到这里",
+        "copyPrompt": "复制提示词",
+        "copied": "已复制",
         "daily": "每天 {{time}}",
         "every": "每 {{minutes}} 分钟",
         "lastRun": "上次 {{date}}",

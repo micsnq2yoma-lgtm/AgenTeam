@@ -2117,7 +2117,9 @@
       },
       "industryBrief": {
         "title": "Brief topics",
-        "empty": "None",
+        "prompt": "Create an industry brief for me: topic \"Embodied AI\", keywords embodied AI, humanoid robot, delivered here every day at 8:30",
+        "copyPrompt": "Copy prompt",
+        "copied": "Copied",
         "daily": "Daily {{time}}",
         "every": "Every {{minutes}} min",
         "lastRun": "Last {{date}}",

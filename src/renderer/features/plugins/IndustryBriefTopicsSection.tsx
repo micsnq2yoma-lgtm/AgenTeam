@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 
 import { taskDelete, taskList, taskRun, taskUpdateStatus } from '@/api/taskCenter';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import { TrashIcon } from '@/components/icons';
+import { CheckIcon, CopyIcon, TrashIcon } from '@/components/icons';
 import { extractErrorMessage } from '@/components/task-center/errors';
 import { useToast } from '@/components/Toast';
+import { copyPlainText } from '@/utils/clipboard';
 import type { Task } from '../../../shared/types/task';
 import { INDUSTRY_BRIEF_TASK_TAG } from '../../../shared/unifiedPlugin';
 import { PluginSwitch } from './pluginVisuals';
@@ -50,7 +51,24 @@ export function IndustryBriefTopicsSection() {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  const [copied, setCopied] = useState(false);
   const mounted = useRef(true);
+  const prompt = t('plugins.hub.industryBrief.prompt');
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const copyPrompt = useCallback(async () => {
+    try {
+      await copyPlainText(prompt);
+      if (mounted.current) setCopied(true);
+    } catch (error) {
+      toastRef.current.error(extractErrorMessage(error));
+    }
+  }, [prompt]);
 
   const reload = useCallback(async () => {
     try {
@@ -122,10 +140,6 @@ export function IndustryBriefTopicsSection() {
         </span>
       </div>
 
-      {tasks && list.length === 0 && (
-        <p className="mt-2 text-xs text-[var(--ink-muted)]">{t('plugins.hub.industryBrief.empty')}</p>
-      )}
-
       {list.length > 0 && (
         <ul className="mt-2.5 space-y-2">
           {list.map((task) => {
@@ -182,6 +196,24 @@ export function IndustryBriefTopicsSection() {
           })}
         </ul>
       )}
+
+      <div
+        className="mt-2.5 flex items-start gap-2 rounded-lg bg-[var(--paper-inset)] px-3 py-2.5"
+        data-industry-brief-prompt
+      >
+        <p className="min-w-0 flex-1 select-text text-xs leading-relaxed text-[var(--ink-secondary)]">{prompt}</p>
+        <button
+          type="button"
+          aria-label={t('plugins.hub.industryBrief.copyPrompt')}
+          title={copied ? t('plugins.hub.industryBrief.copied') : t('plugins.hub.industryBrief.copyPrompt')}
+          onClick={() => void copyPrompt()}
+          className="shrink-0 rounded-md p-1 text-[var(--ink-muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--ink)]"
+        >
+          {copied
+            ? <CheckIcon className="h-3.5 w-3.5 text-[var(--success)]" />
+            : <CopyIcon className="h-3.5 w-3.5" />}
+        </button>
+      </div>
 
       {deleteTarget && (
         <ConfirmDialog
