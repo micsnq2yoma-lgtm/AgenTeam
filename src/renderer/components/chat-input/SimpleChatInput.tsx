@@ -58,7 +58,10 @@ import { hasUserEditableMcpSettings } from '../../../shared/browserTools';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
-import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
+import {
+  ANTIGRAVITY_FULL_ACCESS,
+  BUILTIN_PERMISSION_MODES,
+} from '../../../shared/types/runtime';
 import {
   ANTIGRAVITY_CLI_PROVIDER_ID,
   CLAUDE_CODE_CLI_PROVIDER_ID,
@@ -1238,12 +1241,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   }, [permissionMode, effectivePermissionMode, onPermissionModeChange, showConfigLockedReason, t]);
 
   // Cycle permission mode — runtime-aware:
-  // Builtin: auto → plan → fullAgency → auto
-  // External: cycle through runtimePermissionModes (CC or Codex specific modes)
+  // Builtin: plan → auto → smartAuto → fullAgency → plan (derived from BUILTIN_PERMISSION_MODES)
+  // External: cycle through runtimePermissionModes (CC, Codex, or Antigravity specific modes)
   const cyclePermissionMode = useCallback(() => {
     const modeOrder: string[] = runtimePermissionModes?.length
       ? runtimePermissionModes.filter(m => !m.hidden).map(m => m.value)
-      : ['auto', 'plan', 'fullAgency'];
+      : BUILTIN_PERMISSION_MODES.filter(m => !m.hidden).map(m => m.value);
     const currentIndex = modeOrder.indexOf(permissionMode);
     // If current mode not in list (e.g., mode from a different runtime), start from first
     const nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % modeOrder.length;

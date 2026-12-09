@@ -739,6 +739,60 @@ describe('session-engine selector and adapters', () => {
     );
   });
 
+  it('accepts every BUILTIN_PERMISSION_MODES value including smartAuto on builtin desktop send and rejects foreign modes', async () => {
+    const { BUILTIN_PERMISSION_MODES, isRuntimePermissionMode } = await import('../../shared/types/runtime');
+    const { isPermissionModeForRuntimeIdentity } = await import('../../shared/providerExecution');
+
+    for (const mode of BUILTIN_PERMISSION_MODES) {
+      mocks.enqueueUserMessage.mockClear();
+      const result = await getSessionEngine().sendDesktopMessage({
+        text: `test-${mode.value}`,
+        images: [],
+        permissionMode: mode.value,
+        sessionId: 'sid',
+        workspacePath: '/workspace',
+        scenario: desktopScenario,
+      });
+      expect(result).toMatchObject({ success: true, queued: true });
+      expect(mocks.enqueueUserMessage).toHaveBeenCalledWith(
+        `test-${mode.value}`,
+        [],
+        mode.value,
+        undefined,
+        undefined,
+        undefined,
+        { source: 'desktop' },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        expect.objectContaining({ fromDesktopChatSend: true }),
+      );
+    }
+
+    const rejected = await getSessionEngine().sendDesktopMessage({
+      text: 'foreign-mode',
+      images: [],
+      permissionMode: 'full-auto',
+      sessionId: 'sid',
+      workspacePath: '/workspace',
+      scenario: desktopScenario,
+    });
+    expect(rejected).toMatchObject({
+      success: false,
+      status: 400,
+      error: 'Invalid builtin permission mode: full-auto',
+    });
+
+    // Cross-runtime smart-approval contract across all 4 runtimes
+    expect(isRuntimePermissionMode('smartAuto', 'builtin')).toBe(true);
+    expect(isRuntimePermissionMode('auto', 'claude-code')).toBe(true);
+    expect(isRuntimePermissionMode('full-auto', 'codex')).toBe(true);
+    expect(isRuntimePermissionMode('auto', 'antigravity')).toBe(true);
+    expect(isPermissionModeForRuntimeIdentity('auto-edit', 'codex', 'managed-provider')).toBe(true);
+    expect(isPermissionModeForRuntimeIdentity('full-auto', 'codex', 'system-cli')).toBe(true);
+  });
+
 
   it('projects root-blocking interactions without treating child approvals as Session suspension', () => {
     mocks.state.useExternal = true;

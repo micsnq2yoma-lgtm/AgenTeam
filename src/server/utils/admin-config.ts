@@ -78,6 +78,7 @@ import { isReservedBuiltinBrowserMcpId } from '../../shared/browserTools';
 import {
   coerceModelForRuntime,
   getDefaultRuntimePermissionMode,
+  isRuntimePermissionMode,
   normalizeRuntime,
   projectPermissionModeForRuntime,
   type RuntimeType,
@@ -1848,16 +1849,8 @@ export interface WorkspaceResolvedConfig {
   reasoningEffort: string | undefined;
 }
 
-const BUILTIN_PERMISSION_MODES = new Set([
-  'auto',
-  'smartAuto',
-  'plan',
-  'fullAgency',
-  'custom',
-]);
-
 function asBuiltinPermissionMode(value: unknown): string | undefined {
-  return typeof value === 'string' && BUILTIN_PERMISSION_MODES.has(value)
+  return typeof value === 'string' && isRuntimePermissionMode(value, 'builtin')
     ? value
     : undefined;
 }

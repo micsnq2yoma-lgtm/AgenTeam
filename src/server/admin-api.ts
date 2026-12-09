@@ -159,6 +159,7 @@ import { getImMediaContext } from './tools/im-media-tool';
 import { buildReadMeContent } from './tools/generative-ui-tool';
 import { WIDGET_TRIGGER_GUIDANCE } from './system-prompt-cli-tools';
 import {
+  BUILTIN_PERMISSION_MODES,
   VALID_RUNTIMES,
   RUNTIME_DISPLAY_NAMES,
   getRuntimePermissionModes,
@@ -2361,6 +2362,9 @@ export async function handleAgentSet(payload: {
       }
       if (key === 'permissionMode') {
         const requestedMode = (value as string).trim();
+        const validModes: PermissionMode[] = BUILTIN_PERMISSION_MODES
+          .filter((mode) => !mode.hidden)
+          .map((mode) => mode.value as PermissionMode);
         if (
           agentUsesManagedCodexProvider({
             runtimePreference: agent.runtimePreference,
@@ -2372,7 +2376,6 @@ export async function handleAgentSet(payload: {
               | undefined,
           })
         ) {
-          const validModes: PermissionMode[] = ['auto', 'plan', 'fullAgency'];
           if (!validModes.includes(requestedMode as PermissionMode)) {
             return {
               ok: false,
@@ -2384,7 +2387,6 @@ export async function handleAgentSet(payload: {
           }
           normalizedValue = requestedMode;
         } else {
-          const validModes: PermissionMode[] = ['auto', 'plan', 'fullAgency'];
           if (!validModes.includes(requestedMode as PermissionMode)) {
             return {
               ok: false,
