@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { escapeSystemReminderText } from "./systemReminder";
+import {
+  escapeSystemReminderText,
+  SESSION_EVENT_TAG_SPELLINGS,
+} from "./systemReminder";
 import * as prompt from "./channelPrompt";
 
 export const CHANNEL_CONTEXT_TAG = "CHANNEL_CONTEXT";
@@ -500,7 +503,7 @@ export function decorateChannelQuery(
     // This is projection of a product-owned envelope, not a source/permission
     // decision. Ordinary Session payloads neutralize these structural tags.
     if (
-      (body.startsWith('<agenteam-session-event ') || body.startsWith('<myagents-session-event '))
+      SESSION_EVENT_TAG_SPELLINGS.some((tag) => body.startsWith(`<${tag} `))
       && body.includes('<channel-handoff>')
     ) {
       if ((body.match(/<instruction>/g) ?? []).length !== 1 || body.includes('<CHANNEL_CONTEXT')) {
