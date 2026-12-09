@@ -38,3 +38,25 @@
 ## 下一步
 1. 修 B1–B5，单独提交，在 `stage-b.md` 末尾追加"B1–B5 修复"一节，贴命令原文，推送后停下。
 2. 侧栏入口、Tab 接线、阶段 C：等 `fix/session-visibility-policy` 合并到 main 之后，Claude 会更新 HANDOFF 通知你 rebase。
+
+---
+
+## 复审（@ c15948b2 + 016312bc）：B1、B3、B4、B5 通过；B2 引入了一个安全回退，必须修（C1）
+
+- **B1 通过**：`sourceSessionId` 与 dispatch 记录的 `targetSessionId` 不一致时丢弃并记 warn 日志，有测试。
+- **B3 通过**：search indexer / query、session_visibility、session_transcript 测试都跑了，新增"会议会话不进搜索"的测试；`--lib` clippy 通过。`--all-targets` 报的 `src/cli.rs:1116` 属于基线既有问题，与本次无关。
+- **B4 通过**：8 条清单逐条说明，`Message.tsx` 兜底剥离补上了 `MEETING_CONTEXT`。
+- **B5 通过**：批次里有任何一条被拒就返回 `accepted: false`，有测试。
+- `lint:deps` 从 16 条变成 17 条，新增的是还没接线的 `features/meeting/tabContract.ts`（孤儿文件）。接入 Tab 后应恢复为 16 条，阶段 C 前要确认。
+
+### C1. 旧版 session-event 标签不能从中和列表里删掉（安全回退，必须修）
+为了通过 `verify:no-myagents`，`systemReminder.ts` 的 `MEETING_STRUCTURAL_TAGS` 直接**删掉了** `'myagents-session-event'`。但这个旧拼写仍然会被解析（`src/shared/channelContext.ts:503`、`src/server/inbox/session-event.ts` 的注释写明"已存历史仍会解析它，绝不能被夹带进事件内容"）。`neutralizeMeetingReminderContent` 是会议上下文的唯一一层中和，删掉之后，智能体回复里出现的 `<myagents-session-event ...>` 会原样进入会议助理的上下文。
+
+要求：
+- **恢复对旧拼写的中和**，并且做成**单一来源**：在 `src/shared/` 导出一个常量（例如 `LEGACY_SESSION_EVENT_TAG`，或 `SESSION_EVENT_TAG_SPELLINGS = [SESSION_EVENT_TAG, LEGACY_SESSION_EVENT_TAG]`），会议的中和列表、`server/inbox/session-event.ts` 的 `STRUCTURAL_TAGS`、`channelContext.ts` 的判断都改为引用它，不再各自写字面量。
+- `verify:no-myagents` 的脚本注释明确允许"在审查中有意识地扩展 allowlist"。这是兼容旧数据的必要用法，**Claude 批准**：做完上面的收口后，运行 `node scripts/verify-no-myagents.mjs --write` 重新生成 allowlist，确认总行数没有增加（只是从多个文件集中到一个常量定义处），并在报告里贴出 allowlist 的 diff。不要用拼接字符串、正则拆写之类的办法绕过检查。
+- 补测试：回复正文里包含 `<myagents-session-event ...>`、`</myagents-session-event>`（含全角括号写法）时，`MEETING_CONTEXT` 输出中被中和。
+
+## 下一步
+1. 修 C1，单独提交，在 `stage-b.md` 末尾追加"C1 修复"一节，贴 lint（含 `verify:no-myagents`）和测试原文，推送后停下。
+2. 侧栏入口、Tab 接线、阶段 C：仍然等待 `fix/session-visibility-policy` 合并到 main。

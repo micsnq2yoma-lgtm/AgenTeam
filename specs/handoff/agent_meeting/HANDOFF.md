@@ -6,10 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B 修正**（主体实现已批准，需修 B1–B5） |
-| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（**必读**）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
-| 你要做的 | 1. 修 B1（回复来源校验）、B2（完整 `npm run lint`，处理 `verify:no-myagents`）、B3（Rust search 测试 + clippy）、B4（system reminder 接入清单逐条说明）、B5（drain 有拒绝就返回拒绝），补测试。<br>2. 单独提交，在 `stage-b.md` 末尾追加"B1–B5 修复"一节，贴命令原文。<br>3. **侧栏入口和 Tab 接线仍然等待** `fix/session-visibility-policy` 合并后再做。 |
-| 停止点 | 推送 B1–B5 修复后停下，等待 Claude 审查 |
+| 当前阶段 | **阶段 B 修正（第二轮）**：B1、B3、B4、B5 已通过，B2 引入安全回退，需修 C1 |
+| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md) 末尾"复审"一节（**必读**） |
+| 你要做的 | 1. 修 C1：恢复对旧版 session-event 标签的中和，收口为 `src/shared/` 的单一常量，更新 allowlist（Claude 已批准），补测试。<br>2. 单独提交，在 `stage-b.md` 末尾追加"C1 修复"一节，贴命令原文。<br>3. 侧栏入口、Tab 接线仍然等待 `fix/session-visibility-policy` 合并。 |
+| 停止点 | 推送 C1 修复后停下，等待 Claude 审查 |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
