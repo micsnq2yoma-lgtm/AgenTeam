@@ -2615,6 +2615,7 @@ export async function updateSessionMetadata(
         | 'mcpEnabledServers'
         | 'enabledPluginIds'
         | 'enabledOfficialToolIds'
+        | 'pluginOverrides'
         | 'knowledgeBaseIds'
         | 'providerId'
         | 'providerRoute'

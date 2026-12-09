@@ -36,6 +36,7 @@ export type OwnedSessionSnapshot = Pick<
   | 'mcpEnabledServers'
   | 'enabledPluginIds'
   | 'enabledOfficialToolIds'
+  | 'pluginOverrides'
   | 'knowledgeBaseIds'
   | 'providerId'
   | 'providerRoute'
@@ -74,6 +75,9 @@ export function snapshotForForkedSession(
     enabledOfficialToolIds: source.enabledOfficialToolIds
       ? [...source.enabledOfficialToolIds]
       : fallback?.enabledOfficialToolIds ? [...fallback.enabledOfficialToolIds] : undefined,
+    pluginOverrides: source.pluginOverrides
+      ? { ...source.pluginOverrides }
+      : fallback?.pluginOverrides ? { ...fallback.pluginOverrides } : undefined,
     ...(source.knowledgeBaseIds ? { knowledgeBaseIds: [...source.knowledgeBaseIds] } : {}),
     providerId: source.providerId ?? fallback?.providerId,
     providerRoute: source.providerRoute ?? fallback?.providerRoute,
@@ -198,7 +202,7 @@ export function snapshotForImSession(
  * compiler used by ordinary Runtime changes; integrated Provider choices carry.
  */
 export function snapshotForImRuntimeSwitch(
-  source: Pick<SessionMetadata, 'runtime' | 'runtimeSource' | 'permissionMode' | 'providerId' | 'model' | 'reasoningEffort' | 'providerEnvJson' | 'mcpEnabledServers' | 'enabledPluginIds' | 'enabledOfficialToolIds' | 'knowledgeBaseIds'>,
+  source: Pick<SessionMetadata, 'runtime' | 'runtimeSource' | 'permissionMode' | 'providerId' | 'model' | 'reasoningEffort' | 'providerEnvJson' | 'mcpEnabledServers' | 'enabledPluginIds' | 'enabledOfficialToolIds' | 'pluginOverrides' | 'knowledgeBaseIds'>,
   runtime: RuntimeType,
 ): OwnedSessionSnapshot {
   const integrated = source.runtime === 'builtin';
@@ -214,6 +218,7 @@ export function snapshotForImRuntimeSwitch(
     mcpEnabledServers: source.mcpEnabledServers ?? [],
     enabledPluginIds: source.enabledPluginIds ?? [],
     enabledOfficialToolIds: source.enabledOfficialToolIds ?? [],
+    pluginOverrides: source.pluginOverrides,
     knowledgeBaseIds: source.knowledgeBaseIds,
   };
   return snapshotForImSession(agent, { runtimeOverride: runtime,
@@ -275,6 +280,7 @@ export function snapshotForOwnedSession(
       mcpEnabledServers: agent.mcpEnabledServers ? [...agent.mcpEnabledServers] : undefined,
       enabledPluginIds: agent.enabledPluginIds ? [...agent.enabledPluginIds] : undefined,
       enabledOfficialToolIds: agent.enabledOfficialToolIds ? [...agent.enabledOfficialToolIds] : undefined,
+      pluginOverrides: agent.pluginOverrides ? { ...agent.pluginOverrides } : undefined,
       ...(agent.knowledgeBaseIds ? { knowledgeBaseIds: [...agent.knowledgeBaseIds] } : {}),
       providerId: providerExecutionIdentity.providerId,
       providerRoute: undefined,
@@ -319,6 +325,7 @@ export function snapshotForOwnedSession(
     mcpEnabledServers: snapshotAgent.mcpEnabledServers ? [...snapshotAgent.mcpEnabledServers] : undefined,
     enabledPluginIds: snapshotAgent.enabledPluginIds ? [...snapshotAgent.enabledPluginIds] : undefined,
     enabledOfficialToolIds: snapshotAgent.enabledOfficialToolIds ? [...snapshotAgent.enabledOfficialToolIds] : undefined,
+    pluginOverrides: snapshotAgent.pluginOverrides ? { ...snapshotAgent.pluginOverrides } : undefined,
     ...(snapshotAgent.knowledgeBaseIds ? { knowledgeBaseIds: [...snapshotAgent.knowledgeBaseIds] } : {}),
     providerId: builtinProviderId,
     providerRoute,

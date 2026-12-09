@@ -109,6 +109,8 @@ export interface SessionMetadata {
     enabledPluginIds?: string[];
     /** Snapshot AgenTeam official CLI tool enabled list. */
     enabledOfficialToolIds?: OfficialToolId[];
+    /** Session-only unified-plugin overrides from the composer picker. */
+    pluginOverrides?: import('../../shared/unifiedPlugin').AgentPluginOverrides;
     knowledgeBaseIds?: string[];
     providerId?: string;
     providerRoute?: ProviderRoute;

@@ -121,6 +121,7 @@ interface BrandSectionProps {
   }>;
   workspaceEnabledPlugins?: string[];
   onWorkspacePluginToggle?: (pluginId: string, enabled: boolean) => void;
+  pluginPicker?: import('../chat-input/pluginPickerTypes').ComposerPluginPickerConfig;
   onRefreshProviders?: () => void;
   // Runtime (external runtimes adapt model/permission selectors)
   runtime?: RuntimeType;
@@ -206,6 +207,7 @@ export default memo(function BrandSection({
   globallyVisiblePlugins,
   workspaceEnabledPlugins,
   onWorkspacePluginToggle,
+  pluginPicker,
   onRefreshProviders,
   runtime,
   usesExternalRuntimeControls,
@@ -582,6 +584,7 @@ export default memo(function BrandSection({
                 globallyVisiblePlugins={globallyVisiblePlugins}
                 workspaceEnabledPlugins={workspaceEnabledPlugins}
                 onWorkspacePluginToggle={onWorkspacePluginToggle}
+                pluginPicker={pluginPicker}
                 onRefreshProviders={onRefreshProviders}
                 runtime={runtime}
                 usesExternalRuntimeControls={usesExternalRuntimeControls}

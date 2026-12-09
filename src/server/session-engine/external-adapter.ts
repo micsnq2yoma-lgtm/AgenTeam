@@ -49,6 +49,7 @@ import {
   handleExternalDesktopInteractionScenarioChange,
   handleExternalMcpServersChange,
   handleExternalSessionEnabledPluginsChange,
+  handleExternalSessionCapabilitiesChange,
   hasExternalQueuedTurnByOwner,
   hasExternalRuntimeProcess,
   isExternalSessionActive,
@@ -1027,6 +1028,11 @@ export function createExternalSessionEngine(): SessionEngine {
     async updateEnabledPluginIds(ids) {
       const result = await handleExternalSessionEnabledPluginsChange(ids);
       return { ...result, enabledIds: ids };
+    },
+
+    async refreshSessionCapabilities() {
+      const result = await handleExternalSessionCapabilitiesChange();
+      return { success: result.success, ...(result.error ? { error: result.error } : {}) };
     },
 
     async updateDesktopInteractionScenario(scenario) {

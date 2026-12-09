@@ -21,6 +21,11 @@ import SimpleChatInput, { type SimpleChatInputHandle } from './SimpleChatInput';
 import type { SimpleChatInputProps } from './chat-input/types';
 import { ToastProvider } from './Toast';
 
+const pickerMocks = vi.hoisted(() => ({
+  fetchUnifiedPlugins: vi.fn(),
+  toggleUnifiedPlugin: vi.fn(),
+}));
+
 const workspaceMocks = vi.hoisted(() => ({
   modelCatalogStatus: 'ready' as 'ready' | 'loading' | 'error',
   discovery: vi.fn(),
@@ -61,6 +66,10 @@ function deferred<T>() {
 }
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: workspaceMocks.discovery }));
+vi.mock('@/api/unifiedPlugins', () => ({
+  fetchUnifiedPlugins: pickerMocks.fetchUnifiedPlugins,
+  toggleUnifiedPlugin: pickerMocks.toggleUnifiedPlugin,
+}));
 
 vi.mock('@/config/useConfigData', () => ({
   useConfigData: () => ({ config: { chatSendShortcut: 'enter' }, projects: [], managedCodexModelCatalogStatus: workspaceMocks.modelCatalogStatus }),
@@ -70,8 +79,44 @@ vi.mock('@/hooks/useWorkspaceFileService', () => ({
   useWorkspaceFileService: () => workspaceMocks.service,
 }));
 
+function unifiedMcpPlugin(overrides: {
+  id: string;
+  name: string;
+  description?: string;
+  needsConfig?: boolean;
+}): import('../../shared/unifiedPlugin').UnifiedPluginView {
+  return {
+    id: overrides.id,
+    name: overrides.name,
+    description: overrides.description ?? overrides.name,
+    category: 'community',
+    origin: 'marketplace',
+    enabled: true,
+    effectiveEnabled: true,
+    protected: false,
+    capabilities: {
+      skills: [],
+      commands: [],
+      mcpServers: [overrides.id.slice('mcp:'.length)],
+      cliTools: [],
+      hooks: [],
+    },
+    status: overrides.needsConfig ? 'needs_config' : 'ready',
+    ...(overrides.needsConfig
+      ? {
+          setup: {
+            authKind: 'env_keys' as const,
+            envFields: [{ key: 'API_KEY', label: 'API_KEY', configured: false, secret: true }],
+          },
+        }
+      : {}),
+    developerMeta: { wrapperKind: 'mcp-service' },
+  };
+}
+
 function renderInput(props: Partial<React.ComponentProps<typeof SimpleChatInput>> = {}) {
   const onSend = vi.fn();
+  const { pluginPicker, ...rest } = props;
   render(
     <ToastProvider>
       <ImagePreviewProvider>
@@ -79,7 +124,14 @@ function renderInput(props: Partial<React.ComponentProps<typeof SimpleChatInput>
           runtime="codex"
           isLoading={false}
           onSend={onSend}
-          {...props}
+          {...rest}
+          pluginPicker={{
+            mode: 'workspace',
+            agentId: 'agent-1',
+            workspacePath: '/work',
+            onToggle: vi.fn(async () => ({ ok: true })),
+            ...pluginPicker,
+          }}
         />
       </ImagePreviewProvider>
     </ToastProvider>,
@@ -133,6 +185,14 @@ describe('SimpleChatInput send paths', () => {
     workspaceMocks.service.addGitignore.mockResolvedValue({ success: true });
     workspaceMocks.service.searchFiles.mockResolvedValue([]);
     workspaceMocks.service.listSlashCommands.mockResolvedValue([]);
+    pickerMocks.fetchUnifiedPlugins.mockResolvedValue({
+      success: true,
+      plugins: [
+        unifiedMcpPlugin({ id: 'mcp:playwright', name: 'Playwright', description: 'Browser automation' }),
+        unifiedMcpPlugin({ id: 'mcp:search', name: 'Search', needsConfig: true }),
+        unifiedMcpPlugin({ id: `mcp:${MANAGED_BROWSER_MCP_ID}`, name: 'Managed Browser' }),
+      ],
+    });
   });
 
   it('shows a catalogue error and offers reload without discarding the selected model or draft', async () => {
@@ -970,7 +1030,7 @@ describe('SimpleChatInput send paths', () => {
     expect(onSend).toHaveBeenCalledWith('chat hello', undefined, undefined, undefined, expect.any(Function));
   });
 
-  it('shows external runtime MCP servers as a read-only discovered catalog', async () => {
+  it('renders unified MCP rows and hides runtime-discovered tool names', async () => {
     await i18n.changeLanguage('en-US');
     const user = userEvent.setup();
     renderInput({
@@ -985,54 +1045,16 @@ describe('SimpleChatInput send paths', () => {
     });
 
     const toolsButton = screen.getByTitle('Use plugins');
+    expect(toolsButton).toHaveTextContent('2');
     await user.click(toolsButton);
 
-    expect(screen.getByText('Playwright')).toBeInTheDocument();
-    expect(screen.getByText('Browser automation')).toBeInTheDocument();
-    expect(screen.getByText('tavily-search')).toBeInTheDocument();
-    expect(toolsButton).toHaveTextContent('2');
+    expect(await screen.findByText('Playwright')).toBeInTheDocument();
+    expect(screen.getByText('Search')).toBeInTheDocument();
+    expect(screen.getByText('Managed Browser')).toBeInTheDocument();
     expect(screen.queryByText('browser_click')).not.toBeInTheDocument();
   });
 
-  it('counts Managed Runtime MCP rows and only shows error status details', async () => {
-    await i18n.changeLanguage('en-US');
-    const user = userEvent.setup();
-    renderInput({
-      runtime: 'codex',
-      runtimeMcpTools: ['mcp__stale__old_tool'],
-      mcpServers: [
-        { id: 'playwright', name: 'Playwright' },
-        { id: 'search', name: 'Search' },
-      ],
-      mcpEffectiveSnapshot: {
-        sessionId: 'session-a',
-        runtime: 'codex',
-        runtimeSource: 'managed-provider',
-        runtimeGeneration: 2,
-        configGeneration: 4,
-        configFingerprint: 'revision-4',
-        catalogGeneration: 3,
-        revision: 8,
-        observedAt: 1,
-        dispatch: { state: 'released', releaseReason: 'timeout' },
-        servers: [
-          { id: 'playwright', desired: true, state: 'failed', toolCount: 0, errorCode: 'startup_failed', attemptGeneration: 2, updatedAt: 1 },
-          { id: 'search', desired: true, state: 'ready', toolCount: 3, attemptGeneration: 2, updatedAt: 1 },
-        ],
-        tools: ['mcp__search__one', 'mcp__search__two', 'mcp__search__three'],
-      },
-    });
-
-    const toolsButton = screen.getByTitle('Use plugins');
-    expect(toolsButton).toHaveTextContent('2');
-    await user.click(toolsButton);
-    expect(screen.getByText('Playwright')).toBeInTheDocument();
-    expect(screen.getByText('Unavailable')).toBeInTheDocument();
-    expect(screen.queryByText('3 tools ready')).not.toBeInTheDocument();
-    expect(screen.queryByText('stale')).not.toBeInTheDocument();
-  });
-
-  it('counts editable MCP rows and hides healthy child-tool cardinality', async () => {
+  it('surfaces needs-config state from the unified plugin registry', async () => {
     await i18n.changeLanguage('en-US');
     const user = userEvent.setup();
     renderInput({
@@ -1040,42 +1062,41 @@ describe('SimpleChatInput send paths', () => {
       runtimeMcpTools: ['mcp__playwright__browser_click'],
       mcpServers: [
         { id: 'playwright', name: 'Playwright', description: 'Browser automation' },
-        { id: 'configured-only', name: 'Configured only' },
+        { id: 'search', name: 'Search' },
       ],
-      globalMcpEnabled: ['playwright', 'configured-only'],
-      workspaceMcpEnabled: ['playwright', 'playwright', 'configured-only'],
-      mcpEffectiveSnapshot: {
-        sessionId: 'session-a',
-        runtime: 'codex',
-        runtimeSource: 'managed-provider',
-        runtimeGeneration: 2,
-        configGeneration: 4,
-        configFingerprint: 'revision-4',
-        catalogGeneration: 3,
-        revision: 8,
-        observedAt: 1,
-        dispatch: { state: 'released', releaseReason: 'ready' },
-        servers: [
-          { id: 'playwright', desired: true, state: 'ready', toolCount: 39, attemptGeneration: 2, updatedAt: 1 },
-          { id: 'configured-only', desired: true, state: 'failed', toolCount: 0, errorCode: 'startup_failed', attemptGeneration: 2, updatedAt: 1 },
-        ],
-        tools: Array.from({ length: 39 }, (_, index) => `mcp__playwright__tool_${index}`),
-      },
+      globalMcpEnabled: ['playwright', 'search'],
+      workspaceMcpEnabled: ['playwright', 'search'],
     });
 
-    const toolsButton = screen.getByTitle('Use plugins');
-    expect(toolsButton).toHaveTextContent('2');
-    await user.click(toolsButton);
-
-    const playwrightRow = screen.getByText('Playwright').parentElement?.parentElement;
-    expect(playwrightRow).not.toBeNull();
-    expect(playwrightRow?.querySelector('button')).not.toBeNull();
-    expect(screen.getByText('Configured only')).toBeInTheDocument();
+    await user.click(screen.getByTitle('Use plugins'));
+    expect(await screen.findByText('Search')).toBeInTheDocument();
+    const searchRow = document.querySelector('[data-plugin-row="mcp:search"]') as HTMLElement;
+    expect(within(searchRow).getByText('Setup needed')).toBeVisible();
     expect(screen.queryByText('39 tools ready')).not.toBeInTheDocument();
-    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument();
   });
 
-  it('does not expose generic MCP settings for the fixed managed Browser', async () => {
+  it('renders editable MCP rows without healthy child-tool cardinality', async () => {
+    await i18n.changeLanguage('en-US');
+    const user = userEvent.setup();
+    renderInput({
+      runtime: 'builtin',
+      runtimeMcpTools: ['mcp__playwright__browser_click'],
+      mcpServers: [
+        { id: 'playwright', name: 'Playwright', description: 'Browser automation' },
+        { id: 'search', name: 'Search' },
+      ],
+      globalMcpEnabled: ['playwright', 'search'],
+      workspaceMcpEnabled: ['playwright', 'search'],
+    });
+
+    await user.click(screen.getByTitle('Use plugins'));
+    const playwrightRow = (await screen.findByText('Playwright')).closest('[data-plugin-row]') as HTMLElement;
+    expect(within(playwrightRow).getByRole('switch')).toBeEnabled();
+    expect(screen.queryByText('39 tools ready')).not.toBeInTheDocument();
+  });
+
+  it('keeps MCP management out of per-row actions', async () => {
     await i18n.changeLanguage('en-US');
     const user = userEvent.setup();
     renderInput({
@@ -1089,11 +1110,9 @@ describe('SimpleChatInput send paths', () => {
     });
 
     await user.click(screen.getByTitle('Use plugins'));
-
-    const managedBrowserRow = screen.getByText('Managed Browser').parentElement?.parentElement;
-    const playwrightRow = screen.getByText('Playwright').parentElement?.parentElement;
-    expect(managedBrowserRow?.querySelector('button[title="Settings"]')).toBeNull();
-    expect(playwrightRow?.querySelector('button[title="Settings"]')).not.toBeNull();
+    expect(await screen.findByText('Managed Browser')).toBeInTheDocument();
+    const panel = document.querySelector('[data-plugin-picker-panel]') as HTMLElement;
+    expect(panel.querySelectorAll('button[title="Settings"]')).toHaveLength(0);
   });
 
   it('shows Goal and scheduled Task state independently', async () => {

@@ -485,6 +485,12 @@ export interface SessionEngine {
   updateMcpServers(servers: McpServerDefinition[], selectedIds?: readonly string[]): Promise<{ success: boolean; servers?: string[]; skipped?: string; error?: string }>;
   updateAgents(agents: Record<string, unknown>, options?: { forceReload?: boolean }): Promise<{ success: boolean; skipped?: string; error?: string }>;
   updateEnabledPluginIds(ids: string[] | null): Promise<{ success: boolean; enabledIds?: string[] | null; skipped?: string; error?: string }>;
+  /**
+   * Rebuild the Session capability/Skill projection after a Session-only
+   * unified-plugin override changed. Optional so existing engine fakes stay
+   * valid; real adapters implement it.
+   */
+  refreshSessionCapabilities?(): Promise<{ success: boolean; skipped?: string; error?: string }>;
   updateDesktopInteractionScenario(
     scenario: Extract<InteractionScenario, { type: 'desktop' }>,
   ): Promise<{ success: boolean; skipped?: string; error?: string }>;

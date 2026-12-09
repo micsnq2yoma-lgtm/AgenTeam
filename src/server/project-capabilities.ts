@@ -48,6 +48,7 @@ import { contentSha256, readTextFileCached } from './utils/fs-content-cache';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
 import { getAgenTeamUserDir } from './utils/project-user-config-sync';
 import { extractAgentPluginOverrideDeltas } from './plugins/effective-plugin-inheritance';
+import type { AgentPluginOverrides } from '../shared/unifiedPlugin';
 
 const MAX_CAPABILITY_FILE_BYTES = 1024 * 1024;
 const MAX_COMMAND_SCAN_DEPTH = 8;
@@ -342,6 +343,8 @@ export function resolveEffectiveProjectCapabilities(
   options: {
     globalSkillInventory?: GlobalSkillInventorySnapshot;
     projectSkillDirectories?: readonly ProjectSkillDirectory[];
+    /** Session-only unified-plugin overrides; they win over Agent/team overrides for this Session. */
+    pluginOverrides?: AgentPluginOverrides | null;
   } = {},
 ): EffectiveProjectCapabilitySnapshot {
   const scanStart = nowMs();
@@ -431,6 +434,11 @@ export function resolveEffectiveProjectCapabilities(
   const skillOverrideDelta = extractAgentPluginOverrideDeltas(ownerAgent?.pluginOverrides).skills;
   const overrideDisabledSkills = new Set(skillOverrideDelta.disabled);
   const overrideEnabledSkills = new Set(skillOverrideDelta.enabled);
+  // Session overrides are the innermost layer: they win over the Agent/team
+  // override above, which in turn wins over the workspace capability selection.
+  const sessionSkillDelta = extractAgentPluginOverrideDeltas(options.pluginOverrides).skills;
+  const sessionDisabledSkills = new Set(sessionSkillDelta.disabled);
+  const sessionEnabledSkills = new Set(sessionSkillDelta.enabled);
 
   const candidates = [...winnerByKindAndName.values()]
     .map((item): ProjectCapabilityCandidate => {
@@ -438,6 +446,12 @@ export function resolveEffectiveProjectCapabilities(
         return { ...item, enabled: true };
       }
       if (item.kind === 'skill') {
+        if (sessionDisabledSkills.has(item.canonicalName) || sessionDisabledSkills.has(item.sourceLocalId)) {
+          return { ...item, enabled: false };
+        }
+        if (sessionEnabledSkills.has(item.canonicalName) || sessionEnabledSkills.has(item.sourceLocalId)) {
+          return { ...item, enabled: true };
+        }
         if (overrideDisabledSkills.has(item.canonicalName) || overrideDisabledSkills.has(item.sourceLocalId)) {
           return { ...item, enabled: false };
         }

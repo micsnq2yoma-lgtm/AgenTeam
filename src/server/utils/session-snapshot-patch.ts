@@ -9,6 +9,7 @@ type SessionSnapshotPatchKey =
   | 'mcpEnabledServers'
   | 'enabledPluginIds'
   | 'enabledOfficialToolIds'
+  | 'pluginOverrides'
   | 'knowledgeBaseIds'
   | 'providerId'
   | 'providerRoute'
@@ -26,6 +27,7 @@ const SNAPSHOT_KEYS = [
   'mcpEnabledServers',
   'enabledPluginIds',
   'enabledOfficialToolIds',
+  'pluginOverrides',
   'knowledgeBaseIds',
   'providerId',
   'providerRoute',
