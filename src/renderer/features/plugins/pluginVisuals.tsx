@@ -51,11 +51,12 @@ export const PLUGIN_STATUS_DOT_CLASS: Record<PluginStatus, string> = {
   disabled: 'bg-[var(--ink-subtle)]',
 };
 
-export const PLUGIN_STATUS_TEXT_CLASS: Record<PluginStatus, string> = {
-  ready: 'text-[var(--success)]',
-  needs_config: 'text-[var(--warning)]',
-  error: 'text-[var(--error)]',
-  disabled: 'text-[var(--ink-muted)]',
+/** Compact status capsule used by the plugin detail drawer header. */
+export const PLUGIN_STATUS_PILL_CLASS: Record<PluginStatus, string> = {
+  ready: 'bg-[var(--success-bg)] text-[var(--success)]',
+  needs_config: 'bg-[var(--warning-bg)] text-[var(--warning)]',
+  error: 'bg-[var(--error-bg)] text-[var(--error)]',
+  disabled: 'bg-[var(--paper-inset)] text-[var(--ink-muted)]',
 };
 
 interface ResolvedBrandLogo {
@@ -201,7 +202,8 @@ export function OfficialPluginIcon({
 
 /**
  * Unified rounded icon tile (`38×38` on Scheme B compact cards, `48×48` in detail drawer):
- * - Official & core plugins use the Scheme 1 AgenTeam Family Stamp icon language
+ * - Official & core plugins, and public official Hub Skills, use the Scheme 1
+ *   AgenTeam Family Stamp icon language
  * - Community plugins resolve official brand logos (marketplace + common community brands)
  * - Unmatched custom plugins fall back cleanly to semantic capability icons.
  */
@@ -214,10 +216,13 @@ export function PluginAvatar({
   };
   size?: 'sm' | 'lg';
 }) {
+  const isPublicOfficialHubPlugin =
+    plugin.developerMeta?.hubVisibility === 'public' || isLiteraturePluginId(plugin.id);
   if (
     plugin.origin === 'system-core'
     || plugin.origin === 'official'
     || plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID
+    || isPublicOfficialHubPlugin
   ) {
     return <OfficialPluginIcon pluginId={plugin.id} size={size} />;
   }

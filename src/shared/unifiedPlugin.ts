@@ -77,6 +77,12 @@ export interface UnifiedPluginDeveloperMeta {
   installPath?: string;
   source?: string;
   teamSlug?: string;
+  /**
+   * Hub catalog visibility for installed Skills. `public` marks a public
+   * official Hub plugin, which renders the AgenTeam family-stamp icon instead
+   * of a third-party brand logo.
+   */
+  hubVisibility?: 'public' | 'team';
 }
 
 export interface UnifiedPluginView {

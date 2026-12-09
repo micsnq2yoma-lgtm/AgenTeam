@@ -2654,17 +2654,23 @@
     "loading": "加载配置中…",
     "optional": "选填",
     "saved": "配置已保存",
-    "save": "保存配置",
+    "save": "保存",
     "resetDefault": "恢复默认",
     "testConnectivity": "测试连通性",
     "toggleSecret": "显示或隐藏密钥",
+    "channelsAvailable": "{{available}}/{{total}} 可用",
     "status": {
       "oaReady": "OA 免费通道已就绪",
       "institutionConnected": "已连接机构权限"
     },
+    "channel": {
+      "ready": "就绪",
+      "notConnected": "未连接"
+    },
     "tabs": {
       "ariaLabel": "论文下载器配置分类",
-      "basic": "基础与礼貌池",
+      "status": "通道状态",
+      "basic": "基础设置",
       "institution": "机构订阅",
       "tdm": "出版商 TDM"
     },
