@@ -2,7 +2,7 @@
 //!
 //! Facts owned here (see `specs/tech_docs/usage_and_quota.md`):
 //!
-//! - **Ledger**: one row per (successful turn, model). Rows are appended as
+//! - **Ledger**: one row per (terminal turn, model). Rows are appended as
 //!   JSON lines to `~/.agenteam/usage/ledger-YYYY-MM.jsonl` (UTC month of the
 //!   turn's completion). Token fields are `Option<u64>`: `None` means the
 //!   Runtime did not report the field, `Some(0)` means it explicitly reported
@@ -71,10 +71,39 @@ pub(crate) struct ModelTokenReport {
     pub cache_read_tokens: Option<u64>,
     #[serde(default)]
     pub cache_write_tokens: Option<u64>,
+    /// Reasoning/thinking output reported separately by some Runtimes.
+    #[serde(default)]
+    pub thinking_tokens: Option<u64>,
 }
 
-/// One successful turn. Only sent after the adapter's real terminal reports
-/// success; Rust trusts that classification and only validates shape.
+/// Terminal classification of the turn that produced this report.
+///
+/// Older Sidecars and older JSONL rows have no `status`; serde's default keeps
+/// them on `Completed`, so the on-disk format stays backward compatible.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UsageTurnStatus {
+    #[default]
+    Completed,
+    Failed,
+    Aborted,
+    Compaction,
+}
+
+impl UsageTurnStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Aborted => "aborted",
+            Self::Compaction => "compaction",
+        }
+    }
+}
+
+/// One terminal turn. Failed / aborted / compaction turns are recorded too so
+/// consumed tokens are not silently dropped; `status` lets readers choose
+/// whether they belong in the successful-turn totals.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct TurnUsageReport {
@@ -84,6 +113,8 @@ pub(crate) struct TurnUsageReport {
     pub provider_id: Option<String>,
     pub completed_at_ms: u64,
     pub source: String,
+    #[serde(default)]
+    pub status: UsageTurnStatus,
     pub models: Vec<ModelTokenReport>,
 }
 
@@ -106,6 +137,10 @@ pub(crate) struct UsageRow {
     pub cache_read_tokens: Option<u64>,
     #[serde(default)]
     pub cache_write_tokens: Option<u64>,
+    #[serde(default)]
+    pub thinking_tokens: Option<u64>,
+    #[serde(default)]
+    pub status: UsageTurnStatus,
     pub completed_at_ms: u64,
     pub source: String,
 }
@@ -113,8 +148,11 @@ pub(crate) struct UsageRow {
 impl UsageRow {
     fn key(&self) -> String {
         format!(
-            "{}\u{0}{}\u{0}{}",
-            self.session_id, self.turn_id, self.model
+            "{}\u{0}{}\u{0}{}\u{0}{}",
+            self.session_id,
+            self.turn_id,
+            self.model,
+            self.status.as_str()
         )
     }
 }
@@ -161,6 +199,7 @@ fn validate_turn(report: &TurnUsageReport) -> Result<(), ReportError> {
             model.output_tokens,
             model.cache_read_tokens,
             model.cache_write_tokens,
+            model.thinking_tokens,
         ]
         .into_iter()
         .all(valid_tokens)
@@ -288,8 +327,9 @@ impl UsageLedger {
             .or_insert(keys);
     }
 
-    /// Append one successful turn. Returns how many rows were newly written
-    /// (0 when the same turn was already recorded).
+    /// Append one terminal turn (completed/failed/aborted/compaction).
+    /// Returns how many rows were newly written (0 when the same
+    /// turn+model+status was already recorded).
     pub(crate) fn record_turn(
         &self,
         session_id: &str,
@@ -321,6 +361,8 @@ impl UsageLedger {
                     output_tokens: model.output_tokens,
                     cache_read_tokens: model.cache_read_tokens,
                     cache_write_tokens: model.cache_write_tokens,
+                    thinking_tokens: model.thinking_tokens,
+                    status: report.status,
                     completed_at_ms: report.completed_at_ms,
                     source: report.source.clone(),
                 };
@@ -414,6 +456,7 @@ mod tests {
             provider_id: Some("anthropic-sub".into()),
             completed_at_ms: 1_764_633_600_000, // 2025-12-02
             source: "builtin-sdk-result".into(),
+            status: UsageTurnStatus::Completed,
             models,
         }
     }
@@ -425,6 +468,7 @@ mod tests {
             output_tokens: Some(10),
             cache_read_tokens: cache_read,
             cache_write_tokens: None,
+            thinking_tokens: None,
         }
     }
 
@@ -506,6 +550,62 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn legacy_jsonl_rows_default_to_completed_without_thinking() {
+        let legacy = r#"{"sessionId":"s1","turnId":"t1","model":"m1","runtime":"builtin","inputTokens":12,"completedAtMs":1764633600000,"source":"builtin-sdk-result"}"#;
+        let row: UsageRow = serde_json::from_str(legacy).expect("legacy row must still parse");
+        assert_eq!(row.status, UsageTurnStatus::Completed);
+        assert_eq!(row.thinking_tokens, None);
+        assert_eq!(row.input_tokens, Some(12));
+    }
+
+    #[test]
+    fn records_thinking_tokens_and_keeps_failed_and_completed_attempts_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = UsageLedger::open(dir.path().to_path_buf());
+
+        let mut failed = turn(
+            "t-failed",
+            vec![ModelTokenReport {
+                model: "claude-x".into(),
+                input_tokens: Some(20),
+                output_tokens: Some(4),
+                cache_read_tokens: Some(8),
+                cache_write_tokens: None,
+                thinking_tokens: Some(7),
+            }],
+        );
+        failed.status = UsageTurnStatus::Failed;
+        assert_eq!(ledger.record_turn("s1", failed), Ok(1));
+
+        let mut completed = turn("t-failed", vec![model("claude-x", Some(3), None)]);
+        completed.status = UsageTurnStatus::Completed;
+        assert_eq!(ledger.record_turn("s1", completed), Ok(1));
+
+        let rows = ledger.rows_between(0, u64::MAX / 2);
+        assert_eq!(rows.len(), 2);
+        let failed_row = rows
+            .iter()
+            .find(|row| row.status == UsageTurnStatus::Failed)
+            .unwrap();
+        assert_eq!(failed_row.thinking_tokens, Some(7));
+        assert_eq!(failed_row.input_tokens, Some(20));
+        assert!(rows
+            .iter()
+            .any(|row| row.status == UsageTurnStatus::Completed));
+    }
+
+    #[test]
+    fn wire_status_parses_and_missing_status_defaults_to_completed() {
+        let with_status = r#"{"turnId":"t","runtime":"builtin","completedAtMs":1,"source":"x","status":"aborted","models":[{"model":"m"}]}"#;
+        let report: TurnUsageReport = serde_json::from_str(with_status).unwrap();
+        assert_eq!(report.status, UsageTurnStatus::Aborted);
+
+        let legacy = r#"{"turnId":"t","runtime":"builtin","completedAtMs":1,"source":"x","models":[{"model":"m"}]}"#;
+        let report: TurnUsageReport = serde_json::from_str(legacy).unwrap();
+        assert_eq!(report.status, UsageTurnStatus::Completed);
     }
 
     #[test]

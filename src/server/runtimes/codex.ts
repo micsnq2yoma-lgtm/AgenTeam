@@ -2324,7 +2324,13 @@ function recordCodexExactResponseUsage(
   const next: CodexExactTurnUsageState = existing ?? {
     responseIds: new Set<string>(),
     complete: true,
-    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 },
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      thinkingTokens: 0,
+    },
   };
   next.responseIds.add(responseId);
   const nextUsage = addCodexExactResponseUsage(next.usage, params.usage);
@@ -5253,6 +5259,7 @@ export class CodexRuntime implements AgentRuntime {
             outputTokens: exactUsage.outputTokens,
             cacheReadTokens: exactUsage.cacheReadTokens || undefined,
             cacheCreationTokens: exactUsage.cacheCreationTokens || undefined,
+            thinkingTokens: exactUsage.thinkingTokens || undefined,
             semantics: 'delta' as const,
           }] : []),
           mapCodexTurnCompletedNotification(turn),

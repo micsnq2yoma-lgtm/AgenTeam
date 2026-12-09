@@ -69,7 +69,11 @@ import {
   buildImErrorPayload,
 } from '../utils/im-terminal-payload';
 import { formatTextPreviewForLog } from '../utils/log-summary';
-import { reportTurnUsage, successfulTurnUsageReport } from '../usage/usage-reporter';
+import {
+  reportTurnUsage,
+  terminalTurnUsageReport,
+  type UsageTurnStatus,
+} from '../usage/usage-reporter';
 
 export type BuiltinTurnTraceSnapshot = {
   turnId: string;
@@ -240,6 +244,28 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     status,
   });
 
+  /**
+   * Record the tokens this terminal actually consumed. Unlike the legacy
+   * success-only gate, failed/aborted turns are real spend too; the row carries
+   * `status` so success aggregates can filter it out explicitly.
+   */
+  const reportTerminalTurnUsage = (
+    status: UsageTurnStatus,
+    completionTerminal: SessionCompletionTerminal | null,
+    usage = getCurrentTurnUsage(),
+  ): void => {
+    reportTurnUsage(terminalTurnUsageReport({
+      status,
+      completedAt: new Date().toISOString(),
+      turnId: completionTerminal?.turnId,
+      runtime: 'builtin',
+      providerId: getCurrentTurnProviderAnalytics()?.provider_id,
+      source: 'builtin-sdk-result',
+      usage,
+      fallbackModel: deps.getCurrentModel(),
+    }));
+  };
+
   const completeTurn = (
     durationMs?: number,
     terminalError?: string,
@@ -406,6 +432,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     });
     const activityAt = terminalActivityAt(terminalOutcome);
     const completionTerminal = recordCompletionTerminal('stopped');
+    reportTerminalTurnUsage('aborted', completionTerminal);
     const stoppedTrace = deps.snapshotTrace();
     deps.emitTrace('final', {
       status: 'error',
@@ -438,6 +465,7 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
     });
     const activityAt = terminalActivityAt(terminalOutcome);
     const completionTerminal = recordCompletionTerminal('error');
+    reportTerminalTurnUsage('failed', completionTerminal);
     const errorTrace = deps.snapshotTrace();
     deps.emitTrace('final', {
       status: 'error',
@@ -842,11 +870,19 @@ export function createBuiltinTurnLifecycle(deps: BuiltinTurnLifecycleDeps): Buil
       const capturedCompletionTerminal = recordCompletionTerminal(
         isAbortResult ? 'stopped' : terminalError ? 'error' : 'complete',
       );
-      // Usage ledger: only the SDK result's real success classification
-      // records a row (stopped / error / empty results never do).
-      reportTurnUsage(successfulTurnUsageReport({
-        succeeded: terminalDisposition === 'complete' && !isAbortResult && !terminalError,
-        completedAt,
+      // Usage ledger: every terminal consumes tokens. Successful/compaction
+      // turns keep their old aggregate path; stopped/error turns are recorded
+      // with an explicit status instead of being silently dropped.
+      const ledgerStatus: UsageTurnStatus = successfulCompactControlTurn
+        ? 'compaction'
+        : terminalDisposition === 'complete' && !isAbortResult && !terminalError
+          ? 'completed'
+          : isAbortResult
+            ? 'aborted'
+            : 'failed';
+      reportTurnUsage(terminalTurnUsageReport({
+        status: ledgerStatus,
+        completedAt: completedAt ?? new Date().toISOString(),
         turnId: capturedCompletionTerminal?.turnId,
         runtime: 'builtin',
         providerId: providerAnalytics.provider_id,

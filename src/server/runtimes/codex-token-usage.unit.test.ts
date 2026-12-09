@@ -98,7 +98,19 @@ describe('addCodexExactResponseUsage', () => {
       outputTokens: 35,
       cacheReadTokens: 70,
       cacheCreationTokens: 15,
+      thinkingTokens: 0,
     });
+  });
+
+  it('accumulates reasoning output as thinking tokens', () => {
+    const total = addCodexExactResponseUsage(null, {
+      inputTokens: 100,
+      outputTokens: 40,
+      cachedInputTokens: 60,
+      cacheWriteInputTokens: 0,
+      reasoningOutputTokens: 12,
+    });
+    expect(total).toMatchObject({ outputTokens: 40, thinkingTokens: 12 });
   });
 
   it('rejects incomplete provider usage instead of persisting a partial exact total', () => {
