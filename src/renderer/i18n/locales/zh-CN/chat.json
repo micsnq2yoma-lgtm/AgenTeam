@@ -144,7 +144,7 @@
       "statusTeamOverride": "团队覆盖",
       "statusNeedsConfig": "需配置",
       "sessionScope": "仅作用于当前会话",
-      "workspaceScope": "应用于新会话",
+      "workspaceScope": "写入团队默认配置",
       "resetTeam": "恢复团队配置",
       "resetDone": "已恢复团队配置",
       "resetFailed": "恢复团队配置失败",

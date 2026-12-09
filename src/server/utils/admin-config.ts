@@ -894,7 +894,9 @@ export function getEffectiveOfficialToolIdsForSession(
   const withSessionOverrides = (ids: readonly OfficialToolId[]): OfficialToolId[] => (
     normalizeOfficialToolIds([
       ...ids.filter((id) => !sessionDelta.disabled.includes(id)),
-      ...sessionDelta.enabled,
+      // The app-level gate still owns admission; a Session can narrow or
+      // re-enable within the configured tool set, never bypass it.
+      ...filterEffectiveOfficialToolIds(c, sessionDelta.enabled),
     ])
   );
   if (sessionMeta?.configSnapshotAt || sessionMeta?.enabledOfficialToolIds !== undefined) {

@@ -144,7 +144,7 @@
       "statusTeamOverride": "Team override",
       "statusNeedsConfig": "Setup needed",
       "sessionScope": "This session only",
-      "workspaceScope": "Applies to new sessions",
+      "workspaceScope": "Updates team defaults",
       "resetTeam": "Restore team config",
       "resetDone": "Team configuration restored",
       "resetFailed": "Could not restore team configuration",

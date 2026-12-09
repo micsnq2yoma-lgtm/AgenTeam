@@ -484,6 +484,7 @@ export function ComposerPluginPickerPopover({
             <input
               ref={searchRef}
               value={search}
+              aria-label={t('input.pluginPicker.search')}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t('input.pluginPicker.search')}
               className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--ink-subtle)]"
