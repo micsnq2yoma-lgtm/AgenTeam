@@ -6,11 +6,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 A 已审查，等待用户确认架构**（不要开始阶段 B） |
-| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)：架构方向批准，A1–A6 是阶段 B 的条件 |
-| 你要做的 | **等待**。用户确认新增的持久化字段和端点后，Claude 会在这里写明"可以开始阶段 B"。 |
-| 停止点 | 现在就是停止点 |
-| 用户已定 | 见第 1 节 |
+| 当前阶段 | **阶段 B：实现 + 自动化验证**（用户已确认架构） |
+| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**：A1–A6 是阶段 B 的条件） |
+| 你要做的 | 1. 按 stage-a.md 方案 + 审查意见实现。**顺序**：shared → server（ensure / send / drain 拦截 / 助理回合）→ 会议面板；**侧栏入口和会话列表过滤放到最后**，等 `fix/session-visibility-policy` 合并到 main 后 rebase 再做。那时如果它还没合并，先停下回报。<br>2. 补测试，跑 typecheck / lint / 相关 vitest / 受影响的 cargo test，贴原文。<br>3. 报告写入 `specs/handoff/agent_meeting/stage-b.md`，逐条对应 A1–A6。 |
+| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查；不要合并、不要开 PR |
+| 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
 
