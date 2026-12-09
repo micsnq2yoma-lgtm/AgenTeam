@@ -2,12 +2,19 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::perf_trace::{self, PerfTrace, PerfTraceName};
 use crate::runtime_launch_guard::{self, LaunchOutcome};
 
 /// Application policy: concurrent local-MCP startup waves, not live MCPs.
 /// A wave groups the local definitions one Runtime hands to its MCP client at
 /// one generation boundary. Keeping this value here makes Rust the sole owner.
-const PRODUCTION_CAPACITY: usize = 2;
+///
+/// Each wave is one short-lived SDK child spawn (npx `--help`/listing), not a
+/// long-running MCP connection, so four concurrent waves keep multi-session
+/// first-token latency low without risking the spawn storm this guard exists
+/// to prevent. The per-executable launch circuit still rejects repeat spawns
+/// of a denied binary.
+const PRODUCTION_CAPACITY: usize = 4;
 const LEASE_TTL: Duration = Duration::from_secs(90);
 const WAITER_TTL: Duration = Duration::from_secs(60);
 const AGING_STEP: Duration = Duration::from_secs(15);
@@ -25,6 +32,20 @@ impl AdmissionPriority {
             Self::Interactive => 2,
         }
     }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Background => "background",
+            Self::Interactive => "interactive",
+        }
+    }
+}
+
+fn executable_detail(identity: &str) -> &str {
+    // Identities are SHA-256 hex in production; stay panic-free for any caller.
+    identity
+        .get(..identity.len().min(12))
+        .unwrap_or(identity)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -167,6 +188,16 @@ impl McpStartupAdmissionManager {
             };
             let epoch = self.next_epoch;
             self.next_epoch = self.next_epoch.saturating_add(1);
+            let wait_ms = now.saturating_duration_since(waiter.enqueued_at).as_secs_f64() * 1000.0;
+            perf_trace::emit_perf_trace(
+                PerfTrace::new(PerfTraceName::Runtime, "mcp_startup_admitted")
+                    .request_id(Some(&waiter.request.request_id))
+                    .duration_ms(wait_ms)
+                    .status("admitted")
+                    .count((self.leases.len() + 1) as u64)
+                    .detail("capacity", self.capacity)
+                    .detail("executable", executable_detail(&waiter.request.executable_identity)),
+            );
             self.leases.insert(
                 request_id,
                 Lease {
@@ -202,6 +233,7 @@ impl McpStartupAdmissionManager {
             };
         }
 
+        let mut newly_enqueued = false;
         if let Some(waiter) = self.waiters.get_mut(&request.request_id) {
             if waiter.request != request {
                 return invalid_identity();
@@ -225,6 +257,7 @@ impl McpStartupAdmissionManager {
                     circuit_error: None,
                 },
             );
+            newly_enqueued = true;
         }
 
         self.schedule(now);
@@ -252,6 +285,18 @@ impl McpStartupAdmissionManager {
                     .clamp(1, u64::MAX as u128) as u64
             })
             .unwrap_or(100);
+        if newly_enqueued {
+            perf_trace::emit_perf_trace(
+                PerfTrace::new(PerfTraceName::Runtime, "mcp_startup_queued")
+                    .request_id(Some(&request.request_id))
+                    .status("queued")
+                    .count(queue_position.unwrap_or(0) as u64)
+                    .detail("capacity", self.capacity)
+                    .detail("priority", priority.as_str())
+                    .detail("retryAfterMs", retry_after_ms)
+                    .detail("executable", executable_detail(&request.executable_identity)),
+            );
+        }
         McpStartupAdmission {
             admitted: false,
             lease_epoch: None,
@@ -441,6 +486,39 @@ mod tests {
 
     fn manager(capacity: usize) -> McpStartupAdmissionManager {
         McpStartupAdmissionManager::new(capacity)
+    }
+
+    #[test]
+    fn production_capacity_runs_four_startup_waves_before_queueing() {
+        let now = Instant::now();
+        let mut manager = manager(PRODUCTION_CAPACITY);
+        assert_eq!(PRODUCTION_CAPACITY, 4);
+        for index in 0..PRODUCTION_CAPACITY {
+            let wave = request(
+                &format!("wave-{index}"),
+                &format!("exe-{index}"),
+            );
+            let admission = manager.request(
+                wave,
+                AdmissionPriority::Background,
+                now,
+                |_, _| true,
+            );
+            assert!(admission.admitted, "wave {index} should fit in production capacity");
+            assert_eq!(admission.lease_epoch, Some(index as u64 + 1));
+        }
+
+        let fifth = request("wave-fifth", "exe-fifth");
+        let queued = manager.request(
+            fifth,
+            AdmissionPriority::Background,
+            now,
+            |_, _| true,
+        );
+        assert!(!queued.admitted);
+        assert_eq!(queued.queue_position, Some(1));
+        assert_eq!(manager.leases.len(), PRODUCTION_CAPACITY);
+        assert_eq!(manager.waiters.len(), 1);
     }
 
     #[test]

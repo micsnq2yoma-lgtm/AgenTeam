@@ -23,7 +23,7 @@ import { AntigravityChildTrace } from "./antigravity-child-trace";
 import { fingerprintSessionMcp } from "../session-core/mcp-sync-policy";
 import { resolveRemoteMcpTransportConfig } from "../session-core/mcp-template-resolution";
 import { buildMcpStdioLaunchConfig } from "../utils/mcp-command";
-import { isWarmableMcpServer, warmNpxMcpPackage } from "../utils/mcp-warmup";
+import { isWarmableMcpServer, sharedMcpWarmupCache, warmNpxMcpPackage } from "../utils/mcp-warmup";
 import { classifyToolAttachmentPresentation } from "../utils/tool-result-attachments";
 import { MANAGED_BROWSER_MCP_ID } from "../../shared/browserTools";
 import {
@@ -135,33 +135,45 @@ async function queryCli(
 
 /**
  * agy gives a stdio MCP server only a few seconds to answer discovery, and a cold `npx -y <package>`
- * spends that time downloading. Fetch each `npx` server's package first (best effort, in parallel); the
- * session still starts if a warmup fails.
+ * spends that time downloading. Fetch each `npx` server's package ahead of the launch.
+ *
+ * This runs *detached*: a cold download can take 16+ seconds (90s timeout cap), and waiting for it
+ * pushed the first token to ~34s. Previously warmed packages are remembered across app restarts in
+ * `~/.agenteam/cache/mcp-warmup.json`, so the common case schedules no work at all. When the package
+ * is genuinely cold the session starts immediately and agy's own MCP discovery gets its normal few
+ * seconds; a failed or late warmup only costs that first session's MCP tools, never its first token.
  */
-async function warmNpxMcpServers(
+function warmNpxMcpServersInBackground(
   definitions: readonly McpServerDefinition[],
   parentEnv: NodeJS.ProcessEnv,
   cwd: string,
-): Promise<void> {
+): void {
   const npx = definitions.filter(isWarmableMcpServer);
   if (npx.length === 0) return;
-  const { getDefaultEnvironment } = await import("@modelcontextprotocol/sdk/client/stdio.js");
-  await Promise.all(npx.map(async (server) => {
-    try {
-      const launch = buildMcpStdioLaunchConfig(server, { parentEnv });
-      const outcome = await warmNpxMcpPackage(
-        { ...launch, env: { ...getDefaultEnvironment(), ...launch.env } },
-        { cwd },
-      );
-      if (outcome.status !== "failed") {
-        console.log(`[antigravity] MCP warmup for ${server.id}: ${outcome.status}`);
-      } else {
-        console.warn(`[antigravity] MCP warmup for ${server.id} failed (${outcome.reason}); starting the session anyway`);
+  const startedAt = Date.now();
+  void (async () => {
+    const { getDefaultEnvironment } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+    const defaultEnv = getDefaultEnvironment();
+    await Promise.all(npx.map(async (server) => {
+      try {
+        const launch = buildMcpStdioLaunchConfig(server, { parentEnv });
+        const outcome = await warmNpxMcpPackage(
+          { ...launch, env: { ...defaultEnv, ...launch.env } },
+          { cwd, cache: sharedMcpWarmupCache() },
+        );
+        if (outcome.status !== "failed") {
+          console.log(`[antigravity] MCP warmup for ${server.id}: ${outcome.status}`);
+        } else {
+          console.warn(`[antigravity] MCP warmup for ${server.id} failed (${outcome.reason}); starting the session anyway`);
+        }
+      } catch (error) {
+        console.warn(`[antigravity] MCP warmup for ${server.id} skipped: ${error instanceof Error ? error.message : String(error)}`);
       }
-    } catch (error) {
-      console.warn(`[antigravity] MCP warmup for ${server.id} skipped: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }));
+    }));
+    console.log(`[perf] trace=antigravity phase=mcp_warmup status=done durationMs=${Date.now() - startedAt} servers=${npx.length}`);
+  })().catch((error) => {
+    console.warn(`[antigravity] MCP warmup scheduling skipped: ${error instanceof Error ? error.message : String(error)}`);
+  });
 }
 
 async function mcpServer(
@@ -1197,7 +1209,9 @@ export class AntigravityRuntime implements AgentRuntime {
   async startSession(options: SessionStartOptions, emit: UnifiedEventCallback) {
     const effectiveCwd = options.executionCwd || options.workspacePath;
     const { path, env } = await executable(options.envPolicy);
-    await warmNpxMcpServers(options.mcpServers ?? [], env, effectiveCwd);
+    // Never await this: warmup is an optimization for agy's MCP discovery, not a
+    // precondition for starting the session (see warmNpxMcpServersInBackground).
+    warmNpxMcpServersInBackground(options.mcpServers ?? [], env, effectiveCwd);
     // PoC-3: never launch with `--dangerously-skip-permissions`. Full access is mediated
     // at 0ms over ACP (`accept-edits` + auto `allow_once`) so every mode switches with zero restart.
     const skipPermissions = false;

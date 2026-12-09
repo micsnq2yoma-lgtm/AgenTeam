@@ -205,6 +205,7 @@ import {
   estimatedContextTokensFromMessages,
   formatExternalWatchdogTimeoutError,
   resolveExternalWatchdogBudget,
+  watchdogContextTokens,
   type ActiveExternalToolWatchdogEntry,
   type ExternalWatchdogDecision,
 } from './external-watchdog-policy';
@@ -1364,6 +1365,24 @@ function broadcast(event: string, data: unknown): void {
   } else publishExternalUiEvent(event, data);
 }
 
+/**
+ * Terminal tool-result SSE is idempotent per toolUseId. External runtimes can
+ * deliver the same completion twice — a live `tool_result` followed by the same
+ * entry inside a `message_replay` snapshot (Claude Code), or a repeated ACP
+ * snapshot — and a large subagent result (47KB+) then crosses the SSE pipe twice.
+ * The canonical transcript above is still updated on every delivery; only the
+ * redundant UI broadcast is dropped. Tool ids are unique per call, so the first
+ * terminal event wins.
+ */
+const broadcastedToolResultTerminals = new Set<string>();
+
+function claimToolResultTerminal(toolUseId: string): boolean {
+  if (!toolUseId) return true;
+  if (broadcastedToolResultTerminals.has(toolUseId)) return false;
+  broadcastedToolResultTerminals.add(toolUseId);
+  return true;
+}
+
 function publishExternalUiEvent(event: string, data: unknown): void {
   const payloadSessionId =
     data &&
@@ -1487,6 +1506,7 @@ function resetModuleState(): void {
   resetExternalTranscriptState();
   resetExternalContentState();
   pendingExternalToolInputTransports.clear();
+  broadcastedToolResultTerminals.clear();
   activeExternalEnvPolicy = undefined;
   clearPendingExternalProcessConfigRestarts();
   antigravityMcpIds = null;
@@ -1673,6 +1693,7 @@ function finalizeSubagentToolInput(
 function applySubagentToolResult(
   parentToolUseId: string,
   event: Extract<UnifiedEvent, { kind: 'tool_result' }>,
+  options: { alreadyClaimed?: boolean } = {},
 ): void {
   applyExternalSubagentToolResultToContent({
     parentToolUseId,
@@ -1685,14 +1706,16 @@ function applySubagentToolResult(
   // External runtimes deliver tool results as a single event (no streaming),
   // so go straight to *-complete (the frontend's -start/-complete both update
   // the same call; -complete also clears the loading spinner).
-  broadcast('chat:subagent-tool-result-complete', {
-    parentToolUseId,
-    toolUseId: event.toolUseId,
-    content: event.content,
-    isError: event.isError ?? false,
-    metadata: event.metadata,
-    attachments: event.attachments,
-  });
+  if (options.alreadyClaimed || claimToolResultTerminal(event.toolUseId)) {
+    broadcast('chat:subagent-tool-result-complete', {
+      parentToolUseId,
+      toolUseId: event.toolUseId,
+      content: event.content,
+      isError: event.isError ?? false,
+      metadata: event.metadata,
+      attachments: event.attachments,
+    });
+  }
   recordRuntimeActivity();
 }
 
@@ -2343,20 +2366,24 @@ let currentWatchdogDecision: ExternalWatchdogDecision = {
 let currentWatchdogTimeoutMs = EXTERNAL_WATCHDOG_DEFAULT_TIMEOUT_MS;
 
 function usageForWatchdogBudget(): MessageUsage | null {
-  const estimatedInputTokens = getExternalCurrentTurnEstimatedInputTokens();
-  const usage =
-    getExternalCurrentTurnUsage() ?? getLastPersistedRuntimeUsageTotals();
-  if (estimatedInputTokens <= 0) return usage;
-
-  const observed = observedContextTokens(usage);
-  if (observed >= estimatedInputTokens) return usage;
+  const turnUsage = getExternalCurrentTurnUsage();
+  // Only current-window data may enter the watchdog budget. The persisted
+  // runtime usage totals are session-lifetime billing aggregates — on a long
+  // Antigravity session they reached 624M tokens and the log presented that as
+  // the current context size. Prefer the adapter's explicit occupancy snapshot,
+  // then the current turn's per-call usage / Codex pre-usage estimate.
+  const contextTokens = watchdogContextTokens({
+    contextTokens: getExternalCurrentTurnContextUsage()?.contextTokens,
+    turnUsage,
+    estimatedInputTokens: getExternalCurrentTurnEstimatedInputTokens(),
+  });
+  if (contextTokens <= 0) return turnUsage;
 
   return {
-    ...(usage ?? { outputTokens: 0 }),
-    inputTokens: Math.max(usage?.inputTokens ?? 0, estimatedInputTokens),
-    outputTokens: usage?.outputTokens ?? 0,
+    inputTokens: contextTokens,
+    outputTokens: turnUsage?.outputTokens ?? 0,
     model:
-      (usage?.model ?? getExternalRuntimeLiveReportedModel()) ||
+      (turnUsage?.model ?? getExternalRuntimeLiveReportedModel()) ||
       getExternalRuntimeDesiredModel() ||
       undefined,
   };
@@ -9168,6 +9195,7 @@ function broadcastExternalToolUseStop(
 
 function applyExternalToolResult(
   event: Extract<UnifiedEvent, { kind: 'tool_result' }>,
+  options: { alreadyClaimed?: boolean } = {},
 ): void {
   // Update the matching tool_use block's result + attachments (PRD 0.2.15)
   applyExternalToolResultToContent({
@@ -9177,6 +9205,10 @@ function applyExternalToolResult(
     metadata: event.metadata,
     attachments: event.attachments,
   });
+  if (!options.alreadyClaimed && !claimToolResultTerminal(event.toolUseId)) {
+    recordRuntimeActivity();
+    return;
+  }
   broadcast('chat:tool-result-start', {
     toolUseId: event.toolUseId,
     content: event.content,
@@ -9234,6 +9266,10 @@ function dispatchExternalToolResult(
         : undefined;
       const tool = product.readTool(target);
       if (!tool) return;
+      // Runtime may replay the same completion (live event + message_replay,
+      // or a duplicate ACP snapshot). Update the transcript above, but never
+      // send the same terminal tool result over SSE twice.
+      if (!claimToolResultTerminal(normalized.toolUseId)) return;
       const payload = {
         sessionId: sourceSessionId,
         ...(parentId ? { parentToolUseId: parentId } : {}),
@@ -9253,11 +9289,19 @@ function dispatchExternalToolResult(
       return;
     }
       const subParent = getExternalChildToolParent(normalized.toolUseId);
-      if (subParent) applySubagentToolResult(subParent, normalized);
-      else applyExternalToolResult(normalized);
+      if (subParent) applySubagentToolResult(subParent, normalized, { alreadyClaimed: true });
+      else applyExternalToolResult(normalized, { alreadyClaimed: true });
   };
   if (product) {
     deliver(event);
+    return Promise.resolve();
+  }
+  // Reserve the terminal id synchronously: a message_replay snapshot can arrive
+  // while the large-result spill is still being written, and a replay must not
+  // claim the id first (it would send a truncated copy and suppress the live
+  // full result).
+  if (!claimToolResultTerminal(event.toolUseId)) {
+    recordRuntimeActivity();
     return Promise.resolve();
   }
   const normalized = normalizeExternalToolResultForSse(
@@ -10932,17 +10976,22 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
                     | undefined
                 )?.id
               : undefined;
-            broadcast(
-              parentToolUseId
-                ? 'chat:subagent-tool-result-complete'
-                : 'chat:tool-result-complete',
-              {
-                ...(parentToolUseId ? { parentToolUseId } : {}),
-              toolUseId: block.tool_use_id,
-              content: resultText.slice(0, 2000), // Truncate for SSE
-              isError: block.is_error === true,
-              },
-            );
+            // The live tool_result normally already broadcast this terminal
+            // event; the replay is only a fallback (resume history). Dedupe by
+            // toolUseId so a live turn does not send the same result twice.
+            if (claimToolResultTerminal(String(block.tool_use_id))) {
+              broadcast(
+                parentToolUseId
+                  ? 'chat:subagent-tool-result-complete'
+                  : 'chat:tool-result-complete',
+                {
+                  ...(parentToolUseId ? { parentToolUseId } : {}),
+                toolUseId: block.tool_use_id,
+                content: resultText.slice(0, 2000), // Truncate for SSE
+                isError: block.is_error === true,
+                },
+              );
+            }
             // Update the already-persisted tool_use block with its result.
             // tool_use_stop already consumed pendingToolInputs and pushed to currentContentBlocks,
             // so we find the existing block and add the result (same pattern as tool_result handler).
@@ -11024,7 +11073,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
               tool: { id: tool.id, name: tool.name, input, streamIndex: 0 },
               finalInput: true,
             });
-            if (typeof tool.result === 'string')
+            if (typeof tool.result === 'string' && claimToolResultTerminal(String(tool.id)))
               publish('chat:subagent-tool-result-complete', {
                 parentToolUseId: source.parentToolUseId,
                 toolUseId: tool.id,

@@ -13,6 +13,7 @@ import {
   externalRuntimeWatchdogTimeoutMs,
   formatExternalWatchdogTimeoutError,
   resolveExternalWatchdogBudget,
+  watchdogContextTokens,
 } from './external-watchdog-policy';
 
 describe('externalRuntimeWatchdogTimeoutMs', () => {
@@ -54,6 +55,30 @@ describe('estimatedContextTokensFromMessages', () => {
       { content: 'a'.repeat(16) },
       { content: '界'.repeat(4) },
     ], 'b'.repeat(4))).toBe(8);
+  });
+});
+
+describe('watchdogContextTokens', () => {
+  it('prefers the adapter-reported current window over a 624M session-lifetime usage total', () => {
+    expect(watchdogContextTokens({
+      contextTokens: 180_000,
+      turnUsage: { inputTokens: 624_000_000, outputTokens: 0 },
+    })).toBe(180_000);
+  });
+
+  it('falls back to the current turn usage (input+cache) and the byte estimate', () => {
+    expect(watchdogContextTokens({
+      turnUsage: { inputTokens: 1_000, cacheReadTokens: 2_000, outputTokens: 5 },
+    })).toBe(3_000);
+    expect(watchdogContextTokens({
+      turnUsage: { inputTokens: 1_000, outputTokens: 0 },
+      estimatedInputTokens: 4_000,
+    })).toBe(4_000);
+  });
+
+  it('returns zero when no current-window source exists, never a lifetime aggregate', () => {
+    expect(watchdogContextTokens({})).toBe(0);
+    expect(watchdogContextTokens({ contextTokens: 0, turnUsage: null })).toBe(0);
   });
 });
 

@@ -1,6 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { isWarmableMcpServer, resetMcpWarmupCacheForTests, warmNpxMcpPackage } from './mcp-warmup';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  MCP_WARMUP_CACHE_TTL_MS,
+  createFileMcpWarmupCache,
+  isWarmableMcpServer,
+  mcpWarmupKey,
+  resetMcpWarmupCacheForTests,
+  warmNpxMcpPackage,
+} from './mcp-warmup';
 
 const launch = { command: 'node', args: ['npx-cli.js', '-y', '@playwright/mcp@0.0.68'], env: {} };
 
@@ -70,5 +81,52 @@ describe('isWarmableMcpServer', () => {
     expect(isWarmableMcpServer({ type: 'stdio', command: '__bundled_playwright_mcp__' })).toBe(true);
     expect(isWarmableMcpServer({ type: 'stdio', command: 'node' })).toBe(false);
     expect(isWarmableMcpServer({ type: 'http', command: 'npx' })).toBe(false);
+  });
+});
+
+describe('persistent MCP warmup cache', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    resetMcpWarmupCacheForTests();
+    dir = mkdtempSync(join(tmpdir(), 'agenteam-mcp-warmup-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('remembers a warmed package across simulated app restarts without spawning again', async () => {
+    const file = join(dir, 'cache.json');
+    const firstSpawn = vi.fn(() => handle()) as never;
+    const first = await warmNpxMcpPackage(launch, { spawn: firstSpawn, cache: createFileMcpWarmupCache(file) });
+    expect(first).toEqual({ status: 'warmed' });
+    await vi.waitFor(() => expect(existsSync(file)).toBe(true));
+
+    // A new app process starts with an empty in-memory set but the same cache file.
+    resetMcpWarmupCacheForTests();
+    const secondSpawn = vi.fn(() => handle()) as never;
+    const second = await warmNpxMcpPackage(launch, { spawn: secondSpawn, cache: createFileMcpWarmupCache(file) });
+    expect(second).toEqual({ status: 'cached' });
+    expect(secondSpawn).not.toHaveBeenCalled();
+  });
+
+  it('expires entries after the cache TTL so a broken npm cache is re-probed', async () => {
+    const file = join(dir, 'cache.json');
+    let clock = 1_700_000_000_000;
+    const writer = createFileMcpWarmupCache(file, () => clock);
+    await warmNpxMcpPackage(launch, { spawn: (() => handle()) as never, cache: writer });
+    await vi.waitFor(() => expect(existsSync(file)).toBe(true));
+
+    clock += MCP_WARMUP_CACHE_TTL_MS + 1;
+    expect(createFileMcpWarmupCache(file, () => clock).has(mcpWarmupKey(launch))).toBe(false);
+  });
+
+  it('treats a corrupt cache file as cold instead of failing the warmup', async () => {
+    const file = join(dir, 'cache.json');
+    writeFileSync(file, '{not json', 'utf8');
+    const spawn = vi.fn(() => handle()) as never;
+    expect(await warmNpxMcpPackage(launch, { spawn, cache: createFileMcpWarmupCache(file) })).toEqual({ status: 'warmed' });
+    expect((spawn as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
   });
 });
