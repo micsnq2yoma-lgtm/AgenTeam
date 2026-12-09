@@ -154,6 +154,7 @@ export interface SessionMessage {
     usage?: MessageUsage;
     toolCount?: number;
     durationMs?: number;
+    meetingMeta?: import('../../shared/types/meeting').MeetingMessageMeta;
 }
 
 export interface SessionData extends SessionMetadata {

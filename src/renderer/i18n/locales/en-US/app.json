@@ -16,6 +16,7 @@
     "switchTo": "Switch to {{title}}",
     "agentNetwork": "Device Network",
     "teamOffice": "Agent Overview",
+    "meeting": "Agent Meeting",
     "bots": "Chat bots"
   },
   "globalSidebar": {
@@ -37,6 +38,7 @@
     "expand": "Expand sidebar",
     "newChat": "Create Agent",
     "teamOffice": "Agent Overview",
+    "meeting": "Agent Meeting",
     "search": "Search",
     "searchBarPlaceholder": "Search agents or chats",
     "tasks": "Automations",

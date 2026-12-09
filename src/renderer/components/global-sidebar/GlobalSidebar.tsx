@@ -67,6 +67,7 @@ import {
   SidebarIcon,
   TasksIcon,
   TeamIcon,
+  MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
 import UnreadNotificationIndicator from '@/components/UnreadNotificationIndicator';
@@ -245,6 +246,8 @@ interface GlobalSidebarProps {
   onOpenTaskCenter: () => void;
   /** 智能体团队: the pixel office of every project. */
   onOpenTeamOffice?: () => void;
+  /** 智能体会议: resident multi-agent group chat. */
+  onOpenMeeting?: () => void;
   onCreateTask: () => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
@@ -480,6 +483,7 @@ export default memo(function GlobalSidebar({
   onNewTab,
   onOpenTaskCenter,
   onOpenTeamOffice,
+  onOpenMeeting,
   onCreateTask,
   onOpenCapabilities,
   onOpenSettings,
@@ -1360,6 +1364,14 @@ export default memo(function GlobalSidebar({
             icon={<TeamIcon className="h-4 w-4" />}
             label={t('globalSidebar.teamOffice')}
             onClick={() => onOpenTeamOffice?.()}
+          />
+          <SidebarNavButton
+            expanded={expanded}
+            active={activeView === 'meeting'}
+            disabled={!onOpenMeeting}
+            icon={<MessageCircleIcon className="h-4 w-4" />}
+            label={t('globalSidebar.meeting')}
+            onClick={() => onOpenMeeting?.()}
           />
           <div className="group/task-create relative">
             <SidebarNavButton

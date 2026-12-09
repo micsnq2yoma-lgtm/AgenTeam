@@ -243,4 +243,6 @@ export interface Message {
   /** Completed assistant turn duration in milliseconds. */
   durationMs?: number;
   completedAt?: string;
+  /** Agent Meeting message metadata (user dispatches, agent-reply speaker attribution, assistant reply). */
+  meetingMeta?: import('../../shared/types/meeting').MeetingMessageMeta;
 }

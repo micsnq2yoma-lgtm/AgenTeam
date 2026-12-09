@@ -59,6 +59,11 @@ describe('sessionVisibility', () => {
     id: 'auto-no-task-id',
     origin: { kind: 'automation', surface: 'task_run' },
   };
+  const meetingSession: SessionVisibilityCandidate = {
+    id: 'meeting-room-1',
+    origin: { kind: 'desktop', surface: 'new_chat_button' },
+    sessionKind: 'meeting',
+  };
 
   it('collects archived employee session ids cleanly', () => {
     const ids = collectArchivedEmployeeSessionIds([
@@ -96,6 +101,7 @@ describe('sessionVisibility', () => {
       finishedAutomation,
       legacyAutomation,
       automationWithoutTaskId,
+      meetingSession,
     ];
 
     expect(filterVisibleSessions(all, policy).map((s) => s.id)).toEqual([
@@ -123,6 +129,7 @@ describe('sessionVisibility', () => {
       finishedAutomation,
       legacyAutomation,
       automationWithoutTaskId,
+      meetingSession,
     ];
 
     expect(filterVisibleSessions(all, policy).map((s) => s.id)).toEqual([
