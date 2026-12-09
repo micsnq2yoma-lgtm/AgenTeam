@@ -762,16 +762,20 @@ export function getEffectivePluginIdsForSession(
   workspacePath: string | undefined | null,
   sessionEnabledPluginIds?: readonly string[] | null,
   overrideIds?: readonly string[] | null,
+  sessionOverrides?: import('../../shared/unifiedPlugin').AgentPluginOverrides | null,
 ): string[] {
-  if (overrideIds !== null && overrideIds !== undefined) {
-    return [...new Set(overrideIds)];
-  }
   const selection = workspacePath
     ? resolveWorkspacePluginSelection(workspacePath)
     : { enabled: [], disabled: [] };
-  return mergeWorkspaceAndSessionPluginIds({
-    workspaceIds: selection.enabled,
-    sessionIds: sessionEnabledPluginIds,
-    workspaceDisabledIds: selection.disabled,
-  });
+  const base = overrideIds !== null && overrideIds !== undefined
+    ? [...new Set(overrideIds)]
+    : mergeWorkspaceAndSessionPluginIds({
+        workspaceIds: selection.enabled,
+        sessionIds: sessionEnabledPluginIds,
+        workspaceDisabledIds: selection.disabled,
+      });
+  // Session-only picker overrides are the innermost layer and must be able to
+  // disable a plugin that the workspace selection would otherwise re-inherit.
+  const delta = extractAgentPluginOverrideDeltas(sessionOverrides).plugins;
+  return applyWorkspacePluginOverrideDelta(base, delta);
 }

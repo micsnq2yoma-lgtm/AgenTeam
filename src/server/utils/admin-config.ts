@@ -888,6 +888,17 @@ export function getEffectiveOfficialToolIdsForSession(
     return filterEffectiveOfficialToolIds(c, overrideIds);
   }
   const workspaceDefaults = getDefaultEnabledOfficialToolIdsForWorkspace(agentDir, c);
+  const sessionDelta = extractAgentPluginOverrideDeltas(
+    sessionMeta?.pluginOverrides,
+  ).officialTools;
+  const withSessionOverrides = (ids: readonly OfficialToolId[]): OfficialToolId[] => (
+    normalizeOfficialToolIds([
+      ...ids.filter((id) => !sessionDelta.disabled.includes(id)),
+      // The app-level gate still owns admission; a Session can narrow or
+      // re-enable within the configured tool set, never bypass it.
+      ...filterEffectiveOfficialToolIds(c, sessionDelta.enabled),
+    ])
+  );
   if (sessionMeta?.configSnapshotAt || sessionMeta?.enabledOfficialToolIds !== undefined) {
     const projects = agentDir ? loadProjects() : [];
     const agent = agentDir ? findRuntimeAgentForWorkspace(c, projects, agentDir) : undefined;
@@ -897,9 +908,9 @@ export function getEffectiveOfficialToolIdsForSession(
     ).filter(
       (id) => resolveOfficialToolOverrideState(id, agent?.pluginOverrides) !== 'disabled',
     );
-    return normalizeOfficialToolIds([...sessionSelected, ...workspaceDefaults]);
+    return withSessionOverrides([...sessionSelected, ...workspaceDefaults]);
   }
-  return workspaceDefaults;
+  return withSessionOverrides(workspaceDefaults);
 }
 
 /**
@@ -1902,11 +1913,16 @@ export function resolveWorkspaceConfig(
   const workspaceMcpSelection = resolveWorkspaceMcpSelection(agent, project);
 
   const selectedMcpServerIds = includeMcp
-    ? options?.mcpServerIds ?? mergeWorkspaceAndSessionPluginIds({
-        workspaceIds: workspaceMcpSelection.enabled,
-        sessionIds: sessionMeta?.mcpEnabledServers,
-        workspaceDisabledIds: workspaceMcpSelection.disabled,
-      })
+    ? options?.mcpServerIds ?? applyWorkspacePluginOverrideDelta(
+        mergeWorkspaceAndSessionPluginIds({
+          workspaceIds: workspaceMcpSelection.enabled,
+          sessionIds: sessionMeta?.mcpEnabledServers,
+          workspaceDisabledIds: workspaceMcpSelection.disabled,
+        }),
+        // Session-only picker overrides must be able to remove a server that
+        // the workspace selection would otherwise re-inherit.
+        extractAgentPluginOverrideDeltas(sessionMeta?.pluginOverrides).mcpServers,
+      )
     : undefined;
   if (selectedMcpServerIds) {
       const allServers = getAllMcpServers(config);

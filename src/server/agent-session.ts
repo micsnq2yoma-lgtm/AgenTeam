@@ -9289,7 +9289,10 @@ export async function enqueueUserMessage(
 
   try {
     const globalSkillInventory = createGlobalSkillInventorySnapshot();
-    const desiredCapabilities = resolveEffectiveProjectCapabilities(agentDir, { globalSkillInventory });
+    const desiredCapabilities = resolveEffectiveProjectCapabilities(agentDir, {
+      globalSkillInventory,
+      pluginOverrides: getCurrentProductSessionMetadata()?.pluginOverrides,
+    });
     const disabledCapability = findDisabledCapabilityForSlashInput(trimmed, desiredCapabilities);
     if (disabledCapability) {
       return {
@@ -11223,7 +11226,10 @@ async function startStreamingSession(preWarm = false): Promise<void> {
   let unavailableBuiltinSkillNames: string[] = [];
   try {
     const globalSkillInventory = createGlobalSkillInventorySnapshot({ cliToolRegistryEnabled });
-    launchCapabilitySnapshot = resolveEffectiveProjectCapabilities(agentDir, { globalSkillInventory });
+    launchCapabilitySnapshot = resolveEffectiveProjectCapabilities(agentDir, {
+      globalSkillInventory,
+      pluginOverrides: getCurrentProductSessionMetadata()?.pluginOverrides,
+    });
     unavailableBuiltinSkillNames = trySyncProjectUserConfigFiles(agentDir, {
       cliToolRegistryEnabled,
       globalSkillInventory,
@@ -11707,6 +11713,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       agentDir,
       currentProductSessionMeta?.enabledPluginIds,
       configState.currentEnabledPluginIds,
+      currentProductSessionMeta?.pluginOverrides,
     );
     const enabledPluginConfigs = getEnabledPluginSdkConfigs(contextPluginIds);
     builtinPluginPathsAtQuery = JSON.stringify(enabledPluginConfigs.map(plugin => plugin.path).sort());
@@ -14583,7 +14590,10 @@ async function* messageGenerator(
     let desiredCapabilities: EffectiveProjectCapabilitySnapshot;
     try {
       const globalSkillInventory = createGlobalSkillInventorySnapshot();
-      desiredCapabilities = resolveEffectiveProjectCapabilities(agentDir, { globalSkillInventory });
+      desiredCapabilities = resolveEffectiveProjectCapabilities(agentDir, {
+        globalSkillInventory,
+        pluginOverrides: getCurrentProductSessionMetadata()?.pluginOverrides,
+      });
       const currentCapabilities = configState.currentCapabilitySnapshot;
       let projectionChanged = false;
       if (
@@ -14831,6 +14841,7 @@ async function* messageGenerator(
         agentDir,
         turnMeta?.enabledPluginIds,
         configState.currentEnabledPluginIds,
+        turnMeta?.pluginOverrides,
       );
       const desiredPluginPathsKey = JSON.stringify(
         getEnabledPluginSdkConfigs(desiredPluginIds).map(plugin => plugin.path).sort(),

@@ -3556,9 +3556,11 @@ function buildCurrentExternalSkillAdmission(
   workspacePath: string,
 ): ExternalSkillAdmission {
   const globalSkillInventory = createGlobalSkillInventorySnapshot();
+  const sessionId = getExternalLifecycleSessionId();
+  const sessionMeta = sessionId ? getExternalSessionMetadata(sessionId) : null;
   const capabilitySnapshot = resolveEffectiveProjectCapabilities(
     workspacePath,
-    { globalSkillInventory },
+    { globalSkillInventory, pluginOverrides: sessionMeta?.pluginOverrides },
   );
   const projection = trySyncProjectUserConfigFiles(
     workspacePath,
@@ -3613,6 +3615,7 @@ function buildCurrentManagedCodexExtensionSnapshot(input?: {
       workspacePath,
       metadata?.enabledPluginIds,
       getProductExtensionSessionEnabledPluginIds(),
+      metadata?.pluginOverrides,
     ),
     mcpServers,
     capabilitySnapshot: skillAdmission.capabilitySnapshot,
@@ -3883,6 +3886,18 @@ export async function handleExternalSessionEnabledPluginsChange(
   }
   setProductExtensionSessionEnabledPluginIds(enabledIds);
   return reconcileProductExtensionSnapshot('plugins');
+}
+
+/**
+ * Recompile the Product extension snapshot after a Session-only Skill
+ * override changed. Managed Codex owns these Skills through the extension
+ * snapshot; native CLI runtimes manage them in their own config.
+ */
+export async function handleExternalSessionCapabilitiesChange(): Promise<ProductExtensionUpdateResult> {
+  if (!isManagedCodexProductRuntime()) {
+    return notApplicableProductExtensionResult('skills');
+  }
+  return reconcileProductExtensionSnapshot('skills');
 }
 
 export function getExternalEffectivePermissionMode(): string | undefined {
@@ -4732,6 +4747,8 @@ async function _doStartExternalSession(options: {
           getEffectivePluginIdsForSession(
             soulHomeDir,
             getExternalSessionMetadata(options.sessionId)?.enabledPluginIds,
+            null,
+            getExternalSessionMetadata(options.sessionId)?.pluginOverrides,
           ),
         ).map((plugin) => plugin.path).sort()
       : undefined;
@@ -5574,7 +5591,12 @@ async function dispatchExternalMessageOperation(
       }
       if (getCurrentRuntimeType() === 'claude-code') {
         const desiredClaudePlugins = getEnabledPluginSdkConfigs(
-          getEffectivePluginIdsForSession(workspacePath, metadata?.enabledPluginIds),
+          getEffectivePluginIdsForSession(
+            workspacePath,
+            metadata?.enabledPluginIds,
+            null,
+            metadata?.pluginOverrides,
+          ),
         ).map((plugin) => plugin.path).sort();
         const capturedPlugins = externalPluginsFingerprintByProcess.get(promptProcess) ?? '[]';
         if (JSON.stringify(desiredClaudePlugins) !== capturedPlugins) {

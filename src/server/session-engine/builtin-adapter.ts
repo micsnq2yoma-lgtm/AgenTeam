@@ -990,6 +990,11 @@ export function createBuiltinSessionEngine(): SessionEngine {
       return { success: true, enabledIds: ids };
     },
 
+    async refreshSessionCapabilities() {
+      forceReloadActiveSession('plugins');
+      return { success: true };
+    },
+
     async updateDesktopInteractionScenario(scenario) {
       await setInteractionScenario(scenario);
       return { success: true };

@@ -22,6 +22,7 @@ import {
   OfficialOfficeGlyphIcon,
   PlugIcon,
   PluginIcon,
+  TeamIcon,
   TerminalIcon,
 } from '@/components/icons';
 import {
@@ -140,18 +141,34 @@ export function OfficialPluginIcon({
   size = 'sm',
 }: {
   pluginId: string;
-  size?: 'sm' | 'lg';
+  size?: 'xs' | 'sm' | 'lg';
 }) {
   const isCore = pluginId === AGENTEAM_SYSTEM_PLUGIN_ID;
   const tileClass = size === 'lg'
     ? 'h-12 w-12 rounded-xl'
-    : 'h-[38px] w-[38px] rounded-[10px]';
-  const glyphClass = size === 'lg' ? 'h-6 w-6' : 'h-[19px] w-[19px]';
-  const markClass = size === 'lg' ? 'h-7 w-7' : 'h-[21px] w-[21px]';
+    : size === 'xs'
+      ? 'h-7 w-7 rounded-[8px]'
+      : 'h-[38px] w-[38px] rounded-[10px]';
+  const glyphClass = size === 'lg'
+    ? 'h-6 w-6'
+    : size === 'xs'
+      ? 'h-[17px] w-[17px]'
+      : 'h-[19px] w-[19px]';
+  const markClass = size === 'lg'
+    ? 'h-7 w-7'
+    : size === 'xs'
+      ? 'h-4 w-4'
+      : 'h-[21px] w-[21px]';
   const stampWrapClass = size === 'lg'
     ? '-bottom-1 -right-1 h-[18px] w-[18px]'
-    : '-bottom-[3px] -right-[3px] h-4 w-4';
-  const stampIconClass = size === 'lg' ? 'h-[11px] w-[11px]' : 'h-[9.5px] w-[9.5px]';
+    : size === 'xs'
+      ? '-bottom-[3px] -right-[3px] h-[13px] w-[13px]'
+      : '-bottom-[3px] -right-[3px] h-4 w-4';
+  const stampIconClass = size === 'lg'
+    ? 'h-[11px] w-[11px]'
+    : size === 'xs'
+      ? 'h-[8px] w-[8px]'
+      : 'h-[9.5px] w-[9.5px]';
 
   let Glyph = PluginIcon;
   let fallbackColor = 'text-[#C26D3A] dark:text-[#E3876A]';
@@ -214,7 +231,7 @@ export function PluginAvatar({
   plugin: Pick<UnifiedPluginView, 'id' | 'origin' | 'capabilities' | 'developerMeta'> & {
     name?: string;
   };
-  size?: 'sm' | 'lg';
+  size?: 'xs' | 'sm' | 'lg';
 }) {
   const isPublicOfficialHubPlugin =
     plugin.developerMeta?.hubVisibility === 'public' || isLiteraturePluginId(plugin.id);
@@ -228,9 +245,13 @@ export function PluginAvatar({
   }
 
   const brandLogo = resolveCommunityBrandLogo(plugin);
-  const box = size === 'lg' ? 'h-12 w-12 rounded-xl' : 'h-[38px] w-[38px] rounded-[10px]';
-  const pad = size === 'lg' ? 'p-2' : 'p-1.5';
-  const iconSize = size === 'lg' ? 'h-6 w-6' : 'h-[18px] w-[18px]';
+  const box = size === 'lg'
+    ? 'h-12 w-12 rounded-xl'
+    : size === 'xs'
+      ? 'h-7 w-7 rounded-[8px]'
+      : 'h-[38px] w-[38px] rounded-[10px]';
+  const pad = size === 'lg' ? 'p-2' : size === 'xs' ? 'p-1' : 'p-1.5';
+  const iconSize = size === 'lg' ? 'h-6 w-6' : size === 'xs' ? 'h-[17px] w-[17px]' : 'h-[18px] w-[18px]';
 
   if (brandLogo) {
     return (
@@ -252,7 +273,10 @@ export function PluginAvatar({
 
   let Icon = PluginIcon;
   let accent = 'text-[var(--accent-warm)]';
-  if (plugin.developerMeta?.wrapperKind === 'mcp-service') {
+  if (plugin.origin === 'organization') {
+    Icon = TeamIcon;
+    accent = 'text-[var(--accent-cool)]';
+  } else if (plugin.developerMeta?.wrapperKind === 'mcp-service') {
     Icon = PlugIcon;
     accent = 'text-[var(--ink-secondary)]';
   } else if (plugin.developerMeta?.wrapperKind === 'cli-tool') {

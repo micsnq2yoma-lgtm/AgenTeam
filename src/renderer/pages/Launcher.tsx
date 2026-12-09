@@ -44,6 +44,7 @@ import {
   MANAGED_BROWSER_MCP_ID,
 } from '../../shared/browserTools';
 import { workspacePathsEqual } from '../../shared/workspacePath';
+import { canManageSessionExtensions } from '../../shared/teamAi';
 import { getInheritedDefaultModel } from '../../shared/providerRoute';
 import { resolveAvailableDefaultModel } from '@/config/services/providerService';
 import {
@@ -60,6 +61,8 @@ import {
   getAgentById,
 } from '@/config/services/agentConfigService';
 import { persistInputOptionChange } from '@/api/persistInputOption';
+import { toggleUnifiedPlugin } from '@/api/unifiedPlugins';
+import { OFFICIAL_PLUGIN_SPECS } from '../../shared/unifiedPlugin';
 import { createCronTask, startCronTask } from '@/api/cronTaskClient';
 import type {
   RuntimeType,
@@ -498,6 +501,61 @@ export default function Launcher({
       );
     },
     [],
+  );
+
+  /**
+   * Launcher has no Session yet: the unified picker edits the workspace/team
+   * defaults that new Sessions inherit. The legacy Claude-plugin handoff list
+   * stays in sync so a launch does not override the just-saved selection.
+   */
+  const handleLauncherUnifiedPluginToggle = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      const agentId = selectedWorkspace?.agentId;
+      if (!agentId) return { ok: false };
+      const result = await toggleUnifiedPlugin({
+        pluginId,
+        enabled,
+        scope: 'project',
+        agentId,
+      });
+      if (!result.success) return { ok: false, error: result.error };
+      if (pluginId.startsWith('plugin:')) {
+        const rawId = pluginId.slice('plugin:'.length);
+        setLauncherEnabledPlugins((prev) => (
+          enabled
+            ? [...new Set([...prev, rawId])]
+            : prev.filter((id) => id !== rawId)
+        ));
+      } else if (pluginId.startsWith('mcp:')) {
+        const mcpId = pluginId.slice('mcp:'.length);
+        setLauncherWorkspaceMcpEnabled((prev) => (
+          enabled
+            ? [...new Set([...prev, mcpId])]
+            : prev.filter((id) => id !== mcpId)
+        ));
+      }
+      const officialSpec = OFFICIAL_PLUGIN_SPECS.find((spec) => spec.id === pluginId);
+      if (officialSpec) {
+        if (officialSpec.mcpServerIds.length > 0) {
+          setLauncherWorkspaceMcpEnabled((prev) => {
+            const next = new Set(prev);
+            if (enabled) next.add(officialSpec.mcpServerIds[0]!);
+            else officialSpec.mcpServerIds.forEach((id) => next.delete(id));
+            return [...next];
+          });
+        }
+        if (officialSpec.officialToolId) {
+          setLauncherOfficialToolEnabled((prev) => {
+            const next = new Set(prev);
+            if (enabled) next.add(officialSpec.officialToolId!);
+            else next.delete(officialSpec.officialToolId!);
+            return normalizeOfficialToolIds([...next]);
+          });
+        }
+      }
+      return { ok: true };
+    },
+    [selectedWorkspace?.agentId],
   );
 
   const handleLauncherOfficialToolToggle = useCallback(
@@ -1344,6 +1402,25 @@ export default function Launcher({
             }))}
           workspaceEnabledPlugins={launcherEnabledPlugins}
           onWorkspacePluginToggle={handleLauncherPluginToggle}
+          pluginPicker={{
+            mode: 'workspace',
+            agentId: selectedWorkspace?.agentId ?? null,
+            workspacePath: selectedWorkspace?.path ?? null,
+            sessionSelections: {
+              enabledPluginIds: launcherEnabledPlugins,
+              mcpEnabledServers: launcherWorkspaceMcpEnabled,
+              enabledOfficialToolIds: launcherOfficialToolEnabled,
+            },
+            canManageExtensions: canManageSessionExtensions(
+              effectiveLauncherRuntime ?? 'builtin',
+              isRuntimeBackedProvider(launcherProvider)
+                ? 'managed-provider'
+                : effectiveLauncherIsExternal
+                  ? 'system-cli'
+                  : undefined,
+            ),
+            onToggle: handleLauncherUnifiedPluginToggle,
+          }}
           onRefreshProviders={refreshProviders}
           runtime={
             effectiveLauncherRuntime !== 'builtin' ? effectiveLauncherRuntime : undefined

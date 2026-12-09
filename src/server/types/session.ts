@@ -15,6 +15,7 @@ export type {
   RuntimeOperationAnchor,
 } from '../../shared/types/session-message';
 import { randomUUID } from 'crypto';
+import type { AgentPluginOverrides } from '../../shared/unifiedPlugin';
 import type { RuntimeSource, RuntimeType } from '../../shared/types/runtime';
 import type { ContextUsage } from '../../shared/types/context-usage';
 import { deriveSessionTitle } from '../../shared/sessionTitle';
@@ -155,6 +156,14 @@ export interface SessionMetadata {
   enabledPluginIds?: string[];
   /** Snapshot AgenTeam official CLI tool enabled list. Separate from MCP/plugin ids. */
   enabledOfficialToolIds?: import('../../shared/official-tools').OfficialToolId[];
+  /**
+   * Session-only unified-plugin overrides written by the composer plugin
+   * picker. Mirrors `AgentConfig.pluginOverrides` but never flows back into the
+   * Agent/global config. Skill entries are resolved here because Skills have no
+   * per-session enabled-ID snapshot. MCP / official-tool / Claude-plugin
+   * entries are also materialized into the legacy lists for runtime parity.
+   */
+  pluginOverrides?: AgentPluginOverrides;
   /** Library scope owned by this Product Session. Missing legacy values grant no access. */
   knowledgeBaseIds?: string[];
   /** Snapshot providerId. For owned sessions, undefined means "not pinned". */

@@ -169,6 +169,11 @@ import {
   startCronTask as startCronTaskIpc,
 } from '@/api/cronTaskClient';
 import { updateSession as patchSessionMetadata } from '@/api/sessionClient';
+import {
+  resetSessionUnifiedPlugins,
+  toggleSessionUnifiedPlugin,
+} from '@/api/sessionPlugins';
+import { canManageSessionExtensions } from '../../shared/teamAi';
 import { knowledgeClient } from '@/features/knowledge/knowledgeClient';
 import type { KnowledgeBaseRecord } from '@/features/knowledge/types';
 import { useKnowledgeChangeSubscription } from '@/features/knowledge/useKnowledgeEvents';
@@ -3785,6 +3790,61 @@ export default function Chat({
       guardCronConfigMutation,
     ],
   );
+
+  /**
+   * Composer plugin picker (session scope). The server owns the whole
+   * transaction: it writes only SessionMetadata, materializes the legacy
+   * per-category lists for every Runtime, and applies the live change.
+   */
+  const handleSessionPluginToggle = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      if (guardCronConfigMutation()) return { ok: false };
+      if (!currentProject?.agentId || !sessionId) {
+        return { ok: false, error: t('input.pluginPicker.sessionUnavailable') };
+      }
+      const response = await toggleSessionUnifiedPlugin({
+        agentId: currentProject.agentId,
+        sessionId,
+        pluginId,
+        enabled,
+      });
+      if (!response.success || !response.metadata) {
+        return { ok: false, error: response.error };
+      }
+      setSessionMeta(response.metadata);
+      setWorkspaceEnabledPlugins(response.metadata.enabledPluginIds ?? []);
+      setWorkspaceMcpEnabled(response.metadata.mcpEnabledServers ?? []);
+      setWorkspaceOfficialToolEnabled(
+        normalizeOfficialToolIds(response.metadata.enabledOfficialToolIds ?? []),
+      );
+      if (response.runtimeApply === 'failed') {
+        toastRef.current.warning(t('input.pluginPicker.runtimeApplyFailed'));
+      }
+      return { ok: true, overrides: response.metadata.pluginOverrides };
+    },
+    [currentProject?.agentId, guardCronConfigMutation, sessionId, setSessionMeta, t],
+  );
+
+  const handleSessionPluginReset = useCallback(async () => {
+    if (guardCronConfigMutation()) return { ok: false };
+    if (!currentProject?.agentId || !sessionId) {
+      return { ok: false, error: t('input.pluginPicker.sessionUnavailable') };
+    }
+    const response = await resetSessionUnifiedPlugins({
+      agentId: currentProject.agentId,
+      sessionId,
+    });
+    if (!response.success || !response.metadata) {
+      return { ok: false, error: response.error };
+    }
+    setSessionMeta(response.metadata);
+    setWorkspaceEnabledPlugins(response.metadata.enabledPluginIds ?? []);
+    setWorkspaceMcpEnabled(response.metadata.mcpEnabledServers ?? []);
+    setWorkspaceOfficialToolEnabled(
+      normalizeOfficialToolIds(response.metadata.enabledOfficialToolIds ?? []),
+    );
+    return { ok: true, overrides: response.metadata.pluginOverrides };
+  }, [currentProject?.agentId, guardCronConfigMutation, sessionId, setSessionMeta, t]);
 
   // Sync selectedModel when provider changes (skip initial mount to preserve project-stored model)
   const providerInitRef = useRef(true);
@@ -7492,6 +7552,23 @@ export default function Chat({
               globallyVisiblePlugins={globallyVisiblePlugins}
               workspaceEnabledPlugins={workspaceEnabledPlugins}
               onWorkspacePluginToggle={handleWorkspacePluginToggle}
+              pluginPicker={{
+                mode: 'session',
+                agentId: currentProject?.agentId ?? null,
+                workspacePath: agentDir ?? currentProject?.path ?? null,
+                sessionOverrides: sessionMeta?.pluginOverrides ?? null,
+                sessionSelections: {
+                  enabledPluginIds: workspaceEnabledPlugins,
+                  mcpEnabledServers: workspaceMcpEnabled,
+                  enabledOfficialToolIds: workspaceOfficialToolEnabled,
+                },
+                canManageExtensions: canManageSessionExtensions(
+                  sessionMeta?.runtime ?? 'builtin',
+                  sessionMeta?.runtimeSource,
+                ),
+                onToggle: handleSessionPluginToggle,
+                onReset: handleSessionPluginReset,
+              }}
               knowledgeBases={availableKnowledgeBases}
               sessionKnowledgeBaseIds={sessionKnowledgeBaseIds}
               onSessionKnowledgeBaseToggle={

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -427,11 +427,12 @@ describe('Model trigger button display name consistency', () => {
     expect(zhPluginBtn.querySelector('.app-icon-wrench')).not.toBeInTheDocument();
 
     await user.click(zhPluginBtn);
-    expect(screen.getByText('插件（当前会话）')).toBeVisible();
-    expect(screen.getByText('暂无可用插件')).toBeVisible();
-    expect(screen.getByText('扩展插件')).toBeVisible();
-    expect(screen.getByText('暂无扩展插件')).toBeVisible();
-    expect(screen.getAllByRole('button', { name: '管理插件' })).toHaveLength(2);
+    const zhPanel = document.querySelector('[data-plugin-picker-panel]') as HTMLElement;
+    expect(zhPanel).toBeTruthy();
+    expect(within(zhPanel).getByText('插件')).toBeVisible();
+    expect(within(zhPanel).getByText('暂无插件')).toBeVisible();
+    expect(within(zhPanel).getByRole('toolbar', { name: '插件分类' })).toBeVisible();
+    expect(within(zhPanel).getByRole('button', { name: '管理插件' })).toBeVisible();
     await user.click(zhPluginBtn);
 
     await i18n.changeLanguage('en-US');
@@ -461,10 +462,11 @@ describe('Model trigger button display name consistency', () => {
     expect(enPluginBtn).toHaveTextContent('Plugins');
     expect(enPluginBtn.querySelector('.app-icon-plugin')).toBeInTheDocument();
     await user.click(enPluginBtn);
-    expect(screen.getByText('Plugins (This Session)')).toBeVisible();
-    expect(screen.getByText('No plugins available')).toBeVisible();
-    expect(screen.getByText('Extension Plugins')).toBeVisible();
-    expect(screen.getByText('No extension plugins')).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Manage plugins' })).toHaveLength(2);
+    const enPanel = document.querySelector('[data-plugin-picker-panel]') as HTMLElement;
+    expect(enPanel).toBeTruthy();
+    expect(within(enPanel).getByText('Plugins')).toBeVisible();
+    expect(within(enPanel).getByText('No plugins')).toBeVisible();
+    expect(within(enPanel).getByRole('toolbar', { name: 'Plugin categories' })).toBeVisible();
+    expect(within(enPanel).getByRole('button', { name: 'Manage plugins' })).toBeVisible();
   });
 });

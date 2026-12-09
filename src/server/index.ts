@@ -181,6 +181,10 @@ import {
   mutateLiveUnifiedPlugin,
 } from './plugins/unified-registry';
 import {
+  resetSessionUnifiedPlugins,
+  toggleSessionUnifiedPlugin,
+} from './plugins/session-plugin-selection';
+import {
   readLiteratureConfig,
   testLiteratureConnectivity,
   writeLiteratureConfig,
@@ -8408,6 +8412,84 @@ async function main() {
             {
               success: false,
               error: error instanceof Error ? error.message : 'Failed to update unified plugin',
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/plugins/session-toggle — Session-only unified plugin override.
+      // Never writes Agent/Project/global config; materializes the legacy
+      // per-category Session selections so every Runtime sees the same state.
+      if (pathname === '/api/plugins/session-toggle' && request.method === 'POST') {
+        try {
+          const body = (await request.json()) as {
+            agentId?: unknown;
+            sessionId?: unknown;
+            pluginId?: unknown;
+            enabled?: unknown;
+          };
+          if (
+            typeof body.agentId !== 'string'
+            || typeof body.sessionId !== 'string'
+            || typeof body.pluginId !== 'string'
+            || typeof body.enabled !== 'boolean'
+          ) {
+            return jsonResponse(
+              { success: false, error: 'agentId, sessionId, pluginId and enabled are required' },
+              400,
+            );
+          }
+          const result = await toggleSessionUnifiedPlugin({
+            agentId: body.agentId,
+            sessionId: body.sessionId,
+            pluginId: body.pluginId,
+            enabled: body.enabled,
+          });
+          if (result.success && result.metadata) {
+            broadcast('chat:session-config-changed', { sessionId: result.metadata.id });
+          }
+          return jsonResponse(result, result.success ? 200 : 409);
+        } catch (error) {
+          console.error('[api/plugins/session-toggle] Error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to update Session plugin',
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/plugins/session-reset — clear all Session-only plugin
+      // overrides and restore the current team configuration.
+      if (pathname === '/api/plugins/session-reset' && request.method === 'POST') {
+        try {
+          const body = (await request.json()) as {
+            agentId?: unknown;
+            sessionId?: unknown;
+          };
+          if (typeof body.agentId !== 'string' || typeof body.sessionId !== 'string') {
+            return jsonResponse(
+              { success: false, error: 'agentId and sessionId are required' },
+              400,
+            );
+          }
+          const result = await resetSessionUnifiedPlugins({
+            agentId: body.agentId,
+            sessionId: body.sessionId,
+          });
+          if (result.success && result.metadata) {
+            broadcast('chat:session-config-changed', { sessionId: result.metadata.id });
+          }
+          return jsonResponse(result, result.success ? 200 : 409);
+        } catch (error) {
+          console.error('[api/plugins/session-reset] Error:', error);
+          return jsonResponse(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to reset Session plugins',
             },
             500,
           );

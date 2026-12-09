@@ -378,6 +378,22 @@ export function resolveEffectivePluginEnabled(options: {
   return options.globalEnabled;
 }
 
+/**
+ * Layer a session-scoped override over an already-resolved plugin view.
+ * `effectiveEnabled` from `UnifiedPluginView` already includes global + team
+ * state; an explicit session override wins over it. This is the single
+ * resolution rule shared by the composer picker and session toggle service.
+ */
+export function resolveSessionPluginEnabled(
+  plugin: Pick<UnifiedPluginView, 'id' | 'effectiveEnabled'>,
+  sessionOverrides?: AgentPluginOverrides | null,
+): boolean {
+  const state = resolvePluginOverrideState(plugin.id, sessionOverrides);
+  if (state === 'enabled') return true;
+  if (state === 'disabled') return false;
+  return plugin.effectiveEnabled;
+}
+
 export function resolveFeatureOverride(
   featureId: string,
   overrides: AgentPluginOverrides | undefined | null,

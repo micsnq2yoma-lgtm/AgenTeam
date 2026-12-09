@@ -11,7 +11,6 @@ import {
   AttachIcon,
   PlusIcon,
   PluginIcon,
-  SlidersIcon,
   TimerIcon,
   CloseIcon,
   FolderIcon,
@@ -53,8 +52,6 @@ import QueuedMessagesPanel from '../QueuedMessageBubble';
 import CronTaskStatusBar from '../cron/CronTaskStatusBar';
 import GoalStatusBar from '../goal/GoalStatusBar';
 import { useUndoStack } from '@/hooks/useUndoStack';
-import { mcpServerState, type McpEffectiveServerState } from '../../../shared/mcpEffectiveState';
-import { hasUserEditableMcpSettings } from '../../../shared/browserTools';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { IMAGE_UNDERSTANDING_TOOL_ID } from '../../../shared/official-tools';
 import { reasoningEffortChoices, REASONING_EFFORT_DESCRIPTIONS, REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
@@ -98,6 +95,7 @@ import {
 } from './constants';
 import { imageAttachmentName } from './attachmentNames';
 import { MentionPicker } from './components/MentionPicker';
+import { ComposerPluginPickerPopover } from './ComposerPluginPickerPopover';
 import { FileMentionChips } from './components/FileMentionChips';
 import {
   formatFileReferenceToken,
@@ -132,7 +130,6 @@ import {
   type MentionOption,
   type SessionWorkspaceMeta,
 } from './hooks/useMentionPicker';
-import { McpStatusNotice } from './components/McpStatusNotice';
 import ContextUsageIndicator, { LauncherQuotaRingIndicator } from '../ContextUsageIndicator';
 import { subscriptionQuotaProviderFor } from '../../../shared/subscriptionQuota';
 import { useAttachmentHandling } from './hooks/useAttachmentHandling';
@@ -161,12 +158,6 @@ function runtimeMcpServerId(toolName: string): string | null {
   const remainder = toolName.slice('mcp__'.length);
   const separator = remainder.indexOf('__');
   return separator > 0 ? remainder.slice(0, separator) : null;
-}
-
-function hasMcpStatusNotice(
-  state: McpEffectiveServerState,
-): boolean {
-  return state !== 'ready' && state !== 'disabled';
 }
 
 const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputProps>(function SimpleChatInput({
@@ -202,18 +193,13 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   workspaceOfficialToolEnabled = [],
   globalOfficialToolEnabled = [],
   officialToolNeedsConfig = {},
-  onWorkspaceOfficialToolToggle,
-  globallyVisiblePlugins = [],
-  workspaceEnabledPlugins = [],
-  onWorkspacePluginToggle,
+  pluginPicker,
   knowledgeBases = [],
   sessionKnowledgeBaseIds = [],
   onSessionKnowledgeBaseToggle,
   mcpServers = [],
   runtimeMcpTools = [],
   mcpEffectiveSnapshot = null,
-  onWorkspaceMcpToggle,
-  onMcpRetry,
   onRefreshProviders,
   onOpenAgentSettings,
   onWorkspaceRefresh,
@@ -607,6 +593,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
   const modeMenuOpen = showModeMenu && !configControlsLocked;
   const modelMenuOpen = showModelMenu && !configControlsLocked;
   const toolMenuOpen = showToolMenu && !configControlsLocked;
+  const [unifiedPluginCount, setUnifiedPluginCount] = useState<number | null>(null);
   const visibleOfficialTools = useMemo(
     () => officialTools.filter(
       tool =>
@@ -651,6 +638,15 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
     ).length;
     return enabledMcpEntryCount + enabledOfficialEntryCount + antigravityNativeMcpServers.length + enabledKnowledgeCount;
   }, [antigravityNativeMcpServers.length, externalMcpServers.length, globalMcpEnabled, knowledgeBases, mcpServers, sessionKnowledgeBaseIds, usesProductMcp, visibleOfficialTools, workspaceMcpEnabled, workspaceOfficialToolEnabled]);
+  // Once the unified picker has loaded, its header count is authoritative for
+  // the toolbar badge too (the legacy estimate double-counts merged plugins).
+  const pluginPickerConfig = useMemo(
+    () => (pluginPicker
+      ? { ...pluginPicker, onEnabledCountChange: setUnifiedPluginCount }
+      : undefined),
+    [pluginPicker],
+  );
+  const pluginBadgeCount = unifiedPluginCount ?? enabledToolEntryCount;
 
   // null = this surface has no reasoning-effort knob (unknown or 0-tier Orchestrator) → right column collapsed.
   const managedEffort = !isAntigravityActive && isRuntimeBackedProvider(provider);
@@ -2266,324 +2262,24 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               >
                 <PluginIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
-                {enabledToolEntryCount > 0 && (
+                {pluginBadgeCount > 0 && (
                   <span
                     data-tool-count-badge
                     className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--accent)]/15 px-1 text-xs font-semibold leading-none text-[var(--accent)]"
                   >
-                    {enabledToolEntryCount}
+                    {pluginBadgeCount}
                   </span>
                 )}
               </button>
-              <Popover
+              <ComposerPluginPickerPopover
                 open={toolMenuOpen}
                 onClose={() => setShowToolMenu(false)}
                 anchorRef={toolBtnRef}
-                placement="top-start"
-                // max-h + overflow-y-auto so a workspace with 13+ enabled
-                // plugins (anthropics/claude-for-legal etc.) doesn't blow
-                // past the viewport top. 50vh shows ~6 full rows AND
-                // half-clips the next one — the partial row is the
-                // affordance that tells the user "scroll for more".
-                maxHeight="50vh" className="composer-toolbar-menu-enter w-64 overflow-y-auto py-1"
-              >
-                    <div className="px-3 py-2 text-xs font-medium text-[var(--ink-muted)] border-b border-[var(--line)]">
-                      {t('input.toolsHeader')}
-                    </div>
-                    {visibleOfficialTools.length > 0 || externalMcpServers.length > 0 || antigravityNativeMcpServers.length > 0 || (usesProductMcp && mcpServers.some(s => globalMcpEnabled.includes(s.id))) ? (
-                      <>
-                      {visibleOfficialTools.map((tool) => {
-                        const isEnabled = workspaceOfficialToolEnabled.includes(tool.id);
-                        return (
-                          <div
-                            key={tool.id}
-                            className="flex items-center justify-between px-3 py-2"
-                          >
-                            <div className="flex-1 min-w-0">
-                              <div className="text-sm font-medium text-[var(--ink)] truncate">
-                                {tool.name}
-                              </div>
-                              {tool.description && (
-                                <div className="text-xs text-[var(--ink-muted)] truncate">
-                                  {tool.description}
-                                </div>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              title={t('input.settings')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowToolMenu(false);
-                                window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, {
-                                  detail: { section: 'mcp', officialToolId: tool.id },
-                                }));
-                              }}
-                              className="ml-2 shrink-0 rounded p-0.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                            >
-                              <SlidersIcon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onWorkspaceOfficialToolToggle?.(tool.id, !isEnabled);
-                              }}
-                              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${isEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                                }`}
-                            >
-                              <span
-                                className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${isEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                                  }`}
-                              />
-                            </button>
-                          </div>
-                        );
-                      })}
-                      {!usesProductMcp && externalMcpServers.map((server) => (
-                        <div
-                          key={server.id}
-                          className="px-3 py-2"
-                        >
-                          <div className="text-sm font-medium text-[var(--ink)] truncate">
-                            {server.name}
-                          </div>
-                          {server.description && (
-                            <div className="text-xs text-[var(--ink-muted)] truncate">
-                              {server.description}
-                            </div>
-                          )}
-                          {mcpEffectiveSnapshot && (() => {
-                            const effective = mcpServerState(mcpEffectiveSnapshot, server.id);
-                            if (!effective || !hasMcpStatusNotice(effective.state)) return null;
-                            return (
-                              <McpStatusNotice server={effective} stale={mcpEffectiveSnapshot.observationStale} busy={isLoading} onRetry={onMcpRetry} />
-                            );
-                          })()}
-                        </div>
-                      ))}
-                      {antigravityNativeMcpServers.length > 0 && (
-                        <div className="border-t border-[var(--line-subtle)] px-3 py-2">
-                          <div className="text-xs font-medium text-[var(--ink-muted)]">{t('input.antigravityManagedTools')}</div>
-                          {antigravityNativeMcpServers.map(server => (
-                            <div key={server.id} className="truncate pt-1 text-sm text-[var(--ink)]">{server.name}</div>
-                          ))}
-                        </div>
-                      )}
-                      {mcpServers
-                        .filter(s => usesProductMcp && globalMcpEnabled.includes(s.id))
-                        .map((server) => {
-                          const isEnabled = workspaceMcpEnabled.includes(server.id);
-                          const effective = mcpServerState(mcpEffectiveSnapshot, server.id);
-                          return (
-                            <div
-                              key={server.id}
-                              className="flex items-center justify-between px-3 py-2"
-                            >
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium text-[var(--ink)] truncate">
-                                  {server.name}
-                                </div>
-                                {server.description && (
-                                  <div className="text-xs text-[var(--ink-muted)] truncate">
-                                    {server.description}
-                                  </div>
-                                )}
-                                {isEnabled && effective && hasMcpStatusNotice(effective.state) && (
-                                  <McpStatusNotice server={effective} stale={mcpEffectiveSnapshot?.observationStale} busy={isLoading} onRetry={onMcpRetry} />
-                                )}
-                              </div>
-                              {hasUserEditableMcpSettings(server.id) && (
-                                <button
-                                  type="button"
-                                  title={t('input.settings')}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setShowToolMenu(false);
-                                    window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'mcp', mcpServerId: server.id } }));
-                                  }}
-                                  className="ml-2 shrink-0 rounded p-0.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                                >
-                                  <SlidersIcon className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                aria-label={server.name}
-                                role="switch"
-                                aria-checked={isEnabled}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onWorkspaceMcpToggle?.(server.id, !isEnabled);
-                                }}
-                                className={`relative ml-2 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${isEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                                  }`}
-                              >
-                                <span
-                                  className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${isEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                                    }`}
-                                />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm text-[var(--ink-muted)]">
-                        <span>{t('input.toolsEmpty')}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowToolMenu(false);
-                            // Dispatch custom event to open Settings with MCP section
-                            window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'mcp' } }));
-                          }}
-                          className="shrink-0 text-[var(--accent)] hover:underline"
-                        >
-                          {t('input.managePlugins')}
-                        </button>
-                      </div>
-                    )}
-
-                    {!isExternalRuntime && (
-                    <>
-                    {/* PRD 0.2.17 — Claude Plugins section. Mirrors the MCP
-                     *  block above (same toggle UI, same per-workspace
-                     *  semantics). Only globally-visible plugins appear here
-                     *  (AppConfig.enabledPlugins gate done server-side via
-                     *  the globallyVisiblePlugins prop). Toggling calls
-                     *  onWorkspacePluginToggle which writes to the Agent +
-                     *  pushes a session override to the sidecar. */}
-                    {/* Plugin section header always renders (even when zero
-                     *  plugins installed) so the feature is discoverable —
-                     *  the empty-state hint doubles as onboarding pointing
-                     *  to Settings → Plugins. Matches the MCP empty-state
-                     *  pattern above for visual symmetry. */}
-                    <div className="px-3 py-2 mt-1 text-xs font-medium text-[var(--ink-muted)] border-t border-[var(--line)] border-b border-[var(--line)] bg-[var(--paper-inset)]/40">
-                      {t('input.pluginsHeader')}
-                    </div>
-                    {globallyVisiblePlugins.length > 0 ? (
-                      globallyVisiblePlugins.map((plugin) => {
-                        const isEnabled = workspaceEnabledPlugins.includes(plugin.id);
-                        return (
-                          <div
-                            key={plugin.id}
-                            className="flex items-center justify-between px-3 py-2"
-                          >
-                            <div className="flex-1 min-w-0">
-                              <div className="text-sm font-medium text-[var(--ink)] truncate">
-                                {plugin.name}
-                              </div>
-                              {plugin.description && (
-                                <div className="text-xs text-[var(--ink-muted)] truncate">
-                                  {plugin.description}
-                                </div>
-                              )}
-                              {plugin.mcpServerNames && plugin.mcpServerNames.length > 0 && (
-                                <div
-                                  className="mt-0.5 text-xs text-[var(--ink-muted)] truncate"
-                                  title={t('input.pluginLoadsMcpTitle', { names: plugin.mcpServerNames.join(', ') })}
-                                >
-                                  🔌 {t('input.pluginLoadsMcp', { count: plugin.mcpServerNames.length, names: plugin.mcpServerNames.join(', ') })}
-                                </div>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              title={t('input.managePlugins')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowToolMenu(false);
-                                window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'plugins' } }));
-                              }}
-                              className="ml-2 shrink-0 rounded p-0.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]"
-                            >
-                              <SlidersIcon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onWorkspacePluginToggle?.(plugin.id, !isEnabled);
-                              }}
-                              className={`relative ml-2 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${isEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                                }`}
-                            >
-                              <span
-                                className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${isEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                                  }`}
-                              />
-                            </button>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm text-[var(--ink-muted)]">
-                        <span>{t('input.noPlugins')}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowToolMenu(false);
-                            window.dispatchEvent(new CustomEvent(CUSTOM_EVENTS.OPEN_SETTINGS, { detail: { section: 'plugins' } }));
-                          }}
-                          className="shrink-0 text-[var(--accent)] hover:underline"
-                        >
-                          {t('input.managePlugins')}
-                        </button>
-                      </div>
-                    )}
-                    </>
-                    )}
-
-                    {knowledgeBases.length > 0 && onSessionKnowledgeBaseToggle && (
-                      <>
-                        <div className="px-3 py-2 mt-1 text-xs font-medium text-[var(--ink-muted)] border-t border-[var(--line)] border-b border-[var(--line)] bg-[var(--paper-inset)]/40">
-                          {t('input.knowledgeHeader')}
-                        </div>
-                        {knowledgeBases.map((kb) => {
-                          const isEnabled = sessionKnowledgeBaseIds.includes(kb.id);
-                          return (
-                            <div
-                              key={kb.id}
-                              className="flex items-center justify-between px-3 py-2"
-                            >
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium text-[var(--ink)] truncate">
-                                  {kb.name}
-                                </div>
-                                {kb.description && (
-                                  <div className="text-xs text-[var(--ink-muted)] truncate">
-                                    {kb.description}
-                                  </div>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={isEnabled}
-                                aria-label={kb.name}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onSessionKnowledgeBaseToggle(kb.id, !isEnabled);
-                                }}
-                                className={`relative ml-2 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
-                                  isEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--line-strong)]'
-                                }`}
-                              >
-                                <span
-                                  className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--toggle-thumb)] shadow-sm ring-0 transition-transform ${
-                                    isEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                                  }`}
-                                />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </>
-                    )}
-              </Popover>
+                config={pluginPickerConfig}
+                knowledgeBases={knowledgeBases}
+                sessionKnowledgeBaseIds={sessionKnowledgeBaseIds}
+                onSessionKnowledgeBaseToggle={onSessionKnowledgeBaseToggle}
+              />
               </>
 
               {toolbarSuffix}

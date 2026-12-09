@@ -109,6 +109,8 @@ export interface SimpleChatInputProps {
   }>;
   workspaceEnabledPlugins?: string[];
   onWorkspacePluginToggle?: (pluginId: string, enabled: boolean) => void;
+  /** Unified plugin picker data/persistence adapter (Chat = session, Launcher = workspace). */
+  pluginPicker?: import('./pluginPickerTypes').ComposerPluginPickerConfig;
   /** Knowledge bases available in the Rust KnowledgeStore for session binding. */
   knowledgeBases?: Array<{ id: string; name: string; description?: string }>;
   /** Session-level knowledge base bindings (`SessionMetadata.knowledgeBaseIds`). */
