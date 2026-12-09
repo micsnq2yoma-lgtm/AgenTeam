@@ -82,6 +82,7 @@ import {
 import {
   collectBindableImBots,
   provisionTeamFromTemplate,
+  removePreparedTeamFolder,
 } from '@/features/team-templates/templateProvisioner';
 import TemplateConfigView, {
   type TemplateAntigravityCatalog,
@@ -204,6 +205,13 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
   const avatarRef = useRef<HTMLButtonElement>(null);
   const pathResolverRef = useRef<((path: string | null) => void) | null>(null);
   const mountedRef = useRef(false);
+  /**
+   * Synchronous single-flight lock for team creation. `busy` is React state and
+   * only disables the button after the next commit, so a rapid second click or
+   * an Enter + click in the same tick could otherwise start two provisioning
+   * runs (two folders, then a duplicate-name rejection).
+   */
+  const createInFlightRef = useRef(false);
   const projectsRef = useRef(projects);
   const toastRef = useRef(toast);
   const touchedMemberModelsRef = useRef<Set<string>>(new Set());
@@ -735,8 +743,15 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     && page.draft.members.some((m) => m.name.trim().length > 0);
 
   const handleCreateBlankTeam = useCallback(async () => {
-    if (!teamDraft || busy || !canCreateBlankTeam) return;
+    if (!teamDraft || busy || !canCreateBlankTeam || createInFlightRef.current) return;
     const displayName = teamDraft.name.trim();
+    // Re-check against the freshest projects snapshot before touching disk: the
+    // render-time `duplicateNameProject` gate can lag a concurrent create.
+    if (findProjectWithDuplicateDisplayName(projectsRef.current, displayName)) {
+      setError(t('newAgentPanel.errors.duplicateName'));
+      return;
+    }
+    createInFlightRef.current = true;
     setBusy('creating');
     setError(null);
     try {
@@ -746,22 +761,30 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         ? teamDraft.folderPath
         : await findAvailablePath(parentDir, deriveWorkspaceFolderName(displayName));
       const assistant = ASSISTANT_TEMPLATE ?? null;
-      await invoke('cmd_prepare_team_folder', {
-        destPath,
-        adoptExisting: adopt,
-        assistantTemplateId: assistant?.id ?? null,
-      });
-      const project = await addProject(destPath, {
-        displayName,
-        icon: teamDraft.icon || undefined,
-        ...(assistant
-          ? { templateId: assistant.id, templateSource: 'builtin' as const }
-          : {}),
-        // Blank/custom teams create their first Agent with full autonomy
-        // (完全自主) instead of inheriting a possibly narrower global default.
-        agentDefaults: { ...(assistant?.agentDefaults ?? {}), permissionMode: 'fullAgency' },
-        onExisting: 'reject',
-      });
+      let project: Project;
+      try {
+        await invoke('cmd_prepare_team_folder', {
+          destPath,
+          adoptExisting: adopt,
+          assistantTemplateId: assistant?.id ?? null,
+        });
+        project = await addProject(destPath, {
+          displayName,
+          icon: teamDraft.icon || undefined,
+          ...(assistant
+            ? { templateId: assistant.id, templateSource: 'builtin' as const }
+            : {}),
+          // Blank/custom teams create their first Agent with full autonomy
+          // (完全自主) instead of inheriting a possibly narrower global default.
+          agentDefaults: { ...(assistant?.agentDefaults ?? {}), permissionMode: 'fullAgency' },
+          onExisting: 'reject',
+        });
+      } catch (err) {
+        // Never leave a freshly created folder behind when registration is
+        // rejected (duplicate name/path) — a retry would allocate `-2`.
+        if (!adopt) await removePreparedTeamFolder(destPath);
+        throw err;
+      }
       track('workspace_create', { source: 'team', location: teamDraft.location, assistant: true });
       if (adopt && isBrowserDevMode()) {
         const { parent } = splitPathForDisplay(teamDraft.folderPath.replace(/\\/g, '/'));
@@ -781,12 +804,21 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       } else {
         setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
       }
+    } finally {
+      createInFlightRef.current = false;
     }
   }, [addProject, busy, canCreateBlankTeam, onClose, onCreated, t, teamDraft]);
 
   const handleCreateTemplateTeam = useCallback(async () => {
-    if (page.view !== 'template' || !activeBuiltinTemplate || busy || !canCreateTemplateTeam) return;
+    if (page.view !== 'template' || !activeBuiltinTemplate || busy || createInFlightRef.current || !canCreateTemplateTeam) return;
     const displayName = page.draft.teamName.trim();
+    // Authoritative pre-check before any folder is created: a name that collides
+    // with a visible (or archived) team must be blocked with zero side effects.
+    if (findProjectWithDuplicateDisplayName(projectsRef.current, displayName)) {
+      setError(t('newAgentPanel.errors.duplicateName'));
+      return;
+    }
+    createInFlightRef.current = true;
     setBusy('creating');
     setError(null);
     try {
@@ -831,6 +863,8 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       } else {
         setError(t('newAgentPanel.errors.createFailed', { message: errorMessage(err) }));
       }
+    } finally {
+      createInFlightRef.current = false;
     }
   }, [activeBuiltinTemplate, addProject, busy, canCreateTemplateTeam, i18n.language, onClose, onCreated, page, refreshConfig, t]);
 

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AppConfig, Project, Provider } from '@/config/types';
-import { ProjectAlreadyExistsError } from '@/config/services/projectService';
+import { ProjectAlreadyExistsError, ProjectDisplayNameConflictError } from '@/config/services/projectService';
 import { i18n } from '@/i18n';
 import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
 
@@ -443,6 +443,22 @@ describe('NewAgentPanel new team', () => {
     expect(createButton()).toBeInTheDocument();
   });
 
+  it('removes the freshly created folder when registration is rejected', async () => {
+    await openTeam('alpha');
+    await waitFor(() => expect(pathText()).toContain('.agenteam/projects/alpha'));
+    mocks.addProject.mockRejectedValue(new ProjectDisplayNameConflictError(
+      project({ id: 'a', path: '/work/app', displayName: 'alpha' }),
+      'alpha',
+    ));
+
+    fireEvent.click(createButton());
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(tl('newAgentPanel.errors.duplicateName')));
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', {
+      workspacePath: '/Users/me/.agenteam/projects/alpha',
+    });
+  });
+
   it('disables creation for an empty name and goes back on Escape', async () => {
     const { nameInput } = await openTeam('   ');
     expect(createButton()).toBeDisabled();
@@ -505,6 +521,23 @@ describe('NewAgentPanel keyboard and busy states', () => {
     fireEvent.click(createButton());
     expect(onClose).not.toHaveBeenCalled();
     expect(mocks.addProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('provisions a template team once when create fires twice in the same tick', async () => {
+    renderPanel();
+    fireEvent.click(document.querySelector('[data-agenteam-template-card="project-execution"]')!);
+    fireEvent.click(document.querySelector('[data-new-agent-next]')!);
+    await screen.findByRole('textbox', { name: tl('newAgentPanel.team.nameLabel') });
+    mocks.addProject.mockReturnValue(new Promise(() => undefined));
+
+    const button = createButton();
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(mocks.addProject).toHaveBeenCalledTimes(1));
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'cmd_prepare_team_folder')).toHaveLength(1);
   });
 
   it('stays on the detail page with an error when preparing the folder fails', async () => {

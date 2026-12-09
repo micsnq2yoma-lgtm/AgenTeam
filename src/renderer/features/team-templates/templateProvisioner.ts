@@ -204,6 +204,27 @@ export async function writeWorkspaceTextFile(
   });
 }
 
+/**
+ * Best-effort removal of a team folder that this provisioning attempt just
+ * created, so a rejected creation leaves no orphan directory behind.
+ *
+ * The folder is created before `addProject` runs its authoritative
+ * duplicate-name / path check; without this rollback a rejected attempt leaves
+ * an empty folder and the next attempt allocates `-2`, `-3` … — the same team
+ * appearing twice on disk. Only managed workspace folders
+ * (`~/.agenteam/projects/...`) are targeted; the Rust command refuses anything
+ * else, and failures are swallowed so cleanup never masks the original error.
+ */
+export async function removePreparedTeamFolder(destPath: string): Promise<void> {
+  if (isBrowserDevMode() || !destPath.trim()) return;
+  try {
+    await invoke('cmd_remove_bot_workspace', { workspacePath: destPath });
+  } catch {
+    // Folder outside the managed projects dir, already gone, or locked — the
+    // original creation error is what the caller must surface.
+  }
+}
+
 function runtimePermissionForTemplate(
   mode: TemplatePermissionMode,
   runtime: RuntimeType,
@@ -582,24 +603,41 @@ export async function provisionTeamFromTemplate(
   } = input;
 
   // 1. Prepare workspace folder and register project/agent identity.
-  await invoke('cmd_prepare_team_folder', {
-    destPath,
-    adoptExisting: false,
-    assistantTemplateId: DEFAULT_ASSISTANT_TEMPLATE?.id ?? null,
-  });
+  //
+  // `cmd_prepare_team_folder` runs before `addProject`, whose in-lock checks are
+  // the authoritative duplicate-name / duplicate-path gate. Both steps are
+  // wrapped so a rejection rolls the just-created folder back: otherwise a
+  // rejected attempt leaves an orphan folder and a retry allocates `-2`,
+  // producing the same team twice.
+  try {
+    await invoke('cmd_prepare_team_folder', {
+      destPath,
+      adoptExisting: false,
+      assistantTemplateId: DEFAULT_ASSISTANT_TEMPLATE?.id ?? null,
+    });
+  } catch (err) {
+    await removePreparedTeamFolder(destPath);
+    throw err;
+  }
 
   const leadDraft =
     members.find((member) => member.name.trim() && (member.imDefaultReceiver || member.roleKind === 'lead'))
     ?? members.find((member) => member.name.trim());
 
-  const project = await addProject(destPath, {
-    displayName,
-    icon: icon || template.icon || undefined,
-    templateId: template.id,
-    templateSource: 'builtin',
-    agentDefaults: buildTemplateTeamAgentDefaults(DEFAULT_ASSISTANT_TEMPLATE?.agentDefaults, leadDraft),
-    onExisting: 'reject',
-  });
+  let project: Project;
+  try {
+    project = await addProject(destPath, {
+      displayName,
+      icon: icon || template.icon || undefined,
+      templateId: template.id,
+      templateSource: 'builtin',
+      agentDefaults: buildTemplateTeamAgentDefaults(DEFAULT_ASSISTANT_TEMPLATE?.agentDefaults, leadDraft),
+      onExisting: 'reject',
+    });
+  } catch (err) {
+    await removePreparedTeamFolder(destPath);
+    throw err;
+  }
 
   let teamAgentId = project.agentId ?? '';
   if (!teamAgentId && !isBrowserDevMode()) {
