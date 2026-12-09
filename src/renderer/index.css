@@ -1704,7 +1704,7 @@ code {
 }
 
 html[data-color-scheme='dark'] .sidebar-dynamic-island {
-  --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-elevated) 78%, var(--global-sidebar-bg));
+  --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-elevated) 78%, var(--paper));
   --sidebar-footer-ctrl-border: color-mix(in srgb, var(--line) 95%, transparent);
   --sidebar-footer-hover-bg: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
   --sidebar-footer-hover-border: color-mix(in srgb, var(--accent) 28%, var(--line-strong));
