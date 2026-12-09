@@ -451,6 +451,7 @@ export type UnifiedEvent = (
     outputTokens: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
+    thinkingTokens?: number;
     costUsd?: number;
     model?: string;
     modelUsage?: Record<string, ModelUsageEntry>;

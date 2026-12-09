@@ -18,6 +18,7 @@ export interface ModelUsageEntry {
     outputTokens: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
+    thinkingTokens?: number;
 }
 
 /**
@@ -28,6 +29,8 @@ export interface MessageUsage {
     outputTokens: number;
     cacheReadTokens?: number;
     cacheCreationTokens?: number;
+    /** Reasoning/thinking output when the Runtime reports it separately. */
+    thinkingTokens?: number;
     /** Provider used for this turn. Legacy messages may omit it and fall back to session metadata. */
     providerId?: string;
     /** Primary model (for backwards compatibility and simple display) */
