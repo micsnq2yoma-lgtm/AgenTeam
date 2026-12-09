@@ -3949,6 +3949,52 @@ describe('external SessionEngine with fake runtime', () => {
   });
 
 
+  it('broadcasts a subagent tool result once when the runtime replays the same terminal event', async () => {
+    const harness = await createHarness([]);
+    const sessionId = 'session-subagent-result-dedupe';
+    await harness.externalSession.prewarmExternalSession({
+      sessionId,
+      workspacePath: join(harness.home, 'workspace'),
+      scenario: { type: 'desktop' },
+    });
+    broadcastEvents.length = 0;
+
+    harness.runtime.emitForTest({ kind: 'tool_use_start', toolUseId: 'parent', toolName: 'Task', input: {} });
+    harness.runtime.emitForTest({
+      kind: 'tool_use_start', toolUseId: 'child', toolName: 'Read',
+      input: { file_path: '/tmp/report.md' }, subAgent: { parentToolUseId: 'parent' },
+    });
+    harness.runtime.emitForTest({
+      kind: 'tool_use_stop', toolUseId: 'child', input: { file_path: '/tmp/report.md' },
+    });
+    const content = 'x'.repeat(47 * 1024);
+    harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: 'child', content });
+    // Same toolUseId + content again (e.g. an ACP snapshot ~300ms later).
+    harness.runtime.emitForTest({ kind: 'tool_result', toolUseId: 'child', content });
+    // ...and once more inside a replayed user tool_result container (Claude Code).
+    harness.runtime.emitForTest({
+      kind: 'message_replay',
+      message: {
+        id: 'replayed-user-tool-result',
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'child', content }],
+      },
+    });
+
+    await waitFor(
+      () => broadcastEvents.filter(
+        (item) => item.event === 'chat:subagent-tool-result-complete',
+      ).length >= 1,
+      'subagent tool result',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    const results = broadcastEvents.filter(
+      (item) => item.event === 'chat:subagent-tool-result-complete',
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0]?.data).toMatchObject({ toolUseId: 'child', content });
+  });
+
   it('replaces ACP tool previews in the live V2 row and saves the exact terminal result', async () => {
     const harness = await createHarness([{ kind: 'silent' }], { runtimeType: 'antigravity' });
     const sessionId = 'session-acp-tool-preview';

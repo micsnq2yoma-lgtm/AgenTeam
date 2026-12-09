@@ -51,6 +51,34 @@ export function estimatedContextTokensFromMessages(
   return Math.ceil(bytes / CODEX_WATCHDOG_ESTIMATED_BYTES_PER_TOKEN);
 }
 
+function finiteNonNegative(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * Current-window occupancy for the watchdog budget and its `[perf]` log.
+ *
+ * Prefer the runtime's explicit context snapshot (`contextOccupiedTokens`),
+ * then the current turn's per-call usage, then the Codex byte estimate. Never
+ * fall back to session-lifetime persisted usage totals: those are billing
+ * aggregates across every turn and can reach hundreds of millions of tokens,
+ * which is not a context-window measurement (observed as `contextTokens=6.24`
+ * 亿 in Antigravity). Passing the bogus value also inflated Codex's long-context
+ * watchdog scaling.
+ */
+export function watchdogContextTokens(sources: {
+  contextTokens?: number | null;
+  turnUsage?: MessageUsage | null;
+  estimatedInputTokens?: number | null;
+}): number {
+  const reported = finiteNonNegative(sources.contextTokens);
+  if (reported > 0) return reported;
+  return Math.max(
+    observedContextTokens(sources.turnUsage),
+    finiteNonNegative(sources.estimatedInputTokens),
+  );
+}
+
 export function externalRuntimeWatchdogTimeoutMs(
   runtimeType: RuntimeType,
   usage: MessageUsage | null | undefined,
