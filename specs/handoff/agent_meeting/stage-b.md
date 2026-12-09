@@ -378,3 +378,12 @@ $ npx.cmd vitest run src/shared/meetingMentions.test.ts src/shared/systemReminde
  ❯  unit  src/shared/channelContext.test.ts (29 tests | 1 failed) 166ms
     × matches the approved P1 wire verbatim (Windows CRLF fixture checkout `\r\n` vs `\n`, pre-existing on Windows; remaining 28/29 passed)
 ```
+
+
+---
+
+## 七、D1 修复与已知事项
+
+- **修复内容**：仅将 `"AGENTS.md": 2` 加回 `scripts/myagents-allowlist.json`（其余 C1 的 allowlist 变动保持不变），单独提交 `fix(lint): restore AGENTS.md symlink entry in myagents allowlist (D1)`。
+- **验证**：`node scripts/verify-no-myagents.mjs` 退出码 `0`（`No new "myagents" occurrences.`）。
+- **已知事项（Windows 协作注意点）**：`AGENTS.md` 在仓库中是 git 符号链接（mode 120000，指向 `CLAUDE.md`），Windows 默认检出不展开符号链接，运行 `node scripts/verify-no-myagents.mjs --write` 会误删 `"AGENTS.md": 2`。后续在 Windows 上执行 `--write` 后必须逐行核对 `scripts/myagents-allowlist.json` 的 diff，只保留与本次改动直接相关的条目变更。
