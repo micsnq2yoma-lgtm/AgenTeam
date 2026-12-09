@@ -43,7 +43,7 @@
 ## 3. Claude 已确认的代码事实（需要你核实）
 1. **会话间投递已经成熟**：`agenteam session start/send/watch` 使用结构化 session event，经 Admin / Management API 投递到目标会话的 Inbox（`src/server/inbox/`）。`sourceKind: internal-session` 要求真实的 `fromSessionId`，目标回合结束后用 `send.result` 自动回投到来源会话；目标忙时排队；**回投的结果和 watch 通知不会触发来源会话的自动回复**；`admission_unconfirmed` 与明确拒绝要区分，不自动重试。
 2. **现在的 @ 不是平台转发**：输入框的 @（`src/renderer/components/chat-input/hooks/useMentionPicker.ts`，团队 → 智能体两级选择）只把"提到了谁"作为结构化提示附进当前回合（`src/server/session-engine/query-reminder.ts`），由当前会话的 AI 自己决定是否调用 `session send`。
-3. **负责人和普通智能体都是员工**：`EmployeeRecord`（`src/shared/types/employee.ts`）有 `teamAgentId`、`roleTitle`、`activeSessionId`；员工"开启新轮次"后 `activeSessionId` 会变。员工数据由 `src/renderer/config/services/employeeService.ts` 读写（`feat/session-visibility-policy` 分支里正在把它做成共享 store，尚未合并）。
+3. **负责人和普通智能体都是员工**：`EmployeeRecord`（`src/shared/types/employee.ts`）有 `teamAgentId`、`roleTitle`、`activeSessionId`；员工"开启新轮次"后 `activeSessionId` 会变。员工数据由 `src/renderer/config/services/employeeService.ts` 读写（`fix/session-visibility-policy` 分支里正在把它做成共享 store，尚未合并）。
 4. **"谁是负责人"目前是猜的**：`src/renderer/components/global-sidebar/leaderEmployee.ts` 的 `isLeaderEmployee` 用 `roleTitle` / `name` 的正则匹配（"负责人""总控"等），`EmployeeRecord` 没有明确的负责人标记。
 
 ## 4. 方案方向（Claude 建议；阶段 A 核实可行性并补全）
@@ -110,7 +110,7 @@ Claude 倾向：**会议本身是一种特殊的会话**（例如带 `sessionKin
 - 第 3 节的事实与代码不符
 - 任何新的状态 owner、持久化位置、通信方式或进程类型（阶段 A 只出方案，不实现）
 - 需要修改 Inbox 的投递语义、`session send` 的协议，或 Rust SidecarManager 的生命周期规则
-- 需要改动 `feat/session-visibility-policy` 分支正在改的文件（员工 store、侧栏会话列表），先回报，避免冲突
+- 需要改动 `fix/session-visibility-policy` 分支正在改的文件（员工 store、侧栏会话列表），先回报，避免冲突
 
 ## 8. Git 约定
 - 在 `feat/agent-meeting` 上工作，不在 main 上提交，不开 PR，不合并。
