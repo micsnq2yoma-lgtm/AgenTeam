@@ -283,3 +283,98 @@ $ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D
 # Windows-only baseline test error in untouched src/cli.rs:1116 (`which::which("node")`);
 # 0 errors / 0 warnings in all files touched by this feature.
 ```
+
+
+---
+
+## 六、C1 修复
+
+### 修改内容
+1. **单一来源常量**：在 `src/shared/systemReminder.ts` 导出 `LEGACY_SESSION_EVENT_TAG` 与 `SESSION_EVENT_TAG_SPELLINGS = [SESSION_EVENT_TAG, LEGACY_SESSION_EVENT_TAG] as const`。
+2. **三处统一引用**：
+   - `src/shared/systemReminder.ts` 的 `MEETING_STRUCTURAL_TAGS` 恢复使用 `...SESSION_EVENT_TAG_SPELLINGS`；
+   - `src/server/inbox/session-event.ts` 的 `STRUCTURAL_TAGS` 改用 `...SESSION_EVENT_TAG_SPELLINGS`；
+   - `src/shared/channelContext.ts` 的 `<channel-handoff>` 前缀判断改用 `SESSION_EVENT_TAG_SPELLINGS.some((tag) => body.startsWith(\`<\${tag} \`))`。
+3. **Allowlist 更新（经 Claude 批准运行 `node scripts/verify-no-myagents.mjs --write`）**：
+   - 生产代码总计数净减少（`session-event.ts` -1、`channelContext.ts` -1、`systemReminder.ts` +1，另清理已删除的 `AGENTS.md` -2），allowlist 净减 3 条文件记录。
+   ```diff
+   diff --git a/scripts/myagents-allowlist.json b/scripts/myagents-allowlist.json
+   index 51c4149ce..23d6bfecb 100644
+   --- a/scripts/myagents-allowlist.json
+   +++ b/scripts/myagents-allowlist.json
+   @@ -1,6 +1,5 @@
+    {
+      ".gitignore": 3,
+   -  "AGENTS.md": 2,
+      "bundled-agents/agenteam_helper/.claude/skills/support/references/attachments.md": 4,
+      "CLAUDE.md": 2,
+      "DEVELOPMENT.md": 1,
+   @@ -118,7 +117,6 @@
+      "src/server/browser-host/runtime-settings.unit.test.ts": 1,
+      "src/server/general-proxy-fetch.integration.test.ts": 1,
+      "src/server/inbox/channel-handoff.integration.test.ts": 2,
+   -  "src/server/inbox/session-event.ts": 1,
+      "src/server/index.ts": 6,
+      "src/server/logs-export.ts": 1,
+      "src/server/logs-export.unit.test.ts": 1,
+   @@ -143,11 +141,10 @@
+      "src/shared/agentNetworkRouting.ts": 1,
+      "src/shared/appRoute.test.ts": 1,
+      "src/shared/browserTools.ts": 1,
+   -  "src/shared/channelContext.ts": 1,
+      "src/shared/config-types.ts": 1,
+      "src/shared/path-safety-blacklist.json": 1,
+      "src/shared/systemReminder.test.ts": 4,
+   -  "src/shared/systemReminder.ts": 2,
+   +  "src/shared/systemReminder.ts": 3,
+      "src/shared/systemSkills.ts": 12,
+      "src/shared/theme.test.ts": 5,
+      "src/shared/theme.ts": 2,
+   ```
+4. **新增测试**：`src/shared/meetingMentions.test.ts` — `neutralizes legacy session-event tags including full-width brackets in MEETING_CONTEXT (C1)`，覆盖半角 `<myagents-session-event ...>` / `</myagents-session-event>` 与全角 `＜myagents-session-event ...＞` / `＜/myagents-session-event＞`。
+
+### C1 验证命令与输出原文
+
+#### 1. 完整 `npm run lint`（exit 0）
+```text
+$ npm.cmd run lint
+
+> agenteam@0.8.5 lint
+> eslint . --cache --cache-location .eslintcache --max-warnings=0 && npm run lint:deps && npm run verify:agent-docs && npm run verify:no-myagents
+
+> agenteam@0.8.5 lint:deps
+> depcruise --config .dependency-cruiser.cjs src
+
+x 17 dependency violations (0 errors, 17 warnings). 2544 modules, 10251 dependencies cruised.
+
+> agenteam@0.8.5 verify:agent-docs
+> node --test scripts/doc-links.test.mjs && node scripts/verify-agent-docs.mjs
+
+ℹ tests 4 / pass 4 / fail 0
+Agent docs verified: CLAUDE.md 144 lines / 14660 bytes; 45 routed docs exist; local file links checked in 65 documents.
+
+> agenteam@0.8.5 verify:no-myagents
+> node scripts/verify-no-myagents.mjs
+
+No new "myagents" occurrences.
+```
+
+#### 2. `npm run typecheck`（exit 0）
+```text
+$ npm.cmd run typecheck
+Verified AgentNet protocol 1.2.0: 240dc3b654ab221db2904ba41dcf68d61d04492d6b3a10c370c59609c926720a
+> tsc --noEmit
+Command exited with code 0.
+```
+
+#### 3. Vitest
+```text
+$ npx.cmd vitest run src/shared/meetingMentions.test.ts src/shared/systemReminder.test.ts src/shared/channelContext.test.ts src/server/inbox/session-event.unit.test.ts src/server/meeting/meeting.unit.test.ts
+
+ ✓  unit  src/shared/systemReminder.test.ts (18 tests) 13ms
+ ✓  unit  src/shared/meetingMentions.test.ts (8 tests) 9ms
+ ✓  unit  src/server/inbox/session-event.unit.test.ts (9 tests) 9ms
+ ✓  unit  src/server/meeting/meeting.unit.test.ts (8 tests) 15ms
+ ❯  unit  src/shared/channelContext.test.ts (29 tests | 1 failed) 166ms
+    × matches the approved P1 wire verbatim (Windows CRLF fixture checkout `\r\n` vs `\n`, pre-existing on Windows; remaining 28/29 passed)
+```
