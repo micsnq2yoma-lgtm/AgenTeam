@@ -60,3 +60,20 @@
 ## 下一步
 1. 修 C1，单独提交，在 `stage-b.md` 末尾追加"C1 修复"一节，贴 lint（含 `verify:no-myagents`）和测试原文，推送后停下。
 2. 侧栏入口、Tab 接线、阶段 C：仍然等待 `fix/session-visibility-policy` 合并到 main。
+
+---
+
+## 第三轮复审（@ 3e7a0c15 + 62a7fc40）：C1 通过；allowlist 多删了一行，需修 D1
+
+- **C1 通过**：`src/shared/systemReminder.ts` 导出 `LEGACY_SESSION_EVENT_TAG` 和 `SESSION_EVENT_TAG_SPELLINGS`，会议中和列表、`server/inbox/session-event.ts` 的 `STRUCTURAL_TAGS`、`channelContext.ts` 的判断都改为引用它，实现单一来源；测试覆盖了半角和全角括号。allowlist 里 `session-event.ts`、`channelContext.ts` 两项移除，`systemReminder.ts` 从 2 变成 3，符合预期。
+
+### D1. 恢复 allowlist 中的 `"AGENTS.md": 2`（必须修）
+这次 `--write` 还**删掉了 `"AGENTS.md": 2`**，与本次改动无关。原因是：`AGENTS.md` 在仓库里是指向 `CLAUDE.md` 的**符号链接**（git mode 120000）。在你的 Windows 检出里，它被存成一个只含 `CLAUDE.md` 一行文本的普通文件，所以统计结果是 0；而在 Linux / macOS（以及 CI）上脚本会跟随符号链接，读到 `CLAUDE.md` 的内容，统计结果是 2。按现在的 allowlist，**`verify:no-myagents` 会在 Linux / macOS / CI 上失败**。
+
+要求：
+- 只把 `"AGENTS.md": 2` 这一项加回 `scripts/myagents-allowlist.json`，其他项保持本次修改后的状态。
+- 以后在 Windows 上运行 `--write` 后，要逐行核对 allowlist 的 diff，只保留和本次改动有关的变化（这一点写进报告的"已知事项"）。
+- 单独提交（`fix(lint): ...`，要有 body），推送后停下。
+
+## 阶段 B 结论
+D1 修完后，阶段 B 视为通过。侧栏入口、Tab 接线（接上后 `lint:deps` 应恢复为基线 16 条）和阶段 C 桌面端验收，仍然等 `fix/session-visibility-policy` 合并到 main。
