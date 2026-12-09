@@ -792,7 +792,7 @@ export default function TemplateConfigView({
                       compact
                       popoverMinWidth={128}
                       ariaLabel={t('newAgentPanel.agenteamTemplates.config.permissionAria', { name: member.name })}
-                      className="w-[76px] shrink-0"
+                      className="w-[96px] shrink-0"
                     />
 
                     <button
