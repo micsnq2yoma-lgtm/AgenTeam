@@ -102,7 +102,7 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
   assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
   assert.match(releaseWorkflow, /publish_r2:[\s\S]*default:\s*false/);
   assert.doesNotMatch(releaseWorkflow, /branches:\s*\[codex\/agenteam-release\]/);
-  assert.doesNotMatch(releaseWorkflow, /^  draft:\r?$/m);
+  assert.doesNotMatch(releaseWorkflow, /^ {2}draft:\r?$/m);
   assert.match(
     releaseWorkflow,
     /publish_r2:\s*\r?\n\s*if:\s*github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_r2 == true\)/,
