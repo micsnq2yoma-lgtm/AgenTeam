@@ -6,9 +6,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 C：桌面端验收**（用户 2026-12-09 决定做）。代码分支 `feat/agent-meeting-rebased @ 67541e62`，验收期间**不改功能代码** |
-| 你要做的 | 在能运行桌面 App 的 Windows 电脑上，checkout `feat/agent-meeting-rebased`，以开发模式启动真实 Tauri App，逐条完成下方 **C1–C10**，每条截图并列出 MD5，写入本分支 `specs/handoff/agent_meeting/stage-c.md`（截图放 `stage-c/`）。发现功能问题：停下回报现象、复现步骤和日志原文，不要自己修 |
-| 停止点 | 推送 `stage-c.md` 和截图后停下，等待 Claude 审查。不合并、不开 PR |
+| 当前阶段 | **已完成，已合并到 main `7f930615`**（2026-12-09）。用户决定跳过阶段 C 桌面端验收 |
+| 你要做的 | 无。不要再往本分支或 `feat/agent-meeting-rebased` 推送 |
+| 停止点 | — |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 ### 阶段 C 验收清单
