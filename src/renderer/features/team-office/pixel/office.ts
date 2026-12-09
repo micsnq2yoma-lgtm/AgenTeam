@@ -189,6 +189,8 @@ export interface LayoutZone {
   signboard: ZoneRect;
   /** Wall-mounted team memory blackboard bounds in world coordinates. */
   blackboard: ZoneRect;
+  /** Desk columns this room draws at its assigned width. */
+  cols: number;
 }
 
 export interface LayoutFloor {
@@ -207,6 +209,7 @@ export interface LayoutBuilding {
   h: number;
   shell: BuildingShell;
   shaftW: number;
+  rightW: number;
   roofH: number;
   groundH: number;
   slabH: number;
@@ -267,11 +270,133 @@ function zoneWidth(spec: DensitySpec): number {
   return spec.padX * 2 + spec.cols * spec.pitch;
 }
 
-function zoneHeight(dept: DeptGroup, spec: DensitySpec): number {
-  const staffRows = dept.staff.length > 0 ? Math.ceil(dept.staff.length / spec.cols) : 0;
-  if (staffRows === 0) return spec.minHeight;
-  const lastDeskY = spec.top + spec.firstDeskOff + (staffRows - 1) * spec.rowGap;
+/**
+ * Minimum safe room width. A room must always fit its left window, hanging
+ * signboard, right-hand team-memory blackboard and the "+" floor button without
+ * overlap, and seat at least two desk columns. Full-density rooms keep the
+ * classic 240px zone; compact rooms are sized for two 46px desk columns plus
+ * header breathing room.
+ */
+const FULL_MIN_ZONE_W = ZONE_W;
+const COMPACT_MIN_ZONE_W = 116;
+const MIN_ZONE_COLS = 2;
+const MAX_COLS_FULL = 8;
+const MAX_COLS_COMPACT = 6;
+/** Aim for this many desk rows before widening a room; big teams get more columns. */
+const TARGET_ROWS_FULL = 4;
+const TARGET_ROWS_COMPACT = 2;
+
+function maxZoneCols(spec: DensitySpec): number {
+  if (spec.density === "full") return MAX_COLS_FULL;
+  if (spec.density === "compact") return MAX_COLS_COMPACT;
+  return spec.cols;
+}
+
+function minZoneWidth(spec: DensitySpec): number {
+  if (spec.density === "full") return FULL_MIN_ZONE_W;
+  if (spec.density === "compact") return COMPACT_MIN_ZONE_W;
+  return spec.padX * 2 + spec.cols * spec.pitch;
+}
+
+/** How many desk columns a room of this width actually draws. */
+function colsForWidth(spec: DensitySpec, width: number): number {
+  if (spec.density === "mini") return spec.cols;
+  const byWidth = Math.floor((width - spec.padX * 2) / spec.pitch);
+  const minCols = spec.density === "full" ? Math.max(MIN_ZONE_COLS, spec.cols) : MIN_ZONE_COLS;
+  return Math.max(minCols, Math.min(maxZoneCols(spec), byWidth));
+}
+
+/**
+ * Columns a team is *asked* for in the first planning pass: enough to keep the
+ * desk grid reasonably square, never below two columns.
+ */
+function desiredCols(dept: DeptGroup, spec: DensitySpec): number {
+  if (spec.density === "mini") return spec.cols;
+  const targetRows = spec.density === "full" ? TARGET_ROWS_FULL : TARGET_ROWS_COMPACT;
+  const wanted = dept.staff.length > 0 ? Math.ceil(dept.staff.length / targetRows) : MIN_ZONE_COLS;
+  return Math.max(MIN_ZONE_COLS, Math.min(maxZoneCols(spec), wanted));
+}
+
+function widthForCols(spec: DensitySpec, cols: number): number {
+  return Math.max(minZoneWidth(spec), spec.padX * 2 + cols * spec.pitch);
+}
+
+function naturalZoneWidth(dept: DeptGroup, spec: DensitySpec): number {
+  return widthForCols(spec, desiredCols(dept, spec));
+}
+
+function staffRows(dept: DeptGroup, spec: DensitySpec, width: number): number {
+  const cols = colsForWidth(spec, width);
+  return dept.staff.length > 0 ? Math.ceil(dept.staff.length / Math.max(1, cols)) : 0;
+}
+
+function zoneHeight(dept: DeptGroup, spec: DensitySpec, width: number): number {
+  const rows = staffRows(dept, spec, width);
+  if (rows === 0) return spec.minHeight;
+  const lastDeskY = spec.top + spec.firstDeskOff + (rows - 1) * spec.rowGap;
   return Math.max(spec.minHeight, lastDeskY + spec.bottomPad);
+}
+
+/**
+ * Split `total` integer units (desk columns or world pixels) across items in
+ * proportion to `weights`, never exceeding `caps` when supplied. Uses the
+ * D'Hondt-style largest-average method so teams with more agents reliably win
+ * the marginal column/pixel and every unit is handed out.
+ */
+function apportion(total: number, weights: readonly number[], caps?: readonly number[]): number[] {
+  const out = new Array<number>(weights.length).fill(0);
+  if (weights.length === 0 || total <= 0) return out;
+  for (let unit = 0; unit < total; unit++) {
+    let best = -1;
+    let bestScore = -Infinity;
+    for (let i = 0; i < weights.length; i++) {
+      if (caps && out[i]! >= caps[i]!) continue;
+      const score = weights[i]! / (out[i]! + 1);
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    if (best < 0) break;
+    out[best] = out[best]! + 1;
+  }
+  return out;
+}
+
+/**
+ * Horizontal allocation for one floor: every team keeps its minimum safe room
+ * width, then spare columns and pixels are handed out by agent count. Big
+ * teams grow into 6-8 columns; one- or two-agent teams stay compact and never
+ * get squeezed below the header-safe minimum.
+ */
+function allocateRowWidths(depts: readonly DeptGroup[], spec: DensitySpec, innerW: number): number[] {
+  const desired = depts.map((dept) => naturalZoneWidth(dept, spec));
+  const desiredColsList = depts.map((dept) => desiredCols(dept, spec));
+  const weights = depts.map((dept) => Math.max(1, dept.staff.length));
+  const desiredSum = desired.reduce((acc, w) => acc + w, 0);
+  const spare = Math.max(0, innerW - desiredSum);
+
+  let extraCols = Math.floor(spare / spec.pitch);
+  if (spec.density !== "mini" && extraCols > 0) {
+    const room = desiredColsList.map((cols) => Math.max(0, maxZoneCols(spec) - cols));
+    const capacity = room.reduce((acc, n) => acc + n, 0);
+    extraCols = Math.min(extraCols, capacity);
+    const growth = apportion(extraCols, weights, room);
+    return finishWidths(
+      depts.map((_, i) => desired[i]! + growth[i]! * spec.pitch),
+      weights,
+      innerW,
+    );
+  }
+  return finishWidths(desired, weights, innerW);
+}
+
+/** Hand out the remaining spare pixels so room widths sum exactly to `innerW`. */
+function finishWidths(widths: readonly number[], weights: readonly number[], innerW: number): number[] {
+  const used = widths.reduce((acc, w) => acc + w, 0);
+  const leftover = Math.max(0, innerW - used);
+  const shares = apportion(leftover, weights);
+  return widths.map((w, i) => w + shares[i]!);
 }
 
 function computeZoneWallFixtures(
@@ -348,21 +473,24 @@ interface BuildingPlan {
   h: number;
   shell: BuildingShell;
   spec: DensitySpec;
-  rows: Array<{ depts: DeptGroup[]; h: number }>;
+  rows: Array<{ depts: DeptGroup[]; h: number; w: number }>;
 }
 
 function planBuilding(depts: DeptGroup[], spec: DensitySpec, zonesPerFloor: number, shell: BuildingShell): BuildingPlan {
   const m = SHELL_METRICS[shell];
-  const zw = zoneWidth(spec);
   const perFloor = Math.max(1, zonesPerFloor);
-  const rows: Array<{ depts: DeptGroup[]; h: number }> = [];
+  const rows: Array<{ depts: DeptGroup[]; h: number; w: number }> = [];
   for (let i = 0; i < depts.length; i += perFloor) {
     const slice = depts.slice(i, i + perFloor);
-    const h = Math.max(spec.minHeight, ...slice.map((d) => zoneHeight(d, spec)));
-    rows.push({ depts: slice, h });
+    const widths = slice.map((dept) => naturalZoneWidth(dept, spec));
+    const rowW = widths.reduce((acc, w) => acc + w, 0);
+    const h = Math.max(spec.minHeight, ...slice.map((dept, idx) => zoneHeight(dept, spec, widths[idx]!)));
+    rows.push({ depts: slice, h, w: rowW });
   }
-  const colsUsed = Math.max(1, Math.min(perFloor, depts.length));
-  const w = m.shaftW + colsUsed * zw + m.rightW;
+  // A building is as wide as its widest floor; each floor's rooms are then
+  // stretched/weighted to that shared width in materializeLayout.
+  const rowWidth = rows.length > 0 ? Math.max(...rows.map((row) => row.w)) : zoneWidth(spec);
+  const w = m.shaftW + rowWidth + m.rightW;
   const floorsH = rows.reduce((acc, row) => acc + row.h, 0) + Math.max(0, rows.length - 1) * m.slabH;
   const h = Math.max(spec.minHeight, m.roofH + floorsH + m.groundH);
   return { w, h, shell, spec, rows };
@@ -404,29 +532,46 @@ function materializeLayout(
 
   plans.forEach((plan, bi) => {
     const m = SHELL_METRICS[plan.shell];
-    const baseZw = zoneWidth(plan.spec);
     const planW = expandSingleIndoor
       ? totalW
       : plan.w + (bi === 0 ? singleFloorsExtra : 0);
     const planH = expandSingleIndoor ? totalH : plan.h;
     const by = totalH - planH;
 
+    const innerW = planW - m.shaftW - m.rightW;
+
+    // Widths are weighted per floor: every team keeps its header-safe minimum,
+    // then spare columns/pixels follow agent count so large teams spread out.
+    const rowWidths = plan.rows.map((row) => allocateRowWidths(row.depts, plan.spec, innerW));
+    // The floor height each row genuinely needs at its assigned widths.
+    const naturalHeights = plan.rows.map((row, ri) =>
+      Math.max(
+        plan.spec.minHeight,
+        ...row.depts.map((dept, ci) => zoneHeight(dept, plan.spec, rowWidths[ri]![ci]!)),
+      ),
+    );
+    // Any leftover vertical space goes to the floors with the most agents, so a
+    // 1-2 person floor stays tight while a 24-person floor gets room to breathe.
+    const slabTotal = Math.max(0, plan.rows.length - 1) * m.slabH;
+    const naturalTotal = naturalHeights.reduce((acc, h) => acc + h, 0) + slabTotal + m.roofH + m.groundH;
+    const verticalSpare = Math.max(0, planH - naturalTotal);
+    const floorWeights = plan.rows.map((row) =>
+      Math.max(1, row.depts.reduce((acc, dept) => acc + dept.staff.length, 0)),
+    );
+    const heightShares = apportion(verticalSpare, floorWeights);
+    const rowHeights = naturalHeights.map((h, ri) => h + heightShares[ri]!);
+
     const floors: LayoutFloor[] = [];
     let fy = by + m.roofH;
 
     plan.rows.forEach((row, ri) => {
       const floorNum = plan.rows.length - 1 - ri;
-      const rowH = expandSingleIndoor && plan.rows.length === 1 ? totalH : row.h;
+      const rowH = rowHeights[ri]!;
       floors.push({ building: bi, floor: floorNum, y: fy, h: rowH });
-
-      const innerW = planW - m.shaftW - m.rightW;
-      const colCount = Math.max(1, row.depts.length);
-      const stretchedZw = Math.max(baseZw, Math.floor(innerW / colCount));
-      const remainderW = Math.max(0, innerW - stretchedZw * colCount);
 
       let zx = bx + m.shaftW;
       row.depts.forEach((dept, ci) => {
-        const zw = stretchedZw + (ci === colCount - 1 ? remainderW : 0);
+        const zw = rowWidths[ri]![ci]!;
         const zoneIndex = zones.length;
         const fixtures = computeZoneWallFixtures(zx, fy, zw, plan.spec.top, plan.spec.density);
 
@@ -443,6 +588,7 @@ function materializeLayout(
           hasDivider: ci > 0,
           signboard: fixtures.signboard,
           blackboard: fixtures.blackboard,
+          cols: colsForWidth(plan.spec, zw),
         });
 
         const spec = plan.spec;
@@ -491,10 +637,7 @@ function materializeLayout(
 
         // Distribute desks cleanly inside the (possibly stretched) room width
         // and gently centre rows vertically inside generous floor height.
-        const maxRoomCols = spec.density === "full"
-          ? Math.max(spec.cols, Math.floor((zw - spec.padX * 2) / spec.pitch))
-          : spec.cols;
-        const effectiveCols = Math.max(1, Math.min(maxRoomCols, Math.max(spec.cols, dept.staff.length || spec.cols)));
+        const effectiveCols = Math.max(1, colsForWidth(spec, zw));
         const rowCount = dept.staff.length > 0 ? Math.ceil(dept.staff.length / effectiveCols) : 0;
         const neededFloorH = rowCount > 0
           ? spec.firstDeskOff + (rowCount - 1) * spec.rowGap + spec.bottomPad
@@ -533,6 +676,7 @@ function materializeLayout(
       h: planH,
       shell: plan.shell,
       shaftW: m.shaftW,
+      rightW: m.rightW,
       roofH: m.roofH,
       groundH: m.groundH,
       slabH: m.slabH,

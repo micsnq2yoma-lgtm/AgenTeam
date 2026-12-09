@@ -231,6 +231,57 @@ describe('TeamOffice', () => {
     }
   });
 
+  it('weights room widths by agent count and seats a 24-agent team in full without a +N badge', () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280);
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(680);
+    try {
+      const sized: Project[] = [
+        { id: 'big', name: 'big', path: '/work/big', displayName: '24 人团队', providerId: null, permissionMode: null },
+        { id: 'mid', name: 'mid', path: '/work/mid', displayName: '7 人团队', providerId: null, permissionMode: null },
+        { id: 'small', name: 'small', path: '/work/small', displayName: '2 人团队', providerId: null, permissionMode: null },
+      ];
+      store.sessions = sized.flatMap((project, index) =>
+        Array.from({ length: [24, 7, 2][index]! }, (_, person) =>
+          session(`${project.id}-s${person}`, project.path, `${project.displayName} 智能体 ${person + 1}`),
+        ),
+      );
+
+      render(<TeamOffice projects={sized} onOpenEmployee={vi.fn()} onHireEmployee={vi.fn()} />);
+
+      // All 24 agents of the big team are seated — the room is not capped at 16.
+      expect(document.querySelectorAll('[data-team-office-person^="session:big-"]')).toHaveLength(24);
+      expect(document.querySelectorAll('[data-team-office-person]')).toHaveLength(33);
+
+      const bigSignboard = document.querySelector('[data-team-office-signboard="big"]') as HTMLElement;
+      expect(bigSignboard).toHaveTextContent('24 人团队');
+      expect(bigSignboard.textContent).not.toContain('+');
+
+      const roomWidth = (id: string) =>
+        Number(document.querySelector(`[data-team-office-department="${id}"]`)?.getAttribute('data-team-office-zone-width'));
+      const roomCols = (id: string) =>
+        Number(document.querySelector(`[data-team-office-department="${id}"]`)?.getAttribute('data-team-office-zone-cols'));
+      expect(roomWidth('big')).toBeGreaterThan(roomWidth('mid'));
+      expect(roomWidth('mid')).toBeGreaterThan(roomWidth('small'));
+      expect(roomWidth('small')).toBeGreaterThanOrEqual(116);
+      expect(roomCols('big')).toBeGreaterThanOrEqual(5);
+      expect(roomCols('big')).toBeGreaterThan(roomCols('mid'));
+      expect(roomCols('small')).toBeLessThanOrEqual(3);
+
+      // Signboards and memory blackboards scale with their rooms and never overlap.
+      for (const project of sized) {
+        const sign = document.querySelector(`[data-team-office-signboard="${project.id}"]`) as HTMLElement;
+        const board = document.querySelector(`[data-team-office-blackboard="${project.id}"]`) as HTMLElement;
+        const signLeft = Number.parseFloat(sign.style.left);
+        const signWidth = Number.parseFloat(sign.style.width);
+        const boardLeft = Number.parseFloat(board.style.left);
+        expect(signLeft + signWidth).toBeLessThanOrEqual(boardLeft + 0.01);
+      }
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
+  });
+
   it('shows the Agent Overview heading and switches scene skin from the header popover', async () => {
     render(
       <ToastProvider>
