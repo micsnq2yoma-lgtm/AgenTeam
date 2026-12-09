@@ -223,6 +223,41 @@ describe('templateProvisioner', () => {
     expect(mocks.refreshSessions).toHaveBeenCalledTimes(1);
   });
 
+  it('rolls back the freshly created folder when project registration is rejected', async () => {
+    const template = BUILTIN_TEAM_TEMPLATES.find((item) => item.id === 'project-execution')!;
+    const destPath = '/Users/me/.agenteam/projects/项目执行团队';
+    const addProject = vi.fn(async (): Promise<Project> => {
+      throw new Error('Workspace name already exists: 项目执行团队');
+    });
+
+    await expect(provisionTeamFromTemplate({
+      template,
+      destPath,
+      displayName: '项目执行团队',
+      teamMd: '# TEAM.md',
+      soulMd: '# SOUL.md',
+      memoryMd: '# MEMORY.md',
+      members: [],
+      language: 'zh-CN',
+      addProject,
+    })).rejects.toThrow('already exists');
+
+    // The folder was created by this attempt, so a rejected registration must
+    // remove it — otherwise a retry allocates `-2` and duplicates the team.
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_prepare_team_folder', {
+      destPath,
+      adoptExisting: false,
+      assistantTemplateId: 'atmer',
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith('cmd_remove_bot_workspace', { workspacePath: destPath });
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'cmd_remove_bot_workspace')).toHaveLength(1);
+
+    // Nothing downstream of registration may run for a rejected team.
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.createEmployee).not.toHaveBeenCalled();
+    expect(mocks.refreshSessions).not.toHaveBeenCalled();
+  });
+
   it('builds valid managed-codex execution identity and permission when provisioning codex-sub employee session', async () => {
     const session = await provisionEmployeeSession({
       agentDir: '/Users/me/.agenteam/projects/CodexTeam',
