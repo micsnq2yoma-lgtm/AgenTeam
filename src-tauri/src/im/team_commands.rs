@@ -208,6 +208,8 @@ pub(super) fn resolve_team_menu_option<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::im::access;
+    use crate::im::config_store;
     use crate::im::types::{ImPlatform, ImSourceType};
 
     fn team(id: &str, name: &str, agent_id: &str) -> SwitchableProjectInfo {
