@@ -2705,7 +2705,9 @@
     },
     "errors": {
       "saveFailed": "Failed to save settings",
-      "testFailed": "Connectivity check failed"
+      "testFailed": "Connectivity check failed",
+      "openLoginFailed": "Could not open the sign-in window. Check the institution URL and try again.",
+      "openLoginInvalidUrl": "Invalid institution URL. Enter a full address starting with https://"
     }
   }
 }

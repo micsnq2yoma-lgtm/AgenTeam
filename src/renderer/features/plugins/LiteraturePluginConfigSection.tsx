@@ -18,6 +18,7 @@ import {
   saveLiteratureConfig,
   testLiteratureConnectivity,
 } from '@/api/literatureConfig';
+import { isTauriEnvironment } from '@/utils/browserMock';
 import {
   DEFAULT_LITERATURE_CONFIG,
   LITERATURE_CHANNEL_GROUPS,
@@ -27,6 +28,7 @@ import {
   type LiteratureChannelStatus,
   type LiteratureConfig,
   type LiteratureDiscipline,
+  type LiteratureInstitutionConfig,
 } from '../../../shared/literatureConfig';
 
 type ConfigTab = 'basic' | 'institution' | 'tdm';
@@ -36,6 +38,40 @@ const CARD = 'rounded-xl border border-[var(--line)] bg-[var(--paper-elevated)] 
 const INPUT =
   'h-9 w-full rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-subtle)] focus:border-[var(--focus-border)] focus:outline-none';
 const MONO_INPUT = `${INPUT} font-mono text-xs`;
+
+/** Parse an HTTP(S) URL, tolerating a missing scheme by defaulting to https. */
+function normalizeHttpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.hostname) return null;
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the URL opened by the institution sign-in button. An EZproxy prefix
+ * ending in `url=` gets Google Scholar appended, matching the documented
+ * EZproxy login form (`…/login?url=<target>`). Returns null when neither field
+ * yields a usable HTTP(S) URL so the caller can surface an error instead of
+ * silently doing nothing.
+ */
+export function resolveInstitutionLoginUrl(
+  institution: LiteratureInstitutionConfig | undefined,
+): string | null {
+  const rawTarget =
+    institution?.ezproxyPrefix?.trim() || institution?.openUrlResolver?.trim() || '';
+  const normalized = normalizeHttpUrl(rawTarget || 'https://scholar.google.com');
+  if (!normalized) return null;
+  return normalized.endsWith('url=')
+    ? `${normalized}${encodeURIComponent('https://scholar.google.com')}`
+    : normalized;
+}
 
 function buildDefaultChannelStatuses(config: LiteratureConfig): LiteratureChannelStatus[] {
   const hasInst = hasLiteratureInstitutionAccess(config);
@@ -161,18 +197,23 @@ export function LiteraturePluginConfigSection() {
   }, []);
 
   const handleOpenInstitutionLogin = useCallback(async () => {
-    const rawTarget =
-      config.institution?.ezproxyPrefix?.trim() ||
-      config.institution?.openUrlResolver?.trim() ||
-      'https://scholar.google.com';
-    const targetUrl = rawTarget.endsWith('url=') ? `${rawTarget}https://scholar.google.com` : rawTarget;
-    try {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('cmd_open_url', { url: targetUrl });
-    } catch {
-      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    const targetUrl = resolveInstitutionLoginUrl(config.institution);
+    if (!targetUrl) {
+      toast.error(t('literature.errors.openLoginInvalidUrl'));
+      return;
     }
-  }, [config.institution?.ezproxyPrefix, config.institution?.openUrlResolver]);
+    try {
+      if (isTauriEnvironment()) {
+        const { open } = await import('@tauri-apps/plugin-shell');
+        await open(targetUrl);
+      } else {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (error) {
+      console.error('[LiteraturePluginConfigSection] Failed to open sign-in URL:', error);
+      toast.error(t('literature.errors.openLoginFailed'));
+    }
+  }, [config.institution, t, toast]);
 
   if (loading) {
     return (

@@ -7,6 +7,16 @@ const mocks = vi.hoisted(() => ({
   testLiteratureConnectivity: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  shellOpen: vi.fn(),
+  tauri: false,
+}));
+
+vi.mock('@/utils/browserMock', () => ({
+  isTauriEnvironment: () => mocks.tauri,
+}));
+
+vi.mock('@tauri-apps/plugin-shell', () => ({
+  open: (...args: unknown[]) => mocks.shellOpen(...args),
 }));
 
 vi.mock('@/api/literatureConfig', () => ({
@@ -35,7 +45,7 @@ vi.mock('react-i18next', () => ({
         'literature.toggleSecret': '显示或隐藏密钥',
         'literature.status.oaReady': 'OA 免费通道已就绪',
         'literature.status.institutionConnected': '已连接机构权限',
-        'literature.tabs.ariaLabel': '学术文献配置分类',
+        'literature.tabs.ariaLabel': '论文下载器配置分类',
         'literature.tabs.basic': '基础与礼貌池',
         'literature.tabs.institution': '机构订阅',
         'literature.tabs.tdm': '出版商 TDM',
@@ -59,6 +69,8 @@ vi.mock('react-i18next', () => ({
         'literature.browserSession.ready': '已就绪',
         'literature.browserSession.idle': '未登录',
         'literature.browserSession.openLogin': '打开登录窗口',
+        'literature.errors.openLoginFailed': '无法打开登录窗口，请检查机构地址后重试',
+        'literature.errors.openLoginInvalidUrl': '机构地址无效，请填写以 https:// 开头的完整地址',
       };
       return map[key] ?? key;
     },
@@ -70,6 +82,7 @@ import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
 describe('LiteraturePluginConfigSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.tauri = false;
     mocks.fetchLiteratureConfig.mockResolvedValue({
       success: true,
       config: {
@@ -157,5 +170,62 @@ describe('LiteraturePluginConfigSection', () => {
       });
     });
     expect(mocks.toastSuccess).toHaveBeenCalledWith('配置已保存');
+  });
+
+  it('opens the institution sign-in URL through the shell plugin, defaulting to https', async () => {
+    mocks.tauri = true;
+    mocks.shellOpen.mockResolvedValue(undefined);
+    render(<LiteraturePluginConfigSection />);
+    await waitFor(() => {
+      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
+    fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
+      target: { value: 'ezproxy.fudan.edu.cn/login?url=' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
+
+    await waitFor(() => {
+      expect(mocks.shellOpen).toHaveBeenCalledWith(
+        `https://ezproxy.fudan.edu.cn/login?url=${encodeURIComponent('https://scholar.google.com')}`,
+      );
+    });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it('shows an error toast when the sign-in window cannot be opened', async () => {
+    mocks.tauri = true;
+    mocks.shellOpen.mockRejectedValue(new Error('no shell handler'));
+    render(<LiteraturePluginConfigSection />);
+    await waitFor(() => {
+      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
+    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith('无法打开登录窗口，请检查机构地址后重试');
+    });
+  });
+
+  it('rejects a non-HTTP(S) institution URL instead of silently doing nothing', async () => {
+    mocks.tauri = true;
+    render(<LiteraturePluginConfigSection />);
+    await waitFor(() => {
+      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
+    fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
+      target: { value: 'javascript:alert(1)' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '打开登录窗口' }));
+
+    await waitFor(() => {
+      expect(mocks.toastError).toHaveBeenCalledWith('机构地址无效，请填写以 https:// 开头的完整地址');
+    });
+    expect(mocks.shellOpen).not.toHaveBeenCalled();
   });
 });
