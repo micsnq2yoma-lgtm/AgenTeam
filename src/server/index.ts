@@ -11807,6 +11807,9 @@ description: >
           const result = await handleInboxDrain(
             body.messages as import('./inbox/types').PendingInboxMessage[],
             injector,
+            // Rotation advisory only fires at a real idle boundary; a busy
+            // runtime keeps accumulating work and never interrupts it.
+            { isSessionBusy: () => engine.isBusy() },
           );
           return jsonResponse(result, result.accepted ? 200 : 409);
         } catch (error) {
