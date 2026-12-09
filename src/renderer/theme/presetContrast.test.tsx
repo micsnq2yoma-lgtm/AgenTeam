@@ -107,6 +107,41 @@ describe('production Theme contrast', () => {
       }
     }
   });
+  it('keeps the dark-ink user bubble readable and distinct from chat surfaces in every theme and scheme', () => {
+    const mixSrgb = (first: string, second: string, firstWeight: number) => `#${[1, 3, 5].map(offset => Math.round(
+      Number.parseInt(first.slice(offset, offset + 2), 16) * firstWeight
+      + Number.parseInt(second.slice(offset, offset + 2), 16) * (1 - firstWeight),
+    ).toString(16).padStart(2, '0')).join('')}`;
+
+    for (const definition of themeRegistry.getAcceptedDefinitions()) {
+      for (const scheme of ['light', 'dark'] as const) {
+        const tokens = tokensFor(definition.stylesheetText, definition.id, scheme);
+        const ink = tokens.get('--ink')!;
+        const paper = tokens.get('--paper')!;
+        const paperElevated = tokens.get('--paper-elevated')!;
+        const paperInset = tokens.get('--paper-inset')!;
+        const label = `${definition.id}.${scheme} user-bubble`;
+
+        if (scheme === 'light') {
+          const bg = mixSrgb(ink, paper, 0.92);
+          const fg = paper;
+          const muted = mixSrgb(paper, ink, 0.74);
+          expect(contrast(fg, bg), `${label} primary`).toBeGreaterThanOrEqual(7);
+          expect(contrast(muted, bg), `${label} muted`).toBeGreaterThanOrEqual(4.5);
+          expect(luminance(bg), `${label} vs paper`).toBeLessThan(luminance(paper));
+          expect(luminance(bg), `${label} vs paper-inset`).toBeLessThan(luminance(paperInset));
+        } else {
+          const bg = mixSrgb(paperElevated, ink, 0.86);
+          const fg = ink;
+          const muted = mixSrgb(ink, paperElevated, 0.76);
+          expect(contrast(fg, bg), `${label} primary`).toBeGreaterThanOrEqual(7);
+          expect(contrast(muted, bg), `${label} muted`).toBeGreaterThanOrEqual(4.5);
+          expect(luminance(bg), `${label} vs paper`).toBeGreaterThan(luminance(paper));
+          expect(luminance(bg), `${label} vs paper-elevated`).toBeGreaterThan(luminance(paperElevated));
+        }
+      }
+    }
+  });
   it('keeps the global sidebar subtly deeper than page paper in every scheme', () => {
     for (const definition of themeRegistry.getAcceptedDefinitions()) {
       for (const scheme of ['light', 'dark'] as const) {

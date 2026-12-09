@@ -498,11 +498,11 @@ const Message = memo(function Message({
           {/* 用户与 AI 正文都由 Markdown 默认变体承载 16px/1.7；article 的
               text-base 只负责气泡内非 Markdown prose fallback。 */}
           <div className="group/user-actions flex w-fit max-w-[85%] flex-col items-end">
-            <article className="relative w-fit max-w-full rounded-2xl bg-[var(--message-user-bg)] p-4 text-base text-[var(--ink)] select-text">
+            <article className="user-message-bubble relative w-fit max-w-full rounded-2xl rounded-tr-sm p-4 text-base select-text">
               {/* System injection tag badge */}
               {systemTag && (
                 <div className="mb-2 -mt-0.5">
-                  <span className="inline-block rounded-md bg-[var(--accent-warm-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent-warm)]">
+                  <span className="inline-block rounded-md bg-[var(--user-bubble-accent-bg)] px-1.5 py-0.5 text-xs font-medium text-[var(--user-bubble-accent-ink)]">
                     {systemTag}
                   </span>
                 </div>
@@ -526,15 +526,15 @@ const Message = memo(function Message({
                     data-quoted-message-id={quotedMessage.messageId}
                     title={t('message.quote.jumpToSource')}
                     onClick={() => onJumpToMessage?.(quotedMessage.messageId)}
-                    className="mb-2 flex w-full cursor-pointer items-stretch gap-2 rounded-lg bg-[var(--paper-inset)]/70 px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--paper-inset)]"
+                    className="mb-2 flex w-full cursor-pointer items-stretch gap-2 rounded-lg bg-[var(--user-bubble-surface-subtle)] px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--user-bubble-surface-hover)]"
                   >
-                    <span className="w-0.5 shrink-0 rounded-full bg-[var(--accent)]/70" aria-hidden="true" />
+                    <span className="w-0.5 shrink-0 rounded-full bg-[var(--user-bubble-link)]" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium text-[var(--ink-muted)]">
+                      <span className="block truncate text-xs font-medium text-[var(--user-bubble-ink-muted)]">
                         {quoteAuthorLabel}
                       </span>
                       {quotePreviewText && (
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--ink-secondary)]">
+                        <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--user-bubble-ink-secondary)]">
                           {quotePreviewText}
                         </span>
                       )}
@@ -553,12 +553,13 @@ const Message = memo(function Message({
                     <AttachmentPreviewList
                       attachments={attachmentItems}
                       compact
+                      cardClassName="border-[var(--user-bubble-line)]"
                       onPreview={openPreview}
                     />
                   </div>
                 )}
                 {hasText && (
-                  <div className="user-message-content text-[var(--ink)]">
+                  <div className="user-message-content text-[var(--user-bubble-ink)]">
                     <Markdown preserveNewlines allowSetextHeadings={false}>{userContent}</Markdown>
                   </div>
                 )}
@@ -566,14 +567,14 @@ const Message = memo(function Message({
               {/* Expand button with gradient fade — gradient overlaps bottom of content */}
               {!userExpanded && userOverflows && (
                 <div className="relative z-10 -mx-4 -mb-4 -mt-14">
-                  <div className="pointer-events-none h-14 bg-gradient-to-t from-[var(--message-user-bg)] to-[var(--message-user-bg-a0)]" />
+                  <div className="pointer-events-none h-14 bg-gradient-to-t from-[var(--user-bubble-bg)] to-[var(--user-bubble-bg-a0)]" />
                   <button
                     type="button"
                     onClick={() => {
                       notifyRowLayoutChanged('user-message-expand');
                       setUserExpanded(true);
                     }}
-                    className="flex w-full items-center justify-center gap-1 rounded-b-2xl bg-[var(--message-user-bg)] py-1.5 text-sm font-medium text-[var(--ink-muted)] transition-colors hover:text-[var(--ink)]"
+                    className="flex w-full items-center justify-center gap-1 rounded-b-2xl bg-[var(--user-bubble-bg)] py-1.5 text-sm font-medium text-[var(--user-bubble-ink-muted)] transition-colors hover:text-[var(--user-bubble-ink)]"
                   >
                     <ChevronDownIcon className="size-3.5" />
                     {t('message.expand')}

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -54,6 +56,34 @@ describe('Message — user bubble spacing', () => {
     const content = container.querySelector('.user-message-content');
     expect(content).toBeInTheDocument();
     expect(content?.querySelector('p')).toHaveTextContent('你可以帮我写个 v3');
+  });
+
+  it('applies dark-ink bubble emphasis, directional corner, and matching collapse fade tokens', () => {
+    const { container } = render(
+      <Message message={userMsg('长消息内容')} initialUserCollapsed />,
+    );
+
+    const bubble = container.querySelector('article');
+    expect(bubble).toHaveClass('user-message-bubble', 'rounded-2xl', 'rounded-tr-sm');
+    expect(container.querySelector('.user-message-content')).toHaveClass('text-[var(--user-bubble-ink)]');
+
+    const expandButton = screen.getByRole('button', { name: '展开' });
+    expect(expandButton).toHaveClass(
+      'bg-[var(--user-bubble-bg)]',
+      'text-[var(--user-bubble-ink-muted)]',
+      'hover:text-[var(--user-bubble-ink)]',
+    );
+    const fadeOverlay = expandButton.previousElementSibling;
+    expect(fadeOverlay).toHaveClass(
+      'from-[var(--user-bubble-bg)]',
+      'to-[var(--user-bubble-bg-a0)]',
+    );
+
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    expect(indexCss).toMatch(/\.user-message-bubble\s*\{[\s\S]*?color-mix\(in srgb, var\(--ink\) 92%, var\(--paper\)\)/);
+    expect(indexCss).toMatch(/:is\(\.dark, html\[data-color-scheme='dark'\]\)\s*\.user-message-bubble\s*\{[\s\S]*?color-mix\(in srgb, var\(--paper-elevated\) 86%, var\(--ink\)\)/);
+    expect(indexCss).toMatch(/\.user-message-bubble\s+::selection\s*\{/);
+    expect(indexCss).toMatch(/\.user-message-bubble\s+\.user-message-content\s*\{[\s\S]*?--ink:\s*var\(--user-bubble-ink\)/);
   });
 
   it('scopes timestamp and action visibility to the local user bubble group', () => {
