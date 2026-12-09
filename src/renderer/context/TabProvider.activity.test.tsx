@@ -3729,4 +3729,143 @@ describe('TabProvider question receipts and Task history ownership', () => {
     unmount();
     await waitFor(() => expect(sseHarness.state.connected).toBe(false));
   });
+
+  it('preserves active assistant streaming when meeting agent-reply or user-message arrives via transcript-operation', async () => {
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    const sessionId = 'session-meeting';
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'running' });
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'asst-stream-1',
+          role: 'assistant',
+          content: 'Part 1',
+          timestamp: new Date(1000).toISOString(),
+          transcriptState: 'streaming',
+          turnId: 'turn-1',
+        },
+      },
+    });
+    expect(get().streamingMessage?.id).toBe('asst-stream-1');
+    expect(get().isLoading).toBe(true);
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'meeting-reply-1',
+          role: 'assistant',
+          content: 'Alice completed task',
+          timestamp: new Date(2000).toISOString(),
+          transcriptState: 'complete',
+          meetingMeta: {
+            kind: 'agent-reply',
+            speakerType: 'employee',
+            speakerName: 'Alice',
+            sourceSessionId: 'source-session-1',
+            eventId: 'ev-1',
+            status: 'ok',
+          },
+        },
+      },
+    });
+
+    expect(get().streamingMessage?.id).toBe('asst-stream-1');
+    expect(get().isLoading).toBe(true);
+    expect(get().historyMessages.map((m) => m.id)).toEqual(['meeting-reply-1']);
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'meeting-user-2',
+          role: 'user',
+          content: '@Bob please check',
+          timestamp: new Date(3000).toISOString(),
+          transcriptState: 'complete',
+          meetingMeta: {
+            kind: 'user-message',
+            clientRequestId: 'req-2',
+            dispatches: [],
+          },
+        },
+      },
+    });
+
+    expect(get().streamingMessage?.id).toBe('asst-stream-1');
+    expect(get().isLoading).toBe(true);
+    expect(get().historyMessages.map((m) => m.id)).toEqual([
+      'meeting-reply-1',
+      'meeting-user-2',
+    ]);
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'text-append',
+        messageId: 'asst-stream-1',
+        field: 'text',
+        offset: 6,
+        text: ' + Part 2',
+      },
+    });
+
+    expect(get().streamingMessage?.id).toBe('asst-stream-1');
+    expect(get().streamingMessage?.content).toBe('Part 1 + Part 2');
+  });
+
+  it('still archives previous streaming message when ordinary Chat message-create arrives without meetingMeta', async () => {
+    const { get } = capture();
+    await waitFor(() => expect(sseHarness.state.connected).toBe(true));
+    const sessionId = 'session-ordinary-chat';
+    await act(async () => {
+      await get().adoptMigratedSession(sessionId, { sidecarAlreadyMigrated: true });
+    });
+    emit('chat:init', { sessionId, transcriptFormat: 2, sessionState: 'running' });
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'chat-asst-1',
+          role: 'assistant',
+          content: 'Draft answer',
+          timestamp: new Date(1000).toISOString(),
+          transcriptState: 'streaming',
+          turnId: 'turn-chat-1',
+        },
+      },
+    });
+    expect(get().streamingMessage?.id).toBe('chat-asst-1');
+
+    emit('chat:transcript-operation', {
+      sessionId,
+      operation: {
+        kind: 'message-create',
+        message: {
+          id: 'chat-user-2',
+          role: 'user',
+          content: 'Next turn question',
+          timestamp: new Date(2000).toISOString(),
+          transcriptState: 'complete',
+        },
+      },
+    });
+
+    expect(get().streamingMessage).toBeNull();
+    expect(get().historyMessages.map((m) => m.id)).toEqual([
+      'chat-asst-1',
+      'chat-user-2',
+    ]);
+  });
 });
