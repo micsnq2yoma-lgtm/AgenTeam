@@ -3,6 +3,8 @@ import type { ManagedTaskKind } from './types/task';
 export const MANAGED_KIND_MEMORY_GARDENER = 'memory_gardener';
 export const MANAGED_KIND_MEMORY_MOLT = 'memory_molt';
 export const MANAGED_KIND_MEMORY_AUTO_UPDATE_BATCH = 'memory_auto_update_batch';
+/** Hidden synthetic Session that runs one lightweight memory-consolidation turn. */
+export const SYSTEM_MAINTENANCE_SESSION_KIND_MEMORY_AUTO_UPDATE = 'memory_auto_update';
 
 export const MANAGED_SCHEDULED_JOB_KINDS = [
   MANAGED_KIND_MEMORY_GARDENER,
@@ -12,11 +14,13 @@ export const MANAGED_SCHEDULED_JOB_KINDS = [
 
 export type SystemMaintenanceSessionKind =
   | typeof MANAGED_KIND_MEMORY_GARDENER
-  | typeof MANAGED_KIND_MEMORY_MOLT;
+  | typeof MANAGED_KIND_MEMORY_MOLT
+  | typeof SYSTEM_MAINTENANCE_SESSION_KIND_MEMORY_AUTO_UPDATE;
 
 export const SYSTEM_MAINTENANCE_SESSION_KINDS = [
   MANAGED_KIND_MEMORY_GARDENER,
   MANAGED_KIND_MEMORY_MOLT,
+  SYSTEM_MAINTENANCE_SESSION_KIND_MEMORY_AUTO_UPDATE,
 ] as const satisfies readonly SystemMaintenanceSessionKind[];
 
 const MANAGED_SCHEDULED_JOB_KIND_SET = new Set<string>(MANAGED_SCHEDULED_JOB_KINDS);

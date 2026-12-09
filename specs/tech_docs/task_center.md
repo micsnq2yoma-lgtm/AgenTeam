@@ -143,7 +143,7 @@ Drawer 的正文／评论阅读区独占评论导航滚动：通知定位、回�
 
 Gardener / Molt 的系统任务文本由 `memory_evolution` 生成。Scheduler 在 Task control guard 内、启动 timer 前通过 TaskStore 的 managed prompt 写入口收敛已有 `task.md`（仅 prompt，不改 Task row），覆盖 App 恢复、后续启动与 run-now 准入，失败沿既有调度错误路径处理，不执行旧文本。普通 Task 不参与；Task ID、运行配置、计划与历史不变。已安装的 Skill 通过现有 `SYSTEM_SKILLS_VERSION` 升级，启动同步先于 scheduler 恢复。
 
-memory update、memory evolution 写入带 `managedKind` 的隐藏 Task，由同一个 Task scheduler 执行。普通 Task Center 列表默认过滤 managed Task，但 Session/history/audit 保留。`memory_auto_update_batch` 是遍历多个候选存量 Session 的调度器，本身不拥有持久 Session binding：Task row 使用现有 schema 的非固定绑定形态 `runMode=new-session` 且不写 `preselectedSessionId`，但该 `managedKind` 明确绕过 Session Engine，不会为调度器新建 Session；实际运行时才在 queue authority 下逐个绑定存量 Session 并发送 Memory Update query。历史 single-session 行由配置 reconcile 原位归一。Memory Gardener / Molt 才是实际创建新 Session 执行 Skill 的独立 managed Task。
+memory update、memory evolution 写入带 `managedKind` 的隐藏 Task，由同一个 Task scheduler 执行。普通 Task Center 列表默认过滤 managed Task，但 Session/history/audit 保留。`memory_auto_update_batch` 是遍历多个候选存量 Session 的调度器，本身不拥有持久 Session binding：Task row 使用现有 schema 的非固定绑定形态 `runMode=new-session` 且不写 `preselectedSessionId`，该 `managedKind` 明确绕过 Session Engine，不会为调度器新建 Session。实际运行时它会为每个候选创建一个隐藏的轻量 maintenance Session，只注入源 Session 自上次成功更新后的有界 transcript 增量，不再 cold-resume 原长会话；成功覆盖时间和查询基线由 `memory-auto-update-ledger.json` 记录，避免重复扫描。历史 single-session 行由配置 reconcile 原位归一。Memory Gardener / Molt 才是实际创建新 Session 执行 Skill 的独立 managed Task。
 
 Agent heartbeat 当前不属于 managed Task：由 IM Agent lifecycle 启停专用 timer/wake loop，经 `resolve_agent_heartbeat_route` 选择 private target，再交给 Channel 的 HeartbeatRunner。不要将它与上述记忆维护的 Task 调度路径混同；参见 `im/config_store.rs`、`im/commands.rs` 与 [IM 架构](im_integration_architecture.md)。
 

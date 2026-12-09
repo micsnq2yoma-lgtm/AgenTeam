@@ -6,7 +6,7 @@ describe('buildProactiveAgentTogglePatch', () => {
     expect(buildProactiveAgentTogglePatch({ enabled: false }, true)).toMatchObject({
       enabled: true,
       heartbeat: { enabled: true, intervalMinutes: 240 },
-      memoryAutoUpdate: { enabled: true, intervalHours: 24, queryThreshold: 1 },
+      memoryAutoUpdate: { enabled: true, intervalHours: 24, queryThreshold: 5 },
       memoryEvolution: { enabled: true },
     });
   });

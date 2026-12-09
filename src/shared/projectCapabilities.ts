@@ -1,6 +1,7 @@
 import { isRequiredSystemSkill } from './systemSkills';
 import type { ProductSystemSkillRequirement } from './systemSkills';
 import type { SkillIntegrityIssue } from './skillIntegrity';
+import type { PluginPlatform } from './unifiedPlugin';
 
 export const PROJECT_CAPABILITY_SELECTION_VERSION = 1 as const;
 
@@ -43,6 +44,8 @@ export interface ProjectCapabilityCandidate {
   required: boolean;
   systemOwned: boolean;
   enabled: boolean;
+  /** Inline `platforms: [...]` from SKILL.md; undefined means every platform. */
+  platforms?: PluginPlatform[];
   /** SHA-256 of UTF-8 text with CRLF normalized to LF; not a resource byte hash. */
   contentSha256: string;
 }

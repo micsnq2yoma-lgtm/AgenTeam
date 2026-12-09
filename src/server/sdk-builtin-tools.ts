@@ -49,6 +49,19 @@ export const SDK_BUILTIN_TOOLS = [
   'ExitWorktree',
 ] as const;
 
+/**
+ * Project the catalog for the host platform. PowerShell is a Windows-only
+ * fallback (Git Bash missing); exposing it on macOS/Linux wastes tokens and
+ * contradicts the platform-filtered Plugin Hub view.
+ */
+export function sdkBuiltinToolsForPlatform(
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  return platform === 'win32'
+    ? [...SDK_BUILTIN_TOOLS]
+    : SDK_BUILTIN_TOOLS.filter((tool) => tool !== 'PowerShell');
+}
+
 export const SDK_EXCLUDED_BUILTIN_TOOLS = [
   'CronCreate',
   'CronDelete',

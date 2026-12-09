@@ -21,7 +21,7 @@ import { join, resolve } from 'path';
 import { createRequire } from 'module';
 import { query, getSessionMessages as sdkGetSessionMessages, forkSession as sdkForkSession, deleteSession as sdkDeleteSession, type Query, type SDKUserMessage, type AgentDefinition, type HookInput, type HookJSONOutput, type PreToolUseHookInput, type PostToolUseHookInput, type PermissionRequestHookInput, type SlashCommand as SdkSlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { isRetiredBundledMcpServer } from '../shared/mcpConfig';
-import { SDK_BUILTIN_TOOLS, SDK_RESERVED_MCP_NAMES } from './sdk-builtin-tools';
+import { SDK_RESERVED_MCP_NAMES, sdkBuiltinToolsForPlatform } from './sdk-builtin-tools';
 import type { CanUseTool, McpServerProvenance } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolPermissionHints } from '../shared/types/toolPermission';
 import { isContextInjectedSdkTool, toolPermissionGrantKey } from './utils/sdk-tool-permission';
@@ -39,14 +39,18 @@ import { buildMcpStdioLaunchConfig } from './utils/mcp-command';
 import { McpTemplateResolutionError, resolveRemoteMcpTransportConfig } from './session-core/mcp-template-resolution';
 import { getCrossPlatformEnv } from './utils/platform';
 import { ensureDirSync } from './utils/fs-utils';
+import { resolveAncestorClaudeMdExcludes } from './utils/claude-md-scope';
 import { getAgenTeamNpmGlobalBinDir, getAgenTeamNpmGlobalPrefix, scrubAgenTeamNpmPrefixEnv } from './utils/npm-prefix-env';
 import { buildSessionExecutablePath } from './utils/session-executable-path';
 import {
   applyContextWindowSuffixForContextLength,
   applyProviderContextWindowSuffix,
   lookupSnapshotModelContextLength,
+  lookupProviderModelAutoCompactWindow,
+  lookupProviderModelCapability,
   lookupProviderModelContextLength,
   modelSupportsModality,
+  resolveCostAwareCompactWindow,
   snapshotProviderModelContextLengths,
   type ModelContextLengthSnapshot,
 } from './utils/model-capabilities';
@@ -2528,8 +2532,10 @@ async function broadcastBuiltinContextUsage(): Promise<void> {
   // 持久化盖错头。`turnState.latestMainAssistantUsage` 在函数入口同步读，已经天然是快照。
   const occupiedFromPerCall = resolveContextOccupancyTokens(turnState.latestMainAssistantUsage);
   const currentProviderId = getSessionProviderId() ?? SUBSCRIPTION_PROVIDER_ID;
+  // Same effective window the SDK subprocess receives: large catalog windows
+  // are soft-capped to 200K, while manual/explicit and smaller windows stay.
   const providerScopedLookup = (model?: string | null) =>
-    lookupProviderModelContextLength(model, currentProviderId);
+    lookupProviderModelAutoCompactWindow(model, currentProviderId);
   const snapshotModel = chooseBuiltinContextUsageModel({
     sdkResultModel: turnState.currentTurnUsage.model,
     configuredModel: configState.currentModel,
@@ -3693,11 +3699,11 @@ export async function setSessionModel(model: string, opts?: { imConfigSync?: boo
   // model's real window. Same rationale as the `provider` reason in
   // `setSessionProviderEnv` — env-baked knobs need a respawn.
   const providerId = getSessionProviderId() ?? SUBSCRIPTION_PROVIDER_ID;
-  const oldCtx = lookupProviderModelContextLength(oldModel, providerId);
-  const newCtx = lookupProviderModelContextLength(model, providerId);
+  const oldCtx = lookupProviderModelAutoCompactWindow(oldModel, providerId);
+  const newCtx = lookupProviderModelAutoCompactWindow(model, providerId);
   if (oldCtx !== newCtx) {
     if (lifecycleState.query) {
-      console.log(`[agent] model window changed (${oldCtx ?? 'SDK-default'} → ${newCtx ?? 'SDK-default'}) → schedule deferred restart to reinject CLAUDE_CODE_AUTO_COMPACT_WINDOW`);
+      console.log(`[agent] auto-compact window changed (${oldCtx ?? 'SDK-default'} → ${newCtx ?? 'SDK-default'}) → schedule deferred restart to reinject CLAUDE_CODE_AUTO_COMPACT_WINDOW`);
       scheduleDeferredRestart('model-window');
     }
   }
@@ -6673,9 +6679,28 @@ export function buildClaudeSessionEnv(
     else env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = '';
   }
   const modelContextLength = resolveContextLength(resolvedModel);
-  if (modelContextLength && modelContextLength > 0) {
-    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(modelContextLength);
-    console.log(`[env] CLAUDE_CODE_AUTO_COMPACT_WINDOW=${modelContextLength} (model=${resolvedModel ?? '(unknown)'})`);
+  // Bound policies and launch snapshots do not expose a declaring layer; treat
+  // them as catalog values so a large host-approved window still gets the soft
+  // cap. Provider-scoped lookups keep user-declared (`custom`) windows intact.
+  const modelCapability = boundModelPolicy && resolvedModel === boundModelPolicy.id
+    ? undefined
+    : opts?.contextWindowSnapshot
+      ? undefined
+      : lookupProviderModelCapability(resolvedModel, effectiveProviderId);
+  const inheritedCompactWindow = Number(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  const compactWindow = resolveCostAwareCompactWindow({
+    contextLength: modelContextLength,
+    contextLengthSource: modelCapability?.contextLengthSource ?? modelCapability?.source,
+    contextLengthExplicit: modelCapability?.contextLengthExplicit === true,
+    explicitEnvWindow: Number.isFinite(inheritedCompactWindow) ? inheritedCompactWindow : undefined,
+  });
+  if (compactWindow && compactWindow > 0) {
+    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(compactWindow);
+    const softCapped = typeof modelContextLength === 'number'
+      && modelContextLength > compactWindow;
+    console.log(
+      `[env] CLAUDE_CODE_AUTO_COMPACT_WINDOW=${compactWindow} (model=${resolvedModel ?? '(unknown)'}, context=${modelContextLength ?? 'unknown'}${softCapped ? ', cost-aware soft cap' : ''})`,
+    );
   } else {
     // Unknown / custom / missing-contextLength: clear any inherited value so
     // SDK's built-in default (MODEL_CONTEXT_WINDOW_DEFAULT=200K) applies,
@@ -11703,6 +11728,9 @@ async function startStreamingSession(preWarm = false): Promise<void> {
     const soulHomeDir = teamPaths?.soulHomeDir || agentDir || undefined;
     const executionCwd = teamPaths?.executionCwd || agentDir;
     const additionalReadWriteDirs = teamPaths?.additionalReadWriteDirs ?? [];
+    // Managed projects live under ~/.agenteam/projects; the SDK's upward
+    // CLAUDE.md walk must not inherit the assistant workspace's own file.
+    const claudeMdExcludes = resolveAncestorClaudeMdExcludes(executionCwd);
     const builtinLayeredSoulSupplement = soulHomeDir
       ? resolveNativeClaudeLayeredSoulInstructions(soulHomeDir, {
           executionCwd: executionCwd ?? undefined,
@@ -11747,6 +11775,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       // Skills. Disk projection remains the compatibility bridge for Commands.
       skills: [...new Set(enabledSkillAllowlist)].sort(),
       settings: {
+        ...(claudeMdExcludes.length > 0 ? { claudeMdExcludes } : {}),
         cleanupPeriodDays: claudeTranscriptCleanupPeriodDays,
         // AgenTeam does not expose Anthropic feedback submission. Keep the
         // upstream draft feature off explicitly instead of inheriting a CLI
@@ -11859,7 +11888,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       mcpServers: sdkMcpServersInitial,
       // Product visibility boundary. Permission policy remains separately
       // owned by allowedTools/disallowedTools/canUseTool/Hooks below.
-      tools: [...SDK_BUILTIN_TOOLS],
+      tools: sdkBuiltinToolsForPlatform(),
       // PRD 0.2.17 — Claude plugin injection. SDK accepts
       // `plugins: [{ type: 'local', path }]`; it then scans each path for
       // .claude-plugin/plugin.json and wires up the contained

@@ -16,6 +16,7 @@ function candidate(
   kind: 'skill' | 'command',
   canonicalName: string,
   enabled: boolean,
+  platforms?: ProjectCapabilityCandidate['platforms'],
 ): ProjectCapabilityCandidate {
   const [source, , ...sourceParts] = id.split(':');
   return {
@@ -30,6 +31,7 @@ function candidate(
     required: false,
     systemOwned: source === 'global',
     enabled,
+    ...(platforms ? { platforms } : {}),
     contentSha256: `${id}-sha`,
   };
 }
@@ -59,6 +61,32 @@ describe('builtin project capability admission', () => {
       .toEqual(['frontend', 'plugin-a:one']);
     expect(buildBuiltinSkillAllowlist(snapshot(), ['plugin-a:one'], ['frontend']))
       .toEqual(['plugin-a:one']);
+  });
+
+  it('drops platform-restricted Skills for the runtime platform but keeps required Skills', () => {
+    const universal = candidate('project:skill:universal', 'skill', 'universal', true);
+    const darwinOnly = candidate(
+      'project:skill:apple-notes', 'skill', 'apple-notes', true, ['darwin'],
+    );
+    const win32Only = candidate(
+      'project:skill:windows-shell', 'skill', 'windows-shell', true, ['win32'],
+    );
+    const requiredDarwin = {
+      ...candidate('global:skill:agenteam-required', 'skill', 'agenteam-required', true, ['darwin']),
+      required: true,
+    };
+    const platformSnapshot: EffectiveProjectCapabilitySnapshot = {
+      ...snapshot(),
+      candidates: [universal, darwinOnly, win32Only, requiredDarwin],
+      enabledSkills: [universal, darwinOnly, win32Only, requiredDarwin],
+    };
+
+    expect(buildBuiltinSkillAllowlist(platformSnapshot, ['plugin-a:one'], [], 'linux'))
+      .toEqual(['agenteam-required', 'plugin-a:one', 'universal']);
+    expect(buildBuiltinSkillAllowlist(platformSnapshot, [], [], 'darwin'))
+      .toEqual(['agenteam-required', 'apple-notes', 'universal']);
+    expect(buildBuiltinSkillAllowlist(platformSnapshot, [], [], 'win32'))
+      .toEqual(['agenteam-required', 'universal', 'windows-shell']);
   });
 
   it('keeps SDK-compatible historical Skill names and plugin-qualified names', () => {

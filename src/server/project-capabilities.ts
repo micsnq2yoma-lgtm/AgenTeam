@@ -31,6 +31,7 @@ import {
   slashCommandNameFromSourceLocalId,
 } from '../shared/slashCommands';
 import { isRequiredSystemSkill } from '../shared/systemSkills';
+import { parseSkillPlatformsFromContent } from '../shared/unifiedPlugin';
 import { workspacePathsEqual } from '../shared/workspacePath';
 import {
   createGlobalSkillInventorySnapshot,
@@ -119,6 +120,7 @@ function candidate(params: {
   /** Precomputed normalized hash from the file-content cache, when available. */
   sha256?: string;
   author?: string;
+  platforms?: ProjectCapabilityCandidate['platforms'];
 }): Omit<ProjectCapabilityCandidate, 'enabled'> {
   const sourceLocalId = normalizeCapabilitySourceLocalId(params.sourceLocalId, params.kind);
   // Required is a runtime-name policy, not a provenance/authenticity check.
@@ -136,6 +138,7 @@ function candidate(params: {
     description: params.description,
     path: params.path,
     ...(params.author ? { author: params.author } : {}),
+    ...(params.platforms ? { platforms: params.platforms } : {}),
     required,
     systemOwned: params.source === 'global' && required,
     contentSha256: params.sha256 ?? contentSha256(params.content),
@@ -201,6 +204,7 @@ function scanSkills(params: {
         content,
         sha256: cached.sha256,
         author: parsed.frontmatter.author,
+        platforms: parseSkillPlatformsFromContent(content),
       }));
       params.projectWinnerSlots?.add(projectSlot);
     } catch (error) {
@@ -402,6 +406,7 @@ export function resolveEffectiveProjectCapabilities(
             content: item.content,
             sha256: item.contentSha256,
             author: item.author,
+            platforms: item.platforms,
           })];
         } catch (error) {
           console.warn(

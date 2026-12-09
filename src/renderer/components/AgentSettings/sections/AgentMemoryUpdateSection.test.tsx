@@ -26,25 +26,25 @@ describe('AgentMemoryUpdateSection threshold', () => {
     vi.mocked(patchAgentConfig).mockResolvedValue(undefined);
   });
 
-  it('shows one new query for an older config without a saved threshold', () => {
+  it('shows the minimum five queries for an older config without a saved threshold', () => {
     renderSection({ enabled: true } as MemoryAutoUpdateConfig);
     fireEvent.click(screen.getByRole('button', { name: '更多设置' }));
 
-    expect(screen.getByRole('spinbutton')).toHaveValue(1);
-    expect(screen.getByRole('spinbutton')).toHaveAttribute('min', '1');
+    expect(screen.getByRole('spinbutton')).toHaveValue(5);
+    expect(screen.getByRole('spinbutton')).toHaveAttribute('min', '5');
     expect(patchAgentConfig).not.toHaveBeenCalled();
   });
 
-  it('enables memory updates with threshold one and the existing 24-hour interval', async () => {
+  it('enables memory updates with threshold five and the existing 24-hour interval', async () => {
     renderSection();
     fireEvent.click(screen.getByRole('switch'));
 
     await waitFor(() => expect(patchAgentConfig).toHaveBeenCalledWith('agent-memory', {
-      memoryAutoUpdate: expect.objectContaining({ enabled: true, queryThreshold: 1, intervalHours: 24 }),
+      memoryAutoUpdate: expect.objectContaining({ enabled: true, queryThreshold: 5, intervalHours: 24 }),
     }, { memoryAutoUpdateReconcileFailure: 'throw' }));
   });
 
-  it.each([3, 9])('preserves a saved threshold of %i when changing another setting', async (queryThreshold) => {
+  it.each([5, 9])('preserves a saved threshold of %i when changing another setting', async (queryThreshold) => {
     renderSection({ ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG, queryThreshold });
     fireEvent.click(screen.getByRole('button', { name: '更多设置' }));
     expect(screen.getByRole('spinbutton')).toHaveValue(queryThreshold);
@@ -56,16 +56,18 @@ describe('AgentMemoryUpdateSection threshold', () => {
     }, { memoryAutoUpdateReconcileFailure: 'throw' }));
   });
 
-  it('allows saving one new query while rejecting zero', async () => {
-    renderSection({ ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG, queryThreshold: 3 });
+  it('allows saving five new queries while rejecting below the minimum', async () => {
+    renderSection({ ...DEFAULT_MEMORY_AUTO_UPDATE_CONFIG, queryThreshold: 5 });
     fireEvent.click(screen.getByRole('button', { name: '更多设置' }));
     const threshold = screen.getByRole('spinbutton');
-    fireEvent.change(threshold, { target: { value: '0' } });
-    expect(patchAgentConfig).not.toHaveBeenCalled();
+    for (const rejected of ['0', '4']) {
+      fireEvent.change(threshold, { target: { value: rejected } });
+      expect(patchAgentConfig).not.toHaveBeenCalled();
+    }
 
-    fireEvent.change(threshold, { target: { value: '1' } });
+    fireEvent.change(threshold, { target: { value: '6' } });
     await waitFor(() => expect(patchAgentConfig).toHaveBeenCalledWith('agent-memory', {
-      memoryAutoUpdate: expect.objectContaining({ queryThreshold: 1, intervalHours: 24 }),
+      memoryAutoUpdate: expect.objectContaining({ queryThreshold: 6, intervalHours: 24 }),
     }, { memoryAutoUpdateReconcileFailure: 'throw' }));
   });
 });

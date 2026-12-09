@@ -8,6 +8,7 @@ const CODEX_SUBSCRIPTION_PROVIDER_ID: &str = "codex-sub";
 const SYSTEM_MAINTENANCE_SESSION_KINDS: &[&str] = &[
     crate::task::MANAGED_KIND_MEMORY_GARDENER,
     crate::task::MANAGED_KIND_MEMORY_MOLT,
+    "memory_auto_update",
 ];
 
 pub fn is_prepared_session(session: &Value) -> bool {
@@ -352,6 +353,14 @@ mod tests {
                 "id": "maintenance",
                 "origin": { "kind": "automation", "surface": "cron" },
                 "systemMaintenanceKind": "memory_molt"
+            }),
+            temp.path(),
+        ));
+        assert!(!is_history_visible_session(
+            &json!({
+                "id": "maintenance-auto-update",
+                "origin": { "kind": "automation", "surface": "memory_update" },
+                "systemMaintenanceKind": "memory_auto_update"
             }),
             temp.path(),
         ));

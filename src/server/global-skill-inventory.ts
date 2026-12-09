@@ -18,6 +18,7 @@ import {
 } from '../shared/skillIntegrity';
 import { parseFullSkillContent, parseSkillFrontmatter } from '../shared/slashCommands';
 import { isRequiredSystemSkill, REQUIRED_SYSTEM_SKILLS } from '../shared/systemSkills';
+import { parseSkillPlatformsFromContent, type PluginPlatform } from '../shared/unifiedPlugin';
 import { isCliToolRegistryEnabled, loadConfig } from './utils/admin-config';
 import { readTextFileCached } from './utils/fs-content-cache';
 import { elapsedMs, emitPerfTrace, nowMs } from './utils/perf-trace';
@@ -34,6 +35,7 @@ export interface GlobalSkillInventoryEntry {
   name: string;
   description: string;
   author?: string;
+  platforms?: PluginPlatform[];
   required: boolean;
   enabledForProjection: boolean;
 }
@@ -270,6 +272,7 @@ export function createGlobalSkillInventorySnapshot(
     if (classification.disposition === 'blocked' || !parsed) continue;
 
     const name = parsed.frontmatter.name?.trim() || folderName;
+    const platforms = parseSkillPlatformsFromContent(content);
     entries.push(Object.freeze({
       folderName,
       skillPath,
@@ -278,6 +281,7 @@ export function createGlobalSkillInventorySnapshot(
       name,
       description: parsed.frontmatter.description?.trim() || '',
       ...(parsed.frontmatter.author ? { author: parsed.frontmatter.author } : {}),
+      ...(platforms ? { platforms } : {}),
       required: isRequiredSystemSkill(folderName),
       enabledForProjection: (
         (isRequiredSystemSkill(folderName) || !disabledSkillNames.has(folderName))

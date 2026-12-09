@@ -123,6 +123,12 @@ export interface ModelCapability {
   contextLengthSource?: ModelCapabilitySource;
   /** Prompt cap when tighter than the context window (models.dev `limit.input`). */
   maxInputTokens?: number;
+  /**
+   * `contextLength` was authored by the user/provider row (manual config or
+   * `presetSettings.contextLength`), not discovered metadata. Explicit windows
+   * opt out of the cost-aware auto-compact soft cap.
+   */
+  contextLengthExplicit?: boolean;
   maxOutputTokens?: number;
   /**
    * Input modalities the model accepts. Currently consumed by the
@@ -252,7 +258,11 @@ function readLiteLLMModalityEvidence(
 }
 
 /** Best-effort extract {contextLength, maxOutputTokens, inputModalities} from a JSON-ish model entry. */
-function readCapability(entry: unknown, source: ModelCapabilitySource): ModelCapability | null {
+function readCapability(
+  entry: unknown,
+  source: ModelCapabilitySource,
+  explicitContextLength = false,
+): ModelCapability | null {
   if (!entry || typeof entry !== 'object') return null;
   const e = entry as Record<string, unknown>;
   const ctx = coercePositiveFinite(e.contextLength);
@@ -262,6 +272,7 @@ function readCapability(entry: unknown, source: ModelCapabilitySource): ModelCap
   return {
     contextLength: ctx,
     ...(ctx ? { contextLengthSource: source } : {}),
+    ...(ctx && explicitContextLength ? { contextLengthExplicit: true } : {}),
     maxOutputTokens: out,
     inputModalities: mods,
     inputModalitySupport: mods ? completeModalityEvidence(mods, source) : undefined,
@@ -303,10 +314,14 @@ function mergeCapability(existing: ModelCapability | undefined, cap: ModelCapabi
   const contextLengthSource = existing.contextLength !== undefined
     ? existing.contextLengthSource ?? existing.source
     : cap.contextLength !== undefined ? cap.contextLengthSource ?? cap.source : undefined;
+  const contextLengthExplicit = existing.contextLength !== undefined
+    ? existing.contextLengthExplicit
+    : cap.contextLength !== undefined ? cap.contextLengthExplicit : undefined;
   const maxInputTokens = existing.maxInputTokens ?? cap.maxInputTokens;
   return {
     contextLength: existing.contextLength ?? cap.contextLength,
     ...(contextLengthSource ? { contextLengthSource } : {}),
+    ...(contextLengthExplicit ? { contextLengthExplicit: true } : {}),
     ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
     maxOutputTokens: existing.maxOutputTokens ?? cap.maxOutputTokens,
     inputModalities: existing.inputModalities ?? cap.inputModalities,
@@ -342,6 +357,52 @@ export function effectiveContextWindow(cap: ModelCapability | undefined): number
   return source === 'custom' || source === 'discovered' ? contextLength : maxInputTokens;
 }
 
+/** Cost-aware soft cap for very large windows: 1M models otherwise compact at 900K. */
+export const COST_AWARE_COMPACT_SOFT_CAP_THRESHOLD = 500_000;
+export const COST_AWARE_COMPACT_SOFT_CAP_WINDOW = 200_000;
+
+/**
+ * Pick the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` value without changing the model's
+ * real window or its `[1m]` SDK ingress suffix.
+ *
+ * Large catalog windows (>=500K) default to a 200K soft cap: the SDK otherwise
+ * compacts near 90% of the full window, which makes every compaction read and
+ * rewrite hundreds of thousands of tokens. A user-declared `contextLength`
+ * (`contextLengthSource: 'custom'`) and an explicit inherited
+ * `CLAUDE_CODE_AUTO_COMPACT_WINDOW` both opt out; smaller/unknown windows are
+ * unchanged.
+ */
+export function resolveCostAwareCompactWindow(input: {
+  contextLength: number | undefined;
+  contextLengthSource?: ModelCapabilitySource;
+  contextLengthExplicit?: boolean;
+  explicitEnvWindow?: number;
+}): number | undefined {
+  if (input.explicitEnvWindow && input.explicitEnvWindow > 0) return input.explicitEnvWindow;
+  const contextLength = input.contextLength;
+  if (typeof contextLength !== 'number' || contextLength <= 0) return contextLength;
+  if (input.contextLengthExplicit === true) return contextLength;
+  if (input.contextLengthExplicit === undefined && input.contextLengthSource === 'custom') {
+    return contextLength;
+  }
+  return contextLength >= COST_AWARE_COMPACT_SOFT_CAP_THRESHOLD
+    ? COST_AWARE_COMPACT_SOFT_CAP_WINDOW
+    : contextLength;
+}
+
+/** Provider-scoped effective auto-compact window (no host env override). */
+export function lookupProviderModelAutoCompactWindow(
+  modelId: string | undefined | null,
+  providerId: string | undefined | null,
+): number | undefined {
+  const capability = lookupProviderModelCapability(modelId, providerId);
+  return resolveCostAwareCompactWindow({
+    contextLength: effectiveContextWindow(capability),
+    contextLengthSource: capability?.contextLengthSource ?? capability?.source,
+    contextLengthExplicit: capability?.contextLengthExplicit === true,
+  });
+}
+
 /** Project a models.dev match onto the capability shape. */
 function capabilityFromModelsDev(entry: ModelsDevLookup | undefined): ModelCapability | undefined {
   if (!entry) return undefined;
@@ -368,10 +429,28 @@ function capabilityFromModelsDev(entry: ModelsDevLookup | undefined): ModelCapab
   };
 }
 
+/**
+ * `presetCustomModels` rows are user config, but rows produced by the
+ * "discover models" flow carry `source: 'discovered'` and represent catalog
+ * metadata, not a manual large-window opt-in. `presetSettings.contextLength`
+ * is the explicit per-model editor and always counts as manual.
+ */
+function isExplicitUserContextLength(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  const e = entry as Record<string, unknown>;
+  const presetSettings = e.presetSettings;
+  if (presetSettings && typeof presetSettings === 'object'
+    && coercePositiveFinite((presetSettings as Record<string, unknown>).contextLength) !== undefined) {
+    return true;
+  }
+  return e.source !== 'discovered';
+}
+
 function ingestProviderList(
   providers: unknown,
   map: Map<string, ModelCapability>,
   source: ModelCapabilitySource,
+  explicitContextLength: boolean | ((entry: unknown) => boolean) = false,
 ): void {
   if (!Array.isArray(providers)) return;
   for (const p of providers) {
@@ -388,7 +467,10 @@ function ingestProviderList(
       // (mergeCapabilityInto) determine priority; see module header.
       const mid = stripModelSuffix(rawMid);
       if (!mid) continue;
-      const cap = readCapability(m, source);
+      const explicit = typeof explicitContextLength === 'function'
+        ? explicitContextLength(m)
+        : explicitContextLength;
+      const cap = readCapability(m, source, explicit);
       if (cap) mergeCapabilityInto(map, mid, cap);
     }
   }
@@ -723,7 +805,12 @@ function buildRegistry(): CapabilityRegistry {
 
   // 1) Custom providers from ~/.agenteam/providers/*.json — disk-first override.
   if (home) {
-    ingestProviderList(loadCustomProvidersFromDisk(home), map, 'custom');
+    ingestProviderList(
+      loadCustomProvidersFromDisk(home),
+      map,
+      'custom',
+      isExplicitUserContextLength,
+    );
   }
 
   // 2) Discovered models stored on preset providers (config.presetCustomModels).
@@ -740,7 +827,7 @@ function buildRegistry(): CapabilityRegistry {
           if (typeof rawMid !== 'string' || !rawMid) continue;
           const mid = stripModelSuffix(rawMid); // bare-keyed (#338)
           if (!mid) continue;
-          const cap = readCapability(m, 'discovered');
+          const cap = readCapability(m, 'discovered', isExplicitUserContextLength(m));
           if (cap) mergeCapabilityInto(map, mid, cap);
         }
       }
@@ -817,6 +904,16 @@ export function lookupProviderModelContextLength(
   return snapshotProviderModelContextLengths([bare], providerId).get(bare);
 }
 
+/** Provider-scoped capability, including which layer declared `contextLength`. */
+export function lookupProviderModelCapability(
+  modelId: string | undefined | null,
+  providerId: string | undefined | null,
+): ModelCapability | undefined {
+  const bare = stripModelSuffix(modelId);
+  if (!bare) return undefined;
+  return snapshotProviderModelCapabilities([bare], providerId).get(bare);
+}
+
 export type ModelContextLengthSnapshot = ReadonlyMap<string, number | undefined>;
 
 /**
@@ -861,16 +958,26 @@ function snapshotProviderModelCapabilities(
   const discovered = presetCustomModels && typeof presetCustomModels === 'object'
     ? (presetCustomModels as Record<string, unknown>)[providerId]
     : undefined;
-  if (Array.isArray(discovered)) {
-    providerCandidates.push({ id: providerId, models: discovered });
-  }
+  const discoveredList = Array.isArray(discovered)
+    ? { id: providerId, models: discovered }
+    : undefined;
+  if (discoveredList) providerCandidates.push(discoveredList);
 
   const preset = (PRESET_PROVIDERS as unknown as Array<Record<string, unknown>>)
     .find(p => p.id === providerId);
   if (preset) providerCandidates.push(preset);
 
   const providerMap = new Map<string, ModelCapability>();
-  ingestProviderList(providerCandidates, providerMap, custom ? 'custom' : 'discovered');
+  const providerSource = custom ? 'custom' : 'discovered';
+  // Keep the historical source labels but carry provenance separately: user
+  // rows (custom provider files, manual presetCustomModels entries, the
+  // per-model contextLength editor) opt out of the soft cap; bundled presets
+  // and discovery metadata do not.
+  if (custom) ingestProviderList([custom], providerMap, providerSource, isExplicitUserContextLength);
+  if (discoveredList) {
+    ingestProviderList([discoveredList], providerMap, providerSource, isExplicitUserContextLength);
+  }
+  if (preset) ingestProviderList([preset], providerMap, providerSource, false);
   const flatRegistry = buildRegistry();
   for (const bare of bareModelIds) {
     const providerOwnsModel = providerListContainsModel(providerCandidates, bare);
