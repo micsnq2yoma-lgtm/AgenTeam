@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2497,6 +2499,39 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 
     fireEvent.click(settingsBtn);
     expect(onOpenSettings).toHaveBeenLastCalledWith();
+  });
+
+  it('marks the footer plugins pill active on capabilities view and aligns warm-paper pill styling across all three footer buttons', () => {
+    window.localStorage.setItem('agenteam:global-sidebar-v2', JSON.stringify({
+      manualMode: 'expanded',
+      width: 260,
+      expandedWorkspaces: {},
+      archivedExpanded: false,
+      sessionView: 'all',
+    }));
+    const capabilitiesTab: Tab = { id: 'cap-tab', view: 'capabilities', title: 'Plugins' };
+    renderSidebar({ tabs: [capabilitiesTab], activeTab: capabilitiesTab });
+
+    const footer = document.querySelector('[data-global-sidebar-footer-actions]') as HTMLElement;
+    const accountBtn = footer.querySelector('[data-global-account-trigger]') as HTMLElement;
+    const pluginsBtn = footer.querySelector('[data-global-sidebar-plugins-trigger]') as HTMLElement;
+    const settingsBtn = footer.querySelector('[data-global-sidebar-settings-trigger]') as HTMLElement;
+
+    expect(pluginsBtn).toHaveAttribute('aria-current', 'page');
+    expect(pluginsBtn).toHaveAttribute('data-island-active', 'true');
+    expect(settingsBtn).not.toHaveAttribute('data-island-active');
+    for (const btn of [accountBtn, pluginsBtn, settingsBtn]) {
+      expect(btn).toHaveClass('h-[34px]', 'rounded-full');
+    }
+
+    const indexCss = readFileSync(resolve(process.cwd(), 'src/renderer/index.css'), 'utf8');
+    const islandCssStart = indexCss.indexOf('.sidebar-dynamic-island {');
+    const islandCss = islandCssStart >= 0 ? indexCss.slice(islandCssStart) : '';
+    expect(islandCss).toContain('--sidebar-footer-ctrl-bg:');
+    expect(islandCss).toContain('--sidebar-footer-hover-bg:');
+    expect(islandCss).toContain('--sidebar-footer-active-bg:');
+    expect(islandCss).toContain("html[data-color-scheme='dark'] .sidebar-dynamic-island");
+    expect(islandCss).not.toContain('--button-dark-bg');
   });
 
   it('keeps rail footer buttons stacked vertically without expanded toolbar framing', () => {

@@ -1690,16 +1690,38 @@ code {
    Global Sidebar Footer · Flush Controls (Account Scroll + Expanded Plugins)
    ========================================================================== */
 .sidebar-dynamic-island {
+  --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-inset) 76%, var(--paper-elevated));
+  --sidebar-footer-ctrl-border: color-mix(in srgb, var(--line) 90%, transparent);
+  --sidebar-footer-hover-bg: color-mix(in srgb, var(--accent) 4%, var(--paper-elevated));
+  --sidebar-footer-hover-border: color-mix(in srgb, var(--accent) 24%, var(--line-strong));
+  --sidebar-footer-hover-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 6%, transparent);
+  --sidebar-footer-active-bg: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
+  --sidebar-footer-active-border: color-mix(in srgb, var(--accent) 38%, var(--line-strong));
+  --sidebar-footer-active-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 12%, transparent);
   background: transparent;
   border: none;
   box-shadow: none;
 }
 
+html[data-color-scheme='dark'] .sidebar-dynamic-island {
+  --sidebar-footer-ctrl-bg: color-mix(in srgb, var(--paper-elevated) 78%, var(--paper));
+  --sidebar-footer-ctrl-border: color-mix(in srgb, var(--line) 95%, transparent);
+  --sidebar-footer-hover-bg: color-mix(in srgb, var(--accent) 8%, var(--paper-elevated));
+  --sidebar-footer-hover-border: color-mix(in srgb, var(--accent) 28%, var(--line-strong));
+  --sidebar-footer-hover-shadow: 0 2px 8px color-mix(in srgb, var(--paper-inset) 70%, transparent);
+  --sidebar-footer-active-bg: color-mix(in srgb, var(--accent) 14%, var(--paper-elevated));
+  --sidebar-footer-active-border: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  --sidebar-footer-active-shadow: 0 2px 10px color-mix(in srgb, var(--paper-inset) 80%, transparent);
+}
+
 .sidebar-island-account {
-  background: var(--paper-inset);
+  background: var(--sidebar-footer-ctrl-bg);
+  border: 1px solid var(--sidebar-footer-ctrl-border);
   color: var(--ink);
   transition:
     background 0.25s ease,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease,
     color 0.25s ease,
     padding 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1707,9 +1729,16 @@ code {
 .sidebar-island-account:hover,
 .sidebar-island-account:focus-visible,
 .sidebar-island-account[data-island-open='true'] {
-  background: var(--button-dark-bg);
-  color: var(--button-dark-text);
+  background: var(--sidebar-footer-active-bg);
+  border-color: var(--sidebar-footer-active-border);
+  box-shadow: var(--sidebar-footer-active-shadow);
+  color: var(--ink);
   padding-right: 11px;
+}
+
+.sidebar-island-account[data-island-open='true'] [data-account-avatar],
+.sidebar-island-account:hover [data-account-avatar] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 .sidebar-island-account-label {
@@ -1733,18 +1762,31 @@ code {
 }
 
 .sidebar-island-plugins {
+  background: var(--sidebar-footer-ctrl-bg);
+  border: 1px solid var(--sidebar-footer-ctrl-border);
   color: var(--ink-muted);
   transition:
     background 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
     color 0.22s ease,
     gap 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar-island-plugins:hover,
-.sidebar-island-plugins:focus-visible,
-.sidebar-island-plugins[data-island-active='true'] {
-  background: var(--paper-inset);
+.sidebar-island-plugins:focus-visible {
+  background: var(--sidebar-footer-hover-bg);
+  border-color: var(--sidebar-footer-hover-border);
+  box-shadow: var(--sidebar-footer-hover-shadow);
   color: var(--ink);
+}
+
+.sidebar-island-plugins[data-island-active='true'] {
+  background: var(--sidebar-footer-active-bg);
+  border-color: var(--sidebar-footer-active-border);
+  box-shadow: var(--sidebar-footer-active-shadow);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .sidebar-island-plugin-stack {
@@ -1828,15 +1870,28 @@ code {
 }
 
 .sidebar-island-settings {
-  background: var(--paper-inset);
+  background: var(--sidebar-footer-ctrl-bg);
+  border: 1px solid var(--sidebar-footer-ctrl-border);
   color: var(--ink-muted);
-  transition: background 0.2s ease, color 0.2s ease;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
 }
 
 .sidebar-island-settings:hover,
-.sidebar-island-settings:focus-visible,
+.sidebar-island-settings:focus-visible {
+  background: var(--sidebar-footer-hover-bg);
+  border-color: var(--sidebar-footer-hover-border);
+  box-shadow: var(--sidebar-footer-hover-shadow);
+  color: var(--ink);
+}
+
 .sidebar-island-settings[data-island-active='true'] {
-  background: var(--hover-bg);
+  background: var(--sidebar-footer-active-bg);
+  border-color: var(--sidebar-footer-active-border);
+  box-shadow: var(--sidebar-footer-active-shadow);
   color: var(--ink);
 }
 
