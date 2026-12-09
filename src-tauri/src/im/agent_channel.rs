@@ -10,6 +10,25 @@ fn short_session_id(value: &str) -> String {
     value.chars().take(8).collect()
 }
 
+/// Owner command list for private chats. Pure so tests can assert the
+/// user-facing command surface without driving a live channel.
+fn build_private_help_text(model_line: &str, select_line: &str) -> String {
+    format!(
+        "📖 私聊命令\n\n直接发送消息即可开始对话。\n\n\
+         /new — 使用最新 Agent 默认设置开始新对话，历史仍保留\n\
+         /session — 查看当前项目可切换对话列表\n\
+         /session <序号> — 切换到指定已有对话（仅私聊主人）\n\
+         /model — {model_line}\n\
+         /model <序号> — {select_line}\n\
+         /team — 查看和切换绑定团队\n\
+         /team <序号> — 切换到指定团队\n\
+         /project — 查看可切换项目列表\n\
+         /project <序号> — 将此机器人切换到指定项目（仅主人）\n\
+         /status — 查看当前会话状态\n\
+         /help — 查看帮助"
+    )
+}
+
 /// One serialization boundary per durable channel identity. Weak entries keep
 /// the registry from becoming another lifecycle owner.
 fn lifecycle_lock(key: String) -> Arc<Mutex<()>> {
@@ -2457,7 +2476,20 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
 
                     let command = model_commands::management_command(&text);
                     if msg.source_type == ImSourceType::Group && command.is_some() {
-                        complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg).await;
+                        // Owner management commands stay silent in groups, except
+                        // `/team`: explain that switching is private-only instead
+                        // of silently dropping the request.
+                        if command == Some("/team") {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                team_commands::GROUP_PRIVATE_ONLY_ERROR,
+                            )
+                            .await;
+                        } else {
+                            complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
+                                .await;
+                        }
                         continue;
                     }
                     if matches!(command, Some("/provider" | "/mode")) {
@@ -2477,6 +2509,7 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                              /new — 开始新对话\n\
                              /session — 查看和切换已有对话\n\
                              /model — 查看和切换模型\n\
+                             /team — 查看和切换绑定团队\n\
                              /project — 查看和切换当前项目\n\
                              /status — 查看状态\n\n\
                              直接发消息即可开始对话。",
@@ -2493,22 +2526,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                 .filter(|peer| peer.metadata_indexed).map(|peer| peer.session_id.clone()))
                         };
                         let model_line = model_commands::model_help_line(&client, &manager_clone, session_id.as_deref()).await;
-                        let (new_line, select_line) = (
-                            "使用最新 Agent 默认设置开始新对话，历史仍保留",
-                            "选择模型，并更新 Agent 默认设置",
-                        );
-                        let mut help = format!(
-                            "📖 私聊命令\n\n直接发送消息即可开始对话。\n\n\
-                             /new — {new_line}\n\
-                             /session — 查看当前项目可切换对话列表\n\
-                             /session <序号> — 切换到指定已有对话（仅私聊主人）\n\
-                             /model — {model_line}\n\
-                             /model <序号> — {select_line}\n\
-                             /project — 查看可切换项目列表\n\
-                             /project <序号> — 将此机器人切换到指定项目（仅主人）\n\
-                             /status — 查看当前会话状态\n\
-                             /help — 查看帮助"
-                        );
+                        let select_line = "选择模型，并更新 Agent 默认设置";
+                        let mut help = build_private_help_text(&model_line, select_line);
                         // Append plugin commands if available (translate English descriptions to Chinese)
                         if let AnyAdapter::Bridge(ref bridge) = *adapter_for_reply {
                             let cmds = bridge.get_commands();
@@ -2879,6 +2898,8 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                             target,
                             chat_id: chat_id.clone(),
                             fallback_adapter: Arc::clone(&adapter_for_reply),
+                            kind: project_commands::SwitchKind::Project,
+                            binding: config_store::ChannelBindingUpdate::Keep,
                         };
                         tauri::async_runtime::spawn(async move {
                             project_commands::execute_project_switch(switch_req, commit_tx).await;
@@ -2933,6 +2954,216 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                                     adapter_for_reply.as_ref(),
                                     &msg,
                                     "项目切换未完成，请稍后重试。",
+                                )
+                                .await;
+                                continue;
+                            }
+                        }
+                    }
+
+                    if command == Some("/team") {
+                        // Private owner only. WeChat's QR-bound single-owner
+                        // private chat is admitted without `sender_is_owner`,
+                        // and `can_switch_team` reuses the existing owner rule.
+                        if msg.source_type != ImSourceType::Private {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                team_commands::GROUP_PRIVATE_ONLY_ERROR,
+                            )
+                            .await;
+                            continue;
+                        }
+                        if !team_commands::can_switch_team(
+                            &msg.platform,
+                            &msg.source_type,
+                            msg.access_admission.as_ref(),
+                        ) {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                team_commands::TEAM_OWNER_ONLY_ERROR,
+                            )
+                            .await;
+                            continue;
+                        }
+                        let link = agent_link_for_loop.read().await.clone();
+                        let Some(link) = link else {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                "当前渠道未绑定 Agent，无法切换团队。",
+                            )
+                            .await;
+                            continue;
+                        };
+                        let arg = text
+                            .split_once(char::is_whitespace)
+                            .map(|(_, arg)| arg.trim())
+                            .unwrap_or("");
+                        if arg.is_empty() {
+                            match team_commands::build_team_menu(
+                                &link.agent_id,
+                                &link.channel_id,
+                            ) {
+                                Ok((menu, reply)) => {
+                                    if send_immediate_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &msg,
+                                        &reply,
+                                    )
+                                    .await
+                                    .is_ok()
+                                    {
+                                        interaction_menus_for_loop
+                                            .lock()
+                                            .await
+                                            .team_menus
+                                            .insert(session_key.clone(), menu);
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = send_immediate_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &msg,
+                                        &error,
+                                    )
+                                    .await;
+                                }
+                            }
+                            continue;
+                        }
+                        // Numeric selections use the menu the user actually
+                        // saw (validated again at commit); name selections read
+                        // the current list so newly added teams are reachable.
+                        let cached_team_menu = if arg.parse::<usize>().is_ok() {
+                            interaction_menus_for_loop
+                                .lock()
+                                .await
+                                .team_menus
+                                .get(&session_key)
+                                .cloned()
+                        } else {
+                            None
+                        };
+                        let menu = match cached_team_menu {
+                            Some(menu) => menu,
+                            None => match team_commands::build_team_menu(
+                                &link.agent_id,
+                                &link.channel_id,
+                            ) {
+                                Ok((menu, _)) => menu,
+                                Err(error) => {
+                                    let _ = send_immediate_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &msg,
+                                        &error,
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                            },
+                        };
+                        let target = match team_commands::resolve_team_menu_option(&menu, arg) {
+                            Ok(option) => option.clone(),
+                            Err(error) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &error,
+                                )
+                                .await;
+                                continue;
+                            }
+                        };
+                        interaction_menus_for_loop
+                            .lock()
+                            .await
+                            .team_menus
+                            .remove(&session_key);
+                        if target.agent_id == link.agent_id {
+                            let _ = send_immediate_reply(
+                                adapter_for_reply.as_ref(),
+                                &msg,
+                                &team_commands::format_already_bound_reply(&target.project_name),
+                            )
+                            .await;
+                            continue;
+                        }
+                        let binding = match team_commands::default_binding_for_team(&target.agent_id)
+                        {
+                            Some(binding) => config_store::ChannelBindingUpdate::Set {
+                                employee_id: binding.employee_id,
+                                session_id: binding.session_id,
+                            },
+                            // No employee system on the target team: clear any
+                            // stale source-scoped binding so the target Agent
+                            // routes through its own default main conversation.
+                            None => config_store::ChannelBindingUpdate::Clear,
+                        };
+                        let (commit_tx, commit_rx) =
+                            tokio::sync::oneshot::channel::<project_commands::SwitchCommitSignal>();
+                        let switch_req = project_commands::SwitchRequest {
+                            app: app_clone.clone(),
+                            sidecar_manager: manager_clone.clone(),
+                            menu,
+                            target,
+                            chat_id: chat_id.clone(),
+                            fallback_adapter: Arc::clone(&adapter_for_reply),
+                            kind: project_commands::SwitchKind::Team,
+                            binding,
+                        };
+                        tauri::async_runtime::spawn(async move {
+                            project_commands::execute_project_switch(switch_req, commit_tx).await;
+                        });
+                        match commit_rx.await {
+                            Ok(project_commands::SwitchCommitSignal::Committed) => {
+                                for batch in coalescer.drain_all() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &batch.primary,
+                                    )
+                                    .await;
+                                    for absorbed in &batch.absorbed {
+                                        complete_immediate_without_reply(
+                                            adapter_for_reply.as_ref(),
+                                            absorbed,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                while let Some(queued) = ready_queue.pop_front() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &queued,
+                                    )
+                                    .await;
+                                }
+                                for queued in busy_queue.drain_all() {
+                                    complete_immediate_without_reply(
+                                        adapter_for_reply.as_ref(),
+                                        &queued,
+                                    )
+                                    .await;
+                                }
+                                complete_immediate_without_reply(adapter_for_reply.as_ref(), &msg)
+                                    .await;
+                                break;
+                            }
+                            Ok(project_commands::SwitchCommitSignal::PreCommitFailed(error)) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    &error,
+                                )
+                                .await;
+                                continue;
+                            }
+                            Err(_) => {
+                                let _ = send_immediate_reply(
+                                    adapter_for_reply.as_ref(),
+                                    &msg,
+                                    "团队切换未完成，请稍后重试。",
                                 )
                                 .await;
                                 continue;
@@ -4239,6 +4470,15 @@ fn merge_media_group(messages: Vec<ImMessage>) -> ImMessage {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn private_help_lists_team_switch_commands() {
+        let help = super::build_private_help_text("当前模型：x", "选择模型");
+        assert!(help.contains("/team — 查看和切换绑定团队"));
+        assert!(help.contains("/team <序号> — 切换到指定团队"));
+        // `/project` stays as the legacy alias.
+        assert!(help.contains("/project — 查看可切换项目列表"));
+    }
+
     #[test]
     fn refreshed_group_name_cannot_transfer_approval_to_another_id() {
         use super::super::peer_names::{merge_peer_names, PeerDisplayName, PeerKind};

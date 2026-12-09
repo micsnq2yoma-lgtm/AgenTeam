@@ -84,13 +84,14 @@ pub(crate) struct ImConsumerHandle {
 
 pub(crate) type ImConsumers = Arc<Mutex<HashMap<String, ImConsumerHandle>>>;
 
-/// Transient per-peer interactive slash-command menus (`/model`, `/project`, `/session`).
+/// Transient per-peer interactive slash-command menus (`/model`, `/project`, `/team`, `/session`).
 /// Shared between the channel inbound loop and external rebind primitives so switching
 /// a peer's conversation from desktop/CLI clears stale menus immediately.
 #[derive(Default)]
 pub(crate) struct InteractionMenus {
     pub(crate) model_menus: HashMap<String, model_commands::ModelMenu>,
     pub(crate) project_menus: HashMap<String, project_commands::ProjectMenu>,
+    pub(crate) team_menus: HashMap<String, project_commands::ProjectMenu>,
     pub(crate) session_menus: HashMap<String, session_commands::SessionMenu>,
 }
 
@@ -98,6 +99,7 @@ impl InteractionMenus {
     pub(crate) fn clear_for_peer(&mut self, session_key: &str) {
         self.model_menus.remove(session_key);
         self.project_menus.remove(session_key);
+        self.team_menus.remove(session_key);
         self.session_menus.remove(session_key);
     }
 }

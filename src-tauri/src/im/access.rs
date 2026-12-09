@@ -251,6 +251,10 @@ pub(super) fn admit(
     let command = super::model_commands::management_command(text);
     let help = matches!(command, Some("/help" | "/start"));
     let project_cmd = command == Some("/project");
+    // `/team` can move the whole Channel to another Agent and rebind it, so it
+    // is owner management like `/project` and must never auto-enroll an
+    // unbound sender as owner in open mode.
+    let team_cmd = command == Some("/team");
     let session_cmd = command == Some("/session");
     // Missing persisted mode has the same effective policy as explicit whitelist.
     match snapshot.access.access_mode.unwrap_or(AccessMode::Review) {
@@ -263,6 +267,7 @@ pub(super) fn admit(
             let used = !help
                 && !bind
                 && !project_cmd
+                && !team_cmd
                 && !session_cmd
                 && (!group || (triggered && command.is_none()));
             if used {
@@ -1051,6 +1056,57 @@ mod tests {
             .unwrap();
         assert!(!decision.sender_is_owner);
         assert_eq!(group_open["allowedUsers"], json!([]));
+    }
+
+    #[test]
+    fn team_command_does_not_auto_promote_stranger_in_open_mode_and_stays_silent_in_group() {
+        // Open mode private /team from an unbound sender must NOT auto-register them as owner.
+        let mut open_channel = json!({"accessMode":"open", "allowedUsers":["owner-1"]});
+        let stranger = ImMessage {
+            sender_id: "stranger-2".into(),
+            ..message(ImPlatform::Feishu, false, "/team")
+        };
+        let decision = admit(&mut open_channel, &stranger, false, None)
+            .unwrap()
+            .expect("private /team reaches command dispatch to return owner-only message");
+        assert!(!decision.sender_is_owner);
+        assert_eq!(open_channel["allowedUsers"], json!(["owner-1"]));
+
+        // Bound owner still gets sender_is_owner = true.
+        let owner = ImMessage {
+            sender_id: "owner-1".into(),
+            ..message(ImPlatform::Feishu, false, "/team 2")
+        };
+        let decision = admit(&mut open_channel, &owner, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(decision.sender_is_owner);
+
+        // Group /team must not auto-register sender or approve group.
+        let mut group_open = json!({"accessMode":"open", "allowedUsers":[]});
+        let group_cmd = ImMessage {
+            is_mention: true,
+            ..message(ImPlatform::Feishu, true, "/team")
+        };
+        let decision = admit(&mut group_open, &group_cmd, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(!decision.sender_is_owner);
+        assert_eq!(group_open["allowedUsers"], json!([]));
+
+        // WeChat private /team is admitted as the QR-bound owner (admission
+        // stays sender_is_owner == false to avoid granting tool-owner authority;
+        // `can_switch_team` treats an admitted private sender as the owner).
+        let mut wechat = json!({});
+        let wechat_private = message(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            false,
+            "/team 1",
+        );
+        let wx_decision = admit(&mut wechat, &wechat_private, false, None)
+            .unwrap()
+            .expect("WeChat private /team must be admitted");
+        assert!(!wx_decision.sender_is_owner);
     }
 
     #[test]
