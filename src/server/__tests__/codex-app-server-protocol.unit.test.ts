@@ -796,7 +796,7 @@ describe('Codex app-server protocol helpers', () => {
     );
     expect(commandArg).toBeDefined();
     expect(commandArg).not.toBe('mcp_servers.playwright.command="npx"');
-    expect(mcpArgs).toContain('@playwright/mcp@0.0.68');
+    expect(mcpArgs).toContain('@playwright/mcp@0.0.84');
     expect(mcpArgs).not.toContain('@latest');
     expect(mcpArgs).toContain('"-y"');
     expect(launch.mcpServerNames).toEqual(['playwright']);

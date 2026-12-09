@@ -16,7 +16,11 @@ test('Browser runtime lock is pinned to the installed Playwright dependency grap
   assert.equal(lock.schemaVersion, 2);
   assert.equal(lock.playwrightMcpVersion, mcpPackage.version);
   assert.equal(lock.playwrightCoreVersion, corePackage.version);
-  assert.equal(mcpPackage.dependencies?.['playwright-core'], corePackage.version);
+  // @playwright/mcp pins a Playwright dev build in its own manifest; the root
+  // overrides resolve every Playwright import in the graph to this stable core.
+  assert.match(mcpPackage.dependencies?.['playwright-core'] ?? '', /^1\.\d+\.\d+-alpha-/);
+  assert.equal(rootPackage.overrides?.playwright, playwrightPackage.version);
+  assert.equal(rootPackage.overrides?.['playwright-core'], corePackage.version);
   assert.equal(lock.chromiumRevision, chromium.revision);
   assert.equal(lock.chromiumBrowserVersion, chromium.browserVersion);
   assert.equal(lock.runtimeSet, `playwright-${corePackage.version}-chromium-${chromium.revision}`);
@@ -25,7 +29,8 @@ test('Browser runtime lock is pinned to the installed Playwright dependency grap
 test('Browser Host owns every Playwright package it imports directly', () => {
   assert.equal(rootPackage.dependencies?.['@playwright/mcp'], mcpPackage.version);
   assert.equal(rootPackage.dependencies?.playwright, playwrightPackage.version);
-  assert.equal(mcpPackage.dependencies?.playwright, playwrightPackage.version);
+  assert.equal(rootPackage.overrides?.playwright, playwrightPackage.version);
+  assert.equal(rootPackage.overrides?.['playwright-core'], corePackage.version);
 });
 
 test('Windows build entrypoints reconcile root dependencies before typecheck', () => {
@@ -44,7 +49,7 @@ test('every supported target pins one official headed Chromium artifact', () => 
     'darwin-x64': ['mac-x64/chrome-mac-x64.zip', 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'],
     'win32-x64': ['win64/chrome-win64.zip', 'chrome-win64/chrome.exe'],
     'linux-x64': ['linux64/chrome-linux64.zip', 'chrome-linux64/chrome'],
-    'linux-arm64': [`builds/chromium/${chromium.revision}/chromium-linux-arm64.zip`, 'chrome-linux/chrome'],
+    'linux-arm64': ['linux-arm64/chrome-linux-arm64.zip', 'chrome-linux-arm64/chrome'],
   };
   assert.deepEqual(Object.keys(lock.officialArtifacts).sort(), Object.keys(expected).sort());
   for (const [platform, artifact] of Object.entries(lock.officialArtifacts)) {
