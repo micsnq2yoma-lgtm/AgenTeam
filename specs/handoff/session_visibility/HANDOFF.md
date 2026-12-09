@@ -6,11 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 C：桌面端验收**（阶段 B 代码已批准，含 R1–R3 修复） |
-| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（末尾"复审"一节）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
-| 你要做的 | **必须在能运行桌面 App 的机器上执行**（无头 Linux VM 不行）。拉取本分支，以开发模式启动桌面端，按第 5 节手动验收表实测 V1–V7，截图放 `stage-c/` 并列出 MD5，报告写入 `specs/handoff/session_visibility/stage-c.md`。测试中不要删除用户的真实会话：V7 先新建一个测试会话再删除。 |
-| 停止点 | 推送后停下；不要合并、不要开 PR |
-| 用户已定 | 侧栏和智能体总览的会话显示规则要统一；**侧栏保持现状**（默认隐藏所有自动化会话，包括运行中的），总览跟随侧栏 |
+| 当前阶段 | **跳过阶段 C，改为"接到最新 main + 重跑自动化验证"**（用户 2026-12-09 决定：不做桌面端验收，按自动化测试结果合并） |
+| 你要做的 | 1. 从**最新的** `origin/main` 新建分支 `fix/session-visibility-policy-rebased`。<br>2. 依次 cherry-pick 两个功能提交：`ad0086e`（统一规则）、`0dbe2db`（R1–R3 修复）。`ad0086e` 会和 main 的 `src/renderer/pages/Chat.tsx` 冲突（员工加载那一段）：解决时以 main 的最新逻辑为准，再按本分支的意图接入共享员工 store（`useEmployees()` + 会话变化时 `refreshEmployees()`），不能丢掉 main 新增的行为。<br>3. 检查 main 新增的代码里有没有新的会话列表、员工加载或"显示自动化"读写，需要时按统一规则接入，并在报告里列出。<br>4. 跑 typecheck、完整 `npm run lint`（依赖检查警告数与当时 main 基线一致）、阶段 B 报告里的同一组 vitest，再加上 `Chat.tsx` 相关的既有测试，贴原文。<br>5. 不要提交任何 `specs/handoff/` 文件到这个新分支（它要直接合并到 main）；报告写在本分支的 `specs/handoff/session_visibility/stage-rebase.md`。 |
+| 停止点 | 推送 `fix/session-visibility-policy-rebased` 和本分支的 `stage-rebase.md` 后停下，等待 Claude 审查；不要合并、不要开 PR |
+| 用户已定 | 侧栏和智能体总览的会话显示规则要统一；**侧栏保持现状**（默认隐藏所有自动化会话，包括运行中的），总览跟随侧栏；**不做桌面端验收，按自动化测试结果合并** |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
 
