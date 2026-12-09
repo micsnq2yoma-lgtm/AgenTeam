@@ -169,3 +169,117 @@ test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 1986 filtered out; f
 - **下一步等待 Claude 指示**：
   1. 审查本批实现与测试；
   2. 待 `fix/session-visibility-policy` 合入 `main` 后通知我 rebase 并完成侧栏入口、Tab 壳接线与阶段 C 桌面端验收。
+
+
+---
+
+## 五、B1–B5 修复
+
+- **修复提交**：见下方单独提交记录（仅含代码与测试，与本报告分开提交）。
+
+### B1. 回复来源校验（安全）
+- 在 `src/server/meeting/inbox-receiver.ts` 匹配 `requestEventId` 后新增严格校验：`!dispatch.targetSessionId || parsed.sourceSessionId !== dispatch.targetSessionId` 时记 `console.warn` 并丢弃（返回 `accepted: true`，不写入会议消息，不改动 dispatch 状态）。
+- 新增单测：`src/server/meeting/meeting.unit.test.ts` — `drops send.result whose sourceSessionId does not match the recorded targetSessionId (B1)`。
+
+### B2. 完整 `npm run lint`（含 `verify:no-myagents`、`lint:deps`、`verify:agent-docs`）
+- 移除了 `src/shared/systemReminder.ts` 中新增的 `'myagents-session-event'` 字面量，改为引用已有的 `SESSION_EVENT_TAG`，不修改检查脚本。
+- 完整 `npm run lint` 退出码 `0`：
+  - `eslint . --max-warnings=0`：0 errors / 0 warnings；
+  - `npm run lint:deps`：0 errors / 17 warnings（基线已有 16 条 `no-orphans` 警告，新增 1 条为 `src/renderer/features/meeting/tabContract.ts`，因 Tab 壳接线按指令延后至 `fix/session-visibility-policy` 合入后再接入 `types/tab.ts`）；
+  - `npm run verify:agent-docs`：4/4 passed；
+  - `npm run verify:no-myagents`：`No new "myagents" occurrences.`。
+
+### B3. Rust search 测试与 CI clippy
+- 在 `src-tauri/src/search/session_query_tests.rs` 新增测试 `excludes_meeting_sessions_from_search_index_and_query`，验证 `sessionKind: "meeting"` 既不被索引也不被搜索返回。
+- 已运行 `search::session_indexer::tests::`（18/18 passed）、`search::session_indexer::query::tests::`（10/10 passed，1 ignored benchmark）、`session_visibility::`（12/12 passed）、`session_transcript::`（3/3 passed，1 ignored benchmark）。
+- 已运行 CI 同款 Clippy：
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib -- -D clippy::disallowed_methods -D clippy::disallowed_macros`：**退出码 0 通过**（本次改动的 Rust 文件 0 errors / 0 warnings）。
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_macros`：在 Windows 本机因基线已有 `src/cli.rs:1116`（`#[cfg(windows)]` 测试内 `which::which("node")` 触发 `disallowed_methods`）报 1 个既有 error，与本次改动无关；本次改动的 4 个 Rust 文件 0 errors / 0 warnings。
+
+### B4. `system_reminder_protocol.md` 前端接入清单逐条说明
+| # | 清单项 | 需要 / 不需要 | 说明与代码位置 |
+|---|---|---|---|
+| 1 | `src/shared/systemReminder.ts` 新增 tag 常量或 builder | **需要（已完成）** | 已新增 `MEETING_CONTEXT_TAG = 'MEETING_CONTEXT'`、`neutralizeMeetingReminderContent` 与 `buildMeetingAssistantContextReminder`。 |
+| 2 | `Message.tsx::systemTagLabel()` 新增 badge 文案 | **不需要** | `MEETING_CONTEXT` 为纯隐藏控制消息（`visibleText === ''`），永不渲染为用户气泡，不需要 badge。 |
+| 3 | `src/renderer/i18n` 新增 `message.systemTags.*` | **不需要** | 同第 2 条，无气泡与 badge。 |
+| 4 | `Message.tsx` 的 raw fallback tag stripping | **需要（已补齐）** | `Message.tsx:427-429` 对标准纯隐藏 reminder 已直接 `return null`；为防会议会话通过深链/历史跳转在普通聊天页打开且携带异常附件时泄漏原始标签，已在 `Message.tsx:445` 补齐 `.replace(/<\/?MEETING_CONTEXT>/g, '')`。 |
+| 5 | `src/shared/sessionTitle.ts` 标题候选过滤 | **不需要** | 会议会话创建时固定 `title: '智能体会议'` 且 `titleSource: 'user'`，且 `parseLeadingSystemReminder` 已将纯隐藏 `MEETING_CONTEXT` 剥离为空串，不会进入标题。 |
+| 6 | `src/server/utils/session-message-preview.ts` 预览过滤 | **不需要** | 预览 helper 复用 `parseLeadingSystemReminder`，纯隐藏 `MEETING_CONTEXT` 返回空串不泄漏，且搜索与列表已排除会议会话。 |
+| 7 | `QueryNavigator.tsx` 提取真实用户 query | **不需要** | `QueryNavigator` 复用 `stripLeadingSystemReminder()`，纯隐藏 `MEETING_CONTEXT` 自动过滤为空；且会议使用独立 `MeetingView`。 |
+| 8 | 浮球/小窗等二级 UI | **不需要** | 浮球/小窗不打开 `sessionKind === 'meeting'`，且本身已走 `stripLeadingSystemReminder()`。 |
+| — | **测试清单：envelope 注入中和** | **已覆盖** | `src/shared/meetingMentions.test.ts` — `builds pure-hidden MEETING_CONTEXT reminder and neutralizes protocol tags (A4)`（覆盖 `</system-reminder>`、`<instruction>`、`</instruction>`、`<agenteam-session-event>`、`</MEETING_CONTEXT>`）。 |
+
+### B5. drain 批次拒绝语义收紧
+- 修改 `src/server/meeting/inbox-receiver.ts`：只要 `rejectReasons.length > 0`，即整体返回 `{ accepted: false, reason: rejectReasons.join('; ') }`，不再因批次中存在其他被接受条目而返回 `accepted: true`。
+- 新增单测：`src/server/meeting/meeting.unit.test.ts` — `returns accepted=false when a mixed drain batch contains any rejected message (B5)`。
+
+### B1–B5 验证命令与输出原文
+
+#### 1. 完整 `npm run lint`（exit 0）
+```text
+$ npm.cmd run lint
+
+> agenteam@0.8.5 lint
+> eslint . --cache --cache-location .eslintcache --max-warnings=0 && npm run lint:deps && npm run verify:agent-docs && npm run verify:no-myagents
+
+> agenteam@0.8.5 lint:deps
+> depcruise --config .dependency-cruiser.cjs src
+
+x 17 dependency violations (0 errors, 17 warnings). 2544 modules, 10251 dependencies cruised.
+
+> agenteam@0.8.5 verify:agent-docs
+> node --test scripts/doc-links.test.mjs && node scripts/verify-agent-docs.mjs
+
+ℹ tests 4 / pass 4 / fail 0
+Agent docs verified: CLAUDE.md 144 lines / 14660 bytes; 45 routed docs exist; local file links checked in 65 documents.
+
+> agenteam@0.8.5 verify:no-myagents
+> node scripts/verify-no-myagents.mjs
+
+1 file(s) now have fewer "myagents" lines than allowed; run `node scripts/verify-no-myagents.mjs --write` to tighten the allowlist.
+No new "myagents" occurrences.
+```
+
+#### 2. `npm run typecheck`（exit 0）
+```text
+$ npm.cmd run typecheck
+Verified AgentNet protocol 1.2.0: 240dc3b654ab221db2904ba41dcf68d61d04492d6b3a10c370c59609c926720a
+> tsc --noEmit
+Command exited with code 0.
+```
+
+#### 3. Vitest（8 files, 203/203 passed）
+```text
+$ npx.cmd vitest run src/shared/meetingMentions.test.ts src/server/meeting/meeting.unit.test.ts src/server/sidecar-composition.unit.test.ts src/server/employees/employees.unit.test.ts src/shared/bindableSessions.unit.test.ts src/renderer/features/meeting/MeetingView.test.tsx src/shared/systemReminder.test.ts src/renderer/components/chat-input/hooks/useMentionPicker.test.tsx
+
+ ✓  unit  src/shared/systemReminder.test.ts (18 tests) 13ms
+ ✓  unit  src/shared/meetingMentions.test.ts (7 tests) 6ms
+ ✓  unit  src/shared/bindableSessions.unit.test.ts (2 tests) 14ms
+ ✓  unit  src/server/meeting/meeting.unit.test.ts (8 tests) 19ms
+ ✓  unit  src/server/employees/employees.unit.test.ts (4 tests) 98ms
+ ✓  dom   src/renderer/features/meeting/MeetingView.test.tsx (2 tests) 188ms
+ ✓  dom   src/renderer/components/chat-input/hooks/useMentionPicker.test.tsx (6 tests) 321ms
+ ✓  unit  src/server/sidecar-composition.unit.test.ts (156 tests) 45ms
+
+ Test Files  8 passed (8)
+      Tests  203 passed (203)
+```
+
+#### 4. Rust Search / Visibility / Transcript Tests（全部通过）
+```text
+search::session_indexer::tests::        -> 18 passed; 0 failed
+search::session_indexer::query::tests:: -> 10 passed; 0 failed; 1 ignored (includes excludes_meeting_sessions_from_search_index_and_query ... ok)
+session_visibility::                    -> 12 passed; 0 failed (includes detects_meeting_session_kind ... ok)
+session_transcript::                    -> 3 passed; 0 failed; 1 ignored (node_rust_format_parity & node_rust_wire_parity ... ok)
+```
+
+#### 5. Rust CI Clippy
+```text
+$ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib -- -D clippy::disallowed_methods -D clippy::disallowed_macros
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 00s
+Command exited with code 0.
+
+$ cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D clippy::disallowed_methods -D clippy::disallowed_macros
+# Windows-only baseline test error in untouched src/cli.rs:1116 (`which::which("node")`);
+# 0 errors / 0 warnings in all files touched by this feature.
+```
