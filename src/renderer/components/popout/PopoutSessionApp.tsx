@@ -14,6 +14,10 @@ import {
   updateSession,
   type SessionMetadata,
 } from '@/api/sessionClient';
+import {
+  ensureSessionSidecar,
+  releaseSessionSidecar,
+} from '@/api/tauriClient';
 import ChatBootOverlay from '@/components/ChatBootOverlay';
 import PopoutTitleBar from '@/components/popout/PopoutTitleBar';
 import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
@@ -46,6 +50,13 @@ function getWorkspaceLeafName(path: string | undefined): string {
   return parts.at(-1) ?? path;
 }
 
+type SidecarAttachState =
+  | { status: 'ready'; sessionId: string; agentDir: string; retrySeq: number }
+  | { status: 'error'; sessionId: string; agentDir: string; retrySeq: number; message: string };
+
+type MetaLookupState =
+  | { status: 'done'; sessionId: string; retrySeq: number; error: string | null };
+
 export default function PopoutSessionApp({
   params,
   windowLabel,
@@ -55,6 +66,9 @@ export default function PopoutSessionApp({
 
   const [sessionId, setSessionId] = useState(params.sessionId);
   const [sessionMeta, setSessionMeta] = useState<SessionMetadata | null>(null);
+  const [bootRetrySeq, setBootRetrySeq] = useState(0);
+  const [metaLookupState, setMetaLookupState] = useState<MetaLookupState | null>(null);
+  const [sidecarAttachState, setSidecarAttachState] = useState<SidecarAttachState | null>(null);
   const [employeeState, setEmployeeState] = useState<{
     projectId: string;
     records: EmployeeRecord[];
@@ -90,17 +104,28 @@ export default function PopoutSessionApp({
     let cancelled = false;
     void getSessionDetails(sessionId)
       .then((meta) => {
-        if (!cancelled && meta) {
+        if (cancelled) return;
+        if (meta) {
           setSessionMeta(meta);
+          setMetaLookupState({ status: 'done', sessionId, retrySeq: bootRetrySeq, error: null });
+        } else {
+          setMetaLookupState({
+            status: 'done',
+            sessionId,
+            retrySeq: bootRetrySeq,
+            error: `Session metadata not found for ${sessionId}`,
+          });
         }
       })
-      .catch(() => {
-        // Session metadata load failure falls back to URL params.
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setMetaLookupState({ status: 'done', sessionId, retrySeq: bootRetrySeq, error: message });
       });
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [bootRetrySeq, sessionId]);
 
   const resolvedAgentDir = useMemo(() => {
     if (sessionMeta?.agentDir) return sessionMeta.agentDir;
@@ -111,6 +136,82 @@ export default function PopoutSessionApp({
     }
     return '';
   }, [params.agentDir, params.projectId, projects, sessionMeta]);
+
+  // Attach this popout window's Tab owner to the session sidecar BEFORE mounting
+  // TabProvider so Rust SidecarManager registers `SidecarOwner::Tab(tabId)` and
+  // SSE proxy / REST lookups succeed immediately without hanging on "AI 启动中".
+  useEffect(() => {
+    if (!sessionId || !resolvedAgentDir) return;
+    let cancelled = false;
+    let ownerAcquired = false;
+
+    void ensureSessionSidecar(sessionId, resolvedAgentDir, 'tab', tabId)
+      .then(() => {
+        if (cancelled) {
+          void releaseSessionSidecar(sessionId, 'tab', tabId);
+          return;
+        }
+        ownerAcquired = true;
+        setSidecarAttachState({
+          status: 'ready',
+          sessionId,
+          agentDir: resolvedAgentDir,
+          retrySeq: bootRetrySeq,
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setSidecarAttachState({
+          status: 'error',
+          sessionId,
+          agentDir: resolvedAgentDir,
+          retrySeq: bootRetrySeq,
+          message,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      if (ownerAcquired) {
+        void releaseSessionSidecar(sessionId, 'tab', tabId);
+      }
+    };
+  }, [bootRetrySeq, resolvedAgentDir, sessionId, tabId]);
+
+  const isSidecarReady = Boolean(
+    resolvedAgentDir
+    && sidecarAttachState?.status === 'ready'
+    && sidecarAttachState.sessionId === sessionId
+    && sidecarAttachState.agentDir === resolvedAgentDir
+    && sidecarAttachState.retrySeq === bootRetrySeq,
+  );
+
+  const bootError = useMemo(() => {
+    if (
+      resolvedAgentDir
+      && sidecarAttachState?.status === 'error'
+      && sidecarAttachState.sessionId === sessionId
+      && sidecarAttachState.agentDir === resolvedAgentDir
+      && sidecarAttachState.retrySeq === bootRetrySeq
+    ) {
+      return sidecarAttachState.message;
+    }
+    if (
+      !resolvedAgentDir
+      && metaLookupState?.status === 'done'
+      && metaLookupState.sessionId === sessionId
+      && metaLookupState.retrySeq === bootRetrySeq
+      && metaLookupState.error
+    ) {
+      return metaLookupState.error;
+    }
+    return null;
+  }, [bootRetrySeq, metaLookupState, resolvedAgentDir, sessionId, sidecarAttachState]);
+
+  const handleRetryBoot = useCallback(() => {
+    setBootRetrySeq((prev) => prev + 1);
+  }, []);
 
   const matchedProject = useMemo(() => {
     if (params.projectId) {
@@ -260,7 +361,7 @@ export default function PopoutSessionApp({
       />
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {resolvedAgentDir ? (
+        {isSidecarReady ? (
           <TabProvider
             tabId={tabId}
             agentDir={resolvedAgentDir}
@@ -285,7 +386,7 @@ export default function PopoutSessionApp({
             </Suspense>
           </TabProvider>
         ) : (
-          <ChatBootOverlay />
+          <ChatBootOverlay show error={bootError} onRetry={handleRetryBoot} />
         )}
       </div>
     </div>
