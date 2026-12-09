@@ -42,3 +42,21 @@
 - typecheck、完整 `npm run lint`、`lint:deps`（与 main 基线对比）、会议相关全部 vitest、Chat / TabProvider 既有测试，贴原文。
 - E1、E2 各至少一条修复前失败的测试，贴修复前失败输出。
 - 修复单独提交到 `feat/agent-meeting-rebased`，报告追加到 `stage-b2.md`，推送后停下。
+
+---
+
+## 复审（feat/agent-meeting-rebased @ 67541e62）
+
+结论：**E1–E4 全部通过，阶段 B2 完成。** 是否做阶段 C（桌面端验收）由用户决定。
+
+- **E1**：新增 `createMeetingTabLifecycle`，内部直接调用 Chat 的 `detachChatTabResources`，关闭顺序与 Chat 一致（后台完成 → 断开 SSE → 释放 owner，失败回落 legacy stop），没有另写一份。测试覆盖顺序和回落。读 App.tsx 源码断言接线的那条测试偏脆弱，可以接受。
+- **E2**：`agent-reply` 和 `user-message` 两类会议消息在清空流式消息之前就直接写入历史并返回，不再打断助理输出。普通 Chat 的路径没变（原先多加的 `meetingMeta` 条件也撤掉了）。DOM 测试覆盖：流式中先后到达 agent-reply 和 user-message，助理流式消息仍在、`text-append` 继续累加成 "Part 1 + Part 2"；普通 Chat 新消息仍会结束上一条流。
+- **E3**：打开失败时显示 `appChrome.meetingOpenFailed` toast，中英文案都有。
+- **E4**：来源枚举里没有更合适的值，保留 `global_sidebar`，不新增埋点类型。接受。
+- 修复前失败输出已贴（生命周期 3 条、DOM 1 条）；修复后 typecheck、完整 lint 通过，`lint:deps` 17 条与 main 基线一致，相关 vitest 全部通过。
+- main 之后新增的 `4b2e0478`（popout 先挂 sidecar 再挂 TabProvider）只改 popout 两个文件，与本分支无重叠。
+
+已知限制（写进合并说明）：
+1. 本机投递出错时只显示"失败"，不区分"可能已送达"。
+2. 每次 @ 会议助理都会在会议记录里追加一条隐藏上下文，记录文件会逐渐变大。
+3. 会议内的用户消息走专用分支，不支持图片附件预览（会议输入框本来就不支持图片）。

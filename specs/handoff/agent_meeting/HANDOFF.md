@@ -6,9 +6,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B2 修复**：审查意见见 `reviews/stage-b2.md`（E1–E4） |
-| 你要做的 | 在 `feat/agent-meeting-rebased` 上修 E1（会议 Tab 复用 Chat 的会话 Tab 生命周期：SSE 释放 + 后台完成 + owner 释放）、E2（agent-reply / 只记录的消息不打断助理的流式输出）、E3（打开失败给极简 toast）、E4（跳转来源标记）。各补修复前失败的测试，跑审查意见里列的全部验证并贴原文。修复单独提交；报告追加到本分支 `stage-b2.md` |
-| 停止点 | 推送两条分支后停下，等待 Claude 复审。阶段 C（桌面端验收）是否进行，复审后由用户决定 |
+| 当前阶段 | **阶段 B2 已通过**（复审见 `reviews/stage-b2.md` 末尾）。等待用户决定是否做阶段 C |
+| 你要做的 | 暂无。若用户决定做阶段 C，Claude 会在此写明验收清单 |
+| 停止点 | — |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
