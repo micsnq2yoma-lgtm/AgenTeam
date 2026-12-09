@@ -95,7 +95,11 @@ import {
   unarchiveProject,
 } from '@/config/services/projectService';
 import { useConfig } from '@/hooks/useConfig';
-import { refreshEmployees, useEmployees } from '@/hooks/useEmployees';
+import {
+  applyOptimisticEmployeeNameForSession,
+  refreshEmployees,
+  useEmployees,
+} from '@/hooks/useEmployees';
 import { toggleShowAutomationSessions, useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
 import { useSessionDeletion } from '@/context/SessionDeletionContext';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
@@ -523,16 +527,6 @@ export default memo(function GlobalSidebar({
   const employees = useEmployees();
   const previousEmployeeRefreshKeyRef = useRef(`${projects.length}:${activeTab?.id ?? ''}`);
 
-  const refreshEmployees = useCallback(() => {
-    void listEmployees()
-      .then((records) => {
-        setEmployees(records);
-      })
-      .catch(() => {
-        // Keep existing snapshot on transient read failure.
-      });
-  }, []);
-
   useEffect(() => {
     const nextKey = `${projects.length}:${activeTab?.id ?? ''}`;
     if (previousEmployeeRefreshKeyRef.current === nextKey) return;
@@ -546,21 +540,15 @@ export default memo(function GlobalSidebar({
       const renamedSessionId = detail?.sessionId?.trim();
       const renamedTitle = detail?.title?.trim();
       if (renamedSessionId && renamedTitle) {
-        setEmployees((prev) =>
-          prev.map((emp) =>
-            emp.activeSessionId === renamedSessionId && emp.name !== renamedTitle
-              ? { ...emp, name: renamedTitle }
-              : emp,
-          ),
-        );
+        applyOptimisticEmployeeNameForSession(renamedSessionId, renamedTitle);
       }
-      refreshEmployees();
+      void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
     return () => {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
     };
-  }, [refreshEmployees]);
+  }, []);
 
   const handleRenameSession = useCallback(
     (sessionId: string, title: string): Promise<SessionMetadata | null> => {
@@ -570,22 +558,16 @@ export default memo(function GlobalSidebar({
           if (!updated) return;
           const nextTitle = updated.title?.trim() || title.trim();
           if (nextTitle) {
-            setEmployees((prev) =>
-              prev.map((emp) =>
-                emp.activeSessionId === sessionId && emp.name !== nextTitle
-                  ? { ...emp, name: nextTitle }
-                  : emp,
-              ),
-            );
+            applyOptimisticEmployeeNameForSession(sessionId, nextTitle);
           }
-          refreshEmployees();
+          void refreshEmployees({ force: true });
         })
         .catch(() => {
           // Rejection is handled by the caller dialog; avoid unhandled rejection here.
         });
       return promise;
     },
-    [onRenameSession, refreshEmployees],
+    [onRenameSession],
   );
 
   useEffect(() => {

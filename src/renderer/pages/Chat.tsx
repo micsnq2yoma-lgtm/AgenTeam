@@ -91,7 +91,11 @@ import {
   resetEmployeeTurn,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
-import { refreshEmployees, useEmployees } from '@/hooks/useEmployees';
+import {
+  applyOptimisticEmployeeNameForSession,
+  refreshEmployees,
+  useEmployees,
+} from '@/hooks/useEmployees';
 import SessionSurfaceTags from '@/components/SessionSurfaceTags';
 import SessionMenuButton, {
   type BotChannelCandidate,
@@ -6761,23 +6765,14 @@ export default function Chat({
   );
 
   const employees = useEmployees();
-  const [optimisticEmployeeTitle, setOptimisticEmployeeTitle] = useState<{
-    sessionId: string;
-    name: string;
-  } | null>(null);
   useEffect(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return;
     void refreshEmployees();
   }, [sessionId]);
   const activeEmployee = useMemo<EmployeeRecord | null>(() => {
     if (!sessionId || isPendingSessionId(sessionId)) return null;
-    const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
-    if (!matched) return null;
-    if (optimisticEmployeeTitle?.sessionId === sessionId) {
-      return { ...matched, name: optimisticEmployeeTitle.name };
-    }
-    return matched;
-  }, [employees, optimisticEmployeeTitle, sessionId]);
+    return employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+  }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
   }, [activeEmployee?.name]);
@@ -6789,11 +6784,9 @@ export default function Chat({
     const handleTitleChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
       if (detail?.sessionId === sessionId && detail.title?.trim()) {
-        setOptimisticEmployeeTitle({ sessionId, name: detail.title.trim() });
+        applyOptimisticEmployeeNameForSession(sessionId, detail.title.trim());
       }
-      void refreshEmployees().then(() => {
-        setOptimisticEmployeeTitle((prev) => (prev?.sessionId === sessionId ? null : prev));
-      });
+      void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
     return () => {

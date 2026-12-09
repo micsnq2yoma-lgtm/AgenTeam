@@ -89,6 +89,28 @@ function removeCachedEmployee(employeeId: string): void {
   scheduleFullReloadIfIncomplete();
 }
 
+/**
+ * Optimistically reflect a session rename on any employee currently bound to
+ * `sessionId` across all subscribed views (GlobalSidebar, Chat, TeamOffice),
+ * while the caller triggers `refreshEmployees()` to reconcile with disk.
+ */
+export function applyOptimisticEmployeeNameForSession(sessionId: string, nextName: string): void {
+  const trimmedSessionId = sessionId.trim();
+  const trimmedName = nextName.trim();
+  if (!trimmedSessionId || !trimmedName) return;
+  let changed = false;
+  const next = cachedEmployees.map((emp) => {
+    if (emp.activeSessionId === trimmedSessionId && emp.name !== trimmedName) {
+      changed = true;
+      return { ...emp, name: trimmedName };
+    }
+    return emp;
+  });
+  if (!changed) return;
+  employeeStoreGeneration += 1;
+  setCachedEmployees(next);
+}
+
 function nextFallbackId(prefix: string): string {
   fallbackSequence += 1;
   return `${prefix}-${fallbackSequence}`;

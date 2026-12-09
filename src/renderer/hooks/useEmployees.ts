@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import {
+  applyOptimisticEmployeeNameForSession,
   getEmployeesSnapshot,
   refreshEmployees,
   subscribeEmployees,
@@ -24,4 +25,4 @@ export function useEmployees(): readonly EmployeeRecord[] {
   );
 }
 
-export { refreshEmployees };
+export { applyOptimisticEmployeeNameForSession, refreshEmployees };
