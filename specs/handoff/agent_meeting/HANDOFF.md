@@ -6,9 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 A：核实 + 架构方案**（还不能写功能代码；这次有新的状态 owner 和新的转发方式，方案要先经 Claude 审查、再由 Claude 与用户确认） |
-| 你要做的 | 1. 从分支 `claude/compassionate-planck-48pty4`（= main `6818638c` + 协作文档）新建工作分支 `feat/agent-meeting`。<br>2. 核实第 3 节的代码事实。<br>3. 按第 4 节写方案，逐条回答第 4.5 节的问题，写入 `specs/handoff/agent_meeting/stage-a.md`。 |
-| 停止点 | 推送 stage-a.md 后停下，等待 Claude 审查 |
+| 当前阶段 | **阶段 A 已审查，等待用户确认架构**（不要开始阶段 B） |
+| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)：架构方向批准，A1–A6 是阶段 B 的条件 |
+| 你要做的 | **等待**。用户确认新增的持久化字段和端点后，Claude 会在这里写明"可以开始阶段 B"。 |
+| 停止点 | 现在就是停止点 |
 | 用户已定 | 见第 1 节 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
@@ -41,7 +42,7 @@
 - 必读：`CLAUDE.md`（注意"UI 极简文案红线"和"官方图标硬规范"：入口图标用 Lucide / `AppIcons.tsx` 标准图标）；`specs/ARCHITECTURE.md`（项目定位、全景图、核心抽象、Session 与 Inbox 相关章节）；`specs/tech_docs/session_architecture.md` **§5.2 Session Inbox 与事件**；`specs/tech_docs/session_transcript_v2.md`；`specs/tech_docs/cli_architecture.md` 中 `session start/send/watch` 与 employee 相关部分；`specs/tech_docs/system_reminder_protocol.md`；`specs/DESIGN.md` 中侧栏与聊天界面章节；`specs/tech_docs/react_stability_rules.md`。
 
 ## 3. Claude 已确认的代码事实（需要你核实）
-1. **会话间投递已经成熟**：`agenteam session start/send/watch` 使用结构化 session event，经 Admin / Management API 投递到目标会话的 Inbox（`src/server/inbox/`）。`sourceKind: internal-session` 要求真实的 `fromSessionId`，目标回合结束后用 `send.result` 自动回投到来源会话；目标忙时排队；**回投的结果和 watch 通知不会触发来源会话的自动回复**；`admission_unconfirmed` 与明确拒绝要区分，不自动重试。
+1. **会话间投递已经成熟**（⚠ 阶段 A 发现本条有误：回投的 `send.result` **会**触发来源会话的 AI 回合，见 `reviews/stage-a.md`）：`agenteam session start/send/watch` 使用结构化 session event，经 Admin / Management API 投递到目标会话的 Inbox（`src/server/inbox/`）。`sourceKind: internal-session` 要求真实的 `fromSessionId`，目标回合结束后用 `send.result` 自动回投到来源会话；目标忙时排队；**回投的结果和 watch 通知不会触发来源会话的自动回复**；`admission_unconfirmed` 与明确拒绝要区分，不自动重试。
 2. **现在的 @ 不是平台转发**：输入框的 @（`src/renderer/components/chat-input/hooks/useMentionPicker.ts`，团队 → 智能体两级选择）只把"提到了谁"作为结构化提示附进当前回合（`src/server/session-engine/query-reminder.ts`），由当前会话的 AI 自己决定是否调用 `session send`。
 3. **负责人和普通智能体都是员工**：`EmployeeRecord`（`src/shared/types/employee.ts`）有 `teamAgentId`、`roleTitle`、`activeSessionId`；员工"开启新轮次"后 `activeSessionId` 会变。员工数据由 `src/renderer/config/services/employeeService.ts` 读写（`fix/session-visibility-policy` 分支里正在把它做成共享 store，尚未合并）。
 4. **"谁是负责人"目前是猜的**：`src/renderer/components/global-sidebar/leaderEmployee.ts` 的 `isLeaderEmployee` 用 `roleTitle` / `name` 的正则匹配（"负责人""总控"等），`EmployeeRecord` 没有明确的负责人标记。
