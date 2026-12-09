@@ -9,7 +9,7 @@ import {
   UndoIcon,
   GitBranchIcon,
   DownloadIcon,
-  ReplyIcon,
+  QuoteIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -245,7 +245,7 @@ function AssistantActions({
             aria-label={t('message.actions.quote')}
             onClick={() => onQuote(message)}
             className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
-            <ReplyIcon className="size-3.5" />
+            <QuoteIcon className="size-3.5" />
           </button>
         </Tip>
       )}
@@ -613,7 +613,7 @@ const Message = memo(function Message({
                     aria-label={t('message.actions.quote')}
                     onClick={() => onQuote(message)}
                     className="compact-action text-[var(--ink-muted)] transition-colors hover:bg-[var(--paper-inset)] hover:text-[var(--ink)]">
-                    <ReplyIcon className="size-3.5" />
+                    <QuoteIcon className="size-3.5" />
                   </button>
                 </Tip>
               )}

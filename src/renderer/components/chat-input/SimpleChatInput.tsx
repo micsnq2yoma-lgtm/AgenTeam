@@ -16,6 +16,7 @@ import {
   CloseIcon,
   FolderIcon,
   FolderPlusIcon,
+  QuoteIcon,
 } from '@/components/icons';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -1848,6 +1849,7 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
               >
                 <span className="h-4 w-0.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
                 <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+                  <QuoteIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
                   <span className="shrink-0 font-medium text-[var(--ink-muted)]">
                     {t('input.quote.prefix')} · {authorLabel}
                   </span>
