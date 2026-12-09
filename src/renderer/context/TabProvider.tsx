@@ -1356,6 +1356,47 @@ export default function TabProvider({
   const [sessionMeta, setSessionMeta] = useState<SessionMetadata | null>(null);
   const sessionMetaRef = useRef(sessionMeta);
   sessionMetaRef.current = sessionMeta;
+
+  // A global CLI/admin invalidation may rename this Session while its Sidecar
+  // is idle. Keep the open Chat header's metadata projection in sync.
+  useEffect(() => {
+    const handleSessionTitleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
+      const renamedId = detail?.sessionId?.trim();
+      const renamedTitle = detail?.title?.trim();
+      if (!renamedId || !renamedTitle || renamedId !== currentSessionIdRef.current) return;
+      setSessionMeta((current) => (
+        current?.id === renamedId && current.title !== renamedTitle
+          ? { ...current, title: renamedTitle, titleSource: 'user' }
+          : current
+      ));
+      // A CLI/admin write can also change model/runtime/permission without a
+      // live Sidecar. Re-read the authoritative metadata for the open tab.
+      void apiGetJson<{ success: boolean; session?: SessionMetadata }>(
+        `/sessions/${encodeURIComponent(renamedId)}?limit=1`,
+      ).then((response) => {
+        if (
+          currentSessionIdRef.current === renamedId
+          && response.success
+          && response.session?.id === renamedId
+        ) {
+          setSessionMeta(response.session);
+        }
+      }).catch((error) => {
+        console.warn('[TabProvider] Session metadata refresh failed', error);
+      });
+    };
+    window.addEventListener(
+      CUSTOM_EVENTS.SESSION_TITLE_CHANGED,
+      handleSessionTitleChanged,
+    );
+    return () => {
+      window.removeEventListener(
+        CUSTOM_EVENTS.SESSION_TITLE_CHANGED,
+        handleSessionTitleChanged,
+      );
+    };
+  }, [apiGetJson]);
   const loadBornSessionMetadata = useCallback((bornSessionId: string) => {
     if (sessionMetaRef.current?.id === bornSessionId) return;
     void apiGetJson<{ success: boolean; session?: SessionMetadata }>(

@@ -547,6 +547,7 @@ import {
 } from './project-capabilities';
 import { createGlobalSkillInventorySnapshot } from './global-skill-inventory';
 import { managementApi } from './utils/management-api-client';
+import { notifySessionMetadataChanged } from './utils/session-metadata-events';
 import { snapshotForOwnedSession, snapshotForImSession } from './utils/session-snapshot';
 import { completePeerProfileSnapshot, resolvePeerProfileBirth, type PeerProfile } from './utils/peer-profile';
 import {
@@ -1873,10 +1874,29 @@ async function routeAdminApi(
   }
   if (route === 'employee/hire') {
     const { handleEmployeeHire } = await import('./employees/admin-handlers');
-    return await handleEmployeeHire(payload, {
+    const result = await handleEmployeeHire(payload, {
       callerSessionId: getRuntimeSessionIdForRequest(),
       sourceKind,
     });
+    if (result.success) {
+      const activeSessionId = typeof result.activeSessionId === 'string'
+        ? result.activeSessionId
+        : typeof result.sessionId === 'string'
+          ? result.sessionId
+          : undefined;
+      const employee = result.employee as { name?: unknown } | undefined;
+      if (activeSessionId) {
+        const meta = getSessionMetadata(activeSessionId);
+        const title = meta?.title
+          ?? (typeof employee?.name === 'string' ? employee.name : undefined);
+        await notifySessionMetadataChanged({
+          sessionId: activeSessionId,
+          ...(meta?.agentDir ? { agentDir: meta.agentDir } : {}),
+          ...(title ? { title } : {}),
+        });
+      }
+    }
+    return result;
   }
   if (route === 'employee/send') {
     const { handleEmployeeSend } = await import('./employees/admin-handlers');
@@ -1890,13 +1910,30 @@ async function routeAdminApi(
   }
   if (route === 'employee/reset') {
     const { handleEmployeeReset } = await import('./employees/admin-handlers');
-    return await handleEmployeeReset(
+    const result = await handleEmployeeReset(
       payload as { employeeId?: string; id?: string },
       {
         callerSessionId: getRuntimeSessionIdForRequest(),
         sourceKind,
       },
     );
+    if (result.success) {
+      const activeSessionId = typeof result.activeSessionId === 'string'
+        ? result.activeSessionId
+        : undefined;
+      const employee = result.employee as { name?: unknown } | undefined;
+      if (activeSessionId) {
+        const meta = getSessionMetadata(activeSessionId);
+        const title = meta?.title
+          ?? (typeof employee?.name === 'string' ? employee.name : undefined);
+        await notifySessionMetadataChanged({
+          sessionId: activeSessionId,
+          ...(meta?.agentDir ? { agentDir: meta.agentDir } : {}),
+          ...(title ? { title } : {}),
+        });
+      }
+    }
+    return result;
   }
 
   // Session Inbox (PRD 0.2.18) — `agenteam session send`
@@ -1919,6 +1956,15 @@ async function routeAdminApi(
       payload,
       sourceKind,
     );
+    if (result.status >= 200 && result.status < 300 && result.response.sessionId) {
+      const meta = getSessionMetadata(result.response.sessionId);
+      const title = meta?.title ?? result.response.title;
+      await notifySessionMetadataChanged({
+        sessionId: result.response.sessionId,
+        ...(meta?.agentDir ? { agentDir: meta.agentDir } : {}),
+        ...(title ? { title } : {}),
+      });
+    }
     return result.status >= 200 && result.status < 300
       ? { success: true, ...(result.response as Record<string, unknown>) }
       : {
@@ -1950,6 +1996,8 @@ async function routeAdminApi(
           ),
         };
       },
+      notifySessionMetadataChanged: (payload) =>
+        notifySessionMetadataChanged(payload),
       syncCurrentSidecar: async (syncPayload) => {
         const engine = getSessionEngine();
         if (syncPayload.title !== undefined) {

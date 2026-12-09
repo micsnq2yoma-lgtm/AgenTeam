@@ -42,6 +42,16 @@ export interface AdminSessionUpdateDeps {
     permissionPolicy?: SessionSnapshotPermissionPolicy;
   };
   syncCurrentSidecar: (payload: LiveSessionConfigSyncPayload) => Promise<boolean>;
+  /**
+   * Global invalidation for every desktop surface. It deliberately does not
+   * depend on a live target Sidecar; persisted metadata must still reach the
+   * sidebar when the Session is idle.
+   */
+  notifySessionMetadataChanged: (payload: {
+    agentDir?: string;
+    sessionId?: string;
+    title?: string;
+  }) => Promise<unknown> | unknown;
 }
 
 export interface AdminSessionUpdateResponse extends Record<string, unknown> {
@@ -350,6 +360,22 @@ export async function handleAdminSessionUpdate(
           : 'Failed to update session metadata.',
       },
     };
+  }
+
+  // The metadata write is already durable. Notify the desktop's global
+  // invalidation channel BEFORE the Sidecar push: an idle Session has no
+  // Sidecar to receive `/api/session/sync-config`, and the remote attempt can
+  // wait on a 12s timeout. This is what actually refreshes the sidebar.
+  try {
+    await deps.notifySessionMetadataChanged({
+      sessionId,
+      agentDir: updated.agentDir,
+      // Always carry the canonical title: the renderer uses this signal to
+      // refresh Employee labels AND re-read the Session's model/config.
+      title: updated.title,
+    });
+  } catch (error) {
+    console.warn('[session-update] metadata invalidation not delivered:', error);
   }
 
   const syncPayload: LiveSessionConfigSyncPayload = {
