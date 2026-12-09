@@ -34,19 +34,22 @@ vi.mock('@/components/Toast', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => {
+    t: (key: string, options?: Record<string, unknown>) => {
       const map: Record<string, string> = {
         'literature.loading': '加载配置中…',
         'literature.optional': '选填',
         'literature.saved': '配置已保存',
-        'literature.save': '保存配置',
+        'literature.save': '保存',
         'literature.resetDefault': '恢复默认',
         'literature.testConnectivity': '测试连通性',
         'literature.toggleSecret': '显示或隐藏密钥',
-        'literature.status.oaReady': 'OA 免费通道已就绪',
+        'literature.channelsAvailable': '{{available}}/{{total}} 可用',
         'literature.status.institutionConnected': '已连接机构权限',
+        'literature.channel.ready': '就绪',
+        'literature.channel.notConnected': '未连接',
         'literature.tabs.ariaLabel': '论文下载器配置分类',
-        'literature.tabs.basic': '基础与礼貌池',
+        'literature.tabs.status': '通道状态',
+        'literature.tabs.basic': '基础设置',
         'literature.tabs.institution': '机构订阅',
         'literature.tabs.tdm': '出版商 TDM',
         'literature.disciplines.all': '全部',
@@ -72,7 +75,11 @@ vi.mock('react-i18next', () => ({
         'literature.errors.openLoginFailed': '无法打开登录窗口，请检查机构地址后重试',
         'literature.errors.openLoginInvalidUrl': '机构地址无效，请填写以 https:// 开头的完整地址',
       };
-      return map[key] ?? key;
+      const template = map[key] ?? key;
+      if (!options) return template;
+      return template.replace(/\{\{(\w+)\}\}/g, (_, token: string) =>
+        String(options[token] ?? ''),
+      );
     },
   }),
 }));
@@ -125,10 +132,15 @@ describe('LiteraturePluginConfigSection', () => {
     render(<LiteraturePluginConfigSection />);
 
     await waitFor(() => {
-      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
     });
 
-    // Switch default discipline to 医学
+    // Status is the default rail section and lists every discipline group.
+    expect(screen.getByRole('tab', { name: '通道状态' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('10/14 可用')).toBeInTheDocument();
+
+    // Switch to the basic settings section before editing the discipline.
+    fireEvent.click(screen.getByRole('tab', { name: '基础设置' }));
     fireEvent.click(screen.getByRole('radio', { name: '医学' }));
     expect(screen.getByRole('radio', { name: '医学' })).toHaveAttribute('aria-checked', 'true');
 
@@ -155,10 +167,14 @@ describe('LiteraturePluginConfigSection', () => {
     fireEvent.change(screen.getByLabelText('EZproxy 前缀'), {
       target: { value: 'https://ezproxy.fudan.edu.cn/login?url=' },
     });
+    expect(screen.getByRole('tab', { name: '机构订阅' })).toHaveAttribute(
+      'data-institution-connected',
+      'true',
+    );
     expect(screen.getByText('已连接机构权限')).toBeInTheDocument();
 
     // Save config
-    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => {
       expect(mocks.saveLiteratureConfig).toHaveBeenCalledWith({
         email: 'researcher@fudan.edu.cn',
@@ -177,7 +193,7 @@ describe('LiteraturePluginConfigSection', () => {
     mocks.shellOpen.mockResolvedValue(undefined);
     render(<LiteraturePluginConfigSection />);
     await waitFor(() => {
-      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
@@ -199,7 +215,7 @@ describe('LiteraturePluginConfigSection', () => {
     mocks.shellOpen.mockRejectedValue(new Error('no shell handler'));
     render(<LiteraturePluginConfigSection />);
     await waitFor(() => {
-      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));
@@ -214,7 +230,7 @@ describe('LiteraturePluginConfigSection', () => {
     mocks.tauri = true;
     render(<LiteraturePluginConfigSection />);
     await waitFor(() => {
-      expect(screen.getByText('OA 免费通道已就绪')).toBeInTheDocument();
+      expect(screen.getByText('OpenAlex')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: '机构订阅' }));

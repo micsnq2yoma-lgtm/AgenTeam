@@ -86,7 +86,6 @@ import {
   getHubSkillTitle,
   hubSkillErrorKey,
   OrgPluginsSection,
-  sanitizeHubSkillIconUrl,
   type OrgHubSkill,
 } from './OrgPluginsSection';
 
@@ -306,7 +305,6 @@ export function PluginsHubPage({
   const [hubSkillsState, setHubSkillsState] = useState<HubSkillsState | null>(null);
   const [hubSignedIn, setHubSignedIn] = useState(false);
   const [installingHubSkill, setInstallingHubSkill] = useState<string | null>(null);
-  const [failedHubIconUrls, setFailedHubIconUrls] = useState<ReadonlySet<string>>(() => new Set());
   const hubSyncInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -459,6 +457,18 @@ export function PluginsHubPage({
 
   const browserResourceReady = isBrowserResourceReady(browserResourceStatus);
 
+  // Names of every public Skill the signed-in Hub catalog offers. Installed
+  // copies are tagged as public official plugins so cards and the drawer use
+  // the AgenTeam family-stamp icon even when the local SKILL.md predates the
+  // `visibility` frontmatter field.
+  const publicHubCatalogSkillNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const skill of hubSkillsState?.skills ?? []) {
+      if (isPublicHubSkill(skill as OrgHubSkill)) names.add(skill.name);
+    }
+    return names;
+  }, [hubSkillsState]);
+
   // Synchronize official tool enabled state from config into the AgenTeam system plugin
   // so toggling Vision / Speech / Knowledge reflects immediately. The managed
   // browser is only truly usable once the Rust-owned Chromium resource is
@@ -467,27 +477,40 @@ export function PluginsHubPage({
   const enrichedPlugins = useMemo(() => {
     const enabledOfficial = new Set(officialEnabledIds);
     return plugins.map((plugin) => {
+      let next = plugin;
       if (plugin.id === OFFICIAL_BROWSER_PLUGIN_ID) {
         const needsKernel =
           plugin.enabled && browserResourceStatus !== undefined && browserResourceStatus !== null
             ? !browserResourceReady
             : false;
         const nextStatus = needsKernel ? 'needs_config' : plugin.status;
-        return nextStatus === plugin.status ? plugin : { ...plugin, status: nextStatus };
+        if (nextStatus !== plugin.status) next = { ...plugin, status: nextStatus };
+      } else if (plugin.id === AGENTEAM_SYSTEM_PLUGIN_ID && plugin.features) {
+        const features = plugin.features.map((feature) => {
+          if (feature.locked || !feature.officialToolId) return feature;
+          const toolId = feature.officialToolId as OfficialToolId;
+          const enabled = enabledOfficial.has(toolId);
+          const needsConfig = Boolean(officialToolNeedsConfig?.[toolId]);
+          return {
+            ...feature,
+            enabled,
+            status: !enabled ? 'disabled' : needsConfig ? 'needs_config' : 'ready',
+          } satisfies UnifiedPluginFeature;
+        });
+        next = { ...plugin, features };
       }
-      if (plugin.id !== AGENTEAM_SYSTEM_PLUGIN_ID || !plugin.features) return plugin;
-      const features = plugin.features.map((feature) => {
-        if (feature.locked || !feature.officialToolId) return feature;
-        const toolId = feature.officialToolId as OfficialToolId;
-        const enabled = enabledOfficial.has(toolId);
-        const needsConfig = Boolean(officialToolNeedsConfig?.[toolId]);
-        return {
-          ...feature,
-          enabled,
-          status: !enabled ? 'disabled' : needsConfig ? 'needs_config' : 'ready',
-        } satisfies UnifiedPluginFeature;
-      });
-      return { ...plugin, features };
+
+      const skillName = next.id.startsWith('skill:') ? next.id.slice('skill:'.length) : null;
+      if (skillName && publicHubCatalogSkillNames.has(skillName)) {
+        next = {
+          ...next,
+          developerMeta: {
+            ...(next.developerMeta ?? { wrapperKind: 'single-skill' }),
+            hubVisibility: 'public',
+          },
+        };
+      }
+      return next;
     });
   }, [
     browserResourceReady,
@@ -495,6 +518,7 @@ export function PluginsHubPage({
     officialEnabledIds,
     officialToolNeedsConfig,
     plugins,
+    publicHubCatalogSkillNames,
   ]);
 
   const marketplace = useMarketplaceCatalog({
@@ -1103,8 +1127,6 @@ export function PluginsHubPage({
         ? t('plugins.hub.hubSkill.installed')
         : t('plugins.hub.status.notInstalled');
     const dotStatus: PluginStatus = canUpdate ? 'needs_config' : isInstalled ? 'ready' : 'disabled';
-    const iconUrl = sanitizeHubSkillIconUrl(skill.iconUrl);
-    const showIconImage = Boolean(iconUrl && !failedHubIconUrls.has(iconUrl));
     const openDetail = () => {
       if (localPlugin) setSelectedPluginId(localPlugin.id);
     };
@@ -1131,29 +1153,9 @@ export function PluginsHubPage({
         }`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          {showIconImage && iconUrl ? (
-            <span
-              data-hub-public-plugin-icon={skill.name}
-              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white p-1.5 ring-1 ring-black/8 dark:ring-white/10"
-            >
-              <img
-                src={iconUrl}
-                alt=""
-                draggable={false}
-                className="h-full w-full object-contain"
-                onError={() => {
-                  setFailedHubIconUrls((prev) => {
-                    if (prev.has(iconUrl)) return prev;
-                    const next = new Set(prev);
-                    next.add(iconUrl);
-                    return next;
-                  });
-                }}
-              />
-            </span>
-          ) : (
+          <span data-hub-public-plugin-icon={skill.name}>
             <OfficialPluginIcon pluginId={`skill:${skill.name}`} />
-          )}
+          </span>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-sm font-semibold text-[var(--ink)]">{title}</h3>
             <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ink-muted)]">

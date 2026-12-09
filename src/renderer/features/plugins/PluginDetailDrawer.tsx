@@ -36,7 +36,7 @@ import { MailPluginConfigSection } from './MailPluginConfigSection';
 import {
   FeatureIcon,
   PLUGIN_STATUS_DOT_CLASS,
-  PLUGIN_STATUS_TEXT_CLASS,
+  PLUGIN_STATUS_PILL_CLASS,
   PluginAvatar,
   PluginSwitch,
 } from './pluginVisuals';
@@ -185,33 +185,32 @@ export function PluginDetailDrawer({
           aria-label={plugin.name}
           data-plugin-detail-drawer={plugin.id}
           onClick={(e) => e.stopPropagation()}
-          className={`flex h-full ${isMail || isLiterature ? 'w-[460px]' : 'w-[420px]'} max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl`}
+          className={`flex h-full ${isLiterature ? 'w-[560px]' : isMail ? 'w-[460px]' : 'w-[420px]'} max-w-[calc(100vw-32px)] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-2xl`}
         >
-          {/* Header */}
-          <div className="flex items-start gap-3 border-b border-[var(--line)] px-5 py-4">
+          {/* Header — minimal: 48px avatar, name + version, status capsule, switch */}
+          <div className="flex items-center gap-3 border-b border-[var(--line)] px-5 py-4">
             <PluginAvatar plugin={plugin} size="lg" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h2 className="truncate text-lg font-semibold text-[var(--ink)]">
-                  {plugin.name}
-                </h2>
-                {plugin.version && (
-                  <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
-                    v{plugin.version}
-                  </span>
-                )}
-              </div>
-              <div className="mt-1 flex items-center gap-1.5 text-xs">
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
-                  aria-hidden="true"
-                />
-                <span className={PLUGIN_STATUS_TEXT_CLASS[plugin.status]}>
-                  {t(statusLabelKey)}
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <h2 className="truncate text-lg font-semibold text-[var(--ink)]">
+                {plugin.name}
+              </h2>
+              {plugin.version && (
+                <span className="shrink-0 rounded-full bg-[var(--paper-inset)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]">
+                  v{plugin.version}
                 </span>
-              </div>
+              )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <span
+                data-plugin-status-pill={plugin.status}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${PLUGIN_STATUS_PILL_CLASS[plugin.status]}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLUGIN_STATUS_DOT_CLASS[plugin.status]}`}
+                  aria-hidden="true"
+                />
+                {t(statusLabelKey)}
+              </span>
               {!isSystemCore && (
                 <PluginSwitch
                   checked={plugin.enabled}
@@ -233,7 +232,9 @@ export function PluginDetailDrawer({
 
           {/* Body */}
           <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-            {plugin.description && (
+            {/* Plugins with a dedicated configuration panel keep the header minimal:
+                the long Hub SKILL.md description is not repeated above the panel. */}
+            {plugin.description && !isLiterature && (
               <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
                 {plugin.description}
               </p>

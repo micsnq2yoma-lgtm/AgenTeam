@@ -137,6 +137,17 @@ vi.mock('@/api/unifiedPlugins', () => ({
   clearProjectPluginOverride: (...args: unknown[]) => mocks.clearProjectPluginOverride(...args),
 }));
 
+vi.mock('@/api/literatureConfig', () => ({
+  fetchLiteratureConfig: vi.fn().mockResolvedValue({
+    success: true,
+    config: { defaultDiscipline: 'all' },
+    configPath: '',
+    browserSessionReady: false,
+  }),
+  saveLiteratureConfig: vi.fn(),
+  testLiteratureConnectivity: vi.fn(),
+}));
+
 vi.mock('@/components/Toast', () => ({
   useToast: () => ({
     success: (...args: unknown[]) => mocks.toastSuccess(...args),
@@ -966,6 +977,12 @@ describe('PluginsHubPage (Scheme B)', () => {
     expect(within(card).getByText('v1.0.0 · 未安装')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: '安装 学术文献' })).toBeInTheDocument();
     expect(card.querySelector('[data-hub-public-plugin-icon="literature"]')).toBeInTheDocument();
+    // Public official Hub plugins use the AgenTeam family stamp, never the Hub logo asset.
+    expect(
+      card.querySelector('[data-official-plugin-icon="skill:literature"]'),
+    ).toBeInTheDocument();
+    expect(card.querySelector('[data-official-stamp]')).toBeInTheDocument();
+    expect(card.querySelector('img')).not.toBeInTheDocument();
 
     // Org-exclusive and unknown-ownership entries never leak into the Team tab.
     expect(document.querySelector('[data-hub-public-plugin-card="eentmzk-pbs"]')).not.toBeInTheDocument();
@@ -1012,7 +1029,8 @@ describe('PluginsHubPage (Scheme B)', () => {
     mocks.getHubSkillsState.mockResolvedValue(publicCatalog);
     const localLiterature: UnifiedPluginView = {
       id: 'skill:literature',
-      name: 'literature',
+      name: '论文下载器',
+      version: '1.0.1',
       description: '合规科研论文按学科检索',
       category: 'custom',
       origin: 'custom',
@@ -1083,6 +1101,11 @@ describe('PluginsHubPage (Scheme B)', () => {
         .querySelector('[data-plugins-grid="community"]')
         ?.querySelector('[data-plugin-card="skill:literature"]'),
     ).toBeNull();
+    // The merged installed card also switches to the official family-stamp icon.
+    expect(
+      mergedCard.querySelector('[data-official-plugin-icon="skill:literature"]'),
+    ).toBeInTheDocument();
+    expect(mergedCard.querySelector('[data-official-stamp]')).toBeInTheDocument();
 
     // Toggling goes through the local plugin and the merged card opens its drawer.
     await user.click(mergedCard.querySelector('[role="switch"]') as HTMLElement);
@@ -1095,7 +1118,19 @@ describe('PluginsHubPage (Scheme B)', () => {
     });
 
     await user.click(document.querySelector('[data-hub-public-plugin-card="literature"]') as HTMLElement);
-    expect(document.querySelector('[data-plugin-detail-drawer="skill:literature"]')).toBeInTheDocument();
+    const drawer = document.querySelector(
+      '[data-plugin-detail-drawer="skill:literature"]',
+    ) as HTMLElement;
+    expect(drawer).toBeInTheDocument();
+    // Header stays minimal: 48px stamp icon, name, status capsule — no long SKILL.md copy.
+    expect(drawer.querySelector('[data-official-plugin-icon="skill:literature"]')).toBeInTheDocument();
+    expect(drawer.querySelector('[data-plugin-status-pill="ready"]')).toHaveTextContent('已就绪');
+    expect(within(drawer).getByRole('heading', { name: '论文下载器' })).toBeInTheDocument();
+    expect(within(drawer).getByText('v1.0.1')).toBeInTheDocument();
+    expect(within(drawer).queryByText('合规科研论文按学科检索')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(drawer).getByRole('tab', { name: '通道状态' })).toBeInTheDocument();
+    });
   });
 
   it('filters public Hub official plugins with the Team search box', async () => {

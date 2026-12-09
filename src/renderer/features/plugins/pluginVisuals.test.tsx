@@ -41,6 +41,65 @@ describe('pluginVisuals', () => {
     }
   });
 
+  it('renders the official family stamp for literature and public official Hub plugins', () => {
+    const emptyCapabilities = {
+      skills: [],
+      commands: [],
+      mcpServers: [],
+      cliTools: [],
+      hooks: [],
+    };
+
+    const { container: literatureContainer } = render(
+      <PluginAvatar
+        plugin={{
+          id: 'skill:literature',
+          name: 'literature',
+          origin: 'organization',
+          capabilities: { ...emptyCapabilities, skills: ['literature'] },
+        }}
+        size="lg"
+      />,
+    );
+    expect(
+      literatureContainer.querySelector('[data-official-plugin-icon="skill:literature"]'),
+    ).toBeInTheDocument();
+    expect(literatureContainer.querySelector('[data-official-stamp]')).toBeInTheDocument();
+    expect(literatureContainer.querySelector('.app-icon-book')).toBeInTheDocument();
+    expect(literatureContainer.querySelector('[data-community-brand-logo]')).not.toBeInTheDocument();
+
+    const { container: publicHubContainer } = render(
+      <PluginAvatar
+        plugin={{
+          id: 'skill:public-hub-skill',
+          name: 'Public Hub Skill',
+          origin: 'custom',
+          developerMeta: { wrapperKind: 'single-skill', hubVisibility: 'public' },
+          capabilities: emptyCapabilities,
+        }}
+      />,
+    );
+    expect(
+      publicHubContainer.querySelector('[data-official-plugin-icon="skill:public-hub-skill"]'),
+    ).toBeInTheDocument();
+    expect(publicHubContainer.querySelector('[data-official-stamp]')).toBeInTheDocument();
+
+    const { container: teamHubContainer } = render(
+      <PluginAvatar
+        plugin={{
+          id: 'skill:eentmzk-pbs',
+          name: '麻醉科排班系统',
+          origin: 'organization',
+          developerMeta: { wrapperKind: 'single-skill', hubVisibility: 'team' },
+          capabilities: emptyCapabilities,
+        }}
+      />,
+    );
+    expect(
+      teamHubContainer.querySelector('[data-official-plugin-icon]'),
+    ).not.toBeInTheDocument();
+  });
+
   it('resolves official brand logos for marketplace and common self-installed community plugins', () => {
     const cases = [
       { id: 'mcp:plugin-slack', name: 'Slack', mcpServers: ['plugin-slack'] },

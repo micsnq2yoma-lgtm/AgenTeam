@@ -2658,13 +2658,19 @@
     "resetDefault": "Reset",
     "testConnectivity": "Test connectivity",
     "toggleSecret": "Toggle secret visibility",
+    "channelsAvailable": "{{available}}/{{total}} available",
     "status": {
       "oaReady": "OA channels ready",
       "institutionConnected": "Institution connected"
     },
+    "channel": {
+      "ready": "Ready",
+      "notConnected": "Not connected"
+    },
     "tabs": {
       "ariaLabel": "Literature settings sections",
-      "basic": "Basic & Polite",
+      "status": "Status",
+      "basic": "Basic settings",
       "institution": "Institution",
       "tdm": "Publisher TDM"
     },

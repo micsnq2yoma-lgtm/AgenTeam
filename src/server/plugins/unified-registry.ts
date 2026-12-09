@@ -37,6 +37,9 @@ export type InstalledPluginItem = ReturnType<typeof listInstalledPlugins>[number
 
 export interface RegistrySkillRecord {
   name: string;
+  /** Human-facing Hub name; falls back to `name` when absent. */
+  displayName?: string;
+  version?: string;
   description?: string;
   scope: 'global' | 'project';
   installPath?: string;
@@ -45,6 +48,8 @@ export interface RegistrySkillRecord {
   /** True when local metadata (SKILL.md frontmatter or Hub install record) marks this skill as an organization plugin. */
   isOrgPlugin?: boolean;
   teamSlug?: string;
+  /** Hub catalog visibility parsed from SKILL.md (`public` = public official Skill). */
+  visibility?: 'public' | 'team';
 }
 
 export interface RegistryCliToolRecord {
@@ -94,10 +99,13 @@ const VALID_PLATFORMS = new Set<PluginPlatform>(['win32', 'darwin', 'linux']);
 
 function parseFrontmatterMetadata(skillMdPath: string): {
   name?: string;
+  displayName?: string;
+  version?: string;
   description?: string;
   platforms?: PluginPlatform[];
   isOrgPlugin?: boolean;
   teamSlug?: string;
+  visibility?: 'public' | 'team';
 } {
   try {
     const raw = readFileSync(skillMdPath, 'utf8');
@@ -105,6 +113,8 @@ function parseFrontmatterMetadata(skillMdPath: string): {
     if (!match) return {};
     const body = match[1];
     const nameMatch = body.match(/^name:\s*(.+)$/m);
+    const displayNameMatch = body.match(/^(?:displayName|display_name):\s*(.+)$/m);
+    const versionMatch = body.match(/^version:\s*(.+)$/m);
     const descMatch = body.match(/^description:\s*(.+)$/m);
     const platMatch = body.match(/^platforms:\s*\[([^\]]+)\]/m);
     const visibilityMatch = body.match(/^visibility:\s*(.+)$/m);
@@ -118,14 +128,19 @@ function parseFrontmatterMetadata(skillMdPath: string): {
       if (parsed.length > 0) platforms = parsed;
     }
     const visibility = visibilityMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    const hubVisibility =
+      visibility === 'public' || visibility === 'team' ? visibility : undefined;
     const teamSlug = teamSlugMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '') || undefined;
     const isOrgPlugin = visibility === 'team' || Boolean(teamSlug);
     return {
       name: nameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
+      displayName: displayNameMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
+      version: versionMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       description: descMatch?.[1]?.trim().replace(/^['"]|['"]$/g, ''),
       ...(platforms ? { platforms } : {}),
       ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
       ...(teamSlug ? { teamSlug } : {}),
+      ...(hubVisibility ? { visibility: hubVisibility } : {}),
     };
   } catch {
     return {};
@@ -178,6 +193,8 @@ function scanSkillDirectory(
           Boolean(hubInstalledSet?.has(entry.name)));
       results.push({
         name: canonical,
+        displayName: meta.displayName,
+        version: meta.version,
         description: meta.description,
         scope,
         installPath: folderPath,
@@ -185,6 +202,7 @@ function scanSkillDirectory(
         platforms: meta.platforms,
         ...(isOrgPlugin ? { isOrgPlugin: true } : {}),
         ...(meta.teamSlug ? { teamSlug: meta.teamSlug } : {}),
+        ...(meta.visibility ? { visibility: meta.visibility } : {}),
       });
     }
   } catch {
@@ -453,7 +471,8 @@ export class UnifiedPluginRegistry {
 
       views.push({
         id: unifiedId,
-        name: skill.name,
+        name: skill.displayName || skill.name,
+        ...(skill.version ? { version: skill.version } : {}),
         description: skill.description || skill.name,
         category: 'custom',
         origin: isOrgSkill ? 'organization' : skill.scope === 'project' ? 'project-local' : 'custom',
@@ -478,6 +497,7 @@ export class UnifiedPluginRegistry {
           installPath: skill.installPath,
           ...(isOrgSkill ? { source: 'hub-org' } : {}),
           ...(skill.teamSlug ? { teamSlug: skill.teamSlug } : {}),
+          ...(isOrgSkill && skill.visibility ? { hubVisibility: skill.visibility } : {}),
         },
       });
     }

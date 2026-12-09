@@ -254,6 +254,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     const hubDir = join(agenteamDir, 'hub');
     mkdirSync(join(skillsDir, 'eentmzk-pbs'), { recursive: true });
     mkdirSync(join(skillsDir, 'legacy-hub-org'), { recursive: true });
+    mkdirSync(join(skillsDir, 'public-official'), { recursive: true });
     mkdirSync(join(skillsDir, 'ordinary-community'), { recursive: true });
     mkdirSync(hubDir, { recursive: true });
     tempDirs.push(root);
@@ -286,6 +287,20 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
       'utf8',
     );
     writeFileSync(
+      join(skillsDir, 'public-official', 'SKILL.md'),
+      [
+        '---',
+        'name: public-official',
+        'displayName: 公开官方技能',
+        'version: 1.0.1',
+        'visibility: public',
+        'description: 公开官方技能',
+        '---',
+        '# Public Official',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
       join(skillsDir, 'ordinary-community', 'SKILL.md'),
       [
         '---',
@@ -303,6 +318,7 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
         installed: {
           'eentmzk-pbs': { version: '1.0.0', sha256: 'abc' },
           'legacy-hub-org': { version: '1.0.0', sha256: 'def' },
+          'public-official': { version: '1.0.0', sha256: 'ghi' },
         },
         conflicts: [],
       }),
@@ -312,19 +328,29 @@ describe('UnifiedPluginRegistry (ISS-003 PR-2)', () => {
     const views = listLiveUnifiedPlugins({ platform: 'win32' });
     const pbs = views.find((v) => v.id === 'skill:eentmzk-pbs');
     const legacyOrg = views.find((v) => v.id === 'skill:legacy-hub-org');
+    const publicOfficial = views.find((v) => v.id === 'skill:public-official');
     const community = views.find((v) => v.id === 'skill:ordinary-community');
 
     expect(pbs).toBeDefined();
     expect(pbs?.origin).toBe('organization');
     expect(pbs?.developerMeta?.source).toBe('hub-org');
     expect(pbs?.developerMeta?.teamSlug).toBe('eentmzk');
+    expect(pbs?.developerMeta?.hubVisibility).toBe('team');
 
     expect(legacyOrg).toBeDefined();
     expect(legacyOrg?.origin).toBe('organization');
     expect(legacyOrg?.developerMeta?.source).toBe('hub-org');
 
+    expect(publicOfficial).toBeDefined();
+    expect(publicOfficial?.origin).toBe('organization');
+    expect(publicOfficial?.name).toBe('公开官方技能');
+    expect(publicOfficial?.version).toBe('1.0.1');
+    expect(publicOfficial?.developerMeta?.source).toBe('hub-org');
+    expect(publicOfficial?.developerMeta?.hubVisibility).toBe('public');
+
     expect(community).toBeDefined();
     expect(community?.origin).toBe('custom');
     expect(community?.developerMeta?.source).toBeUndefined();
+    expect(community?.developerMeta?.hubVisibility).toBeUndefined();
   });
 });
