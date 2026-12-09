@@ -298,10 +298,16 @@ describe('Model trigger button display name consistency', () => {
 
     const toolBadge = toolBtn.querySelector('[data-tool-count-badge]');
     expect(toolBadge).toBeInTheDocument();
+    expect(toolBadge?.tagName).toBe('SUP');
     expect(toolBadge).toHaveTextContent('2');
-    expect(toolBadge?.className).toContain('rounded-full');
-    expect(toolBadge?.className).toContain('bg-[var(--accent)]/15');
-    expect(toolBadge?.className).toContain('text-[var(--accent)]');
+    const badgeClass = toolBadge?.className ?? '';
+    expect(badgeClass).toContain('text-xs');
+    expect(badgeClass).toContain('font-mono');
+    expect(badgeClass).toContain('tabular-nums');
+    expect(badgeClass).toContain('text-[var(--ink-subtle)]');
+    expect(badgeClass).not.toContain('rounded-full');
+    expect(badgeClass).not.toContain('bg-[var(--accent)]/15');
+    expect(badgeClass).not.toMatch(/text-\[\d/);
 
     const sendBtn = screen.getByTitle(/发送/);
     expect(sendBtn.className).toContain('rounded-full');
