@@ -1,6 +1,5 @@
 import { apiPostJson } from '@/api/apiFetch';
 import type { SessionMetadata } from '@/api/sessionClient';
-import type { AgentPluginOverrides } from '../../../shared/unifiedPlugin';
 
 export interface SessionPluginMutationResponse {
   success: boolean;
@@ -32,10 +31,4 @@ export async function resetSessionUnifiedPlugins(payload: {
     '/api/plugins/session-reset',
     payload,
   );
-}
-
-export function sessionPluginOverrides(
-  metadata: Pick<SessionMetadata, 'pluginOverrides'> | null | undefined,
-): AgentPluginOverrides | null {
-  return metadata?.pluginOverrides ?? null;
 }
