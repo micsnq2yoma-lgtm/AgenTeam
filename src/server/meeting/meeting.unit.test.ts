@@ -569,4 +569,137 @@ describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
     expect(updateSessionMeta).toHaveBeenCalledTimes(1);
     expect(savedCursor).toBe(res.response.messageId);
   });
+
+  it('drops send.result whose sourceSessionId does not match the recorded targetSessionId (B1)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      transcript.writer.observe(
+        {
+          kind: 'message-create',
+          message: {
+            id: 'user-msg-b1',
+            role: 'user',
+            content: '@前端负责人 汇报进展',
+            timestamp: '2026-12-09T10:00:00Z',
+            meetingMeta: {
+              kind: 'user-message',
+              clientRequestId: 'client-b1',
+              dispatches: [
+                {
+                  requestEventId: 'req-b1',
+                  targetType: 'employee',
+                  employeeId: 'emp-a',
+                  displayName: '前端负责人',
+                  targetSessionId: 'sess-expected-a',
+                  status: 'queued',
+                  updatedAt: '2026-12-09T10:00:00Z',
+                },
+              ],
+            },
+          },
+        },
+        true,
+      );
+
+      const spoofedReply: PendingInboxMessage = {
+        messageId: 'res-spoof-1',
+        fromSessionId: 'sess-impostor',
+        fromLabel: '伪造来源',
+        toSessionId: 'meeting-1',
+        text: '伪造的回复内容',
+        replyBack: false,
+        timestampMs: Date.now(),
+        kind: 'reply',
+        inReplyTo: null,
+        sessionEvent: {
+          version: 1,
+          type: 'send.result',
+          eventId: 'res-spoof-1',
+          requestEventId: 'req-b1',
+          sourceSessionId: 'sess-impostor',
+          sourceLabel: '伪造来源',
+          targetSessionId: 'meeting-1',
+          status: 'ok',
+          terminalReason: 'completed',
+          createdAt: '2026-12-09T10:01:00Z',
+          payload: '伪造的回复内容',
+        },
+      };
+
+      const res = await handleMeetingInboxDrain('meeting-1', [spoofedReply], {
+        getTranscript: async () => transcript,
+      });
+
+      expect(res.accepted).toBe(true);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      // Spoofed reply must NOT be written and dispatch status must remain queued.
+      const messages = Array.from(transcript.writer.projection.messages.values());
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.meetingMeta?.kind).toBe('user-message');
+      if (messages[0]?.meetingMeta?.kind === 'user-message') {
+        expect(messages[0].meetingMeta.dispatches[0]?.status).toBe('queued');
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('returns accepted=false when a mixed drain batch contains any rejected message (B5)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const watchMsg: PendingInboxMessage = {
+      messageId: 'watch-b5',
+      fromSessionId: 'sess-a',
+      fromLabel: 'A',
+      toSessionId: 'meeting-1',
+      text: 'watch',
+      replyBack: false,
+      timestampMs: Date.now(),
+      kind: 'event',
+      inReplyTo: null,
+      sessionEvent: {
+        version: 1,
+        type: 'watch.completed',
+        eventId: 'watch-b5',
+        watchId: 'w-b5',
+        sourceSessionId: 'sess-a',
+        targetSessionId: 'meeting-1',
+        targetStateAtRegistration: 'running',
+        finalState: 'idle',
+        createdAt: '2026-12-09T10:02:00Z',
+        latestResult: 'ok',
+      },
+    };
+    const sendReqMsg: PendingInboxMessage = {
+      messageId: 'req-b5',
+      sourceKind: 'internal-session',
+      fromSessionId: 'other-session',
+      fromLabel: '其他会话',
+      toSessionId: 'meeting-1',
+      text: '外部请求',
+      replyBack: true,
+      timestampMs: Date.now(),
+      kind: 'request',
+      inReplyTo: null,
+      sessionEvent: {
+        version: 1,
+        type: 'send.request',
+        eventId: 'req-b5',
+        sourceKind: 'internal-session',
+        sourceSessionId: 'other-session',
+        sourceLabel: '其他会话',
+        targetSessionId: 'meeting-1',
+        sourceNotification: 'auto',
+        createdAt: '2026-12-09T10:02:01Z',
+        payload: '外部请求',
+      },
+    };
+
+    const res = await handleMeetingInboxDrain('meeting-1', [watchMsg, sendReqMsg], {
+      getTranscript: async () => transcript,
+    });
+
+    expect(res.accepted).toBe(false);
+    expect(res.reason).toContain('meeting_session_rejects_send_request');
+  });
 });

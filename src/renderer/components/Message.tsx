@@ -442,6 +442,7 @@ const Message = memo(function Message({
       .replace(/<\/?FLOATING_BALL_CONTEXT>/g, '')
       .replace(/<\/?GOAL_CONTINUATION>/g, '')
       .replace(/<\/?GOAL_CONTEXT>/g, '')
+      .replace(/<\/?MEETING_CONTEXT>/g, '')
       .replace(/<\/?(?:agenteam|myagents)-space-issue>/g, '')
       .trim();
     const attachmentItems =

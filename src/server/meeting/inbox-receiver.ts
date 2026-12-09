@@ -168,6 +168,14 @@ export async function handleMeetingInboxDrain(
     }
 
     const dispatch = matched.meta.dispatches[matched.dispatchIndex]!;
+    if (!dispatch.targetSessionId || parsed.sourceSessionId !== dispatch.targetSessionId) {
+      console.warn(
+        `[meeting/inbox] ignoring send.result eventId=${parsed.eventId} requestEventId=${parsed.requestEventId}: sourceSessionId=${parsed.sourceSessionId} does not match recorded targetSessionId=${dispatch.targetSessionId ?? '<none>'}`,
+      );
+      acceptedAny = true;
+      continue;
+    }
+
     const replyMessageId = createId();
     const timestamp = nowIso();
     const replyMeta: MeetingAgentReplyMeta = {
@@ -225,14 +233,17 @@ export async function handleMeetingInboxDrain(
     acceptedAny = true;
   }
 
-  if (acceptedAny && rejectReasons.length === 0) {
-    return { accepted: true };
+  if (rejectReasons.length > 0) {
+    return {
+      accepted: false,
+      reason: rejectReasons.join('; '),
+    };
   }
   if (acceptedAny) {
     return { accepted: true };
   }
   return {
     accepted: false,
-    reason: rejectReasons.join('; ') || 'meeting_inbox_rejected',
+    reason: 'meeting_inbox_rejected',
   };
 }
