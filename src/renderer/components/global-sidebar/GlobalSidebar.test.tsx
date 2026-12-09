@@ -2593,14 +2593,18 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
 
   it('hides automation sessions while keeping ordinary desktop and IM employees with attached cronTaskId visible, and consolidates Team Settings under the more menu (#56, #60)', () => {
     mocks.forcedRail = false;
+    // These three must stay on the live side of the 3-day history fold. Fixed
+    // timestamps age out of it (the suite went red on 2026-12-09), so anchor
+    // them to the current clock instead.
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     mocks.projects.push({ id: 'team-1', name: 'AgenTeam', path: '/work/agenteam', agentId: 'agent-1' });
     mocks.taskData.sessions.push(
       {
         id: 'emp-session-1',
         agentDir: '/work/agenteam',
         title: '员工一号',
-        createdAt: '2026-12-06T09:00:00.000Z',
-        lastActiveAt: '2026-12-06T09:30:00.000Z',
+        createdAt: recent,
+        lastActiveAt: recent,
       },
       {
         id: 'emp-im-lead',
@@ -2609,8 +2613,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         origin: { kind: 'agent-channel', surface: 'channel_message' },
         source: 'openclaw-weixin_private',
         cronTaskId: 'e2c78b00-attached',
-        createdAt: '2026-12-06T09:01:00.000Z',
-        lastActiveAt: '2026-12-06T09:29:00.000Z',
+        createdAt: recent,
+        lastActiveAt: recent,
       },
       {
         id: 'emp-desktop-6',
@@ -2618,8 +2622,8 @@ describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries
         title: 'Gemini 员工六号',
         origin: { kind: 'desktop', surface: 'launcher_input' },
         cronTaskId: '41e89bf6-attached',
-        createdAt: '2026-12-06T09:02:00.000Z',
-        lastActiveAt: '2026-12-06T09:28:00.000Z',
+        createdAt: recent,
+        lastActiveAt: recent,
       },
       {
         id: 'cron-session-1',
