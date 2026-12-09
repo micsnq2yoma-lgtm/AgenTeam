@@ -14,6 +14,7 @@ import {
   lookupProviderModelContextLength,
   lookupModelPricing,
   lookupModelCatalogEntries,
+  resolveCostAwareCompactWindow,
   __resetModelCapabilityCacheForTests,
 } from './model-capabilities';
 
@@ -81,6 +82,45 @@ describe('applyContextWindowSuffix — threshold via preset registry', () => {
 // LiteLLM fallback parser. Shapes mirror the real
 // model_prices_and_context_window.json (verified 2026-05: 2748 entries, a
 // `sample_spec` doc entry, path-like image_generation keys, provider/model keys).
+describe('resolveCostAwareCompactWindow', () => {
+  it('caps large catalog windows at 200K without shrinking their real window', () => {
+    expect(resolveCostAwareCompactWindow({ contextLength: 500_000, contextLengthSource: 'preset' }))
+      .toBe(200_000);
+    expect(resolveCostAwareCompactWindow({ contextLength: 1_000_000, contextLengthSource: 'discovered' }))
+      .toBe(200_000);
+    expect(resolveCostAwareCompactWindow({ contextLength: 499_999, contextLengthSource: 'preset' }))
+      .toBe(499_999);
+    expect(resolveCostAwareCompactWindow({ contextLength: 200_000, contextLengthSource: 'preset' }))
+      .toBe(200_000);
+  });
+
+  it('keeps explicit user overrides and user-declared large windows', () => {
+    expect(resolveCostAwareCompactWindow({ contextLength: 1_000_000, contextLengthSource: 'custom' }))
+      .toBe(1_000_000);
+    expect(resolveCostAwareCompactWindow({ contextLength: 1_000_000, contextLengthExplicit: true }))
+      .toBe(1_000_000);
+    expect(resolveCostAwareCompactWindow({
+      contextLength: 1_000_000,
+      contextLengthSource: 'preset',
+      explicitEnvWindow: 1_000_000,
+    })).toBe(1_000_000);
+    expect(resolveCostAwareCompactWindow({
+      contextLength: undefined,
+      explicitEnvWindow: 600_000,
+    })).toBe(600_000);
+  });
+
+  it('leaves unknown windows alone so the SDK default still applies', () => {
+    expect(resolveCostAwareCompactWindow({ contextLength: undefined })).toBeUndefined();
+    expect(resolveCostAwareCompactWindow({ contextLength: 0 })).toBe(0);
+    expect(resolveCostAwareCompactWindow({
+      contextLength: 1_000_000,
+      contextLengthSource: 'preset',
+      explicitEnvWindow: 0,
+    })).toBe(200_000);
+  });
+});
+
 describe('parseLiteLLMCatalog', () => {
   it('maps max_input_tokens → contextLength and max_output_tokens, tagging source=litellm', () => {
     const m = parseLiteLLMCatalog({
@@ -236,18 +276,24 @@ describe('parseLiteLLMCatalog', () => {
 describe('capability-suffix tolerance + per-field merge (#338)', () => {
   let tmpHome: string;
   let prevHome: string | undefined;
+  let prevUserProfile: string | undefined;
 
   beforeEach(() => {
     prevHome = process.env.HOME;
+    prevUserProfile = process.env.USERPROFILE;
     tmpHome = mkdtempSync(join(tmpdir(), 'ma-modelcaps-'));
     mkdirSync(join(tmpHome, '.agenteam'), { recursive: true });
     process.env.HOME = tmpHome;
+    // getCrossPlatformEnv() reads USERPROFILE on Windows.
+    process.env.USERPROFILE = tmpHome;
     __resetModelCapabilityCacheForTests();
   });
 
   afterEach(() => {
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
     __resetModelCapabilityCacheForTests();
     rmSync(tmpHome, { recursive: true, force: true });
   });

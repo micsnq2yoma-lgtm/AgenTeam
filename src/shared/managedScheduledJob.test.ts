@@ -21,9 +21,11 @@ describe('managedScheduledJob', () => {
     expect(isManagedScheduledJob({})).toBe(false);
   });
 
-  it('limits system maintenance sessions to gardener and molt', () => {
+  it('recognizes system maintenance sessions including lightweight memory auto-update turns', () => {
     expect(normalizeSystemMaintenanceKind({ systemMaintenanceKind: 'memory_gardener' })).toBe('memory_gardener');
     expect(normalizeSystemMaintenanceKind({ system_maintenance_kind: 'memory_molt' })).toBe('memory_molt');
+    expect(normalizeSystemMaintenanceKind({ systemMaintenanceKind: 'memory_auto_update' })).toBe('memory_auto_update');
+    expect(isSystemMaintenanceSession({ systemMaintenanceKind: 'memory_auto_update' })).toBe(true);
     expect(isSystemMaintenanceSession({ systemMaintenanceKind: 'memory_auto_update_batch' })).toBe(false);
     expect(isSystemMaintenanceSession({ origin: { kind: 'automation', surface: 'cron' } })).toBe(false);
   });

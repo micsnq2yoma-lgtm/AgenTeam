@@ -157,7 +157,7 @@ describe('agentConfigService template Agent defaults', () => {
       channels: [],
     });
     expect(cfg.agents![0].memoryAutoUpdate).toMatchObject({
-      queryThreshold: 1,
+      queryThreshold: 5,
       intervalHours: 24,
     });
     expect(cfg.agents![0].heartbeat?.activeHours).toEqual({

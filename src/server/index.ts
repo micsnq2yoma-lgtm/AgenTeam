@@ -245,6 +245,7 @@ import {
   buildMemoryUpdateReminder,
   MEMORY_UPDATE_COMPLETION_MARKER,
 } from './utils/memory-update-reminder';
+import { buildMemoryUpdateTranscriptSummary } from './session-engine/memory-update-summary';
 import { setImCronContext } from './tools/im-cron-tool';
 // admin-api module (~2900 lines, depends on zod + full config/session/cron surface)
 // is lazy-loaded on first /api/admin/* hit to shave ~150ms off sidecar cold
@@ -659,7 +660,10 @@ import {
   cliSessionScopeError,
 } from '../shared/cli-session-scope';
 import { LOG_SESSION_HEADER } from '../shared/types/log';
-import { isSystemMaintenanceSession } from '../shared/managedScheduledJob';
+import {
+  isSystemMaintenanceSession,
+  SYSTEM_MAINTENANCE_SESSION_KIND_MEMORY_AUTO_UPDATE,
+} from '../shared/managedScheduledJob';
 import type { InteractionScenario } from './system-prompt';
 import {
   buildCronEventRelayMessage,
@@ -11214,11 +11218,15 @@ description: >
           const payload = (await request.json()) as {
             source: 'auto' | 'manual';
             sessionId?: string;
+            originSessionId?: string;
+            summarySince?: string;
             taskId?: string;
             queueId?: string;
           };
           const isAuto = payload.source === 'auto';
           const managementSessionId = payload.sessionId?.trim() ?? '';
+          const originSessionId = payload.originSessionId?.trim() || managementSessionId;
+          const summarySince = payload.summarySince?.trim() || undefined;
           const taskId = payload.taskId?.trim() ?? '';
           const queueId = payload.queueId?.trim() ?? '';
           if (isAuto && (!managementSessionId || !taskId || !queueId)) {
@@ -11236,11 +11244,30 @@ description: >
           // activity here: a long Task/Goal/IM turn may have just settled since
           // the batch collected its candidates. Manual requests remain explicit.
           const engine = getSessionEngine();
+          // Auto updates run in a hidden synthetic Session; the 30-minute
+          // activity gate belongs to the source Session, not the empty shell.
           const hasRecentActivity = () => hasRecentSessionActivity(
-            getSessionMetadata(managementSessionId)?.lastActiveAt,
+            getSessionMetadata(originSessionId)?.lastActiveAt,
           );
           if (isAuto && (engine.isBusy() || hasRecentActivity())) {
             return jsonResponse({ status: 'skipped', reason: 'session_busy' });
+          }
+
+          let transcriptSummary: ReturnType<typeof buildMemoryUpdateTranscriptSummary> = {
+            text: '',
+            messageCount: 0,
+          };
+          if (isAuto) {
+            const originSession = await getSessionData(originSessionId);
+            if (!originSession) {
+              return jsonResponse({ status: 'skipped', reason: 'origin_session_not_found' });
+            }
+            transcriptSummary = buildMemoryUpdateTranscriptSummary(originSession.messages, {
+              since: summarySince,
+            });
+            if (!transcriptSummary.text) {
+              return jsonResponse({ status: 'skipped', reason: 'no_incremental_transcript' });
+            }
           }
 
           // Read UPDATE_MEMORY.md from workspace root
@@ -11275,7 +11302,24 @@ description: >
           const prompt = buildMemoryUpdateReminder({
             workspaceMemoryInstructions: promptContent,
             currentTime: now,
+            ...(isAuto ? { incrementalTranscript: transcriptSummary.text } : {}),
           });
+
+          // Auto updates run in a hidden, empty maintenance Session. Birth its
+          // metadata before the first turn so the synthetic sidecar can admit
+          // the required memory Skill without resuming the source Session.
+          if (isAuto && managementSessionId !== originSessionId
+            && !getSessionMetadata(managementSessionId)) {
+            const identity = engine.getRuntimeIdentity();
+            await createSession(currentAgentDir, {
+              id: managementSessionId,
+              title: 'Memory Update',
+              origin: { kind: 'automation', surface: 'memory_update' },
+              systemMaintenanceKind: SYSTEM_MAINTENANCE_SESSION_KIND_MEMORY_AUTO_UPDATE,
+              runtime: identity.runtime,
+              runtimeSource: identity.runtimeSource,
+            });
+          }
 
           // Inject + run the <MEMORY_UPDATE> turn on the session's ACTUAL runtime.
           // Memory update is unattended, so it always runs at the runtime's max agency
@@ -11368,7 +11412,12 @@ description: >
             console.log(
               `[memory-update] AI completed memory update (source=${payload.source}, runtime=${runtimeType})`,
             );
-            return jsonResponse({ status: 'completed' });
+            return jsonResponse({
+              status: 'completed',
+              ...(transcriptSummary.coveredThrough
+                ? { coveredThrough: transcriptSummary.coveredThrough }
+                : {}),
+            });
           }
           const failureReason = turnResult.success
             ? 'completion_marker_missing'

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -17,9 +17,13 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::Mutex;
 
 pub const SCAN_CADENCE_MINUTES: u32 = 30;
+/// Memory consolidation is only worth an independent maintenance turn after
+/// enough new human queries. Existing configs below 5 are clamped up.
+pub(crate) const MIN_QUERY_THRESHOLD: u32 = 5;
 const IDLE_COOLDOWN_MINUTES: i64 = 30;
 const ACTIVE_SESSION_LOOKBACK_DAYS: i64 = 7;
 const MEMORY_UPDATE_HTTP_TIMEOUT_SECS: u64 = 61 * 60;
+const MEMORY_UPDATE_LEDGER_FILE: &str = "memory-auto-update-ledger.json";
 const MANAGED_AUTO_UPDATE_NAME: &str = "Memory Auto-Update";
 // This managed row is only a scheduler dispatcher. `NewSession` is the
 // existing Task schema's non-fixed-binding shape; `uses_session_engine`
@@ -174,11 +178,62 @@ struct SessionJsonlAnalysis {
 #[derive(Debug)]
 struct SessionCandidate {
     id: String,
+    query_count: u32,
+    summary_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryAutoUpdateLedgerEntry {
+    last_attempt_at: Option<String>,
+    query_count_at_attempt: Option<u32>,
+    covered_through: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryAutoUpdateLedger {
+    #[serde(default)]
+    sessions: HashMap<String, MemoryAutoUpdateLedgerEntry>,
+}
+
+fn ledger_path() -> Option<PathBuf> {
+    crate::app_dirs::agenteam_data_dir()
+        .map(|dir| dir.join(MEMORY_UPDATE_LEDGER_FILE))
+}
+
+fn load_ledger() -> MemoryAutoUpdateLedger {
+    let Some(path) = ledger_path() else {
+        return MemoryAutoUpdateLedger::default();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str(strip_bom(&content)).unwrap_or_default(),
+        Err(_) => MemoryAutoUpdateLedger::default(),
+    }
+}
+
+fn save_ledger(ledger: &MemoryAutoUpdateLedger) {
+    let Some(path) = ledger_path() else { return };
+    let Ok(bytes) = serde_json::to_vec_pretty(ledger) else { return };
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, bytes).is_err() {
+        return;
+    }
+    if path.exists() && std::fs::remove_file(&path).is_err() {
+        return;
+    }
+    let _ = std::fs::rename(&tmp, &path);
+}
+
+fn parse_ledger_time(value: Option<&String>) -> Option<DateTime<Utc>> {
+    value
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&Utc))
 }
 
 #[derive(Debug)]
 enum SessionUpdateOutcome {
-    Updated,
+    Updated(Option<String>),
     Busy,
     Canceled,
     TerminationUnconfirmed(String),
@@ -192,6 +247,8 @@ struct MemoryUpdateResponse {
     reason: Option<String>,
     #[serde(default)]
     termination_unconfirmed: bool,
+    #[serde(default)]
+    covered_through: Option<String>,
 }
 
 #[derive(Debug)]
@@ -726,7 +783,8 @@ pub async fn run_batch<R: Runtime>(
         return summary;
     }
 
-    let candidates = collect_candidates(workspace_path, config, &mut summary);
+    let mut ledger = load_ledger();
+    let candidates = collect_candidates(workspace_path, config, &mut summary, &ledger);
     summary.eligible_sessions = candidates.len() as u32;
 
     let http_client =
@@ -738,35 +796,46 @@ pub async fn run_batch<R: Runtime>(
         // either wins first (and this stale candidate is skipped) or observes
         // the live batch and cannot remove the Session mid-update.
         let session_lifecycle = crate::sidecar::acquire_session_lifecycle(&[&candidate.id]).await;
-        if crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(&candidate.id)
-            .is_none()
-        {
+        let Some(identity) =
+            crate::sidecar::runtime_identity::resolve_session_runtime_identity_full(&candidate.id)
+        else {
             drop(session_lifecycle);
             continue;
-        }
+        };
+        // The turned memory-update executes in a fresh empty Session. The
+        // source Session is never cold-resumed, so its ~100K-token transcript
+        // is not replayed; the TS handler injects a bounded transcript delta.
+        let update_session_id = uuid::Uuid::new_v4().to_string();
         if !scheduler
-            .bind_execution_session(task_id, queue_id, &candidate.id)
+            .bind_execution_session(task_id, queue_id, &update_session_id)
             .await
         {
             drop(session_lifecycle);
             break;
         }
         drop(session_lifecycle);
-        match update_single_session(
-            &candidate.id,
+        let summary_since = candidate.summary_since.map(|dt| dt.to_rfc3339());
+        let target = MemoryUpdateTurnTarget {
+            update_session_id: &update_session_id,
+            origin_session_id: &candidate.id,
             workspace_path,
-            sidecar_manager,
-            app_handle,
-            &http_client,
             task_id,
             queue_id,
-        )
-        .await
-        {
-            SessionUpdateOutcome::Updated => {
+            runtime_identity: &identity,
+            summary_since: summary_since.as_deref(),
+        };
+        let outcome =
+            update_single_session(&target, sidecar_manager, app_handle, &http_client).await;
+        let attempt_at = Utc::now().to_rfc3339();
+        match &outcome {
+            SessionUpdateOutcome::Updated(covered_through) => {
                 summary.updated += 1;
+                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+                entry.last_attempt_at = Some(attempt_at);
+                entry.query_count_at_attempt = Some(candidate.query_count);
+                entry.covered_through = covered_through.clone().or_else(|| summary_since.clone());
                 ulog_info!(
-                    "[memory-auto-update] session {} updated successfully",
+                    "[memory-auto-update] session {} updated in fresh context",
                     candidate.id
                 );
             }
@@ -779,6 +848,9 @@ pub async fn run_batch<R: Runtime>(
             }
             SessionUpdateOutcome::Canceled => break,
             SessionUpdateOutcome::TerminationUnconfirmed(error) => {
+                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+                entry.last_attempt_at = Some(attempt_at);
+                entry.query_count_at_attempt = Some(candidate.query_count);
                 summary.failed += 1;
                 summary.termination_unconfirmed = true;
                 ulog_warn!(
@@ -789,6 +861,9 @@ pub async fn run_batch<R: Runtime>(
                 break;
             }
             SessionUpdateOutcome::Failed(error) => {
+                let entry = ledger.sessions.entry(candidate.id.clone()).or_default();
+                entry.last_attempt_at = Some(attempt_at);
+                entry.query_count_at_attempt = Some(candidate.query_count);
                 summary.failed += 1;
                 ulog_warn!(
                     "[memory-auto-update] session {} update failed: {}",
@@ -798,6 +873,7 @@ pub async fn run_batch<R: Runtime>(
             }
         }
     }
+    save_ledger(&ledger);
 
     if summary.updated > 0 {
         update_successful_completion(app_handle, agent_id, summary.updated).await;
@@ -918,6 +994,7 @@ fn collect_candidates(
     workspace_path: &str,
     config: &MemoryAutoUpdateConfig,
     summary: &mut MemoryAutoUpdateBatchSummary,
+    ledger: &MemoryAutoUpdateLedger,
 ) -> Vec<SessionCandidate> {
     let Some(agenteam_dir) = crate::app_dirs::agenteam_data_dir() else {
         return vec![];
@@ -999,14 +1076,26 @@ fn collect_candidates(
             summary.skipped_inactive += 1;
             continue;
         }
-        if analysis
-            .last_memory_update_at
+        let entry = ledger.sessions.get(&session.id);
+        let ledger_attempt = entry.and_then(|e| parse_ledger_time(e.last_attempt_at.as_ref()));
+        let ledger_covered = entry.and_then(|e| parse_ledger_time(e.covered_through.as_ref()));
+        let marker = analysis.last_memory_update_at;
+        // A synthetic memory turn leaves no marker in the origin transcript, so
+        // the ledger attempt is the second cooldown anchor.
+        if [marker, ledger_attempt]
+            .into_iter()
+            .flatten()
+            .max()
             .is_some_and(|dt| dt > min_interval_cutoff)
         {
             summary.skipped_min_interval += 1;
             continue;
         }
-        if analysis.query_count < config.query_threshold {
+        let baseline = entry
+            .filter(|_| ledger_attempt.is_some_and(|attempt| marker.is_none_or(|m| attempt > m)))
+            .and_then(|e| e.query_count_at_attempt)
+            .unwrap_or(0);
+        if analysis.query_count.saturating_sub(baseline) < effective_query_threshold(config) {
             summary.skipped_no_threshold += 1;
             continue;
         }
@@ -1019,10 +1108,18 @@ fn collect_candidates(
             continue;
         }
 
-        candidates.push(SessionCandidate { id: session.id });
+        candidates.push(SessionCandidate {
+            id: session.id,
+            query_count: analysis.query_count,
+            summary_since: [marker, ledger_covered].into_iter().flatten().max(),
+        });
     }
 
     candidates
+}
+
+fn effective_query_threshold(config: &MemoryAutoUpdateConfig) -> u32 {
+    config.query_threshold.max(MIN_QUERY_THRESHOLD)
 }
 
 fn analyze_session_history(
@@ -1128,30 +1225,37 @@ fn should_scan_session_history(
     }
 }
 
+struct MemoryUpdateTurnTarget<'a> {
+    update_session_id: &'a str,
+    origin_session_id: &'a str,
+    workspace_path: &'a str,
+    task_id: &'a str,
+    queue_id: &'a str,
+    runtime_identity: &'a crate::sidecar::runtime_identity::RuntimeIdentity,
+    summary_since: Option<&'a str>,
+}
+
 async fn update_single_session<R: Runtime>(
-    session_id: &str,
-    workspace_path: &str,
+    turn: &MemoryUpdateTurnTarget<'_>,
     sidecar_manager: &ManagedSidecarManager,
     app_handle: &AppHandle<R>,
     http_client: &reqwest::Client,
-    task_id: &str,
-    queue_id: &str,
 ) -> SessionUpdateOutcome {
-    let owner = SidecarOwner::Task(task_id.to_string());
+    let owner = SidecarOwner::Task(turn.task_id.to_string());
 
     let target = {
         let mut mgr = match sidecar_manager.lock() {
             Ok(guard) => guard,
             Err(error) => return SessionUpdateOutcome::Failed(format!("lock: {}", error)),
         };
-        if let Some(port) = mgr.get_session_port(session_id) {
-            if !mgr.add_session_owner(session_id, owner.clone()) {
+        if let Some(port) = mgr.get_session_port(turn.update_session_id) {
+            if !mgr.add_session_owner(turn.update_session_id, owner.clone()) {
                 return SessionUpdateOutcome::Failed(
                     "ready Sidecar disappeared before memory-update owner attach".to_string(),
                 );
             }
             MemoryUpdateSidecarTarget::Ready(port)
-        } else if mgr.generation_for(session_id).is_some() {
+        } else if mgr.generation_for(turn.update_session_id).is_some() {
             MemoryUpdateSidecarTarget::BoundButNotReady
         } else {
             MemoryUpdateSidecarTarget::Missing
@@ -1167,13 +1271,23 @@ async fn update_single_session<R: Runtime>(
         MemoryUpdateSidecarTarget::Missing => {
             let ah = app_handle.clone();
             let sm = sidecar_manager.clone();
-            let sid = session_id.to_string();
-            let ws = workspace_path.to_string();
+            let sid = turn.update_session_id.to_string();
+            let ws = turn.workspace_path.to_string();
             let own = owner.clone();
+            let runtime = Some(turn.runtime_identity.runtime.clone());
+            let runtime_source = turn.runtime_identity.runtime_source.clone();
             let started =
-                sidecar::ensure_session_sidecar_with_lifecycle(ah, sm, sid, PathBuf::from(ws), own)
-                    .await
-                    .map_err(|e| format!("ensure_sidecar: {}", e));
+                sidecar::ensure_session_sidecar_with_runtime_identity_override_lifecycle(
+                    ah,
+                    sm,
+                    sid,
+                    PathBuf::from(ws),
+                    own,
+                    runtime,
+                    runtime_source,
+                )
+                .await
+                .map_err(|e| format!("ensure_sidecar: {}", e));
 
             match started {
                 Ok(result) => result.port,
@@ -1184,13 +1298,13 @@ async fn update_single_session<R: Runtime>(
 
     let mut owner_guard = MemoryUpdateSidecarOwnerGuard {
         manager: sidecar_manager.clone(),
-        session_id: session_id.to_string(),
+        session_id: turn.update_session_id.to_string(),
         owner,
         release_on_drop: true,
     };
 
     if !crate::task_scheduler::get_task_scheduler()
-        .authorize_dispatch(task_id, queue_id)
+        .authorize_dispatch(turn.task_id, turn.queue_id)
         .await
     {
         return SessionUpdateOutcome::Canceled;
@@ -1200,7 +1314,7 @@ async fn update_single_session<R: Runtime>(
     // worker is canceled or panics. Keep the Task owner by default; only a
     // concrete response that proves the turn settled may release it.
     owner_guard.retain_for_task_stop();
-    let outcome = post_memory_update(http_client, port, session_id, task_id, queue_id).await;
+    let outcome = post_memory_update(http_client, port, turn).await;
     if !matches!(outcome, SessionUpdateOutcome::TerminationUnconfirmed(_)) {
         owner_guard.confirm_turn_settled();
     }
@@ -1210,18 +1324,18 @@ async fn update_single_session<R: Runtime>(
 async fn post_memory_update(
     http_client: &reqwest::Client,
     port: u16,
-    session_id: &str,
-    task_id: &str,
-    queue_id: &str,
+    turn: &MemoryUpdateTurnTarget<'_>,
 ) -> SessionUpdateOutcome {
     let url = format!("http://127.0.0.1:{}/api/memory/update", port);
     let response = match http_client
         .post(&url)
         .json(&serde_json::json!({
             "source": "auto",
-            "sessionId": session_id,
-            "taskId": task_id,
-            "queueId": queue_id,
+            "sessionId": turn.update_session_id,
+            "originSessionId": turn.origin_session_id,
+            "summarySince": turn.summary_since,
+            "taskId": turn.task_id,
+            "queueId": turn.queue_id,
         }))
         .send()
         .await
@@ -1252,7 +1366,7 @@ async fn post_memory_update(
         );
     }
     match body.status.as_str() {
-        "completed" => SessionUpdateOutcome::Updated,
+        "completed" => SessionUpdateOutcome::Updated(body.covered_through),
         "skipped" if body.reason.as_deref() == Some("session_busy") => SessionUpdateOutcome::Busy,
         "timeout" => SessionUpdateOutcome::Failed("turn timed out".to_string()),
         "skipped" => SessionUpdateOutcome::Failed(format!("skipped: {:?}", body.reason)),
@@ -1614,12 +1728,21 @@ mod tests {
         MemoryAutoUpdateConfig {
             enabled: true,
             interval_hours: 24,
-            query_threshold: 2,
+            query_threshold: 5,
             update_window_start: "00:00".to_string(),
             update_window_end: "07:00".to_string(),
             update_window_timezone: Some("Asia/Shanghai".to_string()),
             last_batch_at: None,
             last_batch_session_count: None,
+        }
+    }
+
+    #[test]
+    fn effective_query_threshold_floors_legacy_values_at_five() {
+        for (saved, expected) in [(1, 5), (3, 5), (4, 5), (5, 5), (9, 9)] {
+            let mut config = base_config();
+            config.query_threshold = saved;
+            assert_eq!(effective_query_threshold(&config), expected);
         }
     }
 
