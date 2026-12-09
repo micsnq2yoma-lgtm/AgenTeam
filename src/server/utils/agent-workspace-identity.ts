@@ -9,6 +9,7 @@ import {
   type ResolvedAgentWorkspaceProjection,
   type ResolvedAgentWorkspaceIdentity,
 } from '../../shared/agentWorkspaceIdentity';
+import { isRuntimePermissionMode } from '../../shared/types/runtime';
 import { type PermissionMode, type Project } from '../../shared/config-types';
 import {
   normalizeWorkspacePathIdentity,
@@ -86,8 +87,8 @@ function registryFromPersistedSnapshot(
 function asProjectBuildSource(project: ProjectSlim): Project {
   const permissionMode = project.permissionMode;
   const normalizedPermissionMode: PermissionMode | null =
-    permissionMode === 'auto' || permissionMode === 'plan' || permissionMode === 'fullAgency'
-      ? permissionMode
+    isRuntimePermissionMode(permissionMode, 'builtin')
+      ? (permissionMode as PermissionMode)
       : null;
   return {
     ...(project as unknown as Project),

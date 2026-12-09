@@ -2536,7 +2536,7 @@ describe('admin-api agent set configuration intent', () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain('Valid: auto, plan, fullAgency');
+    expect(result.error).toContain('Valid: plan, auto, smartAuto, fullAgency');
     expect(readConfig()).toEqual(config);
     expect(managementApiMocks.managementApi).not.toHaveBeenCalled();
   });

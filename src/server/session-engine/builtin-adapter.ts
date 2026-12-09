@@ -129,7 +129,10 @@ import {
   taskProviderRoutingRecovery,
   type TaskProviderRoutingOwner,
 } from '../utils/task-provider-routing';
-import { resolveScheduledTurnPermissionMode } from '../../shared/types/runtime';
+import {
+  isRuntimePermissionMode,
+  resolveScheduledTurnPermissionMode,
+} from '../../shared/types/runtime';
 import {
   createScheduledDispatchGuard,
   runtimeConfigSource,
@@ -232,8 +235,8 @@ async function getLatestBuiltinResult(): Promise<string> {
 }
 
 function asBuiltinPermissionMode(mode: string | undefined): PermissionMode | undefined {
-  return mode === 'auto' || mode === 'plan' || mode === 'fullAgency' || mode === 'custom'
-    ? mode
+  return isRuntimePermissionMode(mode, 'builtin')
+    ? (mode as PermissionMode)
     : undefined;
 }
 
