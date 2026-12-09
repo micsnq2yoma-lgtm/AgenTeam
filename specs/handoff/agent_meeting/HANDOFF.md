@@ -6,9 +6,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B2：接到最新 main + 侧栏入口与 Tab 接线**（"会话显示规则"已合并到 main `d2e62b40`） |
-| 你要做的 | 1. 从**最新的** `origin/main` 新建分支 `feat/agent-meeting-rebased`，按顺序 cherry-pick 本分支的 4 个功能提交：`1cf0ea2d`（主体）、`c15948b2`（B1–B5）、`3e7a0c15`（C1）、`13f06449`（D1）。解决冲突时以 main 的最新逻辑为准；`scripts/myagents-allowlist.json` 如有冲突，按 main 的版本再叠加本功能的变化（`systemReminder.ts` 3 行、移除 `session-event.ts` / `channelContext.ts` 两项），**不要在 Windows 上重新 `--write` 整个文件**。<br>2. 在新分支上完成剩余部分：<br>  - 侧栏顶部导航新增"智能体会议"入口（Lucide / `AppIcons.tsx` 标准图标，无说明文字），点击后通过 `/api/meeting/ensure` 拿到会议会话，打开会议 Tab；<br>  - 在 `types/tab.ts` / `App.tsx` / tab 模块注册会议 Tab，会议 Tab 复用现有的会话 Sidecar ensure 流程（Session 由 Rust SidecarManager 裁决，不要自己探测端口）；接上后 `features/meeting/tabContract.ts` 不再是孤儿文件，`lint:deps` 应回到 main 基线；<br>  - 核实会议会话不出现在侧栏会话列表、智能体总览和历史下拉里（共享规则 `sessionVisibility.ts` 已在 main 上）。如果确实会漏出，在共享规则里加 `sessionKind === 'meeting'` 的排除，**不要在各界面分别过滤**，并补测试。<br>3. 跑 typecheck、完整 `npm run lint`、会议相关的全部 vitest、侧栏 / 总览 / 历史下拉 / Chat 的既有测试、受影响的 cargo test，贴原文（不要贴摘要）。<br>4. 新分支**不放任何 `specs/handoff/` 文件**；报告写在本分支的 `specs/handoff/agent_meeting/stage-b2.md`。 |
-| 停止点 | 推送 `feat/agent-meeting-rebased` 和本分支的 `stage-b2.md` 后停下，等待 Claude 审查。阶段 C（桌面端验收）是否进行，审查后由用户决定 |
+| 当前阶段 | **阶段 B2 修复**：审查意见见 `reviews/stage-b2.md`（E1–E4） |
+| 你要做的 | 在 `feat/agent-meeting-rebased` 上修 E1（会议 Tab 复用 Chat 的会话 Tab 生命周期：SSE 释放 + 后台完成 + owner 释放）、E2（agent-reply / 只记录的消息不打断助理的流式输出）、E3（打开失败给极简 toast）、E4（跳转来源标记）。各补修复前失败的测试，跑审查意见里列的全部验证并贴原文。修复单独提交；报告追加到本分支 `stage-b2.md` |
+| 停止点 | 推送两条分支后停下，等待 Claude 复审。阶段 C（桌面端验收）是否进行，复审后由用户决定 |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
