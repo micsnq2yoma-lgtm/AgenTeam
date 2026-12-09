@@ -322,6 +322,26 @@ export function isPluginSupportedOnPlatform(
   return platforms.includes(currentPlatform as PluginPlatform);
 }
 
+const SKILL_PLATFORMS = new Set<PluginPlatform>(['win32', 'darwin', 'linux']);
+
+/**
+ * Parse the inline `platforms: [win32, darwin]` skill-frontmatter field exactly
+ * as the Plugins Hub does. Invalid tokens are dropped; an absent or all-invalid
+ * list means "all platforms" (undefined), matching the UI filter semantics.
+ */
+export function parseSkillPlatformsFromContent(content: string): PluginPlatform[] | undefined {
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const body = frontmatter?.[1];
+  if (!body) return undefined;
+  const match = body.match(/^platforms:\s*\[([^\]]+)\]/m);
+  if (!match) return undefined;
+  const parsed = match[1]
+    .split(',')
+    .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+    .filter((item): item is PluginPlatform => SKILL_PLATFORMS.has(item as PluginPlatform));
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function normalizeAgentPluginOverrides(
   raw: AgentPluginOverrides | undefined | null,
 ): AgentPluginOverrides {

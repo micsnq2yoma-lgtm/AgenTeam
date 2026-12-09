@@ -986,7 +986,7 @@ fn default_mau_enabled() -> bool {
     true
 }
 fn default_mau_threshold() -> u32 {
-    1
+    5
 }
 fn default_mau_window_start() -> String {
     "21:00".to_string()
@@ -1970,7 +1970,7 @@ mod tests {
         let memory = MemoryAutoUpdateConfig::default();
         assert!(memory.enabled);
         assert_eq!(memory.interval_hours, 24);
-        assert_eq!(memory.query_threshold, 1);
+        assert_eq!(memory.query_threshold, 5);
         assert_eq!(memory.update_window_start, "21:00");
         assert_eq!(memory.update_window_end, "09:00");
         assert_eq!(memory.update_window_timezone, None);
@@ -1982,7 +1982,7 @@ mod tests {
             "enabled": true
         }))
         .unwrap();
-        assert_eq!(missing.query_threshold, 1);
+        assert_eq!(missing.query_threshold, 5);
         assert_eq!(
             missing.query_threshold,
             MemoryAutoUpdateConfig::default().query_threshold

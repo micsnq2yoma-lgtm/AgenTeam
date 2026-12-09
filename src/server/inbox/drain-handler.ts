@@ -22,6 +22,12 @@ import type { DispatchGuard } from '../session-core/turn-queue';
 import type { InboxAdmissionResult } from '../session-engine/types';
 import { buildNetworkResumeReminder, buildTaskCommentReminder } from '../../shared/systemReminder';
 import { parseNetworkReturnReference } from '../../shared/agentNetworkReturn';
+import {
+  InboxEventCoalescer,
+  isCoalescableInboxMessage,
+  resolveInboxCoalesceOptions,
+} from './coalesce';
+import { maybeAppendLongSessionRotationReminder } from './rotation-advisory';
 
 function nowIsoFromMessage(msg: PendingInboxMessage): string {
   return new Date(msg.timestampMs || Date.now()).toISOString();
@@ -145,41 +151,124 @@ export type InboxInjector = (
   },
 ) => Promise<InboxAdmissionResult>;
 
+type InboxInjectorOptions = NonNullable<Parameters<InboxInjector>[2]>;
+
+type PreparedDrainMessage = {
+  prompt: string;
+  meta?: InboxTurnMeta;
+  injectOptions: InboxInjectorOptions;
+};
+
+export type InboxDrainOptions = {
+  /// Override the process-wide coalescer (tests); `null` disables coalescing.
+  coalescer?: InboxEventCoalescer | null;
+  /// Live runtime busy probe used only by the rotation advisory.
+  isSessionBusy?: () => boolean;
+};
+
+let defaultCoalescer: InboxEventCoalescer | null | undefined;
+
+function getDefaultCoalescer(): InboxEventCoalescer | null {
+  if (defaultCoalescer === undefined) {
+    const options = resolveInboxCoalesceOptions();
+    defaultCoalescer = options.quietMs > 0 ? new InboxEventCoalescer(options) : null;
+  }
+  return defaultCoalescer;
+}
+
+/** Test seam: forget the process-wide coalescer so the next drain rebuilds it. */
+export function resetInboxCoalescerForTest(): void {
+  defaultCoalescer = undefined;
+}
+
+function prepareDrainMessage(msg: PendingInboxMessage): PreparedDrainMessage {
+  const handoff = msg.sessionEvent?.type === 'send.request' ? msg.sessionEvent.channelHandoff : undefined;
+  if (handoff && (msg.replyBack || msg.networkReturn || msg.fromSessionId !== msg.sessionEvent?.sourceSessionId
+    || msg.toSessionId !== msg.sessionEvent?.targetSessionId || msg.messageId !== msg.sessionEvent?.eventId
+    || msg.sourceKind !== 'internal-session' || msg.kind !== 'request')) {
+    throw new Error('Invalid Channel handoff transport identity');
+  }
+  const channelHandoff = handoff ? { eventId: msg.messageId, targetSessionId: msg.toSessionId, handoff: channelHandoffSchema.parse(handoff) } : undefined;
+  const taskNotification = msg.sessionEvent?.type === 'task.result' ? msg.sessionEvent : undefined;
+  if (taskNotification && (msg.kind !== 'event' || msg.replyBack || msg.networkReturn
+    || msg.messageId !== taskNotification.attemptId || msg.toSessionId !== taskNotification.targetSessionId)) {
+    throw new Error('Invalid Task notification transport identity');
+  }
+  const prompt = buildSessionEventPrompt(msg);
+  const meta = buildTurnMeta(msg);
+  const allowLazySessionMaterialization =
+    msg.kind === 'event'
+    && msg.sessionEvent?.type === 'task.comment';
+  return {
+    prompt,
+    meta,
+    injectOptions: { allowLazySessionMaterialization, channelHandoff, taskNotification },
+  };
+}
+
 /// Drain handler entry — processes a batch of messages, returns aggregated response.
 ///
-/// Currently messages always arrive in batches of size 1 from Rust (one POST
-/// per cmd_inbox_deliver call), but the interface supports N for future batching.
+/// Rust posts one message per request, but passive notification bursts (child
+/// `send.result`s, watch completions) are coalesced into a single aggregated
+/// Turn by the coalescer. Every request still owns its acknowledgement: the
+/// promise returned by `admit` only settles after the aggregate injection.
 export async function handleInboxDrain(
   messages: PendingInboxMessage[],
   injector: InboxInjector,
+  options: InboxDrainOptions = {},
 ): Promise<DrainResponse> {
   if (!Array.isArray(messages) || messages.length === 0) {
     return { accepted: false, reason: 'empty message batch' };
   }
 
+  const coalescer = options.coalescer === undefined ? getDefaultCoalescer() : options.coalescer;
   let acceptedAny = false;
   const rejectReasons: string[] = [];
+  const coalescedAdmissions: Array<{ messageId: string; response: Promise<DrainResponse> }> = [];
 
   for (const msg of messages) {
     try {
-      const handoff = msg.sessionEvent?.type === 'send.request' ? msg.sessionEvent.channelHandoff : undefined;
-      if (handoff && (msg.replyBack || msg.networkReturn || msg.fromSessionId !== msg.sessionEvent?.sourceSessionId
-        || msg.toSessionId !== msg.sessionEvent?.targetSessionId || msg.messageId !== msg.sessionEvent?.eventId
-        || msg.sourceKind !== 'internal-session' || msg.kind !== 'request')) {
-        throw new Error('Invalid Channel handoff transport identity');
+      const prepared = prepareDrainMessage(msg);
+      const inject = (text: string) => injector(text, prepared.meta, prepared.injectOptions);
+      // Channel handoffs render a visible user bubble after a CHANNEL_CONTEXT
+      // reminder (nested reminders stop being stripped), so never append the
+      // advisory there — it would leak raw markup into that bubble.
+      const injectWithAdvisory = (text: string) => prepared.injectOptions.channelHandoff
+        ? text
+        : maybeAppendLongSessionRotationReminder(text, msg.toSessionId, {
+            isBusy: options.isSessionBusy,
+          });
+
+      const canCoalesce = Boolean(coalescer?.enabled)
+        && isCoalescableInboxMessage(msg)
+        && !prepared.meta
+        && !prepared.injectOptions.channelHandoff
+        && !prepared.injectOptions.taskNotification
+        && !msg.networkReturn;
+
+      if (canCoalesce && coalescer) {
+        // Do not await: later arrivals in the same window must join this batch.
+        coalescedAdmissions.push({
+          messageId: msg.messageId,
+          response: coalescer.admit(
+            {
+              message: msg,
+              prompt: prepared.prompt,
+              inject: async (text) => inject(injectWithAdvisory(text)),
+            },
+            // A busy parent accumulates wider batches, so results that land
+            // during one long turn become a single follow-up turn.
+            { busy: options.isSessionBusy?.() ?? false },
+          ),
+        });
+        continue;
       }
-      const channelHandoff = handoff ? { eventId: msg.messageId, targetSessionId: msg.toSessionId, handoff: channelHandoffSchema.parse(handoff) } : undefined;
-      const taskNotification = msg.sessionEvent?.type === 'task.result' ? msg.sessionEvent : undefined;
-      if (taskNotification && (msg.kind !== 'event' || msg.replyBack || msg.networkReturn
-        || msg.messageId !== taskNotification.attemptId || msg.toSessionId !== taskNotification.targetSessionId)) {
-        throw new Error('Invalid Task notification transport identity');
-      }
-      const prompt = buildSessionEventPrompt(msg);
-      const meta = buildTurnMeta(msg);
-      const allowLazySessionMaterialization =
-        msg.kind === 'event'
-        && msg.sessionEvent?.type === 'task.comment';
-      const result = await injector(prompt, meta, { allowLazySessionMaterialization, channelHandoff, taskNotification });
+
+      // Preserve delivery order: a direct message for this Session must not
+      // overtake passive events already waiting in the aggregate buffer.
+      if (coalescer) await coalescer.flush(msg.toSessionId);
+
+      const result = await inject(injectWithAdvisory(prepared.prompt));
       // PRD 0.2.18 cross-review fix (Codex):
       // enqueueUserMessage's `queued` flag is "queued behind other turns" not
       // "accepted vs rejected". On the idle direct-send path it returns
@@ -191,7 +280,7 @@ export async function handleInboxDrain(
         acceptedAny = true;
         console.log(
           `[inbox/drain] accepted ${msg.kind} from=${msg.fromSessionId} msg_id=${msg.messageId} (queued=${result.queued})` +
-            (meta ? ` (reply_back=true, will push reply on turn-end)` : ''),
+            (prepared.meta ? ` (reply_back=true, will push reply on turn-end)` : ''),
         );
       } else {
         const reason = result.error;
@@ -202,6 +291,20 @@ export async function handleInboxDrain(
       const reason = err instanceof Error ? err.message : String(err);
       rejectReasons.push(`${msg.messageId}: ${reason}`);
       console.error(`[inbox/drain] inject failed for ${msg.messageId}:`, err);
+    }
+  }
+
+  for (const admission of coalescedAdmissions) {
+    const response = await admission.response;
+    if (response.accepted) {
+      acceptedAny = true;
+      console.log(
+        `[inbox/drain] accepted coalesced event msg_id=${admission.messageId} (aggregated turn)`,
+      );
+    } else {
+      const reason = response.reason ?? 'aggregate injection failed';
+      rejectReasons.push(`${admission.messageId}: ${reason}`);
+      console.warn(`[inbox/drain] rejected coalesced msg_id=${admission.messageId}: ${reason}`);
     }
   }
 

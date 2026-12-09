@@ -29,6 +29,7 @@ import { CodexRuntime } from './runtimes/codex';
 import type { AgentRuntime, RuntimeProcess, SessionStartOptions } from './runtimes/types';
 import type { RuntimeSource, RuntimeType } from '../shared/types/runtime';
 import { ensureDirSync } from './utils/fs-utils';
+import { resolveAncestorClaudeMdExcludes } from './utils/claude-md-scope';
 import { createGuardedSdkQuery } from './utils/sdk-child-launch-guard';
 import { getPreparedSdkSystemPrompt, prepareProviderBinding, type PreparedProvider } from './utils/managed-proxy-binding';
 
@@ -232,6 +233,7 @@ async function generateTitleInner(
     const cliPath = resolveClaudeCodeCli();
     const cwd = join(homedir(), '.agenteam', 'projects');
     ensureDirSync(cwd);
+    const claudeMdExcludes = resolveAncestorClaudeMdExcludes(cwd);
 
     // Pass `model` as the override so CLAUDE_CODE_AUTO_COMPACT_WINDOW is
     // computed for the title-gen model, not the active Tab session's model.
@@ -262,6 +264,9 @@ async function generateTitleInner(
         sessionId,
         cwd,
         settingSources: modelSdkSettingSources(),
+        ...(claudeMdExcludes.length > 0
+          ? { settings: { claudeMdExcludes } }
+          : {}),
         permissionMode: 'bypassPermissions',
         allowDangerouslySkipPermissions: true,
         pathToClaudeCodeExecutable: cliPath,

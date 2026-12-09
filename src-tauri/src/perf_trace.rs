@@ -72,6 +72,11 @@ impl<'a> PerfTrace<'a> {
         self
     }
 
+    pub fn request_id(mut self, request_id: Option<&'a str>) -> Self {
+        self.request_id = request_id;
+        self
+    }
+
     pub fn runtime(mut self, runtime: Option<&'a str>) -> Self {
         self.runtime = runtime;
         self

@@ -157,6 +157,24 @@ describe('global Skill inventory', () => {
     expect(after.integrityRevision).not.toBe(before.integrityRevision);
   });
 
+  it('keeps inline platforms metadata for runtime allowlist filtering', () => {
+    const root = makeSkillsRoot();
+    write(
+      join(root, 'darwin-only', 'SKILL.md'),
+      '---\nname: darwin-only\ndescription: macOS helper\nplatforms: [darwin]\n---\nRun.\n',
+    );
+    const snapshot = createGlobalSkillInventorySnapshot({
+      rootPath: root,
+      cliToolRegistryEnabled: true,
+      disabledSkillNames: new Set(),
+    });
+
+    expect(snapshot.entries.find(entry => entry.folderName === 'darwin-only')?.platforms)
+      .toEqual(['darwin']);
+    expect(snapshot.entries.find(entry => entry.folderName === 'agenteam-cli')?.platforms)
+      .toBeUndefined();
+  });
+
   const itNonWindows = process.platform === 'win32' ? it.skip : it;
   itNonWindows('rejects global symlink aliases without following them', () => {
     const root = makeSkillsRoot();

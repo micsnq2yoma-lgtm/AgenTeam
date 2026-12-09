@@ -205,7 +205,7 @@ export interface MemoryAutoUpdateConfig {
   enabled: boolean;
   /** Minimum interval between update batches in hours (default: 24) */
   intervalHours: 24 | 48 | 72;
-  /** Minimum new user queries in a session since last update to qualify (default: 1) */
+  /** Minimum new user queries in a session since last update to qualify (default: 5) */
   queryThreshold: number;
   /** Update window start time in HH:MM format (default: "21:00") */
   updateWindowStart: string;
@@ -225,7 +225,7 @@ export interface MemoryAutoUpdateConfig {
 export const DEFAULT_MEMORY_AUTO_UPDATE_CONFIG: MemoryAutoUpdateConfig = {
   enabled: true,
   intervalHours: 24,
-  queryThreshold: 1,
+  queryThreshold: 5,
   updateWindowStart: '21:00',
   updateWindowEnd: '09:00',
   updateWindowTimezone: undefined,

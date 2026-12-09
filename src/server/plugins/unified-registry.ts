@@ -14,6 +14,7 @@ import {
   isPluginSupportedOnPlatform,
   normalizeAgentPluginOverrides,
   officialToolIdForUnifiedPlugin,
+  parseSkillPlatformsFromContent,
   resolveEffectivePluginEnabled,
   resolveFeatureOverride,
   resolvePluginOverrideState,
@@ -116,17 +117,9 @@ function parseFrontmatterMetadata(skillMdPath: string): {
     const displayNameMatch = body.match(/^(?:displayName|display_name):\s*(.+)$/m);
     const versionMatch = body.match(/^version:\s*(.+)$/m);
     const descMatch = body.match(/^description:\s*(.+)$/m);
-    const platMatch = body.match(/^platforms:\s*\[([^\]]+)\]/m);
+    const platforms = parseSkillPlatformsFromContent(raw);
     const visibilityMatch = body.match(/^visibility:\s*(.+)$/m);
     const teamSlugMatch = body.match(/^(?:team_slug|teamSlug):\s*(.+)$/m);
-    let platforms: PluginPlatform[] | undefined;
-    if (platMatch) {
-      const parsed = platMatch[1]
-        .split(',')
-        .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
-        .filter((item): item is PluginPlatform => VALID_PLATFORMS.has(item as PluginPlatform));
-      if (parsed.length > 0) platforms = parsed;
-    }
     const visibility = visibilityMatch?.[1]?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
     const hubVisibility =
       visibility === 'public' || visibility === 'team' ? visibility : undefined;

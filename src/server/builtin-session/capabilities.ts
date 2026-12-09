@@ -2,6 +2,7 @@ import type {
   EffectiveProjectCapabilitySnapshot,
   ProjectCapabilityCandidate,
 } from '../../shared/projectCapabilities';
+import { isPluginSupportedOnPlatform } from '../../shared/unifiedPlugin';
 import type { SlashCommand } from '../../shared/slashCommands';
 import { isReservedSlashCommandName } from '../../shared/slashCommands';
 
@@ -111,10 +112,12 @@ export function buildBuiltinSkillAllowlist(
   snapshot: EffectiveProjectCapabilitySnapshot,
   pluginQualifiedSkillNames: Iterable<string>,
   unavailableSkillNames: Iterable<string> = [],
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   const unavailable = new Set(unavailableSkillNames);
   return [...new Set([
     ...snapshot.enabledSkills
+      .filter(item => item.required || isPluginSupportedOnPlatform(item.platforms, platform))
       .map(item => item.canonicalName)
       .filter(name => !unavailable.has(name)),
     ...pluginQualifiedSkillNames,

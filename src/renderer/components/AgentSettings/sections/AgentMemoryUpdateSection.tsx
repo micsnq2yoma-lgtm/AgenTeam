@@ -111,7 +111,10 @@ export default function AgentMemoryUpdateSection({ agent, workspacePath, onAgent
 
   const enabled = config?.enabled ?? false;
   const intervalHours = config?.intervalHours ?? 24;
-  const queryThreshold = config?.queryThreshold ?? DEFAULT_MEMORY_AUTO_UPDATE_CONFIG.queryThreshold;
+  const queryThreshold = Math.max(
+    5,
+    config?.queryThreshold ?? DEFAULT_MEMORY_AUTO_UPDATE_CONFIG.queryThreshold,
+  );
   const windowStart = config?.updateWindowStart ?? DEFAULT_MEMORY_AUTO_UPDATE_CONFIG.updateWindowStart;
   const windowEnd = config?.updateWindowEnd ?? DEFAULT_MEMORY_AUTO_UPDATE_CONFIG.updateWindowEnd;
 
@@ -228,12 +231,12 @@ export default function AgentMemoryUpdateSection({ agent, workspacePath, onAgent
                     <span className="text-xs text-[var(--ink-muted)]">{t('agentSettings.memory.thresholdPrefix')}</span>
                     <input
                       type="number"
-                      min={1}
+                      min={5}
                       max={50}
                       value={queryThreshold}
                       onChange={e => {
                         const v = parseInt(e.target.value, 10);
-                        if (v >= 1 && v <= 50) updateConfig({ queryThreshold: v });
+                        if (v >= 5 && v <= 50) updateConfig({ queryThreshold: v });
                       }}
                       className="w-14 rounded-md bg-[var(--paper-inset)] px-2 py-1 text-xs text-[var(--ink)] text-center border border-[var(--line)]"
                     />

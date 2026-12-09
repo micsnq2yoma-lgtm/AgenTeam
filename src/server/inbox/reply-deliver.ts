@@ -23,39 +23,10 @@ import { getSessionMetadata, getSessionData } from '../SessionStore';
 import type { InboxTurnMeta, PendingInboxMessage, DeliverOutcome } from './types';
 import { deliverNetworkReturn } from '../agent-network/return';
 import { listPendingSessionWatches } from './watch-registry';
+import { buildReplyBody, materializeReplyBody, type MaterializedReply, type ReplyPayload } from './reply-body';
 
-/// Optional payload pieces to combine into reply text. Caller (turn-end hook)
-/// passes what it has; this builder formats them into a single text blob.
-export interface ReplyPayload {
-  /** Combined text from all assistant text blocks this turn (\n\n joined). May be empty. */
-  text: string;
-  /** Optional error info — present when turn aborted / failed */
-  error?: { code: string; message: string };
-  /** Optional attachment hints (file paths or names) to mention in text. */
-  attachmentHints?: string[];
-  turnId?: string;
-  terminalStatus?: 'complete' | 'stopped' | 'error';
-  requestEventIds?: string[];
-}
-
-/// Build the textual body of a result, embedding error + attachment hints inline.
-/// This text becomes the payload inside a send.result session event.
-export function buildReplyBody(payload: ReplyPayload): string {
-  const lines: string[] = [];
-  if (payload.error) {
-    lines.push(`[ERROR ${payload.error.code}] ${payload.error.message}`);
-    if (payload.text) lines.push(payload.text);
-  } else if (payload.text) {
-    lines.push(payload.text);
-  } else {
-    // Empty turn — let caller AI know target produced no text (e.g. pure tool-use)
-    lines.push('(no text response)');
-  }
-  if (payload.attachmentHints && payload.attachmentHints.length > 0) {
-    lines.push('', `Attachments: ${payload.attachmentHints.join(', ')}`);
-  }
-  return lines.join('\n');
-}
+export { buildReplyBody };
+export type { ReplyPayload };
 
 async function getFirstUserMessageText(sessionId: string): Promise<string> {
   try {
@@ -98,7 +69,31 @@ export async function deliverInboxReply(
   const fromLabel = sanitizeInboxLabel(rawLabel);
 
   const messageId = randomUUID();
-  const text = buildReplyBody(payload);
+  const fullText = buildReplyBody(payload);
+  // A remote network return may be consumed on another device, where a local
+  // ref path is unreadable — keep those payloads inline so nothing is lost.
+  let materialized: MaterializedReply = { text: fullText };
+  if (!inboxMeta.networkReturn) {
+    try {
+      materialized = await materializeReplyBody(fullText, {
+        messageId,
+        status: payload.error ? 'error' : 'ok',
+        turnId: payload.turnId,
+        requestEventIds: [inboxMeta.originalMessageId],
+      });
+    } catch (error) {
+      // Ref storage is an optimization; a read-only/full workspace must never
+      // cost the caller the actual result. Fall back to the inline body.
+      console.warn('[inbox/reply] ref persistence failed — sending full inline body:', error);
+      materialized = { text: fullText };
+    }
+  }
+  const text = materialized.text;
+  if (materialized.refPath) {
+    console.log(
+      `[inbox/reply] long reply persisted to ref ${materialized.refPath} (${Buffer.byteLength(fullText, 'utf8')} bytes)`,
+    );
+  }
   const createdAt = new Date().toISOString();
   const message: PendingInboxMessage = {
     messageId,

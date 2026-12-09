@@ -337,6 +337,7 @@ describe('Claude SDK context window env', () => {
         }),
       );
       vi.stubEnv('HOME', tempHome);
+      vi.stubEnv('USERPROFILE', tempHome);
 
       const subscriptionEnv = buildClaudeSessionEnv(
         { providerId: SUBSCRIPTION_PROVIDER_ID },
@@ -382,6 +383,7 @@ describe('Claude SDK context window env', () => {
         }),
       );
       vi.stubEnv('HOME', tempHome);
+      vi.stubEnv('USERPROFILE', tempHome);
       const providerEnv = {
         providerId: 'amd',
         baseUrl: 'https://amd.example/v1',
@@ -432,15 +434,20 @@ describe('Claude SDK context window env', () => {
         'DeepSeek-V4-Flash',
         { providerId: 'amd', contextWindowSnapshot: launchContextWindowSnapshot },
       );
-      expect(afterDiscovery.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('1048576');
+      // The discovered 1M window still drives the [1m] ingress suffix, but the
+      // auto-compact env is soft-capped to 200K to avoid 900K-token compaction.
+      expect(afterDiscovery.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
       expect(afterDiscovery.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('DeepSeek-V4-Flash[1m]');
       expect(heldLaunchAfterDiscovery.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
       expect(heldLaunchAfterDiscovery.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('DeepSeek-V4-Flash');
       expect(beforeDiscoveryLaunchModel).toBe('DeepSeek-V4-Flash');
-      expect(applyContextWindowSuffixForContextLength(
-        'DeepSeek-V4-Flash',
-        Number(afterDiscovery.CLAUDE_CODE_AUTO_COMPACT_WINDOW),
-      )).toBe('DeepSeek-V4-Flash[1m]');
+      expect(applyContextWindowSuffixForContextLength('DeepSeek-V4-Flash', 1_048_576))
+        .toBe('DeepSeek-V4-Flash[1m]');
+
+      vi.stubEnv('CLAUDE_CODE_AUTO_COMPACT_WINDOW', '1000000');
+      const overridden = buildClaudeSessionEnv(providerEnv, 'DeepSeek-V4-Flash', { providerId: 'amd' });
+      expect(overridden.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('1000000');
+      expect(overridden.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe('DeepSeek-V4-Flash[1m]');
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;
@@ -448,9 +455,11 @@ describe('Claude SDK context window env', () => {
     }
   });
 
-  it('keeps Opus 4.7 / 4.8 on the default 1M window', () => {
-    expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-7').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('1000000');
-    expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-8').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('1000000');
+  it('soft-caps bundled 1M windows at 200K while keeping the [1m] ingress suffix', () => {
+    expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-7').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
+    expect(buildClaudeSessionEnv(undefined, 'claude-opus-4-8').CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
+    expect(applyContextWindowSuffixForContextLength('claude-opus-4-8', 1_000_000))
+      .toBe('claude-opus-4-8[1m]');
   });
 
   it('keeps provider-routed sessions eligible for registry-backed SDK 1M unlocks', () => {
