@@ -53,7 +53,11 @@ jobs:
           cache: 'npm'
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: 'src-tauri -> target'
+          # Cache both Cargo workspaces: the Tauri app and its document-worker
+          # sidecar (a separate workspace with its own Cargo.lock/target).
+          workspaces: |
+            src-tauri
+            src-tauri/document-worker
           shared-key: 'windows-release'
           cache-on-failure: true
       - name: Prepare locked dependencies
@@ -184,6 +188,12 @@ jobs:
         run: |
           set -eu
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          # Defensive hygiene: strip leading/trailing CR/LF that secret stores can
+          # add. Never echo the value; this only normalizes the in-step env var.
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           (cd candidate && sha256sum -c SHA256SUMS)
           node node_modules/@tauri-apps/cli/tauri.js signer sign candidate/*-setup.exe
           node scripts/agenteam-release.mjs candidate
@@ -221,6 +231,12 @@ jobs:
         run: |
           set -eu
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          # Defensive hygiene: strip leading/trailing CR/LF that secret stores can
+          # add. Never echo the value; this only normalizes the in-step env var.
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD#"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%%[!$'\r\n']*}"}"
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD%"${TAURI_SIGNING_PRIVATE_KEY_PASSWORD##*[!$'\r\n']}"}"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           (cd candidate && sha256sum -c SHA256SUMS)
           node node_modules/@tauri-apps/cli/tauri.js signer sign candidate/*-setup.exe
           node scripts/agenteam-release.mjs candidate
