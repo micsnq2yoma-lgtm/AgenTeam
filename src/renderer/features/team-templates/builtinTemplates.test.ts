@@ -384,4 +384,33 @@ describe('templateProvisioner Antigravity & CLI target persistence and session i
       permissionMode: 'plan',
     });
   });
+
+  it('embeds fixed-pool reuse, delta briefs, no-polling, and fresh-round reset guardrails across templates and modes (ISS-011)', () => {
+    for (const template of BUILTIN_TEAM_TEMPLATES) {
+      for (const mode of ['general', 'coding'] as const) {
+        const prompts = getTemplateModePrompts(template, mode);
+        const leadZh = prompts.memberIdentity[template.members[0].id]['zh-CN'];
+        const leadEn = prompts.memberIdentity[template.members[0].id]['en-US'];
+
+        expect(leadZh).toMatch(/固定.*复用/);
+        expect(leadZh).toMatch(/严禁.*轮询/);
+        expect(leadZh).toMatch(/3~4/);
+        expect(leadEn).toMatch(/Fixed-(pool|advisor) reuse/i);
+        expect(leadEn).toMatch(/never poll|never loop/i);
+        expect(leadEn).toMatch(/3–4/);
+
+        if (mode === 'coding') {
+          expect(leadZh).toContain('agenteam employee list');
+          expect(leadZh).toContain('agenteam employee send');
+          expect(leadZh).toContain('agenteam employee reset');
+          expect(leadEn).toContain('agenteam employee list');
+          expect(leadEn).toContain('agenteam employee send');
+          expect(leadEn).toContain('agenteam employee reset');
+        } else {
+          expect(leadZh).not.toContain('agenteam employee');
+          expect(leadEn).not.toContain('agenteam employee');
+        }
+      }
+    }
+  });
 });
