@@ -5,172 +5,630 @@
       "id": "tikhub",
       "name": "TikHub",
       "baseUrl": "https://api.tikhub.io",
-      "auth": { "in": "header", "name": "Authorization", "prefix": "Bearer " },
-      "platforms": ["xiaohongshu", "douyin", "kuaishou", "weibo", "bilibili", "zhihu", "wechat", "tiktok", "instagram", "threads", "linkedin"],
+      "auth": {
+        "in": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "platforms": [
+        "xiaohongshu",
+        "douyin",
+        "kuaishou",
+        "weibo",
+        "bilibili",
+        "zhihu",
+        "wechat",
+        "tiktok",
+        "instagram",
+        "threads",
+        "linkedin"
+      ],
       "signupUrl": "https://user.tikhub.io",
       "defaultDailyBudget": 100,
-      "validate": { "endpoint": "userInfo", "balancePath": "user_data.balance" },
+      "validate": {
+        "endpoint": "userInfo",
+        "balancePath": "user_data.balance"
+      },
       "endpoints": {
-        "userInfo": { "method": "GET", "path": "/api/v1/tikhub/user/get_user_info" },
-        "xhsSearch": { "method": "GET", "path": "/api/v1/xiaohongshu/app_v2/search_notes", "params": ["keyword", "page", "sort_type", "time_filter"] },
-        "xhsUserNotes": { "method": "GET", "path": "/api/v1/xiaohongshu/app_v2/get_user_posted_notes", "params": ["user_id", "cursor"] },
-        "douyinSearch": { "method": "POST", "path": "/api/v1/douyin/search/fetch_video_search_v1", "paramsIn": "body", "params": ["keyword", "cursor", "sort_type", "publish_time"] },
-        "douyinUserPosts": { "method": "GET", "path": "/api/v1/douyin/web/fetch_user_post_videos", "params": ["sec_user_id", "max_cursor", "count"] },
-        "kuaishouSearch": { "method": "GET", "path": "/api/v1/kuaishou/app/search_video_v2", "params": ["keyword", "pcursor"] },
-        "kuaishouUserPosts": { "method": "GET", "path": "/api/v1/kuaishou/app/fetch_user_post_v2", "params": ["user_id", "pcursor", "sort"] },
-        "weiboSearch": { "method": "GET", "path": "/api/v1/weibo/web_v2/fetch_realtime_search", "params": ["query", "page"] },
-        "weiboUserPosts": { "method": "GET", "path": "/api/v1/weibo/web_v2/fetch_user_posts", "params": ["uid", "page"] },
-        "bilibiliSearch": { "method": "GET", "path": "/api/v1/bilibili/web/fetch_general_search", "params": ["keyword", "order", "page", "page_size", "pubtime_begin_s"] },
-        "bilibiliUserVideos": { "method": "GET", "path": "/api/v1/bilibili/web/fetch_user_post_videos", "params": ["uid", "pn", "ps", "order"] },
-        "zhihuSearch": { "method": "GET", "path": "/api/v1/zhihu/web/fetch_article_search_v3", "params": ["keyword", "offset", "limit", "sort", "time_interval"] },
-        "zhihuColumn": { "method": "GET", "path": "/api/v1/zhihu/web/fetch_column_articles", "params": ["column_id", "limit", "offset"] },
-        "wechatMpArticles": { "method": "POST", "path": "/api/v1/wechat_mp/v2/fetch_account_articles", "paramsIn": "body", "params": ["username", "offset", "raw"], "timeoutMs": 35000 },
-        "wechatSearch": { "method": "POST", "path": "/api/v1/wechat_search/v2/fetch_search", "paramsIn": "body", "params": ["keyword", "business_type", "sort", "publish_time", "raw"], "timeoutMs": 35000 },
-        "tiktokSearch": { "method": "GET", "path": "/api/v1/tiktok/web/fetch_search_video", "params": ["keyword", "count", "offset"] },
-        "tiktokUserPosts": { "method": "GET", "path": "/api/v1/tiktok/web/fetch_user_post", "params": ["secUid", "cursor", "count"] },
-        "instagramSearch": { "method": "GET", "path": "/api/v1/instagram/v2/general_search", "params": ["keyword"] },
-        "instagramUserPosts": { "method": "GET", "path": "/api/v1/instagram/v1/fetch_user_posts", "params": ["user_id", "count"] },
-        "threadsSearch": { "method": "GET", "path": "/api/v1/threads/web/search_recent", "params": ["query"] },
-        "threadsUserPosts": { "method": "GET", "path": "/api/v1/threads/web/fetch_user_posts", "params": ["user_id"] },
-        "linkedinUserPosts": { "method": "GET", "path": "/api/v1/linkedin/web_v2/get_user_posts", "params": ["url"] },
-        "linkedinCompanyPosts": { "method": "GET", "path": "/api/v1/linkedin/web_v2/get_company_posts", "params": ["url", "sort_by"] }
+        "userInfo": {
+          "method": "GET",
+          "path": "/api/v1/tikhub/user/get_user_info"
+        },
+        "xhsSearch": {
+          "method": "GET",
+          "path": "/api/v1/xiaohongshu/app_v2/search_notes",
+          "params": [
+            "keyword",
+            "page",
+            "sort_type",
+            "time_filter"
+          ]
+        },
+        "xhsUserNotes": {
+          "method": "GET",
+          "path": "/api/v1/xiaohongshu/app_v2/get_user_posted_notes",
+          "params": [
+            "user_id",
+            "cursor"
+          ]
+        },
+        "douyinSearch": {
+          "method": "POST",
+          "path": "/api/v1/douyin/search/fetch_video_search_v1",
+          "paramsIn": "body",
+          "params": [
+            "keyword",
+            "cursor",
+            "sort_type",
+            "publish_time"
+          ]
+        },
+        "douyinUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/douyin/web/fetch_user_post_videos",
+          "params": [
+            "sec_user_id",
+            "max_cursor",
+            "count"
+          ]
+        },
+        "kuaishouSearch": {
+          "method": "GET",
+          "path": "/api/v1/kuaishou/app/search_video_v2",
+          "params": [
+            "keyword",
+            "pcursor"
+          ]
+        },
+        "kuaishouUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/kuaishou/app/fetch_user_post_v2",
+          "params": [
+            "user_id",
+            "pcursor",
+            "sort"
+          ]
+        },
+        "weiboSearch": {
+          "method": "GET",
+          "path": "/api/v1/weibo/web_v2/fetch_realtime_search",
+          "params": [
+            "query",
+            "page"
+          ]
+        },
+        "weiboUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/weibo/web_v2/fetch_user_posts",
+          "params": [
+            "uid",
+            "page"
+          ]
+        },
+        "bilibiliSearch": {
+          "method": "GET",
+          "path": "/api/v1/bilibili/web/fetch_general_search",
+          "params": [
+            "keyword",
+            "order",
+            "page",
+            "page_size",
+            "pubtime_begin_s"
+          ]
+        },
+        "bilibiliUserVideos": {
+          "method": "GET",
+          "path": "/api/v1/bilibili/web/fetch_user_post_videos",
+          "params": [
+            "uid",
+            "pn",
+            "ps",
+            "order"
+          ]
+        },
+        "zhihuSearch": {
+          "method": "GET",
+          "path": "/api/v1/zhihu/web/fetch_article_search_v3",
+          "params": [
+            "keyword",
+            "offset",
+            "limit",
+            "sort",
+            "time_interval"
+          ]
+        },
+        "zhihuColumn": {
+          "method": "GET",
+          "path": "/api/v1/zhihu/web/fetch_column_articles",
+          "params": [
+            "column_id",
+            "limit",
+            "offset"
+          ]
+        },
+        "wechatMpArticles": {
+          "method": "POST",
+          "path": "/api/v1/wechat_mp/v2/fetch_account_articles",
+          "paramsIn": "body",
+          "params": [
+            "username",
+            "offset",
+            "raw"
+          ],
+          "timeoutMs": 35000
+        },
+        "wechatSearch": {
+          "method": "POST",
+          "path": "/api/v1/wechat_search/v2/fetch_search",
+          "paramsIn": "body",
+          "params": [
+            "keyword",
+            "business_type",
+            "sort",
+            "publish_time",
+            "raw"
+          ],
+          "timeoutMs": 35000
+        },
+        "tiktokSearch": {
+          "method": "GET",
+          "path": "/api/v1/tiktok/web/fetch_search_video",
+          "params": [
+            "keyword",
+            "count",
+            "offset"
+          ]
+        },
+        "tiktokUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/tiktok/web/fetch_user_post",
+          "params": [
+            "secUid",
+            "cursor",
+            "count"
+          ]
+        },
+        "instagramSearch": {
+          "method": "GET",
+          "path": "/api/v1/instagram/v2/general_search",
+          "params": [
+            "keyword"
+          ]
+        },
+        "instagramUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/instagram/v1/fetch_user_posts",
+          "params": [
+            "user_id",
+            "count"
+          ]
+        },
+        "threadsSearch": {
+          "method": "GET",
+          "path": "/api/v1/threads/web/search_recent",
+          "params": [
+            "query"
+          ]
+        },
+        "threadsUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/threads/web/fetch_user_posts",
+          "params": [
+            "user_id"
+          ]
+        },
+        "linkedinUserPosts": {
+          "method": "GET",
+          "path": "/api/v1/linkedin/web_v2/get_user_posts",
+          "params": [
+            "url"
+          ]
+        },
+        "linkedinCompanyPosts": {
+          "method": "GET",
+          "path": "/api/v1/linkedin/web_v2/get_company_posts",
+          "params": [
+            "url",
+            "sort_by"
+          ]
+        }
+      }
+    },
+    {
+      "id": "dajiala",
+      "name": "极致了",
+      "baseUrl": "https://www.dajiala.com",
+      "auth": {
+        "in": "query",
+        "name": "key"
+      },
+      "platforms": [
+        "wechat"
+      ],
+      "signupUrl": "https://www.dajiala.com/main/interface",
+      "defaultDailyBudget": 50,
+      "validate": {
+        "endpoint": "remainMoney",
+        "balancePath": "remain_money"
+      },
+      "endpoints": {
+        "remainMoney": {
+          "method": "GET",
+          "path": "/fbmain/monitor/v3/get_remain_money"
+        },
+        "kwSearch": {
+          "method": "GET",
+          "path": "/fbmain/monitor/v3/kw_search",
+          "params": [
+            "kw",
+            "any_kw",
+            "ex_kw",
+            "sort_type",
+            "mode",
+            "period",
+            "page"
+          ]
+        },
+        "postHistory": {
+          "method": "GET",
+          "path": "/fbmain/monitor/v3/post_history",
+          "params": [
+            "name",
+            "url",
+            "page"
+          ]
+        }
       }
     },
     {
       "id": "twitterapi",
       "name": "twitterapi.io",
       "baseUrl": "https://api.twitterapi.io",
-      "auth": { "in": "header", "name": "X-API-Key" },
-      "platforms": ["x"],
+      "auth": {
+        "in": "header",
+        "name": "X-API-Key"
+      },
+      "platforms": [
+        "x"
+      ],
       "signupUrl": "https://twitterapi.io",
       "defaultDailyBudget": 100,
-      "validate": { "endpoint": "myInfo", "balancePath": "recharge_credits" },
+      "validate": {
+        "endpoint": "myInfo",
+        "balancePath": "recharge_credits"
+      },
       "endpoints": {
-        "myInfo": { "method": "GET", "path": "/oapi/my/info" },
-        "search": { "method": "GET", "path": "/twitter/tweet/advanced_search", "params": ["query", "queryType", "cursor"] },
-        "userTweets": { "method": "GET", "path": "/twitter/user/last_tweets", "params": ["userName", "cursor", "includeReplies"] }
+        "myInfo": {
+          "method": "GET",
+          "path": "/oapi/my/info"
+        },
+        "search": {
+          "method": "GET",
+          "path": "/twitter/tweet/advanced_search",
+          "params": [
+            "query",
+            "queryType",
+            "cursor"
+          ]
+        },
+        "userTweets": {
+          "method": "GET",
+          "path": "/twitter/user/last_tweets",
+          "params": [
+            "userName",
+            "cursor",
+            "includeReplies"
+          ]
+        }
       }
     },
     {
       "id": "socialdata",
       "name": "SocialData",
       "baseUrl": "https://api.socialdata.tools",
-      "auth": { "in": "header", "name": "Authorization", "prefix": "Bearer " },
-      "platforms": ["x"],
+      "auth": {
+        "in": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "platforms": [
+        "x"
+      ],
       "signupUrl": "https://socialdata.tools",
       "defaultDailyBudget": 100,
-      "validate": { "endpoint": "search", "params": { "query": "from:X", "type": "Latest" } },
+      "validate": {
+        "endpoint": "search",
+        "params": {
+          "query": "from:X",
+          "type": "Latest"
+        }
+      },
       "endpoints": {
-        "search": { "method": "GET", "path": "/twitter/search", "params": ["query", "type", "cursor"] }
+        "search": {
+          "method": "GET",
+          "path": "/twitter/search",
+          "params": [
+            "query",
+            "type",
+            "cursor"
+          ]
+        }
       }
     },
     {
       "id": "brave",
       "name": "Brave Search",
       "baseUrl": "https://api.search.brave.com",
-      "auth": { "in": "header", "name": "X-Subscription-Token" },
-      "platforms": ["news"],
+      "auth": {
+        "in": "header",
+        "name": "X-Subscription-Token"
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://api-dashboard.search.brave.com",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "newsSearch", "params": { "q": "technology", "count": 1 } },
+      "validate": {
+        "endpoint": "newsSearch",
+        "params": {
+          "q": "technology",
+          "count": 1
+        }
+      },
       "endpoints": {
-        "newsSearch": { "method": "GET", "path": "/res/v1/news/search", "params": ["q", "count", "freshness", "search_lang", "country"] }
+        "newsSearch": {
+          "method": "GET",
+          "path": "/res/v1/news/search",
+          "params": [
+            "q",
+            "count",
+            "freshness",
+            "search_lang",
+            "country"
+          ]
+        }
       }
     },
     {
       "id": "serper",
       "name": "Serper",
       "baseUrl": "https://google.serper.dev",
-      "auth": { "in": "header", "name": "X-API-KEY" },
-      "platforms": ["news"],
+      "auth": {
+        "in": "header",
+        "name": "X-API-KEY"
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://serper.dev",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "news", "params": { "q": "technology", "num": 10 } },
+      "validate": {
+        "endpoint": "news",
+        "params": {
+          "q": "technology",
+          "num": 10
+        }
+      },
       "endpoints": {
-        "news": { "method": "POST", "path": "/news", "paramsIn": "body", "params": ["q", "gl", "hl", "tbs", "num"] }
+        "news": {
+          "method": "POST",
+          "path": "/news",
+          "paramsIn": "body",
+          "params": [
+            "q",
+            "gl",
+            "hl",
+            "tbs",
+            "num"
+          ]
+        }
       }
     },
     {
       "id": "tavily",
       "name": "Tavily",
       "baseUrl": "https://api.tavily.com",
-      "auth": { "in": "header", "name": "Authorization", "prefix": "Bearer " },
-      "platforms": ["news"],
+      "auth": {
+        "in": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://app.tavily.com",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "search", "params": { "query": "technology", "topic": "news", "max_results": 1 } },
+      "validate": {
+        "endpoint": "search",
+        "params": {
+          "query": "technology",
+          "topic": "news",
+          "max_results": 1
+        }
+      },
       "endpoints": {
-        "search": { "method": "POST", "path": "/search", "paramsIn": "body", "params": ["query", "topic", "max_results", "time_range"] }
+        "search": {
+          "method": "POST",
+          "path": "/search",
+          "paramsIn": "body",
+          "params": [
+            "query",
+            "topic",
+            "max_results",
+            "time_range"
+          ]
+        }
       }
     },
     {
       "id": "exa",
       "name": "Exa",
       "baseUrl": "https://api.exa.ai",
-      "auth": { "in": "header", "name": "x-api-key" },
-      "platforms": ["news"],
+      "auth": {
+        "in": "header",
+        "name": "x-api-key"
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://dashboard.exa.ai",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "search", "params": { "query": "technology", "numResults": 1 } },
+      "validate": {
+        "endpoint": "search",
+        "params": {
+          "query": "technology",
+          "numResults": 1
+        }
+      },
       "endpoints": {
-        "search": { "method": "POST", "path": "/search", "paramsIn": "body", "params": ["query", "category", "numResults", "startPublishedDate", "type"] }
+        "search": {
+          "method": "POST",
+          "path": "/search",
+          "paramsIn": "body",
+          "params": [
+            "query",
+            "category",
+            "numResults",
+            "startPublishedDate",
+            "type"
+          ]
+        }
       }
     },
     {
       "id": "newsapi",
       "name": "NewsAPI",
       "baseUrl": "https://newsapi.org",
-      "auth": { "in": "header", "name": "X-Api-Key" },
-      "platforms": ["news"],
+      "auth": {
+        "in": "header",
+        "name": "X-Api-Key"
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://newsapi.org/register",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "everything", "params": { "q": "technology", "pageSize": 1 } },
+      "validate": {
+        "endpoint": "everything",
+        "params": {
+          "q": "technology",
+          "pageSize": 1
+        }
+      },
       "endpoints": {
-        "everything": { "method": "GET", "path": "/v2/everything", "params": ["q", "language", "sortBy", "from", "pageSize"] }
+        "everything": {
+          "method": "GET",
+          "path": "/v2/everything",
+          "params": [
+            "q",
+            "language",
+            "sortBy",
+            "from",
+            "pageSize"
+          ]
+        }
       }
     },
     {
       "id": "gnews",
       "name": "GNews",
       "baseUrl": "https://gnews.io",
-      "auth": { "in": "query", "name": "apikey" },
-      "platforms": ["news"],
+      "auth": {
+        "in": "query",
+        "name": "apikey"
+      },
+      "platforms": [
+        "news"
+      ],
       "signupUrl": "https://gnews.io",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "search", "params": { "q": "technology", "max": 1 } },
+      "validate": {
+        "endpoint": "search",
+        "params": {
+          "q": "technology",
+          "max": 1
+        }
+      },
       "endpoints": {
-        "search": { "method": "GET", "path": "/api/v4/search", "params": ["q", "lang", "max", "from", "sortby"] }
+        "search": {
+          "method": "GET",
+          "path": "/api/v4/search",
+          "params": [
+            "q",
+            "lang",
+            "max",
+            "from",
+            "sortby"
+          ]
+        }
       }
     },
     {
       "id": "youtube",
       "name": "YouTube Data API",
       "baseUrl": "https://www.googleapis.com",
-      "auth": { "in": "query", "name": "key" },
-      "platforms": ["youtube"],
+      "auth": {
+        "in": "query",
+        "name": "key"
+      },
+      "platforms": [
+        "youtube"
+      ],
       "signupUrl": "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
       "defaultDailyBudget": 50,
-      "validate": { "endpoint": "search", "params": { "q": "technology", "part": "snippet", "type": "video", "maxResults": 1 } },
+      "validate": {
+        "endpoint": "search",
+        "params": {
+          "q": "technology",
+          "part": "snippet",
+          "type": "video",
+          "maxResults": 1
+        }
+      },
       "endpoints": {
-        "search": { "method": "GET", "path": "/youtube/v3/search", "params": ["q", "part", "type", "order", "publishedAfter", "maxResults", "relevanceLanguage"] }
+        "search": {
+          "method": "GET",
+          "path": "/youtube/v3/search",
+          "params": [
+            "q",
+            "part",
+            "type",
+            "order",
+            "publishedAfter",
+            "maxResults",
+            "relevanceLanguage"
+          ]
+        }
       }
     },
     {
       "id": "producthunt",
       "name": "Product Hunt",
       "baseUrl": "https://api.producthunt.com",
-      "auth": { "in": "header", "name": "Authorization", "prefix": "Bearer " },
-      "platforms": ["producthunt"],
+      "auth": {
+        "in": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "platforms": [
+        "producthunt"
+      ],
       "signupUrl": "https://www.producthunt.com/v2/oauth/applications",
       "defaultDailyBudget": 20,
-      "validate": { "endpoint": "posts" },
+      "validate": {
+        "endpoint": "posts"
+      },
       "endpoints": {
         "posts": {
           "method": "POST",
           "path": "/v2/api/graphql",
           "paramsIn": "variables",
-          "params": ["postedAfter"],
-          "fixedBody": { "query": "query($postedAfter: DateTime) { posts(order: NEWEST, postedAfter: $postedAfter, first: 40) { nodes { name tagline url website createdAt votesCount } } }" }
+          "params": [
+            "postedAfter"
+          ],
+          "fixedBody": {
+            "query": "query($postedAfter: DateTime) { posts(order: NEWEST, postedAfter: $postedAfter, first: 40) { nodes { name tagline url website createdAt votesCount } } }"
+          }
         }
       }
     },
@@ -178,14 +636,34 @@
       "id": "github",
       "name": "GitHub",
       "baseUrl": "https://api.github.com",
-      "auth": { "in": "header", "name": "Authorization", "prefix": "Bearer " },
-      "platforms": ["github"],
+      "auth": {
+        "in": "header",
+        "name": "Authorization",
+        "prefix": "Bearer "
+      },
+      "platforms": [
+        "github"
+      ],
       "signupUrl": "https://github.com/settings/personal-access-tokens",
       "defaultDailyBudget": 200,
-      "validate": { "endpoint": "rateLimit" },
+      "validate": {
+        "endpoint": "rateLimit"
+      },
       "endpoints": {
-        "rateLimit": { "method": "GET", "path": "/rate_limit" },
-        "searchRepos": { "method": "GET", "path": "/search/repositories", "params": ["q", "sort", "order", "per_page"] }
+        "rateLimit": {
+          "method": "GET",
+          "path": "/rate_limit"
+        },
+        "searchRepos": {
+          "method": "GET",
+          "path": "/search/repositories",
+          "params": [
+            "q",
+            "sort",
+            "order",
+            "per_page"
+          ]
+        }
       }
     }
   ]

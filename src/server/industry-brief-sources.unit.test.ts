@@ -27,6 +27,8 @@ import {
   parseTelegramPage,
   parseTwitterapi,
   parseV2ex,
+  parseDajialaHistory,
+  parseDajialaSearch,
   parseWechatArticles,
   parseYoutube,
   parseZhihuHot,
@@ -65,6 +67,10 @@ describe('source catalog', () => {
       if (s.adapter === 'provider') expect(s.providers.length).toBeGreaterThan(0);
       if (s.participation === 'hot_signal') expect(s.weight).toBe(0);
     }
+  });
+
+  it('lets the user pick either WeChat provider, 极致了 first', () => {
+    expect(sourceById('wechat')?.providers).toEqual(['dajiala', 'tikhub']);
   });
 
   it('lets the user pick either X provider, twitterapi.io first', () => {
@@ -279,5 +285,37 @@ describe('ranking with follows and hot signals', () => {
     ];
     const { candidates } = rankCandidates(items, t, { now: NOW });
     expect(candidates.map((c) => c.url)).toEqual(['https://x.com/a/status/1']);
+  });
+});
+
+describe('极致了 (WeChat)', () => {
+  it('searches by keyword over the lookback window, newest first', () => {
+    const [req] = buildRequests(topic({ sources: ['wechat'], lookbackHours: 72 }), { now: NOW });
+    expect(req.choices.map((c: { provider: string }) => c.provider)).toEqual(['dajiala', 'tikhub']);
+    expect(req.choices[0]).toMatchObject({ endpoint: 'kwSearch', params: { kw: '具身智能', sort_type: 2, mode: 1, period: 3 } });
+  });
+
+  it('follows WeChat IDs through post_history but leaves gh_ ids to TikHub', () => {
+    const reqs = buildRequests(topic({ follow: ['wechat:rmrbwx', 'wechat:gh_363b924965e9'] }), { now: NOW })
+      .filter((r: { follow?: boolean }) => r.follow);
+    expect(reqs[0].choices.map((c: { provider: string }) => c.provider)).toEqual(['dajiala', 'tikhub']);
+    expect(reqs[0].choices[0]).toMatchObject({ endpoint: 'postHistory', params: { name: 'rmrbwx' } });
+    expect(reqs[1].choices.map((c: { provider: string }) => c.provider)).toEqual(['tikhub']);
+  });
+
+  it('parses keyword search and history, dropping deleted articles', () => {
+    const search = parseDajialaSearch({ code: 0, data: [{ title: '人形机器人<em>量产</em>', url: 'http://mp.weixin.qq.com/s?__biz=A&mid=1', publish_time: 1765267200, wx_name: '机器之心' }] });
+    expect(search[0]).toMatchObject({ source: 'wechat', title: '人形机器人量产', publisher: '微信公众号 · 机器之心' });
+    expect(search[0].publishedAt).toBe('2025-12-09T08:00:00.000Z');
+    const history = parseDajialaHistory({
+      code: 0, mp_nickname: '人民日报',
+      data: [
+        { title: '具身智能新进展', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=2', post_time: 1765267200, digest: '摘要', is_deleted: '0' },
+        { title: '已删除', url: 'http://mp.weixin.qq.com/s?__biz=B&mid=3', post_time: 1765267200, is_deleted: '1' },
+      ],
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ title: '具身智能新进展', summary: '摘要', publisher: '微信公众号 · 人民日报' });
+    expect(parseDajialaSearch({ code: 10002, msg: 'key有误' })).toEqual([]);
   });
 });

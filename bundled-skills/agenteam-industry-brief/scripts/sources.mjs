@@ -74,7 +74,7 @@ const RAW_CATALOG = [
   { id: 'productHunt', label: 'Product Hunt', adapter: 'provider', providers: ['producthunt'], query: ['fixed'], tier: 'T1', cjk: false, weight: 0.7 },
   // Paid social platforms
   { id: 'x', label: 'X', adapter: 'provider', providers: ['twitterapi', 'socialdata'], query: ['keyword', 'account'], follow: 'x', tier: 'T1', cjk: true, weight: 0.8 },
-  { id: 'wechat', label: '微信公众号', adapter: 'provider', providers: ['tikhub'], query: ['keyword', 'account'], follow: 'wechat', tier: 'T1', cjk: true, weight: 0.95 },
+  { id: 'wechat', label: '微信公众号', adapter: 'provider', providers: ['dajiala', 'tikhub'], query: ['keyword', 'account'], follow: 'wechat', tier: 'T1', cjk: true, weight: 0.95 },
   { id: 'xiaohongshu', label: '小红书', adapter: 'provider', providers: ['tikhub'], query: ['keyword', 'account'], follow: 'xhs', tier: 'T1.5', cjk: true, weight: 0.7 },
   { id: 'douyin', label: '抖音', adapter: 'provider', providers: ['tikhub'], query: ['keyword', 'account'], follow: 'douyin', tier: 'T1.5', cjk: true, weight: 0.65 },
   { id: 'kuaishou', label: '快手', adapter: 'provider', providers: ['tikhub'], query: ['keyword', 'account'], follow: 'kuaishou', tier: 'T1.5', cjk: true, weight: 0.6 },
@@ -514,6 +514,24 @@ export function parseWechatArticles(data) {
   }));
 }
 
+/** 极致了 kw_search: {code, data: [{title, url, publish_time (s), wx_name}]}. */
+export function parseDajialaSearch(data) {
+  const body = asJson(data);
+  return (Array.isArray(body?.data) ? body.data : []).map((a) => item('wechat', {
+    title: textTitle(a.title), link: a.url, publishedAt: parseDate(a.publish_time), summary: '',
+    publisher: a.wx_name ? `微信公众号 · ${a.wx_name}` : '微信公众号',
+  }));
+}
+
+/** 极致了 post_history: {code, mp_nickname?, data: [{title, url, post_time (s), digest, is_deleted}]}. */
+export function parseDajialaHistory(data) {
+  const body = asJson(data);
+  return (Array.isArray(body?.data) ? body.data : []).filter((a) => String(a.is_deleted ?? '0') === '0').map((a) => item('wechat', {
+    title: textTitle(a.title), link: a.url, publishedAt: parseDate(a.post_time), summary: a.digest ?? '',
+    publisher: body.mp_nickname ? `微信公众号 · ${body.mp_nickname}` : '微信公众号',
+  }));
+}
+
 export function parseWechatSearch(data) {
   const body = asJson(data);
   return (body?.data?.items ?? []).map((a) => item('wechat', {
@@ -720,7 +738,10 @@ export function buildRequests(topic, { now = new Date() } = {}) {
         break;
       }
       case 'wechat':
-        provider(id, [{ provider: 'tikhub', endpoint: 'wechatSearch', params: { keyword: q, business_type: 'article', sort: 'time', publish_time: topic.lookbackHours <= 24 ? 'day' : 'week', raw: false }, parse: parseWechatSearch }]);
+        provider(id, [
+          { provider: 'dajiala', endpoint: 'kwSearch', params: { kw: q, sort_type: 2, mode: 1, period: Math.max(1, Math.ceil(topic.lookbackHours / 24)), page: 1 }, parse: parseDajialaSearch },
+          { provider: 'tikhub', endpoint: 'wechatSearch', params: { keyword: q, business_type: 'article', sort: 'time', publish_time: topic.lookbackHours <= 24 ? 'day' : 'week', raw: false }, parse: parseWechatSearch },
+        ]);
         break;
       case 'xiaohongshu':
         provider(id, [{ provider: 'tikhub', endpoint: 'xhsSearch', params: { keyword: q, sort_type: 'time_descending', time_filter: topic.lookbackHours <= 24 ? '一天内' : '一周内' }, parse: tikhubParser('xiaohongshu') }]);
@@ -809,7 +830,11 @@ export function buildRequests(topic, { now = new Date() } = {}) {
         http('telegram', `https://t.me/s/${encodeURIComponent(handle)}`, (body) => parseTelegramPage(body, handle), 'text/html');
         break;
       case 'wechat':
-        provider('wechat', [{ provider: 'tikhub', endpoint: 'wechatMpArticles', params: { username: handle, raw: false }, parse: parseWechatArticles }], { follow: true });
+        // 极致了 post_history takes a WeChat ID or account name, not a gh_ original ID.
+        provider('wechat', [
+          ...(/^gh_/i.test(handle) ? [] : [{ provider: 'dajiala', endpoint: 'postHistory', params: { name: handle, page: 1 }, parse: parseDajialaHistory }]),
+          { provider: 'tikhub', endpoint: 'wechatMpArticles', params: { username: handle, raw: false }, parse: parseWechatArticles },
+        ], { follow: true });
         break;
       case 'xhs':
         provider('xiaohongshu', [{ provider: 'tikhub', endpoint: 'xhsUserNotes', params: { user_id: handle }, parse: tikhubParser('xiaohongshu') }], { follow: true });
@@ -873,7 +898,7 @@ export function providerEndpointsUsed() {
 }
 
 const SAMPLE_HANDLES = {
-  x: 'openai', bsky: 'bsky.app', mastodon: 'Gargron@mastodon.social', tg: 'durov', wechat: 'gh_363b924965e9',
+  x: 'openai', bsky: 'bsky.app', mastodon: 'Gargron@mastodon.social', tg: 'durov', wechat: 'rmrbwx',
   xhs: '5ff0e6410000000001008400', douyin: 'MS4wLjABAAAA-sample-sec-user-id', kuaishou: '3xabc', weibo: '1669879400',
   bilibili: '2', zhihu: 'c_123456', tiktok: 'MS4wLjABAAAA-sample-sec-uid-value', instagram: '25025320',
   threads: '314216', linkedin: 'company/openai',

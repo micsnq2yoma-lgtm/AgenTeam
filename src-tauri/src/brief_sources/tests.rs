@@ -470,6 +470,27 @@ async fn envelope_failures_in_a_200_body_fail_validation() {
     );
 }
 
+#[tokio::test]
+async fn dajiala_puts_the_key_in_the_query_and_reads_its_balance() {
+    let _seen = mock_provider("dajiala", 200, json!({"code": 10002, "msg": "key有误"})).await;
+    assert_eq!(
+        connect("dajiala".into(), "k".into()).await,
+        Err("credential_invalid")
+    );
+    let seen = mock_provider("dajiala", 200, json!({"code": 0, "remain_money": 100.5})).await;
+    let state = connect("dajiala".into(), "dj-key".into()).await.unwrap();
+    let view = state.providers.iter().find(|p| p.id == "dajiala").unwrap();
+    assert_eq!(view.platforms, vec!["wechat"]);
+    assert_eq!(
+        view.last_check.as_ref().unwrap().balance.as_deref(),
+        Some("100.5")
+    );
+    let seen = seen.lock().unwrap();
+    let call = seen.last().unwrap();
+    assert_eq!(call.path, "/fbmain/monitor/v3/get_remain_money");
+    assert!(call.query.contains("key=dj-key"), "{}", call.query);
+}
+
 #[test]
 fn secrets_are_bounded() {
     assert_eq!(validate_secret(""), Err("invalid_secret"));
