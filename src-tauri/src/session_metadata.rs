@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::{ulog_info, ulog_warn};
 
-const SESSION_METADATA_CHANGED_EVENT: &str = "session:metadata-changed";
+pub(crate) const SESSION_METADATA_CHANGED_EVENT: &str = "session:metadata-changed";
 const PROJECTION_DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
 const WATCHER_RESTART_DELAY: Duration = Duration::from_secs(2);
 
