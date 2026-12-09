@@ -5,13 +5,12 @@
 `.github/workflows/release.yml` supports two safe modes:
 
 1. **Candidate build (default, `publish_r2 = false`)**:
-   - Triggered by `push` to `codex/agenteam-release`, `v*` tag, or `workflow_dispatch` with default `publish_r2: false`.
-   - Builds the Windows NSIS installer (`zlib` compression, Cargo `[profile.release]` `lto = "thin"`, `codegen-units = 16`, `strip = true`, `Swatinem/rust-cache@v2` with `cache-on-failure: true`).
+   - Triggered by `workflow_dispatch` with default `publish_r2: false`.
+   - Builds the Windows NSIS installer (`zlib` compression, Cargo `[profile.release]` `lto = "thin"`, `codegen-units = 16`, `strip = true`, `Swatinem/rust-cache@v2` with `cache-on-failure: true`, caching both `src-tauri` and `src-tauri/document-worker`).
    - Runs install smoke test and upgrade verification (`upgrade` job).
    - Never mutates Cloudflare R2 production objects.
-   - Tag pushes continue to run the `draft` job to create a GitHub draft release.
 
-2. **Direct production publish (`workflow_dispatch` with `publish_r2 = true`)**:
+2. **One-click production publish (`v*` tag push, or `workflow_dispatch` with `publish_r2 = true`)**:
    - Waits for both `windows` and `upgrade` jobs to pass.
    - Runs `publish_r2` on `ubuntu-latest` inside the protected `agenteam-signing` environment:
      1. Verifies candidate `SHA256SUMS`.
@@ -23,6 +22,7 @@
         - Runs `HEAD https://download.agenteamhub.com/releases/v<ver>/AgenTeam_<ver>_x64-setup.exe` to confirm `HTTP 200` and exact byte length.
         - Only after `HEAD` succeeds, updates `releases/latest.json` (`Cache-Control: no-cache, max-age=0`).
         - Runs `GET https://download.agenteamhub.com/releases/latest.json` to confirm the live version, URL, and signature match.
+     5. On `v*` tag pushes only, after the R2 flip succeeds, creates or updates the GitHub Release with metadata only (`latest.json`, `.sig`, `SHA256SUMS`; never the `.exe`). This bridge opens no 404 window and is idempotent on re-run.
 
 ## Required GitHub Secrets & Variables (`agenteam-signing` Environment)
 

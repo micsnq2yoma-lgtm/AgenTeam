@@ -101,9 +101,20 @@ test('self-hosted release mirror, updater endpoint, upgrade feed, and release CI
   );
   assert.match(releaseWorkflow, /actions\/setup-node@v4[\s\S]*cache:\s*'npm'/);
   assert.match(releaseWorkflow, /publish_r2:[\s\S]*default:\s*false/);
-  assert.match(releaseWorkflow, /publish_r2:\s*\r?\n\s*if:\s*github\.event_name == 'workflow_dispatch' && inputs\.publish_r2 == true/);
+  assert.doesNotMatch(releaseWorkflow, /branches:\s*\[codex\/agenteam-release\]/);
+  assert.doesNotMatch(releaseWorkflow, /^  draft:\r?$/m);
+  assert.match(
+    releaseWorkflow,
+    /publish_r2:\s*\r?\n\s*if:\s*github\.ref_type == 'tag' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.publish_r2 == true\)/,
+  );
   assert.match(releaseWorkflow, /needs:\s*\[windows,\s*upgrade\]/);
   assert.match(releaseWorkflow, /node scripts\/publish-r2-release\.mjs candidate/);
+  assert.match(
+    releaseWorkflow,
+    /files=\(candidate\/latest\.json candidate\/\*-setup\.exe\.sig candidate\/SHA256SUMS\)/,
+  );
+  assert.match(releaseWorkflow, /gh release create "\$GITHUB_REF_NAME" "\$\{files\[@\]\}"/);
+  assert.doesNotMatch(releaseWorkflow, /gh release create[^\n]*candidate\/\*/);
   assert.equal(tauriConf.bundle.windows.nsis.compression, 'zlib');
 
   const cargoToml = await readFile(join(repoRoot, 'src-tauri/Cargo.toml'), 'utf8');
