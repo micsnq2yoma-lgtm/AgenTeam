@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import CustomSelect, { type SelectOption } from '@/components/CustomSelect';
 import {
   ChatModelPickerPopover,
+  formatReasoningEffortLabel,
   type ModelPickerGroup,
 } from '@/components/chat-input/ChatModelPickerPopover';
 import {
@@ -33,7 +34,13 @@ import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { Popover } from '@/components/ui/Popover';
 import { isProviderAvailable } from '@/config/configService';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID, type Provider, type ProviderVerifyStatus } from '@/config/types';
-import { REASONING_EFFORT_DESCRIPTIONS } from '../../../shared/reasoningEffort';
+import { REASONING_EFFORT_DEFAULT } from '../../../shared/reasoningEffort';
+import {
+  reconcileReasoningEffortForChoices,
+  resolveProviderModelEffortConfig,
+  resolveRuntimeModelEffortConfig,
+  resolveSelectedModelEffortConfig,
+} from '@/utils/modelPickerEffort';
 import {
   ANTIGRAVITY_INSTALL_DOCS_URL,
   filterVisibleProvidersForModelMenu,
@@ -65,7 +72,6 @@ import {
   applyTemplateDomainMode,
   TEMPLATE_DOMAIN_MODES,
   TEMPLATE_PERMISSION_MODES,
-  TEMPLATE_REASONING_EFFORTS,
   type BuiltinTeamTemplate,
   type TemplateDomainMode,
   type TemplateMemberDraft,
@@ -135,12 +141,6 @@ interface TemplateConfigViewProps {
   onChildPopoverOpenChange?: (open: boolean) => void;
 }
 
-const EFFORT_LABEL_KEYS: Record<TemplateReasoningEffort, string> = {
-  low: 'newAgentPanel.agenteamTemplates.config.effortLow',
-  medium: 'newAgentPanel.agenteamTemplates.config.effortMedium',
-  high: 'newAgentPanel.agenteamTemplates.config.effortHigh',
-};
-
 const PERMISSION_LABEL_KEYS: Record<TemplatePermissionMode, string> = {
   plan: 'newAgentPanel.agenteamTemplates.config.permissionPlan',
   ask: 'newAgentPanel.agenteamTemplates.config.permissionAsk',
@@ -172,7 +172,13 @@ function MemberModelPicker({
   antigravityCatalog?: TemplateAntigravityCatalog;
   codexCliCatalog?: TemplateExternalCliCatalog;
   disabled: boolean;
-  onSelect: (selection: { runtime: string; providerId: string; model: string }) => void;
+  onSelect: (selection: {
+    runtime: string;
+    providerId: string;
+    model: string;
+    effortChoices: readonly string[] | null;
+    defaultReasoningEffort?: string;
+  }) => void;
   onReasoningEffortChange: (effort: TemplateReasoningEffort) => void;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -238,7 +244,6 @@ function MemberModelPicker({
   ]);
 
   const groups = useMemo<ModelPickerGroup[]>(() => {
-    const effortChoices = [...TEMPLATE_REASONING_EFFORTS];
     const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
       const iconVendorHint =
@@ -250,19 +255,29 @@ function MemberModelPicker({
         name: provider.name,
         iconVendorHint,
         iconVendorName: provider.name,
-        models: provider.models.map((m) => ({
-          id: m.model,
-          name: m.modelName || m.model,
-          groupId: provider.id,
-          groupName: provider.name,
-          modalities: m.inputModalities,
-          effortChoices,
-          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-          select: () => {
-            onSelect({ runtime, providerId: provider.id, model: m.model });
-            setOpen(false);
-          },
-        })),
+        models: provider.models.map((m) => {
+          const effort = resolveProviderModelEffortConfig(provider, m);
+          return {
+            id: m.model,
+            name: m.modelName || m.model,
+            groupId: provider.id,
+            groupName: provider.name,
+            modalities: m.inputModalities,
+            effortChoices: effort.effortChoices,
+            defaultReasoningEffort: effort.defaultReasoningEffort,
+            effortDescriptions: effort.effortDescriptions,
+            select: () => {
+              onSelect({
+                runtime,
+                providerId: provider.id,
+                model: m.model,
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+              });
+              setOpen(false);
+            },
+          };
+        }),
       };
     });
 
@@ -362,22 +377,28 @@ function MemberModelPicker({
               {tChat('input.modelCatalogLoading')}
             </div>
           ) : undefined,
-          models: normalizedAgyModels.map((model) => ({
-            id: model.value,
-            name: model.displayName,
-            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-            groupName: 'Antigravity',
-            effortChoices,
-            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-            select: () => {
-              onSelect({
-                runtime: 'antigravity',
-                providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-                model: model.value,
-              });
-              setOpen(false);
-            },
-          })),
+          models: normalizedAgyModels.map((model) => {
+            const effort = resolveRuntimeModelEffortConfig('antigravity', model, normalizedAgyModels);
+            return {
+              id: model.value,
+              name: model.displayName,
+              groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+              groupName: 'Antigravity',
+              effortChoices: effort.effortChoices,
+              defaultReasoningEffort: effort.defaultReasoningEffort,
+              effortDescriptions: effort.effortDescriptions,
+              select: () => {
+                onSelect({
+                  runtime: 'antigravity',
+                  providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                  model: model.value,
+                  effortChoices: effort.effortChoices,
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                });
+                setOpen(false);
+              },
+            };
+          }),
         });
       }
     }
@@ -387,22 +408,28 @@ function MemberModelPicker({
         id: CLAUDE_CODE_CLI_PROVIDER_ID,
         name: 'Claude Code',
         iconVendorHint: 'claude',
-        models: CLAUDE_CODE_SELECTABLE_MODELS.map((model) => ({
-          id: model.value,
-          name: model.displayName,
-          groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
-          groupName: 'Claude Code',
-          effortChoices,
-          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-          select: () => {
-            onSelect({
-              runtime: 'claude-code',
-              providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
-              model: model.value,
-            });
-            setOpen(false);
-          },
-        })),
+        models: CLAUDE_CODE_SELECTABLE_MODELS.map((model) => {
+          const effort = resolveRuntimeModelEffortConfig('claude-code', model);
+          return {
+            id: model.value,
+            name: model.displayName,
+            groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
+            groupName: 'Claude Code',
+            effortChoices: effort.effortChoices,
+            defaultReasoningEffort: effort.defaultReasoningEffort,
+            effortDescriptions: effort.effortDescriptions,
+            select: () => {
+              onSelect({
+                runtime: 'claude-code',
+                providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+                model: model.value,
+                effortChoices: effort.effortChoices,
+                defaultReasoningEffort: effort.defaultReasoningEffort,
+              });
+              setOpen(false);
+            },
+          };
+        }),
       });
     }
 
@@ -438,22 +465,28 @@ function MemberModelPicker({
               {tChat('input.modelCatalogLoading')}
             </div>
           ) : undefined,
-          models: codexCliModels.map((model) => ({
-            id: model.value,
-            name: model.displayName || model.value,
-            groupId: SYSTEM_CODEX_PROVIDER_ID,
-            groupName: 'Codex CLI',
-            effortChoices,
-            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-            select: () => {
-              onSelect({
-                runtime: 'codex',
-                providerId: SYSTEM_CODEX_PROVIDER_ID,
-                model: model.value,
-              });
-              setOpen(false);
-            },
-          })),
+          models: codexCliModels.map((model) => {
+            const effort = resolveRuntimeModelEffortConfig('codex', model);
+            return {
+              id: model.value,
+              name: model.displayName || model.value,
+              groupId: SYSTEM_CODEX_PROVIDER_ID,
+              groupName: 'Codex CLI',
+              effortChoices: effort.effortChoices,
+              defaultReasoningEffort: effort.defaultReasoningEffort,
+              effortDescriptions: effort.effortDescriptions,
+              select: () => {
+                onSelect({
+                  runtime: 'codex',
+                  providerId: SYSTEM_CODEX_PROVIDER_ID,
+                  model: model.value,
+                  effortChoices: effort.effortChoices,
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                });
+                setOpen(false);
+              },
+            };
+          }),
         });
       }
     }
@@ -487,7 +520,33 @@ function MemberModelPicker({
         ? findRuntimeModel(codexCliModels, member.model, 'codex')?.value ?? (member.model || undefined)
         : member.model || undefined;
 
-  const effortLabel = t(EFFORT_LABEL_KEYS[member.reasoningEffort]);
+  const activeEffortConfig = useMemo(
+    () => resolveSelectedModelEffortConfig({
+      runtime: member.runtime,
+      providerId: member.providerId,
+      model: member.model,
+      availableProviders,
+      normalizedAgyModels,
+      claudeCodeModels: CLAUDE_CODE_SELECTABLE_MODELS,
+      codexCliModels,
+    }),
+    [
+      availableProviders,
+      codexCliModels,
+      member.model,
+      member.providerId,
+      member.runtime,
+      normalizedAgyModels,
+    ],
+  );
+
+  const hasActiveEffort = Boolean(
+    activeEffortConfig.effortChoices && activeEffortConfig.effortChoices.length > 0,
+  );
+  const effectiveEffort = member.reasoningEffort || REASONING_EFFORT_DEFAULT;
+  const effortLabel = hasActiveEffort
+    ? formatReasoningEffortLabel(effectiveEffort, tChat)
+    : null;
 
   return (
     <>
@@ -510,9 +569,11 @@ function MemberModelPicker({
         <span className={`min-w-0 flex-1 truncate ${member.model ? 'font-medium text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
           {displayName}
         </span>
-        <span className="shrink-0 text-xs text-[var(--ink-muted)]" data-template-member-effort-badge={member.localId}>
-          {effortLabel}
-        </span>
+        {effortLabel && (
+          <span className="shrink-0 text-xs text-[var(--ink-muted)]" data-template-member-effort-badge={member.localId}>
+            {effortLabel}
+          </span>
+        )}
         <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--ink-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       <ChatModelPickerPopover
@@ -523,16 +584,13 @@ function MemberModelPicker({
         groups={groups}
         selectedGroupId={selectedGroupId}
         selectedModelId={selectedModelId}
-        reasoningEffort={member.reasoningEffort}
+        reasoningEffort={effectiveEffort}
         onReasoningEffortChange={(effort) => {
-          if (effort === 'low' || effort === 'medium' || effort === 'high') {
-            onReasoningEffortChange(effort);
-          } else if (effort === 'default') {
-            onReasoningEffortChange('medium');
-          }
+          onReasoningEffortChange(effort);
         }}
-        activeEffortChoices={[...TEMPLATE_REASONING_EFFORTS]}
-        activeEffortDescriptions={REASONING_EFFORT_DESCRIPTIONS}
+        activeEffortChoices={activeEffortConfig.effortChoices}
+        activeDefaultReasoningEffort={activeEffortConfig.defaultReasoningEffort}
+        activeEffortDescriptions={activeEffortConfig.effortDescriptions}
         activeModelDisplayName={displayName}
       />
     </>
@@ -828,7 +886,26 @@ export default function TemplateConfigView({
                       codexCliCatalog={codexCliCatalog}
                       disabled={creating}
                       onOpenChange={onChildPopoverOpenChange}
-                      onSelect={(selection) => updateMember(member.localId, selection)}
+                      onSelect={({ runtime, providerId, model, effortChoices, defaultReasoningEffort }) =>
+                        onChangeDraft((prev) => ({
+                          ...prev,
+                          members: prev.members.map((item) => (
+                            item.localId === member.localId
+                              ? {
+                                  ...item,
+                                  runtime,
+                                  providerId,
+                                  model,
+                                  reasoningEffort: reconcileReasoningEffortForChoices(
+                                    item.reasoningEffort,
+                                    effortChoices,
+                                    { defaultReasoningEffort },
+                                  ),
+                                }
+                              : item
+                          )),
+                        }))
+                      }
                       onReasoningEffortChange={(reasoningEffort) => updateMember(member.localId, { reasoningEffort })}
                     />
 

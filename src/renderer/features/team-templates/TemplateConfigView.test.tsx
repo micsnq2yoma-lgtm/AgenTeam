@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Provider } from '@/config/types';
 import { i18n } from '@/i18n';
+import type { RuntimeDetections } from '../../../shared/types/runtime';
 import {
   createDraftMembersFromTemplate,
   DEFAULT_TEMPLATE_DOMAIN_MODE,
@@ -11,7 +13,11 @@ import {
   resolvePromptLocale,
   type BuiltinTeamTemplate,
 } from './builtinTemplates';
-import TemplateConfigView, { type TemplateConfigDraft } from './TemplateConfigView';
+import TemplateConfigView, {
+  type TemplateAntigravityCatalog,
+  type TemplateConfigDraft,
+  type TemplateExternalCliCatalog,
+} from './TemplateConfigView';
 
 const TEMPLATE = getBuiltinTeamTemplate('project-execution');
 
@@ -104,5 +110,203 @@ describe('TemplateConfigView domain mode switch', () => {
     const identityArea = screen.getByLabelText('项目负责人的岗位职责') as HTMLTextAreaElement;
     const codingIdentity = getTemplateModePrompts(TEMPLATE, 'coding').memberIdentity['project-lead']['zh-CN'];
     expect(identityArea.value).toBe(codingIdentity);
+  });
+});
+
+function ModelEffortHarness({
+  providers,
+  apiKeys,
+  runtimeDetections,
+  antigravityCatalog,
+  codexCliCatalog,
+  initialSelection,
+  onDraftChange,
+}: {
+  providers: Provider[];
+  apiKeys: Record<string, string>;
+  runtimeDetections?: RuntimeDetections;
+  antigravityCatalog?: TemplateAntigravityCatalog;
+  codexCliCatalog?: TemplateExternalCliCatalog;
+  initialSelection?: { runtime?: string; providerId?: string; model?: string };
+  onDraftChange?: (draft: TemplateConfigDraft) => void;
+}) {
+  const [draft, setDraft] = useState<TemplateConfigDraft>(() => {
+    const base = buildDraft();
+    return {
+      ...base,
+      members: createDraftMembersFromTemplate(TEMPLATE, initialSelection ?? {}, 'zh-CN', base.domainMode),
+    };
+  });
+  return (
+    <TemplateConfigView
+      template={TEMPLATE}
+      draft={draft}
+      duplicateName={false}
+      canCreate
+      creating={false}
+      error={null}
+      providers={providers}
+      apiKeys={apiKeys}
+      verifyStatus={{}}
+      runtimeDetections={runtimeDetections}
+      antigravityCatalog={antigravityCatalog}
+      codexCliCatalog={codexCliCatalog}
+      imBotCandidates={[]}
+      onChangeDraft={(updater) => {
+        setDraft((prev) => {
+          const next = updater(prev);
+          onDraftChange?.(next);
+          return next;
+        });
+      }}
+      onAddMember={vi.fn()}
+      onRemoveMember={vi.fn()}
+      onPickWorkDir={vi.fn()}
+      onBack={vi.fn()}
+      onClose={vi.fn()}
+      onCreate={vi.fn()}
+    />
+  );
+}
+
+describe('TemplateConfigView reasoning effort choices parity', () => {
+  const providers: Provider[] = [
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      vendor: 'DeepSeek',
+      cloudProvider: 'deepseek',
+      type: 'api',
+      isBuiltin: true,
+      apiProtocol: 'anthropic',
+      primaryModel: 'deepseek-flash',
+      config: { baseUrl: 'https://api.deepseek.com/anthropic' },
+      models: [
+        { model: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash', modelSeries: 'deepseek' },
+      ],
+    },
+    {
+      id: 'deepseek-openai',
+      name: 'DeepSeek OpenAI',
+      vendor: 'DeepSeek',
+      cloudProvider: 'deepseek',
+      type: 'api',
+      isBuiltin: true,
+      apiProtocol: 'openai',
+      primaryModel: 'deepseek-chat',
+      config: { baseUrl: 'https://api.deepseek.com/v1' },
+      models: [
+        { model: 'deepseek-chat', modelName: 'DeepSeek Chat', modelSeries: 'deepseek' },
+      ],
+    },
+  ];
+  const apiKeys = {
+    deepseek: 'sk-ds-test',
+    'deepseek-openai': 'sk-ds-openai-test',
+  };
+  const runtimeDetections: RuntimeDetections = {
+    builtin: { installed: true },
+    'claude-code': { installed: true },
+    codex: { installed: true },
+    antigravity: { installed: true },
+  };
+  const antigravityCatalog: TemplateAntigravityCatalog = {
+    readiness: 'ready',
+    loading: false,
+    error: false,
+    models: [
+      {
+        value: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+        defaultReasoningEffort: 'high',
+        supportedReasoningEfforts: [
+          { reasoningEffort: 'low' },
+          { reasoningEffort: 'medium' },
+          { reasoningEffort: 'high' },
+          { reasoningEffort: 'xhigh' },
+        ],
+      },
+      {
+        value: 'gemini-2-flash-lite',
+        displayName: 'Gemini 2 Flash Lite',
+      },
+    ],
+  };
+  const codexCliCatalog: TemplateExternalCliCatalog = {
+    loading: false,
+    error: false,
+    models: [
+      {
+        value: 'gpt-5.3-codex',
+        displayName: 'GPT-5.3-Codex',
+        defaultReasoningEffort: 'medium',
+      },
+    ],
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+
+  it('exposes real per-model effort choices (DeepSeek, Claude Code, Codex, Antigravity) and preserves max/xhigh/default', () => {
+    let latestDraft: TemplateConfigDraft | null = null;
+    const { container } = render(
+      <ModelEffortHarness
+        providers={providers}
+        apiKeys={apiKeys}
+        runtimeDetections={runtimeDetections}
+        antigravityCatalog={antigravityCatalog}
+        codexCliCatalog={codexCliCatalog}
+        initialSelection={{ runtime: 'builtin', providerId: 'deepseek', model: 'deepseek-flash' }}
+        onDraftChange={(d) => { latestDraft = d; }}
+      />,
+    );
+
+    const leadTrigger = container.querySelector('[data-template-member-model-trigger="project-lead"]')!;
+    fireEvent.click(leadTrigger);
+
+    // 1. DeepSeek (Anthropic protocol) -> default + low/medium/high/xhigh/max
+    const getEffortLevels = () => {
+      const group = screen.getByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
+      return Array.from(within(group).getAllByRole('button')).map((btn) => btn.getAttribute('data-effort'));
+    };
+    expect(getEffortLevels()).toEqual(['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+    // Selecting 'max' persists 'max' and updates the trigger badge
+    fireEvent.click(screen.getByRole('button', { name: /最高/ }));
+    expect(latestDraft!.members[0].reasoningEffort).toBe('max');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('最高');
+
+    // Selecting 'default' persists 'default' instead of coercing to 'medium'
+    fireEvent.click(leadTrigger);
+    fireEvent.click(within(screen.getByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) })).getByRole('button', { name: /^默认/ }));
+    expect(latestDraft!.members[0].reasoningEffort).toBe('default');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('默认');
+
+    // 2. DeepSeek OpenAI protocol -> includes 'minimal' through 'max'
+    fireEvent.click(leadTrigger);
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek OpenAI' }));
+    fireEvent.click(screen.getByRole('button', { name: /DeepSeek Chat/ }));
+    expect(getEffortLevels()).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+    // 3. Codex CLI -> minimal..xhigh (no 'max'), selecting 'xhigh' persists 'xhigh'
+    fireEvent.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    fireEvent.click(screen.getByRole('button', { name: /GPT-5\.3-Codex/ }));
+    expect(getEffortLevels()).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+    fireEvent.click(within(screen.getByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) })).getByRole('button', { name: /超高/ }));
+    expect(latestDraft!.members[0].reasoningEffort).toBe('xhigh');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('超高');
+
+    // 4. Antigravity: Gemini 4 Neon exposes low..xhigh; Gemini 2 Flash Lite has no reasoning effort
+    fireEvent.click(leadTrigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity' }));
+    fireEvent.click(screen.getByRole('button', { name: /Gemini 4 Neon/ }));
+    expect(getEffortLevels()).toEqual(['default', 'low', 'medium', 'high', 'xhigh']);
+
+    // Clicking non-reasoning model commits immediately, hides badge, and resets effort to 'default'
+    fireEvent.click(screen.getByRole('button', { name: /Gemini 2 Flash Lite/ }));
+    expect(latestDraft!.members[0].model).toBe('gemini-2-flash-lite');
+    expect(latestDraft!.members[0].reasoningEffort).toBe('default');
+    expect(container.querySelector('[data-template-member-effort-badge="project-lead"]')).toBeNull();
   });
 });

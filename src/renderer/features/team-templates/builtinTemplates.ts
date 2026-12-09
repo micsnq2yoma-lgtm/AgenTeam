@@ -19,7 +19,12 @@ export type TeamTemplateId = 'project-execution' | 'advisory-team';
 
 export type TemplateMemberRoleKind = 'lead' | 'member';
 
-export type TemplateReasoningEffort = 'low' | 'medium' | 'high';
+/**
+ * Reasoning effort configured on a template member draft.
+ * Supports `'default'` plus any runtime/provider-supported effort level
+ * (e.g. `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'`).
+ */
+export type TemplateReasoningEffort = string;
 
 export type TemplatePermissionMode = 'plan' | 'ask' | 'auto' | 'full_access';
 
@@ -144,7 +149,15 @@ export function mapTemplatePermissionToEmployeeMode(mode: TemplatePermissionMode
   }
 }
 
-export const TEMPLATE_REASONING_EFFORTS: readonly TemplateReasoningEffort[] = ['low', 'medium', 'high'];
+export const TEMPLATE_REASONING_EFFORTS: readonly TemplateReasoningEffort[] = [
+  'default',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
 
 export const TEMPLATE_PERMISSION_MODES: readonly TemplatePermissionMode[] = ['plan', 'ask', 'auto', 'full_access'];
 
