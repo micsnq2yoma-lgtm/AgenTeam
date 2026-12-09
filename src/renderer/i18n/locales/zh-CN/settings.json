@@ -2663,7 +2663,7 @@
       "institutionConnected": "已连接机构权限"
     },
     "tabs": {
-      "ariaLabel": "学术文献配置分类",
+      "ariaLabel": "论文下载器配置分类",
       "basic": "基础与礼貌池",
       "institution": "机构订阅",
       "tdm": "出版商 TDM"
@@ -2705,7 +2705,9 @@
     },
     "errors": {
       "saveFailed": "保存失败",
-      "testFailed": "连通性检测失败"
+      "testFailed": "连通性检测失败",
+      "openLoginFailed": "无法打开登录窗口，请检查机构地址后重试",
+      "openLoginInvalidUrl": "机构地址无效，请填写以 https:// 开头的完整地址"
     }
   }
 }
