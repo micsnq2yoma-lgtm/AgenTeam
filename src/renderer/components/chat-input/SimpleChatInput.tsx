@@ -2263,12 +2263,12 @@ const SimpleChatInput = memo(forwardRef<SimpleChatInputHandle, SimpleChatInputPr
                 <PluginIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="toolbar-label whitespace-nowrap">{t('input.toolsLabel')}</span>
                 {pluginBadgeCount > 0 && (
-                  <span
+                  <sup
                     data-tool-count-badge
-                    className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--accent)]/15 px-1 text-xs font-semibold leading-none text-[var(--accent)]"
+                    className="relative -top-1 -ml-0.5 font-mono text-xs font-medium leading-none tabular-nums text-[var(--ink-subtle)]"
                   >
                     {pluginBadgeCount}
-                  </span>
+                  </sup>
                 )}
               </button>
               <ComposerPluginPickerPopover
