@@ -3817,6 +3817,9 @@ export default function Chat({
       setWorkspaceOfficialToolEnabled(
         normalizeOfficialToolIds(response.metadata.enabledOfficialToolIds ?? []),
       );
+      if (response.runtimeApply === 'failed') {
+        toastRef.current.warning(t('input.pluginPicker.runtimeApplyFailed'));
+      }
       return { ok: true, overrides: response.metadata.pluginOverrides };
     },
     [currentProject?.agentId, guardCronConfigMutation, sessionId, setSessionMeta, t],

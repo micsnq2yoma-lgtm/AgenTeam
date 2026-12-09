@@ -150,6 +150,7 @@
       "resetFailed": "Could not restore team configuration",
       "toggleFailed": "Could not toggle plugin",
       "sessionUnavailable": "Send a message in this session before changing plugins",
+      "runtimeApplyFailed": "Plugin selection saved, but the running environment could not apply it yet; it will take effect next turn",
       "loading": "Loading plugins",
       "empty": "No plugins",
       "error": "Could not load plugins",

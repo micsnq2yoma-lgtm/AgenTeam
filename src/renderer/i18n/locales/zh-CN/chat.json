@@ -150,6 +150,7 @@
       "resetFailed": "恢复团队配置失败",
       "toggleFailed": "插件切换失败",
       "sessionUnavailable": "请先在当前会话发送一条消息，再调整插件",
+      "runtimeApplyFailed": "插件选择已保存，但当前运行环境未能立即应用，将在下轮会话生效",
       "loading": "正在读取插件",
       "empty": "暂无插件",
       "error": "插件列表加载失败",
