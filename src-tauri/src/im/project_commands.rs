@@ -358,7 +358,6 @@ async fn execute_project_switch_inner<R: Runtime>(
     let target_project_name = req.target.project_name.clone();
     let menu_command = req.menu.command;
     let switch_kind = req.kind;
-    let binding = req.binding.clone();
 
     let Some(agent_state_ref) = req.app.try_state::<ManagedAgents>() else {
         let _ = commit_tx.send(SwitchCommitSignal::PreCommitFailed(
@@ -376,7 +375,7 @@ async fn execute_project_switch_inner<R: Runtime>(
     let source_for_commit = source_agent_id.clone();
     let target_for_commit = target_agent_id.clone();
     let channel_for_commit = channel_id.clone();
-    let binding_for_commit = binding.clone();
+    let binding_for_commit = req.binding.clone();
     let commit_result = tokio::task::spawn_blocking(move || {
         let home = dirs::home_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
         let config_path = home.join(".agenteam").join("config.json");
