@@ -414,6 +414,7 @@ export function buildTemplateTeamAgentDefaults(
       runtimeConfig: {
         source: 'system-cli',
         ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
         permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'claude-code'),
       },
     };

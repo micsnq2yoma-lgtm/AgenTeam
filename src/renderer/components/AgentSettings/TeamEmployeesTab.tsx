@@ -12,7 +12,12 @@ import {
 import { ChevronDownIcon, CloseIcon, EditIcon, LoaderIcon, PlusIcon, SaveIcon, TeamIcon, TrashIcon, ZapIcon } from '@/components/icons';
 import { ModelVendorIcon } from '@/components/ModelVendorIcon';
 import { useToast } from '@/components/Toast';
-import { REASONING_EFFORT_DESCRIPTIONS } from '../../../shared/reasoningEffort';
+import {
+  reconcileReasoningEffortForChoices,
+  resolveProviderModelEffortConfig,
+  resolveRuntimeModelEffortConfig,
+  resolveSelectedModelEffortConfig,
+} from '@/utils/modelPickerEffort';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
 import { isProviderAvailable } from '@/config/configService';
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '@/config/types';
@@ -95,11 +100,8 @@ const PERMISSION_OPTIONS = [
   { value: 'fullAgency', labelKey: 'agentSettings.permission.fullAgency' },
 ] as const;
 
-const EMPLOYEE_EFFORT_CHOICES = ['low', 'medium', 'high'] as const;
-
-const CLAUDE_CODE_SUGGESTIONS = CC_MODELS
-  .filter((item) => item.value.trim().length > 0)
-  .map((item) => ({ value: item.value, label: item.displayName || item.value }));
+const CLAUDE_CODE_SELECTABLE_MODELS = CC_MODELS
+  .filter((item) => item.value.trim().length > 0);
 
 function mapFormPermissionToTemplateMode(permissionMode: string): TemplatePermissionMode | undefined {
   switch (permissionMode) {
@@ -362,7 +364,6 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
   );
 
   const modelPickerGroups = useMemo<ModelPickerGroup[]>(() => {
-    const effortChoices = [...EMPLOYEE_EFFORT_CHOICES];
     const list: ModelPickerGroup[] = availableProviders.map((provider) => {
       const runtime = isRuntimeBackedProvider(provider) ? 'codex' : 'builtin';
       const iconVendorHint =
@@ -374,24 +375,32 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         name: provider.name,
         iconVendorHint,
         iconVendorName: provider.name,
-        models: provider.models.map((m) => ({
-          id: m.model,
-          name: m.modelName || m.model,
-          groupId: provider.id,
-          groupName: provider.name,
-          modalities: m.inputModalities,
-          effortChoices,
-          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-          select: () => {
-            setForm((prev) => ({
-              ...prev,
-              runtime,
-              providerId: provider.id,
-              model: m.model,
-            }));
-            setModelPickerOpen(false);
-          },
-        })),
+        models: provider.models.map((m) => {
+          const effort = resolveProviderModelEffortConfig(provider, m);
+          return {
+            id: m.model,
+            name: m.modelName || m.model,
+            groupId: provider.id,
+            groupName: provider.name,
+            modalities: m.inputModalities,
+            effortChoices: effort.effortChoices,
+            defaultReasoningEffort: effort.defaultReasoningEffort,
+            effortDescriptions: effort.effortDescriptions,
+            select: () => {
+              setForm((prev) => ({
+                ...prev,
+                runtime,
+                providerId: provider.id,
+                model: m.model,
+                reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                  emptyValue: '',
+                }),
+              }));
+              setModelPickerOpen(false);
+            },
+          };
+        }),
       };
     });
 
@@ -461,23 +470,31 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               {tChat('input.modelCatalogLoading')}
             </div>
           ) : undefined,
-          models: normalizedAgyModels.map((model) => ({
-            id: model.value,
-            name: model.displayName,
-            groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
-            groupName: 'Antigravity',
-            effortChoices,
-            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-            select: () => {
-              setForm((prev) => ({
-                ...prev,
-                runtime: 'antigravity',
-                providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
-                model: model.value,
-              }));
-              setModelPickerOpen(false);
-            },
-          })),
+          models: normalizedAgyModels.map((model) => {
+            const effort = resolveRuntimeModelEffortConfig('antigravity', model, normalizedAgyModels);
+            return {
+              id: model.value,
+              name: model.displayName,
+              groupId: ANTIGRAVITY_CLI_PROVIDER_ID,
+              groupName: 'Antigravity',
+              effortChoices: effort.effortChoices,
+              defaultReasoningEffort: effort.defaultReasoningEffort,
+              effortDescriptions: effort.effortDescriptions,
+              select: () => {
+                setForm((prev) => ({
+                  ...prev,
+                  runtime: 'antigravity',
+                  providerId: ANTIGRAVITY_CLI_PROVIDER_ID,
+                  model: model.value,
+                  reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
+                    defaultReasoningEffort: effort.defaultReasoningEffort,
+                    emptyValue: '',
+                  }),
+                }));
+                setModelPickerOpen(false);
+              },
+            };
+          }),
         });
       }
     }
@@ -487,23 +504,31 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
         id: CLAUDE_CODE_CLI_PROVIDER_ID,
         name: 'Claude Code',
         iconVendorHint: 'claude',
-        models: CLAUDE_CODE_SUGGESTIONS.map((model) => ({
-          id: model.value,
-          name: model.label,
-          groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
-          groupName: 'Claude Code',
-          effortChoices,
-          effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-          select: () => {
-            setForm((prev) => ({
-              ...prev,
-              runtime: 'claude-code',
-              providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
-              model: model.value,
-            }));
-            setModelPickerOpen(false);
-          },
-        })),
+        models: CLAUDE_CODE_SELECTABLE_MODELS.map((model) => {
+          const effort = resolveRuntimeModelEffortConfig('claude-code', model);
+          return {
+            id: model.value,
+            name: model.displayName || model.value,
+            groupId: CLAUDE_CODE_CLI_PROVIDER_ID,
+            groupName: 'Claude Code',
+            effortChoices: effort.effortChoices,
+            defaultReasoningEffort: effort.defaultReasoningEffort,
+            effortDescriptions: effort.effortDescriptions,
+            select: () => {
+              setForm((prev) => ({
+                ...prev,
+                runtime: 'claude-code',
+                providerId: CLAUDE_CODE_CLI_PROVIDER_ID,
+                model: model.value,
+                reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
+                  defaultReasoningEffort: effort.defaultReasoningEffort,
+                  emptyValue: '',
+                }),
+              }));
+              setModelPickerOpen(false);
+            },
+          };
+        }),
       });
     }
 
@@ -533,23 +558,31 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
               {tChat('input.modelCatalogLoading')}
             </div>
           ) : undefined,
-          models: codexCatalog.models.map((model) => ({
-            id: model.value,
-            name: model.displayName || model.value,
-            groupId: SYSTEM_CODEX_PROVIDER_ID,
-            groupName: 'Codex CLI',
-            effortChoices,
-            effortDescriptions: REASONING_EFFORT_DESCRIPTIONS,
-            select: () => {
-              setForm((prev) => ({
-                ...prev,
-                runtime: 'codex',
-                providerId: SYSTEM_CODEX_PROVIDER_ID,
-                model: model.value,
-              }));
-              setModelPickerOpen(false);
-            },
-          })),
+          models: codexCatalog.models.map((model) => {
+            const effort = resolveRuntimeModelEffortConfig('codex', model);
+            return {
+              id: model.value,
+              name: model.displayName || model.value,
+              groupId: SYSTEM_CODEX_PROVIDER_ID,
+              groupName: 'Codex CLI',
+              effortChoices: effort.effortChoices,
+              defaultReasoningEffort: effort.defaultReasoningEffort,
+              effortDescriptions: effort.effortDescriptions,
+              select: () => {
+                setForm((prev) => ({
+                  ...prev,
+                  runtime: 'codex',
+                  providerId: SYSTEM_CODEX_PROVIDER_ID,
+                  model: model.value,
+                  reasoningEffort: reconcileReasoningEffortForChoices(prev.reasoningEffort, effort.effortChoices, {
+                    defaultReasoningEffort: effort.defaultReasoningEffort,
+                    emptyValue: '',
+                  }),
+                }));
+                setModelPickerOpen(false);
+              },
+            };
+          }),
         });
       }
     }
@@ -580,6 +613,26 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
       : formSelectedGroupId === SYSTEM_CODEX_PROVIDER_ID
         ? findRuntimeModel(codexCatalog.models, form.model, 'codex')?.value ?? (form.model || undefined)
         : form.model || undefined;
+
+  const activeEffortConfig = useMemo(
+    () => resolveSelectedModelEffortConfig({
+      runtime: form.runtime,
+      providerId: form.providerId,
+      model: form.model,
+      availableProviders,
+      normalizedAgyModels,
+      claudeCodeModels: CLAUDE_CODE_SELECTABLE_MODELS,
+      codexCliModels: codexCatalog.models,
+    }),
+    [
+      availableProviders,
+      codexCatalog.models,
+      form.model,
+      form.providerId,
+      form.runtime,
+      normalizedAgyModels,
+    ],
+  );
 
   const formModelDisplayName = useMemo(() => {
     if (!form.model) return t('agentSettings.employees.inheritTeam');
@@ -781,7 +834,7 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                     <span className={`min-w-0 flex-1 truncate ${form.model ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'}`}>
                       {formModelDisplayName}
                     </span>
-                    {form.reasoningEffort && form.reasoningEffort !== 'default' && (
+                    {activeEffortConfig.effortChoices !== null && form.reasoningEffort && form.reasoningEffort !== 'default' && (
                       <span className="shrink-0 text-xs text-[var(--ink-muted)]">
                         {formatReasoningEffortLabel(form.reasoningEffort, tChat)}
                       </span>
@@ -809,8 +862,9 @@ export default function TeamEmployeesTab({ agentDir }: TeamEmployeesTabProps) {
                       reasoningEffort: effort === 'default' ? '' : effort,
                     }));
                   }}
-                  activeEffortChoices={[...EMPLOYEE_EFFORT_CHOICES]}
-                  activeEffortDescriptions={REASONING_EFFORT_DESCRIPTIONS}
+                  activeEffortChoices={activeEffortConfig.effortChoices}
+                  activeDefaultReasoningEffort={activeEffortConfig.defaultReasoningEffort}
+                  activeEffortDescriptions={activeEffortConfig.effortDescriptions}
                   activeModelDisplayName={formModelDisplayName}
                   topAction={{
                     label: t('agentSettings.employees.inheritTeam'),
