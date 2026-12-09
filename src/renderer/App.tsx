@@ -133,7 +133,7 @@ import {
   recordingStop,
 } from '@/api/recording';
 import { recordGet } from '@/api/taskCenter';
-import { createSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
+import { createSession, ensureMeetingSession, getSessionDetails, getSessions, updateSession } from '@/api/sessionClient';
 import { listEmployees, updateEmployee } from '@/config/services/employeeService';
 import { dismissTopmost } from '@/utils/closeLayer';
 import { dispatchAppShortcut } from '@/utils/appShortcuts';
@@ -958,6 +958,13 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       composeBuiltinTabLifecycle({
         chat: chatTabLifecycle,
         record: recordTabLifecycle,
+        meeting: {
+          afterDetach: async (tab) => {
+            if (tab.sessionId) {
+              await releaseTabSession(tab.sessionId, tab.id).catch(() => {});
+            }
+          },
+        },
       }),
     [chatTabLifecycle, recordTabLifecycle],
   );
@@ -4535,6 +4542,49 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [handleOpenTargetSession],
   );
 
+  const handleOpenMeeting = useCallback(async () => {
+    const existing = tabWorkspaceController
+      .getSnapshot()
+      .tabs.find((tab) => tab.view === 'meeting');
+    if (existing) {
+      tabWorkspaceController.open('meeting', {
+        sessionId: existing.sessionId,
+        agentDir: existing.agentDir,
+        title: existing.title,
+      });
+      return;
+    }
+    try {
+      const ensured = await ensureMeetingSession();
+      tabWorkspaceController.open('meeting', {
+        sessionId: ensured.sessionId,
+        agentDir: ensured.workspacePath,
+        title: ensured.title || t('tabs.meeting'),
+      });
+    } catch (error) {
+      console.error('[App] Failed to open Agent Meeting:', error);
+    }
+  }, [t, tabWorkspaceController]);
+
+  const handleOpenMeetingTargetSession = useCallback(
+    (sessionId: string) => {
+      void getSessions()
+        .then((all) => {
+          const target = all.find((item) => item.id === sessionId);
+          if (!target) return;
+          void handleOpenTargetSession(
+            target.id,
+            target.agentDir,
+            getSessionDisplayText(target),
+            'global_sidebar',
+            { sessionMetadata: target },
+          );
+        })
+        .catch(() => {});
+    },
+    [handleOpenTargetSession],
+  );
+
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
       const releaseTransition = tryClaimSessionResourceTransition(
@@ -4891,10 +4941,14 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         onOpenEmployee: handleOpenSidebarSession,
         onHireEmployee: (project) => handleOpenWorkspaceFromSidebar(project),
       },
+      meeting: {
+        onOpenSession: handleOpenMeetingTargetSession,
+      },
     }),
     [
       capabilitiesBinding,
       chatBinding,
+      handleOpenMeetingTargetSession,
       handleOpenSettings,
       handleOpenSidebarSession,
       handleOpenWorkspaceFromSidebar,
@@ -4950,6 +5004,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
             onOpenTaskCenter={handleOpenTaskCenter}
             onCreateTask={handleSidebarCreateTask}
             onOpenTeamOffice={() => tabWorkspaceController.open('teamoffice', { title: t('tabs.teamOffice') })}
+            onOpenMeeting={() => void handleOpenMeeting()}
             onOpenBots={handleOpenBots}
             onOpenCapabilities={handleOpenCapabilities}
             onOpenSettings={handleOpenSettings}

@@ -380,6 +380,7 @@ type WireSessionMessage = {
   toolCount?: number;
   durationMs?: number | null;
   completedAt?: string;
+  meetingMeta?: Message['meetingMeta'];
 };
 
 type PersistedRestoreMode = 'initial' | 'live-recovery';
@@ -534,6 +535,7 @@ function wireAssistantToStreamingMessage(
     runtimeTurnAnchor: message.runtimeTurnAnchor,
     turnId: message.turnId,
     transcriptState: message.transcriptState,
+    ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -572,6 +574,7 @@ function wireSessionMessageToMessage(message: WireSessionMessage): Message {
     metadata: message.metadata,
     desktopQuery: message.desktopQuery,
     asyncQuestionReply: message.asyncQuestionReply,
+    ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -2792,14 +2795,16 @@ export default function TabProvider({
               setStreamingMessage(null);
             }
             seenIdsRef.current.add(message.id);
-            if (message.role === 'assistant') {
+            if (message.role === 'assistant' && message.meetingMeta?.kind !== 'agent-reply') {
               setStreamingMessage(message);
               isStreamingRef.current = true;
               setIsLoading(true);
               adoptedStreamRef.current = false;
             } else {
               setHistoryMessages((rows) => upsertMessageById(rows, message));
-              isStreamingRef.current = false;
+              if (message.role === 'user') {
+                isStreamingRef.current = false;
+              }
             }
           } else if (operation.kind === 'messages-remove') {
             const removed = new Set(operation.messageIds);

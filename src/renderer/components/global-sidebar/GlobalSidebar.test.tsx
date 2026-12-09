@@ -668,6 +668,17 @@ describe('GlobalSidebar rail flyout', () => {
     expect(onOpenTeamOffice).toHaveBeenCalledTimes(1);
   });
 
+  it('opens 智能体会议 from the primary nav bar alongside 智能体总览', () => {
+    mocks.forcedRail = false;
+    const onOpenMeeting = vi.fn();
+    renderSidebar({ onOpenMeeting });
+
+    const button = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(button).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(onOpenMeeting).toHaveBeenCalledTimes(1);
+  });
+
   it('uses instant portaled tooltips for workspace header and row actions', () => {
     mocks.projects.push({ id: 'project-1', name: 'Project one', path: '/work/project-one' });
     renderSidebar();

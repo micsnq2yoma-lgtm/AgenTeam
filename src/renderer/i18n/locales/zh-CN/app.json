@@ -16,6 +16,7 @@
     "switchTo": "切换到 {{title}}",
     "agentNetwork": "设备组网",
     "teamOffice": "智能体总览",
+    "meeting": "智能体会议",
     "bots": "聊天机器人"
   },
   "globalSidebar": {
@@ -36,6 +37,7 @@
     "expand": "展开侧边栏",
     "newChat": "创建智能体",
     "teamOffice": "智能体总览",
+    "meeting": "智能体会议",
     "search": "搜索",
     "searchBarPlaceholder": "搜索智能体或对话",
     "tasks": "自动化任务",

@@ -101,6 +101,7 @@ function bindings(overrides: Partial<BuiltinTabBindings> = {}): BuiltinTabBindin
     },
     agentnetwork: { onOpenSettings: vi.fn() },
     teamoffice: { onOpenEmployee: vi.fn(), onHireEmployee: vi.fn() },
+    meeting: { onOpenSession: vi.fn() },
     bots: null,
     record: {
       onRecordingSnapshotChange: vi.fn(),

@@ -10,6 +10,7 @@ export interface SessionVisibilityCandidate {
   cronTaskId?: string;
   source?: string;
   systemMaintenanceKind?: string;
+  sessionKind?: string;
 }
 
 /**
@@ -56,6 +57,7 @@ export function isSessionVisible(
   session: SessionVisibilityCandidate,
   policy: SessionVisibilityPolicy,
 ): boolean {
+  if (session.sessionKind === 'meeting') return false;
   if (isSystemMaintenanceSession(session)) return false;
   if (policy.archivedEmployeeSessionIds.has(session.id)) return false;
   if (!policy.showAutomationSessions && isAutomationSession(session)) return false;
