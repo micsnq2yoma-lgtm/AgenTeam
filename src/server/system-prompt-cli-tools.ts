@@ -216,23 +216,21 @@ Product IDs are used by AgenTeam GUI/CLI; internal Runtime IDs are not substitut
 For build/runtime diagnostics on demand, run \`agenteam version --json\`.
 
 CHOOSE THE RIGHT ACTION
-- Read this session's Product Agent and Session IDs:
+- Read current Team/Agent and Session IDs:
     agenteam agent current --json
-- Find another Agent:
-    agenteam agent list
-    agenteam agent show <agentId>
-- Decide whether to reuse recent context:
+- Dispatch within a Team (DEFAULT — reuse fixed employees, never spawn per-task sessions):
+    agenteam employee list [--team <teamId>]
+    agenteam employee send <employeeId> -p "<delta-prompt>"
+    agenteam employee reset <employeeId>        # fresh round on same desk when switching unrelated topics
+    agenteam employee hire --team <teamId> --name "<name>"  # ONLY on user request or full-pool urgent concurrency
+- Cross-team discovery & Session operations (\`activeSessionId\` from \`employee list/show\`):
+    agenteam agent list | agenteam agent show <agentId>
     agenteam session list --agent <agentId>
-- Start clean work in a new Session under an Agent:
-    agenteam session start --agent <agentId> -p "<prompt>"
-- Ask an existing Session to do new work:
+    agenteam session state <sessionId>          # read idle/running/waiting_user_action without waking (do NOT poll in loops)
+    agenteam session get <sessionId>            # read visible requests and answers in its transcript
+    agenteam session watch <sessionId>          # observe without assigning work
     agenteam session send <sessionId> -p "<prompt>"
-- Read current idle/running/waiting_user_action activity without waking it:
-    agenteam session state <sessionId>
-- Read visible requests and answers in its transcript:
-    agenteam session get <sessionId>
-- Observe an existing Session without assigning new work:
-    agenteam session watch <sessionId>
+    agenteam session start --agent <agentId> -p "<prompt>"  # standalone ad-hoc session ONLY, never for team employees
 
 Use IDs returned by discovery commands; do not guess IDs or use workspace paths
 as selectors. \`start\` always creates fresh context, \`send\` preserves the target

@@ -27,6 +27,8 @@ describe('buildCliToolsAppend', () => {
     for (const command of [
       'agenteam agent current --json', 'agenteam version --json',
       'agenteam --help', 'agenteam agent list', 'agenteam agent show <agentId>',
+      'agenteam employee list', 'agenteam employee send <employeeId>',
+      'agenteam employee reset <employeeId>', 'agenteam employee hire',
       'agenteam session list --agent <agentId>', 'agenteam session start --agent <agentId>',
       'agenteam session send <sessionId>', 'agenteam session get <sessionId>',
       'agenteam session state <sessionId>', 'agenteam session watch <sessionId>',
