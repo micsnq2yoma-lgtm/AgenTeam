@@ -263,4 +263,58 @@ describe('all-plugins dynamic inheritance for existing snapshotted sessions', ()
       }),
     ).toEqual(['a', 'b', 'c']);
   });
+
+  it('lets a Session-only override disable a workspace-inherited plugin and tool', () => {
+    writeFileSync(
+      join(configDir, 'projects.json'),
+      JSON.stringify([
+        { id: 'proj-1', name: 'Team Workspace', path: workspaceDir, agentId: 'agent-1' },
+      ]),
+      'utf8',
+    );
+    writeFileSync(
+      join(configDir, 'config.json'),
+      JSON.stringify({
+        agents: [
+          {
+            id: 'agent-1',
+            name: 'Main Agent',
+            workspacePath: workspaceDir,
+            enabled: true,
+            channels: [],
+            enabledPluginIds: ['keep', 'drop'],
+            enabledOfficialToolIds: [MAIL_TOOL_ID],
+          },
+        ],
+        enabledOfficialToolIds: [MAIL_TOOL_ID],
+        officialToolSettings: { mail: { accounts: [{ id: 'acc-1', enabled: true }] } },
+      }),
+      'utf8',
+    );
+
+    expect(
+      getEffectivePluginIdsForSession(workspaceDir, [], null, {
+        disabled: ['plugin:drop'],
+      }),
+    ).toEqual(['keep']);
+    expect(
+      getEffectivePluginIdsForSession(workspaceDir, [], null, {
+        enabled: ['plugin:new'],
+      }),
+    ).toEqual(expect.arrayContaining(['keep', 'drop', 'new']));
+
+    const session = {
+      id: 'session-1',
+      agentDir: workspaceDir,
+      title: 'Session',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      lastActiveAt: '2026-01-01T00:00:00.000Z',
+      configSnapshotAt: '2026-01-01T00:00:00.000Z',
+      enabledOfficialToolIds: [MAIL_TOOL_ID],
+      pluginOverrides: { disabled: ['mail'] },
+    } as SessionMetadata;
+    expect(getEffectiveOfficialToolIdsForSession(workspaceDir, session)).not.toContain(
+      MAIL_TOOL_ID,
+    );
+  });
 });
