@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { USER_IMAGE_ATTACHMENT_MAX_BYTES } from '../../shared/fileTypes';
 import { isPendingSessionId } from '../../shared/constants';
 import { getAttachmentPath, saveAttachment } from '../SessionStore';
+import { normalizeImageMimeType } from '../utils/image-mime';
 import type { ImagePayload, ResolvedImagePayload } from './types';
 import { isAttachmentRefImagePayload, isInlineImagePayload } from './types';
 
@@ -38,16 +39,17 @@ export function messageAttachmentsFromImagePayloads(
     }
     if (!isInlineImagePayload(img)) continue;
     const size = assertInlineImageSize(img.name, img.data);
+    const mimeType = normalizeImageMimeType(img.mimeType, img.data);
     // Keep the renderer's logical identity for live preview reconciliation,
     // while retaining a server-generated storage name for untrusted ingress.
     const storageId = randomUUID();
     const attachmentId = img.id || storageId;
-    const relativePath = saveAttachment(sessionId, storageId, img.name, img.data, img.mimeType);
+    const relativePath = saveAttachment(sessionId, storageId, img.name, img.data, mimeType);
     attachments.push({
       id: attachmentId,
       name: img.name,
       size,
-      mimeType: img.mimeType,
+      mimeType,
       relativePath,
       isImage: true,
     });
@@ -69,7 +71,7 @@ export function resolveImagePayload(sessionId: string, img: ImagePayload): Resol
     return {
       kind: 'inline_base64',
       name: img.name,
-      mimeType: img.mimeType,
+      mimeType: normalizeImageMimeType(img.mimeType, img.data),
       data: img.data,
       sizeBytes,
     };
@@ -84,7 +86,7 @@ export function resolveImagePayload(sessionId: string, img: ImagePayload): Resol
   return {
     kind: 'inline_base64',
     name: img.name,
-    mimeType: img.mimeType,
+    mimeType: normalizeImageMimeType(img.mimeType, file.data),
     data: file.data.toString('base64'),
     sizeBytes: file.size,
   };

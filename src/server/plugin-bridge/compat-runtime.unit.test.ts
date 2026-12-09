@@ -478,5 +478,86 @@ describe('plugin bridge compat runtime dispatch ownership', () => {
     expect(pendingBodies[1]).toEqual({
       botId: 'bot-media',
     });
+
+    // Multi-image hint with count > 1 bypasses 400ms throttle and forwards count
+    notify?.({ chatId: 'user:wx-1', senderId: 'weixin:wx-1', chatType: 'direct', count: 2 } as Record<string, unknown>);
+    await vi.waitFor(() => {
+      const pendingCalls = fetchMock.mock.calls.filter(([url]) =>
+        String(url).endsWith('/api/im-bridge/inbound-media-pending'),
+      );
+      expect(pendingCalls).toHaveLength(3);
+    });
+    const thirdBody = JSON.parse(
+      String(
+        fetchMock.mock.calls
+          .filter(([url]) => String(url).endsWith('/api/im-bridge/inbound-media-pending'))[2]?.[1]?.body ?? '{}',
+      ),
+    ) as Record<string, unknown>;
+    expect(thirdBody).toEqual({
+      botId: 'bot-media',
+      chatId: 'wx-1',
+      senderId: 'wx-1',
+      chatType: 'direct',
+      count: 2,
+    });
+  });
+
+  it('sniffs PNG magic bytes for extensionless WeChat images with MediaType=image/*', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'agenteam-compat-media-'));
+    try {
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const extensionlessPath = join(dir, 'media-1796792165053');
+      writeFileSync(extensionlessPath, pngBytes);
+
+      const postedBodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith('/api/im-bridge/message')) {
+          postedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        }
+        return new Response('{"ok":true}', { status: 200 });
+      }));
+
+      const runtime = createCompatRuntime(31_427, 'bot-wx-img', 'openclaw-weixin');
+      // saveMediaBuffer with undefined contentType (exact openclaw-weixin call pattern)
+      const saved = await runtime.channel.media.saveMediaBuffer(pngBytes, undefined, 'wx-test');
+      expect(saved.path.endsWith('.png')).toBe(true);
+      rmSync(saved.path, { force: true });
+
+      const dispatchPromise = runtime.channel.reply.dispatchReplyFromConfig({
+        ctx: {
+          From: 'wx-user',
+          To: 'wx-user',
+          ChatType: 'direct',
+          Body: '[图片]',
+          MediaPath: extensionlessPath,
+          MediaType: 'image/*',
+        },
+        dispatcher: {
+          sendFinalReply: () => true,
+          markComplete: () => {},
+          waitForIdle: async () => {},
+          getQueuedCounts: () => ({ final: 0 }),
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(postedBodies).toHaveLength(1);
+      });
+      const attachments = postedBodies[0]!.attachments as Array<{ fileName: string; mimeType: string; attachmentType: string }>;
+      expect(attachments).toHaveLength(1);
+      expect(attachments[0]).toMatchObject({
+        fileName: 'media-1796792165053.png',
+        mimeType: 'image/png',
+        attachmentType: 'image',
+      });
+
+      completePendingDispatch(String(postedBodies[0]!.requestId), []);
+      await dispatchPromise;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

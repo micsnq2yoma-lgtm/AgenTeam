@@ -787,12 +787,25 @@ impl FeishuAdapter {
     }
 
     fn notify_media_pending(&self, source_type: &ImSourceType, chat_id: &str, sender_id: &str) {
+        self.notify_media_pending_with_count(source_type, chat_id, sender_id, 1);
+    }
+
+    fn notify_media_pending_with_count(
+        &self,
+        source_type: &ImSourceType,
+        chat_id: &str,
+        sender_id: &str,
+        count: usize,
+    ) {
         if let Some(ref tx) = self.media_pending_tx {
-            let _ = tx.try_send(super::inbound_coalesce::InboundMediaPending::scoped(
-                source_type.clone(),
-                chat_id,
-                sender_id,
-            ));
+            let _ = tx.try_send(
+                super::inbound_coalesce::InboundMediaPending::scoped_with_count(
+                    source_type.clone(),
+                    chat_id,
+                    sender_id,
+                    count,
+                ),
+            );
         }
     }
 
@@ -1580,15 +1593,25 @@ impl FeishuAdapter {
                 // Also extract and download images embedded in post content
                 let image_keys = extract_post_image_keys(&content);
                 if !image_keys.is_empty() {
-                    self.notify_media_pending(&source_type, &chat_id, &sender_id);
+                    self.notify_media_pending_with_count(
+                        &source_type,
+                        &chat_id,
+                        &sender_id,
+                        image_keys.len(),
+                    );
                 }
-                for key in &image_keys {
+                for (idx, key) in image_keys.iter().enumerate() {
+                    if idx > 0 {
+                        self.notify_media_pending(&source_type, &chat_id, &sender_id);
+                    }
                     match self.download_resource(&message_id, key, "image").await {
                         Ok((data, content_type)) => {
-                            let ext = mime_to_ext(&content_type);
+                            let mime_type =
+                                super::types::normalize_image_mime(&content_type, &data);
+                            let ext = mime_to_ext(&mime_type);
                             attachments.push(ImAttachment {
                                 file_name: format!("{}.{}", key, ext),
-                                mime_type: content_type,
+                                mime_type,
                                 data,
                                 attachment_type: ImAttachmentType::Image,
                             });
@@ -1609,10 +1632,12 @@ impl FeishuAdapter {
                         .await
                     {
                         Ok((data, content_type)) => {
-                            let ext = mime_to_ext(&content_type);
+                            let mime_type =
+                                super::types::normalize_image_mime(&content_type, &data);
+                            let ext = mime_to_ext(&mime_type);
                             attachments.push(ImAttachment {
                                 file_name: format!("image.{}", ext),
-                                mime_type: content_type,
+                                mime_type,
                                 data,
                                 attachment_type: ImAttachmentType::Image,
                             });

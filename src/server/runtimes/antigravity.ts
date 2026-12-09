@@ -56,6 +56,7 @@ import {
 } from "../../shared/types/runtime";
 import type { AskUserQuestionAnswers } from "../../shared/types/askUserQuestion";
 import { ensureShellPath } from "../utils/shell";
+import { normalizeImageMimeType } from "../utils/image-mime";
 import { maybeSpill, releaseLargeValueRef } from "../utils/large-value-store";
 import { spawn, type SubprocessHandle } from "../utils/subprocess";
 import { antigravityForm } from "./antigravity-form";
@@ -957,6 +958,23 @@ class AntigravitySession implements RuntimeProcess {
       throw new Error("Antigravity 会话当前无法接收消息");
     if (images.length && !this.image)
       throw new Error("当前 Antigravity CLI 不支持图片输入");
+    const imageBlocks = images.map((i) => {
+      if (!i.data) throw new Error("图片数据为空，无法发送");
+      return {
+        type: "image" as const,
+        mimeType: normalizeImageMimeType(i.mimeType, i.data),
+        data: i.data,
+      };
+    });
+    const promptBlocks: Array<
+      | { type: "text"; text: string }
+      | { type: "image"; mimeType: string; data: string }
+    > = [
+      ...(message.length > 0 || imageBlocks.length === 0
+        ? [{ type: "text" as const, text: message }]
+        : []),
+      ...imageBlocks,
+    ];
     this.beginTurn('prompt');
     const written = new Promise<void>((resolve, reject) => {
       this.dispatched = { resolve, reject };
@@ -964,14 +982,7 @@ class AntigravitySession implements RuntimeProcess {
     void this.connection.agent
       .request<PromptResponse>("session/prompt", {
         sessionId: this.sessionId,
-        prompt: [
-          { type: "text", text: message },
-          ...images.map((i) => ({
-            type: "image" as const,
-            mimeType: i.mimeType,
-            data: i.data,
-          })),
-        ],
+        prompt: promptBlocks,
       })
       .then(
         (result) => {
@@ -1087,6 +1098,9 @@ class AntigravitySession implements RuntimeProcess {
 
 function nativeError(error: unknown, method: string) {
   if (error instanceof RequestError) {
+    console.warn(
+      `[antigravity] ${method} RPC failed: code=${error.code} message=${error.message}`,
+    );
     if (error.code === -32000 && /auth/i.test(error.message))
       return new Error("请在终端运行 agy 并完成登录，然后重试");
     if (/quota|capacity|resource.exhausted|rate.limit|429/i.test(error.message))

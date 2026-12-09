@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { patchChannelLifecycleSource, patchInboundMediaPendingSource, patchWecomCliSource } from './plugin-compat-patches';
+import {
+  patchChannelLifecycleSource,
+  patchImMonitorAdmissionSource,
+  patchInboundMediaPendingSource,
+  patchWecomCliSource,
+} from './plugin-compat-patches';
 
 describe('plugin compatibility without source fingerprints', () => {
   it('keeps Lark source metadata after unrelated edits and formatting changes', () => {
@@ -77,7 +82,8 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
       const wxRun = new Function(`${wxPatched}; return run;`)();
       await wxRun({ from_user_id: 'wx-u1' }, { type: 2 }, null);
 
-      // Weixin monitor.ts batch pre-scan (emits before processing text in same getUpdates batch)
+      // Weixin monitor.ts batch pre-scan (emits before processing text in same getUpdates batch,
+      // and reports count > 1 when multiple media items arrive for the same user)
       const wxMonitorSrc = `function poll(resp, handled) {
       const list = resp.msgs ?? [];
       for (const full of list) { handled.push(full.message_id); }
@@ -90,10 +96,12 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
         msgs: [
           { message_id: 'm-text', from_user_id: 'wx-u-batch', item_list: [{ type: 1 }] },
           { message_id: 'm-img', from_user_id: 'wx-u-batch', item_list: [{ type: 2 }] },
+          { message_id: 'm-img2-a', from_user_id: 'wx-u-multi', item_list: [{ type: 2 }] },
+          { message_id: 'm-img2-b', from_user_id: 'wx-u-multi', item_list: [{ type: 2 }] },
           { message_id: 'm-plain', from_user_id: 'wx-u-plain', item_list: [{ type: 1 }] },
         ],
       }, handled);
-      expect(handled).toEqual(['m-text', 'm-img', 'm-plain']);
+      expect(handled).toEqual(['m-text', 'm-img', 'm-img2-a', 'm-img2-b', 'm-plain']);
 
       // Lark enrich.js
       const larkSrc = `async function resolveMedia(ctx, media_resolver_1) {
@@ -119,7 +127,6 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
       expect(qqPatched).not.toBeNull();
       const qqRun = new Function(
         `${qqPatched!
-          .replace('(globalThis as any)', 'globalThis')
           .replace('otherAttachments: string[]', 'otherAttachments')}; return run;`,
       )();
       await qqRun({ type: 'group', groupOpenid: 'qq-g1', senderId: 'qq-u3', attachments: [{ url: 'https://x' }] });
@@ -127,6 +134,7 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
       expect(hints).toEqual([
         { chatId: 'wx-u1', senderId: 'wx-u1', chatType: 'direct' },
         { chatId: 'wx-u-batch', senderId: 'wx-u-batch', chatType: 'direct' },
+        { chatId: 'wx-u-multi', senderId: 'wx-u-multi', chatType: 'direct', count: 2 },
         { chatId: 'oc_group1', senderId: 'ou_u2', chatType: 'group' },
         { chatId: 'qq-g1', senderId: 'qq-u3', chatType: 'group' },
       ]);
@@ -134,5 +142,30 @@ const errorResult = (message, extra) => textResult({ error: message, ...extra })
     } finally {
       globals.__agenteamNotifyInboundMediaPending = previous;
     }
+  });
+
+  it('patches Weixin monitor admission in both TS (() => {}) and compiled JS (() => { }) without TS syntax', () => {
+    const compiledJs = `async function loop(full, opts, accountId, config, channelRuntime, baseUrl, cdnBaseUrl, token, cachedConfig, errLog, processOneMessage) {
+      await processOneMessage(full, {
+          accountId,
+          config,
+          channelRuntime,
+          baseUrl,
+          cdnBaseUrl,
+          token,
+          typingTicket: cachedConfig.typingTicket,
+          log: opts.runtime?.log ?? (() => { }),
+          errLog,
+      });
+    }`;
+    const tsSrc = compiledJs.replace('(() => { })', '(() => {})');
+
+    const patchedJs = patchImMonitorAdmissionSource(compiledJs, 'weixin');
+    const patchedTs = patchImMonitorAdmissionSource(tsSrc, 'weixin');
+    expect(patchedJs).not.toBeNull();
+    expect(patchedTs).not.toBeNull();
+    expect(patchedJs).not.toContain('as any');
+    // Must parse as plain JS (no TypeScript-only syntax)
+    expect(() => new Function(`${patchedJs}; return loop;`)).not.toThrow();
   });
 });

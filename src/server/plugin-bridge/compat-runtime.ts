@@ -2,6 +2,7 @@ import { createDirectoryPeerNamesResolver, type QueryDirectory, type PeerNameTar
 import { imPlatformCapabilities } from '../../shared/imPlatformCapabilities';
 import { normalizePluginMessage } from './channel-context';
 import { createWecomPeerNamesResolver } from './wecom-sender-name';
+import { detectImageMimeFromBuffer, imageExtFromMime } from '../utils/image-mime';
 /**
  * OpenClaw Channel Runtime Compatibility Shim
  *
@@ -114,7 +115,7 @@ async function extractMediaAttachments(ctx: Record<string, unknown>): Promise<Br
   const attachments: BridgeAttachment[] = [];
   for (let i = 0; i < paths.length; i++) {
     const filePath = paths[i];
-    const mimeType = types[i] || 'application/octet-stream';
+    const declaredMime = types[i] || 'application/octet-stream';
     try {
       // Normalize file:// URLs to filesystem paths (OpenClaw convention)
       let resolvedPath = filePath;
@@ -126,9 +127,17 @@ async function extractMediaAttachments(ctx: Record<string, unknown>): Promise<Br
         console.warn(`[compat-media] File too large, skipping: ${filePath} (${buf.length} bytes, max ${MAX_MEDIA_FILE_SIZE})`);
         continue;
       }
+      // Sniff binary magic bytes first so extensionless or wildcard (`image/*`)
+      // media files (e.g. WeChat PNG screenshots) never inherit a mismatched
+      // `image/jpeg` fallback that strict vision/ACP backends reject.
+      const mimeType = detectImageMimeFromBuffer(buf) ?? declaredMime;
       const data = buf.toString('base64');
       const isImage = IMAGE_MIME_PREFIXES.some(p => mimeType.startsWith(p));
-      const fileName = basename(filePath) || `media-${Date.now()}${extname(filePath) || ''}`;
+      const baseName = basename(filePath);
+      const inferredExt = extname(filePath) || (isImage ? imageExtFromMime(mimeType) : '');
+      const fileName = baseName
+        ? (extname(baseName) || !inferredExt ? baseName : `${baseName}${inferredExt}`)
+        : `media-${Date.now()}${inferredExt}`;
       attachments.push({
         fileName,
         mimeType,
@@ -249,21 +258,29 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
   // downloading inbound media (e.g. WeChat CDN decrypt, Feishu resource fetch).
   // Throttled per (chatId, senderId) to avoid redundant HTTP calls on multi-item bursts.
   const recentMediaPending = new Map<string, number>();
+  const clearMediaPendingThrottle = (chatType: string | undefined, chatId: string, senderId: string) => {
+    const normalizedType = chatType === 'group' ? 'group' : chatType ? 'direct' : '';
+    recentMediaPending.delete(`${normalizedType}|${chatId}|${senderId}`);
+  };
   const notifyInboundMediaPending = (opts?: {
     chatId?: string;
     senderId?: string;
     chatType?: string;
     ttlMs?: number;
+    count?: number;
   }): void => {
     const rawChat = typeof opts?.chatId === 'string' ? opts.chatId.trim() : '';
     const chatId = rawChat.includes(':') ? rawChat.split(':').slice(1).join(':') : rawChat;
     const rawSender = typeof opts?.senderId === 'string' ? opts.senderId.trim() : '';
     const senderId = rawSender.includes(':') ? rawSender.split(':').slice(1).join(':') : rawSender;
     const chatType = opts?.chatType === 'group' ? 'group' : opts?.chatType ? 'direct' : undefined;
+    const count = typeof opts?.count === 'number' && Number.isFinite(opts.count) && opts.count > 1
+      ? Math.floor(opts.count)
+      : undefined;
     const throttleKey = `${chatType ?? ''}|${chatId}|${senderId}`;
     const now = Date.now();
     const last = recentMediaPending.get(throttleKey);
-    if (last !== undefined && now - last < 400) return;
+    if (!count && last !== undefined && now - last < 400) return;
     recentMediaPending.set(throttleKey, now);
     if (recentMediaPending.size > 128) {
       for (const [key, ts] of recentMediaPending) {
@@ -289,6 +306,7 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           ...(senderId ? { senderId } : {}),
           ...(chatType ? { chatType } : {}),
           ...(typeof opts?.ttlMs === 'number' ? { ttlMs: opts.ttlMs } : {}),
+          ...(count !== undefined ? { count } : {}),
         }),
       },
       { timeoutMs: 1_500 },
@@ -647,6 +665,11 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
               const body = await resp.text();
               throw new Error(`Rust returned ${resp.status}: ${body}`);
             }
+            // Release throttle so a follow-up image in the same burst can immediately
+            // emit a fresh media-pending hint without being suppressed.
+            if (mediaAttachments.length > 0) {
+              clearMediaPendingThrottle(chatType, chatId, senderId);
+            }
             // The plugin keeps this request's dispatcher alive
             // until its AI reply and CardKit delivery settle. Only release its
             // private same-chat ingress lease here, after Rust has taken
@@ -959,12 +982,17 @@ export function createCompatRuntime(rustPort: number, botId: string, pluginId: s
           const safeSubdir = (subdir || '').replace(/\.\./g, '').replace(/[/\\]/g, '');
           const dir = join(tmpdir(), 'agenteam-media', safeSubdir);
           await ensureDir(dir);
-          // Infer extension from originalFilename, then contentType
+          // Infer extension from originalFilename, then sniffed binary magic bytes,
+          // then explicit contentType (plugins like openclaw-weixin pass undefined).
           let ext = '';
           if (originalFilename) {
             const dotIdx = originalFilename.lastIndexOf('.');
             // Sanitize: only allow alphanumeric + dot in extension (prevent path traversal)
             if (dotIdx >= 0) ext = originalFilename.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '');
+          }
+          if (!ext) {
+            const sniffedMime = detectImageMimeFromBuffer(buffer);
+            if (sniffedMime) ext = imageExtFromMime(sniffedMime);
           }
           if (!ext && contentType) {
             const mimeToExt: Record<string, string> = {

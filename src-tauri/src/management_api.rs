@@ -4270,6 +4270,8 @@ struct BridgeInboundMediaPendingPayload {
     chat_type: Option<String>,
     #[serde(default)]
     ttl_ms: Option<u64>,
+    #[serde(default)]
+    count: Option<usize>,
 }
 
 async fn handle_bridge_inbound_media_pending(
@@ -4290,11 +4292,16 @@ async fn handle_bridge_inbound_media_pending(
         .ttl_ms
         .map(std::time::Duration::from_millis)
         .unwrap_or(im::inbound_coalesce::MEDIA_INFLIGHT_EXTEND_WINDOW);
+    let count = payload
+        .count
+        .unwrap_or(1)
+        .clamp(1, im::inbound_coalesce::MAX_COALESCE_ATTACHMENTS);
     let _ = tx.try_send(im::inbound_coalesce::InboundMediaPending {
         source_type,
         chat_id: payload.chat_id,
         sender_id: payload.sender_id,
         ttl,
+        count,
     });
     (
         axum::http::StatusCode::OK,
@@ -4405,16 +4412,21 @@ async fn handle_bridge_message(
                 } else {
                     ImAttachmentType::File
                 };
+                let mime_type = if matches!(attachment_type, ImAttachmentType::Image) {
+                    crate::im::types::normalize_image_mime(&att.mime_type, &data)
+                } else {
+                    att.mime_type.clone()
+                };
                 crate::ulog_info!(
                     "[im-bridge] Decoded {} attachment: {} ({}, {} bytes)",
                     att.attachment_type,
                     att.file_name,
-                    att.mime_type,
+                    mime_type,
                     data.len()
                 );
                 im_attachments.push(ImAttachment {
                     file_name: att.file_name.clone(),
-                    mime_type: att.mime_type.clone(),
+                    mime_type,
                     data,
                     attachment_type,
                 });
