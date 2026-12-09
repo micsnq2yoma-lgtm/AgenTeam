@@ -100,6 +100,13 @@ describe('Message quote reply', () => {
     const quoteButtons = container.querySelectorAll<HTMLButtonElement>('[data-quote-btn]');
     expect(quoteButtons).toHaveLength(2);
 
+    // The quote action must use the official double-quote glyph, not the bent
+    // reply arrow that reads as an "undo/withdraw" control.
+    for (const button of quoteButtons) {
+      expect(button.querySelector('.app-icon-quote')).not.toBeNull();
+      expect(button.querySelector('.app-icon-reply')).toBeNull();
+    }
+
     fireEvent.click(quoteButtons[0]);
     expect(onQuote).toHaveBeenNthCalledWith(1, userMsg);
 
@@ -216,6 +223,7 @@ describe('Message quote reply', () => {
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-quote-btn]')!);
     const quoteBar = container.querySelector<HTMLElement>('[data-testid="composer-quote-bar"]');
     expect(quoteBar).not.toBeNull();
+    expect(quoteBar!.querySelector('.app-icon-quote')).not.toBeNull();
     expect(quoteBar).toHaveTextContent('引用 · AI 助手');
     expect(quoteBar).toHaveTextContent('方案 A 更稳妥，零后端破坏性改动。');
     expect(document.activeElement).toBe(textarea);
