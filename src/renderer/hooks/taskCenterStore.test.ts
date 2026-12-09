@@ -74,6 +74,7 @@ import {
     __setTaskCenterSessionsForTest,
 } from './taskCenterStore';
 import type { SessionMetadata } from '@/api/sessionClient';
+import { CUSTOM_EVENTS } from '../../shared/constants';
 import type { CronTask } from '@/types/cronTask';
 import type { AgentConfig } from '../../shared/types/agent';
 import type { AgentStatusMap } from '@/hooks/useAgentStatuses';
@@ -405,6 +406,41 @@ describe('store snapshot', () => {
             expect(sessionClientMocks.getSessions).toHaveBeenLastCalledWith(agentDir);
         } finally {
             unsubscribe();
+        }
+    });
+
+    it('re-dispatches explicit metadata changes as the canonical session title event', async () => {
+        browserMocks.isTauri = true;
+        const dispatchEvent = vi.fn();
+        vi.stubGlobal('window', {
+            dispatchEvent,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        });
+        const unsubscribe = subscribePassive(() => undefined);
+        try {
+            await vi.waitFor(() => {
+                expect(tauriListenMocks.handlers.get('session:metadata-changed')?.size).toBeGreaterThan(0);
+            });
+            for (const handler of tauriListenMocks.handlers.get('session:metadata-changed') ?? []) {
+                handler({
+                    payload: {
+                        sessionId: 'session-1',
+                        title: 'CLI Rename',
+                        agentDirs: ['/work/team'],
+                    },
+                });
+            }
+            await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalled());
+            const event = dispatchEvent.mock.calls.at(-1)?.[0] as CustomEvent<{
+                sessionId?: string;
+                title?: string;
+            }>;
+            expect(event.type).toBe(CUSTOM_EVENTS.SESSION_TITLE_CHANGED);
+            expect(event.detail).toEqual({ sessionId: 'session-1', title: 'CLI Rename' });
+        } finally {
+            unsubscribe();
+            vi.unstubAllGlobals();
         }
     });
 

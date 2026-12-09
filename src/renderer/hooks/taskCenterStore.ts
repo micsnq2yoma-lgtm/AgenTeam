@@ -906,6 +906,9 @@ export function registerPassiveWorkspaceSessionDemand(agentDir: string): () => v
 
 interface SessionMetadataChangedPayload {
     agentDirs?: string[];
+    /** Present on explicit Admin/CLI writes; lets every surface update the name immediately. */
+    sessionId?: string;
+    title?: string;
 }
 
 /**
@@ -913,6 +916,19 @@ interface SessionMetadataChangedPayload {
  * not from whichever Runtime/channel happened to author the write.
  */
 function handleSessionMetadataChanged(payload: SessionMetadataChangedPayload): void {
+    // A CLI/admin rename arrives without a live target Sidecar. Re-dispatch the
+    // canonical window event so GlobalSidebar's Employee labels, open Chat
+    // headers, and the task center converge without a remount.
+    const changedSessionId = payload.sessionId?.trim();
+    const changedTitle = payload.title?.trim();
+    if (changedSessionId && changedTitle && typeof window !== 'undefined') {
+        window.dispatchEvent(
+            new CustomEvent(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, {
+                detail: { sessionId: changedSessionId, title: changedTitle },
+            }),
+        );
+    }
+
     const changedKeys = new Set(
         (payload.agentDirs ?? [])
             .map(normalizeWorkspacePathIdentity)

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getSessionMetadata: vi.fn(),
   updateSessionMetadata: vi.fn(),
   cancellableFetch: vi.fn(),
+  syncEmployeeNameForSession: vi.fn(),
 }));
 
 vi.mock('../SessionStore', () => ({
@@ -15,6 +16,10 @@ vi.mock('../SessionStore', () => ({
 
 vi.mock('../utils/cancellation', () => ({
   cancellableFetch: mocks.cancellableFetch,
+}));
+
+vi.mock('../employees/employee-store', () => ({
+  syncEmployeeNameForSession: mocks.syncEmployeeNameForSession,
 }));
 
 import { handleAdminSessionUpdate, type AdminSessionUpdateDeps } from './update-admin-handler';
@@ -40,6 +45,7 @@ function makeDeps(overrides: Partial<AdminSessionUpdateDeps> = {}): AdminSession
     isSystemMaintenanceSession: () => false,
     resolveBaselineSnapshot: () => ({}),
     syncCurrentSidecar: vi.fn(async () => true),
+    notifySessionMetadataChanged: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -64,13 +70,14 @@ describe('handleAdminSessionUpdate', () => {
       }),
     );
 
+    const notifySessionMetadataChanged = vi.fn(async () => undefined);
     const result = await handleAdminSessionUpdate(
       {
         sessionId: 'session-1',
         title: '  Gemini 员工四号  ',
         reasoningEffort: 'HIGH',
       },
-      makeDeps(),
+      makeDeps({ notifySessionMetadataChanged }),
     );
 
     expect(result.status).toBe(200);
@@ -100,6 +107,55 @@ describe('handleAdminSessionUpdate', () => {
       'http://127.0.0.1:43123/api/session/sync-config',
       expect.objectContaining({ method: 'POST' }),
       { timeoutMs: 12_000 },
+    );
+    expect(mocks.syncEmployeeNameForSession).toHaveBeenCalledWith(
+      'session-1',
+      'Gemini 员工四号',
+    );
+    // The global invalidation must fire even though the remote Sidecar sync
+    // also succeeded; every desktop window needs the new title.
+    expect(notifySessionMetadataChanged).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      agentDir: '/workspace/app',
+      title: 'Gemini 员工四号',
+    });
+  });
+
+  it('notifies the global sidebar channel even when the target Sidecar is offline', async () => {
+    const existing = makeSession();
+    mocks.getSessionMetadata.mockReturnValue(existing);
+    mocks.updateSessionMetadata.mockImplementation(async (_id, updates) => ({
+      ...existing,
+      ...updates,
+    }));
+    mocks.cancellableFetch.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, active: false, synced: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const notifySessionMetadataChanged = vi.fn(async () => {
+      throw new Error('management channel offline');
+    });
+
+    const result = await handleAdminSessionUpdate(
+      { sessionId: 'session-1', title: 'Idle Rename' },
+      makeDeps({ notifySessionMetadataChanged }),
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.response.liveSynced).toBe(false);
+    expect(result.response.session?.title).toBe('Idle Rename');
+    expect(notifySessionMetadataChanged).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      agentDir: '/workspace/app',
+      title: 'Idle Rename',
+    });
+    // A failed best-effort notification must never roll back the saved title.
+    expect(mocks.updateSessionMetadata).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({ title: 'Idle Rename', titleSource: 'user' }),
+      expect.any(Function),
     );
   });
 

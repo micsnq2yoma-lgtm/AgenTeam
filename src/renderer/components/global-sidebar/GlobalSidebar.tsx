@@ -1995,7 +1995,7 @@ function WorkspaceTree({
   return (
     <section className="relative flex h-full min-h-0 flex-col" aria-label={t('globalSidebar.workspaces')}>
       <div className="flex h-8 shrink-0 items-center gap-0.5 pl-6 pr-2" data-global-sidebar-workspace-header>
-        <h2 className="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-[var(--ink)]">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">
           {t('globalSidebar.workspaceSection')}
         </h2>
         {showSearchTrigger && (
@@ -2419,7 +2419,7 @@ function WorkspaceRow({
           <WorkspaceIcon icon={project.icon} size={16} />
         </SidebarDisclosureSlot>
         <span
-          className="global-sidebar-label min-w-0 flex-1 truncate font-medium"
+          className="global-sidebar-label min-w-0 flex-1 truncate font-semibold"
           data-global-sidebar-workspace-title
         >
           {displayName}

@@ -1444,8 +1444,8 @@ describe('GlobalSidebar rail flyout', () => {
     // Navigation, workspace and session rows share one 32px rhythm.
     expect(activeRow).toHaveClass('h-8');
     expect(inactiveRow).toHaveClass('h-8');
-    expect(activeTitle).toHaveClass('font-medium');
-    expect(inactiveTitle).toHaveClass('font-medium');
+    expect(activeTitle).toHaveClass('font-semibold');
+    expect(inactiveTitle).toHaveClass('font-semibold');
     expect(inactiveTitle?.className).not.toContain('group-hover/workspace:font-medium');
     expect(inactiveTitle?.className).not.toContain('group-focus-within/workspace:font-medium');
     const settingsButton = screen.getByRole('button', { name: '设置' });
@@ -1467,7 +1467,10 @@ describe('GlobalSidebar rail flyout', () => {
     // header shrinks from h-12 to h-8 so the scroller edge (and the fade)
     // occupy the exact pixels that used to be solid spacing below the
     // section title, instead of stacking a fade below an unchanged gap.
-    const workspaceSectionHeader = screen.getByText(String(i18n.t('app:globalSidebar.workspaceSection'))).closest('div');
+    const workspaceSectionTitle = screen.getByText(String(i18n.t('app:globalSidebar.workspaceSection')));
+    expect(workspaceSectionTitle).toHaveClass('text-sm', 'font-semibold', 'text-[var(--ink)]');
+    expect(workspaceSectionTitle).not.toHaveClass('text-xs');
+    const workspaceSectionHeader = workspaceSectionTitle.closest('div');
     expect(workspaceSectionHeader).toHaveClass('h-8', 'pl-6', 'pr-2');
     const footerActions = document.querySelector<HTMLElement>('[data-global-sidebar-footer-actions]');
     expect(footerActions).toHaveClass('px-3', 'pt-2', 'pb-2.5');
@@ -1480,7 +1483,7 @@ describe('GlobalSidebar rail flyout', () => {
     expect(workspaceActions).toHaveClass('global-sidebar-workspace-actions');
 
     fireEvent.click(within(inactiveRow).getByRole('button', { name: String(i18n.t('launcher:workspaceCard.more')) }));
-    expect(inactiveTitle).toHaveClass('font-medium');
+    expect(inactiveTitle).toHaveClass('font-semibold');
     expect(inactiveTitle).not.toHaveClass('font-normal');
     expect(inactiveRow).toHaveAttribute('data-menu-open', 'true');
     expect(inactiveRow).not.toHaveAttribute('aria-current');
@@ -1905,7 +1908,7 @@ describe('GlobalSidebar rail flyout', () => {
     const workspaceRow = screen.getByText('Project one').closest<HTMLElement>('[data-global-sidebar-workspace-row]')!;
     expect(workspaceRow).not.toHaveAttribute('aria-current');
     expect(workspaceRow).not.toHaveClass('bg-[var(--hover-bg)]');
-    expect(workspaceRow.querySelector('[data-global-sidebar-workspace-title]')).toHaveClass('font-medium');
+    expect(workspaceRow.querySelector('[data-global-sidebar-workspace-title]')).toHaveClass('font-semibold');
     expect(activeRow).toHaveClass('global-sidebar-resource-row');
     expect(activeRow).toHaveAttribute('aria-current', 'page');
     expect(activeRow).toHaveAttribute('data-session-activity', 'waiting_for_user');

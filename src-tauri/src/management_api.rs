@@ -255,6 +255,10 @@ pub async fn start_management_api() -> Result<u16, String> {
     let app = Router::new()
         .route("/api/model-egress/admission", get(model_egress_admission))
         .route("/api/app/config-changed", post(app_config_changed_handler))
+        .route(
+            "/api/app/session-metadata-changed",
+            post(app_session_metadata_changed_handler),
+        )
         // Organization models (ISS-008): the Sidecar points the SDK here and
         // Rust injects the Hub bearer + Device PoP per request. The verbose
         // wildcard form matches the contract and leaves room for SDK endpoints
@@ -542,6 +546,64 @@ async fn app_config_changed_handler() -> Json<serde_json::Value> {
         Ok(()) => Json(serde_json::json!({ "ok": true })),
         Err(error) => {
             ulog_warn!("[management] Failed to emit app:config-changed: {}", error);
+            Json(serde_json::json!({
+                "ok": false,
+                "error": error.to_string(),
+            }))
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionMetadataChangedRequest {
+    agent_dir: Option<String>,
+    session_id: Option<String>,
+    title: Option<String>,
+}
+
+/// Fan a Session metadata write out to every renderer window. Unlike the
+/// per-Session `/api/session/sync-config` push, this needs no live Sidecar:
+/// the desktop sidebar re-reads sessions.json and refreshes employee labels
+/// from the same authoritative invalidation used by the filesystem watcher.
+async fn app_session_metadata_changed_handler(
+    Json(request): Json<SessionMetadataChangedRequest>,
+) -> Json<serde_json::Value> {
+    let Some(app_handle) = crate::logger::get_app_handle() else {
+        return Json(serde_json::json!({
+            "ok": false,
+            "error": "App handle is not initialized",
+        }));
+    };
+    let mut payload = serde_json::Map::new();
+    if let Some(agent_dir) = request.agent_dir.filter(|dir| !dir.trim().is_empty()) {
+        payload.insert(
+            "agentDirs".to_string(),
+            serde_json::json!([agent_dir.trim()]),
+        );
+    }
+    if let Some(session_id) = request.session_id.filter(|id| !id.trim().is_empty()) {
+        payload.insert(
+            "sessionId".to_string(),
+            serde_json::Value::String(session_id.trim().to_string()),
+        );
+    }
+    if let Some(title) = request.title.filter(|title| !title.trim().is_empty()) {
+        payload.insert(
+            "title".to_string(),
+            serde_json::Value::String(title.trim().to_string()),
+        );
+    }
+    match app_handle.emit(
+        crate::session_metadata::SESSION_METADATA_CHANGED_EVENT,
+        serde_json::Value::Object(payload),
+    ) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })),
+        Err(error) => {
+            ulog_warn!(
+                "[management] Failed to emit session:metadata-changed: {}",
+                error
+            );
             Json(serde_json::json!({
                 "ok": false,
                 "error": error.to_string(),

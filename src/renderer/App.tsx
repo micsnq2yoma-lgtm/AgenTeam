@@ -548,6 +548,40 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     if (tabPersistenceReady) saveOpenTabs(tabs, activeTabId, restoreCandidateRef.current);
   }, [tabs, activeTabId, tabPersistenceReady]);
 
+  // CLI/admin Session renames can arrive without a live target Sidecar. The
+  // global invalidation event is the only signal for those idle Sessions, so
+  // keep open Chat tab titles and the Chat header in lockstep with it.
+  useEffect(() => {
+    const handleSessionTitleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
+      const sessionId = detail?.sessionId?.trim();
+      const title = detail?.title?.trim();
+      if (!sessionId || !title) return;
+      for (const tab of tabWorkspaceController.getSnapshot().tabs) {
+        if (
+          tab.view === 'chat'
+          && tab.sessionId === sessionId
+          && tab.title !== title
+        ) {
+          tabWorkspaceController.update(tab.id, 'chat', (current) => ({
+            ...current,
+            title,
+          }));
+        }
+      }
+    };
+    window.addEventListener(
+      CUSTOM_EVENTS.SESSION_TITLE_CHANGED,
+      handleSessionTitleChanged,
+    );
+    return () => {
+      window.removeEventListener(
+        CUSTOM_EVENTS.SESSION_TITLE_CHANGED,
+        handleSessionTitleChanged,
+      );
+    };
+  }, [tabWorkspaceController]);
+
   // Synchronous flush of the latest tab state. Used to close the narrow window
   // where the process exits (update relaunch, Cmd+Q / Dock quit) in the same
   // frame as a structural change, before the post-commit effect above runs.
