@@ -1,6 +1,6 @@
 # 行业简报 v2：全信源接入方案
 
-> 状态：提案，待产品负责人确认第 7 节的决策项后实施。
+> 状态：已实施（决策：凭据代理仅供行业简报；X 由用户在 twitterapi.io / SocialData 中自选；无第三方接口的平台不支持；Bluesky 与热榜不默认开启）。当前实现以 `specs/tech_docs/industry_brief.md` 为准。
 > 前置：v1 已上线（`specs/tech_docs/industry_brief.md`）。本文只描述信源层的重新设计，调度、投递、反馈闭环沿用 v1。
 > 参考：AIHOT（KKKKhazix/AIHOT）的信源架构。下文"AIHOT"指该项目公开文档中的设计，未逐行核对其源码。
 

@@ -1013,6 +1013,7 @@ impl TaskSchedulerController {
             checkpoint,
             checkpoint_revision,
             checkpoint_updated_at,
+            source_grant: crate::brief_sources::detector_eligible(&task.tags),
         };
         let (queue_id, detector) =
             match claim_detector_invocation(&self.executions, &self.shutting_down, task_id, None).await {
@@ -1134,6 +1135,7 @@ impl TaskSchedulerController {
                 checkpoint,
                 checkpoint_revision,
                 checkpoint_updated_at,
+                source_grant: false,
             },
             detector,
         ));
@@ -2421,6 +2423,7 @@ async fn run_command_check_claimed(
                 checkpoint: state.checkpoint,
                 checkpoint_revision: state.checkpoint_revision,
                 checkpoint_updated_at: state.checkpoint_updated_at,
+                source_grant: crate::brief_sources::detector_eligible(&task.tags),
             },
             detector_lifecycle.cancellation.clone(),
         )
@@ -2446,6 +2449,7 @@ async fn run_command_check_claimed(
                 checkpoint: state.checkpoint,
                 checkpoint_revision: state.checkpoint_revision,
                 checkpoint_updated_at: state.checkpoint_updated_at,
+                source_grant: crate::brief_sources::detector_eligible(&task.tags),
             },
             detector_lifecycle.cancellation.clone(),
         )
@@ -4077,6 +4081,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             detector,
         ));
@@ -4187,6 +4192,7 @@ mod tests {
                     checkpoint: None,
                     checkpoint_revision: 0,
                     checkpoint_updated_at: None,
+                    source_grant: false,
                 },
                 detector,
             ));
@@ -4261,6 +4267,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             next_detector,
         )

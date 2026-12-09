@@ -19,13 +19,18 @@ metadata:
 3. **默认信源不含 Google 新闻。** 只有用户明确要求时才加入 `googleNews`。
 4. **没有新消息时只发一句。** 当期无候选时最终回复固定为 `【行业简报】<主题名>：今天没有新消息`，不加任何解释。
 5. **删除先确认。** 删除主题会同时删除对应 Task，执行前必须得到用户在对话中的明确确认。
+6. **不经手 API Key。** 付费信源的 Key 只在插件页「信源账号」里由用户自己填写，AgenTeam 保存在系统钥匙串；不要在对话里索要、接收或复述 Key，用户贴出来时提醒其到插件页填写并尽快作废该 Key。
+7. **只用有接口的平台。** 以 `sources` 命令列出的为准；没有列出的平台（如今日头条）不支持，不要用浏览器登录态或爬虫代替。
 
 ## 创建主题
 
 1. **整理方案**，从用户的话推断，缺失时用默认值，不逐项追问：
    - `name`：主题名（≤60 字）。
    - `keywords`：同时给中文和英文写法；普通词任一命中即可，`+词` 必须出现，`!词` 排除，`/正则/` 作为匹配模式。通常 3–8 个。
-   - `sources`：默认 `["bing","gdelt","hn"]`。技术主题可加 `github`、`arxiv`；需要社区讨论可加 `reddit`；用户要求才加 `googleNews`。用户给的 RSS 地址放进 `rss`。
+   - `sources`：默认 `["bing","gdelt","hn"]`。完整清单用 `node <skill>/scripts/brief.mjs sources` 查看（含每个信源是否 `ready`）。常见补充：技术主题加 `github`、`arxiv`、`hfPapers`；社区讨论加 `reddit`、`v2ex`；中文科技媒体 `sspai`、`ithome`、`ifanr`、`solidot`；英文 `theverge`、`techcrunch`；用户要求才加 `googleNews`。热榜（`zhihuHot`、`baiduHot`、`bilibiliHot`、`douyinHot`）只提供热度、不单独成条，只在用户关心大众热度时加。
+   - 付费信源（`ready: false` 表示还没连接）：新闻搜索 `braveNews`、`serperNews`、`tavily`、`exa`、`newsapi`、`gnews`；`youtube`、`productHunt`；`x`（twitterapi.io 或 SocialData，任一即可）；`wechat`、`xiaohongshu`、`douyin`、`kuaishou`、`weibo`、`bilibili`、`zhihu`、`tiktok`、`instagram`、`threads`、`linkedin`（TikHub；`linkedin` 只能关注账号）。用户想要的平台未连接时，照常写进 `sources`，并告诉用户到插件页「信源账号」连接对应服务商；未连接期间这些信源会被跳过。
+   - `follow`：关注的账号，格式 `平台:账号`，最多 20 个；关注账号的内容不要求命中关键词（`!词` 排除仍生效）。`x:OpenAI`、`bsky:bsky.app`、`mastodon:user@mastodon.social`、`tg:频道名`（免费）；`wechat:gh_xxx`（公众号原始 ID）、`xhs:<用户ID>`、`weibo:<uid>`、`bilibili:<uid>`、`douyin:<sec_user_id>`、`kuaishou:<用户ID>`、`zhihu:<专栏ID>`、`tiktok:<secUid>`、`instagram:<用户ID>`、`threads:<用户ID>`、`linkedin:in/<用户名>` 或 `linkedin:company/<公司名>`（需连接对应服务商）。
+   - `rss`：用户给的 RSS/Atom 地址（含自建 RSSHub、WeRSS 生成的公众号订阅）。`pages`：没有 RSS 的列表页，`[{"url": "...", "linkPattern": "/news/\\d+"}]`（只读静态 HTML，`linkPattern` 是正则，筛文章链接）。`apis`：公开 JSON 接口，`[{"url": "...", "items": "data.list", "title": "title", "link": "url", "date": "ts"}]`（点路径）。
    - `lang`：`zh`（默认）或 `en`；`maxItems`：每期条数，默认 10（3–20）；`lookbackHours`：默认 36。
    - 推送时间：默认每天 08:30，使用本机 IANA 时区。
 2. **一次性给用户确认**：主题名、关键词、信源、推送时间、每期条数，各一行。用户确认或修改后再继续。
@@ -36,7 +41,7 @@ metadata:
    node <skill>/scripts/brief.mjs preview --topic <topicId>
    ```
 
-   `preview` 不改变任何状态。把前 3–5 条标题给用户看；结果明显跑偏时调整关键词后用 `update --topic <topicId> --file patch.json` 再试。`stats.sourceErrors` 中个别信源失败可忽略；全部失败说明网络不可用，告诉用户并停止。
+   `preview` 不改变任何状态。把前 3–5 条标题给用户看；结果明显跑偏时调整关键词后用 `update --topic <topicId> --file patch.json` 再试。`stats.sourceErrors` 中个别信源失败可忽略；全部失败说明网络不可用，告诉用户并停止。付费信源只在定时 Task 里运行（`stats.skippedSources`），预览里看不到它们；Task 创建后可用 `agenteam task check-now <taskId>` 立即跑一期验证。
 4. **创建 Task**。用文件工具写 `task-action.md`，正文为（替换主题名与 ID，其余原样）：
 
    ```markdown
@@ -59,11 +64,11 @@ metadata:
 
 ## 执行一期简报（Task 回合）
 
-本回合由 Detector 激活，事件证据里的 `handoff.data` 包含 `topicId`、`topicName`、`empty`、`maxItems` 与 `candidates`（每条有 `id`、`title`、`url`、`publisher`、`publishedAt`、`snippet`、`sources`、`score`）。
+本回合由 Detector 激活，事件证据里的 `handoff.data` 包含 `topicId`、`topicName`、`empty`、`maxItems` 与 `candidates`（每条有 `id`、`title`、`url`、`publisher`、`publishedAt`、`snippet`、`sources`、`score`，在热榜上有呼应的带 `trending: true`）；关注了热榜时还可能有 `trending`（与主题相关的热榜条目，只作背景，不能单独成条）。
 
 - `empty` 为 true：最终回复只有 `【行业简报】<topicName>：今天没有新消息`，不调用其它命令。
 - 否则：
-  1. 从候选中挑出与主题真正相关、信息量最高的至多 `maxItems` 条；同一事件只留一条，`sources` 多的通常更重要。都不相关时按 `empty` 处理。
+  1. 从候选中挑出与主题真正相关、信息量最高的至多 `maxItems` 条；同一事件只留一条，`sources` 多的和 `trending` 的通常更重要。社交平台帖子（X、小红书、微博等）要有实质信息才选，纯情绪或广告不选。都不相关时按 `empty` 处理。
   2. 先写 `digest.md`，再标记已投递（`--ids` 按简报中的顺序）：
 
      ```bash
@@ -98,7 +103,8 @@ node <skill>/scripts/brief.mjs feedback --topic <topicId> --block-domain example
 
 - “第 N 条不相关/不要这类”：`resolve` 取出该条，判断是来源问题（`--block-domain`）还是话题问题（`--mute <词>`），拿不准时问一句。
 - “多来点 X”“X 网站的更好”：`--boost <词>`、`--prefer-domain <域名>`；撤销用 `--unblock-domain`、`--unprefer-domain`、`--unmute`、`--unboost`。
-- 改关键词、信源、条数：写 `patch.json` 后 `update --topic <topicId> --file patch.json`；`triggerFile` 不变，Task 无需改动。
+- 改关键词、信源、关注账号、条数：写 `patch.json` 后 `update --topic <topicId> --file patch.json`（`follow`、`sources` 等列表整体替换，先 `show` 取当前值再改）；`triggerFile` 不变，Task 无需改动。
+- 某个付费信源报 `credential_invalid` / `quota_exhausted` / `budget_exhausted`（见 `stats.sourceErrors`）：告诉用户到插件页「信源账号」检查 Key、充值或调高每日上限。
 - 改推送时间：`agenteam task update <taskId> --cronExpression "<cron>" --cronTimezone <tz>`。
 - 暂停 / 恢复：`agenteam task stop <taskId>` / `agenteam task start <taskId>`。
 - 立即来一期：`agenteam task check-now <taskId>`。

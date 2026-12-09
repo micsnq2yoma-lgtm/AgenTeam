@@ -11,11 +11,13 @@
 //   node brief.mjs mark-delivered --topic <id> --ids c3,c1 [--digest-file digest.md]
 //   node brief.mjs resolve  --topic <id> --index <n>
 //   node brief.mjs list | show --topic <id> | trigger --topic <id> | delete --topic <id>
+//   node brief.mjs sources            (catalog + which credentialed providers are connected)
 //
 // Data lives under $AGENTEAM_SKILL_DATA_ROOT/agenteam-industry-brief (or
 // --data-root), never inside the Skill folder, so Skill updates keep it.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +26,7 @@ import {
   loadSeen, loadTopic, localDate, normalizeTopic, readJson, reexecWithEnvProxy, saveSeen, savePending,
   saveTopic, topicDir, writeJson,
 } from './lib.mjs';
+import { FOLLOW_PLATFORMS, SOURCE_CATALOG } from './sources.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const COLLECTOR = join(SCRIPT_DIR, 'collect.mjs');
@@ -70,7 +73,7 @@ function triggerSpec(dataRoot, topicId) {
     detector: {
       type: 'command',
       command: { executable: 'node', args: [COLLECTOR, '--topic', topicId, '--data-root', dataRoot] },
-      timeoutMs: 120000,
+      timeoutMs: 180000,
     },
   };
 }
@@ -89,11 +92,47 @@ function summary(topic) {
     lang: topic.lang,
     sources: topic.sources,
     rss: topic.rss,
+    follow: topic.follow ?? [],
+    pages: (topic.pages ?? []).map((p) => p.url),
+    apis: (topic.apis ?? []).map((a) => a.url),
     maxItems: topic.maxItems,
     taskId: topic.taskId ?? null,
     lastRunAt: topic.lastRunAt ?? null,
     lastDeliveredAt: topic.lastDeliveredAt ?? null,
   };
+}
+
+/**
+ * Which credentialed providers the user connected in the plugin panel. Read-only
+ * view of AgenTeam's status file (no keys in it); AgenTeam is its only writer.
+ */
+function connectedProviders() {
+  try {
+    const state = JSON.parse(readFileSync(join(homedir(), '.agenteam', 'plugins', 'industry-brief', 'sources.json'), 'utf8'));
+    return Object.entries(state?.providers ?? {}).filter(([, v]) => v?.connected).map(([k]) => k);
+  } catch {
+    return [];
+  }
+}
+
+function sourcesReport(topic) {
+  const connected = new Set(connectedProviders());
+  return SOURCE_CATALOG.map((s) => {
+    const needs = s.providerOptional ? [] : s.providers;
+    const ready = needs.length === 0 || needs.some((p) => connected.has(p));
+    return {
+      id: s.id,
+      label: s.label,
+      adapter: s.adapter,
+      tier: s.tier,
+      participation: s.participation,
+      query: s.query,
+      default: s.default,
+      providers: s.providers,
+      ready,
+      ...(topic ? { enabled: topic.sources.includes(s.id) } : {}),
+    };
+  });
 }
 
 function editList(current, add, remove) {
@@ -123,12 +162,15 @@ async function run(command, args) {
     case 'preview': {
       const status = reexecWithEnvProxy();
       if (status !== null) process.exit(status);
-      const { topic, candidates, stats } = await collectTopic(dataRoot, requireTopic(args), { now, commit: false });
+      const { topic, candidates, stats, trending } = await collectTopic(dataRoot, requireTopic(args), { now, commit: false });
       return {
         ok: true,
         topic: summary(topic),
         empty: candidates.length === 0,
         stats,
+        // Credentialed sources only run inside the scheduled Task (they need its one-run grant).
+        ...(stats.skippedSources ? { note: 'skippedSources run only in the scheduled Task; use "Run now" on the Task to test them' } : {}),
+        trending,
         candidates: candidates.slice(0, 15).map(({ keys: _k, ...c }) => c),
       };
     }
@@ -207,6 +249,15 @@ async function run(command, args) {
       const topic = loadTopic(dataRoot, id);
       deleteTopic(dataRoot, id);
       return { ok: true, deleted: id, taskId: topic.taskId ?? null };
+    }
+    case 'sources': {
+      const topic = typeof args.topic === 'string' ? loadTopic(dataRoot, args.topic) : null;
+      return {
+        ok: true,
+        connectedProviders: connectedProviders(),
+        followPlatforms: Object.fromEntries(Object.entries(FOLLOW_PLATFORMS).map(([k, v]) => [k, v.source])),
+        sources: sourcesReport(topic),
+      };
     }
     case 'constants':
       return { ok: true, marker: BRIEF_MARKER, emptyMessage: EMPTY_MESSAGE };

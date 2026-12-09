@@ -29,6 +29,7 @@ import {
   type BrowserResourceStatus,
 } from '../../../shared/browserTools';
 import type { McpServerDefinition } from '@/config/types';
+import { IndustryBriefSourcesSection } from './IndustryBriefSourcesSection';
 import { IndustryBriefTopicsSection } from './IndustryBriefTopicsSection';
 import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import { LiteraturePluginConfigSection } from './LiteraturePluginConfigSection';
@@ -377,6 +378,7 @@ export function PluginDetailDrawer({
             )}
 
             {isIndustryBrief && <IndustryBriefTopicsSection />}
+            {isIndustryBrief && <IndustryBriefSourcesSection />}
             {/* Official Literature Plugin — inline discipline & channel configuration */}
             {isLiterature && <LiteraturePluginConfigSection />}
 

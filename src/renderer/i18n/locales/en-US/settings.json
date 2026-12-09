@@ -2128,7 +2128,49 @@
         "delete": "Delete \"{{name}}\"",
         "deleteTitle": "Delete brief topic",
         "deleteConfirm": "Delete \"{{name}}\"?",
-        "deleteAction": "Delete"
+        "deleteAction": "Delete",
+        "sources": {
+          "title": "Source accounts",
+          "connect": "Connect",
+          "connecting": "Connecting…",
+          "test": "Test",
+          "disconnect": "Disconnect",
+          "save": "Save",
+          "budget": "Daily limit",
+          "balance": "Balance {{value}}",
+          "key": "{{name}} API key",
+          "keyPlaceholder": "API key",
+          "getKey": "Get a {{name}} key",
+          "platforms": {
+            "xiaohongshu": "Xiaohongshu",
+            "douyin": "Douyin",
+            "kuaishou": "Kuaishou",
+            "weibo": "Weibo",
+            "bilibili": "Bilibili",
+            "zhihu": "Zhihu",
+            "wechat": "WeChat OA",
+            "tiktok": "TikTok",
+            "instagram": "Instagram",
+            "x": "X",
+            "news": "News search",
+            "youtube": "YouTube",
+            "producthunt": "Product Hunt",
+            "github": "GitHub",
+            "threads": "Threads",
+            "linkedin": "LinkedIn"
+          },
+          "errors": {
+            "credential_invalid": "Invalid or expired key",
+            "quota_exhausted": "Provider credits used up",
+            "rate_limited": "Too many requests, try again later",
+            "provider_unavailable": "Provider unavailable",
+            "vault_unavailable": "System keychain unavailable",
+            "invalid_secret": "Invalid key format",
+            "invalid_budget": "Limit must be 1–10000",
+            "credential_missing": "Not connected",
+            "budget_exhausted": "Today's limit reached"
+          }
+        }
       }
     },
     "workspace": {

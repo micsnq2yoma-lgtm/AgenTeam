@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Industry Brief Detector (AgenTeam command Detector protocol v1).
+// Credentialed sources use the one-run `sourceGrant` AgenTeam writes into
+// stdin (see sources.mjs); without it they are skipped.
 //
 //   node collect.mjs --topic <id> --data-root <dir> [--dry-run] [--fixture <file>]
 //
@@ -32,22 +34,42 @@ function readStdin() {
   }
 }
 
-function fixtureFetch(path) {
-  const bodies = JSON.parse(readFileSync(path, 'utf8'));
-  return async (url) => {
+const FIXTURE_HOSTS = [
+  ['bing.com', 'bing'], ['news.google.com', 'googleNews'], ['gdeltproject', 'gdelt'], ['algolia', 'hn'],
+  ['reddit', 'reddit'], ['api.github.com', 'github'], ['arxiv', 'arxiv'], ['huggingface.co', 'hfPapers'],
+  ['v2ex.com', 'v2ex'], ['bsky.app', 'bluesky'], ['t.me', 'telegram'], ['zhihu.com', 'zhihuHot'],
+  ['baidu.com', 'baiduHot'], ['bilibili.com', 'bilibiliHot'], ['iesdouyin.com', 'douyinHot'],
+  ['sspai.com', 'sspai'], ['ithome.com', 'ithome'], ['ifanr.com', 'ifanr'], ['solidot.org', 'solidot'],
+  ['theverge.com', 'theverge'], ['techcrunch.com', 'techcrunch'], ['mastodon', 'mastodon'],
+];
+
+/**
+ * Test-only fetch: plain URLs map to a source name by host; provider calls
+ * (POSTs to the fake grant endpoint) map to "provider:<id>.<endpoint>" or
+ * "provider:<id>". Unknown keys answer 503.
+ */
+function fixtureFetch(bodies) {
+  return async (url, init = {}) => {
+    let key;
+    if (init.method === 'POST' && String(url).includes('/api/brief-sources/fetch')) {
+      const req = JSON.parse(init.body);
+      key = bodies[`provider:${req.provider}.${req.endpoint}`] !== undefined ? `provider:${req.provider}.${req.endpoint}` : `provider:${req.provider}`;
+      const data = bodies[key];
+      if (data === undefined) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, code: 'provider_unavailable' }) };
+      if (typeof data === 'object' && data && data.__code) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, code: data.__code }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, status: 200, data }) };
+    }
     const host = new URL(url).hostname;
-    const source = host.includes('bing.com') ? 'bing'
-      : host.includes('news.google.com') ? 'googleNews'
-        : host.includes('gdeltproject') ? 'gdelt'
-          : host.includes('algolia') ? 'hn'
-            : host.includes('reddit') ? 'reddit'
-              : host.includes('github') ? 'github'
-                : host.includes('arxiv') ? 'arxiv'
-                  : 'rss';
-    const body = bodies[source];
+    key = FIXTURE_HOSTS.find(([needle]) => host.includes(needle))?.[1] ?? 'rss';
+    const body = bodies[key];
     if (body === undefined) return { ok: false, status: 503, text: async () => '' };
     return { ok: true, status: 200, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) };
   };
+}
+
+function fixtureGrant(bodies) {
+  const providers = [...new Set(Object.keys(bodies).filter((k) => k.startsWith('provider:')).map((k) => k.slice(9).split('.')[0]))];
+  return providers.length > 0 ? { endpoint: 'http://127.0.0.1:9/api/brief-sources/fetch', token: 'fixture', providers } : null;
 }
 
 async function main() {
@@ -63,12 +85,15 @@ async function main() {
   }
   const now = input?.invocation?.checkedAt ? new Date(input.invocation.checkedAt) : new Date();
   const commit = !args.dryRun && input?.invocation?.cause !== 'test';
-  const { topic, candidates, stats } = await collectTopic(args['data-root'], args.topic, {
+  const bodies = args.fixture ? JSON.parse(readFileSync(args.fixture, 'utf8')) : null;
+  const grant = input?.sourceGrant ?? (bodies ? fixtureGrant(bodies) : null);
+  const { topic, candidates, stats, trending } = await collectTopic(args['data-root'], args.topic, {
     now: Number.isFinite(now.getTime()) ? now : new Date(),
     commit,
-    fetchImpl: args.fixture ? fixtureFetch(args.fixture) : undefined,
+    grant,
+    fetchImpl: bodies ? fixtureFetch(bodies) : undefined,
   });
-  process.stdout.write(`${JSON.stringify(buildActivation({ topic, candidates, stats, now }))}\n`);
+  process.stdout.write(`${JSON.stringify(buildActivation({ topic, candidates, stats, trending, now }))}\n`);
 }
 
 main().catch((error) => {

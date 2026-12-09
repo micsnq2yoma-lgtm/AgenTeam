@@ -122,11 +122,14 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), VaultUnavailable>;
 }
 
-struct OsKeychain;
+/// OS keychain entries under one service name.
+struct OsKeychain {
+    service: &'static str,
+}
 
 impl OsKeychain {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    fn entry(key: &str) -> Result<keyring::Entry, VaultUnavailable> {
+    fn entry(&self, key: &str) -> Result<keyring::Entry, VaultUnavailable> {
         #[cfg(target_os = "macos")]
         let builder = keyring::macos::default_credential_builder();
         #[cfg(target_os = "windows")]
@@ -134,18 +137,18 @@ impl OsKeychain {
         #[cfg(target_os = "linux")]
         let builder = keyring::secret_service::default_credential_builder();
         let credential = builder
-            .build(None, KEYCHAIN_SERVICE, key)
+            .build(None, self.service, key)
             .map_err(|_| VaultUnavailable)?;
         Ok(keyring::Entry::new_with_credential(credential))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    fn entry(_key: &str) -> Result<keyring::Entry, VaultUnavailable> {
+    fn entry(&self, _key: &str) -> Result<keyring::Entry, VaultUnavailable> {
         Err(VaultUnavailable)
     }
 
-    fn available() -> bool {
-        match Self::entry("probe:availability").and_then(|e| match e.get_secret() {
+    fn available(&self) -> bool {
+        match self.entry("probe:availability").and_then(|e| match e.get_secret() {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),
         }) {
@@ -157,17 +160,17 @@ impl OsKeychain {
 
 impl SecretStore for OsKeychain {
     fn load(&self, key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, VaultUnavailable> {
-        match Self::entry(key)?.get_secret() {
+        match self.entry(key)?.get_secret() {
             Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(VaultUnavailable),
         }
     }
     fn save(&self, key: &str, bytes: &[u8]) -> Result<(), VaultUnavailable> {
-        Self::entry(key)?.set_secret(bytes).map_err(|_| VaultUnavailable)
+        self.entry(key)?.set_secret(bytes).map_err(|_| VaultUnavailable)
     }
     fn delete(&self, key: &str) -> Result<(), VaultUnavailable> {
-        match Self::entry(key)?.delete_credential() {
+        match self.entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(VaultUnavailable),
         }
@@ -235,18 +238,25 @@ impl SecretStore for FileStore {
     }
 }
 
+/// Choose a vault backend once: the OS keychain under `service`, else a
+/// Rust-owned 0600 file `~/.agenteam/credentials/<file_name>`. Callers keep
+/// the result in a `OnceLock` so one process never splits secrets across two
+/// stores. Shared with other Rust-owned secret owners (e.g. `brief_sources`).
+pub fn select_store(service: &'static str, file_name: &str, log_tag: &str) -> Option<Box<dyn SecretStore>> {
+    let keychain = OsKeychain { service };
+    if keychain.available() {
+        crate::ulog_info!("[{}] using OS keychain", log_tag);
+        return Some(Box::new(keychain));
+    }
+    let path = crate::app_dirs::agenteam_data_dir()?.join("credentials").join(file_name);
+    crate::ulog_warn!("[{}] OS keychain unavailable; using 0600 file vault", log_tag);
+    Some(Box::new(FileStore::new(path)))
+}
+
 fn store() -> Option<&'static dyn SecretStore> {
     static STORE: OnceLock<Option<Box<dyn SecretStore>>> = OnceLock::new();
     STORE
-        .get_or_init(|| {
-            if OsKeychain::available() {
-                crate::ulog_info!("[mcp-credentials] using OS keychain");
-                return Some(Box::new(OsKeychain));
-            }
-            let path = crate::app_dirs::agenteam_data_dir()?.join("credentials").join("mcp_vault.json");
-            crate::ulog_warn!("[mcp-credentials] OS keychain unavailable; using 0600 file vault");
-            Some(Box::new(FileStore::new(path)))
-        })
+        .get_or_init(|| select_store(KEYCHAIN_SERVICE, "mcp_vault.json", "mcp-credentials"))
         .as_deref()
 }
 

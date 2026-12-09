@@ -97,4 +97,30 @@ describe('industry brief scripts end to end', () => {
     expect(fb.json.feedback).toMatchObject({ blockedDomains: ['b.com'], mutedTerms: ['融资'] });
     expect(collect(id, dataRoot, fixture).out.handoff.data.empty).toBe(true);
   });
+
+  it('v2: merges credentialed sources and follows via the grant, keeps hot lists as context', () => {
+    const { dir, dataRoot } = setup();
+    const fixture = join(dir, 'fixture-v2.json');
+    const ts = Math.floor(Date.now() / 1000) - 600;
+    writeFileSync(fixture, JSON.stringify({
+      bing: '<rss><channel></channel></rss>',
+      'provider:twitterapi': { tweets: [{ id: '7', url: 'https://x.com/a/status/7', text: '具身智能 新机器人发布', createdAt: new Date().toUTCString(), author: { userName: 'a' } }] },
+      'provider:tikhub.wechatMpArticles': { data: { articles: [{ title: '公众号：季度复盘', url: 'https://mp.weixin.qq.com/s/q1', create_time: ts }] } },
+      zhihuHot: { data: [{ target: { title: '具身智能新机器人发布引热议', url: 'https://api.zhihu.com/questions/1' }, detail_text: '50 万热度' }] },
+    }));
+    const topicFile = join(dir, 'topic-v2.json');
+    writeFileSync(topicFile, JSON.stringify({ name: '具身智能', keywords: ['具身智能'], sources: ['bing', 'x', 'zhihuHot'], follow: ['wechat:gh_abc123'] }));
+    const id = brief(['create', '--file', topicFile, '--data-root', dataRoot]).json.topic.id;
+    const run = collect(id, dataRoot, fixture);
+    expect(run.status).toBe(0);
+    const data = run.out.handoff.data;
+    expect(data.candidates.map((c: { url: string }) => c.url).sort()).toEqual(['https://mp.weixin.qq.com/s/q1', 'https://x.com/a/status/7']);
+    expect(data.candidates.find((c: { url: string }) => c.url.includes('x.com')).trending).toBe(true);
+    expect(data.trending).toHaveLength(1);
+    expect(run.out.handoff.text).toContain('热榜相关');
+
+    // The topic CLI lists the catalog; without a grant, preview reports credentialed sources as skipped.
+    const sources = brief(['sources', '--topic', id, '--data-root', dataRoot]);
+    expect(sources.json.sources.find((s: { id: string }) => s.id === 'x')).toMatchObject({ enabled: true, providers: ['twitterapi', 'socialdata'] });
+  });
 });

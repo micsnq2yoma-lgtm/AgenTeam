@@ -313,6 +313,7 @@ pub async fn start_management_api() -> Result<u16, String> {
             post(sdk_child_settle_handler),
         )
         .route("/api/credentials/mcp/get", post(mcp_credentials_get_handler))
+        .route("/api/brief-sources/fetch", post(brief_sources_fetch_handler))
         .route("/api/credentials/mcp/put", post(mcp_credentials_put_handler))
         .route(
             "/api/credentials/mcp/delete",
@@ -842,6 +843,26 @@ where
     tokio::task::spawn_blocking(op)
         .await
         .unwrap_or(Err("vault_unavailable"))
+}
+
+/// Industry Brief credentialed-source proxy. Authorized only by a live
+/// per-Detector-run grant (see `crate::brief_sources`), never by the CLI token.
+async fn brief_sources_fetch_handler(
+    headers: HeaderMap,
+    Json(request): Json<crate::brief_sources::FetchRequest>,
+) -> (StatusCode, HeaderMap, Json<serde_json::Value>) {
+    let token = headers
+        .get(crate::brief_sources::GRANT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let (status, body) = match crate::brief_sources::proxy_fetch(&token, request).await {
+        Ok(body) => (StatusCode::OK, body),
+        Err("forbidden") => (StatusCode::FORBIDDEN, serde_json::json!({"ok": false, "code": "forbidden"})),
+        Err(code) => (StatusCode::OK, serde_json::json!({"ok": false, "code": code})),
+    };
+    let (headers, json) = no_store_json(body);
+    (status, headers, json)
 }
 
 async fn mcp_credentials_get_handler(

@@ -313,6 +313,8 @@ struct DetectorInvocationInput {
     protocol_version: u32,
     invocation: DetectorInvocationMetadata,
     checkpoint: DetectorCheckpointInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_grant: Option<crate::brief_sources::SourceGrantInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -443,6 +445,9 @@ pub struct DetectorRunRequest {
     pub checkpoint: Option<Map<String, Value>>,
     pub checkpoint_revision: u64,
     pub checkpoint_updated_at: Option<i64>,
+    /// Industry Brief collectors get a one-run credentialed-source grant.
+    /// See `crate::brief_sources` for why this is tag-scoped.
+    pub source_grant: bool,
 }
 
 fn detector_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
@@ -511,6 +516,15 @@ pub async fn run_command_detector<R: Runtime>(
         .to_string();
     let invocation_id = uuid::Uuid::new_v4().to_string();
     let checked_at = Utc::now();
+    // Revoked when this run ends (the guard drops on every return path).
+    let (source_grant, _grant_guard) = match request
+        .source_grant
+        .then(|| crate::brief_sources::issue_grant(timeout_ms))
+        .flatten()
+    {
+        Some((input, guard)) => (Some(input), Some(guard)),
+        None => (None, None),
+    };
     let input = DetectorInvocationInput {
         protocol_version: DETECTOR_PROTOCOL_VERSION,
         invocation: DetectorInvocationMetadata {
@@ -525,6 +539,7 @@ pub async fn run_command_detector<R: Runtime>(
             value: request.checkpoint,
             updated_at: request.checkpoint_updated_at.and_then(format_timestamp),
         },
+        source_grant,
     };
     let stdin = match serde_json::to_vec(&input) {
         Ok(value) => value,
@@ -1927,6 +1942,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             DetectorCancellation::new(),
         )
@@ -1956,6 +1972,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             DetectorCancellation::new(),
         )
@@ -2003,6 +2020,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             DetectorCancellation::new(),
         )
@@ -2045,6 +2063,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             DetectorCancellation::new(),
         )
@@ -2088,6 +2107,7 @@ mod tests {
                 checkpoint: None,
                 checkpoint_revision: 0,
                 checkpoint_updated_at: None,
+                source_grant: false,
             },
             DetectorCancellation::new(),
         )
@@ -2128,6 +2148,7 @@ mod tests {
             checkpoint: None,
             checkpoint_revision: 0,
             checkpoint_updated_at: None,
+            source_grant: false,
         };
         let cancel = async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2177,6 +2198,7 @@ mod tests {
             checkpoint: None,
             checkpoint_revision: 0,
             checkpoint_updated_at: None,
+            source_grant: false,
         };
         let pid_path = child_pid_path.clone();
         let cancel_after_child_birth = async move {

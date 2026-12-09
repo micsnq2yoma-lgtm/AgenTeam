@@ -2128,7 +2128,49 @@
         "delete": "删除「{{name}}」",
         "deleteTitle": "删除简报主题",
         "deleteConfirm": "确定删除「{{name}}」？",
-        "deleteAction": "删除"
+        "deleteAction": "删除",
+        "sources": {
+          "title": "信源账号",
+          "connect": "连接",
+          "connecting": "连接中…",
+          "test": "测试",
+          "disconnect": "断开",
+          "save": "保存",
+          "budget": "每日上限",
+          "balance": "余额 {{value}}",
+          "key": "{{name}} API Key",
+          "keyPlaceholder": "API Key",
+          "getKey": "获取 {{name}} Key",
+          "platforms": {
+            "xiaohongshu": "小红书",
+            "douyin": "抖音",
+            "kuaishou": "快手",
+            "weibo": "微博",
+            "bilibili": "B 站",
+            "zhihu": "知乎",
+            "wechat": "公众号",
+            "tiktok": "TikTok",
+            "instagram": "Instagram",
+            "x": "X",
+            "news": "新闻搜索",
+            "youtube": "YouTube",
+            "producthunt": "Product Hunt",
+            "github": "GitHub",
+            "threads": "Threads",
+            "linkedin": "LinkedIn"
+          },
+          "errors": {
+            "credential_invalid": "Key 无效或已过期",
+            "quota_exhausted": "服务商额度已用完",
+            "rate_limited": "请求过于频繁，稍后再试",
+            "provider_unavailable": "服务商暂时不可用",
+            "vault_unavailable": "系统钥匙串不可用",
+            "invalid_secret": "Key 格式不正确",
+            "invalid_budget": "上限需在 1–10000 之间",
+            "credential_missing": "未连接",
+            "budget_exhausted": "今日上限已用完"
+          }
+        }
       }
     },
     "workspace": {

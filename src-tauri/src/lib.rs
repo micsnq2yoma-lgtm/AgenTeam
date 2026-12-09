@@ -9,6 +9,7 @@ pub mod browser;
 pub mod browser_identity_store;
 pub mod browser_resource;
 pub mod browser_runtime_authority;
+pub mod brief_sources;
 pub mod cli;
 pub mod profile_sync;
 pub mod cliproxy;
@@ -576,6 +577,11 @@ pub fn run() {
             employee_store::cmd_update_employee,
             employee_store::cmd_delete_employee,
             employee_store::cmd_reset_employee_turn,
+            brief_sources::cmd_brief_sources_state,
+            brief_sources::cmd_brief_sources_connect,
+            brief_sources::cmd_brief_sources_test,
+            brief_sources::cmd_brief_sources_set_budget,
+            brief_sources::cmd_brief_sources_disconnect,
             mail_service::commands::cmd_mail_settings,
             mail_service::commands::cmd_mail_add_account,
             mail_service::commands::cmd_mail_test_connection,

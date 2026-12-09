@@ -1,263 +1,43 @@
-// Industry Brief core: topic model, source adapters, normalization, dedup,
-// keyword filtering and scoring. Zero dependencies; runs on the bundled
-// Node.js v24 (and any Node >= 18 with global fetch). The Detector entry
-// (collect.mjs) and the topic CLI (brief.mjs) are thin shells over this file.
+// Industry Brief core: topic model, pipeline (fetch, normalize, dedup,
+// keyword filter, score), per-topic state and the Detector protocol. Zero
+// dependencies; runs on the bundled Node.js v24 (and any Node >= 18 with
+// global fetch). Sources and their parsers live in sources.mjs; text helpers
+// in text.mjs. The Detector entry (collect.mjs) and the topic CLI (brief.mjs)
+// are thin shells over this file.
 
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 
+import {
+  ALL_SOURCES, DEFAULT_SOURCES, MAX_APIS, MAX_FOLLOWS, MAX_PAGES, SOURCE_WEIGHT, buildRequests,
+  compileUserPattern, parseFollow, sourceById,
+} from './sources.mjs';
+import {
+  clip, domainOf, hashOf, matchesRules, normalizeUrl, parseKeywords, stripTags, titleKey,
+  titleSimilarity, urlKey,
+} from './text.mjs';
+
+export * from './text.mjs';
+export {
+  ALL_SOURCES, DEFAULT_SOURCES, SOURCE_CATALOG, buildRequests, parseArxivFeed, parseBingFeed,
+  parseGdelt, parseGenericFeed, parseGithub, parseGoogleNewsFeed, parseHn, parseRedditFeed,
+} from './sources.mjs';
+
 export const SKILL_NAME = 'agenteam-industry-brief';
-export const TOPIC_SCHEMA_VERSION = 1;
+/** v2 adds follow / pages / apis and the catalog source ids; v1 topics stay valid. */
+export const TOPIC_SCHEMA_VERSION = 2;
 export const SEEN_RETENTION_DAYS = 30;
 export const MAX_CANDIDATES = 40;
 export const MAX_SNIPPET_CHARS = 280;
-export const MAX_QUERIES_PER_SOURCE = 4;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** Provider calls go through AgenTeam, which applies the provider's own (longer) timeout. */
+export const PROVIDER_TIMEOUT_MS = 45_000;
 export const EMPTY_MESSAGE = '今天没有新消息';
 export const BRIEF_MARKER = '【行业简报】';
-
-/** Sources a new topic gets unless it chooses otherwise. Google News and Reddit (rate-limited without OAuth) are opt-in. */
-export const DEFAULT_SOURCES = Object.freeze(['bing', 'gdelt', 'hn']);
-export const ALL_SOURCES = Object.freeze(['bing', 'gdelt', 'hn', 'reddit', 'github', 'arxiv', 'googleNews']);
-
-/** Relative trust per source kind; user RSS is chosen deliberately so ranks highest. */
-const SOURCE_WEIGHT = {
-  bing: 1.0, googleNews: 1.0, gdelt: 0.8, hn: 0.9, reddit: 0.6, github: 0.55, arxiv: 0.7, rss: 1.1,
-};
-
-const TRACKING_PARAMS = new Set([
-  'fbclid', 'gclid', 'dclid', 'msclkid', 'yclid', 'igshid', 'mc_cid', 'mc_eid', 'spm', 'from',
-  'ref', 'ref_src', 'ref_url', 'share', 'share_source', 'share_medium', 'scene', 'srcid',
-  'cmpid', 'ocid', 'cvid', 'ei', 'feature', 'si',
-]);
-
-// ---------------------------------------------------------------------------
-// Small text helpers
-// ---------------------------------------------------------------------------
-
-const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“' };
-
-export function decodeEntities(text) {
-  return String(text ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body) => {
-    if (body[0] === '#') {
-      const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : whole;
-    }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
-  });
-}
-
-export function stripTags(html) {
-  return decodeEntities(String(html ?? '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1'))
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function hasCjk(text) {
-  return /[぀-ヿ㐀-鿿가-힯]/u.test(String(text));
-}
-
-function clip(text, max) {
-  const value = String(text ?? '').trim();
-  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
-}
-
-function hashOf(value, length = 12) {
-  return createHash('sha256').update(String(value)).digest('hex').slice(0, length);
-}
-
-// ---------------------------------------------------------------------------
-// Feed parsing (RSS 2.0 / Atom), regex-based on purpose: no XML dependency.
-// ---------------------------------------------------------------------------
-
-function tagContent(block, name) {
-  const re = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i');
-  const match = block.match(re);
-  return match ? match[1] : '';
-}
-
-function atomLink(block) {
-  const links = [...block.matchAll(/<link\b([^>]*?)\/?>/gi)].map((m) => m[1]);
-  const pick = links.find((attrs) => /rel=["']alternate["']/i.test(attrs))
-    ?? links.find((attrs) => !/rel=/i.test(attrs))
-    ?? links[0];
-  const href = pick?.match(/href=["']([^"']+)["']/i);
-  return href ? decodeEntities(href[1]) : '';
-}
-
-export function parseFeed(xml) {
-  const text = String(xml ?? '');
-  const items = [];
-  for (const match of text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
-    const block = match[1];
-    items.push({
-      title: stripTags(tagContent(block, 'title')),
-      link: stripTags(tagContent(block, 'link')) || stripTags(tagContent(block, 'guid')),
-      publishedAt: parseDate(stripTags(tagContent(block, 'pubDate')) || stripTags(tagContent(block, 'dc:date'))),
-      summary: stripTags(tagContent(block, 'description')),
-      publisher: stripTags(tagContent(block, 'source')),
-    });
-  }
-  for (const match of text.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
-    const block = match[1];
-    items.push({
-      title: stripTags(tagContent(block, 'title')),
-      link: atomLink(block),
-      publishedAt: parseDate(stripTags(tagContent(block, 'published')) || stripTags(tagContent(block, 'updated'))),
-      summary: stripTags(tagContent(block, 'summary') || tagContent(block, 'content')),
-      publisher: stripTags(tagContent(tagContent(block, 'author'), 'name')),
-    });
-  }
-  return items.filter((item) => item.title && item.link);
-}
-
-/** Returns an ISO string or null. Accepts RFC 822, ISO 8601 and GDELT `YYYYMMDDTHHMMSSZ`. */
-export function parseDate(value) {
-  if (value === undefined || value === null || value === '') return null;
-  if (typeof value === 'number') {
-    const ms = value < 1e12 ? value * 1000 : value;
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-  }
-  const raw = String(value).trim();
-  const gdelt = raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
-  const ms = gdelt
-    ? Date.UTC(+gdelt[1], +gdelt[2] - 1, +gdelt[3], +gdelt[4], +gdelt[5], +gdelt[6])
-    : Date.parse(raw);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-}
-
-// ---------------------------------------------------------------------------
-// URL normalization and identity
-// ---------------------------------------------------------------------------
-
-/** Aggregator redirect links carry the publisher URL in a query parameter. */
-export function unwrapRedirect(link) {
-  try {
-    const url = new URL(link);
-    if (/(^|\.)bing\.com$/i.test(url.hostname)) {
-      const target = url.searchParams.get('url');
-      if (target && /^https?:\/\//i.test(target)) return target;
-    }
-    return link;
-  } catch {
-    return link;
-  }
-}
-
-export function normalizeUrl(link) {
-  try {
-    const url = new URL(unwrapRedirect(String(link).trim()));
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    url.hash = '';
-    url.hostname = url.hostname.toLowerCase();
-    for (const key of [...url.searchParams.keys()]) {
-      if (key.toLowerCase().startsWith('utm_') || TRACKING_PARAMS.has(key.toLowerCase())) url.searchParams.delete(key);
-    }
-    url.searchParams.sort();
-    let out = url.toString();
-    if (url.pathname !== '/' && out.endsWith('/') && !url.search) out = out.slice(0, -1);
-    return out;
-  } catch {
-    return null;
-  }
-}
-
-export function domainOf(link) {
-  try {
-    return new URL(link).hostname.toLowerCase().replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-}
-
-/** Identity used for cross-run "already seen": scheme-less, www-less normalized URL. */
-export function urlKey(normalized) {
-  return `u:${hashOf(String(normalized).replace(/^https?:\/\/(www\.)?/i, ''), 16)}`;
-}
-
-export function normalizeTitle(title) {
-  return String(title ?? '')
-    .toLowerCase()
-    // Trailing " - Publisher" / " | Publisher" suffixes differ across aggregators.
-    .replace(/\s+[-|–—_]\s+[^-|–—_]{1,40}$/u, '')
-    .replace(/[\s\p{P}\p{S}]+/gu, '');
-}
-
-export function titleKey(title) {
-  const norm = normalizeTitle(title);
-  return norm.length >= 6 ? `t:${hashOf(norm, 16)}` : null;
-}
-
-function bigrams(text) {
-  const set = new Set();
-  for (let i = 0; i < text.length - 1; i += 1) set.add(text.slice(i, i + 2));
-  return set;
-}
-
-export function titleSimilarity(a, b) {
-  const x = bigrams(normalizeTitle(a));
-  const y = bigrams(normalizeTitle(b));
-  if (x.size === 0 || y.size === 0) return 0;
-  let shared = 0;
-  for (const gram of x) if (y.has(gram)) shared += 1;
-  return shared / (x.size + y.size - shared);
-}
-
-// ---------------------------------------------------------------------------
-// Keyword rules: plain = any-of, +term = required, !term = excluded, /re/ = any-of pattern
-// ---------------------------------------------------------------------------
-
-export function parseKeywords(list) {
-  const rules = { include: [], required: [], exclude: [], patterns: [] };
-  for (const raw of list ?? []) {
-    const term = String(raw).trim();
-    if (!term) continue;
-    if (term.startsWith('+') && term.length > 1) rules.required.push(term.slice(1).trim().toLowerCase());
-    else if (term.startsWith('!') && term.length > 1) rules.exclude.push(term.slice(1).trim().toLowerCase());
-    else if (/^\/.+\/[a-z]*$/i.test(term)) {
-      const last = term.lastIndexOf('/');
-      try {
-        rules.patterns.push(new RegExp(term.slice(1, last), term.slice(last + 1).replace(/[gy]/g, '') || 'i'));
-      } catch {
-        throw new Error(`Invalid keyword pattern: ${term}`);
-      }
-    } else rules.include.push(term.toLowerCase());
-  }
-  return rules;
-}
-
-export function matchesRules(rules, text, mutedTerms = []) {
-  const haystack = String(text ?? '').toLowerCase();
-  if (rules.exclude.some((term) => haystack.includes(term))) return false;
-  if (mutedTerms.some((term) => term && haystack.includes(String(term).toLowerCase()))) return false;
-  if (rules.required.some((term) => !haystack.includes(term))) return false;
-  if (rules.include.length === 0 && rules.patterns.length === 0) return true;
-  return rules.include.some((term) => haystack.includes(term))
-    || rules.patterns.some((re) => re.test(text));
-}
-
-/**
- * Search queries for one source. Each plain term becomes its own query with
- * the required terms appended. English-only sources skip CJK queries.
- */
-export function searchQueries(rules, { allowCjk = true } = {}) {
-  const queries = [];
-  const required = rules.required.filter((t) => allowCjk || !hasCjk(t));
-  if (!allowCjk && required.length !== rules.required.length) return [];
-  const bases = rules.include.length > 0 ? rules.include : (required.length > 0 ? [''] : []);
-  for (const base of bases) {
-    if (!allowCjk && hasCjk(base)) continue;
-    const q = [base, ...required].filter(Boolean).join(' ').trim();
-    if (q && !queries.includes(q)) queries.push(q);
-    if (queries.length >= MAX_QUERIES_PER_SOURCE) break;
-  }
-  return queries;
-}
+const MAX_TRENDING = 8;
 
 // ---------------------------------------------------------------------------
 // Topic model
@@ -304,7 +84,31 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
   for (const feed of rss) {
     if (!/^https?:\/\//i.test(feed)) throw new Error(`RSS feed must be an http(s) URL: ${feed}`);
   }
-  if (sources.length === 0 && rss.length === 0) throw new Error('At least one source is required');
+  const follow = [];
+  for (const raw of cleanList(input.follow, { max: MAX_FOLLOWS })) {
+    const { platform, handle } = parseFollow(raw);
+    const value = `${platform}:${handle}`;
+    if (!follow.includes(value)) follow.push(value);
+  }
+  const pages = normalizeEntries(input.pages, MAX_PAGES, 'page', (p) => {
+    if (p.linkPattern !== undefined) compileUserPattern(p.linkPattern);
+    return { url: p.url, label: clip(p.label ?? '', 40), ...(p.linkPattern ? { linkPattern: String(p.linkPattern) } : {}) };
+  });
+  const apis = normalizeEntries(input.apis, MAX_APIS, 'api', (a) => {
+    for (const key of ['items', 'title', 'link']) {
+      if (typeof a[key] !== 'string' || !a[key].trim()) throw new Error(`API source needs a "${key}" path: ${a.url}`);
+    }
+    const out = { url: a.url, label: clip(a.label ?? '', 40), items: a.items.trim(), title: a.title.trim(), link: a.link.trim() };
+    if (typeof a.date === 'string' && a.date.trim()) out.date = a.date.trim();
+    if (typeof a.summary === 'string' && a.summary.trim()) out.summary = a.summary.trim();
+    return out;
+  });
+  if (sources.length === 0 && rss.length === 0 && follow.length === 0 && pages.length === 0 && apis.length === 0) {
+    throw new Error('At least one source is required');
+  }
+  if (sources.every((s) => sourceById(s)?.participation === 'hot_signal') && rss.length + follow.length + pages.length + apis.length === 0) {
+    throw new Error('Hot lists only add heat; pick at least one news source too');
+  }
   const lang = input.lang === 'en' ? 'en' : 'zh';
   const maxItems = clampInt(input.maxItems, 3, 20, 10);
   const lookbackHours = clampInt(input.lookbackHours, 6, 168, 36);
@@ -320,6 +124,9 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
     lang,
     sources,
     rss,
+    follow,
+    pages,
+    apis,
     maxItems,
     lookbackHours,
     feedback: {
@@ -336,6 +143,18 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
   };
 }
 
+function normalizeEntries(value, max, kind, fn) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error(`${kind}s must be a list`);
+  if (value.length > max) throw new Error(`At most ${max} ${kind} sources`);
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) {
+      throw new Error(`Each ${kind} source needs an http(s) "url"`);
+    }
+    return fn(entry);
+  });
+}
+
 function clampInt(value, min, max, fallback) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -343,127 +162,68 @@ function clampInt(value, min, max, fallback) {
 }
 
 // ---------------------------------------------------------------------------
-// Source adapters: each returns request descriptors plus a pure parser.
-// ---------------------------------------------------------------------------
-
-export function buildRequests(topic, { now = new Date() } = {}) {
-  const rules = parseKeywords(topic.keywords);
-  const zh = topic.lang === 'zh';
-  const requests = [];
-  const since = new Date(now.getTime() - topic.lookbackHours * 3600_000);
-  const add = (source, url, parse, accept = 'application/json') => requests.push({ source, url, parse, accept });
-
-  for (const source of topic.sources) {
-    const cjkOk = source === 'bing' || source === 'googleNews' || source === 'gdelt';
-    let queries = searchQueries(rules, { allowCjk: cjkOk });
-    if (source === 'gdelt' && queries.length > 1) {
-      // GDELT rate-limits to about one request per five seconds: one OR query.
-      queries = [queries.map((q) => (/\s/.test(q) ? `"${q}"` : q)).join(' OR ')];
-      queries[0] = `(${queries[0]})`;
-    }
-    for (const q of queries) {
-      const eq = encodeURIComponent(q);
-      if (source === 'bing') {
-        // Bing redirects `mkt=zh-CN` RSS requests to its home page; setlang alone keeps the feed.
-        add('bing', `https://www.bing.com/news/search?q=${eq}&format=RSS&qft=sortbydate%3d%221%22&setlang=${zh ? 'zh-hans' : 'en-us&mkt=en-US'}`, parseBingFeed, 'application/rss+xml');
-      } else if (source === 'googleNews') {
-        add('googleNews', `https://news.google.com/rss/search?q=${eq}+when:2d&${zh ? 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : 'hl=en-US&gl=US&ceid=US:en'}`, parseGoogleNewsFeed, 'application/rss+xml');
-      } else if (source === 'gdelt') {
-        const term = q.startsWith('(') || !/\s/.test(q) ? q : `"${q}"`;
-        const hours = Math.min(72, topic.lookbackHours);
-        add('gdelt', `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(term)}&mode=artlist&format=json&maxrecords=50&sort=datedesc&timespan=${hours}h`, parseGdelt);
-      } else if (source === 'hn') {
-        add('hn', `https://hn.algolia.com/api/v1/search_by_date?query=${eq}&tags=story&hitsPerPage=40&numericFilters=created_at_i%3E${Math.floor(since.getTime() / 1000)}`, parseHn);
-      } else if (source === 'reddit') {
-        add('reddit', `https://www.reddit.com/search.rss?q=${eq}&sort=new&t=week&limit=40`, parseRedditFeed, 'application/atom+xml');
-      } else if (source === 'github') {
-        add('github', `https://api.github.com/search/repositories?q=${encodeURIComponent(`${q} pushed:>${since.toISOString().slice(0, 10)}`)}&sort=stars&order=desc&per_page=20`, parseGithub, 'application/vnd.github+json');
-      } else if (source === 'arxiv') {
-        add('arxiv', `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(`all:"${q}"`)}&sortBy=submittedDate&sortOrder=descending&max_results=30`, parseArxivFeed, 'application/atom+xml');
-      }
-    }
-  }
-  for (const feed of topic.rss ?? []) add('rss', feed, parseGenericFeed, 'application/rss+xml, application/atom+xml, text/xml');
-  return requests;
-}
-
-function item(source, fields) {
-  return { source, title: fields.title, link: fields.link, publishedAt: fields.publishedAt ?? null, summary: fields.summary ?? '', publisher: fields.publisher ?? '', popularity: fields.popularity ?? 0 };
-}
-
-export function parseBingFeed(body) {
-  return parseFeed(body).map((it) => item('bing', { ...it, link: unwrapRedirect(it.link) }));
-}
-
-export function parseGoogleNewsFeed(body) {
-  return parseFeed(body).map((it) => {
-    const m = it.title.match(/^(.*)\s+-\s+([^-]{1,60})$/);
-    return item('googleNews', { ...it, title: m ? m[1] : it.title, publisher: it.publisher || (m ? m[2] : ''), summary: '' });
-  });
-}
-
-export function parseGenericFeed(body) {
-  return parseFeed(body).map((it) => item('rss', it));
-}
-
-export function parseRedditFeed(body) {
-  return parseFeed(body).map((it) => item('reddit', { ...it, summary: clip(it.summary, 400) }));
-}
-
-export function parseArxivFeed(body) {
-  return parseFeed(body).map((it) => item('arxiv', { ...it, publisher: 'arXiv' }));
-}
-
-export function parseGdelt(body) {
-  const data = typeof body === 'string' ? (body.trim() ? JSON.parse(body) : {}) : body;
-  return (data?.articles ?? []).map((a) => item('gdelt', {
-    title: String(a.title ?? '').trim(), link: a.url, publishedAt: parseDate(a.seendate), publisher: a.domain ?? '',
-  }));
-}
-
-export function parseHn(body) {
-  const data = typeof body === 'string' ? JSON.parse(body) : body;
-  return (data?.hits ?? []).map((h) => item('hn', {
-    title: String(h.title ?? '').trim(),
-    link: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
-    publishedAt: parseDate(h.created_at_i ?? h.created_at),
-    publisher: 'Hacker News',
-    popularity: Number(h.points) || 0,
-  }));
-}
-
-export function parseGithub(body) {
-  const data = typeof body === 'string' ? JSON.parse(body) : body;
-  return (data?.items ?? []).map((r) => item('github', {
-    title: `${r.full_name}${r.description ? `: ${r.description}` : ''}`,
-    link: r.html_url,
-    publishedAt: parseDate(r.pushed_at),
-    summary: r.description ?? '',
-    publisher: 'GitHub',
-    popularity: Number(r.stargazers_count) || 0,
-  }));
-}
-
-// ---------------------------------------------------------------------------
 // Pipeline
 // ---------------------------------------------------------------------------
 
-/** Fetch one request with timeout; returns {items} or {error}. */
-export async function runRequest(request, { fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+/**
+ * Fetch one request with timeout; returns {items} or {error}.
+ * @param {Record<string, any>} request
+ * @param {{ fetchImpl?: (url: string, init?: any) => Promise<any>, timeoutMs?: number, grant?: Record<string, any> | null }} [options]
+ * @returns {Promise<Record<string, any>>}
+ */
+export async function runRequest(request, { fetchImpl = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS, grant = null } = {}) {
+  if (request.kind === 'provider') return runProviderRequest(request, { fetchImpl, grant });
+  return runHttp(request.url, request.accept, request.parse, { fetchImpl, timeoutMs });
+}
+
+async function runHttp(url, accept, parse, { fetchImpl, timeoutMs }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(request.url, {
+    const response = await fetchImpl(url, {
       signal: controller.signal,
-      headers: { 'user-agent': 'Mozilla/5.0 (compatible; IndustryBrief/1.0)', accept: request.accept },
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; IndustryBrief/2.0)', accept },
       redirect: 'follow',
     });
     if (!response.ok) return { error: `HTTP ${response.status}` };
     const body = await response.text();
     if (body.length > 5_000_000) return { error: 'response too large' };
-    return { items: request.parse(body) };
+    return { items: parse(body) };
   } catch (error) {
     return { error: error?.name === 'AbortError' ? 'timeout' : String(error?.message ?? error).slice(0, 200) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A credentialed request goes to AgenTeam's loopback proxy with the run's
+ * grant; the key never enters this process. The first choice whose provider
+ * the grant covers wins (e.g. X: twitterapi.io before SocialData).
+ */
+async function runProviderRequest(request, { fetchImpl, grant }) {
+  const connected = new Set(grant?.providers ?? []);
+  const choice = request.choices.find((c) => connected.has(c.provider));
+  if (!choice || !grant?.endpoint || !grant?.token) {
+    if (request.fallback) return runHttp(request.fallback.url, request.fallback.accept, request.fallback.parse, { fetchImpl, timeoutMs: REQUEST_TIMEOUT_MS });
+    return { error: 'credential_missing', skipped: !grant };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(grant.endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-agenteam-source-grant': grant.token },
+      body: JSON.stringify({ provider: choice.provider, endpoint: choice.endpoint, params: choice.params }),
+    });
+    const text = await response.text();
+    let body;
+    try { body = JSON.parse(text); } catch { return { error: `proxy HTTP ${response.status}` }; }
+    if (!response.ok || body?.ok !== true) return { error: String(body?.code ?? `proxy HTTP ${response.status}`) };
+    return { items: choice.parse(body.data), provider: choice.provider };
+  } catch (error) {
+    return { error: error?.name === 'AbortError' ? 'timeout' : 'proxy_unreachable' };
   } finally {
     clearTimeout(timer);
   }
@@ -483,25 +243,31 @@ async function mapLimit(list, limit, fn) {
   return out;
 }
 
-export async function fetchAll(topic, { fetchImpl, now = new Date(), concurrency = 6 } = {}) {
+export async function fetchAll(topic, { fetchImpl, now = new Date(), concurrency = 6, grant = null } = {}) {
   const requests = buildRequests(topic, { now });
-  const results = await mapLimit(requests, concurrency, (req) => runRequest(req, { fetchImpl }));
+  const results = await mapLimit(requests, concurrency, (req) => runRequest(req, { fetchImpl, grant }));
   const items = [];
+  const hotItems = [];
   const perSource = {};
+  const skipped = new Set();
+  let counted = 0;
   for (let i = 0; i < requests.length; i += 1) {
-    const { source } = requests[i];
+    const { source, participation, follow } = requests[i];
+    const r = results[i];
+    if (r.skipped) { skipped.add(source); continue; }
+    counted += 1;
     perSource[source] ??= { requests: 0, failed: 0, items: 0, errors: [] };
     perSource[source].requests += 1;
-    const r = results[i];
     if (r.error) {
       perSource[source].failed += 1;
-      if (perSource[source].errors.length < 3) perSource[source].errors.push(r.error);
+      if (perSource[source].errors.length < 3 && !perSource[source].errors.includes(r.error)) perSource[source].errors.push(r.error);
     } else {
       perSource[source].items += r.items.length;
-      items.push(...r.items);
+      const tagged = follow ? r.items.map((it) => ({ ...it, follow: true })) : r.items;
+      (participation === 'hot_signal' ? hotItems : items).push(...tagged);
     }
   }
-  return { items, perSource, requestCount: requests.length };
+  return { items, hotItems, perSource, requestCount: counted, skipped: [...skipped] };
 }
 
 function scoreCluster(cluster, topic, rules, now) {
@@ -530,11 +296,14 @@ function scoreCluster(cluster, topic, rules, now) {
  *
  * @param {Array<Record<string, any>>} rawItems
  * @param {Record<string, any>} topic
- * @param {{ now?: Date, seen?: Set<string>, carryOver?: Array<Record<string, any>> }} [options]
- * @returns {{ candidates: Array<Record<string, any>>, stats: Record<string, number> }}
+ * @param {{ now?: Date, seen?: Set<string>, carryOver?: Array<Record<string, any>>, hotItems?: Array<Record<string, any>> }} [options]
+ * @returns {{ candidates: Array<Record<string, any>>, stats: Record<string, number>, trending: Array<Record<string, any>> }}
  */
-export function rankCandidates(rawItems, topic, { now = new Date(), seen = new Set(), carryOver = [] } = {}) {
+export function rankCandidates(rawItems, topic, { now = new Date(), seen = new Set(), carryOver = [], hotItems = [] } = {}) {
   const rules = parseKeywords(topic.keywords);
+  // Followed accounts are explicit choices: they skip the include terms but
+  // still honor required (+) and excluded (!) terms and muted feedback.
+  const followRules = { ...rules, include: [], patterns: [] };
   const cutoff = now.getTime() - topic.lookbackHours * 3600_000;
   const stats = { fetched: rawItems.length, invalid: 0, stale: 0, blocked: 0, unmatched: 0, seen: 0, clusters: 0 };
   const accepted = [];
@@ -546,7 +315,7 @@ export function rankCandidates(rawItems, topic, { now = new Date(), seen = new S
     if (raw.publishedAt && Date.parse(raw.publishedAt) > now.getTime() + 6 * 3600_000) { stats.invalid += 1; continue; }
     const domain = domainOf(link);
     if (topic.feedback.blockedDomains.some((d) => domain === d || domain.endsWith(`.${d}`))) { stats.blocked += 1; continue; }
-    if (!matchesRules(rules, `${title} ${raw.summary ?? ''}`, topic.feedback.mutedTerms)) { stats.unmatched += 1; continue; }
+    if (!matchesRules(raw.follow ? followRules : rules, `${title} ${raw.summary ?? ''}`, topic.feedback.mutedTerms)) { stats.unmatched += 1; continue; }
     const keys = [urlKey(link), titleKey(title)].filter(Boolean);
     if (keys.some((k) => seen.has(k))) { stats.seen += 1; continue; }
     accepted.push({ ...raw, link, title, domain, keys, summary: clip(stripTags(raw.summary), MAX_SNIPPET_CHARS) });
@@ -569,8 +338,27 @@ export function rankCandidates(rawItems, topic, { now = new Date(), seen = new S
   }
   stats.clusters = clusters.length;
 
+  // Hot lists only add heat: entries matching the topic become `trending`,
+  // and clusters that echo one rank higher. They never become candidates.
+  const trending = [];
+  const trendingTitles = new Set();
+  for (const h of hotItems) {
+    const title = clip(stripTags(h.title), 120);
+    if (!title || trendingTitles.has(title) || !matchesRules(rules, title, topic.feedback.mutedTerms)) continue;
+    trendingTitles.add(title);
+    trending.push({ title, source: h.source, url: normalizeUrl(h.link) ?? '', heat: String(h.heat ?? '') });
+    if (trending.length >= MAX_TRENDING) break;
+  }
+  stats.trending = trending.length;
+  const echoesTrend = (lead) => trending.some((t) => titleSimilarity(t.title, lead.title) >= 0.3
+    || rules.include.some((k) => t.title.toLowerCase().includes(k) && lead.title.toLowerCase().includes(k)));
+
   const ranked = clusters
-    .map((c) => ({ c, score: scoreCluster(c, topic, rules, now) }))
+    .map((c) => {
+      const hotHit = trending.length > 0 && echoesTrend(c.lead);
+      const base = scoreCluster(c, topic, rules, now);
+      return { c, hotHit, score: hotHit ? Math.round(base * 1.3 * 1000) / 1000 : base };
+    })
     .sort((a, b) => b.score - a.score);
 
   const candidates = [];
@@ -580,7 +368,7 @@ export function rankCandidates(rawItems, topic, { now = new Date(), seen = new S
     for (const k of prev.keys ?? []) carryKeys.add(k);
     candidates.push({ ...prev, carried: true });
   }
-  for (const { c, score } of ranked) {
+  for (const { c, score, hotHit } of ranked) {
     if (candidates.length >= MAX_CANDIDATES) break;
     if ([...c.keys].some((k) => carryKeys.has(k))) continue;
     candidates.push({
@@ -593,12 +381,13 @@ export function rankCandidates(rawItems, topic, { now = new Date(), seen = new S
       sources: [...new Set(c.members.map((m) => m.source))],
       related: c.members.slice(1, 4).map((m) => m.link).filter((l) => l !== c.lead.link),
       score,
+      ...(hotHit ? { trending: true } : {}),
       keys: [...c.keys],
     });
   }
   candidates.splice(MAX_CANDIDATES);
   candidates.forEach((cand, i) => { cand.id = `c${i + 1}`; });
-  return { candidates, stats };
+  return { candidates, stats, trending };
 }
 
 // ---------------------------------------------------------------------------
@@ -692,7 +481,7 @@ export function localDate(now = new Date()) {
 
 function candidateLine(c) {
   const when = c.publishedAt ? c.publishedAt.slice(0, 16).replace('T', ' ') : '';
-  const src = c.sources.length > 1 ? ` · ${c.sources.length} 个来源` : '';
+  const src = `${c.sources.length > 1 ? ` · ${c.sources.length} 个来源` : ''}${c.trending ? ' · 热榜' : ''}`;
   return `[${c.id}] ${c.title}\n  ${c.publisher}${when ? ` · ${when}Z` : ''}${src}\n  ${c.url}${c.snippet ? `\n  ${c.snippet}` : ''}`;
 }
 
@@ -712,7 +501,7 @@ function publicCandidate(c) {
   return rest;
 }
 
-export function buildActivation({ topic, candidates, stats, now = new Date() }) {
+export function buildActivation({ topic, candidates, stats, trending = [], now = new Date() }) {
   const date = localDate(now);
   const empty = candidates.length === 0;
   const fingerprint = empty ? 'empty' : hashOf(candidates.map((c) => c.url).join('\n'), 10);
@@ -726,6 +515,7 @@ export function buildActivation({ topic, candidates, stats, now = new Date() }) 
     empty,
     maxItems: topic.maxItems,
     candidates: candidates.map(publicCandidate),
+    ...(trending.length > 0 ? { trending } : {}),
     stats,
   };
   // handoff total is capped at 128 KiB: trim snippets, then candidates.
@@ -743,7 +533,10 @@ export function buildActivation({ topic, candidates, stats, now = new Date() }) 
     },
     handoff: {
       summary,
-      text: empty ? EMPTY_MESSAGE : fitText(data.candidates.map(candidateLine), 30_000),
+      text: empty ? EMPTY_MESSAGE : fitText([
+        ...data.candidates.map(candidateLine),
+        ...(trending.length > 0 ? ['热榜相关：', ...trending.map((t) => `  ${t.title}（${t.source}${t.heat ? ` · ${t.heat}` : ''}）`)] : []),
+      ], 30_000),
       data,
     },
   };
@@ -753,7 +546,7 @@ export function buildActivation({ topic, candidates, stats, now = new Date() }) 
 // One collection run (shared by the Detector and the dry-run preview)
 // ---------------------------------------------------------------------------
 
-export async function collectTopic(dataRoot, topicId, { now = new Date(), fetchImpl, commit = true } = {}) {
+export async function collectTopic(dataRoot, topicId, { now = new Date(), fetchImpl, commit = true, grant = null } = {}) {
   const topic = loadTopic(dataRoot, topicId);
   const seenMap = loadSeen(dataRoot, topicId, now);
   const pending = loadPending(dataRoot, topicId);
@@ -762,19 +555,22 @@ export async function collectTopic(dataRoot, topicId, { now = new Date(), fetchI
   // Unacknowledged items stay out of "seen" so they are offered again, not dropped.
   const seen = new Set([...seenMap.keys()].filter((k) => !carryKeys.has(k)));
 
-  const { items, perSource, requestCount } = await fetchAll(topic, { fetchImpl, now });
+  const { items, hotItems, perSource, requestCount, skipped } = await fetchAll(topic, { fetchImpl, now, grant });
   const sourcesFailed = Object.values(perSource).filter((s) => s.failed === s.requests).length;
-  if (requestCount > 0 && Object.values(perSource).every((s) => s.failed === s.requests)) {
-    const detail = Object.entries(perSource).map(([k, s]) => `${k}: ${s.errors.join('; ')}`).join(' | ');
+  // Hot lists alone cannot make a brief, so they do not count as a working source.
+  const editorial = Object.entries(perSource).filter(([k]) => sourceById(k)?.participation !== 'hot_signal');
+  if (editorial.length > 0 && editorial.every(([, s]) => s.failed === s.requests)) {
+    const detail = editorial.map(([k, s]) => `${k}: ${s.errors.join('; ')}`).join(' | ');
     const error = new Error(`All sources failed (${detail})`);
     error.code = 'ALL_SOURCES_FAILED';
     throw error;
   }
-  const { candidates, stats } = rankCandidates(items, topic, { now, seen, carryOver });
+  const { candidates, stats, trending } = rankCandidates(items, topic, { now, seen, carryOver, hotItems });
   const fullStats = {
     ...stats,
     requests: requestCount,
     sourcesFailed,
+    ...(skipped.length > 0 ? { skippedSources: skipped } : {}),
     sourceErrors: Object.fromEntries(Object.entries(perSource).filter(([, s]) => s.failed > 0).map(([k, s]) => [k, s.errors])),
   };
 
@@ -785,7 +581,7 @@ export async function collectTopic(dataRoot, topicId, { now = new Date(), fetchI
     savePending(dataRoot, topicId, { date: localDate(now), createdAt: now.toISOString(), candidates, acknowledgedAt: null });
     saveTopic(dataRoot, { ...topic, lastRunAt: now.toISOString() });
   }
-  return { topic, candidates, stats: fullStats };
+  return { topic, candidates, stats: fullStats, trending };
 }
 
 /**
