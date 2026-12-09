@@ -225,3 +225,218 @@ test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 2004 filtered out; f
 
 ## 三、停止点
 - 已推送 `origin/feat/agent-meeting-rebased`（无任何 `specs/handoff/` 文件）与本分支 `origin/feat/agent-meeting` 的 `stage-b2.md`，未合并、未开 PR，等待 Claude 审查与用户决定是否执行阶段 C。
+
+
+---
+
+## 四、E1–E4 审查修复（commit `67541e623` on `feat/agent-meeting-rebased`）
+
+### 4.1 逐项处理说明
+
+- **E1（会议室 Tab 关闭生命周期与 Chat 对齐）**：
+  - 新增 `src/renderer/features/meeting/tabLifecycle.ts`（`createMeetingTabLifecycle`），内部直接复用 `src/renderer/features/chat/tabLifecycle.ts` 的 `detachChatTabResources`，不引入文件编辑保存弹窗，按 Chat 严格顺序执行：`startBackgroundCompletion(tab.sessionId)` → `stopSseProxy(tab.id)` → `releaseTabSession(tab.sessionId, tab.id)`（`releaseTabSession` 抛错时记录日志并回退 `stopLegacyTabSidecar(tab.id)`）。
+  - 在 `src/renderer/App.tsx` 中用 `meetingTabLifecycle = useMemo(() => createMeetingTabLifecycle(...), [])` 替换原有的裸 `releaseTabSession` 闭包，接入 `composeBuiltinTabLifecycle`。
+  - 新增 `src/renderer/features/meeting/tabLifecycle.test.ts` 覆盖调用顺序、释放失败兜底以及 `App.tsx` 接线契约。
+- **E2（`TabProvider.tsx` 并发会议消息不打断正在流式输出的 `@会议助理`）**：
+  - 在 `src/renderer/context/TabProvider.tsx` 的 `chat:transcript-operation` `message-create` 分支中，在归档/清空 `streamingMessageRef.current` 之前，对 `message.meetingMeta?.kind === 'agent-reply' || message.meetingMeta?.kind === 'user-message'` 短路处理：直接写入 `seenIdsRef.current` 与 `historyMessages`（`upsertMessageById`）并 `break`，完全不触碰 `streamingMessageRef.current`、`isStreamingRef.current`、`isLoading` 与 `adoptedStreamRef.current`。
+  - 普通 Chat 消息（无 `meetingMeta`）走原逻辑不变。
+  - 在 `src/renderer/context/TabProvider.activity.test.tsx` 新增 2 个用例：
+    1. `preserves active assistant streaming when meeting agent-reply or user-message arrives via transcript-operation`：验证流式助手进行中依次到达 `agent-reply` 与 `user-message` 时，`streamingMessage` 与 `isLoading` 保持活跃，两条会议消息进入 `historyMessages`，且后续对流式助手的 `text-append` 正常累加。
+    2. `still archives previous streaming message when ordinary Chat message-create arrives without meetingMeta`：验证普通 Chat 无 `meetingMeta` 时仍按原语义归档旧 `streamingMessage` 并清空。
+- **E3（`handleOpenMeeting` 失败提示）**：
+  - 在 `src/renderer/i18n/locales/en-US/app.json` 与 `zh-CN/app.json` 的 `appChrome` 下新增极简错误文案 `meetingOpenFailed`（`"Failed to open Agent Meeting"` / `"打开会议室失败"`）。
+  - 在 `src/renderer/App.tsx` 的 `handleOpenMeeting` `catch` 分支调用 `toastRef.current.error(t('appChrome.meetingOpenFailed'))`。
+- **E4（`handleOpenMeetingTargetSession` 埋点 `HistoryEntrySource` 检查）**：
+  - 已核对 `src/renderer/analytics/types.ts:134-141`：现有 `HistoryEntrySource` 枚举仅有 7 个值：`global_sidebar`、`launcher_recent`、`launcher_overlay`、`chat_dropdown`、`chat_dropdown_new_tab`、`settings_helper_history`、`task_run_history`。
+  - 现有枚举无会议室或跨会话跳转专用值；按 E4 要求不新造埋点类型，保留 `'global_sidebar'`。
+
+---
+
+### 4.2 修复前失败测试原始输出（Before-Fix Failing Tests）
+
+#### E1 修复前失败输出
+```text
+$ npx.cmd vitest run src/renderer/features/meeting/tabLifecycle.test.ts
+
+ RUN  v3.2.4 C:/Users/fanxi/Documents/Codex/AgenTeam-agent-meeting-rebased
+
+ ❯  unit  src/renderer/features/meeting/tabLifecycle.test.ts (3 tests | 3 failed) 23ms
+   × Meeting tab close lifecycle > runs background handoff, SSE stop, and exact owner release in Chat order 8ms
+     → expected [ Array(1) ] to deeply equal [ Array(3) ]
+   × Meeting tab close lifecycle > falls back to stopLegacyTabSidecar only when exact release fails 2ms
+     → expected "spy" to be called with arguments: [ 'meeting-tab-1' ]
+
+Number of calls: 0
+
+   × Meeting tab close lifecycle > wires App.tsx meeting tab lifecycle through createMeetingTabLifecycle 12ms
+     → expected 'import { startAgentNetworkStore } fro…' to contain 'createMeetingTabLifecycle'
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL   unit  src/renderer/features/meeting/tabLifecycle.test.ts > Meeting tab close lifecycle > runs background handoff, SSE stop, and exact owner release in Chat order
+AssertionError: expected [ Array(1) ] to deeply equal [ Array(3) ]
+
+- Expected
++ Received
+
+  [
+-   "background:meeting-session-1",
+-   "sse:meeting-tab-1",
+    "release:meeting-session-1:meeting-tab-1",
+  ]
+
+ ❯ src/renderer/features/meeting/tabLifecycle.test.ts:39:19
+
+ FAIL   unit  src/renderer/features/meeting/tabLifecycle.test.ts > Meeting tab close lifecycle > falls back to stopLegacyTabSidecar only when exact release fails
+AssertionError: expected "spy" to be called with arguments: [ 'meeting-tab-1' ]
+
+Number of calls: 0
+
+ ❯ src/renderer/features/meeting/tabLifecycle.test.ts:61:20
+
+ FAIL   unit  src/renderer/features/meeting/tabLifecycle.test.ts > Meeting tab close lifecycle > wires App.tsx meeting tab lifecycle through createMeetingTabLifecycle
+AssertionError: expected 'import { startAgentNetworkStore } fro…' to contain 'createMeetingTabLifecycle'
+
+ ❯ src/renderer/features/meeting/tabLifecycle.test.ts:70:23
+
+ Test Files  1 failed (1)
+      Tests  3 failed (3)
+```
+
+#### E2 修复前失败输出
+```text
+$ npx.cmd vitest run src/renderer/context/TabProvider.activity.test.tsx -t "meeting agent-reply|ordinary Chat message-create"
+
+ RUN  v3.2.4 C:/Users/fanxi/Documents/Codex/AgenTeam-agent-meeting-rebased
+
+ ❯  dom  src/renderer/context/TabProvider.activity.test.tsx (132 tests | 1 failed | 130 skipped) 65ms
+   × TabProvider question receipts and Task history ownership > preserves active assistant streaming when meeting agent-reply or user-message arrives via transcript-operation 47ms
+     → expected undefined to be 'asst-stream-1' // Object.is equality
+   ✓ TabProvider question receipts and Task history ownership > still archives previous streaming message when ordinary Chat message-create arrives without meetingMeta 17ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL   dom  src/renderer/context/TabProvider.activity.test.tsx > TabProvider question receipts and Task history ownership > preserves active assistant streaming when meeting agent-reply or user-message arrives via transcript-operation
+AssertionError: expected undefined to be 'asst-stream-1' // Object.is equality
+
+- Expected:
+"asst-stream-1"
+
++ Received:
+undefined
+
+ ❯ src/renderer/context/TabProvider.activity.test.tsx:3781:40
+    3779|     });
+    3780|
+    3781|     expect(get().streamingMessage?.id).toBe('asst-stream-1');
+       |                                        ^
+    3782|     expect(get().isLoading).toBe(true);
+    3783|     expect(get().historyMessages.map((m) => m.id)).toEqual(['meeting-r…
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed | 130 skipped (132)
+```
+
+---
+
+### 4.3 修复后全量验证原始输出（`feat/agent-meeting-rebased @ 67541e623`）
+
+#### 1. `npm.cmd run typecheck`
+```text
+> agenteam@0.8.6 pretypecheck
+> node scripts/verify-agent-network-protocol.mjs && node scripts/patch-codemirror-view.mjs --check && node scripts/patch-react-virtuoso.mjs --check && node scripts/patch-tauri-events.mjs --check
+
+Verified AgentNet protocol 1.2.0: 240dc3b654ab221db2904ba41dcf68d61d04492d6b3a10c370c59609c926720a
+
+> agenteam@0.8.6 typecheck
+> tsc --noEmit
+(exit code 0)
+```
+
+#### 2. `npm.cmd run lint`
+```text
+> agenteam@0.8.6 lint
+> eslint . --cache --cache-location .eslintcache --max-warnings=0 && npm run lint:deps && npm run verify:agent-docs && npm run verify:no-myagents
+
+[baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+
+> agenteam@0.8.6 lint:deps
+> depcruise --config .dependency-cruiser.cjs src
+
+  warn no-orphans: src/shared/taskDiscussion.ts
+  warn no-orphans: src/server/runtimes/product-extensions/contracts.ts
+  warn no-orphans: src/server/runtimes/managed-codex/extensions/contracts.ts
+  warn no-orphans: src/renderer/tab-workspace/contracts.ts
+  warn no-orphans: src/renderer/features/team-office/tabContract.ts
+  warn no-orphans: src/renderer/features/task-center/tabContract.ts
+  warn no-orphans: src/renderer/features/settings/tabContract.ts
+  warn no-orphans: src/renderer/features/settings/tabBinding.ts
+  warn no-orphans: src/renderer/features/record/tabContract.ts
+  warn no-orphans: src/renderer/features/meeting/tabContract.ts
+  warn no-orphans: src/renderer/features/launcher/tabContract.ts
+  warn no-orphans: src/renderer/features/chat/tabContract.ts
+  warn no-orphans: src/renderer/features/capabilities/tabContract.ts
+  warn no-orphans: src/renderer/features/bots/tabContract.ts
+  warn no-orphans: src/renderer/features/agent-network/tabContract.ts
+  warn no-orphans: src/renderer/constants/chatSuggestions.ts
+  warn no-orphans: src/renderer/api/pickerPage.ts
+
+x 17 dependency violations (0 errors, 17 warnings). 2582 modules, 10396 dependencies cruised.
+
+> agenteam@0.8.6 verify:agent-docs
+> node --test scripts/doc-links.test.mjs && node scripts/verify-agent-docs.mjs
+
+✔ finds broken inline, reference and image links with source locations (10.369ms)
+✔ resolves encoded relative paths and ignores code examples and external scopes (7.0351ms)
+✔ reports malformed URL escapes instead of crashing the audit (4.4795ms)
+✔ uses the first reference definition, matching Markdown rendering (4.5941ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 291.9398
+Agent docs verified: CLAUDE.md 144 lines / 14660 bytes; 45 routed docs exist; local file links checked in 65 documents.
+
+> agenteam@0.8.6 verify:no-myagents
+> node scripts/verify-no-myagents.mjs
+
+1 file(s) now have fewer "myagents" lines than allowed; run `node scripts/verify-no-myagents.mjs --write` to tighten the allowlist.
+No new "myagents" occurrences.
+(exit code 0)
+```
+
+#### 3. Vitest 回归套件
+```text
+$ npx.cmd vitest run src/renderer/context/TabProvider.activity.test.tsx
+ ✓  dom  src/renderer/context/TabProvider.activity.test.tsx (132 tests) 4575ms
+ Test Files  1 passed (1)
+      Tests  132 passed (132)
+
+$ npx.cmd vitest run src/renderer/features/chat/tabLifecycle.test.ts src/renderer/features/meeting/tabLifecycle.test.ts src/renderer/tab-workspace/dependency.contract.test.ts src/shared/meetingMentions.test.ts src/renderer/features/meeting/MeetingView.test.tsx src/renderer/components/RestoredTabContent.test.tsx src/renderer/pages/Chat.executionSelection.test.tsx src/renderer/components/global-sidebar/GlobalSidebar.test.tsx
+ ✓  unit  src/renderer/features/chat/tabLifecycle.test.ts (6 tests) 8ms
+ ✓  unit  src/renderer/features/meeting/tabLifecycle.test.ts (3 tests) 9ms
+ ✓  unit  src/renderer/tab-workspace/dependency.contract.test.ts (3 tests) 43ms
+ ✓  unit  src/shared/meetingMentions.test.ts (8 tests) 7ms
+ ✓  dom  src/renderer/features/meeting/MeetingView.test.tsx (2 tests) 185ms
+ ✓  dom  src/renderer/components/RestoredTabContent.test.tsx (6 tests) 820ms
+ ✓  dom  src/renderer/pages/Chat.executionSelection.test.tsx
+ ✓  dom  src/renderer/components/global-sidebar/GlobalSidebar.test.tsx (78 tests) 7155ms
+ Test Files  8 passed (8)
+      Tests  149 passed (149)
+
+$ npx.cmd vitest run src/server/meeting/meeting.unit.test.ts src/renderer/utils/sessionVisibility.test.ts src/renderer/features/team-office/sessionVisibilityConsistency.test.tsx
+ ✓  unit  src/renderer/utils/sessionVisibility.test.ts (5 tests) 5ms
+ ✓  unit  src/server/meeting/meeting.unit.test.ts (8 tests) 15ms
+ ✓  dom  src/renderer/features/team-office/sessionVisibilityConsistency.test.tsx (7 tests) 1128ms
+ Test Files  3 passed (3)
+      Tests  20 passed (20)
+```
+
+---
+
+### 4.4 停止点
+- `feat/agent-meeting-rebased` 已推送 `67541e623`（不含任何 `specs/handoff/` 文件），`feat/agent-meeting` 已追加本节记录并推送。
+- 未开 PR、未合并，停下等待 Claude 复审。
