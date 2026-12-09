@@ -190,6 +190,7 @@ import {
   shouldReuseSseSubscriptionForSessionChange,
 } from '@/utils/optionResolve';
 import { getSessionDisplayText } from '@/utils/sessionDisplay';
+import { resolvePersistedTurnFailure } from '@/utils/persistedTurnFailure';
 import { listenWithCleanup } from '@/utils/tauriListen';
 import type { PermissionMode } from '@/config/types';
 import type { QueuedImageInfo, QueuedMessageInfo } from '@/types/queue';
@@ -380,6 +381,7 @@ type WireSessionMessage = {
   toolCount?: number;
   durationMs?: number | null;
   completedAt?: string;
+  terminalStatus?: 'stopped' | 'error';
 };
 
 type PersistedRestoreMode = 'initial' | 'live-recovery';
@@ -572,6 +574,7 @@ function wireSessionMessageToMessage(message: WireSessionMessage): Message {
     metadata: message.metadata,
     desktopQuery: message.desktopQuery,
     asyncQuestionReply: message.asyncQuestionReply,
+    terminalStatus: message.terminalStatus,
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -6822,7 +6825,24 @@ export default function TabProvider({
           setSdkSlashCommands([]);
           setSystemStatus(null);
           setSystemNotice(null);
-          setAgentError(null);
+          // Restore the failed-turn banner from persisted history. This is the
+          // only source that survives a Sidecar exit or app restart; never
+          // reconstruct it from an in-memory lastAgentError.
+          const persistedFailure = !isLiveActive
+            ? resolvePersistedTurnFailure(
+                response.session.transcriptFormat === 2
+                  ? response.session.transcriptTurns
+                  : undefined,
+                loadedMessages,
+                (key, options) => i18n.t(key, options),
+              )
+            : null;
+          setAgentErrorState(null);
+          setAgentErrorUserMessageId(null);
+          if (persistedFailure) {
+            setAgentErrorState(persistedFailure.message);
+            setAgentErrorUserMessageId(persistedFailure.userMessageId);
+          }
           setLastTerminalReason(null);
           setRuntimeDiagnostics(null);
           currentSessionIdRef.current = targetSessionId;

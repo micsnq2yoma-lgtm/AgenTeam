@@ -443,6 +443,7 @@ import {
   notifyQueuedTurnStopped,
   popPendingOutputOwner as turnPopPendingOutputOwner,
   admitPendingOutputOwnerForYield as turnAdmitPendingOutputOwnerForYield,
+  recordCurrentTurnRejectedRateLimit,
   removePendingOutputOwnerByQueueId as turnRemovePendingOutputOwnerByQueueId,
   resetTurnAccounting,
   resetTurnUsage as resetBuiltinTurnUsage,
@@ -12857,7 +12858,14 @@ async function startStreamingSession(preWarm = false): Promise<void> {
             // third-party provider env never draws on the Claude plan.
             const providerId = configState.currentProviderEnv?.providerId;
             if (!providerId || providerId === 'anthropic-sub') {
-              reportSubscriptionQuota([readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now())]);
+              const reading = readingFromClaudeRateLimit(rli, 'claude-sdk', Date.now());
+              if (reading) {
+                reportSubscriptionQuota([reading]);
+                // Keep the rejected window on the current logical turn so the
+                // terminal transcript row can persist reason + resetAt even
+                // after the Sidecar exits.
+                if (reading.status === 'rejected') recordCurrentTurnRejectedRateLimit(reading);
+              }
             }
           }
         } else {

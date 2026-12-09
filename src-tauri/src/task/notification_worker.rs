@@ -41,6 +41,9 @@ pub fn after_commit(task: &Task, event: Option<&NotificationDelivery>) {
                 created_at: event.created_at,
                 target: crate::notification_badge::NotificationBadgeTarget::TaskCenter {
                     task_id: Some(task.id.clone()),
+                    // The toast navigates to this result Session; the badge
+                    // must be acknowledged by the same surface.
+                    session_id: event.execution_session_id.clone(),
                 },
             }),
         );

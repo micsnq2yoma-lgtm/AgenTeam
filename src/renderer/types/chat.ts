@@ -243,4 +243,6 @@ export interface Message {
   /** Completed assistant turn duration in milliseconds. */
   durationMs?: number;
   completedAt?: string;
+  /** Legacy history fallback: the persisted terminal state of this assistant row. */
+  terminalStatus?: 'stopped' | 'error';
 }
