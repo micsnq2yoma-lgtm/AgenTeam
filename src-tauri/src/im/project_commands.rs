@@ -4,7 +4,6 @@ use super::config_store::SwitchableProjectInfo;
 use super::*;
 use tauri::Manager;
 
-pub(super) const MENU_STALE_ERROR: &str = "项目列表已变化，请重新发送 /project";
 pub(super) const OWNER_ONLY_ERROR: &str = "仅机器人主人可切换项目";
 
 /// Check whether an inbound message is authorized to invoke `/project` switching.
@@ -137,6 +136,9 @@ pub(crate) struct ProjectMenu {
     pub source_agent_id: String,
     pub source_channel_id: String,
     pub options: Vec<SwitchableProjectInfo>,
+    /// Slash command that produced this menu (`/project` or `/team`); reused in
+    /// stale-menu copy so the user is told which command to resend.
+    pub command: &'static str,
 }
 
 impl ProjectMenu {
@@ -153,6 +155,20 @@ pub(super) fn build_project_menu_from_list(
     source_channel_id: &str,
     options: Vec<SwitchableProjectInfo>,
 ) -> Result<(ProjectMenu, String), String> {
+    build_project_menu_from_list_with_command(
+        source_agent_id,
+        source_channel_id,
+        options,
+        "/project",
+    )
+}
+
+pub(super) fn build_project_menu_from_list_with_command(
+    source_agent_id: &str,
+    source_channel_id: &str,
+    options: Vec<SwitchableProjectInfo>,
+    menu_command: &'static str,
+) -> Result<(ProjectMenu, String), String> {
     if options.is_empty() {
         return Err("当前没有可切换的健康项目。".to_string());
     }
@@ -165,12 +181,15 @@ pub(super) fn build_project_menu_from_list(
         };
         text.push_str(&format!("{}. {}{}\n", index + 1, item.project_name, marker));
     }
-    text.push_str("\n切换会影响此机器人的所有聊天。\n发送 /project <序号> 切换项目。");
+    text.push_str(&format!(
+        "\n切换会影响此机器人的所有聊天。\n发送 {menu_command} <序号> 切换项目。"
+    ));
     Ok((
         ProjectMenu {
             source_agent_id: source_agent_id.to_string(),
             source_channel_id: source_channel_id.to_string(),
             options,
+            command: menu_command,
         },
         text,
     ))
@@ -204,30 +223,60 @@ pub(super) fn validate_project_menu_snapshot(
     channel_owner_agent_id: Option<&str>,
 ) -> Result<(), String> {
     if channel_owner_agent_id != Some(menu.source_agent_id.as_str()) {
-        return Err(MENU_STALE_ERROR.to_string());
+        return Err(menu_stale_error(menu.command));
     }
     let current_fp: Vec<(&str, &str)> = current_projects
         .iter()
         .map(|p| (p.project_id.as_str(), p.agent_id.as_str()))
         .collect();
     if current_fp != menu.fingerprint() {
-        return Err(MENU_STALE_ERROR.to_string());
+        return Err(menu_stale_error(menu.command));
     }
     Ok(())
 }
 
-pub(super) fn format_switch_success_reply(project_name: &str) -> String {
-    format!(
-        "✅ 已将此机器人切换到项目「{}」。下一条消息将在新项目中开始新对话；原项目的对话历史保留。",
-        project_name
-    )
+fn menu_stale_error(menu_command: &str) -> String {
+    format!("项目列表已变化，请重新发送 {menu_command}")
 }
 
-pub(super) fn format_switch_start_failure_reply(project_name: &str, error: &str) -> String {
-    format!(
-        "已切换到 {}，但机器人启动失败：{}，请在桌面端检查",
-        project_name, error
-    )
+/// User-facing flavor of a channel switch. `/project` keeps the historical
+/// copy; `/team` speaks in team terms and binds the moved channel to the
+/// target team's leader.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SwitchKind {
+    #[default]
+    Project,
+    Team,
+}
+
+pub(super) fn format_switch_success_reply(project_name: &str, kind: SwitchKind) -> String {
+    match kind {
+        SwitchKind::Project => format!(
+            "✅ 已将此机器人切换到项目「{}」。下一条消息将在新项目中开始新对话；原项目的对话历史保留。",
+            project_name
+        ),
+        SwitchKind::Team => format!(
+            "✅ 已切换至「{}」，后续消息将由该团队接管。",
+            project_name
+        ),
+    }
+}
+
+pub(super) fn format_switch_start_failure_reply(
+    project_name: &str,
+    error: &str,
+    kind: SwitchKind,
+) -> String {
+    match kind {
+        SwitchKind::Project => format!(
+            "已切换到 {}，但机器人启动失败：{}，请在桌面端检查",
+            project_name, error
+        ),
+        SwitchKind::Team => format!(
+            "已切换至 {}，但机器人启动失败：{}，请在桌面端检查",
+            project_name, error
+        ),
+    }
 }
 
 /// Signal returned from the background switch task to the inbound processing
@@ -247,6 +296,11 @@ pub(super) struct SwitchRequest<R: Runtime> {
     pub target: SwitchableProjectInfo,
     pub chat_id: String,
     pub fallback_adapter: Arc<state::AnyAdapter>,
+    /// Copy flavor for the confirmation / post-commit failure replies.
+    pub kind: SwitchKind,
+    /// Target binding to write atomically with the channel move. `/project`
+    /// passes `Keep`; `/team` binds the leader or clears stale source bindings.
+    pub binding: config_store::ChannelBindingUpdate,
 }
 
 /// Lock both `(source_agent_id, channel_id)` and `(target_agent_id, channel_id)`
@@ -302,6 +356,9 @@ async fn execute_project_switch_inner<R: Runtime>(
     let target_agent_id = req.target.agent_id.clone();
     let channel_id = req.menu.source_channel_id.clone();
     let target_project_name = req.target.project_name.clone();
+    let menu_command = req.menu.command;
+    let switch_kind = req.kind;
+    let binding = req.binding.clone();
 
     let Some(agent_state_ref) = req.app.try_state::<ManagedAgents>() else {
         let _ = commit_tx.send(SwitchCommitSignal::PreCommitFailed(
@@ -319,6 +376,7 @@ async fn execute_project_switch_inner<R: Runtime>(
     let source_for_commit = source_agent_id.clone();
     let target_for_commit = target_agent_id.clone();
     let channel_for_commit = channel_id.clone();
+    let binding_for_commit = binding.clone();
     let commit_result = tokio::task::spawn_blocking(move || {
         let home = dirs::home_dir().ok_or_else(|| "无法访问配置目录".to_string())?;
         let config_path = home.join(".agenteam").join("config.json");
@@ -331,13 +389,20 @@ async fn execute_project_switch_inner<R: Runtime>(
                 .iter()
                 .any(|p| p.agent_id == target_for_commit)
             {
-                return Err(MENU_STALE_ERROR.to_string());
+                return Err(menu_stale_error(menu_command));
             }
-            config_store::move_channel_between_agents_in_value(
+            config_store::move_channel_between_agents_with_command_in_value(
                 config,
                 &source_for_commit,
                 &target_for_commit,
                 &channel_for_commit,
+                menu_command,
+            )?;
+            config_store::set_channel_binding_in_value(
+                config,
+                &target_for_commit,
+                &channel_for_commit,
+                &binding_for_commit,
             )
         })
         .map(|_| ())
@@ -483,7 +548,7 @@ async fn execute_project_switch_inner<R: Runtime>(
                     .and_then(|agent| agent.channels.get(&channel_id))
                     .map(|ch| Arc::clone(&ch.bot_instance.adapter))
             };
-            let reply = format_switch_success_reply(&target_project_name);
+            let reply = format_switch_success_reply(&target_project_name, switch_kind);
             if let Some(adapter) = new_adapter {
                 if let Err(err) = adapter.send_message(&req.chat_id, &reply).await {
                     ulog_warn!(
@@ -513,7 +578,8 @@ async fn execute_project_switch_inner<R: Runtime>(
                 target_agent_id,
                 start_err
             );
-            let reply = format_switch_start_failure_reply(&target_project_name, &start_err);
+            let reply =
+                format_switch_start_failure_reply(&target_project_name, &start_err, switch_kind);
             if let Err(send_err) = req
                 .fallback_adapter
                 .send_message(&req.chat_id, &reply)
@@ -533,7 +599,7 @@ mod tests {
     use super::*;
     use crate::im::config_store::{
         channels_share_credentials, list_switchable_projects_with,
-        move_channel_between_agents_in_value, PartialProjectEntry,
+        move_channel_between_agents_with_command_in_value, PartialProjectEntry,
     };
 
     fn project_entry(
@@ -681,19 +747,26 @@ mod tests {
         assert!(validate_project_menu_snapshot(&menu, &list, Some("agent-a")).is_ok());
         assert_eq!(
             validate_project_menu_snapshot(&menu, &list, Some("agent-b")).unwrap_err(),
-            MENU_STALE_ERROR
+            menu_stale_error("/project")
         );
         let shorter = vec![list[0].clone()];
         assert_eq!(
             validate_project_menu_snapshot(&menu, &shorter, Some("agent-a")).unwrap_err(),
-            MENU_STALE_ERROR
+            menu_stale_error("/project")
         );
     }
 
     #[test]
     fn move_channel_preserves_credentials_access_and_delivery_while_dropping_source_state() {
         let mut cfg = base_config();
-        move_channel_between_agents_in_value(&mut cfg, "agent-a", "agent-b", "ch-1").unwrap();
+        move_channel_between_agents_with_command_in_value(
+            &mut cfg,
+            "agent-a",
+            "agent-b",
+            "ch-1",
+            "/project",
+        )
+        .unwrap();
 
         // Source agent no longer holds ch-1 or stale lastActivePrivateTarget/lastActiveChannel.
         let src = &cfg["agents"][0];
@@ -726,15 +799,26 @@ mod tests {
     fn move_channel_rejects_duplicate_channel_id_or_shared_credentials() {
         let mut same_id = base_config();
         same_id["agents"][1]["channels"][0]["id"] = json!("ch-1");
-        let err = move_channel_between_agents_in_value(&mut same_id, "agent-a", "agent-b", "ch-1")
-            .unwrap_err();
+        let err = move_channel_between_agents_with_command_in_value(
+            &mut same_id,
+            "agent-a",
+            "agent-b",
+            "ch-1",
+            "/project",
+        )
+        .unwrap_err();
         assert!(err.contains("同一渠道 ID"));
 
         let mut same_token = base_config();
         same_token["agents"][1]["channels"][0]["botToken"] = json!("tok-111");
-        let err =
-            move_channel_between_agents_in_value(&mut same_token, "agent-a", "agent-b", "ch-1")
-                .unwrap_err();
+        let err = move_channel_between_agents_with_command_in_value(
+            &mut same_token,
+            "agent-a",
+            "agent-b",
+            "ch-1",
+            "/project",
+        )
+        .unwrap_err();
         assert!(err.contains("相同凭据"));
 
         // Credential helper checks Feishu, DingTalk, and OpenClaw too.
@@ -838,11 +922,11 @@ mod tests {
     #[test]
     fn switch_reply_copy_matches_spec_for_success_and_post_commit_start_failure() {
         assert_eq!(
-            format_switch_success_reply("AgenTeam"),
+            format_switch_success_reply("AgenTeam", SwitchKind::Project),
             "✅ 已将此机器人切换到项目「AgenTeam」。下一条消息将在新项目中开始新对话；原项目的对话历史保留。"
         );
         assert_eq!(
-            format_switch_start_failure_reply("AgenTeam", "token revoked"),
+            format_switch_start_failure_reply("AgenTeam", "token revoked", SwitchKind::Project),
             "已切换到 AgenTeam，但机器人启动失败：token revoked，请在桌面端检查"
         );
         assert_eq!(OWNER_ONLY_ERROR, "仅机器人主人可切换项目");

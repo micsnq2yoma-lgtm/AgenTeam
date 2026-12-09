@@ -14,8 +14,8 @@ pub(crate) struct ModelMenu {
 pub(super) fn management_command(text: &str) -> Option<&str> {
     let name = text.split_whitespace().next()?.split('@').next()?;
     match name {
-        "/new" | "/model" | "/project" | "/session" | "/provider" | "/mode" | "/status"
-        | "/help" | "/start" => Some(name),
+        "/new" | "/model" | "/project" | "/team" | "/session" | "/provider" | "/mode"
+        | "/status" | "/help" | "/start" => Some(name),
         _ => None,
     }
 }
@@ -404,6 +404,10 @@ mod tests {
         assert_eq!(management_command("/project"), Some("/project"));
         assert_eq!(management_command("/project 2"), Some("/project"));
         assert_eq!(management_command("/project@my_bot 3"), Some("/project"));
+        assert_eq!(management_command("/team"), Some("/team"));
+        assert_eq!(management_command("/team 2"), Some("/team"));
+        assert_eq!(management_command("/team@my_bot 项目A"), Some("/team"));
+        assert_eq!(management_command("/teamXYZ"), None);
         assert_eq!(management_command("/session"), Some("/session"));
         assert_eq!(management_command("/session 2"), Some("/session"));
         assert_eq!(management_command("/session@my_bot 3"), Some("/session"));

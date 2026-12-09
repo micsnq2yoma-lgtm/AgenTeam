@@ -613,6 +613,88 @@ pub(super) fn channels_share_credentials(
     }
 }
 
+/// Channel-level target binding to apply after a cross-Agent channel move.
+///
+/// `/project` keeps the historical behavior (`Keep`), while `/team <序号>`
+/// binds the moved channel to the target team's leader (`Set`) or explicitly
+/// clears stale source-scoped bindings when the target team has no employees
+/// (`Clear`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum ChannelBindingUpdate {
+    #[default]
+    Keep,
+    Clear,
+    Set {
+        employee_id: String,
+        session_id: String,
+    },
+}
+
+/// Atomically set or clear `boundEmployeeId` / `defaultSessionId` on a channel
+/// inside an already-locked `config.json` document.
+pub(super) fn set_channel_binding_in_value(
+    config: &mut serde_json::Value,
+    agent_id: &str,
+    channel_id: &str,
+    binding: &ChannelBindingUpdate,
+) -> Result<(), String> {
+    if matches!(binding, ChannelBindingUpdate::Keep) {
+        return Ok(());
+    }
+    let agents = config
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| "配置中未找到 Agent 列表".to_string())?;
+    let agent = agents
+        .iter_mut()
+        .find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(agent_id))
+        .ok_or_else(|| format!("未找到 Agent '{agent_id}'"))?;
+    let channels = agent
+        .get_mut("channels")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or_else(|| format!("Agent '{agent_id}' 未配置渠道"))?;
+    let channel = channels
+        .iter_mut()
+        .find(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
+        .ok_or_else(|| format!("未找到渠道 '{channel_id}'"))?;
+    let obj = channel
+        .as_object_mut()
+        .ok_or_else(|| "渠道配置格式无效".to_string())?;
+    match binding {
+        ChannelBindingUpdate::Keep => {}
+        ChannelBindingUpdate::Clear => {
+            obj.remove("boundEmployeeId");
+            obj.remove("defaultSessionId");
+        }
+        ChannelBindingUpdate::Set {
+            employee_id,
+            session_id,
+        } => {
+            let employee_id = employee_id.trim();
+            if employee_id.is_empty() {
+                obj.remove("boundEmployeeId");
+            } else {
+                obj.insert(
+                    "boundEmployeeId".to_string(),
+                    serde_json::Value::String(employee_id.to_string()),
+                );
+            }
+            match session_id.trim() {
+                "" => {
+                    obj.remove("defaultSessionId");
+                }
+                session_id => {
+                    obj.insert(
+                        "defaultSessionId".to_string(),
+                        serde_json::Value::String(session_id.to_string()),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Atomically move a channel entry from `source_agent_id` to `target_agent_id`
 /// inside an already-locked `config.json` document.
 ///
@@ -620,11 +702,12 @@ pub(super) fn channels_share_credentials(
 /// and messageDeliveryMode verbatim; drops source-scoped `peerProfiles` and
 /// clears source `lastActivePrivateTarget` / `lastActiveChannel` if they point
 /// at the moved channel.
-pub(super) fn move_channel_between_agents_in_value(
+pub(super) fn move_channel_between_agents_with_command_in_value(
     config: &mut serde_json::Value,
     source_agent_id: &str,
     target_agent_id: &str,
     channel_id: &str,
+    menu_command: &str,
 ) -> Result<(), String> {
     if source_agent_id == target_agent_id {
         return Err("目标项目与当前项目相同，无需切换。".into());
@@ -652,7 +735,7 @@ pub(super) fn move_channel_between_agents_in_value(
                 .find(|ch| ch.get("id").and_then(serde_json::Value::as_str) == Some(channel_id))
                 .cloned()
         })
-        .ok_or_else(|| "项目列表已变化，请重新发送 /project".to_string())?;
+        .ok_or_else(|| format!("项目列表已变化，请重新发送 {menu_command}"))?;
 
     if let Some(target_channels) = agents[target_idx]
         .get("channels")
