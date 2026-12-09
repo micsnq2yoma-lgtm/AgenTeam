@@ -6,10 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B：实现 + 自动化验证**（用户已确认架构） |
-| 最新审查意见 | [`reviews/stage-a.md`](./reviews/stage-a.md)（**必读**：A1–A6 是阶段 B 的条件） |
-| 你要做的 | 1. 按 stage-a.md 方案 + 审查意见实现。**顺序**：shared → server（ensure / send / drain 拦截 / 助理回合）→ 会议面板；**侧栏入口和会话列表过滤放到最后**，等 `fix/session-visibility-policy` 合并到 main 后 rebase 再做。那时如果它还没合并，先停下回报。<br>2. 补测试，跑 typecheck / lint / 相关 vitest / 受影响的 cargo test，贴原文。<br>3. 报告写入 `specs/handoff/agent_meeting/stage-b.md`，逐条对应 A1–A6。 |
-| 停止点 | 推送代码和 stage-b.md 后停下，等待 Claude 审查；不要合并、不要开 PR |
+| 当前阶段 | **阶段 B 修正**（主体实现已批准，需修 B1–B5） |
+| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md)（**必读**）；历史意见见 [`reviews/stage-a.md`](./reviews/stage-a.md) |
+| 你要做的 | 1. 修 B1（回复来源校验）、B2（完整 `npm run lint`，处理 `verify:no-myagents`）、B3（Rust search 测试 + clippy）、B4（system reminder 接入清单逐条说明）、B5（drain 有拒绝就返回拒绝），补测试。<br>2. 单独提交，在 `stage-b.md` 末尾追加"B1–B5 修复"一节，贴命令原文。<br>3. **侧栏入口和 Tab 接线仍然等待** `fix/session-visibility-policy` 合并后再做。 |
+| 停止点 | 推送 B1–B5 修复后停下，等待 Claude 审查 |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。
