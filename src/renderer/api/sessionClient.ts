@@ -66,6 +66,8 @@ export interface SessionMetadata {
     stats?: SessionStats;
     /** Associated cron task ID (if this session is used by a scheduled task) */
     cronTaskId?: string;
+    /** Special product session kind (e.g. 'meeting' for Agent Meeting group chat). */
+    sessionKind?: import('../../shared/types/meeting').MeetingSessionKind;
     /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */
     systemMaintenanceKind?: SystemMaintenanceSessionKind;
     /**
@@ -538,4 +540,14 @@ export async function getGlobalStats(range: '7d' | '30d' | '60d'): Promise<Globa
     } catch {
         return null;
     }
+}
+
+/**
+ * Find or idempotently create the resident Agent Meeting Product Session via Global Sidecar.
+ */
+export async function ensureMeetingSession(): Promise<import('../../shared/types/meeting').MeetingEnsureResponse> {
+    return apiPostJson<import('../../shared/types/meeting').MeetingEnsureResponse>(
+        '/api/meeting/ensure',
+        {},
+    );
 }

@@ -2630,6 +2630,7 @@ export async function updateSessionMetadata(
         | 'activeTarget'
         | 'nativeSessions'
         | 'turnSeq'
+        | 'meetingAssistantCursorMessageId'
     >> & {
         /** Pin intent. SessionStore owns the canonical ordering timestamp. */
         pinned?: boolean;

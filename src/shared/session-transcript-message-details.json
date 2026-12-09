@@ -15,5 +15,6 @@
   "metadata": null,
   "turnId": null,
   "transcriptState": null,
-  "messageKind": null
+  "messageKind": null,
+  "meetingMeta": null
 }
