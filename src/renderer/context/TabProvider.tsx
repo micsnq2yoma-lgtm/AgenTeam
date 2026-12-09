@@ -2772,6 +2772,17 @@ export default function TabProvider({
               streamingMessageRef.current?.id === message.id
             )
               break;
+            // Meeting agent replies (external send.result) and meeting user
+            // messages appended via /api/meeting/send must not interrupt an
+            // active @会议助理 streaming turn; write them straight to history.
+            if (
+              message.meetingMeta?.kind === 'agent-reply' ||
+              message.meetingMeta?.kind === 'user-message'
+            ) {
+              seenIdsRef.current.add(message.id);
+              setHistoryMessages((rows) => upsertMessageById(rows, message));
+              break;
+            }
             // A pre-init legacy echo may have projected this user ID before
             // V2 was known. Canonical creation owns the content baseline;
             // only local image previews survive its adoption.
@@ -2795,7 +2806,7 @@ export default function TabProvider({
               setStreamingMessage(null);
             }
             seenIdsRef.current.add(message.id);
-            if (message.role === 'assistant' && message.meetingMeta?.kind !== 'agent-reply') {
+            if (message.role === 'assistant') {
               setStreamingMessage(message);
               isStreamingRef.current = true;
               setIsLoading(true);

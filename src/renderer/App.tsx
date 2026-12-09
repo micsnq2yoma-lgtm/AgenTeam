@@ -95,6 +95,7 @@ import {
   sameRecordingTabProjection,
 } from '@/features/record/tabProjection';
 import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/tabLifecycle';
+import { createMeetingTabLifecycle } from '@/features/meeting/tabLifecycle';
 import { COLD_RENDERER_ATTACHMENT, type RendererAttachment } from '@/utils/mainRenderer';
 import { useRecordTabLifecycle } from '@/features/record/useRecordTabLifecycle';
 import { useTabCloseController } from '@/tab-workspace/useTabCloseController';
@@ -953,20 +954,25 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       },
       log: (message, error) => console.error(message, error),
     });
+  const meetingTabLifecycle = useMemo(
+    () =>
+      createMeetingTabLifecycle({
+        startBackgroundCompletion,
+        stopSseProxy,
+        releaseTabSession,
+        stopLegacyTabSidecar: stopTabSidecar,
+        log: (message, error) => console.error(message, error),
+      }),
+    [],
+  );
   const tabLifecycle = useMemo(
     () =>
       composeBuiltinTabLifecycle({
         chat: chatTabLifecycle,
         record: recordTabLifecycle,
-        meeting: {
-          afterDetach: async (tab) => {
-            if (tab.sessionId) {
-              await releaseTabSession(tab.sessionId, tab.id).catch(() => {});
-            }
-          },
-        },
+        meeting: meetingTabLifecycle,
       }),
-    [chatTabLifecycle, recordTabLifecycle],
+    [chatTabLifecycle, meetingTabLifecycle, recordTabLifecycle],
   );
   const requestCloseTab = useTabCloseController({
     workspace: tabWorkspaceController,
@@ -4563,6 +4569,7 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
       });
     } catch (error) {
       console.error('[App] Failed to open Agent Meeting:', error);
+      toastRef.current.error(t('appChrome.meetingOpenFailed'));
     }
   }, [t, tabWorkspaceController]);
 
