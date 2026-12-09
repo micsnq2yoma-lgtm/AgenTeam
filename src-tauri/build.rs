@@ -173,7 +173,7 @@ fn validate_browser_official_artifact(
     artifact: &serde_json::Value,
     platform: &str,
     browser_version: &str,
-    revision: &str,
+    _revision: &str,
     lock_path: &Path,
 ) {
     let field = |key: &str| {
@@ -227,27 +227,19 @@ fn validate_browser_official_artifact(
             "chrome-linux64/chrome",
         ),
         "linux-arm64" => (
-            "chromium-linux-arm64.zip",
-            "chrome-linux",
-            "chrome-linux/chrome",
+            "linux-arm64/chrome-linux-arm64.zip",
+            "chrome-linux-arm64",
+            "chrome-linux-arm64/chrome",
         ),
         _ => unreachable!("supported Browser platform"),
     };
     let official_source = source_url.starts_with("https://cdn.playwright.dev/")
-        && if platform == "linux-arm64" {
-            source_url.contains(&format!("/builds/chromium/{revision}/"))
-        } else {
-            source_url.contains(&format!("/builds/cft/{browser_version}/"))
-        };
+        && source_url.contains(&format!("/builds/cft/{browser_version}/"));
     let official_download = url
         .starts_with("https://storage.googleapis.com/chrome-for-testing-public/")
         || url.starts_with("https://playwright.download.prss.microsoft.com/")
         || url.starts_with("https://cdn.playwright.dev/builds/chromium/");
-    let locked_download_version = if platform == "linux-arm64" {
-        url.contains(&format!("/builds/chromium/{revision}/"))
-    } else {
-        url.contains(&format!("/{browser_version}/"))
-    };
+    let locked_download_version = url.contains(&format!("/{browser_version}/"));
     if !official_source
         || !official_download
         || !locked_download_version

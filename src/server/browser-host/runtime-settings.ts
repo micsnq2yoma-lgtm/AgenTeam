@@ -77,10 +77,15 @@ export function compileBrowserRuntimeSettings(
     capabilities: ["storage"],
     allowUnrestrictedFileAccess: false,
     outputDir: assertArtifactRoot(workspacePath, productSessionId),
-    outputMode: "stdout",
     browser: {
       browserName: "chromium",
-      isolated: true,
+      // mcp >= 0.0.84 reads this flag as "call newContext() on the browser
+      // returned by the context getter". The Browser Host owns one isolated
+      // context per Product Session and hands that context in directly, so the
+      // getter's context must be adopted as-is. Setting this to true makes
+      // every tool call fail with "Creating a new context is not supported in
+      // SimpleBrowserContextFactory."
+      isolated: false,
       launchOptions,
       contextOptions,
     },

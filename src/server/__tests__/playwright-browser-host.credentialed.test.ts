@@ -37,7 +37,6 @@ describe.runIf(process.env.AGENTEAM_PLAYWRIGHT_BROWSER_SMOKE === '1')(
           browser: { isolated: true },
           capabilities: ['core'],
           allowUnrestrictedFileAccess: false,
-          outputMode: 'stdout',
         },
         async () => context!,
       );

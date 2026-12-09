@@ -17,10 +17,9 @@ describe("compileBrowserRuntimeSettings", () => {
         capabilities: ["storage"],
         allowUnrestrictedFileAccess: false,
         outputDir: "/workspace/a/.agenteam/browser-artifacts/session-a",
-        outputMode: "stdout",
         browser: {
           browserName: "chromium",
-          isolated: true,
+          isolated: false,
           launchOptions: { headless: false },
           contextOptions: {},
         },
