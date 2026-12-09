@@ -10,12 +10,16 @@ import {
 import { CODEX_SUBSCRIPTION_PROVIDER_ID } from '../../../shared/config-types';
 import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
 import {
+  applyTemplateDomainMode,
   BUILTIN_TEAM_TEMPLATES,
   buildTeamMdWithWorkDir,
   createDraftMembersFromTemplate,
   createExtraDraftMember,
+  DEFAULT_TEMPLATE_DOMAIN_MODE,
   getBuiltinTeamTemplate,
+  getTemplateModePrompts,
   mapTemplatePermissionToEmployeeMode,
+  TEMPLATE_DOMAIN_MODES,
   type TemplateMemberDraft,
 } from './builtinTemplates';
 import {
@@ -25,7 +29,7 @@ import {
 } from './templateProvisioner';
 
 describe('builtinTemplates', () => {
-  it('defines exactly 2 built-in AgenTeam templates with generic, privacy-free workflow prompts', () => {
+  it('defines exactly 2 built-in templates with clean localized prompts in every domain mode', () => {
     expect(BUILTIN_TEAM_TEMPLATES.map((item) => item.id)).toEqual([
       'project-execution',
       'advisory-team',
@@ -37,23 +41,40 @@ describe('builtinTemplates', () => {
       expect(tpl.members[0].imDefaultReceiver).toBe(true);
       expect(tpl.members[1].roleKind).toBe('member');
 
-      for (const locale of ['zh-CN', 'en-US'] as const) {
-        const teamMd = tpl.defaultTeamMd[locale];
-        const soulMd = tpl.defaultSoulMd[locale];
-        const memoryMd = tpl.defaultMemoryMd[locale];
-        expect(teamMd.trim().length).toBeGreaterThan(80);
-        expect(soulMd.trim().length).toBeGreaterThan(60);
-        expect(memoryMd.trim().length).toBeGreaterThan(30);
+      for (const mode of TEMPLATE_DOMAIN_MODES) {
+        const prompts = getTemplateModePrompts(tpl, mode);
+        for (const locale of ['zh-CN', 'en-US'] as const) {
+          const teamMd = prompts.teamMd[locale];
+          const soulMd = prompts.soulMd[locale];
+          const memoryMd = prompts.memoryMd[locale];
+          expect(teamMd.trim().length).toBeGreaterThan(80);
+          expect(soulMd.trim().length).toBeGreaterThan(60);
+          expect(memoryMd.trim().length).toBeGreaterThan(30);
 
-        // Ensure prompts contain zero personal paths or private machine references.
-        for (const text of [teamMd, soulMd, memoryMd, ...tpl.members.map((m) => m.identityPrompt[locale])]) {
-          expect(text).not.toMatch(/C:\\Users\\|\/Users\/jielu|micsnq2yoma/i);
+          const identities = tpl.members.map((member) => prompts.memberIdentity[member.id][locale]);
+
+          // Ensure prompts contain zero personal paths or private machine references.
+          for (const text of [teamMd, soulMd, memoryMd, ...identities]) {
+            expect(text).not.toMatch(/C:\\Users\\|\/Users\/jielu|micsnq2yoma/i);
+          }
+          for (const identity of identities) {
+            const bytes = new TextEncoder().encode(identity).byteLength;
+            expect(bytes).toBeGreaterThan(80);
+            expect(bytes).toBeLessThan(4096);
+          }
         }
-        for (const member of tpl.members) {
-          const bytes = new TextEncoder().encode(member.identityPrompt[locale]).byteLength;
-          expect(bytes).toBeGreaterThan(80);
-          expect(bytes).toBeLessThan(4096);
-        }
+      }
+    }
+  });
+
+  it('defaults new teams to the general domain mode', () => {
+    expect(DEFAULT_TEMPLATE_DOMAIN_MODE).toBe('general');
+    for (const tpl of BUILTIN_TEAM_TEMPLATES) {
+      const general = getTemplateModePrompts(tpl, 'general');
+      const members = createDraftMembersFromTemplate(tpl, {}, 'zh-CN');
+      for (const member of members) {
+        const presetId = tpl.members.find((p) => p.roleKind === member.roleKind)!.id;
+        expect(member.identityPrompt).toBe(general.memberIdentity[presetId]['zh-CN']);
       }
     }
   });
@@ -112,6 +133,72 @@ describe('builtinTemplates', () => {
     expect(buildTeamMdWithWorkDir(base, '', 'zh-CN')).toBe(base);
     expect(buildTeamMdWithWorkDir(base, '/work/repo', 'zh-CN')).toContain('`/work/repo`');
     expect(buildTeamMdWithWorkDir(base, '/work/repo', 'en-US')).toContain('Linked Working Directory');
+  });
+});
+
+describe('template domain modes', () => {
+  // Terms that must never leak into the non-programmer general mode.
+  const PROGRAMMING_TERMS = /\bgit\b|\bPR\b|\bCI\b|worktree|pull request|unit test|typecheck|\blint\b|repository|\brepo\b|\bbranch\b|\bmerge\b|代码仓|单测|分支|合并/i;
+
+  it('keeps the organization skeleton in general prompts but strips programming jargon', () => {
+    for (const tpl of BUILTIN_TEAM_TEMPLATES) {
+      const general = getTemplateModePrompts(tpl, 'general');
+      for (const locale of ['zh-CN', 'en-US'] as const) {
+        const texts = [
+          general.teamMd[locale],
+          general.soulMd[locale],
+          general.memoryMd[locale],
+          ...tpl.members.map((member) => general.memberIdentity[member.id][locale]),
+        ];
+        for (const text of texts) {
+          expect(text).not.toMatch(PROGRAMMING_TERMS);
+        }
+        // Coordinator / executor / dispatch skeleton is preserved across the prompts.
+        expect(texts.join('\n')).toMatch(/负责人|Lead|总控|coordinator|派发|dispatch/i);
+      }
+    }
+  });
+
+  it('keeps the full software-engineering norms in coding prompts', () => {
+    for (const tpl of BUILTIN_TEAM_TEMPLATES) {
+      const coding = getTemplateModePrompts(tpl, 'coding');
+      expect(coding.teamMd['zh-CN']).toMatch(/CI|PR|分支|合并/);
+      expect(coding.teamMd['en-US']).toMatch(/CI|PR|Worktree|branch|merge/i);
+    }
+  });
+
+  it('switches untouched prompts and identities to the next mode but preserves manual edits', () => {
+    const tpl = getBuiltinTeamTemplate('project-execution');
+    const general = getTemplateModePrompts(tpl, 'general');
+    const coding = getTemplateModePrompts(tpl, 'coding');
+
+    const base = {
+      domainMode: 'general' as const,
+      teamMd: general.teamMd['zh-CN'],
+      soulMd: general.soulMd['zh-CN'],
+      memoryMd: general.memoryMd['zh-CN'],
+      members: createDraftMembersFromTemplate(tpl, {}, 'zh-CN', 'general'),
+    };
+
+    const switched = applyTemplateDomainMode(base, tpl, 'coding', 'zh-CN');
+    expect(switched.domainMode).toBe('coding');
+    expect(switched.teamMd).toBe(coding.teamMd['zh-CN']);
+    expect(switched.soulMd).toBe(coding.soulMd['zh-CN']);
+    expect(switched.memoryMd).toBe(coding.memoryMd['zh-CN']);
+    expect(switched.members[0].identityPrompt).toBe(coding.memberIdentity['project-lead']['zh-CN']);
+
+    // A hand-edited TEAM.md keeps its content; untouched identities still switch.
+    const edited = {
+      ...base,
+      teamMd: '我的自定义提示词',
+      members: base.members.map((member, index) => (
+        index === 1 ? { ...member, identityPrompt: '自定义执行说明' } : member
+      )),
+    };
+    const switchedEdited = applyTemplateDomainMode(edited, tpl, 'coding', 'zh-CN');
+    expect(switchedEdited.teamMd).toBe('我的自定义提示词');
+    expect(switchedEdited.members[0].identityPrompt).toBe(coding.memberIdentity['project-lead']['zh-CN']);
+    expect(switchedEdited.members[1].identityPrompt).toBe('自定义执行说明');
   });
 });
 

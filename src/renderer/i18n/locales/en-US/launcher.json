@@ -191,6 +191,9 @@
         "addMember": "Add Agent"
       },
       "config": {
+        "domainModeAria": "Template type",
+        "domainGeneral": "General",
+        "domainCoding": "Coding",
         "linkedWorkDirLabel": "Working directory",
         "linkedWorkDirPlaceholder": "Optional",
         "optionalTag": "Optional",

@@ -191,6 +191,9 @@
         "addMember": "添加智能体"
       },
       "config": {
+        "domainModeAria": "模板类型",
+        "domainGeneral": "通用",
+        "domainCoding": "编程",
         "linkedWorkDirLabel": "工作目录",
         "linkedWorkDirPlaceholder": "可选",
         "optionalTag": "可选",

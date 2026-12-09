@@ -62,9 +62,12 @@ import {
   type RuntimeModelInfo,
 } from '../../../shared/types/runtime';
 import {
+  applyTemplateDomainMode,
+  TEMPLATE_DOMAIN_MODES,
   TEMPLATE_PERMISSION_MODES,
   TEMPLATE_REASONING_EFFORTS,
   type BuiltinTeamTemplate,
+  type TemplateDomainMode,
   type TemplateMemberDraft,
   type TemplatePermissionMode,
   type TemplateReasoningEffort,
@@ -81,6 +84,7 @@ export type TemplateImBindingSelection =
 
 export interface TemplateConfigDraft {
   templateId: BuiltinTeamTemplate['id'];
+  domainMode: TemplateDomainMode;
   teamName: string;
   linkedWorkDir: string;
   members: TemplateMemberDraft[];
@@ -142,6 +146,11 @@ const PERMISSION_LABEL_KEYS: Record<TemplatePermissionMode, string> = {
   ask: 'newAgentPanel.agenteamTemplates.config.permissionAsk',
   auto: 'newAgentPanel.agenteamTemplates.config.permissionAuto',
   full_access: 'newAgentPanel.agenteamTemplates.config.permissionFullAccess',
+};
+
+const DOMAIN_MODE_LABEL_KEYS: Record<TemplateDomainMode, string> = {
+  general: 'newAgentPanel.agenteamTemplates.config.domainGeneral',
+  coding: 'newAgentPanel.agenteamTemplates.config.domainCoding',
 };
 
 const CLAUDE_CODE_SELECTABLE_MODELS = CC_MODELS.filter((m) => m.value.trim().length > 0);
@@ -582,6 +591,14 @@ export default function TemplateConfigView({
     }));
   };
 
+  const handleDomainModeChange = (nextMode: TemplateDomainMode) => {
+    if (nextMode === draft.domainMode) return;
+    onChangeDraft((prev) => ({
+      ...prev,
+      ...applyTemplateDomainMode(prev, template, nextMode, i18n.language),
+    }));
+  };
+
   const toggleImMenu = (next: boolean) => {
     setImMenuOpen(next);
     onChildPopoverOpenChange?.(next);
@@ -649,6 +666,37 @@ export default function TemplateConfigView({
 
       {/* Body */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-4" data-template-config-view>
+        {/* Domain mode: 通用 / 编程 */}
+        <div className="flex items-center">
+          <div
+            role="tablist"
+            aria-label={t('newAgentPanel.agenteamTemplates.config.domainModeAria')}
+            className="inline-flex rounded-full border border-[var(--line)] bg-[var(--paper-inset)] p-0.5"
+          >
+            {TEMPLATE_DOMAIN_MODES.map((mode) => {
+              const active = draft.domainMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  disabled={creating}
+                  onClick={() => handleDomainModeChange(mode)}
+                  data-template-domain-mode={mode}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    active
+                      ? 'bg-[var(--paper-elevated)] text-[var(--ink)] shadow-sm'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {t(DOMAIN_MODE_LABEL_KEYS[mode])}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Basic Info: Team Name + Working Directory */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>

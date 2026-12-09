@@ -74,7 +74,9 @@ import {
   BUILTIN_TEAM_TEMPLATES,
   createDraftMembersFromTemplate,
   createExtraDraftMember,
+  DEFAULT_TEMPLATE_DOMAIN_MODE,
   getBuiltinTeamTemplate,
+  getTemplateModePrompts,
   resolvePromptLocale,
   type BuiltinTeamTemplate,
   type DefaultModelSelection,
@@ -558,8 +560,10 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
     const parentDir = await resolveDefaultParentDir();
     if (!mountedRef.current) return;
     const locale = resolvePromptLocale(i18n.language);
+    const mode = DEFAULT_TEMPLATE_DOMAIN_MODE;
+    const modePrompts = getTemplateModePrompts(tpl, mode);
     const suggestedName = suggestUniqueProjectDisplayName(projectsRef.current, t(tpl.defaultTeamNameKey));
-    const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language);
+    const members = createDraftMembersFromTemplate(tpl, defaultModelSelection, i18n.language, mode);
     touchedMemberModelsRef.current.clear();
     autoAppliedAntigravityDefaultRef.current = false;
     resetDetailLayers();
@@ -569,13 +573,14 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       parentDir,
       draft: {
         templateId: tpl.id,
+        domainMode: mode,
         teamName: suggestedName,
         linkedWorkDir: '',
         members,
         imBinding: { kind: 'none' },
-        teamMd: tpl.defaultTeamMd[locale],
-        soulMd: tpl.defaultSoulMd[locale],
-        memoryMd: tpl.defaultMemoryMd[locale],
+        teamMd: modePrompts.teamMd[locale],
+        soulMd: modePrompts.soulMd[locale],
+        memoryMd: modePrompts.memoryMd[locale],
       },
     });
   }, [busy, defaultModelSelection, i18n.language, resetDetailLayers, t]);
@@ -601,7 +606,7 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
       ...prev,
       members: [
         ...prev.members,
-        createExtraDraftMember(activeBuiltinTemplate, prev.members, defaultModelSelection, i18n.language),
+        createExtraDraftMember(activeBuiltinTemplate, prev.members, defaultModelSelection, i18n.language, prev.domainMode),
       ],
     }));
   }, [activeBuiltinTemplate, defaultModelSelection, i18n.language, updateTemplateDraft]);
