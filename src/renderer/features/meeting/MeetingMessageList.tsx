@@ -137,7 +137,7 @@ export const MeetingMessageList = memo(function MeetingMessageList({
                   我
                 </span>
               </div>
-              <div className="max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[var(--accent)] px-4 py-2.5 text-sm text-white">
+              <div className="max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-[var(--accent)] px-4 py-2.5 text-sm text-[var(--on-accent)]">
                 {displayText}
               </div>
               {dispatches.length > 0 && (

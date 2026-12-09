@@ -306,7 +306,7 @@ export function MeetingComposer({
           disabled={!text.trim() || sending}
           onClick={handleSubmit}
           aria-label="发送"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white disabled:opacity-40"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--on-accent)] disabled:opacity-40"
           data-testid="meeting-send-button"
         >
           <SendIcon className="h-4 w-4" />
