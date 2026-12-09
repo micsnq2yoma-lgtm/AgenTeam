@@ -77,6 +77,13 @@ function workspacePathForSessionAgent(
   }
 }
 
+/** Match the PATCH /sessions/:id contract: credentials never cross to the renderer. */
+function redactForRenderer(metadata: SessionMetadata): SessionMetadata {
+  return metadata.providerEnvJson === undefined
+    ? metadata
+    : { ...metadata, providerEnvJson: '[redacted]' };
+}
+
 function resolveSessionPlugin(
   agentId: string,
   workspacePath: string,
@@ -289,7 +296,7 @@ export async function toggleSessionUnifiedPlugin(
     success: true,
     sessionConfig: 'saved',
     runtimeApply,
-    metadata: updated,
+    metadata: redactForRenderer(updated),
     pluginId: plugin.id,
     enabled: input.enabled,
   };
@@ -345,6 +352,6 @@ export async function resetSessionUnifiedPlugins(input: {
     success: true,
     sessionConfig: 'saved',
     runtimeApply,
-    metadata: updated,
+    metadata: redactForRenderer(updated),
   };
 }

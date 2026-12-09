@@ -134,7 +134,7 @@ describe('session-plugin-selection', () => {
   });
 
   it('writes only Session metadata + applies the live runtime for an explicit override', async () => {
-    const initial = metadata();
+    const initial = metadata({ providerEnvJson: '{"apiKey":"secret"}' });
     mocks.getSessionMetadata.mockReturnValue(initial);
     mocks.updateSessionMetadata.mockImplementation(async (_id, updates) => ({
       ...initial,
@@ -158,6 +158,7 @@ describe('session-plugin-selection', () => {
     });
 
     expect(result.success).toBe(true);
+    expect(result.metadata?.providerEnvJson).toBe('[redacted]');
     expect(mocks.updateSessionMetadata).toHaveBeenCalledWith(
       'session-1',
       expect.objectContaining({
