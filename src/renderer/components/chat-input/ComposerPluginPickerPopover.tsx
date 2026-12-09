@@ -22,6 +22,7 @@ import { Popover } from '@/components/ui/Popover';
 import { useToast } from '@/components/Toast';
 import { fetchUnifiedPlugins } from '@/api/unifiedPlugins';
 import { CUSTOM_EVENTS } from '../../../shared/constants';
+import { isLiteraturePluginId } from '../../../shared/literatureConfig';
 import {
   OFFICIAL_PLUGIN_SPECS,
   resolvePluginOverrideState,
@@ -54,7 +55,16 @@ const EMPTY_OVERRIDES: AgentPluginOverrides = {};
 
 function categoryOf(plugin: UnifiedPluginView): Exclude<CategoryId, 'all'> | null {
   if (plugin.category === 'system' || plugin.origin === 'system-core') return null;
-  if (plugin.category === 'official' || plugin.origin === 'official') return 'official';
+  if (
+    plugin.category === 'official'
+    || plugin.origin === 'official'
+    // Public Hub official Skills keep their install provenance but are
+    // presented as official plugins (and use the AgenTeam stamp icon).
+    || plugin.developerMeta?.hubVisibility === 'public'
+    || isLiteraturePluginId(plugin.id)
+  ) {
+    return 'official';
+  }
   if (plugin.origin === 'organization' || plugin.developerMeta?.source === 'hub-org') {
     return 'organization';
   }
