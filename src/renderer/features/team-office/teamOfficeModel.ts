@@ -31,7 +31,13 @@ import type { PixelAction } from './pixel/characters';
 import type { OfficePerson, OfficeSnapshot } from './pixel/office';
 import { modelFamilyFor, type ModelFamily } from './pixel/types';
 
-export const STAFF_PER_PROJECT = 16;
+/**
+ * Upper bound of agents seated in one room. The adaptive layout can now grow a
+ * room to 6-8 desk columns across several rows, so 24-30 agent teams render in
+ * full instead of folding most of their staff behind a `+N` badge. Only truly
+ * extreme teams fall back to the badge.
+ */
+export const STAFF_PER_PROJECT = 32;
 export const MAX_DEPARTMENTS = 20;
 export const RESTING_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 

@@ -383,7 +383,12 @@ export default memo(function TeamOffice({
               const hireTop = (zone.y + zone.topH) * scaleY + (isMini ? 2 : 6);
 
               return (
-                <div key={zone.id} data-team-office-department={project.id}>
+                <div
+                  key={zone.id}
+                  data-team-office-department={project.id}
+                  data-team-office-zone-width={zone.w}
+                  data-team-office-zone-cols={zone.cols}
+                >
                   {/* Hanging department signboard text overlay */}
                   <div
                     className="absolute flex items-center justify-center overflow-hidden px-1.5"
