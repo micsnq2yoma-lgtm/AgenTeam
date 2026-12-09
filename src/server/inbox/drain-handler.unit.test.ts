@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { handleInboxDrain, type InboxInjector } from './drain-handler';
+import { InboxEventCoalescer } from './coalesce';
 import type { PendingInboxMessage } from './types';
 import { parseLeadingSystemReminder, parseSessionSendRequestDisplay } from '../../shared/systemReminder';
 
@@ -117,5 +118,137 @@ describe('handleInboxDrain scenario routing', () => {
     expect(result).toMatchObject({ accepted: false });
     expect(result.reason).toContain('SPACE_DELIVERY_RETIRED');
     expect(injector).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleInboxDrain passive event coalescing', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function resultMessage(id: string, from: string, text: string): PendingInboxMessage {
+    return {
+      messageId: id,
+      fromSessionId: from,
+      fromLabel: from,
+      toSessionId: 'parent-session',
+      text,
+      replyBack: false,
+      kind: 'reply',
+    };
+  }
+
+  it('merges concurrent send.result replies into one aggregated turn', async () => {
+    vi.useFakeTimers();
+    const coalescer = new InboxEventCoalescer({ quietMs: 25, maxWaitMs: 200, maxBatchSize: 10 });
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: true }));
+
+    const first = handleInboxDrain(
+      [resultMessage('result-a', 'child-a', 'A finished')],
+      injector,
+      { coalescer },
+    );
+    const second = handleInboxDrain(
+      [resultMessage('result-b', 'child-b', 'B finished')],
+      injector,
+      { coalescer },
+    );
+
+    await vi.advanceTimersByTimeAsync(30);
+
+    await expect(first).resolves.toEqual({ accepted: true });
+    await expect(second).resolves.toEqual({ accepted: true });
+    expect(injector).toHaveBeenCalledTimes(1);
+
+    const [prompt, meta, options] = injector.mock.calls[0];
+    expect(prompt.match(/<agenteam-session-event/g)).toHaveLength(2);
+    expect(prompt.match(/<system-reminder>/g)).toHaveLength(1);
+    expect(prompt).toContain('event_id="result-a"');
+    expect(prompt).toContain('event_id="result-b"');
+    expect(prompt).toContain('source_session_id="child-a"');
+    expect(prompt).toContain('source_session_id="child-b"');
+    expect(prompt).toContain('status="ok"');
+    expect(meta).toBeUndefined();
+    expect(options?.channelHandoff).toBeUndefined();
+  });
+
+  it('flushes buffered passive events before a direct request for the same session', async () => {
+    vi.useFakeTimers();
+    const coalescer = new InboxEventCoalescer({ quietMs: 500, maxWaitMs: 1000, maxBatchSize: 10 });
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: false }));
+
+    const passive = handleInboxDrain(
+      [resultMessage('result-a', 'child-a', 'A finished')],
+      injector,
+      { coalescer },
+    );
+    const direct = handleInboxDrain([{
+      messageId: 'request-1',
+      fromSessionId: 'caller',
+      fromLabel: 'Caller',
+      toSessionId: 'parent-session',
+      text: 'Please act on this now.',
+      replyBack: true,
+      kind: 'request',
+    }], injector, { coalescer });
+
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(passive).resolves.toEqual({ accepted: true });
+    await expect(direct).resolves.toEqual({ accepted: true });
+    expect(injector).toHaveBeenCalledTimes(2);
+
+    const [passivePrompt] = injector.mock.calls[0];
+    const [requestPrompt, requestMeta] = injector.mock.calls[1];
+    expect(passivePrompt).toContain('event_id="result-a"');
+    expect(requestPrompt).toContain('Please act on this now.');
+    expect(requestMeta?.fromSessionId).toBe('caller');
+  });
+
+  it('acknowledges every message only after the aggregate injection succeeds', async () => {
+    vi.useFakeTimers();
+    const coalescer = new InboxEventCoalescer({ quietMs: 20, maxWaitMs: 200, maxBatchSize: 10 });
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: false, error: 'Queue full (max 10)' }));
+
+    const first = handleInboxDrain([resultMessage('a', 'child-a', 'A')], injector, { coalescer });
+    const second = handleInboxDrain([resultMessage('b', 'child-b', 'B')], injector, { coalescer });
+    await vi.advanceTimersByTimeAsync(30);
+
+    await expect(first).resolves.toMatchObject({ accepted: false, reason: expect.stringContaining('Queue full') });
+    await expect(second).resolves.toMatchObject({ accepted: false, reason: expect.stringContaining('Queue full') });
+  });
+
+  it('keeps task results on their own admission path', async () => {
+    vi.useFakeTimers();
+    const coalescer = new InboxEventCoalescer({ quietMs: 20, maxWaitMs: 200, maxBatchSize: 10 });
+    const injector = vi.fn<InboxInjector>(async () => ({ queued: false }));
+    const taskResult: PendingInboxMessage = {
+      messageId: 'attempt-1',
+      fromSessionId: undefined,
+      fromLabel: 'Task',
+      toSessionId: 'parent-session',
+      text: 'task output',
+      replyBack: false,
+      kind: 'event',
+      sessionEvent: {
+        version: 1,
+        type: 'task.result',
+        eventId: 'event-1',
+        createdAt: '2026-12-09T00:00:00.000Z',
+        taskId: 'task-1',
+        deliveryId: 'delivery-1',
+        attemptId: 'attempt-1',
+        targetSessionId: 'parent-session',
+        title: 'Task',
+        payload: 'task output',
+        statusOnly: false,
+        sameSession: false,
+      },
+    };
+
+    await expect(handleInboxDrain([taskResult], injector, { coalescer }))
+      .resolves.toEqual({ accepted: true });
+    expect(injector).toHaveBeenCalledTimes(1);
+    expect(injector.mock.calls[0][2]?.taskNotification?.taskId).toBe('task-1');
   });
 });
