@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { EXTERNAL_CLI_PUBLIC_CAPABILITIES } from '../shared/externalCliCapabilities';
+import { KNOWLEDGE_COMMAND_FLAGS } from '../shared/knowledge/cli-contract';
+import { MAIL_COMMANDS } from './admin-api';
 import {
   classifySidecarRequest,
   composeSidecarRequestHandler,
@@ -10,6 +13,31 @@ import {
 
 function request(path: string, method = 'GET'): Request {
   return new Request(`http://127.0.0.1:31415${path}`, { method });
+}
+
+/**
+ * Read the published `/api/admin/*` surface from the production dispatcher.
+ *
+ * `routeAdminApi` is the only authoritative registry of command routes; the
+ * composition gate deliberately has no second descriptive table (see the
+ * comment above `classifySidecarRequest`). Deriving the contract from that
+ * dispatcher means a newly added command that no capability owns fails here
+ * instead of returning `Not Found` at runtime (v0.8.5 shipped `employee/*`,
+ * `team/*` and `capability/*` that way).
+ */
+function publishedAdminRoutes(): string[] {
+  const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+  const routes = new Set<string>();
+  for (const match of source.matchAll(/route === '([a-z0-9-]+(?:\/[a-z0-9-]+)*)'/g)) {
+    routes.add(match[1]);
+  }
+  if (source.includes("route.startsWith('mail/')")) {
+    for (const command of MAIL_COMMANDS) routes.add(`mail/${command}`);
+  }
+  if (source.includes('isKnowledgeCommand(route)')) {
+    for (const command of Object.keys(KNOWLEDGE_COMMAND_FLAGS)) routes.add(command);
+  }
+  return [...routes].sort();
 }
 
 describe('Sidecar production composition', () => {
@@ -88,6 +116,11 @@ describe('Sidecar production composition', () => {
     ['POST', '/api/admin/reload', 'session'],
     ['POST', '/api/admin/task/run', 'common'],
     ['POST', '/api/admin/mcp/remove', 'common'],
+    ['POST', '/api/admin/capability/list', 'common'],
+    ['POST', '/api/admin/employee/hire', 'common'],
+    ['POST', '/api/admin/employee/list', 'common'],
+    ['POST', '/api/admin/team/list', 'common'],
+    ['POST', '/api/admin/mail/accounts', 'session'],
     ['POST', '/api/cc-plugin/session-enable', 'session'],
     ['GET', '/api/cc-plugin/list', 'common'],
     ['GET', '/api/project-capabilities', 'common'],
@@ -126,6 +159,69 @@ describe('Sidecar production composition', () => {
   it('does not grant unknown control routes a default capability', () => {
     expect(classifySidecarRequest(request('/api/admin/future-owner', 'POST'))).toBeNull();
     expect(classifySidecarRequest(request('/api/future-owner', 'POST'))).toBeNull();
+  });
+
+  it('assigns every published /api/admin route to a Sidecar owner', () => {
+    const routes = publishedAdminRoutes();
+
+    // Guards the derivation itself: a parser that silently matches nothing
+    // would make this contract vacuous.
+    expect(routes.length).toBeGreaterThan(150);
+    expect(routes).toContain('employee/hire');
+    expect(routes).toContain('team/list');
+    expect(routes).toContain('capability/install');
+    expect(routes).toContain('mail/accounts');
+    expect(routes).toContain('kb/search');
+
+    const unowned = routes.filter(
+      route => classifySidecarRequest(request(`/api/admin/${route}`, 'POST')) === null,
+    );
+    expect(unowned).toEqual([]);
+  });
+
+  it.each([
+    ['global', 'common'],
+    ['session', 'common'],
+  ] as const)('%s dispatches Team/Employee/Capability management through the common surface', async (role, capability) => {
+    for (const route of [
+      'team/list',
+      'team/show',
+      'employee/list',
+      'employee/show',
+      'employee/hire',
+      'employee/send',
+      'employee/reset',
+      'capability/list',
+      'capability/show',
+      'capability/check',
+      'capability/install',
+      'capability/dismiss',
+      'capability/undismiss',
+    ]) {
+      const cliRequest = request(`/api/admin/${route}`, 'POST');
+      const realHandler = vi.fn(async () => Response.json({ success: true }));
+
+      const response = await composeSidecarRequestHandler(
+        resolveSidecarComposition(role, false), realHandler,
+      )(cliRequest);
+
+      expect(classifySidecarRequest(cliRequest), route).toBe(capability);
+      expect(response.status, route).toBe(200);
+      expect(realHandler, route).toHaveBeenCalledExactlyOnceWith(cliRequest);
+    }
+  });
+
+  it('keeps Mail on its attended Session owner', async () => {
+    for (const command of MAIL_COMMANDS) {
+      expect(classifySidecarRequest(request(`/api/admin/mail/${command}`, 'POST'))).toBe('session');
+    }
+
+    const globalHandler = vi.fn(async () => Response.json({ success: true }));
+    const globalResponse = await composeSidecarRequestHandler(
+      resolveSidecarComposition('global', false), globalHandler,
+    )(request('/api/admin/mail/accounts', 'POST'));
+    expect(globalResponse.status).toBe(404);
+    expect(globalHandler).not.toHaveBeenCalled();
   });
 
   it.each(['global', 'session'] as const)('%s admits canonical Record commands and proxy propagation', async role => {

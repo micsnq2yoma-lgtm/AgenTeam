@@ -172,15 +172,17 @@ const SESSION_ADMIN_ROUTES = new Set([
   'reload',
 ]);
 
-const SESSION_ADMIN_PREFIXES = ['goal/', 'kb/', 'session/'] as const;
+const SESSION_ADMIN_PREFIXES = ['goal/', 'kb/', 'mail/', 'session/'] as const;
 
 const COMMON_ADMIN_PREFIXES = [
   'agent/',
   'anydoc/',
+  'capability/',
   'cc-plugin/',
   'config/',
   'cron/',
   'diagnose/',
+  'employee/',
   'im/',
   'im-driver/',
   'mcp/',
@@ -192,6 +194,7 @@ const COMMON_ADMIN_PREFIXES = [
   'skill/',
   'speech/',
   'task/',
+  'team/',
   'thought/',
   'tool/',
   'vision/',
