@@ -6,6 +6,12 @@ export const GOAL_CONTINUATION_TAG = 'GOAL_CONTINUATION';
 export const GOAL_CONTEXT_TAG = 'GOAL_CONTEXT';
 export const LOCAL_COMMAND_OUTPUT_TAG = 'LOCAL_COMMAND_OUTPUT';
 export const SESSION_EVENT_TAG = 'agenteam-session-event';
+/** Pre-rename session-event spelling kept solely for stored-transcript parsing & tag neutralization. */
+export const LEGACY_SESSION_EVENT_TAG = 'myagents-session-event';
+export const SESSION_EVENT_TAG_SPELLINGS = [
+  SESSION_EVENT_TAG,
+  LEGACY_SESSION_EVENT_TAG,
+] as const;
 export const TASK_DISCUSSION_TAG = 'TASK_DISCUSSION';
 export const TASK_COMMENT_TAG = 'TASK_COMMENT';
 export const PROVIDER_HANDOFF_TAG = 'PROVIDER_HANDOFF';
@@ -528,7 +534,7 @@ const MEETING_STRUCTURAL_TAGS = [
   'meeting-log',
   'entry',
   'user-request',
-  SESSION_EVENT_TAG,
+  ...SESSION_EVENT_TAG_SPELLINGS,
   'payload',
   'event-summary',
   'CHANNEL_CONTEXT',

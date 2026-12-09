@@ -1,5 +1,6 @@
 import {
   SESSION_EVENT_TAG,
+  SESSION_EVENT_TAG_SPELLINGS,
   SYSTEM_REMINDER_CLOSE,
   SYSTEM_REMINDER_OPEN,
 } from '../../shared/systemReminder';
@@ -160,10 +161,7 @@ const TAG_BRACKET_OPEN = '[<\\uFF1C]';
 const TAG_BRACKET_CLOSE = '[>\\uFF1E]';
 
 const STRUCTURAL_TAGS = [
-  'agenteam-session-event',
-  // Pre-rename spelling; stored transcripts still parse it, so it must never
-  // be smuggled in through event content either.
-  'myagents-session-event',
+  ...SESSION_EVENT_TAG_SPELLINGS,
   'event-summary',
   'payload',
   'latest-result',
