@@ -20,6 +20,7 @@
 import { createRequire } from 'module';
 import type { Sharp, SharpOptions } from 'sharp';
 import type { ResolvedImagePayload } from '../runtimes/types';
+import { detectImageMimeFromBuffer } from './image-mime';
 import { getBundledSharpEntryPoint } from './runtime';
 
 /** Claude API recommends ≤1568px on both sides; larger images are auto-shrunk by the API, wasting bandwidth and TTFT. */
@@ -282,7 +283,9 @@ async function processImageInternal(
       throw new Error(`无法识别图片尺寸（${img.name}）`);
     }
 
-    const outputMime = pickOutputMime(img.mimeType);
+    const detectedMime = detectImageMimeFromBuffer(buffer);
+    const actualMime = detectedMime ?? img.mimeType;
+    const outputMime = pickOutputMime(actualMime);
     const shortEdge = Math.min(width, height);
     const longEdge = Math.max(width, height);
     const isVertical = height > width;
@@ -290,9 +293,11 @@ async function processImageInternal(
     // ── Non-super-long path: single resize ────────────────────────────────
     if (!allowSlice || longEdge / shortEdge < LONG_IMAGE_RATIO || longEdge <= MAX_DIMENSION) {
       const needResize = width > MAX_DIMENSION || height > MAX_DIMENSION;
-      const needTranscode = outputMime !== img.mimeType; // e.g. gif→png, jpg→jpeg
+      const needTranscode = outputMime !== actualMime; // e.g. gif→png, jpg→jpeg
       if (!needResize && !needTranscode) {
-        return [img]; // original already fits and is API-acceptable
+        // Always emit the magic-byte-verified MIME so mismatched upstream tags
+        // (e.g. PNG bytes labeled image/jpeg) never reach vision APIs.
+        return [actualMime === img.mimeType ? img : { ...img, mimeType: actualMime }];
       }
       const { buffer: outBuffer, quality } = await encodeWithSizeBudget(
         () => (needResize

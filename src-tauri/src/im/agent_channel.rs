@@ -2028,14 +2028,19 @@ async fn create_bot_instance_with_pending_cron_events<R: Runtime>(
                         use base64::Engine;
                         let b64 =
                             base64::engine::general_purpose::STANDARD.encode(&attachment.data);
+                        let mime_type = super::types::normalize_image_mime(
+                            &attachment.mime_type,
+                            &attachment.data,
+                        );
                         image_payloads.push(json!({
                             "name": attachment.file_name,
-                            "mimeType": attachment.mime_type,
+                            "mimeType": mime_type,
                             "data": b64,
                         }));
                         ulog_info!(
-                            "[im] Encoded image attachment: {} ({} bytes)",
+                            "[im] Encoded image attachment: {} ({}, {} bytes)",
                             attachment.file_name,
+                            mime_type,
                             attachment.data.len()
                         );
                     }

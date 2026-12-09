@@ -312,13 +312,46 @@ pub enum ImAttachmentType {
     File,
 }
 
-/// Media attachment downloaded from Telegram
+/// Media attachment downloaded from Telegram or other IM channels
 #[derive(Debug, Clone)]
 pub struct ImAttachment {
     pub file_name: String,
     pub mime_type: String,
     pub data: Vec<u8>,
     pub attachment_type: ImAttachmentType,
+}
+
+/// Sniff concrete image MIME type from leading binary magic bytes.
+/// Returns `None` when the payload does not match a known image signature.
+pub(crate) fn sniff_image_mime(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Normalize an image attachment's MIME type using magic bytes as the source of
+/// truth so mismatched or wildcard declarations (e.g. PNG bytes labeled
+/// `image/jpeg` or `image/*`) never reach strict multimodal backends.
+pub(crate) fn normalize_image_mime(declared: &str, data: &[u8]) -> String {
+    if let Some(sniffed) = sniff_image_mime(data) {
+        return sniffed.to_string();
+    }
+    let trimmed = declared.trim();
+    if trimmed.eq_ignore_ascii_case("image/jpg") {
+        "image/jpeg".to_string()
+    } else if trimmed.is_empty() {
+        "application/octet-stream".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Incoming IM message (from adapter)
@@ -2465,5 +2498,21 @@ mod tests {
 
         assert_eq!(runtime.as_deref(), Some("claude-code"));
         assert!(projected.is_none());
+    }
+
+    #[test]
+    fn normalize_image_mime_overrides_mismatched_declaration_from_magic_bytes() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00];
+        let gif = b"GIF89a\x01\x00";
+        let webp = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
+
+        assert_eq!(normalize_image_mime("image/jpeg", &png), "image/png");
+        assert_eq!(normalize_image_mime("image/*", &png), "image/png");
+        assert_eq!(normalize_image_mime("image/png", &jpeg), "image/jpeg");
+        assert_eq!(normalize_image_mime("application/octet-stream", gif), "image/gif");
+        assert_eq!(normalize_image_mime("image/jpeg", webp), "image/webp");
+        assert_eq!(normalize_image_mime("image/jpg", b"not-an-image"), "image/jpeg");
+        assert_eq!(normalize_image_mime("", b"not-an-image"), "application/octet-stream");
     }
 }

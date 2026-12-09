@@ -40,7 +40,7 @@ lines.on('line', line => {
   const f = JSON.parse(line);
   const reply = result => send({id:f.id, result});
   if (f.method === 'test/release_mode') { holdMode = false; releaseMode?.(); releaseMode = undefined; return; }
-  if (f.method === 'initialize') return reply({protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]});
+  if (f.method === 'initialize') return reply({protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities:{resume:{}}},authMethods:[]});
   if (f.method === 'session/set_config_option') {
     const {configId, value} = f.params;
     if (rejectMode && configId === 'mode') return send({id:f.id,error:{code:-32602,message:'mode rejected'}});
@@ -65,10 +65,30 @@ lines.on('line', line => {
   if (f.method === 'session/prompt') {
     turn = f.id;
     approvals.clear();
-    rejectMode = f.params.prompt[0].text === 'reject mode';
-    live = f.params.prompt[0].text === 'live permissions';
-    holdMode = f.params.prompt[0].text === 'hold mode';
-    question = f.params.prompt[0].text === 'question';
+    const blocks = f.params.prompt;
+    const hasImages = blocks.some(b => b.type === 'image');
+    if (hasImages) {
+      if (blocks.some(b => b.type === 'text' && b.text === '')) {
+        return send({id:f.id,error:{code:-32602,message:'empty text block alongside images'}});
+      }
+      for (const b of blocks) {
+        if (b.type === 'image') {
+          const head = Buffer.from(b.data, 'base64');
+          const isPng = head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+          const isJpeg = head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+          if ((isPng && b.mimeType !== 'image/png') || (isJpeg && b.mimeType !== 'image/jpeg')) {
+            return send({id:f.id,error:{code:-32602,message:'image mimeType mismatch'}});
+          }
+        }
+      }
+      send({method:'session/update',params:{sessionId:'native',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(blocks.map(b => b.type === 'image' ? {type:'image',mimeType:b.mimeType} : {type:'text',text:b.text}))}}}});
+      return reply({stopReason:'end_turn'});
+    }
+    const firstText = blocks[0]?.text;
+    rejectMode = firstText === 'reject mode';
+    live = firstText === 'live permissions';
+    holdMode = firstText === 'hold mode';
+    question = firstText === 'question';
     if (f.params.prompt[0].text === 'question') send({id:108,method:'elicitation/create',params:{sessionId:'native',mode:'form',message:'Choose an answer',requestedSchema:{type:'object',properties:{answer:{type:'string',title:'Answer'}},required:['answer']}}});
     if (f.params.prompt[0].text === 'native mode change') {
       mode = 'plan';
@@ -559,4 +579,40 @@ it("resolves coarse Antigravity permission decisions safely across option combin
   expect(resolveAntigravityPermissionOption(onlyAlways, "allow_once")).toBeUndefined();
   expect(resolveAntigravityPermissionOption(onlyAlways, "always_allow")?.optionId).toBe("exact");
   expect(resolveAntigravityPermissionOption(onlyAlways, "deny")?.optionId).toBe("deny-always");
+});
+
+it("normalizes mismatched image MIME types and omits empty text blocks on multi-image ACP prompts", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(options, receive);
+  const pngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]).toString("base64");
+  const jpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64");
+
+  // 1. Multi-image + text where PNG bytes are mislabeled image/jpeg (WeChat scenario)
+  await runtime.sendMessage(processHandle, "请分析这两张图", [
+    { kind: "inline_base64", name: "media-1", mimeType: "image/jpeg", data: pngB64 },
+    { kind: "inline_base64", name: "media-2", mimeType: "image/jpeg", data: jpegB64 },
+  ]);
+  await expect.poll(() => events.filter((e) => e.kind === "turn_complete").length).toBe(1);
+  expect(events.find((e) => e.kind === "turn_complete")?.status).toBe("completed");
+  const firstReply = events.find((e) => e.kind === "text_delta");
+  expect(firstReply && firstReply.kind === "text_delta" ? JSON.parse(firstReply.text) : null).toEqual([
+    { type: "text", text: "请分析这两张图" },
+    { type: "image", mimeType: "image/png" },
+    { type: "image", mimeType: "image/jpeg" },
+  ]);
+
+  // 2. Pure multi-image turn (empty text) omits empty text block and normalizes both PNGs
+  await runtime.sendMessage(processHandle, "", [
+    { kind: "inline_base64", name: "media-3", mimeType: "image/jpeg", data: pngB64 },
+    { kind: "inline_base64", name: "media-4", mimeType: "image/*", data: pngB64 },
+  ]);
+  await expect.poll(() => events.filter((e) => e.kind === "turn_complete").length).toBe(2);
+  const completions = events.filter((e) => e.kind === "turn_complete");
+  expect(completions[1]?.status).toBe("completed");
+  const textDeltas = events.filter((e) => e.kind === "text_delta");
+  const secondReply = textDeltas[1];
+  expect(secondReply && secondReply.kind === "text_delta" ? JSON.parse(secondReply.text) : null).toEqual([
+    { type: "image", mimeType: "image/png" },
+    { type: "image", mimeType: "image/png" },
+  ]);
 });

@@ -1312,9 +1312,11 @@ impl TelegramAdapter {
                 if let Some(file_id) = photo["file_id"].as_str() {
                     match self.download_file(file_id).await {
                         Ok((data, name)) => {
+                            let mime_type =
+                                super::types::normalize_image_mime("image/jpeg", &data);
                             attachments.push(ImAttachment {
                                 file_name: name,
-                                mime_type: "image/jpeg".into(),
+                                mime_type,
                                 data,
                                 attachment_type: ImAttachmentType::Image,
                             });
@@ -1437,9 +1439,11 @@ impl TelegramAdapter {
                 if let Some(file_id) = sticker["file_id"].as_str() {
                     match self.download_file(file_id).await {
                         Ok((data, name)) => {
+                            let mime_type =
+                                super::types::normalize_image_mime("image/webp", &data);
                             attachments.push(ImAttachment {
                                 file_name: name,
-                                mime_type: "image/webp".into(),
+                                mime_type,
                                 data,
                                 attachment_type: ImAttachmentType::Image,
                             });

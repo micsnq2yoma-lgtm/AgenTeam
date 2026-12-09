@@ -101,4 +101,37 @@ describe('image payload attachment refs', () => {
     expect(storageId).toBeTruthy();
     expect(attachment?.id).toBe(storageId);
   });
+
+  it('normalizes mislabeled image MIME types from magic bytes for both inline and attachment_ref payloads', () => {
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const pngB64 = pngBytes.toString('base64');
+
+    const [attachment] = messageAttachmentsFromImagePayloads('session-a', [{
+      kind: 'inline_base64',
+      name: 'media-123',
+      mimeType: 'image/jpeg',
+      data: pngB64,
+    }]);
+    expect(attachment?.mimeType).toBe('image/png');
+    expect(vi.mocked(saveAttachment).mock.calls.at(-1)?.[4]).toBe('image/png');
+
+    const resolvedInline = resolveImagePayload('session-a', {
+      kind: 'inline_base64',
+      name: 'media-123',
+      mimeType: 'image/jpeg',
+      data: pngB64,
+    });
+    expect(resolvedInline.mimeType).toBe('image/png');
+
+    mkdirSync(join(storeMock.root, 'session-a'), { recursive: true });
+    writeFileSync(join(storeMock.root, 'session-a', 'legacy.jpeg'), pngBytes);
+    const resolvedRef = resolveImagePayload('session-a', {
+      kind: 'attachment_ref',
+      name: 'legacy.jpeg',
+      mimeType: 'image/jpeg',
+      relativePath: 'session-a/legacy.jpeg',
+      sizeBytes: pngBytes.length,
+    });
+    expect(resolvedRef.mimeType).toBe('image/png');
+  });
 });

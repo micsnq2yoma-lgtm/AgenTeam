@@ -198,12 +198,12 @@ export function patchWecomChatQueueSource(source: string): string | null {
 // but release the ingress lane after the existing Rust bounded queue accepts.
 const IM_MONITOR_ADMISSION_PATCHES = {
   "weixin": {
-    "before": "        await processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });",
-    "after": "        const admit = (globalThis as any).__agenteamAwaitPluginAdmission;\n        const task = () => processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });\n        if (admit) {\n          await admit(task, () => errLog('[agenteam] weixin request delivery failed'));\n        } else {\n          await task();\n        }"
+    "before": "        await processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => { }),\n          errLog,\n        });",
+    "after": "        const admit = globalThis.__agenteamAwaitPluginAdmission;\n        const task = () => processOneMessage(full, {\n          accountId,\n          config,\n          channelRuntime,\n          baseUrl,\n          cdnBaseUrl,\n          token,\n          typingTicket: cachedConfig.typingTicket,\n          log: opts.runtime?.log ?? (() => {}),\n          errLog,\n        });\n        if (admit) {\n          await admit(task, () => errLog('[agenteam] weixin request delivery failed'));\n        } else {\n          await task();\n        }"
   },
   "qq": {
     "before": "            await handleMessageFnRef(msg);",
-    "after": "            const admit = (globalThis as any).__agenteamAwaitPluginAdmission;\n            const handler = handleMessageFnRef;\n            if (admit) {\n              await admit(() => handler(msg), () => log?.error('[agenteam] qq request delivery failed'));\n            } else {\n              await handler(msg);\n            }"
+    "after": "            const admit = globalThis.__agenteamAwaitPluginAdmission;\n            const handler = handleMessageFnRef;\n            if (admit) {\n              await admit(() => handler(msg), () => log?.error('[agenteam] qq request delivery failed'));\n            } else {\n              await handler(msg);\n            }"
   }
 } as const;
 
@@ -234,18 +234,26 @@ const INBOUND_MEDIA_PENDING_PATCHES = {
   weixinMonitor: {
     before: `const list = resp.msgs ?? [];`,
     after: `const list = resp.msgs ?? [];
+      const mediaCountsByUser = new Map();
       for (const previewMsg of list) {
         const previewHasMedia = Array.isArray(previewMsg?.item_list) && previewMsg.item_list.some((item) =>
           item?.type === 2 || item?.type === 3 || item?.type === 4 || item?.type === 5
             || Boolean(item?.ref_msg?.message_item)
         );
         if (previewHasMedia && previewMsg?.from_user_id) {
-          globalThis.__agenteamNotifyInboundMediaPending?.({
-            chatId: previewMsg.from_user_id,
-            senderId: previewMsg.from_user_id,
-            chatType: "direct",
-          });
+          mediaCountsByUser.set(
+            previewMsg.from_user_id,
+            (mediaCountsByUser.get(previewMsg.from_user_id) ?? 0) + 1,
+          );
         }
+      }
+      for (const [previewUserId, mediaCount] of mediaCountsByUser) {
+        globalThis.__agenteamNotifyInboundMediaPending?.({
+          chatId: previewUserId,
+          senderId: previewUserId,
+          chatType: "direct",
+          ...(mediaCount > 1 ? { count: mediaCount } : {}),
+        });
       }`,
   },
   larkEnrich: {
@@ -255,6 +263,7 @@ const INBOUND_MEDIA_PENDING_PATCHES = {
             chatId: ctx.chatId,
             senderId: ctx.senderId,
             chatType: ctx.chatType === 'group' ? 'group' : 'direct',
+            ...(ctx.resources.length > 1 ? { count: ctx.resources.length } : {}),
         });
     }
     const mediaList = await (0, media_resolver_1.downloadResources)({`,
@@ -263,10 +272,11 @@ const INBOUND_MEDIA_PENDING_PATCHES = {
     before: `        if (event.attachments?.length) {
           const otherAttachments: string[] = [];`,
     after: `        if (event.attachments?.length) {
-          (globalThis as any).__agenteamNotifyInboundMediaPending?.({
+          globalThis.__agenteamNotifyInboundMediaPending?.({
             chatId: event.type === "group" ? (event.groupOpenid ?? "") : event.type === "c2c" ? event.senderId : (event.channelId ?? ""),
             senderId: event.senderId,
             chatType: event.type === "c2c" ? "direct" : "group",
+            ...(event.attachments.length > 1 ? { count: event.attachments.length } : {}),
           });
           const otherAttachments: string[] = [];`,
   },

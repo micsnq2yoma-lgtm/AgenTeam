@@ -40,23 +40,26 @@ pub(crate) const TEXT_BURST_WINDOW: Duration = Duration::from_millis(1500);
 /// selecting multiple images in sequence).
 pub(crate) const MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(1500);
 /// Adaptive wait for WeChat (`openclaw-weixin` / `weixin`), where the desktop
-/// and mobile clients upload paired images to Tencent CDN before emitting the
-/// image event (3.1–3.8s `sentAt` skew is common even before plugin download).
-/// Once both real text and media arrive, the batch still flushes quickly after
-/// `SETTLE_AFTER_TEXT_AND_MEDIA` (700ms).
-pub(crate) const WEIXIN_TEXT_BURST_WINDOW: Duration = Duration::from_millis(4200);
-/// Adaptive follow-up wait for WeChat when media lands before trailing text.
-pub(crate) const WEIXIN_MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(4200);
+/// and mobile clients upload paired images serially to Tencent CDN before
+/// emitting each image event (5.4–6.0s skew is common for multi-image sends
+/// even before plugin CDN download).
+pub(crate) const WEIXIN_TEXT_BURST_WINDOW: Duration = Duration::from_millis(6500);
+/// Adaptive follow-up wait for WeChat when media lands before trailing text or
+/// a second image in the same burst.
+pub(crate) const WEIXIN_MEDIA_FOLLOWUP_WINDOW: Duration = Duration::from_millis(6500);
+/// Wait after an image lands on top of buffered text in WeChat so a second
+/// serially uploaded image in a "text + 2 images" burst is not split off.
+pub(crate) const WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT: Duration = Duration::from_millis(6000);
 /// Secondary coalescing window while messages wait in the Rust busy-session
 /// queue for an in-flight turn to finish.
 pub(crate) const QUEUED_COALESCE_WINDOW: Duration = Duration::from_millis(15_000);
 /// Baseline window for Telegram `media_group_id` albums.
 pub(crate) const TELEGRAM_ALBUM_WINDOW: Duration = Duration::from_millis(800);
 /// Sliding extension when another media item arrives while still waiting for
-/// more images or a trailing caption.
-pub(crate) const SLIDE_AFTER_MEDIA_WINDOW: Duration = Duration::from_millis(1200);
-/// Short settle window once a batch already holds both real text and media,
-/// catching a second photo without delaying the combined turn unnecessarily.
+/// more images or a trailing caption on non-WeChat platforms.
+pub(crate) const SLIDE_AFTER_MEDIA_WINDOW: Duration = Duration::from_millis(1500);
+/// Short settle window once trailing text arrives AFTER media is already
+/// buffered (and no additional media downloads are in flight).
 pub(crate) const SETTLE_AFTER_TEXT_AND_MEDIA: Duration = Duration::from_millis(700);
 /// Extension granted when an adapter/plugin notifies Rust that a media download
 /// for the same sender is currently in flight.
@@ -67,8 +70,11 @@ pub(crate) const BOT_WIDE_MEDIA_PENDING_WINDOW: Duration = Duration::from_millis
 /// Minimum / maximum accepted TTL for an `InboundMediaPending` signal.
 pub(crate) const MIN_MEDIA_PENDING_TTL: Duration = Duration::from_millis(500);
 pub(crate) const MAX_MEDIA_PENDING_TTL: Duration = Duration::from_millis(8000);
-/// Hard cap on total wait time from the first message in a burst.
+/// Hard cap on total wait time from the first message in a burst (non-WeChat).
 pub(crate) const MAX_COALESCE_WAIT: Duration = Duration::from_millis(10_000);
+/// Hard cap on total wait time for WeChat multi-image bursts (serial CDN upload
+/// for text + 2–3 images regularly spans 11–18s).
+pub(crate) const WEIXIN_MAX_COALESCE_WAIT: Duration = Duration::from_millis(20_000);
 /// Hard cap on messages / attachments merged into a single turn.
 pub(crate) const MAX_COALESCE_MESSAGES: usize = 12;
 pub(crate) const MAX_COALESCE_ATTACHMENTS: usize = 10;
@@ -99,6 +105,8 @@ pub(crate) struct InboundMediaPending {
     pub(crate) chat_id: Option<String>,
     pub(crate) sender_id: Option<String>,
     pub(crate) ttl: Duration,
+    /// Number of media attachments known to be in flight for this sender.
+    pub(crate) count: usize,
 }
 
 impl InboundMediaPending {
@@ -107,11 +115,21 @@ impl InboundMediaPending {
         chat_id: impl Into<String>,
         sender_id: impl Into<String>,
     ) -> Self {
+        Self::scoped_with_count(source_type, chat_id, sender_id, 1)
+    }
+
+    pub(crate) fn scoped_with_count(
+        source_type: ImSourceType,
+        chat_id: impl Into<String>,
+        sender_id: impl Into<String>,
+        count: usize,
+    ) -> Self {
         Self {
             source_type: Some(source_type),
             chat_id: Some(chat_id.into()),
             sender_id: Some(sender_id.into()),
             ttl: MEDIA_INFLIGHT_EXTEND_WINDOW,
+            count: count.clamp(1, MAX_COALESCE_ATTACHMENTS),
         }
     }
 }
@@ -132,6 +150,7 @@ struct CoalesceEntry {
     deadline: Instant,
     total_attachments: usize,
     has_real_text: bool,
+    is_weixin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -142,10 +161,16 @@ struct PendingMediaKey {
     sender_id: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PendingMediaState {
+    until: Instant,
+    remaining: usize,
+}
+
 pub(crate) struct InboundCoalescer {
     entries: HashMap<CoalesceKey, CoalesceEntry>,
-    pending_media: HashMap<PendingMediaKey, Instant>,
-    bot_wide_pending_until: Option<Instant>,
+    pending_media: HashMap<PendingMediaKey, PendingMediaState>,
+    bot_wide_pending: Option<PendingMediaState>,
 }
 
 impl InboundCoalescer {
@@ -153,7 +178,7 @@ impl InboundCoalescer {
         Self {
             entries: HashMap::new(),
             pending_media: HashMap::new(),
-            bot_wide_pending_until: None,
+            bot_wide_pending: None,
         }
     }
 
@@ -163,12 +188,13 @@ impl InboundCoalescer {
     }
 
     /// Record an in-flight media download notification and immediately extend
-    /// any matching buffered burst's deadline (up to `MAX_COALESCE_WAIT`).
+    /// any matching buffered burst's deadline (up to platform hard cap).
     pub(crate) fn note_media_pending(&mut self, signal: InboundMediaPending, now: Instant) {
         self.prune_expired_pending(now);
         let ttl = signal
             .ttl
             .clamp(MIN_MEDIA_PENDING_TTL, MAX_MEDIA_PENDING_TTL);
+        let count = signal.count.clamp(1, MAX_COALESCE_ATTACHMENTS);
 
         let chat_id = signal
             .chat_id
@@ -192,18 +218,23 @@ impl InboundCoalescer {
             self.pending_media
                 .entry(pending_key)
                 .and_modify(|existing| {
-                    if until > *existing {
-                        *existing = until;
+                    if until > existing.until {
+                        existing.until = until;
                     }
+                    existing.remaining = existing.remaining.max(count);
                 })
-                .or_insert(until);
+                .or_insert(PendingMediaState {
+                    until,
+                    remaining: count,
+                });
 
             for (key, entry) in &mut self.entries {
                 if key.chat_id == chat_id
                     && key.sender_id == sender_id
                     && is_group.is_none_or(|g| g == key.is_group)
                 {
-                    let hard_cap = entry.first_received + MAX_COALESCE_WAIT;
+                    let hard_cap =
+                        entry.first_received + max_coalesce_wait_for_flag(entry.is_weixin);
                     let extended = until.min(hard_cap);
                     if extended > entry.deadline {
                         entry.deadline = extended;
@@ -217,12 +248,18 @@ impl InboundCoalescer {
         // `media.fetchRemoteMedia` / `media.saveMediaBuffer` without sender info.
         let bot_ttl = ttl.min(BOT_WIDE_MEDIA_PENDING_WINDOW);
         let until = now + bot_ttl;
-        self.bot_wide_pending_until = Some(
-            self.bot_wide_pending_until
-                .map_or(until, |existing| existing.max(until)),
-        );
+        self.bot_wide_pending = Some(match self.bot_wide_pending {
+            Some(existing) => PendingMediaState {
+                until: existing.until.max(until),
+                remaining: existing.remaining.max(count),
+            },
+            None => PendingMediaState {
+                until,
+                remaining: count,
+            },
+        });
         for entry in self.entries.values_mut() {
-            let hard_cap = entry.first_received + MAX_COALESCE_WAIT;
+            let hard_cap = entry.first_received + max_coalesce_wait_for_flag(entry.is_weixin);
             let extended = until.min(hard_cap);
             if extended > entry.deadline {
                 entry.deadline = extended;
@@ -238,16 +275,17 @@ impl InboundCoalescer {
         let msg_has_attachments = !msg.attachments.is_empty();
         let msg_has_real_text = message_has_real_text(&msg);
         let msg_is_album = msg.media_group_id.is_some();
+        let is_weixin = is_weixin_platform(&msg.platform);
         let text_burst_window = base_text_burst_window(&msg.platform);
         let media_followup_window = base_media_followup_window(&msg.platform);
+        let media_with_text_window = settle_after_media_with_text(&msg.platform);
+        let media_slide_window = slide_after_media_window(&msg.platform);
 
-        // Check whether a media download for this sender was already reported in
-        // flight before this message arrived (handles race where image download
-        // starts before the accompanying text reaches Rust).
+        // Check whether a media download for this sender is in flight. When
+        // attachments arrive, decrement the remaining count rather than wiping
+        // the marker so a 2nd/3rd in-flight image still keeps the burst open.
         let active_pending_until = if msg_has_attachments {
-            // The media itself has now landed — consume the pending marker.
-            self.clear_pending_for(&key);
-            None
+            self.consume_pending_for(&key, msg.attachments.len(), now)
         } else {
             self.active_pending_until(&key, now)
         };
@@ -259,7 +297,9 @@ impl InboundCoalescer {
                 deadline: now,
                 total_attachments: 0,
                 has_real_text: false,
+                is_weixin,
             });
+            entry.is_weixin |= is_weixin;
 
             entry.total_attachments += msg.attachments.len();
             if msg_has_real_text {
@@ -276,22 +316,29 @@ impl InboundCoalescer {
                     text_burst_window
                 }
             } else if entry.has_real_text && entry.total_attachments > 0 {
-                // Both text and media are now present: keep a brief settle
-                // window in case a second image is right behind, then flush.
-                SETTLE_AFTER_TEXT_AND_MEDIA
+                if msg_has_attachments {
+                    // Text was already buffered and an image just landed: keep
+                    // waiting for a potential second image instead of truncating
+                    // to 700ms and splitting multi-image bursts.
+                    media_with_text_window
+                } else {
+                    // Trailing text landed after media: settle quickly unless
+                    // another media download is still flagged pending.
+                    SETTLE_AFTER_TEXT_AND_MEDIA
+                }
             } else if msg_has_attachments || msg_is_album {
-                SLIDE_AFTER_MEDIA_WINDOW
+                media_slide_window
             } else {
                 text_burst_window
             };
 
-            let hard_cap = entry.first_received + MAX_COALESCE_WAIT;
+            let hard_cap = entry.first_received + max_coalesce_wait_for_flag(entry.is_weixin);
             let mut target_deadline = (now + wait).min(hard_cap);
             if let Some(pending_until) = active_pending_until {
                 target_deadline = target_deadline.max(pending_until.min(hard_cap));
             }
-            // Never shorten an existing deadline unless both text & media just
-            // arrived and there is no active in-flight media download.
+            // Never shorten an existing deadline unless both text & media are
+            // present and no additional media download is flagged in flight.
             if entry.messages.len() == 1
                 || (entry.has_real_text
                     && entry.total_attachments > 0
@@ -349,7 +396,7 @@ impl InboundCoalescer {
             .map(|(_, entry)| (entry.first_received, entry.messages))
             .collect();
         self.pending_media.clear();
-        self.bot_wide_pending_until = None;
+        self.bot_wide_pending = None;
         drained.sort_by_key(|(first_received, _)| *first_received);
         drained
             .into_iter()
@@ -358,34 +405,60 @@ impl InboundCoalescer {
     }
 
     fn prune_expired_pending(&mut self, now: Instant) {
-        self.pending_media.retain(|_, until| *until > now);
-        if self.bot_wide_pending_until.is_some_and(|until| until <= now) {
-            self.bot_wide_pending_until = None;
+        self.pending_media
+            .retain(|_, state| state.until > now && state.remaining > 0);
+        if self
+            .bot_wide_pending
+            .is_some_and(|state| state.until <= now || state.remaining == 0)
+        {
+            self.bot_wide_pending = None;
         }
     }
 
-    fn clear_pending_for(&mut self, key: &CoalesceKey) {
-        self.pending_media.retain(|pending_key, _| {
-            !(pending_key.chat_id == key.chat_id
+    fn consume_pending_for(
+        &mut self,
+        key: &CoalesceKey,
+        landed_attachments: usize,
+        now: Instant,
+    ) -> Option<Instant> {
+        let decrement = landed_attachments.max(1);
+        self.pending_media.retain(|pending_key, state| {
+            let matches = pending_key.chat_id == key.chat_id
                 && pending_key.sender_id == key.sender_id
-                && pending_key.is_group.is_none_or(|g| g == key.is_group))
+                && pending_key.is_group.is_none_or(|g| g == key.is_group);
+            if matches {
+                state.remaining = state.remaining.saturating_sub(decrement);
+            }
+            state.until > now && state.remaining > 0
         });
-        self.bot_wide_pending_until = None;
+        if let Some(mut state) = self.bot_wide_pending {
+            state.remaining = state.remaining.saturating_sub(decrement);
+            self.bot_wide_pending = if state.until > now && state.remaining > 0 {
+                Some(state)
+            } else {
+                None
+            };
+        }
+        self.active_pending_until(key, now)
     }
 
     fn active_pending_until(&self, key: &CoalesceKey, now: Instant) -> Option<Instant> {
         let scoped = self
             .pending_media
             .iter()
-            .filter(|(pending_key, until)| {
-                **until > now
+            .filter(|(pending_key, state)| {
+                state.until > now
+                    && state.remaining > 0
                     && pending_key.chat_id == key.chat_id
                     && pending_key.sender_id == key.sender_id
                     && pending_key.is_group.is_none_or(|g| g == key.is_group)
             })
-            .map(|(_, until)| *until)
+            .map(|(_, state)| state.until)
             .max();
-        let bot_wide = self.bot_wide_pending_until.filter(|until| *until > now);
+        let bot_wide = self
+            .bot_wide_pending
+            .filter(|state| state.until > now && state.remaining > 0)
+            .map(|state| state.until);
         match (scoped, bot_wide) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (Some(a), None) => Some(a),
@@ -408,6 +481,30 @@ fn base_media_followup_window(platform: &ImPlatform) -> Duration {
         WEIXIN_MEDIA_FOLLOWUP_WINDOW
     } else {
         MEDIA_FOLLOWUP_WINDOW
+    }
+}
+
+fn settle_after_media_with_text(platform: &ImPlatform) -> Duration {
+    if is_weixin_platform(platform) {
+        WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT
+    } else {
+        SLIDE_AFTER_MEDIA_WINDOW
+    }
+}
+
+fn slide_after_media_window(platform: &ImPlatform) -> Duration {
+    if is_weixin_platform(platform) {
+        WEIXIN_MEDIA_FOLLOWUP_WINDOW
+    } else {
+        SLIDE_AFTER_MEDIA_WINDOW
+    }
+}
+
+fn max_coalesce_wait_for_flag(is_weixin: bool) -> Duration {
+    if is_weixin {
+        WEIXIN_MAX_COALESCE_WAIT
+    } else {
+        MAX_COALESCE_WAIT
     }
 }
 
@@ -850,8 +947,11 @@ mod tests {
         );
         assert!(coalescer.push(img_msg, t_img).is_none());
 
-        // Short settle window (700ms) flushes the combined batch
-        let batches = coalescer.drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA);
+        // Waits WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT in case a 2nd image follows
+        assert!(coalescer
+            .drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA)
+            .is_empty());
+        let batches = coalescer.drain_expired(t_img + WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT);
         assert_eq!(batches.len(), 1);
         let batch = &batches[0];
         assert_eq!(batch.primary.text, "帮我看下这张截图里的问题");
@@ -921,7 +1021,7 @@ mod tests {
         );
         assert!(coalescer.push(text_msg, t0).is_none());
 
-        // Still buffered at t=3300ms (within WEIXIN_TEXT_BURST_WINDOW = 4200ms)
+        // Still buffered at t=3300ms (within WEIXIN_TEXT_BURST_WINDOW = 6500ms)
         assert!(coalescer
             .drain_expired(t0 + Duration::from_millis(3300))
             .is_empty());
@@ -939,8 +1039,12 @@ mod tests {
         );
         assert!(coalescer.push(img_msg, t_img).is_none());
 
-        // Once both text & image are present, flushes quickly after 700ms settle
-        let batches = coalescer.drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA);
+        // Once text + image 1 are present, keeps WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT
+        // open so a second serially uploaded image is not split into another turn.
+        assert!(coalescer
+            .drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA)
+            .is_empty());
+        let batches = coalescer.drain_expired(t_img + WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT);
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].primary.text, "看下这张图");
         assert_eq!(batches[0].primary.attachments.len(), 1);
@@ -1083,7 +1187,11 @@ mod tests {
         );
         let t_img = t0 + Duration::from_millis(3200);
         assert!(coalescer.push(img, t_img).is_none());
-        let batches = coalescer.drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA);
+        // Keeps SLIDE_AFTER_MEDIA_WINDOW open so a second image in the burst can land
+        assert!(coalescer
+            .drain_expired(t_img + SETTLE_AFTER_TEXT_AND_MEDIA)
+            .is_empty());
+        let batches = coalescer.drain_expired(t_img + SLIDE_AFTER_MEDIA_WINDOW);
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].primary.text, "分析这张图");
         assert_eq!(batches[0].primary.attachments.len(), 1);
@@ -1241,7 +1349,9 @@ mod tests {
         );
         coalescer.push(literal, t0);
         coalescer.push(follow, t0 + Duration::from_millis(200));
-        let batches = coalescer.drain_expired(t0 + Duration::from_secs(5));
+        let batches = coalescer.drain_expired(
+            t0 + Duration::from_millis(200) + WEIXIN_TEXT_BURST_WINDOW,
+        );
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].primary.text, "[图片]\n帮我把上面这个字样去掉");
     }
@@ -1322,6 +1432,7 @@ mod tests {
                 chat_id: None,
                 sender_id: None,
                 ttl: Duration::from_secs(6),
+                count: 1,
             },
             t0 + Duration::from_millis(1000),
         );
@@ -1433,5 +1544,130 @@ mod tests {
         assert_eq!(drained[0].text, "bob text");
         assert_eq!(drained[1].text, "bob after window");
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn weixin_text_plus_two_serially_uploaded_images_coalesce_into_single_turn() {
+        let mut coalescer = InboundCoalescer::new();
+        let t0 = Instant::now();
+
+        // Exact reproduction of real WeChat multi-image burst timing:
+        // text at t=0, image 1 at t=5.8s, image 2 at t=11.3s.
+        let text_msg = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-text",
+            "帮我看下这两张截图",
+            0,
+            Some("req-text"),
+        );
+        assert!(coalescer.push(text_msg, t0).is_none());
+
+        // Still buffered at t=5.8s (within WEIXIN_TEXT_BURST_WINDOW = 6500ms)
+        let t_img1 = t0 + Duration::from_millis(5835);
+        assert!(coalescer.drain_expired(t_img1).is_empty());
+        let img1 = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-img-1",
+            "[图片]",
+            1,
+            Some("req-img-1"),
+        );
+        assert!(coalescer.push(img1, t_img1).is_none());
+
+        // Image 2 lands 5.47s after image 1 (t=11.3s > 10s non-WeChat cap)
+        let t_img2 = t_img1 + Duration::from_millis(5469);
+        assert!(coalescer.drain_expired(t_img2).is_empty());
+        let img2 = make_msg(
+            ImPlatform::OpenClaw("openclaw-weixin".into()),
+            ImSourceType::Private,
+            "wx-user-1",
+            "wx-user-1",
+            "wx-img-2",
+            "[图片]",
+            1,
+            Some("req-img-2"),
+        );
+        assert!(coalescer.push(img2, t_img2).is_none());
+
+        let batches = coalescer.drain_expired(t_img2 + WEIXIN_SETTLE_AFTER_MEDIA_WITH_TEXT);
+        assert_eq!(batches.len(), 1);
+        let batch = &batches[0];
+        assert_eq!(batch.primary.text, "帮我看下这两张截图");
+        assert_eq!(batch.primary.attachments.len(), 2);
+        assert_eq!(batch.primary.request_id, "req-img-2");
+        assert_eq!(batch.absorbed.len(), 2);
+        assert_eq!(batch.absorbed[0].request_id, "req-text");
+        assert_eq!(batch.absorbed[1].request_id, "req-img-1");
+        assert_eq!(batch.primary.source_metadata.parts.len(), 3);
+    }
+
+    #[test]
+    fn multi_image_media_pending_count_preserves_window_for_second_image() {
+        let mut coalescer = InboundCoalescer::new();
+        let t0 = Instant::now();
+
+        let text_msg = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Private,
+            "chat-multi",
+            "ou-multi",
+            "m-text",
+            "对比两张图",
+            0,
+            None,
+        );
+        assert!(coalescer.push(text_msg, t0).is_none());
+
+        // Two images are downloading concurrently (count = 2)
+        let t_pending = t0 + Duration::from_millis(300);
+        coalescer.note_media_pending(
+            InboundMediaPending::scoped_with_count(
+                ImSourceType::Private,
+                "chat-multi",
+                "ou-multi",
+                2,
+            ),
+            t_pending,
+        );
+
+        // Image 1 lands at t=1.2s — remaining count drops 2 -> 1 so pending stays active
+        let t_img1 = t0 + Duration::from_millis(1200);
+        let img1 = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Private,
+            "chat-multi",
+            "ou-multi",
+            "m-img1",
+            "",
+            1,
+            None,
+        );
+        assert!(coalescer.push(img1, t_img1).is_none());
+
+        // Still buffered past SLIDE_AFTER_MEDIA_WINDOW because image 2 is still pending
+        let t_img2 = t0 + Duration::from_millis(4500);
+        assert!(coalescer.drain_expired(t_img2).is_empty());
+        let img2 = make_msg(
+            ImPlatform::Feishu,
+            ImSourceType::Private,
+            "chat-multi",
+            "ou-multi",
+            "m-img2",
+            "",
+            1,
+            None,
+        );
+        assert!(coalescer.push(img2, t_img2).is_none());
+
+        let batches = coalescer.drain_expired(t_img2 + SLIDE_AFTER_MEDIA_WINDOW);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].primary.text, "对比两张图");
+        assert_eq!(batches[0].primary.attachments.len(), 2);
     }
 }
