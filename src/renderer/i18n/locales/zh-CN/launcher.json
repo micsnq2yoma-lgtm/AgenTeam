@@ -213,7 +213,7 @@
         "permissionPlan": "规划",
         "permissionAsk": "询问",
         "permissionAuto": "自动",
-        "permissionFullAccess": "自主",
+        "permissionFullAccess": "完全自主",
         "identityTextareaAria": "{{name}}的岗位职责",
         "leadFallback": "团队负责人",
         "imSectionTitle": "聊天机器人",

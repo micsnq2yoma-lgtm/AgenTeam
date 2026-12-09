@@ -349,7 +349,9 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '负责人', 'en-US': 'Lead' },
         avatarBadge: { 'zh-CN': '负', 'en-US': 'L' },
         defaultEffort: 'medium',
-        defaultPermission: 'auto',
+        // New teams default to full autonomy (完全自主) — the user can still
+        // tighten each member before creating the team.
+        defaultPermission: 'full_access',
         imDefaultReceiver: true,
         identityPrompt: {
           'zh-CN': PROJECT_LEAD_IDENTITY_ZH,
@@ -363,7 +365,7 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '执行智能体', 'en-US': 'Executor' },
         avatarBadge: { 'zh-CN': '员', 'en-US': 'E' },
         defaultEffort: 'medium',
-        defaultPermission: 'auto',
+        defaultPermission: 'full_access',
         identityPrompt: {
           'zh-CN': PROJECT_EXECUTOR_IDENTITY_ZH,
           'en-US': PROJECT_EXECUTOR_IDENTITY_EN,
@@ -401,7 +403,7 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '负责人', 'en-US': 'Lead' },
         avatarBadge: { 'zh-CN': '负', 'en-US': 'L' },
         defaultEffort: 'medium',
-        defaultPermission: 'plan',
+        defaultPermission: 'full_access',
         imDefaultReceiver: true,
         identityPrompt: {
           'zh-CN': ADVISORY_LEAD_IDENTITY_ZH,
@@ -415,7 +417,7 @@ export const BUILTIN_TEAM_TEMPLATES: readonly BuiltinTeamTemplate[] = [
         roleTitle: { 'zh-CN': '顾问专家', 'en-US': 'Advisor' },
         avatarBadge: { 'zh-CN': '顾', 'en-US': 'A' },
         defaultEffort: 'high',
-        defaultPermission: 'plan',
+        defaultPermission: 'full_access',
         identityPrompt: {
           'zh-CN': ADVISORY_EXPERT_IDENTITY_ZH,
           'en-US': ADVISORY_EXPERT_IDENTITY_EN,

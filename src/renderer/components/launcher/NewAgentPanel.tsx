@@ -755,8 +755,11 @@ export default memo(function NewAgentPanel({ onClose, onCreated }: NewAgentPanel
         displayName,
         icon: teamDraft.icon || undefined,
         ...(assistant
-          ? { templateId: assistant.id, templateSource: 'builtin' as const, agentDefaults: assistant.agentDefaults }
+          ? { templateId: assistant.id, templateSource: 'builtin' as const }
           : {}),
+        // Blank/custom teams create their first Agent with full autonomy
+        // (完全自主) instead of inheriting a possibly narrower global default.
+        agentDefaults: { ...(assistant?.agentDefaults ?? {}), permissionMode: 'fullAgency' },
         onExisting: 'reject',
       });
       track('workspace_create', { source: 'team', location: teamDraft.location, assistant: true });

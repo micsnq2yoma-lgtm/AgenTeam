@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig, Project, Provider } from '@/config/types';
 import { ProjectAlreadyExistsError } from '@/config/services/projectService';
 import { i18n } from '@/i18n';
+import { ANTIGRAVITY_FULL_ACCESS } from '../../../shared/types/runtime';
 
 const mocks = vi.hoisted(() => ({
   config: { agents: [], defaultProviderId: 'anthropic' } as unknown as AppConfig,
@@ -309,6 +310,9 @@ describe('NewAgentPanel new team', () => {
       onExisting: 'reject',
     });
     expect(options.agentDefaults?.heartbeat?.enabled).toBe(true);
+    // Blank/custom teams start fully autonomous instead of inheriting a
+    // possibly narrower global default.
+    expect(options.agentDefaults?.permissionMode).toBe('fullAgency');
     expect(mocks.track).toHaveBeenCalledWith('workspace_create', { source: 'team', location: 'default', assistant: true });
     expect(onClose).toHaveBeenCalled();
   });
@@ -614,6 +618,12 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(document.querySelector('[data-template-member-model-trigger="project-lead"]')).toHaveTextContent('Gemini 3 Pro');
     expect(document.querySelector('[data-template-member-effort-badge="project-lead"]')).toHaveTextContent('高');
 
+    // Every template member starts at full autonomy (完全自主).
+    expect(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }))
+      .toHaveTextContent(tl('newAgentPanel.agenteamTemplates.config.permissionFullAccess'));
+    expect(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '智能体一号' }) }))
+      .toHaveTextContent(tl('newAgentPanel.agenteamTemplates.config.permissionFullAccess'));
+
     fireEvent.click(screen.getByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionAria', { name: '项目负责人' }) }));
     fireEvent.click(await screen.findByRole('button', { name: tl('newAgentPanel.agenteamTemplates.config.permissionFullAccess') }));
 
@@ -689,16 +699,18 @@ describe('NewAgentPanel AgenTeam templates', () => {
       permissionMode: 'fullAgency',
       activeSessionId: 'sess-1',
     });
+    // Template defaults and the "+ 添加智能体" row both start fully autonomous.
     expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
       teamAgentId: 'agent-new',
       name: '智能体一号',
       roleTitle: '执行智能体',
-      permissionMode: 'auto',
+      permissionMode: 'fullAgency',
     });
     expect(mocks.createEmployee.mock.calls[2][0]).toMatchObject({
       teamAgentId: 'agent-new',
       name: '智能体二号',
       roleTitle: '执行智能体',
+      permissionMode: 'fullAgency',
     });
 
     // Verified L2 IDENTITY.md written under employees/<id>/IDENTITY.md (never .claude/rules/).
@@ -756,11 +768,11 @@ describe('NewAgentPanel AgenTeam templates', () => {
     expect(wizard).toHaveAttribute('data-initial-tab', 'agent');
     expect(mocks.createEmployee.mock.calls[0][0]).toMatchObject({
       name: '顾问团队负责人',
-      permissionMode: 'plan',
+      permissionMode: 'fullAgency',
     });
     expect(mocks.createEmployee.mock.calls[1][0]).toMatchObject({
       name: '资深顾问',
-      permissionMode: 'plan',
+      permissionMode: 'fullAgency',
       defaultTarget: expect.objectContaining({ reasoningEffort: 'high' }),
     });
   });
@@ -825,7 +837,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
         source: 'system-cli',
         model: 'gemini-4-neon',
         reasoningEffort: 'medium',
-        permissionMode: 'auto',
+        permissionMode: ANTIGRAVITY_FULL_ACCESS,
       },
     });
     expect(mocks.createEmployee.mock.calls[0][0]).toEqual({
@@ -838,7 +850,7 @@ describe('NewAgentPanel AgenTeam templates', () => {
         model: 'gemini-4-neon',
         reasoningEffort: 'medium',
       },
-      permissionMode: 'auto',
+      permissionMode: 'fullAgency',
       activeSessionId: 'sess-1',
     });
   });

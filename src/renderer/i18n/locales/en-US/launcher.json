@@ -213,7 +213,7 @@
         "permissionPlan": "Plan",
         "permissionAsk": "Ask",
         "permissionAuto": "Auto",
-        "permissionFullAccess": "Full",
+        "permissionFullAccess": "Full Auto",
         "identityTextareaAria": "Role responsibilities for {{name}}",
         "leadFallback": "Team Lead",
         "imSectionTitle": "Chatbots",

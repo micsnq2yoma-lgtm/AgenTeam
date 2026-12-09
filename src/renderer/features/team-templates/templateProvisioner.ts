@@ -437,7 +437,12 @@ export function buildTemplateTeamAgentDefaults(
     };
   }
 
-  return baseDefaults;
+  // No execution target picked yet: keep the builtin default but still honor
+  // the chosen permission tier so new teams start at full autonomy.
+  return {
+    ...baseDefaults,
+    permissionMode: runtimePermissionForTemplate(leadMember.permissionMode, 'builtin'),
+  };
 }
 
 export function buildEmployeeDefaultTarget(member: TemplateMemberDraft): EmployeeDefaultTarget | undefined {

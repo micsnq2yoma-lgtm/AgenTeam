@@ -66,23 +66,38 @@ describe('builtinTemplates', () => {
     expect(initial[0].imDefaultReceiver).toBe(true);
     expect(initial[0].removable).toBe(false);
     expect(initial[1].removable).toBe(false);
+    expect(initial.map((m) => m.permissionMode)).toEqual(['full_access', 'full_access']);
 
     const extra2 = createExtraDraftMember(execTpl, initial, defaults, 'zh-CN');
     expect(extra2.name).toBe('智能体二号');
     expect(extra2.removable).toBe(true);
     expect(extra2.providerId).toBe('anthropic');
     expect(extra2.model).toBe('claude-sonnet-4-5');
+    expect(extra2.permissionMode).toBe('full_access');
 
     const extra3 = createExtraDraftMember(execTpl, [...initial, extra2], defaults, 'zh-CN');
     expect(extra3.name).toBe('智能体三号');
+    expect(extra3.permissionMode).toBe('full_access');
 
     const advisoryTpl = getBuiltinTeamTemplate('advisory-team');
     const advInitial = createDraftMembersFromTemplate(advisoryTpl, defaults, 'zh-CN');
     expect(advInitial.map((m) => m.name)).toEqual(['顾问团队负责人', '资深顾问']);
-    expect(advInitial[0].permissionMode).toBe('plan');
+    expect(advInitial.map((m) => m.permissionMode)).toEqual(['full_access', 'full_access']);
     expect(advInitial[1].reasoningEffort).toBe('high');
     const advExtra = createExtraDraftMember(advisoryTpl, advInitial, defaults, 'zh-CN');
     expect(advExtra.name).toBe('资深顾问 2');
+    expect(advExtra.permissionMode).toBe('full_access');
+  });
+
+  it('seeds the team AgentConfig with full autonomy, including when no execution target is picked', () => {
+    for (const tpl of BUILTIN_TEAM_TEMPLATES) {
+      const [lead] = createDraftMembersFromTemplate(tpl, { runtime: 'builtin', providerId: 'anthropic', model: 'claude-sonnet-4-5' }, 'zh-CN');
+      expect(buildTemplateTeamAgentDefaults(undefined, lead)?.permissionMode).toBe('fullAgency');
+    }
+
+    // No runtime/provider/model selected yet: the built-in agent still starts fully autonomous.
+    const [plainLead] = createDraftMembersFromTemplate(getBuiltinTeamTemplate('project-execution'), {}, 'zh-CN');
+    expect(buildTemplateTeamAgentDefaults(undefined, plainLead)?.permissionMode).toBe('fullAgency');
   });
 
   it('maps 4-tier template permissions to persisted EmployeeRecord permissionMode values', () => {
