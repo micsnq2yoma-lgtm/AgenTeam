@@ -6,10 +6,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 当前阶段 | **阶段 B 收尾**：C1 已通过，只剩 D1（allowlist 恢复 `"AGENTS.md": 2`） |
-| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md) 末尾"第三轮复审"一节（**必读**） |
-| 你要做的 | 1. 修 D1：只把 `"AGENTS.md": 2` 加回 `scripts/myagents-allowlist.json`，单独提交。<br>2. 之后**等待**：`fix/session-visibility-policy` 合并到 main 后，Claude 会在这里通知你 rebase，再做侧栏入口、Tab 接线和阶段 C。 |
-| 停止点 | 推送 D1 后停下 |
+| 当前阶段 | **阶段 B 已通过**；等待"会话显示规则"分支的处理结果，再做侧栏入口、Tab 接线和阶段 C |
+| 最新审查意见 | [`reviews/stage-b.md`](./reviews/stage-b.md) 末尾"第四轮复审"一节 |
+| 你要做的 | **等待**。Claude 会在这里写明侧栏入口基于哪个分支来做。 |
+| 停止点 | 现在就是停止点 |
 | 用户已定 | 见第 1 节；另外用户已确认（2026-12-09）：会议 = `sessionKind: 'meeting'` 的特殊会话，新增 `SessionMetadata.sessionKind` / `meetingAssistantCursorMessageId`、消息 `meetingMeta`、`POST /api/meeting/ensure`（Global）与 `POST /api/meeting/send`（会议会话）、隐藏工作区 `~/.agenteam/system-workspaces/agent-meeting/`，以及平台按 @ 直接投递 |
 
 阶段报告放本目录（`stage-<x>.md`），Claude 的审查意见放 `reviews/stage-<x>.md`。本目录只用于协作，不进入 main。

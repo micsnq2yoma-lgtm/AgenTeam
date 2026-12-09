@@ -77,3 +77,11 @@
 
 ## 阶段 B 结论
 D1 修完后，阶段 B 视为通过。侧栏入口、Tab 接线（接上后 `lint:deps` 应恢复为基线 16 条）和阶段 C 桌面端验收，仍然等 `fix/session-visibility-policy` 合并到 main。
+
+---
+
+## 第四轮复审（@ 13f06449 + 2bd8968e）：D1 通过，阶段 B 通过
+
+`scripts/myagents-allowlist.json` 只加回了 `"AGENTS.md": 2`，其余保持 C1 后的状态。阶段 B 完成。
+
+用户决定：`fix/session-visibility-policy` **不做桌面端验收**。它的后续处理（rebase 到最新 main 后合并，或放弃）正在与用户确认；确认后 Claude 会更新本文件第一节，告诉你侧栏入口和 Tab 接线基于哪个分支来做。
