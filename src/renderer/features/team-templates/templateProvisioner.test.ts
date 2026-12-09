@@ -290,4 +290,66 @@ describe('templateProvisioner', () => {
     expect(session.id).toBe('real-sess-1');
     expect(session.title).toBe('Codex 专家');
   });
+
+  it('preserves full reasoning effort tiers (max / xhigh / default) in agent defaults and employee target', async () => {
+    const { buildEmployeeDefaultTarget, buildTemplateTeamAgentDefaults } = await import('./templateProvisioner');
+    const baseMember = {
+      localId: 'm1',
+      roleKind: 'lead' as const,
+      name: '负责人',
+      roleTitle: '负责人',
+      avatarBadge: '负',
+      imDefaultReceiver: true,
+      removable: false,
+      permissionMode: 'auto' as const,
+      identityPrompt: '',
+    };
+
+    expect(
+      buildEmployeeDefaultTarget({
+        ...baseMember,
+        runtime: 'builtin',
+        providerId: 'deepseek',
+        model: 'deepseek-flash',
+        reasoningEffort: 'max',
+      }),
+    ).toEqual({
+      runtime: 'builtin',
+      providerId: 'deepseek',
+      model: 'deepseek-flash',
+      reasoningEffort: 'max',
+    });
+
+    expect(
+      buildEmployeeDefaultTarget({
+        ...baseMember,
+        runtime: 'codex',
+        providerId: 'system-codex-cli',
+        model: 'gpt-5.3-codex',
+        reasoningEffort: 'xhigh',
+      }),
+    ).toEqual({
+      runtime: 'codex',
+      providerId: 'system-codex-cli',
+      model: 'gpt-5.3-codex',
+      reasoningEffort: 'xhigh',
+    });
+
+    expect(
+      buildTemplateTeamAgentDefaults(undefined, {
+        ...baseMember,
+        runtime: 'claude-code',
+        providerId: 'claude-code-cli',
+        model: 'claude-sonnet-4-6',
+        reasoningEffort: 'default',
+      }),
+    ).toMatchObject({
+      runtime: 'claude-code',
+      runtimeConfig: {
+        source: 'system-cli',
+        model: 'claude-sonnet-4-6',
+        reasoningEffort: 'default',
+      },
+    });
+  });
 });

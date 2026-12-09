@@ -247,10 +247,31 @@ describe('TeamEmployeesTab', () => {
       activeSessionId: 'sess-created-2',
     }));
 
-    // Verify Codex CLI dynamic models are also selectable through the unified picker.
+    // Verify Codex CLI dynamic models are also selectable through the unified picker
+    // and expose real Codex effort choices (minimal..xhigh) instead of a hardcoded 3-tier list.
     fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    fireEvent.change(screen.getByLabelText('智能体名称'), { target: { value: 'Codex 专家' } });
     fireEvent.click(document.querySelector('[data-employee-model-trigger]')!);
     fireEvent.click(await screen.findByRole('button', { name: 'Codex CLI' }));
-    expect(await screen.findByRole('button', { name: /GPT-5\.3-Codex/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /GPT-5\.3-Codex/ }));
+    const codexEffortGroup = await screen.findByRole('group', { name: String(i18n.t('chat:input.reasoningEffort')) });
+    const codexEffortLevels = Array.from(within(codexEffortGroup).getAllByRole('button')).map((btn) =>
+      btn.getAttribute('data-effort'),
+    );
+    expect(codexEffortLevels).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+    fireEvent.click(within(codexEffortGroup).getByRole('button', { name: /超高/ }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(mocks.createEmployee).toHaveBeenCalledWith({
+      teamAgentId: 'team-agent-1',
+      name: 'Codex 专家',
+      defaultTarget: {
+        runtime: 'codex',
+        providerId: 'codex-cli',
+        model: 'gpt-5.3-codex',
+        reasoningEffort: 'xhigh',
+      },
+      activeSessionId: 'sess-created-2',
+    }));
   });
 });
