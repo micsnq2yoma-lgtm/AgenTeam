@@ -1,6 +1,6 @@
 [package]
 name = "agenteam-desktop"
-version = "0.8.5"
+version = "0.8.6"
 description = "AgenTeam — Focus Your Attention on Valuable Things."
 authors = ["AgenTeam contributors"]
 license = "AGPL-3.0-only"
