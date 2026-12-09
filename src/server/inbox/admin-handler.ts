@@ -30,6 +30,8 @@ export interface AdminInboxRequest {
   prompt: string;
   /** Whether to push target's turn output back to caller (default true) */
   replyBack: boolean;
+  /** Optional caller-allocated message/event ID for correlation (e.g. Agent Meeting). */
+  messageId?: string;
 }
 
 /// Response shape — used by CLI for success/error display + exit code
@@ -86,6 +88,7 @@ async function buildRequestMessage(
   prompt: string,
   replyBack: boolean,
   sourceKind: InboxSourceKind,
+  preallocatedMessageId?: string,
 ): Promise<PendingInboxMessage> {
   // sanitize at construction; recipients will receive only sanitized form
   const fromLabel =
@@ -93,7 +96,7 @@ async function buildRequestMessage(
       ? 'External CLI'
       : await deriveCallerInboxLabel(callerSessionId, callerMeta);
 
-  const messageId = randomUUID();
+  const messageId = preallocatedMessageId?.trim() || randomUUID();
   const createdAt = new Date().toISOString();
 
   return {
@@ -201,6 +204,7 @@ export async function handleAdminInbox(
     body.prompt,
     sourceKind === 'external-cli' ? false : body.replyBack !== false,
     sourceKind,
+    body.messageId,
   );
 
   // Resolve target workspace_path for dead-session resume

@@ -405,7 +405,9 @@ impl SessionIndexState {
                 continue;
             }
 
-            if !crate::session_visibility::is_history_visible_session(session, &sessions_dir) {
+            if !crate::session_visibility::is_history_visible_session(session, &sessions_dir)
+                || crate::session_visibility::is_meeting_session(session)
+            {
                 writer.delete_term(Term::from_field_text(self.fields.session_id, session_id));
                 self.drop_session_offset(session_id);
                 changed = true;
@@ -623,6 +625,7 @@ impl SessionIndexState {
         let format = session_transcript::session_format(target.data_dir, session_id, meta)?;
         if !meta.is_some_and(|m| {
             crate::session_visibility::is_history_visible_session(m, target.sessions_dir)
+                && !crate::session_visibility::is_meeting_session(m)
         }) {
             return self.delete_into(writer, cursors, session_id);
         }
@@ -1310,7 +1313,9 @@ fn index_single_session(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or("Missing session id")?;
-    if !crate::session_visibility::is_history_visible_session(session_meta, sessions_dir) {
+    if !crate::session_visibility::is_history_visible_session(session_meta, sessions_dir)
+        || crate::session_visibility::is_meeting_session(session_meta)
+    {
         writer.delete_term(Term::from_field_text(f.session_id, session_id));
         return Ok(());
     }

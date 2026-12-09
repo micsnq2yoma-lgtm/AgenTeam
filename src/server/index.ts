@@ -11703,6 +11703,64 @@ description: >
         }
       }
 
+      // POST /api/meeting/ensure — Global endpoint: find or idempotently create
+      // the resident Agent Meeting session (`sessionKind: 'meeting'`).
+      if (pathname === '/api/meeting/ensure' && request.method === 'POST') {
+        try {
+          const { ensureMeetingSession } = await import('./meeting/ensure');
+          const result = await ensureMeetingSession();
+          return jsonResponse(result, 200);
+        } catch (error) {
+          console.error('[meeting/ensure] Error:', error);
+          return jsonResponse(
+            {
+              error: error instanceof Error ? error.message : String(error),
+            },
+            500,
+          );
+        }
+      }
+
+      // POST /api/meeting/send — Meeting Session endpoint: record user message,
+      // fan out `@` dispatches via Session Inbox, and optionally trigger Meeting Assistant.
+      if (pathname === '/api/meeting/send' && request.method === 'POST') {
+        try {
+          const body = (await request.json().catch(() => null)) as
+            | import('../shared/types/meeting').MeetingSendRequest
+            | null;
+          if (!body || typeof body !== 'object') {
+            return jsonResponse(
+              {
+                ok: false,
+                dispatches: [],
+                assistantTriggered: false,
+                code: 'invalid_args',
+                error: 'invalid request body',
+              },
+              400,
+            );
+          }
+          const { handleMeetingSend } = await import('./meeting/orchestrator');
+          const sessionId = getRuntimeSessionIdForRequest();
+          const result = await handleMeetingSend(sessionId, body, {
+            getEngine: () => getSessionEngine(),
+          });
+          return jsonResponse(result.response, result.status);
+        } catch (error) {
+          console.error('[meeting/send] Error:', error);
+          return jsonResponse(
+            {
+              ok: false,
+              dispatches: [],
+              assistantTriggered: false,
+              code: 'meeting_send_failed',
+              error: error instanceof Error ? error.message : String(error),
+            },
+            500,
+          );
+        }
+      }
+
       // POST /api/inbox/drain — Internal endpoint: Rust pushes
       // PendingInboxMessage[] here after queuing in target sidecar's vec.
       // We unwrap, format the prompt, and enqueue via the appropriate runtime.
@@ -11716,6 +11774,19 @@ description: >
               { accepted: false, reason: 'invalid body' },
               400,
             );
+          }
+          // Single interception point for Agent Meeting sessions (A2):
+          // meeting sessions handle send.result / reject send.request without
+          // ever calling engine.enqueueInboxMessage (never wake assistant).
+          const drainSessionId = getRuntimeSessionIdForRequest();
+          const drainSessionMeta = getSessionMetadata(drainSessionId);
+          if (drainSessionMeta?.sessionKind === 'meeting') {
+            const { handleMeetingInboxDrain } = await import('./meeting/inbox-receiver');
+            const meetingResult = await handleMeetingInboxDrain(
+              drainSessionId,
+              body.messages as import('./inbox/types').PendingInboxMessage[],
+            );
+            return jsonResponse(meetingResult, meetingResult.accepted ? 200 : 409);
           }
           const { handleInboxDrain } = await import('./inbox/drain-handler');
           // PRD 0.2.18 cross-review fix (CC): workspacePath comes from THIS

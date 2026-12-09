@@ -69,6 +69,10 @@ export interface SessionMetadata {
   cronTaskId?: string;
   /** Associated ISS-005 Employee ID owning this session (used for isolated L2 persona injection). */
   employeeId?: string;
+  /** Special product session kind (e.g. 'meeting' for Agent Meeting group chat). */
+  sessionKind?: import('../../shared/types/meeting').MeetingSessionKind;
+  /** Last meeting transcript message ID already synced into the meeting assistant's context. */
+  meetingAssistantCursorMessageId?: string;
   /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
   /** Legacy channel/source metadata; use `origin` for product/statistics origin. */

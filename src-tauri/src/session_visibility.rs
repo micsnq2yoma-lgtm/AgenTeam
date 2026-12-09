@@ -31,6 +31,14 @@ pub fn is_system_maintenance_session(session: &Value) -> bool {
         .is_some_and(|kind| SYSTEM_MAINTENANCE_SESSION_KINDS.contains(&kind))
 }
 
+pub fn is_meeting_session(session: &Value) -> bool {
+    session
+        .get("sessionKind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|kind| kind == "meeting")
+}
+
 pub fn is_legacy_pre_query_managed_codex_draft(session: &Value, sessions_dir: &Path) -> bool {
     // Versioned births have an explicit lifecycle; lagging transcript statistics
     // cannot make them legacy pre-query drafts.
@@ -403,5 +411,12 @@ mod tests {
             );
         }
         assert!(!session_born_on_desktop_from_json("desk", "not json"));
+    }
+
+    #[test]
+    fn detects_meeting_session_kind() {
+        assert!(is_meeting_session(&json!({ "id": "m1", "sessionKind": "meeting" })));
+        assert!(!is_meeting_session(&json!({ "id": "s1" })));
+        assert!(!is_meeting_session(&json!({ "id": "s2", "sessionKind": "employee" })));
     }
 }

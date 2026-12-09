@@ -67,6 +67,7 @@ export interface RawMentionSession {
   cronTaskId?: string;
   source?: string;
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
+  sessionKind?: string;
 }
 
 const SESSION_PICKER_LIMIT = 200;
@@ -96,6 +97,7 @@ export function isAutomationMentionSession(session: {
   cronTaskId?: string;
   source?: string;
   systemMaintenanceKind?: SystemMaintenanceSessionKind;
+  sessionKind?: string;
 }): boolean {
   if (isSystemMaintenanceSession(session)) return true;
   if (
@@ -163,6 +165,7 @@ function buildFilteredSessionPicks(
   const picks: TeamAgentMentionPick[] = [];
   for (const session of sessions) {
     if (session.id === currentSessionId || !session.title.trim()) continue;
+    if (session.sessionKind === 'meeting') continue;
     if (isAutomationMentionSession(session)) continue;
     const sameWorkspace =
       !!workspace && workspacePathsEqual(session.agentDir, workspace);

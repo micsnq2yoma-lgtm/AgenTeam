@@ -1,0 +1,572 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  createTranscriptProjection,
+  type TranscriptOperation,
+} from '../../shared/sessionTranscript';
+import { TranscriptWriter } from '../session-transcript/writer';
+import type { SessionMetadata } from '../types/session';
+import type { PendingInboxMessage } from '../inbox/types';
+import {
+  handleMeetingInboxDrain,
+  type ActiveMeetingTranscript,
+} from './inbox-receiver';
+import { handleMeetingSend } from './orchestrator';
+
+function createInMemoryTranscript(sessionId = 'meeting-1'): {
+  transcript: ActiveMeetingTranscript;
+  observedRevisions: number[];
+  observedOps: TranscriptOperation[];
+} {
+  const observedRevisions: number[] = [];
+  const observedOps: TranscriptOperation[] = [];
+  const writer = new TranscriptWriter({
+    sessionId,
+    generation: 'gen-1',
+    revision: 0,
+    projection: createTranscriptProjection(),
+    storage: {
+      append: async () => undefined,
+      replace: async (expected) => expected,
+    },
+  });
+  writer.subscribeOperations((op) => {
+    observedRevisions.push(writer.status.liveRevision);
+    observedOps.push(op);
+  });
+  const transcript = {
+    sessionId,
+    writer,
+    patchMetadata: () => undefined,
+  } as unknown as ActiveMeetingTranscript;
+  return { transcript, observedRevisions, observedOps };
+}
+
+function makeMeetingMeta(overrides: Partial<SessionMetadata> = {}): SessionMetadata {
+  return {
+    id: 'meeting-1',
+    transcriptFormat: 2,
+    agentDir: '/tmp/system-workspaces/agent-meeting',
+    title: '智能体会议',
+    createdAt: '2026-12-09T09:00:00Z',
+    lastActiveAt: '2026-12-09T09:00:00Z',
+    sessionKind: 'meeting',
+    ...overrides,
+  };
+}
+
+function makeTargetMeta(id: string, agentDir = '/tmp/team-a'): SessionMetadata {
+  return {
+    id,
+    transcriptFormat: 2,
+    agentDir,
+    title: id,
+    createdAt: '2026-12-09T09:00:00Z',
+    lastActiveAt: '2026-12-09T09:00:00Z',
+  };
+}
+
+describe('Agent Meeting orchestrator & inbox receiver (A1-A6)', () => {
+  it('records message without mentions and triggers neither inbox nor assistant', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const sendInbox = vi.fn();
+    const sendDesktopMessage = vi.fn();
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-plain-1',
+        text: '今天先记录一下会议纪要',
+        mentions: [],
+      },
+      {
+        getSessionMeta: (id) => (id === 'meeting-1' ? makeMeetingMeta() : null),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: async () => ({ agentProjections: [] } as never),
+        sendInbox,
+        getEngine: () => ({ sendDesktopMessage }),
+      },
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.response.ok).toBe(true);
+    expect(result.response.dispatches).toEqual([]);
+    expect(result.response.assistantTriggered).toBe(false);
+    expect(sendInbox).not.toHaveBeenCalled();
+    expect(sendDesktopMessage).not.toHaveBeenCalled();
+    expect(transcript.writer.projection.messages.size).toBe(1);
+  });
+
+  it('deduplicates replayed clientRequestId and overlapping @所有人 + @leader (A6)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    const sendInbox = vi.fn(async (_caller, req) => ({
+      status: 200,
+      response: { delivered: true, messageId: req.messageId, replyBack: true },
+    }));
+    const employees = [
+      {
+        id: 'emp-lead-1',
+        teamAgentId: 'team-1',
+        name: '研发负责人',
+        roleTitle: '项目负责人',
+        activeSessionId: 'sess-lead-1',
+        archivedSessionIds: [],
+        createdAt: '2026-12-09T08:00:00Z',
+        updatedAt: '2026-12-09T08:00:00Z',
+      },
+    ];
+    const deps = {
+      getSessionMeta: (id: string) =>
+        id === 'meeting-1' ? makeMeetingMeta() : id === 'sess-lead-1' ? makeTargetMeta(id) : null,
+      getTranscript: async () => transcript,
+      listAllEmployees: () => employees,
+      resolveEmployeeTarget: (empId: string) =>
+        empId === 'emp-lead-1'
+          ? { ok: true as const, employee: employees[0]!, activeSessionId: 'sess-lead-1' }
+          : { ok: false as const, code: 'employee_not_found' as const, error: 'not found' },
+      resolveWorkspaceRegistry: async () =>
+        ({
+          agentProjections: [
+            { agentId: 'team-1', workspacePath: '/tmp/team-1', agent: { name: '研发团队' } },
+          ],
+        }) as never,
+      sendInbox,
+    };
+
+    const first = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-dedupe-1',
+        text: '@所有人 @研发负责人 评估一下接口',
+        mentions: [
+          { kind: 'all_leaders' },
+          { kind: 'employee', employeeId: 'emp-lead-1', displayName: '研发负责人' },
+        ],
+      },
+      deps,
+    );
+    const replay = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-dedupe-1',
+        text: '@所有人 @研发负责人 评估一下接口',
+        mentions: [
+          { kind: 'all_leaders' },
+          { kind: 'employee', employeeId: 'emp-lead-1', displayName: '研发负责人' },
+        ],
+      },
+      deps,
+    );
+
+    expect(first.response.dispatches).toHaveLength(1);
+    expect(replay.response.deduplicated).toBe(true);
+    expect(replay.response.messageId).toBe(first.response.messageId);
+    expect(sendInbox).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-resolves employee activeSessionId after turn reset and isolates target payload (A3)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    let currentActiveSession = 'sess-v1';
+    const capturedPrompts: string[] = [];
+    const sendInbox = vi.fn(async (_caller, req) => {
+      capturedPrompts.push(req.prompt);
+      return {
+        status: 200,
+        response: { delivered: true, messageId: req.messageId, replyBack: true },
+      };
+    });
+
+    const makeEmployee = () => ({
+      id: 'emp-1',
+      teamAgentId: 'team-1',
+      name: '智能体一号',
+      roleTitle: '开发',
+      activeSessionId: currentActiveSession,
+      archivedSessionIds: [],
+      createdAt: '2026-12-09T08:00:00Z',
+      updatedAt: '2026-12-09T08:00:00Z',
+    });
+
+    // Seed an existing reply from another agent in the meeting transcript.
+    transcript.writer.observe(
+      {
+        kind: 'message-create',
+        message: {
+          id: 'other-reply-1',
+          role: 'assistant',
+          content: '机密回复：来自其他智能体的观点',
+          timestamp: '2026-12-09T09:05:00Z',
+          meetingMeta: {
+            kind: 'agent-reply',
+            speakerType: 'employee',
+            speakerName: '其他智能体',
+            sourceSessionId: 'sess-other',
+            eventId: 'evt-other',
+            status: 'ok',
+          },
+        },
+      },
+      true,
+    );
+
+    // Employee resets to a new turn session.
+    currentActiveSession = 'sess-v2';
+
+    const result = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-reset-1',
+        text: '@智能体一号 检查构建状态',
+        mentions: [{ kind: 'employee', employeeId: 'emp-1', displayName: '智能体一号' }],
+      },
+      {
+        getSessionMeta: (id) =>
+          id === 'meeting-1' ? makeMeetingMeta() : id === 'sess-v2' ? makeTargetMeta(id) : null,
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [makeEmployee()],
+        resolveEmployeeTarget: () => ({
+          ok: true as const,
+          employee: makeEmployee(),
+          activeSessionId: currentActiveSession,
+        }),
+        resolveWorkspaceRegistry: async () => ({ agentProjections: [] } as never),
+        sendInbox,
+      },
+    );
+
+    expect(result.response.dispatches[0]?.targetSessionId).toBe('sess-v2');
+    expect(sendInbox).toHaveBeenCalledWith(
+      'meeting-1',
+      expect.objectContaining({ toSessionId: 'sess-v2', replyBack: true }),
+      'internal-session',
+    );
+    // Target payload must NOT contain other agents' replies.
+    expect(capturedPrompts[0]).toContain('@智能体一号 检查构建状态');
+    expect(capturedPrompts[0]).not.toContain('机密回复：来自其他智能体的观点');
+  });
+
+  it('handles all inbound drain event types without waking assistant (A2)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    transcript.writer.observe(
+      {
+        kind: 'message-create',
+        message: {
+          id: 'user-msg-1',
+          role: 'user',
+          content: '@前端负责人 汇报进度',
+          timestamp: '2026-12-09T09:10:00Z',
+          meetingMeta: {
+            kind: 'user-message',
+            clientRequestId: 'client-1',
+            dispatches: [
+              {
+                requestEventId: 'req-evt-1',
+                targetType: 'employee',
+                employeeId: 'emp-a',
+                teamAgentId: 'team-a',
+                teamName: '前端团队',
+                displayName: '前端负责人',
+                targetSessionId: 'sess-a',
+                status: 'queued',
+                updatedAt: '2026-12-09T09:10:00Z',
+              },
+            ],
+          },
+        },
+      },
+      true,
+    );
+
+    // 1. send.request must be explicitly rejected.
+    const sendReqMsg: PendingInboxMessage = {
+      messageId: 'ext-req-1',
+      sourceKind: 'internal-session',
+      fromSessionId: 'other-session',
+      fromLabel: '其他会话',
+      toSessionId: 'meeting-1',
+      text: '试探性派活',
+      replyBack: true,
+      timestampMs: Date.now(),
+      kind: 'request',
+      inReplyTo: null,
+      sessionEvent: {
+        version: 1,
+        type: 'send.request',
+        eventId: 'ext-req-1',
+        sourceKind: 'internal-session',
+        sourceSessionId: 'other-session',
+        sourceLabel: '其他会话',
+        targetSessionId: 'meeting-1',
+        sourceNotification: 'auto',
+        createdAt: '2026-12-09T09:11:00Z',
+        payload: '试探性派活',
+      },
+    };
+    const reqRes = await handleMeetingInboxDrain('meeting-1', [sendReqMsg], {
+      getTranscript: async () => transcript,
+    });
+    expect(reqRes.accepted).toBe(false);
+    expect(reqRes.reason).toContain('meeting_session_rejects_send_request');
+
+    // 2. Matching send.result records agent-reply and updates dispatch status to replied.
+    const matchedReply: PendingInboxMessage = {
+      messageId: 'res-evt-1',
+      fromSessionId: 'sess-a',
+      fromLabel: '前端负责人',
+      toSessionId: 'meeting-1',
+      text: '前端已完成 80%',
+      replyBack: false,
+      timestampMs: Date.now(),
+      kind: 'reply',
+      inReplyTo: null,
+      sessionEvent: {
+        version: 1,
+        type: 'send.result',
+        eventId: 'res-evt-1',
+        requestEventId: 'req-evt-1',
+        sourceSessionId: 'sess-a',
+        sourceLabel: '前端负责人',
+        targetSessionId: 'meeting-1',
+        status: 'ok',
+        terminalReason: 'completed',
+        createdAt: '2026-12-09T09:12:00Z',
+        payload: '前端已完成 80%',
+      },
+    };
+    const replyRes = await handleMeetingInboxDrain('meeting-1', [matchedReply], {
+      getTranscript: async () => transcript,
+    });
+    expect(replyRes.accepted).toBe(true);
+
+    // Duplicate delivery of the same eventId is idempotent.
+    const dupRes = await handleMeetingInboxDrain('meeting-1', [matchedReply], {
+      getTranscript: async () => transcript,
+    });
+    expect(dupRes.accepted).toBe(true);
+
+    // 3. Unmatched send.result is dropped cleanly without adding a message.
+    const unmatchedReply: PendingInboxMessage = {
+      ...matchedReply,
+      messageId: 'res-evt-orphan',
+      sessionEvent: {
+        ...matchedReply.sessionEvent!,
+        type: 'send.result',
+        eventId: 'res-evt-orphan',
+        requestEventId: 'non-existent-req',
+        sourceSessionId: 'sess-a',
+        targetSessionId: 'meeting-1',
+        status: 'ok',
+        payload: '孤立回投',
+      },
+    };
+    const unmatchedRes = await handleMeetingInboxDrain('meeting-1', [unmatchedReply], {
+      getTranscript: async () => transcript,
+    });
+    expect(unmatchedRes.accepted).toBe(true);
+
+    // 4. watch.completed event is dropped cleanly.
+    const watchMsg: PendingInboxMessage = {
+      messageId: 'watch-evt-1',
+      fromSessionId: 'sess-a',
+      fromLabel: '前端负责人',
+      toSessionId: 'meeting-1',
+      text: 'watched',
+      replyBack: false,
+      timestampMs: Date.now(),
+      kind: 'event',
+      inReplyTo: null,
+      sessionEvent: {
+        version: 1,
+        type: 'watch.completed',
+        eventId: 'watch-evt-1',
+        watchId: 'w-1',
+        sourceSessionId: 'sess-a',
+        targetSessionId: 'meeting-1',
+        targetStateAtRegistration: 'running',
+        finalState: 'idle',
+        createdAt: '2026-12-09T09:13:00Z',
+        latestResult: 'done',
+      },
+    };
+    const watchRes = await handleMeetingInboxDrain('meeting-1', [watchMsg], {
+      getTranscript: async () => transcript,
+    });
+    expect(watchRes.accepted).toBe(true);
+
+    const messages = Array.from(transcript.writer.projection.messages.values());
+    expect(messages).toHaveLength(2);
+    expect(messages[0]?.meetingMeta?.kind).toBe('user-message');
+    if (messages[0]?.meetingMeta?.kind === 'user-message') {
+      expect(messages[0].meetingMeta.dispatches[0]?.status).toBe('replied');
+    }
+    expect(messages[1]?.meetingMeta?.kind).toBe('agent-reply');
+    expect(messages[1]?.content).toBe('前端已完成 80%');
+  });
+
+  it('preserves streaming assistant integrity and contiguous SSE revisions during concurrent writes (A1)', async () => {
+    const { transcript, observedRevisions } = createInMemoryTranscript();
+
+    // Seed a user message awaiting a reply.
+    transcript.writer.observe(
+      {
+        kind: 'message-create',
+        message: {
+          id: 'u-1',
+          role: 'user',
+          content: '@A 进展？',
+          timestamp: '2026-12-09T09:20:00Z',
+          meetingMeta: {
+            kind: 'user-message',
+            clientRequestId: 'c-1',
+            dispatches: [
+              {
+                requestEventId: 'r-1',
+                targetType: 'employee',
+                employeeId: 'emp-a',
+                displayName: 'A',
+                targetSessionId: 'sess-a',
+                status: 'queued',
+                updatedAt: '2026-12-09T09:20:00Z',
+              },
+            ],
+          },
+        },
+      },
+      true,
+    );
+
+    // Assistant starts streaming a response.
+    transcript.writer.observe({
+      kind: 'message-create',
+      message: {
+        id: 'assistant-stream-1',
+        role: 'assistant',
+        content: [{ id: 'blk-1', type: 'text', text: '第一段总结，' }],
+        timestamp: '2026-12-09T09:20:05Z',
+        transcriptState: 'streaming',
+      },
+    });
+
+    // Mid-stream: an agent-reply arrives via inbox drain AND user posts a plain note.
+    await handleMeetingInboxDrain(
+      'meeting-1',
+      [
+        {
+          messageId: 'ev-a-1',
+          fromSessionId: 'sess-a',
+          fromLabel: 'A',
+          toSessionId: 'meeting-1',
+          text: 'A 的回复内容',
+          replyBack: false,
+          timestampMs: Date.now(),
+          kind: 'reply',
+          inReplyTo: null,
+          sessionEvent: {
+            version: 1,
+            type: 'send.result',
+            eventId: 'ev-a-1',
+            requestEventId: 'r-1',
+            sourceSessionId: 'sess-a',
+            sourceLabel: 'A',
+            targetSessionId: 'meeting-1',
+            status: 'ok',
+            createdAt: '2026-12-09T09:20:06Z',
+            payload: 'A 的回复内容',
+          },
+        },
+      ],
+      { getTranscript: async () => transcript },
+    );
+
+    await handleMeetingSend(
+      'meeting-1',
+      { clientRequestId: 'c-note-mid', text: '补充一条纯记录笔记', mentions: [] },
+      {
+        getSessionMeta: (id) => (id === 'meeting-1' ? makeMeetingMeta() : null),
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: async () => ({ agentProjections: [] } as never),
+      },
+    );
+
+    // Assistant continues streaming to its own messageId and completes.
+    transcript.writer.observe({
+      kind: 'text-append',
+      messageId: 'assistant-stream-1',
+      blockId: 'blk-1',
+      field: 'text',
+      offset: '第一段总结，'.length,
+      text: '第二段补充完毕。',
+    });
+    transcript.writer.observe({
+      kind: 'message-update',
+      messageId: 'assistant-stream-1',
+      details: { transcriptState: 'complete' },
+    });
+
+    const ordered = Array.from(transcript.writer.projection.messages.values());
+    expect(ordered.map((m) => m.id)).toHaveLength(4);
+    expect(ordered[1]?.id).toBe('assistant-stream-1');
+    expect(ordered[1]?.content).toEqual([
+      { id: 'blk-1', type: 'text', text: '第一段总结，第二段补充完毕。' },
+    ]);
+    expect(ordered[2]?.meetingMeta?.kind).toBe('agent-reply');
+    expect(ordered[3]?.content).toBe('补充一条纯记录笔记');
+
+    // Revisions must be strictly contiguous: 1, 2, 3, ...
+    for (let i = 0; i < observedRevisions.length; i += 1) {
+      expect(observedRevisions[i]).toBe(i + 1);
+    }
+  });
+
+  it('advances meetingAssistantCursorMessageId ONLY on complete terminal outcome (A4)', async () => {
+    const { transcript } = createInMemoryTranscript();
+    let savedCursor: string | undefined;
+    let capturedOnTerminal: ((outcome: { status: 'complete' | 'stopped' | 'error' }) => Promise<void>) | undefined;
+    let capturedPrompt = '';
+
+    const updateSessionMeta = vi.fn(async (_id: string, patch: Partial<SessionMetadata>) => {
+      savedCursor = patch.meetingAssistantCursorMessageId;
+      return makeMeetingMeta({ meetingAssistantCursorMessageId: savedCursor });
+    });
+
+    const sendDesktopMessage = vi.fn(async (req) => {
+      capturedPrompt = req.text;
+      capturedOnTerminal = req.onTerminal;
+      return { success: true };
+    });
+
+    const res = await handleMeetingSend(
+      'meeting-1',
+      {
+        clientRequestId: 'req-ast-1',
+        text: '@会议助理 总结一下',
+        mentions: [{ kind: 'assistant', displayName: '会议助理' }],
+      },
+      {
+        getSessionMeta: (id) => (id === 'meeting-1' ? makeMeetingMeta() : null),
+        updateSessionMeta: updateSessionMeta as never,
+        getTranscript: async () => transcript,
+        listAllEmployees: () => [],
+        resolveWorkspaceRegistry: async () => ({ agentProjections: [] } as never),
+        getEngine: () => ({ sendDesktopMessage }),
+      },
+    );
+
+    expect(res.response.assistantTriggered).toBe(true);
+    expect(capturedPrompt).toContain('<MEETING_CONTEXT>');
+    expect(savedCursor).toBeUndefined();
+
+    // Failed or stopped turn MUST NOT advance the cursor.
+    await capturedOnTerminal?.({ status: 'error' });
+    await capturedOnTerminal?.({ status: 'stopped' });
+    expect(updateSessionMeta).not.toHaveBeenCalled();
+    expect(savedCursor).toBeUndefined();
+
+    // Only status === 'complete' advances the cursor.
+    await capturedOnTerminal?.({ status: 'complete' });
+    expect(updateSessionMeta).toHaveBeenCalledTimes(1);
+    expect(savedCursor).toBe(res.response.messageId);
+  });
+});
