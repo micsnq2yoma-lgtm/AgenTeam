@@ -1,4 +1,5 @@
 import type { AsyncQuestionReply } from '../asyncUserQuestions';
+import type { MeetingMessageMeta } from './meeting';
 
 /**
  * Attachment info for messages
@@ -94,6 +95,8 @@ export interface SessionMessage {
     completedAt?: string;
     /** Message source metadata (IM integration) */
     metadata?: MessageSourceMetadata;
+    /** Agent Meeting message metadata (user dispatches, agent-reply speaker attribution, assistant reply). */
+    meetingMeta?: MeetingMessageMeta;
 }
 
 export type RuntimeTurnAnchor =

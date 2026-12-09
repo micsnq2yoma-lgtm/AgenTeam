@@ -104,6 +104,8 @@ describe('Sidecar production composition', () => {
     ['POST', '/api/im/session-effort', 'session'],
     ['POST', '/api/im/session-model-selection', 'session'],
     ['POST', '/api/inbox/drain', 'session'],
+    ['POST', '/api/meeting/ensure', 'global'],
+    ['POST', '/api/meeting/send', 'session'],
     ['POST', '/api/runtime/config', 'session'],
     ['POST', '/api/admin/session/send', 'common'],
     ['POST', '/api/admin/session/get', 'common'],
