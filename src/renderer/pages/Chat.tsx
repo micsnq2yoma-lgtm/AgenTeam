@@ -329,6 +329,7 @@ import {
 import {
   isProviderModelCompatibleWithRuntime,
   projectProvidersForRuntime,
+  resolveModelPickerRuntimeIdentity,
 } from '@/utils/runtimeProviderProjection';
 import {
   createWorkspacePanelDisclosureState,
@@ -463,20 +464,16 @@ function resolveProviderSelectionRuntimeIdentity(
   providerId: string,
   providers: readonly Provider[],
 ): { runtime: RuntimeType; source?: RuntimeSource; displayName?: string } {
-  if (providerId === ANTIGRAVITY_CLI_PROVIDER_ID) {
-    return { runtime: 'antigravity', source: 'system-cli', displayName: 'Antigravity' };
-  }
-  if (providerId === SYSTEM_CODEX_PROVIDER_ID) {
-    return { runtime: 'codex', source: 'system-cli', displayName: 'Codex CLI' };
-  }
-  if (providerId === CLAUDE_CODE_CLI_PROVIDER_ID) {
-    return { runtime: 'claude-code', source: 'system-cli', displayName: 'Claude Code' };
-  }
   const targetProvider = providers.find((p) => p.id === providerId);
-  if (targetProvider && isRuntimeBackedProvider(targetProvider)) {
-    return { runtime: 'codex', source: 'managed-provider', displayName: targetProvider.name };
-  }
-  return { runtime: 'builtin', source: undefined, displayName: targetProvider?.name };
+  const identity = resolveModelPickerRuntimeIdentity(providerId, targetProvider);
+  const displayName = providerId === ANTIGRAVITY_CLI_PROVIDER_ID
+    ? 'Antigravity'
+    : providerId === SYSTEM_CODEX_PROVIDER_ID
+      ? 'Codex CLI'
+      : providerId === CLAUDE_CODE_CLI_PROVIDER_ID
+        ? 'Claude Code'
+        : targetProvider?.name;
+  return { runtime: identity?.runtime ?? 'builtin', source: identity?.source, displayName };
 }
 
 function isCrossRuntimeModelSelection(
@@ -4647,6 +4644,14 @@ export default function Chat({
   // overwrite the effort chosen in step 2.
   const effortSelectionSeqRef = useRef(0);
   const modelSwitchInFlightRef = useRef(0);
+  // Forward handle to `confirmProviderSwitch` (defined below) so a Runtime
+  // switch in a Session with no history can be applied without a dialog.
+  const confirmProviderSwitchRef = useRef<
+    ((keepContext?: boolean, options?: {
+      pending?: { providerId: string; model?: string };
+      inPlace?: boolean;
+    }) => Promise<void>) | null
+  >(null);
 
   // Handle provider/engine change in place (ISS-002 Phase 3A).
   // Updates the current session's `activeTarget` without opening a new tab or
@@ -4668,6 +4673,29 @@ export default function Chat({
               antigravityCatalog.models.find((m) => m.isCurrent ?? m.isDefault)?.value ??
               antigravityCatalog.models[0]?.value)
             : targetModel;
+        // A Session with no history has nothing worth keeping: switch Runtime in
+        // place instead of asking the user to start another conversation. A
+        // Managed Codex target still goes through the dialog because its birth is
+        // App-owned and opens alongside this Tab; the dialog never leaves the old
+        // Runtime executing the new model.
+        const targetIsManagedCodex = targetIdentity.source === 'managed-provider';
+        const emptySessionId = sessionIdRef.current;
+        // Without the Tab rebind owner there is no way to replace an empty
+        // Session in place, so keep the safe dialog fallback.
+        const emptySessionInPlace =
+          !targetIsManagedCodex
+          && !!onContinueSessionInTab
+          && !!emptySessionId
+          && !isPendingSessionId(emptySessionId)
+          && messagesRef.current.length === 0
+          && !channelSurfaceRef.current;
+        if (emptySessionInPlace) {
+          void confirmProviderSwitchRef.current?.(false, {
+            pending: { providerId, model: resolvedModel },
+            inPlace: true,
+          });
+          return;
+        }
         setPendingProviderSwitch({ providerId, model: resolvedModel });
         return;
       }
@@ -4835,6 +4863,7 @@ export default function Chat({
       effectivePermissionMode,
       persistTabConfigChange,
       guardCronConfigMutation,
+      onContinueSessionInTab,
     ],
   );
 
@@ -5565,12 +5594,19 @@ export default function Chat({
   // without mutating the old session snapshot.
   // `keepContext` sends a first turn that points the new Session at this one's
   // transcript (PROVIDER_HANDOFF); this Session stays the owner of its history.
-  const confirmProviderSwitch = useCallback(async (keepContext = false) => {
+  const confirmProviderSwitch = useCallback(async (
+    keepContext = false,
+    options: {
+      pending?: { providerId: string; model?: string };
+      /** Rebind this Tab to the new Session instead of opening a new Tab (empty Session). */
+      inPlace?: boolean;
+    } = {},
+  ) => {
     if (guardCronConfigMutation()) {
       setPendingProviderSwitch(null);
       return;
     }
-    const pending = pendingProviderSwitch;
+    const pending = options.pending ?? pendingProviderSwitch;
     setPendingProviderSwitch(null);
     if (!pending || !agentDir) return;
     const previousSessionId = sessionIdRef.current;
@@ -5578,6 +5614,13 @@ export default function Chat({
     // to it; the handoff rides on the user's next message (no synthetic turn).
     const continuationSourceId =
       keepContext && previousSessionId && !isPendingSessionId(previousSessionId)
+        ? previousSessionId
+        : undefined;
+    // An empty Session is replaced in place: nothing is handed off, so the Tab
+    // keeps its position and the composer draft while the Runtime changes.
+    const rebindSessionId =
+      !continuationSourceId && options.inPlace
+      && previousSessionId && !isPendingSessionId(previousSessionId)
         ? previousSessionId
         : undefined;
     const boundChannel = channelSurfaceRef.current;
@@ -5615,6 +5658,15 @@ export default function Chat({
           const { deleteSession } = await import('@/api/sessionClient');
           await deleteSession(session.id);
           throw new Error('Continuation failed to open in this Tab');
+        }
+        return session.id;
+      }
+      if (rebindSessionId) {
+        if (!onContinueSessionInTab || !(await onContinueSessionInTab(rebindSessionId, session.id, agentDir, fallbackTitle))) {
+          // Never leave a half-open Session behind for an empty Tab.
+          const { deleteSession } = await import('@/api/sessionClient');
+          await deleteSession(session.id);
+          throw new Error('Provider switch failed to rebind this Tab');
         }
         return session.id;
       }
@@ -5823,6 +5875,9 @@ export default function Chat({
     t,
     antigravityCatalog.models,
   ]);
+  useLayoutEffect(() => {
+    confirmProviderSwitchRef.current = confirmProviderSwitch;
+  }, [confirmProviderSwitch]);
 
   // Issue #231: snapshot the current input value at the moment the user opens
   // the cron-settings modal, instead of keeping `cronPrompt` continuously in

@@ -498,6 +498,10 @@ vi.mock('@/utils/runtimeProviderProjection', () => ({
   describeExecutionRuntime: vi.fn(() => ({ runtime: 'builtin' })),
   isProviderModelCompatibleWithRuntime: vi.fn(() => true),
   projectProvidersForRuntime: vi.fn((providers: unknown[]) => providers),
+  // A picked Model Picker item owns its Runtime; this suite only uses ordinary
+  // Providers, so the Integrated Runtime is the real executor.
+  resolveModelPickerRuntimeIdentity: vi.fn(() => ({ runtime: 'builtin' })),
+  carrierRuntimeForModelPickerIdentity: vi.fn(() => 'builtin'),
 }));
 
 vi.mock('@/utils/optionResolve', () => ({
