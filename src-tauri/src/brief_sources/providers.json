@@ -17,7 +17,6 @@
         "weibo",
         "bilibili",
         "zhihu",
-        "wechat",
         "tiktok",
         "instagram",
         "threads",
@@ -145,30 +144,6 @@
             "limit",
             "offset"
           ]
-        },
-        "wechatMpArticles": {
-          "method": "POST",
-          "path": "/api/v1/wechat_mp/v2/fetch_account_articles",
-          "paramsIn": "body",
-          "params": [
-            "username",
-            "offset",
-            "raw"
-          ],
-          "timeoutMs": 35000
-        },
-        "wechatSearch": {
-          "method": "POST",
-          "path": "/api/v1/wechat_search/v2/fetch_search",
-          "paramsIn": "body",
-          "params": [
-            "keyword",
-            "business_type",
-            "sort",
-            "publish_time",
-            "raw"
-          ],
-          "timeoutMs": 35000
         },
         "tiktokSearch": {
           "method": "GET",
@@ -323,39 +298,6 @@
       }
     },
     {
-      "id": "socialdata",
-      "name": "SocialData",
-      "baseUrl": "https://api.socialdata.tools",
-      "auth": {
-        "in": "header",
-        "name": "Authorization",
-        "prefix": "Bearer "
-      },
-      "platforms": [
-        "x"
-      ],
-      "signupUrl": "https://socialdata.tools",
-      "defaultDailyBudget": 100,
-      "validate": {
-        "endpoint": "search",
-        "params": {
-          "query": "from:X",
-          "type": "Latest"
-        }
-      },
-      "endpoints": {
-        "search": {
-          "method": "GET",
-          "path": "/twitter/search",
-          "params": [
-            "query",
-            "type",
-            "cursor"
-          ]
-        }
-      }
-    },
-    {
       "id": "brave",
       "name": "Brave Search",
       "baseUrl": "https://api.search.brave.com",
@@ -420,145 +362,6 @@
             "hl",
             "tbs",
             "num"
-          ]
-        }
-      }
-    },
-    {
-      "id": "tavily",
-      "name": "Tavily",
-      "baseUrl": "https://api.tavily.com",
-      "auth": {
-        "in": "header",
-        "name": "Authorization",
-        "prefix": "Bearer "
-      },
-      "platforms": [
-        "news"
-      ],
-      "signupUrl": "https://app.tavily.com",
-      "defaultDailyBudget": 50,
-      "validate": {
-        "endpoint": "search",
-        "params": {
-          "query": "technology",
-          "topic": "news",
-          "max_results": 1
-        }
-      },
-      "endpoints": {
-        "search": {
-          "method": "POST",
-          "path": "/search",
-          "paramsIn": "body",
-          "params": [
-            "query",
-            "topic",
-            "max_results",
-            "time_range"
-          ]
-        }
-      }
-    },
-    {
-      "id": "exa",
-      "name": "Exa",
-      "baseUrl": "https://api.exa.ai",
-      "auth": {
-        "in": "header",
-        "name": "x-api-key"
-      },
-      "platforms": [
-        "news"
-      ],
-      "signupUrl": "https://dashboard.exa.ai",
-      "defaultDailyBudget": 50,
-      "validate": {
-        "endpoint": "search",
-        "params": {
-          "query": "technology",
-          "numResults": 1
-        }
-      },
-      "endpoints": {
-        "search": {
-          "method": "POST",
-          "path": "/search",
-          "paramsIn": "body",
-          "params": [
-            "query",
-            "category",
-            "numResults",
-            "startPublishedDate",
-            "type"
-          ]
-        }
-      }
-    },
-    {
-      "id": "newsapi",
-      "name": "NewsAPI",
-      "baseUrl": "https://newsapi.org",
-      "auth": {
-        "in": "header",
-        "name": "X-Api-Key"
-      },
-      "platforms": [
-        "news"
-      ],
-      "signupUrl": "https://newsapi.org/register",
-      "defaultDailyBudget": 50,
-      "validate": {
-        "endpoint": "everything",
-        "params": {
-          "q": "technology",
-          "pageSize": 1
-        }
-      },
-      "endpoints": {
-        "everything": {
-          "method": "GET",
-          "path": "/v2/everything",
-          "params": [
-            "q",
-            "language",
-            "sortBy",
-            "from",
-            "pageSize"
-          ]
-        }
-      }
-    },
-    {
-      "id": "gnews",
-      "name": "GNews",
-      "baseUrl": "https://gnews.io",
-      "auth": {
-        "in": "query",
-        "name": "apikey"
-      },
-      "platforms": [
-        "news"
-      ],
-      "signupUrl": "https://gnews.io",
-      "defaultDailyBudget": 50,
-      "validate": {
-        "endpoint": "search",
-        "params": {
-          "q": "technology",
-          "max": 1
-        }
-      },
-      "endpoints": {
-        "search": {
-          "method": "GET",
-          "path": "/api/v4/search",
-          "params": [
-            "q",
-            "lang",
-            "max",
-            "from",
-            "sortby"
           ]
         }
       }

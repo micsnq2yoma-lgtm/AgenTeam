@@ -19,14 +19,16 @@ import {
 } from '@/config/services/briefSourcesService';
 import { openExternal } from '@/utils/openExternal';
 
-/** Official marks (Simple Icons, CC0). Monochrome ones render as a mask so they follow the theme. */
-const PROVIDER_ICONS: Record<string, { src: string; mono: boolean }> = {
-  twitterapi: { src: xIcon, mono: true },
-  socialdata: { src: xIcon, mono: true },
-  github: { src: githubIcon, mono: true },
-  brave: { src: braveIcon, mono: false },
-  youtube: { src: youtubeIcon, mono: false },
-  producthunt: { src: producthuntIcon, mono: false },
+/**
+ * Official marks (Simple Icons, CC0). Black monochrome marks invert in dark mode, same as ModelVendorIcon.
+ * Not a CSS mask: Vite inlines small SVGs as data URIs, which break inside an unquoted url().
+ */
+const PROVIDER_ICONS: Record<string, { src: string; invertInDark: boolean }> = {
+  twitterapi: { src: xIcon, invertInDark: true },
+  github: { src: githubIcon, invertInDark: true },
+  brave: { src: braveIcon, invertInDark: false },
+  youtube: { src: youtubeIcon, invertInDark: false },
+  producthunt: { src: producthuntIcon, invertInDark: false },
 };
 
 const KNOWN_ERRORS = new Set([
@@ -37,12 +39,12 @@ const KNOWN_ERRORS = new Set([
 function ProviderIcon({ id }: { id: string }) {
   const icon = PROVIDER_ICONS[id];
   if (!icon) return <KeyIcon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />;
-  if (!icon.mono) return <img src={icon.src} alt="" aria-hidden="true" className="h-4 w-4 shrink-0" />;
   return (
-    <span
+    <img
+      src={icon.src}
+      alt=""
       aria-hidden="true"
-      className="h-4 w-4 shrink-0 bg-[var(--ink)]"
-      style={{ maskImage: `url(${icon.src})`, WebkitMaskImage: `url(${icon.src})`, maskSize: 'contain', WebkitMaskSize: 'contain', maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat' }}
+      className={`h-4 w-4 shrink-0 object-contain ${icon.invertInDark ? 'dark:invert' : ''}`}
     />
   );
 }

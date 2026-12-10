@@ -12,7 +12,7 @@ import {
 import { join } from 'node:path';
 
 import {
-  ALL_SOURCES, DEFAULT_SOURCES, MAX_APIS, MAX_FOLLOWS, MAX_PAGES, SOURCE_WEIGHT, buildRequests,
+  ALL_SOURCES, DEFAULT_SOURCES, RETIRED_SOURCES, MAX_APIS, MAX_FOLLOWS, MAX_PAGES, SOURCE_WEIGHT, buildRequests,
   compileUserPattern, parseFollow, sourceById,
 } from './sources.mjs';
 import {
@@ -78,7 +78,8 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
   if (rules.include.length === 0 && rules.required.length === 0 && rules.patterns.length === 0) {
     throw new Error('At least one include keyword is required');
   }
-  const sources = cleanList(input.sources ?? DEFAULT_SOURCES);
+  // Retired sources are dropped instead of rejected so existing topics keep running.
+  const sources = cleanList(input.sources ?? DEFAULT_SOURCES).filter((s) => !RETIRED_SOURCES.has(s));
   for (const s of sources) if (!ALL_SOURCES.includes(s)) throw new Error(`Unknown source: ${s}`);
   const rss = cleanList(input.rss, { max: 30 });
   for (const feed of rss) {
@@ -86,6 +87,8 @@ export function normalizeTopic(input, { now = new Date() } = {}) {
   }
   const follow = [];
   for (const raw of cleanList(input.follow, { max: MAX_FOLLOWS })) {
+    // WeChat follows by gh_ original ID were only reachable through TikHub, which no longer serves WeChat.
+    if (/^wechat:\s*gh_/i.test(raw)) continue;
     const { platform, handle } = parseFollow(raw);
     const value = `${platform}:${handle}`;
     if (!follow.includes(value)) follow.push(value);

@@ -158,7 +158,14 @@ fn catalog_is_well_formed() {
         .filter(|p| p.platforms.iter().any(|x| x == "x"))
         .map(|p| p.id.as_str())
         .collect();
-    assert_eq!(x, vec!["twitterapi", "socialdata"]);
+    assert_eq!(x, vec!["twitterapi"]);
+    let wechat: Vec<_> = catalog()
+        .providers
+        .iter()
+        .filter(|p| p.platforms.iter().any(|x| x == "wechat"))
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(wechat, vec!["dajiala"]);
 }
 
 #[test]
@@ -177,28 +184,28 @@ fn grants_cover_connected_providers_and_die_with_the_run() {
         issue_grant_on_port(0, 1000).is_none(),
         "no management API, no grant"
     );
-    store_key("newsapi", "k-newsapi");
+    store_key("brave", "k-brave");
     let (input, guard) = issue_grant_on_port(4242, 1000).expect("grant");
     assert_eq!(
         input.endpoint,
         "http://127.0.0.1:4242/api/brief-sources/fetch"
     );
-    assert!(input.providers.contains(&"newsapi".to_string()));
+    assert!(input.providers.contains(&"brave".to_string()));
     assert_eq!(input.token.len(), 64);
-    assert!(check_grant(&input.token, "newsapi").is_ok());
+    assert!(check_grant(&input.token, "brave").is_ok());
     assert_eq!(
         check_grant(&input.token, "not-connected"),
         Err("credential_missing")
     );
-    assert_eq!(check_grant("forged", "newsapi"), Err("forbidden"));
-    assert_eq!(check_grant("", "newsapi"), Err("forbidden"));
+    assert_eq!(check_grant("forged", "brave"), Err("forbidden"));
+    assert_eq!(check_grant("", "brave"), Err("forbidden"));
     drop(guard);
-    assert_eq!(check_grant(&input.token, "newsapi"), Err("forbidden"));
+    assert_eq!(check_grant(&input.token, "brave"), Err("forbidden"));
 }
 
 #[test]
 fn expired_grants_are_rejected() {
-    store_key("newsapi", "k-newsapi");
+    store_key("brave", "k-brave");
     let (input, _guard) = issue_grant_on_port(4242, 0).expect("grant");
     grants()
         .lock()
@@ -206,7 +213,7 @@ fn expired_grants_are_rejected() {
         .get_mut(&digest(&input.token))
         .unwrap()
         .expires_at = Instant::now() - Duration::from_secs(1);
-    assert_eq!(check_grant(&input.token, "newsapi"), Err("forbidden"));
+    assert_eq!(check_grant(&input.token, "brave"), Err("forbidden"));
 }
 
 #[tokio::test]
@@ -242,21 +249,21 @@ async fn proxy_injects_the_header_key_only_toward_the_provider() {
 
 #[tokio::test]
 async fn query_auth_and_post_bodies_follow_the_catalog() {
-    let seen = mock_provider("gnews", 200, json!({"articles": []})).await;
-    store_key("gnews", "secret-gnews");
+    let seen = mock_provider("dajiala", 200, json!({"code": 0, "data": []})).await;
+    store_key("dajiala", "secret-dajiala");
     let (grant, _guard) = issue_grant_on_port(1, 60_000).unwrap();
     proxy_fetch(
         &grant.token,
         FetchRequest {
-            provider: "gnews".into(),
-            endpoint: "search".into(),
-            params: params(json!({"q": "ai"})),
+            provider: "dajiala".into(),
+            endpoint: "kwSearch".into(),
+            params: params(json!({"kw": "ai"})),
         },
     )
     .await
     .unwrap();
     let query = seen.lock().unwrap()[0].query.clone();
-    assert!(query.contains("apikey=secret-gnews") && query.contains("q=ai"));
+    assert!(query.contains("key=secret-dajiala") && query.contains("kw=ai"));
 
     let seen = mock_provider(
         "producthunt",
@@ -291,13 +298,13 @@ async fn query_auth_and_post_bodies_follow_the_catalog() {
 
 #[tokio::test]
 async fn unlisted_endpoints_and_params_are_refused_without_a_request() {
-    let seen = mock_provider("exa", 200, json!({})).await;
-    store_key("exa", "secret-exa");
+    let seen = mock_provider("serper", 200, json!({})).await;
+    store_key("serper", "secret-serper");
     let (grant, _guard) = issue_grant_on_port(1, 60_000).unwrap();
     let bad_endpoint = proxy_fetch(
         &grant.token,
         FetchRequest {
-            provider: "exa".into(),
+            provider: "serper".into(),
             endpoint: "admin".into(),
             params: Map::new(),
         },
@@ -307,9 +314,9 @@ async fn unlisted_endpoints_and_params_are_refused_without_a_request() {
     let bad_param = proxy_fetch(
         &grant.token,
         FetchRequest {
-            provider: "exa".into(),
-            endpoint: "search".into(),
-            params: params(json!({"query": "x", "url": "http://evil"})),
+            provider: "serper".into(),
+            endpoint: "news".into(),
+            params: params(json!({"q": "x", "url": "http://evil"})),
         },
     )
     .await;
@@ -317,9 +324,9 @@ async fn unlisted_endpoints_and_params_are_refused_without_a_request() {
     let nested = proxy_fetch(
         &grant.token,
         FetchRequest {
-            provider: "exa".into(),
-            endpoint: "search".into(),
-            params: params(json!({"query": {"a": 1}})),
+            provider: "serper".into(),
+            endpoint: "news".into(),
+            params: params(json!({"q": {"a": 1}})),
         },
     )
     .await;
@@ -330,19 +337,19 @@ async fn unlisted_endpoints_and_params_are_refused_without_a_request() {
 #[tokio::test]
 async fn provider_errors_map_to_codes_without_echoing_text() {
     let _seen = mock_provider(
-        "tavily",
+        "youtube",
         401,
-        json!({"detail": {"error": "key secret-tavily is invalid"}}),
+        json!({"detail": {"error": "key secret-youtube is invalid"}}),
     )
     .await;
-    store_key("tavily", "secret-tavily");
+    store_key("youtube", "secret-youtube");
     let (grant, _guard) = issue_grant_on_port(1, 60_000).unwrap();
     let out = proxy_fetch(
         &grant.token,
         FetchRequest {
-            provider: "tavily".into(),
+            provider: "youtube".into(),
             endpoint: "search".into(),
-            params: params(json!({"query": "x"})),
+            params: params(json!({"q": "x"})),
         },
     )
     .await;
@@ -350,7 +357,7 @@ async fn provider_errors_map_to_codes_without_echoing_text() {
     let view = snapshot()
         .providers
         .into_iter()
-        .find(|p| p.id == "tavily")
+        .find(|p| p.id == "youtube")
         .unwrap();
     assert_eq!(
         view.last_check.unwrap().code.as_deref(),

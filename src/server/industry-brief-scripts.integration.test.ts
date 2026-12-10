@@ -105,11 +105,11 @@ describe('industry brief scripts end to end', () => {
     writeFileSync(fixture, JSON.stringify({
       bing: '<rss><channel></channel></rss>',
       'provider:twitterapi': { tweets: [{ id: '7', url: 'https://x.com/a/status/7', text: '具身智能 新机器人发布', createdAt: new Date().toUTCString(), author: { userName: 'a' } }] },
-      'provider:tikhub.wechatMpArticles': { data: { articles: [{ title: '公众号：季度复盘', url: 'https://mp.weixin.qq.com/s/q1', create_time: ts }] } },
+      'provider:dajiala.postHistory': { code: 0, mp_nickname: '人民日报', data: [{ title: '公众号：季度复盘', url: 'https://mp.weixin.qq.com/s/q1', post_time: ts, is_deleted: '0' }] },
       zhihuHot: { data: [{ target: { title: '具身智能新机器人发布引热议', url: 'https://api.zhihu.com/questions/1' }, detail_text: '50 万热度' }] },
     }));
     const topicFile = join(dir, 'topic-v2.json');
-    writeFileSync(topicFile, JSON.stringify({ name: '具身智能', keywords: ['具身智能'], sources: ['bing', 'x', 'zhihuHot'], follow: ['wechat:gh_abc123'] }));
+    writeFileSync(topicFile, JSON.stringify({ name: '具身智能', keywords: ['具身智能'], sources: ['bing', 'x', 'zhihuHot'], follow: ['wechat:rmrbwx'] }));
     const id = brief(['create', '--file', topicFile, '--data-root', dataRoot]).json.topic.id;
     const run = collect(id, dataRoot, fixture);
     expect(run.status).toBe(0);
@@ -121,6 +121,6 @@ describe('industry brief scripts end to end', () => {
 
     // The topic CLI lists the catalog; without a grant, preview reports credentialed sources as skipped.
     const sources = brief(['sources', '--topic', id, '--data-root', dataRoot]);
-    expect(sources.json.sources.find((s: { id: string }) => s.id === 'x')).toMatchObject({ enabled: true, providers: ['twitterapi', 'socialdata'] });
+    expect(sources.json.sources.find((s: { id: string }) => s.id === 'x')).toMatchObject({ enabled: true, providers: ['twitterapi'] });
   });
 });
