@@ -381,6 +381,13 @@ class AntigravitySession implements RuntimeProcess {
   mcpServerIds: string[] = [];
   loopbackGateway?: LoopbackHttpMcpGateway;
   private loopbackGatewayClosing = false;
+  /**
+   * Scenario owning the currently dispatched turn. A warm process can outlive
+   * its spawn scenario (Cron Session opened on the desktop, or an interactive
+   * Session later driven by Cron), so permission routing must follow the turn,
+   * never the stale spawn value.
+   */
+  private turnScenario?: SessionStartOptions["scenario"];
   readonly pending = new Map<string, Pending>();
   constructor(
     private readonly child: SubprocessHandle,
@@ -418,9 +425,10 @@ class AntigravitySession implements RuntimeProcess {
       } else this.receiveUpdate(params.update);
     });
     app.onRequest("session/request_permission", ({ params, signal }) => {
+      const scenario = this.turnScenario ?? this.scenario;
       if (
         this.closing || signal.aborted || params.sessionId !== this.sessionId ||
-        !["desktop", "im", "agent-channel"].includes(this.scenario.type) ||
+        !["desktop", "im", "agent-channel", "cron"].includes(scenario.type) ||
         (!this.active && !this.startContinuation())
       )
         return { outcome: { outcome: "cancelled" } };
@@ -508,6 +516,24 @@ class AntigravitySession implements RuntimeProcess {
             return;
           }
         }
+
+        // Unattended Cron/Task turns have no human at the approval boundary.
+        // Before this lane, agy's ACP request was answered with `cancelled`,
+        // which the CLI reports as "user denied permission" and silently
+        // aborts the scheduled work. Grant exactly one non-persistent
+        // allow_once option — never allow_always — and leave the plan-mode
+        // hard gate above authoritative. Ambiguous option sets fail closed.
+        if (scenario.type === "cron") {
+          const cronOption = resolveFullAccessGrantOption(permissionOptions);
+          if (cronOption) {
+            choose(cronOption.optionId);
+            this.emit({ kind: "interactive_request_resolved", requestId: id, status: "applied" });
+          } else {
+            this.deniedTools.add(tool.toolCallId);
+            cancel();
+          }
+          return;
+        }
         void maybeSpill(JSON.stringify(input), {
           mimetype: "application/json",
           inlineMaxBytes: 65_536,
@@ -546,10 +572,11 @@ class AntigravitySession implements RuntimeProcess {
       });
     });
     app.onRequest("elicitation/create", ({ params, signal }) => {
+      const scenario = this.turnScenario ?? this.scenario;
       if (
         !(
-          this.scenario.type === "desktop" ||
-          supportsHostAskUserQuestion(this.scenario)
+          scenario.type === "desktop" ||
+          supportsHostAskUserQuestion(scenario)
         ) ||
         !("sessionId" in params) ||
         params.sessionId !== this.sessionId ||
@@ -1092,6 +1119,9 @@ class AntigravitySession implements RuntimeProcess {
     this.permissionUpdate = update;
     return update;
   }
+  setTurnScenario(scenario: SessionStartOptions["scenario"]) {
+    this.turnScenario = scenario;
+  }
   async setOption(configId: string, value: string) {
     const result = await this.connection.agent
       .request(
@@ -1469,6 +1499,9 @@ export class AntigravityRuntime implements AgentRuntime {
   }
   async setPermissionMode(process: RuntimeProcess, mode?: string) {
     await session(process).setPermissionMode(mode);
+  }
+  setTurnScenario(process: RuntimeProcess, scenario: SessionStartOptions["scenario"]) {
+    session(process).setTurnScenario(scenario);
   }
   sendMessage(
     process: RuntimeProcess,

@@ -307,8 +307,18 @@ describe('resolveScheduledTurnPermissionMode', () => {
     expect(resolveScheduledTurnPermissionMode('goal', '', 'full-auto', 'codex')).toBe('no-restrictions');
   });
 
-  test('preserves the session snapshot fallback for ordinary Cron', () => {
-    expect(resolveScheduledTurnPermissionMode('cron', '', 'auto', 'builtin')).toBe('auto');
+  test('never lets a reused single_session snapshot lower Cron autonomy', () => {
+    // The incident: an antigravity Session created interactively with 'auto'
+    // was reused by a Cron tick, so the scheduled brief hit a permission
+    // prompt nobody could answer. Unattended turns must run at runtime max.
+    expect(resolveScheduledTurnPermissionMode('cron', '', 'auto', 'builtin')).toBe('fullAgency');
+    expect(resolveScheduledTurnPermissionMode('cron', '', 'auto', 'antigravity')).toBe('dangerously-skip-permissions');
+    expect(resolveScheduledTurnPermissionMode('cron', '', 'manual', 'claude-code')).toBe('bypassPermissions');
+    expect(resolveScheduledTurnPermissionMode('cron', '', 'full-auto', 'codex')).toBe('no-restrictions');
+  });
+
+  test('still honors an explicit Task permission choice for Cron', () => {
+    expect(resolveScheduledTurnPermissionMode('cron', 'plan', 'auto', 'builtin')).toBe('plan');
   });
 });
 

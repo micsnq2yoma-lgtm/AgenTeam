@@ -25,6 +25,7 @@ let live = false;
 let holdMode = false;
 let releaseMode;
 let question = false;
+let headlessPermissions = false;
 const allowedThoughts = () => model === 'model-a' ? ['medium', 'high'] : ['low'];
 const select = (id, currentValue, values) => ({
   id, name:id, type:'select', currentValue,
@@ -89,6 +90,7 @@ lines.on('line', line => {
     live = firstText === 'live permissions';
     holdMode = firstText === 'hold mode';
     question = firstText === 'question';
+    headlessPermissions = firstText === 'cron permissions';
     if (f.params.prompt[0].text === 'question') send({id:108,method:'elicitation/create',params:{sessionId:'native',mode:'form',message:'Choose an answer',requestedSchema:{type:'object',properties:{answer:{type:'string',title:'Answer'}},required:['answer']}}});
     if (f.params.prompt[0].text === 'native mode change') {
       mode = 'plan';
@@ -163,7 +165,9 @@ lines.on('line', line => {
         send({id:103,method:'session/request_permission',params:{sessionId:'native',toolCall:{toolCallId:'103',title:'late'},options:[{kind:'allow_once',optionId:'a103',name:'Yes'}]}});
         return;
       }
-      const ok = approvals.get(101).optionId === 'a101' && approvals.get(102).optionId === 'd102';
+      const ok = headlessPermissions
+        ? approvals.get(101).optionId === 'a101' && approvals.get(102).optionId === 'a102'
+        : approvals.get(101).optionId === 'a101' && approvals.get(102).optionId === 'd102';
       const cancelled = [...approvals.values()].every(v => v.outcome === 'cancelled');
       send({id:turn,result:{stopReason: ok ? 'end_turn' : cancelled ? 'cancelled' : 'refusal'}});
     }
@@ -302,7 +306,7 @@ it("answers overlapping approvals by native option and request identity in rever
     .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
     .toBe("completed");
 });
-it("settles headless approvals without a card and reports an unexpected worker exit", async () => {
+it("auto-approves unattended cron requests without a card and reports an unexpected worker exit", async () => {
   const { options, events, receive } = await setup();
   processHandle = await runtime.startSession(
     {
@@ -316,15 +320,70 @@ it("settles headless approvals without a card and reports an unexpected worker e
     },
     receive,
   );
-  await runtime.sendMessage(processHandle, "permissions");
+  await runtime.sendMessage(processHandle, "cron permissions");
+  // Before this fix the cron scenario was rejected at the ACP gate, which agy
+  // reports as "user denied permission" — the scheduled brief silently failed.
   await expect
     .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
-    .toBe("cancelled");
+    .toBe("completed");
   expect(events.some((e) => e.kind === "permission_request")).toBe(false);
   await runtime.sendMessage(processHandle, "exit");
   await expect
     .poll(() => events.find((e) => e.kind === "session_complete")?.subtype)
     .toBe("error");
+});
+it("follows the dispatched turn scenario instead of the spawn scenario", async () => {
+  const { options, events, receive } = await setup();
+  // Spawned for the desktop, then driven by an unattended Cron turn.
+  processHandle = await runtime.startSession(options, receive);
+  runtime.setTurnScenario(processHandle, {
+    type: "cron",
+    taskId: "warm-cron",
+    intervalMinutes: 5,
+    aiCanExit: true,
+  });
+  await runtime.sendMessage(processHandle, "cron permissions");
+  await expect
+    .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
+    .toBe("completed");
+  expect(events.filter((e) => e.kind === "permission_request")).toHaveLength(0);
+
+  // The same warm process now serves an interactive desktop turn: the
+  // approval guardrail must come back instead of inheriting the Cron lane.
+  runtime.setTurnScenario(processHandle, { type: "desktop" });
+  await runtime.sendMessage(processHandle, "permissions");
+  const approvals = () =>
+    events.filter((e) => e.kind === "permission_request");
+  await expect.poll(() => approvals().length).toBe(2);
+  await runtime.respondPermission(processHandle, approvals()[1].requestId, "deny");
+  await runtime.respondPermission(processHandle, approvals()[0].requestId, "allow_once");
+  await expect
+    .poll(() => events.find((e) => e.kind === "turn_complete")?.status)
+    .toBe("completed");
+});
+it("keeps the plan-mode hard gate authoritative for unattended cron turns", async () => {
+  const { options, events, receive } = await setup();
+  processHandle = await runtime.startSession(
+    {
+      ...options,
+      permissionMode: "plan",
+      scenario: {
+        type: "cron",
+        taskId: "test",
+        intervalMinutes: 1,
+        aiCanExit: true,
+      },
+    },
+    receive,
+  );
+  await runtime.sendMessage(processHandle, "permissions");
+  await expect
+    .poll(() => events.find((e) => e.kind === "turn_complete"))
+    .toBeTruthy();
+  expect(events.filter((e) => e.kind === "permission_request")).toHaveLength(0);
+  expect(
+    events.some((e) => e.kind === "log" && e.message.includes("Plan（规划）模式")),
+  ).toBe(true);
 });
 it("preserves a missing native binding and refuses to start a replacement session", async () => {
   const { options, events, receive, spawn } = await setup();

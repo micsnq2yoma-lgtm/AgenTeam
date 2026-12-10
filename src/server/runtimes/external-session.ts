@@ -5945,6 +5945,15 @@ async function dispatchExternalMessageOperation(
   const operationGeneration = getExternalOperationGeneration();
   try {
     assertExternalTurnPromotionCurrent(dispatchPromotion);
+    // Case 3 reuses a warm process, so the scenario from spawn time may belong
+    // to an earlier turn (e.g. a desktop session later driven by a Cron, or a
+    // Cron session later opened on the desktop). Permission routing is
+    // scenario-scoped, and this turn now owns the process — bind the scenario
+    // it was actually dispatched with, for both the host and the runtime.
+    if (context?.scenario) {
+      setExternalLifecycleScenario(context.scenario);
+      activeRuntime.setTurnScenario?.(activeProcess, context.scenario);
+    }
     const applyResult = await applyExternalRuntimeConfigToActiveProcess(
       normalizeExternalRuntimeConfigPatch(
         {
@@ -9387,6 +9396,37 @@ function autoDenyNonInteractiveRequest(
   return true;
 }
 
+/**
+ * Unattended Cron/Task turns have no approval surface. Without this lane an
+ * inherited interactive mode (e.g. Claude Code `manual`, Codex `suggest`)
+ * parks the turn on a `waiting_user_action` card that nobody will answer, and
+ * the scheduled brief silently never finishes. Only ordinary tool grants are
+ * auto-approved; control-transfer interactions (plan approval / AskUserQuestion)
+ * keep their own handling and are never satisfied by this lane.
+ */
+function autoAllowCronPermissionRequest(
+  event: Extract<UnifiedEvent, { kind: 'permission_request' }>,
+): boolean {
+  if (getExternalLifecycleScenario().type !== 'cron') return false;
+  if (event.interactionKind && event.interactionKind !== 'permission')
+    return false;
+  if (event.toolName === 'AskUserQuestion') return false;
+  const active = getExternalActivePair();
+  if (!active) return false;
+  console.log(
+    `[external-session] cron unattended fast-path: auto-approved ${event.toolName} requestId=${event.requestId}`,
+  );
+  void active.runtime
+    .respondPermission(active.process, event.requestId, 'allow_once')
+    .catch((err) =>
+      console.error(
+        `[external-session] cron auto-allow failed for requestId=${event.requestId}:`,
+        err,
+      ),
+    );
+  return true;
+}
+
 function autoAllowFullAgencyNativeCardRequest(
   event: Extract<UnifiedEvent, { kind: 'permission_request' }>,
 ): boolean {
@@ -10140,6 +10180,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
 
     case 'permission_request': {
       if (autoDenyNonInteractiveRequest(event)) break;
+      if (autoAllowCronPermissionRequest(event)) break;
       if (autoAllowFullAgencyNativeCardRequest(event)) break;
       const blocksRoot = event.affectsRootActivity ?? (event.review?.actor
         ? event.review.actor.origin === 'root'

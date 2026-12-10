@@ -1004,14 +1004,17 @@ export function resolveCronPermissionMode(
 }
 
 export function resolveScheduledTurnPermissionMode(
-  taskKind: 'cron' | 'goal',
+  _taskKind: 'cron' | 'goal',
   payloadMode: string | null | undefined,
-  sessionSnapshotMode: string | null | undefined,
+  _sessionSnapshotMode: string | null | undefined,
   runtime: RuntimeType,
 ): string {
-  return resolveCronPermissionMode(
-    payloadMode,
-    taskKind === 'goal' ? undefined : sessionSnapshotMode,
-    runtime,
-  );
+  // Unattended scheduled turns (Cron / Goal) have no human at the approval
+  // boundary. A reused `single_session` therefore must NOT inherit the
+  // permission mode the user last selected in the interactive desktop/IM turn
+  // that created it: modes like antigravity 'auto' still stop on a prompt for
+  // terminal commands, and nobody can answer it once the task runs headless.
+  // Only the Task's own explicit permission choice may lower autonomy;
+  // otherwise scheduled turns run at the runtime's unattended maximum.
+  return resolveCronPermissionMode(payloadMode, undefined, runtime);
 }
