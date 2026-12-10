@@ -88,10 +88,14 @@ import type { Message as MessageType } from '@/types/chat';
 import SessionHistoryDropdown from '@/components/SessionHistoryDropdown';
 import EmployeeTurnControls from '@/components/chat/EmployeeTurnControls';
 import {
-  listEmployees,
   resetEmployeeTurn,
   type EmployeeRecord,
 } from '@/config/services/employeeService';
+import {
+  applyOptimisticEmployeeNameForSession,
+  refreshEmployees,
+  useEmployees,
+} from '@/hooks/useEmployees';
 import SessionSurfaceTags from '@/components/SessionSurfaceTags';
 import SessionMenuButton, {
   type BotChannelCandidate,
@@ -6760,40 +6764,32 @@ export default function Chat({
     [onNewSession, resetSession],
   );
 
-  const [activeEmployee, setActiveEmployee] = useState<EmployeeRecord | null>(null);
+  const employees = useEmployees();
+  useEffect(() => {
+    if (!sessionId || isPendingSessionId(sessionId)) return;
+    void refreshEmployees();
+  }, [sessionId]);
+  const activeEmployee = useMemo<EmployeeRecord | null>(() => {
+    if (!sessionId || isPendingSessionId(sessionId)) return null;
+    return employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
+  }, [employees, sessionId]);
   useLayoutEffect(() => {
     activeEmployeeNameRef.current = activeEmployee?.name;
   }, [activeEmployee?.name]);
 
   useEffect(() => {
     if (!sessionId || isPendingSessionId(sessionId)) {
-      setActiveEmployee(null);
       return;
     }
-    let cancelled = false;
-    const loadActiveEmployee = () => {
-      void listEmployees()
-        .then((employees) => {
-          if (cancelled) return;
-          const matched = employees.find((emp) => emp.activeSessionId === sessionId) ?? null;
-          setActiveEmployee(matched);
-        })
-        .catch(() => {
-          if (!cancelled) setActiveEmployee(null);
-        });
-    };
-    loadActiveEmployee();
     const handleTitleChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: string; title?: string } | undefined>).detail;
       if (detail?.sessionId === sessionId && detail.title?.trim()) {
-        const nextName = detail.title.trim();
-        setActiveEmployee((prev) => (prev ? { ...prev, name: nextName } : prev));
+        applyOptimisticEmployeeNameForSession(sessionId, detail.title.trim());
       }
-      loadActiveEmployee();
+      void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
     return () => {
-      cancelled = true;
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleChanged);
     };
   }, [sessionId]);
@@ -6805,8 +6801,7 @@ export default function Chat({
         if (!created) return;
         const nextSessionId = sessionIdRef.current;
         if (!nextSessionId || nextSessionId === employee.activeSessionId) return;
-        const updated = await resetEmployeeTurn(employee.id, nextSessionId);
-        setActiveEmployee(updated);
+        await resetEmployeeTurn(employee.id, nextSessionId);
         taskCenterActions.refreshSessions();
         toastRef.current.success(t('shell.header.newTurnSuccess'));
       } catch (error) {

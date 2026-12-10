@@ -228,6 +228,7 @@ export type BuiltinTurnUsage = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  thinkingTokens?: number;
   model?: string;
   modelUsage?: MessageUsage['modelUsage'];
   sdkCumulativeModelUsage?: MessageUsage['sdkCumulativeModelUsage'];

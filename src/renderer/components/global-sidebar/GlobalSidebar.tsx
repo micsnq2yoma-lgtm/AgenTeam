@@ -41,7 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { track } from '@/analytics';
 import brandMark from '@/assets/brand/agenteam-mark.svg';
 import { updateSession, type SessionMetadata } from '@/api/sessionClient';
-import { listEmployees, type EmployeeRecord } from '@/config/services/employeeService';
+import type { EmployeeRecord } from '@/config/services/employeeService';
 import { ProductWordmark } from '@/components/brand/ProductWordmark';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import { SidebarResizeHandle } from './SidebarResizeHandle';
@@ -67,6 +67,7 @@ import {
   SidebarIcon,
   TasksIcon,
   TeamIcon,
+  MessageCircleIcon,
   FolderIcon,
 } from '@/components/icons';
 import UnreadNotificationIndicator from '@/components/UnreadNotificationIndicator';
@@ -95,6 +96,12 @@ import {
   unarchiveProject,
 } from '@/config/services/projectService';
 import { useConfig } from '@/hooks/useConfig';
+import {
+  applyOptimisticEmployeeNameForSession,
+  refreshEmployees,
+  useEmployees,
+} from '@/hooks/useEmployees';
+import { toggleShowAutomationSessions, useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
 import { useSessionDeletion } from '@/context/SessionDeletionContext';
 import { useCloseLayer } from '@/hooks/useCloseLayer';
 import { useGlobalSidebarTaskCenterData, type SessionTag, type TaskCenterData } from '@/hooks/useTaskCenterData';
@@ -102,10 +109,10 @@ import { ensureWorkspaceSessions, resolveSessionTagsWithActivity } from '@/hooks
 import { useWorkspaceFileService } from '@/hooks/useWorkspaceFileService';
 import type { Tab, InitialMessage } from '@/types/tab';
 import { isSupportedLocale } from '../../../shared/i18n';
-import { isAutomationHistoryOrigin } from '../../../shared/session-origin';
 import { normalizeWorkspacePathIdentity, workspacePathsEqual } from '../../../shared/workspacePath';
 import {
   DEFAULT_GLOBAL_SIDEBAR_PREFERENCE,
+  getShowAutomationSessions,
   loadGlobalSidebarPreference,
   pruneRemovedWorkspaceKeys,
   resolveGlobalSidebarMode,
@@ -113,6 +120,7 @@ import {
   resolveExpandedWorkspaceKeys,
   type GlobalSidebarPreferenceV1,
 } from '@/utils/globalSidebarPreference';
+import { collectArchivedEmployeeSessionIds, isSessionVisible } from '@/utils/sessionVisibility';
 import { isTauriEnvironment } from '@/utils/browserMock';
 import { openSessionPopoutWindow } from '@/utils/popoutWindow';
 import { formatTime, getSessionDisplayText } from '@/utils/taskCenterUtils';
@@ -238,6 +246,8 @@ interface GlobalSidebarProps {
   onOpenTaskCenter: () => void;
   /** 智能体团队: the pixel office of every project. */
   onOpenTeamOffice?: () => void;
+  /** 智能体会议: resident multi-agent group chat. */
+  onOpenMeeting?: () => void;
   onCreateTask: () => void;
   onOpenCapabilities: (section?: CapabilitySection) => void;
   onOpenSettings: () => void;
@@ -473,6 +483,7 @@ export default memo(function GlobalSidebar({
   onNewTab,
   onOpenTaskCenter,
   onOpenTeamOffice,
+  onOpenMeeting,
   onCreateTask,
   onOpenCapabilities,
   onOpenSettings,
@@ -511,35 +522,20 @@ export default memo(function GlobalSidebar({
     return loadGlobalSidebarPreference();
   });
   const preferenceRef = useRef(preference);
+  const showAutomationSessions = useShowAutomationSessions();
   const [sessionLimits, setSessionLimits] = useState<Record<string, number>>({});
   const [earlierSessionLimits, setEarlierSessionLimits] = useState<Record<string, number>>({});
   const [expandedEarlierWorkspaces, setExpandedEarlierWorkspaces] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [archivedExpanded, setArchivedExpanded] = useState(false);
-  const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
-
-  const refreshEmployees = useCallback(() => {
-    void listEmployees()
-      .then((records) => {
-        setEmployees(records);
-      })
-      .catch(() => {
-        // Keep existing snapshot on transient read failure.
-      });
-  }, []);
+  const employees = useEmployees();
+  const previousEmployeeRefreshKeyRef = useRef(`${projects.length}:${activeTab?.id ?? ''}`);
 
   useEffect(() => {
-    let cancelled = false;
-    void listEmployees()
-      .then((records) => {
-        if (!cancelled) setEmployees(records);
-      })
-      .catch(() => {
-        if (!cancelled) setEmployees([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+    const nextKey = `${projects.length}:${activeTab?.id ?? ''}`;
+    if (previousEmployeeRefreshKeyRef.current === nextKey) return;
+    previousEmployeeRefreshKeyRef.current = nextKey;
+    void refreshEmployees();
   }, [projects.length, activeTab?.id]);
 
   useEffect(() => {
@@ -548,21 +544,15 @@ export default memo(function GlobalSidebar({
       const renamedSessionId = detail?.sessionId?.trim();
       const renamedTitle = detail?.title?.trim();
       if (renamedSessionId && renamedTitle) {
-        setEmployees((prev) =>
-          prev.map((emp) =>
-            emp.activeSessionId === renamedSessionId && emp.name !== renamedTitle
-              ? { ...emp, name: renamedTitle }
-              : emp,
-          ),
-        );
+        applyOptimisticEmployeeNameForSession(renamedSessionId, renamedTitle);
       }
-      refreshEmployees();
+      void refreshEmployees({ force: true });
     };
     window.addEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
     return () => {
       window.removeEventListener(CUSTOM_EVENTS.SESSION_TITLE_CHANGED, handleTitleOrEmployeeChanged);
     };
-  }, [refreshEmployees]);
+  }, []);
 
   const handleRenameSession = useCallback(
     (sessionId: string, title: string): Promise<SessionMetadata | null> => {
@@ -572,22 +562,16 @@ export default memo(function GlobalSidebar({
           if (!updated) return;
           const nextTitle = updated.title?.trim() || title.trim();
           if (nextTitle) {
-            setEmployees((prev) =>
-              prev.map((emp) =>
-                emp.activeSessionId === sessionId && emp.name !== nextTitle
-                  ? { ...emp, name: nextTitle }
-                  : emp,
-              ),
-            );
+            applyOptimisticEmployeeNameForSession(sessionId, nextTitle);
           }
-          refreshEmployees();
+          void refreshEmployees({ force: true });
         })
         .catch(() => {
           // Rejection is handled by the caller dialog; avoid unhandled rejection here.
         });
       return promise;
     },
-    [onRenameSession, refreshEmployees],
+    [onRenameSession],
   );
 
   useEffect(() => {
@@ -639,15 +623,20 @@ export default memo(function GlobalSidebar({
   const previousChildLayerOpenRef = useRef(childLayerOpen);
 
   const updatePreference = useCallback((update: (current: GlobalSidebarPreferenceV1) => GlobalSidebarPreferenceV1) => {
-    // This event/effect commit path is the sole preference writer. Advance the
-    // transaction ref synchronously so batched actions merge the latest choice;
-    // storage IO must never run inside a replayable React state updater.
+    // This event/effect commit path is the sole sidebar-layout preference writer.
+    // Advance the transaction ref synchronously so batched actions merge the latest
+    // choice; storage IO must never run inside a replayable React state updater.
+    // Always merge the authoritative `showAutomationSessions` value from the
+    // shared store so sidebar layout writes never clobber toggles from other views.
     const next = update(preferenceRef.current);
     if (next === preferenceRef.current) return true;
     preferenceRef.current = next;
     setPreference(next);
     try {
-      return saveGlobalSidebarPreference(window.localStorage, next);
+      return saveGlobalSidebarPreference(window.localStorage, {
+        ...next,
+        showAutomationSessions: getShowAutomationSessions(),
+      });
     } catch (error) {
       console.warn('[GlobalSidebar] Sidebar storage is unavailable:', error);
       return false;
@@ -1205,7 +1194,7 @@ export default memo(function GlobalSidebar({
       earlierSessionLimits={earlierSessionLimits}
       expandedEarlierWorkspaces={expandedEarlierWorkspaces}
       nowMs={nowMs}
-      showAutomationSessions={preference.showAutomationSessions}
+      showAutomationSessions={showAutomationSessions}
       sessionView={preference.sessionView}
       archivedExpanded={archivedExpanded}
       sessionNotificationBadgeCounts={sessionNotificationBadgeCounts}
@@ -1216,10 +1205,7 @@ export default memo(function GlobalSidebar({
       onLoadMoreEarlier={handleLoadMoreEarlier}
       onToggleArchived={() => setArchivedExpanded((value) => !value)}
       onSetSessionView={(sessionView) => updatePreference((current) => ({ ...current, sessionView }))}
-      onToggleAutomation={() => updatePreference((current) => ({
-        ...current,
-        showAutomationSessions: !current.showAutomationSessions,
-      }))}
+      onToggleAutomation={() => { toggleShowAutomationSessions(); }}
       onCreateAgent={handleOpenNewAgentPanel}
       recentlyCreatedWorkspaceKey={recentlyCreatedWorkspaceKey}
       onOpenWorkspace={handleNewTaskInWorkspace}
@@ -1378,6 +1364,14 @@ export default memo(function GlobalSidebar({
             icon={<TeamIcon className="h-4 w-4" />}
             label={t('globalSidebar.teamOffice')}
             onClick={() => onOpenTeamOffice?.()}
+          />
+          <SidebarNavButton
+            expanded={expanded}
+            active={activeView === 'meeting'}
+            disabled={!onOpenMeeting}
+            icon={<MessageCircleIcon className="h-4 w-4" />}
+            label={t('globalSidebar.meeting')}
+            onClick={() => onOpenMeeting?.()}
           />
           <div className="group/task-create relative">
             <SidebarNavButton
@@ -1903,26 +1897,22 @@ function WorkspaceTree({
 
   const { employeesByActiveSessionId, archivedEmployeeSessionIds } = useMemo(() => {
     const byActive = new Map<string, EmployeeRecord>();
-    const archived = new Set<string>();
     for (const emp of employees) {
       if (emp.activeSessionId) {
         byActive.set(emp.activeSessionId, emp);
       }
-      for (const archivedId of emp.archivedSessionIds ?? []) {
-        archived.add(archivedId);
-      }
     }
-    return { employeesByActiveSessionId: byActive, archivedEmployeeSessionIds: archived };
+    return {
+      employeesByActiveSessionId: byActive,
+      archivedEmployeeSessionIds: collectArchivedEmployeeSessionIds(employees),
+    };
   }, [employees]);
 
   const sessionsByWorkspace = useMemo(() => {
     const map = new Map<string, SessionMetadata[]>();
+    const visibilityPolicy = { showAutomationSessions, archivedEmployeeSessionIds };
     for (const session of taskCenterData.sessions) {
-      if (!showAutomationSessions && isAutomationHistoryOrigin(session.origin, {
-        cronTaskId: session.cronTaskId,
-        source: session.source,
-      })) continue;
-      if (archivedEmployeeSessionIds.has(session.id)) continue;
+      if (!isSessionVisible(session, visibilityPolicy)) continue;
       if (sessionView === 'favorites' && !session.favorite) continue;
       const key = normalizeWorkspacePathIdentity(session.agentDir);
       const list = map.get(key) ?? [];

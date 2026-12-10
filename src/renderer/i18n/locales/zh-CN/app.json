@@ -16,6 +16,7 @@
     "switchTo": "切换到 {{title}}",
     "agentNetwork": "设备组网",
     "teamOffice": "智能体总览",
+    "meeting": "智能体会议",
     "bots": "聊天机器人"
   },
   "globalSidebar": {
@@ -36,6 +37,7 @@
     "expand": "展开侧边栏",
     "newChat": "创建智能体",
     "teamOffice": "智能体总览",
+    "meeting": "智能体会议",
     "search": "搜索",
     "searchBarPlaceholder": "搜索智能体或对话",
     "tasks": "自动化任务",
@@ -90,6 +92,7 @@
     "updateInstallBlocked": "后台服务仍在退出，更新包已保留，请稍后重试或重启电脑后安装",
     "updateInstallFailed": "安装更新失败，请重试或前往设置页手动重新检查",
     "backgroundCompletion": "AI 继续在后台完成任务",
+    "meetingOpenFailed": "打开会议室失败",
     "codexSessionCreateFailed": "创建 Codex 会话失败",
     "launchFailed": "启动失败：{{message}}",
     "recordingStartFailed": "无法开始录音：{{message}}",

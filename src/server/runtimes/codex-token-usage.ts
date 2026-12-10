@@ -26,6 +26,7 @@ export interface CodexExactUsageTotals {
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  thinkingTokens: number;
 }
 
 export interface CodexThreadTokenUsage {
@@ -67,6 +68,24 @@ function requiredFiniteNonNegative(value: unknown): number | null {
 }
 
 /**
+ * Codex's Responses usage reports `inputTokens` INCLUSIVE of
+ * `cachedInputTokens`. The ledger prices input and cache-read separately, so
+ * subtract the cached portion before reporting to keep the two line items
+ * mutually exclusive. Never invent a negative count.
+ *
+ * Claude/Anthropic already reports non-cached `inputTokens`, so callers only
+ * apply this for the Codex runtime.
+ */
+export function nonCachedCodexInputTokens(
+  inputTokens: number | undefined,
+  cachedInputTokens: number | undefined,
+): number | undefined {
+  if (inputTokens === undefined) return undefined;
+  if (cachedInputTokens === undefined) return inputTokens;
+  return Math.max(0, inputTokens - cachedInputTokens);
+}
+
+/**
  * Add one exact upstream Responses API completion to a turn-local total.
  *
  * Codex reports these values from the provider response itself; callers own
@@ -89,11 +108,14 @@ export function addCodexExactResponseUsage(
     || cacheReadTokens === null
     || cacheCreationTokens === null
   ) return null;
+  // Reasoning output is optional in older Codex builds.
+  const thinkingTokens = requiredFiniteNonNegative(raw.reasoningOutputTokens) ?? 0;
 
   return {
     inputTokens: (current?.inputTokens ?? 0) + inputTokens,
     outputTokens: (current?.outputTokens ?? 0) + outputTokens,
     cacheReadTokens: (current?.cacheReadTokens ?? 0) + cacheReadTokens,
     cacheCreationTokens: (current?.cacheCreationTokens ?? 0) + cacheCreationTokens,
+    thinkingTokens: (current?.thinkingTokens ?? 0) + thinkingTokens,
   };
 }

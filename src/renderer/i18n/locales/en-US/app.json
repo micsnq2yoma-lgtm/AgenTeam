@@ -16,6 +16,7 @@
     "switchTo": "Switch to {{title}}",
     "agentNetwork": "Device Network",
     "teamOffice": "Agent Overview",
+    "meeting": "Agent Meeting",
     "bots": "Chat bots"
   },
   "globalSidebar": {
@@ -37,6 +38,7 @@
     "expand": "Expand sidebar",
     "newChat": "Create Agent",
     "teamOffice": "Agent Overview",
+    "meeting": "Agent Meeting",
     "search": "Search",
     "searchBarPlaceholder": "Search agents or chats",
     "tasks": "Automations",
@@ -91,6 +93,7 @@
     "updateInstallBlocked": "Background services are still exiting. The update is saved; try again shortly or after restarting Windows.",
     "updateInstallFailed": "Update installation failed. Try again or check manually in Settings.",
     "backgroundCompletion": "AI will continue in the background",
+    "meetingOpenFailed": "Failed to open Agent Meeting",
     "codexSessionCreateFailed": "Failed to create Codex session",
     "launchFailed": "Launch failed: {{message}}",
     "recordingStartFailed": "Could not start recording: {{message}}",

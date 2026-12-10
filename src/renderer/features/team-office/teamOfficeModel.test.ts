@@ -101,7 +101,7 @@ describe('buildTeamOffice', () => {
     expect(office.hiddenStaff.get('app')).toBe(2);
   });
 
-  it('shows a running automation task as one seated agent across its runs', () => {
+  it('collapses an automation task into one seated agent across its runs when showAutomationSessions is true', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const runs = Array.from({ length: 8 }, (_, i) => session({
       id: `run${i}`,
@@ -117,6 +117,7 @@ describe('buildTeamOffice', () => {
       // The running task's tag can sit on an older run than the latest one.
       sessionTags: tags([['run3', [{ type: 'cron' }]]]),
       now: NOW,
+      showAutomationSessions: true,
     });
 
     expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:run0']);
@@ -126,94 +127,133 @@ describe('buildTeamOffice', () => {
     expect(office.hiddenStaff.has('app')).toBe(false);
   });
 
-  it('hides finished automation tasks while keeping running automation tasks and ordinary agents with cronTaskId', () => {
+  it('hides all automation tasks (including running) by default while keeping ordinary agents with cronTaskId, and shows all automation when enabled', () => {
+    const app = project({ id: 'app', path: '/work/app' });
+    const allSessions = [
+      // Ordinary desktop agent that once had a scheduled task attached (must STAY visible)
+      session({
+        id: 'lead-agent',
+        agentDir: '/work/app',
+        title: '项目负责人',
+        origin: { kind: 'desktop', surface: 'new_chat_button' },
+        cronTaskId: 'attached-watch',
+        lastActiveAt: '2026-11-18T11:50:00.000Z',
+      }),
+      // Ordinary IM-channel agent with attached cronTaskId (must STAY visible)
+      session({
+        id: 'im-agent',
+        agentDir: '/work/app',
+        title: '智能体六号',
+        origin: { kind: 'agent-channel', surface: 'channel_message' },
+        cronTaskId: 'attached-watch-2',
+        lastActiveAt: '2026-11-18T11:45:00.000Z',
+      }),
+      // Finished automation task
+      session({
+        id: 'cron-done',
+        agentDir: '/work/app',
+        title: '已完成巡检',
+        origin: { kind: 'automation', surface: 'cron' },
+        cronTaskId: 'task-done',
+        lastActiveAt: '2026-11-18T11:40:00.000Z',
+      }),
+      // Finished legacy automation run (no origin, only cronTaskId)
+      session({
+        id: 'legacy-cron-done',
+        agentDir: '/work/app',
+        title: '旧版定时任务',
+        cronTaskId: 'legacy-done',
+        lastActiveAt: '2026-11-18T11:35:00.000Z',
+      }),
+      // Finished task_run automation without cronTaskId
+      session({
+        id: 'task-run-done',
+        agentDir: '/work/app',
+        title: '一次性任务完成',
+        origin: { kind: 'automation', surface: 'task_run' },
+        lastActiveAt: '2026-11-18T11:30:00.000Z',
+      }),
+      // Currently running background automation task
+      session({
+        id: 'cron-running-bg',
+        agentDir: '/work/app',
+        title: '正在执行构建监控',
+        origin: { kind: 'automation', surface: 'task_run' },
+        cronTaskId: 'task-running-bg',
+        lastActiveAt: '2026-11-18T11:25:00.000Z',
+      }),
+      // Currently running scheduled cron task
+      session({
+        id: 'cron-running-tick',
+        agentDir: '/work/app',
+        title: '定时巡检中',
+        origin: { kind: 'automation', surface: 'cron' },
+        cronTaskId: 'task-running-tick',
+        lastActiveAt: '2026-11-18T11:20:00.000Z',
+      }),
+    ];
+    const sessionTags = tags([
+      ['cron-running-bg', [{ type: 'background' }]],
+      ['cron-running-tick', [{ type: 'cron' }]],
+    ]);
+
+    // Default (showAutomationSessions: false): hide all automation, including running.
+    const defaultOffice = buildTeamOffice({
+      projects: [app],
+      sessions: allSessions,
+      sessionTags,
+      now: NOW,
+    });
+    expect(defaultOffice.snapshot.people.map((p) => p.agentId)).toEqual([
+      'session:lead-agent',
+      'session:im-agent',
+    ]);
+    expect(defaultOffice.counts).toEqual({ projects: 1, employees: 2, working: 0 });
+
+    // Enabled (showAutomationSessions: true): show all automation tasks collapsed by cronTaskId.
+    const enabledOffice = buildTeamOffice({
+      projects: [app],
+      sessions: allSessions,
+      sessionTags,
+      now: NOW,
+      showAutomationSessions: true,
+    });
+    expect(enabledOffice.snapshot.people.map((p) => p.agentId)).toEqual([
+      'session:lead-agent',
+      'session:im-agent',
+      'session:cron-done',
+      'session:legacy-cron-done',
+      'session:task-run-done',
+      'session:cron-running-bg',
+      'session:cron-running-tick',
+    ]);
+    expect(enabledOffice.entries.get('session:cron-done')?.status).toBe('idle');
+    expect(enabledOffice.entries.get('session:cron-running-bg')?.status).toBe('working');
+    expect(enabledOffice.entries.get('session:cron-running-tick')?.status).toBe('scheduled');
+    expect(enabledOffice.counts).toEqual({ projects: 1, employees: 7, working: 1 });
+  });
+
+  it('hides archived employee sessions', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const office = buildTeamOffice({
       projects: [app],
       sessions: [
-        // Ordinary desktop agent that once had a scheduled task attached (must STAY visible)
-        session({
-          id: 'lead-agent',
-          agentDir: '/work/app',
-          title: '项目负责人',
-          origin: { kind: 'desktop', surface: 'new_chat_button' },
-          cronTaskId: 'attached-watch',
-          lastActiveAt: '2026-11-18T11:50:00.000Z',
-        }),
-        // Ordinary IM-channel agent with attached cronTaskId (must STAY visible)
-        session({
-          id: 'im-agent',
-          agentDir: '/work/app',
-          title: '智能体六号',
-          origin: { kind: 'agent-channel', surface: 'channel_message' },
-          cronTaskId: 'attached-watch-2',
-          lastActiveAt: '2026-11-18T11:45:00.000Z',
-        }),
-        // Finished automation task (origin: automation/cron, no active tag -> MUST BE HIDDEN)
-        session({
-          id: 'cron-done',
-          agentDir: '/work/app',
-          title: '已完成巡检',
-          origin: { kind: 'automation', surface: 'cron' },
-          cronTaskId: 'task-done',
-          lastActiveAt: '2026-11-18T11:40:00.000Z',
-        }),
-        // Finished legacy automation run (no origin, only cronTaskId -> MUST BE HIDDEN)
-        session({
-          id: 'legacy-cron-done',
-          agentDir: '/work/app',
-          title: '旧版定时任务',
-          cronTaskId: 'legacy-done',
-          lastActiveAt: '2026-11-18T11:35:00.000Z',
-        }),
-        // Finished task_run automation without cronTaskId (MUST BE HIDDEN)
-        session({
-          id: 'task-run-done',
-          agentDir: '/work/app',
-          title: '一次性任务完成',
-          origin: { kind: 'automation', surface: 'task_run' },
-          lastActiveAt: '2026-11-18T11:30:00.000Z',
-        }),
-        // Currently running background automation task (MUST STAY VISIBLE)
-        session({
-          id: 'cron-running-bg',
-          agentDir: '/work/app',
-          title: '正在执行构建监控',
-          origin: { kind: 'automation', surface: 'task_run' },
-          cronTaskId: 'task-running-bg',
-          lastActiveAt: '2026-11-18T11:25:00.000Z',
-        }),
-        // Currently running scheduled cron task (MUST STAY VISIBLE)
-        session({
-          id: 'cron-running-tick',
-          agentDir: '/work/app',
-          title: '定时巡检中',
-          origin: { kind: 'automation', surface: 'cron' },
-          cronTaskId: 'task-running-tick',
-          lastActiveAt: '2026-11-18T11:20:00.000Z',
-        }),
+        session({ id: 'emp-active', agentDir: '/work/app' }),
+        session({ id: 'emp-archived', agentDir: '/work/app' }),
       ],
-      sessionTags: tags([
-        ['cron-running-bg', [{ type: 'background' }]],
-        ['cron-running-tick', [{ type: 'cron' }]],
-      ]),
+      sessionTags: tags(),
       now: NOW,
+      archivedEmployeeSessionIds: new Set(['emp-archived']),
     });
-
-    expect(office.snapshot.people.map((p) => p.agentId)).toEqual([
-      'session:lead-agent',
-      'session:im-agent',
-      'session:cron-running-bg',
-      'session:cron-running-tick',
-    ]);
-    expect(office.counts).toEqual({ projects: 1, employees: 4, working: 1 });
+    expect(office.snapshot.people.map((p) => p.agentId)).toEqual(['session:emp-active']);
+    expect(office.counts.employees).toBe(1);
   });
 
   it('skips product maintenance sessions', () => {
     const app = project({ id: 'app', path: '/work/app' });
     const office = buildTeamOffice({
       projects: [app],
-      sessions: [session({ id: 'm', agentDir: '/work/app', systemMaintenanceKind: 'memory-update' as SessionMetadata['systemMaintenanceKind'] })],
+      sessions: [session({ id: 'm', agentDir: '/work/app', systemMaintenanceKind: 'memory_gardener' })],
       sessionTags: tags(),
       now: NOW,
     });

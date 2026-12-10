@@ -566,7 +566,10 @@ import {
   appendExternalTurnInboxMeta,
   snapshotExternalTurnReplyState,
 } from './external-session/interactive';
-import { reportTurnUsage, successfulTurnUsageReport } from '../usage/usage-reporter';
+import {
+  reportTurnUsage,
+  terminalTurnUsageReport,
+} from '../usage/usage-reporter';
 import type {
   ExternalConfigApplyResult,
   ExternalConfigSource,
@@ -2736,6 +2739,16 @@ function notifyFailedExternalTurn(
     product.writer.requestCommit();
   }
   const completionTerminal = recordExternalCompletionTerminal('error');
+  reportTurnUsage(terminalTurnUsageReport({
+    status: 'failed',
+    completedAt: new Date().toISOString(),
+    turnId: completionTerminal?.turnId ?? getExternalExecutionTurnId() ?? undefined,
+    runtime: getCurrentRuntimeType(),
+    providerId: runtimeProviderAnalytics(getCurrentRuntimeType()).provider_id,
+    source: 'external-turn',
+    usage: metrics.usage,
+    fallbackModel: metrics.usage?.model ?? getExternalRuntimeLiveReportedModel(),
+  }));
   const activityFacts = getExternalTurnActivityFacts();
   const finalization = persistExternalTerminalActivity(activityFacts, text)
     .finally(() => clearExternalTurnActivityFacts(activityFacts));
@@ -2820,6 +2833,16 @@ function finalizeStoppedExternalTurn(
   const completionTerminal = publishCompletion
     ? recordExternalCompletionTerminal('stopped')
     : null;
+  reportTurnUsage(terminalTurnUsageReport({
+    status: 'aborted',
+    completedAt: new Date().toISOString(),
+    turnId: completionTerminal?.turnId ?? getExternalExecutionTurnId() ?? undefined,
+    runtime: getCurrentRuntimeType(),
+    providerId: runtimeProviderAnalytics(getCurrentRuntimeType()).provider_id,
+    source: 'external-turn',
+    usage: metrics.usage,
+    fallbackModel: metrics.usage?.model ?? getExternalRuntimeLiveReportedModel(),
+  }));
   const activityFacts = getExternalTurnActivityFacts();
   const finalization = persistExternalTerminalActivity(
     activityFacts,
@@ -8909,11 +8932,12 @@ async function persistTurnResult(
     // coerce empty to null here. Analytics tolerates null and groups those as
     // "pre-session" (negligible volume — only first turn before any id lands).
     const analyticsScenario = lifecycleScenarioForOrigin;
-    // Usage ledger: the adapter's real success (not idle) with this turn's
-    // settled usage; fields the Runtime did not report stay absent.
-    reportTurnUsage(successfulTurnUsageReport({
-      succeeded: turnSucceededAtTerminal && !persistFailed,
-      completedAt,
+    // Usage ledger: every real terminal consumes tokens. External runtimes do
+    // not expose a distinct abort terminal here, so non-success is `failed`;
+    // the row still records the tokens instead of dropping them silently.
+    reportTurnUsage(terminalTurnUsageReport({
+      status: turnSucceededAtTerminal && !persistFailed ? 'completed' : 'failed',
+      completedAt: completedAt ?? new Date().toISOString(),
       turnId: completionTerminal?.turnId,
       runtime: runtimeType,
       providerId: providerAnalytics.provider_id,
@@ -10831,6 +10855,7 @@ function applyUnifiedEvent(event: UnifiedEvent): void {
         outputTokens: event.outputTokens,
         cacheReadTokens: event.cacheReadTokens,
         cacheCreationTokens: event.cacheCreationTokens,
+        thinkingTokens: event.thinkingTokens,
         model:
           event.model ||
           previousUsage?.model ||

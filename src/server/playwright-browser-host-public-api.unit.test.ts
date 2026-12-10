@@ -18,7 +18,6 @@ describe('@playwright/mcp public Browser Host API', () => {
         browser: { isolated: true },
         capabilities: ['core', 'storage'],
         allowUnrestrictedFileAccess: false,
-        outputMode: 'stdout',
       },
       async () => {
         contextRequested = true;

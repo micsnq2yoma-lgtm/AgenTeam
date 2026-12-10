@@ -6,7 +6,7 @@
  * an npm registry metadata lookup for `@latest`.
  */
 export const PLAYWRIGHT_MCP_PACKAGE_NAME = '@playwright/mcp';
-export const PLAYWRIGHT_MCP_PACKAGE_VERSION = '0.0.68';
+export const PLAYWRIGHT_MCP_PACKAGE_VERSION = '0.0.84';
 export const PLAYWRIGHT_MCP_PACKAGE_SPEC =
   `${PLAYWRIGHT_MCP_PACKAGE_NAME}@${PLAYWRIGHT_MCP_PACKAGE_VERSION}`;
 

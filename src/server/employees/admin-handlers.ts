@@ -480,13 +480,64 @@ export async function handleEmployeeHire(
   };
 }
 
+export type ResolveEmployeeActiveTargetResult =
+  | {
+      ok: true;
+      employee: EmployeeRecord;
+      activeSessionId: string;
+    }
+  | {
+      ok: false;
+      code: 'ARGUMENT_REQUIRED' | 'employee_not_found' | 'employee_session_missing';
+      error: string;
+    };
+
+/**
+ * Shared employee active-session resolver reused by `employee send` CLI
+ * handler and Agent Meeting dispatch orchestrator.
+ */
+export function resolveEmployeeActiveTarget(
+  rawEmployeeId: string,
+  options?: EmployeeStoreOptions,
+): ResolveEmployeeActiveTargetResult {
+  const employeeId = rawEmployeeId.trim();
+  if (!employeeId) {
+    return {
+      ok: false,
+      code: 'ARGUMENT_REQUIRED',
+      error: 'employee send requires <employeeId>.',
+    };
+  }
+  const employee = getEmployeeById(employeeId, options);
+  if (!employee) {
+    return {
+      ok: false,
+      code: 'employee_not_found',
+      error: `Employee '${employeeId}' not found.`,
+    };
+  }
+  const activeSessionId = employee.activeSessionId.trim();
+  if (!activeSessionId) {
+    return {
+      ok: false,
+      code: 'employee_session_missing',
+      error: `Employee '${employeeId}' has no active session.`,
+    };
+  }
+  return {
+    ok: true,
+    employee,
+    activeSessionId,
+  };
+}
+
 export async function handleEmployeeSend(
   payload: { employeeId?: string; id?: string; prompt?: string; replyBack?: boolean },
   deps: EmployeeAdminDeps,
 ): Promise<EmployeeAdminResult> {
-  const employeeId = (payload.employeeId ?? payload.id ?? '').trim();
+  const rawEmployeeId = (payload.employeeId ?? payload.id ?? '').trim();
   const prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
-  if (!employeeId) {
+  if (!rawEmployeeId) {
     return {
       success: false,
       code: 'ARGUMENT_REQUIRED',
@@ -500,19 +551,20 @@ export async function handleEmployeeSend(
       error: 'employee send requires -p/--prompt or --prompt-file.',
     };
   }
-  const employee = getEmployeeById(employeeId, { homeDir: deps.homeDir });
-  if (!employee) {
+  const resolved = resolveEmployeeActiveTarget(rawEmployeeId, { homeDir: deps.homeDir });
+  if (!resolved.ok) {
     return {
       success: false,
-      code: 'employee_not_found',
-      error: `Employee '${employeeId}' not found.`,
+      code: resolved.code,
+      error: resolved.error,
     };
   }
+  const { employee, activeSessionId } = resolved;
   const sendFn = deps.sendInbox ?? handleAdminInbox;
   const delivered = await sendFn(
     deps.callerSessionId,
     {
-      toSessionId: employee.activeSessionId,
+      toSessionId: activeSessionId,
       prompt,
       replyBack: deps.sourceKind === 'external-cli' ? false : payload.replyBack !== false,
     },
@@ -524,7 +576,7 @@ export async function handleEmployeeSend(
       ...(delivered.response as unknown as Record<string, unknown>),
       success: false,
       employeeId: employee.id,
-      sessionId: employee.activeSessionId,
+      sessionId: activeSessionId,
       code: errObj?.code ?? 'delivery_failed',
       error: errObj?.message ?? 'Failed to deliver message to employee.',
     };
@@ -534,7 +586,7 @@ export async function handleEmployeeSend(
     success: true,
     employeeId: employee.id,
     teamId: employee.teamAgentId,
-    sessionId: employee.activeSessionId,
+    sessionId: activeSessionId,
   };
 }
 

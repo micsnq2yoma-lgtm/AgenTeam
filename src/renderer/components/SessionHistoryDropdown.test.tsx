@@ -42,7 +42,18 @@ vi.mock('@/utils/tauriListen', () => ({
 }));
 
 import SessionHistoryDropdown from './SessionHistoryDropdown';
+import {
+    createEmployee,
+    resetEmployeeTurn,
+    resetFallbackEmployeeStore,
+} from '@/config/services/employeeService';
 import { __resetTaskCenterStoreForTest } from '@/hooks/taskCenterStore';
+import {
+    __resetShowAutomationSessionsForTest,
+    getShowAutomationSessions,
+    GLOBAL_SIDEBAR_PREFERENCE_KEY,
+    setShowAutomationSessions,
+} from '@/utils/globalSidebarPreference';
 
 const SESSION: SessionMetadata = {
     id: 'd1f5c0a2-0000-4000-8000-000000000001',
@@ -80,8 +91,11 @@ function renderDropdown(
 describe('SessionHistoryDropdown row actions', () => {
     beforeEach(() => {
         __resetTaskCenterStoreForTest();
+        resetFallbackEmployeeStore();
         vi.clearAllMocks();
         window.localStorage.removeItem('agenteam.chat.showAutomationHistorySessions');
+        window.localStorage.removeItem(GLOBAL_SIDEBAR_PREFERENCE_KEY);
+        __resetShowAutomationSessionsForTest();
         mocks.getSessions.mockResolvedValue([SESSION]);
         mocks.getWorkspaceCronTasks.mockResolvedValue([]);
         mocks.getBackgroundSessions.mockResolvedValue([]);
@@ -108,7 +122,7 @@ describe('SessionHistoryDropdown row actions', () => {
         expect(loadingState.parentElement).toHaveClass('h-80');
     });
 
-    it('labels the automation visibility button by current state', async () => {
+    it('labels the automation visibility button by current state and syncs with the shared preference', async () => {
         renderDropdown(vi.fn());
         await screen.findByText('My session');
 
@@ -116,6 +130,32 @@ describe('SessionHistoryDropdown row actions', () => {
         fireEvent.click(hiddenStateButton);
 
         expect(screen.getByRole('button', { name: '自动化运行的任务已显示' })).toBeInTheDocument();
+        expect(getShowAutomationSessions()).toBe(true);
+
+        // External toggle (e.g. from GlobalSidebar) syncs back immediately.
+        setShowAutomationSessions(false);
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: '自动化运行的任务已隐藏' })).toBeInTheDocument();
+        });
+    });
+
+    it('hides archived employee sessions under the shared visibility policy', async () => {
+        const emp = await createEmployee({
+            teamAgentId: 'team-1',
+            name: '研发员工',
+            activeSessionId: 'sess-archived',
+        });
+        await resetEmployeeTurn(emp.id, SESSION.id);
+
+        mocks.getSessions.mockResolvedValue([
+            SESSION,
+            { ...SESSION, id: 'sess-archived', title: 'Archived turn' },
+        ]);
+
+        renderDropdown(vi.fn());
+        await screen.findByText('My session');
+
+        expect(screen.queryByText('Archived turn')).toBeNull();
     });
 
     it('surfaces only 在新 tab 打开 + 更多 on the row; the rest live behind 更多', async () => {

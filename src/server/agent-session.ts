@@ -22,7 +22,7 @@ import { createRequire } from 'module';
 import { query, getSessionMessages as sdkGetSessionMessages, forkSession as sdkForkSession, deleteSession as sdkDeleteSession, type Query, type SDKUserMessage, type AgentDefinition, type HookInput, type HookJSONOutput, type PreToolUseHookInput, type PostToolUseHookInput, type PermissionRequestHookInput, type SlashCommand as SdkSlashCommand } from '@anthropic-ai/claude-agent-sdk';
 import { isRetiredBundledMcpServer } from '../shared/mcpConfig';
 import { SDK_RESERVED_MCP_NAMES, sdkBuiltinToolsForPlatform } from './sdk-builtin-tools';
-import type { CanUseTool, McpServerProvenance } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, McpServerProvenance, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolPermissionHints } from '../shared/types/toolPermission';
 import { isContextInjectedSdkTool, toolPermissionGrantKey } from './utils/sdk-tool-permission';
 import { isCoalescedTaskNotificationReceipt } from './utils/sdk-turn-outcome';
@@ -890,31 +890,37 @@ async function awaitSessionTermination(timeoutMs = 10_000, label = ''): Promise<
 }
 
 let isStreamingMessage = false;
-// Every `system` subtype defined in SDK 0.3.276 (sdk.d.ts) — handled here or
+// Every `system` subtype defined by SDK 0.3.337 (sdk.d.ts) — handled here or
 // deliberately untouched. A subtype outside this set means a NEWER SDK started
 // emitting a message kind we have never seen; the loop logs it once per
-// process instead of letting it vanish silently. Update this set when bumping
-// the SDK (grep sdk.d.ts for `type: 'system'` blocks).
-const KNOWN_SYSTEM_SUBTYPES = new Set([
+// process instead of letting it vanish silently. Update this tuple when bumping
+// the SDK (grep sdk.d.ts for `type: 'system'` blocks). The public types are
+// re-checked against sdk.d.ts by sdk-message-union-parity.unit.test.ts.
+type SdkSystemSubtype = Extract<SDKMessage, { type: 'system' }>['subtype'];
+const KNOWN_SYSTEM_SUBTYPE_VALUES = [
   'api_retry', 'background_tasks_changed', 'commands_changed', 'compact_boundary',
   'control_request_progress', 'elicitation_complete',
   'files_persisted', 'hook_progress', 'hook_response', 'hook_started',
   'informational', 'init', 'local_command_output', 'memory_recall',
   'mirror_error', 'model_refusal_fallback', 'model_refusal_no_fallback',
   'notification', 'permission_denied',
-  'plugin_install', 'session_state_changed', 'status', 'task_notification',
-  'task_progress', 'task_started', 'task_updated', 'thinking_tokens',
-  'worker_shutting_down',
-]);
+  'plugin_install', 'session_state_changed', 'session_writes_lost', 'status',
+  'task_notification', 'task_progress', 'task_started', 'task_updated',
+  'thinking_tokens', 'worker_shutting_down',
+] as const satisfies readonly SdkSystemSubtype[];
+export type KnownSdkSystemSubtype = (typeof KNOWN_SYSTEM_SUBTYPE_VALUES)[number];
+const KNOWN_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set(KNOWN_SYSTEM_SUBTYPE_VALUES);
 const warnedUnknownSystemSubtypes = new Set<string>();
 // Top-level half of the same sentinel: every `type` value an SDKMessage union
-// member carries in 0.3.276. Verified 1:1 against sdk.d.ts at upgrade time
-// (the system-typed members are covered by KNOWN_SYSTEM_SUBTYPES above).
-const KNOWN_MESSAGE_TYPES = new Set([
+// member carries in 0.3.337. Verified 1:1 against sdk.d.ts at upgrade time
+// (the system-typed members are covered by KNOWN_SYSTEM_SUBTYPE_VALUES above).
+const KNOWN_MESSAGE_TYPE_VALUES = [
   'assistant', 'user', 'result', 'system', 'stream_event', 'rate_limit_event',
   'auth_status', 'tool_progress', 'tool_use_summary', 'prompt_suggestion',
   'conversation_reset',
-]);
+] as const satisfies readonly SDKMessage['type'][];
+export type KnownSdkMessageType = (typeof KNOWN_MESSAGE_TYPE_VALUES)[number];
+const KNOWN_MESSAGE_TYPES: ReadonlySet<string> = new Set(KNOWN_MESSAGE_TYPE_VALUES);
 const warnedUnknownMessageTypes = new Set<string>();
 const builtinInterrupt = createBuiltinInterruptController({
   getQuery: () => lifecycleState.query,
@@ -11940,7 +11946,13 @@ async function startStreamingSession(preWarm = false): Promise<void> {
       // Uses SDK disallowedTools because canUseTool is skipped in bypassPermissions mode
       ...(disallowedToolsList.length > 0 ? { disallowedTools: disallowedToolsList } : {}),
       // Custom permission handling - check rules and prompt user for unknown tools
-      // Effective when permissionMode is 'default' or 'acceptEdits' (not 'bypassPermissions')
+      // Effective when permissionMode is 'default' or 'acceptEdits' (not 'bypassPermissions').
+      // Always passed, including when the query starts in bypassPermissions: the
+      // SDK then emits CLAUDE_SDK_CAN_USE_TOOL_SHADOWED ("canUseTool will not be
+      // invoked"), but omitting it is unsafe because the user can switch modes
+      // mid-session without recreating the query, and connector `always_ask`
+      // policies still route through this callback under bypass. The bare
+      // Grep/Glob allowedTools entries above trigger the same warning by design.
       canUseTool: async (toolName: string, input: unknown, options: Parameters<CanUseTool>[2]) => {
         console.debug(`[permission] canUseTool checking: ${toolName}, mode=${configState.currentPermissionMode}`);
 
@@ -13199,7 +13211,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         }
 
         // Sentinel for system message kinds added by FUTURE SDK versions.
-        // The set below enumerates every system subtype in SDK 0.3.220
+        // The set below enumerates every system subtype in SDK 0.3.337
         // (handled or deliberately untouched) — a subtype outside it means the
         // SDK started emitting something we have never seen. Without this log
         // line, new message kinds vanish silently (the pre-0.3.173 default,
@@ -14054,7 +14066,7 @@ async function startStreamingSession(preWarm = false): Promise<void> {
         }
       } else if (!KNOWN_MESSAGE_TYPES.has(sdkMessage.type) && !warnedUnknownMessageTypes.has(sdkMessage.type)) {
         // Top-level half of the unknown-message sentinel (the system-subtype
-        // half lives in the system block above): a type outside the 0.3.220
+        // half lives in the system block above): a type outside the 0.3.337
         // union means a NEWER SDK started emitting a message kind this loop
         // has never seen — log once instead of letting it vanish silently.
         warnedUnknownMessageTypes.add(sdkMessage.type);

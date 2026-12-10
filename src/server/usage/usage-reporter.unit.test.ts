@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTurnModelUsage, successfulTurnUsageReport } from './usage-reporter';
+import {
+  buildTurnModelUsage,
+  successfulTurnUsageReport,
+  terminalTurnUsageReport,
+} from './usage-reporter';
 
 describe('successfulTurnUsageReport', () => {
   const base = {
@@ -42,10 +46,72 @@ describe('successfulTurnUsageReport', () => {
     expect(buildTurnModelUsage({ inputTokens: 1, outputTokens: 1 })).toEqual([]);
   });
 
+  it('records failed and compaction terminals with their status', () => {
+    const failed = terminalTurnUsageReport({
+      ...base,
+      status: 'failed',
+      completedAt: '2026-12-01T10:00:05.000Z',
+    });
+    expect(failed).toMatchObject({
+      status: 'failed',
+      turnId: 'turn-1',
+      completedAtMs: Date.parse('2026-12-01T10:00:05.000Z'),
+    });
+    expect(terminalTurnUsageReport({
+      ...base,
+      status: 'aborted',
+      turnId: null,
+    })).toBeNull();
+    expect(terminalTurnUsageReport({
+      ...base,
+      status: 'compaction',
+    })?.status).toBe('compaction');
+  });
+
+  it('subtracts Codex cached input before ledger pricing and keeps thinking separate', () => {
+    expect(buildTurnModelUsage({
+      model: 'gpt-5.3-codex',
+      inputTokens: 100,
+      outputTokens: 5,
+      cacheReadTokens: 40,
+      thinkingTokens: 7,
+    }, undefined, 'codex')).toEqual([{
+      model: 'gpt-5.3-codex',
+      inputTokens: 60,
+      outputTokens: 5,
+      cacheReadTokens: 40,
+      thinkingTokens: 7,
+    }]);
+
+    // Anthropic inputTokens are already non-cached.
+    expect(buildTurnModelUsage({
+      model: 'claude-x',
+      inputTokens: 100,
+      cacheReadTokens: 40,
+    }, undefined, 'builtin')).toEqual([{
+      model: 'claude-x',
+      inputTokens: 100,
+      cacheReadTokens: 40,
+    }]);
+
+    const [normalized] = successfulTurnUsageReport({
+      ...base,
+      runtime: 'codex',
+      succeeded: true,
+      usage: {
+        model: 'gpt-5.3-codex',
+        inputTokens: 100,
+        outputTokens: 5,
+        cacheReadTokens: 40,
+      },
+    })!.models;
+    expect(normalized).toMatchObject({ inputTokens: 60, cacheReadTokens: 40 });
+  });
+
   it('report payload carries only ids and numbers', () => {
     const report = successfulTurnUsageReport({ ...base, succeeded: true })!;
     const text = JSON.stringify(report);
-    expect(Object.keys(report).sort()).toEqual(['completedAtMs', 'models', 'providerId', 'runtime', 'source', 'turnId']);
+    expect(Object.keys(report).sort()).toEqual(['completedAtMs', 'models', 'providerId', 'runtime', 'source', 'status', 'turnId']);
     expect(text).not.toMatch(/key|token"|secret|bearer|authorization/i);
   });
 });

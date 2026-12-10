@@ -11,6 +11,8 @@ const EMPTY_STATE = { cookies: [], origins: [] };
 
 class SyntheticContext extends EventEmitter {
   closed = false;
+  browser: () => Browser | null = () => null;
+  debugger = { pausedDetails: () => undefined };
   pages() { return []; }
   async cookies() { return []; }
   async addCookies() {}
@@ -25,6 +27,7 @@ function setup(overrides: Partial<BrowserContextRegistryDependencies> = {}) {
     isConnected: () => true,
     newContext: async () => {
       const context = new SyntheticContext();
+      context.browser = () => browser;
       contexts.push(context);
       return context as unknown as BrowserContext;
     },
@@ -220,7 +223,7 @@ describe('managed Browser with the installed MCP protocol and transport', () => 
       const names = catalog.result.tools.map((tool: { name: string }) => tool.name);
       // Assert removal before issuing the call, so running against the old code cannot install anything.
       expect(names).not.toContain('browser_install');
-      expect(names).toEqual(expect.arrayContaining(['browser_run_code', 'browser_storage_state', 'browser_set_storage_state', 'browser_file_upload']));
+      expect(names).toEqual(expect.arrayContaining(['browser_run_code_unsafe', 'browser_storage_state', 'browser_set_storage_state', 'browser_file_upload']));
       const direct = await (await h.request(h.call(3, 'browser_install'), sessionId)).json();
       expect(direct.result.isError).toBe(true);
       const batch = await (await h.request([

@@ -1079,6 +1079,7 @@ describe('applyCodexSubAgentActivity (Codex 0.144.1 multi-agent v2)', () => {
         outputTokens: 80,
         cacheReadTokens: 60,
         cacheCreationTokens: 15,
+        thinkingTokens: 30,
         semantics: 'delta',
       },
       { kind: 'turn_complete', status: 'completed' },

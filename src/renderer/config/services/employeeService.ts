@@ -43,6 +43,74 @@ export interface UpdateEmployeePatch {
 const fallbackEmployees = new Map<string, EmployeeRecord>();
 let fallbackSequence = 0;
 
+// Shared app-level employee projection store (non-React so services never import hooks/).
+const EMPTY_EMPLOYEES: readonly EmployeeRecord[] = [];
+let cachedEmployees: readonly EmployeeRecord[] = EMPTY_EMPLOYEES;
+let hasLoadedFullList = false;
+let employeeStoreGeneration = 0;
+let inFlightRefresh: Promise<readonly EmployeeRecord[]> | null = null;
+const employeeListeners = new Set<() => void>();
+
+function notifyEmployeeListeners(): void {
+  for (const listener of employeeListeners) {
+    listener();
+  }
+}
+
+function setCachedEmployees(next: readonly EmployeeRecord[]): void {
+  cachedEmployees = next;
+  notifyEmployeeListeners();
+}
+
+function scheduleFullReloadIfIncomplete(): void {
+  if (hasLoadedFullList) return;
+  if (employeeListeners.size === 0 && inFlightRefresh === null) return;
+  void refreshEmployees({ force: true });
+}
+
+function upsertCachedEmployee(record: EmployeeRecord): void {
+  employeeStoreGeneration += 1;
+  const index = cachedEmployees.findIndex((item) => item.id === record.id);
+  if (index >= 0) {
+    const next = [...cachedEmployees];
+    next[index] = record;
+    setCachedEmployees(next);
+  } else {
+    setCachedEmployees([...cachedEmployees, record]);
+  }
+  scheduleFullReloadIfIncomplete();
+}
+
+function removeCachedEmployee(employeeId: string): void {
+  employeeStoreGeneration += 1;
+  if (cachedEmployees.some((item) => item.id === employeeId)) {
+    setCachedEmployees(cachedEmployees.filter((item) => item.id !== employeeId));
+  }
+  scheduleFullReloadIfIncomplete();
+}
+
+/**
+ * Optimistically reflect a session rename on any employee currently bound to
+ * `sessionId` across all subscribed views (GlobalSidebar, Chat, TeamOffice),
+ * while the caller triggers `refreshEmployees()` to reconcile with disk.
+ */
+export function applyOptimisticEmployeeNameForSession(sessionId: string, nextName: string): void {
+  const trimmedSessionId = sessionId.trim();
+  const trimmedName = nextName.trim();
+  if (!trimmedSessionId || !trimmedName) return;
+  let changed = false;
+  const next = cachedEmployees.map((emp) => {
+    if (emp.activeSessionId === trimmedSessionId && emp.name !== trimmedName) {
+      changed = true;
+      return { ...emp, name: trimmedName };
+    }
+    return emp;
+  });
+  if (!changed) return;
+  employeeStoreGeneration += 1;
+  setCachedEmployees(next);
+}
+
 function nextFallbackId(prefix: string): string {
   fallbackSequence += 1;
   return `${prefix}-${fallbackSequence}`;
@@ -58,9 +126,58 @@ function cleanDefaultTarget(target?: EmployeeDefaultTarget | null): EmployeeDefa
   return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
+export function __resetEmployeeStoreForTest(): void {
+  cachedEmployees = EMPTY_EMPLOYEES;
+  hasLoadedFullList = false;
+  employeeStoreGeneration = 0;
+  inFlightRefresh = null;
+  notifyEmployeeListeners();
+}
+
 export function resetFallbackEmployeeStore(): void {
   fallbackEmployees.clear();
   fallbackSequence = 0;
+  __resetEmployeeStoreForTest();
+}
+
+export function getEmployeesSnapshot(): readonly EmployeeRecord[] {
+  return cachedEmployees;
+}
+
+export function refreshEmployees(options?: { force?: boolean }): Promise<readonly EmployeeRecord[]> {
+  if (!options?.force && inFlightRefresh) {
+    return inFlightRefresh;
+  }
+  const generation = ++employeeStoreGeneration;
+  const request = listEmployees()
+    .then((records) => {
+      if (generation !== employeeStoreGeneration) return cachedEmployees;
+      if (!Array.isArray(records)) return cachedEmployees;
+      hasLoadedFullList = true;
+      setCachedEmployees(records);
+      return cachedEmployees;
+    })
+    .catch(() => cachedEmployees)
+    .finally(() => {
+      if (inFlightRefresh === request) {
+        inFlightRefresh = null;
+      }
+    });
+  inFlightRefresh = request;
+  return request;
+}
+
+function ensureEmployeesLoaded(): void {
+  if (hasLoadedFullList || inFlightRefresh) return;
+  void refreshEmployees();
+}
+
+export function subscribeEmployees(listener: () => void): () => void {
+  employeeListeners.add(listener);
+  ensureEmployeesLoaded();
+  return () => {
+    employeeListeners.delete(listener);
+  };
 }
 
 export async function listEmployees(teamAgentId?: string): Promise<EmployeeRecord[]> {
@@ -82,7 +199,9 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
   };
 
   if (isTauriEnvironment()) {
-    return invoke<EmployeeRecord>('cmd_create_employee', { input: normalized });
+    const created = await invoke<EmployeeRecord>('cmd_create_employee', { input: normalized });
+    upsertCachedEmployee(created);
+    return created;
   }
 
   const now = new Date().toISOString();
@@ -100,12 +219,16 @@ export async function createEmployee(input: CreateEmployeeInput): Promise<Employ
     updatedAt: now,
   };
   fallbackEmployees.set(record.id, record);
-  return { ...record };
+  const copy = { ...record };
+  upsertCachedEmployee(copy);
+  return copy;
 }
 
 export async function updateEmployee(employeeId: string, patch: UpdateEmployeePatch): Promise<EmployeeRecord> {
   if (isTauriEnvironment()) {
-    return invoke<EmployeeRecord>('cmd_update_employee', { employeeId, patch });
+    const updated = await invoke<EmployeeRecord>('cmd_update_employee', { employeeId, patch });
+    upsertCachedEmployee(updated);
+    return updated;
   }
 
   const existing = fallbackEmployees.get(employeeId);
@@ -145,19 +268,29 @@ export async function updateEmployee(employeeId: string, patch: UpdateEmployeePa
   }
 
   fallbackEmployees.set(employeeId, next);
-  return { ...next };
+  const copy = { ...next };
+  upsertCachedEmployee(copy);
+  return copy;
 }
 
 export async function deleteEmployee(employeeId: string): Promise<boolean> {
   if (isTauriEnvironment()) {
-    return invoke<boolean>('cmd_delete_employee', { employeeId });
+    const result = await invoke<boolean>('cmd_delete_employee', { employeeId });
+    removeCachedEmployee(employeeId);
+    return result;
   }
-  return fallbackEmployees.delete(employeeId);
+  const removed = fallbackEmployees.delete(employeeId);
+  if (removed) {
+    removeCachedEmployee(employeeId);
+  }
+  return removed;
 }
 
 export async function resetEmployeeTurn(employeeId: string, newSessionId: string): Promise<EmployeeRecord> {
   if (isTauriEnvironment()) {
-    return invoke<EmployeeRecord>('cmd_reset_employee_turn', { employeeId, newSessionId });
+    const updated = await invoke<EmployeeRecord>('cmd_reset_employee_turn', { employeeId, newSessionId });
+    upsertCachedEmployee(updated);
+    return updated;
   }
 
   const existing = fallbackEmployees.get(employeeId);
@@ -176,5 +309,7 @@ export async function resetEmployeeTurn(employeeId: string, newSessionId: string
     updatedAt: new Date().toISOString(),
   };
   fallbackEmployees.set(employeeId, next);
-  return { ...next };
+  const copy = { ...next };
+  upsertCachedEmployee(copy);
+  return copy;
 }

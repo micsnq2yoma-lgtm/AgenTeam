@@ -13,6 +13,7 @@ export interface BindableSessionCandidate {
   source?: string;
   origin?: SessionOrigin;
   materializationState?: 'prepared';
+  sessionKind?: string;
 }
 
 const AUTOMATION_SURFACES = new Set([
@@ -44,6 +45,7 @@ export function isBindableChannelSession(
   if (!session.id?.trim()) return false;
   if (session.materializationState === 'prepared') return false;
   if (session.systemMaintenanceKind) return false;
+  if (session.sessionKind === 'meeting') return false;
 
   const originKind = session.origin?.kind?.trim();
   const originSurface = session.origin?.surface?.trim();

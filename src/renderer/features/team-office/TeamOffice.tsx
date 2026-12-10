@@ -22,8 +22,11 @@ import { Popover } from '@/components/ui/Popover';
 import type { SessionMetadata } from '@/api/sessionClient';
 import { normalizeTeamOfficeSkin, TEAM_OFFICE_SKIN_IDS, type Project, type TeamOfficeSkinId } from '@/config/types';
 import { useConfig } from '@/hooks/useConfig';
+import { refreshEmployees, useEmployees } from '@/hooks/useEmployees';
+import { useShowAutomationSessions } from '@/hooks/useShowAutomationSessions';
 import { usePassiveWorkspaceSessions } from '@/hooks/useTaskCenterData';
 import { useResolvedTheme } from '@/theme';
+import { collectArchivedEmployeeSessionIds } from '@/utils/sessionVisibility';
 
 import {
   canvasBackingScale,
@@ -87,6 +90,16 @@ export default memo(function TeamOffice({
   const [memoryProject, setMemoryProject] = useState<Project | null>(null);
   const projectPaths = useMemo(() => projects.map((project) => project.path), [projects]);
   const data = usePassiveWorkspaceSessions(projectPaths);
+  const employees = useEmployees();
+  const showAutomationSessions = useShowAutomationSessions();
+  const archivedEmployeeSessionIds = useMemo(
+    () => collectArchivedEmployeeSessionIds(employees),
+    [employees],
+  );
+
+  useEffect(() => {
+    void refreshEmployees();
+  }, []);
 
   // Resting is time-based, so re-derive once a minute even without new data.
   const [now, setNow] = useState(() => Date.now());
@@ -96,8 +109,15 @@ export default memo(function TeamOffice({
   }, []);
 
   const office = useMemo(
-    () => buildTeamOffice({ projects, sessions: data.sessions, sessionTags: data.sessionTagsMap, now }),
-    [data.sessionTagsMap, data.sessions, now, projects],
+    () => buildTeamOffice({
+      projects,
+      sessions: data.sessions,
+      sessionTags: data.sessionTagsMap,
+      now,
+      showAutomationSessions,
+      archivedEmployeeSessionIds,
+    }),
+    [archivedEmployeeSessionIds, data.sessionTagsMap, data.sessions, now, projects, showAutomationSessions],
   );
 
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);

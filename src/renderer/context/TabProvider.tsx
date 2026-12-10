@@ -380,6 +380,7 @@ type WireSessionMessage = {
   toolCount?: number;
   durationMs?: number | null;
   completedAt?: string;
+  meetingMeta?: Message['meetingMeta'];
 };
 
 type PersistedRestoreMode = 'initial' | 'live-recovery';
@@ -534,6 +535,7 @@ function wireAssistantToStreamingMessage(
     runtimeTurnAnchor: message.runtimeTurnAnchor,
     turnId: message.turnId,
     transcriptState: message.transcriptState,
+    ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -572,6 +574,7 @@ function wireSessionMessageToMessage(message: WireSessionMessage): Message {
     metadata: message.metadata,
     desktopQuery: message.desktopQuery,
     asyncQuestionReply: message.asyncQuestionReply,
+    ...(message.meetingMeta ? { meetingMeta: message.meetingMeta } : {}),
     ...getAssistantTurnMetrics(message),
   };
 }
@@ -2769,6 +2772,17 @@ export default function TabProvider({
               streamingMessageRef.current?.id === message.id
             )
               break;
+            // Meeting agent replies (external send.result) and meeting user
+            // messages appended via /api/meeting/send must not interrupt an
+            // active @会议助理 streaming turn; write them straight to history.
+            if (
+              message.meetingMeta?.kind === 'agent-reply' ||
+              message.meetingMeta?.kind === 'user-message'
+            ) {
+              seenIdsRef.current.add(message.id);
+              setHistoryMessages((rows) => upsertMessageById(rows, message));
+              break;
+            }
             // A pre-init legacy echo may have projected this user ID before
             // V2 was known. Canonical creation owns the content baseline;
             // only local image previews survive its adoption.
@@ -2799,7 +2813,9 @@ export default function TabProvider({
               adoptedStreamRef.current = false;
             } else {
               setHistoryMessages((rows) => upsertMessageById(rows, message));
-              isStreamingRef.current = false;
+              if (message.role === 'user') {
+                isStreamingRef.current = false;
+              }
             }
           } else if (operation.kind === 'messages-remove') {
             const removed = new Set(operation.messageIds);

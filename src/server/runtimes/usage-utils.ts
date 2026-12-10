@@ -12,6 +12,7 @@ function cloneModelUsage(
       outputTokens: stats.outputTokens ?? 0,
       cacheReadTokens: stats.cacheReadTokens || undefined,
       cacheCreationTokens: stats.cacheCreationTokens || undefined,
+      thinkingTokens: stats.thinkingTokens || undefined,
     };
   }
   return Object.keys(cloned).length > 0 ? cloned : undefined;
@@ -43,6 +44,7 @@ export function normalizeUsage(
   const outputTokens = usage.outputTokens ?? 0;
   const cacheReadTokens = usage.cacheReadTokens ?? 0;
   const cacheCreationTokens = usage.cacheCreationTokens ?? 0;
+  const thinkingTokens = usage.thinkingTokens ?? 0;
   const modelUsage = cloneModelUsage(usage.modelUsage);
   const model = usage.model ?? getPrimaryModel(modelUsage);
 
@@ -51,6 +53,7 @@ export function normalizeUsage(
     outputTokens,
     cacheReadTokens: cacheReadTokens || undefined,
     cacheCreationTokens: cacheCreationTokens || undefined,
+    thinkingTokens: thinkingTokens || undefined,
     model,
     modelUsage,
   };
@@ -74,12 +77,14 @@ export function addUsageTotals(
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheCreationTokens: 0,
+        thinkingTokens: 0,
       };
       mergedModelUsage[model] = {
         inputTokens: existing.inputTokens + (stats.inputTokens ?? 0),
         outputTokens: existing.outputTokens + (stats.outputTokens ?? 0),
         cacheReadTokens: ((existing.cacheReadTokens ?? 0) + (stats.cacheReadTokens ?? 0)) || undefined,
         cacheCreationTokens: ((existing.cacheCreationTokens ?? 0) + (stats.cacheCreationTokens ?? 0)) || undefined,
+        thinkingTokens: ((existing.thinkingTokens ?? 0) + (stats.thinkingTokens ?? 0)) || undefined,
       };
     }
   }
@@ -94,6 +99,7 @@ export function addUsageTotals(
     outputTokens: (normalizedBase?.outputTokens ?? 0) + (normalizedDelta?.outputTokens ?? 0),
     cacheReadTokens: ((normalizedBase?.cacheReadTokens ?? 0) + (normalizedDelta?.cacheReadTokens ?? 0)) || undefined,
     cacheCreationTokens: ((normalizedBase?.cacheCreationTokens ?? 0) + (normalizedDelta?.cacheCreationTokens ?? 0)) || undefined,
+    thinkingTokens: ((normalizedBase?.thinkingTokens ?? 0) + (normalizedDelta?.thinkingTokens ?? 0)) || undefined,
     model,
     modelUsage,
   };
@@ -122,13 +128,21 @@ export function diffUsageTotals(
     const outputTokens = Math.max(0, (nextStats.outputTokens ?? 0) - (prevStats?.outputTokens ?? 0));
     const cacheReadTokens = Math.max(0, (nextStats.cacheReadTokens ?? 0) - (prevStats?.cacheReadTokens ?? 0));
     const cacheCreationTokens = Math.max(0, (nextStats.cacheCreationTokens ?? 0) - (prevStats?.cacheCreationTokens ?? 0));
+    const thinkingTokens = Math.max(0, (nextStats.thinkingTokens ?? 0) - (prevStats?.thinkingTokens ?? 0));
 
-    if (inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0 || cacheCreationTokens > 0) {
+    if (
+      inputTokens > 0
+      || outputTokens > 0
+      || cacheReadTokens > 0
+      || cacheCreationTokens > 0
+      || thinkingTokens > 0
+    ) {
       deltaModelUsage[model] = {
         inputTokens,
         outputTokens,
         cacheReadTokens: cacheReadTokens || undefined,
         cacheCreationTokens: cacheCreationTokens || undefined,
+        thinkingTokens: thinkingTokens || undefined,
       };
     }
   }
@@ -141,6 +155,7 @@ export function diffUsageTotals(
     outputTokens: Math.max(0, next.outputTokens - (previous?.outputTokens ?? 0)),
     cacheReadTokens: Math.max(0, (next.cacheReadTokens ?? 0) - (previous?.cacheReadTokens ?? 0)) || undefined,
     cacheCreationTokens: Math.max(0, (next.cacheCreationTokens ?? 0) - (previous?.cacheCreationTokens ?? 0)) || undefined,
+    thinkingTokens: Math.max(0, (next.thinkingTokens ?? 0) - (previous?.thinkingTokens ?? 0)) || undefined,
     model,
     modelUsage,
   };

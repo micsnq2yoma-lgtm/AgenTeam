@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { __resetEmployeeStoreForTest } from '@/config/services/employeeService';
+import { __resetShowAutomationSessionsForTest } from '@/utils/globalSidebarPreference';
 
 const mocks = vi.hoisted(() => ({
   config: { defaultWorkspacePath: null as string | null, agents: [] },
@@ -235,6 +237,8 @@ describe('GlobalSidebar rail flyout', () => {
     vi.useFakeTimers({ now: new Date('2026-07-21T12:00:00.000Z') });
     vi.clearAllMocks();
     window.localStorage.clear();
+    __resetEmployeeStoreForTest();
+    __resetShowAutomationSessionsForTest();
     mocks.projects.length = 0;
     mocks.activity = new Map();
     mocks.taskData.sessions.length = 0;
@@ -662,6 +666,17 @@ describe('GlobalSidebar rail flyout', () => {
 
     fireEvent.click(screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.teamOffice')) }));
     expect(onOpenTeamOffice).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens 智能体会议 from the primary nav bar alongside 智能体总览', () => {
+    mocks.forcedRail = false;
+    const onOpenMeeting = vi.fn();
+    renderSidebar({ onOpenMeeting });
+
+    const button = screen.getByRole('button', { name: String(i18n.t('app:globalSidebar.meeting')) });
+    expect(button).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(onOpenMeeting).toHaveBeenCalledTimes(1);
   });
 
   it('uses instant portaled tooltips for workspace header and row actions', () => {
@@ -2424,7 +2439,7 @@ describe('GlobalSidebar rail flyout', () => {
 });
 
 describe('Symmetric footer toolbar (Plan D, #57) and retired primary nav entries (req #44)', () => {
-  beforeEach(() => { vi.useRealTimers(); vi.clearAllMocks(); mocks.projects = []; window.localStorage.clear(); });
+  beforeEach(() => { vi.useRealTimers(); vi.clearAllMocks(); mocks.projects = []; window.localStorage.clear(); __resetEmployeeStoreForTest(); __resetShowAutomationSessionsForTest(); });
   it('renders Account, Plugins, and Settings as one symmetric Plan D toolbar without legacy badge stack or dashed avatar', () => {
     mocks.forcedRail = false;
     window.localStorage.setItem(GLOBAL_SIDEBAR_PREFERENCE_KEY, JSON.stringify({

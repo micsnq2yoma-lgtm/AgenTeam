@@ -1338,6 +1338,76 @@ pre code {
    `.markdown-content`。本类只给 host prose 容器提供默认正文 fallback，不能再
    添加 descendant 间距规则，否则会重新形成跨文件双 owner。 */
 
+/* User message bubble (Plan 2: deep charcoal-ink anchor with inverted light text).
+   Light schemes mix 92% --ink with 8% --paper for a rich warm-charcoal surface;
+   dark schemes lift --paper-elevated with 14% --ink and a subtle hairline border
+   so the bubble stands out cleanly from both --paper and thinking/tool cards. */
+.user-message-bubble {
+  --user-bubble-bg: var(--ink);
+  --user-bubble-bg: color-mix(in srgb, var(--ink) 92%, var(--paper));
+  --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
+  --user-bubble-ink: var(--paper);
+  --user-bubble-ink-secondary: color-mix(in srgb, var(--paper) 84%, var(--ink));
+  --user-bubble-ink-muted: color-mix(in srgb, var(--paper) 74%, var(--ink));
+  --user-bubble-line: color-mix(in srgb, var(--paper) 18%, transparent);
+  --user-bubble-line-strong: color-mix(in srgb, var(--paper) 34%, transparent);
+  --user-bubble-surface-subtle: color-mix(in srgb, var(--paper) 10%, transparent);
+  --user-bubble-surface-hover: color-mix(in srgb, var(--paper) 16%, transparent);
+  --user-bubble-link: color-mix(in srgb, var(--accent-warm) 35%, var(--paper));
+  --user-bubble-link-hover: var(--paper);
+  --user-bubble-accent-bg: color-mix(in srgb, var(--accent-warm) 28%, transparent);
+  --user-bubble-accent-ink: color-mix(in srgb, var(--accent-warm) 22%, var(--paper));
+  --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 48%, var(--paper) 20%);
+
+  background-color: var(--user-bubble-bg);
+  color: var(--user-bubble-ink);
+  box-shadow: var(--theme-shadow-xs);
+}
+
+:is(.dark, html[data-color-scheme='dark']) .user-message-bubble {
+  --user-bubble-bg: var(--paper-elevated);
+  --user-bubble-bg: color-mix(in srgb, var(--paper-elevated) 86%, var(--ink));
+  --user-bubble-bg-a0: color-mix(in srgb, var(--user-bubble-bg) 0%, transparent);
+  --user-bubble-ink: var(--ink);
+  --user-bubble-ink-secondary: color-mix(in srgb, var(--ink) 86%, var(--paper-elevated));
+  --user-bubble-ink-muted: color-mix(in srgb, var(--ink) 76%, var(--paper-elevated));
+  --user-bubble-line: var(--line-strong);
+  --user-bubble-line-strong: color-mix(in srgb, var(--ink) 32%, transparent);
+  --user-bubble-surface-subtle: color-mix(in srgb, var(--ink) 8%, transparent);
+  --user-bubble-surface-hover: color-mix(in srgb, var(--ink) 14%, transparent);
+  --user-bubble-link: color-mix(in srgb, var(--accent-warm) 72%, var(--ink));
+  --user-bubble-link-hover: var(--ink);
+  --user-bubble-accent-bg: color-mix(in srgb, var(--accent-warm) 22%, transparent);
+  --user-bubble-accent-ink: color-mix(in srgb, var(--accent-warm) 76%, var(--ink));
+  --user-bubble-selection-bg: color-mix(in srgb, var(--accent-warm) 44%, transparent);
+
+  border: 1px solid var(--line);
+}
+
+.user-message-bubble ::selection {
+  background-color: var(--user-bubble-selection-bg);
+  color: var(--user-bubble-ink);
+}
+
+/* Re-scope Markdown semantic tokens inside the dark user bubble so headings,
+   lists, blockquotes, links, inline code, tables, rules, kbd, and mark stay
+   high-contrast without touching assistant prose or attachment cards. */
+.user-message-bubble .user-message-content {
+  --ink: var(--user-bubble-ink);
+  --ink-secondary: var(--user-bubble-ink-secondary);
+  --ink-muted: var(--user-bubble-ink-muted);
+  --line: var(--user-bubble-line);
+  --line-strong: var(--user-bubble-line-strong);
+  --paper-inset: var(--user-bubble-surface-subtle);
+  --accent-warm: var(--user-bubble-link);
+  --accent-warm-hover: var(--user-bubble-link-hover);
+  --accent-warm-subtle: var(--user-bubble-accent-bg);
+}
+
+.user-message-bubble .user-message-content .markdown-code-block {
+  border-color: var(--user-bubble-line);
+}
+
 /* User message bubble */
 .user-message {
   background: var(--paper-inset);
