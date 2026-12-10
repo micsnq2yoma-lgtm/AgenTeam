@@ -58,7 +58,11 @@ jobs:
   # until they are cleaned up in a dedicated phase.
   rust:
     name: cargo test · clippy redlines
-    runs-on: ubuntu-latest
+    # Tauri's Linux dependencies below are built against WebKitGTK 4.1, whose
+    # packages are not yet available on the Ubuntu 26.04 runner image. Pin the
+    # image until those dev packages (or a Tauri-side replacement) land there;
+    # ubuntu-latest is being rolled forward and makes this job fail in ~17s.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
