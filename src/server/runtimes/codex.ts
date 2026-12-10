@@ -52,6 +52,7 @@ import {
 } from './codex-token-usage';
 import { stripAnsi } from './env-utils';
 import { resolveCodexCommandContext, type CodexCommandContext } from './codex-command-context';
+import { mergePairedOtherQuestions } from './ask-question-other';
 import { ensureDirSync } from '../utils/fs-utils';
 import { killWithEscalation } from './utils/kill-with-escalation';
 import { withLogContext } from '../logger-context';
@@ -1449,6 +1450,53 @@ function coerceMcpAnswer(
   }
 }
 
+const OTHER_FIELD_PREFIX = /^\s*Optional\s+free-form\s+answer\s+to\s*:\s*/i;
+const OTHER_FIELD_SUFFIX = '_other';
+
+function normalizeSchemaText(value: string | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Detect the `q1` + `q1_other` pairs some elicitation forms use for a choice
+ * plus its free-form "Other" companion. The pair is shown as one question, but
+ * the server still expects both native fields on submit.
+ */
+function mcpOtherFieldPairs(
+  properties: Record<string, unknown>,
+): { otherKeyByBaseKey: Map<string, string>; pairedOtherKeys: Set<string> } {
+  const otherKeyByBaseKey = new Map<string, string>();
+  const pairedOtherKeys = new Set<string>();
+  for (const [key, schemaValue] of Object.entries(properties)) {
+    const schema = objectValue(schemaValue);
+    if (schema.type !== 'string' || enumOptions(schema).length > 0) continue;
+    const title = normalizeSchemaText(stringValue(schema.title)).toLowerCase();
+    const description = stringValue(schema.description) ?? '';
+    const isOther = title === 'other'
+      || OTHER_FIELD_PREFIX.test(description)
+      || key.endsWith(OTHER_FIELD_SUFFIX);
+    if (!isOther) continue;
+    let baseKey: string | undefined;
+    if (key.endsWith(OTHER_FIELD_SUFFIX)) {
+      const candidate = key.slice(0, -OTHER_FIELD_SUFFIX.length);
+      if (candidate && properties[candidate]) baseKey = candidate;
+    }
+    if (!baseKey && OTHER_FIELD_PREFIX.test(description)) {
+      const target = normalizeSchemaText(description.replace(OTHER_FIELD_PREFIX, ''));
+      baseKey = Object.entries(properties).find(([candidateKey, candidateValue]) => {
+        if (candidateKey === key) return false;
+        const candidate = objectValue(candidateValue);
+        return normalizeSchemaText(stringValue(candidate.title)) === target
+          || normalizeSchemaText(stringValue(candidate.description)) === target;
+      })?.[0];
+    }
+    if (!baseKey) continue;
+    otherKeyByBaseKey.set(baseKey, key);
+    pairedOtherKeys.add(key);
+  }
+  return { otherKeyByBaseKey, pairedOtherKeys };
+}
+
 function buildMcpElicitationContent(
   params: Record<string, unknown>,
   updatedInput?: Record<string, unknown>,
@@ -1458,15 +1506,36 @@ function buildMcpElicitationContent(
   const properties = objectValue(requestedSchema.properties);
   const required = new Set(arrayValue(requestedSchema.required).filter((v): v is string => typeof v === 'string'));
   const answers = getAnswersFromUpdatedInput(updatedInput);
+  const { otherKeyByBaseKey, pairedOtherKeys } = mcpOtherFieldPairs(properties);
   const content: Record<string, unknown> = {};
   Object.entries(properties).forEach(([key, schemaValue], idx) => {
     const schema = objectValue(schemaValue);
     const picked = pickAnswer(answers, key, idx);
+    if (pairedOtherKeys.has(key)) {
+      // The paired field was folded into its base question; honor it only when
+      // a legacy caller still answers it directly.
+      if (picked.provided) {
+        const value = coerceMcpAnswer(schema, picked.value);
+        if (value !== undefined) content[key] = value;
+      }
+      return;
+    }
     if (!picked.provided) {
       if ('default' in schema) {
         content[key] = schema.default;
       }
       return;
+    }
+    const otherKey = otherKeyByBaseKey.get(key);
+    if (otherKey) {
+      const selected = answerList(picked.value, { splitComma: false });
+      const known = selected.length === 1
+        && enumOptions(schema).some((option) => option.label === selected[0] || option.value === selected[0]);
+      if (selected.length === 1 && !known) {
+        // Free text typed into the merged option belongs to the companion.
+        content[otherKey] = selected[0];
+        return;
+      }
     }
     const value = coerceMcpAnswer(schema, picked.value);
     if (value !== undefined) {
@@ -1474,7 +1543,10 @@ function buildMcpElicitationContent(
     }
   });
   for (const key of required) {
-    if (!Object.prototype.hasOwnProperty.call(content, key)) return null;
+    if (Object.prototype.hasOwnProperty.call(content, key)) continue;
+    const otherKey = otherKeyByBaseKey.get(key);
+    if (otherKey && Object.prototype.hasOwnProperty.call(content, otherKey)) continue;
+    return null;
   }
   return content;
 }
@@ -1618,7 +1690,10 @@ function mcpElicitationToAskUserQuestion(params: Record<string, unknown>): Recor
     };
   });
   return {
-    questions,
+    // Fold paired `q1` + `q1_other` ("Optional free-form answer to: ...")
+    // fields into one page; buildMcpElicitationContent writes both native
+    // fields back to the server.
+    questions: mergePairedOtherQuestions(questions).questions,
     metadata: { source: 'codex_mcp_elicitation', serverName: params.serverName },
   };
 }

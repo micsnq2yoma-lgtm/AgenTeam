@@ -10,6 +10,12 @@ import {
   EyeIcon,
 } from '@/components/icons';
 import { useTranslation } from 'react-i18next';
+import {
+    clearAskUserQuestionDraft,
+    readAskUserQuestionDraft,
+    saveAskUserQuestionDraft,
+    type AskUserQuestionDraft,
+} from '@/utils/askUserQuestionDraft';
 
 // Import shared types
 import type { AskUserQuestionRequest } from '../../shared/types/askUserQuestion';
@@ -60,9 +66,26 @@ export function AskUserQuestionPrompt(props: AskUserQuestionPromptProps) {
 
 function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPromptProps) {
     const { t } = useTranslation('chat');
-    const [currentIndex, setCurrentIndex] = useState(0);
-    const [answers, setAnswers] = useState<Record<number, string[]>>({});
-    const [customInputs, setCustomInputs] = useState<Record<number, string>>({});
+    // Switching sessions unmounts this card; restore the unfinished draft for
+    // the same request so selections and free text survive the round trip.
+    // Read once on mount so all three initial states come from one snapshot.
+    const [restoredDraft] = useState<AskUserQuestionDraft | undefined>(
+        () => readAskUserQuestionDraft(request.requestId),
+    );
+    const totalQuestions = request.questions.length;
+    const restoredIndex = restoredDraft
+        ? Math.min(Math.max(restoredDraft.currentIndex, 0), Math.max(totalQuestions - 1, 0))
+        : 0;
+    const [currentIndex, setCurrentIndex] = useState(restoredIndex);
+    const [answers, setAnswers] = useState<Record<number, string[]>>(() => {
+        if (!restoredDraft) return {};
+        return Object.fromEntries(
+            Object.entries(restoredDraft.answers).map(([key, value]) => [Number(key), [...value]]),
+        );
+    });
+    const [customInputs, setCustomInputs] = useState<Record<number, string>>(
+        () => (restoredDraft ? { ...restoredDraft.customInputs } : {}),
+    );
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [responseError, setResponseError] = useState('');
     const customInputRef = useRef<HTMLInputElement>(null);
@@ -80,7 +103,10 @@ function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPro
         };
     }, []);
 
-    const totalQuestions = request.questions.length;
+    // Persist on every edit so an unmount (tab switch) cannot lose the draft.
+    useEffect(() => {
+        saveAskUserQuestionDraft(request.requestId, { currentIndex, answers, customInputs });
+    }, [request.requestId, currentIndex, answers, customInputs]);
 
     // Safely get current question with fallback (prevents accessing undefined)
     const currentQuestion = useMemo(() => {
@@ -90,6 +116,11 @@ function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPro
     const isFirstQuestion = currentIndex === 0;
     const isLastQuestion = currentIndex === totalQuestions - 1;
     const isCurrentRequired = currentQuestion?.required !== false;
+    // Some runtimes use the question text itself as the header; repeating it
+    // as a pill above the prompt is pure noise. Keep genuine short labels.
+    const headerKey = (currentQuestion?.header ?? '').replace(/\s+/g, ' ').trim();
+    const questionKey = (currentQuestion?.question ?? '').replace(/\s+/g, ' ').trim();
+    const showHeader = headerKey.length > 0 && headerKey !== questionKey;
 
     // Check if current question has an answer (either option or custom input)
     const currentAnswer = answers[currentIndex] || [];
@@ -202,6 +233,7 @@ function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPro
 
         try {
             await onSubmit(request.requestId, formattedAnswers);
+            clearAskUserQuestionDraft(request.requestId);
         } catch (error) {
             console.error('[AskUserQuestionPrompt] Question response failed:', error);
             if (mountedRef.current) { setIsSubmitting(false); setResponseError(t('shell.askQuestion.submitFailed')); }
@@ -214,6 +246,7 @@ function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPro
         setResponseError('');
         try {
             await onCancel(request.requestId);
+            clearAskUserQuestionDraft(request.requestId);
         } catch (error) {
             console.error('[AskUserQuestionPrompt] Question cancellation failed:', error);
             if (mountedRef.current) { setIsSubmitting(false); setResponseError(t('shell.askQuestion.cancelFailed')); }
@@ -269,9 +302,14 @@ function AskUserQuestionForm({ request, onSubmit, onCancel }: AskUserQuestionPro
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-[var(--accent)] px-2 py-0.5 bg-[var(--accent)]/15 rounded-md">
-                                {currentQuestion.header}
-                            </span>
+                            {showHeader && (
+                                <span
+                                    data-ask-question-header={headerKey}
+                                    className="text-xs font-semibold text-[var(--accent)] px-2 py-0.5 bg-[var(--accent)]/15 rounded-md"
+                                >
+                                    {currentQuestion.header}
+                                </span>
+                            )}
                             {totalQuestions > 1 && (
                                 <span className="text-xs text-[var(--ink-muted)]">
                                     {currentIndex + 1} / {totalQuestions}

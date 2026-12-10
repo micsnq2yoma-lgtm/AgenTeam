@@ -2445,6 +2445,86 @@ describe('Codex app-server protocol helpers', () => {
     expect(respondError).not.toHaveBeenCalled();
   });
 
+  it('folds paired Other MCP elicitation fields into one question and restores both fields', () => {
+    const params = {
+      mode: 'form',
+      requestedSchema: {
+        properties: {
+          q1: {
+            type: 'string',
+            title: 'Where should this go?',
+            description: 'Where should this go?',
+            oneOf: [
+              { const: 'a', title: 'New section' },
+              { const: 'b', title: 'Append to process factors' },
+            ],
+          },
+          q1_other: {
+            type: 'string',
+            title: 'Other',
+            description: 'Optional free-form answer to: Where should this go?',
+          },
+        },
+      },
+    };
+    const runtime = new CodexRuntime();
+    const pendingRequests = new Map<string, PendingCodexRequest>();
+    const codexProc = {
+      pendingRequests,
+      scenario: { type: 'desktop' },
+      rpc: { respond: vi.fn(), respondError: vi.fn() },
+    };
+    const onEvent = vi.fn();
+    (
+      runtime as unknown as {
+        handleServerRequest(
+          proc: typeof codexProc,
+          rpcId: number,
+          method: string,
+          params: unknown,
+          onEvent: (event: unknown) => void,
+        ): void;
+      }
+    ).handleServerRequest(
+      codexProc,
+      42,
+      'mcpServer/elicitation/request',
+      params,
+      onEvent,
+    );
+    const input = (onEvent.mock.calls[0]?.[0] as { input: { questions: Array<{ id: string; allowCustom?: boolean; options: unknown[] }> } }).input;
+    expect(input.questions.map((q) => q.id)).toEqual(['q1']);
+    expect(input.questions[0].options).toHaveLength(2);
+    expect(input.questions[0].allowCustom).toBe(true);
+
+    const pending: PendingCodexRequest = {
+      kind: 'mcp_elicitation',
+      rpcId: 42,
+      method: 'mcpServer/elicitation/request',
+      params,
+    };
+    expect(
+      serializeCodexPermissionResponse(pending, 'allow_once', {
+        answers: { q1: 'New section' },
+      }),
+    ).toEqual({
+      type: 'result',
+      result: { action: 'accept', content: { q1: 'a' }, _meta: null },
+    });
+    expect(
+      serializeCodexPermissionResponse(pending, 'allow_once', {
+        answers: { q1: 'Put it after the table' },
+      }),
+    ).toEqual({
+      type: 'result',
+      result: {
+        action: 'accept',
+        content: { q1_other: 'Put it after the table' },
+        _meta: null,
+      },
+    });
+  });
+
   it('does not track unsupported channel MCP form elicitation as pending', () => {
     const runtime = new CodexRuntime();
     const pendingRequests = new Map<string, PendingCodexRequest>();
