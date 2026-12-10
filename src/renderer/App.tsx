@@ -96,6 +96,11 @@ import {
 } from '@/features/record/tabProjection';
 import { createChatTabLifecycle, detachChatTabResources } from '@/features/chat/tabLifecycle';
 import { createMeetingTabLifecycle } from '@/features/meeting/tabLifecycle';
+import type { MeetingTab } from '@/features/meeting/tabContract';
+import {
+  attachMeetingTabSidecar,
+  openAgentMeeting,
+} from '@/features/meeting/openMeeting';
 import { COLD_RENDERER_ATTACHMENT, type RendererAttachment } from '@/utils/mainRenderer';
 import { useRecordTabLifecycle } from '@/features/record/useRecordTabLifecycle';
 import { useTabCloseController } from '@/tab-workspace/useTabCloseController';
@@ -4548,6 +4553,21 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
     [handleOpenTargetSession],
   );
 
+  const ensureMeetingSidecar = useCallback(
+    (sessionId: string, agentDir: string, tabId: string) =>
+      ensureSessionSidecar(sessionId, agentDir, 'tab', tabId),
+    [],
+  );
+
+  const attachMeetingTab = useCallback(
+    (tab: Pick<MeetingTab, 'id' | 'sessionId' | 'agentDir'>) =>
+      attachMeetingTabSidecar(tab, {
+        ensureSidecar: ensureMeetingSidecar,
+        reconcileTab: reconcileSessionTabActivation,
+      }),
+    [ensureMeetingSidecar],
+  );
+
   const handleOpenMeeting = useCallback(async () => {
     const existing = tabWorkspaceController
       .getSnapshot()
@@ -4558,20 +4578,26 @@ export default function App({ rendererAttachment = COLD_RENDERER_ATTACHMENT }: {
         agentDir: existing.agentDir,
         title: existing.title,
       });
+      // A Tab left mounted without a Rust owner (earlier failed open) would
+      // otherwise stay dead on every re-click; attaching is idempotent.
+      void attachMeetingTab(existing).catch((error) => {
+        console.error('[App] Failed to attach Agent Meeting Sidecar:', error);
+        toastRef.current.error(t('appChrome.meetingOpenFailed'));
+      });
       return;
     }
-    try {
-      const ensured = await ensureMeetingSession();
-      tabWorkspaceController.open('meeting', {
-        sessionId: ensured.sessionId,
-        agentDir: ensured.workspacePath,
-        title: ensured.title || t('tabs.meeting'),
-      });
-    } catch (error) {
-      console.error('[App] Failed to open Agent Meeting:', error);
+    const outcome = await openAgentMeeting({
+      ensureMeeting: ensureMeetingSession,
+      openTab: (intent) => tabWorkspaceController.open('meeting', intent),
+      ensureSidecar: ensureMeetingSidecar,
+      reconcileTab: reconcileSessionTabActivation,
+      fallbackTitle: t('tabs.meeting'),
+    });
+    if (!outcome.ok) {
+      console.error('[App] Failed to open Agent Meeting:', outcome.error);
       toastRef.current.error(t('appChrome.meetingOpenFailed'));
     }
-  }, [t, tabWorkspaceController]);
+  }, [attachMeetingTab, ensureMeetingSidecar, t, tabWorkspaceController]);
 
   const handleOpenMeetingTargetSession = useCallback(
     (sessionId: string) => {
