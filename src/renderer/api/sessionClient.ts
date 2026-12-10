@@ -67,6 +67,8 @@ export interface SessionMetadata {
     stats?: SessionStats;
     /** Associated cron task ID (if this session is used by a scheduled task) */
     cronTaskId?: string;
+    /** ISS-005 Employee owning this session under a shared Team Agent. */
+    employeeId?: string;
     /** Special product session kind (e.g. 'meeting' for Agent Meeting group chat). */
     sessionKind?: import('../../shared/types/meeting').MeetingSessionKind;
     /** Product-owned hidden maintenance marker. Ordinary automation sessions leave this unset. */

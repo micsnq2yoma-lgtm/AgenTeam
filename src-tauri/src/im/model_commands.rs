@@ -353,8 +353,12 @@ pub(super) async fn select_model<R: Runtime>(
     }
     drop(fence);
     if let Some(patch) = result.get("reloadPatch").filter(|value| value.is_object()) {
-        let patch: AgentConfigPatch = serde_json::from_value(patch.clone())
+        let mut patch: AgentConfigPatch = serde_json::from_value(patch.clone())
             .map_err(|_| "默认已保存，但刷新参数无效".to_string())?;
+        // `/model` was issued from this Channel's own conversation. Scope the
+        // resulting default-change notice to it so sibling conversations of
+        // the same Team Agent do not receive a misleading "default changed".
+        patch.origin_session_id = final_session.clone();
         let state = context
             .app
             .try_state::<ManagedAgents>()
@@ -560,6 +564,125 @@ mod tests {
             ),
             Some(None)
         );
+    }
+
+    #[test]
+    fn notice_scope_rejects_another_employees_model_switch() {
+        // Team with leader bound to IM and employee B unbound:
+        // B switching models must not reach the leader's Channel.
+        assert!(!notice_scope_allows(
+            Some("session-b"),
+            Some("emp-b"),
+            Some("session-leader"),
+            Some("emp-leader"),
+            std::iter::empty::<&str>(),
+        ));
+        // The leader's own switch (including from an archived session) does.
+        assert!(notice_scope_allows(
+            Some("session-leader-archived"),
+            Some("emp-leader"),
+            Some("session-leader"),
+            Some("emp-leader"),
+            std::iter::empty::<&str>(),
+        ));
+    }
+
+    #[test]
+    fn team_employee_switch_notifies_only_the_channel_bound_to_that_employee() {
+        // Same Agent, two Channels: WeChat bound to the leader, Feishu to B.
+        let channels = [
+            ("wechat", Some("session-leader"), Some("emp-leader")),
+            ("feishu", Some("session-b"), Some("emp-b")),
+        ];
+        let allowed_for = |origin_session: &str, origin_employee: &str| {
+            channels
+                .iter()
+                .filter(|(_, bound_session, bound_employee)| {
+                    notice_scope_allows(
+                        Some(origin_session),
+                        Some(origin_employee),
+                        *bound_session,
+                        *bound_employee,
+                        std::iter::empty::<&str>(),
+                    )
+                })
+                .map(|(id, _, _)| *id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(allowed_for("session-b", "emp-b"), vec!["feishu"]);
+        assert_eq!(allowed_for("session-leader", "emp-leader"), vec!["wechat"]);
+        // An employee with no Channel produces no notice at all — the defect
+        // this gate fixes.
+        assert!(allowed_for("session-c", "emp-c").is_empty());
+    }
+
+    #[test]
+    fn notice_scope_falls_back_to_bound_session_without_employee_binding() {
+        assert!(notice_scope_allows(
+            Some("session-bound"),
+            None,
+            Some("session-bound"),
+            None,
+            std::iter::empty::<&str>(),
+        ));
+        assert!(!notice_scope_allows(
+            Some("session-other"),
+            None,
+            Some("session-bound"),
+            None,
+            std::iter::empty::<&str>(),
+        ));
+        // Without an employee origin there is no owner evidence beyond the
+        // session itself, so a rotated session stays silent.
+        assert!(!notice_scope_allows(
+            Some("session-rotated"),
+            None,
+            Some("session-bound"),
+            Some("emp-leader"),
+            std::iter::empty::<&str>(),
+        ));
+    }
+
+    #[test]
+    fn notice_scope_allows_a_peer_bound_to_this_channel_after_a_transfer() {
+        // A provider switch opens a new Session and hands the IM peer over
+        // before the Channel's configured default follows; that peer still
+        // owns the change.
+        assert!(notice_scope_allows(
+            Some("session-transferred"),
+            None,
+            Some("session-old-default"),
+            Some("emp-leader"),
+            ["session-transferred"],
+        ));
+        assert!(!notice_scope_allows(
+            Some("session-b"),
+            None,
+            Some("session-old-default"),
+            None,
+            ["session-transferred"],
+        ));
+    }
+
+    #[test]
+    fn notice_scope_keeps_unscoped_agent_default_edits_broadcast() {
+        // Agent settings / CLI edits have no originating conversation.
+        assert!(notice_scope_allows(None, None, None, None, std::iter::empty::<&str>()));
+        assert!(notice_scope_allows(
+            None,
+            None,
+            Some("session-leader"),
+            Some("emp-leader"),
+            std::iter::empty::<&str>(),
+        ));
+        // A scoped change can never target a Channel with no bound target.
+        assert!(!notice_scope_allows(
+            Some("session-b"),
+            Some("emp-b"),
+            None,
+            None,
+            std::iter::empty::<&str>(),
+        ));
     }
 
     #[test]
@@ -1057,6 +1180,7 @@ pub(super) async fn notify_default_change(
     client: &Client,
     manager: &ManagedSidecarManager,
     agent_id: &str,
+    channel_id: &str,
     peer: &types::PeerSession,
     adapter: &AnyAdapter,
 ) -> Result<(), String> {
@@ -1084,9 +1208,13 @@ pub(super) async fn notify_default_change(
         .into_iter()
         .find(|agent| agent.id == agent_id)
         .ok_or_else(|| "Agent unavailable".to_string())?;
+    // Compare against the Channel that actually changed. Using the first
+    // Channel of the Agent made multi-Channel Agents report another bot's
+    // runtime/model defaults (and could suppress or invent a notice).
     let channel = config
         .channels
-        .first()
+        .iter()
+        .find(|channel| channel.id == channel_id)
         .ok_or_else(|| "Channel unavailable".to_string())?;
     let defaults = channel.to_im_config(&config);
     let text = default_change_notice(snapshot, &defaults).ok_or("历史会话尚未可靠固化")?;
@@ -1098,6 +1226,51 @@ pub(super) async fn notify_default_change(
         .await
         .map(|_| ())
         .map_err(|_| "默认模型提醒未送达".to_string())
+}
+
+/// Decide whether one Channel may announce an Agent-default change that was
+/// initiated by `origin_session_id` / `origin_employee_id`.
+///
+/// Team Agents are shared: every employee conversation writes the same Agent
+/// defaults, so an unscoped notification reaches Channels bound to a *different*
+/// employee and tells that user their leader changed models when they did not.
+/// A change is therefore addressed to the Channel whose bound employee (or,
+/// without an employee binding, whose bound Session) owns the initiator.
+///
+/// Both origins absent = deliberate Agent-default edit (settings UI, CLI):
+/// keep the historical broadcast. An employee match wins over a session match
+/// so an archived session of the bound employee still notifies, while another
+/// employee can never hijack an employee-bound Channel. `bound_peer_sessions`
+/// are the Session ids currently attached to private peers of this Channel: a
+/// provider switch may transfer a binding before the Channel's configured
+/// default session catches up, and that transferred conversation still owns
+/// the change.
+pub(super) fn notice_scope_allows<'a>(
+    origin_session_id: Option<&str>,
+    origin_employee_id: Option<&str>,
+    bound_session_id: Option<&str>,
+    bound_employee_id: Option<&str>,
+    bound_peer_sessions: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    if origin_session_id.is_none() && origin_employee_id.is_none() {
+        return true;
+    }
+    if let (Some(origin), Some(bound)) = (origin_employee_id, bound_employee_id) {
+        // An employee-bound Channel belongs to that employee; another
+        // employee can never claim it through a session id.
+        return origin == bound;
+    }
+    if let (Some(origin), Some(bound)) = (origin_session_id, bound_session_id) {
+        if origin == bound {
+            return true;
+        }
+    }
+    match origin_session_id {
+        Some(origin) => bound_peer_sessions
+            .into_iter()
+            .any(|session_id| session_id == origin),
+        None => false,
+    }
 }
 
 /// No freshness/port filter: every established private binding is a notification target.

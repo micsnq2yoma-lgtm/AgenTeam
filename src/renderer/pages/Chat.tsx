@@ -3574,6 +3574,14 @@ export default function Chat({
       const result = await persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
+        // Team Agents are shared, so this write also lands on the Agent
+        // defaults other employees' IM bindings watch. Name the initiating
+        // conversation so Rust notifies only the Channel bound to it.
+        originSessionId: sessionId || undefined,
+        originEmployeeId:
+          sessionMetaRef.current?.id === sessionId
+            ? sessionMetaRef.current?.employeeId
+            : undefined,
         isExternalRuntime,
         fields: {
           builtinSelection: patch.builtinSelection,
@@ -4169,6 +4177,11 @@ export default function Chat({
       void persistInputOptionChange({
         workspaceId: currentProject.id,
         agentId: currentProject.agentId ?? null,
+        originSessionId: sessionId || undefined,
+        originEmployeeId:
+          sessionMetaRef.current?.id === sessionId
+            ? sessionMetaRef.current?.employeeId
+            : undefined,
         isExternalRuntime: false,
         fields: { builtinModel: fallback },
         snapshotWriteMode: 'disabled',
@@ -5803,6 +5816,13 @@ export default function Chat({
         const defaultWriteResult = await persistInputOptionChange({
           workspaceId: currentProject.id,
           agentId: currentProject.agentId,
+          // The switch moves the conversation to the freshly opened Session;
+          // that is where a Channel binding will land.
+          originSessionId: openedSessionId,
+          originEmployeeId:
+            sessionMetaRef.current?.id === sessionId
+              ? sessionMetaRef.current?.employeeId
+              : undefined,
           isExternalRuntime: false,
           fields: {
             ...(targetIntent.kind === 'runtime-backed-provider'
@@ -5874,6 +5894,7 @@ export default function Chat({
     guardCronConfigMutation,
     t,
     antigravityCatalog.models,
+    sessionId,
   ]);
   useLayoutEffect(() => {
     confirmProviderSwitchRef.current = confirmProviderSwitch;

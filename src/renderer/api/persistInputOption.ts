@@ -87,11 +87,28 @@ export interface InputOptionFields {
   enabledOfficialToolIds?: OfficialToolId[];
 }
 
+/**
+ * Identifies the conversation that initiated an Agent-default write.
+ *
+ * Team employees share one Agent, so every conversation writes the same
+ * defaults; without this origin the IM hot-reload cannot tell whether the
+ * Channel's own conversation changed or a sibling employee did, and it would
+ * notify the bound user about a model switch that never happened for them.
+ */
+export interface AgentConfigWriteOrigin {
+  originSessionId?: string;
+  originEmployeeId?: string;
+}
+
 export interface PersistInputOptionParams {
   /** Workspace (Project) id. Required — both Chat and Launcher always have one. */
   workspaceId: string;
   /** Agent id; null when the workspace has no Basic Agent yet. */
   agentId?: string | null;
+
+  /** Conversation that initiated this write (Chat only; Launcher has none). */
+  originSessionId?: string;
+  originEmployeeId?: string;
 
   /** Whether the active runtime uses the shared non-builtin process adapter. */
   isExternalRuntime: boolean;
@@ -106,12 +123,14 @@ export interface PersistInputOptionParams {
   patchAgentConfig: (
     agentId: string,
     patch: AgentConfigMutation,
+    options?: AgentConfigWriteOrigin,
   ) => Promise<unknown>;
   patchAgentProjectConfig: (
     agentId: string,
     agentPatch: AgentConfigMutation,
     projectId: string,
     projectPatch: Partial<Omit<Project, 'id'>>,
+    options?: AgentConfigWriteOrigin,
   ) => Promise<unknown>;
 
   /** Session snapshot writer — chat-tab only (owned sessions). Omit for
@@ -220,14 +239,31 @@ export async function persistInputOptionChange(
 
   const hasProjectPatch = Object.keys(projectPatch).length > 0;
   const hasAgentPatch = Object.keys(agentPatch).length > 0;
+  const origin: AgentConfigWriteOrigin | undefined =
+    params.originSessionId || params.originEmployeeId
+      ? {
+          originSessionId: params.originSessionId,
+          originEmployeeId: params.originEmployeeId,
+        }
+      : undefined;
   if (params.agentId && hasProjectPatch && hasAgentPatch) {
     try {
-      await params.patchAgentProjectConfig(
-        params.agentId,
-        agentPatch,
-        params.workspaceId,
-        projectPatch,
-      );
+      if (origin) {
+        await params.patchAgentProjectConfig(
+          params.agentId,
+          agentPatch,
+          params.workspaceId,
+          projectPatch,
+          origin,
+        );
+      } else {
+        await params.patchAgentProjectConfig(
+          params.agentId,
+          agentPatch,
+          params.workspaceId,
+          projectPatch,
+        );
+      }
     } catch (e) {
       errors.push(`agent/project intent: ${describe(e)}`);
     }
@@ -242,7 +278,11 @@ export async function persistInputOptionChange(
 
     if (params.agentId && hasAgentPatch) {
       try {
-        await params.patchAgentConfig(params.agentId, agentPatch);
+        if (origin) {
+          await params.patchAgentConfig(params.agentId, agentPatch, origin);
+        } else {
+          await params.patchAgentConfig(params.agentId, agentPatch);
+        }
       } catch (e) {
         errors.push(`agent: ${describe(e)}`);
       }
